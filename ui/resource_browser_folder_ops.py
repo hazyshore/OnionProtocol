@@ -16,6 +16,7 @@ from ui.resource_browser_file_operation_worker import (
     CONFLICT_OVERWRITE,
     CONFLICT_SKIP,
     FileOperationWorker,
+    path_is_inside,
     top_level_conflicts,
 )
 from ui.resource_browser_image_utils import _path_key
@@ -336,22 +337,6 @@ class ResourceBrowserFolderOpsMixin:
                 cut = False
         return paths, cut
 
-    def _unique_folder_target(self, folder: Path, source: Path, reserved: set[str]) -> Path:
-        target = folder / source.name
-        index = 1
-        while _path_key(target) in reserved or target.exists():
-            target = folder / f"{source.name} ({index})"
-            index += 1
-        reserved.add(_path_key(target))
-        return target
-
-    def _is_path_inside(self, path: Path, folder: Path) -> bool:
-        try:
-            path.resolve(strict=False).relative_to(folder.resolve(strict=False))
-            return True
-        except Exception:
-            return False
-
     def _index_pasted_file(self, path: Path, fallback_entry=None) -> bool:
         try:
             return bool(self._upsert_index_file(path, fallback_entry=fallback_entry))
@@ -436,7 +421,7 @@ class ResourceBrowserFolderOpsMixin:
             if source_resolved == target_folder_resolved or source_resolved.parent == target_folder_resolved:
                 self._show_folder_operation_status("\u5df2\u5728\u76ee\u6807\u4f4d\u7f6e")
                 return
-            if self._is_path_inside(target_folder_resolved, source_resolved):
+            if path_is_inside(target_folder_resolved, source_resolved):
                 QMessageBox.warning(self, "\u79fb\u52a8\u5931\u8d25", "\u4e0d\u80fd\u628a\u6587\u4ef6\u5939\u79fb\u5230\u81ea\u5df1\u6216\u5b50\u6587\u4ef6\u5939\u91cc\u3002")
                 return
             if (
@@ -465,7 +450,7 @@ class ResourceBrowserFolderOpsMixin:
         try:
             source_resolved = source.resolve(strict=False)
             target_folder_resolved = target_folder.resolve(strict=False)
-            if source_resolved == target_folder_resolved or self._is_path_inside(target_folder_resolved, source_resolved):
+            if source_resolved == target_folder_resolved or path_is_inside(target_folder_resolved, source_resolved):
                 QMessageBox.warning(self, "\u590d\u5236\u5931\u8d25", "\u4e0d\u80fd\u628a\u6587\u4ef6\u5939\u590d\u5236\u5230\u81ea\u5df1\u6216\u5b50\u6587\u4ef6\u5939\u91cc\u3002")
                 return
         except Exception:
@@ -608,7 +593,7 @@ class ResourceBrowserFolderOpsMixin:
         progress.canceled.connect(worker.cancel)
         worker.ready.connect(lambda total: self._on_file_operation_ready(progress, total))
         worker.progress.connect(lambda done, total, text: self._on_file_operation_progress(progress, done, total, text))
-        worker.finished.connect(lambda result: self._finish_file_operation(result, thread, worker, progress))
+        worker.finished.connect(lambda result: self._finish_file_operation(result, thread, progress))
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
         thread.finished.connect(thread.deleteLater)
@@ -630,7 +615,7 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
-    def _finish_file_operation(self, result: object, thread: QThread, worker: FileOperationWorker, progress: QProgressDialog) -> None:
+    def _finish_file_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
         try:
             progress.close()
         except RuntimeError:

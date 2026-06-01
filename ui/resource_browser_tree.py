@@ -18,7 +18,7 @@ from ui.resource_browser_widget_helpers import (
 
 class ResourceFolderTreeView(QTreeView):
     folderAddRequested = Signal()
-    folderDropRequested = Signal(list, str)
+    folderDropRequested = Signal(list, str, bool)
     folderMoveRequested = Signal(str, str)
     folderCopyRequested = Signal(str, str)
     folderExternalDropRequested = Signal(str)
@@ -134,6 +134,12 @@ class ResourceFolderTreeView(QTreeView):
         return out
 
     def _folder_drop_action(self, event) -> Qt.DropAction:
+        modifiers = event.keyboardModifiers() if event is not None and hasattr(event, "keyboardModifiers") else Qt.KeyboardModifier.NoModifier
+        if modifiers & Qt.KeyboardModifier.ControlModifier:
+            return Qt.DropAction.CopyAction
+        return Qt.DropAction.MoveAction
+
+    def _card_drop_action(self, event) -> Qt.DropAction:
         modifiers = event.keyboardModifiers() if event is not None and hasattr(event, "keyboardModifiers") else Qt.KeyboardModifier.NoModifier
         if modifiers & Qt.KeyboardModifier.ControlModifier:
             return Qt.DropAction.CopyAction
@@ -343,7 +349,7 @@ class ResourceFolderTreeView(QTreeView):
             event.accept()
             return
         if self._is_internal_card_drag(event):
-            event.setDropAction(Qt.DropAction.MoveAction)
+            event.setDropAction(self._card_drop_action(event))
             event.accept()
             return
         if self._dropped_folder_paths(event):
@@ -400,7 +406,7 @@ class ResourceFolderTreeView(QTreeView):
         index = self.indexAt(pos)
         if self._is_folder_index(index):
             self._drop_target_key = _tree_index_key(index)
-            event.setDropAction(Qt.DropAction.MoveAction)
+            event.setDropAction(self._card_drop_action(event))
             event.accept()
             self.viewport().update()
             return
@@ -466,8 +472,9 @@ class ResourceFolderTreeView(QTreeView):
         self._drop_target_key = ""
         self.viewport().update()
         if self._is_folder_index(index) and paths:
-            self.folderDropRequested.emit(paths, folder_key)
-            event.setDropAction(Qt.DropAction.MoveAction)
+            drop_action = self._card_drop_action(event)
+            self.folderDropRequested.emit(paths, folder_key, drop_action == Qt.DropAction.MoveAction)
+            event.setDropAction(drop_action)
             event.accept()
             return
         super().dropEvent(event)

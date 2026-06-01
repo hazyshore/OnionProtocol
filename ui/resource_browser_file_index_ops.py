@@ -39,17 +39,6 @@ class ResourceBrowserFileIndexOpsMixin:
             return best, True
         return str(target.parent), True
 
-    def _unique_file_target(self, folder: Path, source: Path, reserved: set[str]) -> Path:
-        target = folder / source.name
-        stem = source.stem
-        suffix = source.suffix
-        index = 1
-        while _path_key(target) in reserved or target.exists():
-            target = folder / f"{stem} ({index}){suffix}"
-            index += 1
-        reserved.add(_path_key(target))
-        return target
-
     def _entry_item_dict(self, entry: ResourceBrowserEntry, path: Path) -> dict:
         item = getattr(entry, "item", None)
         if hasattr(item, "to_dict"):

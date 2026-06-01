@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QMimeData, QTimer, QUrl, Slot
@@ -13,55 +12,26 @@ from ui.resource_browser_models import ResourceBrowserEntry
 
 class ResourceBrowserCardFileOpsMixin:
 
-    def _move_entries_to_folder(self, entries: list[ResourceBrowserEntry], target_folder: Path) -> int:
-        if not target_folder.is_dir():
-            QMessageBox.warning(self, "\u79fb\u52a8\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{target_folder}")
-            return 0
-        reserved: set[str] = set()
-        moved = 0
-        errors: list[str] = []
-        for entry in entries:
-            source = Path(entry.path)
-            if not source.is_file():
-                continue
-            try:
-                if source.parent.resolve(strict=False) == target_folder.resolve(strict=False):
-                    continue
-            except Exception:
-                pass
-            target = self._unique_file_target(target_folder, source, reserved)
-            try:
-                shutil.move(str(source), str(target))
-                if self._resource_cache_conn is not None:
-                    try:
-                        rb_cache.rename_cached_resource_path(self._resource_cache_conn, source, target, folder=self.folder)
-                    except Exception:
-                        pass
-                self._sync_moved_entry_to_index(entry, source, target)
-                self._update_entry_after_path_change(entry, source, target)
-                moved += 1
-            except Exception as exc:
-                errors.append(f"{source.name}: {exc}")
-        if errors:
-            QMessageBox.warning(self, "\u79fb\u52a8\u90e8\u5206\u5931\u8d25", "\n".join(errors[:8]))
-        if moved:
-            self._refresh_after_folder_tree_operation(select_folder=target_folder, repair_missing=False)
-        return moved
-
-    @Slot(list, str)
-    def _move_dropped_cards_to_folder(self, paths: list[str], folder_key: str) -> None:
+    @Slot(list, str, bool)
+    def _move_dropped_cards_to_folder(self, paths: list[str], folder_key: str, move: bool = True) -> None:
         QTimer.singleShot(
             0,
-            lambda moved_paths=list(paths or []), target_key=str(folder_key or ""): self._perform_move_dropped_cards_to_folder(moved_paths, target_key),
+            lambda moved_paths=list(paths or []), target_key=str(folder_key or ""), move_items=bool(move): self._perform_dropped_cards_to_folder(moved_paths, target_key, move_items),
         )
 
-    def _perform_move_dropped_cards_to_folder(self, paths: list[str], folder_key: str) -> None:
+    def _perform_dropped_cards_to_folder(self, paths: list[str], folder_key: str, move: bool) -> None:
         target_folder = self._folder_path_from_key(str(folder_key or ""))
         entries = self._paths_to_entries(paths)
         if not entries:
-            QMessageBox.information(self, "\u65e0\u6cd5\u79fb\u52a8", "\u53ea\u652f\u6301\u62d6\u52a8\u5361\u7247\u6d4f\u89c8\u5668\u91cc\u7684\u5361\u7247\u5230\u6587\u4ef6\u5939\u3002")
+            QMessageBox.information(self, "\u65e0\u6cd5\u5904\u7406", "\u53ea\u652f\u6301\u62d6\u52a8\u5361\u7247\u6d4f\u89c8\u5668\u91cc\u7684\u5361\u7247\u5230\u6587\u4ef6\u5939\u3002")
             return
-        self._move_entries_to_folder(entries, target_folder)
+        sources = [Path(entry.path) for entry in entries if Path(entry.path).is_file()]
+        self._start_file_operation_to_folder(
+            sources,
+            target_folder,
+            mode="move" if move else "copy",
+            title="\u79fb\u52a8\u5361\u7247" if move else "\u590d\u5236\u5361\u7247",
+        )
 
     def _card_drag_paths(self, entry: ResourceBrowserEntry) -> list[str]:
         key = _path_key(entry.path)
