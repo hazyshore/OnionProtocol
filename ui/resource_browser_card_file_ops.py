@@ -64,34 +64,9 @@ class ResourceBrowserCardFileOpsMixin:
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
-        deleted_paths: list[str] = []
-        errors: list[str] = []
-        for entry in entries:
-            path = Path(entry.path)
-            try:
-                if path.exists():
-                    if not self._move_folder_to_recycle_bin(path):
-                        path.unlink()
-                deleted_paths.append(str(path))
-            except Exception as exc:
-                errors.append(f"{path.name}: {exc}")
-        if deleted_paths:
-            keys = {_path_key(path) for path in deleted_paths}
-            self.entries = [entry for entry in self.entries if _path_key(entry.path) not in keys]
-            self.filtered_entries = [entry for entry in self.filtered_entries if _path_key(entry.path) not in keys]
-            self.selected_entry_keys.difference_update(keys)
-            self.selected_entry_order = [key for key in self.selected_entry_order if key not in keys]
-            if self.selected_entry is not None and _path_key(self.selected_entry.path) in keys:
-                self.selected_entry = None
-            if self._index_cache_conn is not None:
-                try:
-                    rb_cache.delete_resource_index_paths(self._index_cache_conn, deleted_paths)
-                    rb_cache.delete_resource_user_tags_for_paths(self._index_cache_conn, deleted_paths)
-                except Exception:
-                    pass
-            self._refresh_after_folder_tree_operation()
-        if errors:
-            QMessageBox.warning(self, "\u5220\u9664\u90e8\u5206\u5931\u8d25", "\n".join(errors[:8]))
+        paths = [entry.path for entry in entries if Path(entry.path).exists()]
+        select_folder = Path(paths[0]).parent if paths else None
+        self._start_delete_operation(paths, title="\u5220\u9664\u5361\u7247", select_folder=select_folder)
 
     def _rename_single_card_entry(self, entry: ResourceBrowserEntry) -> None:
         source = Path(entry.path)

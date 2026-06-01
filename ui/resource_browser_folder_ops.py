@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-import ctypes
-import ctypes.wintypes
-import os
-import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QMimeData, QThread, QUrl
@@ -11,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QP
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_detail_helpers import _open_path_parent_in_explorer
+from ui.resource_browser_delete_worker import DeleteOperationWorker
 from ui.resource_browser_file_operation_worker import (
     CONFLICT_AUTO_RENAME,
     CONFLICT_OVERWRITE,
@@ -617,6 +614,115 @@ class ResourceBrowserFolderOpsMixin:
             self._file_operation_progress = None
             self._file_operation_context = {}
 
+    def _start_delete_operation(
+        self,
+        paths: list[str | Path],
+        *,
+        title: str,
+        select_folder: str | Path | None = None,
+    ) -> None:
+        existing_file_thread = getattr(self, "_file_operation_thread", None)
+        existing_delete_thread = getattr(self, "_delete_operation_thread", None)
+        if (
+            existing_file_thread is not None and existing_file_thread.isRunning()
+        ) or (
+            existing_delete_thread is not None and existing_delete_thread.isRunning()
+        ):
+            QMessageBox.information(self, "\u6b63\u5728\u5904\u7406", "\u5df2\u6709\u6587\u4ef6\u64cd\u4f5c\u6b63\u5728\u8fdb\u884c\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5\u3002")
+            return
+
+        source_paths = [Path(path) for path in list(paths or []) if Path(path).exists()]
+        if not source_paths:
+            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u53ef\u5220\u9664\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
+            return
+
+        self._suspend_folder_watcher(30.0)
+        for source in source_paths:
+            self._remove_folder_watch_paths(source)
+
+        progress = QProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
+        progress.setWindowTitle(title)
+        progress.setMinimumDuration(300)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.setValue(0)
+
+        thread = QThread(self)
+        worker = DeleteOperationWorker(paths=source_paths, recycle=True)
+        worker.moveToThread(thread)
+        self._delete_operation_thread = thread
+        self._delete_operation_worker = worker
+        self._delete_operation_progress = progress
+        self._delete_operation_context = {
+            "select_folder": Path(select_folder) if select_folder else None,
+        }
+
+        thread.started.connect(worker.run)
+        progress.canceled.connect(worker.cancel)
+        worker.ready.connect(lambda total: self._on_delete_operation_ready(progress, total))
+        worker.progress.connect(lambda done, total, text: self._on_delete_operation_progress(progress, done, total, text))
+        worker.finished.connect(lambda result: self._finish_delete_operation(result, thread, progress))
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+        progress.show()
+
+    def _on_delete_operation_ready(self, progress: QProgressDialog, total: int) -> None:
+        try:
+            progress.setRange(0, max(1, int(total or 1)))
+            progress.setValue(0)
+        except RuntimeError:
+            pass
+
+    def _on_delete_operation_progress(self, progress: QProgressDialog, done: int, total: int, text: str) -> None:
+        try:
+            progress.setRange(0, max(1, int(total or 1)))
+            progress.setValue(max(0, min(int(done or 0), progress.maximum())))
+            progress.setLabelText(f"\u6b63\u5728\u5220\u9664\uff1a{text}")
+        except RuntimeError:
+            pass
+
+    def _finish_delete_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
+        try:
+            progress.close()
+        except RuntimeError:
+            pass
+
+        context = getattr(self, "_delete_operation_context", {}) or {}
+        select_folder = context.get("select_folder")
+        data = dict(result or {}) if isinstance(result, dict) else {}
+        completed = [item for item in list(data.get("completed") or []) if isinstance(item, dict)]
+        skipped = list(data.get("skipped") or [])
+        errors = list(data.get("errors") or [])
+        canceled = bool(data.get("canceled"))
+        deleted_paths = [str(item.get("source") or "") for item in completed if str(item.get("source") or "").strip()]
+        deleted_folders = [
+            str(item.get("source") or "")
+            for item in completed
+            if bool(item.get("is_dir")) and str(item.get("source") or "").strip()
+        ]
+
+        if deleted_paths:
+            ResourceBrowserOperationSync(self).sync_deleted_paths(deleted_paths, folders=deleted_folders)
+            self._refresh_after_folder_tree_operation(select_folder=select_folder)
+        if canceled:
+            self._show_folder_operation_status("\u5220\u9664\u5df2\u53d6\u6d88")
+        elif deleted_paths:
+            self._show_folder_operation_status("\u5df2\u5220\u9664")
+        elif not errors:
+            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u5220\u9664\u7684\u9879\u76ee\u3002")
+        if errors:
+            QMessageBox.warning(self, "\u5220\u9664\u90e8\u5206\u5931\u8d25", "\n".join(str(error) for error in errors[:10]))
+        elif skipped and not deleted_paths:
+            QMessageBox.information(self, "\u5df2\u8df3\u8fc7", "\n".join(str(item) for item in skipped[:10]))
+
+        if getattr(self, "_delete_operation_thread", None) is thread:
+            self._delete_operation_thread = None
+            self._delete_operation_worker = None
+            self._delete_operation_progress = None
+            self._delete_operation_context = {}
+
     def _rename_folder_from_tree(self, folder: Path, folder_key: str) -> None:
         if not folder.exists():
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
@@ -656,33 +762,6 @@ class ResourceBrowserFolderOpsMixin:
         except Exception as exc:
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u65e0\u6cd5\u91cd\u547d\u540d\u6587\u4ef6\u5939\uff1a\n{exc}")
 
-    class _SHFILEOPSTRUCTW(ctypes.Structure):
-        _fields_ = [
-            ("hwnd", ctypes.wintypes.HWND),
-            ("wFunc", ctypes.wintypes.UINT),
-            ("pFrom", ctypes.wintypes.LPCWSTR),
-            ("pTo", ctypes.wintypes.LPCWSTR),
-            ("fFlags", ctypes.wintypes.USHORT),
-            ("fAnyOperationsAborted", ctypes.wintypes.BOOL),
-            ("hNameMappings", ctypes.c_void_p),
-            ("lpszProgressTitle", ctypes.wintypes.LPCWSTR),
-        ]
-
-    def _move_folder_to_recycle_bin(self, folder: Path) -> bool:
-        if os.name != "nt":
-            return False
-        op = self._SHFILEOPSTRUCTW()
-        op.hwnd = int(self.winId()) if self.winId() else 0
-        op.wFunc = 3  # FO_DELETE
-        op.pFrom = str(folder) + "\0\0"
-        op.pTo = None
-        op.fFlags = 0x0040 | 0x0010  # FOF_ALLOWUNDO | FOF_NOCONFIRMATION
-        op.fAnyOperationsAborted = False
-        op.hNameMappings = None
-        op.lpszProgressTitle = None
-        result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
-        return result == 0 and not bool(op.fAnyOperationsAborted)
-
     def _delete_folder_from_tree(self, folder: Path, folder_key: str) -> None:
         if not folder.exists():
             QMessageBox.warning(self, "\u5220\u9664\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
@@ -694,27 +773,7 @@ class ResourceBrowserFolderOpsMixin:
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
-        try:
-            self._suspend_folder_watcher(8.0)
-            self._remove_folder_watch_paths(folder)
-            if not self._move_folder_to_recycle_bin(folder):
-                shutil.rmtree(folder)
-            if self._index_cache_conn is not None:
-                rb_cache.delete_resource_index_folder(self._index_cache_conn, folder)
-                rb_cache.delete_resource_user_tags_for_folder(self._index_cache_conn, folder)
-            if self._is_folder_tree_root_key(folder_key):
-                self._remove_index_root_from_view(folder)
-            deleted_folder_key = resolved_path_key(folder)
-            self._manual_folder_paths = {
-                raw for raw in self._manual_folder_paths
-                if not (
-                    resolved_path_key(raw) == deleted_folder_key
-                    or resolved_path_key(raw).startswith(deleted_folder_key + "/")
-                )
-            }
-            self._refresh_after_folder_tree_operation()
-        except Exception as exc:
-            QMessageBox.warning(self, "\u5220\u9664\u5931\u8d25", f"\u65e0\u6cd5\u5220\u9664\u6587\u4ef6\u5939\uff1a\n{exc}")
+        self._start_delete_operation([folder], title="\u5220\u9664\u6587\u4ef6\u5939", select_folder=folder.parent)
 
     def _remove_root_folder_from_browser(self, folder: Path) -> None:
         ret = QMessageBox.question(
