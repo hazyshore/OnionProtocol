@@ -6,11 +6,18 @@ import os
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QMimeData, QTimer, QUrl, Qt
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
+from PySide6.QtCore import QByteArray, QMimeData, QThread, QUrl
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QProgressDialog
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_detail_helpers import _open_path_parent_in_explorer
+from ui.resource_browser_file_operation_worker import (
+    CONFLICT_AUTO_RENAME,
+    CONFLICT_OVERWRITE,
+    CONFLICT_SKIP,
+    FileOperationWorker,
+    top_level_conflicts,
+)
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import _TREE_FILTER_ROLE
 
@@ -440,32 +447,12 @@ class ResourceBrowserFolderOpsMixin:
                 return
         except Exception:
             pass
-        target = self._unique_folder_target(target_folder, source, set())
-        try:
-            self._suspend_folder_watcher(8.0)
-            self._remove_folder_watch_paths(source)
-            shutil.move(str(source), str(target))
-            if self._index_cache_conn is not None:
-                try:
-                    rb_cache.rename_resource_index_folder(self._index_cache_conn, source, target)
-                    rb_cache.rename_resource_user_tag_folder(self._index_cache_conn, source, target)
-                except Exception:
-                    pass
-            if self._resource_cache_conn is not None:
-                try:
-                    rb_cache.rename_cached_resource_folder(self._resource_cache_conn, source, target, folder=self.folder)
-                except Exception:
-                    pass
-            if self._is_folder_tree_root_key(str(source_key or "")):
-                self._replace_index_root(source, target)
-            self._move_manual_folder_paths(source, target)
-            if not self._index_mode:
-                self._apply_renamed_folder(source, target, str(source_key or ""))
-            else:
-                self._refresh_after_folder_tree_operation(select_folder=target, repair_missing=False)
-            self._show_folder_operation_status("\u5df2\u79fb\u52a8\u6587\u4ef6\u5939")
-        except Exception as exc:
-            QMessageBox.warning(self, "\u79fb\u52a8\u5931\u8d25", f"\u65e0\u6cd5\u79fb\u52a8\u6587\u4ef6\u5939\uff1a\n{exc}")
+        self._start_file_operation_to_folder(
+            [source],
+            target_folder,
+            mode="move",
+            title="\u79fb\u52a8\u6587\u4ef6\u5939",
+        )
 
     def _copy_folder_to_folder_from_tree(self, source_key: str, target_key: str) -> None:
         if not str(source_key or ""):
@@ -483,17 +470,12 @@ class ResourceBrowserFolderOpsMixin:
                 return
         except Exception:
             pass
-        target = self._unique_folder_target(target_folder, source, set())
-        try:
-            self._suspend_folder_watcher(8.0)
-            shutil.copytree(str(source), str(target))
-            self._copy_user_tags_between_folders(source, target)
-            self._index_pasted_folder_files(target)
-            self._manual_folder_paths.add(str(target.resolve(strict=False)))
-            self._refresh_after_folder_tree_operation(select_folder=target_folder, repair_missing=False)
-            self._show_folder_operation_status("\u5df2\u590d\u5236\u6587\u4ef6\u5939")
-        except Exception as exc:
-            QMessageBox.warning(self, "\u590d\u5236\u5931\u8d25", f"\u65e0\u6cd5\u590d\u5236\u6587\u4ef6\u5939\uff1a\n{exc}")
+        self._start_file_operation_to_folder(
+            [source],
+            target_folder,
+            mode="copy",
+            title="\u590d\u5236\u6587\u4ef6\u5939",
+        )
 
     def _paste_clipboard_to_folder(self, target_folder: Path) -> None:
         if not target_folder.is_dir():
@@ -506,7 +488,7 @@ class ResourceBrowserFolderOpsMixin:
             QMessageBox.information(self, "\u7c98\u8d34", "\u526a\u8d34\u677f\u91cc\u6ca1\u6709\u53ef\u7c98\u8d34\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
             return
 
-        self._paste_sources_to_folder(sources, target_folder, cut=cut)
+        self._paste_sources_to_folder(sources, target_folder, cut=cut, clear_clipboard=cut)
 
     def _paste_external_paths_to_folder(self, paths: list[str], folder_key: str, cut: bool = False) -> None:
         target_folder = self._folder_path_from_key(str(folder_key or ""))
@@ -518,104 +500,231 @@ class ResourceBrowserFolderOpsMixin:
         if not sources:
             QMessageBox.information(self, "\u62d6\u653e", "\u6ca1\u6709\u53ef\u5904\u7406\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
             return
-        self._paste_sources_to_folder(sources, target_folder, cut=bool(cut))
+        self._paste_sources_to_folder(sources, target_folder, cut=bool(cut), clear_clipboard=False)
 
-    def _paste_sources_to_folder(self, sources: list[Path], target_folder: Path, *, cut: bool) -> None:
-        files = [path for path in sources if path.is_file()]
-        folders = [path for path in sources if path.is_dir()]
-        moved_or_copied = 0
-        added_files: list[Path] = []
-        errors: list[str] = []
+    def _paste_sources_to_folder(
+        self,
+        sources: list[Path],
+        target_folder: Path,
+        *,
+        cut: bool,
+        clear_clipboard: bool = False,
+    ) -> None:
+        self._start_file_operation_to_folder(
+            sources,
+            target_folder,
+            mode="move" if cut else "copy",
+            title="\u79fb\u52a8\u9879\u76ee" if cut else "\u590d\u5236\u9879\u76ee",
+            clear_clipboard_on_finish=clear_clipboard,
+        )
 
-        known_entries = []
-        known_keys: set[str] = set()
-        known_moved = 0
-        if cut and files:
-            known_entries = self._paths_to_entries([str(path) for path in files])
-            known_keys = {_path_key(entry.path) for entry in known_entries}
-            if known_entries:
-                known_moved = self._move_entries_to_folder(known_entries, target_folder)
-                moved_or_copied += known_moved
+    def _file_operation_conflict_policy(self, sources: list[Path], target_folder: Path) -> str:
+        conflicts = top_level_conflicts(sources, target_folder)
+        if not conflicts:
+            return CONFLICT_AUTO_RENAME
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("\u76ee\u6807\u5df2\u5b58\u5728")
+        preview = "\n".join(str(path.name) for path in conflicts[:8])
+        if len(conflicts) > 8:
+            preview += f"\n... \u5171 {len(conflicts)} \u9879"
+        box.setText("\u76ee\u6807\u6587\u4ef6\u5939\u4e2d\u5df2\u6709\u540c\u540d\u9879\uff0c\u8981\u600e\u4e48\u5904\u7406\uff1f")
+        box.setInformativeText(preview)
+        rename_button = box.addButton("\u81ea\u52a8\u91cd\u547d\u540d", QMessageBox.ButtonRole.AcceptRole)
+        skip_button = box.addButton("\u8df3\u8fc7\u540c\u540d", QMessageBox.ButtonRole.DestructiveRole)
+        overwrite_button = box.addButton("\u8986\u76d6", QMessageBox.ButtonRole.DestructiveRole)
+        cancel_button = box.addButton("\u53d6\u6d88", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(rename_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked == cancel_button:
+            return ""
+        if clicked == skip_button:
+            return CONFLICT_SKIP
+        if clicked == overwrite_button:
+            confirm = QMessageBox.question(
+                self,
+                "\u786e\u8ba4\u8986\u76d6",
+                "\u8986\u76d6\u4f1a\u5148\u5220\u9664\u76ee\u6807\u4f4d\u7f6e\u7684\u540c\u540d\u9879\uff0c\u518d\u6267\u884c\u590d\u5236\u6216\u79fb\u52a8\u3002\u786e\u5b9a\u8981\u8986\u76d6\u5417\uff1f",
+            )
+            return CONFLICT_OVERWRITE if confirm == QMessageBox.StandardButton.Yes else ""
+        return CONFLICT_AUTO_RENAME
 
-        reserved_files: set[str] = set()
-        for source in files:
-            if cut and _path_key(source) in known_keys:
+    def _start_file_operation_to_folder(
+        self,
+        sources: list[str | Path],
+        target_folder: str | Path,
+        *,
+        mode: str,
+        title: str,
+        clear_clipboard_on_finish: bool = False,
+    ) -> None:
+        existing_thread = getattr(self, "_file_operation_thread", None)
+        if existing_thread is not None and existing_thread.isRunning():
+            QMessageBox.information(self, "\u6b63\u5728\u5904\u7406", "\u5df2\u6709\u6587\u4ef6\u64cd\u4f5c\u6b63\u5728\u8fdb\u884c\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5\u3002")
+            return
+        target = Path(target_folder)
+        if not target.is_dir():
+            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{target}")
+            return
+        source_paths = [Path(path) for path in list(sources or []) if Path(path).exists()]
+        if not source_paths:
+            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u53ef\u5904\u7406\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
+            return
+        conflict_policy = self._file_operation_conflict_policy(source_paths, target)
+        if not conflict_policy:
+            return
+
+        self._suspend_folder_watcher(30.0)
+        for source in source_paths:
+            if source.is_dir():
+                self._remove_folder_watch_paths(source)
+
+        progress = QProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
+        progress.setWindowTitle(title)
+        progress.setMinimumDuration(300)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.setValue(0)
+
+        thread = QThread(self)
+        worker = FileOperationWorker(
+            sources=source_paths,
+            target_folder=target,
+            mode=mode,
+            conflict_policy=conflict_policy,
+        )
+        worker.moveToThread(thread)
+        self._file_operation_thread = thread
+        self._file_operation_worker = worker
+        self._file_operation_progress = progress
+        self._file_operation_context = {
+            "target_folder": target,
+            "mode": "move" if str(mode).lower() == "move" else "copy",
+            "clear_clipboard": bool(clear_clipboard_on_finish),
+        }
+
+        thread.started.connect(worker.run)
+        progress.canceled.connect(worker.cancel)
+        worker.ready.connect(lambda total: self._on_file_operation_ready(progress, total))
+        worker.progress.connect(lambda done, total, text: self._on_file_operation_progress(progress, done, total, text))
+        worker.finished.connect(lambda result: self._finish_file_operation(result, thread, worker, progress))
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+        progress.show()
+
+    def _on_file_operation_ready(self, progress: QProgressDialog, total: int) -> None:
+        try:
+            progress.setRange(0, max(1, int(total or 1)))
+            progress.setValue(0)
+        except RuntimeError:
+            pass
+
+    def _on_file_operation_progress(self, progress: QProgressDialog, done: int, total: int, text: str) -> None:
+        try:
+            progress.setRange(0, max(1, int(total or 1)))
+            progress.setValue(max(0, min(int(done or 0), progress.maximum())))
+            progress.setLabelText(f"\u6b63\u5728\u5904\u7406\uff1a{text}")
+        except RuntimeError:
+            pass
+
+    def _finish_file_operation(self, result: object, thread: QThread, worker: FileOperationWorker, progress: QProgressDialog) -> None:
+        try:
+            progress.close()
+        except RuntimeError:
+            pass
+        context = getattr(self, "_file_operation_context", {}) or {}
+        target_folder = Path(context.get("target_folder") or "")
+        mode = str(context.get("mode") or "copy")
+        clear_clipboard = bool(context.get("clear_clipboard"))
+        data = dict(result or {}) if isinstance(result, dict) else {}
+        completed = list(data.get("completed") or [])
+        skipped = list(data.get("skipped") or [])
+        errors = list(data.get("errors") or [])
+        canceled = bool(data.get("canceled"))
+
+        for item in completed:
+            if not isinstance(item, dict):
                 continue
-            try:
-                same_folder = source.parent.resolve(strict=False) == target_folder.resolve(strict=False)
-            except Exception:
-                same_folder = False
-            if cut and same_folder:
+            source = Path(str(item.get("source") or ""))
+            target = Path(str(item.get("target") or ""))
+            is_dir = bool(item.get("is_dir"))
+            if not str(source) or not str(target):
                 continue
-            target = self._unique_file_target(target_folder, source, reserved_files)
-            try:
-                if cut:
-                    shutil.move(str(source), str(target))
-                    if self._index_cache_conn is not None:
-                        try:
-                            self._copy_user_tags_between_paths(source, target)
-                            rb_cache.delete_resource_index_paths(self._index_cache_conn, [source])
-                            rb_cache.delete_resource_user_tags_for_paths(self._index_cache_conn, [source])
-                        except Exception:
-                            pass
-                else:
-                    shutil.copy2(str(source), str(target))
-                    self._copy_user_tags_between_paths(source, target)
-                indexed = self._index_pasted_file(target)
-                if indexed or not getattr(self, "_index_mode", False):
-                    added_files.append(target)
-                moved_or_copied += 1
-            except Exception as exc:
-                errors.append(f"{source.name}: {exc}")
+            self._sync_completed_file_operation(source, target, is_dir=is_dir, mode=mode)
 
-        reserved_folders: set[str] = set()
-        for source in folders:
-            try:
-                if self._is_path_inside(target_folder, source):
-                    errors.append(f"{source.name}: \u4e0d\u80fd\u7c98\u8d34\u5230\u81ea\u5df1\u6216\u5b50\u6587\u4ef6\u5939\u91cc")
-                    continue
-                if cut and source.resolve(strict=False) == target_folder.resolve(strict=False):
-                    continue
-                if cut and source.parent.resolve(strict=False) == target_folder.resolve(strict=False):
-                    continue
-            except Exception:
-                pass
-            target = self._unique_folder_target(target_folder, source, reserved_folders)
-            try:
-                if cut:
-                    self._suspend_folder_watcher(8.0)
-                    self._remove_folder_watch_paths(source)
-                    shutil.move(str(source), str(target))
-                    if self._index_cache_conn is not None:
-                        try:
-                            rb_cache.rename_resource_index_folder(self._index_cache_conn, source, target)
-                            rb_cache.rename_resource_user_tag_folder(self._index_cache_conn, source, target)
-                        except Exception:
-                            pass
-                    if self._resource_cache_conn is not None:
-                        try:
-                            rb_cache.rename_cached_resource_folder(self._resource_cache_conn, source, target, folder=self.folder)
-                        except Exception:
-                            pass
-                    if self._is_folder_tree_root_key(_path_key(source)):
-                        self._replace_index_root(source, target)
-                else:
-                    shutil.copytree(str(source), str(target))
-                    self._copy_user_tags_between_folders(source, target)
-                    self._index_pasted_folder_files(target)
-                self._manual_folder_paths.add(str(target.resolve(strict=False)))
-                moved_or_copied += 1
-            except Exception as exc:
-                errors.append(f"{source.name}: {exc}")
-
-        if moved_or_copied:
-            if added_files or folders or not known_moved:
-                self._refresh_after_folder_tree_operation(select_folder=target_folder, repair_missing=False)
-            self._show_folder_operation_status("\u5df2\u79fb\u52a8" if cut else "\u5df2\u590d\u5236")
+        if completed:
+            self._refresh_after_folder_tree_operation(select_folder=target_folder, repair_missing=False)
+            if clear_clipboard and mode == "move":
+                QApplication.clipboard().clear()
+        if canceled:
+            self._show_folder_operation_status("\u5df2\u53d6\u6d88")
+        elif completed:
+            self._show_folder_operation_status("\u5df2\u79fb\u52a8" if mode == "move" else "\u5df2\u590d\u5236")
         elif not errors:
             QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u79fb\u52a8\u6216\u590d\u5236\u7684\u9879\u76ee\u3002")
         if errors:
-            QMessageBox.warning(self, "\u7c98\u8d34\u90e8\u5206\u5931\u8d25", "\n".join(errors[:8]))
+            QMessageBox.warning(self, "\u64cd\u4f5c\u90e8\u5206\u5931\u8d25", "\n".join(str(error) for error in errors[:10]))
+        elif skipped and not completed:
+            QMessageBox.information(self, "\u5df2\u8df3\u8fc7", "\n".join(str(item) for item in skipped[:10]))
+
+        if getattr(self, "_file_operation_thread", None) is thread:
+            self._file_operation_thread = None
+            self._file_operation_worker = None
+            self._file_operation_progress = None
+            self._file_operation_context = {}
+
+    def _sync_completed_file_operation(self, source: Path, target: Path, *, is_dir: bool, mode: str) -> None:
+        if is_dir:
+            if mode == "move":
+                if self._index_cache_conn is not None:
+                    try:
+                        rb_cache.rename_resource_index_folder(self._index_cache_conn, source, target)
+                        rb_cache.rename_resource_user_tag_folder(self._index_cache_conn, source, target)
+                    except Exception:
+                        pass
+                if self._resource_cache_conn is not None:
+                    try:
+                        rb_cache.rename_cached_resource_folder(self._resource_cache_conn, source, target, folder=self.folder)
+                    except Exception:
+                        pass
+                old_key = self._folder_selection_key_for_path(source)
+                if self._is_folder_tree_root_key(old_key):
+                    self._replace_index_root(source, target)
+                self._move_manual_folder_paths(source, target)
+                if not self._index_mode:
+                    self._apply_renamed_folder(source, target, old_key)
+            else:
+                self._copy_user_tags_between_folders(source, target)
+                self._index_pasted_folder_files(target)
+                self._manual_folder_paths.add(str(target.resolve(strict=False)))
+            return
+
+        if mode == "move":
+            entries = self._paths_to_entries([source])
+            if entries:
+                entry = entries[0]
+                self._sync_moved_entry_to_index(entry, source, target)
+                self._update_entry_after_path_change(entry, source, target)
+            else:
+                if self._resource_cache_conn is not None:
+                    try:
+                        rb_cache.rename_cached_resource_path(self._resource_cache_conn, source, target, folder=self.folder)
+                    except Exception:
+                        pass
+                if self._index_cache_conn is not None:
+                    try:
+                        self._copy_user_tags_between_paths(source, target)
+                        rb_cache.delete_resource_index_paths(self._index_cache_conn, [source])
+                        rb_cache.delete_resource_user_tags_for_paths(self._index_cache_conn, [source])
+                    except Exception:
+                        pass
+                self._index_pasted_file(target)
+        else:
+            self._copy_user_tags_between_paths(source, target)
+            self._index_pasted_file(target)
 
     def _rename_folder_from_tree(self, folder: Path, folder_key: str) -> None:
         if not folder.exists():
