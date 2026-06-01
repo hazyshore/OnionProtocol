@@ -1,0 +1,765 @@
+from __future__ import annotations
+
+import json
+import shutil
+import zipfile
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Iterable, List, Mapping, Tuple
+
+from .dependency_analysis import _scan_with_global_index, analyze_card_mod_dependencies, dependency_resolution_note
+from .g_pack_baseline import GuidBaseline, GuidBaselineHit, load_guid_baseline, normalize_guid
+from .models import DependencyCheckResult, ModRequirement, ZipmodInfo
+from .zipmod_cache import lookup_zipmod_info
+
+
+@dataclass
+class SharePackageResult:
+    package_path: str
+    card_path: str
+    game: str
+    card_paths: List[str] = field(default_factory=list)
+    included_mods: List[str] = field(default_factory=list)
+    excluded_baseline_guids: List[str] = field(default_factory=list)
+    skipped_mods: List[str] = field(default_factory=list)
+    missing_guids: List[str] = field(default_factory=list)
+    report_text: str = ""
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+def _safe_name(name: str) -> str:
+    bad = '<>:"/\\|?*\0'
+    out = ''.join('_' if ch in bad else ch for ch in name).strip()
+    return out or 'card'
+
+
+def _file_match_key(path: str | Path) -> str:
+    try:
+        return str(Path(path).resolve()).lower()
+    except Exception:
+        return str(path or "").strip().lower()
+
+
+def _unique_arcname(base: str, used: set[str]) -> str:
+    base_path = Path(base)
+    stem, suffix = base_path.stem, base_path.suffix
+    candidate = base
+    index = 1
+    while candidate.lower() in used:
+        candidate = str(base_path.with_name(f"{stem}_{index}{suffix}"))
+        index += 1
+    used.add(candidate.lower())
+    return candidate
+
+
+class _ShareOutputWriter:
+    def __init__(self, output: Path, *, as_folder: bool):
+        self.output = Path(output)
+        self.as_folder = bool(as_folder)
+        self._zip: zipfile.ZipFile | None = None
+
+    def __enter__(self):
+        if self.as_folder:
+            self.output.mkdir(parents=True, exist_ok=True)
+        else:
+            self._zip = zipfile.ZipFile(self.output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6)
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._zip is not None:
+            self._zip.close()
+        return False
+
+    def write_file(self, source: str | Path, archive_path: str) -> None:
+        if self.as_folder:
+            target = self.output / Path(str(archive_path).replace("\\", "/"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                base = target
+                index = 2
+                while target.exists():
+                    target = base.with_name(f"{base.stem}_{index}{base.suffix}")
+                    index += 1
+            shutil.copy2(source, target)
+            return
+        assert self._zip is not None
+        self._zip.write(source, archive_path)
+
+    def write_text(self, archive_path: str, text: str) -> None:
+        if self.as_folder:
+            target = self.output / Path(str(archive_path).replace("\\", "/"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            return
+        assert self._zip is not None
+        self._zip.writestr(archive_path, text)
+
+
+ProgressCallback = Callable[[int, int, str], bool]
+
+
+def _emit_progress(callback: ProgressCallback | None, current: int, total: int, message: str) -> None:
+    if callback is not None and callback(current, total, message) is False:
+        raise RuntimeError("用户取消生成分享包。")
+
+
+def _zipmod_path_for_req(req: ModRequirement, report: DependencyCheckResult, include_installed: bool, include_repository: bool) -> Tuple[Path | None, str]:
+    resolution = report.resolution_for(req.guid)
+    if resolution is not None:
+        if include_installed and resolution.status == "installed" and resolution.path:
+            return Path(resolution.path), "installed"
+        if include_repository and resolution.status == "available" and resolution.path:
+            return Path(resolution.path), "repository"
+    if include_installed:
+        info, _matched_guid = lookup_zipmod_info(report.game_index, req.guid)
+        if info is not None:
+            return Path(info.path), "installed"
+    if include_repository:
+        info, _matched_guid = lookup_zipmod_info(report.repo_index, req.guid)
+        if info is not None:
+            return Path(info.path), "repository"
+    return None, "missing"
+
+
+def _baseline_hit_manifest(req: ModRequirement, hit: GuidBaselineHit) -> dict[str, object]:
+    return {
+        "guid": req.guid,
+        "status": "excluded_g_pack",
+        "baseline": "G大整合",
+        "matched_guid": hit.matched_guid,
+        "primary_guid": hit.primary_guid,
+        "match_method": hit.match_method,
+        "file_name": hit.file_name,
+        "name": hit.name,
+        "version": hit.version,
+        "relative_path": hit.relative_path,
+    }
+
+
+def _baseline_report_text(baseline: GuidBaseline | None, hits: list[tuple[ModRequirement, GuidBaselineHit]]) -> str:
+    if not baseline or not hits:
+        return ""
+    lines = [
+        "",
+        "G大整合已排除：",
+        f"- 基准：{baseline.name}{(' ' + baseline.version) if baseline.version else ''}",
+        f"- 排除数量：{len(hits)}",
+    ]
+    for req, hit in hits:
+        detail = hit.file_name or hit.name or "-"
+        if hit.primary_guid and hit.primary_guid != hit.matched_guid:
+            lines.append(f"- {req.guid} | 命中 {hit.matched_guid} -> {hit.primary_guid} | {detail}")
+        elif hit.matched_guid and hit.matched_guid != normalize_guid(req.guid):
+            lines.append(f"- {req.guid} | 命中 {hit.matched_guid} | {detail}")
+        else:
+            lines.append(f"- {req.guid} | {detail}")
+    return "\n".join(lines)
+
+
+def _share_readme_text(
+    *,
+    baseline: GuidBaseline | None,
+    card_count: int,
+    included_mod_count: int,
+    excluded_count: int,
+    missing_count: int,
+) -> str:
+    lines = [
+        "OnionProtocol 卡片分享包",
+        "=" * 32,
+        "",
+        "目录结构：",
+        "- 每张卡片一个独立文件夹。",
+        "- card/：卡片 PNG。",
+        "- mods/：本次实际打包的 zipmod。",
+        "",
+        f"卡片数量：{card_count}",
+        f"已打包 zipmod：{included_mod_count}",
+        f"未找到 GUID：{missing_count}",
+    ]
+    if baseline:
+        name = baseline.name or "G大整合"
+        version = f" {baseline.version}" if baseline.version else ""
+        lines.extend([
+            f"G大整合已排除：{excluded_count}",
+            "",
+            f"已启用【排除 G大整合中已有的 Mod】：{name}{version}",
+            "命中 G大整合 JSON 的依赖不会放入 mods/ 文件夹。",
+            "接收方需要已经拥有对应的 G大整合资源；如果没有，请进行下载补全后重试。",
+        ])
+    else:
+        lines.append("G大整合排除：未启用")
+    lines.extend([
+        "",
+        "详细依赖检查结果已显示在 OnionProtocol 运行日志中。",
+        "请自行确认资源来源与分享许可。",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def _share_readme_text_for_output(
+    *,
+    baseline: GuidBaseline | None,
+    package_layout: str,
+    output_as_folder: bool,
+    card_count: int,
+    included_mod_count: int,
+    excluded_count: int,
+    missing_count: int,
+) -> str:
+    lines = [
+        "OnionProtocol 卡片分享包",
+        "=" * 32,
+        "",
+        "目录结构：",
+    ]
+    if package_layout == "centralized":
+        lines.extend([
+            "- cards/：全部卡片 PNG。",
+            "- mods/：本次实际打包的 zipmod。",
+        ])
+    else:
+        lines.extend([
+            "- 每张卡片一个独立文件夹。",
+            "- card/：卡片 PNG。",
+            "- mods/：本次实际打包的 zipmod。",
+        ])
+    lines.extend([
+        "",
+        f"输出方式：{'仅分类文件夹' if output_as_folder else 'Zip 压缩包'}",
+        f"卡片数量：{card_count}",
+        f"已打包 zipmod：{included_mod_count}",
+        f"未找到 GUID：{missing_count}",
+    ])
+    if baseline:
+        name = baseline.name or "G大整合"
+        version = f" {baseline.version}" if baseline.version else ""
+        lines.extend([
+            f"G大整合已排除：{excluded_count}",
+            "",
+            f"已启用【排除 G大整合中已有的 Mod】：{name}{version}",
+            "命中 G大整合 JSON 的依赖不会放入 mods/ 文件夹。",
+            "接收方需要已经拥有对应的 G大整合资源；如果没有，请进行下载补全后重试。",
+        ])
+    else:
+        lines.append("G大整合排除：未启用")
+    lines.extend([
+        "",
+        "详细依赖检查结果已显示在 OnionProtocol 运行日志中。",
+        "请自行确认资源来源与分享许可。",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def _card_metadata_lookup(card_metadata: Mapping[str, Mapping[str, object]] | None, card: Path) -> dict[str, object]:
+    if not card_metadata:
+        return {}
+    key = _file_match_key(card)
+    for candidate in (str(card), key, card.name):
+        value = card_metadata.get(candidate) if hasattr(card_metadata, "get") else None
+        if isinstance(value, Mapping):
+            return dict(value)
+    return {}
+
+
+def dependency_report_text(report: DependencyCheckResult) -> str:
+    lines: list[str] = [
+        "卡片分享包依赖报告",
+        "=" * 48,
+        f"卡片：{report.card_path}",
+        f"目标游戏：{report.game.upper()}",
+        f"游戏 Mods：{report.game_mods_path or '-'}",
+        f"Mod 仓库：{report.repository_path or '-'}",
+        "",
+        f"所需 GUID：{len(report.required)}",
+        f"游戏已安装：{len(report.installed)}",
+        f"游戏缺失：{len(report.missing)}",
+        f"仓库可补齐：{len(report.available)}",
+        f"仓库未找到：{len(report.not_found)}",
+        "",
+    ]
+    if report.required:
+        lines.append("依赖列表：")
+        for req in report.required:
+            status = "未找到"
+            name = ""
+            rel = ""
+            info, _matched_guid = lookup_zipmod_info(report.game_index, req.guid)
+            if info is not None:
+                status = "游戏已安装"
+                name, rel = info.name, info.relative_path
+            else:
+                info, _matched_guid = lookup_zipmod_info(report.repo_index, req.guid)
+                if info is not None:
+                    status = "仓库可补"
+                    name, rel = info.name, info.relative_path
+            note = dependency_resolution_note(report, req)
+            note_text = f" | {note}" if note else ""
+            lines.append(f"- {req.guid} | {status} | {name or '-'} | {rel or '-'}{note_text}")
+        lines.append("")
+    if report.game_duplicates or report.repo_duplicates or report.game_bad_files or report.repo_bad_files or report.warnings:
+        lines.append("扫描提示：")
+        if report.game_duplicates:
+            lines.append(f"- 游戏 Mods 重复 GUID：{len(report.game_duplicates)}")
+        if report.repo_duplicates:
+            lines.append(f"- Mod 仓库重复 GUID：{len(report.repo_duplicates)}")
+        if report.game_bad_files:
+            lines.append(f"- 游戏 Mods 无法读取 manifest：{len(report.game_bad_files)}")
+        if report.repo_bad_files:
+            lines.append(f"- Mod 仓库无法读取 manifest：{len(report.repo_bad_files)}")
+        for warning in report.warnings:
+            lines.append(f"- {warning}")
+    return "\n".join(lines)
+
+
+def build_share_package(
+    card_path: str | Path,
+    output_path: str | Path,
+    game_mods_path: str | Path,
+    repository_path: str | Path = "",
+    *,
+    game: str = "kk",
+    include_installed: bool = True,
+    include_repository: bool = True,
+    exclude_guid_baseline: bool = False,
+    guid_baseline_path: str | Path = "",
+    package_layout: str = "grouped",
+    output_as_folder: bool = False,
+    card_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> SharePackageResult:
+    card = Path(card_path)
+    if not card.is_file():
+        raise FileNotFoundError(f"卡片不存在：{card}")
+    output = Path(output_path)
+    package_layout = "centralized" if package_layout == "centralized" else "grouped"
+    if output_as_folder:
+        output = output.with_suffix("") if output.suffix.lower() == ".zip" else output
+    elif output.suffix.lower() != ".zip":
+        output = output.with_suffix(".zip")
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    _emit_progress(progress_callback, 0, 3, "正在准备分享包...")
+    baseline = load_guid_baseline(guid_baseline_path) if exclude_guid_baseline and str(guid_baseline_path or "").strip() else None
+    _emit_progress(progress_callback, 1, 3, f"正在分析卡片：{card.name}")
+    dep_report = analyze_card_mod_dependencies(
+        card,
+        game_mods_path if include_installed else "",
+        repository_path if include_repository else "",
+        game=game,
+        collect_plugin_records=False,
+    )
+    baseline_hits: list[tuple[ModRequirement, GuidBaselineHit]] = []
+    report_text = dependency_report_text(dep_report)
+    package = SharePackageResult(
+        package_path=str(output),
+        card_path=str(card),
+        game=game,
+        report_text=report_text,
+    )
+
+    used: set[str] = set()
+    meta = _card_metadata_lookup(card_metadata, card)
+    manifest = {
+        "format": "OnionProtocol Koi Share Package",
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "game": game,
+        "card_file": card.name,
+        "include_installed": include_installed,
+        "include_repository": include_repository,
+        "exclude_guid_baseline": bool(baseline),
+        "guid_baseline": {
+            "name": baseline.name,
+            "version": baseline.version,
+            "path": baseline.path,
+            "total_guids": baseline.total_guids,
+            "total_aliases": baseline.total_aliases,
+        } if baseline else None,
+        "required_guids": [req.guid for req in dep_report.required],
+        "missing_guids": [],
+        "excluded_g_pack_guids": [],
+        "mods": [],
+    }
+
+    with _ShareOutputWriter(output, as_folder=output_as_folder) as zf:
+        _emit_progress(progress_callback, 2, 3, f"正在写入分享包：{card.name}")
+        card_folder = _unique_arcname(_safe_name(card.stem), used)
+        card_arc = _unique_arcname(f"cards/{card.name}" if package_layout == "centralized" else f"{card_folder}/card/{card.name}", used)
+        zf.write_file(card, card_arc)
+        manifest["card_folder"] = card_folder
+        manifest["card_archive_path"] = card_arc
+        share_info = {
+            "schema": "onion.share_info.v1",
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+            "layout": package_layout,
+            "cards": [{
+                "file_name": card.name,
+                "archive_path": card_arc,
+                "folder": card_folder,
+                "game": str(meta.get("game") or game or ""),
+                "gender": str(meta.get("gender") or ""),
+            }],
+        }
+        for req in dep_report.required:
+            hit = baseline.lookup(req.guid) if baseline else None
+            if hit is not None:
+                baseline_hits.append((req, hit))
+                package.excluded_baseline_guids.append(req.guid)
+                manifest["excluded_g_pack_guids"].append(req.guid)
+                manifest["mods"].append(_baseline_hit_manifest(req, hit))
+                continue
+            src, source_label = _zipmod_path_for_req(req, dep_report, include_installed, include_repository)
+            if src is None or not src.is_file():
+                package.missing_guids.append(req.guid)
+                manifest["missing_guids"].append(req.guid)
+                manifest["mods"].append({"guid": req.guid, "status": "missing"})
+                continue
+            arc = _unique_arcname(f"mods/{src.name}" if package_layout == "centralized" else f"{card_folder}/mods/{src.name}", used)
+            try:
+                zf.write_file(src, arc)
+                package.included_mods.append(str(src))
+                resolution = dep_report.resolution_for(req.guid)
+                info = lookup_zipmod_info(dep_report.game_index, req.guid)[0] or lookup_zipmod_info(dep_report.repo_index, req.guid)[0]
+                manifest["mods"].append({
+                    "guid": req.guid,
+                    "source": source_label,
+                    "archive_path": arc,
+                    "file_name": src.name,
+                    "name": getattr(info, "name", "") if info else "",
+                    "version": getattr(info, "version", "") if info else "",
+                    "relative_path": getattr(info, "relative_path", "") if info else "",
+                    "matched_guid": getattr(resolution, "matched_guid", "") if resolution else "",
+                    "primary_guid": getattr(resolution, "primary_guid", "") if resolution else "",
+                    "match_method": getattr(resolution, "match_method", "") if resolution else "",
+                })
+            except Exception as exc:
+                package.skipped_mods.append(f"{src} | {exc}")
+                manifest["mods"].append({"guid": req.guid, "status": "copy_failed", "error": str(exc)})
+        if baseline_hits:
+            report_text = f"{report_text}{_baseline_report_text(baseline, baseline_hits)}"
+            package.report_text = report_text
+        zf.write_text(
+            "onion_share_info.json",
+            json.dumps(share_info, ensure_ascii=False, indent=2),
+        )
+        zf.write_text(
+            "README.txt",
+            _share_readme_text_for_output(
+                baseline=baseline,
+                package_layout=package_layout,
+                output_as_folder=output_as_folder,
+                card_count=1,
+                included_mod_count=len(package.included_mods),
+                excluded_count=len(package.excluded_baseline_guids),
+                missing_count=len(package.missing_guids),
+            ),
+        )
+    _emit_progress(progress_callback, 3, 3, "分享包生成完成")
+    return package
+
+
+
+def build_multi_card_share_package(
+    card_paths: Iterable[str | Path],
+    output_path: str | Path,
+    game_mods_paths: Mapping[str, str | Path] | None = None,
+    repository_path: str | Path = "",
+    *,
+    card_games: Mapping[str, str] | None = None,
+    include_installed: bool = True,
+    include_repository: bool = True,
+    exclude_guid_baseline: bool = False,
+    guid_baseline_path: str | Path = "",
+    package_layout: str = "grouped",
+    output_as_folder: bool = False,
+    card_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> SharePackageResult:
+    cards: list[Path] = []
+    seen_cards: set[str] = set()
+    for raw in card_paths or []:
+        card = Path(raw)
+        key = _file_match_key(card)
+        if not card.is_file():
+            raise FileNotFoundError(f"卡片不存在：{card}")
+        if key in seen_cards:
+            continue
+        seen_cards.add(key)
+        cards.append(card)
+    if not cards:
+        raise ValueError("分享队列为空。")
+
+    output = Path(output_path)
+    package_layout = "centralized" if package_layout == "centralized" else "grouped"
+    if output_as_folder:
+        output = output.with_suffix("") if output.suffix.lower() == ".zip" else output
+    elif output.suffix.lower() != ".zip":
+        output = output.with_suffix(".zip")
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    game_mods_paths = game_mods_paths or {}
+    card_games = card_games or {}
+    total_progress = max(len(cards), 1) + 2
+    _emit_progress(progress_callback, 0, total_progress, "正在准备分享包...")
+    baseline = load_guid_baseline(guid_baseline_path) if exclude_guid_baseline and str(guid_baseline_path or "").strip() else None
+
+    package = SharePackageResult(
+        package_path=str(output),
+        card_path=str(cards[0]) if len(cards) == 1 else f"{len(cards)} 张卡片",
+        card_paths=[str(card) for card in cards],
+        game="mixed" if len({str(card_games.get(str(card), card_games.get(_file_match_key(card), "kk"))).lower() for card in cards}) > 1 else str(card_games.get(str(cards[0]), card_games.get(_file_match_key(cards[0]), "kk"))).lower(),
+    )
+
+    used_archive_names: set[str] = set()
+    written_mods: dict[str, dict[str, object]] = {}
+    missing_seen: set[str] = set()
+    excluded_seen: set[str] = set()
+    skipped_seen: set[str] = set()
+    card_entries: list[dict[str, object]] = []
+    per_card_reports: list[tuple[str, str]] = []
+    share_info_cards: list[dict[str, object]] = []
+
+    manifest: dict[str, object] = {
+        "format": "OnionProtocol Koi Multi-Card Share Package",
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "include_installed": include_installed,
+        "include_repository": include_repository,
+        "exclude_guid_baseline": bool(baseline),
+        "guid_baseline": {
+            "name": baseline.name,
+            "version": baseline.version,
+            "path": baseline.path,
+            "total_guids": baseline.total_guids,
+            "total_aliases": baseline.total_aliases,
+        } if baseline else None,
+        "repository_path": str(repository_path or ""),
+        "cards": card_entries,
+        "mods": [],
+        "excluded_g_pack_guids": [],
+    }
+
+    with _ShareOutputWriter(output, as_folder=output_as_folder) as zf:
+        _emit_progress(progress_callback, 1, total_progress, "正在加载 Mod 索引...")
+        game_scan_cache = {}
+        repo_scan = None
+        if include_installed:
+            games_to_index = {
+                str(card_games.get(str(card), card_games.get(_file_match_key(card), "kk")) or "kk").lower()
+                for card in cards
+            }
+            for game in sorted(g for g in games_to_index if g in {"kk", "kks"}):
+                game_mods = str(game_mods_paths.get(game, "") or "")
+                game_scan_cache[game] = _scan_with_global_index(game_mods, f"{game}_mods") if game_mods else None
+        if include_repository and repository_path and str(repository_path).strip():
+            repo_scan = _scan_with_global_index(repository_path, "mod_repository")
+
+        for index, card in enumerate(cards, 1):
+            _emit_progress(progress_callback, index + 1, total_progress, f"正在处理：{index}/{len(cards)}\n{card.name}")
+            card_key = _file_match_key(card)
+            game = str(card_games.get(str(card), card_games.get(card_key, "kk")) or "kk").lower()
+            if game not in {"kk", "kks"}:
+                game = "kk"
+            game_mods = str(game_mods_paths.get(game, "") or "") if include_installed else ""
+            card_folder = _unique_arcname(_safe_name(card.stem), used_archive_names)
+            card_arc = _unique_arcname(f"cards/{card.name}" if package_layout == "centralized" else f"{card_folder}/card/{card.name}", used_archive_names)
+            zf.write_file(card, card_arc)
+            meta = _card_metadata_lookup(card_metadata, card)
+            share_info_cards.append({
+                "file_name": card.name,
+                "archive_path": card_arc,
+                "folder": card_folder,
+                "game": str(meta.get("game") or game or ""),
+                "gender": str(meta.get("gender") or ""),
+                "file_type": str(meta.get("file_type") or ""),
+            })
+            per_card_written_mods: dict[str, dict[str, object]] = {}
+
+            dep_report = analyze_card_mod_dependencies(
+                card,
+                game_mods,
+                repository_path if include_repository else "",
+                game=game,
+                game_scan=game_scan_cache.get(game),
+                repo_scan=repo_scan,
+                collect_plugin_records=False,
+            )
+            baseline_hits: list[tuple[ModRequirement, GuidBaselineHit]] = []
+            report_text = dependency_report_text(dep_report)
+
+            card_entry: dict[str, object] = {
+                "file_name": card.name,
+                "source_path": str(card),
+                "folder": card_folder,
+                "archive_path": card_arc,
+                "game": game,
+                "required_guids": [req.guid for req in dep_report.required],
+                "missing_guids": [],
+                "excluded_g_pack_guids": [],
+                "mods": [],
+            }
+            card_entries.append(card_entry)
+
+            for req in dep_report.required:
+                guid = str(getattr(req, "guid", "") or "").strip().lower()
+                hit = baseline.lookup(req.guid) if baseline else None
+                if hit is not None:
+                    baseline_hits.append((req, hit))
+                    card_entry["mods"].append(_baseline_hit_manifest(req, hit))
+                    card_entry["excluded_g_pack_guids"].append(req.guid)
+                    if guid and guid not in excluded_seen:
+                        excluded_seen.add(guid)
+                        package.excluded_baseline_guids.append(guid)
+                    continue
+                src, source_label = _zipmod_path_for_req(req, dep_report, include_installed, include_repository)
+                resolution = dep_report.resolution_for(req.guid)
+                if src is None or not src.is_file():
+                    if guid and guid not in missing_seen:
+                        missing_seen.add(guid)
+                        package.missing_guids.append(guid)
+                    card_entry["missing_guids"].append(req.guid)
+                    card_entry["mods"].append({"guid": req.guid, "status": "missing"})
+                    continue
+
+                mod_key = _file_match_key(src)
+                dedupe_mods = written_mods if package_layout == "centralized" else per_card_written_mods
+                if mod_key in dedupe_mods:
+                    mod_entry = dedupe_mods[mod_key]
+                    arc = str(mod_entry.get("archive_path", ""))
+                    if req.guid not in mod_entry.setdefault("guids", []):
+                        mod_entry["guids"].append(req.guid)
+                    mod_entry.setdefault("used_by", []).append(card.name)
+                    card_entry["mods"].append({
+                        "guid": req.guid,
+                        "status": "included_deduped",
+                        "archive_path": arc,
+                        "source": source_label,
+                        "matched_guid": getattr(resolution, "matched_guid", "") if resolution else "",
+                        "primary_guid": getattr(resolution, "primary_guid", "") if resolution else "",
+                        "match_method": getattr(resolution, "match_method", "") if resolution else "",
+                    })
+                    continue
+
+                arc = _unique_arcname(f"mods/{src.name}" if package_layout == "centralized" else f"{card_folder}/mods/{src.name}", used_archive_names)
+                try:
+                    zf.write_file(src, arc)
+                    package.included_mods.append(str(src))
+                    info = lookup_zipmod_info(dep_report.game_index, req.guid)[0] or lookup_zipmod_info(dep_report.repo_index, req.guid)[0]
+                    mod_entry = {
+                        "file_name": src.name,
+                        "source_path": str(src),
+                        "archive_path": arc,
+                        "source": source_label,
+                        "guids": [req.guid],
+                        "used_by": [card.name],
+                        "name": getattr(info, "name", "") if info else "",
+                        "version": getattr(info, "version", "") if info else "",
+                        "relative_path": getattr(info, "relative_path", "") if info else "",
+                    }
+                    dedupe_mods[mod_key] = mod_entry
+                    if package_layout != "centralized":
+                        written_mods[f"{card_folder}|{mod_key}"] = mod_entry
+                    card_entry["mods"].append({
+                        "guid": req.guid,
+                        "status": "included",
+                        "archive_path": arc,
+                        "source": source_label,
+                        "matched_guid": getattr(resolution, "matched_guid", "") if resolution else "",
+                        "primary_guid": getattr(resolution, "primary_guid", "") if resolution else "",
+                        "match_method": getattr(resolution, "match_method", "") if resolution else "",
+                    })
+                except Exception as exc:
+                    err = f"{src} | {exc}"
+                    if err not in skipped_seen:
+                        skipped_seen.add(err)
+                        package.skipped_mods.append(err)
+                    card_entry["mods"].append({"guid": req.guid, "status": "copy_failed", "error": str(exc)})
+
+            if baseline_hits:
+                report_text = f"{report_text}{_baseline_report_text(baseline, baseline_hits)}"
+            per_card_reports.append((card.name, report_text))
+
+        manifest["mods"] = list(written_mods.values())
+        manifest["excluded_g_pack_guids"] = list(package.excluded_baseline_guids)
+        aggregate_lines = [
+            "OnionProtocol 卡片+Mod 分享包报告",
+            "=" * 48,
+            f"卡片数量：{len(cards)}",
+            f"已包含 zipmod：{len(package.included_mods)}",
+            f"未找到 GUID：{len(package.missing_guids)}",
+            f"复制失败：{len(package.skipped_mods)}",
+            "",
+            "说明：分享包只复制队列卡片实际依赖且本地可找到的 zipmod；多个卡片共用同一 zipmod 时只打包一份。",
+            "",
+        ]
+        if len(aggregate_lines) > 7:
+            aggregate_lines[7] = (
+                "说明：分享包使用集中分类结构，cards/ 放卡片，mods/ 放 zipmod。"
+                if package_layout == "centralized"
+                else "说明：分享包按卡片名创建文件夹；每个卡片文件夹内包含 card/ 和 mods/。"
+            )
+        aggregate_lines.insert(5, f"G大整合已排除：{len(package.excluded_baseline_guids)}")
+        if baseline:
+            aggregate_lines.extend([
+                f"G大整合基准：{baseline.name}{(' ' + baseline.version) if baseline.version else ''}",
+                f"G大整合 JSON：{baseline.path}",
+                "",
+            ])
+        for name, text in per_card_reports:
+            aggregate_lines.append(f"--- {name} ---")
+            aggregate_lines.append(text)
+            aggregate_lines.append("")
+        package.report_text = "\n".join(aggregate_lines).rstrip()
+        zf.write_text(
+            "onion_share_info.json",
+            json.dumps(
+                {
+                    "schema": "onion.share_info.v1",
+                    "created_at": datetime.now().isoformat(timespec="seconds"),
+                    "layout": package_layout,
+                    "cards": share_info_cards,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+        )
+        zf.write_text(
+            "README.txt",
+            _share_readme_text_for_output(
+                baseline=baseline,
+                package_layout=package_layout,
+                output_as_folder=output_as_folder,
+                card_count=len(cards),
+                included_mod_count=len(package.included_mods),
+                excluded_count=len(package.excluded_baseline_guids),
+                missing_count=len(package.missing_guids),
+            ),
+        )
+    _emit_progress(progress_callback, total_progress, total_progress, "分享包生成完成")
+    return package
+
+def share_package_summary(result: SharePackageResult) -> str:
+    lines = [
+        "卡片分享包已生成",
+        "=" * 42,
+        f"输出：{result.package_path}",
+        f"卡片：{len(result.card_paths) if result.card_paths else 1} 张" if result.card_paths else f"卡片：{result.card_path}",
+        f"目标游戏：{result.game.upper()}",
+        f"已包含 zipmod：{len(result.included_mods)}",
+        f"未找到 GUID：{len(result.missing_guids)}",
+        f"复制失败：{len(result.skipped_mods)}",
+    ]
+    lines.insert(6, f"G大整合已排除：{len(result.excluded_baseline_guids)}")
+    if result.missing_guids:
+        lines.append("")
+        lines.append("未找到 GUID：")
+        lines.extend(f"- {guid}" for guid in result.missing_guids[:80])
+    if result.skipped_mods:
+        lines.append("")
+        lines.append("复制失败：")
+        lines.extend(f"- {item}" for item in result.skipped_mods[:30])
+    return "\n".join(lines)

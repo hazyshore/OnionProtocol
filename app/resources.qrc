@@ -1,0 +1,22 @@
+<RCC>
+  <qresource prefix="/">
+    <file alias="icon.ico">../icon.ico</file>
+    <file alias="icons/cancel.svg">../icons/cancel.svg</file>
+    <file alias="icons/clean-log.svg">../icons/clean-log.svg</file>
+    <file alias="icons/Folder-Close.svg">../icons/Folder-Close.svg</file>
+    <file alias="icons/Folder-Open.svg">../icons/Folder-Open.svg</file>
+    <file alias="icons/koi.svg">../icons/koi.svg</file>
+    <file alias="icons/line.svg">../icons/line.svg</file>
+    <file alias="icons/log.svg">../icons/log.svg</file>
+    <file alias="icons/pack.svg">../icons/pack.svg</file>
+    <file alias="icons/package-closed.svg">../icons/package-closed.svg</file>
+    <file alias="icons/package-open.svg">../icons/package-open.svg</file>
+    <file alias="icons/rightLeft.svg">../icons/rightLeft.svg</file>
+    <file alias="icons/settings.svg">../icons/settings.svg</file>
+    <file alias="icons/tag_x.svg">../icons/tag_x.svg</file>
+    <file alias="icons/unpack.svg">../icons/unpack.svg</file>
+    <file alias="icons/X.svg">../icons/X.svg</file>
+    <file alias="icons/zhankai.svg">../icons/zhankai.svg</file>
+    <file alias="icons/zuidahua.svg">../icons/zuidahua.svg</file>
+  </qresource>
+</RCC>

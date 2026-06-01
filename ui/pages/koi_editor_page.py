@@ -1,0 +1,1294 @@
+from pathlib import Path
+
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QBrush, QColor, QImage, QImageReader, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QComboBox,
+    QMessageBox,
+    QPushButton,
+    QInputDialog,
+    QSpinBox,
+    QSplitter,
+    QSlider,
+    QTabWidget,
+    QAbstractSpinBox,
+    QTextEdit,
+    QFrame,
+    QVBoxLayout,
+    QSizePolicy,
+    QWidget,
+)
+
+
+_COMPACT_FIELD_HEIGHT = 26
+_COMPACT_ROW_HEIGHT = 26
+_COMPACT_FORM_SPACING = 8
+_PREVIEW_FRAME_WIDTH = 140
+_PREVIEW_FRAME_HEIGHT = 195
+_PREVIEW_LABEL_WIDTH = _PREVIEW_FRAME_WIDTH - 2
+_PREVIEW_LABEL_HEIGHT = _PREVIEW_FRAME_HEIGHT - 2
+_EDITOR_ACTION_BUTTON_HEIGHT = 28
+_EDITOR_ACTION_BUTTON_WIDTHS = (70, 94, 120, 70)
+_FIELDS_CARD_HEIGHT = 430
+_REPORT_MIN_HEIGHT = 44
+_LEFT_EDITOR_MIN_WIDTH = 410
+_LEFT_EDITOR_MAX_WIDTH = 520
+
+
+from core.koi_loader.personality import coerce_personality_id, game_label, personality_display, personality_options
+
+from core.koi_tools import (
+    KoiCharacterData,
+    convert_character_card_game,
+    diff_to_text,
+    find_card_backups,
+    restore_backup_to_target,
+    export_character_inspection_json,
+    load_character_edit_info,
+    parse_character_card_ids,
+    preview_low_risk_diff,
+    save_low_risk_character_fields,
+)
+from ui.pages.koi_card_manage_preview import _fit_manage_preview_pixmap
+
+
+def _path_line(placeholder: str = "") -> QLineEdit:
+    line = QLineEdit()
+    line.setObjectName("PathLineEdit")
+    line.setReadOnly(True)
+    line.setPlaceholderText(placeholder)
+    return line
+
+
+def _edit_line(placeholder: str = "") -> QLineEdit:
+    line = QLineEdit()
+    line.setObjectName("PathLineEdit")
+    line.setPlaceholderText(placeholder)
+    line.setClearButtonEnabled(True)
+    line.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    line.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    return line
+
+
+def _readonly_line(placeholder: str = "") -> QLineEdit:
+    line = QLineEdit()
+    line.setObjectName("PathLineEdit")
+    line.setReadOnly(True)
+    line.setPlaceholderText(placeholder)
+    line.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    line.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    return line
+
+
+
+def _personality_combo() -> QComboBox:
+    combo = QComboBox()
+    combo.setObjectName("PathLineEdit")
+    combo.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    combo.setToolTip("性格名称来自 KKManager 1.10 映射；会根据卡片 Header 自动区分 KK / KKS，实际写回 personality 整数 ID。")
+    return combo
+
+
+def _populate_personality_combo(combo: QComboBox, *, header: str = "", current_id=None):
+    current_id = coerce_personality_id(current_id)
+    combo.blockSignals(True)
+    combo.clear()
+    combo.addItem("不修改 / 保持原值", None)
+    seen = set()
+    for option in personality_options(header=header, include_story_only=True):
+        combo.addItem(option.display, option.id)
+        seen.add(option.id)
+    if current_id is not None and current_id not in seen:
+        combo.addItem(personality_display(current_id, header=header) or f"{current_id} - Unknown", current_id)
+    if current_id is None:
+        combo.setCurrentIndex(0)
+    else:
+        for index in range(combo.count()):
+            if combo.itemData(index) == current_id:
+                combo.setCurrentIndex(index)
+                break
+    combo.blockSignals(False)
+
+def _birth_spin(max_value: int) -> QSpinBox:
+    spin = QSpinBox()
+    spin.setObjectName("ValueSpinBox")
+    spin.setRange(0, max_value)
+    spin.setSpecialValueText("未设置")
+    spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus)
+    spin.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    spin.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    return spin
+
+
+def _add_field(grid: QGridLayout, row: int, label_text: str, widget):
+    label = QLabel(label_text)
+    label.setObjectName("FormLabel")
+    label.setMinimumWidth(42)
+    label.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    grid.addWidget(label, row, 0, Qt.AlignmentFlag.AlignVCenter)
+    grid.addWidget(widget, row, 1, Qt.AlignmentFlag.AlignVCenter)
+
+
+def _mark_no_auto_scale_tree(widget: QWidget):
+    """让指定区域不参与全局窗口缩放，避免上方固定区域被压扁或撑开。"""
+    def mark_layout(layout):
+        if layout is None:
+            return
+        layout.setProperty("_no_auto_scale", True)
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            if item is None:
+                continue
+            mark_layout(item.layout())
+            child_widget = item.widget()
+            if child_widget is not None:
+                child_widget.setProperty("_no_auto_scale", True)
+                mark_layout(child_widget.layout())
+
+    if widget is None:
+        return
+    widget.setProperty("_no_auto_scale", True)
+    mark_layout(widget.layout())
+    for child in widget.findChildren(QWidget):
+        child.setProperty("_no_auto_scale", True)
+        mark_layout(child.layout())
+
+
+def _dropped_png_path(event) -> str:
+    mime = event.mimeData()
+    if mime is None or not mime.hasUrls():
+        return ""
+    for url in mime.urls():
+        if not url.isLocalFile():
+            continue
+        path = url.toLocalFile()
+        if path and Path(path).suffix.lower() == ".png":
+            return path
+    return ""
+
+
+def _image_draw_rect(image: QImage, bounds) -> QRectF:
+    if image.isNull() or bounds.width() <= 0 or bounds.height() <= 0:
+        return QRectF()
+    scale = min(bounds.width() / image.width(), bounds.height() / image.height())
+    width = image.width() * scale
+    height = image.height() * scale
+    return QRectF(
+        bounds.x() + (bounds.width() - width) / 2,
+        bounds.y() + (bounds.height() - height) / 2,
+        width,
+        height,
+    )
+
+
+def _largest_crop_rect(image: QImage, aspect: float) -> QRectF:
+    if image.isNull():
+        return QRectF()
+    width = float(image.width())
+    height = width / aspect
+    if height > image.height():
+        height = float(image.height())
+        width = height * aspect
+    x = (image.width() - width) / 2
+    y = (image.height() - height) / 2
+    return QRectF(x, y, width, height)
+
+
+class _KoiPreviewCropWidget(QWidget):
+    def __init__(self, image: QImage, aspect: float, parent=None):
+        super().__init__(parent)
+        self.image = image
+        self.aspect = aspect
+        self.crop_rect = _largest_crop_rect(image, aspect)
+        self._drag_offset = QPointF()
+        self._dragging = False
+        self.setMinimumSize(360, 430)
+        self.setMouseTracking(True)
+
+    def sizeHint(self):
+        return QSize(420, 500)
+
+    def set_crop_scale(self, value: int):
+        base = _largest_crop_rect(self.image, self.aspect)
+        if base.isNull():
+            return
+        scale = max(25, min(100, int(value))) / 100.0
+        center = self.crop_rect.center() if not self.crop_rect.isNull() else base.center()
+        width = base.width() * scale
+        height = base.height() * scale
+        self.crop_rect = QRectF(center.x() - width / 2, center.y() - height / 2, width, height)
+        self._clamp_crop()
+        self.update()
+
+    def _draw_rect(self) -> QRectF:
+        return _image_draw_rect(self.image, self.rect().adjusted(10, 10, -10, -10))
+
+    def _screen_crop_rect(self) -> QRectF:
+        draw = self._draw_rect()
+        if draw.isNull() or self.image.isNull():
+            return QRectF()
+        sx = draw.width() / self.image.width()
+        sy = draw.height() / self.image.height()
+        return QRectF(
+            draw.x() + self.crop_rect.x() * sx,
+            draw.y() + self.crop_rect.y() * sy,
+            self.crop_rect.width() * sx,
+            self.crop_rect.height() * sy,
+        )
+
+    def _image_pos_from_widget(self, pos) -> QPointF:
+        draw = self._draw_rect()
+        if draw.isNull() or self.image.isNull():
+            return QPointF()
+        x = (pos.x() - draw.x()) * self.image.width() / draw.width()
+        y = (pos.y() - draw.y()) * self.image.height() / draw.height()
+        return QPointF(x, y)
+
+    def _clamp_crop(self):
+        if self.image.isNull() or self.crop_rect.isNull():
+            return
+        width = min(self.crop_rect.width(), self.image.width())
+        height = width / self.aspect
+        if height > self.image.height():
+            height = self.image.height()
+            width = height * self.aspect
+        x = min(max(self.crop_rect.x(), 0.0), max(0.0, self.image.width() - width))
+        y = min(max(self.crop_rect.y(), 0.0), max(0.0, self.image.height() - height))
+        self.crop_rect = QRectF(x, y, width, height)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._screen_crop_rect().contains(event.position()):
+            self._dragging = True
+            image_pos = self._image_pos_from_widget(event.position())
+            self._drag_offset = image_pos - self.crop_rect.topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._dragging:
+            image_pos = self._image_pos_from_widget(event.position())
+            self.crop_rect.moveTopLeft(image_pos - self._drag_offset)
+            self._clamp_crop()
+            self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._dragging:
+            self._dragging = False
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.fillRect(self.rect(), QColor("#1f2029"))
+        draw = self._draw_rect()
+        if draw.isNull():
+            return
+        painter.drawImage(draw, self.image)
+        crop = self._screen_crop_rect()
+        overlay = QColor(0, 0, 0, 115)
+        painter.fillRect(QRectF(draw.left(), draw.top(), draw.width(), crop.top() - draw.top()), overlay)
+        painter.fillRect(QRectF(draw.left(), crop.bottom(), draw.width(), draw.bottom() - crop.bottom()), overlay)
+        painter.fillRect(QRectF(draw.left(), crop.top(), crop.left() - draw.left(), crop.height()), overlay)
+        painter.fillRect(QRectF(crop.right(), crop.top(), draw.right() - crop.right(), crop.height()), overlay)
+        painter.setPen(QPen(QColor("#ff79c6"), 2))
+        painter.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+        painter.drawRoundedRect(crop, 5, 5)
+        painter.setPen(QPen(QColor(255, 255, 255, 155), 1))
+        for i in (1, 2):
+            x = crop.left() + crop.width() * i / 3
+            y = crop.top() + crop.height() * i / 3
+            painter.drawLine(int(x), int(crop.top()), int(x), int(crop.bottom()))
+            painter.drawLine(int(crop.left()), int(y), int(crop.right()), int(y))
+
+    def cropped_image(self, target_size: QSize) -> QImage:
+        rect = self.crop_rect.toAlignedRect().intersected(self.image.rect())
+        cropped = self.image.copy(rect)
+        if cropped.isNull():
+            return QImage()
+        return cropped.scaled(
+            target_size,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+
+
+class KoiPreviewCropDialog(QDialog):
+    def __init__(self, image_path: str, target_size: QSize, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("更换角色卡预览图")
+        self.target_size = target_size
+        reader = QImageReader(image_path)
+        reader.setAutoTransform(True)
+        image = reader.read()
+        if image.isNull():
+            raise ValueError("无法读取选择的图片。")
+        self.source_image = image.convertToFormat(QImage.Format.Format_ARGB32)
+        aspect = target_size.width() / max(1, target_size.height())
+
+        layout = QVBoxLayout(self)
+        hint = QLabel(f"裁剪模板：{target_size.width()} x {target_size.height()}。拖动粉色框选择区域，滑条调整裁剪范围。")
+        hint.setObjectName("ToolHintLabel")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.crop_widget = _KoiPreviewCropWidget(self.source_image, aspect, self)
+        layout.addWidget(self.crop_widget, 1)
+
+        slider_row = QHBoxLayout()
+        slider_label = QLabel("裁剪范围")
+        slider_label.setObjectName("FormLabel")
+        self.scale_slider = QSlider(Qt.Orientation.Horizontal)
+        self.scale_slider.setRange(25, 100)
+        self.scale_slider.setValue(100)
+        self.scale_slider.valueChanged.connect(self.crop_widget.set_crop_scale)
+        slider_row.addWidget(slider_label)
+        slider_row.addWidget(self.scale_slider, 1)
+        layout.addLayout(slider_row)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.resize(520, 650)
+
+    def output_image(self) -> QImage:
+        return self.crop_widget.cropped_image(self.target_size)
+
+
+class _KoiEditorDropFilter(QObject):
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+
+    def eventFilter(self, watched, event):
+        event_type = event.type()
+        if event_type in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
+            if _dropped_png_path(event):
+                event.acceptProposedAction()
+                return True
+        elif event_type == QEvent.Type.Drop:
+            path = _dropped_png_path(event)
+            if path:
+                self.window.koi_editor_path_line.setText(path)
+                load_edit_card(self.window)
+                event.acceptProposedAction()
+                return True
+        return False
+
+
+def _install_editor_drop_support(self):
+    drop_filter = _KoiEditorDropFilter(self)
+    self.koi_editor_drop_filter = drop_filter
+    for widget in [self.tab_koi_editor, *self.tab_koi_editor.findChildren(QWidget)]:
+        widget.setAcceptDrops(True)
+        widget.installEventFilter(drop_filter)
+
+
+def _set_editor_text_tab(self, widget_name: str, text: str):
+    widget = getattr(self, widget_name, None)
+    if widget is None:
+        self.koi_editor_report.setPlainText(text)
+        return
+    widget.setPlainText(text)
+    tabs = getattr(self, "koi_editor_tabs", None)
+    if tabs is not None:
+        tabs.setCurrentWidget(widget)
+
+
+def _set_editor_report_text(self, text: str):
+    self.koi_editor_report.setPlainText(text)
+    tabs = getattr(self, "koi_editor_tabs", None)
+    if tabs is not None:
+        tabs.setCurrentWidget(self.koi_editor_report)
+
+
+def _append_editor_report_text(self, text: str):
+    self.koi_editor_report.append(text)
+    tabs = getattr(self, "koi_editor_tabs", None)
+    if tabs is not None:
+        tabs.setCurrentWidget(self.koi_editor_report)
+
+
+def _format_float_values(values: list[float], *, columns: int = 4) -> list[str]:
+    if not values:
+        return ["未解析到 shapeValueFace。"]
+    lines: list[str] = []
+    for start in range(0, len(values), columns):
+        parts = []
+        for index, value in enumerate(values[start : start + columns], start):
+            parts.append(f"{index:02d}: {float(value):.4f}")
+        lines.append("    ".join(parts))
+    return lines
+
+
+def _parsed_card_detail_text(path: str) -> str:
+    try:
+        parsed = parse_character_card_ids(path)
+    except Exception as exc:
+        return f"卡片扩展解析失败：{exc}"
+    lines = [
+        "卡片详情",
+        f"路径：{parsed.source_path}",
+        f"游戏倾向：{parsed.profile_title}",
+        f"Header：{parsed.header}",
+        f"版本：{parsed.version}",
+        f"ProductNo：{parsed.product_no}",
+        "",
+        "Custom",
+        f"- Custom chunks：{parsed.custom.chunk_count}",
+        f"- Head ID：{parsed.custom.face_style.head_id}",
+        f"- Hair IDs：{parsed.custom.hair.part_ids or '未解析'}",
+        "",
+        "Coordinate",
+        f"- 坐标套数：{len(parsed.coordinate.sets)}",
+    ]
+    for coord in parsed.coordinate.sets[:8]:
+        lines.extend(
+            [
+                f"  [{coord.index}] clothes={coord.clothes_part_ids or '无'}",
+                f"      sub={coord.sub_part_ids or '无'}",
+                f"      accessories={coord.accessory_ids or '无'}",
+            ]
+        )
+    warnings = list(parsed.warnings) + list(parsed.custom.warnings) + list(parsed.coordinate.warnings)
+    if warnings:
+        lines.extend(["", "警告："])
+        lines.extend(f"- {item}" for item in warnings)
+    return "\n".join(lines)
+
+
+def _face_shape_text(path: str) -> str:
+    try:
+        parsed = parse_character_card_ids(path)
+    except Exception as exc:
+        return f"捏脸数据解析失败：{exc}"
+    face = parsed.custom.face_style
+    lines = [
+        "捏脸 / 脸部数据",
+        f"Face version：{face.version or '未知'}",
+        f"Head ID：{face.head_id}",
+        f"Eyebrow ID：{face.eyebrow_id}",
+        f"Pupil IDs：{face.pupil_ids or '未解析'}",
+        f"Eyeline：{face.eyeline_up_id} / {face.eyeline_down_id}",
+        f"Skin ID：{face.skin_id}",
+        f"Detail ID / power：{face.detail_id} / {face.detail_power:.4f}",
+        f"Mole ID：{face.mole_id}",
+        f"Base makeup：eyeshadow={face.base_makeup.eyeshadow_id}, cheek={face.base_makeup.cheek_id}, lip={face.base_makeup.lip_id}",
+        "",
+        f"shapeValueFace 数量：{len(face.shape_value_face)}",
+        "说明：当前已能读取原始捏脸数值，但索引对应的中文滑条名还没有完整映射，暂不开放写回。",
+        "",
+    ]
+    lines.extend(_format_float_values(face.shape_value_face))
+    hints = face.texture_hints()
+    if hints:
+        lines.extend(["", "脸部贴图线索："])
+        for key, values in hints.items():
+            lines.append(f"- {key}: {', '.join(values[:12])}")
+    if face.warnings:
+        lines.extend(["", "警告："])
+        lines.extend(f"- {item}" for item in face.warnings)
+    return "\n".join(lines)
+
+
+def _update_card_preview(self, path: str = ""):
+    label = getattr(self, "koi_editor_preview_label", None)
+    if label is None:
+        return
+    if not path or not Path(path).is_file():
+        label.setProperty("_preview_path", "")
+        label.setPixmap(QPixmap())
+        label.setText("角色卡预览")
+        return
+    target = QSize(max(10, label.width()), max(10, label.height()))
+    if target.width() <= 8 or target.height() <= 8:
+        target = QSize(_PREVIEW_LABEL_WIDTH, _PREVIEW_LABEL_HEIGHT)
+
+    pixmap = QPixmap()
+    try:
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        original_size = reader.size()
+        if original_size.isValid():
+            scaled_size = QSize(original_size)
+            scaled_size.scale(target, Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+            reader.setScaledSize(scaled_size)
+        image = reader.read()
+        if not image.isNull():
+            pixmap = QPixmap.fromImage(image)
+    except Exception:
+        pixmap = QPixmap()
+
+    if pixmap.isNull():
+        fallback = QPixmap(path)
+        if not fallback.isNull():
+            pixmap = fallback.scaled(
+                target,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.FastTransformation,
+            )
+
+    if pixmap.isNull():
+        label.setProperty("_preview_path", "")
+        label.setPixmap(QPixmap())
+        label.setText("无法读取预览")
+        return
+    label.setProperty("_preview_path", path)
+    label.setText("")
+    label.setPixmap(_fit_manage_preview_pixmap(pixmap, target))
+
+
+def setup_koi_editor_page(window):
+    self = window
+    layout = QVBoxLayout(self.tab_koi_editor)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(10)
+    layout.setProperty("_no_auto_scale", True)
+
+    self.koi_editor_path_line = _path_line("请选择 KK/KKS 人物卡 PNG")
+    self.koi_editor_path_line.setParent(self.tab_koi_editor)
+    self.koi_editor_path_line.hide()
+
+    group_fields, fields_layout = self.create_card("")
+    group_fields.setObjectName("KoiEditorFieldsCard")
+    main_splitter = QSplitter(Qt.Orientation.Horizontal)
+    main_splitter.setObjectName("KoiEditorSplitter")
+    main_splitter.setChildrenCollapsible(False)
+    main_splitter.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    # 基础字段放在左侧窄栏，右侧留给详情、JSON 和捏脸数据。
+    group_fields.setProperty("_no_auto_scale", True)
+    group_fields.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+    group_fields.setMinimumWidth(_LEFT_EDITOR_MIN_WIDTH)
+    group_fields.setMaximumWidth(_LEFT_EDITOR_MAX_WIDTH)
+    group_fields.setMinimumHeight(_FIELDS_CARD_HEIGHT)
+    fields_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+    fields_header = QHBoxLayout()
+    fields_header.setContentsMargins(0, 0, 0, 0)
+    fields_header.setSpacing(8)
+    title_label = QLabel("读写")
+    title_label.setObjectName("CardTitle")
+    fields_header.addWidget(title_label)
+    fields_header.addStretch(1)
+    btn_replace_preview = QPushButton("更换角色卡预览图")
+    btn_replace_preview.setObjectName("KoiEditorHeaderActionButton")
+    btn_replace_preview.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    btn_replace_preview.clicked.connect(lambda: replace_card_preview_image(self))
+    fields_header.addWidget(btn_replace_preview)
+    btn_clear_card = QPushButton("清除角色卡")
+    btn_clear_card.setObjectName("KoiEditorHeaderActionButton")
+    btn_clear_card.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    btn_clear_card.clicked.connect(lambda: clear_current_edit_card(self))
+    fields_header.addWidget(btn_clear_card)
+    fields_layout.addLayout(fields_header)
+
+    btn_save_as = QPushButton("另存为新卡")
+    btn_save_as.clicked.connect(lambda: save_edit_card_as(self))
+    btn_overwrite = QPushButton("覆盖原卡并备份")
+    btn_overwrite.clicked.connect(lambda: overwrite_edit_card(self))
+    btn_convert_game = QPushButton("转换为KK/KKS角色卡")
+    btn_convert_game.setToolTip("实验性兼容转换：覆盖原卡前会先备份，只修改卡片 KK/KKS 标记和 Parameter 版本。")
+    btn_convert_game.clicked.connect(lambda: convert_edit_card_game(self))
+    btn_clear = QPushButton("清空字段")
+    btn_clear.clicked.connect(lambda: clear_edit_fields(self))
+    action_buttons = (btn_save_as, btn_overwrite, btn_convert_game, btn_clear)
+    for button, width in zip(action_buttons, _EDITOR_ACTION_BUTTON_WIDTHS):
+        button.setObjectName("KoiEditorActionButton")
+        button.setFixedSize(width, _EDITOR_ACTION_BUTTON_HEIGHT)
+        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    action_grid = QGridLayout()
+    action_grid.setContentsMargins(0, 0, 0, 0)
+    action_grid.setHorizontalSpacing(4)
+    action_grid.setVerticalSpacing(0)
+    action_grid.addWidget(btn_save_as, 0, 0)
+    action_grid.addWidget(btn_overwrite, 0, 1)
+    action_grid.addWidget(btn_convert_game, 0, 2)
+    action_grid.addWidget(btn_clear, 0, 3)
+    action_widget = QWidget()
+    action_widget.setLayout(action_grid)
+    action_widget.setFixedWidth(sum(_EDITOR_ACTION_BUTTON_WIDTHS) + action_grid.horizontalSpacing() * 3)
+    action_widget.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    action_widget.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    form_widget = QWidget()
+    form_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    form_layout = QVBoxLayout(form_widget)
+    form_layout.setContentsMargins(0, 0, 0, 0)
+    form_layout.setSpacing(5)
+
+    top_row = QHBoxLayout()
+    top_row.setContentsMargins(0, 0, 0, 0)
+    top_row.setSpacing(14)
+
+    top_fields_widget = QWidget()
+    top_fields_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    grid = QGridLayout(top_fields_widget)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setHorizontalSpacing(8)
+    grid.setVerticalSpacing(_COMPACT_FORM_SPACING)
+    grid.setColumnMinimumWidth(0, 42)
+    grid.setColumnMinimumWidth(1, 184)
+    grid.setColumnStretch(0, 0)
+    grid.setColumnStretch(1, 1)
+    for row_index in range(6):
+        grid.setRowMinimumHeight(row_index, _COMPACT_ROW_HEIGHT)
+
+    self.koi_edit_lastname = _edit_line("姓 / lastname")
+    self.koi_edit_firstname = _edit_line("名 / firstname")
+    self.koi_edit_nickname = _edit_line("昵称 / nickname")
+    self.koi_edit_personality = _personality_combo()
+    _populate_personality_combo(self.koi_edit_personality)
+    self.koi_edit_fullname = _readonly_line("由 姓 + 名 自动生成，只读")
+    self.koi_edit_birth_month = _birth_spin(12)
+    self.koi_edit_birth_day = _birth_spin(31)
+    self.koi_edit_birth_month.setFixedWidth(120)
+    self.koi_edit_birth_day.setFixedWidth(120)
+    self.koi_edit_comment = _edit_line("只在原卡存在备注字段时写回")
+
+    birth_row = QHBoxLayout()
+    birth_row.setContentsMargins(0, 0, 0, 0)
+    birth_row.setSpacing(8)
+    month_label = QLabel("月")
+    month_label.setObjectName("FormLabel")
+    month_label.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    month_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    birth_row.addWidget(month_label)
+    birth_row.addWidget(self.koi_edit_birth_month)
+    birth_row.addStretch(1)
+    day_label = QLabel("日")
+    day_label.setObjectName("FormLabel")
+    day_label.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    day_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    birth_row.addWidget(day_label)
+    birth_row.addWidget(self.koi_edit_birth_day)
+    birth_row.addStretch(1)
+    birth_row.setStretch(2, 1)
+    birth_row.setStretch(5, 1)
+
+    birth_widget = QWidget()
+    birth_widget.setLayout(birth_row)
+    birth_widget.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    birth_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    preview_frame = QFrame()
+    preview_frame.setObjectName("KoiEditorPreviewFrame")
+    preview_frame.setProperty("_no_auto_scale", True)
+    preview_frame.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    preview_frame.setFixedSize(_PREVIEW_FRAME_WIDTH, _PREVIEW_FRAME_HEIGHT)
+    preview_frame.setMinimumSize(_PREVIEW_FRAME_WIDTH, _PREVIEW_FRAME_HEIGHT)
+    preview_frame.setMaximumSize(_PREVIEW_FRAME_WIDTH, _PREVIEW_FRAME_HEIGHT)
+    preview_layout = QVBoxLayout(preview_frame)
+    preview_layout.setContentsMargins(0, 0, 0, 0)
+    preview_layout.setSpacing(0)
+    self.koi_editor_preview_label = QLabel("角色卡预览")
+    self.koi_editor_preview_label.setObjectName("KoiEditorPreviewLabel")
+    self.koi_editor_preview_label.setProperty("koiEditorReadWritePreview", True)
+    self.koi_editor_preview_label.setProperty("_no_auto_scale", True)
+    self.koi_editor_preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    self.koi_editor_preview_label.setMinimumSize(_PREVIEW_LABEL_WIDTH, _PREVIEW_LABEL_HEIGHT)
+    self.koi_editor_preview_label.setMaximumSize(_PREVIEW_LABEL_WIDTH, _PREVIEW_LABEL_HEIGHT)
+    self.koi_editor_preview_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    preview_layout.addWidget(self.koi_editor_preview_label, 1)
+
+    _add_field(grid, 0, "姓", self.koi_edit_lastname)
+    _add_field(grid, 1, "名", self.koi_edit_firstname)
+    _add_field(grid, 2, "昵称", self.koi_edit_nickname)
+    _add_field(grid, 3, "性格", self.koi_edit_personality)
+    _add_field(grid, 4, "完整名", self.koi_edit_fullname)
+    _add_field(grid, 5, "备注", self.koi_edit_comment)
+    top_row.addWidget(top_fields_widget, 1, Qt.AlignmentFlag.AlignTop)
+    top_row.addWidget(preview_frame, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+    form_layout.addLayout(top_row)
+
+    lower_grid = QGridLayout()
+    lower_grid.setContentsMargins(0, 0, 0, 0)
+    lower_grid.setHorizontalSpacing(8)
+    lower_grid.setVerticalSpacing(5)
+    lower_grid.setColumnMinimumWidth(0, 42)
+    lower_grid.setColumnStretch(0, 0)
+    lower_grid.setColumnStretch(1, 1)
+    birth_form_label = QLabel("生日")
+    birth_form_label.setObjectName("FormLabel")
+    birth_form_label.setMinimumWidth(42)
+    birth_form_label.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    birth_form_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    lower_grid.addWidget(birth_form_label, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+    lower_grid.addWidget(birth_widget, 0, 1, Qt.AlignmentFlag.AlignVCenter)
+    form_layout.addLayout(lower_grid)
+
+    action_row = QHBoxLayout()
+    action_row.setContentsMargins(0, 0, 0, 0)
+    action_row.setSpacing(0)
+    action_row.addStretch(1)
+    action_row.addWidget(action_widget)
+    form_layout.addLayout(action_row)
+
+    fields_layout.addWidget(form_widget, 0, Qt.AlignmentFlag.AlignTop)
+    fields_layout.addStretch(1)
+
+    def refresh_fullname():
+        text = " ".join(part for part in (self.koi_edit_lastname.text().strip(), self.koi_edit_firstname.text().strip()) if part).strip()
+        self.koi_edit_fullname.setText(text)
+
+    self.koi_edit_lastname.textChanged.connect(refresh_fullname)
+    self.koi_edit_firstname.textChanged.connect(refresh_fullname)
+
+    _mark_no_auto_scale_tree(group_fields)
+    main_splitter.addWidget(group_fields)
+
+    group_report, report_layout = self.create_card("")
+    group_report.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    group_report.setMinimumHeight(0)
+    report_header = QHBoxLayout()
+    report_header.setContentsMargins(0, 0, 0, 0)
+    report_header.setSpacing(8)
+    report_title = QLabel("信息")
+    report_title.setObjectName("CardTitle")
+    report_header.addWidget(report_title)
+    report_header.addStretch(1)
+    btn_diff = QPushButton("预览写回差异")
+    btn_diff.setToolTip("预览写回差异")
+    btn_diff.clicked.connect(lambda: preview_edit_diff(self))
+    btn_blocks = QPushButton("Block")
+    btn_blocks.setToolTip("查看 Block 概览")
+    btn_blocks.clicked.connect(lambda: show_block_overview(self))
+    btn_json = QPushButton("JSON")
+    btn_json.setToolTip("查看解析 JSON")
+    btn_json.clicked.connect(lambda: show_inspection_json(self))
+    btn_export_json = QPushButton("导出")
+    btn_export_json.setToolTip("导出解析 JSON")
+    btn_export_json.clicked.connect(lambda: export_inspection_json_file(self))
+    btn_find_backups = QPushButton("备份")
+    btn_find_backups.setToolTip("查看备份")
+    btn_find_backups.clicked.connect(lambda: show_card_backups(self))
+    btn_restore_latest = QPushButton("恢复")
+    btn_restore_latest.setToolTip("恢复最近备份")
+    btn_restore_latest.clicked.connect(lambda: restore_latest_backup(self))
+    for button in (btn_diff, btn_blocks, btn_json, btn_export_json, btn_find_backups, btn_restore_latest):
+        button.setFixedHeight(28)
+        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        report_header.addWidget(button)
+    report_layout.addLayout(report_header)
+    self.koi_editor_tabs = QTabWidget()
+    self.koi_editor_tabs.setObjectName("KoiEditorTabs")
+    self.koi_editor_tabs.setDocumentMode(True)
+    self.koi_editor_tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    self.koi_editor_report = QTextEdit()
+    self.koi_editor_report.setReadOnly(True)
+    self.koi_editor_report.setMinimumHeight(_REPORT_MIN_HEIGHT)
+    self.koi_editor_report.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    self.koi_editor_report.setPlaceholderText("读取结果、备份路径和验证结果会显示在这里。")
+    self.koi_editor_detail_view = QTextEdit()
+    self.koi_editor_detail_view.setReadOnly(True)
+    self.koi_editor_detail_view.setPlaceholderText("读取角色卡后显示 Custom / Coordinate 摘要。")
+    self.koi_editor_json_view = QTextEdit()
+    self.koi_editor_json_view.setReadOnly(True)
+    self.koi_editor_json_view.setPlaceholderText("点击“查看解析 JSON”后显示完整解析 JSON。")
+    self.koi_editor_face_view = QTextEdit()
+    self.koi_editor_face_view.setReadOnly(True)
+    self.koi_editor_face_view.setPlaceholderText("读取角色卡后显示捏脸与脸部纹理线索。")
+    for tab in (self.koi_editor_report, self.koi_editor_detail_view, self.koi_editor_json_view, self.koi_editor_face_view):
+        tab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    self.koi_editor_tabs.addTab(self.koi_editor_report, "报告")
+    self.koi_editor_tabs.addTab(self.koi_editor_detail_view, "卡片详情")
+    self.koi_editor_tabs.addTab(self.koi_editor_json_view, "解析 JSON")
+    self.koi_editor_tabs.addTab(self.koi_editor_face_view, "捏脸数据")
+    report_layout.addWidget(self.koi_editor_tabs, 1)
+    main_splitter.addWidget(group_report)
+    main_splitter.setStretchFactor(0, 0)
+    main_splitter.setStretchFactor(1, 1)
+    main_splitter.setSizes([_LEFT_EDITOR_MIN_WIDTH, 900])
+    layout.addWidget(main_splitter, 1)
+    layout.setStretch(0, 1)
+    _install_editor_drop_support(self)
+
+
+def choose_edit_card(self):
+    path, _ = QFileDialog.getOpenFileName(self, "选择要编辑的 KK/KKS 人物卡", "", "PNG 卡片 (*.png);;所有文件 (*.*)")
+    if path:
+        self.koi_editor_path_line.setText(path)
+        load_edit_card(self)
+
+
+def _current_source_path(self) -> str:
+    return self.koi_editor_path_line.text().strip() if hasattr(self, "koi_editor_path_line") else ""
+
+
+def _set_spin_value(spin: QSpinBox, value: int):
+    try:
+        spin.setValue(int(value or 0))
+    except Exception:
+        spin.setValue(0)
+
+
+def load_edit_card(self):
+    path = _current_source_path(self)
+    if not path:
+        QMessageBox.information(self, "提示", "请先选择人物卡 PNG。")
+        return
+    try:
+        info = load_character_edit_info(path)
+        self.koi_edit_lastname.setText(info.lastname)
+        self.koi_edit_firstname.setText(info.firstname)
+        self.koi_edit_nickname.setText(info.nickname)
+        _populate_personality_combo(self.koi_edit_personality, header=info.header, current_id=info.personality_id)
+        self.koi_edit_fullname.setText(info.display_name)
+        _set_spin_value(self.koi_edit_birth_month, info.birth_month)
+        _set_spin_value(self.koi_edit_birth_day, info.birth_day)
+        self.koi_edit_comment.setText(info.comment)
+        self.koi_last_edit_info = info
+        _update_card_preview(self, path)
+        lines = [
+            "读取成功。",
+            f"路径：{info.source_path}",
+            f"卡片类型：{info.game_label}",
+            f"Header：{info.header}",
+            f"版本：{info.version}",
+            f"ProductNo：{info.product_no}",
+            f"显示名：{info.display_name or '未读取'}",
+            f"昵称：{info.nickname or '未读取'}",
+            f"性格：{info.personality_name or info.personality or '未读取'}",
+            f"生日：{info.birthday or '未设置'}",
+            f"Parameter：{'存在' if info.has_parameter else '缺失'}",
+            f"About：{'存在' if info.has_about else '缺失'}",
+            f"KKEx：{'存在' if info.has_kkex else '缺失'}",
+            f"Block：{', '.join(info.blocks) if info.blocks else '未读取'}",
+        ]
+        if info.warnings:
+            lines.append("")
+            lines.append("警告：")
+            lines.extend(f"- {item}" for item in info.warnings)
+        _set_editor_report_text(self, "\n".join(lines))
+        if hasattr(self, "koi_editor_detail_view"):
+            self.koi_editor_detail_view.setPlainText(_parsed_card_detail_text(path))
+        if hasattr(self, "koi_editor_face_view"):
+            self.koi_editor_face_view.setPlainText(_face_shape_text(path))
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已读取：{Path(path).name}")
+    except Exception as exc:
+        _update_card_preview(self, "")
+        for name in ("koi_editor_detail_view", "koi_editor_json_view", "koi_editor_face_view"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.clear()
+        _set_editor_report_text(self, f"读取失败：{exc}")
+        QMessageBox.warning(self, "读取失败", str(exc))
+
+
+def _field_values(self):
+    return {
+        "lastname": self.koi_edit_lastname.text(),
+        "firstname": self.koi_edit_firstname.text(),
+        "nickname": self.koi_edit_nickname.text(),
+        "birth_month": self.koi_edit_birth_month.value(),
+        "birth_day": self.koi_edit_birth_day.value(),
+        "personality": self.koi_edit_personality.currentData(),
+        "comment": self.koi_edit_comment.text(),
+    }
+
+
+def _ensure_source_for_inspection(self) -> str:
+    source = _current_source_path(self)
+    if not source or not Path(source).is_file():
+        QMessageBox.warning(self, "提示", "请先选择有效人物卡。")
+        return ""
+    return source
+
+
+def _diff_text_for_current_fields(self) -> str:
+    source = _ensure_source_for_inspection(self)
+    if not source:
+        return ""
+    diffs = preview_low_risk_diff(source, **_field_values(self))
+    return diff_to_text(diffs)
+
+
+def _confirm_write_diff(self) -> bool:
+    text = _diff_text_for_current_fields(self)
+    if not text:
+        return False
+    _set_editor_report_text(self, text)
+    reply = QMessageBox.question(
+        self,
+        "写回差异预览",
+        text + "\n\n确认继续写回吗？",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    return reply == QMessageBox.StandardButton.Yes
+
+
+def preview_edit_diff(self):
+    text = _diff_text_for_current_fields(self)
+    if text:
+        _set_editor_report_text(self, text)
+        QMessageBox.information(self, "写回差异预览", text)
+
+
+def show_block_overview(self):
+    source = _ensure_source_for_inspection(self)
+    if not source:
+        return
+    try:
+        card = KoiCharacterData.load(source)
+        rows = card.block_overview()
+        lines = ["Block 概览："]
+        for item in rows:
+            status = "可解析" if not item.get("parse_error") else f"解析失败：{item.get('parse_error')}"
+            lines.append(
+                f"- {item.get('name')} | version={item.get('version')} | size={item.get('raw_size')} | "
+                f"type={item.get('parsed_type')} | items={item.get('item_count')} | {status}"
+            )
+        _set_editor_text_tab(self, "koi_editor_detail_view", "\n".join(lines))
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已查看 Block 概览：{Path(source).name}")
+    except Exception as exc:
+        _set_editor_text_tab(self, "koi_editor_detail_view", f"读取 Block 概览失败：{exc}")
+        QMessageBox.warning(self, "读取失败", str(exc))
+
+
+def show_inspection_json(self):
+    source = _ensure_source_for_inspection(self)
+    if not source:
+        return
+    try:
+        card = KoiCharacterData.load(source)
+        _set_editor_text_tab(self, "koi_editor_json_view", card.export_inspection_json())
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已生成解析 JSON：{Path(source).name}")
+    except Exception as exc:
+        _set_editor_text_tab(self, "koi_editor_json_view", f"生成解析 JSON 失败：{exc}")
+        QMessageBox.warning(self, "生成失败", str(exc))
+
+
+def export_inspection_json_file(self):
+    source = _ensure_source_for_inspection(self)
+    if not source:
+        return
+    source_path = Path(source)
+    default_target = str(source_path.with_suffix(".koi_inspection.json"))
+    target, _ = QFileDialog.getSaveFileName(self, "导出角色卡解析 JSON", default_target, "JSON 文件 (*.json);;所有文件 (*.*)")
+    if not target:
+        return
+    try:
+        output = export_character_inspection_json(source, target)
+        _set_editor_report_text(self, f"解析 JSON 已导出：\n{output}")
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已导出解析 JSON：{output}")
+        QMessageBox.information(self, "完成", "解析 JSON 已导出。")
+    except Exception as exc:
+        _set_editor_report_text(self, f"导出解析 JSON 失败：{exc}")
+        QMessageBox.warning(self, "导出失败", str(exc))
+
+
+
+def show_card_backups(self):
+    source = _ensure_source_for_inspection(self)
+    if not source:
+        return
+    backups = find_card_backups(source)
+    if not backups:
+        _set_editor_report_text(self, "没有在当前目录找到该角色卡的备份文件。")
+        QMessageBox.information(self, "备份", "没有找到备份文件。")
+        return
+    lines = ["备份文件："]
+    for i, item in enumerate(backups[:80], 1):
+        lines.append(f"{i}. {item.file_name} | {item.size} 字节 | {item.path}")
+    _set_editor_report_text(self, "\n".join(lines))
+    if hasattr(self, "log"):
+        self.log(f"[角色卡编辑] 找到备份 {len(backups)} 个：{Path(source).name}")
+
+
+def restore_latest_backup(self):
+    source = _ensure_source_for_inspection(self)
+    if not source:
+        return
+    backups = find_card_backups(source)
+    if not backups:
+        QMessageBox.information(self, "恢复备份", "没有找到可恢复的备份文件。")
+        return
+    latest = backups[0]
+    reply = QMessageBox.question(
+        self,
+        "恢复最近备份",
+        f"将把最近备份恢复到当前角色卡：\n\n备份：{latest.path}\n目标：{source}\n\n恢复前会再次备份当前文件。继续吗？",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply != QMessageBox.StandardButton.Yes:
+        return
+    try:
+        restored = restore_backup_to_target(latest.path, source)
+        load_edit_card(self)
+        _append_editor_report_text(self, f"\n已恢复最近备份：{restored}")
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已恢复最近备份：{Path(source).name}")
+        QMessageBox.information(self, "完成", "已恢复最近备份，并重新读取验证。")
+    except Exception as exc:
+        QMessageBox.warning(self, "恢复失败", str(exc))
+
+
+def _qimage_to_png_bytes(image: QImage) -> bytes:
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    if not image.save(buffer, "PNG"):
+        raise ValueError("裁剪后的图片无法编码为 PNG。")
+    return bytes(buffer.data())
+
+
+def replace_card_preview_image(self):
+    source = _current_source_path(self)
+    if not source or not Path(source).is_file():
+        QMessageBox.warning(self, "提示", "请先从卡片浏览器进入角色卡，或把角色卡 PNG 拖到此页面读取。")
+        return
+    try:
+        card = KoiCharacterData.load(source)
+    except Exception as exc:
+        QMessageBox.warning(self, "读取失败", str(exc))
+        return
+
+    current_preview = QImage.fromData(card.png_bytes, "PNG")
+    target_size = current_preview.size()
+    if current_preview.isNull() or not target_size.isValid() or target_size.width() <= 0 or target_size.height() <= 0:
+        target_size = QSize(252, 352)
+
+    image_path, _ = QFileDialog.getOpenFileName(
+        self,
+        "选择新的角色卡预览图",
+        "",
+        "图片文件 (*.png *.jpg *.jpeg);;PNG 图片 (*.png);;JPEG 图片 (*.jpg *.jpeg);;所有文件 (*.*)",
+    )
+    if not image_path:
+        return
+    try:
+        dialog = KoiPreviewCropDialog(image_path, target_size, self)
+    except Exception as exc:
+        QMessageBox.warning(self, "图片读取失败", str(exc))
+        return
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return
+
+    output = dialog.output_image()
+    if output.isNull():
+        QMessageBox.warning(self, "裁剪失败", "没有生成有效的裁剪图片。")
+        return
+    reply = QMessageBox.question(
+        self,
+        "确认更换预览图",
+        "将覆盖当前角色卡的外层 PNG 预览图，角色卡内部数据会保持不变。\n\n覆盖前会自动创建备份。继续吗？",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply != QMessageBox.StandardButton.Yes:
+        return
+
+    try:
+        card.png_bytes = _qimage_to_png_bytes(output)
+        preview_label = getattr(self, "koi_editor_preview_label", None)
+        if preview_label is not None:
+            preview_label.setPixmap(QPixmap())
+        result = card.overwrite_with_backup(verify=True)
+        load_edit_card(self)
+        _set_editor_report_text(
+            self,
+            "\n".join(
+                [
+                    "角色卡预览图已更换。",
+                    f"原文件：{result.output_path}",
+                    f"备份：{result.backup_path or '无'}",
+                    f"尺寸：{target_size.width()} x {target_size.height()}",
+                    f"验证：{'通过' if result.verified else '未验证'}",
+                ]
+            )
+        )
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已更换预览图并备份：{Path(source).name}")
+        QMessageBox.information(self, "完成", "已更换角色卡预览图，并创建备份。")
+    except Exception as exc:
+        _set_editor_report_text(self, f"更换角色卡预览图失败：{exc}")
+        QMessageBox.warning(self, "更换失败", str(exc))
+
+
+def save_edit_card_as(self):
+    source = _current_source_path(self)
+    if not source or not Path(source).is_file():
+        QMessageBox.warning(self, "提示", "请先选择有效人物卡。")
+        return
+    source_path = Path(source)
+    default_target = str(source_path.with_name(f"{source_path.stem}_edited{source_path.suffix}"))
+    target, _ = QFileDialog.getSaveFileName(self, "另存为新角色卡", default_target, "PNG 卡片 (*.png);;所有文件 (*.*)")
+    if not target:
+        return
+    if not _confirm_write_diff(self):
+        return
+    try:
+        result = save_low_risk_character_fields(source, target, overwrite=False, **_field_values(self))
+        msg = [
+            "另存完成。",
+            f"输出：{result.output_path}",
+            f"验证：{'通过' if result.verified else '未验证'}",
+        ]
+        _set_editor_report_text(self, "\n".join(msg))
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已另存为：{result.output_path}")
+        QMessageBox.information(self, "完成", "已另存为新角色卡，并完成重新读取验证。")
+    except Exception as exc:
+        _set_editor_report_text(self, f"另存失败：{exc}")
+        QMessageBox.warning(self, "另存失败", str(exc))
+
+
+def overwrite_edit_card(self):
+    source = _current_source_path(self)
+    if not source or not Path(source).is_file():
+        QMessageBox.warning(self, "提示", "请先选择有效人物卡。")
+        return
+    reply = QMessageBox.question(
+        self,
+        "确认覆盖",
+        "将覆盖原角色卡。软件会先创建备份，并在写回后重新读取验证。\n\n仍要继续吗？",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply != QMessageBox.StandardButton.Yes:
+        return
+    if not _confirm_write_diff(self):
+        return
+    try:
+        result = save_low_risk_character_fields(source, None, overwrite=True, **_field_values(self))
+        msg = [
+            "覆盖完成。",
+            f"原文件：{result.output_path}",
+            f"备份：{result.backup_path or '无'}",
+            f"验证：{'通过' if result.verified else '未验证'}",
+        ]
+        _set_editor_report_text(self, "\n".join(msg))
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已覆盖并备份：{Path(source).name}")
+        QMessageBox.information(self, "完成", "已覆盖原角色卡，备份已创建，验证通过。")
+    except Exception as exc:
+        _set_editor_report_text(self, f"覆盖失败：{exc}")
+        QMessageBox.warning(self, "覆盖失败", str(exc))
+
+
+def convert_edit_card_game(self):
+    source = _current_source_path(self)
+    if not source or not Path(source).is_file():
+        QMessageBox.warning(self, "提示", "请先选择有效人物卡。")
+        return
+    try:
+        info = load_character_edit_info(source)
+    except Exception as exc:
+        QMessageBox.warning(self, "读取失败", str(exc))
+        return
+
+    choices = ["转换为 KK 角色卡", "转换为 KKS 角色卡"]
+    default_index = 0 if info.game_key == "kks" else 1
+    selected, ok = QInputDialog.getItem(
+        self,
+        "转换为KK/KKS角色卡",
+        "请选择目标类型：",
+        choices,
+        default_index,
+        False,
+    )
+    if not ok:
+        return
+    target_game = "kks" if "KKS" in selected else "kk"
+    target_label = "KKS / Koikatsu Sunshine" if target_game == "kks" else "KK / Koikatu"
+    if target_game == info.game_key:
+        QMessageBox.information(self, "无需转换", f"当前角色卡已经识别为 {target_label}。")
+        return
+
+    message = [
+        f"当前类型：{info.game_label}",
+        f"目标类型：{target_label}",
+        "",
+        "此操作会覆盖当前角色卡，但会先创建备份。",
+        "转换内容：",
+        "- 修改 KK/KKS 角色卡 Header 标记",
+        "- 修改 Parameter 版本号 0.0.5 / 0.0.6",
+        "",
+        "注意：这是兼容转换，不会重建 KKS 独有素材、性格、服装或 Mod 数据；转换后仍可能因为游戏不支持对应内容而显示异常。",
+        "",
+        "确认继续吗？",
+    ]
+    reply = QMessageBox.question(
+        self,
+        "确认转换角色卡类型",
+        "\n".join(message),
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply != QMessageBox.StandardButton.Yes:
+        return
+
+    try:
+        result = convert_character_card_game(source, target_game)
+        load_edit_card(self)
+        lines = [
+            "转换完成。",
+            f"目标类型：{target_label}",
+            f"原文件：{result.output_path}",
+            f"备份：{result.backup_path or '无'}",
+            f"验证：{'通过' if result.verified else '未验证'}",
+        ]
+        if result.message:
+            lines.extend(["", "改动：", result.message])
+        _set_editor_report_text(self, "\n".join(lines))
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已转换角色卡类型为 {target_label}：{Path(source).name}")
+        QMessageBox.information(self, "转换完成", "已覆盖原角色卡并创建备份，转换后重新读取验证通过。")
+    except Exception as exc:
+        _set_editor_report_text(self, f"转换失败：{exc}")
+        QMessageBox.warning(self, "转换失败", str(exc))
+
+
+def clear_edit_fields(self):
+    for name in (
+        "koi_edit_lastname",
+        "koi_edit_firstname",
+        "koi_edit_nickname",
+        "koi_edit_personality",
+        "koi_edit_fullname",
+        "koi_edit_comment",
+    ):
+        widget = getattr(self, name, None)
+        if widget:
+            if isinstance(widget, QComboBox):
+                widget.setCurrentIndex(0)
+            else:
+                widget.clear()
+    if hasattr(self, "koi_edit_birth_month"):
+        self.koi_edit_birth_month.setValue(0)
+    if hasattr(self, "koi_edit_birth_day"):
+        self.koi_edit_birth_day.setValue(0)
+
+
+def clear_current_edit_card(self):
+    if hasattr(self, "koi_editor_path_line"):
+        self.koi_editor_path_line.clear()
+    clear_edit_fields(self)
+    _populate_personality_combo(self.koi_edit_personality)
+    _update_card_preview(self, "")
+    self.koi_last_edit_info = None
+    for name in ("koi_editor_detail_view", "koi_editor_json_view", "koi_editor_face_view"):
+        widget = getattr(self, name, None)
+        if widget is not None:
+            widget.clear()
+    _set_editor_report_text(self, "已清除当前角色卡。可从卡片浏览器进入，或直接把角色卡 PNG 拖到此页面读取。")

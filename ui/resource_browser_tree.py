@@ -1,0 +1,476 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QEasingCurve, QModelIndex, QPropertyAnimation, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen
+from PySide6.QtWidgets import QGraphicsOpacityEffect, QScrollBar, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView
+
+from ui.resource_browser_models import _TREE_COUNT_ROLE, _TREE_FILTER_ROLE, _TREE_KIND_ROLE
+from ui.resource_browser_scroll import _FLOATING_SCROLLBAR_STYLE
+from ui.resource_browser_widget_helpers import (
+    _paint_arrow_triangle,
+    _paint_folder_outline,
+    _paint_tinted_icon,
+    _tree_index_depth,
+    _tree_index_key,
+)
+
+class ResourceFolderTreeView(QTreeView):
+    folderAddRequested = Signal()
+    folderDropRequested = Signal(list, str)
+    folderExternalDropRequested = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setHeaderHidden(True)
+        self.setRootIsDecorated(False)
+        self.setItemsExpandable(True)
+        self.setMouseTracking(True)
+        self.setUniformRowHeights(True)
+        self.setVerticalScrollMode(QTreeView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setEditTriggers(QTreeView.EditTrigger.NoEditTriggers)
+        self.setSelectionMode(QTreeView.SelectionMode.SingleSelection)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(False)
+        self.setIndentation(0)
+        self._floating_scrollbar = QScrollBar(Qt.Orientation.Vertical, self)
+        self._floating_scrollbar.setObjectName("ResourceBrowserFloatingScrollBar")
+        self._floating_scrollbar.setStyleSheet(_FLOATING_SCROLLBAR_STYLE)
+        self._floating_scrollbar.setRange(0, 0)
+        self._floating_scrollbar.hide()
+        self._scrollbar_effect = QGraphicsOpacityEffect(self._floating_scrollbar)
+        self._scrollbar_effect.setOpacity(0.0)
+        self._floating_scrollbar.setGraphicsEffect(self._scrollbar_effect)
+        self._scrollbar_fade = QPropertyAnimation(self._scrollbar_effect, b"opacity", self)
+        self._scrollbar_fade.setDuration(180)
+        self._scrollbar_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._scrollbar_fade.finished.connect(self._finish_scrollbar_fade)
+        self.verticalScrollBar().valueChanged.connect(self._sync_floating_scrollbar_value)
+        self.verticalScrollBar().rangeChanged.connect(self._sync_floating_scrollbar_range)
+        self._floating_scrollbar.valueChanged.connect(self.verticalScrollBar().setValue)
+        self._arrow_angles: dict[str, float] = {}
+        self._arrow_targets: dict[str, float] = {}
+        self._arrow_timer = QTimer(self)
+        self._arrow_timer.setInterval(16)
+        self._arrow_timer.timeout.connect(self._advance_arrow_animation)
+        self.expanded.connect(lambda index: self._start_arrow_animation(index, 0.0))
+        self.collapsed.connect(lambda index: self._start_arrow_animation(index, -90.0))
+        self._folder_add_tooltip_provider = None
+        self._folder_add_hovered = False
+        self._drop_target_key = ""
+
+    def set_folder_add_tooltip_provider(self, provider) -> None:
+        self._folder_add_tooltip_provider = provider
+
+    def _is_folder_section_index(self, index: QModelIndex) -> bool:
+        if not index.isValid():
+            return False
+        if str(index.data(_TREE_KIND_ROLE) or "") != "section":
+            return False
+        data = index.data(_TREE_FILTER_ROLE)
+        return isinstance(data, tuple) and len(data) == 2 and data == ("section", "folders")
+
+    def _folder_key_from_index(self, index: QModelIndex) -> str:
+        if not index.isValid():
+            return ""
+        data = index.data(_TREE_FILTER_ROLE)
+        if not isinstance(data, tuple) or len(data) != 2 or data[0] != "folder":
+            return ""
+        return str(data[1] or "")
+
+    def _is_folder_index(self, index: QModelIndex) -> bool:
+        data = index.data(_TREE_FILTER_ROLE) if index.isValid() else None
+        return isinstance(data, tuple) and len(data) == 2 and data[0] == "folder"
+
+    def _is_internal_card_drag(self, event) -> bool:
+        mime = event.mimeData() if event is not None else None
+        return bool(mime is not None and mime.hasFormat("application/x-onion-resource-card-paths"))
+
+    def _dropped_folder_paths(self, event) -> list[str]:
+        mime = event.mimeData() if event is not None else None
+        if mime is None or not mime.hasUrls():
+            return []
+        out: list[str] = []
+        for url in mime.urls():
+            path = url.toLocalFile()
+            if path and Path(path).is_dir():
+                out.append(path)
+        return out
+
+    def _folder_add_rect(self, index: QModelIndex) -> QRect:
+        rect = self.visualRect(index).adjusted(0, 1, -2, -1)
+        font = self.font()
+        font.setBold(True)
+        title_metrics = QFontMetrics(font)
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        action_font = self.font()
+        action_font.setBold(True)
+        size = action_font.pointSize()
+        if size > 0:
+            action_font.setPointSize(max(8, size - 1))
+        metrics = QFontMetrics(action_font)
+        action_text = "+ 添加"
+        width = metrics.horizontalAdvance(action_text) + 6
+        x = rect.left() + 12 + title_metrics.horizontalAdvance(text) + 8
+        x = min(x, rect.right() - width - 8)
+        return QRect(x, rect.top(), width, rect.height())
+
+    def _folder_add_tooltip_text(self) -> str:
+        provider = self._folder_add_tooltip_provider
+        if callable(provider):
+            try:
+                text = str(provider() or "").strip()
+                if text:
+                    return text
+            except Exception:
+                pass
+        return "选择最近或最新的文件夹"
+
+    def _sync_floating_scrollbar_value(self, value: int) -> None:
+        if self._floating_scrollbar.value() != value:
+            self._floating_scrollbar.setValue(value)
+
+    def _sync_floating_scrollbar_range(self, minimum: int, maximum: int) -> None:
+        source = self.verticalScrollBar()
+        self._floating_scrollbar.setRange(minimum, maximum)
+        self._floating_scrollbar.setPageStep(source.pageStep())
+        self._floating_scrollbar.setSingleStep(source.singleStep())
+        self._sync_floating_scrollbar_value(source.value())
+        if maximum <= minimum:
+            self._scrollbar_effect.setOpacity(0.0)
+            self._floating_scrollbar.hide()
+        elif self.underMouse():
+            self._fade_scrollbar_to(1.0)
+
+    def _fade_scrollbar_to(self, opacity: float) -> None:
+        if self.verticalScrollBar().maximum() <= self.verticalScrollBar().minimum():
+            opacity = 0.0
+        if opacity > 0:
+            self._floating_scrollbar.show()
+            self._floating_scrollbar.raise_()
+        self._scrollbar_fade.stop()
+        self._scrollbar_fade.setStartValue(self._scrollbar_effect.opacity())
+        self._scrollbar_fade.setEndValue(float(opacity))
+        self._scrollbar_fade.start()
+
+    def _finish_scrollbar_fade(self) -> None:
+        if self._scrollbar_effect.opacity() <= 0.01:
+            self._floating_scrollbar.hide()
+
+    def enterEvent(self, event) -> None:
+        self._fade_scrollbar_to(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._folder_add_hovered = False
+        self._drop_target_key = ""
+        self.unsetCursor()
+        QToolTip.hideText()
+        self._fade_scrollbar_to(0.0)
+        self.viewport().update()
+        super().leaveEvent(event)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._floating_scrollbar.setGeometry(self.width() - 10, 4, 8, max(0, self.height() - 8))
+        self._sync_floating_scrollbar_range(self.verticalScrollBar().minimum(), self.verticalScrollBar().maximum())
+
+    def _branch_arrow_rect(self, index: QModelIndex) -> QRect:
+        rect = self.visualRect(index)
+        depth = _tree_index_depth(index)
+        base_x = rect.left() + 6
+        step = 24
+        size = 12
+        x = base_x + depth * step
+        return QRect(x, rect.top() + (rect.height() - size) // 2, size, size)
+
+    def arrow_angle(self, index: QModelIndex) -> float:
+        key = _tree_index_key(index)
+        if key in self._arrow_angles:
+            return self._arrow_angles[key]
+        return 0.0 if self.isExpanded(index) else -90.0
+
+    def _start_arrow_animation(self, index: QModelIndex, target: float) -> None:
+        if not index.isValid():
+            return
+        key = _tree_index_key(index)
+        fallback = -90.0 if target == 0.0 else 0.0
+        self._arrow_angles[key] = self._arrow_angles.get(key, fallback)
+        self._arrow_targets[key] = target
+        if not self._arrow_timer.isActive():
+            self._arrow_timer.start()
+        self.viewport().update()
+
+    def _advance_arrow_animation(self) -> None:
+        if not self._arrow_targets:
+            self._arrow_timer.stop()
+            return
+        done: list[str] = []
+        for key, target in list(self._arrow_targets.items()):
+            current = self._arrow_angles.get(key, target)
+            delta = target - current
+            if abs(delta) <= 5:
+                self._arrow_angles[key] = target
+                done.append(key)
+            else:
+                self._arrow_angles[key] = current + delta * 0.36
+        for key in done:
+            self._arrow_targets.pop(key, None)
+        self.viewport().update()
+        if not self._arrow_targets:
+            self._arrow_timer.stop()
+
+    def mousePressEvent(self, event) -> None:
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        index = self.indexAt(pos)
+        button = event.button() if hasattr(event, "button") else Qt.MouseButton.LeftButton
+        if (
+            button == Qt.MouseButton.LeftButton
+            and self._is_folder_section_index(index)
+            and self._folder_add_rect(index).contains(pos)
+        ):
+            self.folderAddRequested.emit()
+            event.accept()
+            return
+        if index.isValid() and self.model().rowCount(index) > 0 and self._branch_arrow_rect(index).contains(pos):
+            self.setExpanded(index, not self.isExpanded(index))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        index = self.indexAt(pos)
+        hovered = self._is_folder_section_index(index) and self._folder_add_rect(index).contains(pos)
+        if hovered:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            if not self._folder_add_hovered:
+                global_pos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else self.viewport().mapToGlobal(pos)
+                QToolTip.showText(global_pos, self._folder_add_tooltip_text(), self.viewport(), self._folder_add_rect(index))
+        else:
+            if self._folder_add_hovered:
+                QToolTip.hideText()
+            self.unsetCursor()
+        if hovered != self._folder_add_hovered:
+            self.viewport().update()
+        self._folder_add_hovered = hovered
+        super().mouseMoveEvent(event)
+
+    def dragEnterEvent(self, event) -> None:
+        if self._is_internal_card_drag(event):
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+            return
+        if self._dropped_folder_paths(event):
+            event.acceptProposedAction()
+            return
+        self._drop_target_key = ""
+        self.viewport().update()
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if not self._is_internal_card_drag(event):
+            if self._dropped_folder_paths(event):
+                if self._drop_target_key:
+                    self._drop_target_key = ""
+                    self.viewport().update()
+                event.acceptProposedAction()
+                return
+            if self._drop_target_key:
+                self._drop_target_key = ""
+                self.viewport().update()
+            event.ignore()
+            return
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        index = self.indexAt(pos)
+        if self._is_folder_index(index):
+            self._drop_target_key = _tree_index_key(index)
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+            self.viewport().update()
+            return
+        if self._drop_target_key:
+            self._drop_target_key = ""
+            self.viewport().update()
+        event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self._drop_target_key = ""
+        self.viewport().update()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        if not self._is_internal_card_drag(event):
+            folders = self._dropped_folder_paths(event)
+            if folders:
+                self._drop_target_key = ""
+                self.viewport().update()
+                self.folderExternalDropRequested.emit(folders[0])
+                event.acceptProposedAction()
+                return
+            self._drop_target_key = ""
+            self.viewport().update()
+            event.ignore()
+            return
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        index = self.indexAt(pos)
+        folder_key = self._folder_key_from_index(index)
+        paths = []
+        if event.mimeData() is not None:
+            paths = [url.toLocalFile() for url in event.mimeData().urls() if url.toLocalFile()]
+        self._drop_target_key = ""
+        self.viewport().update()
+        if self._is_folder_index(index) and paths:
+            self.folderDropRequested.emit(paths, folder_key)
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+            return
+        super().dropEvent(event)
+
+class ResourceFolderTreeDelegate(QStyledItemDelegate):
+    def __init__(
+        self,
+        parent=None,
+        *,
+        expand_icon: QIcon | None = None,
+        folder_icon: QIcon | None = None,
+        folder_open_icon: QIcon | None = None,
+        folder_close_icon: QIcon | None = None,
+    ):
+        super().__init__(parent)
+        self.expand_icon = expand_icon or QIcon()
+        self.folder_icon = folder_icon or QIcon()
+        self.folder_open_icon = folder_open_icon or QIcon()
+        self.folder_close_icon = folder_close_icon or QIcon()
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        row_rect = option.rect
+        rect = row_rect.adjusted(0, 1, -2, -1)
+        kind = str(index.data(_TREE_KIND_ROLE) or "")
+        if kind == "section":
+            font = option.font
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(QColor("#858a96"))
+            text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+            action_text = "+ 添加"
+            title_metrics = painter.fontMetrics()
+            action_font = option.font
+            action_font.setBold(True)
+            size = action_font.pointSize()
+            if size > 0:
+                action_font.setPointSize(max(8, size - 1))
+            action_metrics = QFontMetrics(action_font)
+            action_width = action_metrics.horizontalAdvance(action_text) + 6
+            add_rect = QRect(
+                min(rect.left() + 12 + title_metrics.horizontalAdvance(text) + 8, rect.right() - action_width - 8),
+                rect.top(),
+                action_width,
+                rect.height(),
+            )
+            text_rect = QRect(rect.left() + 12, rect.top(), max(8, add_rect.left() - rect.left() - 18), rect.height())
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+            data = index.data(_TREE_FILTER_ROLE)
+            if isinstance(data, tuple) and data == ("section", "folders"):
+                action_hovered = bool(getattr(option.widget, "_folder_add_hovered", False))
+                painter.setPen(QColor("#EFDBFF") if action_hovered else QColor("#D9B9FF"))
+                painter.setFont(action_font)
+                painter.drawText(add_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, action_text)
+            painter.restore()
+            return
+
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        drop_target = bool(option.widget and getattr(option.widget, "_drop_target_key", "") == _tree_index_key(index))
+        if drop_target:
+            painter.setPen(QPen(QColor("#8ab4ff"), 1.4))
+            painter.setBrush(QColor("#314259"))
+            painter.drawRoundedRect(rect, 7, 7)
+        elif selected:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#37383f"))
+            painter.drawRoundedRect(rect, 7, 7)
+        elif hovered:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#2b2c31"))
+            painter.drawRoundedRect(rect, 7, 7)
+
+        depth = _tree_index_depth(index)
+        base_x = rect.left() + 6
+        step = 24
+        line_color = QColor("#3f424c")
+        line_pen = QPen(line_color)
+        line_pen.setWidthF(1.0)
+        painter.setPen(line_pen)
+        for level in range(depth):
+            guide_x = base_x + level * step + 5
+            painter.drawLine(guide_x, row_rect.top(), guide_x, row_rect.bottom() + 1)
+        if depth > 0:
+            parent_line_x = base_x + (depth - 1) * step + 5
+            mid_y = rect.center().y()
+            painter.drawLine(parent_line_x, mid_y, base_x + depth * step - 2, mid_y)
+
+        has_children = index.model().rowCount(index) > 0
+        arrow_size = 11
+        arrow_rect = QRect(
+            base_x + depth * step,
+            rect.top() + (rect.height() - arrow_size) // 2,
+            arrow_size,
+            arrow_size,
+        )
+        if has_children and option.widget and option.widget.isExpanded(index):
+            guide_x = base_x + depth * step + 5
+            painter.setPen(line_pen)
+            painter.drawLine(guide_x, arrow_rect.bottom() + 2, guide_x, row_rect.bottom() + 1)
+        if has_children:
+            angle = option.widget.arrow_angle(index) if hasattr(option.widget, "arrow_angle") else 0.0
+            _paint_arrow_triangle(painter, arrow_rect, QColor("#aeb4c6"), angle)
+
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        x = arrow_rect.right() + 6
+        icon_size = 23
+        if kind == "folder" and (not isinstance(icon, QIcon) or icon.isNull()):
+            icon = self.folder_icon
+        if isinstance(icon, QIcon) and not icon.isNull():
+            icon_rect = QRect(x, rect.top() + (rect.height() - icon_size) // 2, icon_size, icon_size)
+            if kind == "folder":
+                icon_rect.translate(0, 4)
+            if kind == "folder":
+                expanded = bool(option.widget and option.widget.isExpanded(index))
+                folder_state_icon = self.folder_open_icon if expanded else self.folder_close_icon
+                if folder_state_icon.isNull():
+                    _paint_folder_outline(painter, icon_rect, QColor("#cfd2da"))
+                else:
+                    _paint_tinted_icon(painter, folder_state_icon, icon_rect, QColor("#cfd2da"))
+            else:
+                _paint_tinted_icon(painter, icon, icon_rect, QColor("#cfd2da"))
+            x = icon_rect.right() + 4
+
+        raw_count = index.data(_TREE_COUNT_ROLE)
+        count_text = str(int(raw_count)) if raw_count is not None else ""
+        count_width = 44 if count_text else 0
+        count_rect = QRect(rect.right() - count_width - 8, rect.top(), count_width, rect.height())
+        text_rect = QRect(x, rect.top(), max(8, count_rect.left() - x - 6), rect.height())
+
+        painter.setPen(QColor("#f4f8ff") if (selected or drop_target) else QColor("#e7e7ea"))
+        font = option.font
+        font.setBold(True)
+        painter.setFont(font)
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        metrics = painter.fontMetrics()
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, metrics.elidedText(text, Qt.TextElideMode.ElideRight, text_rect.width()))
+
+        if count_text:
+            painter.setPen(QColor("#d9e6ff") if (selected or drop_target) else QColor("#a0a2aa"))
+            painter.drawText(count_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count_text)
+        painter.restore()
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        base = super().sizeHint(option, index)
+        return QSize(base.width(), 23)
+

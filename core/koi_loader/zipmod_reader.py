@@ -1,0 +1,272 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import zipfile
+import xml.etree.ElementTree as ET
+from dataclasses import asdict
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from .models import ZipmodInfo, ZipmodScanResult
+from .png_reader import file_sha256
+
+ZIPMOD_SUFFIXES = {".zipmod", ".zip", ".zipmodzip", ".zi_mod", ".zi_"}
+ASSET_EXTS = {".unity3d", ".assetbundle", ".bundle", ".assets"}
+TEXTURE_EXTS = {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".dds", ".webp", ".psd"}
+TEXT_EXTS = {".txt", ".csv", ".xml", ".json", ".bytes", ".ini", ".cfg", ".yaml", ".yml"}
+LIST_HINTS = ("abdata/list", "/list/", "characustom", "list")
+BUNDLE_HINTS = ("abdata/", "chara/", "studio/", "map/", "custom/", "h/", "sound/", "list/")
+THUMBNAIL_HINTS = ("thumbnail", "thumb", "preview", "icon")
+GUID_TEXT_RE = re.compile(r"(?i)\b(?:com|org|net|jp|kk|kks|sideloader|illusionmods)[a-z0-9_.-]{5,}\b")
+
+
+def _xml_tag_name(tag: str) -> str:
+    return str(tag).split("}")[-1].lower()
+
+
+def _first_text(root, *names: str) -> str:
+    wanted = {n.lower() for n in names}
+    for elem in root.iter():
+        if _xml_tag_name(elem.tag) in wanted:
+            return (elem.text or "").strip()
+    return ""
+
+
+def _first_attr(root, *names: str) -> str:
+    wanted = {name.lower() for name in names}
+    for elem in root.iter():
+        for key, value in elem.attrib.items():
+            if key.lower() in wanted:
+                return str(value).strip()
+    return ""
+
+
+def _clean_manifest_guid(value: object) -> str:
+    return str(value or "").strip().strip("\x00\r\n\t .,;:'\"[]{}()<>/\\").lower()
+
+
+def _guid_from_mapping(mapping: dict[str, str], *names: str) -> str:
+    wanted = {name.replace("-", "").replace("_", "").lower() for name in names}
+    for key, value in mapping.items():
+        normalized = str(key or "").replace("-", "").replace("_", "").lower()
+        if normalized in wanted:
+            return _clean_manifest_guid(value)
+    return ""
+
+
+def _collect_migration_guids(root, primary_guid: str = "") -> tuple[List[str], List[Dict[str, str]]]:
+    """Collect old GUID aliases from Sideloader ``migrationInfo`` entries.
+
+    KKManager treats ``guidOld`` as an alias that can be satisfied by the current
+    zipmod when ``guidNew`` points at the manifest GUID.  Keep a tiny fallback
+    regex only inside migration-looking nodes, but prefer explicit attributes so
+    unrelated GUID-like text does not become a false alias.
+    """
+    primary = _clean_manifest_guid(primary_guid)
+    guids: set[str] = set()
+    pairs: list[dict[str, str]] = []
+
+    def add_pair(old_guid: str, new_guid: str = "", migration_type: str = "") -> None:
+        old = _clean_manifest_guid(old_guid)
+        new = _clean_manifest_guid(new_guid)
+        if not old or old == primary:
+            return
+        # If guidNew is present and does not point at this manifest, keep the
+        # pair for diagnostics but do not use it as an alias for this zipmod.
+        if new and primary and new != primary:
+            pairs.append({"guidOld": old, "guidNew": new, "migrationType": str(migration_type or "")})
+            return
+        guids.add(old)
+        pairs.append({"guidOld": old, "guidNew": new or primary, "migrationType": str(migration_type or "")})
+
+    for elem in root.iter():
+        tag = _xml_tag_name(elem.tag)
+        attrs = {str(k): str(v) for k, v in elem.attrib.items()}
+        lowered_tag = tag.lower()
+        lowered_blob = " ".join([lowered_tag, " ".join(k.lower() for k in attrs), str(elem.text or "").lower()])
+        looks_migration = "migration" in lowered_blob or "guidold" in lowered_blob or "oldguid" in lowered_blob
+        if not looks_migration:
+            continue
+
+        old_guid = _guid_from_mapping(attrs, "guidOld", "oldGuid", "old")
+        new_guid = _guid_from_mapping(attrs, "guidNew", "newGuid", "new")
+        migration_type = _guid_from_mapping(attrs, "migrationType", "type") or str(attrs.get("migrationType") or attrs.get("type") or "")
+        if old_guid:
+            add_pair(old_guid, new_guid, migration_type)
+            continue
+
+        # Some manifests use child text or loosely formatted migration snippets.
+        # As a fallback, collect GUID-looking strings only from migration nodes;
+        # never sweep the whole manifest for aliases.
+        hay = " ".join([tag, str(elem.text or ""), " ".join(attrs.values())])
+        found = [_clean_manifest_guid(m.group(0)) for m in GUID_TEXT_RE.finditer(hay)]
+        for candidate in found:
+            if candidate and candidate != primary:
+                add_pair(candidate, "", "fallback")
+
+    unique_pairs: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for pair in pairs:
+        key = (pair.get("guidOld", ""), pair.get("guidNew", ""), pair.get("migrationType", ""))
+        if key not in seen:
+            seen.add(key)
+            unique_pairs.append(pair)
+    return sorted(guids), unique_pairs
+
+
+def parse_manifest_xml(raw: bytes) -> Dict[str, object]:
+    try:
+        root = ET.fromstring(raw)
+    except Exception:
+        return {}
+    guid = (_first_text(root, "guid") or _first_attr(root, "guid")).strip()
+    migration_guids, migration_pairs = _collect_migration_guids(root, guid)
+    return {
+        "guid": guid,
+        "name": (_first_text(root, "name") or _first_attr(root, "name")).strip(),
+        "version": (_first_text(root, "version") or _first_attr(root, "version")).strip(),
+        "author": (_first_text(root, "author") or _first_text(root, "creator") or _first_attr(root, "author", "creator")).strip(),
+        "description": (_first_text(root, "description", "desc") or _first_attr(root, "description", "desc")).strip(),
+        "game": (_first_text(root, "game", "games") or _first_attr(root, "game", "games")).strip(),
+        "schema_ver": (_first_attr(root, "schema-ver", "schemaver") or _first_text(root, "schema-ver", "schemaver")).strip(),
+        "migration_guids": migration_guids,
+        "migration_pairs": migration_pairs,
+    }
+
+
+
+def _is_bundle_candidate_name(name: str) -> bool:
+    lower = str(name).replace("\\", "/").lower()
+    suffix = Path(name).suffix.lower()
+    if suffix in ASSET_EXTS:
+        return True
+    if suffix in TEXTURE_EXTS or suffix in TEXT_EXTS or suffix in {".obj", ".fbx", ".dae", ".glb", ".gltf"}:
+        return False
+    if lower.endswith("/") or "." in Path(lower).name:
+        return False
+    return any(hint in lower for hint in BUNDLE_HINTS)
+
+def _select_manifest_name(names: List[str]) -> str:
+    manifest_names = [n for n in names if n.lower().endswith("manifest.xml")]
+    if not manifest_names:
+        return ""
+    manifest_names.sort(key=lambda n: ("/" in n or "\\" in n, len(n)))
+    return manifest_names[0]
+
+
+def read_zipmod_manifest(path: Path) -> Optional[Dict[str, object]]:
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            names = zf.namelist()
+            manifest_name = _select_manifest_name(names)
+            if not manifest_name:
+                return None
+            data = parse_manifest_xml(zf.read(manifest_name))
+            if not data:
+                return None
+            data["manifest_path"] = manifest_name
+            file_names = [n for n in names if not n.endswith("/")]
+            data["assetbundle_count"] = sum(1 for n in file_names if Path(n).suffix.lower() in ASSET_EXTS)
+            data["bundle_candidate_count"] = sum(1 for n in file_names if _is_bundle_candidate_name(n) and Path(n).suffix.lower() not in ASSET_EXTS)
+            data["texture_file_count"] = sum(1 for n in file_names if Path(n).suffix.lower() in TEXTURE_EXTS)
+            data["thumbnail_count"] = sum(1 for n in file_names if any(h in n.lower() for h in THUMBNAIL_HINTS) and Path(n).suffix.lower() in TEXTURE_EXTS)
+            data["text_file_count"] = sum(1 for n in file_names if Path(n).suffix.lower() in TEXT_EXTS)
+            data["list_file_count"] = sum(1 for n in file_names if any(h in n.replace("\\", "/").lower() for h in LIST_HINTS))
+            data["total_entries"] = len(file_names)
+            data["total_uncompressed_size"] = sum(zf.getinfo(n).file_size for n in file_names)
+            return data
+    except Exception:
+        return None
+
+
+def iter_zipmod_files(root: Path) -> Iterable[Path]:
+    root = Path(root)
+    if not root.is_dir():
+        return []
+    def gen():
+        for dirpath, _, filenames in os.walk(root):
+            for filename in filenames:
+                path = Path(dirpath) / filename
+                suffix = path.suffix.lower()
+                if suffix in ZIPMOD_SUFFIXES or filename.lower().endswith(".zi_mod"):
+                    yield path
+    return gen()
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except Exception:
+        return False
+
+
+def scan_zipmods_result(root: Path, with_hash: bool = False) -> ZipmodScanResult:
+    root = Path(root)
+    result = ZipmodScanResult(root=str(root))
+    if not root.is_dir():
+        result.bad_files.append(f"目录不存在：{root}")
+        return result
+
+    for path in iter_zipmod_files(root):
+        rel = str(path.relative_to(root)) if _is_relative_to(path, root) else path.name
+        manifest = read_zipmod_manifest(path)
+        if not manifest or not manifest.get("guid"):
+            result.bad_files.append(rel)
+            continue
+        guid = str(manifest.get("guid", "")).strip().lower()
+        enabled = path.suffix.lower() in {".zipmod", ".zip"}
+        item = ZipmodInfo(
+            guid=guid,
+            name=str(manifest.get("name") or path.stem),
+            version=str(manifest.get("version") or ""),
+            author=str(manifest.get("author") or ""),
+            description=str(manifest.get("description") or ""),
+            game=str(manifest.get("game") or ""),
+            schema_ver=str(manifest.get("schema_ver") or ""),
+            path=str(path),
+            relative_path=rel,
+            file_name=path.name,
+            file_size=path.stat().st_size if path.exists() else 0,
+            enabled=enabled,
+            source_root=str(root),
+            migration_guids=list(manifest.get("migration_guids") or []),
+            migration_pairs=list(manifest.get("migration_pairs") or []),
+            manifest_path=str(manifest.get("manifest_path") or ""),
+            assetbundle_count=int(manifest.get("assetbundle_count") or 0),
+            texture_file_count=int(manifest.get("texture_file_count") or 0),
+            thumbnail_count=int(manifest.get("thumbnail_count") or 0),
+            text_file_count=int(manifest.get("text_file_count") or 0),
+            list_file_count=int(manifest.get("list_file_count") or 0),
+            bundle_candidate_count=int(manifest.get("bundle_candidate_count") or 0),
+            total_entries=int(manifest.get("total_entries") or 0),
+            total_uncompressed_size=int(manifest.get("total_uncompressed_size") or 0),
+            sha256=file_sha256(path) if with_hash else "",
+        )
+        if guid in result.index:
+            result.duplicates.append(item)
+        else:
+            result.index[guid] = item
+            # migration GUIDs can satisfy older cards. Do not override real GUIDs.
+            for migrated in item.migration_guids:
+                migrated = migrated.strip().lower()
+                if migrated and migrated not in result.index:
+                    result.index[migrated] = item
+    return result
+
+
+def scan_zipmods(root: Path) -> Tuple[Dict[str, ZipmodInfo], List[ZipmodInfo], List[str]]:
+    result = scan_zipmods_result(Path(root))
+    return result.index, result.duplicates, result.bad_files
+
+
+def zipmod_index_to_jsonable(index: Dict[str, ZipmodInfo]) -> Dict[str, dict]:
+    return {guid: info.to_dict() for guid, info in sorted(index.items())}
+
+
+def save_zipmod_index(path: Path, index: Dict[str, ZipmodInfo]) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(zipmod_index_to_jsonable(index), ensure_ascii=False, indent=2), encoding="utf-8")

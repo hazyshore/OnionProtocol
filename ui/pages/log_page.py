@@ -1,0 +1,93 @@
+from PySide6.QtWidgets import QVBoxLayout, QTextEdit, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QLineEdit, QFileDialog, QMessageBox
+from PySide6.QtCore import Qt, QSize
+from app.icon_resources import icon_exists
+
+
+def _clean_log_icon(self):
+    """优先使用 clean-log.svg，兼容用户误写的 clean-log.avg。"""
+    for icon_name in ("clean-log.svg", "clean-log.avg"):
+        icon_path = self.sidebar_icon_path(icon_name)
+        if icon_path and icon_exists(icon_path):
+            return self.tinted_svg_icon(icon_name, "#D9B9FF", 18)
+    return None
+
+
+def setup_log_page(window):
+    self = window
+    layout = QVBoxLayout(self.tab_log)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(10)
+
+    group_log, layout_log = self.create_card("", "LogCard")
+    group_log.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    header_layout = QHBoxLayout()
+    header_layout.setContentsMargins(0, 0, 0, 0)
+    header_layout.setSpacing(8)
+
+    title_label = QLabel("系统运行日志")
+    title_label.setObjectName("CardTitle")
+    title_label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+    header_layout.addWidget(title_label, 1)
+
+    self.btn_clear_log = QPushButton()
+    self.btn_clear_log.setObjectName("CleanLogButton")
+    self.btn_clear_log.setFixedSize(30, 30)
+    self.btn_clear_log.setToolTip("清理日志")
+    clean_icon = _clean_log_icon(self)
+    if clean_icon is not None and not clean_icon.isNull():
+        self.btn_clear_log.setIcon(clean_icon)
+        self.btn_clear_log.setIconSize(QSize(18, 18))
+    else:
+        self.btn_clear_log.setText("清")
+    self.btn_clear_log.clicked.connect(self.clear_log_text)
+    header_layout.addWidget(self.btn_clear_log, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    self.log_search_line = QLineEdit()
+    self.log_search_line.setObjectName("PathLineEdit")
+    self.log_search_line.setPlaceholderText("搜索日志")
+    self.log_search_line.setFixedWidth(180)
+    self.log_search_line.returnPressed.connect(lambda: find_log_text(self))
+    header_layout.addWidget(self.log_search_line)
+
+    self.btn_export_log = QPushButton("导出日志")
+    self.btn_export_log.setFixedHeight(30)
+    self.btn_export_log.clicked.connect(lambda: export_log_text(self))
+    header_layout.addWidget(self.btn_export_log)
+
+    layout_log.addLayout(header_layout)
+
+    self.log_text = QTextEdit()
+    self.log_text.setObjectName("LogConsole")
+    self.log_text.setReadOnly(True)
+    self.log_text.setMinimumHeight(120)
+    self.log_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    layout_log.addWidget(self.log_text)
+    layout.addWidget(group_log, 1)
+
+
+def export_log_text(self):
+    text = self.log_text.toPlainText() if hasattr(self, "log_text") else ""
+    if not text.strip():
+        QMessageBox.information(self, "提示", "当前没有可导出的日志。")
+        return
+    path, _ = QFileDialog.getSaveFileName(self, "导出运行日志", "OnionProtocol_log.txt", "文本文件 (*.txt);;所有文件 (*.*)")
+    if not path:
+        return
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        QMessageBox.information(self, "完成", f"日志已导出：\n{path}")
+    except Exception as exc:
+        QMessageBox.warning(self, "导出失败", str(exc))
+
+
+def find_log_text(self):
+    keyword = self.log_search_line.text().strip() if hasattr(self, "log_search_line") else ""
+    if not keyword or not hasattr(self, "log_text"):
+        return
+    if not self.log_text.find(keyword):
+        cursor = self.log_text.textCursor()
+        cursor.movePosition(cursor.MoveOperation.Start)
+        self.log_text.setTextCursor(cursor)
+        self.log_text.find(keyword)

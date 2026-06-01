@@ -1,0 +1,236 @@
+import os
+import os
+from pathlib import Path
+
+from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLayout
+from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize
+from PySide6.QtGui import QPixmap, QIcon
+from app.icon_resources import icon_dir_available, icon_exists, icon_file_path
+
+class DraculaTitleBar(QFrame):
+    """PyDracula 风格伪标题栏。
+
+    这里不再让标题栏自己单独裁切一组文字，而是把标题栏拆成两段：
+    左侧品牌区的宽度始终与左侧菜单栏同步，Hide 收起时由右侧标题区自然滑过去遮住文字；
+    右侧标题区和窗口按钮保持稳定，不会出现按钮漂移或文字残影。
+    """
+    def __init__(self, parent=None, icon_path=""):
+        super().__init__(parent)
+        self._drag_pos = None
+        self._title_expanded = True
+        self._base_brand_expanded_width = 200
+        self._base_brand_collapsed_width = 62
+        self._ui_scale = 1.0
+        self._brand_expanded_width = self._base_brand_expanded_width
+        self._brand_collapsed_width = self._base_brand_collapsed_width
+        self.setObjectName("TopBar")
+        self.setFixedHeight(52)
+        self._icon_path = icon_path
+        self._resource_dir = Path(icon_path).resolve().parent if icon_path else Path.cwd()
+        self._icons_dir = ":/icons" if icon_dir_available() else str(self._resource_dir / "icons")
+        self._max_icon_loaded = False
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 10, 0)
+        layout.setSpacing(0)
+
+        self.brand_box = QFrame()
+        self.brand_box.setObjectName("TitleBrandBox")
+        self.brand_box.setMinimumWidth(self._brand_expanded_width)
+        self.brand_box.setMaximumWidth(self._brand_expanded_width)
+        self.brand_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        # 品牌区使用固定坐标，而不是把文字放进会随宽度重新排布的布局。
+        # 这样 Hide 收起时，标题文字不会被布局挤动，只会被逐渐裁切遮住。
+        brand_layout = QHBoxLayout(self.brand_box)
+        brand_layout.setContentsMargins(4, 0, 0, 0)
+        brand_layout.setSpacing(0)
+
+        self.logo_frame = QFrame(self.brand_box)
+        self.logo_frame.setObjectName("TitleLogoFrame")
+        self.logo_frame.setFixedSize(44, 44)
+        logo_layout = QVBoxLayout(self.logo_frame)
+        logo_layout.setContentsMargins(5, 5, 5, 5)
+        logo_layout.setSpacing(0)
+
+        self.icon_label = QLabel()
+        self.icon_label.setObjectName("TitleIcon")
+        if icon_path and icon_exists(icon_path):
+            self.icon_label.setPixmap(QPixmap(icon_path).scaled(28, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        else:
+            self.icon_label.setText("OP")
+        self.icon_label.setAlignment(Qt.AlignCenter)
+        logo_layout.addWidget(self.icon_label)
+        brand_layout.addWidget(self.logo_frame, 0, Qt.AlignVCenter)
+        brand_layout.addStretch(1)
+
+        self.brand_text = QFrame(self.brand_box)
+        self.brand_text.setObjectName("TitleBrandText")
+        self.brand_text.setFixedSize(130, 36)
+        self.brand_text.move(72, 8)
+        brand_text_layout = QVBoxLayout(self.brand_text)
+        brand_text_layout.setContentsMargins(0, 0, 0, 0)
+        brand_text_layout.setSpacing(0)
+        self.brand_title = QLabel("Onion Protocol")
+        self.brand_title.setObjectName("BrandTitleLabel")
+        self.brand_subtitle = QLabel("洋葱协议 / GUI界面")
+        self.brand_subtitle.setObjectName("BrandSubtitleLabel")
+        brand_text_layout.addWidget(self.brand_title)
+        brand_text_layout.addWidget(self.brand_subtitle)
+        self.brand_text.raise_()
+        layout.addWidget(self.brand_box, 0)
+
+        self.title_area = QFrame()
+        self.title_area.setObjectName("TitleMainArea")
+        title_area_layout = QHBoxLayout(self.title_area)
+        self.title_area_layout = title_area_layout
+        title_area_layout.setContentsMargins(14, 0, 0, 0)
+        title_area_layout.setSpacing(8)
+
+        self.title_label = QLabel("洋葱协议 - KK/KKS工具箱")
+        self.title_label.setObjectName("WindowTitleLabel")
+        self.title_label.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+        title_area_layout.addWidget(self.title_label, 1)
+
+        self.btn_min = self.create_title_button("line.svg", "—", "最小化")
+        if parent is not None:
+            self.btn_min.clicked.connect(parent.showMinimized)
+        title_area_layout.addWidget(self.btn_min)
+
+        self.btn_max = self.create_title_button("zuidahua.svg", "□", "最大化 / 还原")
+        self._max_icon_loaded = not self.btn_max.icon().isNull()
+        if parent is not None:
+            self.btn_max.clicked.connect(self.toggle_max_restore)
+        title_area_layout.addWidget(self.btn_max)
+
+        self.btn_close = self.create_title_button("X.svg", "×", "关闭", close=True)
+        if parent is not None:
+            self.btn_close.clicked.connect(parent.close)
+        title_area_layout.addWidget(self.btn_close)
+
+        layout.addWidget(self.title_area, 1)
+
+        self._brand_animation = QPropertyAnimation(self.brand_box, b"minimumWidth", self)
+        self._brand_animation.setDuration(240)
+        self._brand_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._brand_animation.valueChanged.connect(lambda value: self.brand_box.setMaximumWidth(int(value)))
+        self._brand_animation.finished.connect(self.finish_title_animation)
+
+
+    def _scaled(self, value):
+        return max(1, int(round(value * getattr(self, "_ui_scale", 1.0))))
+
+    def apply_scale(self, scale=1.0):
+        """Apply proportional UI scaling to fixed title-bar geometry."""
+        try:
+            scale = float(scale)
+        except Exception:
+            scale = 1.0
+        scale = max(0.72, min(1.45, scale))
+        self._ui_scale = scale
+        self._brand_expanded_width = self._scaled(self._base_brand_expanded_width)
+        self._brand_collapsed_width = self._scaled(self._base_brand_collapsed_width)
+
+        self.setFixedHeight(self._scaled(52))
+        self.brand_box.setMinimumWidth(self._brand_expanded_width if self._title_expanded else self._brand_collapsed_width)
+        self.brand_box.setMaximumWidth(self._brand_expanded_width if self._title_expanded else self._brand_collapsed_width)
+        self.logo_frame.setFixedSize(self._scaled(44), self._scaled(44))
+        if getattr(self, "_icon_path", "") and icon_exists(self._icon_path):
+            self.icon_label.setPixmap(QPixmap(self._icon_path).scaled(self._scaled(28), self._scaled(28), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self._lock_brand_text_position()
+        for button in (self.btn_min, self.btn_max, self.btn_close):
+            button.setFixedSize(self._scaled(34), self._scaled(30))
+            button.setIconSize(QSize(self._scaled(14), self._scaled(14)))
+
+    def finish_title_animation(self):
+        brand_width = self._brand_expanded_width if self._title_expanded else self._brand_collapsed_width
+        self.brand_box.setMinimumWidth(brand_width)
+        self.brand_box.setMaximumWidth(brand_width)
+        self._lock_brand_text_position()
+
+    def _lock_brand_text_position(self):
+        """固定品牌文字坐标，避免 Hide 动画时被布局挤动。"""
+        if hasattr(self, "brand_text"):
+            self.brand_text.setFixedSize(self._scaled(130), self._scaled(36))
+            self.brand_text.move(self._scaled(72), self._scaled(8))
+            self.brand_text.raise_()
+
+    def set_title_expanded(self, expanded=True, animated=True):
+        """让标题栏左侧品牌区与左侧菜单同步伸缩。"""
+        expanded = bool(expanded)
+        self._title_expanded = expanded
+        target_width = self._brand_expanded_width if expanded else self._brand_collapsed_width
+
+        if not animated:
+            self._brand_animation.stop()
+            self.brand_box.setMinimumWidth(target_width)
+            self.brand_box.setMaximumWidth(target_width)
+            self._lock_brand_text_position()
+            return
+
+        self._lock_brand_text_position()
+        self._brand_animation.stop()
+        start_width = self.brand_box.width()
+        if start_width <= 0:
+            start_width = self._brand_expanded_width if not expanded else self._brand_collapsed_width
+        self.brand_box.setMinimumWidth(start_width)
+        self.brand_box.setMaximumWidth(start_width)
+        self._brand_animation.setStartValue(start_width)
+        self._brand_animation.setEndValue(target_width)
+        self._brand_animation.start()
+
+
+    def find_title_icon(self, file_name):
+        candidates = [file_name]
+        if file_name.lower() == "x.svg":
+            candidates.append("x.svg")
+        for name in candidates:
+            path = icon_file_path(name, self._icons_dir)
+            if path:
+                return path
+        return ""
+
+    def create_title_button(self, icon_file, fallback_text, tooltip, close=False):
+        button = QPushButton("")
+        button.setObjectName("TitleBarCloseButton" if close else "TitleBarButton")
+        button.setToolTip(tooltip)
+        button.setFixedSize(34, 30)
+        icon_path = self.find_title_icon(icon_file)
+        if icon_path:
+            button.setIcon(QIcon(icon_path))
+            button.setIconSize(QSize(14, 14))
+        else:
+            button.setText(fallback_text)
+        return button
+
+    def toggle_max_restore(self):
+        window = self.window()
+        if window.isMaximized():
+            window.showNormal()
+            if not self._max_icon_loaded:
+                self.btn_max.setText("□")
+        else:
+            window.showMaximized()
+            if not self._max_icon_loaded:
+                self.btn_max.setText("❐")
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.toggle_max_restore()
+            event.accept()
+        super().mouseDoubleClickEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.window().frameGeometry().topLeft()
+            event.accept()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_pos is not None and event.buttons() & Qt.MouseButton.LeftButton and not self.window().isMaximized():
+            self.window().move(event.globalPosition().toPoint() - self._drag_pos)
+            event.accept()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_pos = None
+        super().mouseReleaseEvent(event)

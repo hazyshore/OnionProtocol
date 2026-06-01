@@ -1,0 +1,157 @@
+import sys
+import faulthandler
+import os
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+from PySide6 import QtWidgets
+from PySide6.QtCore import QEvent, QObject, Signal
+from PySide6.QtWidgets import QApplication
+
+
+_CRASH_LOG_HANDLE = None
+_ORIGINAL_MESSAGEBOX_INFORMATION = None
+_ORIGINAL_MESSAGEBOX_WARNING = None
+
+
+def _write_crash_log(text: str) -> None:
+    try:
+        if _CRASH_LOG_HANDLE is not None:
+            _CRASH_LOG_HANDLE.write(str(text))
+            if not str(text).endswith("\n"):
+                _CRASH_LOG_HANDLE.write("\n")
+    except Exception:
+        pass
+
+
+class _HeadlessProgressDialog(QObject):
+    canceled = Signal()
+
+    def __init__(self, *args, **kwargs):
+        parent = kwargs.get("parent")
+        if parent is None and args:
+            candidate = args[-1]
+            if isinstance(candidate, QObject):
+                parent = candidate
+        super().__init__(parent)
+        self._value = 0
+        self._minimum = 0
+        self._maximum = 100
+        self._label = str(args[0]) if args else ""
+        self._title = ""
+        self._cancelled = False
+        _write_crash_log(f"[popup-blocked] QProgressDialog label={self._label!r}")
+
+    def setWindowTitle(self, title): self._title = str(title or "")
+    def setWindowModality(self, *_): pass
+    def setMinimumDuration(self, *_): pass
+    def setAutoClose(self, *_): pass
+    def setAutoReset(self, *_): pass
+    def setStyleSheet(self, *_): pass
+    def setMinimumWidth(self, *_): pass
+    def setMaximumWidth(self, *_): pass
+    def setFixedWidth(self, *_): pass
+    def setCancelButtonText(self, *_): pass
+    def setLabelText(self, text): self._label = str(text or "")
+    def setMinimum(self, value): self._minimum = int(value or 0)
+    def setMaximum(self, value): self._maximum = int(value or 0)
+    def setValue(self, value): self._value = int(value or 0)
+    def setRange(self, minimum, maximum):
+        self._minimum = int(minimum or 0)
+        self._maximum = int(maximum or 0)
+    def value(self): return self._value
+    def minimum(self): return self._minimum
+    def maximum(self): return self._maximum
+    def findChild(self, *_): return None
+    def show(self): _write_crash_log(f"[popup-blocked] QProgressDialog.show title={self._title!r} label={self._label!r}")
+    def close(self): pass
+    def reset(self): pass
+    def cancel(self):
+        self._cancelled = True
+        self.canceled.emit()
+    def wasCanceled(self): return self._cancelled
+
+
+class _TopLevelWindowLogger(QObject):
+    def eventFilter(self, obj, event):
+        try:
+            if event.type() == QEvent.Type.Show and isinstance(obj, QtWidgets.QWidget) and obj.isWindow():
+                title = obj.windowTitle()
+                cls = obj.__class__.__name__
+                name = obj.objectName()
+                _write_crash_log(f"[window-show] class={cls} title={title!r} object={name!r}")
+                if cls in {"QWidget", "QFrame"} and not title and (not name or str(name).startswith("ResourceBrowser")):
+                    _write_crash_log(f"[window-blocked] class={cls} title={title!r} object={name!r}")
+                    obj.hide()
+                    return True
+        except Exception:
+            pass
+        return False
+
+
+def _install_qt_dialog_guards() -> None:
+    global _ORIGINAL_MESSAGEBOX_INFORMATION, _ORIGINAL_MESSAGEBOX_WARNING
+    try:
+        QtWidgets.QProgressDialog = _HeadlessProgressDialog
+    except Exception:
+        pass
+    try:
+        if _ORIGINAL_MESSAGEBOX_INFORMATION is None:
+            _ORIGINAL_MESSAGEBOX_INFORMATION = QtWidgets.QMessageBox.information
+        if _ORIGINAL_MESSAGEBOX_WARNING is None:
+            _ORIGINAL_MESSAGEBOX_WARNING = QtWidgets.QMessageBox.warning
+
+        def log_information(parent, title, text, *args, **kwargs):
+            _write_crash_log(f"[popup-blocked] QMessageBox.information title={str(title or '')!r} text={str(text or '')[:300]!r}")
+            return QtWidgets.QMessageBox.StandardButton.Ok
+
+        def log_warning(parent, title, text, *args, **kwargs):
+            _write_crash_log(f"[popup-blocked] QMessageBox.warning title={str(title or '')!r} text={str(text or '')[:300]!r}")
+            return QtWidgets.QMessageBox.StandardButton.Ok
+
+        QtWidgets.QMessageBox.information = log_information
+        QtWidgets.QMessageBox.warning = log_warning
+    except Exception:
+        pass
+
+
+def _install_crash_logging() -> None:
+    global _CRASH_LOG_HANDLE
+    try:
+        root = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        log_dir = root / "OnionProtocol" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "crash.log"
+        _CRASH_LOG_HANDLE = log_path.open("a", encoding="utf-8", buffering=1)
+        _CRASH_LOG_HANDLE.write(f"\n=== OnionProtocol start {datetime.now().isoformat(timespec='seconds')} ===\n")
+        faulthandler.enable(file=_CRASH_LOG_HANDLE, all_threads=True)
+
+        def log_unhandled_exception(exc_type, exc, tb):
+            try:
+                _CRASH_LOG_HANDLE.write("\n--- Unhandled Python exception ---\n")
+                traceback.print_exception(exc_type, exc, tb, file=_CRASH_LOG_HANDLE)
+            except Exception:
+                pass
+            sys.__excepthook__(exc_type, exc, tb)
+
+        sys.excepthook = log_unhandled_exception
+    except Exception:
+        pass
+
+
+def main() -> int:
+    _install_crash_logging()
+    _install_qt_dialog_guards()
+    from app.main_window import AutoUnpackerApp
+
+    app = QApplication(sys.argv)
+    app._onion_window_logger = _TopLevelWindowLogger(app)
+    app.installEventFilter(app._onion_window_logger)
+    window = AutoUnpackerApp()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

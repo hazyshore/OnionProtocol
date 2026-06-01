@@ -1,0 +1,347 @@
+import os
+import shutil
+import subprocess
+import random
+from pathlib import Path
+
+from PySide6.QtCore import QThread, Signal
+
+from app.constants import CREATE_NO_WINDOW, SYSTEM_ENCODING, COMMAND_TIMEOUT_SECONDS
+from core.utils import (
+    compact_output, unique_path, binary_concat, parse_pack_layers,
+    format_bytes, folder_size, collect_output_inventory, compare_output_inventory
+)
+
+class PackWorker(QThread):
+    log_msg = Signal(str)
+    finished_job = Signal()
+
+    def __init__(self, sz_path, winrar_path, folder_queue, output_dir, media_pool_dir, password, volume_size, recovery_record, pack_layers, tool_environment_warnings=None):
+        super().__init__()
+        self.sz_path = sz_path
+        self.winrar_path = winrar_path
+        self.folder_queue = folder_queue
+        self.output_dir = output_dir
+        self.media_pool_dir = media_pool_dir
+        self.password = password
+        self.volume_size = volume_size
+        self.recovery_record = recovery_record
+        self.pack_layers = parse_pack_layers(pack_layers)
+        self.tool_environment_warnings = list(tool_environment_warnings or [])
+        self.failure_reason_notes = []
+        self.result_status = "failed"
+        self.result_message = "伪装失败：任务未完成"
+        self.result_reason = ""
+
+    def log(self, message):
+        self.log_msg.emit(message)
+
+    def mark_failure_reason(self, detail):
+        detail = str(detail or "").strip()
+        if detail and detail not in self.failure_reason_notes:
+            self.failure_reason_notes.append(detail)
+
+    def summarize_failure_reasons(self):
+        return self.failure_reason_notes[:5]
+
+    def with_environment_hint(self, detail):
+        """失败或部分完成时追加压缩工具版本风险提示。"""
+        detail = str(detail or "").strip()
+        if not self.tool_environment_warnings:
+            return detail
+        hint = "；".join(self.tool_environment_warnings[:3])
+        if not hint:
+            return detail
+        if hint in detail:
+            return detail
+        return f"{detail}；环境提示：{hint}" if detail else f"环境提示：{hint}"
+
+    def classify_result_message(self, status, reason_text=""):
+        if status == "success":
+            return "伪装完成：已生成输出"
+        if status == "partial":
+            return "部分完成：请查看日志"
+        text = str(reason_text or "")
+        if "素材池" in text:
+            return "伪装失败：素材池异常"
+        if "文件夹不存在" in text:
+            return "伪装失败：文件夹不存在"
+        if "核心压缩" in text or "压缩包生成" in text:
+            return "伪装失败：压缩失败"
+        if "ZIP" in text:
+            return "伪装失败：ZIP包装失败"
+        if "媒体注入" in text or "体积校验" in text:
+            return "伪装失败：媒体注入失败"
+        if "超时" in text:
+            return "伪装失败：命令超时"
+        if "异常" in text:
+            return "伪装失败：任务异常"
+        if "输出" in text or "新增" in text:
+            return "伪装失败：无有效输出"
+        return "伪装失败：请查看日志"
+
+    def run_command(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
+        try:
+            result = subprocess.run(
+                cmd_list,
+                capture_output=True,
+                text=True,
+                encoding=SYSTEM_ENCODING,
+                errors="replace",
+                creationflags=CREATE_NO_WINDOW,
+                timeout=timeout
+            )
+            if result.returncode != 0:
+                output = compact_output(result.stderr or result.stdout)
+                tool_name = Path(cmd_list[0]).name if cmd_list else "外部命令"
+                self.log(f"  [命令] 执行失败，返回码 {result.returncode}：{output or tool_name}")
+                self.mark_failure_reason(f"外部命令返回码 {result.returncode}：{tool_name}")
+                return False
+            return True
+        except subprocess.TimeoutExpired:
+            tool_name = Path(cmd_list[0]).name if cmd_list else "外部命令"
+            self.log(f"  [错误] 外部命令超时，已终止当前步骤：{tool_name}")
+            self.mark_failure_reason(f"外部命令超时：{tool_name}")
+            return False
+        except Exception as e:
+            tool_name = Path(cmd_list[0]).name if cmd_list else "外部命令"
+            self.log(f"  [错误] 外部命令执行异常：{e}")
+            self.mark_failure_reason(f"外部命令执行异常：{tool_name} | {e}")
+            return False
+
+    def run(self):
+        processed_folders = 0
+        skipped_folders = 0
+        generated_count = 0
+        failed_volumes = 0
+        fatal_error = None
+        output_delta = {"file_count": 0, "dir_count": 0, "total_size": 0, "has_output": False}
+
+        try:
+            base_dir = Path(os.getcwd())
+            temp_pack_dir = base_dir / "packed_temp"
+            final_out_dir = Path(self.output_dir)
+            media_dir = Path(self.media_pool_dir)
+            final_out_dir.mkdir(parents=True, exist_ok=True)
+            output_before = collect_output_inventory(final_out_dir)
+
+            self.log("\n========== 伪装任务开始 ==========")
+            self.log("任务类型：伪装打包 / 多层压缩")
+            self.log(f"任务队列：{len(self.folder_queue)} 个文件夹")
+            self.log(f"输出目录：{final_out_dir}")
+            self.log(f"素材池目录：{media_dir}")
+            self.log(f"分卷大小：{self.volume_size}")
+            self.log(f"伪装层数：{self.pack_layers} 层")
+            self.log(f"恢复记录：{self.recovery_record}")
+
+            if temp_pack_dir.exists():
+                self.log(f"[准备] 清理旧临时目录：{temp_pack_dir}")
+                shutil.rmtree(temp_pack_dir, ignore_errors=True)
+            temp_pack_dir.mkdir(parents=True, exist_ok=True)
+
+            valid_exts = ['.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3']
+            if not media_dir.is_dir():
+                self.log("[失败] 素材池目录不存在，任务无法继续。")
+                self.mark_failure_reason(f"素材池目录不存在：{media_dir}")
+                return
+            media_files = [f for f in media_dir.iterdir() if f.is_file() and f.suffix.lower() in valid_exts]
+            if not media_files:
+                self.log("[失败] 素材池中没有可用媒体文件，任务无法继续。")
+                self.mark_failure_reason("素材池中没有可用媒体文件（支持 .jpg/.jpeg/.png/.gif/.mp4/.mp3）")
+                return
+            self.log(f"[准备] 可用媒体素材：{len(media_files)} 个。")
+
+            use_winrar = "无" not in self.recovery_record
+            rr_value = self.recovery_record.replace("% (默认)", "").replace("%", "") if use_winrar else "0"
+            self.log(f"压缩引擎：{'WinRAR' if use_winrar else '7-Zip'}")
+
+            for folder_index, folder_str in enumerate(self.folder_queue, 1):
+                folder_path = Path(folder_str)
+                if not folder_path.is_dir():
+                    skipped_folders += 1
+                    self.log(f"\n[跳过] [{folder_index}/{len(self.folder_queue)}] 文件夹不存在：{folder_path}")
+                    self.mark_failure_reason(f"待伪装文件夹不存在：{folder_path}")
+                    continue
+
+                processed_folders += 1
+                self.log(f"\n[文件夹] [{folder_index}/{len(self.folder_queue)}] {folder_path.name}")
+                self.log(f"  路径：{folder_path}")
+                self.log(f"  估算大小：{format_bytes(folder_size(folder_path))}")
+
+                folder_temp = temp_pack_dir / folder_path.name
+                folder_temp.mkdir(parents=True, exist_ok=True)
+
+                self.log("  [阶段] 生成底层核心压缩包。")
+                if use_winrar:
+                    archive_base = folder_temp / f"{folder_path.name}.rar"
+                    cmd_pack = [self.winrar_path, "a", "-m0", "-ep1"]
+                    if self.password:
+                        cmd_pack.extend([f"-hp{self.password}"])
+                    cmd_pack.extend([f"-v{self.volume_size}", f"-rr{rr_value}p", str(archive_base), str(folder_path)])
+                    if not self.run_command(cmd_pack):
+                        self.log("  [失败] 核心压缩包生成失败，跳过该文件夹。")
+                        self.mark_failure_reason(f"核心压缩包生成失败：{folder_path.name}")
+                        continue
+                    volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.part*.rar")))
+                    if not volumes:
+                        volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.rar")))
+                else:
+                    sz_archive = folder_temp / f"{folder_path.name}.7z"
+                    cmd_7z = [self.sz_path, "a", "-t7z", "-mx0"]
+                    if self.password:
+                        cmd_7z.extend([f"-p{self.password}", "-mhe=on"])
+                    cmd_7z.extend([f"-v{self.volume_size}", str(sz_archive), str(folder_path)])
+                    if not self.run_command(cmd_7z):
+                        self.log("  [失败] 核心压缩包生成失败，跳过该文件夹。")
+                        self.mark_failure_reason(f"核心压缩包生成失败：{folder_path.name}")
+                        continue
+                    volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.7z.*")))
+
+                total_vols = len(volumes)
+                if total_vols == 0:
+                    self.log("  [失败] 未检测到核心压缩产物，跳过该文件夹。")
+                    self.mark_failure_reason(f"未检测到核心压缩产物：{folder_path.name}")
+                    continue
+                self.log(f"  [成功] 核心压缩包已生成，分卷数量：{total_vols}。")
+
+                for idx, vol in enumerate(volumes, 1):
+                    current_file = vol
+                    self.log(f"  [分卷] [{idx}/{total_vols}] {vol.name}")
+                    volume_ok = True
+
+                    for layer in range(1, self.pack_layers + 1):
+                        self.log(f"    [层级] L{layer}/{self.pack_layers} 开始。")
+                        if layer > 1:
+                            nested_name = f"nested_L{layer}_{idx}"
+                            if use_winrar:
+                                nested_target = folder_temp / f"{nested_name}.rar"
+                                cmd_nest = [self.winrar_path, "a", "-m0", "-ep1"]
+                                if self.password:
+                                    cmd_nest.append(f"-hp{self.password}")
+                                if rr_value != "0":
+                                    cmd_nest.append(f"-rr{rr_value}p")
+                                cmd_nest.extend([str(nested_target), str(current_file)])
+                            else:
+                                nested_target = folder_temp / f"{nested_name}.7z"
+                                cmd_nest = [self.sz_path, "a", "-t7z", "-mx0"]
+                                if self.password:
+                                    cmd_nest.extend([f"-p{self.password}", "-mhe=on"])
+                                cmd_nest.extend([str(nested_target), str(current_file)])
+
+                            if not self.run_command(cmd_nest):
+                                self.log(f"    [失败] L{layer} 内层加密壳构建失败，跳过该分卷。")
+                                self.mark_failure_reason(f"L{layer} 内层加密壳构建失败：{vol.name}")
+                                volume_ok = False
+                                break
+                            try:
+                                current_file.unlink(missing_ok=True)
+                            except Exception as e:
+                                self.log(f"    [警告] 清理上层临时文件失败：{e}")
+                            current_file = nested_target
+
+                        zip_target = folder_temp / f"wrap_L{layer}_{idx}.zip"
+                        if not self.run_command([self.sz_path, "a", "-tzip", "-mx0", str(zip_target), str(current_file)]):
+                            self.log(f"    [失败] L{layer} ZIP 包装失败，跳过该分卷。")
+                            self.mark_failure_reason(f"L{layer} ZIP 包装失败：{vol.name}")
+                            volume_ok = False
+                            break
+                        try:
+                            current_file.unlink(missing_ok=True)
+                        except Exception as e:
+                            self.log(f"    [警告] 清理 ZIP 前置文件失败：{e}")
+
+                        media = random.choice(media_files)
+                        if layer == self.pack_layers:
+                            final_name = f"{folder_path.name}_part{idx}{media.suffix}"
+                            final_target = final_out_dir / final_name
+                        else:
+                            final_name = f"shell_L{layer}_{idx}{media.suffix}"
+                            final_target = folder_temp / final_name
+
+                        try:
+                            final_target = unique_path(final_target)
+                            if not binary_concat(media, zip_target, final_target):
+                                self.log(f"    [失败] L{layer} 媒体注入后体积校验异常。")
+                                self.mark_failure_reason(f"L{layer} 媒体注入体积校验异常：{vol.name}")
+                                volume_ok = False
+                                break
+                            self.log(f"    [成功] L{layer} 输出：{final_target.name}")
+                        except Exception as e:
+                            self.log(f"    [失败] L{layer} 媒体注入异常：{e}")
+                            self.mark_failure_reason(f"L{layer} 媒体注入异常：{vol.name} | {e}")
+                            volume_ok = False
+                            break
+                        finally:
+                            try:
+                                zip_target.unlink(missing_ok=True)
+                            except Exception:
+                                pass
+                        current_file = final_target
+
+                    if volume_ok:
+                        generated_count += 1
+                    else:
+                        failed_volumes += 1
+
+            output_after = collect_output_inventory(final_out_dir)
+            output_delta = compare_output_inventory(output_before, output_after)
+
+            self.log("[清理] 正在清理伪装临时目录。")
+            shutil.rmtree(temp_pack_dir, ignore_errors=True)
+            self.log("[清理] 伪装临时目录已清理。")
+        except Exception as e:
+            fatal_error = e
+            self.mark_failure_reason(f"伪装任务异常终止：{e}")
+            self.log(f"[致命错误] 伪装任务异常终止：{e}")
+        finally:
+            self.log("\n========== 伪装任务汇总 ==========")
+            self.log(
+                f"处理文件夹：{processed_folders} 个；跳过文件夹：{skipped_folders} 个；"
+                f"成功处理分卷：{generated_count} 个；失败分卷：{failed_volumes} 个。"
+            )
+            self.log(
+                f"输出验证：新增或变更文件 {output_delta['file_count']} 个，新增目录 {output_delta['dir_count']} 个，"
+                f"新增/变更文件体积约 {format_bytes(output_delta['total_size'])}。"
+            )
+            if generated_count > 0 and not output_delta.get("has_output"):
+                self.mark_failure_reason("流程记录存在成功分卷，但输出目录验证未检测到新增或变更文件")
+            if processed_folders == 0 and skipped_folders > 0:
+                self.mark_failure_reason("所有待伪装文件夹均不存在或被跳过")
+
+            failure_reasons = self.summarize_failure_reasons()
+            reason_text = "；".join(failure_reasons[:5])
+            if failure_reasons:
+                self.log("失败原因：" + reason_text + "。")
+
+            if fatal_error:
+                detail = self.with_environment_hint(reason_text or f"伪装任务异常终止：{fatal_error}")
+                self.result_status = "failed"
+                self.result_reason = detail
+                self.result_message = self.classify_result_message("failed", detail)
+                self.log(f"任务结果：失败。{detail}。")
+            elif generated_count > 0 and failed_volumes > 0:
+                detail = self.with_environment_hint(f"已检测到有效输出；已知问题：{reason_text}" if reason_text else "已检测到有效输出；存在失败分卷")
+                self.result_status = "partial"
+                self.result_reason = detail
+                self.result_message = self.classify_result_message("partial", detail)
+                self.log(f"任务结果：部分完成。{detail}。")
+            elif output_delta.get("has_output") and generated_count > 0:
+                if failure_reasons:
+                    detail = self.with_environment_hint(f"完成，但存在需要注意的问题：{reason_text}")
+                    self.result_status = "partial"
+                    self.result_reason = detail
+                    self.result_message = self.classify_result_message("partial", detail)
+                    self.log(f"任务结果：{detail}。")
+                else:
+                    self.result_status = "success"
+                    self.result_reason = "已检测到实际输出"
+                    self.result_message = self.classify_result_message("success")
+                    self.log("任务结果：完成，已检测到实际输出。")
+            else:
+                detail = self.with_environment_hint(reason_text or "未检测到新增输出，请检查素材池、压缩引擎返回信息或输出目录权限")
+                self.result_status = "failed"
+                self.result_reason = detail
+                self.result_message = self.classify_result_message("failed", detail)
+                self.log(f"任务结果：失败。{detail}。")
+            self.log("=" * 40)
+            self.finished_job.emit()

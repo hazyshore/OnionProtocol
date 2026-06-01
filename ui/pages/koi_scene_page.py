@@ -1,0 +1,214 @@
+from pathlib import Path
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QTextEdit, QVBoxLayout, QSizePolicy, QComboBox
+
+from core.koi_tools import (
+    analyze_scene_mod_dependencies,
+    export_scene_info_json,
+    extract_scene_characters,
+    inspect_scene_card,
+    scene_dependency_report_to_text,
+    scene_info_to_text,
+)
+
+
+def setup_koi_scene_page(window):
+    self = window
+    layout = QVBoxLayout(self.tab_koi_scene)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(10)
+
+    group_actions, actions_layout = self.create_card("场景卡分析")
+    hint = QLabel(
+        "选择 KK/KKS Studio 场景卡 PNG，识别场景版本、声明对象数、内嵌角色线索、疑似 Mod 依赖，并可提取场景中的内嵌角色卡。"
+    )
+    hint.setObjectName("ToolHintLabel")
+    hint.setWordWrap(True)
+    actions_layout.addWidget(hint)
+
+    row = QHBoxLayout()
+    btn_select = QPushButton("选择场景卡")
+    btn_select.setObjectName("PrimaryActionButton")
+    btn_select.clicked.connect(lambda: select_scene_card(self))
+    btn_analyze = QPushButton("分析场景")
+    btn_analyze.clicked.connect(lambda: analyze_scene_card(self))
+    btn_extract = QPushButton("提取内嵌角色")
+    btn_extract.clicked.connect(lambda: extract_scene_embedded_characters(self))
+    btn_export = QPushButton("导出场景 JSON")
+    btn_export.clicked.connect(lambda: export_scene_json(self))
+    row.addWidget(btn_select)
+    row.addWidget(btn_analyze)
+    row.addWidget(btn_extract)
+    row.addWidget(btn_export)
+    row.addStretch(1)
+    actions_layout.addLayout(row)
+
+    self.koi_scene_path_label = QLabel("未选择场景卡。")
+    self.koi_scene_path_label.setObjectName("ToolHintLabel")
+    self.koi_scene_path_label.setWordWrap(True)
+    actions_layout.addWidget(self.koi_scene_path_label)
+    layout.addWidget(group_actions)
+
+    group_mods, mods_layout = self.create_card("场景卡 Mod 依赖检查")
+    mod_hint = QLabel("根据场景卡附加数据中的 GUID 线索，对比已设置的 KK/KKS Mods 目录与本地 Mod 仓库。该检查为只读启发式分析。")
+    mod_hint.setObjectName("ToolHintLabel")
+    mod_hint.setWordWrap(True)
+    mods_layout.addWidget(mod_hint)
+
+    mod_row = QHBoxLayout()
+    self.koi_scene_game_combo = QComboBox()
+    self.koi_scene_game_combo.addItem("KK", "kk")
+    self.koi_scene_game_combo.addItem("KKS", "kks")
+    btn_check_mods = QPushButton("检查场景缺失 Mod")
+    btn_check_mods.clicked.connect(lambda: check_scene_mods(self))
+    btn_export_mods = QPushButton("导出依赖报告 TXT")
+    btn_export_mods.clicked.connect(lambda: export_scene_mod_report(self))
+    mod_row.addWidget(self.koi_scene_game_combo)
+    mod_row.addWidget(btn_check_mods)
+    mod_row.addWidget(btn_export_mods)
+    mod_row.addStretch(1)
+    mods_layout.addLayout(mod_row)
+    layout.addWidget(group_mods)
+
+    group_result, result_layout = self.create_card("场景分析结果")
+    group_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    self.koi_scene_result = QTextEdit()
+    self.koi_scene_result.setReadOnly(True)
+    self.koi_scene_result.setMinimumHeight(300)
+    self.koi_scene_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    self.koi_scene_result.setPlaceholderText("场景卡分析结果会显示在这里。")
+    result_layout.addWidget(self.koi_scene_result)
+    layout.addWidget(group_result, 1)
+
+
+def select_scene_card(self):
+    path, _ = QFileDialog.getOpenFileName(
+        self,
+        "选择 KK/KKS Studio 场景卡",
+        "",
+        "PNG 场景卡 (*.png);;所有文件 (*.*)",
+    )
+    if not path:
+        return
+    self.koi_scene_path = path
+    if hasattr(self, "koi_scene_path_label"):
+        self.koi_scene_path_label.setText(path)
+    if hasattr(self, "log"):
+        self.log(f"[场景卡工具] 已选择场景卡：{path}")
+
+
+def _scene_path(self) -> str:
+    return str(getattr(self, "koi_scene_path", "") or "")
+
+
+def analyze_scene_card(self):
+    path = _scene_path(self)
+    if not path:
+        QMessageBox.information(self, "提示", "请先选择场景卡。")
+        return
+    try:
+        info = inspect_scene_card(path)
+        self.koi_scene_last_info = info
+        self.koi_scene_result.setPlainText(scene_info_to_text(info))
+        if hasattr(self, "log"):
+            self.log(f"[场景卡工具] 分析完成：对象数 {info.object_count if info.object_count >= 0 else '-'}，内嵌角色 {info.embedded_character_count}，疑似依赖 {info.required_mod_count}。")
+    except Exception as exc:
+        QMessageBox.warning(self, "分析失败", str(exc))
+
+
+def export_scene_json(self):
+    info = getattr(self, "koi_scene_last_info", None)
+    path = _scene_path(self)
+    if info is None:
+        if not path:
+            QMessageBox.information(self, "提示", "请先选择并分析场景卡。")
+            return
+        info = inspect_scene_card(path)
+        self.koi_scene_last_info = info
+    default = str(Path(info.path).with_suffix(".koi_scene.json"))
+    target, _ = QFileDialog.getSaveFileName(self, "导出场景 JSON", default, "JSON 文件 (*.json);;所有文件 (*.*)")
+    if not target:
+        return
+    try:
+        saved = export_scene_info_json(info, target)
+        if hasattr(self, "log"):
+            self.log(f"[场景卡工具] 已导出场景 JSON：{saved}")
+        QMessageBox.information(self, "完成", f"已导出：\n{saved}")
+    except Exception as exc:
+        QMessageBox.warning(self, "导出失败", str(exc))
+
+
+def extract_scene_embedded_characters(self):
+    path = _scene_path(self)
+    if not path:
+        QMessageBox.information(self, "提示", "请先选择场景卡。")
+        return
+    default_dir = str(Path(path).with_name(f"{Path(path).stem}_scene_characters"))
+    output_dir = QFileDialog.getExistingDirectory(self, "选择角色卡提取目录", default_dir)
+    if not output_dir:
+        return
+    try:
+        files = extract_scene_characters(path, output_dir)
+        if not files:
+            QMessageBox.information(self, "没有可提取角色", "未发现可提取的内嵌角色卡。")
+            return
+        text = "已提取角色卡：\n" + "\n".join(files)
+        self.koi_scene_result.setPlainText(text)
+        if hasattr(self, "log"):
+            self.log(f"[场景卡工具] 已提取 {len(files)} 张内嵌角色卡到：{output_dir}")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(output_dir))
+    except Exception as exc:
+        QMessageBox.warning(self, "提取失败", str(exc))
+
+
+def _selected_game(self) -> str:
+    combo = getattr(self, "koi_scene_game_combo", None)
+    if combo is None:
+        return "kk"
+    return str(combo.currentData() or "kk")
+
+
+def _paths_from_settings(self, game: str):
+    cfg = getattr(self, "koi_paths", {}) or {}
+    return cfg.get(f"{game}_mods", ""), cfg.get("mod_repository", "")
+
+
+def check_scene_mods(self):
+    path = _scene_path(self)
+    if not path:
+        QMessageBox.information(self, "提示", "请先选择场景卡。")
+        return
+    game = _selected_game(self)
+    mods, repo = _paths_from_settings(self, game)
+    if not mods:
+        QMessageBox.information(self, "提示", "请先在软件设置里配置对应游戏根目录或 Mods 目录。")
+        return
+    try:
+        report = analyze_scene_mod_dependencies(path, mods, repo, game=game)
+        self.koi_scene_last_mod_report = report
+        self.koi_scene_result.setPlainText(scene_dependency_report_to_text(report))
+        if hasattr(self, "log"):
+            self.log(f"[场景卡工具] 场景依赖检查完成：所需 {len(report.required)}，缺失 {len(report.missing)}，仓库可补齐 {len(report.available)}。")
+    except Exception as exc:
+        QMessageBox.warning(self, "检查失败", str(exc))
+
+
+def export_scene_mod_report(self):
+    report = getattr(self, "koi_scene_last_mod_report", None)
+    if report is None:
+        QMessageBox.information(self, "提示", "请先执行场景缺失 Mod 检查。")
+        return
+    default = str(Path(report.card_path).with_suffix(".scene_mod_report.txt"))
+    target, _ = QFileDialog.getSaveFileName(self, "导出场景依赖报告", default, "文本文件 (*.txt);;所有文件 (*.*)")
+    if not target:
+        return
+    try:
+        text = scene_dependency_report_to_text(report)
+        Path(target).write_text(text, encoding="utf-8")
+        if hasattr(self, "log"):
+            self.log(f"[场景卡工具] 已导出场景依赖报告：{target}")
+        QMessageBox.information(self, "完成", f"已导出：\n{target}")
+    except Exception as exc:
+        QMessageBox.warning(self, "导出失败", str(exc))

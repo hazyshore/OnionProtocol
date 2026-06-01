@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtWidgets import QMessageBox
+
+from ui.resource_browser_image_utils import _path_key
+from ui.resource_browser_loading import _REPORT_ENTRIES_CACHE
+from ui.resource_browser_models import ResourceBrowserEntry
+
+
+class ResourceBrowserActionsMixin:
+
+    def _selected_action_entries(self) -> list[ResourceBrowserEntry]:
+        entries = self._selected_entries()
+        if not entries and self.selected_entry is not None:
+            entries = [self.selected_entry]
+        return entries
+
+    def _selected_action_paths(self) -> list[str]:
+        paths: list[str] = []
+        seen: set[str] = set()
+        for entry in self._selected_action_entries():
+            path = str(getattr(entry, "path", "") or "")
+            key = _path_key(path)
+            if path and key not in seen:
+                seen.add(key)
+                paths.append(path)
+        return paths
+
+    def _update_action_toolbar_state(self) -> None:
+        count = len(self._selected_action_paths())
+        for button in (
+            getattr(self, "resource_btn_clear", None),
+            getattr(self, "resource_btn_import", None),
+            getattr(self, "resource_btn_check", None),
+            getattr(self, "resource_btn_batch_check", None),
+            getattr(self, "resource_btn_copy_mods", None),
+            getattr(self, "resource_btn_rename", None),
+            getattr(self, "resource_btn_share", None),
+        ):
+            if button is not None:
+                button.setEnabled(count > 0)
+        single = count == 1 and self.selected_entry is not None
+        single_panel = getattr(self, "detail_single_actions", None)
+        if single_panel is not None:
+            single_panel.setVisible(single)
+        scene_button = getattr(self, "detail_btn_scene", None)
+        if scene_button is not None:
+            file_type = str(getattr(self.selected_entry, "file_type", "") or "").strip().lower() if single else ""
+            scene_button.setEnabled(file_type == "scene")
+
+    def _clear_resource_selection(self) -> None:
+        self.selected_entry = None
+        self.selected_entry_keys.clear()
+        self.selected_entry_order = []
+        self.selection_anchor_key = ""
+        self._update_visible_card_selection()
+        self._show_empty_detail()
+
+    def _sync_owner_table_selection(self, paths: list[str]) -> None:
+        owner = self.owner_window
+        table = getattr(owner, "koi_manage_table", None)
+        if owner is None or table is None:
+            return
+        target_keys = {_path_key(path) for path in paths if path}
+        if not target_keys:
+            return
+        selection = table.selectionModel()
+        if selection is not None:
+            selection.clearSelection()
+        else:
+            table.clearSelection()
+        matched_rows: list[int] = []
+        for row in range(table.rowCount()):
+            item = table.item(row, 0)
+            path = str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
+            if _path_key(path) in target_keys:
+                matched_rows.append(row)
+        if selection is not None:
+            flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+            for row in matched_rows:
+                selection.select(table.model().index(row, 0), flags)
+        elif matched_rows:
+            table.selectRow(matched_rows[0])
+        if matched_rows:
+            table.setCurrentCell(matched_rows[-1], 0)
+
+    def _run_owner_card_action(self, callback_name: str) -> None:
+        paths = self._selected_action_paths()
+        if not paths:
+            QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u9009\u62e9\u8d44\u6e90\u3002")
+            return
+        owner = self.owner_window
+        if owner is None:
+            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", "\u672a\u627e\u5230\u5361\u7247\u6d4f\u89c8\u5668\u5165\u53e3\u3002\u8bf7\u4ece\u4e3b\u7a97\u53e3\u91cd\u65b0\u6253\u5f00\u8d44\u6e90\u6d4f\u89c8\u5668\u3002")
+            return
+        try:
+            from ui.pages import koi_card_manage_page as manage_page
+        except Exception as exc:
+            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u5361\u7247\u6d4f\u89c8\u5668\u6a21\u5757\u4e0d\u53ef\u7528\uff1a{exc}")
+            return
+        callback = getattr(manage_page, callback_name, None)
+        if callback is None:
+            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u672a\u627e\u5230\u64cd\u4f5c\uff1a{callback_name}")
+            return
+        sentinel = object()
+        previous = getattr(owner, "_koi_manage_external_selected_paths", sentinel)
+        owner._koi_manage_external_selected_paths = list(paths)
+        try:
+            self._sync_owner_table_selection(paths)
+            callback(owner)
+        finally:
+            if previous is sentinel:
+                try:
+                    delattr(owner, "_koi_manage_external_selected_paths")
+                except AttributeError:
+                    pass
+            else:
+                owner._koi_manage_external_selected_paths = previous
+        self._refresh_after_owner_action(paths)
+
+    def _run_owner_single_card_action(self, callback_name: str, *args) -> None:
+        paths = self._selected_action_paths()
+        if len(paths) != 1:
+            QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u9009\u62e9\u5355\u4e2a\u8d44\u6e90\u3002")
+            return
+        owner = self.owner_window
+        if owner is None:
+            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", "\u672a\u627e\u5230\u5361\u7247\u6d4f\u89c8\u5668\u5165\u53e3\u3002\u8bf7\u4ece\u4e3b\u7a97\u53e3\u91cd\u65b0\u6253\u5f00\u8d44\u6e90\u6d4f\u89c8\u5668\u3002")
+            return
+        try:
+            from ui.pages import koi_card_manage_page as manage_page
+        except Exception as exc:
+            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u5361\u7247\u6d4f\u89c8\u5668\u6a21\u5757\u4e0d\u53ef\u7528\uff1a{exc}")
+            return
+        callback = getattr(manage_page, callback_name, None)
+        if callback is None:
+            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u672a\u627e\u5230\u64cd\u4f5c\uff1a{callback_name}")
+            return
+        sentinel = object()
+        previous = getattr(owner, "_koi_manage_external_selected_paths", sentinel)
+        owner._koi_manage_external_selected_paths = list(paths)
+        try:
+            self._sync_owner_table_selection(paths)
+            callback(owner, *args)
+        finally:
+            if previous is sentinel:
+                try:
+                    delattr(owner, "_koi_manage_external_selected_paths")
+                except AttributeError:
+                    pass
+            else:
+                owner._koi_manage_external_selected_paths = previous
+
+    def _refresh_after_owner_action(self, previous_paths: list[str]) -> None:
+        owner = self.owner_window
+        if getattr(self, "_index_mode", False):
+            selected_keys = {_path_key(path) for path in previous_paths if path and Path(path).is_file()}
+            self._load_index_sidebars()
+            self._populate_categories()
+            self._apply_filters()
+            if selected_keys:
+                current_entry = next((entry for entry in self.entries if _path_key(entry.path) in selected_keys), None)
+                self._set_selected_keys(selected_keys, current_entry=current_entry)
+                self._show_current_selection_detail()
+            return
+        report = getattr(owner, "koi_manage_last_report", None) if owner is not None else self.report
+        if report is None:
+            return
+        selected_keys = {_path_key(path) for path in previous_paths if path and Path(path).is_file()}
+        self._clear_report_index_cache()
+        try:
+            setattr(report, _REPORT_ENTRIES_CACHE, None)
+        except Exception:
+            pass
+        self.entries = self._build_entries(report)
+        self._apply_tag_metadata_to_entries()
+        self._rebuild_fast_indexes()
+        self._populate_categories()
+        if selected_keys:
+            current_entry = next((entry for entry in self.entries if _path_key(entry.path) in selected_keys), None)
+            self._set_selected_keys(selected_keys, current_entry=current_entry)
+        self._apply_filters()
+        self._store_persistent_browser_snapshot()
+
+    def _run_import_selected_to_game(self) -> None:
+        self._run_owner_card_action("import_selected_cards_to_game")
+
+    def _run_check_selected_mods(self) -> None:
+        self._run_owner_card_action("check_selected_card_mods")
+
+    def _run_copy_available_mods(self) -> None:
+        self._run_owner_card_action("copy_available_mods_from_manage")
+
+    def _run_rename_selected_cards(self) -> None:
+        self._run_owner_card_action("rename_selected_cards_by_card_name")
+
+    def _run_send_selected_to_share_center(self) -> None:
+        self._run_owner_card_action("send_selected_cards_to_share_center")

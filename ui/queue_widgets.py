@@ -1,0 +1,313 @@
+import os
+
+from PySide6.QtWidgets import (
+    QWidget, QPushButton, QLabel, QHBoxLayout, QVBoxLayout,
+    QListWidget, QListWidgetItem, QAbstractItemView
+)
+from PySide6.QtCore import Qt, Signal, QRectF, QSize
+from PySide6.QtGui import QPainter, QColor, QPixmap
+from app.icon_resources import icon_exists, normalize_resource_path
+
+try:
+    from PySide6.QtSvg import QSvgRenderer
+except Exception:
+    QSvgRenderer = None
+
+class QueueRemoveButton(QPushButton):
+    """队列项左侧删除按钮。
+
+    使用自绘，避免不同 Qt / 字体环境下文本基线导致 × 不居中的问题。
+    """
+    def __init__(self, parent=None, icon_path="", button_size=22, icon_size=20):
+        super().__init__(parent)
+        self.setObjectName("QueueRemoveButton")
+        self.setFixedSize(button_size, button_size)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("从队列中移除")
+        self.setText("")
+        self.icon_path = normalize_resource_path(icon_path)
+        self.icon_size = int(icon_size)
+
+    def _tinted_icon(self, color: QColor, size: int) -> QPixmap:
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        if not self.icon_path or not icon_exists(self.icon_path):
+            return pixmap
+
+        painter = QPainter(pixmap)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            if QSvgRenderer is not None:
+                renderer = QSvgRenderer(self.icon_path)
+                renderer.render(painter)
+            else:
+                raw = QPixmap(self.icon_path).scaled(
+                    size,
+                    size,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                painter.drawPixmap((size - raw.width()) // 2, (size - raw.height()) // 2, raw)
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+            painter.fillRect(pixmap.rect(), color)
+        finally:
+            painter.end()
+        return pixmap
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.Antialiasing)
+            rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+
+            if self.icon_path:
+                if self.isDown():
+                    icon_color = QColor("#fecaca")
+                elif self.underMouse():
+                    icon_color = QColor("#ffffff")
+                else:
+                    icon_color = QColor("#fca5a5")
+                icon = self._tinted_icon(icon_color, self.icon_size)
+                icon_x = (self.width() - icon.width()) // 2
+                icon_y = (self.height() - icon.height()) // 2
+                painter.drawPixmap(icon_x, icon_y, icon)
+            else:
+                if self.isDown():
+                    bg = QColor("#b91c1c")
+                    border = QColor("#fecaca")
+                elif self.underMouse():
+                    bg = QColor("#ef4444")
+                    border = QColor("#fca5a5")
+                else:
+                    bg = QColor(248, 113, 113, 42)
+                    border = QColor(248, 113, 113, 96)
+
+                painter.setBrush(bg)
+                painter.setPen(border)
+                painter.drawEllipse(rect)
+
+                font = self.font()
+                font.setPointSize(13)
+                font.setBold(True)
+                painter.setFont(font)
+                icon_color = QColor("#ffffff") if self.underMouse() or self.isDown() else QColor("#fca5a5")
+                painter.setPen(icon_color)
+                painter.drawText(rect, Qt.AlignCenter, "×")
+        finally:
+            painter.end()
+
+class QueueItemWidget(QWidget):
+    """文件队列单项：鼠标悬停时在左侧显示删除按钮。"""
+    removeClicked = Signal()
+
+    def __init__(
+        self,
+        path_text,
+        parent=None,
+        remove_icon_path="",
+        row_height=32,
+        contents_margins=(4, 3, 6, 3),
+        row_spacing=7,
+        remove_button_size=22,
+        remove_icon_size=20,
+    ):
+        super().__init__(parent)
+        self.path_text = str(path_text)
+        self.setObjectName("QueueItemRow")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setMouseTracking(True)
+        self.setFixedHeight(row_height)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(*contents_margins)
+        layout.setSpacing(row_spacing)
+
+        self.btn_remove = QueueRemoveButton(
+            self,
+            icon_path=remove_icon_path,
+            button_size=remove_button_size,
+            icon_size=remove_icon_size,
+        )
+        self.btn_remove.setVisible(False)
+        self.btn_remove.clicked.connect(self.removeClicked.emit)
+        layout.addWidget(self.btn_remove, 0, Qt.AlignVCenter)
+
+        self.label = QLabel(self.path_text)
+        self.label.setObjectName("QueueItemText")
+        self.label.setToolTip(self.path_text)
+        self.label.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+        self.label.setTextInteractionFlags(Qt.NoTextInteraction)
+        layout.addWidget(self.label, 1, Qt.AlignVCenter)
+
+    def enterEvent(self, event):
+        self.btn_remove.setVisible(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.btn_remove.setVisible(False)
+        super().leaveEvent(event)
+
+class QueuePlaceholderWidget(QWidget):
+    """文件队列空状态提示。使用自定义组件，避免 QListWidget::item 样式把提示文字吞掉。"""
+    def __init__(self, text, parent=None):
+        super().__init__(parent)
+        self.setObjectName("QueuePlaceholderRow")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(4)
+
+        self.label = QLabel(str(text or ""))
+        self.label.setObjectName("QueuePlaceholderText")
+        self.label.setAlignment(Qt.AlignCenter)
+        self.label.setWordWrap(True)
+        layout.addStretch(1)
+        layout.addWidget(self.label)
+        layout.addStretch(1)
+
+class DropListWidget(QListWidget):
+    PLACEHOLDER_MARK = "__queue_placeholder__"
+    queueChanged = Signal()
+
+    def __init__(self, parent=None, is_dir_only=False, placeholder_text=""):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMinimumHeight(132)
+        self.setSpacing(2)
+        self.is_dir_only = is_dir_only
+        self.placeholder_text = placeholder_text
+        self.remove_icon_path = ""
+        self.queue_item_row_height = 32
+        self.queue_item_size_hint_height = 36
+        self.queue_item_margins = (4, 3, 6, 3)
+        self.queue_item_spacing = 7
+        self.queue_remove_button_size = 22
+        self.queue_remove_icon_size = 20
+        if placeholder_text:
+            self.ensure_placeholder()
+
+    def _is_placeholder_item(self, item):
+        return bool(item) and item.data(Qt.UserRole) == self.PLACEHOLDER_MARK
+
+    def _real_items(self):
+        return [
+            self.item(i)
+            for i in range(self.count())
+            if not self._is_placeholder_item(self.item(i))
+        ]
+
+    def set_placeholder_text(self, text):
+        self.placeholder_text = str(text or "")
+        self.ensure_placeholder()
+
+    def set_remove_icon_path(self, icon_path):
+        self.remove_icon_path = str(icon_path or "")
+
+    def set_compact_queue_items(self):
+        self.queue_item_row_height = 20
+        self.queue_item_size_hint_height = 22
+        self.queue_item_margins = (3, 1, 5, 1)
+        self.queue_item_spacing = 4
+        self.queue_remove_button_size = 18
+        self.queue_remove_icon_size = 18
+        self.setSpacing(1)
+
+    def ensure_placeholder(self):
+        if not self.placeholder_text:
+            return
+        has_real = bool(self._real_items())
+        # 移除多余占位项。
+        for i in reversed(range(self.count())):
+            item = self.item(i)
+            if self._is_placeholder_item(item) and (has_real or i > 0):
+                self.takeItem(i)
+        if not has_real and self.count() == 0:
+            # QListWidgetItem 本体不绘制文字，空状态提示由 QueuePlaceholderWidget 负责显示。
+            # 这样不会被全局 QListWidget::item 的透明文字样式影响。
+            item = QListWidgetItem("")
+            item.setData(Qt.UserRole, self.PLACEHOLDER_MARK)
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            item.setSizeHint(QSize(0, 82))
+            self.addItem(item)
+            self.setItemWidget(item, QueuePlaceholderWidget(self.placeholder_text, self))
+
+    def remove_placeholder(self):
+        for i in reversed(range(self.count())):
+            item = self.item(i)
+            if self._is_placeholder_item(item):
+                self.takeItem(i)
+
+    def add_queue_path(self, file_path):
+        file_path = os.path.normpath(str(file_path))
+        existing = {
+            os.path.normpath(str(item.data(Qt.UserRole)))
+            for item in self._real_items()
+        }
+        if file_path in existing:
+            return False
+
+        self.remove_placeholder()
+        # QListWidgetItem 自身不显示文字，只保存真实路径。
+        # 文字交给 QueueItemWidget 绘制，避免委托文本和自定义行组件叠在一起产生“虚影”。
+        item = QListWidgetItem("")
+        item.setData(Qt.UserRole, file_path)
+        item.setToolTip(file_path)
+        item.setSizeHint(QSize(0, self.queue_item_size_hint_height))
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        self.addItem(item)
+
+        row_widget = QueueItemWidget(
+            file_path,
+            self,
+            remove_icon_path=self.remove_icon_path,
+            row_height=self.queue_item_row_height,
+            contents_margins=self.queue_item_margins,
+            row_spacing=self.queue_item_spacing,
+            remove_button_size=self.queue_remove_button_size,
+            remove_icon_size=self.queue_remove_icon_size,
+        )
+        row_widget.removeClicked.connect(lambda item=item: self.remove_queue_item(item))
+        self.setItemWidget(item, row_widget)
+        self.queueChanged.emit()
+        return True
+
+    def remove_queue_item(self, item):
+        row = self.row(item)
+        if row >= 0:
+            self.takeItem(row)
+            self.ensure_placeholder()
+            self.queueChanged.emit()
+
+    def clear_queue(self):
+        self.clear()
+        self.ensure_placeholder()
+        self.queueChanged.emit()
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls(): event.accept()
+        else: event.ignore()
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasUrls(): event.accept()
+        else: event.ignore()
+
+    def dropEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.accept()
+            for url in event.mimeData().urls():
+                file_path = url.toLocalFile()
+                if self.is_dir_only and not os.path.isdir(file_path):
+                    continue
+                if not self.is_dir_only and not os.path.isfile(file_path):
+                    continue
+                self.add_queue_path(file_path)
+            self.ensure_placeholder()
+        else:
+            event.ignore()

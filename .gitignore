@@ -1,0 +1,48 @@
+# Python cache and virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+
+# Build and packaging outputs
+build/
+dist/
+*.egg-info/
+.nuitka-cache/
+nuitka-crash-report.xml
+
+# Local app caches and temporary work folders
+.onion_cache/
+.onion_resource_cache/
+_tmp*/
+_ref_*/
+_analysis_*/
+_env_backups/
+out put/
+解压/
+
+# Local configuration and generated local data
+OnionProtocol_config.json
+*.local.json
+chara.xml
+G大整合_guid_mod.json
+!OnionProtocol_config.example.json
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Archives and binary package dumps
+*.zip
+*.rar
+*.7z
+*.tar
+*.tar.gz
+
+# Logs
+*.log

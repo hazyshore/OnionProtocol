@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+import re
+import shutil
+from pathlib import Path
+
+
+_INVALID_FILENAME_CHARS_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_RESERVED_WINDOWS_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+def _path_match_key(path: str | Path) -> str:
+    return str(path or "").replace("\\", "/").rstrip("/").lower()
+
+
+def _sanitize_card_filename_part(value: str, fallback: str = "") -> str:
+    text = str(value or "").strip()
+    text = _INVALID_FILENAME_CHARS_RE.sub("_", text)
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"_+", "_", text)
+    text = text.strip(" ._")
+    if not text:
+        text = str(fallback or "").strip(" ._")
+    if not text:
+        return ""
+    if text.upper() in _RESERVED_WINDOWS_NAMES:
+        text = f"{text}_card"
+    return text[:120].strip(" ._")
+
+
+def _rename_unique_target(source: Path, desired: Path, reserved: set[str]) -> Path:
+    source_key = _path_match_key(source)
+    desired = desired.with_suffix(".png")
+    if _path_match_key(desired) == source_key:
+        return desired
+    if _path_match_key(desired) not in reserved and not desired.exists():
+        return desired
+    stem = desired.stem
+    parent = desired.parent
+    for index in range(2, 10000):
+        candidate = parent / f"{stem}_{index:03d}.png"
+        key = _path_match_key(candidate)
+        if key == source_key:
+            return candidate
+        if key not in reserved and not candidate.exists():
+            return candidate
+    raise RuntimeError(f"无法生成不冲突的文件名：{desired.name}")
+
+
+
+
+def _copy_one_unique(source: str | Path, target_dir: str | Path, preferred_name: str | None = None) -> tuple[bool, str, str]:
+    """Copy one file without overwriting. Return ok, final_path, error."""
+    import shutil
+
+    src = Path(source)
+    target = Path(target_dir)
+    if not src.is_file():
+        return False, "", f"文件不存在：{src}"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        return False, "", f"创建目录失败：{target} | {exc}"
+
+    name = preferred_name or src.name
+    name = _INVALID_FILENAME_CHARS_RE.sub("_", str(name)).strip(" ._") or src.name
+    dst = target / name
+    if dst.exists():
+        stem = dst.stem
+        suffix = dst.suffix or src.suffix
+        for index in range(2, 10000):
+            candidate = target / f"{stem}_{index:03d}{suffix}"
+            if not candidate.exists():
+                dst = candidate
+                break
+    try:
+        shutil.copy2(src, dst)
+        return True, str(dst), ""
+    except Exception as exc:
+        return False, "", f"{src.name}：{exc}"
+
+
+def _copy_or_move_one_unique(
+    source: str | Path,
+    target_dir: str | Path,
+    *,
+    move: bool = False,
+    preferred_name: str | None = None,
+) -> tuple[bool, str, str]:
+    """Copy or move one file without overwriting. Return ok, final_path, error."""
+    src = Path(source)
+    target = Path(target_dir)
+    if not src.is_file():
+        return False, "", f"文件不存在：{src}"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        return False, "", f"创建目录失败：{target} | {exc}"
+
+    name = preferred_name or src.name
+    name = _INVALID_FILENAME_CHARS_RE.sub("_", str(name)).strip(" ._") or src.name
+    dst = target / name
+    if dst.exists():
+        stem = dst.stem
+        suffix = dst.suffix or src.suffix
+        for index in range(2, 10000):
+            candidate = target / f"{stem}_{index:03d}{suffix}"
+            if not candidate.exists():
+                dst = candidate
+                break
+    try:
+        if move:
+            shutil.move(str(src), str(dst))
+        else:
+            shutil.copy2(src, dst)
+        return True, str(dst), ""
+    except Exception as exc:
+        action = "移动" if move else "复制"
+        return False, "", f"{src.name}：{action}失败：{exc}"
+
+
+def _copy_one_skip_existing(source: str | Path, target_dir: str | Path) -> tuple[str, str, str]:
+    """Copy one file to target_dir. Return status copied/skipped/error, final_path, error."""
+    import shutil
+
+    src = Path(source)
+    target = Path(target_dir)
+    if not src.is_file():
+        return "error", "", f"文件不存在：{src}"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        return "error", "", f"创建目录失败：{target} | {exc}"
+    dst = target / src.name
+    if dst.exists():
+        return "skipped", str(dst), "同名文件已存在"
+    try:
+        shutil.copy2(src, dst)
+        return "copied", str(dst), ""
+    except Exception as exc:
+        return "error", "", f"{src.name}：{exc}"
+
+
+
+
+def _copy_files_skip_existing(paths, target_dir):
+    import shutil
+    target = Path(target_dir)
+    target.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    skipped = []
+    errors = []
+    seen_sources = set()
+    for raw in paths:
+        src = Path(raw)
+        if not src.is_file():
+            errors.append(f"文件不存在：{src}")
+            continue
+        key = str(src.resolve(strict=False)).lower()
+        if key in seen_sources:
+            continue
+        seen_sources.add(key)
+        dst = target / src.name
+        if dst.exists():
+            skipped.append(str(dst))
+            continue
+        try:
+            shutil.copy2(src, dst)
+            copied += 1
+        except Exception as exc:
+            errors.append(f"{src.name}: {exc}")
+    return copied, skipped, errors
+
+

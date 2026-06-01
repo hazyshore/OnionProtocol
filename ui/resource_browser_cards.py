@@ -1,0 +1,430 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QMimeData, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDrag, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QSizePolicy, QVBoxLayout
+
+from ui.resource_browser_image_utils import _load_preview_pixmap, _resource_thumb_size
+from ui.resource_browser_models import ResourceBrowserEntry
+
+class ResourceTitleLabel(QLabel):
+    def __init__(self, text: str, parent=None):
+        super().__init__(text, parent)
+        self._selected = False
+        self._cached_width = -1
+        self._cached_text = ""
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    def set_selected(self, selected: bool) -> None:
+        self._selected = bool(selected)
+        self.setProperty("selected", self._selected)
+        self.update()
+
+    def setText(self, text: str) -> None:
+        self._cached_width = -1
+        self._cached_text = ""
+        super().setText(text)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        metrics = QFontMetrics(self.font())
+        available_width = max(4, self.width() - 4)
+        if self._cached_width != available_width:
+            self._cached_width = available_width
+            self._cached_text = metrics.elidedText(self.text(), Qt.TextElideMode.ElideMiddle, available_width)
+        text = self._cached_text
+        text_width = min(self.width(), metrics.horizontalAdvance(text) + 4)
+        text_height = min(self.height(), metrics.height())
+        x = max(0, (self.width() - text_width) // 2)
+        y = max(0, (self.height() - text_height) // 2)
+        text_rect = QRect(x, y, text_width, text_height)
+        if self._selected and text.strip():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#2f8cff"))
+            painter.drawRoundedRect(QRectF(text_rect), 2, 2)
+        painter.setPen(QColor("#ffffff" if self._selected else "#f8f8f2"))
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, text)
+        painter.end()
+
+class ResourcePreviewLabel(QLabel):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._selected = False
+
+    def set_selected(self, selected: bool) -> None:
+        self._selected = bool(selected)
+        self.setProperty("selected", self._selected)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if not self._selected:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor("#6ecbff"), 2)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        rect = QRectF(1, 1, self.width() - 2, self.height() - 2)
+        painter.drawRoundedRect(rect, 8, 8)
+        painter.end()
+
+class ResourceStackPreviewLabel(QLabel):
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._stack_paths: list[str] = []
+        self._stack_pixmaps: list[QPixmap] = []
+        self._stack_count = 0
+        self._previous_stack_count = 0
+        self._stack_progress = 1.0
+        self._incoming_stack_path = ""
+        self._stack_timer = QTimer(self)
+        self._stack_timer.setInterval(16)
+        self._stack_timer.timeout.connect(self._advance_stack_animation)
+
+    def clear_stack(self) -> None:
+        self._stack_timer.stop()
+        self._stack_paths = []
+        self._stack_pixmaps = []
+        self._stack_count = 0
+        self._previous_stack_count = 0
+        self._stack_progress = 1.0
+        self._incoming_stack_path = ""
+        self.update()
+
+    def setPixmap(self, pixmap: QPixmap) -> None:
+        self.clear_stack()
+        super().setPixmap(pixmap)
+
+    def setText(self, text: str) -> None:
+        self.clear_stack()
+        super().setText(text)
+
+    def set_stack_entries(self, paths: list[str], total_count: int) -> None:
+        previous_paths = list(self._stack_paths)
+        previous_count = int(self._stack_count)
+        paths = [str(path) for path in paths if path][-4:]
+        if total_count <= 1 or not paths:
+            self.clear_stack()
+            return
+        self._stack_count = int(total_count)
+        self._previous_stack_count = previous_count
+        target = self._stack_target_size()
+        loaded_paths: list[str] = []
+        pixmaps: list[QPixmap] = []
+        for path in paths:
+            pix = _load_preview_pixmap(path, target)
+            if not pix.isNull():
+                loaded_paths.append(path)
+                pixmaps.append(pix)
+        if not pixmaps:
+            self.clear_stack()
+            return
+        added = [path for path in loaded_paths if path not in previous_paths]
+        self._incoming_stack_path = added[-1] if added else ""
+        if self._stack_count <= previous_count:
+            self._incoming_stack_path = ""
+        self._stack_paths = loaded_paths
+        self._stack_pixmaps = pixmaps
+        super().setPixmap(QPixmap())
+        super().setText("")
+        if self._incoming_stack_path:
+            self._stack_progress = 0.0
+            self._stack_timer.start()
+        else:
+            self._stack_progress = 1.0
+            self._stack_timer.stop()
+        self.update()
+
+    def _advance_stack_animation(self) -> None:
+        self._stack_progress = min(1.0, self._stack_progress + 0.09)
+        if self._stack_progress >= 1.0:
+            self._stack_timer.stop()
+        self.update()
+
+    def _stack_target_size(self) -> QSize:
+        return QSize(
+            max(32, min(self.width() - 68, int(self.width() * 0.72))),
+            max(32, min(self.height() - 92, int(self.height() * 0.62))),
+        )
+
+    def _stack_card_rect(self, pix: QPixmap, center_x: float, center_y: float) -> QRectF:
+        available = self._stack_target_size()
+        scaled = pix.scaled(
+            available,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        return QRectF(
+            center_x - scaled.width() / 2,
+            center_y - scaled.height() / 2,
+            scaled.width(),
+            scaled.height(),
+        )
+
+    def paintEvent(self, event) -> None:
+        if not self._stack_pixmaps:
+            super().paintEvent(event)
+            return
+
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        progress = 1.0 - pow(1.0 - self._stack_progress, 3)
+        slap_bump = 1.0 - abs(2.0 * self._stack_progress - 1.0)
+        center_x = self.width() / 2
+        center_y = self.height() * 0.47
+        offsets = [(-14, -9, -6), (-5, -3, 2), (5, 4, -2), (14, 9, 5)]
+        cards = list(zip(self._stack_paths, self._stack_pixmaps))
+        start = max(0, len(offsets) - len(cards))
+        incoming: tuple[str, QPixmap, tuple[int, int, int]] | None = None
+        for (path, pix), (dx, dy, angle) in zip(cards, offsets[start:]):
+            if path == self._incoming_stack_path:
+                incoming = (path, pix, (dx, dy, angle))
+                continue
+            x = center_x + dx
+            y = center_y + dy
+            rect = self._stack_card_rect(pix, x, y)
+            painter.save()
+            painter.translate(rect.center())
+            painter.rotate(angle)
+            local = QRectF(-rect.width() / 2, -rect.height() / 2, rect.width(), rect.height())
+            painter.setPen(QPen(QColor("#35384a"), 1.2))
+            painter.setBrush(QColor("#252733"))
+            painter.drawRoundedRect(local.adjusted(-4, -4, 4, 4), 8, 8)
+            painter.drawPixmap(local.toRect(), pix)
+            painter.setPen(QPen(QColor("#6ecbff"), 1.6))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(local, 7, 7)
+            painter.restore()
+
+        if incoming is not None:
+            _path, pix, (dx, dy, angle) = incoming
+            final_x = center_x + dx
+            final_y = center_y + dy
+            x = final_x + (self.width() * 0.56) * (1.0 - progress)
+            y = final_y - 34 * (1.0 - progress)
+            rect = self._stack_card_rect(pix, x, y)
+            painter.save()
+            painter.translate(rect.center())
+            painter.rotate(angle + 20 * (1.0 - progress))
+            scale = 1.0 + 0.035 * slap_bump
+            painter.scale(scale, scale)
+            local = QRectF(-rect.width() / 2, -rect.height() / 2, rect.width(), rect.height())
+            painter.setPen(QPen(QColor("#6ecbff"), 2.0))
+            painter.setBrush(QColor("#252733"))
+            painter.drawRoundedRect(local.adjusted(-4, -4, 4, 4), 8, 8)
+            painter.drawPixmap(local.toRect(), pix)
+            painter.setPen(QPen(QColor("#ffffff"), 1.1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(local, 7, 7)
+            painter.restore()
+
+        badge = f"{self._stack_count} 张"
+        metrics = painter.fontMetrics()
+        badge_width = max(44, metrics.horizontalAdvance(badge) + 18)
+        badge_rect = QRectF(self.width() - badge_width - 12, 12, badge_width, 26)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#bd93f9"))
+        painter.drawRoundedRect(badge_rect, 13, 13)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, badge)
+        painter.end()
+
+class ResourceCard(QFrame):
+    clicked = Signal(object, object)
+    contextRequested = Signal(object, object)
+    _TITLE_HEIGHT = 15
+    _SUBTITLE_HEIGHT = 11
+    _MARGIN_TOP = 2
+    _MARGIN_RIGHT = 2
+    _MARGIN_BOTTOM = 5
+    _MARGIN_LEFT = 2
+    _SPACING = 4
+
+    @classmethod
+    def chrome_width(cls) -> int:
+        return cls._MARGIN_LEFT + cls._MARGIN_RIGHT
+
+    @classmethod
+    def card_height_for_thumb(cls, thumb_height: int) -> int:
+        return (
+            int(thumb_height)
+            + cls._TITLE_HEIGHT
+            + cls._SUBTITLE_HEIGHT
+            + cls._MARGIN_TOP
+            + cls._MARGIN_BOTTOM
+            + cls._SPACING * 2
+        )
+
+    def __init__(self, entry: ResourceBrowserEntry, thumb_width: int | QSize, parent=None):
+        super().__init__(parent)
+        self.entry = entry
+        self._drag_start_pos = None
+        self._deferred_click_modifiers = None
+        self._drag_started = False
+        self.drag_paths_provider = None
+        self.setObjectName("ResourceBrowserCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(
+            self._MARGIN_LEFT,
+            self._MARGIN_TOP,
+            self._MARGIN_RIGHT,
+            self._MARGIN_BOTTOM,
+        )
+        layout.setSpacing(self._SPACING)
+
+        if isinstance(thumb_width, QSize):
+            thumb_size = thumb_width
+        else:
+            thumb_size = _resource_thumb_size(entry, thumb_width)
+        self.preview = ResourcePreviewLabel()
+        self.preview.setObjectName("ResourceBrowserThumb")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setFixedSize(thumb_size)
+        self.preview.setText("读取中...")
+        layout.addWidget(self.preview)
+
+        title = ResourceTitleLabel(entry.title)
+        title.setObjectName("ResourceBrowserCardTitle")
+        title.setFixedWidth(thumb_size.width())
+        title.setFixedHeight(self._TITLE_HEIGHT)
+        title.setWordWrap(False)
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setToolTip(entry.title)
+        self.title_label = title
+        layout.addWidget(title)
+
+        self.size_label = QLabel(entry.image_size or " ", self)
+        self.size_label.setObjectName("ResourceBrowserCardSize")
+        self.size_label.setFixedWidth(thumb_size.width())
+        self.size_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.size_label.hide()
+
+        subtitle = self._subtitle_text(entry)
+        sub = QLabel(subtitle)
+        sub.setObjectName("ResourceBrowserCardSub")
+        sub.setFixedWidth(thumb_size.width())
+        sub.setFixedHeight(self._SUBTITLE_HEIGHT)
+        sub.setWordWrap(False)
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sub.setToolTip(subtitle)
+        layout.addWidget(sub)
+
+        card_width = thumb_size.width() + self._MARGIN_LEFT + self._MARGIN_RIGHT
+        card_height = self.card_height_for_thumb(thumb_size.height())
+        self.setFixedSize(card_width, card_height)
+
+    def _subtitle_text(self, entry: ResourceBrowserEntry) -> str:
+        base = str(entry.subtitle or "").strip()
+        if str(entry.file_type or "").strip().lower() != "character":
+            return base
+        blocked = {"KK", "KKS", "角色卡", "服装卡", "场景卡"}
+        personality = next(
+            (
+                str(tag).strip()
+                for tag in list(getattr(entry, "auto_tags", []) or [])
+                if str(tag).strip() and str(tag).strip() not in blocked
+            ),
+            "",
+        )
+        if not personality or personality in base:
+            return base
+        return f"{base} / {personality}" if base else personality
+
+    def set_thumbnail(self, pix: QPixmap) -> None:
+        if pix.isNull():
+            self.preview.setPixmap(QPixmap())
+            self.preview.setText("无预览")
+            return
+        self.preview.setText("")
+        self.preview.setPixmap(pix)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_start_pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+            self._drag_started = False
+            modifiers = event.modifiers()
+            keep_multi_selection = (
+                bool(self.property("selected"))
+                and not (modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
+            )
+            if keep_multi_selection:
+                self._deferred_click_modifiers = modifiers
+                event.accept()
+                return
+            self._deferred_click_modifiers = None
+            self.clicked.emit(self.entry, event.modifiers())
+        elif event.button() == Qt.MouseButton.RightButton:
+            self.contextRequested.emit(self.entry, event.globalPosition().toPoint() if hasattr(event, "globalPosition") else self.mapToGlobal(event.pos()))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if not (event.buttons() & Qt.MouseButton.LeftButton) or self._drag_start_pos is None:
+            super().mouseMoveEvent(event)
+            return
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        if (pos - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
+            super().mouseMoveEvent(event)
+            return
+        paths = []
+        provider = getattr(self, "drag_paths_provider", None)
+        if callable(provider):
+            try:
+                paths = [str(value) for value in list(provider(self.entry) or []) if str(value or "").strip()]
+            except Exception:
+                paths = []
+        if not paths:
+            paths = [self.entry.path]
+        files = [Path(path) for path in paths if Path(path).is_file()]
+        if not files:
+            super().mouseMoveEvent(event)
+            return
+
+        self._drag_started = True
+        self._deferred_click_modifiers = None
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(path.resolve(strict=False))) for path in files])
+        mime.setData("application/x-onion-resource-card-paths", "\n".join(str(path.resolve(strict=False)) for path in files).encode("utf-8"))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        pix = self.preview.pixmap()
+        if pix is not None and not pix.isNull():
+            drag.setPixmap(pix.scaled(
+                96,
+                128,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
+        drag.exec(Qt.DropAction.CopyAction | Qt.DropAction.MoveAction, Qt.DropAction.CopyAction)
+        self._drag_start_pos = None
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._deferred_click_modifiers is not None and not self._drag_started:
+            modifiers = self._deferred_click_modifiers
+            self._deferred_click_modifiers = None
+            self._drag_start_pos = None
+            self.clicked.emit(self.entry, modifiers)
+            event.accept()
+            return
+        self._deferred_click_modifiers = None
+        self._drag_start_pos = None
+        self._drag_started = False
+        super().mouseReleaseEvent(event)
+
+    def set_selected(self, selected: bool) -> None:
+        self.setProperty("selected", bool(selected))
+        self.preview.set_selected(bool(selected))
+        self.title_label.set_selected(bool(selected))
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.preview.style().unpolish(self.preview)
+        self.preview.style().polish(self.preview)

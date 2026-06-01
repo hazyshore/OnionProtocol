@@ -1,0 +1,892 @@
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from PySide6.QtCore import QThread, Signal
+
+from app.constants import CREATE_NO_WINDOW, SYSTEM_ENCODING, COMMAND_TIMEOUT_SECONDS
+from core.utils import (
+    compact_output, unique_path, format_bytes, safe_file_size,
+    collect_output_inventory, compare_output_inventory
+)
+
+class UnpackWorker(QThread):
+    log_msg = Signal(str)
+    finished_job = Signal()
+
+    def __init__(self, winrar_path, file_queue, output_dir, passwords, delete_source, keep_temp, sz_path="", tool_environment_warnings=None):
+        super().__init__()
+        self.winrar_path = winrar_path
+        self.sz_path = sz_path or ""
+        self.file_queue = file_queue
+        self.output_dir = output_dir
+        self.passwords = passwords or []
+        self.delete_source = delete_source
+        self.keep_temp = keep_temp
+        self.tool_environment_warnings = list(tool_environment_warnings or [])
+        self.password_failure_files = set()
+        self.interactive_cancel_files = set()
+        self.failure_reason_notes = []
+        self.result_status = "failed"
+        self.result_message = "解包失败：任务未完成"
+        self.result_reason = ""
+
+    def log(self, message):
+        self.log_msg.emit(message)
+
+    def mark_failure_reason(self, detail):
+        """记录可明确归因的问题，最终写入任务结果。"""
+        detail = str(detail or "").strip()
+        if detail and detail not in self.failure_reason_notes:
+            self.failure_reason_notes.append(detail)
+
+    def mark_password_failure(self, file_name, detail=""):
+        """记录密码相关失败，用于任务汇总给出明确结论。"""
+        name = str(file_name or "未知文件")
+        self.password_failure_files.add(name)
+        if detail:
+            note = f"{name}：{detail}"
+            if note not in self.failure_reason_notes:
+                self.failure_reason_notes.append(note)
+
+    def mark_interactive_password_cancel(self, file_name, detail=""):
+        """记录 WinRAR 交互式密码输入未完成/用户取消。
+
+        这个场景不同于“密码本全部错误”：用户没有提供密码本，WinRAR 弹出密码窗口，
+        但最终没有生成有效输出。常见原因是用户关闭密码窗口、点击取消、未完成输入，
+        也可能是 WinRAR 交互流程被中断。最终汇总应明确提示“已取消或未完成”。
+        """
+        name = str(file_name or "未知文件")
+        self.interactive_cancel_files.add(name)
+        if detail:
+            note = f"{name}：{detail}"
+            if note not in self.failure_reason_notes:
+                self.failure_reason_notes.append(note)
+
+    def summarize_failure_reasons(self):
+        reasons = []
+        if self.password_failure_files:
+            shown = sorted(self.password_failure_files)[:5]
+            suffix = " 等" if len(self.password_failure_files) > 5 else ""
+            reasons.append("密码错误或密码候选均未通过：" + "、".join(shown) + suffix)
+        if self.interactive_cancel_files:
+            shown = sorted(self.interactive_cancel_files)[:5]
+            suffix = " 等" if len(self.interactive_cancel_files) > 5 else ""
+            reasons.append("用户取消或未完成 WinRAR 密码输入：" + "、".join(shown) + suffix)
+        for note in self.failure_reason_notes[:5]:
+            if note and not any(note in reason for reason in reasons):
+                reasons.append(note)
+        return reasons
+
+    def with_environment_hint(self, detail):
+        """失败或部分完成时追加压缩工具版本风险提示。"""
+        detail = str(detail or "").strip()
+        if not self.tool_environment_warnings:
+            return detail
+        hint = "；".join(self.tool_environment_warnings[:3])
+        if not hint:
+            return detail
+        if hint in detail:
+            return detail
+        return f"{detail}；环境提示：{hint}" if detail else f"环境提示：{hint}"
+
+    def classify_result_message(self, status, reason_text=""):
+        """给主界面按钮使用的短结果文本。
+
+        注意优先级：
+        - WinRAR 返回码 3、密码不正确、解密失败、CRC/校验失败，都应显示“密码错误”；
+        - 只有没有明确密码错误信号时，才把交互式无输出归为“密码输入取消/未完成”。
+        """
+        if status == "success":
+            return "解包完成：已检测到输出"
+        if status == "partial":
+            return "部分完成：请查看日志"
+
+        text = str(reason_text or "")
+        password_error_keywords = (
+            "密码错误",
+            "密码不正确",
+            "不正确",
+            "解密失败",
+            "未完成解密",
+            "CRC",
+            "校验失败",
+            "返回码 3",
+            "返回码3",
+            "Wrong password",
+            "Data Error",
+        )
+        if any(keyword in text for keyword in password_error_keywords):
+            return "解包失败：密码错误"
+        if "取消" in text or "未完成" in text or "交互式" in text:
+            return "解包未完成：密码输入取消"
+        if "密码" in text:
+            return "解包失败：密码错误"
+        if "分卷" in text or "首卷" in text or "不连续" in text:
+            return "解包失败：分卷不完整"
+        if "源文件不存在" in text:
+            return "解包失败：源文件不存在"
+        if "超时" in text:
+            return "解包失败：命令超时"
+        if "异常" in text:
+            return "解包失败：任务异常"
+        if "输出" in text or "新增" in text:
+            return "解包失败：无有效输出"
+        return "解包失败：请查看日志"
+
+    def run_command(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
+        """执行外部命令并返回返回码。
+
+        说明：解包时如果用户没有提供密码本，命令不会附加 -p-，WinRAR 在遇到加密压缩包时
+        可以自行弹出密码输入窗口。这里仍然使用 WinRAR.exe 本身，CREATE_NO_WINDOW 只隐藏控制台，
+        不会阻止 WinRAR 的图形密码窗口。
+        """
+        try:
+            result = subprocess.run(
+                cmd_list,
+                capture_output=True,
+                text=True,
+                encoding=SYSTEM_ENCODING,
+                errors="replace",
+                creationflags=CREATE_NO_WINDOW,
+                timeout=timeout
+            )
+            if result.returncode not in (0, 1):
+                output = compact_output(result.stderr or result.stdout)
+                if output:
+                    self.log(f"  [命令] 返回码 {result.returncode}：{output}")
+            return result.returncode
+        except subprocess.TimeoutExpired:
+            tool_name = Path(cmd_list[0]).name if cmd_list else "外部命令"
+            self.log(f"  [错误] 外部命令超时，已终止当前步骤：{tool_name}")
+            self.mark_failure_reason(f"外部命令超时：{tool_name}")
+            return -9
+        except Exception as e:
+            tool_name = Path(cmd_list[0]).name if cmd_list else "外部命令"
+            self.log(f"  [错误] 外部命令执行异常：{e}")
+            self.mark_failure_reason(f"外部命令执行异常：{tool_name} | {e}")
+            return -1
+
+    def try_extract_with_passwords(self, file_path, out_dir):
+        base_cmd = [self.winrar_path, "x", "-y", "-kb"]
+        file_name = Path(file_path).name
+        success_codes = (0, 1)
+        password_related_codes = {3, 11}
+
+        if not self.passwords:
+            # 关键行为：不提供密码本时，不添加 -p-，让 WinRAR 在需要密码时弹出输入窗口。
+            self.log(f"  [密码] 未提供密码本；如 {file_name} 需要密码，将由 WinRAR 弹出密码输入窗口。")
+            before_inventory = collect_output_inventory(Path(out_dir))
+            cmd = base_cmd + [str(file_path), str(out_dir) + os.sep]
+            code = self.run_command(cmd)
+            after_inventory = collect_output_inventory(Path(out_dir))
+            delta = compare_output_inventory(before_inventory, after_inventory)
+
+            if code in success_codes:
+                if delta.get("has_output"):
+                    self.log(f"  [验证] WinRAR 交互式流程已结束，并检测到新增输出：{file_name}。")
+                    return True, None
+
+                self.log(f"  [验证] WinRAR 交互式流程已结束，但未检测到新增输出：{file_name}。")
+                self.log("  [取消] 可能关闭了密码输入窗口、点击取消、未完成输入，或 WinRAR 交互式解包被中断。")
+                self.mark_interactive_password_cancel(
+                    file_name,
+                    "WinRAR 交互式密码输入未完成或被取消，未生成有效输出"
+                )
+                return False, None
+
+            if code in password_related_codes:
+                self.log(f"  [密码] WinRAR 未完成解密或密码不正确：{file_name}（返回码 {code}）。")
+                # 交互式密码窗口中，如果用户输入了错误密码，WinRAR 常见返回码为 3。
+                # 这类情况已经有明确密码错误信号，应归类为“密码错误”，不要归为“用户取消”。
+                if code == 3:
+                    self.mark_password_failure(
+                        file_name,
+                        "WinRAR 交互式密码输入不正确或加密数据校验失败（返回码 3）"
+                    )
+                else:
+                    self.mark_interactive_password_cancel(
+                        file_name,
+                        f"WinRAR 返回码 {code}，可能是取消输入、未完成输入或加密流程被中断"
+                    )
+            else:
+                self.log(f"  [提取] WinRAR 未能提取：{file_name}（返回码 {code}）。")
+            return False, None
+
+        for index, pwd in enumerate(self.passwords, 1):
+            cmd = list(base_cmd)
+            cmd.append(f"-p{pwd}")
+            cmd.extend([str(file_path), str(out_dir) + os.sep])
+            code = self.run_command(cmd)
+            if code in success_codes:
+                self.log(f"  [密码] 密码候选 #{index} 验证通过：{file_name}。")
+                return True, pwd
+            if code in password_related_codes:
+                self.log(f"  [密码] 密码候选 #{index} 不正确或 CRC 校验失败：{file_name}（返回码 {code}）。")
+            else:
+                self.log(f"  [密码] 密码候选 #{index} 未能提取：{file_name}（返回码 {code}）。")
+        self.log(f"  [密码] 所有密码候选均未通过：{file_name}。")
+        self.mark_password_failure(file_name, f"已尝试 {len(self.passwords)} 个密码候选")
+        return False, None
+
+    def find_rebuilt_file(self, dir_path, original_name):
+        rebuilt = dir_path / f"rebuilt.{original_name}"
+        fixed = dir_path / f"fixed.{original_name}"
+        if rebuilt.exists(): return rebuilt
+        if fixed.exists(): return fixed
+        return None
+
+
+    def split_volume_info(self, file_path):
+        """识别常见分卷压缩包。
+
+        返回 None 表示普通文件；返回字典表示该文件属于一个分卷组。
+        重点修复 .7z.001/.7z.002 这类 7-Zip 分卷，避免把附属分卷当作独立任务处理。
+        """
+        path = Path(file_path)
+        name = path.name
+        lower_name = name.lower()
+
+        match = re.match(r"^(?P<base>.+\.7z)\.(?P<num>\d{3})$", name, re.IGNORECASE)
+        if match:
+            base_name = match.group("base")
+            num_text = match.group("num")
+            return {
+                "type": "7z",
+                "label": "7-Zip 分卷",
+                "base_name": base_name,
+                "num": int(num_text),
+                "num_text": num_text,
+                "first_name": f"{base_name}.001",
+                "entry_is_first": int(num_text) == 1,
+            }
+
+        match = re.match(r"^(?P<base>.+)\.part(?P<num>\d+)\.rar$", name, re.IGNORECASE)
+        if match:
+            base_name = match.group("base")
+            num_text = match.group("num")
+            return {
+                "type": "rar_part",
+                "label": "RAR 分卷",
+                "base_name": base_name,
+                "num": int(num_text),
+                "num_text": num_text,
+                "first_name": f"{base_name}.part1.rar",
+                "entry_is_first": int(num_text) == 1,
+            }
+
+        match = re.match(r"^(?P<base>.+)\.r(?P<num>\d{2,3})$", name, re.IGNORECASE)
+        if match:
+            base_name = match.group("base")
+            num_text = match.group("num")
+            return {
+                "type": "rar_old",
+                "label": "RAR 老式分卷",
+                "base_name": base_name,
+                "num": int(num_text) + 2,
+                "num_text": num_text,
+                "first_name": f"{base_name}.rar",
+                "entry_is_first": False,
+            }
+
+        match = re.match(r"^(?P<base>.+)\.z(?P<num>\d{2,3})$", name, re.IGNORECASE)
+        if match:
+            base_name = match.group("base")
+            num_text = match.group("num")
+            return {
+                "type": "zip_split",
+                "label": "ZIP 分卷",
+                "base_name": base_name,
+                "num": int(num_text),
+                "num_text": num_text,
+                "first_name": f"{base_name}.zip",
+                "entry_is_first": False,
+            }
+
+        # xxx.rar 如果同目录存在 xxx.r00，视为老式 RAR 分卷首卷。
+        if lower_name.endswith(".rar"):
+            base_name = name[:-4]
+            try:
+                if any(re.fullmatch(re.escape(base_name) + r"\.r\d{2,3}", item.name, re.IGNORECASE) for item in path.parent.iterdir()):
+                    return {
+                        "type": "rar_old",
+                        "label": "RAR 老式分卷",
+                        "base_name": base_name,
+                        "num": 1,
+                        "num_text": "rar",
+                        "first_name": name,
+                        "entry_is_first": True,
+                    }
+            except Exception:
+                pass
+
+        # xxx.zip 如果同目录存在 xxx.z01，视为 ZIP 分卷入口。
+        if lower_name.endswith(".zip"):
+            base_name = name[:-4]
+            try:
+                if any(re.fullmatch(re.escape(base_name) + r"\.z\d{2,3}", item.name, re.IGNORECASE) for item in path.parent.iterdir()):
+                    return {
+                        "type": "zip_split",
+                        "label": "ZIP 分卷",
+                        "base_name": base_name,
+                        "num": 999999,
+                        "num_text": "zip",
+                        "first_name": name,
+                        "entry_is_first": True,
+                    }
+            except Exception:
+                pass
+        return None
+
+    def split_group_key(self, path, info):
+        return (str(Path(path).parent.resolve(strict=False)).lower(), info["type"], info["base_name"].lower())
+
+    def discover_split_parts(self, first_path, info):
+        """发现首卷同目录下的分卷，并检查是否存在明显断号。"""
+        first_path = Path(first_path)
+        parts = {}
+        try:
+            siblings = list(first_path.parent.iterdir())
+        except Exception as e:
+            return [], [f"无法读取分卷所在目录：{e}"]
+
+        for item in siblings:
+            if not item.is_file():
+                continue
+            item_info = self.split_volume_info(item)
+            if not item_info:
+                continue
+            if item_info["type"] != info["type"]:
+                continue
+            if item_info["base_name"].lower() != info["base_name"].lower():
+                continue
+            parts[item_info["num"]] = item
+
+        if info["type"] == "zip_split":
+            # ZIP 分卷的入口是 .zip，.z01/.z02 是前置分卷。这里不强制要求 z01 必须存在，
+            # 只对已经出现的 zXX 检查断号。
+            zip_entry = first_path
+            if zip_entry.exists():
+                parts[999999] = zip_entry
+        else:
+            parts.setdefault(1, first_path)
+
+        errors = []
+        numeric_parts = sorted(n for n in parts if n != 999999)
+        if numeric_parts:
+            start = 1 if info["type"] != "rar_old" or 1 in numeric_parts else min(numeric_parts)
+            max_num = max(numeric_parts)
+            missing = [n for n in range(start, max_num + 1) if n not in parts]
+            if missing:
+                missing_names = []
+                for n in missing[:10]:
+                    if info["type"] == "7z":
+                        missing_names.append(f"{info['base_name']}.{n:03d}")
+                    elif info["type"] == "rar_part":
+                        missing_names.append(f"{info['base_name']}.part{n}.rar")
+                    elif info["type"] == "rar_old":
+                        missing_names.append(f"{info['base_name']}.r{n - 2:02d}" if n > 1 else f"{info['base_name']}.rar")
+                    elif info["type"] == "zip_split":
+                        missing_names.append(f"{info['base_name']}.z{n:02d}")
+                errors.append("分卷不连续，缺少：" + "、".join(missing_names))
+
+        return [parts[n] for n in sorted(parts)], errors
+
+    def prepare_file_tasks(self):
+        """把用户队列整理成真实任务列表。
+
+        同一组分卷只保留首卷作为任务入口；附属分卷不再单独处理。
+        """
+        raw_paths = [Path(p) for p in self.file_queue]
+        tasks = []
+        skipped = 0
+        seen_files = set()
+        seen_groups = set()
+        raw_count = len(raw_paths)
+
+        for raw_path in raw_paths:
+            file_path = Path(raw_path)
+            if not file_path.is_file():
+                skipped += 1
+                self.log(f"[跳过] 源文件不存在：{file_path}")
+                self.mark_failure_reason(f"源文件不存在或不可访问：{file_path}")
+                continue
+
+            info = self.split_volume_info(file_path)
+            if not info:
+                key = str(file_path.resolve(strict=False)).lower()
+                if key in seen_files:
+                    self.log(f"[队列] 重复文件已忽略：{file_path.name}")
+                    continue
+                seen_files.add(key)
+                tasks.append({"kind": "normal", "path": file_path})
+                continue
+
+            group_key = self.split_group_key(file_path, info)
+            if group_key in seen_groups:
+                self.log(f"[分卷] 附属分卷已归并，不单独处理：{file_path.name}")
+                continue
+            seen_groups.add(group_key)
+
+            first_path = file_path.parent / info["first_name"]
+            if not first_path.exists():
+                skipped += 1
+                self.log(f"[分卷] 检测到非首卷文件：{file_path.name}")
+                self.log(f"[失败] 缺少首卷 {info['first_name']}，无法解包该分卷组。")
+                self.mark_failure_reason(f"分卷缺少首卷：{info['first_name']}（由 {file_path.name} 触发）")
+                continue
+
+            first_info = self.split_volume_info(first_path) or dict(info)
+            first_info["entry_is_first"] = True
+            parts, errors = self.discover_split_parts(first_path, first_info)
+            if errors:
+                skipped += 1
+                self.log(f"[分卷] 检测到 {first_info['label']}：{first_info['base_name']}")
+                for error in errors:
+                    self.log(f"[失败] {error}")
+                    self.mark_failure_reason(f"{first_info['base_name']}：{error}")
+                continue
+
+            queued_non_first = file_path != first_path
+            if queued_non_first:
+                self.log(f"[分卷] 已从附属分卷定位到首卷：{file_path.name} -> {first_path.name}")
+            self.log(f"[分卷] 检测到 {first_info['label']}：{first_info['base_name']}，入口：{first_path.name}，已发现分卷 {len(parts)} 个。")
+            tasks.append({"kind": "volume", "path": first_path, "info": first_info, "parts": parts})
+
+        if raw_count != len(tasks):
+            self.log(f"[队列] 原始输入 {raw_count} 个，归并/校验后生成 {len(tasks)} 个实际任务，跳过 {skipped} 个。")
+        return tasks, skipped
+
+    def run_7z_extract(self, file_path, out_dir, password=None):
+        if not self.sz_path:
+            self.mark_failure_reason("未找到 7-Zip，无法使用 7-Zip 提取该分卷/ZIP 分卷")
+            return False
+        cmd = [self.sz_path, "x", "-y", f"-o{str(out_dir)}"]
+        if password:
+            cmd.append(f"-p{password}")
+        cmd.append(str(file_path))
+        code = self.run_command(cmd)
+        return code in (0, 1)
+
+    def try_extract_split_archive(self, file_path, out_dir, info):
+        """对真实分卷压缩包执行直接提取，不走伪装壳复制 ZIP / 修复流程。"""
+        file_name = Path(file_path).name
+
+        # 没有密码本时优先使用 WinRAR，以保留 GUI 密码弹窗行为。
+        if not self.passwords:
+            self.log(f"  [密码] 未提供密码本；如 {file_name} 需要密码，将由 WinRAR 弹出密码输入窗口。")
+            success, _ = self.try_extract_with_passwords(file_path, out_dir)
+            if not success and file_name not in self.password_failure_files:
+                self.mark_failure_reason(f"分卷压缩包未能提取：{file_name}")
+            return success, None
+
+        # 有密码本时，7-Zip 对 .7z.001 更稳；没有 7-Zip 则回退 WinRAR。
+        if self.sz_path and info.get("type") in {"7z", "zip_split"}:
+            for index, pwd in enumerate(self.passwords, 1):
+                if self.run_7z_extract(file_path, out_dir, password=pwd):
+                    self.log(f"  [密码] 密码候选 #{index} 验证通过：{file_name}。")
+                    return True, pwd
+                self.log(f"  [密码] 密码候选 #{index} 未能提取：{file_name}。")
+            self.log(f"  [密码] 所有密码候选均未通过：{file_name}。")
+            self.mark_password_failure(file_name, f"分卷压缩包已尝试 {len(self.passwords)} 个密码候选")
+            return False, None
+
+        return self.try_extract_with_passwords(file_path, out_dir)
+
+    def might_be_archive(self, filepath):
+        try:
+            if filepath.stat().st_size < 100:
+                return False
+            with open(filepath, 'rb') as f:
+                head = f.read(1024 * 512)
+                if b'PK\x03\x04' in head or b'Rar!\x1a\x07' in head or b'7z\xbc\xaf\x27\x1c' in head:
+                    return True
+
+                f.seek(0, 2)
+                size = f.tell()
+                if size > 1024 * 512:
+                    f.seek(size - 1024 * 512)
+                    tail = f.read()
+                    if b'PK\x03\x04' in tail or b'PK\x05\x06' in tail or b'Rar!\x1a\x07' in tail or b'7z\xbc\xaf\x27\x1c' in tail:
+                        return True
+        except Exception as e:
+            self.log(f"  [警告] 文件探测失败，已跳过：{filepath.name} | {e}")
+        return False
+
+    def process_inner_layer(self, temp_dir, final_dir):
+        self.log("[阶段] 深度扫描内层压缩结构")
+        self.log(f"  扫描目录：{temp_dir}")
+        self.log("  支持目标：.001 / .7z / .rar / .zip / 媒体伪装壳")
+        has_more_layers = True
+        loop_count = 0
+        scanned_shells = set()
+        archive_hits = 0
+        hidden_media_hits = 0
+        moved_count = 0
+        media_exts = {'.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3', '.wav', '.bmp', '.avi'}
+
+        while has_more_layers and loop_count < 15:
+            has_more_layers = False
+            loop_count += 1
+            round_hits = 0
+            self.log(f"  [扫描] 第 {loop_count}/15 轮开始。")
+
+            for ext in ['.001', '.7z', '.rar', '.zip']:
+                for file_path in sorted(temp_dir.rglob(f"*{ext}")):
+                    if not file_path.exists():
+                        continue
+                    filepath_str = str(file_path)
+                    if filepath_str in scanned_shells:
+                        continue
+
+                    self.log(f"    发现候选压缩壳：{file_path.name}")
+                    success, _ = self.try_extract_with_passwords(file_path, temp_dir)
+                    if success:
+                        archive_hits += 1
+                        round_hits += 1
+                        self.log(f"    [成功] 内层压缩包已提取：{file_path.name}")
+                        try:
+                            file_path.unlink(missing_ok=True)
+                        except Exception as e:
+                            self.log(f"    [警告] 删除已提取壳失败：{file_path.name} | {e}")
+                        has_more_layers = True
+                        if ext == '.001':
+                            base = file_path.stem
+                            removed_parts = 0
+                            for part in file_path.parent.glob(f"{base}.*"):
+                                if re.fullmatch(r"\.\d{3}", part.suffix.lower()) and part.suffix.lower() != ".001":
+                                    scanned_shells.add(str(part))
+                                    try:
+                                        part.unlink(missing_ok=True)
+                                        removed_parts += 1
+                                    except Exception as e:
+                                        self.log(f"    [警告] 删除 .001 附属分卷失败：{part.name} | {e}")
+                            if removed_parts:
+                                self.log(f"    [清理] 已移除 .001 附属分卷 {removed_parts} 个。")
+                        elif ext == '.rar':
+                            match = re.search(r'\.part(\d+)\.rar$', file_path.name, re.IGNORECASE)
+                            if match:
+                                base = file_path.name[:match.start()]
+                                removed_parts = 0
+                                for part in file_path.parent.glob(f"{base}.part*.rar"):
+                                    scanned_shells.add(str(part))
+                                    try:
+                                        part.unlink(missing_ok=True)
+                                        removed_parts += 1
+                                    except Exception as e:
+                                        self.log(f"    [警告] 删除 RAR 附属分卷失败：{part.name} | {e}")
+                                if removed_parts:
+                                    self.log(f"    [清理] 已移除 RAR 附属分卷 {removed_parts} 个。")
+                    else:
+                        scanned_shells.add(filepath_str)
+                        self.log(f"    [未提取] 候选压缩壳无法提取或密码不匹配：{file_path.name}")
+
+            for file_path in sorted(temp_dir.rglob("*")):
+                if not file_path.is_file():
+                    continue
+                filepath_str = str(file_path)
+                if filepath_str in scanned_shells:
+                    continue
+                ext = file_path.suffix.lower()
+                if ext not in media_exts or not self.might_be_archive(file_path):
+                    scanned_shells.add(filepath_str)
+                    continue
+
+                self.log(f"    发现疑似媒体伪装壳：{file_path.name}")
+                test_zip = file_path.with_name(file_path.name + "_test.zip")
+                try:
+                    shutil.copy2(file_path, test_zip)
+                    success, _ = self.try_extract_with_passwords(test_zip, temp_dir)
+                    test_zip.unlink(missing_ok=True)
+                    if success:
+                        hidden_media_hits += 1
+                        round_hits += 1
+                        self.log(f"    [成功] 媒体伪装壳已提取：{file_path.name}")
+                        try:
+                            file_path.unlink(missing_ok=True)
+                        except Exception as e:
+                            self.log(f"    [警告] 删除媒体壳失败：{file_path.name} | {e}")
+                        has_more_layers = True
+                    else:
+                        scanned_shells.add(filepath_str)
+                        self.log(f"    [未提取] 媒体壳测试未通过：{file_path.name}")
+                except Exception as e:
+                    scanned_shells.add(filepath_str)
+                    self.log(f"    [警告] 媒体壳测试失败，已跳过：{file_path.name} | {e}")
+
+            if round_hits == 0:
+                self.log(f"  [扫描] 第 {loop_count} 轮未发现可继续提取的内层结构。")
+
+        if loop_count >= 15 and has_more_layers:
+            self.log("  [警告] 已达到 15 轮扫描上限，可能仍存在更深层结构。")
+
+        self.log("[阶段] 整理输出文件")
+        for item in temp_dir.iterdir():
+            dest = unique_path(final_dir / item.name)
+            try:
+                shutil.move(str(item), str(dest))
+                moved_count += 1
+                self.log(f"  输出：{dest.name}")
+            except Exception as e:
+                self.log(f"  [警告] 移动结果失败：{item.name} -> {dest} | {e}")
+        self.log(f"[统计] 深度扫描：普通压缩壳 {archive_hits} 个，媒体伪装壳 {hidden_media_hits} 个，整理输出项目 {moved_count} 个。")
+
+    def run(self):
+        processed_count = 0
+        standard_success_count = 0
+        repaired_success_count = 0
+        volume_success_count = 0
+        fallback_count = 0
+        skipped_count = 0
+        fatal_error = None
+        output_delta = {"file_count": 0, "dir_count": 0, "total_size": 0, "has_output": False}
+
+        try:
+            base_dir = Path(os.getcwd())
+            temp_dir = base_dir / "decrypted_files" / "temp_extract"
+            temp_repair_dir = base_dir / "decrypted_files" / "repaired_temp"
+            final_dir = Path(self.output_dir)
+            raw_total_files = len(self.file_queue)
+            password_mode = f"自动密码本（{len(self.passwords)} 个候选）" if self.passwords else "WinRAR 交互输入（未提供密码本）"
+
+            final_dir.mkdir(parents=True, exist_ok=True)
+            output_before = collect_output_inventory(final_dir)
+
+            self.log("\n========== 解包任务开始 ==========")
+            self.log(f"任务类型：自动解包 / 自动提取")
+            self.log(f"解包引擎：WinRAR")
+            self.log(f"任务队列：{raw_total_files} 个原始输入")
+            self.log(f"密码模式：{password_mode}")
+            self.log(f"输出目录：{final_dir}")
+            self.log(f"临时目录：{temp_dir}")
+            self.log(f"修复目录：{temp_repair_dir}")
+            self.log(f"源文件策略：{'成功后删除源文件' if self.delete_source else '保留源文件'}")
+            self.log(f"临时文件策略：{'保留' if self.keep_temp else '任务结束后清理'}")
+
+            for d in [temp_dir, temp_repair_dir, final_dir]:
+                if d.exists() and d != final_dir:
+                    self.log(f"[准备] 清理旧临时目录：{d}")
+                    shutil.rmtree(d, ignore_errors=True)
+                d.mkdir(parents=True, exist_ok=True)
+            self.log("[准备] 工作目录已就绪。")
+
+            tasks, pre_skipped = self.prepare_file_tasks()
+            skipped_count += pre_skipped
+            total_files = len(tasks)
+
+            for index, task in enumerate(tasks, 1):
+                file_path = Path(task["path"])
+
+                processed_count += 1
+                if task.get("kind") == "volume":
+                    info = task.get("info", {})
+                    parts = task.get("parts", [])
+                    self.log(f"\n[分卷] [{index}/{total_files}] {file_path.name}")
+                    self.log(f"  类型：{info.get('label', '分卷压缩包')}")
+                    self.log(f"  入口文件：{file_path}")
+                    self.log(f"  已发现分卷：{len(parts)} 个")
+                    if parts:
+                        self.log("  分卷列表：" + "、".join(part.name for part in parts[:8]) + (" ..." if len(parts) > 8 else ""))
+                    self.log("  [提取] 分卷压缩包将直接从首卷提取，不进入 ZIP 伪装修复流程。")
+                    success, _ = self.try_extract_split_archive(file_path, temp_dir, info)
+                    if success:
+                        volume_success_count += 1
+                        self.log("  [成功] 分卷压缩包已提取，后续进入深度扫描。")
+                        if self.delete_source:
+                            removed_parts = 0
+                            for part in parts:
+                                try:
+                                    part.unlink(missing_ok=True)
+                                    removed_parts += 1
+                                except Exception as e:
+                                    self.log(f"  [警告] 删除分卷失败：{part.name} | {e}")
+                            self.log(f"  [清理] 已删除源分卷 {removed_parts} 个。")
+                        else:
+                            self.log("  [保留] 源分卷未删除。")
+                    else:
+                        fallback_count += 1
+                        self.log("  [失败] 分卷压缩包未能提取。未复制失败分卷到输出目录。")
+                    continue
+
+                self.log(f"\n[文件] [{index}/{total_files}] {file_path.name}")
+                self.log(f"  原始大小：{format_bytes(safe_file_size(file_path))}")
+                self.log(f"  原始路径：{file_path}")
+                temp_zip_path = temp_dir / (file_path.stem + ".zip")
+
+                try:
+                    shutil.copy2(file_path, temp_zip_path)
+                    self.log(f"  [准备] 已创建临时 ZIP 副本：{temp_zip_path.name}")
+                except Exception as e:
+                    fallback_count += 1
+                    self.log(f"  [失败] 无法复制到临时目录，已跳过：{e}")
+                    self.mark_failure_reason(f"无法复制源文件到临时目录：{file_path.name} | {e}")
+                    continue
+
+                self.log("  [提取] 尝试标准提取。")
+                success, _ = self.try_extract_with_passwords(temp_zip_path, temp_dir)
+                if success:
+                    standard_success_count += 1
+                    self.log("  [成功] 外层结构已提取，后续进入深度扫描。")
+                    try:
+                        temp_zip_path.unlink(missing_ok=True)
+                    except Exception as e:
+                        self.log(f"  [警告] 清理临时 ZIP 副本失败：{e}")
+                    if self.delete_source:
+                        try:
+                            file_path.unlink(missing_ok=True)
+                            self.log("  [清理] 源文件已删除。")
+                        except Exception as e:
+                            self.log(f"  [警告] 删除源文件失败：{e}")
+                    else:
+                        self.log("  [保留] 源文件未删除。")
+                else:
+                    self.log("  [警告] 标准提取失败，进入 WinRAR 修复流程。")
+                    try:
+                        temp_zip_path.unlink(missing_ok=True)
+                    except Exception as e:
+                        self.log(f"  [警告] 清理失败的临时 ZIP 副本失败：{e}")
+
+                    temp_target_zip = temp_repair_dir / (file_path.stem + "_temp.zip")
+                    try:
+                        shutil.copy2(file_path, temp_target_zip)
+                        self.log(f"  [修复] 尝试按 ZIP 修复：{temp_target_zip.name}")
+                    except Exception as e:
+                        fallback_count += 1
+                        self.log(f"  [失败] 无法创建 ZIP 修复副本，已跳过：{e}")
+                        self.mark_failure_reason(f"无法创建 ZIP 修复副本：{file_path.name} | {e}")
+                        continue
+
+                    self.run_command([self.winrar_path, "r", str(temp_target_zip), str(temp_repair_dir) + os.sep])
+                    repaired_target = self.find_rebuilt_file(temp_repair_dir, temp_target_zip.name)
+
+                    if not repaired_target:
+                        self.log("  [修复] ZIP 修复未生成可用产物，改按 RAR 修复。")
+                        temp_target_rar = temp_repair_dir / (file_path.stem + "_temp.rar")
+                        try:
+                            shutil.copy2(file_path, temp_target_rar)
+                            self.run_command([self.winrar_path, "r", str(temp_target_rar), str(temp_repair_dir) + os.sep])
+                            repaired_target = self.find_rebuilt_file(temp_repair_dir, temp_target_rar.name)
+                        except Exception as e:
+                            self.log(f"  [警告] RAR 修复流程异常：{e}")
+                            self.mark_failure_reason(f"RAR 修复流程异常：{file_path.name} | {e}")
+                        finally:
+                            try:
+                                temp_target_rar.unlink(missing_ok=True)
+                            except Exception as e:
+                                self.log(f"  [警告] 清理 RAR 修复副本失败：{e}")
+
+                    if repaired_target:
+                        self.log(f"  [修复] 检测到修复产物：{repaired_target.name}")
+                        success_repair, _ = self.try_extract_with_passwords(repaired_target, temp_dir)
+                        if success_repair:
+                            repaired_success_count += 1
+                            self.log("  [成功] 修复产物已提取，后续进入深度扫描。")
+                            if self.delete_source:
+                                try:
+                                    file_path.unlink(missing_ok=True)
+                                    self.log("  [清理] 源文件已删除。")
+                                except Exception as e:
+                                    self.log(f"  [警告] 删除源文件失败：{e}")
+                            else:
+                                self.log("  [保留] 源文件未删除。")
+                        else:
+                            fallback_count += 1
+                            fallback_target = unique_path(final_dir / repaired_target.name)
+                            shutil.copy2(repaired_target, fallback_target)
+                            self.log(f"  [保留] 修复产物仍无法提取，已复制到输出目录：{fallback_target.name}")
+                            self.mark_failure_reason(f"修复产物仍无法提取：{file_path.name}")
+                    else:
+                        fallback_count += 1
+                        fallback_target = unique_path(final_dir / file_path.name)
+                        shutil.copy2(file_path, fallback_target)
+                        self.log(f"  [保留] 修复未生成可用产物，原文件已复制到输出目录：{fallback_target.name}")
+                        self.mark_failure_reason(f"标准提取失败且修复未生成可用产物：{file_path.name}")
+
+                    try:
+                        temp_target_zip.unlink(missing_ok=True)
+                    except Exception as e:
+                        self.log(f"  [警告] 清理 ZIP 修复副本失败：{e}")
+
+            self.process_inner_layer(temp_dir, final_dir)
+
+            if not self.keep_temp:
+                self.log("[清理] 正在清理临时目录。")
+                shutil.rmtree(temp_repair_dir, ignore_errors=True)
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                self.log("[清理] 临时目录已清理。")
+            else:
+                self.log("[清理] 已按设置保留中间临时文件。")
+
+            output_after = collect_output_inventory(final_dir)
+            output_delta = compare_output_inventory(output_before, output_after)
+        except Exception as e:
+            fatal_error = e
+            self.log(f"[致命错误] 解包任务异常终止：{e}")
+        finally:
+            self.log("\n========== 解包任务汇总 ==========")
+            self.log(
+                f"处理任务：{processed_count} 个；标准提取成功：{standard_success_count} 个；"
+                f"修复提取成功：{repaired_success_count} 个；分卷提取成功：{volume_success_count} 个；"
+                f"失败/保留：{fallback_count} 个；跳过：{skipped_count} 个。"
+            )
+            self.log(
+                f"输出验证：新增或变更文件 {output_delta['file_count']} 个，新增目录 {output_delta['dir_count']} 个，"
+                f"新增/变更文件体积约 {format_bytes(output_delta['total_size'])}。"
+            )
+            valid_success_count = standard_success_count + repaired_success_count + volume_success_count
+            if valid_success_count > 0 and not output_delta.get("has_output"):
+                self.mark_failure_reason("流程记录存在成功项，但输出目录验证未检测到新增或变更文件")
+            if skipped_count > 0 and processed_count == 0:
+                self.mark_failure_reason("所有输入均被跳过或未生成实际任务")
+
+            failure_reasons = self.summarize_failure_reasons()
+            reason_text = "；".join(failure_reasons[:5])
+            if failure_reasons:
+                self.log("失败原因：" + reason_text + "。")
+
+            if fatal_error:
+                detail = self.with_environment_hint(reason_text or f"任务异常终止：{fatal_error}")
+                self.result_status = "failed"
+                self.result_reason = detail
+                self.result_message = self.classify_result_message("failed", detail)
+                self.log(f"任务结果：失败。{detail}。")
+            elif self.interactive_cancel_files and valid_success_count == 0:
+                detail = self.with_environment_hint(reason_text or "用户取消或未完成 WinRAR 密码输入，未检测到有效解包内容")
+                self.result_status = "failed"
+                self.result_reason = detail
+                self.result_message = self.classify_result_message("failed", detail)
+                self.log(f"任务结果：已取消或未完成。{detail}。")
+            elif valid_success_count > 0 and fallback_count > 0:
+                detail = self.with_environment_hint(f"已检测到有效解包输出；已知问题：{reason_text}" if reason_text else "已检测到有效解包输出；存在失败/保留项目")
+                self.result_status = "partial"
+                self.result_reason = detail
+                self.result_message = self.classify_result_message("partial", detail)
+                self.log(f"任务结果：部分完成。{detail}。")
+            elif valid_success_count > 0 and output_delta.get("has_output"):
+                if failure_reasons:
+                    detail = self.with_environment_hint(f"完成，但存在需要注意的问题：{reason_text}")
+                    self.result_status = "partial"
+                    self.result_reason = detail
+                    self.result_message = self.classify_result_message("partial", detail)
+                    self.log(f"任务结果：{detail}。")
+                else:
+                    self.result_status = "success"
+                    self.result_reason = "已检测到有效解包输出"
+                    self.result_message = self.classify_result_message("success")
+                    self.log("任务结果：完成，已检测到有效解包输出。")
+            elif fallback_count > 0 or output_delta.get("has_output") or skipped_count > 0:
+                detail = self.with_environment_hint(reason_text or "未检测到有效解包内容；如有新增文件，仅为失败保留产物或原始分卷，不能视为解包成功")
+                self.result_status = "failed"
+                self.result_reason = detail
+                self.result_message = self.classify_result_message("failed", detail)
+                self.log(f"任务结果：失败。{detail}。")
+            else:
+                detail = self.with_environment_hint(reason_text or "未检测到新增输出，请检查密码、源文件格式、WinRAR 提示窗口或上方失败记录")
+                self.result_status = "failed"
+                self.result_reason = detail
+                self.result_message = self.classify_result_message("failed", detail)
+                self.log(f"任务结果：失败。{detail}。")
+            self.log("=" * 40)
+            self.finished_job.emit()

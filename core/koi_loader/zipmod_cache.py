@@ -1,0 +1,1709 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sqlite3
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, Iterable, Optional
+
+from .dependency_reader import extract_requirements_from_card, extract_requirements_from_bytes, filter_zipmod_requirements
+from .models import ModRequirement, ZipmodInfo, ZipmodScanResult
+from .png_reader import file_sha256, read_png_payload
+from .zipmod_reader import iter_zipmod_files, read_zipmod_manifest
+
+ZIPMOD_CACHE_DIR_ENV = "ONION_KOI_ZIPMOD_CACHE_DIR"
+
+CACHE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS zipmod_cache (
+    root TEXT NOT NULL,
+    path TEXT NOT NULL,
+    relative_path TEXT NOT NULL,
+    mtime REAL NOT NULL,
+    size INTEGER NOT NULL,
+    ok INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY(root, path)
+);
+CREATE INDEX IF NOT EXISTS idx_zipmod_cache_root ON zipmod_cache(root);
+
+CREATE TABLE IF NOT EXISTS zipmod_global_sources (
+    source_key TEXT PRIMARY KEY,
+    source_label TEXT NOT NULL,
+    game TEXT NOT NULL,
+    source_root TEXT NOT NULL,
+    source_root_key TEXT NOT NULL,
+    total_valid INTEGER NOT NULL DEFAULT 0,
+    duplicate_count INTEGER NOT NULL DEFAULT 0,
+    bad_file_count INTEGER NOT NULL DEFAULT 0,
+    warnings TEXT NOT NULL DEFAULT '[]',
+    duplicates TEXT NOT NULL DEFAULT '[]',
+    bad_files TEXT NOT NULL DEFAULT '[]',
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_zipmod_global_sources_root ON zipmod_global_sources(source_root_key);
+
+CREATE TABLE IF NOT EXISTS zipmod_global_index (
+    source_key TEXT NOT NULL,
+    guid TEXT NOT NULL,
+    primary_guid TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    game TEXT NOT NULL DEFAULT '',
+    schema_ver TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL DEFAULT '',
+    relative_path TEXT NOT NULL DEFAULT '',
+    file_name TEXT NOT NULL DEFAULT '',
+    file_size INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    source_root TEXT NOT NULL DEFAULT '',
+    migration_guids TEXT NOT NULL DEFAULT '[]',
+    manifest_path TEXT NOT NULL DEFAULT '',
+    assetbundle_count INTEGER NOT NULL DEFAULT 0,
+    texture_file_count INTEGER NOT NULL DEFAULT 0,
+    thumbnail_count INTEGER NOT NULL DEFAULT 0,
+    text_file_count INTEGER NOT NULL DEFAULT 0,
+    list_file_count INTEGER NOT NULL DEFAULT 0,
+    bundle_candidate_count INTEGER NOT NULL DEFAULT 0,
+    total_entries INTEGER NOT NULL DEFAULT 0,
+    total_uncompressed_size INTEGER NOT NULL DEFAULT 0,
+    sha256 TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY(source_key, guid)
+);
+CREATE INDEX IF NOT EXISTS idx_zipmod_global_guid ON zipmod_global_index(guid);
+CREATE INDEX IF NOT EXISTS idx_zipmod_global_primary_guid ON zipmod_global_index(primary_guid);
+CREATE INDEX IF NOT EXISTS idx_zipmod_global_source_guid ON zipmod_global_index(source_key, guid);
+CREATE INDEX IF NOT EXISTS idx_zipmod_global_source_primary_guid ON zipmod_global_index(source_key, primary_guid);
+"""
+
+
+@dataclass(frozen=True)
+class ZipmodLookupHit:
+    info: ZipmodInfo
+    requested_guid: str
+    matched_guid: str
+    primary_guid: str
+    match_method: str
+
+    @property
+    def used_fallback(self) -> bool:
+        method = (self.match_method or "").lower()
+        return bool(self.matched_guid and (self.matched_guid != self.requested_guid or method not in {"", "exact"}))
+
+
+@dataclass
+class ZipmodGlobalSourceResult:
+    source_key: str
+    source_label: str
+    game: str
+    root: str
+    scan: ZipmodScanResult | None = None
+    skipped_reason: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.scan is not None and not self.skipped_reason
+
+
+@dataclass
+class ZipmodGlobalIndexBuildResult:
+    sources: list[ZipmodGlobalSourceResult] = field(default_factory=list)
+    cache_path: str = ""
+    updated_at: float = 0.0
+    unique_guid_count: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def combined_index(self) -> Dict[str, ZipmodInfo]:
+        """Return a best-effort merged index, preserving source order as priority."""
+        merged: Dict[str, ZipmodInfo] = {}
+        for source in self.sources:
+            if not source.scan:
+                continue
+            for guid, info in source.scan.index.items():
+                merged.setdefault(guid, info)
+        return merged
+
+    @property
+    def total_sources(self) -> int:
+        return len(self.sources)
+
+    @property
+    def scanned_sources(self) -> int:
+        return sum(1 for source in self.sources if source.scan is not None)
+
+    @property
+    def total_valid_entries(self) -> int:
+        return sum(len(source.scan.index) for source in self.sources if source.scan)
+
+    @property
+    def unique_guids(self) -> int:
+        if self.unique_guid_count:
+            return int(self.unique_guid_count)
+        seen: set[str] = set()
+        for source in self.sources:
+            if source.scan:
+                seen.update(source.scan.index.keys())
+        return len(seen)
+
+    @property
+    def duplicate_count(self) -> int:
+        return sum(len(source.scan.duplicates) for source in self.sources if source.scan)
+
+    @property
+    def bad_file_count(self) -> int:
+        return sum(len(source.scan.bad_files) for source in self.sources if source.scan)
+
+
+@dataclass
+class ZipmodAuthorOrganizeResult:
+    scanned: int = 0
+    moved: int = 0
+    skipped_existing: int = 0
+    skipped_excluded: int = 0
+    skipped_missing: int = 0
+    skipped_outside_root: int = 0
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    destination_roots: list[str] = field(default_factory=list)
+
+    @property
+    def skipped_total(self) -> int:
+        return (
+            int(self.skipped_existing)
+            + int(self.skipped_excluded)
+            + int(self.skipped_missing)
+            + int(self.skipped_outside_root)
+        )
+
+
+@dataclass
+class ZipmodUnusedMoveSourceResult:
+    source_key: str = ""
+    source_label: str = ""
+    game: str = ""
+    mods_root: str = ""
+    card_roots: list[str] = field(default_factory=list)
+    scanned_cards: int = 0
+    used_guid_count: int = 0
+    indexed_mods: int = 0
+    moved: int = 0
+    skipped_used: int = 0
+    skipped_missing: int = 0
+    skipped_outside_root: int = 0
+    skipped_no_cards: int = 0
+    index_conflicts: int = 0
+    moved_paths: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def skipped_total(self) -> int:
+        return (
+            int(self.skipped_used)
+            + int(self.skipped_missing)
+            + int(self.skipped_outside_root)
+            + int(self.skipped_no_cards)
+        )
+
+
+@dataclass
+class ZipmodUnusedMoveResult:
+    repository_path: str = ""
+    sources: list[ZipmodUnusedMoveSourceResult] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def scanned_cards(self) -> int:
+        return sum(int(source.scanned_cards) for source in self.sources)
+
+    @property
+    def used_guid_count(self) -> int:
+        return sum(int(source.used_guid_count) for source in self.sources)
+
+    @property
+    def indexed_mods(self) -> int:
+        return sum(int(source.indexed_mods) for source in self.sources)
+
+    @property
+    def moved(self) -> int:
+        return sum(int(source.moved) for source in self.sources)
+
+    @property
+    def skipped_used(self) -> int:
+        return sum(int(source.skipped_used) for source in self.sources)
+
+    @property
+    def skipped_missing(self) -> int:
+        return sum(int(source.skipped_missing) for source in self.sources)
+
+    @property
+    def skipped_outside_root(self) -> int:
+        return sum(int(source.skipped_outside_root) for source in self.sources)
+
+    @property
+    def skipped_no_cards(self) -> int:
+        return sum(int(source.skipped_no_cards) for source in self.sources)
+
+    @property
+    def index_conflicts(self) -> int:
+        return sum(int(source.index_conflicts) for source in self.sources)
+
+    @property
+    def skipped_total(self) -> int:
+        return (
+            int(self.skipped_used)
+            + int(self.skipped_missing)
+            + int(self.skipped_outside_root)
+            + int(self.skipped_no_cards)
+        )
+
+
+@dataclass
+class ZipmodCacheClearResult:
+    manifest_cache_count: int = 0
+    global_index_count: int = 0
+    global_source_count: int = 0
+
+    @property
+    def total_count(self) -> int:
+        return int(self.manifest_cache_count) + int(self.global_index_count) + int(self.global_source_count)
+
+
+def _fallback_cache_root() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+    if base:
+        return Path(base) / "OnionProtocol" / "cache"
+    return Path.home() / ".cache" / "OnionProtocol"
+
+
+def configure_zipmod_cache_dir(path: str | Path | None) -> Path:
+    text = str(path or "").strip()
+    if text:
+        os.environ[ZIPMOD_CACHE_DIR_ENV] = text
+    else:
+        os.environ.pop(ZIPMOD_CACHE_DIR_ENV, None)
+    return default_cache_path()
+
+
+def default_cache_path() -> Path:
+    configured = os.environ.get(ZIPMOD_CACHE_DIR_ENV, "").strip()
+    if configured:
+        root = Path(configured).expanduser()
+    else:
+        root = _fallback_cache_root()
+    root.mkdir(parents=True, exist_ok=True)
+    return root / "koi_zipmod_cache.sqlite3"
+
+
+def _connect(cache_path: str | Path | None = None):
+    path = Path(cache_path) if cache_path else default_cache_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=5)
+    conn.execute("PRAGMA busy_timeout=5000")
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+    except Exception:
+        pass
+    conn.executescript(CACHE_SCHEMA)
+    return conn
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except Exception:
+        return False
+
+
+def _path_key(path: str | Path) -> str:
+    return str(Path(path).resolve(strict=False)).lower()
+
+
+def _json_list(value) -> str:
+    return json.dumps(list(value or []), ensure_ascii=False)
+
+
+def guid_lookup_candidate_details(raw_guid: str) -> list[tuple[str, str]]:
+    """Return ordered ``(candidate, method)`` values for dependency GUID lookup.
+
+    The exact value always wins.  Only when that misses do callers fall back to
+    known status markers and finally one-character trimming, which avoids turning
+    the fallback into a false positive machine.
+    """
+    text = str(raw_guid or "").strip().lower()
+    if not text:
+        return []
+
+    candidates: list[tuple[str, str]] = []
+
+    def add(value: str, method: str) -> None:
+        value = str(value or "").strip().lower()
+        if not value:
+            return
+        if any(old == value for old, _ in candidates):
+            return
+        candidates.append((value, method))
+
+    add(text, "exact")
+
+    stripped_known = text.lstrip("!&").strip()
+    if stripped_known != text:
+        add(stripped_known, "strip_known_marker")
+
+    if len(stripped_known) > 1 and stripped_known != text:
+        add(stripped_known[1:], "trim_first_after_marker")
+    if len(text) > 1:
+        add(text[1:], "trim_first")
+
+    return candidates
+
+
+def guid_lookup_candidates(raw_guid: str) -> list[str]:
+    """Return lookup candidates for card dependency GUIDs."""
+    return [candidate for candidate, _method in guid_lookup_candidate_details(raw_guid)]
+
+
+def _method_with_migration(method: str, info: ZipmodInfo, matched_guid: str) -> str:
+    primary = str(getattr(info, "guid", "") or "").strip().lower()
+    matched = str(matched_guid or "").strip().lower()
+    if primary and matched and matched != primary:
+        if method and method != "exact":
+            return f"{method}+migration_info"
+        return "migration_info"
+    return method or "exact"
+
+
+def lookup_zipmod_hit(index: Dict[str, ZipmodInfo] | None, raw_guid: str) -> ZipmodLookupHit | None:
+    """Lookup a zipmod by GUID candidates and return match metadata."""
+    if not index:
+        return None
+    requested = str(raw_guid or "").strip().lower()
+    for candidate, method in guid_lookup_candidate_details(raw_guid):
+        info = index.get(candidate)
+        if info is not None:
+            primary = str(getattr(info, "guid", "") or candidate).strip().lower()
+            return ZipmodLookupHit(
+                info=info,
+                requested_guid=requested,
+                matched_guid=candidate,
+                primary_guid=primary,
+                match_method=_method_with_migration(method, info, candidate),
+            )
+    return None
+
+
+def lookup_zipmod_info(index: Dict[str, ZipmodInfo] | None, raw_guid: str) -> tuple[ZipmodInfo | None, str]:
+    """Lookup a zipmod by GUID candidates, returning ``(info, matched_guid)``."""
+    hit = lookup_zipmod_hit(index, raw_guid)
+    if hit is None:
+        return None, ""
+    return hit.info, hit.matched_guid
+
+
+def _zipmod_info_from_manifest(path: Path, root: Path, rel: str, manifest: dict, *, with_hash: bool = False) -> ZipmodInfo:
+    guid = str(manifest.get("guid", "")).strip().lower()
+    enabled = path.suffix.lower() in {".zipmod", ".zip"}
+    return ZipmodInfo(
+        guid=guid,
+        name=str(manifest.get("name") or path.stem),
+        version=str(manifest.get("version") or ""),
+        author=str(manifest.get("author") or ""),
+        description=str(manifest.get("description") or ""),
+        game=str(manifest.get("game") or ""),
+        schema_ver=str(manifest.get("schema_ver") or ""),
+        path=str(path),
+        relative_path=rel,
+        file_name=path.name,
+        file_size=path.stat().st_size if path.exists() else 0,
+        enabled=enabled,
+        source_root=str(root),
+        migration_guids=list(manifest.get("migration_guids") or []),
+        migration_pairs=list(manifest.get("migration_pairs") or []),
+        manifest_path=str(manifest.get("manifest_path") or ""),
+        assetbundle_count=int(manifest.get("assetbundle_count") or 0),
+        texture_file_count=int(manifest.get("texture_file_count") or 0),
+        thumbnail_count=int(manifest.get("thumbnail_count") or 0),
+        text_file_count=int(manifest.get("text_file_count") or 0),
+        list_file_count=int(manifest.get("list_file_count") or 0),
+        bundle_candidate_count=int(manifest.get("bundle_candidate_count") or 0),
+        total_entries=int(manifest.get("total_entries") or 0),
+        total_uncompressed_size=int(manifest.get("total_uncompressed_size") or 0),
+        sha256=file_sha256(path) if with_hash else "",
+    )
+
+
+def _cache_get(conn, root: str, path: str, mtime: float, size: int) -> Optional[tuple[bool, str]]:
+    row = conn.execute(
+        "SELECT ok, payload FROM zipmod_cache WHERE root=? AND path=? AND mtime=? AND size=?",
+        (root, path, mtime, size),
+    ).fetchone()
+    if not row:
+        return None
+    return bool(row[0]), str(row[1])
+
+
+def _cache_put(conn, root: str, path: str, rel: str, mtime: float, size: int, ok: bool, payload: str) -> None:
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO zipmod_cache(root, path, relative_path, mtime, size, ok, payload, updated_at)
+        VALUES(?,?,?,?,?,?,?,?)
+        """,
+        (root, path, rel, mtime, size, 1 if ok else 0, payload, time.time()),
+    )
+
+
+def _rebuild_index(result: ZipmodScanResult, info: ZipmodInfo) -> None:
+    guid = (info.guid or "").strip().lower()
+    if not guid:
+        result.bad_files.append(info.relative_path or info.file_name)
+        return
+    if guid in result.index:
+        result.duplicates.append(info)
+        return
+    result.index[guid] = info
+    for migrated in info.migration_guids:
+        migrated = (migrated or "").strip().lower()
+        if migrated and migrated not in result.index:
+            result.index[migrated] = info
+
+
+def scan_zipmods_result_cached(
+    root: str | Path,
+    *,
+    with_hash: bool = False,
+    cache_path: str | Path | None = None,
+    force_refresh: bool = False,
+    progress_callback: Optional[Callable[[int, int, str], bool]] = None,
+) -> ZipmodScanResult:
+    root = Path(root)
+    result = ZipmodScanResult(root=str(root))
+    if not root.is_dir():
+        result.bad_files.append(f"目录不存在：{root}")
+        return result
+
+    root_key = _path_key(root)
+    parsed = reused = bad_reused = refreshed = 0
+    conn = _connect(cache_path)
+    try:
+        valid_paths: set[str] = set()
+        scanned = 0
+        cancelled = False
+        for path in iter_zipmod_files(root):
+            path = Path(path)
+            rel = str(path.relative_to(root)) if _is_relative_to(path, root) else path.name
+            scanned += 1
+            if progress_callback and progress_callback(scanned, 0, str(path)) is False:
+                cancelled = True
+                result.warnings.append("用户取消了 Mod 扫描。")
+                break
+            path_key = _path_key(path)
+            valid_paths.add(path_key)
+            try:
+                stat = path.stat()
+                mtime = float(stat.st_mtime)
+                size = int(stat.st_size)
+            except Exception as exc:
+                result.bad_files.append(f"{rel} | stat失败：{exc}")
+                continue
+
+            cached = None if force_refresh else _cache_get(conn, root_key, path_key, mtime, size)
+            if cached is not None:
+                ok, payload = cached
+                if ok:
+                    try:
+                        data = json.loads(payload)
+                        info = ZipmodInfo(**data)
+                        # Keep live path/root in case folder moved only by case or symlink.
+                        info.path = str(path)
+                        info.source_root = str(root)
+                        info.relative_path = rel
+                        _rebuild_index(result, info)
+                        reused += 1
+                        continue
+                    except Exception:
+                        pass
+                else:
+                    manifest = read_zipmod_manifest(path)
+                    if manifest and not manifest.get("guid"):
+                        result.bad_files.append(f"GUID 为空：{rel}")
+                        _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": "GUID 为空"}, ensure_ascii=False))
+                    else:
+                        result.bad_files.append(f"manifest 不可用：{rel}")
+                        _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": "manifest 不可用"}, ensure_ascii=False))
+                    bad_reused += 1
+                    continue
+
+            manifest = read_zipmod_manifest(path)
+            refreshed += 1
+            if not manifest:
+                result.bad_files.append(f"manifest 不可用：{rel}")
+                _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": "manifest 不可用"}, ensure_ascii=False))
+                continue
+            if not manifest.get("guid"):
+                result.bad_files.append(f"GUID 为空：{rel}")
+                _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": "GUID 为空"}, ensure_ascii=False))
+                continue
+            info = _zipmod_info_from_manifest(path, root, rel, manifest, with_hash=with_hash)
+            _rebuild_index(result, info)
+            _cache_put(conn, root_key, path_key, rel, mtime, size, True, json.dumps(info.to_dict(), ensure_ascii=False))
+            parsed += 1
+
+        # Best-effort pruning of files no longer present under this root.
+        if not cancelled:
+            try:
+                rows = conn.execute("SELECT path FROM zipmod_cache WHERE root=?", (root_key,)).fetchall()
+                stale = [(root_key, row[0]) for row in rows if row[0] not in valid_paths]
+                conn.executemany("DELETE FROM zipmod_cache WHERE root=? AND path=?", stale)
+            except Exception:
+                pass
+        conn.commit()
+    finally:
+        conn.close()
+
+    result.warnings.append(f"缓存统计：复用 {reused}，重新读取 {refreshed}，缓存异常 {bad_reused}。")
+    return result
+
+
+def _scan_result_to_global_rows(source_key: str, result: ZipmodScanResult, updated_at: float) -> list[tuple]:
+    rows: list[tuple] = []
+    for guid, info in sorted(result.index.items()):
+        guid_key = (guid or "").strip().lower()
+        if not guid_key:
+            continue
+        primary_guid = (info.guid or guid_key).strip().lower()
+        payload = json.dumps(info.to_dict(), ensure_ascii=False)
+        rows.append(
+            (
+                source_key,
+                guid_key,
+                primary_guid,
+                info.name or "",
+                info.version or "",
+                info.author or "",
+                info.description or "",
+                info.game or "",
+                info.schema_ver or "",
+                info.path or "",
+                info.relative_path or "",
+                info.file_name or "",
+                int(info.file_size or 0),
+                1 if info.enabled else 0,
+                info.source_root or "",
+                _json_list(info.migration_guids),
+                info.manifest_path or "",
+                int(info.assetbundle_count or 0),
+                int(info.texture_file_count or 0),
+                int(info.thumbnail_count or 0),
+                int(info.text_file_count or 0),
+                int(info.list_file_count or 0),
+                int(info.bundle_candidate_count or 0),
+                int(info.total_entries or 0),
+                int(info.total_uncompressed_size or 0),
+                info.sha256 or "",
+                payload,
+                updated_at,
+            )
+        )
+    return rows
+
+
+def _replace_global_source(
+    conn,
+    *,
+    source_key: str,
+    source_label: str,
+    game: str,
+    root: str | Path,
+    result: ZipmodScanResult,
+    updated_at: float,
+) -> None:
+    root_text = str(root)
+    root_key = _path_key(root)
+    duplicates = [item.to_dict() for item in result.duplicates]
+    conn.execute("DELETE FROM zipmod_global_index WHERE source_key=?", (source_key,))
+    conn.execute("DELETE FROM zipmod_global_sources WHERE source_key=?", (source_key,))
+    conn.execute(
+        """
+        INSERT INTO zipmod_global_sources(
+            source_key, source_label, game, source_root, source_root_key,
+            total_valid, duplicate_count, bad_file_count, warnings, duplicates, bad_files, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            source_key,
+            source_label,
+            game,
+            root_text,
+            root_key,
+            len(result.index),
+            len(result.duplicates),
+            len(result.bad_files),
+            json.dumps(result.warnings or [], ensure_ascii=False),
+            json.dumps(duplicates, ensure_ascii=False),
+            json.dumps(result.bad_files or [], ensure_ascii=False),
+            updated_at,
+        ),
+    )
+    rows = _scan_result_to_global_rows(source_key, result, updated_at)
+    conn.executemany(
+        """
+        INSERT OR REPLACE INTO zipmod_global_index(
+            source_key, guid, primary_guid, name, version, author, description, game, schema_ver,
+            path, relative_path, file_name, file_size, enabled, source_root, migration_guids,
+            manifest_path, assetbundle_count, texture_file_count, thumbnail_count, text_file_count,
+            list_file_count, bundle_candidate_count, total_entries, total_uncompressed_size, sha256,
+            payload, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        rows,
+    )
+
+
+def build_global_zipmod_index(
+    sources: Iterable[dict[str, object]],
+    *,
+    cache_path: str | Path | None = None,
+    force_refresh: bool = False,
+    progress_callback: Optional[Callable[[int, int, str], bool]] = None,
+) -> ZipmodGlobalIndexBuildResult:
+    """Scan multiple KK/KKS/repository roots and persist a shared GUID index.
+
+    The per-file manifest cache is still used to avoid re-reading unchanged zipmods,
+    while ``zipmod_global_index`` stores query-ready rows for other modules.
+    """
+    cache_file = Path(cache_path) if cache_path else default_cache_path()
+    result = ZipmodGlobalIndexBuildResult(cache_path=str(cache_file), updated_at=time.time())
+    for raw in sources:
+        source_key = str(raw.get("source_key") or raw.get("key") or "").strip()
+        source_label = str(raw.get("source_label") or raw.get("label") or source_key or "Zipmod 来源").strip()
+        game = str(raw.get("game") or "").strip().lower()
+        root_raw = str(raw.get("root") or "").strip()
+        if not source_key:
+            result.warnings.append(f"{source_label} 缺少 source_key，已跳过。")
+            result.sources.append(ZipmodGlobalSourceResult(source_key="", source_label=source_label, game=game, root=root_raw, skipped_reason="缺少 source_key"))
+            continue
+        if not root_raw:
+            reason = "目录未设置"
+            result.sources.append(ZipmodGlobalSourceResult(source_key=source_key, source_label=source_label, game=game, root=root_raw, skipped_reason=reason))
+            conn = _connect(cache_file)
+            try:
+                conn.execute("DELETE FROM zipmod_global_index WHERE source_key=?", (source_key,))
+                conn.execute("DELETE FROM zipmod_global_sources WHERE source_key=?", (source_key,))
+                conn.commit()
+            finally:
+                conn.close()
+            continue
+        root = Path(root_raw)
+        if not root.is_dir():
+            reason = f"目录不存在：{root}"
+            result.warnings.append(f"{source_label}：{reason}")
+            result.sources.append(ZipmodGlobalSourceResult(source_key=source_key, source_label=source_label, game=game, root=str(root), skipped_reason=reason))
+            conn = _connect(cache_file)
+            try:
+                conn.execute("DELETE FROM zipmod_global_index WHERE source_key=?", (source_key,))
+                conn.execute("DELETE FROM zipmod_global_sources WHERE source_key=?", (source_key,))
+                conn.commit()
+            finally:
+                conn.close()
+            continue
+
+        # Important: scan_zipmods_result_cached writes the manifest cache, so do
+        # not keep another SQLite write connection open while it runs.
+        def source_progress(current: int, total: int, path: str, label: str = source_label) -> bool:
+            if not progress_callback:
+                return True
+            return progress_callback(int(current), int(total), f"{label}\n{path}")
+
+        scan = scan_zipmods_result_cached(
+            root,
+            cache_path=cache_file,
+            force_refresh=force_refresh,
+            progress_callback=source_progress if progress_callback else None,
+        )
+        conn = _connect(cache_file)
+        try:
+            _replace_global_source(
+                conn,
+                source_key=source_key,
+                source_label=source_label,
+                game=game,
+                root=root,
+                result=scan,
+                updated_at=result.updated_at,
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        result.sources.append(ZipmodGlobalSourceResult(source_key=source_key, source_label=source_label, game=game, root=str(root), scan=scan))
+    if result.scanned_sources == 0:
+        result.warnings.append("没有可用目录写入全局 Zipmod 索引。")
+    try:
+        seen: set[str] = set()
+        for source in result.sources:
+            if source.scan:
+                seen.update(source.scan.index.keys())
+        result.unique_guid_count = len(seen)
+    except Exception:
+        result.unique_guid_count = 0
+    return result
+
+def _info_from_payload(payload: str) -> ZipmodInfo | None:
+    try:
+        return ZipmodInfo(**json.loads(payload))
+    except Exception:
+        return None
+
+
+def load_global_zipmod_scan(
+    source_key: str,
+    root: str | Path | None = None,
+    *,
+    cache_path: str | Path | None = None,
+) -> ZipmodScanResult | None:
+    """Load a query-ready global index source without walking the Mod folder.
+
+    If ``root`` is supplied, the cached source must point at the same normalized
+    folder; otherwise ``None`` is returned so callers can safely fall back to a
+    live scan.
+    """
+    key = str(source_key or "").strip()
+    if not key:
+        return None
+    conn = _connect(cache_path)
+    try:
+        meta = conn.execute(
+            "SELECT source_root, source_root_key, warnings, duplicates, bad_files, updated_at FROM zipmod_global_sources WHERE source_key=?",
+            (key,),
+        ).fetchone()
+        if not meta:
+            return None
+        source_root, source_root_key, warnings_json, duplicates_json, bad_files_json, updated_at = meta
+        if root is not None and str(root).strip():
+            if _path_key(root) != str(source_root_key):
+                return None
+        scan = ZipmodScanResult(root=str(root or source_root))
+        rows = conn.execute(
+            "SELECT guid, payload FROM zipmod_global_index WHERE source_key=? ORDER BY guid",
+            (key,),
+        ).fetchall()
+        for guid, payload in rows:
+            info = _info_from_payload(str(payload))
+            if info is not None:
+                scan.index[str(guid)] = info
+        try:
+            scan.duplicates = [ZipmodInfo(**item) for item in json.loads(duplicates_json or "[]")]
+        except Exception:
+            scan.duplicates = []
+        try:
+            scan.bad_files = list(json.loads(bad_files_json or "[]"))
+        except Exception:
+            scan.bad_files = []
+        try:
+            old_warnings = list(json.loads(warnings_json or "[]"))
+        except Exception:
+            old_warnings = []
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(updated_at or 0)))
+        scan.warnings = [f"已使用全局 Zipmod 索引缓存（{stamp}），未重新遍历目录。", *old_warnings]
+        return scan
+    finally:
+        conn.close()
+
+
+def load_global_zipmod_status(cache_path: str | Path | None = None) -> list[dict[str, object]]:
+    conn = _connect(cache_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT source_key, source_label, game, source_root, total_valid, duplicate_count, bad_file_count, updated_at
+            FROM zipmod_global_sources
+            ORDER BY source_key
+            """
+        ).fetchall()
+    finally:
+        conn.close()
+    return [
+        {
+            "source_key": row[0],
+            "source_label": row[1],
+            "game": row[2],
+            "source_root": row[3],
+            "total_valid": int(row[4] or 0),
+            "duplicate_count": int(row[5] or 0),
+            "bad_file_count": int(row[6] or 0),
+            "updated_at": float(row[7] or 0),
+        }
+        for row in rows
+    ]
+
+
+
+
+
+def load_global_zipmod_preview_rows(
+    guid_query: str = "",
+    *,
+    limit: int = 500,
+    source_keys: Iterable[str] | None = None,
+    cache_path: str | Path | None = None,
+) -> tuple[list[dict[str, object]], int]:
+    """Return a lightweight, limited preview of the persisted global index.
+
+    This intentionally avoids reconstructing ``ZipmodInfo`` objects for every
+    cached row. GUI callers can show a small table or GUID search result without
+    freezing the main Qt thread on very large Mod folders.
+    """
+    safe_limit = max(1, min(int(limit or 500), 5000))
+    needle = str(guid_query or "").strip().lower()
+    keys = [str(item or "").strip() for item in (source_keys or []) if str(item or "").strip()]
+
+    where: list[str] = []
+    params: list[object] = []
+    if keys:
+        where.append("i.source_key IN (%s)" % ",".join("?" for _ in keys))
+        params.extend(keys)
+    if needle:
+        like = f"%{needle}%"
+        where.append("(i.guid LIKE ? OR i.primary_guid LIKE ? OR lower(i.migration_guids) LIKE ?)")
+        params.extend([like, like, like])
+    where_sql = " WHERE " + " AND ".join(where) if where else ""
+
+    conn = _connect(cache_path)
+    try:
+        total = int(
+            conn.execute(
+                f"""
+                SELECT COUNT(*)
+                FROM zipmod_global_index i
+                {where_sql}
+                """,
+                tuple(params),
+            ).fetchone()[0]
+            or 0
+        )
+        rows = conn.execute(
+            f"""
+            SELECT
+                i.source_key,
+                COALESCE(s.source_label, i.source_key),
+                i.guid,
+                i.primary_guid,
+                i.name,
+                i.version,
+                i.author,
+                i.game,
+                i.enabled,
+                i.file_name,
+                i.relative_path,
+                i.path,
+                i.migration_guids
+            FROM zipmod_global_index i
+            LEFT JOIN zipmod_global_sources s ON s.source_key = i.source_key
+            {where_sql}
+            ORDER BY i.source_key, i.guid
+            LIMIT ?
+            """,
+            tuple(params + [safe_limit]),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    preview: list[dict[str, object]] = []
+    for row in rows:
+        migration_blob = str(row[12] or "")
+        preview.append(
+            {
+                "source_key": row[0] or "",
+                "source_label": row[1] or row[0] or "-",
+                "guid": row[2] or "",
+                "primary_guid": row[3] or row[2] or "",
+                "name": row[4] or "",
+                "version": row[5] or "",
+                "author": row[6] or "",
+                "game": row[7] or "",
+                "enabled": bool(row[8]),
+                "file_name": row[9] or "",
+                "relative_path": row[10] or "",
+                "path": row[11] or "",
+                "search_blob": " ".join([str(row[2] or ""), str(row[3] or ""), migration_blob]).lower(),
+            }
+        )
+    return preview, total
+
+
+_CARD_SCAN_EXCLUDED_DIR_NAMES = {".onion_resource_cache"}
+
+
+def _iter_card_png_files(root: str | Path) -> list[Path]:
+    folder = Path(root)
+    if not folder.is_dir():
+        return []
+    return sorted(
+        (
+            p
+            for p in folder.rglob("*.png")
+            if p.is_file() and not any(part.lower() in _CARD_SCAN_EXCLUDED_DIR_NAMES for part in p.parts)
+        ),
+        key=lambda p: str(p).lower(),
+    )
+
+
+def _requirements_from_scene_card(path: Path) -> list[ModRequirement]:
+    try:
+        from .scene_data import inspect_scene_card
+
+        info = inspect_scene_card(path)
+        return [ModRequirement(guid=str(guid or "").strip().lower(), source="scene") for guid in getattr(info, "required_mod_guids", []) or [] if str(guid or "").strip()]
+    except Exception:
+        try:
+            payload = read_png_payload(path)
+            blob = payload.extra_bytes if payload.is_png else path.read_bytes()
+        except Exception:
+            blob = path.read_bytes()
+        return filter_zipmod_requirements(extract_requirements_from_bytes(blob, source="scene_extra"))
+
+
+def _requirements_from_game_card(path: Path, kind: str = "") -> list[ModRequirement]:
+    if str(kind or "").strip().lower() == "scene":
+        return _requirements_from_scene_card(path)
+    return extract_requirements_from_card(path)
+
+
+def _normalise_card_roots(raw_roots: Iterable[object]) -> list[dict[str, str]]:
+    roots: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in raw_roots or []:
+        if isinstance(raw, dict):
+            raw_path = raw.get("path") or raw.get("root") or ""
+            kind = str(raw.get("kind") or raw.get("type") or "").strip().lower()
+            label = str(raw.get("label") or raw_path or "").strip()
+        else:
+            raw_path = str(raw or "")
+            kind = ""
+            label = raw_path
+        text = str(raw_path or "").strip()
+        if not text:
+            continue
+        key = _path_key(text)
+        if key in seen:
+            continue
+        seen.add(key)
+        roots.append({"path": text, "kind": kind, "label": label or text})
+    return roots
+
+
+def _collect_card_scan_targets(
+    roots: Iterable[object],
+    source_result: ZipmodUnusedMoveSourceResult,
+) -> list[tuple[Path, str, str]]:
+    targets: list[tuple[Path, str, str]] = []
+    seen_files: set[str] = set()
+    for root in _normalise_card_roots(roots):
+        root_path = Path(root["path"])
+        kind = root.get("kind", "")
+        label = root.get("label", "") or str(root_path)
+        if not root_path.is_dir():
+            source_result.warnings.append(f"卡片目录不存在，已跳过：{root_path}")
+            continue
+        source_result.card_roots.append(str(root_path))
+        for path in _iter_card_png_files(root_path):
+            key = _path_key(path)
+            if key in seen_files:
+                continue
+            seen_files.add(key)
+            targets.append((path, kind, label))
+    return targets
+
+
+def _unique_index_infos(scan: ZipmodScanResult) -> list[ZipmodInfo]:
+    infos: list[ZipmodInfo] = []
+    seen_paths: set[str] = set()
+    for _guid, info in sorted((scan.index or {}).items(), key=lambda item: str(getattr(item[1], "path", "") or item[0]).lower()):
+        path = str(getattr(info, "path", "") or "")
+        key = _path_key(path) if path else str(id(info))
+        if key in seen_paths:
+            continue
+        seen_paths.add(key)
+        infos.append(info)
+    return infos
+
+
+def _info_guid_aliases(scan: ZipmodScanResult, info: ZipmodInfo) -> set[str]:
+    aliases = {
+        str(getattr(info, "guid", "") or "").strip().lower(),
+        *[str(item or "").strip().lower() for item in (getattr(info, "migration_guids", []) or [])],
+    }
+    path_key = _path_key(getattr(info, "path", "") or "")
+    for guid, other in (scan.index or {}).items():
+        if _path_key(getattr(other, "path", "") or "") == path_key:
+            aliases.add(str(guid or "").strip().lower())
+    return {item for item in aliases if item}
+
+
+def _index_info_aliases_by_path(scan: ZipmodScanResult) -> dict[str, set[str]]:
+    aliases_by_path: dict[str, set[str]] = {}
+    for guid, info in (scan.index or {}).items():
+        path = str(getattr(info, "path", "") or "")
+        if not path:
+            continue
+        aliases = aliases_by_path.setdefault(_path_key(path), set())
+        aliases.add(str(guid or "").strip().lower())
+        aliases.add(str(getattr(info, "guid", "") or "").strip().lower())
+        aliases.update(str(item or "").strip().lower() for item in (getattr(info, "migration_guids", []) or []))
+    return {path_key: {item for item in aliases if item} for path_key, aliases in aliases_by_path.items()}
+
+
+def _make_progress_emitter(
+    progress_callback: Optional[Callable[[int, int, str], bool]],
+    *,
+    step_interval: int = 25,
+    time_interval: float = 0.12,
+) -> Callable[[int, int, str, bool], bool]:
+    if progress_callback is None:
+        return lambda _current, _total, _message, _force=False: True
+
+    last_emit = 0.0
+
+    def emit(current: int, total: int, message: str, force: bool = False) -> bool:
+        nonlocal last_emit
+        current = int(current or 0)
+        total = int(total or 0)
+        now = time.monotonic()
+        should_emit = (
+            force
+            or current <= 1
+            or (total > 0 and current >= total)
+            or (step_interval > 0 and current % step_interval == 0)
+            or (now - last_emit) >= time_interval
+        )
+        if not should_emit:
+            return True
+        last_emit = now
+        return progress_callback(current, total, message)
+
+    return emit
+
+
+def _ensure_repository_global_source(conn, repository_root: Path, updated_at: float) -> None:
+    existing = conn.execute(
+        "SELECT source_key FROM zipmod_global_sources WHERE source_key=?",
+        ("mod_repository",),
+    ).fetchone()
+    if existing:
+        conn.execute(
+            """
+            UPDATE zipmod_global_sources
+            SET source_label=?, game=?, source_root=?, source_root_key=?, updated_at=?
+            WHERE source_key=?
+            """,
+            ("Mod 仓库", "repository", str(repository_root), _path_key(repository_root), updated_at, "mod_repository"),
+        )
+        return
+    conn.execute(
+        """
+        INSERT INTO zipmod_global_sources(
+            source_key, source_label, game, source_root, source_root_key,
+            total_valid, duplicate_count, bad_file_count, warnings, duplicates, bad_files, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        ("mod_repository", "Mod 仓库", "repository", str(repository_root), _path_key(repository_root), 0, 0, 0, "[]", "[]", "[]", updated_at),
+    )
+
+
+def _insert_global_rows_ignore_conflicts(conn, rows: list[tuple]) -> int:
+    conflicts = 0
+    for row in rows:
+        before = int(conn.total_changes)
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO zipmod_global_index(
+                source_key, guid, primary_guid, name, version, author, description, game, schema_ver,
+                path, relative_path, file_name, file_size, enabled, source_root, migration_guids,
+                manifest_path, assetbundle_count, texture_file_count, thumbnail_count, text_file_count,
+                list_file_count, bundle_candidate_count, total_entries, total_uncompressed_size, sha256,
+                payload, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            row,
+        )
+        if int(conn.total_changes) == before:
+            conflicts += 1
+    return conflicts
+
+
+def _refresh_global_source_valid_count(conn, source_key: str, updated_at: float) -> None:
+    count = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM zipmod_global_index WHERE source_key=?",
+            (source_key,),
+        ).fetchone()[0]
+        or 0
+    )
+    conn.execute(
+        "UPDATE zipmod_global_sources SET total_valid=?, updated_at=? WHERE source_key=?",
+        (count, updated_at, source_key),
+    )
+
+
+def _move_index_info_to_repository(
+    conn,
+    *,
+    source_key: str,
+    info: ZipmodInfo,
+    old_path: Path,
+    new_path: Path,
+    repository_root: Path,
+    updated_at: float,
+) -> int:
+    conn.execute(
+        "DELETE FROM zipmod_global_index WHERE source_key=? AND path=?",
+        (source_key, str(old_path)),
+    )
+    data = info.to_dict()
+    data["path"] = str(new_path)
+    data["relative_path"] = _relative_path_text(new_path, repository_root)
+    data["file_name"] = new_path.name
+    data["source_root"] = str(repository_root)
+    moved_info = ZipmodInfo(**data)
+    scan = ZipmodScanResult(root=str(repository_root))
+    _rebuild_index(scan, moved_info)
+    return _insert_global_rows_ignore_conflicts(conn, _scan_result_to_global_rows("mod_repository", scan, updated_at))
+
+
+def _unused_move_repository_game_folder(source_result: ZipmodUnusedMoveSourceResult) -> str:
+    game = str(getattr(source_result, "game", "") or "").strip().lower()
+    if game == "kk":
+        return "KK"
+    if game == "kks":
+        return "KKS"
+    label = str(getattr(source_result, "source_label", "") or "").strip().lower()
+    if "kks" in label:
+        return "KKS"
+    if "kk" in label:
+        return "KK"
+    return "Other"
+
+
+def move_unused_zipmods_to_repository(
+    sources: Iterable[dict[str, object]],
+    repository_path: str | Path,
+    *,
+    cache_path: str | Path | None = None,
+    progress_callback: Optional[Callable[[int, int, str], bool]] = None,
+) -> ZipmodUnusedMoveResult:
+    repository_root = Path(repository_path).expanduser()
+    result = ZipmodUnusedMoveResult(repository_path=str(repository_root))
+    if not repository_root.is_dir():
+        raise ValueError(f"Mod 仓库目录不存在：{repository_root}")
+
+    prepared: list[tuple[dict[str, object], ZipmodUnusedMoveSourceResult, ZipmodScanResult, list[tuple[Path, str, str]]]] = []
+    for raw in sources or []:
+        source_key = str(raw.get("source_key") or "").strip()
+        source_label = str(raw.get("source_label") or raw.get("label") or source_key or "Mods").strip()
+        game = str(raw.get("game") or "").strip().lower()
+        mods_root_text = str(raw.get("mods_root") or raw.get("root") or "").strip()
+        source_result = ZipmodUnusedMoveSourceResult(
+            source_key=source_key,
+            source_label=source_label,
+            game=game,
+            mods_root=mods_root_text,
+        )
+        result.sources.append(source_result)
+        if not source_key:
+            source_result.errors.append("缺少 source_key，已跳过。")
+            continue
+        if not mods_root_text:
+            source_result.warnings.append("Mods 目录未设置，已跳过。")
+            continue
+        mods_root = Path(mods_root_text).expanduser()
+        if not mods_root.is_dir():
+            source_result.warnings.append(f"Mods 目录不存在，已跳过：{mods_root}")
+            continue
+        if (
+            _path_key(mods_root) == _path_key(repository_root)
+            or _is_relative_to(repository_root, mods_root)
+            or _is_relative_to(mods_root, repository_root)
+        ):
+            source_result.errors.append("Mods 目录与 Mod 仓库相同或互相嵌套，已跳过，避免自我移动。")
+            continue
+        scan = load_global_zipmod_scan(source_key, mods_root, cache_path=cache_path)
+        if scan is None:
+            source_result.errors.append("未找到匹配的全局索引来源，请重新建立全局索引。")
+            continue
+        card_targets = _collect_card_scan_targets(raw.get("card_roots") or [], source_result)
+        if not card_targets:
+            source_result.skipped_no_cards = len(_unique_index_infos(scan))
+            source_result.warnings.append("未扫描到卡片，已跳过移动，避免误搬全部 Mod。")
+            continue
+        prepared.append((raw, source_result, scan, card_targets))
+
+    progress = _make_progress_emitter(progress_callback)
+
+    for _raw, source_result, scan, card_targets in prepared:
+        used_guids: set[str] = set()
+        used_path_keys: set[str] = set()
+        card_scan_cancelled = False
+        for index, (path, kind, label) in enumerate(card_targets, 1):
+            if progress(index, len(card_targets), f"扫描卡片：{source_result.source_label}\n{label}\n{path}") is False:
+                source_result.warnings.append("用户取消了卡片扫描。")
+                card_scan_cancelled = True
+                break
+            try:
+                requirements = _requirements_from_game_card(path, kind)
+            except Exception as exc:
+                source_result.errors.append(f"{path} | 依赖提取失败：{exc}")
+                continue
+            source_result.scanned_cards += 1
+            for req in requirements:
+                guid = str(getattr(req, "guid", "") or "").strip().lower()
+                if not guid:
+                    continue
+                used_guids.add(guid)
+                hit = lookup_zipmod_hit(scan.index, guid)
+                if hit is not None and getattr(hit.info, "path", ""):
+                    used_path_keys.add(_path_key(hit.info.path))
+        source_result.used_guid_count = len(used_guids)
+
+        infos = _unique_index_infos(scan)
+        aliases_by_path = _index_info_aliases_by_path(scan)
+        source_result.indexed_mods = len(infos)
+        if card_scan_cancelled:
+            source_result.warnings.append("卡片扫描未完成，本次已跳过移动，避免误归档仍被引用的 Mod。")
+            continue
+        if source_result.errors:
+            source_result.warnings.append("存在卡片依赖提取异常，本次已跳过移动，避免误搬。")
+            continue
+
+        conn = _connect(cache_path)
+        updated_sources = {source_result.source_key, "mod_repository"}
+        try:
+            now = time.time()
+            _ensure_repository_global_source(conn, repository_root, now)
+            for index, info in enumerate(infos, 1):
+                source_path = Path(str(getattr(info, "path", "") or ""))
+                if progress(index, len(infos), f"移动无用 Mod：{source_result.source_label}\n{source_path}") is False:
+                    source_result.warnings.append("用户取消了 Mod 移动。")
+                    break
+                if not source_path.exists() or not source_path.is_file():
+                    source_result.skipped_missing += 1
+                    continue
+                mods_root = Path(source_result.mods_root).expanduser()
+                try:
+                    rel = source_path.relative_to(mods_root)
+                except Exception:
+                    source_result.skipped_outside_root += 1
+                    continue
+                source_path_key = _path_key(source_path)
+                aliases = aliases_by_path.get(source_path_key)
+                if aliases is None:
+                    aliases = _info_guid_aliases(scan, info)
+                if source_path_key in used_path_keys or aliases.intersection(used_guids):
+                    source_result.skipped_used += 1
+                    continue
+                destination_root = repository_root / _unused_move_repository_game_folder(source_result)
+                destination = _unique_move_destination(destination_root / rel)
+                try:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    moved_path = Path(shutil.move(str(source_path), str(destination)))
+                    source_result.index_conflicts += _move_index_info_to_repository(
+                        conn,
+                        source_key=source_result.source_key,
+                        info=info,
+                        old_path=source_path,
+                        new_path=moved_path,
+                        repository_root=repository_root,
+                        updated_at=now,
+                    )
+                    source_result.moved += 1
+                    source_result.moved_paths.append(f"{source_path} -> {moved_path}")
+                except Exception as exc:
+                    source_result.errors.append(f"{source_path} -> {destination} | {exc}")
+            for key in updated_sources:
+                _refresh_global_source_valid_count(conn, key, now)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    return result
+
+
+AUTHOR_ORGANIZE_SOURCE_KEYS = ("kk_mods", "kks_mods", "mod_repository")
+AUTHOR_ORGANIZE_FOLDER = "ForCharactersLoading"
+AUTHOR_ORGANIZE_UNKNOWN = "Unknown"
+AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = {
+    "additionalposes",
+    "basisandshaders",
+    "kk_-exclusivesanduncensors",
+    "kk_-extramaps",
+}
+_WINDOWS_RESERVED_NAMES = {
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
+
+
+def _author_folder_name(author: str) -> str:
+    text = str(author or "").strip()
+    if not text:
+        return AUTHOR_ORGANIZE_UNKNOWN
+    invalid = '<>:"/\\|?*'
+    cleaned = "".join("_" if ch in invalid or ord(ch) < 32 else ch for ch in text)
+    cleaned = " ".join(cleaned.split()).strip(" .")
+    if not cleaned:
+        return AUTHOR_ORGANIZE_UNKNOWN
+    if cleaned.lower() in _WINDOWS_RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
+    return cleaned[:80].rstrip(" .") or AUTHOR_ORGANIZE_UNKNOWN
+
+
+def _unique_move_destination(path: Path) -> Path:
+    if not path.exists():
+        return path
+    stem = path.stem
+    suffix = path.suffix
+    parent = path.parent
+    for index in range(1, 10000):
+        candidate = parent / f"{stem} ({index}){suffix}"
+        if not candidate.exists():
+            return candidate
+    raise FileExistsError(f"无法生成不重名的目标文件名：{path}")
+
+
+def _relative_path_text(path: Path, root: Path) -> str:
+    try:
+        return str(path.relative_to(root))
+    except Exception:
+        return path.name
+
+
+def _author_repository_partition(rel: Path, source_key: str) -> str:
+    if str(source_key or "").strip() != "mod_repository" or not rel.parts:
+        return ""
+    first = rel.parts[0].strip()
+    if first.lower() == "kk":
+        return first
+    if first.lower() == "kks":
+        return first
+    return ""
+
+
+def _author_organize_excluded_top_level(rel: Path, source_key: str) -> str:
+    if not rel.parts:
+        return ""
+    partition = _author_repository_partition(rel, source_key)
+    if partition and len(rel.parts) >= 2:
+        return rel.parts[1].lower()
+    return rel.parts[0].lower()
+
+
+def _author_organize_destination_root(root: Path, rel: Path, source_key: str) -> Path:
+    partition = _author_repository_partition(rel, source_key)
+    if partition:
+        return root / partition / AUTHOR_ORGANIZE_FOLDER
+    return root / AUTHOR_ORGANIZE_FOLDER
+
+
+def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[str, str]]:
+    keys = [str(item or "").strip() for item in source_keys if str(item or "").strip()]
+    if not keys:
+        return []
+    source_rows = conn.execute(
+        f"""
+        SELECT source_key, source_label, source_root
+        FROM zipmod_global_sources
+        WHERE source_key IN ({",".join("?" for _ in keys)})
+        """,
+        tuple(keys),
+    ).fetchall()
+    sources = {
+        str(row[0] or ""): {
+            "source_label": str(row[1] or row[0] or ""),
+            "source_root": str(row[2] or ""),
+        }
+        for row in source_rows
+        if str(row[0] or "")
+    }
+    rows = conn.execute(
+        f"""
+        SELECT
+            i.source_key,
+            COALESCE(s.source_label, i.source_key),
+            COALESCE(s.source_root, i.source_root),
+            i.path,
+            i.author,
+            i.file_name
+        FROM zipmod_global_index i
+        LEFT JOIN zipmod_global_sources s ON s.source_key = i.source_key
+        WHERE i.source_key IN ({",".join("?" for _ in keys)})
+        ORDER BY i.source_key, i.path
+        """,
+        tuple(keys),
+    ).fetchall()
+    result: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add_row(source_key: str, source_label: str, source_root: str, path: str, author: str, file_name: str, indexed: bool) -> None:
+        path = str(path or "").strip()
+        if not path:
+            return
+        key = _path_key(path)
+        if key in seen:
+            return
+        seen.add(key)
+        result.append(
+            {
+                "source_key": str(source_key or ""),
+                "source_label": str(source_label or source_key or ""),
+                "source_root": str(source_root or ""),
+                "path": path,
+                "author": str(author or ""),
+                "file_name": str(file_name or ""),
+                "indexed": "1" if indexed else "0",
+            }
+        )
+
+    for row in rows:
+        path = str(row[3] or "").strip()
+        if not path:
+            continue
+        add_row(
+            str(row[0] or ""),
+            str(row[1] or row[0] or ""),
+            str(row[2] or ""),
+            path,
+            str(row[4] or ""),
+            str(row[5] or ""),
+            True,
+        )
+
+    for source_key, source in sources.items():
+        root_text = str(source.get("source_root") or "").strip()
+        if not root_text:
+            continue
+        root = Path(root_text)
+        if not root.is_dir():
+            continue
+        for path in iter_zipmod_files(root):
+            path = Path(path)
+            if _path_key(path) in seen:
+                continue
+            manifest = read_zipmod_manifest(path)
+            if not manifest or not manifest.get("guid"):
+                continue
+            add_row(
+                source_key,
+                str(source.get("source_label") or source_key),
+                root_text,
+                str(path),
+                str(manifest.get("author") or ""),
+                path.name,
+                False,
+            )
+    return result
+
+
+def _update_global_index_path(conn, source_key: str, old_path: Path, new_path: Path, root: Path) -> None:
+    old_text = str(old_path)
+    new_text = str(new_path)
+    new_relative = _relative_path_text(new_path, root)
+    rows = conn.execute(
+        "SELECT guid, payload FROM zipmod_global_index WHERE source_key=? AND path=?",
+        (source_key, old_text),
+    ).fetchall()
+    now = time.time()
+    for guid, payload in rows:
+        try:
+            data = json.loads(str(payload or "{}"))
+            data["path"] = new_text
+            data["relative_path"] = new_relative
+            data["file_name"] = new_path.name
+            data["source_root"] = str(root)
+            payload_text = json.dumps(data, ensure_ascii=False)
+        except Exception:
+            payload_text = str(payload or "{}")
+        conn.execute(
+            """
+            UPDATE zipmod_global_index
+            SET path=?, relative_path=?, file_name=?, source_root=?, payload=?, updated_at=?
+            WHERE source_key=? AND guid=?
+            """,
+            (new_text, new_relative, new_path.name, str(root), payload_text, now, source_key, guid),
+        )
+    conn.execute(
+        "UPDATE zipmod_global_sources SET updated_at=? WHERE source_key=?",
+        (now, source_key),
+    )
+
+
+def _global_index_path_update_rows(
+    conn,
+    source_key: str,
+    old_path: Path,
+    new_path: Path,
+    root: Path,
+    updated_at: float,
+) -> list[tuple]:
+    old_text = str(old_path)
+    new_text = str(new_path)
+    new_relative = _relative_path_text(new_path, root)
+    rows = conn.execute(
+        "SELECT guid, payload FROM zipmod_global_index WHERE source_key=? AND path=?",
+        (source_key, old_text),
+    ).fetchall()
+    updates: list[tuple] = []
+    for guid, payload in rows:
+        try:
+            data = json.loads(str(payload or "{}"))
+            data["path"] = new_text
+            data["relative_path"] = new_relative
+            data["file_name"] = new_path.name
+            data["source_root"] = str(root)
+            payload_text = json.dumps(data, ensure_ascii=False)
+        except Exception:
+            payload_text = str(payload or "{}")
+        updates.append((new_text, new_relative, new_path.name, str(root), payload_text, updated_at, source_key, guid))
+    return updates
+
+
+def _apply_global_index_path_updates(conn, updates: list[tuple], source_keys: Iterable[str], updated_at: float) -> None:
+    if updates:
+        conn.executemany(
+            """
+            UPDATE zipmod_global_index
+            SET path=?, relative_path=?, file_name=?, source_root=?, payload=?, updated_at=?
+            WHERE source_key=? AND guid=?
+            """,
+            updates,
+        )
+    for source_key in sorted({str(item or "").strip() for item in source_keys if str(item or "").strip()}):
+        conn.execute(
+            "UPDATE zipmod_global_sources SET updated_at=? WHERE source_key=?",
+            (updated_at, source_key),
+        )
+
+
+def organize_zipmods_by_author_from_global_index(
+    *,
+    source_keys: Iterable[str] = AUTHOR_ORGANIZE_SOURCE_KEYS,
+    cache_path: str | Path | None = None,
+    progress_callback: Optional[Callable[[int, int, str], bool]] = None,
+) -> ZipmodAuthorOrganizeResult:
+    """Move indexed zipmods into ``ForCharactersLoading/<author>`` folders.
+
+    The operation uses the persisted global index as its source of truth, then
+    updates global-index paths for moved files so follow-up lookups still work
+    without forcing a full rescan.
+    """
+    result = ZipmodAuthorOrganizeResult()
+    conn = _connect(cache_path)
+    try:
+        rows = _load_author_organize_rows(conn, source_keys)
+        result.scanned = len(rows)
+        destination_roots: set[str] = set()
+        index_updates: list[tuple] = []
+        updated_source_keys: set[str] = set()
+        updated_at = time.time()
+        progress = _make_progress_emitter(progress_callback)
+        for index, row in enumerate(rows, 1):
+            source_key = row["source_key"]
+            root_text = row["source_root"]
+            source_path = Path(row["path"])
+            root = Path(root_text) if root_text else Path(row["path"]).parent
+            indexed_row = str(row.get("indexed", "1") or "1") == "1"
+            if progress(index, len(rows), f"按作者整理 Mod：{row.get('source_label') or source_key}\n{source_path}") is False:
+                result.warnings.append("用户取消了按作者名整理。")
+                break
+
+            if not source_path.exists() or not source_path.is_file():
+                result.skipped_missing += 1
+                continue
+
+            try:
+                rel = source_path.relative_to(root)
+            except Exception:
+                result.skipped_outside_root += 1
+                continue
+
+            top_level = _author_organize_excluded_top_level(rel, source_key)
+            if top_level in AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL:
+                result.skipped_excluded += 1
+                continue
+
+            author_folder = _author_folder_name(row.get("author", ""))
+            destination_root = _author_organize_destination_root(root, rel, source_key)
+            destination_dir = destination_root / author_folder
+            destination = destination_dir / source_path.name
+            if _path_key(source_path) == _path_key(destination):
+                result.skipped_existing += 1
+                destination_roots.add(str(destination_root))
+                continue
+
+            try:
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                destination = _unique_move_destination(destination)
+                moved_path = Path(shutil.move(str(source_path), str(destination)))
+                if indexed_row:
+                    index_updates.extend(_global_index_path_update_rows(conn, source_key, source_path, moved_path, root, updated_at))
+                    updated_source_keys.add(source_key)
+                else:
+                    result.warnings.append(f"已整理索引遗漏文件，建议重新建立全局索引：{source_path.name}")
+                result.moved += 1
+                destination_roots.add(str(destination_root))
+            except Exception as exc:
+                result.errors.append(f"{source_path} -> {destination} | {exc}")
+        _apply_global_index_path_updates(conn, index_updates, updated_source_keys, updated_at)
+        conn.commit()
+        result.destination_roots = sorted(destination_roots)
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def clear_zipmod_global_index(cache_path: str | Path | None = None) -> int:
+    conn = _connect(cache_path)
+    try:
+        total = 0
+        for table in ("zipmod_global_index", "zipmod_global_sources"):
+            cur = conn.execute(f"DELETE FROM {table}")
+            total += int(cur.rowcount or 0)
+        conn.commit()
+        return total
+    finally:
+        conn.close()
+
+
+def clear_zipmod_cache(cache_path: str | Path | None = None) -> int:
+    return clear_zipmod_cache_detail(cache_path).total_count
+
+
+def clear_zipmod_cache_detail(cache_path: str | Path | None = None) -> ZipmodCacheClearResult:
+    conn = _connect(cache_path)
+    try:
+        result = ZipmodCacheClearResult()
+        result.manifest_cache_count = int(conn.execute("DELETE FROM zipmod_cache").rowcount or 0)
+        result.global_index_count = int(conn.execute("DELETE FROM zipmod_global_index").rowcount or 0)
+        result.global_source_count = int(conn.execute("DELETE FROM zipmod_global_sources").rowcount or 0)
+        conn.commit()
+        return result
+    finally:
+        conn.close()

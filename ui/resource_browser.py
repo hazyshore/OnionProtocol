@@ -1,0 +1,489 @@
+from __future__ import annotations
+
+import ctypes
+import ctypes.wintypes
+import os
+from collections import deque
+from pathlib import Path
+
+from PySide6.QtCore import QFileSystemWatcher, QRectF, QSize, Qt, QThread, QTimer
+from PySide6.QtGui import QColor, QCursor, QPainterPath, QPixmap, QRegion
+from PySide6.QtWidgets import (
+    QFrame,
+    QFileDialog,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_image_utils import (
+    _path_key,
+)
+from ui.resource_browser_actions import ResourceBrowserActionsMixin
+from ui.resource_browser_detail import ResourceBrowserDetailMixin
+from ui.resource_browser_file_ops import ResourceBrowserFileOpsMixin
+from ui.resource_browser_grid import ResourceBrowserGridMixin
+from ui.resource_browser_index import ResourceBrowserIndexMixin
+from ui.resource_browser_layout import ResourceBrowserLayoutMixin
+from ui.resource_browser_loading import _ResourceBrowserInitialLoadWorker
+from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_scan import ResourceBrowserScanMixin
+from ui.resource_browser_selection import ResourceBrowserSelectionMixin
+from ui.resource_browser_sidebar import ResourceBrowserSidebarMixin
+from ui.resource_browser_snapshot import ResourceBrowserSnapshotMixin
+from ui.resource_browser_style import ResourceBrowserStyleMixin
+from ui.resource_browser_tags import ResourceBrowserTagMixin
+from ui.resource_browser_widgets import ResourceCard
+
+
+class ResourceBrowserWindow(
+    ResourceBrowserSelectionMixin,
+    ResourceBrowserActionsMixin,
+    ResourceBrowserStyleMixin,
+    ResourceBrowserLayoutMixin,
+    ResourceBrowserGridMixin,
+    ResourceBrowserSnapshotMixin,
+    ResourceBrowserIndexMixin,
+    ResourceBrowserScanMixin,
+    ResourceBrowserFileOpsMixin,
+    ResourceBrowserTagMixin,
+    ResourceBrowserSidebarMixin,
+    ResourceBrowserDetailMixin,
+    QMainWindow,
+):
+    def __init__(
+        self,
+        *,
+        report=None,
+        folder: str = "",
+        selected_path: str = "",
+        parent=None,
+        owner_window=None,
+        embedded: bool = False,
+    ):
+        super().__init__(parent)
+        self._embedded = bool(embedded)
+        if self._embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+            if parent is not None:
+                self.setParent(parent)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+            self.setAcceptDrops(True)
+        else:
+            self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setWindowTitle("\u8d44\u6e90\u6d4f\u89c8\u5668")
+        if self._embedded:
+            self.setMinimumHeight(420)
+        else:
+            self.resize(1320, 820)
+        self._resize_border_width = 7
+        self._corner_radius = 12
+        self.report = report
+        self.folder = folder
+        self.owner_window = owner_window
+        self._pending_selected_path = selected_path
+        self.selected_entry: ResourceBrowserEntry | None = None
+        self.selected_entry_keys: set[str] = set()
+        self.selected_entry_order: list[str] = []
+        self.selection_anchor_key = ""
+        self.selected_folder_path: Path | None = None
+        self.selected_folder_key: str | None = None
+        self.entries: list[ResourceBrowserEntry] = []
+        self.filtered_entries: list[ResourceBrowserEntry] = []
+        self.cards: list[ResourceCard] = []
+        self.thumb_width = 168
+        self._thumb_cache: dict[str, QPixmap] = {}
+        self._palette_cache: dict[str, list[QColor]] = {}
+        self._resource_cache_context = None
+        self._index_cache_context = None
+        self._index_cache_conn = None
+        self._index_mode = False
+        self._index_roots: list[str] = []
+        self._index_total_count = 0
+        self._index_loaded_count = 0
+        self._index_loading_more = False
+        self._index_current_query: dict[str, object] = {}
+        self._index_pruned_stale_paths = False
+        self._stream_scan_active = False
+        self._stream_scan_root = ""
+        self._stream_scan_seen_keys: set[str] = set()
+        self._stream_scan_select_folder = ""
+        self._stream_scan_needs_first_selection = False
+        self._stream_scan_view_dirty = False
+        self._resource_thumbnail_dir: Path | None = None
+        self._initial_load_thread: QThread | None = None
+        self._initial_load_worker: _ResourceBrowserInitialLoadWorker | None = None
+        self._initial_load_bridge = None
+        self._initial_load_progress = None
+        self._folder_add_thread: QThread | None = None
+        self._folder_add_worker = None
+        self._folder_add_bridge = None
+        self._folder_add_progress = None
+        self._folder_add_pending_folder = ""
+        self._folder_add_pending_select_folder = ""
+        self._folder_add_refresh_mode = False
+        self._folder_add_auto_refresh = False
+        self._folder_watch_dirty_paths: set[str] = set()
+        self._folder_watch_suspended_until = 0.0
+        self._folder_watcher = QFileSystemWatcher(self)
+        self._folder_watcher.directoryChanged.connect(self._on_watched_folder_changed)
+        self._folder_watch_timer = QTimer(self)
+        self._folder_watch_timer.setSingleShot(True)
+        self._folder_watch_timer.setInterval(1400)
+        self._folder_watch_timer.timeout.connect(self._refresh_current_folder_from_watcher)
+        self._stream_ui_update_timer = QTimer(self)
+        self._stream_ui_update_timer.setSingleShot(True)
+        self._stream_ui_update_timer.setInterval(140)
+        self._stream_ui_update_timer.timeout.connect(self._flush_stream_scan_ui)
+        try:
+            self._resource_cache_context = rb_cache.connect_for_folder(self.folder)
+            self._resource_cache_conn = self._resource_cache_context.conn
+            self._resource_thumbnail_dir = self._resource_cache_context.thumbnail_dir
+        except Exception:
+            self._resource_cache_conn = None
+        try:
+            self._index_cache_context = rb_cache.connect_resource_index()
+            self._index_cache_conn = self._index_cache_context.conn
+        except Exception:
+            self._index_cache_conn = None
+        self._thumb_queue: deque[ResourceCard] = deque()
+        self._thumb_queued_keys: set[str] = set()
+        self._tag_metadata = self._load_tag_metadata()
+        self._migrate_loaded_tag_metadata_to_user_store()
+        self.detail_tag_picker_popup: QFrame | None = None
+        self.detail_tag_picker_search: QLineEdit | None = None
+        self.detail_tag_picker_list: QVBoxLayout | None = None
+        self._folder_paths_by_key: dict[str, Path] = {}
+        self._folder_counts_by_key: dict[str, int] = {}
+        self._manual_folder_paths: set[str] = set()
+        self._category_counts: dict[str, int] = {}
+        self._updating_detail_name_edit = False
+        self._grid_entries: list[ResourceBrowserEntry] = []
+        self._grid_rows: list[tuple[list[tuple[ResourceBrowserEntry, QSize]], int]] = []
+        self._grid_row_widgets: list[QWidget] = []
+        self._grid_row_by_key: dict[str, int] = {}
+        self._grid_top_spacer: QWidget | None = None
+        self._grid_bottom_spacer: QWidget | None = None
+        self._grid_row_height = 0
+        self._grid_visible_start = -1
+        self._grid_visible_end = -1
+        self._grid_entry_index = 0
+        self._grid_row_layout = None
+        self._grid_row_width = 0
+        self._grid_available_width = 0
+        self._grid_spacing = 12
+        self._grid_row_gap = 18
+        self._rendering_visible_grid = False
+        self._rebuild_timer = QTimer(self)
+        self._rebuild_timer.setSingleShot(True)
+        self._rebuild_timer.timeout.connect(self._rebuild_grid)
+        self._visible_grid_timer = QTimer(self)
+        self._visible_grid_timer.setSingleShot(True)
+        self._visible_grid_timer.setInterval(35)
+        self._visible_grid_timer.timeout.connect(self._render_visible_grid)
+        self._grid_timer = QTimer(self)
+        self._grid_timer.setInterval(0)
+        self._grid_timer.timeout.connect(self._append_grid_batch)
+        self._thumb_timer = QTimer(self)
+        self._thumb_timer.setInterval(1)
+        self._thumb_timer.timeout.connect(self._load_thumbnail_batch)
+        self._full_thumb_queue: deque[tuple[ResourceBrowserEntry, QSize]] = deque()
+        self._full_thumb_queued_keys: set[str] = set()
+        self._full_thumb_done_keys: set[str] = set()
+        self._full_thumb_index_query: dict[str, object] = {}
+        self._full_thumb_index_offset = 0
+        self._full_thumb_index_total = 0
+        self._full_thumb_timer = QTimer(self)
+        self._full_thumb_timer.setInterval(50)
+        self._full_thumb_timer.timeout.connect(self._load_full_thumbnail_batch)
+        self._pruning_missing_entries = False
+        self._missing_entry_timer = QTimer(self)
+        self._missing_entry_timer.setInterval(2500)
+        self._missing_entry_timer.timeout.connect(self._check_missing_entries)
+        self._missing_entry_timer.start()
+
+        self._setup_ui()
+        self._apply_style()
+        if self._embedded:
+            self._install_embedded_drop_targets()
+        if self.report is None and self._embedded and not self.folder:
+            self.count_label.setText("\u62d6\u5165\u6587\u4ef6\u5939\u5f00\u59cb\u6d4f\u89c8")
+            self._set_detail_name_text("\u7b49\u5f85\u6587\u4ef6\u5939", editable=False)
+            self.detail_text.setText("\u628a\u5361\u7247\u6587\u4ef6\u5939\u62d6\u5230\u8fd9\u4e2a\u7a97\u53e3\u5373\u53ef\u81ea\u52a8\u626b\u63cf\u3002")
+            self._populate_categories()
+            self._apply_filters()
+        else:
+            self.count_label.setText("\u6b63\u5728\u52a0\u8f7d\u8d44\u6e90...")
+            self._set_detail_name_text("\u6b63\u5728\u52a0\u8f7d", editable=False)
+            self.detail_text.setText("\u6b63\u5728\u51c6\u5907\u6587\u4ef6\u5939\u6811\u548c\u7f29\u7565\u56fe...")
+            QTimer.singleShot(30, self._start_initial_load)
+
+    def activate_with_selection(self, selected_path: str = "") -> None:
+        self._pending_selected_path = selected_path or ""
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+        if selected_path and self.entries:
+            self._select_by_path(selected_path)
+
+    def _request_userdata_scan(self, game: str) -> None:
+        owner = getattr(self, "owner_window", None)
+        callback = getattr(owner, "koi_manage_choose_userdata_folder", None)
+        if callable(callback):
+            callback(str(game or "").strip().lower())
+
+    def _recent_folder_paths(self) -> list[str]:
+        owner = getattr(self, "owner_window", None)
+        combo = getattr(owner, "koi_manage_folder_line", None)
+        values: list[str] = []
+        current = ""
+        if combo is not None:
+            try:
+                current = str(combo.currentText() or "").strip()
+            except Exception:
+                current = ""
+            for index in range(int(getattr(combo, "count", lambda: 0)())):
+                try:
+                    values.append(str(combo.itemText(index) or "").strip())
+                except Exception:
+                    pass
+        if current:
+            values.insert(0, current)
+        elif self.folder:
+            values.insert(0, str(self.folder))
+
+        out: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            path = str(value or "").strip()
+            if not path:
+                continue
+            try:
+                key = str(Path(path).resolve(strict=False)).replace("\\", "/").rstrip("/").lower()
+            except Exception:
+                key = path.replace("\\", "/").rstrip("/").lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(path)
+            if len(out) >= 10:
+                break
+        return out
+
+    def _recent_folder_tooltip_text(self) -> str:
+        return "\u9009\u62e9\u6700\u8fd1\u6216\u65b0\u7684\u6587\u4ef6\u5939"
+
+    def _request_add_folder_from_sidebar(self) -> None:
+        recent = self._recent_folder_paths()
+        menu = QMenu(self)
+        menu.setObjectName("ResourceBrowserTagContextMenu")
+        if recent:
+            title = menu.addAction("\u6700\u8fd1\u9009\u62e9\u8fc7\u7684\u8def\u5f84")
+            title.setEnabled(False)
+            menu.addSeparator()
+            for path in recent:
+                action = menu.addAction(path)
+                action.triggered.connect(lambda _checked=False, value=path: self._scan_folder_from_sidebar(value))
+            menu.addSeparator()
+        else:
+            empty = menu.addAction("\u6682\u65e0\u6700\u8fd1\u8def\u5f84")
+            empty.setEnabled(False)
+            menu.addSeparator()
+        browse_action = menu.addAction("\u9009\u62e9\u65b0\u6587\u4ef6\u5939...")
+        browse_action.triggered.connect(self._choose_folder_from_sidebar)
+        menu.exec(QCursor.pos())
+
+    def _choose_folder_from_sidebar(self) -> None:
+        recent = self._recent_folder_paths()
+        start = recent[0] if recent else (self.folder or str(Path.home()))
+        folder = QFileDialog.getExistingDirectory(self, "\u9009\u62e9\u5361\u7247\u6587\u4ef6\u5939", start)
+        if not folder:
+            return
+        self._scan_folder_from_sidebar(folder)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape and getattr(self, "tag_group_picker_popup", None) is not None:
+            self._close_tag_group_tag_picker()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape and getattr(self, "detail_tag_picker_popup", None) is not None:
+            self._close_detail_tag_picker()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_F5:
+            self._refresh_current_folder()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_A and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self._select_all_filtered_entries()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+
+    def _clear_layout(self, layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            child_layout = item.layout()
+            if widget is not None:
+                try:
+                    widget.hide()
+                except RuntimeError:
+                    pass
+                try:
+                    widget.setParent(None)
+                except RuntimeError:
+                    pass
+                try:
+                    widget.deleteLater()
+                except RuntimeError:
+                    pass
+            elif child_layout is not None:
+                self._clear_layout(child_layout)
+
+    def _on_thumb_size_changed(self, value: int) -> None:
+        self.thumb_width = int(value)
+        self._rebuild_timer.start(80)
+        owner = getattr(self, "owner_window", None)
+        sync = getattr(owner, "_sync_card_browser_title_toolbar", None)
+        if callable(sync):
+            sync()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_window_mask()
+        if hasattr(self, "_rebuild_timer"):
+            self._rebuild_timer.start(120)
+        if getattr(self, "detail_tag_picker_popup", None) is not None:
+            self._position_detail_tag_picker()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == event.Type.WindowStateChange and hasattr(self, "title_bar"):
+            self.title_bar.update_window_state()
+            self._update_window_mask()
+
+    def _update_window_mask(self) -> None:
+        if self._embedded:
+            self.clearMask()
+            return
+        if self.isMaximized():
+            self.clearMask()
+            return
+        radius = float(getattr(self, "_corner_radius", 12))
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), radius, radius)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
+    def nativeEvent(self, event_type, message):
+        if os.name == "nt":
+            try:
+                msg = ctypes.wintypes.MSG.from_address(int(message))
+                if msg.message == 0x0084 and not self.isMaximized():
+                    pos = QCursor.pos()
+                    rect = self.frameGeometry()
+                    border = getattr(self, "_resize_border_width", 7)
+                    on_left = rect.left() <= pos.x() < rect.left() + border
+                    on_right = rect.right() - border < pos.x() <= rect.right()
+                    on_top = rect.top() <= pos.y() < rect.top() + border
+                    on_bottom = rect.bottom() - border < pos.y() <= rect.bottom()
+                    if on_top and on_left:
+                        return True, 13
+                    if on_top and on_right:
+                        return True, 14
+                    if on_bottom and on_left:
+                        return True, 16
+                    if on_bottom and on_right:
+                        return True, 17
+                    if on_left:
+                        return True, 10
+                    if on_right:
+                        return True, 11
+                    if on_top:
+                        return True, 12
+                    if on_bottom:
+                        return True, 15
+            except Exception:
+                pass
+        return super().nativeEvent(event_type, message)
+
+    def closeEvent(self, event):
+        try:
+            thread = self._initial_load_thread
+            if thread is not None and thread.isRunning():
+                worker = self._initial_load_worker
+                if worker is not None:
+                    worker.request_cancel()
+                progress = self._initial_load_progress
+                if progress is not None:
+                    progress.setLabelText("\u6b63\u5728\u53d6\u6d88\u6253\u5f00\uff0c\u8bf7\u7a0d\u5019...")
+                elif hasattr(self, "scan_progress_label"):
+                    self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88\u6253\u5f00\uff0c\u8bf7\u7a0d\u5019...")
+                event.ignore()
+                return
+        except RuntimeError:
+            pass
+        try:
+            thread = self._folder_add_thread
+            if thread is not None and thread.isRunning():
+                worker = self._folder_add_worker
+                if worker is not None and hasattr(worker, "request_cancel"):
+                    worker.request_cancel()
+                progress = self._folder_add_progress
+                if progress is not None:
+                    progress.setLabelText("\u6b63\u5728\u53d6\u6d88\u6dfb\u52a0\uff0c\u8bf7\u7a0d\u5019...")
+                elif hasattr(self, "scan_progress_label"):
+                    self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88\u6dfb\u52a0\uff0c\u8bf7\u7a0d\u5019...")
+                event.ignore()
+                return
+        except RuntimeError:
+            pass
+        try:
+            if hasattr(self, "_missing_entry_timer"):
+                self._missing_entry_timer.stop()
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "_folder_watch_timer"):
+                self._folder_watch_timer.stop()
+            if hasattr(self, "_folder_watcher"):
+                watched = self._folder_watcher.directories()
+                if watched:
+                    self._folder_watcher.removePaths(watched)
+        except Exception:
+            pass
+        try:
+            if self._resource_cache_conn is not None:
+                self._resource_cache_conn.close()
+                self._resource_cache_conn = None
+        except Exception:
+            pass
+        try:
+            if self._index_cache_conn is not None:
+                self._index_cache_conn.close()
+                self._index_cache_conn = None
+        except Exception:
+            pass
+        super().closeEvent(event)
+
+
+def open_resource_browser_window(parent, *, report=None, folder: str = "", selected_path: str = "") -> ResourceBrowserWindow:
+    window = ResourceBrowserWindow(report=report, folder=folder, selected_path=selected_path, parent=None, owner_window=parent)
+    window.setWindowFlag(Qt.WindowType.Window, True)
+    window.activate_with_selection(selected_path)
+    return window
+
+
+
+
+
+

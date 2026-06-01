@@ -1,0 +1,1750 @@
+import sys
+import os
+import shutil
+import json
+import ctypes
+import ctypes.wintypes
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
+    QPushButton, QCheckBox, QTextEdit, QLineEdit, QFileDialog,
+    QMessageBox, QComboBox, QLabel, QFrame, QButtonGroup, QStackedWidget, QListView, QSizePolicy
+)
+from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPropertyAnimation, QEasingCurve
+from PySide6.QtGui import QIcon, QDesktopServices, QAction, QPixmap, QPainter, QColor, QPalette, QBrush, QCursor
+
+from app.card_browser_title_toolbar import CARD_BROWSER_PAGE_INDEX, CardBrowserTitleToolbarController
+from app.constants import (
+    UNPACK_SPACE_MULTIPLIER, PACK_SPACE_BASE_MULTIPLIER, EXTRA_TOOL_SCAN_DRIVES, EXTRA_TOOL_SCAN_PARENT_DIRS,
+    WINRAR_MIN_RECOMMENDED_VERSION, WINRAR_LATEST_REFERENCE_VERSION,
+    SEVENZIP_MIN_RECOMMENDED_VERSION, SEVENZIP_LATEST_REFERENCE_VERSION,
+)
+from core.utils import *
+from core.tool_versions import detect_tool_version, format_tool_version_log, build_environment_warnings
+from ui.dialogs import MissingToolDialog
+from ui.long_press_button import LongPressActionButton
+from ui.queue_widgets import DropListWidget
+from ui.title_bar import DraculaTitleBar
+from ui.cards import create_card as build_card, add_form_label as build_form_label
+from ui.scrollbar_fade import install_scrollbar_fade_for_widgets
+from ui.styles import get_dark_stylesheet
+from ui.pages.log_page import setup_log_page
+from ui.pages.settings_page import setup_settings_page
+from ui.pages.about_page import setup_about_page
+from ui.pages.koi_card_manage_page import setup_koi_card_manage_page
+from ui.pages.koi_editor_page import setup_koi_editor_page
+from ui.pages.koi_share_page import setup_koi_share_page
+from ui.pages.koi_coordinate_page import setup_koi_coordinate_page
+from ui.pages.koi_zipmod_page import auto_load_zipmod_index_on_startup, setup_koi_zipmod_page
+from ui.pages.koi_model_page import setup_koi_model_page
+from ui.pages.koi_scene_page import setup_koi_scene_page
+from ui.pages.unpack_page import setup_unpack_page
+from ui.pages.pack_page import setup_pack_page
+from workers.unpack_worker import UnpackWorker
+from workers.pack_worker import PackWorker
+from app.icon_resources import app_icon_path, icon_dir_available, icon_exists, icon_file_path
+
+try:
+    from PySide6.QtSvg import QSvgRenderer
+except Exception:
+    QSvgRenderer = None
+
+try:
+    from tkinterdnd2 import TkinterDnD, DND_FILES
+    HAS_DND = True
+except ImportError:
+    HAS_DND = False
+
+HIDE_MODEL_PREVIEW_PAGE = True
+
+class AutoUnpackerApp(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("洋葱协议(Onion Protocol) V1.0")
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+        self.resize(1340, 840)
+        self.setMinimumSize(920, 620)
+        self._design_window_size = (1340, 840)
+        self._ui_scale = 1.0
+        self._last_applied_ui_scale = None
+        self._applying_ui_scale = False
+        self._normal_window_margin = 0
+        self._maximized_window_margin = 0
+        self._resize_border_width = 7
+        self._hide_model_preview_page = HIDE_MODEL_PREVIEW_PAGE
+        
+        self.anim_timer = QTimer(self)
+        self.anim_timer.timeout.connect(self.update_btn_anim)
+        self.anim_frame = 0
+        self.active_btn = None
+        self.anim_base_text = ""
+
+        if os.name == 'nt':
+            try: ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("my_auto_unpacker_re_v819")
+            except: pass
+
+        # 资源目录：
+        # - 源码运行时使用工程根目录（main.py 所在目录），不是 app/ 子目录。
+        # - PyInstaller 打包后使用 _MEIPASS 临时资源目录。
+        if hasattr(sys, '_MEIPASS'):
+            resource_dir = Path(sys._MEIPASS)
+        else:
+            resource_dir = Path(__file__).resolve().parents[1]
+
+        self.icon_path = app_icon_path(resource_dir / 'icon.ico')
+        self.icons_dir = ":/icons" if icon_dir_available() else str(resource_dir / 'icons')
+        self.setWindowIcon(QIcon(self.icon_path))
+
+        self.app_dir = get_app_dir()
+        self.default_unpack_dir = self.app_dir / "Unpacked_Output"
+        self.default_pack_dir = self.app_dir / "Packed_Output"
+        self.legacy_unpack_dir = Path(os.getcwd()) / "wenjian"
+        self.legacy_pack_dir = Path(os.getcwd()) / "packed_output"
+        # 不在启动时无条件创建默认输出目录。
+        # 只有当用户当前配置实际使用这些目录，或首次运行尚无配置时，
+        # 才由 ensure_output_dirs() 创建当前选中的输出目录。
+        
+        self.config_file = os.path.join(os.getcwd(), "OnionProtocol_config.json")
+        self.winrar_path = self.find_exe(["WinRAR.exe"], [r"C:\Program Files\WinRAR", r"C:\Program Files (x86)\WinRAR", r"D:\Program Files\WinRAR"])
+        self.sz_path = self.find_exe(["7z.exe"], [r"C:\Program Files\7-Zip", r"C:\Program Files (x86)\7-Zip", r"D:\Program Files\7-Zip"])
+        self.winrar_version_info = detect_tool_version(
+            "WinRAR",
+            self.winrar_path,
+            WINRAR_MIN_RECOMMENDED_VERSION,
+            WINRAR_LATEST_REFERENCE_VERSION,
+            command_probe=False,
+        )
+        self.sz_version_info = detect_tool_version(
+            "7-Zip",
+            self.sz_path,
+            SEVENZIP_MIN_RECOMMENDED_VERSION,
+            SEVENZIP_LATEST_REFERENCE_VERSION,
+            command_probe=True,
+        )
+        self.tool_environment_warnings = build_environment_warnings(self.winrar_version_info, self.sz_version_info)
+
+        self.setup_menubar()
+        self.setup_ui()
+        self.apply_dark_theme()
+        self.install_explicit_scrollbar_fade()
+        
+        self.set_dark_titlebar()
+        self.load_config()
+        QTimer.singleShot(0, lambda: auto_load_zipmod_index_on_startup(self, force=True))
+        self.apply_value_text_colors()
+        self.ensure_output_dirs()
+        self.update_space_previews()
+        self.check_environment_startup()
+
+    # === 标签栏样式：静态样式，避免动态 padding 触发布局反馈循环 ===
+    def apply_tab_style(self):
+        if not hasattr(self, 'tabs'):
+            return
+
+        scale = getattr(self, "_ui_scale", 1.0)
+        def sp(value):
+            return max(1, int(round(value * scale)))
+        def fs(value):
+            return max(8, int(round(value * scale * 0.85)))
+
+        tab_style = f"""
+            QTabWidget::pane {{
+                border: 1px solid #2f3548;
+                border-radius: {sp(14)}px;
+                background: #151823;
+                top: -1px;
+            }}
+            QTabBar {{
+                background: transparent;
+            }}
+            QTabBar::tab {{
+                background: #181c28;
+                color: #9aa4b2;
+                padding-left: {sp(24)}px;
+                padding-right: {sp(24)}px;
+                height: {sp(36)}px;
+                font-size: {fs(14)}px;
+                border: 1px solid #2f3548;
+                border-bottom: none;
+                border-top-left-radius: {sp(12)}px;
+                border-top-right-radius: {sp(12)}px;
+                margin-right: {sp(4)}px;
+            }}
+            QTabBar::tab:hover {{
+                background: #202638;
+                color: #d7e1f2;
+            }}
+            QTabBar::tab:selected {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #89b4fa, stop:1 #a6e3a1);
+                color: #0f1320;
+                font-weight: bold;
+                border-color: #89b4fa;
+            }}
+            QTabBar::scroller {{
+                width: 0px;
+                height: 0px;
+            }}
+            QTabBar QToolButton {{
+                width: 0px;
+                height: 0px;
+                border: none;
+                margin: 0px;
+                padding: 0px;
+                background: transparent;
+            }}
+        """
+        self.tabs.setStyleSheet(tab_style)
+
+    def update_tab_width(self):
+        # 旧版会在 resize/show 时按窗口宽度反复重写 padding。
+        # 在隐藏滚动箭头后，这会让 QTabBar 的 sizeHint 变大，触发窗口无限变宽。
+        # 现在保留钩子但不做动态尺寸修改，等宽交给 QTabBar.setExpanding(True)。
+        return
+    # ===============================================================
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_tab_width()
+        # Window resizing should only give flexible content areas more room.
+        # Fonts, buttons, margins and compact tables stay at the base UI scale.
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.update_tab_width()
+        QTimer.singleShot(0, self.apply_responsive_ui_scale)
+
+    def _set_polished_property(self, widget, name, value):
+        if widget is None:
+            return
+        widget.setProperty(name, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+        widget.update()
+
+
+    def _calculate_ui_scale(self):
+        """Return the fixed application UI scale.
+
+        The app now keeps controls, spacing and table density stable while the
+        window size changes.  Qt/Windows DPI scaling still applies outside this
+        app-level scale; ordinary resize only changes available content space.
+        """
+        return 1.0
+
+    def scaled_px(self, value):
+        try:
+            value = float(value)
+        except Exception:
+            value = 0
+        return max(1, int(round(value * getattr(self, "_ui_scale", 1.0))))
+
+    def capture_scalable_dimensions(self):
+        if getattr(self, "_scalable_dimensions_captured", False):
+            return
+        max_default = 16777215
+        skip_names = {"LeftMenu", "TitleBrandBox"}
+        for widget in self.findChildren(QWidget):
+            if widget.objectName() in skip_names or widget.property("_no_auto_scale"):
+                continue
+            # Store explicit size constraints only.  Default Qt maxima are ignored.
+            if widget.minimumHeight() > 0:
+                widget.setProperty("_base_min_h", widget.minimumHeight())
+            if 0 < widget.maximumHeight() < max_default:
+                widget.setProperty("_base_max_h", widget.maximumHeight())
+            if widget.minimumWidth() > 0:
+                widget.setProperty("_base_min_w", widget.minimumWidth())
+            if 0 < widget.maximumWidth() < max_default:
+                widget.setProperty("_base_max_w", widget.maximumWidth())
+        # Capture every nested layout so page spacing/margins scale with the window too.
+        self._scalable_layouts = []
+        seen_layouts = set()
+
+        def capture_layout(layout):
+            if layout is None or layout.property("_no_auto_scale"):
+                return
+            key = id(layout)
+            if key in seen_layouts:
+                return
+            seen_layouts.add(key)
+            margins = layout.contentsMargins()
+            layout.setProperty("_base_margins", (margins.left(), margins.top(), margins.right(), margins.bottom()))
+            layout.setProperty("_base_spacing", layout.spacing())
+            self._scalable_layouts.append(layout)
+            for i in range(layout.count()):
+                item = layout.itemAt(i)
+                if item is None:
+                    continue
+                capture_layout(item.layout())
+                widget = item.widget()
+                if widget is not None:
+                    if widget.property("_no_auto_scale"):
+                        continue
+                    capture_layout(widget.layout())
+
+        capture_layout(getattr(self, "root_layout", None))
+        self._scalable_dimensions_captured = True
+
+    def _scale_layout(self, layout, margins=None, spacing=None):
+        if layout is None:
+            return
+        if margins is not None:
+            layout.setContentsMargins(*(self.scaled_px(v) if v else 0 for v in margins))
+        if spacing is not None:
+            layout.setSpacing(self.scaled_px(spacing) if spacing else 0)
+
+    def apply_scaled_layout_geometry(self):
+        scale = getattr(self, "_ui_scale", 1.0)
+        self._normal_window_margin = 0
+        self._resize_border_width = self.scaled_px(7)
+
+        self.sidebar_expanded_width = self.scaled_px(200)
+        self.sidebar_collapsed_width = self.scaled_px(62)
+        if hasattr(self, "sidebar") and not getattr(self, "sidebar_animation", None).state() == QPropertyAnimation.State.Running:
+            self.sidebar.setFixedWidth(self.sidebar_expanded_width if getattr(self, "sidebar_expanded", True) else self.sidebar_collapsed_width)
+
+        self._scale_layout(getattr(self, "shell_layout", None), (0, 0, 0, 0), 0)
+        self._scale_layout(getattr(self, "body_layout", None), (0, 0, 0, 0), 0)
+        self._scale_layout(getattr(self, "sidebar_layout", None), (9, 14, 9, 14), 8)
+        self._scale_layout(getattr(self, "right_layout", None), (18, 16, 18, 16), 12)
+        self._scale_layout(getattr(self, "page_header_layout", None), (4, 0, 4, 0), 12)
+        self._scale_layout(getattr(self, "page_text_layout", None), (0, 0, 0, 0), 2)
+        self._scale_layout(getattr(self, "content_layout", None), (0, 0, 0, 0), 0)
+
+        if hasattr(self, "page_header_accent"):
+            self.page_header_accent.setFixedWidth(self.scaled_px(5))
+            self.page_header_accent.setMinimumHeight(self.scaled_px(42))
+        if hasattr(self, "top_bar") and hasattr(self.top_bar, "apply_scale"):
+            self.top_bar.apply_scale(scale)
+
+        buttons = [
+            getattr(self, "btn_nav_hide", None), getattr(self, "btn_nav_unpack", None), getattr(self, "btn_nav_pack", None),
+            getattr(self, "btn_nav_koi_manage", None), getattr(self, "btn_nav_koi_editor", None), getattr(self, "btn_nav_koi_share", None),
+            getattr(self, "btn_nav_koi_zipmod", None), getattr(self, "btn_nav_koi_model", None), getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_log", None), getattr(self, "btn_nav_settings", None), getattr(self, "btn_nav_about", None),
+        ]
+        for button in buttons:
+            if button is None:
+                continue
+            button.setFixedHeight(self.scaled_px(44))
+            button.setIconSize(QSize(self.scaled_px(22), self.scaled_px(22)))
+
+        # Scale explicit widget constraints captured after page construction.
+        self.capture_scalable_dimensions()
+        max_default = 16777215
+        skip_names = {"LeftMenu", "TitleBrandBox"}
+        for widget in self.findChildren(QWidget):
+            if widget.objectName() in skip_names or widget.property("_no_auto_scale"):
+                continue
+            base = widget.property("_base_min_h")
+            if base is not None:
+                widget.setMinimumHeight(self.scaled_px(base))
+            base = widget.property("_base_max_h")
+            if base is not None:
+                widget.setMaximumHeight(self.scaled_px(base))
+            base = widget.property("_base_min_w")
+            if base is not None:
+                widget.setMinimumWidth(self.scaled_px(base))
+            base = widget.property("_base_max_w")
+            if base is not None and int(base) < max_default:
+                widget.setMaximumWidth(self.scaled_px(base))
+
+        for layout in getattr(self, "_scalable_layouts", []):
+            if layout.property("_no_auto_scale"):
+                continue
+            margins = layout.property("_base_margins")
+            spacing = layout.property("_base_spacing")
+            if margins is not None:
+                layout.setContentsMargins(*(self.scaled_px(v) if v else 0 for v in margins))
+            if spacing is not None and int(spacing) >= 0:
+                layout.setSpacing(self.scaled_px(spacing) if int(spacing) else 0)
+
+        self._apply_current_page_edge_mode()
+        self.update_window_chrome()
+
+    def _apply_current_page_edge_mode(self):
+        if not hasattr(self, "content_stack") or not hasattr(self, "right_layout"):
+            return
+        edge_to_edge = self.content_stack.currentIndex() == CARD_BROWSER_PAGE_INDEX
+        if edge_to_edge:
+            self.right_layout.setContentsMargins(0, 0, 0, 0)
+            self.right_layout.setSpacing(0)
+            if hasattr(self, "content_layout"):
+                self.content_layout.setContentsMargins(0, 0, 0, 0)
+                self.content_layout.setSpacing(0)
+        else:
+            self._scale_layout(getattr(self, "right_layout", None), (18, 16, 18, 16), 12)
+            self._scale_layout(getattr(self, "content_layout", None), (0, 0, 0, 0), 0)
+
+    def refresh_scaled_card_previews(self):
+        # Rescale stored card preview pixmaps after proportional UI scaling changes.
+        for label in self.findChildren(QLabel, "KoiEditorPreviewLabel"):
+            path = label.property("_preview_path") or ""
+            if not path or not Path(str(path)).is_file():
+                continue
+            pixmap = QPixmap(str(path))
+            if pixmap.isNull():
+                continue
+            target = label.size()
+            if target.width() <= 8 or target.height() <= 8:
+                target = label.minimumSize()
+            label.setPixmap(pixmap.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+
+    def apply_responsive_ui_scale(self):
+        new_scale = 1.0
+        last = getattr(self, "_last_applied_ui_scale", None)
+        if last is not None and abs(new_scale - last) < 0.02:
+            return
+        self._applying_ui_scale = True
+        try:
+            self._ui_scale = new_scale
+            self._last_applied_ui_scale = new_scale
+            self.setStyleSheet(get_dark_stylesheet(new_scale))
+            self.apply_scaled_layout_geometry()
+            self.apply_tab_style()
+            self.refresh_scaled_card_previews()
+            self.apply_value_text_colors()
+        finally:
+            self._applying_ui_scale = False
+
+    def update_window_chrome(self):
+        """同步普通/最大化状态下的外边距和圆角。
+
+        自绘无边框窗口在普通状态保留一点透明边距用于圆角；最大化时去掉这圈边距，
+        避免屏幕四周露出空隙。
+        """
+        is_maximized = self.isMaximized()
+        margin = self._maximized_window_margin if is_maximized else self._normal_window_margin
+        if hasattr(self, "root_layout"):
+            self.root_layout.setContentsMargins(margin, margin, margin, margin)
+        for widget_name in ("window_shell", "top_bar", "app_body", "sidebar", "right_panel"):
+            self._set_polished_property(getattr(self, widget_name, None), "isMaximized", is_maximized)
+        if hasattr(self, "top_bar"):
+            for child_name in ("brand_box", "title_area"):
+                self._set_polished_property(getattr(self.top_bar, child_name, None), "isMaximized", is_maximized)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == event.Type.WindowStateChange:
+            self.update_window_chrome()
+
+    def nativeEvent(self, event_type, message):
+        # FramelessWindowHint 会拿走系统边框，所以在 Windows 上补回边缘缩放命中测试。
+        if os.name == 'nt':
+            try:
+                msg = ctypes.wintypes.MSG.from_address(int(message))
+                if msg.message == 0x0084 and not self.isMaximized():  # WM_NCHITTEST
+                    pos = QCursor.pos()
+                    rect = self.frameGeometry()
+                    border = getattr(self, "_resize_border_width", 7)
+
+                    on_left = rect.left() <= pos.x() < rect.left() + border
+                    on_right = rect.right() - border < pos.x() <= rect.right()
+                    on_top = rect.top() <= pos.y() < rect.top() + border
+                    on_bottom = rect.bottom() - border < pos.y() <= rect.bottom()
+
+                    if on_top and on_left:
+                        return True, 13  # HTTOPLEFT
+                    if on_top and on_right:
+                        return True, 14  # HTTOPRIGHT
+                    if on_bottom and on_left:
+                        return True, 16  # HTBOTTOMLEFT
+                    if on_bottom and on_right:
+                        return True, 17  # HTBOTTOMRIGHT
+                    if on_left:
+                        return True, 10  # HTLEFT
+                    if on_right:
+                        return True, 11  # HTRIGHT
+                    if on_top:
+                        return True, 12  # HTTOP
+                    if on_bottom:
+                        return True, 15  # HTBOTTOM
+            except Exception:
+                pass
+        return super().nativeEvent(event_type, message)
+
+    def set_dark_titlebar(self):
+        if os.name == 'nt':
+            try:
+                hwnd = int(self.winId())
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(ctypes.c_int(1)), 4)
+            except: pass
+
+    def find_exe(self, exe_names, common_paths):
+        # 1) 先查系统 PATH。
+        for exe in exe_names:
+            found = shutil.which(exe)
+            if found:
+                return found
+
+        # 2) 再按传入的常规路径查找。这里保留 C 盘优先顺序。
+        for p in common_paths:
+            for exe in exe_names:
+                full_path = os.path.join(p, exe)
+                if os.path.exists(full_path):
+                    return full_path
+
+        # 3) C 盘常规路径找不到后，再对 D/E/F 做轻量扫描。
+        return self.find_exe_on_extra_drives(exe_names, common_paths)
+
+    def find_exe_on_extra_drives(self, exe_names, common_paths):
+        """在 D/E/F 盘查找 WinRAR/7-Zip。
+
+        只扫描常见安装目录和少量软件目录的一层子目录，避免启动时全盘递归导致卡顿。
+        """
+        candidate_dirs = []
+
+        # 从 C 盘常规路径中提取相对目录，例如：
+        # C:\Program Files\WinRAR -> Program Files\WinRAR
+        relative_dirs = []
+        for p in common_paths:
+            _, tail = os.path.splitdrive(str(p))
+            tail = tail.lstrip("\\/")
+            if tail and tail not in relative_dirs:
+                relative_dirs.append(tail)
+
+        for drive in EXTRA_TOOL_SCAN_DRIVES:
+            root = Path(f"{drive}:\\")
+            if not root.exists():
+                continue
+
+            # 常见标准安装路径：D:\Program Files\WinRAR / E:\Program Files\7-Zip 等。
+            for rel in relative_dirs:
+                candidate_dirs.append(root / rel)
+
+            # 额外兼容：D:\WinRAR、D:\7-Zip 这种直接装在盘根目录的情况。
+            for folder_name in ("WinRAR", "7-Zip", "7zip"):
+                candidate_dirs.append(root / folder_name)
+
+            # 轻量扫描常见软件目录的一层子文件夹。
+            for parent_name in EXTRA_TOOL_SCAN_PARENT_DIRS:
+                parent = root / parent_name
+                if not parent.is_dir():
+                    continue
+                try:
+                    for child in parent.iterdir():
+                        if not child.is_dir():
+                            continue
+                        child_name = child.name.lower()
+                        if any(key in child_name for key in ("winrar", "7-zip", "7zip")):
+                            candidate_dirs.append(child)
+                except Exception:
+                    continue
+
+        seen = set()
+        for directory in candidate_dirs:
+            try:
+                directory = Path(directory)
+                key = str(directory.resolve(strict=False)).lower()
+            except Exception:
+                key = str(directory).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+
+            for exe in exe_names:
+                full_path = directory / exe
+                if full_path.exists():
+                    return str(full_path)
+        return ""
+
+    def setup_menubar(self):
+        """保留帮助菜单逻辑，但在 PyDracula 风格布局中隐藏原生菜单栏。"""
+        menubar = self.menuBar()
+        help_menu = menubar.addMenu("帮助")
+        
+        action_mguawu = QAction("关于 麻瓜屋 mguawu.org", self)
+        action_mguawu.triggered.connect(lambda: QDesktopServices.openUrl(QUrl("https://mguawu.org")))
+        help_menu.addAction(action_mguawu)
+        
+        action_tool = QAction("关于 洋葱协议(Onion Protocol)", self)
+        action_tool.triggered.connect(self.show_about_dialog)
+        help_menu.addAction(action_tool)
+        menubar.hide()
+
+    def show_about_dialog(self):
+        """关于内容已移动到软件设置页；保留这个入口用于菜单或旧信号跳转。"""
+        self.switch_page(11)
+
+    def sidebar_icon_path(self, file_name):
+        return icon_file_path(file_name, self.icons_dir)
+
+    def tinted_svg_icon(self, file_name, color="#cfd3e6", size=22):
+        svg_path = self.sidebar_icon_path(file_name)
+        if not icon_exists(svg_path):
+            return QIcon()
+
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(pixmap)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            if QSvgRenderer is not None:
+                renderer = QSvgRenderer(svg_path)
+                renderer.render(painter)
+            else:
+                raw = QPixmap(svg_path).scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                painter.drawPixmap((size - raw.width()) // 2, (size - raw.height()) // 2, raw)
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+            painter.fillRect(pixmap.rect(), QColor(color))
+        finally:
+            painter.end()
+
+        return QIcon(pixmap)
+
+    def refresh_sidebar_icons(self):
+        normal_color = "#cfd3e6"
+        active_color = "#ffffff"
+        for button in [
+            getattr(self, "btn_nav_hide", None),
+            getattr(self, "btn_nav_unpack", None),
+            getattr(self, "btn_nav_pack", None),
+            getattr(self, "btn_nav_koi_manage", None),
+            getattr(self, "btn_nav_koi_editor", None),
+            getattr(self, "btn_nav_koi_share", None),
+            getattr(self, "btn_nav_koi_zipmod", None),
+            getattr(self, "btn_nav_koi_model", None),
+            getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_log", None),
+            getattr(self, "btn_nav_settings", None),
+            getattr(self, "btn_nav_about", None),
+        ]:
+            if not button:
+                continue
+            icon_file = button.property("iconFile")
+            if not icon_file:
+                continue
+            icon_color = active_color if button.isCheckable() and button.isChecked() else normal_color
+            button.setIcon(self.tinted_svg_icon(str(icon_file), icon_color, 22))
+            button.setIconSize(QSize(22, 22))
+
+    def create_nav_button(self, title, icon_file=""):
+        button = QPushButton(title)
+        button.setObjectName("SideMenuButton")
+        button.setCheckable(True)
+        button.setFixedHeight(44)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setToolTip(title)
+        button.setProperty("fullText", title)
+        button.setProperty("collapsedText", "")
+        button.setProperty("iconFile", icon_file)
+        if icon_file:
+            button.setIcon(self.tinted_svg_icon(icon_file, "#cfd3e6", 22))
+            button.setIconSize(QSize(22, 22))
+        return button
+
+    def create_sidebar_toggle_button(self):
+        button = QPushButton("Hide")
+        button.setObjectName("SideMenuButton")
+        button.setCheckable(False)
+        button.setFixedHeight(44)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setToolTip("Hide / 展开菜单")
+        button.setProperty("fullText", "Hide")
+        button.setProperty("collapsedText", "")
+        button.setProperty("iconFile", "rightLeft.svg")
+        button.setIcon(self.tinted_svg_icon("rightLeft.svg", "#cfd3e6", 22))
+        button.setIconSize(QSize(22, 22))
+        return button
+
+    def update_sidebar_button_texts(self, expanded=None):
+        if expanded is None:
+            expanded = getattr(self, "sidebar_expanded", True)
+
+        buttons = [
+            getattr(self, "btn_nav_hide", None),
+            getattr(self, "btn_nav_unpack", None),
+            getattr(self, "btn_nav_pack", None),
+            getattr(self, "btn_nav_koi_manage", None),
+            getattr(self, "btn_nav_koi_editor", None),
+            getattr(self, "btn_nav_koi_share", None),
+            getattr(self, "btn_nav_koi_zipmod", None),
+            getattr(self, "btn_nav_koi_model", None),
+            getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_log", None),
+            getattr(self, "btn_nav_settings", None),
+            getattr(self, "btn_nav_about", None),
+        ]
+        for button in buttons:
+            if not button:
+                continue
+            text_value = button.property("fullText") if expanded else button.property("collapsedText")
+            button.setText(str(text_value or ""))
+            # 收起时也保持左对齐，避免动画结束时从“左对齐完整文字”切换到
+            # “居中图标”导致图标最后几帧向右跳动。
+            button.setStyleSheet("text-align: left;")
+            button.update()
+
+    def finish_sidebar_animation(self):
+        target_width = self.sidebar_expanded_width if self.sidebar_expanded else self.sidebar_collapsed_width
+        if hasattr(self, "sidebar"):
+            self.sidebar.setFixedWidth(target_width)
+        self.update_sidebar_button_texts(self.sidebar_expanded)
+
+    def toggle_sidebar(self):
+        if not hasattr(self, "sidebar"):
+            return
+
+        self.sidebar_expanded = not getattr(self, "sidebar_expanded", True)
+        start_width = self.sidebar.width()
+        end_width = self.sidebar_expanded_width if self.sidebar_expanded else self.sidebar_collapsed_width
+
+        # 展开时先恢复完整文字；收起时保留文字参与宽度动画，让右侧内容“滑过去”遮住文字。
+        self.update_sidebar_button_texts(True)
+        if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_title_expanded"):
+            self.top_bar.set_title_expanded(self.sidebar_expanded, animated=True)
+
+        if not hasattr(self, "sidebar_animation"):
+            self.sidebar.setFixedWidth(end_width)
+            self.update_sidebar_button_texts(self.sidebar_expanded)
+            if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_title_expanded"):
+                self.top_bar.set_title_expanded(self.sidebar_expanded, animated=False)
+            return
+
+        self.sidebar_animation.stop()
+        self.sidebar.setMinimumWidth(start_width)
+        self.sidebar.setMaximumWidth(start_width)
+        self.sidebar_animation.setStartValue(start_width)
+        self.sidebar_animation.setEndValue(end_width)
+        self.sidebar_animation.start()
+
+    def switch_page(self, index):
+        if index == 7 and getattr(self, "_hide_model_preview_page", False):
+            return
+        if index == 1:
+            index = 0
+        if hasattr(self, 'content_stack'):
+            self.content_stack.setCurrentIndex(index)
+        if hasattr(self, 'btn_nav_unpack'):
+            self.btn_nav_unpack.setChecked(index == 0)
+        if hasattr(self, 'btn_nav_pack'):
+            self.btn_nav_pack.setChecked(index == 1)
+        if hasattr(self, 'btn_nav_koi_manage'):
+            self.btn_nav_koi_manage.setChecked(index == CARD_BROWSER_PAGE_INDEX)
+        if hasattr(self, 'btn_nav_koi_editor'):
+            self.btn_nav_koi_editor.setChecked(index == 3)
+        if hasattr(self, 'btn_nav_koi_share'):
+            self.btn_nav_koi_share.setChecked(index == 4)
+        if hasattr(self, 'btn_nav_koi_zipmod'):
+            self.btn_nav_koi_zipmod.setChecked(index == 6)
+        if hasattr(self, 'btn_nav_koi_model'):
+            self.btn_nav_koi_model.setChecked(index == 7)
+        if hasattr(self, 'btn_nav_koi_scene'):
+            self.btn_nav_koi_scene.setChecked(index == 8)
+        if hasattr(self, 'btn_nav_log'):
+            self.btn_nav_log.setChecked(index == 9)
+        if hasattr(self, 'btn_nav_settings'):
+            self.btn_nav_settings.setChecked(index == 10)
+        if hasattr(self, 'btn_nav_about'):
+            self.btn_nav_about.setChecked(index == 11)
+
+        if hasattr(self, 'page_title'):
+            page_meta = {
+                0: ("解包 / 打包", "自动解包、修复、多层压缩与媒体伪装处理", "解包 / 打包\n左右双栏"),
+                1: ("解包 / 打包", "自动解包、修复、多层压缩与媒体伪装处理", "解包 / 打包\n左右双栏"),
+                CARD_BROWSER_PAGE_INDEX: ("卡片浏览器", "识别角色卡、检查缺失 Mod，并批量整理卡片资源", "卡片浏览器\n识别 / 检查 / 批量"),
+                3: ("角色卡编辑", "低风险字段安全写回，默认另存为并支持覆盖前自动备份", "角色卡编辑\n安全写回"),
+                4: ("分享备份导入", "生成角色卡分享包、导入分享包，并按 G大整合基准排除常见依赖", "分享备份导入\n分享包与导入"),
+                6: ("Mod 仓库", "扫描本地 Mod manifest，生成 GUID、版本和路径索引", "Mod 仓库\n本地资源索引"),
+                7: ("模型预览", "关联角色卡依赖资源，读取 zipmod Unity 对象并预览单 Mesh", "模型预览\n角色资源桥接"),
+                8: ("场景卡工具", "分析 KK/KKS Studio 场景卡、提取内嵌角色并检查依赖", "场景卡工具\n分析与提取"),
+                9: ("运行日志", "查看环境检测、目录变更、任务进度与输出验证记录", "日志面板\n实时查看任务输出"),
+                10: ("软件设置", "恋活路径设置、输出路径与后续设置入口", "软件设置\n路径配置"),
+                11: ("关于", "压缩工具状态、软件信息与版本说明", "关于\n状态与信息"),
+            }
+            title, subtitle, status = page_meta.get(index, page_meta[0])
+            self.page_title.setText(title)
+            self.page_subtitle.setText(subtitle)
+            if hasattr(self, 'page_header_bar'):
+                self.page_header_bar.setVisible(index != CARD_BROWSER_PAGE_INDEX)
+            self._apply_current_page_edge_mode()
+            if hasattr(self, 'side_status'):
+                self.side_status.setText(status)
+
+        self._sync_card_browser_title_toolbar()
+        self.refresh_sidebar_icons()
+
+    def create_card(self, title="", object_name=""):
+        return build_card(title, object_name)
+
+    def add_form_label(self, layout, text):
+        return build_form_label(layout, text)
+
+    def create_page_header(self, title, subtitle):
+        header = QFrame()
+        header.setObjectName("PageHeader")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(14, 10, 14, 10)
+        header_layout.setSpacing(2)
+        title_label = QLabel(title)
+        title_label.setObjectName("PageSectionTitle")
+        subtitle_label = QLabel(subtitle)
+        subtitle_label.setObjectName("PageSectionSubtitle")
+        header_layout.addWidget(title_label)
+        header_layout.addWidget(subtitle_label)
+        return header
+
+    def setup_card_browser_title_toolbar(self):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is None:
+            controller = CardBrowserTitleToolbarController(self)
+            self.card_browser_title_controller = controller
+        controller.setup()
+
+    def _current_card_browser(self):
+        controller = getattr(self, "card_browser_title_controller", None)
+        return controller.current_browser() if controller is not None else None
+
+    def _title_card_browser_choose_userdata(self, game: str):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            controller.choose_userdata(game)
+
+    def _on_title_card_browser_search_changed(self, text: str):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            controller.on_search_changed(text)
+
+    def _on_title_card_browser_thumb_changed(self, value: int):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            controller.on_thumb_changed(value)
+
+    def _nudge_title_card_browser_thumb(self, delta: int):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            controller.nudge_thumb(delta)
+
+    def _sync_card_browser_title_toolbar(self):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            controller.sync()
+
+    def setup_ui(self):
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        central_widget = QWidget()
+        central_widget.setObjectName("RootWidget")
+        self.setCentralWidget(central_widget)
+        self.root_layout = QVBoxLayout(central_widget)
+        self.root_layout.setContentsMargins(self._normal_window_margin, self._normal_window_margin, self._normal_window_margin, self._normal_window_margin)
+        self.root_layout.setSpacing(0)
+        root_layout = self.root_layout
+
+        self.window_shell = QFrame()
+        self.window_shell.setObjectName("WindowShell")
+        root_layout.addWidget(self.window_shell, 1)
+
+        self.shell_layout = QVBoxLayout(self.window_shell)
+        shell_layout = self.shell_layout
+        shell_layout.setContentsMargins(0, 0, 0, 0)
+        shell_layout.setSpacing(0)
+
+        self.top_bar = DraculaTitleBar(self, self.icon_path)
+        self.top_bar.set_title_expanded(True, animated=False)
+        shell_layout.addWidget(self.top_bar)
+        self.setup_card_browser_title_toolbar()
+
+        self.app_body = QFrame()
+        self.app_body.setObjectName("AppBody")
+        self.body_layout = QHBoxLayout(self.app_body)
+        body_layout = self.body_layout
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(0)
+        shell_layout.addWidget(self.app_body, 1)
+
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("LeftMenu")
+        self.sidebar_expanded_width = 200
+        self.sidebar_collapsed_width = 62
+        self.sidebar_expanded = True
+        self.sidebar.setFixedWidth(self.sidebar_expanded_width)
+        self.sidebar_animation = QPropertyAnimation(self.sidebar, b"minimumWidth", self)
+        self.sidebar_animation.setDuration(240)
+        self.sidebar_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.sidebar_animation.valueChanged.connect(lambda value: self.sidebar.setMaximumWidth(int(value)))
+        self.sidebar_animation.finished.connect(self.finish_sidebar_animation)
+
+        self.sidebar_layout = QVBoxLayout(self.sidebar)
+        sidebar_layout = self.sidebar_layout
+        sidebar_layout.setContentsMargins(9, 14, 9, 14)
+        sidebar_layout.setSpacing(8)
+
+        self.btn_nav_hide = self.create_sidebar_toggle_button()
+        self.btn_nav_hide.clicked.connect(self.toggle_sidebar)
+        sidebar_layout.addWidget(self.btn_nav_hide)
+
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        self.btn_nav_unpack = self.create_nav_button("解包 / 打包", "unpack.svg")
+        self.btn_nav_koi_manage = self.create_nav_button("卡片浏览器", "koi.svg")
+        self.btn_nav_koi_editor = self.create_nav_button("角色卡编辑", "koi.svg")
+        self.btn_nav_koi_share = self.create_nav_button("分享备份导入", "koi.svg")
+        self.btn_nav_koi_zipmod = self.create_nav_button("Mod 仓库", "koi.svg")
+        self.btn_nav_koi_model = self.create_nav_button("模型预览", "koi.svg")
+        self.btn_nav_koi_scene = self.create_nav_button("场景卡工具", "koi.svg")
+        self.btn_nav_log = self.create_nav_button("运行日志", "log.svg")
+        self.btn_nav_settings = self.create_nav_button("软件设置", "settings.svg")
+        self.btn_nav_about = self.create_nav_button("关于", "settings.svg")
+        self.nav_group.addButton(self.btn_nav_unpack, 0)
+        self.nav_group.addButton(self.btn_nav_koi_manage, CARD_BROWSER_PAGE_INDEX)
+        self.nav_group.addButton(self.btn_nav_koi_editor, 3)
+        self.nav_group.addButton(self.btn_nav_koi_share, 4)
+        self.nav_group.addButton(self.btn_nav_koi_zipmod, 6)
+        if not self._hide_model_preview_page:
+            self.nav_group.addButton(self.btn_nav_koi_model, 7)
+        self.nav_group.addButton(self.btn_nav_koi_scene, 8)
+        self.nav_group.addButton(self.btn_nav_log, 9)
+        self.nav_group.addButton(self.btn_nav_settings, 10)
+        self.nav_group.addButton(self.btn_nav_about, 11)
+        self.btn_nav_unpack.clicked.connect(lambda: self.switch_page(0))
+        self.btn_nav_koi_manage.clicked.connect(lambda: self.switch_page(CARD_BROWSER_PAGE_INDEX))
+        self.btn_nav_koi_editor.clicked.connect(lambda: self.switch_page(3))
+        self.btn_nav_koi_share.clicked.connect(lambda: self.switch_page(4))
+        self.btn_nav_koi_zipmod.clicked.connect(lambda: self.switch_page(6))
+        if not self._hide_model_preview_page:
+            self.btn_nav_koi_model.clicked.connect(lambda: self.switch_page(7))
+        self.btn_nav_koi_scene.clicked.connect(lambda: self.switch_page(8))
+        self.btn_nav_log.clicked.connect(lambda: self.switch_page(9))
+        self.btn_nav_settings.clicked.connect(lambda: self.switch_page(10))
+        self.btn_nav_about.clicked.connect(lambda: self.switch_page(11))
+        sidebar_layout.addWidget(self.btn_nav_unpack)
+        sidebar_layout.addWidget(self.btn_nav_koi_manage)
+        sidebar_layout.addWidget(self.btn_nav_koi_editor)
+        sidebar_layout.addWidget(self.btn_nav_koi_share)
+        sidebar_layout.addWidget(self.btn_nav_koi_zipmod)
+        if not self._hide_model_preview_page:
+            sidebar_layout.addWidget(self.btn_nav_koi_model)
+        sidebar_layout.addWidget(self.btn_nav_koi_scene)
+        sidebar_layout.addWidget(self.btn_nav_log)
+        sidebar_layout.addWidget(self.btn_nav_settings)
+        sidebar_layout.addStretch()
+        sidebar_layout.addWidget(self.btn_nav_about)
+
+        self.update_sidebar_button_texts(True)
+        body_layout.addWidget(self.sidebar)
+
+        self.right_panel = QFrame()
+        self.right_panel.setObjectName("RightPanel")
+        self.right_layout = QVBoxLayout(self.right_panel)
+        right_layout = self.right_layout
+        right_layout.setContentsMargins(18, 16, 18, 16)
+        right_layout.setSpacing(12)
+        body_layout.addWidget(self.right_panel, 1)
+
+        self.page_header_bar = QFrame()
+        self.page_header_bar.setObjectName("CurrentPageHeader")
+        self.page_header_layout = QHBoxLayout(self.page_header_bar)
+        page_header_layout = self.page_header_layout
+        page_header_layout.setContentsMargins(4, 0, 4, 0)
+        page_header_layout.setSpacing(12)
+
+        self.page_header_accent = QFrame()
+        self.page_header_accent.setObjectName("PageHeaderAccent")
+        self.page_header_accent.setFixedWidth(5)
+        self.page_header_accent.setMinimumHeight(42)
+        page_header_layout.addWidget(self.page_header_accent, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        page_text_box = QFrame()
+        page_text_box.setObjectName("CurrentPageTextBox")
+        self.page_text_layout = QVBoxLayout(page_text_box)
+        page_text_layout = self.page_text_layout
+        page_text_layout.setContentsMargins(0, 0, 0, 0)
+        page_text_layout.setSpacing(2)
+        self.page_title = QLabel("自动解包")
+        self.page_title.setObjectName("CurrentPageTitle")
+        self.page_subtitle = QLabel("自动解包、修复与深度扫描伪装内容")
+        self.page_subtitle.setObjectName("CurrentPageSubtitle")
+        page_text_layout.addWidget(self.page_title)
+        page_text_layout.addWidget(self.page_subtitle)
+        page_header_layout.addWidget(page_text_box, 1)
+        right_layout.addWidget(self.page_header_bar)
+
+        self.content_frame = QFrame()
+        self.content_frame.setObjectName("ContentFrame")
+        self.content_layout = QVBoxLayout(self.content_frame)
+        content_layout = self.content_layout
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+
+        self.content_stack = QStackedWidget()
+        self.content_stack.setObjectName("ContentStack")
+        self.content_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.tab_unpack_pack = QWidget()
+        self.tab_unpack_pack.setObjectName("UnpackPackPage")
+        self.unpack_pack_layout = QHBoxLayout(self.tab_unpack_pack)
+        unpack_pack_layout = self.unpack_pack_layout
+        unpack_pack_layout.setContentsMargins(0, 0, 0, 0)
+        unpack_pack_layout.setSpacing(12)
+        self.tab_unpack = QWidget()
+        self.tab_unpack.setObjectName("UnpackToolPane")
+        self.unpack_pack_separator = QFrame()
+        self.unpack_pack_separator.setObjectName("UnpackPackSeparator")
+        self.unpack_pack_separator.setFixedWidth(1)
+        self.tab_pack = QWidget()
+        self.tab_pack.setObjectName("PackToolPane")
+        unpack_pack_layout.addWidget(self.tab_unpack, 1)
+        unpack_pack_layout.addWidget(self.unpack_pack_separator)
+        unpack_pack_layout.addWidget(self.tab_pack, 1)
+        self.tab_pack_placeholder = QWidget()
+        self.tab_koi_manage = QWidget()
+        self.tab_koi_editor = QWidget()
+        self.tab_koi_share = QWidget()
+        self.tab_koi_coordinate = QWidget()
+        self.tab_koi_zipmod = QWidget()
+        self.tab_koi_model = QWidget()
+        self.tab_koi_scene = QWidget()
+        self.tab_log = QWidget()
+        self.tab_settings = QWidget()
+        self.tab_about = QWidget()
+        self.content_stack.addWidget(self.tab_unpack_pack)
+        self.content_stack.addWidget(self.tab_pack_placeholder)
+        self.content_stack.addWidget(self.tab_koi_manage)
+        self.content_stack.addWidget(self.tab_koi_editor)
+        self.content_stack.addWidget(self.tab_koi_share)
+        self.content_stack.addWidget(self.tab_koi_coordinate)
+        self.content_stack.addWidget(self.tab_koi_zipmod)
+        self.content_stack.addWidget(self.tab_koi_model)
+        self.content_stack.addWidget(self.tab_koi_scene)
+        self.content_stack.addWidget(self.tab_log)
+        self.content_stack.addWidget(self.tab_settings)
+        self.content_stack.addWidget(self.tab_about)
+        content_layout.addWidget(self.content_stack, 1)
+        right_layout.addWidget(self.content_frame, 1)
+
+        self.setup_unpack_tab()
+        self.setup_pack_tab()
+        self.setup_koi_manage_tab()
+        self.setup_koi_editor_tab()
+        self.setup_koi_share_tab()
+        self.setup_koi_coordinate_tab()
+        self.setup_koi_zipmod_tab()
+        self.setup_koi_model_tab()
+        self.setup_koi_scene_tab()
+        self.setup_log_tab()
+        self.setup_settings_tab()
+        self.setup_about_tab()
+        self.bind_action_feedback_reset_events()
+        self.capture_scalable_dimensions()
+        self.switch_page(0)
+        self.apply_responsive_ui_scale()
+        self.update_window_chrome()
+
+        self.log_tool_environment()
+
+    def log_tool_environment(self):
+        """启动时输出压缩工具路径和版本状态。"""
+        for info in (getattr(self, "winrar_version_info", None), getattr(self, "sz_version_info", None)):
+            if info:
+                self.log(format_tool_version_log(info))
+        if getattr(self, "tool_environment_warnings", None):
+            self.log("[环境] ⚠️ 检测到压缩工具版本风险，若修复、分卷或加密包处理异常，建议先更新压缩工具后重试。")
+
+    def setup_log_tab(self):
+        setup_log_page(self)
+
+    def setup_koi_manage_tab(self):
+        setup_koi_card_manage_page(self)
+
+    def setup_koi_editor_tab(self):
+        setup_koi_editor_page(self)
+
+    def setup_koi_share_tab(self):
+        setup_koi_share_page(self)
+
+    def setup_koi_coordinate_tab(self):
+        setup_koi_coordinate_page(self)
+
+    def setup_koi_zipmod_tab(self):
+        setup_koi_zipmod_page(self)
+
+    def setup_koi_model_tab(self):
+        setup_koi_model_page(self)
+
+    def setup_koi_scene_tab(self):
+        setup_koi_scene_page(self)
+
+    def setup_settings_tab(self):
+        setup_settings_page(self)
+
+    def setup_about_tab(self):
+        setup_about_page(self)
+
+    def setup_unpack_tab(self):
+        setup_unpack_page(self)
+
+    def setup_pack_tab(self):
+        setup_pack_page(self)
+
+    def install_explicit_scrollbar_fade(self):
+        widgets = [
+            getattr(self, "pw_text", None),
+            getattr(self, "list_widget_unpack", None),
+            getattr(self, "list_widget_pack", None),
+            getattr(self, "koi_editor_report", None),
+            getattr(self, "koi_share_report", None),
+            getattr(self, "koi_coordinate_report", None),
+            getattr(self, "koi_zipmod_preview_table", None),
+            getattr(self, "koi_zipmod_result", None),
+            getattr(self, "koi_model_scroll_area", None),
+            getattr(self, "koi_model_result", None),
+            getattr(self, "koi_scene_result", None),
+            getattr(self, "log_text", None),
+        ]
+        install_scrollbar_fade_for_widgets(*widgets)
+
+    def apply_value_text_colors(self):
+        """统一修正用户输入值、路径值和下拉选项文字颜色。"""
+        value_color = QColor("#B4D2FF")
+        placeholder_color = QColor("#7f8ca8")
+        popup_bg = QColor("#282a36")
+        selected_bg = QColor("#343746")
+        selection_text = QColor("#ffffff")
+
+        value_widgets = [
+            getattr(self, "pw_text", None),
+            getattr(self, "pack_pwd", None),
+            getattr(self, "out_line", None),
+            getattr(self, "media_line", None),
+            getattr(self, "out_pack_line", None),
+            getattr(self, "koi_editor_path_line", None),
+            getattr(self, "koi_coordinate_path_line", None),
+            getattr(self, "koi_edit_lastname", None),
+            getattr(self, "koi_edit_firstname", None),
+            getattr(self, "koi_edit_nickname", None),
+            getattr(self, "koi_edit_fullname", None),
+            getattr(self, "koi_edit_birth_month", None),
+            getattr(self, "koi_edit_birth_day", None),
+            getattr(self, "koi_edit_comment", None),
+        ]
+        for widget in value_widgets:
+            if widget is None:
+                continue
+            palette = widget.palette()
+            palette.setColor(QPalette.ColorRole.Text, value_color)
+            palette.setColor(QPalette.ColorRole.WindowText, value_color)
+            palette.setColor(QPalette.ColorRole.ButtonText, value_color)
+            palette.setColor(QPalette.ColorRole.PlaceholderText, placeholder_color)
+            palette.setColor(QPalette.ColorRole.Highlight, selected_bg)
+            palette.setColor(QPalette.ColorRole.HighlightedText, selection_text)
+            widget.setPalette(palette)
+            widget.update()
+
+        combo_style = """
+            QComboBox#ValueComboBox {
+                color: #B4D2FF;
+            }
+            QComboBox#ValueComboBox QAbstractItemView,
+            QListView#ComboPopupView {
+                background-color: #282a36;
+                color: #B4D2FF;
+                border: 1px solid #44475a;
+                border-radius: 8px;
+                outline: 0px;
+                selection-background-color: #343746;
+                selection-color: #B4D2FF;
+            }
+            QComboBox#ValueComboBox QAbstractItemView::item,
+            QListView#ComboPopupView::item {
+                color: #B4D2FF;
+                min-height: 28px;
+                padding: 4px 10px;
+                background: transparent;
+            }
+            QComboBox#ValueComboBox QAbstractItemView::item:hover,
+            QComboBox#ValueComboBox QAbstractItemView::item:selected,
+            QListView#ComboPopupView::item:hover,
+            QListView#ComboPopupView::item:selected {
+                color: #B4D2FF;
+                background-color: #343746;
+            }
+        """
+
+        for combo in (
+            getattr(self, "pack_vol", None),
+            getattr(self, "pack_rr", None),
+            getattr(self, "pack_layers", None),
+        ):
+            if combo is None:
+                continue
+
+            if not isinstance(combo.view(), QListView):
+                combo.setView(QListView(combo))
+            combo.view().setObjectName("ComboPopupView")
+
+            palette = combo.palette()
+            palette.setColor(QPalette.ColorRole.Text, value_color)
+            palette.setColor(QPalette.ColorRole.ButtonText, value_color)
+            palette.setColor(QPalette.ColorRole.WindowText, value_color)
+            palette.setColor(QPalette.ColorRole.HighlightedText, value_color)
+            palette.setColor(QPalette.ColorRole.PlaceholderText, placeholder_color)
+            palette.setColor(QPalette.ColorRole.Base, popup_bg)
+            palette.setColor(QPalette.ColorRole.Window, popup_bg)
+            palette.setColor(QPalette.ColorRole.Highlight, selected_bg)
+            combo.setPalette(palette)
+            combo.setStyleSheet(combo_style)
+
+            view = combo.view()
+            if view is not None:
+                view.setPalette(palette)
+                view.setStyleSheet(combo_style)
+                if view.viewport():
+                    view.viewport().setPalette(palette)
+                    view.viewport().update()
+
+            for index in range(combo.count()):
+                combo.setItemData(index, QBrush(value_color), Qt.ItemDataRole.ForegroundRole)
+            combo.update()
+
+    def apply_dark_theme(self):
+        self.setStyleSheet(get_dark_stylesheet(getattr(self, "_ui_scale", 1.0)))
+
+    def update_btn_anim(self):
+        if not self.active_btn: return
+        frames = ["⏳", "⌛"]; dots = ["", ".", "..", "..."]
+        self.active_btn.setText(f"{frames[self.anim_frame % 2]} {self.anim_base_text}{dots[self.anim_frame % 4]}")
+        self.anim_frame += 1
+
+    def load_config(self):
+        if os.path.exists(self.config_file):
+            try:
+                with open(self.config_file, 'r', encoding='utf-8') as f: config = json.load(f)
+                if "passwords" in config: self.pw_text.setPlainText("\n".join(config["passwords"]))
+                if "out_unpack" in config:
+                    out_unpack = config["out_unpack"]
+                    if is_same_path(out_unpack, self.legacy_unpack_dir):
+                        out_unpack = str(self.default_unpack_dir)
+                    self.out_line.setText(out_unpack)
+                # 自动删除源文件属于高风险操作：每次启动都默认关闭，不从配置文件恢复为开启。
+                self.cb_delete.setChecked(False)
+                if "keep_temp" in config: self.cb_keep.setChecked(config["keep_temp"])
+                if "pack_pwd" in config: self.pack_pwd.setText(config["pack_pwd"])
+                if "pack_vol" in config: self.pack_vol.setCurrentText(config["pack_vol"])
+                if "pack_rr" in config: self.pack_rr.setCurrentText(config["pack_rr"])
+                if "pack_layers" in config: self.pack_layers.setCurrentText(config["pack_layers"])
+                if "media_pool" in config: self.media_line.setText(config["media_pool"])
+                if "out_pack" in config:
+                    out_pack = config["out_pack"]
+                    if is_same_path(out_pack, self.legacy_pack_dir):
+                        out_pack = str(self.default_pack_dir)
+                    self.out_pack_line.setText(out_pack)
+                self.koi_paths = config.get("koi_paths", {}) if isinstance(config.get("koi_paths", {}), dict) else {}
+                try:
+                    from core.koi_tools import configure_zipmod_cache_dir
+                    configure_zipmod_cache_dir(self.koi_paths.get("zipmod_index_dir", ""))
+                except Exception as exc:
+                    self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
+                try:
+                    from ui.pages.settings_page import refresh_koi_path_settings
+                    refresh_koi_path_settings(self)
+                except Exception:
+                    pass
+                self.apply_value_text_colors()
+                self.log("💡 已加载配置文件。")
+            except Exception as e: 
+                self.log(f"⚠️ 读取配置文件失败: {e}")
+        else:
+            self.koi_paths = getattr(self, "koi_paths", {}) or {}
+            try:
+                from core.koi_tools import configure_zipmod_cache_dir
+                configure_zipmod_cache_dir(self.koi_paths.get("zipmod_index_dir", ""))
+            except Exception as exc:
+                self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
+            self.save_config()
+            try:
+                from ui.pages.settings_page import refresh_koi_path_settings
+                refresh_koi_path_settings(self)
+            except Exception:
+                pass
+            self.apply_value_text_colors()
+            self.log("💡 未检测到配置文件，已重新生成。")
+
+    def save_config(self):
+        raw_pw = self.pw_text.toPlainText()
+        passwords = [p.strip() for p in raw_pw.split('\n') if p.strip()]
+        config = {
+            "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False, 
+            "keep_temp": self.cb_keep.isChecked(), "pack_pwd": self.pack_pwd.text(), "pack_vol": self.pack_vol.currentText(), 
+            "pack_rr": self.pack_rr.currentText(), "pack_layers": self.pack_layers.currentText(), 
+            "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
+            "koi_paths": getattr(self, "koi_paths", {}) or {}
+        }
+        try:
+            with open(self.config_file, 'w', encoding='utf-8') as f: json.dump(config, f, ensure_ascii=False, indent=4)
+        except Exception as e:
+            self.log(f"⚠️ 保存配置文件失败: {e}")
+
+    def ensure_output_dirs(self, verbose=False):
+        targets = [
+            (self.out_line.text().strip(), "解包输出目录"),
+            (self.out_pack_line.text().strip(), "伪装输出目录"),
+        ]
+        for path_text, label in targets:
+            if not path_text:
+                continue
+            try:
+                target = Path(path_text)
+                existed_before = target.exists()
+                target.mkdir(parents=True, exist_ok=True)
+                if verbose and not existed_before:
+                    self.log(f"[设置] 已创建{label}：{target}")
+            except Exception as e:
+                self.log(f"[错误] 创建{label}失败：{path_text} | {e}")
+
+    def queue_paths(self, list_widget, want_dir=False):
+        paths = []
+        for i in range(list_widget.count()):
+            item = list_widget.item(i)
+            data = item.data(Qt.UserRole) if item else ""
+            if data == getattr(list_widget, "PLACEHOLDER_MARK", "__queue_placeholder__"):
+                continue
+            text = str(data or item.text()).strip()
+            if not text or "⬇️" in text:
+                continue
+            path = Path(text)
+            if want_dir and path.is_dir():
+                paths.append(path)
+            elif not want_dir and path.is_file():
+                paths.append(path)
+        return paths
+
+    def clear_unpack_queue(self):
+        removed_count = len(self.queue_paths(self.list_widget_unpack, want_dir=False))
+        self.list_widget_unpack.clear_queue()
+        self.update_unpack_space_preview()
+        self.log(f"[操作] 已清空解包队列，移除 {removed_count} 个项目。")
+        self.reset_unpack_button_feedback()
+
+    def clear_pack_queue(self):
+        removed_count = len(self.queue_paths(self.list_widget_pack, want_dir=True))
+        self.list_widget_pack.clear_queue()
+        self.update_pack_space_preview()
+        self.log(f"[操作] 已清空伪装队列，移除 {removed_count} 个项目。")
+        self.reset_pack_button_feedback()
+
+    def apply_space_label_style(self, label, state="idle"):
+        colors = {
+            "idle": ("#aab2bf", "#3c4458", "#2b2d3a"),
+            "ok": ("#50fa7b", "#3d6f4e", "#25343a"),
+            "warn": ("#f1fa8c", "#caa94a", "#3b3426"),
+        }
+        fg, border, bg = colors.get(state, colors["idle"])
+        radius = self.scaled_px(8) if hasattr(self, "scaled_px") else 8
+        pad_y = self.scaled_px(9) if hasattr(self, "scaled_px") else 9
+        pad_x = self.scaled_px(10) if hasattr(self, "scaled_px") else 10
+        font_size = max(8, int(round(12 * getattr(self, "_ui_scale", 1.0) * 0.85)))
+        label.setStyleSheet(f"""
+            QLabel {{
+                background-color: {bg};
+                border: 1px solid {border};
+                border-radius: {radius}px;
+                padding: {pad_y}px {pad_x}px;
+                color: {fg};
+                font-family: 'Microsoft YaHei';
+                font-size: {font_size}px;
+            }}
+        """)
+
+    def build_space_estimate(self, mode):
+        if mode == "unpack":
+            items = self.queue_paths(self.list_widget_unpack, want_dir=False)
+            total_size = sum(safe_file_size(p) for p in items)
+            multiplier = UNPACK_SPACE_MULTIPLIER
+            estimated = total_size * multiplier
+            temp_path = Path(os.getcwd()) / "decrypted_files"
+            output_path = Path(self.out_line.text().strip() or self.default_unpack_dir)
+            title = "解包时空间预估"
+            source_label = "待解包文件"
+            estimate_formula = f"源文件 × {multiplier}"
+        else:
+            items = self.queue_paths(self.list_widget_pack, want_dir=True)
+            total_size = sum(folder_size(p) for p in items)
+            layers = parse_pack_layers(self.pack_layers.currentText()) if hasattr(self, 'pack_layers') else 1
+            multiplier = PACK_SPACE_BASE_MULTIPLIER + layers
+            estimated = total_size * multiplier
+            temp_path = Path(os.getcwd()) / "packed_temp"
+            output_path = Path(self.out_pack_line.text().strip() or self.default_pack_dir)
+            title = "伪装时空间预估"
+            source_label = "待伪装文件夹"
+            estimate_formula = f"文件夹 × {multiplier}（基础 {PACK_SPACE_BASE_MULTIPLIER} + 伪装 {layers} 层）"
+
+        temp_free = disk_free_bytes(temp_path)
+        output_free = disk_free_bytes(output_path)
+        same_disk = disk_key(temp_path) == disk_key(output_path)
+        problems = []
+        if items and estimated > 0:
+            if temp_free is not None and temp_free < estimated:
+                problems.append("临时目录所在磁盘空间可能不足")
+            if (not same_disk) and output_free is not None and output_free < estimated:
+                problems.append("输出目录所在磁盘空间可能不足")
+            if same_disk and temp_free is not None and temp_free < estimated:
+                problems = ["临时目录与输出目录位于同一磁盘，剩余空间可能不足"]
+
+        ok = len(problems) == 0
+        has_items = len(items) > 0
+        status = "空间充足" if has_items and ok else ("空间可能不足" if has_items else "等待添加任务")
+        return {
+            "mode": mode,
+            "title": title,
+            "items": items,
+            "source_label": source_label,
+            "source_total": total_size,
+            "estimated": estimated,
+            "estimate_formula": estimate_formula,
+            "temp_path": temp_path,
+            "output_path": output_path,
+            "temp_free": temp_free,
+            "output_free": output_free,
+            "same_disk": same_disk,
+            "problems": problems,
+            "ok": ok,
+            "has_items": has_items,
+            "status": status,
+        }
+
+    def format_space_preview(self, estimate):
+        if not estimate["has_items"]:
+            return "📊 解包时空间预估：等待添加文件" if estimate["mode"] == "unpack" else "📊 伪装时空间预估：等待添加文件夹"
+        temp_free = format_bytes(estimate["temp_free"]) if estimate["temp_free"] is not None else "无法读取"
+        output_free = format_bytes(estimate["output_free"]) if estimate["output_free"] is not None else "无法读取"
+        same_note = "同盘" if estimate["same_disk"] else "异盘"
+        status_icon = "✅" if estimate["ok"] else "⚠️"
+        return (
+            f"📊 {estimate['title']}：{estimate['source_label']} {format_bytes(estimate['source_total'])}  |  "
+            f"{'解包时' if estimate['mode'] == 'unpack' else '伪装时'}预计占用约 {format_bytes(estimate['estimated'])}  |  "
+            f"临时盘剩余 {temp_free}  |  输出盘剩余 {output_free}（{same_note}）  |  "
+            f"{status_icon} {estimate['status']}"
+        )
+
+    def update_unpack_space_preview(self):
+        if not hasattr(self, 'unpack_space_label'):
+            return
+        estimate = self.build_space_estimate("unpack")
+        self.unpack_space_label.setText(self.format_space_preview(estimate))
+        self.apply_space_label_style(self.unpack_space_label, "ok" if estimate["has_items"] and estimate["ok"] else ("warn" if estimate["has_items"] else "idle"))
+
+    def update_pack_space_preview(self):
+        if not hasattr(self, 'pack_space_label'):
+            return
+        estimate = self.build_space_estimate("pack")
+        self.pack_space_label.setText(self.format_space_preview(estimate))
+        self.apply_space_label_style(self.pack_space_label, "ok" if estimate["has_items"] and estimate["ok"] else ("warn" if estimate["has_items"] else "idle"))
+
+    def update_space_previews(self):
+        self.update_unpack_space_preview()
+        self.update_pack_space_preview()
+
+    def log_space_estimate(self, estimate):
+        if not estimate["has_items"]:
+            return
+        temp_free = format_bytes(estimate["temp_free"]) if estimate["temp_free"] is not None else "无法读取"
+        output_free = format_bytes(estimate["output_free"]) if estimate["output_free"] is not None else "无法读取"
+        self.log(
+            f"📊 {estimate['title']}：\n"
+            f"  {estimate['source_label']}总大小：{format_bytes(estimate['source_total'])}\n"
+            f"  {'解包时' if estimate['mode'] == 'unpack' else '伪装时'}预计占用：约 {format_bytes(estimate['estimated'])}（{estimate['estimate_formula']}）\n"
+            f"  临时目录所在磁盘剩余：{temp_free}\n"
+            f"  输出目录所在磁盘剩余：{output_free}\n"
+            f"  磁盘位置：{'临时目录与输出目录同盘' if estimate['same_disk'] else '临时目录与输出目录异盘'}\n"
+            f"  状态：{estimate['status']}"
+        )
+
+    def confirm_space_if_needed(self, estimate):
+        self.log_space_estimate(estimate)
+        if estimate["ok"] or not estimate["has_items"]:
+            return True
+        problem_text = "\n".join(f"• {p}" for p in estimate["problems"])
+        msg = (
+            f"{estimate['title']}\n\n"
+            f"{estimate['source_label']}总大小：{format_bytes(estimate['source_total'])}\n"
+            f"{'解包时' if estimate['mode'] == 'unpack' else '伪装时'}预计占用：约 {format_bytes(estimate['estimated'])}\n"
+            f"临时目录所在磁盘剩余：{format_bytes(estimate['temp_free']) if estimate['temp_free'] is not None else '无法读取'}\n"
+            f"输出目录所在磁盘剩余：{format_bytes(estimate['output_free']) if estimate['output_free'] is not None else '无法读取'}\n\n"
+            f"⚠️ {problem_text}\n\n"
+            "空间不足可能导致任务中途失败。是否仍然继续？"
+        )
+        reply = QMessageBox.warning(
+            self,
+            "空间可能不足",
+            msg,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        return reply == QMessageBox.StandardButton.Yes
+
+    def set_button_visual_state(self, button, state="default"):
+        if hasattr(button, "setVisualState"):
+            button.setVisualState(state)
+        else:
+            button.setProperty("visualState", state)
+            button.style().unpolish(button)
+            button.style().polish(button)
+            button.update()
+
+    def set_action_button_feedback(self, button, message, state="default", icon=None, restore_ms=None, restore_text="", restore_icon=None):
+        """在主操作按钮上显示最近任务状态。"""
+        if not button:
+            return
+        button.setEnabled(True)
+        button.setText(str(message or ""))
+        button.setIcon(icon if icon is not None else QIcon())
+        self.set_button_visual_state(button, state)
+        if restore_ms and restore_text:
+            expected_message = str(message or "")
+            def restore_if_unchanged():
+                if button.text() == expected_message:
+                    button.setText(restore_text)
+                    button.setIcon(restore_icon if restore_icon is not None else QIcon())
+                    self.set_button_visual_state(button, "default")
+            QTimer.singleShot(int(restore_ms), restore_if_unchanged)
+
+    def reset_unpack_button_feedback(self):
+        if hasattr(self, "btn_start_unpack"):
+            self.btn_start_unpack.setText("开始解包")
+            self.btn_start_unpack.setIcon(getattr(self, "unpack_start_icon", QIcon()))
+            self.set_button_visual_state(self.btn_start_unpack, "default")
+
+    def reset_pack_button_feedback(self):
+        if hasattr(self, "btn_start_pack"):
+            self.btn_start_pack.setText("开始伪装")
+            self.btn_start_pack.setIcon(getattr(self, "pack_start_icon", QIcon()))
+            self.set_button_visual_state(self.btn_start_pack, "default")
+
+    def bind_action_feedback_reset_events(self):
+        """用户修改输入后，把失败/提示态恢复成可执行默认态。"""
+        if hasattr(self, "pw_text"):
+            self.pw_text.textChanged.connect(self.reset_unpack_button_feedback)
+        if hasattr(self, "list_widget_unpack"):
+            self.list_widget_unpack.queueChanged.connect(self.reset_unpack_button_feedback)
+        for widget_name in ("pack_pwd", "pack_vol", "pack_rr", "pack_layers", "media_line", "out_pack_line"):
+            widget = getattr(self, widget_name, None)
+            if widget is None:
+                continue
+            if hasattr(widget, "textChanged"):
+                widget.textChanged.connect(self.reset_pack_button_feedback)
+            if hasattr(widget, "currentTextChanged"):
+                widget.currentTextChanged.connect(self.reset_pack_button_feedback)
+        if hasattr(self, "list_widget_pack"):
+            self.list_widget_pack.queueChanged.connect(self.reset_pack_button_feedback)
+        if hasattr(self, "out_line"):
+            self.out_line.textChanged.connect(self.reset_unpack_button_feedback)
+
+    def apply_worker_result_to_button(self, mode, worker):
+        status = getattr(worker, "result_status", "failed") or "failed"
+        message = getattr(worker, "result_message", "") or ("解包失败：请查看日志" if mode == "unpack" else "伪装失败：请查看日志")
+        if mode == "unpack":
+            button = self.btn_start_unpack
+            default_text = "开始解包"
+            default_icon = self.unpack_start_icon
+        else:
+            button = self.btn_start_pack
+            default_text = "开始伪装"
+            default_icon = self.pack_start_icon
+
+        if status == "success":
+            self.set_action_button_feedback(button, message, "success", QIcon(), 3000, default_text, default_icon)
+        elif status == "partial":
+            self.set_action_button_feedback(button, message, "partial", QIcon())
+        else:
+            self.set_action_button_feedback(button, message, "failed", QIcon())
+
+    def closeEvent(self, event): 
+        self.save_config()
+        event.accept()
+
+    def check_environment_startup(self):
+        if not self.winrar_path and not self.sz_path: 
+            MissingToolDialog(self, "致命错误：未检测到压缩软件！").exec()
+
+    def choose_dir(self, line_edit, label="目录"):
+        old_path = line_edit.text().strip()
+        d = QFileDialog.getExistingDirectory(self, "选择目录", old_path if old_path else os.getcwd())
+        if d:
+            new_path = str(Path(d))
+            if old_path and is_same_path(old_path, new_path):
+                self.log(f"[设置] {label}未变更：{new_path}")
+            else:
+                self.log(f"[设置] {label}已变更：{old_path or '未设置'} -> {new_path}")
+            line_edit.setText(new_path)
+            self.ensure_output_dirs(verbose=True)
+            self.update_space_previews()
+            self.apply_value_text_colors()
+            if "解压" in label or "解包" in label:
+                self.reset_unpack_button_feedback()
+            if "打包" in label or "伪装" in label or "素材" in label:
+                self.reset_pack_button_feedback()
+
+    def open_path_in_explorer(self, path_text, label="目录"):
+        """打开指定目录；不存在时只提示，不擅自创建非输出目录。"""
+        path_text = str(path_text or "").strip()
+        if not path_text:
+            QMessageBox.information(self, "无法打开目录", f"{label}尚未设置。")
+            self.log(f"[操作] 打开{label}失败：目录尚未设置。")
+            return
+        target = Path(path_text)
+        if not target.exists():
+            QMessageBox.warning(self, "无法打开目录", f"{label}不存在：\n{target}")
+            self.log(f"[操作] 打开{label}失败：目录不存在：{target}")
+            return
+        if not target.is_dir():
+            QMessageBox.warning(self, "无法打开目录", f"{label}不是文件夹：\n{target}")
+            self.log(f"[操作] 打开{label}失败：目标不是文件夹：{target}")
+            return
+        ok = QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        if ok:
+            self.log(f"[操作] 已打开{label}：{target}")
+        else:
+            QMessageBox.warning(self, "无法打开目录", f"系统未能打开{label}：\n{target}")
+            self.log(f"[操作] 打开{label}失败：系统拒绝打开：{target}")
+
+    def open_dir_from_line(self, line_edit, label="目录"):
+        """打开路径输入框对应的目录。
+
+        输出目录如果不存在，会先尝试创建；素材池等普通目录不存在时，只提示不创建。
+        """
+        path_text = line_edit.text().strip() if line_edit else ""
+        if not path_text:
+            QMessageBox.information(self, "无法打开目录", f"{label}尚未设置。")
+            self.log(f"[操作] 打开{label}失败：目录尚未设置。")
+            return
+
+        target = Path(path_text)
+        if not target.exists():
+            if "输出目录" in label:
+                try:
+                    target.mkdir(parents=True, exist_ok=True)
+                    self.log(f"[操作] {label}不存在，已创建：{target}")
+                except Exception as e:
+                    QMessageBox.warning(self, "无法打开目录", f"{label}不存在，且创建失败：\n{target}\n\n{e}")
+                    self.log(f"[操作] 打开{label}失败：目录不存在且创建失败：{target} | {e}")
+                    return
+            else:
+                QMessageBox.warning(self, "无法打开目录", f"{label}不存在：\n{target}")
+                self.log(f"[操作] 打开{label}失败：目录不存在：{target}")
+                return
+
+        if not target.is_dir():
+            QMessageBox.warning(self, "无法打开目录", f"{label}不是文件夹：\n{target}")
+            self.log(f"[操作] 打开{label}失败：目标不是文件夹：{target}")
+            return
+
+        ok = QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        if ok:
+            self.log(f"[操作] 已打开{label}：{target}")
+        else:
+            QMessageBox.warning(self, "无法打开目录", f"系统未能打开{label}：\n{target}")
+            self.log(f"[操作] 打开{label}失败：系统拒绝打开：{target}")
+
+    def log(self, message): 
+        self.log_text.append(message)
+        scrollbar = self.log_text.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    def clear_log_text(self):
+        """清空运行日志页内容。"""
+        if hasattr(self, "log_text") and self.log_text is not None:
+            self.log_text.clear()
+
+    def start_unpacking(self):
+        if hasattr(self, 'unpack_worker') and self.unpack_worker.isRunning():
+            return
+        if not self.winrar_path:
+            self.set_action_button_feedback(self.btn_start_unpack, "未检测到 WinRAR", "blocked", QIcon(), 3000, "开始解包", self.unpack_start_icon)
+            MissingToolDialog(self, "未检测到 WinRAR.exe！").exec()
+            return
+        q = [str(p) for p in self.queue_paths(self.list_widget_unpack, want_dir=False)]
+        if not q:
+            self.set_action_button_feedback(self.btn_start_unpack, "请先添加文件", "blocked", QIcon(), 2500, "开始解包", self.unpack_start_icon)
+            return
+        pws = [p.strip() for p in self.pw_text.toPlainText().split('\n') if p.strip()]
+        # 未输入密码时保持空列表，让 WinRAR 在遇到加密包时弹出密码输入窗口。
+        self.ensure_output_dirs()
+        estimate = self.build_space_estimate("unpack")
+        self.update_unpack_space_preview()
+        if not self.confirm_space_if_needed(estimate):
+            self.set_action_button_feedback(self.btn_start_unpack, "已取消解包任务", "blocked", QIcon(), 2500, "开始解包", self.unpack_start_icon)
+            return
+        # 运行时隐藏 package-open 图标，只保留文字与沙漏动画，避免按钮视觉拥挤。
+        self.set_button_visual_state(self.btn_start_unpack, "default")
+        self.btn_start_unpack.setIcon(QIcon())
+        self.btn_start_unpack.setEnabled(False)
+        self.active_btn = self.btn_start_unpack
+        self.anim_base_text = "正在自动解包中，请稍候"
+        self.anim_frame = 0
+        self.anim_timer.start(500)
+        self.unpack_worker = UnpackWorker(
+            self.winrar_path,
+            q,
+            self.out_line.text(),
+            pws,
+            self.cb_delete.isChecked(),
+            self.cb_keep.isChecked(),
+            self.sz_path,
+            self.tool_environment_warnings,
+        )
+        self.unpack_worker.log_msg.connect(self.log)
+        self.unpack_worker.finished_job.connect(self.on_unpack_finished)
+        self.unpack_worker.start()
+
+    def on_unpack_finished(self):
+        self.anim_timer.stop()
+        self.active_btn = None
+        self.btn_start_unpack.setEnabled(True)
+        self.apply_worker_result_to_button("unpack", self.unpack_worker)
+
+    def start_packing(self):
+        if hasattr(self, 'pack_worker') and self.pack_worker.isRunning():
+            return
+        if not self.sz_path:
+            self.set_action_button_feedback(self.btn_start_pack, "未检测到 7-Zip", "blocked", QIcon(), 3000, "开始伪装", self.pack_start_icon)
+            MissingToolDialog(self, "未检测到 7-Zip！").exec()
+            return
+        if "无" not in self.pack_rr.currentText() and not self.winrar_path:
+            self.set_action_button_feedback(self.btn_start_pack, "未检测到 WinRAR", "blocked", QIcon(), 3000, "开始伪装", self.pack_start_icon)
+            MissingToolDialog(self, "防损记录需 WinRAR 支持！").exec()
+            return
+        q = [str(p) for p in self.queue_paths(self.list_widget_pack, want_dir=True)]
+        if not q:
+            self.set_action_button_feedback(self.btn_start_pack, "请先添加待伪装文件夹", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+            return
+        if not self.media_line.text():
+            self.set_action_button_feedback(self.btn_start_pack, "请选择素材池", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+            return
+        self.ensure_output_dirs()
+        estimate = self.build_space_estimate("pack")
+        self.update_pack_space_preview()
+        if not self.confirm_space_if_needed(estimate):
+            self.set_action_button_feedback(self.btn_start_pack, "已取消伪装任务", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+            return
+        # 运行时隐藏 package-closed 图标，只保留文字与沙漏动画，避免按钮视觉拥挤。
+        self.set_button_visual_state(self.btn_start_pack, "default")
+        self.btn_start_pack.setIcon(QIcon())
+        self.btn_start_pack.setEnabled(False)
+        self.active_btn = self.btn_start_pack
+        self.anim_base_text = "正在伪装打包中，请稍候"
+        self.anim_frame = 0
+        self.anim_timer.start(500)
+        self.pack_worker = PackWorker(
+            self.sz_path,
+            self.winrar_path,
+            q,
+            self.out_pack_line.text(),
+            self.media_line.text(),
+            self.pack_pwd.text().strip(),
+            self.pack_vol.currentText(),
+            self.pack_rr.currentText(),
+            self.pack_layers.currentText(),
+            self.tool_environment_warnings,
+        )
+        self.pack_worker.log_msg.connect(self.log)
+        self.pack_worker.finished_job.connect(self.on_pack_finished)
+        self.pack_worker.start()
+
+    def on_pack_finished(self): 
+        self.anim_timer.stop()
+        self.active_btn = None
+        self.btn_start_pack.setEnabled(True)
+        self.apply_worker_result_to_button("pack", self.pack_worker)

@@ -1,0 +1,30 @@
+{
+  "passwords": [],
+  "out_unpack": "",
+  "delete_source": false,
+  "keep_temp": false,
+  "pack_pwd": "",
+  "pack_vol": "4G",
+  "pack_rr": "5%",
+  "pack_layers": "1",
+  "media_pool": "",
+  "out_pack": "",
+  "koi_paths": {
+    "kk_root": "",
+    "kk_mods": "",
+    "kk_bepinex": "",
+    "kk_female": "",
+    "kk_male": "",
+    "kk_coordinate": "",
+    "kk_scene": "",
+    "kks_root": "",
+    "kks_mods": "",
+    "kks_bepinex": "",
+    "kks_female": "",
+    "kks_male": "",
+    "kks_coordinate": "",
+    "kks_scene": "",
+    "g_pack_baseline_json": "",
+    "mod_repository": ""
+  }
+}

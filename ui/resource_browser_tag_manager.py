@@ -1,0 +1,1071 @@
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QPoint, QModelIndex, Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_image_utils import _detail_info_html, _path_key
+from ui.resource_browser_models import _TREE_COUNT_ROLE
+from ui.resource_browser_scroll import ResourceFloatingScrollArea
+
+
+_GBK_INITIAL_RANGES: tuple[tuple[int, str], ...] = (
+    (0xB0A1, "A"),
+    (0xB0C5, "B"),
+    (0xB2C1, "C"),
+    (0xB4EE, "D"),
+    (0xB6EA, "E"),
+    (0xB7A2, "F"),
+    (0xB8C1, "G"),
+    (0xB9FE, "H"),
+    (0xBBF7, "J"),
+    (0xBFA6, "K"),
+    (0xC0AC, "L"),
+    (0xC2E8, "M"),
+    (0xC4C3, "N"),
+    (0xC5B6, "O"),
+    (0xC5BE, "P"),
+    (0xC6DA, "Q"),
+    (0xC8BB, "R"),
+    (0xC8F6, "S"),
+    (0xCBFA, "T"),
+    (0xCDDA, "W"),
+    (0xCEF4, "X"),
+    (0xD1B9, "Y"),
+    (0xD4D1, "Z"),
+)
+
+
+class _TagManagerTagButton(QPushButton):
+    doubleClicked = Signal(str)
+
+    def __init__(self, tag: str, text: str, parent=None):
+        super().__init__(text, parent)
+        self._tag = tag
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.doubleClicked.emit(self._tag)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
+class ResourceBrowserTagManagerMixin:
+
+    def _set_tag_management_visible(self, visible: bool) -> None:
+        self.scroll.setVisible(not visible)
+        self.tag_manager_panel.setVisible(visible)
+
+    def _show_tag_management(self) -> None:
+        self._tag_entry_filter = None
+        self._set_tag_management_visible(True)
+        tags = self._all_tags()
+        counts = self._tag_counts()
+        self._ensure_builtin_tag_groups()
+        groups = self._normalized_tag_groups()
+        total_count, tagged_count = self._tag_management_resource_counts()
+        mode = self._tag_manager_mode()
+        self.library_label.setText(f"\u6807\u7b7e\u7ba1\u7406 ({len(tags)})")
+        self._sync_tag_management_sidebar_count(len(tags))
+        self.count_label.setVisible(False)
+        self._clear_layout(self.tag_manager_layout)
+        self.tag_manager_layout.setContentsMargins(0, 0, 0, 0)
+        self.tag_manager_layout.setSpacing(0)
+        self._tag_manager_selected_tag = self._tag_manager_current_tag(tags)
+
+        host = QWidget()
+        host.setObjectName("ResourceBrowserTagManagerHost")
+        host_layout = QHBoxLayout(host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+        host_layout.setSpacing(0)
+        self.tag_manager_layout.addWidget(host, 1)
+
+        nav = QWidget()
+        nav.setObjectName("ResourceBrowserTagManagerNav")
+        nav.setFixedWidth(230)
+        nav_layout = QVBoxLayout(nav)
+        nav_layout.setContentsMargins(18, 18, 18, 14)
+        nav_layout.setSpacing(8)
+        nav_layout.addWidget(self._make_tag_manager_nav_row(
+            "\u5168\u90e8",
+            len(tags),
+            selected=mode == "all",
+            callback=lambda: self._set_tag_manager_mode("all"),
+        ))
+        nav_layout.addWidget(self._make_tag_manager_nav_row(
+            "\u672a\u5206\u7c7b",
+            max(0, total_count - tagged_count),
+            selected=False,
+            callback=self._show_untagged_entries,
+        ))
+        favorite_count = len([tag for tag in tags if tag in getattr(self, "_favorite_tags", set())])
+        nav_layout.addWidget(self._make_tag_manager_nav_row(
+            "\u5e38\u7528\u6807\u7b7e",
+            favorite_count,
+            selected=mode == "favorite",
+            callback=lambda: self._set_tag_manager_mode("favorite"),
+        ))
+
+        group_header = self._make_tag_manager_group_header(len(groups))
+        nav_layout.addWidget(group_header)
+        for group in groups:
+            name = str(group.get("name", "") or "").strip()
+            if not name:
+                continue
+            visible_group_tags = [
+                str(tag or "").strip()
+                for tag in list(group.get("tags") or [])
+                if str(tag or "").strip() and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
+            ]
+            nav_layout.addWidget(self._make_tag_manager_group_row(
+                name,
+                len(visible_group_tags),
+                selected=mode == "group" and name == str(getattr(self, "_tag_manager_selected_group", "") or ""),
+            ))
+        nav_layout.addStretch(1)
+        host_layout.addWidget(nav)
+
+        list_panel = QWidget()
+        list_panel.setObjectName("ResourceBrowserTagManagerListPanel")
+        list_layout = QVBoxLayout(list_panel)
+        list_layout.setContentsMargins(18, 16, 18, 16)
+        list_layout.setSpacing(8)
+
+        if mode == "group":
+            self._populate_tag_group_panel(list_layout, counts)
+        else:
+            self._populate_tag_catalog_panel(list_layout, tags, counts)
+        host_layout.addWidget(list_panel, 1)
+        self._show_tag_management_detail(tags, tagged_count, total_count)
+
+    def _populate_tag_catalog_panel(self, list_layout: QVBoxLayout, tags: list[str], counts: dict[str, int]) -> None:
+        search = QLineEdit()
+        search.setObjectName("ResourceBrowserTagManagerSearch")
+        search.setPlaceholderText("\u641c\u7d22")
+        search.setClearButtonEnabled(True)
+        search_text = str(getattr(self, "_tag_manager_search_text", "") or "")
+        search.setText(search_text)
+        search.setCursorPosition(len(search_text))
+        search.textChanged.connect(self._refresh_tag_management_search)
+        list_layout.addWidget(search)
+        if search_text:
+            search.setFocus()
+
+        tag_scroll = ResourceFloatingScrollArea()
+        tag_scroll.setObjectName("ResourceBrowserTagManagerListScroll")
+        tag_scroll.setWidgetResizable(True)
+        tag_list = QWidget()
+        tag_list.setObjectName("ResourceBrowserTagManagerList")
+        tag_list_layout = QVBoxLayout(tag_list)
+        tag_list_layout.setContentsMargins(0, 0, 0, 0)
+        tag_list_layout.setSpacing(10)
+
+        filtered_tags = self._tag_manager_filtered_tags(tags, search_text)
+        self._tag_manager_selected_tag = self._tag_manager_current_tag(filtered_tags)
+        if not filtered_tags:
+            empty = QLabel("\u8fd8\u6ca1\u6709\u6807\u7b7e\u3002\u9009\u4e2d\u8d44\u6e90\u540e\uff0c\u5728\u8be6\u60c5\u6807\u7b7e\u533a\u57df\u6dfb\u52a0\u6807\u7b7e\u3002")
+            empty.setObjectName("ResourceBrowserTagManagerHint")
+            empty.setWordWrap(True)
+            tag_list_layout.addWidget(empty)
+        else:
+            grouped_tags: dict[str, list[str]] = {}
+            for tag in filtered_tags:
+                grouped_tags.setdefault(self._tag_group_label(tag), []).append(tag)
+            for group, group_tags in grouped_tags.items():
+                group_label = QLabel(f"{group} ({len(group_tags)})")
+                group_label.setObjectName("ResourceBrowserTagManagerGroup")
+                tag_list_layout.addWidget(group_label)
+                tag_list_layout.addWidget(self._make_tag_grid(group_tags, counts))
+        tag_list_layout.addStretch(1)
+        tag_scroll.setWidget(tag_list)
+        list_layout.addWidget(tag_scroll, 1)
+
+    def _populate_tag_group_panel(self, list_layout: QVBoxLayout, counts: dict[str, int]) -> None:
+        group = self._current_tag_group()
+        if group is None:
+            self._set_tag_manager_mode("all")
+            return
+        name = str(group.get("name", "") or "").strip()
+        group_tags = [
+            str(tag or "").strip()
+            for tag in list(group.get("tags") or [])
+            if str(tag or "").strip() and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
+        ]
+        header = QWidget()
+        header.setObjectName("ResourceBrowserTagGroupHeader")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(8)
+        title = QLabel(f"{name} ({len(group_tags)})")
+        title.setObjectName("ResourceBrowserTagGroupTitle")
+        header_layout.addWidget(title)
+        add_button = QPushButton("+")
+        add_button.setObjectName("ResourceBrowserTagManagerAddButton")
+        add_button.setFixedSize(26, 26)
+        add_button.setToolTip("\u6dfb\u52a0\u6807\u7b7e")
+        add_button.clicked.connect(
+            lambda _checked=False, value=name, anchor=add_button: self._show_tag_group_tag_picker(value, anchor)
+        )
+        header_layout.addWidget(add_button)
+        header_layout.addStretch(1)
+        list_layout.addWidget(header)
+
+        description = QPushButton(str(group.get("description", "") or "\u6dfb\u52a0\u63cf\u8ff0..."))
+        description.setObjectName("ResourceBrowserTagGroupDescription")
+        description.setCursor(Qt.CursorShape.PointingHandCursor)
+        description.clicked.connect(lambda _checked=False, value=name: self._edit_tag_group_description(value))
+        list_layout.addWidget(description)
+
+        separator = QFrame()
+        separator.setObjectName("ResourceBrowserTagGroupSeparator")
+        separator.setFrameShape(QFrame.Shape.HLine)
+        list_layout.addWidget(separator)
+
+        tag_scroll = ResourceFloatingScrollArea()
+        tag_scroll.setObjectName("ResourceBrowserTagManagerListScroll")
+        tag_scroll.setWidgetResizable(True)
+        tag_list = QWidget()
+        tag_list.setObjectName("ResourceBrowserTagManagerList")
+        tag_list_layout = QVBoxLayout(tag_list)
+        tag_list_layout.setContentsMargins(0, 0, 0, 0)
+        tag_list_layout.setSpacing(10)
+        if group_tags:
+            tag_list_layout.addWidget(self._make_tag_grid(group_tags, counts, group_name=name))
+        else:
+            empty = QLabel("\u8fd8\u6ca1\u6709\u7fa4\u7ec4\u6807\u7b7e\u3002\u70b9\u51fb\u4e0a\u65b9 + \u6dfb\u52a0\u3002")
+            empty.setObjectName("ResourceBrowserTagManagerHint")
+            tag_list_layout.addWidget(empty)
+        tag_list_layout.addStretch(1)
+        tag_scroll.setWidget(tag_list)
+        list_layout.addWidget(tag_scroll, 1)
+
+    def _make_tag_grid(self, tags: list[str], counts: dict[str, int], *, group_name: str = "") -> QWidget:
+        group_host = QWidget()
+        group_host.setObjectName("ResourceBrowserTagManagerGroupGrid")
+        group_layout = QGridLayout(group_host)
+        group_layout.setContentsMargins(0, 0, 0, 0)
+        group_layout.setHorizontalSpacing(8)
+        group_layout.setVerticalSpacing(8)
+        for column in range(3):
+            group_layout.setColumnStretch(column, 1)
+        for index, tag in enumerate(tags):
+            row = index // 3
+            column = index % 3
+            group_layout.addWidget(
+                self._make_tag_manager_tag_row(
+                    tag,
+                    counts.get(tag, 0),
+                    selected=tag == self._tag_manager_selected_tag,
+                    favorite=tag in getattr(self, "_favorite_tags", set()),
+                    group_name=group_name,
+                ),
+                row,
+                column,
+                Qt.AlignmentFlag.AlignLeft,
+            )
+        return group_host
+
+    def _tag_manager_current_tag(self, tags: list[str]) -> str:
+        current = str(getattr(self, "_tag_manager_selected_tag", "") or "")
+        if current in tags:
+            return current
+        return tags[0] if tags else ""
+
+    def _tag_manager_mode(self) -> str:
+        mode = str(getattr(self, "_tag_manager_current_mode", "all") or "all")
+        return mode if mode in {"all", "favorite", "group"} else "all"
+
+    def _set_tag_manager_mode(self, mode: str) -> None:
+        self._tag_manager_current_mode = mode if mode in {"all", "favorite", "group"} else "all"
+        if self._tag_manager_current_mode != "group":
+            self._tag_manager_selected_group = ""
+        self._show_tag_management()
+
+    def _refresh_tag_management_search(self, text: str) -> None:
+        self._tag_manager_search_text = str(text or "")
+        self._show_tag_management()
+
+    def _tag_manager_filtered_tags(self, tags: list[str], query: str) -> list[str]:
+        query = str(query or "").strip().lower()
+        favorites = getattr(self, "_favorite_tags", set())
+        mode = self._tag_manager_mode()
+        out = [
+            tag
+            for tag in tags
+            if (mode != "favorite" or tag in favorites)
+            and (not query or query in tag.lower())
+        ]
+        return sorted(out, key=lambda tag: (self._tag_group_label(tag), tag.lower()))
+
+    def _tag_group_label(self, tag: str) -> str:
+        text = str(tag or "").strip()
+        if not text:
+            return "#"
+        first = text[:1]
+        if first.isascii() and first.isalpha():
+            return first.upper()
+        try:
+            encoded = first.encode("gbk")
+        except Exception:
+            return "#"
+        if len(encoded) < 2:
+            return "#"
+        code = encoded[0] * 256 + encoded[1]
+        if code < _GBK_INITIAL_RANGES[0][0]:
+            return "#"
+        previous = "#"
+        for boundary, initial in _GBK_INITIAL_RANGES:
+            if code < boundary:
+                return previous
+            previous = initial
+        return previous
+
+    def _activate_tag_entry_filter(self, kind: str, value: object = "") -> None:
+        self._tag_entry_filter = (kind, value)
+        try:
+            self.category_tree.setCurrentIndex(QModelIndex())
+        except Exception:
+            pass
+        self._apply_filters()
+        if self.filtered_entries:
+            self._select_entry(self.filtered_entries[0])
+            self._scroll_to_entry(self.filtered_entries[0])
+        else:
+            self._show_empty_detail()
+
+    def _show_entries_for_tag(self, tag: str) -> None:
+        tag = str(tag or "").strip()
+        if not tag:
+            return
+        self._tag_manager_pending_single_click = ""
+        self._tag_manager_selected_tag = tag
+        self._activate_tag_entry_filter("tag", tag)
+
+    def _show_untagged_entries(self) -> None:
+        self._activate_tag_entry_filter("untagged", "")
+
+    def _sync_tag_management_sidebar_count(self, count: int) -> None:
+        finder = getattr(self, "_find_tree_item", None)
+        if not callable(finder):
+            return
+        try:
+            item = finder(("tags", "manage"))
+            if item is not None:
+                item.setData(int(count), _TREE_COUNT_ROLE)
+        except Exception:
+            pass
+
+    def _tag_management_resource_counts(self) -> tuple[int, int]:
+        if getattr(self, "_index_mode", False) and getattr(self, "_index_cache_conn", None) is not None:
+            roots_getter = getattr(self, "_index_query_roots", None)
+            roots = roots_getter() if callable(roots_getter) else []
+            if roots:
+                try:
+                    total = rb_cache.count_resource_index(self._index_cache_conn, roots=roots)
+                    tagged = rb_cache.resource_index_tagged_count(self._index_cache_conn, roots=roots, source="manual")
+                    return int(total), int(tagged)
+                except Exception:
+                    pass
+        tagged = sum(1 for entry in self.entries if self._entry_manual_tags(entry))
+        return len(self.entries), tagged
+
+    def _ensure_builtin_tag_groups(self) -> None:
+        personality_tags = self._personality_tags()
+        if not personality_tags:
+            return
+        groups = self._normalized_tag_groups()
+        target_index = -1
+        for index, group in enumerate(groups):
+            if str(group.get("name", "") or "").strip() == "\u6027\u683c":
+                target_index = index
+                break
+        if target_index < 0:
+            groups.append({"name": "\u6027\u683c", "description": "", "tags": personality_tags})
+            self._tag_groups = groups
+            self._save_tag_metadata()
+            return
+        current_tags = [
+            str(tag or "").strip()
+            for tag in list(groups[target_index].get("tags") or [])
+            if str(tag or "").strip()
+        ]
+        changed = False
+        for tag in personality_tags:
+            if tag not in current_tags:
+                current_tags.append(tag)
+                changed = True
+        if changed:
+            groups[target_index]["tags"] = current_tags
+            self._tag_groups = groups
+            self._save_tag_metadata()
+
+    def _personality_tags(self) -> list[str]:
+        excluded = {"KK", "KKS", "\u89d2\u8272\u5361", "\u670d\u88c5\u5361", "\u573a\u666f\u5361"}
+        index_counts = self._index_tag_counts(file_type="character", source="auto")
+        if index_counts:
+            return [
+                tag for tag, _count in sorted(index_counts.items(), key=lambda item: (-item[1], item[0].lower()))
+                if tag and tag not in excluded
+            ]
+        tags: set[str] = set()
+        for entry in list(getattr(self, "entries", []) or []):
+            if str(getattr(entry, "file_type", "") or "").strip().lower() != "character":
+                continue
+            for tag in self._entry_auto_tags(entry):
+                text = str(tag or "").strip()
+                if text and text not in excluded:
+                    tags.add(text)
+        counts = self._tag_counts()
+        return sorted(tags, key=lambda tag: (-counts.get(tag, 0), tag.lower()))
+
+    def _builtin_auto_tags(self) -> set[str]:
+        return {"KK", "KKS", "\u89d2\u8272\u5361", "\u670d\u88c5\u5361", "\u573a\u666f\u5361", *self._personality_tags()}
+
+    def _tag_can_delete(self, tag: str) -> bool:
+        tag = str(tag or "").strip()
+        if not tag:
+            return False
+        return self._tag_has_manual_usage(tag)
+
+    def _current_tag_group(self) -> dict[str, object] | None:
+        selected = str(getattr(self, "_tag_manager_selected_group", "") or "").strip()
+        groups = self._normalized_tag_groups()
+        if selected:
+            for group in groups:
+                if str(group.get("name", "") or "").strip() == selected:
+                    return group
+        if groups:
+            self._tag_manager_selected_group = str(groups[0].get("name", "") or "").strip()
+            return groups[0]
+        return None
+
+    def _find_tag_group(self, name: str) -> dict[str, object] | None:
+        index = self._tag_group_index(name)
+        if index >= 0:
+            return self._tag_groups[index]
+        return None
+
+    def _tag_group_index(self, name: str) -> int:
+        name = str(name or "").strip()
+        if not name:
+            return -1
+        groups = self._normalized_tag_groups()
+        for index, group in enumerate(groups):
+            if str(group.get("name", "") or "").strip() == name:
+                return index
+        return -1
+
+    def _select_tag_group(self, name: str) -> None:
+        name = str(name or "").strip()
+        if self._tag_group_index(name) < 0:
+            return
+        self._tag_manager_current_mode = "group"
+        self._tag_manager_selected_group = name
+        self._show_tag_management()
+
+    def _create_tag_group(self) -> None:
+        name, ok = QInputDialog.getText(self, "\u6dfb\u52a0\u7fa4\u7ec4", "\u7fa4\u7ec4\u540d\uff1a")
+        if not ok:
+            return
+        name = str(name or "").strip()
+        if not name:
+            return
+        if self._tag_group_index(name) >= 0:
+            QMessageBox.warning(self, "\u6dfb\u52a0\u7fa4\u7ec4\u5931\u8d25", "\u8fd9\u4e2a\u7fa4\u7ec4\u5df2\u7ecf\u5b58\u5728\u3002")
+            return
+        groups = self._normalized_tag_groups()
+        groups.append({"name": name, "description": "", "tags": []})
+        self._tag_groups = groups
+        self._save_tag_metadata()
+        self._select_tag_group(name)
+
+    def _rename_tag_group(self, name: str) -> None:
+        groups = self._normalized_tag_groups()
+        index = self._tag_group_index(name)
+        if index < 0:
+            return
+        new_name, ok = QInputDialog.getText(self, "\u91cd\u547d\u540d\u7fa4\u7ec4", "\u65b0\u7fa4\u7ec4\u540d\uff1a", text=name)
+        if not ok:
+            return
+        new_name = str(new_name or "").strip()
+        if not new_name or new_name == name:
+            return
+        if any(
+            str(group.get("name", "") or "").strip() == new_name
+            for other_index, group in enumerate(groups)
+            if other_index != index
+        ):
+            QMessageBox.warning(self, "\u91cd\u547d\u540d\u7fa4\u7ec4\u5931\u8d25", "\u8fd9\u4e2a\u7fa4\u7ec4\u5df2\u7ecf\u5b58\u5728\u3002")
+            return
+        groups[index]["name"] = new_name
+        self._tag_groups = groups
+        self._tag_manager_selected_group = new_name
+        self._save_tag_metadata()
+        self._show_tag_management()
+
+    def _delete_tag_group(self, name: str) -> None:
+        group = self._find_tag_group(name)
+        if group is None:
+            return
+        reply = QMessageBox.question(
+            self,
+            "\u5220\u9664\u7fa4\u7ec4",
+            f"\u5220\u9664\u6807\u7b7e\u7fa4\u7ec4\u201c{name}\u201d\uff1f\u6807\u7b7e\u672c\u8eab\u4e0d\u4f1a\u88ab\u5220\u9664\u3002",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._tag_groups = [
+            value for value in self._normalized_tag_groups()
+            if str(value.get("name", "") or "").strip() != name
+        ]
+        self._tag_manager_selected_group = ""
+        self._save_tag_metadata()
+        self._show_tag_management()
+
+    def _edit_tag_group_description(self, name: str) -> None:
+        group = self._find_tag_group(name)
+        if group is None:
+            return
+        text, ok = QInputDialog.getText(
+            self,
+            "\u7fa4\u7ec4\u63cf\u8ff0",
+            "\u63cf\u8ff0\uff1a",
+            text=str(group.get("description", "") or ""),
+        )
+        if not ok:
+            return
+        group["description"] = str(text or "").strip()
+        self._save_tag_metadata()
+        self._show_tag_management()
+
+    def _show_tag_group_tag_picker(self, name: str, anchor: QWidget) -> None:
+        name = str(name or "").strip()
+        if self._find_tag_group(name) is None:
+            return
+        popup = getattr(self, "tag_group_picker_popup", None)
+        if popup is None:
+            popup = QFrame(self)
+            popup.setObjectName("ResourceBrowserTagGroupPickerPopup")
+            popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            popup.destroyed.connect(lambda *_: self._forget_tag_group_tag_picker())
+            popup_layout = QVBoxLayout(popup)
+            popup_layout.setContentsMargins(10, 10, 10, 8)
+            popup_layout.setSpacing(8)
+
+            search = QLineEdit()
+            search.setObjectName("ResourceBrowserTagGroupPickerSearch")
+            search.setPlaceholderText("\u641c\u7d22...")
+            search.setClearButtonEnabled(True)
+            search.textChanged.connect(lambda *_: self._refresh_tag_group_tag_picker())
+            search.installEventFilter(self)
+            popup_layout.addWidget(search)
+
+            scroll = ResourceFloatingScrollArea()
+            scroll.setObjectName("ResourceBrowserTagGroupPickerScroll")
+            scroll.setWidgetResizable(True)
+            list_host = QWidget()
+            list_host.setObjectName("ResourceBrowserTagGroupPickerList")
+            list_layout = QVBoxLayout(list_host)
+            list_layout.setContentsMargins(0, 0, 0, 0)
+            list_layout.setSpacing(6)
+            scroll.setWidget(list_host)
+            popup_layout.addWidget(scroll, 1)
+
+            footer = QLabel("\u70b9\u51fb\u6807\u7b7e\u52a0\u5165 / \u79fb\u9664    ESC \u5173\u95ed")
+            footer.setObjectName("ResourceBrowserTagGroupPickerFooter")
+            popup_layout.addWidget(footer)
+
+            close_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), popup)
+            close_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            close_shortcut.activated.connect(self._close_tag_group_tag_picker)
+
+            self.tag_group_picker_popup = popup
+            self.tag_group_picker_search = search
+            self.tag_group_picker_list = list_layout
+            popup.installEventFilter(self)
+
+        self._tag_group_picker_group = name
+        self._position_tag_group_tag_picker(anchor)
+        self._refresh_tag_group_tag_picker()
+        popup.show()
+        popup.raise_()
+        if self.tag_group_picker_search is not None:
+            self.tag_group_picker_search.setFocus()
+
+    def _forget_tag_group_tag_picker(self) -> None:
+        self.tag_group_picker_popup = None
+        self.tag_group_picker_search = None
+        self.tag_group_picker_list = None
+        self._tag_group_picker_group = ""
+
+    def _close_tag_group_tag_picker(self) -> None:
+        popup = getattr(self, "tag_group_picker_popup", None)
+        if popup is not None:
+            popup.close()
+        self._forget_tag_group_tag_picker()
+
+    def _position_tag_group_tag_picker(self, anchor: QWidget) -> None:
+        popup = getattr(self, "tag_group_picker_popup", None)
+        if popup is None:
+            return
+        width = 340
+        height = min(420, max(300, self.height() - 180))
+        pos = anchor.mapTo(self, QPoint(anchor.width() + 8, 0))
+        x = pos.x()
+        y = max(76, pos.y())
+        if x + width > self.width() - 260:
+            x = max(12, anchor.mapTo(self, QPoint(0, 0)).x() - width - 8)
+        if y + height > self.height() - 20:
+            y = max(76, self.height() - height - 20)
+        popup.setGeometry(x, y, width, height)
+
+    def _refresh_tag_group_tag_picker(self) -> None:
+        layout = getattr(self, "tag_group_picker_list", None)
+        if layout is None:
+            return
+        self._clear_layout(layout)
+        group_name = str(getattr(self, "_tag_group_picker_group", "") or "").strip()
+        group = self._find_tag_group(group_name)
+        if group is None:
+            self._close_tag_group_tag_picker()
+            return
+        selected_tags = [
+            str(tag or "").strip()
+            for tag in list(group.get("tags") or [])
+            if str(tag or "").strip() and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
+        ]
+        selected_set = set(selected_tags)
+        query = ""
+        search = getattr(self, "tag_group_picker_search", None)
+        if search is not None:
+            query = search.text().strip().lower()
+        all_tags = [tag for tag in self._all_tags() if not query or query in tag.lower()]
+        selected = [tag for tag in selected_tags if tag in all_tags]
+        others = [tag for tag in all_tags if tag not in selected_set]
+        counts = self._tag_counts()
+
+        if selected:
+            self._add_tag_group_picker_section(f"{group_name} ({len(selected)})")
+            layout.addWidget(self._make_tag_group_picker_grid(group_name, selected, counts, selected=True))
+        if selected and others:
+            separator = QFrame()
+            separator.setObjectName("ResourceBrowserTagGroupPickerSeparator")
+            separator.setFrameShape(QFrame.Shape.HLine)
+            layout.addWidget(separator)
+        if others:
+            self._add_tag_group_picker_section(f"\u5176\u5b83 ({len(others)})")
+            layout.addWidget(self._make_tag_group_picker_grid(group_name, others, counts, selected=False))
+        if not selected and not others:
+            empty = QLabel("\u6ca1\u6709\u5339\u914d\u7684\u6807\u7b7e")
+            empty.setObjectName("ResourceBrowserTagGroupPickerEmpty")
+            layout.addWidget(empty)
+        layout.addStretch(1)
+
+    def _add_tag_group_picker_section(self, text: str) -> None:
+        layout = getattr(self, "tag_group_picker_list", None)
+        if layout is None:
+            return
+        label = QLabel(text)
+        label.setObjectName("ResourceBrowserTagGroupPickerSection")
+        layout.addWidget(label)
+
+    def _make_tag_group_picker_grid(
+        self,
+        group_name: str,
+        tags: list[str],
+        counts: dict[str, int],
+        *,
+        selected: bool,
+    ) -> QWidget:
+        host = QWidget()
+        host.setObjectName("ResourceBrowserTagGroupPickerGrid")
+        grid = QGridLayout(host)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        for column in range(2):
+            grid.setColumnStretch(column, 1)
+        for index, tag in enumerate(tags):
+            row = index // 2
+            column = index % 2
+            grid.addWidget(
+                self._make_tag_group_picker_row(group_name, tag, counts.get(tag, 0), selected=selected),
+                row,
+                column,
+            )
+        return host
+
+    def _make_tag_group_picker_row(self, group_name: str, tag: str, count: int, *, selected: bool) -> QPushButton:
+        prefix = "\u2713 " if selected else "\u2022 "
+        suffix = f" ({count})" if count > 0 else ""
+        button = QPushButton(f"{prefix}{tag}{suffix}")
+        button.setObjectName("ResourceBrowserTagGroupPickerRow")
+        button.setProperty("selected", "true" if selected else "false")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setMinimumHeight(32)
+        button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        button.installEventFilter(self)
+        button.clicked.connect(
+            lambda _checked=False, value=tag, enabled=not selected: self._set_tag_in_group(group_name, value, enabled)
+        )
+        return button
+
+    def _set_tag_in_group(self, group_name: str, tag: str, enabled: bool) -> None:
+        groups = self._normalized_tag_groups()
+        index = self._tag_group_index(group_name)
+        if index < 0:
+            return
+        tag = str(tag or "").strip()
+        if not tag:
+            return
+        tags = [
+            str(value or "").strip()
+            for value in list(groups[index].get("tags") or [])
+            if str(value or "").strip()
+        ]
+        if enabled and tag not in tags:
+            tags.append(tag)
+        elif not enabled:
+            tags = [value for value in tags if value != tag]
+        groups[index]["tags"] = tags
+        self._tag_groups = groups
+        self._save_tag_metadata()
+        self._show_tag_management()
+        self._refresh_tag_group_tag_picker()
+        popup = getattr(self, "tag_group_picker_popup", None)
+        if popup is not None:
+            popup.show()
+            popup.raise_()
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            popup = getattr(self, "tag_group_picker_popup", None)
+            if popup is not None and (watched is popup or popup.isAncestorOf(watched)):
+                self._close_tag_group_tag_picker()
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _remove_tag_from_group(self, group_name: str, tag: str) -> None:
+        group = self._find_tag_group(group_name)
+        if group is None:
+            return
+        group["tags"] = [
+            str(value or "").strip()
+            for value in list(group.get("tags") or [])
+            if str(value or "").strip() and str(value or "").strip() != str(tag or "").strip()
+        ]
+        self._save_tag_metadata()
+        self._show_tag_management()
+
+    def _make_tag_manager_nav_row(self, label: str, count: int, *, selected: bool, callback=None) -> QPushButton:
+        button = QPushButton(f"{label}    {count}")
+        button.setObjectName("ResourceBrowserTagManagerNavRow")
+        button.setProperty("selected", "true" if selected else "false")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setMinimumHeight(34)
+        if callback is not None:
+            button.clicked.connect(callback)
+        return button
+
+    def _make_tag_manager_group_header(self, count: int) -> QWidget:
+        header = QWidget()
+        header.setObjectName("ResourceBrowserTagManagerSectionHeader")
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(6)
+        label = QLabel(f"\u6807\u7b7e\u7fa4\u7ec4({count})" if count else "\u6807\u7b7e\u7fa4\u7ec4")
+        label.setObjectName("ResourceBrowserTagManagerSectionInline")
+        layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addStretch(1)
+        add_button = QPushButton("+")
+        add_button.setObjectName("ResourceBrowserTagManagerAddButton")
+        add_button.setProperty("compact", "true")
+        add_button.setFixedSize(16, 16)
+        add_button.setToolTip("\u6dfb\u52a0\u7fa4\u7ec4")
+        add_button.clicked.connect(self._create_tag_group)
+        layout.addWidget(add_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        return header
+
+    def _make_tag_manager_group_row(self, name: str, count: int, *, selected: bool) -> QPushButton:
+        button = QPushButton(f"{name}    {count}")
+        button.setObjectName("ResourceBrowserTagManagerGroupRow")
+        button.setProperty("selected", "true" if selected else "false")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setMinimumHeight(34)
+        button.clicked.connect(lambda _checked=False, value=name: self._select_tag_group(value))
+        button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        button.customContextMenuRequested.connect(
+            lambda pos, value=name, row=button: self._show_tag_group_context_menu(value, row.mapToGlobal(pos))
+        )
+        return button
+
+    def _make_tag_manager_tag_row(
+        self,
+        tag: str,
+        count: int,
+        *,
+        selected: bool,
+        favorite: bool,
+        group_name: str = "",
+    ) -> QPushButton:
+        prefix = "\u2605 " if favorite else ""
+        button = _TagManagerTagButton(tag, f"{prefix}{tag}  {count}")
+        button.setObjectName("ResourceBrowserTagManagerTagRow")
+        button.setProperty("selected", "true" if selected else "false")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setMinimumHeight(30)
+        button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        button.setStyleSheet(self._tag_manager_chip_stylesheet(tag))
+        button.setToolTip(f"{tag}  ({count})")
+        button.clicked.connect(lambda _checked=False, value=tag: self._show_entries_for_tag(value))
+        button.doubleClicked.connect(self._show_entries_for_tag)
+        button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        button.customContextMenuRequested.connect(
+            lambda pos, value=tag, row=button, group=group_name: self._show_tag_context_menu(value, row.mapToGlobal(pos), group)
+        )
+        return button
+
+    def _tag_manager_chip_stylesheet(self, tag: str) -> str:
+        red, green, blue = self._tag_chip_color(tag)
+        return f"""
+            QPushButton#ResourceBrowserTagManagerTagRow {{
+                background-color: rgba({red}, {green}, {blue}, 58);
+                color: rgba(242, 245, 247, 196);
+                border: 1px solid rgba({red}, {green}, {blue}, 138);
+                border-radius: 7px;
+                padding: 4px 9px;
+                text-align: left;
+                font-weight: 800;
+            }}
+            QPushButton#ResourceBrowserTagManagerTagRow:hover {{
+                background-color: rgba({red}, {green}, {blue}, 76);
+                border-color: rgba({red}, {green}, {blue}, 170);
+                color: #f8f8f2;
+            }}
+            QPushButton#ResourceBrowserTagManagerTagRow:pressed {{
+                background-color: rgba({red}, {green}, {blue}, 92);
+                border-color: rgba({red}, {green}, {blue}, 190);
+            }}
+            QPushButton#ResourceBrowserTagManagerTagRow[selected="true"] {{
+                background-color: rgba({red}, {green}, {blue}, 86);
+                border-color: rgba({red}, {green}, {blue}, 190);
+                color: #f8f8f2;
+            }}
+        """
+
+    def _show_tag_context_menu(self, tag: str, global_pos, group_name: str = "") -> None:
+        tag = str(tag or "").strip()
+        if not tag:
+            return
+        self._tag_manager_selected_tag = tag
+        menu = QMenu(self)
+        menu.setObjectName("ResourceBrowserTagContextMenu")
+        search_action = menu.addAction("\u641c\u7d22\u5305\u542b\u6807\u7b7e\u7684\u9879\u76ee")
+        remove_from_group_action = None
+        if group_name:
+            remove_from_group_action = menu.addAction("\u4ece\u7fa4\u7ec4\u79fb\u9664")
+            menu.addSeparator()
+        favorite_tags = getattr(self, "_favorite_tags", set())
+        favorite_action = menu.addAction("\u53d6\u6d88\u5e38\u7528\u6807\u7b7e" if tag in favorite_tags else "\u8bbe\u4e3a\u5e38\u7528\u6807\u7b7e")
+        rename_action = menu.addAction("\u91cd\u547d\u540d")
+        rename_action.setEnabled(self._tag_has_manual_usage(tag))
+        menu.addSeparator()
+        delete_action = menu.addAction("\u5220\u9664\u6807\u7b7e")
+        delete_action.setEnabled(self._tag_can_delete(tag))
+
+        action = menu.exec(global_pos)
+        if action == search_action:
+            self._show_entries_for_tag(tag)
+        elif remove_from_group_action is not None and action == remove_from_group_action:
+            self._remove_tag_from_group(group_name, tag)
+        elif action == favorite_action:
+            self._toggle_favorite_tag(tag)
+        elif action == rename_action:
+            self._rename_tag(tag)
+        elif action == delete_action:
+            self._delete_tag(tag)
+
+    def _show_tag_group_context_menu(self, name: str, global_pos) -> None:
+        name = str(name or "").strip()
+        if not name:
+            return
+        menu = QMenu(self)
+        menu.setObjectName("ResourceBrowserTagContextMenu")
+        search_action = menu.addAction("\u641c\u7d22\u5305\u542b\u7fa4\u7ec4\u6807\u7b7e\u7684\u9879\u76ee")
+        rename_action = menu.addAction("\u91cd\u547d\u540d")
+        menu.addSeparator()
+        delete_action = menu.addAction("\u5220\u9664\u7fa4\u7ec4")
+        action = menu.exec(global_pos)
+        if action == search_action:
+            group = self._find_tag_group(name)
+            tags = [
+                str(tag or "").strip()
+                for tag in list(group.get("tags") or [])
+                if str(tag or "").strip() and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
+            ] if group else []
+            if tags:
+                self._activate_tag_entry_filter("tag_group", tags)
+        elif action == rename_action:
+            self._rename_tag_group(name)
+        elif action == delete_action:
+            self._delete_tag_group(name)
+
+    def _toggle_favorite_tag(self, tag: str) -> None:
+        favorites = getattr(self, "_favorite_tags", set())
+        if tag in favorites:
+            favorites.remove(tag)
+        else:
+            favorites.add(tag)
+        self._favorite_tags = favorites
+        self._save_tag_metadata()
+        self._show_tag_management()
+
+    def _rename_tag(self, tag: str) -> None:
+        new_tag, ok = QInputDialog.getText(self, "\u91cd\u547d\u540d\u6807\u7b7e", "\u65b0\u6807\u7b7e\u540d\uff1a", text=tag)
+        if not ok:
+            return
+        new_tag = str(new_tag or "").strip()
+        if not self._detail_tag_text_is_valid(new_tag):
+            return
+        if new_tag == tag:
+            return
+        if new_tag in self._all_tags():
+            QMessageBox.warning(self, "\u91cd\u547d\u540d\u6807\u7b7e\u5931\u8d25", "\u8fd9\u4e2a\u6807\u7b7e\u5df2\u7ecf\u5b58\u5728\u3002")
+            return
+        use_json_tags = self._index_cache_conn is None
+        if use_json_tags:
+            for key, values in list(self._tag_metadata.items()):
+                changed = False
+                renamed: list[str] = []
+                for value in list(values or []):
+                    text = str(value).strip()
+                    if text == tag:
+                        text = new_tag
+                        changed = True
+                    if text and text not in renamed:
+                        renamed.append(text)
+                if changed:
+                    if renamed:
+                        self._tag_metadata[key] = renamed
+                    else:
+                        self._tag_metadata.pop(key, None)
+        for entry in self.entries:
+            if tag not in self._entry_manual_tags(entry):
+                continue
+            entry.tags = [new_tag if value == tag else value for value in self._entry_manual_tags(entry)]
+            if use_json_tags:
+                self._tag_metadata[_path_key(entry.path)] = list(entry.tags)
+        for group in self._normalized_tag_groups():
+            group["tags"] = [new_tag if value == tag else value for value in list(group.get("tags") or [])]
+        favorites = getattr(self, "_favorite_tags", set())
+        if tag in favorites:
+            favorites.remove(tag)
+            favorites.add(new_tag)
+        self._favorite_tags = favorites
+        self._tag_manager_selected_tag = new_tag
+        if self._index_cache_conn is not None:
+            try:
+                rb_cache.rename_resource_user_tag(self._index_cache_conn, tag, new_tag)
+            except Exception:
+                pass
+        self._save_tag_metadata()
+        self._store_report_entries(self.report, self.entries)
+        self._store_persistent_browser_snapshot()
+        self._populate_categories()
+        self._show_tag_management()
+        if self.selected_entry is not None:
+            self._update_detail_tags(self.selected_entry)
+
+    def _delete_tag(self, tag: str) -> None:
+        reply = QMessageBox.question(
+            self,
+            "\u5220\u9664\u6807\u7b7e",
+            f"\u4ece\u6240\u6709\u8d44\u6e90\u4e2d\u5220\u9664\u6807\u7b7e\u201c{tag}\u201d\uff1f",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        use_json_tags = self._index_cache_conn is None
+        if use_json_tags:
+            for key, values in list(self._tag_metadata.items()):
+                tags = [
+                    str(value).strip()
+                    for value in list(values or [])
+                    if str(value).strip() and str(value).strip() != tag
+                ]
+                if tags:
+                    self._tag_metadata[key] = tags
+                else:
+                    self._tag_metadata.pop(key, None)
+        for entry in self.entries:
+            if tag not in self._entry_manual_tags(entry):
+                continue
+            tags = [value for value in self._entry_manual_tags(entry) if value != tag]
+            entry.tags = tags
+            if use_json_tags:
+                key = _path_key(entry.path)
+                if tags:
+                    self._tag_metadata[key] = tags
+                else:
+                    self._tag_metadata.pop(key, None)
+        favorites = getattr(self, "_favorite_tags", set())
+        favorites.discard(tag)
+        self._favorite_tags = favorites
+        for group in self._normalized_tag_groups():
+            group["tags"] = [
+                value for value in list(group.get("tags") or [])
+                if str(value or "").strip() != tag
+            ]
+        self._tag_manager_selected_tag = ""
+        if self._index_cache_conn is not None:
+            try:
+                rb_cache.delete_resource_user_tag(self._index_cache_conn, tag)
+            except Exception:
+                pass
+        self._save_tag_metadata()
+        self._store_report_entries(self.report, self.entries)
+        self._store_persistent_browser_snapshot()
+        self._populate_categories()
+        self._show_tag_management()
+        if self.selected_entry is not None:
+            self._update_detail_tags(self.selected_entry)
+
+    def _show_tag_management_detail(self, tags: list[str], tagged_count: int, total_count: int | None = None) -> None:
+        self._close_detail_tag_picker()
+        self._set_detail_mode(folder=False)
+        self.selected_folder_path = None
+        self.selected_folder_key = None
+        self.selected_entry = None
+        self.detail_preview.setVisible(False)
+        self.detail_palette.setVisible(False)
+        self._set_detail_tag_panel_visible(False)
+        self._set_detail_name_text(f"标签管理 ({len(tags)})", editable=False)
+        total = len(self.entries) if total_count is None else int(total_count)
+        self.detail_text.setText(_detail_info_html([
+            ("标签数", str(len(tags))),
+            ("已标记资源", str(tagged_count)),
+            ("未标记资源", str(max(0, total - tagged_count))),
+        ]))
+        self.btn_open.setVisible(False)
+        single_actions = getattr(self, "detail_single_actions", None)
+        if single_actions is not None:
+            single_actions.setVisible(False)

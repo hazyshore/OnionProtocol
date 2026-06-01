@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon, QStandardItemModel
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QProgressBar,
+    QPushButton,
+    QSlider,
+    QStyle,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ui.resource_browser_chrome import ResourceBrowserTitleBar
+from ui.resource_browser_widgets import (
+    ResourceColorPalette,
+    ResourceFloatingScrollArea,
+    ResourceFlowLayout,
+    ResourceFolderTreeDelegate,
+    ResourceFolderTreeView,
+    ResourceStackPreviewLabel,
+    _resource_icon_path,
+)
+
+
+class ResourceBrowserLayoutMixin:
+
+    def _setup_ui(self) -> None:
+        root = QWidget()
+        root.setObjectName("ResourceBrowserRoot")
+        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setCentralWidget(root)
+        root_layout = QVBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        self.title_bar = ResourceBrowserTitleBar(self)
+        self.library_label = self.title_bar.library_label
+        self.thumb_slider = self.title_bar.thumb_slider
+        self.search_line = self.title_bar.search_line
+        self.thumb_slider.valueChanged.connect(self._on_thumb_size_changed)
+        self.search_line.textChanged.connect(lambda *_: self._apply_filters())
+        root_layout.addWidget(self.title_bar)
+        if self._embedded:
+            self.title_bar.hide()
+
+        body = QWidget()
+        body.setObjectName("ResourceBrowserBody")
+        layout = QHBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        root_layout.addWidget(body, 1)
+
+        self.category_model = QStandardItemModel(self)
+        self.category_tree = ResourceFolderTreeView()
+        self.category_tree.setObjectName("ResourceBrowserSidebar")
+        self.category_tree.setFixedWidth(260)
+        self.category_tree.setModel(self.category_model)
+        self._folder_open_icon = QIcon(_resource_icon_path("Folder-Open.svg"))
+        self._folder_close_icon = QIcon(_resource_icon_path("Folder-Close.svg"))
+        self._folder_icon = self._folder_close_icon if not self._folder_close_icon.isNull() else QIcon(_resource_icon_path("wenjianjia.svg"))
+        if self._folder_icon.isNull():
+            self._folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+        self._expand_icon = QIcon(_resource_icon_path("zhankai.svg"))
+        self.category_tree.setItemDelegate(
+            ResourceFolderTreeDelegate(
+                self.category_tree,
+                expand_icon=self._expand_icon,
+                folder_icon=self._folder_icon,
+                folder_open_icon=self._folder_open_icon,
+                folder_close_icon=self._folder_close_icon,
+            )
+        )
+        self.category_tree.set_folder_add_tooltip_provider(self._recent_folder_tooltip_text)
+        self.category_tree.folderAddRequested.connect(self._request_add_folder_from_sidebar)
+        self.category_tree.folderDropRequested.connect(self._move_dropped_cards_to_folder)
+        self.category_tree.folderExternalDropRequested.connect(self._scan_folder_from_sidebar)
+        self.category_tree.selectionModel().currentChanged.connect(lambda *_: self._apply_filters())
+        self.category_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.category_tree.customContextMenuRequested.connect(self._show_folder_tree_context_menu)
+        layout.addWidget(self.category_tree)
+
+        middle = QWidget()
+        middle.setObjectName("ResourceBrowserMiddle")
+        middle_layout = QVBoxLayout(middle)
+        middle_layout.setContentsMargins(0, 0, 0, 0)
+        middle_layout.setSpacing(0)
+        middle_content = QWidget()
+        middle_content.setObjectName("ResourceBrowserMiddleContent")
+        middle_content_layout = QVBoxLayout(middle_content)
+        middle_content_layout.setContentsMargins(14, 4, 6, 0)
+        middle_content_layout.setSpacing(6)
+
+        toolbar = QHBoxLayout()
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        toolbar.setSpacing(8)
+        self.library_label = QLabel(Path(self.folder).name if self.folder else "\u5f53\u524d\u626b\u63cf\u7ed3\u679c")
+        self.library_label.setObjectName("ResourceBrowserTitle")
+        toolbar.addWidget(self.library_label)
+        toolbar.addStretch(1)
+        thumb_minus = QLabel("-")
+        thumb_minus.setObjectName("ResourceBrowserThumbMark")
+        toolbar.addWidget(thumb_minus)
+        self.thumb_slider = QSlider(Qt.Orientation.Horizontal)
+        self.thumb_slider.setRange(84, 230)
+        self.thumb_slider.setValue(self.thumb_width)
+        self.thumb_slider.setFixedWidth(150)
+        self.thumb_slider.valueChanged.connect(self._on_thumb_size_changed)
+        toolbar.addWidget(self.thumb_slider)
+        thumb_plus = QLabel("+")
+        thumb_plus.setObjectName("ResourceBrowserThumbMark")
+        toolbar.addWidget(thumb_plus)
+        toolbar.addStretch(1)
+        self.search_line = QLineEdit()
+        self.search_line.setObjectName("ResourceBrowserSearch")
+        self.search_line.setPlaceholderText("\u641c\u7d22\u89d2\u8272\u540d / \u6587\u4ef6\u540d / \u7c7b\u578b")
+        self.search_line.setClearButtonEnabled(True)
+        self.search_line.setFixedWidth(270)
+        self.search_line.textChanged.connect(lambda *_: self._apply_filters())
+        toolbar.addWidget(self.search_line)
+        middle_content_layout.addLayout(toolbar)
+        for index in range(toolbar.count()):
+            widget = toolbar.itemAt(index).widget()
+            if widget is not None:
+                widget.hide()
+        self.library_label = self.title_bar.library_label
+        self.thumb_slider = self.title_bar.thumb_slider
+        self.search_line = self.title_bar.search_line
+
+        self.action_toolbar = QFrame()
+        self.action_toolbar.setObjectName("ResourceBrowserActionToolbar")
+        action_layout = QHBoxLayout(self.action_toolbar)
+        action_layout.setContentsMargins(0, 0, 0, 0)
+        action_layout.setSpacing(8)
+        self.resource_btn_clear = self._make_action_toolbar_button("\u6e05\u7a7a\u9009\u62e9", self._clear_resource_selection)
+        self.resource_btn_refresh = self._make_action_toolbar_button("\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939", self._refresh_current_folder)
+        self.resource_btn_import = self._make_action_toolbar_button("\u5bfc\u5165\u5230\u6e38\u620f", self._run_import_selected_to_game)
+        self.resource_btn_check = self._make_action_toolbar_button("Mod \u7f3a\u5931\u68c0\u67e5", self._run_check_selected_mods)
+        self.resource_btn_batch_check = self._make_action_toolbar_button("\u6279\u91cf Mod \u7f3a\u5931\u68c0\u67e5", self._run_check_selected_mods)
+        self.resource_btn_copy_mods = self._make_action_toolbar_button("\u590d\u5236\u53ef\u8865 Mod", self._run_copy_available_mods)
+        self.resource_btn_rename = self._make_action_toolbar_button("\u6309\u5361\u7247\u540d\u91cd\u547d\u540d", self._run_rename_selected_cards)
+        self.resource_btn_share = self._make_action_toolbar_button("\u53d1\u9001\u81f3\u5206\u4eab\u961f\u5217", self._run_send_selected_to_share_center)
+        for button in (
+            self.resource_btn_clear,
+            self.resource_btn_refresh,
+            self.resource_btn_import,
+            self.resource_btn_check,
+            self.resource_btn_batch_check,
+            self.resource_btn_copy_mods,
+            self.resource_btn_rename,
+            self.resource_btn_share,
+        ):
+            action_layout.addWidget(button)
+        action_layout.addStretch(1)
+        middle_content_layout.addWidget(self.action_toolbar)
+        self._update_action_toolbar_state()
+
+        self.count_label = QLabel("")
+        self.count_label.setObjectName("ResourceBrowserHint")
+        self.count_label.setVisible(False)
+        middle_content_layout.addWidget(self.count_label)
+
+        self.scroll = ResourceFloatingScrollArea()
+        self.scroll.setObjectName("ResourceBrowserScroll")
+        self.scroll.setWidgetResizable(True)
+        self.grid_host = QWidget()
+        self.grid_host.setObjectName("ResourceBrowserGridHost")
+        self.grid = QVBoxLayout(self.grid_host)
+        self.grid.setContentsMargins(0, 4, 0, 0)
+        self.grid.setSpacing(0)
+        self.scroll.setWidget(self.grid_host)
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda *_: self._schedule_visible_grid_update())
+        middle_content_layout.addWidget(self.scroll, 1)
+
+        self.scan_progress_frame = QFrame()
+        self.scan_progress_frame.setObjectName("ResourceBrowserScanProgress")
+        scan_progress_layout = QHBoxLayout(self.scan_progress_frame)
+        scan_progress_layout.setContentsMargins(8, 5, 8, 5)
+        scan_progress_layout.setSpacing(8)
+        self.scan_progress_bar = QProgressBar()
+        self.scan_progress_bar.setObjectName("ResourceBrowserScanProgressBar")
+        self.scan_progress_bar.setTextVisible(True)
+        self.scan_progress_bar.setRange(0, 100)
+        scan_progress_layout.addWidget(self.scan_progress_bar, 1)
+        self.scan_progress_label = QLabel("")
+        self.scan_progress_label.setObjectName("ResourceBrowserScanProgressLabel")
+        self.scan_progress_label.setMinimumWidth(128)
+        self.scan_progress_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        scan_progress_layout.addWidget(self.scan_progress_label)
+        self.scan_progress_cancel = QPushButton("X")
+        self.scan_progress_cancel.setObjectName("ResourceBrowserScanCancelButton")
+        self.scan_progress_cancel.setFixedSize(26, 24)
+        self.scan_progress_cancel.setToolTip("\u53d6\u6d88\u626b\u63cf")
+        self.scan_progress_cancel.clicked.connect(self._cancel_stream_scan)
+        scan_progress_layout.addWidget(self.scan_progress_cancel)
+        self.scan_progress_frame.hide()
+        middle_layout.addWidget(middle_content, 1)
+        middle_layout.addWidget(self.scan_progress_frame)
+
+        self.tag_manager_panel = QWidget()
+        self.tag_manager_panel.setObjectName("ResourceBrowserTagManager")
+        self.tag_manager_layout = QVBoxLayout(self.tag_manager_panel)
+        self.tag_manager_layout.setContentsMargins(18, 16, 18, 16)
+        self.tag_manager_layout.setSpacing(10)
+        self.tag_manager_panel.hide()
+        middle_content_layout.addWidget(self.tag_manager_panel, 1)
+        layout.addWidget(middle, 1)
+
+        detail_scroll = ResourceFloatingScrollArea()
+        detail_scroll.setObjectName("ResourceBrowserDetailScroll")
+        detail_scroll.setWidgetResizable(True)
+        detail_scroll.setFixedWidth(240)
+        self.detail_scroll = detail_scroll
+
+        detail = QWidget()
+        detail.setObjectName("ResourceBrowserDetail")
+        self.detail_panel = detail
+        detail_layout = QVBoxLayout(detail)
+        detail_layout.setContentsMargins(12, 12, 12, 12)
+        detail_layout.setSpacing(8)
+
+        self.detail_preview = ResourceStackPreviewLabel("\u9009\u62e9\u8d44\u6e90")
+        self.detail_preview.setObjectName("ResourceBrowserDetailPreview")
+        self.detail_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.detail_preview.setFixedSize(216, 302)
+        detail_layout.addWidget(self.detail_preview)
+
+        self.detail_palette = ResourceColorPalette()
+        self.detail_palette.setObjectName("ResourceBrowserPalette")
+        detail_layout.addWidget(self.detail_palette)
+
+        self.detail_title = QLineEdit("-")
+        self.detail_title.setObjectName("ResourceBrowserDetailTitle")
+        self.detail_title.setReadOnly(True)
+        self.detail_title.setClearButtonEnabled(False)
+        self.detail_title.setToolTip("\u9009\u62e9\u5355\u4e2a\u8d44\u6e90\u540e\u53ef\u5728\u8fd9\u91cc\u4fee\u6539\u6587\u4ef6\u540d\uff0c\u6309 Enter \u6216\u79bb\u5f00\u8f93\u5165\u6846\u751f\u6548\u3002")
+        self.detail_title.editingFinished.connect(self._commit_detail_name_edit)
+        detail_layout.addWidget(self.detail_title)
+
+        self.detail_separator = QFrame()
+        self.detail_separator.setObjectName("ResourceBrowserDetailSeparator")
+        self.detail_separator.setFrameShape(QFrame.Shape.HLine)
+        detail_layout.addWidget(self.detail_separator)
+
+        self.detail_tag_title = QLabel("\u6807\u7b7e")
+        self.detail_tag_title.setObjectName("ResourceBrowserDetailSection")
+        detail_layout.addWidget(self.detail_tag_title)
+
+        self.detail_tag_row = QWidget()
+        self.detail_tag_row.setObjectName("ResourceBrowserTagRowInline")
+        self.detail_tag_layout = ResourceFlowLayout(self.detail_tag_row, horizontal_spacing=7, vertical_spacing=7)
+        self.detail_tag_layout.setContentsMargins(0, 0, 0, 0)
+        detail_layout.addWidget(self.detail_tag_row)
+
+        self.detail_info_separator = QFrame()
+        self.detail_info_separator.setObjectName("ResourceBrowserDetailSeparator")
+        self.detail_info_separator.setFrameShape(QFrame.Shape.HLine)
+        detail_layout.addWidget(self.detail_info_separator)
+
+        self.detail_multi_panel = QWidget()
+        self.detail_multi_panel.setObjectName("ResourceBrowserMultiDetail")
+        self.detail_multi_layout = QGridLayout(self.detail_multi_panel)
+        self.detail_multi_layout.setContentsMargins(0, 0, 0, 0)
+        self.detail_multi_layout.setHorizontalSpacing(10)
+        self.detail_multi_layout.setVerticalSpacing(6)
+        self.detail_multi_layout.setColumnStretch(1, 1)
+        self.detail_multi_panel.hide()
+        detail_layout.addWidget(self.detail_multi_panel)
+
+        self.detail_text = QLabel("")
+        self.detail_text.setObjectName("ResourceBrowserDetailText")
+        self.detail_text.setWordWrap(True)
+        detail_layout.addWidget(self.detail_text)
+
+        btn_row = QHBoxLayout()
+        self.btn_open = QPushButton("\u6253\u5f00\u6587\u4ef6\u5939")
+        self.btn_open.clicked.connect(self._open_selected_folder)
+        btn_row.addWidget(self.btn_open)
+        detail_layout.addLayout(btn_row)
+
+        self.detail_single_actions = QWidget()
+        self.detail_single_actions.setObjectName("ResourceBrowserSingleActions")
+        single_action_grid = QGridLayout(self.detail_single_actions)
+        single_action_grid.setContentsMargins(0, 0, 0, 0)
+        single_action_grid.setHorizontalSpacing(6)
+        single_action_grid.setVerticalSpacing(8)
+        self.detail_btn_json = self._make_detail_action_button(
+            "\u5bfc\u51fa JSON",
+            lambda: self._run_owner_single_card_action("export_manage_batch_report", "json"),
+        )
+        self.detail_btn_csv = self._make_detail_action_button(
+            "\u5bfc\u51fa CSV",
+            lambda: self._run_owner_single_card_action("export_manage_batch_report", "csv"),
+        )
+        self.detail_btn_info = self._make_detail_action_button(
+            "\u89d2\u8272\u5361\u8be6\u7ec6\u4fe1\u606f",
+            lambda: self._run_owner_single_card_action("log_selected_card_detail"),
+        )
+        self.detail_btn_edit = self._make_detail_action_button(
+            "\u89d2\u8272\u5361\u7f16\u8f91",
+            lambda: self._run_owner_single_card_action("open_selected_card_in_editor"),
+        )
+        self.detail_btn_scene = self._make_detail_action_button(
+            "\u53d1\u9001\u5230\u573a\u666f\u5361\u5de5\u5177",
+            lambda: self._run_owner_single_card_action("send_selected_scene_to_scene_tool"),
+        )
+        single_action_grid.addWidget(self.detail_btn_json, 0, 0)
+        single_action_grid.addWidget(self.detail_btn_csv, 0, 1)
+        single_action_grid.addWidget(self.detail_btn_info, 1, 0)
+        single_action_grid.addWidget(self.detail_btn_edit, 1, 1)
+        single_action_grid.addWidget(self.detail_btn_scene, 2, 0, 1, 2)
+        single_action_grid.setColumnStretch(0, 1)
+        single_action_grid.setColumnStretch(1, 1)
+        self.detail_single_actions.hide()
+        detail_layout.addWidget(self.detail_single_actions)
+        detail_layout.addStretch(1)
+        detail_scroll.setWidget(detail)
+        layout.addWidget(detail_scroll)
+
+    def _make_action_toolbar_button(self, text: str, callback) -> QPushButton:
+        button = QPushButton(text)
+        button.setObjectName("ResourceBrowserActionButton")
+        button.setFixedHeight(30)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(callback)
+        return button
+
+    def _make_detail_action_button(self, text: str, callback) -> QPushButton:
+        button = QPushButton(text)
+        button.setObjectName("ResourceBrowserDetailActionButton")
+        button.setFixedHeight(30)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(callback)
+        return button
+

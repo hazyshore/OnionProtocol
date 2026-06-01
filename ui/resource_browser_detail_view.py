@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import QLabel, QMessageBox
+
+from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_detail_helpers import (
+    _open_path_parent_in_explorer,
+    _select_path_in_explorer,
+    _select_path_in_explorer_fallback,
+)
+from ui.resource_browser_image_utils import (
+    _color_to_hex,
+    _detail_info_html,
+    _extract_image_palette,
+    _format_bytes,
+    _format_mtime,
+    _hex_to_color,
+    _image_size_text,
+    _load_preview_pixmap,
+    _path_key,
+    _resource_type_text,
+)
+from ui.resource_browser_models import ResourceBrowserEntry
+
+
+class ResourceBrowserDetailViewMixin:
+
+    def _show_empty_detail(self) -> None:
+        self._close_detail_tag_picker()
+        self._set_detail_mode(folder=False)
+        self.selected_folder_path = None
+        self.selected_folder_key = None
+        self.detail_preview.setPixmap(QPixmap())
+        self.detail_preview.setText("选择资源")
+        self.detail_palette.set_colors([])
+        self._set_detail_tag_panel_visible(False)
+        self._set_detail_name_text("-", editable=False)
+        self.detail_multi_panel.setVisible(False)
+        self.detail_text.setVisible(True)
+        self.detail_text.setText("")
+        if hasattr(self, "_update_action_toolbar_state"):
+            self._update_action_toolbar_state()
+
+    def _show_current_selection_detail(self) -> None:
+        entries = self._selected_entries()
+        if len(entries) > 1:
+            self._show_multi_selection_detail(entries)
+        elif self.selected_entry is not None:
+            self._show_entry_detail(self.selected_entry)
+        else:
+            self._show_empty_detail()
+
+    def _show_multi_selection_detail(self, entries: list[ResourceBrowserEntry]) -> None:
+        self._set_detail_mode(folder=False)
+        self.selected_folder_path = None
+        self.selected_folder_key = None
+        paths = [entry.path for entry in entries]
+        if hasattr(self.detail_preview, "set_stack_entries"):
+            self.detail_preview.set_stack_entries(paths, len(entries))
+        self.detail_palette.set_colors([])
+        total_size = 0
+        for entry in entries:
+            try:
+                total_size += Path(entry.path).stat().st_size
+            except Exception:
+                pass
+        multi_rows = [
+            ("占用空间", _format_bytes(total_size)),
+        ]
+        self._set_detail_name_text(f"已选择 {len(entries)} 项", editable=False)
+        self._set_detail_tag_panel_visible(True)
+        self._update_detail_tags(entries)
+        self.detail_text.setVisible(False)
+        self.detail_multi_panel.setVisible(True)
+        self._populate_multi_detail_rows(multi_rows)
+        self.detail_text.setText("")
+        if hasattr(self, "_update_action_toolbar_state"):
+            self._update_action_toolbar_state()
+
+    def _populate_multi_detail_rows(self, rows: list[tuple[str, str]]) -> None:
+        self._clear_layout(self.detail_multi_layout)
+        title = QLabel("\u57fa\u672c\u4fe1\u606f")
+        title.setObjectName("ResourceBrowserDetailSection")
+        self.detail_multi_layout.addWidget(title, 0, 0, 1, 2)
+        for row, (label, value) in enumerate(rows, start=1):
+            key = QLabel(label)
+            key.setObjectName("ResourceBrowserDetailKey")
+            key.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+            self.detail_multi_layout.addWidget(key, row, 0)
+
+            val = QLabel(value)
+            val.setObjectName("ResourceBrowserDetailValue")
+            val.setWordWrap(True)
+            val.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+            self.detail_multi_layout.addWidget(val, row, 1)
+
+    def _set_detail_mode(self, *, folder: bool) -> None:
+        self.detail_preview.setVisible(not folder)
+        self.detail_palette.setVisible(not folder)
+        self.btn_open.setVisible(True)
+        self._set_detail_tag_panel_visible(False)
+        self.btn_open.setText("\u6253\u5f00\u6587\u4ef6\u5939")
+        self.detail_title.setStyleSheet(
+            "background-color: #1b1c22; border: 1px solid #30323b; border-radius: 8px; padding: 9px 10px;"
+        )
+        self.detail_multi_panel.setVisible(False)
+        self.detail_text.setVisible(True)
+
+    def _show_folder_detail(self, folder_key: str, entries: list[ResourceBrowserEntry]) -> None:
+        self._close_detail_tag_picker()
+        self.selected_entry = None
+        self.selected_entry_keys.clear()
+        self.selected_entry_order = []
+        self.selection_anchor_key = ""
+        for card in self.cards:
+            card.set_selected(False)
+        self._set_detail_mode(folder=True)
+        folder_path = self._folder_path_from_key(folder_key)
+        self.selected_folder_path = folder_path
+        self.selected_folder_key = folder_key
+        title = folder_path.name if str(folder_path) else "\u6587\u4ef6\u5939"
+        if not title and self.folder:
+            title = Path(self.folder).name or "\u6587\u4ef6\u5939"
+        total_size = 0
+        for entry in entries:
+            try:
+                total_size += Path(entry.path).stat().st_size
+            except Exception:
+                pass
+        self._set_detail_name_text(title, editable=bool(folder_key), folder=True)
+        self.detail_palette.set_colors([])
+        self.detail_text.setText(_detail_info_html([
+            ("\u6587\u4ef6\u6570", str(len(entries))),
+            ("\u5360\u7528\u7a7a\u95f4", _format_bytes(total_size)),
+            ("\u6dfb\u52a0\u65e5\u671f", _format_mtime(folder_path)),
+        ]))
+        if hasattr(self, "_update_action_toolbar_state"):
+            self._update_action_toolbar_state()
+
+    def _select_entry(self, entry: ResourceBrowserEntry) -> None:
+        key = _path_key(entry.path)
+        self.selection_anchor_key = key
+        self._set_selected_keys({key}, current_entry=entry)
+        self._show_entry_detail(entry)
+
+    def _show_entry_detail(self, entry: ResourceBrowserEntry) -> None:
+        self._set_detail_mode(folder=False)
+        self.selected_entry = entry
+        self.selected_folder_path = None
+        self.selected_folder_key = None
+        pix = _load_preview_pixmap(entry.path, QSize(self.detail_preview.width(), self.detail_preview.height()))
+        if pix.isNull():
+            self.detail_preview.setPixmap(QPixmap())
+            self.detail_preview.setText("无预览")
+        else:
+            self.detail_preview.setText("")
+            self.detail_preview.setPixmap(pix)
+        self._set_detail_name_text(self._detail_filename_text(entry), editable=True)
+        self._set_detail_tag_panel_visible(True)
+        self._update_detail_tags(entry)
+        palette_key = _path_key(entry.path)
+        colors = self._palette_cache.get(palette_key)
+        if colors is None:
+            if entry.palette_hex:
+                colors = [color for color in (_hex_to_color(value) for value in entry.palette_hex) if color.isValid()]
+            else:
+                colors = _extract_image_palette(entry.path)
+                entry.palette_hex = [_color_to_hex(color) for color in colors if color.isValid()]
+            self._palette_cache[palette_key] = colors
+        self.detail_palette.set_colors(colors)
+        path = Path(entry.path)
+        image_size = entry.image_size or _image_size_text(entry.path)
+        entry.image_size = image_size
+        file_size = 0
+        try:
+            file_size = path.stat().st_size
+        except Exception:
+            pass
+        resource_type = _resource_type_text(entry)
+        entry.cached_resource_type = resource_type
+        if self._resource_cache_conn is not None:
+            try:
+                rb_cache.put_file_record(
+                    self._resource_cache_conn,
+                    entry.path,
+                    width=entry.image_width,
+                    height=entry.image_height,
+                    image_size=entry.image_size,
+                    palette=entry.palette_hex,
+                    resource_type=resource_type,
+                )
+            except Exception:
+                pass
+        self.detail_text.setText(_detail_info_html([
+            ("\u7c7b\u578b", resource_type),
+            ("\u5c3a\u5bf8", image_size or "-"),
+            ("\u6587\u4ef6\u5927\u5c0f", _format_bytes(file_size)),
+            ("\u4fee\u6539\u65e5\u671f", _format_mtime(path)),
+        ]))
+        if hasattr(self, "_update_action_toolbar_state"):
+            self._update_action_toolbar_state()
+
+    def _open_selected_folder(self) -> None:
+        path = Path(self.selected_entry.path) if self.selected_entry is not None else self.selected_folder_path
+        if path is None:
+            return
+        if path.exists() and path.is_file():
+            if _select_path_in_explorer(path):
+                return
+            native = str(path.resolve(strict=False))
+            if _select_path_in_explorer_fallback(path):
+                return
+            if _open_path_parent_in_explorer(path):
+                return
+            QMessageBox.warning(self, "打开文件夹失败", f"无法打开文件所在文件夹：\n{native}")
+        elif path.exists():
+            if _open_path_parent_in_explorer(path):
+                return
+            QMessageBox.warning(self, "打开文件夹失败", f"无法打开文件夹：\n{path}")
+        else:
+            QMessageBox.warning(self, "打开文件夹失败", f"路径不存在：\n{path}")
+
+    def _send_selected_to_share_queue(self) -> None:
+        entries = self._selected_entries()
+        if not entries and self.selected_entry is not None:
+            entries = [self.selected_entry]
+        if not entries:
+            QMessageBox.information(self, "提示", "请先选择要发送至分享队列的资源。")
+            return
+
+        owner = self.owner_window
+        if owner is None:
+            QMessageBox.warning(self, "发送失败", "未找到分享队列入口。请从主窗口重新打开资源浏览器。")
+            return
+
+        try:
+            from ui.pages.koi_share_page import add_cards_to_share_queue
+        except Exception as exc:
+            QMessageBox.warning(self, "发送失败", f"分享备份导入入口不可用：{exc}")
+            return
+
+        paths = [entry.path for entry in entries]
+        card_metadata: dict[str, dict[str, object]] = {}
+        for entry in entries:
+            metadata = {
+                "game": str(entry.game or "").strip().lower(),
+                "file_type": str(entry.file_type or "").strip().lower(),
+            }
+            path = str(Path(entry.path))
+            card_metadata[path] = metadata
+            card_metadata[path.lower()] = metadata
+            card_metadata[Path(path).name] = metadata
+
+        accepted, rejected = add_cards_to_share_queue(
+            owner,
+            paths,
+            source_label="资源浏览器",
+            card_metadata=card_metadata,
+        )
+        if accepted and hasattr(owner, "switch_page"):
+            owner.switch_page(4)
+        if accepted:
+            if rejected:
+                QMessageBox.information(self, "已发送", f"已加入分享队列：{len(accepted)} 张。\n\n未加入：{len(rejected)} 项，详情已显示在分享备份导入报告区。")
+            else:
+                QMessageBox.information(self, "已发送", f"已加入分享队列：{len(accepted)} 张。")
+            return
+
+        message = "所选项目没有可加入分享队列的 PNG 角色卡、服装卡或场景卡。"
+        if rejected:
+            message += "\n\n" + "\n".join(rejected[:12])
+        QMessageBox.information(self, "未发送", message)
+

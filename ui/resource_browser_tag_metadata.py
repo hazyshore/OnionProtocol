@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_image_utils import _path_key
+from ui.resource_browser_models import ResourceBrowserEntry
+
+
+class ResourceBrowserTagMetadataMixin:
+
+    def _tag_metadata_path(self) -> Path:
+        context = getattr(self, "_resource_cache_context", None)
+        if context is not None:
+            try:
+                root = Path(context.cache_root)
+                root.mkdir(parents=True, exist_ok=True)
+                return root / "resource_tags.json"
+            except Exception:
+                pass
+        root = rb_cache.default_cache_root()
+        root.mkdir(parents=True, exist_ok=True)
+        return root / "resource_tags.json"
+
+    def _load_tag_metadata(self) -> dict[str, list[str]]:
+        self._favorite_tags: set[str] = set()
+        self._tag_groups: list[dict[str, object]] = []
+        try:
+            path = self._tag_metadata_path()
+            if not path.is_file():
+                return {}
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                self._favorite_tags = {
+                    str(value).strip()
+                    for value in list(raw.get("favorite_tags") or [])
+                    if str(value).strip()
+                }
+                groups: list[dict[str, object]] = []
+                for value in list(raw.get("tag_groups") or []):
+                    if not isinstance(value, dict):
+                        continue
+                    name = str(value.get("name", "") or "").strip()
+                    if not name or any(str(group.get("name", "")) == name for group in groups):
+                        continue
+                    tags: list[str] = []
+                    for tag_value in list(value.get("tags") or []):
+                        tag = str(tag_value or "").strip()
+                        if tag and tag not in tags:
+                            tags.append(tag)
+                    groups.append({
+                        "name": name,
+                        "description": str(value.get("description", "") or "").strip(),
+                        "tags": tags,
+                    })
+                self._tag_groups = groups
+            source = raw.get("tags_by_path", raw) if isinstance(raw, dict) else {}
+            if not isinstance(source, dict):
+                return {}
+            result: dict[str, list[str]] = {}
+            for key, values in source.items():
+                tags = []
+                for value in list(values or []):
+                    text = str(value).strip()
+                    if text and text not in tags:
+                        tags.append(text)
+                if tags:
+                    result[str(key)] = tags
+            return result
+        except Exception:
+            return {}
+
+    def _migrate_loaded_tag_metadata_to_user_store(self) -> None:
+        if not getattr(self, "_tag_metadata", None):
+            return
+        conn = getattr(self, "_index_cache_conn", None)
+        if conn is None:
+            return
+        changed = False
+        for key, values in list(self._tag_metadata.items()):
+            tags = [
+                str(value).strip()
+                for value in list(values or [])
+                if str(value).strip()
+            ]
+            if not key or not tags:
+                continue
+            try:
+                rb_cache.set_resource_user_tags(conn, key, tags)
+                changed = True
+            except Exception:
+                pass
+        if changed:
+            self._tag_metadata = {}
+            self._save_tag_metadata()
+
+    def _save_tag_metadata(self) -> None:
+        try:
+            path = self._tag_metadata_path()
+            path.write_text(
+                json.dumps(
+                    {
+                        "tags_by_path": self._tag_metadata,
+                        "favorite_tags": sorted(
+                            str(tag).strip()
+                            for tag in getattr(self, "_favorite_tags", set())
+                            if str(tag).strip()
+                        ),
+                        "tag_groups": self._normalized_tag_groups(),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    def _normalized_tag_groups(self) -> list[dict[str, object]]:
+        groups: list[dict[str, object]] = []
+        seen: set[str] = set()
+        for value in list(getattr(self, "_tag_groups", []) or []):
+            if not isinstance(value, dict):
+                continue
+            name = str(value.get("name", "") or "").strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            tags: list[str] = []
+            for tag_value in list(value.get("tags") or []):
+                tag = str(tag_value or "").strip()
+                if tag and tag not in tags:
+                    tags.append(tag)
+            groups.append({
+                "name": name,
+                "description": str(value.get("description", "") or "").strip(),
+                "tags": tags,
+            })
+        self._tag_groups = groups
+        return groups
+
+    def _apply_tag_metadata_to_entries(self) -> None:
+        conn = getattr(self, "_index_cache_conn", None)
+        if conn is not None and self.entries:
+            try:
+                tags_by_key = rb_cache.get_resource_user_tags_for_paths(
+                    conn,
+                    [entry.path for entry in self.entries],
+                )
+                for entry in self.entries:
+                    entry.tags = list(tags_by_key.get(_path_key(entry.path), []))
+                return
+            except Exception:
+                pass
+        for entry in self.entries:
+            entry.tags = list(self._tag_metadata.get(_path_key(entry.path), []))
+
+    def _set_entry_user_tags(self, entry: ResourceBrowserEntry, tags: list[str]) -> list[str]:
+        clean: list[str] = []
+        for tag in tags:
+            text = str(tag).strip()
+            if text and text not in clean:
+                clean.append(text)
+        conn = getattr(self, "_index_cache_conn", None)
+        if conn is not None:
+            try:
+                clean = rb_cache.set_resource_user_tags(conn, entry.path, clean)
+                entry.tags = list(clean)
+                self._tag_metadata.pop(_path_key(entry.path), None)
+                return clean
+            except Exception:
+                pass
+        entry.tags = clean
+        key = _path_key(entry.path)
+        if clean:
+            self._tag_metadata[key] = clean
+        else:
+            self._tag_metadata.pop(key, None)
+        return clean
+
+    def _entry_auto_tags(self, entry: ResourceBrowserEntry) -> list[str]:
+        return [
+            str(tag).strip()
+            for tag in list(getattr(entry, "auto_tags", []) or [])
+            if str(tag).strip()
+        ]
+
+    def _entry_manual_tags(self, entry: ResourceBrowserEntry) -> list[str]:
+        return [
+            str(tag).strip()
+            for tag in list(getattr(entry, "tags", []) or [])
+            if str(tag).strip()
+        ]
+
+    def _entry_all_tags(self, entry: ResourceBrowserEntry) -> list[str]:
+        clean: list[str] = []
+        for tag in self._entry_auto_tags(entry) + self._entry_manual_tags(entry):
+            if tag and tag not in clean:
+                clean.append(tag)
+        return clean
+
+    def _index_tag_counts(self, *, file_type: str = "", source: str = "") -> dict[str, int]:
+        if not getattr(self, "_index_mode", False) or getattr(self, "_index_cache_conn", None) is None:
+            return {}
+        roots_getter = getattr(self, "_index_query_roots", None)
+        roots = roots_getter() if callable(roots_getter) else []
+        if not roots:
+            return {}
+        try:
+            return rb_cache.resource_index_tag_counts(
+                self._index_cache_conn,
+                roots=roots,
+                file_type=file_type,
+                source=source,
+            )
+        except Exception:
+            return {}
+
+    def _tag_is_automatic(self, entry: ResourceBrowserEntry, tag: str) -> bool:
+        return str(tag or "").strip() in self._entry_auto_tags(entry)
+
+    def _tag_is_hidden_auto_noise(self, tag: str) -> bool:
+        text = str(tag or "").strip()
+        return bool(text and text.isdigit() and not self._tag_has_manual_usage(text))
+
+    def _tag_has_manual_usage(self, tag: str) -> bool:
+        tag = str(tag or "").strip()
+        if not tag:
+            return False
+        conn = getattr(self, "_index_cache_conn", None)
+        if conn is not None and getattr(self, "_index_mode", False):
+            try:
+                roots_getter = getattr(self, "_index_query_roots", None)
+                roots = roots_getter() if callable(roots_getter) else []
+                return rb_cache.resource_user_tag_counts(conn, roots=roots).get(tag, 0) > 0
+            except Exception:
+                pass
+        for values in self._tag_metadata.values():
+            if tag in [str(value).strip() for value in list(values or [])]:
+                return True
+        return any(tag in self._entry_manual_tags(entry) for entry in self.entries)
+
+    def _all_tags(self) -> list[str]:
+        index_counts = self._index_tag_counts()
+        if index_counts:
+            tags = set(index_counts.keys())
+            for values in self._tag_metadata.values():
+                tags.update(str(value).strip() for value in list(values or []) if str(value).strip())
+            return sorted((tag for tag in tags if not self._tag_is_hidden_auto_noise(tag)), key=lambda text: text.lower())
+        tags: set[str] = set()
+        for entry in self.entries:
+            tags.update(self._entry_all_tags(entry))
+        return sorted((tag for tag in tags if not self._tag_is_hidden_auto_noise(tag)), key=lambda text: text.lower())
+
+    def _tag_counts(self) -> dict[str, int]:
+        index_counts = self._index_tag_counts()
+        if index_counts:
+            counts = dict(index_counts)
+            for values in self._tag_metadata.values():
+                for value in list(values or []):
+                    tag = str(value).strip()
+                    if tag and not self._tag_is_hidden_auto_noise(tag):
+                        counts.setdefault(tag, 0)
+            return counts
+        counts: dict[str, int] = {}
+        for entry in self.entries:
+            for tag in self._entry_all_tags(entry):
+                counts[tag] = counts.get(tag, 0) + 1
+        for tag in list(counts):
+            if self._tag_is_hidden_auto_noise(tag):
+                counts.pop(tag, None)
+        return counts
+
+    def _set_entry_tags(self, entry: ResourceBrowserEntry, tags: list[str]) -> None:
+        clean: list[str] = []
+        for tag in tags:
+            text = str(tag).strip()
+            if text and text not in clean:
+                clean.append(text)
+        self._set_entry_user_tags(entry, clean)
+        self._save_tag_metadata()
+        self._store_report_entries(self.report, self.entries)
+        self._store_persistent_browser_snapshot()

@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+
+
+def _share_import_extract_package(package_path: str | Path) -> tuple[Path, tempfile.TemporaryDirectory | None]:
+    package = Path(package_path)
+    if package.is_dir():
+        return package, None
+    temp = tempfile.TemporaryDirectory(prefix="onion_share_import_")
+    root = Path(temp.name)
+    with zipfile.ZipFile(package, "r") as zf:
+        zf.extractall(root)
+    return root, temp
+
+
+def _share_import_collect_files(root: Path) -> tuple[list[Path], list[Path]]:
+    cards: list[Path] = []
+    mods: list[Path] = []
+    for path in Path(root).rglob("*"):
+        if not path.is_file():
+            continue
+        rel_parts = [part.lower() for part in path.relative_to(root).parts]
+        suffix = path.suffix.lower()
+        if suffix == ".png" and ("card" in rel_parts or "cards" in rel_parts):
+            cards.append(path)
+        elif suffix in {".zipmod", ".zip", ".zi_mod", ".zi_"} and "mods" in rel_parts:
+            mods.append(path)
+    return cards, mods
+
+
+def _share_import_load_info(root: Path) -> dict[str, dict[str, str]]:
+    info_path = Path(root) / "onion_share_info.json"
+    if not info_path.is_file():
+        return {}
+    try:
+        data = json.loads(info_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for item in data.get("cards") or []:
+        if not isinstance(item, dict):
+            continue
+        meta = {
+            "game": str(item.get("game") or "").strip().lower(),
+            "gender": str(item.get("gender") or "").strip().lower(),
+            "file_type": str(item.get("file_type") or "").strip().lower(),
+        }
+        for key in (item.get("archive_path"), item.get("file_name")):
+            key = str(key or "").replace("\\", "/").strip().lower()
+            if key:
+                out[key] = meta
+    return out
+
+
+def _share_import_meta_for_card(root: Path, card: Path, info_map: dict[str, dict[str, str]]) -> dict[str, str]:
+    keys = []
+    try:
+        keys.append(str(card.relative_to(root)).replace("\\", "/").lower())
+    except Exception:
+        pass
+    keys.append(card.name.lower())
+    for key in keys:
+        meta = info_map.get(key)
+        if meta:
+            return meta
+    return {}
+
+
+def _share_import_game_from_card(info) -> str:
+    card_type = str(getattr(info, "card_type", "") or "").lower()
+    if card_type.startswith("kks"):
+        return "kks"
+    if card_type.startswith("kk"):
+        return "kk"
+    return ""
+
+
+def _share_import_gender_from_card(path: Path, info) -> str:
+    gender = str(getattr(info, "gender", "") or "").strip().lower()
+    if gender in {"female", "male"}:
+        return gender
+    try:
+        from core.koi_loader.character_data import KoiCharacterData
+
+        sex = int(KoiCharacterData.load(path).parameter().get("sex"))
+        if sex == 1:
+            return "female"
+        if sex == 0:
+            return "male"
+    except Exception:
+        pass
+    name = path.name.lower()
+    if any(token in name for token in ("female", "chara_f", "koikatu_f")):
+        return "female"
+    if any(token in name for token in ("male", "chara_m", "koikatu_m")):
+        return "male"
+    return "female"
+
+
+def _share_import_target_for_card(self, path: Path, info, imported_meta: dict[str, str] | None = None) -> tuple[Path | None, str, str]:
+    imported_meta = imported_meta or {}
+    card_type = str(imported_meta.get("file_type") or getattr(info, "card_type", "") or "").strip().lower()
+    game = str(imported_meta.get("game") or "").lower() or _share_import_game_from_card(info)
+    if game not in {"kk", "kks"} and card_type in {"clothes", "scene"}:
+        game = "kk"
+    if game not in {"kk", "kks"}:
+        return None, game, "无法判断 KK / KKS"
+    cfg = getattr(self, "koi_paths", {}) or {}
+    if card_type in {"clothes", "coordinate"}:
+        target = str(cfg.get(f"{game}_coordinate", "") or "").strip()
+        if not target:
+            return None, game, f"未配置 {game.upper()} 服装卡目录"
+        return Path(target), game, ""
+    if card_type == "scene":
+        target = str(cfg.get(f"{game}_scene", "") or "").strip()
+        if not target:
+            return None, game, f"未配置 {game.upper()} 场景卡目录"
+        return Path(target), game, ""
+    gender = str(imported_meta.get("gender") or "").lower() or _share_import_gender_from_card(path, info)
+    if gender not in {"female", "male"}:
+        return None, game, "无法判断角色卡性别"
+    target = str(cfg.get(f"{game}_{gender}", "") or "").strip()
+    if not target:
+        return None, game, f"未配置 {game.upper()} {gender} 角色卡目录"
+    return Path(target), game, ""
+
+
+def _share_import_mod_targets(self, games: set[str]) -> tuple[list[Path], list[str]]:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    targets: list[Path] = []
+    missing: list[str] = []
+    for game in sorted(g for g in games if g in {"kk", "kks"}):
+        raw = str(cfg.get(f"{game}_mods", "") or "").strip()
+        if raw:
+            targets.append(Path(raw))
+        else:
+            missing.append(f"{game.upper()} Mods 目录未配置")
+    return targets, missing
+
+
+def _share_import_mod_target_map(self, games: set[str]) -> tuple[dict[str, Path], list[str]]:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    targets: dict[str, Path] = {}
+    missing: list[str] = []
+    for game in sorted(g for g in games if g in {"kk", "kks"}):
+        raw = str(cfg.get(f"{game}_mods", "") or "").strip()
+        if raw:
+            targets[game] = Path(raw)
+        else:
+            missing.append(f"{game.upper()} Mods 目录未配置")
+    return targets, missing
+
+
+def _share_copy_skip_existing(source: Path, target_dir: Path) -> tuple[str, str]:
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dst = target_dir / source.name
+        if dst.exists():
+            return "skipped", str(dst)
+        shutil.copy2(source, dst)
+        return "copied", str(dst)
+    except Exception as exc:
+        return "error", f"{source.name}：{exc}"
+
+

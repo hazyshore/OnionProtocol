@@ -1,0 +1,1768 @@
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from PySide6.QtCore import QEvent, QObject, QThread, Signal, Qt, Slot, QTimer
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QProgressDialog,
+    QSizePolicy,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+)
+
+from ui.dialogs import fix_progress_dialog_width
+from ui.floating_scrollbars import FloatingScrollBars
+
+from core.koi_tools import (
+    build_global_zipmod_index,
+    clear_zipmod_cache_detail,
+    load_global_zipmod_scan,
+    load_global_zipmod_status,
+    load_global_zipmod_preview_rows,
+    move_unused_zipmods_to_repository,
+    organize_zipmods_by_author_from_global_index,
+    save_zipmod_index,
+    scan_zipmods_result_cached,
+)
+
+
+ZIPMOD_PREVIEW_LIMIT = 500
+ZIPMOD_PREVIEW_PATH_ROLE = int(Qt.ItemDataRole.UserRole.value) + 1
+ZIPMOD_PREVIEW_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 2
+
+
+def _zipmod_progress_file_name(path: str) -> str:
+    text = str(path or "").strip()
+    if not text:
+        return "正在准备..."
+    try:
+        return Path(text).name or text
+    except Exception:
+        return text
+
+
+def _zipmod_progress_text(action: str, current: int, total: int, message: str, source_label: str = "") -> str:
+    lines = [line.strip() for line in str(message or "").splitlines() if line.strip()]
+    source = source_label
+    path = ""
+    if len(lines) >= 2:
+        source = lines[0]
+        path = lines[-1]
+    elif lines:
+        path = lines[0]
+    count = f"{max(int(current), 0)}/{max(int(total), 1)}" if int(total or 0) > 0 else f"已处理 {max(int(current), 0)} 个"
+    name = _zipmod_progress_file_name(path)
+    if source:
+        return f"{action}：{source}\n{count}\n{name}"
+    return f"{action}：{count}\n{name}"
+
+
+def _zipmod_unused_move_progress_text(current: int, total: int, message: str) -> str:
+    lines = [line.strip() for line in str(message or "").splitlines() if line.strip()]
+    phase = lines[0] if lines else "正在处理无用 Mod"
+    detail = lines[-1] if len(lines) >= 2 else ""
+    count = f"{max(int(current), 0)}/{max(int(total), 1)}" if int(total or 0) > 0 else f"已处理 {max(int(current), 0)} 项"
+    try:
+        name = Path(detail).name if detail else ""
+    except Exception:
+        name = detail
+    return f"{phase}\n{count}\n{name or detail or '准备中...'}"
+
+
+def _zipmod_author_progress_text(current: int, total: int, message: str) -> str:
+    lines = [line.strip() for line in str(message or "").splitlines() if line.strip()]
+    source = lines[0] if lines else "按作者整理"
+    path = lines[-1] if len(lines) >= 2 else ""
+    count = f"{max(int(current), 0)}/{max(int(total), 1)}" if int(total or 0) > 0 else f"已处理 {max(int(current), 0)} 项"
+    try:
+        name = Path(path).name if path else ""
+    except Exception:
+        name = path
+    return f"{source}\n{count}\n{name or '准备中...'}"
+
+
+def _zipmod_bad_reason(item: object) -> str:
+    text = str(item or "")
+    lower = text.lower()
+    if "stat" in lower:
+        return "文件状态读取失败"
+    if "目录不存在" in text:
+        return "目录不存在"
+    if "guid" in lower and ("空" in text or "empty" in lower):
+        return "GUID 为空"
+    if "manifest" in lower:
+        return "manifest 不可用"
+    return "manifest 不可用或 GUID 为空"
+
+
+def _zipmod_bad_path_text(item: object) -> str:
+    text = str(item or "").strip()
+    if "：" in text:
+        head, tail = text.split("：", 1)
+        if any(key in head for key in ("GUID", "manifest", "目录")):
+            text = tail.strip()
+    if "|" in text:
+        text = text.split("|", 1)[0].strip()
+    return text
+
+
+def _zipmod_bad_file_name(item: object) -> str:
+    text = _zipmod_bad_path_text(item)
+    return Path(text).name if text else ""
+
+
+
+class _ZipmodScanWorker(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, path: str):
+        super().__init__()
+        self.path = path
+
+    @Slot()
+    def run(self):
+        def callback(current: int, total: int, path: str) -> bool:
+            self.progress.emit(int(current), int(total), str(path))
+            return True
+
+        try:
+            self.finished.emit(scan_zipmods_result_cached(self.path, progress_callback=callback))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class _ZipmodGlobalIndexWorker(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, sources: list[dict[str, object]]):
+        super().__init__()
+        self.sources = sources
+
+    @Slot()
+    def run(self):
+        def callback(current: int, total: int, path: str) -> bool:
+            self.progress.emit(int(current), int(total), str(path))
+            return True
+
+        try:
+            self.finished.emit(build_global_zipmod_index(self.sources, progress_callback=callback))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class _ZipmodAuthorOrganizeWorker(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(object)
+    failed = Signal(str)
+    
+    def __init__(self):
+        super().__init__()
+        self.cancelled = False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    @Slot()
+    def run(self):
+        def callback(current: int, total: int, message: str) -> bool:
+            self.progress.emit(int(current), int(total), str(message))
+            return not bool(self.cancelled)
+
+        try:
+            self.finished.emit(organize_zipmods_by_author_from_global_index(progress_callback=callback))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class _ZipmodUnusedMoveWorker(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, sources: list[dict[str, object]], repository_path: str):
+        super().__init__()
+        self.sources = sources
+        self.repository_path = repository_path
+        self.cancelled = False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    @Slot()
+    def run(self):
+        def callback(current: int, total: int, message: str) -> bool:
+            self.progress.emit(int(current), int(total), str(message))
+            return not bool(self.cancelled)
+
+        try:
+            self.finished.emit(
+                move_unused_zipmods_to_repository(
+                    self.sources,
+                    self.repository_path,
+                    progress_callback=callback,
+                )
+            )
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class _ProgressCloseFilter(QObject):
+    def __init__(self, on_close=None, parent=None):
+        super().__init__(parent)
+        self.on_close = on_close
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Close:
+            watched.setProperty("_dismissed_by_user", True)
+            if callable(self.on_close):
+                self.on_close()
+            watched.hide()
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
+
+
+def _allow_progress_close_without_reopen(progress: QProgressDialog, on_close=None) -> None:
+    close_filter = _ProgressCloseFilter(on_close, progress)
+    progress.installEventFilter(close_filter)
+    progress._onion_close_filter = close_filter
+
+
+class _ZipmodPreviewQueryWorker(QObject):
+    finished = Signal(int, str, object, int)
+    failed = Signal(int, str, str)
+
+    def __init__(self, request_id: int, needle: str):
+        super().__init__()
+        self.request_id = int(request_id)
+        self.needle = str(needle or "")
+
+    @Slot()
+    def run(self):
+        try:
+            rows, total = load_global_zipmod_preview_rows(self.needle, limit=ZIPMOD_PREVIEW_LIMIT)
+            self.finished.emit(self.request_id, self.needle, rows, int(total or 0))
+        except Exception as exc:
+            self.failed.emit(self.request_id, self.needle, str(exc))
+
+
+class _ZipmodScanUiBridge(QObject):
+    """Ensure scan completion handlers run on the GUI thread."""
+
+    def __init__(self, page, progress: QProgressDialog, thread: QThread, path: str, label: str):
+        super().__init__(page)
+        self.page = page
+        self.progress = progress
+        self.thread = thread
+        self.path = path
+        self.label = label
+
+    @Slot(object)
+    def on_finished(self, result):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            render_zipmod_scan_result(self.page, result, self.path, self.label)
+        finally:
+            self.thread.quit()
+
+    @Slot(int, int, str)
+    def on_progress(self, current: int, total: int, path: str):
+        if int(total or 0) > 0:
+            total = max(int(total), 1)
+            current = min(max(int(current), 0), total)
+            self.progress.setRange(0, total)
+            self.progress.setValue(current)
+        else:
+            self.progress.setRange(0, 0)
+        self.progress.setLabelText(_zipmod_progress_text("正在扫描", current, total, path, self.label))
+
+    @Slot(str)
+    def on_failed(self, error: str):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            QMessageBox.warning(self.page, "扫描失败", error)
+        finally:
+            self.thread.quit()
+
+
+class _ZipmodGlobalIndexUiBridge(QObject):
+    """Ensure global index completion handlers run on the GUI thread."""
+
+    def __init__(self, page, progress: QProgressDialog, thread: QThread):
+        super().__init__(page)
+        self.page = page
+        self.progress = progress
+        self.thread = thread
+
+    @Slot(object)
+    def on_finished(self, result):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            render_global_zipmod_index_result(self.page, result)
+        finally:
+            self.thread.quit()
+
+    @Slot(int, int, str)
+    def on_progress(self, current: int, total: int, path: str):
+        if int(total or 0) > 0:
+            total = max(int(total), 1)
+            current = min(max(int(current), 0), total)
+            self.progress.setRange(0, total)
+            self.progress.setValue(current)
+        else:
+            self.progress.setRange(0, 0)
+        self.progress.setLabelText(_zipmod_progress_text("正在建立全局 Mod 索引", current, total, path))
+
+    @Slot(str)
+    def on_failed(self, error: str):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            QMessageBox.warning(self.page, "建立索引失败", error)
+        finally:
+            self.thread.quit()
+
+
+class _ZipmodAuthorOrganizeUiBridge(QObject):
+    """Ensure author-organize completion handlers run on the GUI thread."""
+
+    def __init__(self, page, progress: QProgressDialog, thread: QThread):
+        super().__init__(page)
+        self.page = page
+        self.progress = progress
+        self.thread = thread
+
+    @Slot(object)
+    def on_finished(self, result):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            render_zipmod_author_organize_result(self.page, result)
+        finally:
+            self.thread.quit()
+
+    @Slot(int, int, str)
+    def on_progress(self, current: int, total: int, message: str):
+        if bool(self.progress.property("_dismissed_by_user")):
+            return
+        if int(total or 0) > 0:
+            total = max(int(total), 1)
+            current = min(max(int(current), 0), total)
+            self.progress.setRange(0, total)
+            self.progress.setValue(current)
+        else:
+            self.progress.setRange(0, 0)
+        self.progress.setLabelText(_zipmod_author_progress_text(current, total, message))
+
+    @Slot(str)
+    def on_failed(self, error: str):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            QMessageBox.warning(self.page, "整理失败", error)
+        finally:
+            self.thread.quit()
+
+
+class _ZipmodUnusedMoveUiBridge(QObject):
+    """Ensure unused-mod move completion handlers run on the GUI thread."""
+
+    def __init__(self, page, progress: QProgressDialog, thread: QThread):
+        super().__init__(page)
+        self.page = page
+        self.progress = progress
+        self.thread = thread
+
+    @Slot(object)
+    def on_finished(self, result):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            render_zipmod_unused_move_result(self.page, result)
+        finally:
+            self.thread.quit()
+
+    @Slot(int, int, str)
+    def on_progress(self, current: int, total: int, message: str):
+        if bool(self.progress.property("_dismissed_by_user")):
+            return
+        if int(total or 0) > 0:
+            total = max(int(total), 1)
+            current = min(max(int(current), 0), total)
+            self.progress.setRange(0, total)
+            self.progress.setValue(current)
+        else:
+            self.progress.setRange(0, 0)
+        self.progress.setLabelText(_zipmod_unused_move_progress_text(current, total, message))
+
+    @Slot(str)
+    def on_failed(self, error: str):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            QMessageBox.warning(self.page, "移动失败", error)
+        finally:
+            self.thread.quit()
+
+
+class _ZipmodPreviewQueryUiBridge(QObject):
+    """Apply async preview-query results only when they are still current."""
+
+    def __init__(self, page, thread: QThread):
+        super().__init__(page)
+        self.page = page
+        self.thread = thread
+
+    @Slot(int, str, object, int)
+    def on_finished(self, request_id: int, needle: str, rows, total: int):
+        try:
+            _apply_zipmod_preview_query_result(self.page, request_id, needle, list(rows or []), int(total or 0))
+        finally:
+            self.thread.quit()
+
+    @Slot(int, str, str)
+    def on_failed(self, request_id: int, needle: str, error: str):
+        try:
+            _handle_zipmod_preview_query_failed(self.page, request_id, needle, error)
+        finally:
+            self.thread.quit()
+
+    @Slot(str)
+    def on_failed(self, error: str):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            QMessageBox.warning(self.page, "整理失败", error)
+        finally:
+            self.thread.quit()
+
+
+def _zipmod_preview_query_bridge_on_failed(self, request_id: int, needle: str, error: str):
+    try:
+        _handle_zipmod_preview_query_failed(self.page, request_id, needle, error)
+    finally:
+        self.thread.quit()
+
+
+_ZipmodPreviewQueryUiBridge.on_failed = _zipmod_preview_query_bridge_on_failed
+
+
+def setup_koi_zipmod_page(window):
+    self = window
+    layout = QVBoxLayout(self.tab_koi_zipmod)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(10)
+
+    group_actions, actions_layout = self.create_card("Mod 仓库扫描")
+    hint = QLabel("一键扫描 KK Mods、KKS Mods 与自定义 Mod 仓库，建立全局 GUID 索引缓存。卡片浏览器、备份分享、资源关联等模块会优先使用这个缓存，减少重复遍历大型 Mod 文件夹。")
+    hint.setObjectName("ToolHintLabel")
+    hint.setWordWrap(True)
+    actions_layout.addWidget(hint)
+    row = QHBoxLayout()
+    btn_global = QPushButton("建立全局索引")
+    btn_global.setObjectName("PrimaryActionButton")
+    btn_global.clicked.connect(lambda: build_global_zipmod_index_ui(self))
+    btn_status = QPushButton("查看索引状态")
+    btn_status.clicked.connect(lambda: show_global_zipmod_index_status(self))
+    btn_author = QPushButton("按作者名整理Mod")
+    btn_author.clicked.connect(lambda: organize_zipmods_by_author_ui(self))
+    btn_move_unused = QPushButton("归档未引用Mod")
+    btn_move_unused.clicked.connect(lambda: move_unused_zipmods_to_repository_ui(self))
+    btn_cache = QPushButton("清空索引数据")
+    btn_cache.clicked.connect(lambda: clear_zipmod_cache_ui(self))
+    self.koi_zipmod_operation_busy = False
+    self.koi_zipmod_busy_controls = [btn_global, btn_status, btn_cache, btn_move_unused]
+    self.koi_zipmod_author_sort_button = btn_author
+    self.koi_zipmod_move_unused_button = btn_move_unused
+    row.addWidget(btn_global)
+    row.addWidget(btn_status)
+    row.addWidget(btn_author)
+    row.addWidget(btn_move_unused)
+    row.addWidget(btn_cache)
+    row.addStretch(1)
+    actions_layout.addLayout(row)
+    layout.addWidget(group_actions)
+
+    group_preview, preview_layout = self.create_card("")
+    group_preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    preview_header = QHBoxLayout()
+    preview_header.setContentsMargins(0, 0, 0, 0)
+    preview_header.setSpacing(10)
+    preview_title_box = QVBoxLayout()
+    preview_title_box.setContentsMargins(0, 0, 0, 0)
+    preview_title_box.setSpacing(1)
+    preview_title = QLabel("Mod 预览表格")
+    preview_title.setObjectName("CardTitle")
+    preview_title_box.addWidget(preview_title)
+    self.koi_zipmod_preview_info = QLabel("暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。")
+    self.koi_zipmod_preview_info.setObjectName("ToolHintLabel")
+    self.koi_zipmod_preview_info.setWordWrap(False)
+    self.koi_zipmod_preview_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    preview_title_box.addWidget(self.koi_zipmod_preview_info)
+    preview_header.addLayout(preview_title_box, 1)
+    preview_header.addWidget(QLabel("GUID 搜索"))
+    self.koi_zipmod_guid_search = QLineEdit()
+    self.koi_zipmod_guid_search.setPlaceholderText("输入 GUID 查找 Mod")
+    self.koi_zipmod_guid_search.setClearButtonEnabled(True)
+    self.koi_zipmod_guid_search.setMinimumWidth(260)
+    self.koi_zipmod_guid_search.setMaximumWidth(420)
+    preview_header.addWidget(self.koi_zipmod_guid_search)
+    self.koi_zipmod_reveal_button = QPushButton("在文件夹中显示")
+    self.koi_zipmod_reveal_button.setEnabled(False)
+    self.koi_zipmod_reveal_button.clicked.connect(lambda: reveal_selected_zipmod_in_folder(self))
+    preview_header.addWidget(self.koi_zipmod_reveal_button)
+    self.koi_zipmod_busy_controls.append(self.koi_zipmod_reveal_button)
+    preview_layout.addLayout(preview_header)
+
+    self.koi_zipmod_preview_search_timer = QTimer(self)
+    self.koi_zipmod_preview_search_timer.setSingleShot(True)
+    self.koi_zipmod_preview_search_timer.setInterval(260)
+    self.koi_zipmod_preview_search_timer.timeout.connect(lambda: _refresh_zipmod_preview_from_global_cache(self))
+    self.koi_zipmod_guid_search.textChanged.connect(lambda text: _on_zipmod_preview_search_changed(self, text))
+
+    self.koi_zipmod_preview_table = QTableWidget()
+    self.koi_zipmod_preview_table.setColumnCount(9)
+    self.koi_zipmod_preview_table.setHorizontalHeaderLabels(["来源", "GUID", "名称", "版本", "作者", "状态", "文件名", "相对路径", "完整路径"])
+    self.koi_zipmod_preview_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    self.koi_zipmod_preview_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    self.koi_zipmod_preview_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    self.koi_zipmod_preview_table.itemSelectionChanged.connect(lambda: _update_zipmod_reveal_button_state(self))
+    self.koi_zipmod_preview_table.setAlternatingRowColors(True)
+    self.koi_zipmod_preview_table.setSortingEnabled(True)
+    self.koi_zipmod_preview_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    self.koi_zipmod_preview_table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    self.koi_zipmod_preview_table.setMinimumHeight(170)
+    self.koi_zipmod_preview_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    header = self.koi_zipmod_preview_table.horizontalHeader()
+    header.setStretchLastSection(False)
+    header.setMinimumSectionSize(70)
+    for column in range(8):
+        header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+    self.koi_zipmod_preview_table.setColumnWidth(0, 110)
+    self.koi_zipmod_preview_table.setColumnWidth(1, 150)
+    self.koi_zipmod_preview_table.setColumnWidth(2, 180)
+    self.koi_zipmod_preview_table.setColumnWidth(3, 110)
+    self.koi_zipmod_preview_table.setColumnWidth(4, 120)
+    self.koi_zipmod_preview_table.setColumnWidth(5, 90)
+    self.koi_zipmod_preview_table.setColumnWidth(6, 220)
+    self.koi_zipmod_preview_table.setColumnWidth(7, 420)
+    self.koi_zipmod_preview_table.setColumnHidden(8, True)
+    self.koi_zipmod_preview_floating_scrollbars = FloatingScrollBars(self.koi_zipmod_preview_table)
+    preview_layout.addWidget(self.koi_zipmod_preview_table)
+    self.koi_zipmod_preview_rows = []
+    self.koi_zipmod_preview_all_rows = []
+    self.koi_zipmod_preview_mode = "global_cache"
+    self.koi_zipmod_preview_summary = ""
+    self.koi_zipmod_preview_default_rows = []
+    self.koi_zipmod_preview_default_total = 0
+    self.koi_zipmod_preview_render_signature = None
+    self.koi_zipmod_preview_query_seq = 0
+    self.koi_zipmod_preview_query_threads = []
+    self.koi_zipmod_preview_query_jobs = []
+    _invalidate_zipmod_status_cache(self)
+    _update_zipmod_author_organize_button_state(self)
+    layout.addWidget(group_preview)
+
+    group_result, result_layout = self.create_card("扫描结果")
+    group_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    self.koi_zipmod_result = QTextEdit()
+    self.koi_zipmod_result.setReadOnly(True)
+    self.koi_zipmod_result.setMinimumHeight(180)
+    self.koi_zipmod_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    self.koi_zipmod_result.setPlaceholderText("扫描结果会显示在这里。")
+    result_layout.addWidget(self.koi_zipmod_result)
+    layout.addWidget(group_result, 1)
+
+
+def _source_path(self, source: str):
+    cfg = getattr(self, "koi_paths", {}) or {}
+    if source == "repository":
+        return cfg.get("mod_repository", ""), "Mod 仓库"
+    if source == "kk":
+        return cfg.get("kk_mods", ""), "KK Mods"
+    return cfg.get("kks_mods", ""), "KKS Mods"
+
+
+def _global_zipmod_sources(self) -> list[dict[str, object]]:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    return [
+        {
+            "source_key": "kk_mods",
+            "source_label": "KK Mods",
+            "game": "kk",
+            "root": str(cfg.get("kk_mods", "") or ""),
+        },
+        {
+            "source_key": "kks_mods",
+            "source_label": "KKS Mods",
+            "game": "kks",
+            "root": str(cfg.get("kks_mods", "") or ""),
+        },
+        {
+            "source_key": "mod_repository",
+            "source_label": "Mod 仓库",
+            "game": "repository",
+            "root": str(cfg.get("mod_repository", "") or ""),
+        },
+    ]
+
+
+def _status_rows_from_global_index_result(result) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for source in getattr(result, "sources", []) or []:
+        scan = getattr(source, "scan", None)
+        if not scan:
+            continue
+        rows.append(
+            {
+                "source_key": getattr(source, "source_key", "") or "",
+                "source_label": getattr(source, "source_label", "") or getattr(source, "source_key", "") or "",
+                "game": getattr(source, "game", "") or "",
+                "source_root": getattr(source, "root", "") or "",
+                "total_valid": len(getattr(scan, "index", {}) or {}),
+                "duplicate_count": len(getattr(scan, "duplicates", []) or []),
+                "bad_file_count": len(getattr(scan, "bad_files", []) or []),
+                "updated_at": float(getattr(result, "updated_at", 0.0) or 0.0),
+            }
+        )
+    return rows
+
+
+def _zipmod_repository_busy(self) -> bool:
+    return bool(getattr(self, "koi_zipmod_operation_busy", False))
+
+
+def _set_zipmod_status_cache(self, rows: list[dict[str, object]] | None):
+    self.koi_zipmod_status_cache = list(rows or [])
+    self.koi_zipmod_status_cache_loaded = True
+
+
+def _invalidate_zipmod_status_cache(self):
+    self.koi_zipmod_status_cache = []
+    self.koi_zipmod_status_cache_loaded = False
+
+
+def _global_zipmod_status_rows(self, *, force: bool = False) -> list[dict[str, object]]:
+    if not force and bool(getattr(self, "koi_zipmod_status_cache_loaded", False)):
+        return list(getattr(self, "koi_zipmod_status_cache", []) or [])
+    rows = load_global_zipmod_status()
+    _set_zipmod_status_cache(self, rows)
+    return rows
+
+
+def _global_zipmod_index_available(self, *, force: bool = False) -> bool:
+    try:
+        return any(int(row.get("total_valid", 0) or 0) > 0 for row in _global_zipmod_status_rows(self, force=force))
+    except Exception:
+        return False
+
+
+def _update_zipmod_author_organize_button_state(self):
+    button = getattr(self, "koi_zipmod_author_sort_button", None)
+    if button is None:
+        _update_zipmod_move_unused_button_state(self)
+        return
+    if _zipmod_repository_busy(self):
+        button.setEnabled(False)
+        _update_zipmod_move_unused_button_state(self)
+        return
+    available = _global_zipmod_index_available(self)
+    button.setEnabled(available)
+    _update_zipmod_move_unused_button_state(self)
+    if available:
+        button.setToolTip("按 manifest 作者名把 KK/KKS Mods 与 Mod 仓库中的 zipmod 整理到 ForCharactersLoading。")
+    else:
+        button.setToolTip("需要先建立全局索引后才能按作者整理。")
+
+
+def _update_zipmod_move_unused_button_state(self):
+    button = getattr(self, "koi_zipmod_move_unused_button", None)
+    if button is None:
+        return
+    if _zipmod_repository_busy(self):
+        button.setEnabled(False)
+        return
+    available = _global_zipmod_index_available(self)
+    button.setEnabled(available)
+    if available:
+        button.setToolTip("扫描游戏内角色卡、服装卡、场景卡，将未被任何卡片引用的游戏 Mods 移动到 Mod 仓库。")
+    else:
+        button.setToolTip("需要先建立全局索引后才能移动无用 Mod。")
+
+
+def _stop_zipmod_preview_timer(self):
+    timer = getattr(self, "koi_zipmod_preview_search_timer", None)
+    if timer is not None and timer.isActive():
+        timer.stop()
+
+
+def _zipmod_preview_query_needle(self, text: str | None = None) -> str:
+    search = getattr(self, "koi_zipmod_guid_search", None)
+    return (text if text is not None else (search.text() if search is not None else "") or "").strip().lower()
+
+
+def _cleanup_zipmod_preview_query_thread(self, thread: QThread):
+    threads = list(getattr(self, "koi_zipmod_preview_query_threads", []) or [])
+    self.koi_zipmod_preview_query_threads = [item for item in threads if item is not thread]
+    jobs = list(getattr(self, "koi_zipmod_preview_query_jobs", []) or [])
+    self.koi_zipmod_preview_query_jobs = [job for job in jobs if job[0] is not thread]
+
+
+def _start_zipmod_preview_query(self, needle: str):
+    if _zipmod_repository_busy(self):
+        return
+    self.koi_zipmod_preview_query_seq = int(getattr(self, "koi_zipmod_preview_query_seq", 0) or 0) + 1
+    request_id = int(self.koi_zipmod_preview_query_seq)
+    thread = QThread(self)
+    worker = _ZipmodPreviewQueryWorker(request_id, needle)
+    worker.moveToThread(thread)
+    bridge = _ZipmodPreviewQueryUiBridge(self, thread)
+    thread.started.connect(worker.run)
+    worker.finished.connect(bridge.on_finished)
+    worker.failed.connect(bridge.on_failed)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(bridge.deleteLater)
+    thread.finished.connect(lambda thread=thread: _cleanup_zipmod_preview_query_thread(self, thread))
+    thread.finished.connect(thread.deleteLater)
+    self.koi_zipmod_preview_query_threads = [*list(getattr(self, "koi_zipmod_preview_query_threads", []) or []), thread]
+    self.koi_zipmod_preview_query_jobs = [*list(getattr(self, "koi_zipmod_preview_query_jobs", []) or []), (thread, worker, bridge)]
+    thread.start()
+
+
+def _set_zipmod_repository_busy(self, busy: bool, message: str = ""):
+    self.koi_zipmod_operation_busy = bool(busy)
+    if busy:
+        self.koi_zipmod_preview_query_seq = int(getattr(self, "koi_zipmod_preview_query_seq", 0) or 0) + 1
+    for widget in getattr(self, "koi_zipmod_busy_controls", []) or []:
+        try:
+            widget.setEnabled(not busy)
+        except Exception:
+            pass
+    search = getattr(self, "koi_zipmod_guid_search", None)
+    if search is not None:
+        search.setEnabled(not busy)
+    label = getattr(self, "koi_zipmod_preview_info", None)
+    if label is not None:
+        if busy:
+            label.setText(message or "正在执行 Mod 仓库操作，请稍候……")
+        elif not getattr(self, "koi_zipmod_preview_rows", None):
+            label.setText("暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。")
+    _update_zipmod_author_organize_button_state(self)
+    _update_zipmod_reveal_button_state(self)
+
+
+
+
+def _selected_zipmod_preview_row(self) -> int:
+    table = getattr(self, "koi_zipmod_preview_table", None)
+    if table is None:
+        return -1
+    selection = table.selectionModel()
+    if selection is not None:
+        selected_rows = selection.selectedRows()
+        if selected_rows:
+            return int(selected_rows[0].row())
+    return int(table.currentRow()) if table.currentRow() >= 0 else -1
+
+
+def _selected_zipmod_preview_path(self) -> str:
+    table = getattr(self, "koi_zipmod_preview_table", None)
+    if table is None:
+        return ""
+    row = _selected_zipmod_preview_row(self)
+    if row < 0:
+        return ""
+
+    # Every visible cell stores the absolute zipmod path in UserRole+1.
+    # This avoids relying on a hidden column or on cached row numbers, both of
+    # which can drift after sorting/searching.
+    for column in range(table.columnCount()):
+        item = table.item(row, column)
+        if item is None:
+            continue
+        value = item.data(ZIPMOD_PREVIEW_PATH_ROLE)
+        if value:
+            return str(value or "").strip().strip('"')
+
+    path_item = table.item(row, 8)
+    if path_item is not None:
+        return str(path_item.text() or "").strip().strip('"')
+    for column in (6, 7):
+        item = table.item(row, column)
+        if item is not None and item.toolTip():
+            return str(item.toolTip() or "").strip().strip('"')
+    return ""
+
+
+def _selected_zipmod_preview_guid(self) -> str:
+    table = getattr(self, "koi_zipmod_preview_table", None)
+    if table is None:
+        return ""
+    row = _selected_zipmod_preview_row(self)
+    if row < 0:
+        return ""
+    for column in range(table.columnCount()):
+        item = table.item(row, column)
+        if item is None:
+            continue
+        value = item.data(ZIPMOD_PREVIEW_GUID_ROLE)
+        if value:
+            return str(value or "").strip()
+    guid_item = table.item(row, 1)
+    return str(guid_item.text() or "").strip() if guid_item is not None else ""
+
+
+def _update_zipmod_reveal_button_state(self):
+    button = getattr(self, "koi_zipmod_reveal_button", None)
+    if button is None:
+        return
+    button.setEnabled((not _zipmod_repository_busy(self)) and bool(_selected_zipmod_preview_path(self)))
+
+
+def reveal_selected_zipmod_in_folder(self):
+    path_text = _selected_zipmod_preview_path(self)
+    guid_text = _selected_zipmod_preview_guid(self)
+    if not path_text:
+        QMessageBox.information(self, "提示", "请先在 Mod 预览表格中选中一个 Mod。")
+        return
+
+    cleaned = path_text.strip().strip('"')
+    target = Path(cleaned).expanduser()
+    if not target.exists():
+        QMessageBox.warning(self, "文件不存在", f"索引中的文件路径已失效，请刷新全局索引。\n\n{cleaned}")
+        return
+
+    try:
+        if target.is_dir():
+            # 防御旧索引或异常行只给出了目录的情况：打开目录，但不伪装成已选中文件。
+            if sys.platform.startswith("win"):
+                subprocess.Popen(f'explorer.exe "{str(target.resolve())}"')
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(target.resolve())])
+            else:
+                subprocess.Popen(["xdg-open", str(target.resolve())])
+            if hasattr(self, "log"):
+                self.log(f"[Mod 仓库] 当前索引项是目录，已打开目录：{target}")
+            return
+
+        native_target = str(target.resolve())
+        if sys.platform.startswith("win"):
+            # explorer 的 /select 参数对引号和逗号很挑剔，用完整命令行最稳定。
+            # 绝不回退到系统默认位置，路径无效时上面已经提前拦截。
+            safe_target = native_target.replace('"', '')
+            subprocess.Popen(f'explorer.exe /select,"{safe_target}"')
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", native_target])
+        else:
+            subprocess.Popen(["xdg-open", str(target.parent.resolve())])
+        if hasattr(self, "log"):
+            suffix = f" | GUID：{guid_text}" if guid_text else ""
+            self.log(f"[Mod 仓库] 已在文件夹中显示：{native_target}{suffix}")
+    except Exception as exc:
+        QMessageBox.warning(self, "打开失败", f"无法在文件夹中显示该 Mod。\n\n路径：{cleaned}\n错误：{exc}")
+
+
+def scan_zipmod_source(self, source: str):
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+    path, label = _source_path(self, source)
+    if not path:
+        QMessageBox.information(self, "提示", f"{label} 目录未设置，请先到软件设置里配置。")
+        return
+    progress = QProgressDialog(f"正在扫描 {label}...", "取消", 0, 0, self)
+    progress.setWindowTitle("Mod 仓库扫描")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    progress.setCancelButton(None)
+    fix_progress_dialog_width(progress)
+    progress.show()
+    _stop_zipmod_preview_timer(self)
+    _set_zipmod_repository_busy(self, True, f"正在扫描 {label}，请稍候……")
+    thread = QThread(self)
+    worker = _ZipmodScanWorker(path)
+    worker.moveToThread(thread)
+    bridge = _ZipmodScanUiBridge(self, progress, thread, path, label)
+
+    thread.started.connect(worker.run)
+    worker.progress.connect(bridge.on_progress)
+    worker.finished.connect(bridge.on_finished)
+    worker.failed.connect(bridge.on_failed)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(thread.deleteLater)
+
+    thread.start()
+    self.koi_zipmod_scan_thread = thread
+    self.koi_zipmod_scan_worker = worker
+    self.koi_zipmod_scan_bridge = bridge
+
+
+def build_global_zipmod_index_ui(self):
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+    sources = _global_zipmod_sources(self)
+    configured = [item for item in sources if str(item.get("root") or "").strip()]
+    if not configured:
+        QMessageBox.information(self, "提示", "请先在软件设置里配置 KK Mods、KKS Mods 或 Mod 仓库目录。")
+        return
+    progress = QProgressDialog("正在建立全局 Mod 索引...", "取消", 0, 0, self)
+    progress.setWindowTitle("全局 Mod 索引")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    progress.setCancelButton(None)
+    fix_progress_dialog_width(progress)
+    progress.show()
+    _stop_zipmod_preview_timer(self)
+    _set_zipmod_repository_busy(self, True, "正在建立全局 Mod 索引，大型 Mods 目录可能需要一些时间……")
+    thread = QThread(self)
+    worker = _ZipmodGlobalIndexWorker(sources)
+    worker.moveToThread(thread)
+    bridge = _ZipmodGlobalIndexUiBridge(self, progress, thread)
+
+    thread.started.connect(worker.run)
+    worker.progress.connect(bridge.on_progress)
+    worker.finished.connect(bridge.on_finished)
+    worker.failed.connect(bridge.on_failed)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(thread.deleteLater)
+
+    thread.start()
+    self.koi_zipmod_global_thread = thread
+    self.koi_zipmod_global_worker = worker
+    self.koi_zipmod_global_bridge = bridge
+
+
+def organize_zipmods_by_author_ui(self):
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+    if not _global_zipmod_index_available(self):
+        QMessageBox.information(self, "提示", "请先建立全局索引，再按作者名整理 Mod。")
+        _update_zipmod_author_organize_button_state(self)
+        return
+    reply = QMessageBox.question(
+        self,
+        "按作者名整理Mod",
+        "将根据全局索引里的 manifest 作者名移动 KK Mods、KKS Mods 与 Mod 仓库中的 zipmod：\n\n"
+        "目标：各自 Mods 目录下的 ForCharactersLoading/作者名 文件夹。\n"
+        "Mod 仓库会保留 KK / KKS 分区，分别整理到 KK/ForCharactersLoading 或 KKS/ForCharactersLoading。\n"
+        "无作者名会移动到 ForCharactersLoading/Unknown。\n"
+        "AdditionalPoses、BasisAndShaders、KK_-ExclusivesAndUncensors、KK_-ExtraMaps 文件夹会跳过。\n\n"
+        "继续吗？",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply != QMessageBox.StandardButton.Yes:
+        return
+    progress = QProgressDialog("正在按作者名整理 Mod...", "取消", 0, 0, self)
+    progress.setWindowTitle("按作者名整理Mod")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    progress.setCancelButton(None)
+    progress.setStyleSheet(
+        """
+        QProgressDialog QLabel { color: #ffffff; }
+        QProgressBar { color: #ffffff; }
+        """
+    )
+    fix_progress_dialog_width(progress)
+    _stop_zipmod_preview_timer(self)
+    _set_zipmod_repository_busy(self, True, "正在按作者名整理 Mod，点击进度窗口 X 可请求取消……")
+    thread = QThread(self)
+    worker = _ZipmodAuthorOrganizeWorker()
+    worker.moveToThread(thread)
+    bridge = _ZipmodAuthorOrganizeUiBridge(self, progress, thread)
+    _allow_progress_close_without_reopen(progress, worker.cancel)
+    progress.show()
+
+    thread.started.connect(worker.run)
+    worker.progress.connect(bridge.on_progress)
+    worker.finished.connect(bridge.on_finished)
+    worker.failed.connect(bridge.on_failed)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(thread.deleteLater)
+
+    thread.start()
+    self.koi_zipmod_author_thread = thread
+    self.koi_zipmod_author_worker = worker
+    self.koi_zipmod_author_bridge = bridge
+
+
+def _zipmod_unused_move_card_roots(self, game: str, label: str) -> list[dict[str, str]]:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    roots: list[dict[str, str]] = []
+    for key, kind, name in (
+        ("female", "character", "女性角色卡"),
+        ("male", "character", "男性角色卡"),
+        ("coordinate", "coordinate", "服装卡"),
+        ("scene", "scene", "场景卡"),
+    ):
+        raw = str(cfg.get(f"{game}_{key}", "") or "").strip()
+        if raw:
+            roots.append({"path": raw, "kind": kind, "label": f"{label} {name}"})
+    return roots
+
+
+def _zipmod_unused_move_sources(self) -> list[dict[str, object]]:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    sources: list[dict[str, object]] = []
+    for game, label, source_key in (("kk", "KK", "kk_mods"), ("kks", "KKS", "kks_mods")):
+        mods_root = str(cfg.get(f"{game}_mods", "") or "").strip()
+        card_roots = _zipmod_unused_move_card_roots(self, game, label)
+        if mods_root or card_roots:
+            sources.append(
+                {
+                    "source_key": source_key,
+                    "source_label": f"{label} Mods",
+                    "game": game,
+                    "mods_root": mods_root,
+                    "card_roots": card_roots,
+                }
+            )
+    return sources
+
+
+def move_unused_zipmods_to_repository_ui(self):
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+    if not _global_zipmod_index_available(self):
+        QMessageBox.information(self, "提示", "请先建立全局索引，再移动无用 Mod。")
+        _update_zipmod_author_organize_button_state(self)
+        return
+    cfg = getattr(self, "koi_paths", {}) or {}
+    repository_path = str(cfg.get("mod_repository", "") or "").strip()
+    if not repository_path:
+        QMessageBox.information(self, "提示", "请先到软件设置里配置 Mod 仓库目录。")
+        return
+    if not Path(repository_path).is_dir():
+        QMessageBox.warning(self, "Mod 仓库不可用", f"Mod 仓库目录不存在：\n{repository_path}")
+        return
+    sources = _zipmod_unused_move_sources(self)
+    usable = [item for item in sources if str(item.get("mods_root") or "").strip() and list(item.get("card_roots") or [])]
+    if not usable:
+        QMessageBox.information(self, "提示", "请先在设置里配置 KK/KKS 游戏根目录，至少需要 Mods 目录和卡片目录。")
+        return
+    reply = QMessageBox.question(
+        self,
+        "移动无用Mod至Mod仓库",
+        (
+            "将扫描已配置游戏内的角色卡、服装卡、场景卡，并把游戏 Mods 目录中没有被任何卡引用的 zipmod 移动到 Mod 仓库。\n\n"
+            f"目标 Mod 仓库：\n{repository_path}\n\n"
+            "归档路径：KK Mod 会进入仓库下的 KK 文件夹，KKS Mod 会进入仓库下的 KKS 文件夹。\n\n"
+            "该操作会移动文件，并根据移动结果同步全局索引路径。建议先确认全局索引是最新的。\n\n"
+            "继续吗？"
+        ),
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply != QMessageBox.StandardButton.Yes:
+        return
+    progress = QProgressDialog("正在扫描卡片并移动无用 Mod...", "取消", 0, 0, self)
+    progress.setWindowTitle("移动无用Mod至Mod仓库")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    progress.setCancelButton(None)
+    fix_progress_dialog_width(progress)
+    _stop_zipmod_preview_timer(self)
+    _set_zipmod_repository_busy(self, True, "正在扫描卡片并移动无用 Mod，请稍候...")
+    thread = QThread(self)
+    worker = _ZipmodUnusedMoveWorker(sources, repository_path)
+    worker.moveToThread(thread)
+    bridge = _ZipmodUnusedMoveUiBridge(self, progress, thread)
+    _allow_progress_close_without_reopen(progress, worker.cancel)
+    progress.show()
+
+    thread.started.connect(worker.run)
+    worker.progress.connect(bridge.on_progress)
+    worker.finished.connect(bridge.on_finished)
+    worker.failed.connect(bridge.on_failed)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(bridge.deleteLater)
+    thread.finished.connect(thread.deleteLater)
+
+    thread.start()
+    self.koi_zipmod_unused_move_thread = thread
+    self.koi_zipmod_unused_move_worker = worker
+    self.koi_zipmod_unused_move_bridge = bridge
+
+
+def _stamp(ts: float) -> str:
+    if not ts:
+        return "-"
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
+
+
+def _preview_item(text: object) -> QTableWidgetItem:
+    item = QTableWidgetItem(str(text or ""))
+    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+    return item
+
+
+def _zipmod_preview_row(source_label: str, source_key: str, guid: str, info) -> dict[str, object]:
+    primary_guid = str(getattr(info, "guid", "") or guid or "").strip().lower()
+    migration_guids = list(getattr(info, "migration_guids", []) or [])
+    search_blob = " ".join([
+        str(guid or ""),
+        primary_guid,
+        *[str(item or "") for item in migration_guids],
+    ]).lower()
+    return {
+        "source_label": source_label or source_key or "-",
+        "source_key": source_key or "",
+        "guid": str(guid or ""),
+        "primary_guid": primary_guid,
+        "name": getattr(info, "name", "") or "",
+        "version": getattr(info, "version", "") or "",
+        "author": getattr(info, "author", "") or "",
+        "game": getattr(info, "game", "") or "",
+        "enabled": bool(getattr(info, "enabled", False)),
+        "file_name": getattr(info, "file_name", "") or Path(str(getattr(info, "path", "") or "")).name,
+        "relative_path": getattr(info, "relative_path", "") or "",
+        "path": getattr(info, "path", "") or "",
+        "search_blob": search_blob,
+    }
+
+
+def _preview_rows_from_scan(scan, source_label: str, source_key: str = "") -> list[dict[str, object]]:
+    if not scan:
+        return []
+    rows = []
+    for guid, info in sorted((scan.index or {}).items()):
+        rows.append(_zipmod_preview_row(source_label, source_key, guid, info))
+    return rows
+
+
+def _preview_rows_from_global_build_result(result) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for source in getattr(result, "sources", []) or []:
+        if not getattr(source, "scan", None):
+            continue
+        rows.extend(_preview_rows_from_scan(source.scan, source.source_label, source.source_key))
+    return rows
+
+
+def _preview_rows_from_global_cache(self) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for source in _global_zipmod_sources(self):
+        source_key = str(source.get("source_key") or "")
+        source_label = str(source.get("source_label") or source_key or "-")
+        # 状态查看应尽量展示已缓存的内容；不强制要求当前设置路径一致。
+        scan = load_global_zipmod_scan(source_key)
+        if scan:
+            rows.extend(_preview_rows_from_scan(scan, source_label, source_key))
+    return rows
+
+
+def _zipmod_preview_render_signature(rows: list[dict[str, object]]):
+    signature = []
+    for row in rows or []:
+        signature.append(
+            (
+                str(row.get("source_key") or ""),
+                str(row.get("guid") or ""),
+                str(row.get("primary_guid") or ""),
+                str(row.get("name") or ""),
+                str(row.get("version") or ""),
+                str(row.get("author") or ""),
+                bool(row.get("enabled")),
+                str(row.get("file_name") or ""),
+                str(row.get("relative_path") or ""),
+                str(row.get("path") or ""),
+            )
+        )
+    return tuple(signature)
+
+
+def _render_zipmod_preview_table(self, rows: list[dict[str, object]]):
+    table = getattr(self, "koi_zipmod_preview_table", None)
+    if table is None:
+        return
+    signature = _zipmod_preview_render_signature(rows)
+    if getattr(self, "koi_zipmod_preview_render_signature", None) == signature:
+        _update_zipmod_reveal_button_state(self)
+        return
+    self.koi_zipmod_preview_render_signature = signature
+    table.setUpdatesEnabled(False)
+    table.setSortingEnabled(False)
+    try:
+        table.setRowCount(len(rows or []))
+        for row_index, row in enumerate(rows or []):
+            enabled = "启用" if row.get("enabled") else "禁用"
+            guid = str(row.get("guid") or "")
+            values = [
+                row.get("source_label") or "-",
+                guid,
+                row.get("name") or "-",
+                row.get("version") or "-",
+                row.get("author") or "-",
+                enabled,
+                row.get("file_name") or "-",
+                row.get("relative_path") or row.get("path") or "-",
+                row.get("path") or "",
+            ]
+            absolute_path = str(row.get("path") or "").strip()
+            for column, value in enumerate(values):
+                item = _preview_item(value)
+                item.setData(ZIPMOD_PREVIEW_PATH_ROLE, absolute_path)
+                item.setData(ZIPMOD_PREVIEW_GUID_ROLE, guid)
+                if absolute_path:
+                    item.setToolTip(absolute_path if column in {6, 7, 8} else item.toolTip())
+                if column == 1:
+                    item.setData(Qt.ItemDataRole.UserRole, row.get("search_blob") or guid.lower())
+                    primary = str(row.get("primary_guid") or "")
+                    if primary and primary != guid:
+                        tip = f"Manifest GUID：{primary}"
+                        if absolute_path:
+                            tip += f"\n文件：{absolute_path}"
+                        item.setToolTip(tip)
+                table.setItem(row_index, column, item)
+    finally:
+        table.setSortingEnabled(True)
+        table.setUpdatesEnabled(True)
+        _update_zipmod_reveal_button_state(self)
+
+
+def _set_zipmod_preview_rows(self, rows: list[dict[str, object]], summary: str = ""):
+    rows = sorted(rows or [], key=lambda item: (str(item.get("source_label") or ""), str(item.get("guid") or "")))
+    self.koi_zipmod_preview_mode = "memory"
+    self.koi_zipmod_preview_all_rows = rows
+    self.koi_zipmod_preview_summary = summary or ""
+    _apply_zipmod_preview_filter(self)
+
+
+def _apply_zipmod_preview_filter(self, text: str | None = None):
+    search = getattr(self, "koi_zipmod_guid_search", None)
+    needle = (text if text is not None else (search.text() if search is not None else "") or "").strip().lower()
+    all_rows = list(getattr(self, "koi_zipmod_preview_all_rows", []) or [])
+    if needle:
+        matched = [row for row in all_rows if needle in str(row.get("search_blob") or "").lower()]
+    else:
+        matched = all_rows
+    visible = matched[:ZIPMOD_PREVIEW_LIMIT]
+    self.koi_zipmod_preview_rows = visible
+    _render_zipmod_preview_table(self, visible)
+
+    label = getattr(self, "koi_zipmod_preview_info", None)
+    if label is None:
+        return
+    total = len(all_rows)
+    matched_total = len(matched)
+    if not total:
+        label.setText("暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。")
+        return
+    limit_hint = f"，表格仅显示前 {ZIPMOD_PREVIEW_LIMIT} 条" if matched_total > ZIPMOD_PREVIEW_LIMIT else ""
+    if needle:
+        label.setText(f"GUID 搜索：匹配 {matched_total}/{total} 条{limit_hint}。")
+    elif getattr(self, "koi_zipmod_preview_summary", ""):
+        extra = f"（表格仅显示前 {ZIPMOD_PREVIEW_LIMIT}/{total} 条）" if total > ZIPMOD_PREVIEW_LIMIT else ""
+        label.setText(f"{self.koi_zipmod_preview_summary}{extra}")
+    else:
+        extra = f"，表格仅显示前 {ZIPMOD_PREVIEW_LIMIT} 条" if total > ZIPMOD_PREVIEW_LIMIT else ""
+        label.setText(f"当前预览 {total} 条 Mod 索引记录{extra}。可在右侧输入 GUID 过滤。")
+
+
+def _restore_zipmod_preview_default(self):
+    """Restore cached lightweight preview rows without touching SQLite.
+
+    Clearing the GUID search box used to trigger a broad database query for the
+    first preview page. On large caches that can make the GUI feel stuck for a
+    moment. The clear action should be cheap: reuse the preview page we already
+    loaded, or show an empty guidance state when no preview page is cached yet.
+    """
+    rows = list(getattr(self, "koi_zipmod_preview_default_rows", []) or [])
+    total = int(getattr(self, "koi_zipmod_preview_default_total", 0) or 0)
+    self.koi_zipmod_preview_mode = "global_cache"
+    self.koi_zipmod_preview_all_rows = []
+    self.koi_zipmod_preview_rows = rows
+    _render_zipmod_preview_table(self, rows)
+    label = getattr(self, "koi_zipmod_preview_info", None)
+    if label is None:
+        return
+    if total:
+        label.setText(f"已清空 GUID 搜索，恢复缓存预览前 {min(len(rows), ZIPMOD_PREVIEW_LIMIT)}/{total} 条。")
+    else:
+        label.setText("已清空 GUID 搜索。输入 GUID 可直接从全局缓存查找 Mod。")
+
+
+def _on_zipmod_preview_search_changed(self, text: str):
+    if getattr(self, "koi_zipmod_preview_mode", "memory") == "global_cache":
+        timer = getattr(self, "koi_zipmod_preview_search_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+        if str(text or "").strip():
+            if timer is not None:
+                timer.start()
+            else:
+                _refresh_zipmod_preview_from_global_cache(self, text)
+        else:
+            _restore_zipmod_preview_default(self)
+        return
+    _apply_zipmod_preview_filter(self, text)
+
+
+def _refresh_zipmod_preview_from_global_cache(self, text: str | None = None):
+    needle = _zipmod_preview_query_needle(self, text)
+    _start_zipmod_preview_query(self, needle)
+
+
+def auto_load_zipmod_index_on_startup(self, *, force: bool = False):
+    if not hasattr(self, "koi_zipmod_preview_table"):
+        return
+    try:
+        rows = _global_zipmod_status_rows(self, force=force)
+    except Exception as exc:
+        label = getattr(self, "koi_zipmod_preview_info", None)
+        if label is not None:
+            label.setText(f"自动加载索引失败：{exc}")
+        _update_zipmod_author_organize_button_state(self)
+        return
+
+    total_valid = sum(int(row.get("total_valid", 0) or 0) for row in rows)
+    label = getattr(self, "koi_zipmod_preview_info", None)
+    self.koi_zipmod_preview_mode = "global_cache"
+    self.koi_zipmod_preview_all_rows = []
+    self.koi_zipmod_preview_default_rows = []
+    self.koi_zipmod_preview_default_total = 0
+    if not rows or not total_valid:
+        self.koi_zipmod_preview_rows = []
+        _render_zipmod_preview_table(self, [])
+        if label is not None:
+            label.setText("未检测到可用全局索引。建立全局索引后会在启动时自动加载。")
+        _update_zipmod_author_organize_button_state(self)
+        return
+
+    if label is not None:
+        label.setText(f"已自动加载索引状态：共 {total_valid} 条记录。输入 GUID 可直接从缓存查找 Mod。")
+    _update_zipmod_author_organize_button_state(self)
+
+
+def _apply_zipmod_preview_query_result(self, request_id: int, needle: str, rows: list[dict[str, object]], total: int):
+    if _zipmod_repository_busy(self):
+        return
+    if int(request_id) != int(getattr(self, "koi_zipmod_preview_query_seq", 0) or 0):
+        return
+    if needle != _zipmod_preview_query_needle(self):
+        return
+    self.koi_zipmod_preview_mode = "global_cache"
+    self.koi_zipmod_preview_all_rows = []
+    self.koi_zipmod_preview_rows = rows
+    if not needle:
+        # Cache the default preview page so clearing the search box does not
+        # perform another broad database read/count on the GUI thread.
+        self.koi_zipmod_preview_default_rows = list(rows or [])
+        self.koi_zipmod_preview_default_total = int(total or 0)
+    _render_zipmod_preview_table(self, rows)
+    label = getattr(self, "koi_zipmod_preview_info", None)
+    if label is not None:
+        if not total:
+            if needle:
+                label.setText(f"GUID 搜索：没有找到 {needle}。")
+            else:
+                label.setText("全局索引里暂无可预览记录。请先建立全局索引。")
+        elif needle:
+            label.setText(f"GUID 搜索：匹配 {total} 条，显示前 {min(len(rows), ZIPMOD_PREVIEW_LIMIT)} 条。")
+        else:
+            label.setText(f"已从全局缓存读取索引状态，表格轻量预览前 {min(len(rows), ZIPMOD_PREVIEW_LIMIT)}/{total} 条。输入 GUID 可直接从缓存查找。")
+
+
+def _handle_zipmod_preview_query_failed(self, request_id: int, needle: str, error: str):
+    if _zipmod_repository_busy(self):
+        return
+    if int(request_id) != int(getattr(self, "koi_zipmod_preview_query_seq", 0) or 0):
+        return
+    if needle != _zipmod_preview_query_needle(self):
+        return
+    label = getattr(self, "koi_zipmod_preview_info", None)
+    if label is not None:
+        label.setText(f"读取全局索引失败：{error}")
+
+
+def render_global_zipmod_index_result(self, result):
+    _set_zipmod_status_cache(self, _status_rows_from_global_index_result(result))
+    unique_count = int(getattr(result, "unique_guid_count", 0) or getattr(result, "unique_guids", 0) or 0)
+    bad_rows = []
+    duplicate_rows = []
+    lines = [
+        "全局 Mod 索引已建立",
+        "=" * 48,
+        f"缓存文件：{getattr(result, 'cache_path', '') or '-'}",
+        f"更新时间：{_stamp(getattr(result, 'updated_at', 0.0))}",
+        "",
+        f"来源：{result.scanned_sources}/{result.total_sources}",
+        f"索引条目：{result.total_valid_entries}",
+        f"合并后 GUID：{unique_count}",
+        f"重复 GUID：{result.duplicate_count}",
+        f"异常文件：{result.bad_file_count}",
+        "",
+    ]
+    for source in result.sources:
+        source_label = source.source_label or source.source_key or "-"
+        lines.append(f"[{source.source_label}]")
+        lines.append(f"source_key：{source.source_key or '-'}")
+        lines.append(f"目录：{source.root or '-'}")
+        if source.skipped_reason:
+            lines.append(f"状态：跳过，{source.skipped_reason}")
+        elif source.scan:
+            lines.append("状态：已扫描")
+            lines.append(f"有效：{len(source.scan.index)} | 重复：{len(source.scan.duplicates)} | 异常：{len(source.scan.bad_files)}")
+            for item in source.scan.bad_files:
+                bad_rows.append([_zipmod_bad_reason(item), _zipmod_bad_file_name(item), _zipmod_bad_path_text(item), source_label])
+            for item in source.scan.duplicates:
+                duplicate_rows.append(
+                    [
+                        getattr(item, "guid", "") or "-",
+                        getattr(item, "name", "") or "-",
+                        getattr(item, "version", "") or "-",
+                        getattr(item, "author", "") or "-",
+                        getattr(item, "relative_path", "") or getattr(item, "file_name", "") or "-",
+                        source_label,
+                    ]
+                )
+            for warning in source.scan.warnings[:3]:
+                lines.append(f"提示：{warning}")
+        else:
+            lines.append("状态：未扫描")
+        lines.append("")
+    if result.warnings:
+        lines.append("全局提示：")
+        for warning in result.warnings:
+            lines.append(f"- {warning}")
+        lines.append("")
+
+    if bad_rows:
+        lines.append("无法索引明细：")
+        for reason, _name, rel, source_label in bad_rows[:200]:
+            lines.append(f"- [{source_label}] {reason} | {rel}")
+        if len(bad_rows) > 200:
+            lines.append(f"... 剩余 {len(bad_rows) - 200} 项已省略")
+        lines.append("")
+    if duplicate_rows:
+        lines.append("重复 GUID 明细：")
+        for guid, name, version, author, rel, source_label in duplicate_rows[:200]:
+            version_text = f" v{version}" if version and version != "-" else ""
+            author_text = f" | {author}" if author and author != "-" else ""
+            lines.append(f"- [{source_label}] {guid} | {name}{version_text}{author_text} | {rel}")
+        if len(duplicate_rows) > 200:
+            lines.append(f"... 剩余 {len(duplicate_rows) - 200} 项已省略")
+        lines.append("")
+
+    lines.append("Mod 预览表格：仍保持轻量模式，只从缓存读取前几百条；输入 GUID 会直接查询数据库。")
+    self.koi_zipmod_result.setPlainText("\n".join(lines))
+    self.koi_zipmod_last_index = None
+    self.koi_zipmod_last_label = "全局_Mod_索引"
+    self.koi_zipmod_preview_mode = "global_cache"
+    _refresh_zipmod_preview_from_global_cache(self)
+    if hasattr(self, "log"):
+        self.log(
+            f"[Mod 仓库] 全局索引建立完成：来源 {result.scanned_sources}/{result.total_sources}，"
+            f"合并 GUID {unique_count}，异常 {result.bad_file_count}。"
+        )
+    _update_zipmod_author_organize_button_state(self)
+
+
+def render_zipmod_author_organize_result(self, result):
+    _global_zipmod_status_rows(self, force=True)
+    lines = [
+        "按作者名整理Mod已完成",
+        "=" * 48,
+        f"索引文件：{getattr(result, 'scanned', 0)}",
+        f"已移动：{getattr(result, 'moved', 0)}",
+        f"已在目标位置：{getattr(result, 'skipped_existing', 0)}",
+        f"跳过指定文件夹：{getattr(result, 'skipped_excluded', 0)}",
+        f"路径失效或文件不存在：{getattr(result, 'skipped_missing', 0)}",
+        f"不在来源目录内：{getattr(result, 'skipped_outside_root', 0)}",
+        "",
+    ]
+    roots = list(getattr(result, "destination_roots", []) or [])
+    if roots:
+        lines.append("整理目标：")
+        for path in roots[:12]:
+            lines.append(f"- {path}")
+        if len(roots) > 12:
+            lines.append(f"... 剩余 {len(roots) - 12} 个目录已省略")
+        lines.append("")
+    warnings = list(getattr(result, "warnings", []) or [])
+    if warnings:
+        lines.append("提示：")
+        for item in warnings[:20]:
+            lines.append(f"- {item}")
+        if len(warnings) > 20:
+            lines.append(f"... 剩余 {len(warnings) - 20} 条提示已省略")
+        lines.append("")
+    errors = list(getattr(result, "errors", []) or [])
+    if errors:
+        lines.append("异常：")
+        for item in errors[:20]:
+            lines.append(f"- {item}")
+        if len(errors) > 20:
+            lines.append(f"... 剩余 {len(errors) - 20} 条异常已省略")
+        lines.append("")
+    lines.append("全局索引中的路径已同步更新；如外部手动改动了 Mods 目录，可重新建立全局索引。")
+    self.koi_zipmod_result.setPlainText("\n".join(lines))
+    self.koi_zipmod_preview_mode = "global_cache"
+    _refresh_zipmod_preview_from_global_cache(self)
+    _update_zipmod_author_organize_button_state(self)
+    if hasattr(self, "log"):
+        self.log(
+            f"[Mod 仓库] 按作者整理完成：移动 {getattr(result, 'moved', 0)}，"
+            f"跳过 {getattr(result, 'skipped_total', 0)}，异常 {len(errors)}。"
+        )
+
+def render_zipmod_unused_move_result(self, result):
+    _global_zipmod_status_rows(self, force=True)
+    lines = [
+        "移动无用Mod至Mod仓库已完成",
+        "=" * 48,
+        f"Mod 仓库：{getattr(result, 'repository_path', '') or '-'}",
+        "",
+        f"扫描卡片：{getattr(result, 'scanned_cards', 0)}",
+        f"卡片引用 GUID：{getattr(result, 'used_guid_count', 0)}",
+        f"检查游戏 Mod：{getattr(result, 'indexed_mods', 0)}",
+        f"已移动：{getattr(result, 'moved', 0)}",
+        f"仍被卡片引用：{getattr(result, 'skipped_used', 0)}",
+        f"文件不存在：{getattr(result, 'skipped_missing', 0)}",
+        f"不在 Mods 目录内：{getattr(result, 'skipped_outside_root', 0)}",
+        f"未扫描到卡片而跳过：{getattr(result, 'skipped_no_cards', 0)}",
+        f"仓库索引 GUID 冲突：{getattr(result, 'index_conflicts', 0)}",
+        "",
+    ]
+    for source in list(getattr(result, "sources", []) or []):
+        lines.append(f"[{getattr(source, 'source_label', '') or getattr(source, 'source_key', '') or '-'}]")
+        lines.append(f"Mods：{getattr(source, 'mods_root', '') or '-'}")
+        roots = list(getattr(source, "card_roots", []) or [])
+        if roots:
+            lines.append("卡片目录：")
+            for root in roots[:8]:
+                lines.append(f"- {root}")
+            if len(roots) > 8:
+                lines.append(f"... 剩余 {len(roots) - 8} 个目录已省略")
+        lines.append(
+            "统计："
+            f"卡片 {getattr(source, 'scanned_cards', 0)} | "
+            f"引用 GUID {getattr(source, 'used_guid_count', 0)} | "
+            f"检查 Mod {getattr(source, 'indexed_mods', 0)} | "
+            f"移动 {getattr(source, 'moved', 0)} | "
+            f"跳过 {getattr(source, 'skipped_total', 0)}"
+        )
+        moved_paths = list(getattr(source, "moved_paths", []) or [])
+        if moved_paths:
+            lines.append("移动明细：")
+            for item in moved_paths[:30]:
+                lines.append(f"- {item}")
+            if len(moved_paths) > 30:
+                lines.append(f"... 剩余 {len(moved_paths) - 30} 条移动记录已省略")
+        warnings = list(getattr(source, "warnings", []) or [])
+        if warnings:
+            lines.append("提示：")
+            for item in warnings[:12]:
+                lines.append(f"- {item}")
+        errors = list(getattr(source, "errors", []) or [])
+        if errors:
+            lines.append("异常：")
+            for item in errors[:20]:
+                lines.append(f"- {item}")
+            if len(errors) > 20:
+                lines.append(f"... 剩余 {len(errors) - 20} 条异常已省略")
+        lines.append("")
+    warnings = list(getattr(result, "warnings", []) or [])
+    errors = list(getattr(result, "errors", []) or [])
+    if warnings:
+        lines.append("全局提示：")
+        for item in warnings[:12]:
+            lines.append(f"- {item}")
+        lines.append("")
+    if errors:
+        lines.append("全局异常：")
+        for item in errors[:20]:
+            lines.append(f"- {item}")
+        lines.append("")
+    lines.append("全局索引已按移动结果同步；如果手动改过 Mods 或仓库目录，建议重新建立一次全局索引。")
+    self.koi_zipmod_result.setPlainText("\n".join(lines))
+    self.koi_zipmod_preview_mode = "global_cache"
+    _refresh_zipmod_preview_from_global_cache(self)
+    _update_zipmod_author_organize_button_state(self)
+    if hasattr(self, "log"):
+        self.log(
+            f"[Mod 仓库] 移动无用 Mod 完成：移动 {getattr(result, 'moved', 0)}，"
+            f"扫描卡片 {getattr(result, 'scanned_cards', 0)}，检查 Mod {getattr(result, 'indexed_mods', 0)}。"
+        )
+
+
+def show_global_zipmod_index_status(self):
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+    _stop_zipmod_preview_timer(self)
+    rows = _global_zipmod_status_rows(self, force=True)
+    lines = ["全局 Mod 索引状态", "=" * 48]
+    if not rows:
+        lines.append("尚未建立全局索引。请点击“建立全局索引”。")
+        _set_zipmod_preview_rows(self, [])
+    else:
+        total_valid = 0
+        for row in rows:
+            total_valid += int(row.get('total_valid', 0) or 0)
+            lines.append(f"[{row.get('source_label') or row.get('source_key')}]")
+            lines.append(f"source_key：{row.get('source_key') or '-'}")
+            lines.append(f"游戏：{str(row.get('game') or '-').upper()}")
+            lines.append(f"目录：{row.get('source_root') or '-'}")
+            lines.append(
+                f"有效：{row.get('total_valid', 0)} | 重复：{row.get('duplicate_count', 0)} | 异常：{row.get('bad_file_count', 0)}"
+            )
+            lines.append(f"更新时间：{_stamp(float(row.get('updated_at') or 0))}")
+            lines.append("")
+        lines.append(f"缓存索引记录：{total_valid} 条。")
+        lines.append("状态按钮只做轻量查询，不会自动重载表格；右上输入 GUID 会直接查缓存。")
+        self.koi_zipmod_preview_mode = "global_cache"
+        label = getattr(self, "koi_zipmod_preview_info", None)
+        if label is not None:
+            label.setText(f"索引状态已读取：共 {total_valid} 条记录。输入 GUID 可从缓存查找 Mod。")
+    self.koi_zipmod_result.setPlainText("\n".join(lines))
+    _update_zipmod_author_organize_button_state(self)
+
+def render_zipmod_scan_result(self, result, path: str, label: str):
+    index, duplicates, bad_files = result.index, result.duplicates, result.bad_files
+    bad_rows = [[_zipmod_bad_reason(item), _zipmod_bad_file_name(item), _zipmod_bad_path_text(item), label] for item in bad_files]
+    duplicate_rows = [
+        [
+            getattr(item, "guid", "") or "-",
+            getattr(item, "name", "") or "-",
+            getattr(item, "version", "") or "-",
+            getattr(item, "author", "") or "-",
+            getattr(item, "relative_path", "") or getattr(item, "file_name", "") or "-",
+            label,
+        ]
+        for item in duplicates
+    ]
+    lines = [
+        f"扫描对象：{label}",
+        f"目录：{path}",
+        "",
+        f"有效 Mod：{len(index)}",
+        f"重复 GUID：{len(duplicates)}",
+        f"无法索引：{len(bad_files)}",
+        "",
+        *(result.warnings or []),
+        "",
+    ]
+    if index:
+        lines.append("前 200 项：")
+        for i, (guid, info) in enumerate(sorted(index.items()), 1):
+            if i > 200:
+                lines.append(f"... 列表过长，剩余 {len(index) - 200} 项已省略")
+                break
+            version = f" v{info.version}" if info.version else ""
+            author = f" | {info.author}" if info.author else ""
+            enabled = "启用" if info.enabled else "禁用"
+            assets = (
+                f" | AB:{getattr(info, 'assetbundle_count', 0)}"
+                f" 候选:{getattr(info, 'bundle_candidate_count', 0)}"
+                f" 贴图:{getattr(info, 'texture_file_count', 0)}"
+                f" 缩略:{getattr(info, 'thumbnail_count', 0)}"
+                f" List:{getattr(info, 'list_file_count', 0)}"
+            )
+            migrations = f" | 迁移:{len(getattr(info, 'migration_guids', []) or [])}" if getattr(info, 'migration_guids', None) else ""
+            total = f" | 条目:{getattr(info, 'total_entries', 0)}" if getattr(info, 'total_entries', 0) else ""
+            lines.append(f"- {guid} | {info.name}{version}{author} | {enabled}{assets}{total}{migrations} | {info.relative_path}")
+        lines.append("")
+    if duplicates:
+        lines.append("重复 GUID 明细：")
+        for guid, name, version, author, rel, source_label in duplicate_rows[:100]:
+            version_text = f" v{version}" if version and version != "-" else ""
+            author_text = f" | {author}" if author and author != "-" else ""
+            lines.append(f"- [{source_label}] {guid} | {name}{version_text}{author_text} | {rel}")
+        if len(duplicate_rows) > 100:
+            lines.append(f"... 剩余 {len(duplicate_rows) - 100} 项已省略")
+        lines.append("")
+    if bad_files:
+        lines.append("无法索引明细：")
+        for reason, _name, rel, source_label in bad_rows[:100]:
+            lines.append(f"- [{source_label}] {reason} | {rel}")
+        if len(bad_rows) > 100:
+            lines.append(f"... 剩余 {len(bad_rows) - 100} 项已省略")
+    self.koi_zipmod_result.setPlainText("\n".join(lines))
+    self.koi_zipmod_last_index = index
+    self.koi_zipmod_last_label = label
+    _set_zipmod_preview_rows(self, _preview_rows_from_scan(result, label, ""))
+    if hasattr(self, "log"):
+        self.log(f"[Mod 仓库] {label} 扫描完成：有效 {len(index)}，异常 {len(bad_files)}。")
+
+
+def export_zipmod_index(self):
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+    index = getattr(self, "koi_zipmod_last_index", None)
+    if not index:
+        QMessageBox.information(self, "提示", "请先扫描一个单独目录后再导出 JSON。全局索引已保存在本机缓存数据库中。")
+        return
+    label = getattr(self, "koi_zipmod_last_label", "mod").replace(" ", "_")
+    path, _ = QFileDialog.getSaveFileName(self, "导出 Mod 索引", f"{label}_index.json", "JSON 文件 (*.json);;所有文件 (*.*)")
+    if not path:
+        return
+    save_zipmod_index(Path(path), index)
+    if hasattr(self, "log"):
+        self.log(f"[Mod 仓库] 已导出索引：{path}")
+
+
+def clear_zipmod_cache_ui(self):
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+    reply = QMessageBox.question(
+        self,
+        "清空索引数据",
+        "将清空本机 OnionProtocol 的 Mod 索引数据与 manifest 缓存。下次扫描或建立索引时会重新生成。继续吗？",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply != QMessageBox.StandardButton.Yes:
+        return
+    try:
+        clear_result = clear_zipmod_cache_detail()
+        _set_zipmod_status_cache(self, [])
+        self.koi_zipmod_preview_default_rows = []
+        self.koi_zipmod_preview_default_total = 0
+        _set_zipmod_preview_rows(self, [])
+        if hasattr(self, "koi_zipmod_result"):
+            self.koi_zipmod_result.clear()
+        _update_zipmod_author_organize_button_state(self)
+        QMessageBox.information(
+            self,
+            "完成",
+            (
+                "已清空 Mod 索引与 manifest 缓存。\n\n"
+                f"全局索引记录：{clear_result.global_index_count} 条\n"
+                f"来源状态记录：{clear_result.global_source_count} 条\n"
+                f"manifest 缓存记录：{clear_result.manifest_cache_count} 条\n"
+                f"合计清理：{clear_result.total_count} 条"
+            ),
+        )
+        if hasattr(self, "log"):
+            self.log(
+                f"[Mod 仓库] 已清空索引数据：全局索引 {clear_result.global_index_count}，"
+                f"来源状态 {clear_result.global_source_count}，manifest 缓存 {clear_result.manifest_cache_count}，"
+                f"合计 {clear_result.total_count}。"
+            )
+    except Exception as exc:
+        QMessageBox.warning(self, "清空失败", str(exc))
