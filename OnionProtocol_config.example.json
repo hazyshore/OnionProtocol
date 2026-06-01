@@ -25,6 +25,8 @@
     "kks_coordinate": "",
     "kks_scene": "",
     "g_pack_baseline_json": "",
-    "mod_repository": ""
+    "mod_repository": "",
+    "zipmod_index_dir": "",
+    "resource_browser_cache_dir": ""
   }
 }

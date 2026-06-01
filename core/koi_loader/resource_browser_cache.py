@@ -14,6 +14,7 @@ LOCAL_RESOURCE_CACHE_DIR = ".onion_resource_cache"
 RESOURCE_BROWSER_SNAPSHOT_VERSION = 1
 RESOURCE_SCAN_REPORT_VERSION = 2
 RESOURCE_INDEX_VERSION = 2
+_RESOURCE_BROWSER_CACHE_BASE: Path | None = None
 
 
 SCHEMA = """
@@ -147,6 +148,12 @@ CREATE INDEX IF NOT EXISTS idx_resource_index_tags_tag ON resource_index_entry_t
 CREATE INDEX IF NOT EXISTS idx_resource_index_tags_path ON resource_index_entry_tags(path_key);
 CREATE INDEX IF NOT EXISTS idx_resource_user_tags_tag ON resource_user_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_resource_user_tags_path ON resource_user_tags(path_key);
+CREATE INDEX IF NOT EXISTS idx_resource_index_root_name_path
+ON resource_index_entries(root_key, file_name COLLATE NOCASE, path COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_resource_index_folder_name_path
+ON resource_index_entries(folder_key, file_name COLLATE NOCASE, path COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_resource_index_tags_tag_path ON resource_index_entry_tags(tag, path_key);
+CREATE INDEX IF NOT EXISTS idx_resource_user_tags_tag_path ON resource_user_tags(tag, path_key);
 """
 
 
@@ -206,8 +213,56 @@ def default_thumbnail_dir() -> Path:
     return Path.cwd()
 
 
-def folder_cache_root(folder: str | Path, *, create: bool = True) -> Path | None:
+def configure_resource_browser_cache_dir(path: str | Path | None = None) -> None:
+    global _RESOURCE_BROWSER_CACHE_BASE
+    text = str(path or "").strip()
+    if not text:
+        _RESOURCE_BROWSER_CACHE_BASE = None
+        return
+    try:
+        _RESOURCE_BROWSER_CACHE_BASE = Path(text).expanduser().resolve(strict=False)
+    except Exception:
+        _RESOURCE_BROWSER_CACHE_BASE = Path(text)
+
+
+def configured_resource_browser_cache_dir() -> Path | None:
+    return _RESOURCE_BROWSER_CACHE_BASE
+
+
+def _folder_cache_root_from_base(folder: str | Path, base: str | Path, *, create: bool = True) -> Path | None:
+    if not folder or not base:
+        return None
+    try:
+        folder_path = Path(folder).resolve(strict=False)
+    except Exception:
+        folder_path = Path(folder)
+    if not folder_path.is_dir():
+        return None
+    try:
+        base_path = Path(base).expanduser().resolve(strict=False)
+    except Exception:
+        base_path = Path(base)
+    raw = str(folder_path).encode("utf-8", errors="ignore")
+    folder_key = sha1(raw).hexdigest()[:16]
+    safe_name = re.sub(r"[^0-9A-Za-z._-]+", "_", folder_path.name).strip("._-") or "folder"
+    root = base_path / "resource_browser_folders" / f"{safe_name}_{folder_key}"
+    try:
+        if create:
+            root.mkdir(parents=True, exist_ok=True)
+            (root / "thumbnails").mkdir(parents=True, exist_ok=True)
+        return root
+    except Exception:
+        return None
+
+
+def folder_cache_root(folder: str | Path, *, create: bool = True, cache_base: str | Path | None = None) -> Path | None:
     if not folder:
+        return None
+    configured_base = cache_base if cache_base is not None else _RESOURCE_BROWSER_CACHE_BASE
+    if configured_base:
+        root = _folder_cache_root_from_base(folder, configured_base, create=create)
+        if root is not None:
+            return root
         return None
     base = Path(folder)
     if not base.is_dir():
@@ -222,15 +277,15 @@ def folder_cache_root(folder: str | Path, *, create: bool = True) -> Path | None
         return None
 
 
-def folder_resource_cache_path(folder: str | Path) -> Path | None:
-    root = folder_cache_root(folder)
+def folder_resource_cache_path(folder: str | Path, *, cache_base: str | Path | None = None) -> Path | None:
+    root = folder_cache_root(folder, cache_base=cache_base)
     if root is None:
         return None
     return root / "resource_browser_cache.sqlite3"
 
 
-def folder_thumbnail_dir(folder: str | Path) -> Path | None:
-    root = folder_cache_root(folder)
+def folder_thumbnail_dir(folder: str | Path, *, cache_base: str | Path | None = None) -> Path | None:
+    root = folder_cache_root(folder, cache_base=cache_base)
     if root is None:
         return None
     path = root / "thumbnails"
@@ -246,6 +301,13 @@ def scan_manifest_path(folder: str | Path) -> Path | None:
     if root is None:
         return None
     return root / "scan_manifest.json"
+
+
+def thumbnail_prewarm_manifest_path(folder: str | Path, *, cache_base: str | Path | None = None) -> Path | None:
+    root = folder_cache_root(folder, cache_base=cache_base)
+    if root is None:
+        return None
+    return root / "thumbnail_prewarm_manifest.json"
 
 
 def file_signature(path: str | Path) -> tuple[int, int]:
@@ -419,9 +481,9 @@ def connect_resource_index() -> ResourceBrowserCacheContext:
     )
 
 
-def connect_for_folder(folder: str | Path = "") -> ResourceBrowserCacheContext:
-    cache_path = folder_resource_cache_path(folder)
-    thumb_dir = folder_thumbnail_dir(folder)
+def connect_for_folder(folder: str | Path = "", *, cache_base: str | Path | None = None) -> ResourceBrowserCacheContext:
+    cache_path = folder_resource_cache_path(folder, cache_base=cache_base)
+    thumb_dir = folder_thumbnail_dir(folder, cache_base=cache_base)
     if cache_path is not None and thumb_dir is not None:
         try:
             conn = connect(cache_path, allow_fallback=False)
@@ -573,6 +635,18 @@ def put_thumbnail_path(conn, path: str | Path, width: int, height: int, thumbnai
         VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (file_path, file_size, mtime_ns, int(width), int(height), str(thumbnail_path), time.time()),
+    )
+    conn.commit()
+
+
+def delete_thumbnail_path(conn, path: str | Path, width: int, height: int) -> None:
+    file_path = str(Path(path).resolve(strict=False))
+    conn.execute(
+        """
+        DELETE FROM resource_thumbnail_cache
+        WHERE path=? AND thumb_width=? AND thumb_height=?
+        """,
+        (file_path, int(width), int(height)),
     )
     conn.commit()
 
@@ -1299,14 +1373,32 @@ def put_resource_index_items(
             _resource_index_search_text(item, auto_tags, manual_tags),
             now,
         ))
-    conn.execute(
-        """
-        INSERT OR REPLACE INTO resource_index_roots
-        (root_key, root_path, recursive, version, entry_count, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (root_key, root_path, 1 if recursive else 0, RESOURCE_INDEX_VERSION, len(rows), now),
-    )
+    if replace_root:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO resource_index_roots
+            (root_key, root_path, recursive, version, entry_count, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (root_key, root_path, 1 if recursive else 0, RESOURCE_INDEX_VERSION, len(rows), now),
+        )
+    else:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO resource_index_roots
+            (root_key, root_path, recursive, version, entry_count, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (root_key, root_path, 1 if recursive else 0, RESOURCE_INDEX_VERSION, 0, now),
+        )
+        conn.execute(
+            """
+            UPDATE resource_index_roots
+            SET root_path=?, recursive=?, version=?, updated_at=?
+            WHERE root_key=?
+            """,
+            (root_path, 1 if recursive else 0, RESOURCE_INDEX_VERSION, now, root_key),
+        )
     if rows:
         conn.executemany(
             """
@@ -2258,24 +2350,27 @@ def query_resource_index_page(
     manual_untagged: bool = False,
     limit: int = 500,
     offset: int = 0,
+    include_total: bool = True,
 ) -> dict[str, object]:
     limit_value = max(1, min(5000, int(limit or 500)))
     offset_value = max(0, int(offset or 0))
-    total = count_resource_index(
-        conn,
-        roots=roots,
-        root=root,
-        search=search,
-        game=game,
-        file_type=file_type,
-        tag=tag,
-        tags_any=tags_any,
-        folder=folder,
-        missing_only=missing_only,
-        available_only=available_only,
-        not_found_only=not_found_only,
-        manual_untagged=manual_untagged,
-    )
+    total = None
+    if include_total:
+        total = count_resource_index(
+            conn,
+            roots=roots,
+            root=root,
+            search=search,
+            game=game,
+            file_type=file_type,
+            tag=tag,
+            tags_any=tags_any,
+            folder=folder,
+            missing_only=missing_only,
+            available_only=available_only,
+            not_found_only=not_found_only,
+            manual_untagged=manual_untagged,
+        )
     items = query_resource_index(
         conn,
         roots=roots,
@@ -2293,7 +2388,10 @@ def query_resource_index_page(
         limit=limit_value,
         offset=offset_value,
     )
-    return {"total": total, "limit": limit_value, "offset": offset_value, "items": items}
+    out: dict[str, object] = {"limit": limit_value, "offset": offset_value, "items": items}
+    if total is not None:
+        out["total"] = total
+    return out
 
 
 def resource_index_tag_counts(
@@ -2569,6 +2667,67 @@ def resource_index_manifest_is_fresh(folder: str | Path, *, recursive: bool = Tr
     if int(manifest.get("index_count", 0) or 0) <= 0:
         return False
     return str(manifest.get("signature", "") or "") == resource_index_signature(folder, recursive=bool(recursive))
+
+
+def get_thumbnail_prewarm_manifest(folder: str | Path, *, cache_base: str | Path | None = None) -> dict:
+    path = thumbnail_prewarm_manifest_path(folder, cache_base=cache_base)
+    if path is None or not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8") or "{}")
+    except Exception:
+        return {}
+    return dict(payload or {}) if isinstance(payload, dict) else {}
+
+
+def write_thumbnail_prewarm_manifest(
+    folder: str | Path,
+    *,
+    recursive: bool = True,
+    signature: str,
+    index_count: int,
+    thumb_base_height: int,
+    cache_base: str | Path | None = None,
+) -> None:
+    path = thumbnail_prewarm_manifest_path(folder, cache_base=cache_base)
+    if path is None:
+        return
+    payload = {
+        "version": RESOURCE_INDEX_VERSION,
+        "folder": str(Path(folder).resolve(strict=False)) if folder else "",
+        "recursive": bool(recursive),
+        "signature": str(signature or ""),
+        "index_count": int(index_count or 0),
+        "thumb_base_height": int(thumb_base_height or 0),
+        "updated_at": time.time(),
+    }
+    try:
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def thumbnail_prewarm_manifest_is_fresh(
+    folder: str | Path,
+    *,
+    recursive: bool = True,
+    signature: str,
+    index_count: int,
+    thumb_base_height: int,
+    cache_base: str | Path | None = None,
+) -> bool:
+    manifest = get_thumbnail_prewarm_manifest(folder, cache_base=cache_base)
+    if not manifest:
+        return False
+    if int(manifest.get("version", 0) or 0) != RESOURCE_INDEX_VERSION:
+        return False
+    if bool(manifest.get("recursive", True)) != bool(recursive):
+        return False
+    if str(manifest.get("signature", "") or "") != str(signature or ""):
+        return False
+    if int(manifest.get("index_count", 0) or 0) != int(index_count or 0):
+        return False
+    return int(manifest.get("thumb_base_height", 0) or 0) == int(thumb_base_height or 0)
 
 
 def report_snapshot_signature(report, folder: str | Path = "", progress_callback=None) -> str:

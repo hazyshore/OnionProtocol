@@ -10,6 +10,7 @@ from PySide6.QtCore import QByteArray, QMimeData, QTimer, QUrl, Qt
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_detail_helpers import _open_path_parent_in_explorer
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import _TREE_FILTER_ROLE
 
@@ -85,7 +86,41 @@ class ResourceBrowserFolderOpsMixin:
         roots = self._folder_tree_roots() if hasattr(self, "_folder_tree_roots") else []
         return any(str(root_key or "") == key for root_key, _root_path in roots)
 
-    def _refresh_after_folder_tree_operation(self, *, select_folder: str | Path | None = None) -> None:
+    def _folder_selection_key_for_path(self, folder: str | Path) -> str:
+        try:
+            target = Path(folder).resolve(strict=False)
+            for root_key, root_path in self._folder_tree_roots():
+                if target == root_path.resolve(strict=False):
+                    return str(root_key or "")
+            return _path_key(target)
+        except Exception:
+            return _path_key(folder)
+
+    def _folder_tree_root_key_for_path(self, folder: str | Path) -> str:
+        try:
+            target = Path(folder).resolve(strict=False)
+            best_key = ""
+            best_len = -1
+            for root_key, root_path in self._folder_tree_roots():
+                root = root_path.resolve(strict=False)
+                try:
+                    if target == root or root in target.parents:
+                        root_len = len(str(root))
+                        if root_len > best_len:
+                            best_key = str(root_key or "")
+                            best_len = root_len
+                except Exception:
+                    continue
+            return best_key
+        except Exception:
+            return ""
+
+    def _refresh_after_folder_tree_operation(
+        self,
+        *,
+        select_folder: str | Path | None = None,
+        repair_missing: bool = True,
+    ) -> None:
         self._suspend_folder_watcher()
         if self._index_mode:
             roots = self._index_query_roots()
@@ -104,12 +139,12 @@ class ResourceBrowserFolderOpsMixin:
                 self._rebuild_grid()
                 self._update_folder_watcher()
                 return
-            if select_folder is not None:
+            if select_folder is not None and repair_missing:
                 self._repair_folder_index_from_disk(select_folder)
             self._load_index_sidebars()
             self._populate_categories()
             if select_folder is not None:
-                target_key = _path_key(Path(select_folder).resolve(strict=False))
+                target_key = self._folder_selection_key_for_path(select_folder)
                 if self._set_current_filter(("folder", target_key)):
                     self._apply_filters()
                     self._update_folder_watcher()
@@ -123,7 +158,7 @@ class ResourceBrowserFolderOpsMixin:
         self._merge_manual_folder_paths()
         self._populate_categories()
         if select_folder is not None:
-            target_key = _path_key(Path(select_folder).resolve(strict=False))
+            target_key = self._folder_selection_key_for_path(select_folder)
             if self._set_current_filter(("folder", target_key)):
                 self._apply_filters()
                 self._update_folder_watcher()
@@ -155,10 +190,16 @@ class ResourceBrowserFolderOpsMixin:
         is_root = self._is_folder_tree_root_key(folder_key)
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
+        open_action = menu.addAction("\u6253\u5f00\u6587\u4ef6\u5939")
+        copy_path_action = menu.addAction("\u590d\u5236\u8def\u5f84")
+        refresh_action = menu.addAction("\u5237\u65b0\u6b64\u6587\u4ef6\u5939")
+        menu.addSeparator()
         rename_action = menu.addAction("\u91cd\u547d\u540d")
         create_action = menu.addAction("\u521b\u5efa\u6587\u4ef6\u5939")
+        create_sibling_action = menu.addAction("\u521b\u5efa\u540c\u7ea7\u6587\u4ef6\u5939")
         paste_action = menu.addAction("\u7c98\u8d34\u5230\u8fd9\u91cc")
         paste_action.setEnabled(bool(self._clipboard_paths_for_paste()[0]))
+        create_sibling_action.setEnabled(bool(folder.parent) and not is_root)
         menu.addSeparator()
         copy_action = menu.addAction("\u590d\u5236")
         cut_action = menu.addAction("\u526a\u5207")
@@ -170,10 +211,18 @@ class ResourceBrowserFolderOpsMixin:
         action = menu.exec(self.category_tree.viewport().mapToGlobal(pos))
         if action is None:
             return
-        if action == rename_action:
+        if action == open_action:
+            self._open_folder_from_tree(folder)
+        elif action == copy_path_action:
+            self._copy_folder_path_to_clipboard(folder)
+        elif action == refresh_action:
+            self._refresh_after_folder_tree_operation(select_folder=folder, repair_missing=True)
+        elif action == rename_action:
             self._rename_folder_from_tree(folder, folder_key)
         elif action == create_action:
             self._create_child_folder_from_tree(folder)
+        elif action == create_sibling_action:
+            self._create_child_folder_from_tree(folder.parent)
         elif action == paste_action:
             self._paste_clipboard_to_folder(folder)
         elif action == copy_action:
@@ -184,6 +233,29 @@ class ResourceBrowserFolderOpsMixin:
             self._delete_folder_from_tree(folder, folder_key)
         elif remove_action is not None and action == remove_action:
             self._remove_root_folder_from_browser(folder)
+
+    def _open_folder_from_tree(self, folder: Path) -> None:
+        if not folder.exists():
+            QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
+            return
+        if not _open_path_parent_in_explorer(folder):
+            QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u65e0\u6cd5\u6253\u5f00\u6587\u4ef6\u5939\uff1a\n{folder}")
+
+    def _copy_folder_path_to_clipboard(self, folder: Path) -> None:
+        try:
+            text = str(folder.resolve(strict=False))
+        except Exception:
+            text = str(folder)
+        QApplication.clipboard().setText(text)
+        self._show_folder_operation_status("\u5df2\u590d\u5236\u8def\u5f84")
+
+    def _show_folder_operation_status(self, text: str) -> None:
+        status = getattr(self, "_set_browser_title_status", None)
+        if callable(status):
+            try:
+                status(str(text or ""), "ready", source="browser", priority=55, min_visible_ms=1200)
+            except Exception:
+                pass
 
     def _create_child_folder_from_tree(self, folder: Path) -> None:
         if not folder.exists():
@@ -203,7 +275,7 @@ class ResourceBrowserFolderOpsMixin:
         try:
             target.mkdir(parents=False, exist_ok=False)
             self._manual_folder_paths.add(str(target.resolve(strict=False)))
-            self._refresh_after_folder_tree_operation(select_folder=target)
+            self._refresh_after_folder_tree_operation(select_folder=target, repair_missing=False)
         except Exception as exc:
             QMessageBox.warning(self, "\u521b\u5efa\u5931\u8d25", f"\u65e0\u6cd5\u521b\u5efa\u6587\u4ef6\u5939\uff1a\n{exc}")
 
@@ -220,6 +292,7 @@ class ResourceBrowserFolderOpsMixin:
             QByteArray(int(effect).to_bytes(4, "little")),
         )
         QApplication.clipboard().setMimeData(mime)
+        self._show_folder_operation_status("\u5df2\u526a\u5207\u6587\u4ef6\u5939" if cut else "\u5df2\u590d\u5236\u6587\u4ef6\u5939")
 
     def _clipboard_paths_for_paste(self) -> tuple[list[str], bool]:
         mime = QApplication.clipboard().mimeData()
@@ -272,11 +345,11 @@ class ResourceBrowserFolderOpsMixin:
         except Exception:
             return False
 
-    def _index_pasted_file(self, path: Path, fallback_entry=None) -> None:
+    def _index_pasted_file(self, path: Path, fallback_entry=None) -> bool:
         try:
-            self._upsert_index_file(path, fallback_entry=fallback_entry)
+            return bool(self._upsert_index_file(path, fallback_entry=fallback_entry))
         except Exception:
-            pass
+            return False
 
     def _copy_user_tags_between_paths(self, source: Path, target: Path) -> None:
         if self._index_cache_conn is None:
@@ -300,12 +373,127 @@ class ResourceBrowserFolderOpsMixin:
         except Exception:
             pass
 
+    def _move_manual_folder_paths(self, source: Path, target: Path) -> None:
+        old_key = _path_key(source)
+        moved_paths: set[str] = set()
+        for raw in list(getattr(self, "_manual_folder_paths", set()) or set()):
+            raw_key = _path_key(raw)
+            if raw_key != old_key and not raw_key.startswith(old_key + "/"):
+                moved_paths.add(raw)
+                continue
+            try:
+                rel = Path(raw).resolve(strict=False).relative_to(source.resolve(strict=False))
+            except Exception:
+                rel_text = raw_key[len(old_key):].lstrip("/")
+                rel = Path(*rel_text.split("/")) if rel_text else Path()
+            moved_paths.add(str((target / rel).resolve(strict=False)))
+        self._manual_folder_paths = moved_paths
+
+    def _remove_folder_watch_paths(self, folder: Path) -> None:
+        watcher = getattr(self, "_folder_watcher", None)
+        if watcher is None:
+            return
+        folder_key = _path_key(folder)
+        if not folder_key:
+            return
+        try:
+            watched = [
+                path
+                for path in list(watcher.directories())
+                if _path_key(path) == folder_key or _path_key(path).startswith(folder_key + "/")
+            ]
+            if watched:
+                watcher.removePaths(watched)
+                QApplication.processEvents()
+        except Exception:
+            pass
+
     def _index_pasted_folder_files(self, folder: Path) -> None:
         if self._index_cache_conn is None or not folder.is_dir():
             return
         for path in folder.rglob("*.png"):
             if path.is_file():
                 self._index_pasted_file(path)
+
+    def _move_folder_to_folder_from_tree(self, source_key: str, target_key: str) -> None:
+        if not str(source_key or ""):
+            return
+        source = self._folder_path_from_key(str(source_key or ""))
+        target_folder = self._folder_path_from_key(str(target_key or ""))
+        if not source.is_dir() or not target_folder.is_dir():
+            QMessageBox.warning(self, "\u79fb\u52a8\u5931\u8d25", "\u6e90\u6587\u4ef6\u5939\u6216\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\u3002")
+            return
+        try:
+            source_resolved = source.resolve(strict=False)
+            target_folder_resolved = target_folder.resolve(strict=False)
+            if source_resolved == target_folder_resolved or source_resolved.parent == target_folder_resolved:
+                self._show_folder_operation_status("\u5df2\u5728\u76ee\u6807\u4f4d\u7f6e")
+                return
+            if self._is_path_inside(target_folder_resolved, source_resolved):
+                QMessageBox.warning(self, "\u79fb\u52a8\u5931\u8d25", "\u4e0d\u80fd\u628a\u6587\u4ef6\u5939\u79fb\u5230\u81ea\u5df1\u6216\u5b50\u6587\u4ef6\u5939\u91cc\u3002")
+                return
+            if (
+                len(self._folder_tree_roots()) > 1
+                and self._folder_tree_root_key_for_path(source_resolved) != self._folder_tree_root_key_for_path(target_folder_resolved)
+            ):
+                QMessageBox.warning(self, "\u79fb\u52a8\u5931\u8d25", "\u6682\u4e0d\u652f\u6301\u5728\u591a\u4e2a\u6839\u76ee\u5f55\u4e4b\u95f4\u62d6\u52a8\u6587\u4ef6\u5939\u3002")
+                return
+        except Exception:
+            pass
+        target = self._unique_folder_target(target_folder, source, set())
+        try:
+            self._suspend_folder_watcher(8.0)
+            self._remove_folder_watch_paths(source)
+            shutil.move(str(source), str(target))
+            if self._index_cache_conn is not None:
+                try:
+                    rb_cache.rename_resource_index_folder(self._index_cache_conn, source, target)
+                    rb_cache.rename_resource_user_tag_folder(self._index_cache_conn, source, target)
+                except Exception:
+                    pass
+            if self._resource_cache_conn is not None:
+                try:
+                    rb_cache.rename_cached_resource_folder(self._resource_cache_conn, source, target, folder=self.folder)
+                except Exception:
+                    pass
+            if self._is_folder_tree_root_key(str(source_key or "")):
+                self._replace_index_root(source, target)
+            self._move_manual_folder_paths(source, target)
+            if not self._index_mode:
+                self._apply_renamed_folder(source, target, str(source_key or ""))
+            else:
+                self._refresh_after_folder_tree_operation(select_folder=target, repair_missing=False)
+            self._show_folder_operation_status("\u5df2\u79fb\u52a8\u6587\u4ef6\u5939")
+        except Exception as exc:
+            QMessageBox.warning(self, "\u79fb\u52a8\u5931\u8d25", f"\u65e0\u6cd5\u79fb\u52a8\u6587\u4ef6\u5939\uff1a\n{exc}")
+
+    def _copy_folder_to_folder_from_tree(self, source_key: str, target_key: str) -> None:
+        if not str(source_key or ""):
+            return
+        source = self._folder_path_from_key(str(source_key or ""))
+        target_folder = self._folder_path_from_key(str(target_key or ""))
+        if not source.is_dir() or not target_folder.is_dir():
+            QMessageBox.warning(self, "\u590d\u5236\u5931\u8d25", "\u6e90\u6587\u4ef6\u5939\u6216\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\u3002")
+            return
+        try:
+            source_resolved = source.resolve(strict=False)
+            target_folder_resolved = target_folder.resolve(strict=False)
+            if source_resolved == target_folder_resolved or self._is_path_inside(target_folder_resolved, source_resolved):
+                QMessageBox.warning(self, "\u590d\u5236\u5931\u8d25", "\u4e0d\u80fd\u628a\u6587\u4ef6\u5939\u590d\u5236\u5230\u81ea\u5df1\u6216\u5b50\u6587\u4ef6\u5939\u91cc\u3002")
+                return
+        except Exception:
+            pass
+        target = self._unique_folder_target(target_folder, source, set())
+        try:
+            self._suspend_folder_watcher(8.0)
+            shutil.copytree(str(source), str(target))
+            self._copy_user_tags_between_folders(source, target)
+            self._index_pasted_folder_files(target)
+            self._manual_folder_paths.add(str(target.resolve(strict=False)))
+            self._refresh_after_folder_tree_operation(select_folder=target_folder, repair_missing=False)
+            self._show_folder_operation_status("\u5df2\u590d\u5236\u6587\u4ef6\u5939")
+        except Exception as exc:
+            QMessageBox.warning(self, "\u590d\u5236\u5931\u8d25", f"\u65e0\u6cd5\u590d\u5236\u6587\u4ef6\u5939\uff1a\n{exc}")
 
     def _paste_clipboard_to_folder(self, target_folder: Path) -> None:
         if not target_folder.is_dir():
@@ -318,18 +506,36 @@ class ResourceBrowserFolderOpsMixin:
             QMessageBox.information(self, "\u7c98\u8d34", "\u526a\u8d34\u677f\u91cc\u6ca1\u6709\u53ef\u7c98\u8d34\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
             return
 
+        self._paste_sources_to_folder(sources, target_folder, cut=cut)
+
+    def _paste_external_paths_to_folder(self, paths: list[str], folder_key: str, cut: bool = False) -> None:
+        target_folder = self._folder_path_from_key(str(folder_key or ""))
+        if not target_folder.is_dir():
+            QMessageBox.warning(self, "\u62d6\u653e\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{target_folder}")
+            return
+        sources = [Path(path) for path in list(paths or [])]
+        sources = [path for path in sources if path.exists()]
+        if not sources:
+            QMessageBox.information(self, "\u62d6\u653e", "\u6ca1\u6709\u53ef\u5904\u7406\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
+            return
+        self._paste_sources_to_folder(sources, target_folder, cut=bool(cut))
+
+    def _paste_sources_to_folder(self, sources: list[Path], target_folder: Path, *, cut: bool) -> None:
         files = [path for path in sources if path.is_file()]
         folders = [path for path in sources if path.is_dir()]
         moved_or_copied = 0
+        added_files: list[Path] = []
         errors: list[str] = []
 
         known_entries = []
         known_keys: set[str] = set()
+        known_moved = 0
         if cut and files:
             known_entries = self._paths_to_entries([str(path) for path in files])
             known_keys = {_path_key(entry.path) for entry in known_entries}
             if known_entries:
-                moved_or_copied += self._move_entries_to_folder(known_entries, target_folder)
+                known_moved = self._move_entries_to_folder(known_entries, target_folder)
+                moved_or_copied += known_moved
 
         reserved_files: set[str] = set()
         for source in files:
@@ -355,7 +561,9 @@ class ResourceBrowserFolderOpsMixin:
                 else:
                     shutil.copy2(str(source), str(target))
                     self._copy_user_tags_between_paths(source, target)
-                self._index_pasted_file(target)
+                indexed = self._index_pasted_file(target)
+                if indexed or not getattr(self, "_index_mode", False):
+                    added_files.append(target)
                 moved_or_copied += 1
             except Exception as exc:
                 errors.append(f"{source.name}: {exc}")
@@ -368,11 +576,15 @@ class ResourceBrowserFolderOpsMixin:
                     continue
                 if cut and source.resolve(strict=False) == target_folder.resolve(strict=False):
                     continue
+                if cut and source.parent.resolve(strict=False) == target_folder.resolve(strict=False):
+                    continue
             except Exception:
                 pass
             target = self._unique_folder_target(target_folder, source, reserved_folders)
             try:
                 if cut:
+                    self._suspend_folder_watcher(8.0)
+                    self._remove_folder_watch_paths(source)
                     shutil.move(str(source), str(target))
                     if self._index_cache_conn is not None:
                         try:
@@ -397,7 +609,11 @@ class ResourceBrowserFolderOpsMixin:
                 errors.append(f"{source.name}: {exc}")
 
         if moved_or_copied:
-            self._refresh_after_folder_tree_operation(select_folder=target_folder)
+            if added_files or folders or not known_moved:
+                self._refresh_after_folder_tree_operation(select_folder=target_folder, repair_missing=False)
+            self._show_folder_operation_status("\u5df2\u79fb\u52a8" if cut else "\u5df2\u590d\u5236")
+        elif not errors:
+            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u79fb\u52a8\u6216\u590d\u5236\u7684\u9879\u76ee\u3002")
         if errors:
             QMessageBox.warning(self, "\u7c98\u8d34\u90e8\u5206\u5931\u8d25", "\n".join(errors[:8]))
 
@@ -420,6 +636,8 @@ class ResourceBrowserFolderOpsMixin:
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u5df2\u5b58\u5728\uff1a\n{target}")
             return
         try:
+            self._suspend_folder_watcher(8.0)
+            self._remove_folder_watch_paths(folder)
             self._rename_folder_on_disk(folder, target)
             if self._index_cache_conn is not None:
                 rb_cache.rename_resource_index_folder(self._index_cache_conn, folder, target)
@@ -434,7 +652,7 @@ class ResourceBrowserFolderOpsMixin:
             if not self._index_mode:
                 self._apply_renamed_folder(folder, target, folder_key)
             else:
-                self._refresh_after_folder_tree_operation(select_folder=target)
+                self._refresh_after_folder_tree_operation(select_folder=target, repair_missing=False)
         except Exception as exc:
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u65e0\u6cd5\u91cd\u547d\u540d\u6587\u4ef6\u5939\uff1a\n{exc}")
 
@@ -477,6 +695,8 @@ class ResourceBrowserFolderOpsMixin:
         if ret != QMessageBox.StandardButton.Yes:
             return
         try:
+            self._suspend_folder_watcher(8.0)
+            self._remove_folder_watch_paths(folder)
             if not self._move_folder_to_recycle_bin(folder):
                 shutil.rmtree(folder)
             if self._index_cache_conn is not None:

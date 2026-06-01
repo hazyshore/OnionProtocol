@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Qt, Slot
+from PySide6.QtCore import QObject, QThread, QTimer, Qt, Slot
 from PySide6.QtWidgets import QMessageBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
@@ -190,6 +190,26 @@ class ResourceBrowserInitialLoadMixin:
             return False
         if total <= 0:
             return False
+        owner = getattr(self, "owner_window", None)
+        start_task = getattr(owner, "start_card_browser_title_task", None)
+        finish_task = getattr(owner, "finish_card_browser_title_task", None)
+        if callable(start_task) and callable(finish_task):
+            token = start_task(
+                "resource_browser_cache_load",
+                text="\u8bfb\u53d6\u7f13\u5b58",
+                state="cache",
+                priority=60,
+                role="foreground",
+            )
+            if token:
+                QTimer.singleShot(1200, lambda task_token=token: finish_task(task_token))
+        else:
+            status = getattr(self, "_set_browser_title_status", None)
+            clear_status = getattr(self, "_clear_browser_title_status", None)
+            if callable(status):
+                status("\u8bfb\u53d6\u7f13\u5b58", "cache", source="browser", priority=60)
+                if callable(clear_status):
+                    QTimer.singleShot(1200, lambda: clear_status(source="browser"))
         self._index_mode = True
         self._index_roots = [str(Path(self.folder).resolve(strict=False))]
         self.report = None

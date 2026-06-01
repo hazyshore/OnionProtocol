@@ -1,6 +1,9 @@
 <RCC>
   <qresource prefix="/">
     <file alias="icon.ico">../icon.ico</file>
+    <file alias="icons/CardEdit.svg">../icons/CardEdit.svg</file>
+    <file alias="icons/CardScene.svg">../icons/CardScene.svg</file>
+    <file alias="icons/CardShare.svg">../icons/CardShare.svg</file>
     <file alias="icons/cancel.svg">../icons/cancel.svg</file>
     <file alias="icons/clean-log.svg">../icons/clean-log.svg</file>
     <file alias="icons/Folder-Close.svg">../icons/Folder-Close.svg</file>
@@ -8,6 +11,7 @@
     <file alias="icons/koi.svg">../icons/koi.svg</file>
     <file alias="icons/line.svg">../icons/line.svg</file>
     <file alias="icons/log.svg">../icons/log.svg</file>
+    <file alias="icons/Modcangku.svg">../icons/Modcangku.svg</file>
     <file alias="icons/pack.svg">../icons/pack.svg</file>
     <file alias="icons/package-closed.svg">../icons/package-closed.svg</file>
     <file alias="icons/package-open.svg">../icons/package-open.svg</file>

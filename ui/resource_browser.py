@@ -139,8 +139,13 @@ class ResourceBrowserWindow(
         self._stream_ui_update_timer.setSingleShot(True)
         self._stream_ui_update_timer.setInterval(140)
         self._stream_ui_update_timer.timeout.connect(self._flush_stream_scan_ui)
+        cache_base = ""
+        owner_paths = getattr(owner_window, "koi_paths", {}) if owner_window is not None else {}
+        if isinstance(owner_paths, dict):
+            cache_base = str(owner_paths.get("resource_browser_cache_dir", "") or "").strip()
+        rb_cache.configure_resource_browser_cache_dir(cache_base or None)
         try:
-            self._resource_cache_context = rb_cache.connect_for_folder(self.folder)
+            self._resource_cache_context = rb_cache.connect_for_folder(self.folder, cache_base=cache_base or None)
             self._resource_cache_conn = self._resource_cache_context.conn
             self._resource_thumbnail_dir = self._resource_cache_context.thumbnail_dir
         except Exception:
@@ -189,16 +194,17 @@ class ResourceBrowserWindow(
         self._grid_timer.setInterval(0)
         self._grid_timer.timeout.connect(self._append_grid_batch)
         self._thumb_timer = QTimer(self)
-        self._thumb_timer.setInterval(1)
+        self._thumb_timer.setInterval(16)
         self._thumb_timer.timeout.connect(self._load_thumbnail_batch)
-        self._full_thumb_queue: deque[tuple[ResourceBrowserEntry, QSize]] = deque()
+        self._full_thumb_queue: deque[tuple[ResourceBrowserEntry, QSize, str]] = deque()
         self._full_thumb_queued_keys: set[str] = set()
         self._full_thumb_done_keys: set[str] = set()
         self._full_thumb_index_query: dict[str, object] = {}
         self._full_thumb_index_offset = 0
         self._full_thumb_index_total = 0
+        self.thumbnail_prewarm_active = False
         self._full_thumb_timer = QTimer(self)
-        self._full_thumb_timer.setInterval(50)
+        self._full_thumb_timer.setInterval(90)
         self._full_thumb_timer.timeout.connect(self._load_full_thumbnail_batch)
         self._pruning_missing_entries = False
         self._missing_entry_timer = QTimer(self)

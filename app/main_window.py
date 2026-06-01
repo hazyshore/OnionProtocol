@@ -298,7 +298,7 @@ class AutoUnpackerApp(QMainWindow):
         self._normal_window_margin = 0
         self._resize_border_width = self.scaled_px(7)
 
-        self.sidebar_expanded_width = self.scaled_px(200)
+        self.sidebar_expanded_width = self.scaled_px(180)
         self.sidebar_collapsed_width = self.scaled_px(62)
         if hasattr(self, "sidebar") and not getattr(self, "sidebar_animation", None).state() == QPropertyAnimation.State.Running:
             self.sidebar.setFixedWidth(self.sidebar_expanded_width if getattr(self, "sidebar_expanded", True) else self.sidebar_collapsed_width)
@@ -823,6 +823,93 @@ class AutoUnpackerApp(QMainWindow):
         if controller is not None:
             controller.sync()
 
+    def set_card_browser_title_status(
+        self,
+        text: str = "",
+        state: str = "normal",
+        *,
+        source: str = "manual",
+        priority: int = 10,
+        role: str = "",
+        min_visible_ms: int = 0,
+    ):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            return controller.set_status(
+                text,
+                state,
+                source=source,
+                priority=priority,
+                role=role,
+                min_visible_ms=min_visible_ms,
+            )
+        label = getattr(self, "card_browser_title_status_label", None)
+        if label is not None:
+            try:
+                value = str(text or "\u5361\u7247\u6d4f\u89c8\u5668").strip() or "\u5361\u7247\u6d4f\u89c8\u5668"
+                state_text = str(state or "normal").strip().lower()
+                if state_text == "thumbnail":
+                    value = "\u751f\u6210\u7f29\u7565\u56fe\u4e2d"
+                elif value.startswith("\u52a0\u8f7d\u8d44\u6e90") or value.startswith("\u626b\u63cf\u8d44\u6e90"):
+                    value = "\u52a0\u8f7d\u8d44\u6e90"
+                label.setText(value)
+            except RuntimeError:
+                pass
+        return ""
+
+    def clear_card_browser_title_status(self, source: str = "manual"):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            controller.clear_status(source)
+
+    def set_card_browser_background_task(
+        self,
+        name: str,
+        active: bool = True,
+        *,
+        text: str = "",
+        state: str = "thumbnail",
+        priority: int = 85,
+        min_visible_ms: int = 1200,
+    ):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            controller.set_background_task_active(
+                name,
+                bool(active),
+                text=text,
+                state=state,
+                priority=priority,
+                min_visible_ms=min_visible_ms,
+            )
+
+    def start_card_browser_title_task(
+        self,
+        name: str,
+        *,
+        text: str = "",
+        state: str = "normal",
+        priority: int = 10,
+        role: str = "foreground",
+        min_visible_ms: int = 0,
+    ) -> str:
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            return controller.start_status_task(
+                name,
+                text=text,
+                state=state,
+                priority=priority,
+                role=role,
+                min_visible_ms=min_visible_ms,
+            )
+        return ""
+
+    def finish_card_browser_title_task(self, token: str):
+        controller = getattr(self, "card_browser_title_controller", None)
+        if controller is not None:
+            controller.finish_status_task(token)
+
     def setup_ui(self):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
@@ -858,7 +945,7 @@ class AutoUnpackerApp(QMainWindow):
 
         self.sidebar = QFrame()
         self.sidebar.setObjectName("LeftMenu")
-        self.sidebar_expanded_width = 200
+        self.sidebar_expanded_width = 180
         self.sidebar_collapsed_width = 62
         self.sidebar_expanded = True
         self.sidebar.setFixedWidth(self.sidebar_expanded_width)
@@ -881,11 +968,11 @@ class AutoUnpackerApp(QMainWindow):
         self.nav_group.setExclusive(True)
         self.btn_nav_unpack = self.create_nav_button("解包 / 打包", "unpack.svg")
         self.btn_nav_koi_manage = self.create_nav_button("卡片浏览器", "koi.svg")
-        self.btn_nav_koi_editor = self.create_nav_button("角色卡编辑", "koi.svg")
-        self.btn_nav_koi_share = self.create_nav_button("分享备份导入", "koi.svg")
-        self.btn_nav_koi_zipmod = self.create_nav_button("Mod 仓库", "koi.svg")
+        self.btn_nav_koi_editor = self.create_nav_button("角色卡编辑", "CardEdit.svg")
+        self.btn_nav_koi_share = self.create_nav_button("分享备份导入", "CardShare.svg")
+        self.btn_nav_koi_zipmod = self.create_nav_button("Mod 仓库", "Modcangku.svg")
         self.btn_nav_koi_model = self.create_nav_button("模型预览", "koi.svg")
-        self.btn_nav_koi_scene = self.create_nav_button("场景卡工具", "koi.svg")
+        self.btn_nav_koi_scene = self.create_nav_button("场景卡工具", "CardScene.svg")
         self.btn_nav_log = self.create_nav_button("运行日志", "log.svg")
         self.btn_nav_settings = self.create_nav_button("软件设置", "settings.svg")
         self.btn_nav_about = self.create_nav_button("关于", "settings.svg")
@@ -1235,6 +1322,8 @@ class AutoUnpackerApp(QMainWindow):
                 try:
                     from core.koi_tools import configure_zipmod_cache_dir
                     configure_zipmod_cache_dir(self.koi_paths.get("zipmod_index_dir", ""))
+                    from core.koi_loader import resource_browser_cache as rb_cache
+                    rb_cache.configure_resource_browser_cache_dir(self.koi_paths.get("resource_browser_cache_dir", ""))
                 except Exception as exc:
                     self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
                 try:
@@ -1251,6 +1340,8 @@ class AutoUnpackerApp(QMainWindow):
             try:
                 from core.koi_tools import configure_zipmod_cache_dir
                 configure_zipmod_cache_dir(self.koi_paths.get("zipmod_index_dir", ""))
+                from core.koi_loader import resource_browser_cache as rb_cache
+                rb_cache.configure_resource_browser_cache_dir(self.koi_paths.get("resource_browser_cache_dir", ""))
             except Exception as exc:
                 self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
             self.save_config()

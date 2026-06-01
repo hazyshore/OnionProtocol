@@ -98,6 +98,8 @@ class ResourceBrowserFileIndexOpsMixin:
             error = str(card.note or "")
         elif not bool(card.is_card):
             status = "\u666e\u901a PNG" if str(card.card_label or "") == "\u666e\u901a PNG" else "\u672a\u77e5\u9644\u52a0\u6570\u636e"
+        if file_type == "png" and status == "\u666e\u901a PNG":
+            return None
         data = {
             "path": str(path.resolve(strict=False)),
             "file_name": path.name,
@@ -218,9 +220,10 @@ class ResourceBrowserFileIndexOpsMixin:
                 items=[self._entry_item_dict(entry, new_path)],
                 replace_root=False,
             )
-            for refresh_root in {old_root, root}:
-                if refresh_root:
-                    rb_cache.refresh_resource_index_root_count(self._index_cache_conn, root=refresh_root)
+            if old_root and _path_key(old_root) != _path_key(root):
+                rb_cache.refresh_resource_index_root_count(self._index_cache_conn, root=old_root)
+            if not old_root or _path_key(old_root) != _path_key(root):
+                rb_cache.refresh_resource_index_root_count(self._index_cache_conn, root=root)
         except Exception:
             pass
 

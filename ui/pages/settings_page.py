@@ -1,5 +1,6 @@
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog
 
+from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_tools import configure_zipmod_cache_dir, default_cache_path, derive_game_paths, detect_game_type, path_status
 
 
@@ -32,6 +33,20 @@ def setup_settings_page(window):
     index_layout.addWidget(index_hint)
     self.koi_zipmod_index_line = _path_row(self, index_layout, "Mod 索引目录", lambda: choose_zipmod_index_dir(self), lambda: open_zipmod_index_dir(self))
     layout.addWidget(group_index)
+
+    group_resource_cache, resource_cache_layout = self.create_card("资源浏览器缓存", "SettingsCard")
+    resource_cache_hint = QLabel("可把资源浏览器的索引库和缩略图缓存放到固态盘。留空时继续使用所选文件夹下的 .onion_resource_cache。")
+    resource_cache_hint.setObjectName("ToolHintLabel")
+    resource_cache_hint.setWordWrap(True)
+    resource_cache_layout.addWidget(resource_cache_hint)
+    self.resource_browser_cache_line = _path_row(
+        self,
+        resource_cache_layout,
+        "缓存目录",
+        lambda: choose_resource_browser_cache_dir(self),
+        lambda: open_resource_browser_cache_dir(self),
+    )
+    layout.addWidget(group_resource_cache)
 
     layout.addStretch(1)
     refresh_koi_path_settings(self)
@@ -102,6 +117,22 @@ def choose_zipmod_index_dir(self):
         self.log(f"[恋活路径] 已设置 Mod 索引目录：{path}")
 
 
+def choose_resource_browser_cache_dir(self):
+    cfg = getattr(self, "koi_paths", {}) or {}
+    current = str(cfg.get("resource_browser_cache_dir", "") or "").strip()
+    start = current or str(rb_cache.default_cache_root())
+    path = QFileDialog.getExistingDirectory(self, "选择资源浏览器缓存目录", start)
+    if not path:
+        return
+    self.koi_paths = getattr(self, "koi_paths", {}) or {}
+    self.koi_paths["resource_browser_cache_dir"] = path
+    rb_cache.configure_resource_browser_cache_dir(path)
+    self.save_config()
+    refresh_koi_path_settings(self)
+    if hasattr(self, "log"):
+        self.log(f"[资源浏览器] 已设置缓存目录：{path}")
+
+
 def open_koi_path(self, key: str, label: str):
     path = (getattr(self, "koi_paths", {}) or {}).get(key, "")
     if not path:
@@ -111,6 +142,14 @@ def open_koi_path(self, key: str, label: str):
 
 def open_zipmod_index_dir(self):
     self.open_path_in_explorer(str(default_cache_path().parent), "Mod 索引目录")
+
+
+def open_resource_browser_cache_dir(self):
+    cfg = getattr(self, "koi_paths", {}) or {}
+    path = str(cfg.get("resource_browser_cache_dir", "") or "").strip()
+    if not path:
+        path = str(rb_cache.default_cache_root())
+    self.open_path_in_explorer(path, "资源浏览器缓存目录")
 
 
 def refresh_koi_path_settings(self):
@@ -123,6 +162,8 @@ def refresh_koi_path_settings(self):
         self.koi_repo_line.setText(cfg.get("mod_repository", ""))
     if hasattr(self, "koi_zipmod_index_line"):
         self.koi_zipmod_index_line.setText(str(default_cache_path().parent))
+    if hasattr(self, "resource_browser_cache_line"):
+        self.resource_browser_cache_line.setText(str(cfg.get("resource_browser_cache_dir", "") or ""))
 
     lines = []
     for game_key, game_label in (("kk", "KK"), ("kks", "KKS")):
@@ -143,6 +184,11 @@ def refresh_koi_path_settings(self):
     lines.append(f"Mod 仓库：{path_status(repo)} | {repo or '未设置'}")
     index_dir = str(default_cache_path().parent)
     lines.append(f"Mod 索引目录：{path_status(index_dir)} | {index_dir}")
+    resource_cache_dir = str(cfg.get("resource_browser_cache_dir", "") or "").strip()
+    if resource_cache_dir:
+        lines.append(f"资源浏览器缓存目录：{path_status(resource_cache_dir)} | {resource_cache_dir}")
+    else:
+        lines.append("资源浏览器缓存目录：默认 | 所选文件夹下 .onion_resource_cache")
     if hasattr(self, "koi_paths_status_label"):
         self.koi_paths_status_label.setText("\n".join(lines))
     try:

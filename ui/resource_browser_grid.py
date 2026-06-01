@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import uuid
 from collections import deque
 from pathlib import Path
 
@@ -75,12 +77,15 @@ class ResourceBrowserGridMixin:
             self._visible_grid_timer.stop()
         self._thumb_queue = deque()
         self._thumb_queued_keys = set()
+        self._thumb_generation_total = 0
+        self._thumb_generation_done = 0
         self._full_thumb_queue = deque()
         self._full_thumb_queued_keys = set()
         self._full_thumb_done_keys = set()
         self._full_thumb_index_query = {}
         self._full_thumb_index_offset = 0
         self._full_thumb_index_total = 0
+        self._set_thumbnail_prewarm_active(False)
         self._grid_entries = []
         self._grid_rows = []
         self._grid_row_widgets = []
@@ -340,7 +345,41 @@ class ResourceBrowserGridMixin:
         return self._thumbnail_cache_key_for_entry(card.entry, size)
 
     def _thumbnail_cache_key_for_entry(self, entry: ResourceBrowserEntry, size: QSize) -> str:
-        return f"{_path_key(entry.path)}|{size.width()}x{size.height()}"
+        signature = self._thumbnail_file_signature(entry.path)
+        return f"{_path_key(entry.path)}|{signature}|{size.width()}x{size.height()}"
+
+    def _thumbnail_file_signature(self, path: str | Path) -> str:
+        try:
+            file_size, mtime_ns = rb_cache.file_signature(path)
+            return f"{int(file_size)}:{int(mtime_ns)}"
+        except Exception:
+            return "missing"
+
+    def _remember_thumb_pixmap(self, key: str, pix: QPixmap) -> None:
+        if not key or pix.isNull():
+            return
+        self._thumb_cache[key] = pix
+        if len(self._thumb_cache) > 700:
+            for old_key in list(self._thumb_cache.keys())[:100]:
+                self._thumb_cache.pop(old_key, None)
+
+    def _save_thumbnail_atomic(self, pix: QPixmap, thumb_path: str | Path) -> bool:
+        target = Path(thumb_path)
+        tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not pix.save(str(tmp), "PNG"):
+                return False
+            os.replace(str(tmp), str(target))
+            return True
+        except Exception:
+            return False
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
 
     def _load_persistent_thumbnail(self, card: ResourceCard) -> QPixmap:
         return self._load_persistent_thumbnail_for_entry(card.entry, card.preview.size())
@@ -357,7 +396,20 @@ class ResourceBrowserGridMixin:
             )
         except Exception:
             persistent_thumb = ""
-        return QPixmap(persistent_thumb) if persistent_thumb else QPixmap()
+        if not persistent_thumb:
+            return QPixmap()
+        pix = QPixmap(persistent_thumb)
+        if pix.isNull():
+            try:
+                rb_cache.delete_thumbnail_path(
+                    self._resource_cache_conn,
+                    entry.path,
+                    size.width(),
+                    size.height(),
+                )
+            except Exception:
+                pass
+        return pix
 
     def _store_generated_thumbnail(self, entry: ResourceBrowserEntry, size: QSize, pix: QPixmap) -> None:
         if pix.isNull() or self._resource_cache_conn is None:
@@ -369,7 +421,7 @@ class ResourceBrowserGridMixin:
                 size.height(),
                 self._resource_thumbnail_dir,
             )
-            if pix.save(thumb_path, "PNG"):
+            if self._save_thumbnail_atomic(pix, thumb_path):
                 rb_cache.put_thumbnail_path(
                     self._resource_cache_conn,
                     entry.path,
@@ -399,10 +451,13 @@ class ResourceBrowserGridMixin:
     def _apply_cached_thumbnail(self, card: ResourceCard) -> bool:
         key = self._thumbnail_cache_key(card)
         pix = self._thumb_cache.get(key)
+        if isinstance(pix, QPixmap) and pix.isNull():
+            self._thumb_cache.pop(key, None)
+            pix = None
         if not isinstance(pix, QPixmap):
             pix = self._load_persistent_thumbnail(card)
             if not pix.isNull():
-                self._thumb_cache[key] = pix
+                self._remember_thumb_pixmap(key, pix)
         if isinstance(pix, QPixmap) and not pix.isNull():
             if card.entry.image_size:
                 card.size_label.setText(card.entry.image_size)
@@ -414,6 +469,8 @@ class ResourceBrowserGridMixin:
         self._thumb_timer.stop()
         self._thumb_queue = deque()
         self._thumb_queued_keys = set()
+        self._thumb_generation_total = 0
+        self._thumb_generation_done = 0
         self._queue_thumbnail_cards(self.cards)
         self._load_thumbnail_batch()
 
@@ -433,6 +490,23 @@ class ResourceBrowserGridMixin:
                 continue
             self._thumb_queue.append(card)
             self._thumb_queued_keys.add(key)
+            self._thumb_generation_total = int(getattr(self, "_thumb_generation_total", 0) or 0) + 1
+        if self._thumb_queue:
+            return
+
+    def _clear_visible_thumbnail_status_if_done(self) -> None:
+        return
+
+    def _set_thumbnail_prewarm_active(self, active: bool) -> None:
+        self.thumbnail_prewarm_active = bool(active)
+        if not active:
+            clear_status = getattr(self, "_clear_browser_title_status", None)
+            if callable(clear_status):
+                clear_status(source="thumbnail")
+                clear_status(source="thumbnail_visible")
+
+    def _full_thumb_queue_key(self, entry: ResourceBrowserEntry, size: QSize) -> str:
+        return f"{_path_key(entry.path)}|{int(size.width())}x{int(size.height())}"
 
     def _restart_full_thumbnail_prewarm(self) -> None:
         if self._resource_cache_conn is None:
@@ -444,6 +518,7 @@ class ResourceBrowserGridMixin:
             self._full_thumb_index_query = {}
             self._full_thumb_index_offset = 0
             self._full_thumb_index_total = 0
+            self._set_thumbnail_prewarm_active(False)
             return
         self._full_thumb_timer.stop()
         self._full_thumb_queue = deque()
@@ -451,16 +526,17 @@ class ResourceBrowserGridMixin:
         self._full_thumb_done_keys = set()
         for row, _spacing in getattr(self, "_grid_rows", []):
             for entry, size in row:
-                if not Path(entry.path).is_file():
-                    continue
-                key = self._thumbnail_cache_key_for_entry(entry, size)
+                key = self._full_thumb_queue_key(entry, size)
                 if key in self._full_thumb_queued_keys or key in self._full_thumb_done_keys:
                     continue
-                self._full_thumb_queue.append((entry, size))
+                self._full_thumb_queue.append((entry, size, key))
                 self._full_thumb_queued_keys.add(key)
         self._prepare_full_index_thumbnail_prewarm()
         if self._full_thumb_queue or self._full_thumb_index_query:
+            self._set_thumbnail_prewarm_active(True)
             self._full_thumb_timer.start()
+        else:
+            self._set_thumbnail_prewarm_active(False)
 
     def _prepare_full_index_thumbnail_prewarm(self) -> None:
         self._full_thumb_index_query = {}
@@ -471,11 +547,18 @@ class ResourceBrowserGridMixin:
         roots = self._index_query_roots() if hasattr(self, "_index_query_roots") else []
         if not roots:
             return
-        query: dict[str, object] = {}
-        if len(roots) > 1:
-            query["roots"] = roots
+        query_getter = getattr(self, "_index_query_for_current_filter", None)
+        query = query_getter() if callable(query_getter) else None
+        if isinstance(query, dict):
+            query = dict(query)
+            query.pop("limit", None)
+            query.pop("offset", None)
         else:
-            query["root"] = roots[0]
+            query = {}
+            if len(roots) > 1:
+                query["roots"] = roots
+            else:
+                query["root"] = roots[0]
         try:
             total = rb_cache.count_resource_index(self._index_cache_conn, **query)
         except Exception:
@@ -495,13 +578,15 @@ class ResourceBrowserGridMixin:
         query = dict(self._full_thumb_index_query)
         query["limit"] = 500
         query["offset"] = self._full_thumb_index_offset
+        query["include_total"] = False
         try:
             page = rb_cache.query_resource_index_page(self._index_cache_conn, **query)
         except Exception:
             self._full_thumb_index_query = {}
             return False
         raw_items = list(page.get("items") or [])
-        self._full_thumb_index_total = int(page.get("total", self._full_thumb_index_total) or self._full_thumb_index_total)
+        if "total" in page:
+            self._full_thumb_index_total = int(page.get("total", self._full_thumb_index_total) or self._full_thumb_index_total)
         if not raw_items:
             self._full_thumb_index_query = {}
             return False
@@ -514,10 +599,13 @@ class ResourceBrowserGridMixin:
             if entry is None:
                 continue
             size = QSize(self._thumb_width_from_aspect(self._entry_aspect(entry)), max(72, int(self.thumb_width)))
-            key = self._thumbnail_cache_key_for_entry(entry, size)
-            if key in self._full_thumb_done_keys or key in self._full_thumb_queued_keys or key in self._thumb_cache:
+            key = self._full_thumb_queue_key(entry, size)
+            if (
+                key in self._full_thumb_done_keys
+                or key in self._full_thumb_queued_keys
+            ):
                 continue
-            self._full_thumb_queue.append((entry, size))
+            self._full_thumb_queue.append((entry, size, key))
             self._full_thumb_queued_keys.add(key)
             queued = True
         if self._full_thumb_index_offset >= self._full_thumb_index_total:
@@ -529,42 +617,50 @@ class ResourceBrowserGridMixin:
             self._full_thumb_queue = deque()
             self._full_thumb_queued_keys = set()
             self._full_thumb_timer.stop()
+            self._set_thumbnail_prewarm_active(False)
             return
         if not self._full_thumb_queue:
             self._queue_more_full_index_thumbnails()
+        queued_before = len(self._full_thumb_queue)
+        done_before = len(self._full_thumb_done_keys)
+        total_estimate = max(
+            done_before + queued_before,
+            done_before + queued_before + int(getattr(self, "_full_thumb_index_total", 0) or 0) - int(getattr(self, "_full_thumb_index_offset", 0) or 0),
+        )
         batch_size = 1
         loaded = 0
         while self._full_thumb_queue and loaded < batch_size:
-            entry, size = self._full_thumb_queue.popleft()
-            key = self._thumbnail_cache_key_for_entry(entry, size)
-            self._full_thumb_queued_keys.discard(key)
+            entry, size, queue_key = self._full_thumb_queue.popleft()
+            self._full_thumb_queued_keys.discard(queue_key)
             if not Path(entry.path).is_file():
-                self._full_thumb_done_keys.add(key)
+                self._full_thumb_done_keys.add(queue_key)
                 continue
-            if key in self._thumb_cache:
-                self._full_thumb_done_keys.add(key)
+            key = self._thumbnail_cache_key_for_entry(entry, size)
+            cached_pix = self._thumb_cache.get(key)
+            if isinstance(cached_pix, QPixmap) and not cached_pix.isNull():
+                self._full_thumb_done_keys.add(queue_key)
                 continue
             pix = self._load_persistent_thumbnail_for_entry(entry, size)
             if pix.isNull():
+                if total_estimate > 0:
+                    self._set_thumbnail_prewarm_active(True)
                 if not entry.image_size:
                     entry.image_size = _image_size_text(entry.path)
                 pix = _load_preview_pixmap(entry.path, size)
                 self._store_generated_thumbnail(entry, size, pix)
                 self._store_entry_image_record(entry)
             if not pix.isNull():
-                self._thumb_cache[key] = pix
-                if len(self._thumb_cache) > 700:
-                    for old_key in list(self._thumb_cache.keys())[:100]:
-                        self._thumb_cache.pop(old_key, None)
-            self._full_thumb_done_keys.add(key)
+                self._remember_thumb_pixmap(key, pix)
+            self._full_thumb_done_keys.add(queue_key)
             loaded += 1
         if self._full_thumb_queue or self._full_thumb_index_query:
             self._full_thumb_timer.start()
         else:
             self._full_thumb_timer.stop()
+            self._set_thumbnail_prewarm_active(False)
 
     def _load_thumbnail_batch(self) -> None:
-        batch_size = 6
+        batch_size = 1
         loaded = 0
         while self._thumb_queue and loaded < batch_size:
             card = self._thumb_queue.popleft()
@@ -573,7 +669,11 @@ class ResourceBrowserGridMixin:
             if card.parent() is None or card not in self.cards:
                 continue
             pix = self._thumb_cache.get(key)
+            if isinstance(pix, QPixmap) and pix.isNull():
+                self._thumb_cache.pop(key, None)
+                pix = None
             if not isinstance(pix, QPixmap):
+                self._thumb_generation_done = int(getattr(self, "_thumb_generation_done", 0) or 0) + 1
                 if not card.entry.image_size:
                     card.entry.image_size = _image_size_text(card.entry.path)
                     card.size_label.setText(card.entry.image_size or " ")
@@ -582,10 +682,7 @@ class ResourceBrowserGridMixin:
                     pix = _load_preview_pixmap(card.entry.path, card.preview.size())
                     self._store_generated_thumbnail(card.entry, card.preview.size(), pix)
                 self._store_entry_image_record(card.entry)
-                self._thumb_cache[key] = pix
-                if len(self._thumb_cache) > 700:
-                    for old_key in list(self._thumb_cache.keys())[:100]:
-                        self._thumb_cache.pop(old_key, None)
+                self._remember_thumb_pixmap(key, pix)
             elif card.entry.image_size:
                 card.size_label.setText(card.entry.image_size)
             card.set_thumbnail(pix)
@@ -594,5 +691,6 @@ class ResourceBrowserGridMixin:
             self._thumb_timer.start()
         else:
             self._thumb_timer.stop()
+            self._clear_visible_thumbnail_status_if_done()
 
 

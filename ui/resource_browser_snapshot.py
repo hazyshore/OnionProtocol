@@ -258,7 +258,9 @@ class ResourceBrowserSnapshotMixin:
                 if getattr(card, "parent", lambda: None)() is not None
             }
             for key in missing_keys:
-                self._thumb_cache.pop(key, None)
+                for thumb_key in list(self._thumb_cache.keys()):
+                    if thumb_key == key or (isinstance(thumb_key, str) and thumb_key.startswith(key + "|")):
+                        self._thumb_cache.pop(thumb_key, None)
                 self._palette_cache.pop(key, None)
             if self.selected_entry is not None and _path_key(self.selected_entry.path) in missing_keys:
                 self.selected_entry = None

@@ -257,6 +257,9 @@ class ResourceBrowserScanFolderMixin:
             self._refresh_view_after_folder_scan(select_folder)
             self._update_folder_watcher()
             self._hide_scan_progress()
+            sync = getattr(getattr(self, "owner_window", None), "_sync_card_browser_title_toolbar", None)
+            if callable(sync):
+                sync()
         finally:
             self._close_add_folder_progress()
             self._finish_add_folder_thread()

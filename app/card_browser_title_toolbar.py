@@ -1,12 +1,31 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QSignalBlocker, Qt
+import time
+import uuid
+
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QSlider
 
 from ui.qt_lifecycle import qt_is_valid
 
 
 CARD_BROWSER_PAGE_INDEX = 2
+
+_DEFAULT_STATUS_TEXT = "\u5361\u7247\u6d4f\u89c8\u5668"
+_STATUS_STYLES = {
+    "normal": "#50fa7b",
+    "empty": "#f1fa8c",
+    "scan": "#f1fa8c",
+    "thumbnail": "#8be9fd",
+    "cache": "#a6e3a1",
+    "warning": "#ffb86c",
+    "error": "#ff5555",
+}
+_ROLE_RANK = {
+    "fallback": 0,
+    "background": 1,
+    "foreground": 2,
+}
 
 
 class CardBrowserTitleToolbarController:
@@ -21,6 +40,10 @@ class CardBrowserTitleToolbarController:
         self.thumb_slider = None
         self.thumb_plus = None
         self.search = None
+        self.status_label = None
+        self._status_sources: dict[str, dict[str, object]] = {}
+        self._status_tokens: dict[str, str] = {}
+        self._default_title_margins = None
 
     def setup(self) -> None:
         top_bar = getattr(self.window, "top_bar", None)
@@ -44,7 +67,10 @@ class CardBrowserTitleToolbarController:
 
         title = QLabel("卡片浏览器")
         title.setObjectName("CardBrowserTitleText")
+        title.setMinimumWidth(96)
         toolbar_layout.addWidget(title)
+        self.status_label = title
+        self._render_status()
 
         separator = QFrame()
         separator.setObjectName("CardBrowserTitleSeparator")
@@ -65,24 +91,34 @@ class CardBrowserTitleToolbarController:
 
         toolbar_layout.addStretch(1)
 
+        thumb_control = QFrame()
+        thumb_control.setObjectName("CardBrowserTitleThumbControl")
+        thumb_control.setFixedSize(226, 36)
+        thumb_layout = QHBoxLayout(thumb_control)
+        thumb_layout.setContentsMargins(10, 0, 10, 0)
+        thumb_layout.setSpacing(8)
+
         self.thumb_minus = QPushButton("-")
         self.thumb_minus.setObjectName("CardBrowserTitleThumbButton")
-        self.thumb_minus.setFixedSize(24, 24)
+        self.thumb_minus.setFixedSize(22, 28)
         self.thumb_minus.clicked.connect(lambda: self.nudge_thumb(-12))
-        toolbar_layout.addWidget(self.thumb_minus)
+        thumb_layout.addWidget(self.thumb_minus, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.thumb_slider = QSlider(Qt.Orientation.Horizontal)
-        self.thumb_slider.setRange(84, 230)
+        self.thumb_slider.setObjectName("CardBrowserTitleThumbSlider")
+        self.thumb_slider.setRange(84, 208)
         self.thumb_slider.setValue(168)
-        self.thumb_slider.setFixedWidth(150)
+        self.thumb_slider.setFixedSize(134, 22)
         self.thumb_slider.valueChanged.connect(self.on_thumb_changed)
-        toolbar_layout.addWidget(self.thumb_slider)
+        thumb_layout.addWidget(self.thumb_slider, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.thumb_plus = QPushButton("+")
         self.thumb_plus.setObjectName("CardBrowserTitleThumbButton")
-        self.thumb_plus.setFixedSize(24, 24)
+        self.thumb_plus.setFixedSize(22, 28)
         self.thumb_plus.clicked.connect(lambda: self.nudge_thumb(12))
-        toolbar_layout.addWidget(self.thumb_plus)
+        thumb_layout.addWidget(self.thumb_plus, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        toolbar_layout.addWidget(thumb_control)
 
         self.search = QLineEdit()
         self.search.setObjectName("CardBrowserTitleSearch")
@@ -108,6 +144,262 @@ class CardBrowserTitleToolbarController:
         self.window.card_browser_title_thumb_slider = self.thumb_slider
         self.window.card_browser_title_thumb_plus = self.thumb_plus
         self.window.card_browser_title_search = self.search
+        self.window.card_browser_title_status_label = self.status_label
+
+    def _render_status(self) -> None:
+        label = self.status_label
+        if label is None:
+            return
+        if self._status_sources:
+            source, task = max(
+                self._status_sources.items(),
+                key=lambda item: (
+                    _ROLE_RANK.get(str(item[1].get("role", "foreground")), 2),
+                    int(item[1].get("priority", 10) or 10),
+                    float(item[1].get("started_at", 0.0) or 0.0),
+                    item[0],
+                ),
+            )
+            task["rendered"] = True
+            text = str(task.get("text", "") or "")
+            state = str(task.get("state", "normal") or "normal")
+        else:
+            text, state = _DEFAULT_STATUS_TEXT, "normal"
+        text = self._normalize_status_text(text, state)
+        color = _STATUS_STYLES.get(str(state or "normal"), _STATUS_STYLES["normal"])
+        label.setText(text)
+        label.setToolTip(text)
+        label.setStyleSheet(
+            "QLabel#CardBrowserTitleText {"
+            f" color: {color};"
+            " background: transparent;"
+            " font-size: 15px;"
+            " font-weight: 900;"
+            " }"
+        )
+
+    def _normalize_status_text(self, text: str = "", state: str = "normal") -> str:
+        value = str(text or _DEFAULT_STATUS_TEXT).strip() or _DEFAULT_STATUS_TEXT
+        state_text = str(state or "normal").strip().lower()
+        if state_text == "thumbnail":
+            return "\u751f\u6210\u7f29\u7565\u56fe\u4e2d"
+        if value.startswith("\u52a0\u8f7d\u8d44\u6e90") or value.startswith("\u626b\u63cf\u8d44\u6e90"):
+            return "\u52a0\u8f7d\u8d44\u6e90"
+        return value
+
+    def _status_role_for(self, source: str, state: str, role: str = "") -> str:
+        value = str(role or "").strip().lower()
+        if value in _ROLE_RANK:
+            return value
+        state_text = str(state or "").strip().lower()
+        source_text = str(source or "").strip().lower()
+        if state_text == "empty" or source_text == "empty":
+            return "fallback"
+        if state_text == "thumbnail" or "thumbnail" in source_text:
+            return "background"
+        return "foreground"
+
+    def set_status(
+        self,
+        text: str = "",
+        state: str = "normal",
+        *,
+        source: str = "manual",
+        priority: int = 10,
+        role: str = "",
+        min_visible_ms: int = 0,
+    ) -> str:
+        source = str(source or "manual")
+        state_text = str(state or "normal")
+        task = self._status_sources.get(source)
+        token = str(task.get("token", "")) if task else ""
+        if task is not None and not bool(task.get("active", True)):
+            task = None
+            token = ""
+        if not token:
+            token = f"{source}:{uuid.uuid4().hex}"
+        if task is None:
+            task = {
+                "started_at": time.monotonic(),
+                "rendered": False,
+            }
+        task.update(
+            {
+                "token": token,
+                "text": self._normalize_status_text(text, state_text),
+                "state": state_text,
+                "priority": int(priority),
+                "role": self._status_role_for(source, state_text, role),
+                "min_visible_ms": max(0, int(min_visible_ms)),
+                "active": True,
+            }
+        )
+        self._status_sources[source] = task
+        self._status_tokens[token] = source
+        self._render_status()
+        return token
+
+    def clear_status(self, source: str = "manual") -> None:
+        self._clear_status_source(str(source or "manual"), force=True)
+        self._render_status()
+
+    def _clear_status_source(self, source: str, *, force: bool = False) -> None:
+        task = self._status_sources.get(source)
+        if task is None:
+            return
+        token = str(task.get("token", "") or "")
+        if token:
+            self._status_tokens.pop(token, None)
+        if force:
+            self._status_sources.pop(source, None)
+            return
+        if str(task.get("role", "") or "") == "background" and self._active_foreground_status_exists(source):
+            self._status_sources.pop(source, None)
+            return
+        if not bool(task.get("rendered", False)):
+            self._status_sources.pop(source, None)
+            return
+        task["active"] = False
+        started = float(task.get("started_at", time.monotonic()) or time.monotonic())
+        min_ms = max(0, int(task.get("min_visible_ms", 0) or 0))
+        delay_ms = max(0, min_ms - int((time.monotonic() - started) * 1000))
+        if delay_ms <= 0:
+            self._status_sources.pop(source, None)
+            return
+        QTimer.singleShot(delay_ms, lambda task_source=source, task_token=token: self._clear_held_status(task_source, task_token))
+
+    def _clear_held_status(self, source: str, token: str) -> None:
+        task = self._status_sources.get(source)
+        if task is None:
+            return
+        if str(task.get("token", "") or "") != str(token or ""):
+            return
+        if bool(task.get("active", False)):
+            return
+        self._status_sources.pop(source, None)
+        if token:
+            self._status_tokens.pop(token, None)
+        self._render_status()
+
+    def _active_foreground_status_exists(self, ignored_source: str = "") -> bool:
+        for source, task in self._status_sources.items():
+            if source == ignored_source:
+                continue
+            if str(task.get("role", "") or "") != "foreground":
+                continue
+            if bool(task.get("active", True)):
+                return True
+        return False
+
+    def start_status_task(
+        self,
+        name: str,
+        *,
+        text: str = "",
+        state: str = "normal",
+        priority: int = 10,
+        role: str = "foreground",
+        min_visible_ms: int = 0,
+    ) -> str:
+        source = f"task:{str(name or 'task').strip() or 'task'}:{uuid.uuid4().hex}"
+        return self.set_status(
+            text,
+            state,
+            source=source,
+            priority=priority,
+            role=role,
+            min_visible_ms=min_visible_ms,
+        )
+
+    def finish_status_task(self, token: str) -> None:
+        source = self._status_tokens.get(str(token or ""))
+        if source:
+            self._clear_status_source(source, force=False)
+            self._render_status()
+
+    def _background_task_source(self, name: str) -> str:
+        key = str(name or "background").strip() or "background"
+        return f"background:{key}"
+
+    def set_background_task_active(
+        self,
+        name: str,
+        active: bool = True,
+        *,
+        text: str = "",
+        state: str = "thumbnail",
+        priority: int = 85,
+        min_visible_ms: int = 1200,
+    ) -> None:
+        key = str(name or "background").strip() or "background"
+        source = self._background_task_source(key)
+        if active:
+            self.set_status(
+                text or "\u751f\u6210\u7f29\u7565\u56fe\u4e2d",
+                state,
+                source=source,
+                priority=priority,
+                role="background",
+                min_visible_ms=min_visible_ms,
+            )
+            return
+        self._clear_status_source(source, force=False)
+        self._render_status()
+
+    def background_task_active(self, name: str) -> bool:
+        task = self._status_sources.get(self._background_task_source(name))
+        return bool(task and task.get("active", False))
+
+    def _browser_has_folder(self, browser) -> bool:
+        if browser is None:
+            return False
+        try:
+            if str(getattr(browser, "folder", "") or "").strip():
+                return True
+            if list(getattr(browser, "_index_roots", []) or []):
+                return True
+            folder_paths = getattr(browser, "_folder_paths_by_key", {}) or {}
+            return any(str(value or "").strip() for value in folder_paths.values())
+        except RuntimeError:
+            return False
+        except Exception:
+            return False
+
+    def sync_empty_folder_status(self) -> None:
+        browser = self.current_browser()
+        if self._browser_has_folder(browser):
+            self.clear_status("empty")
+        elif browser is None or self._window_has_recent_folder():
+            self.clear_status("empty")
+        else:
+            self.set_status("\u65e0\u6587\u4ef6\u5939", "empty", source="empty", priority=1)
+
+    def _window_has_recent_folder(self) -> bool:
+        combo = getattr(self.window, "koi_manage_folder_line", None)
+        if combo is None:
+            return False
+        try:
+            if str(combo.currentText() or "").strip():
+                return True
+        except Exception:
+            return False
+        return False
+
+    def _set_title_area_left_margin(self, visible: bool) -> None:
+        top_bar = getattr(self.window, "top_bar", None)
+        title_layout = getattr(top_bar, "title_area_layout", None)
+        if title_layout is None:
+            return
+        margins = title_layout.contentsMargins()
+        if self._default_title_margins is None:
+            self._default_title_margins = (
+                margins.left(),
+                margins.top(),
+                margins.right(),
+                margins.bottom(),
+            )
+        left, top, right, bottom = self._default_title_margins
+        title_layout.setContentsMargins(2 if visible else left, top, right, bottom)
 
     def current_browser(self):
         browser = getattr(self.window, "koi_manage_embedded_resource_browser", None)
@@ -156,12 +448,14 @@ class CardBrowserTitleToolbarController:
 
         visible = content_stack.currentIndex() == CARD_BROWSER_PAGE_INDEX
         toolbar.setVisible(visible)
+        self._set_title_area_left_margin(visible)
         if top_bar is not None and hasattr(top_bar, "title_label"):
             top_bar.title_label.setVisible(not visible)
         if not visible:
             return
 
         browser = self.current_browser()
+        self.sync_empty_folder_status()
         if browser is None:
             return
 

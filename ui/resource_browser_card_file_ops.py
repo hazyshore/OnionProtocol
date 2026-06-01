@@ -38,7 +38,6 @@ class ResourceBrowserCardFileOpsMixin:
                     except Exception:
                         pass
                 self._sync_moved_entry_to_index(entry, source, target)
-                self._upsert_index_file(target, fallback_entry=entry)
                 self._update_entry_after_path_change(entry, source, target)
                 moved += 1
             except Exception as exc:
@@ -46,7 +45,7 @@ class ResourceBrowserCardFileOpsMixin:
         if errors:
             QMessageBox.warning(self, "\u79fb\u52a8\u90e8\u5206\u5931\u8d25", "\n".join(errors[:8]))
         if moved:
-            self._refresh_after_folder_tree_operation(select_folder=target_folder)
+            self._refresh_after_folder_tree_operation(select_folder=target_folder, repair_missing=False)
         return moved
 
     @Slot(list, str)
@@ -150,7 +149,7 @@ class ResourceBrowserCardFileOpsMixin:
                     pass
             self._sync_moved_entry_to_index(entry, source, target)
             self._update_entry_after_path_change(entry, source, target)
-            self._refresh_after_folder_tree_operation(select_folder=target.parent)
+            self._refresh_after_folder_tree_operation(select_folder=target.parent, repair_missing=False)
         except Exception as exc:
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u65e0\u6cd5\u91cd\u547d\u540d\u5361\u7247\uff1a\n{exc}")
 
@@ -208,6 +207,9 @@ class ResourceBrowserCardFileOpsMixin:
             QMessageBox.information(self, "\u6b63\u5728\u6dfb\u52a0", "\u5f53\u524d\u5df2\u6709\u6587\u4ef6\u5939\u6b63\u5728\u626b\u63cf\uff0c\u8bf7\u7a0d\u540e\u518d\u6dfb\u52a0\u3002")
             return
         if self._try_activate_cached_folder_index(folder):
+            sync = getattr(getattr(self, "owner_window", None), "_sync_card_browser_title_toolbar", None)
+            if callable(sync):
+                sync()
             return
         self._start_add_folder_scan(folder)
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, QThread, Qt
+from PySide6.QtCore import QSignalBlocker, QThread, QTimer, Qt
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox, QComboBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
@@ -265,6 +265,26 @@ def _try_apply_manage_resource_index_cache(self, options: dict, check_dependenci
     if total <= 0:
         return False
 
+    start_task = getattr(self, "start_card_browser_title_task", None)
+    finish_task = getattr(self, "finish_card_browser_title_task", None)
+    if callable(start_task) and callable(finish_task):
+        token = start_task(
+            "resource_cache_load",
+            text="\u8bfb\u53d6\u7f13\u5b58",
+            state="cache",
+            priority=80,
+            role="foreground",
+        )
+        if token:
+            QTimer.singleShot(1600, lambda task_token=token: finish_task(task_token))
+    else:
+        status = getattr(self, "set_card_browser_title_status", None)
+        clear_status = getattr(self, "clear_card_browser_title_status", None)
+        if callable(status):
+            status("\u8bfb\u53d6\u7f13\u5b58", "cache", source="scan", priority=80)
+            if callable(clear_status):
+                QTimer.singleShot(1600, lambda: clear_status(source="scan"))
+
     self.koi_manage_last_report = None
     self.koi_manage_selected_dependency_report = None
     self._koi_manage_check_dependencies = bool(check_dependencies)
@@ -514,6 +534,13 @@ def scan_manage_folder(self, check_dependencies: bool, force_refresh: bool = Fal
     _set_manage_scan_progress(self, 0, 1, "\u51c6\u5907\u626b\u63cf...")
 
     thread = QThread(self)
+    bridge = _BatchScanUiBridge(
+        self,
+        thread,
+        cache_options=cache_options,
+        complete_callback=_apply_completed_manage_scan_report,
+    )
+    paths_cfg = getattr(self, "koi_paths", {}) or {}
     worker = _BatchScanWorker(
         folder=folder,
         recursive=bool(self.koi_manage_recursive_check.isChecked()),
@@ -525,14 +552,10 @@ def scan_manage_folder(self, check_dependencies: bool, force_refresh: bool = Fal
         reusable_items=reusable_items,
         filter_ordinary_png=bool(cache_options.get("filter_ordinary_png", True)),
         card_type_filter=str(cache_options.get("card_type_filter", "all") or "all"),
+        cache_base=str(paths_cfg.get("resource_browser_cache_dir", "") or ""),
+        thumbnail_status_callback=bridge.emit_thumbnail_status,
     )
     worker.moveToThread(thread)
-    bridge = _BatchScanUiBridge(
-        self,
-        thread,
-        cache_options=cache_options,
-        complete_callback=_apply_completed_manage_scan_report,
-    )
 
     thread.started.connect(worker.run)
     worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)

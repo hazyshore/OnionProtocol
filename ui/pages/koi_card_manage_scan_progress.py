@@ -26,6 +26,15 @@ def _set_manage_scan_progress(page, current: int, total: int, path: str) -> None
     current = min(max(int(current), 0), total)
     name = Path(path).name if path and path != "\u6b63\u5728\u5efa\u7acb Mod \u7d22\u5f15..." else str(path or "\u51c6\u5907\u4e2d...")
     text = f"\u6b63\u5728\u626b\u63cf\uff1a{current}/{total}  {name}"
+    status = getattr(page, "set_card_browser_title_status", None)
+    if callable(status):
+        raw = str(path or "")
+        if "\u7d22\u5f15" in raw:
+            status("\u5199\u5165\u7d22\u5f15", "scan", source="scan", priority=80)
+        elif "\u5b8c\u6210" in raw:
+            status("\u5b8c\u6210\u626b\u63cf", "scan", source="scan", priority=80)
+        else:
+            status("\u52a0\u8f7d\u8d44\u6e90", "scan", source="scan", priority=80)
     browser = _current_manage_resource_browser(page)
     if browser is not None and hasattr(browser, "_show_scan_progress"):
         try:
@@ -42,6 +51,9 @@ def _set_manage_scan_progress(page, current: int, total: int, path: str) -> None
 
 
 def _hide_manage_scan_progress(page) -> None:
+    clear_status = getattr(page, "clear_card_browser_title_status", None)
+    if callable(clear_status):
+        clear_status(source="scan")
     browser = _current_manage_resource_browser(page)
     if browser is not None and hasattr(browser, "_hide_scan_progress"):
         try:

@@ -5,13 +5,38 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QImageReader, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath, QPixmap
 
 from ui.resource_browser_models import ResourceBrowserEntry
+
+MAX_PREVIEW_SOURCE_PIXELS = 80_000_000
+MAX_PREVIEW_FALLBACK_BYTES = 16 * 1024 * 1024
 
 
 def _path_key(path: str | Path) -> str:
     return str(path or "").replace("\\", "/").rstrip("/").lower()
+
+
+def _file_size(path: str | Path) -> int:
+    try:
+        return int(Path(path).stat().st_size)
+    except Exception:
+        return 0
+
+
+def _safe_image_size(size: QSize) -> bool:
+    if not size.isValid() or size.width() <= 0 or size.height() <= 0:
+        return True
+    return int(size.width()) * int(size.height()) <= MAX_PREVIEW_SOURCE_PIXELS
+
+
+def _read_small_image(path: str | Path) -> QImage:
+    if _file_size(path) > MAX_PREVIEW_FALLBACK_BYTES:
+        return QImage()
+    try:
+        return QImage.fromData(Path(path).read_bytes())
+    except Exception:
+        return QImage()
 
 
 def _entry_title(item) -> str:
@@ -53,6 +78,8 @@ def _load_preview_pixmap(path: str | Path, target: QSize) -> QPixmap:
         reader.setAutoTransform(True)
         original_size = reader.size()
         if original_size.isValid():
+            if not _safe_image_size(original_size):
+                return QPixmap()
             scaled_size = QSize(original_size)
             scaled_size.scale(target, Qt.AspectRatioMode.KeepAspectRatioByExpanding)
             reader.setScaledSize(scaled_size)
@@ -62,6 +89,14 @@ def _load_preview_pixmap(path: str | Path, target: QSize) -> QPixmap:
     except Exception:
         pix = QPixmap()
     if pix.isNull():
+        image = _read_small_image(path)
+        if not image.isNull() and _safe_image_size(image.size()):
+            pix = QPixmap.fromImage(image.scaled(
+                target,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.FastTransformation,
+            ))
+    if pix.isNull() and _file_size(path) <= MAX_PREVIEW_FALLBACK_BYTES:
         fallback = QPixmap(str(path))
         if not fallback.isNull():
             pix = fallback.scaled(
@@ -80,12 +115,20 @@ def _entry_image_size(entry: ResourceBrowserEntry) -> QSize:
     try:
         size = QImageReader(str(entry.path)).size()
         if size.isValid():
+            if not _safe_image_size(size):
+                return QSize(252, 352)
             entry.image_width = size.width()
             entry.image_height = size.height()
             entry.image_size = f"{size.width()} x {size.height()}"
             return size
     except Exception:
         pass
+    image = _read_small_image(entry.path)
+    if not image.isNull() and _safe_image_size(image.size()):
+        entry.image_width = image.width()
+        entry.image_height = image.height()
+        entry.image_size = f"{image.width()} x {image.height()}"
+        return QSize(image.width(), image.height())
     return QSize(252, 352)
 
 

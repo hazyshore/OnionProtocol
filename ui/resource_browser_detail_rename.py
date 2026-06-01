@@ -222,13 +222,17 @@ class ResourceBrowserDetailRenameMixin:
 
         self.selected_folder_path = new_path
         self.selected_folder_key = new_key
-        self._clear_report_index_cache()
         self._store_report_entries(self.report, self.entries)
-        self._rebuild_fast_indexes()
-        self._populate_categories()
+        refresh_after_folder_op = getattr(self, "_refresh_after_folder_tree_operation", None)
+        if callable(refresh_after_folder_op):
+            refresh_after_folder_op(select_folder=new_path, repair_missing=False)
+        else:
+            self._clear_report_index_cache()
+            self._rebuild_fast_indexes()
+            self._populate_categories()
+            if not self._set_current_filter(("folder", new_key)):
+                self._apply_filters()
         self._store_persistent_browser_snapshot()
-        if not self._set_current_filter(("folder", new_key)):
-            self._apply_filters()
 
     def _apply_renamed_entry(self, entry: ResourceBrowserEntry, old_path: Path, new_path: Path) -> None:
         old_key = _path_key(old_path)

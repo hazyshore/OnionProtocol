@@ -30,6 +30,42 @@ def _scan_progress_bar_format(text: str) -> str:
 
 class ResourceBrowserScanStreamMixin:
 
+    def _set_browser_title_status(
+        self,
+        text: str,
+        state: str = "scan",
+        *,
+        source: str = "browser",
+        priority: int = 50,
+        role: str = "",
+        min_visible_ms: int = 0,
+    ) -> str:
+        owner = getattr(self, "owner_window", None)
+        if source != "empty":
+            clear_status = getattr(owner, "clear_card_browser_title_status", None)
+            if callable(clear_status):
+                clear_status(source="empty")
+        status = getattr(owner, "set_card_browser_title_status", None)
+        if callable(status):
+            return status(
+                str(text or ""),
+                str(state or "scan"),
+                source=source,
+                priority=priority,
+                role=role,
+                min_visible_ms=min_visible_ms,
+            )
+        return ""
+
+    def _clear_browser_title_status(self, source: str = "browser") -> None:
+        owner = getattr(self, "owner_window", None)
+        clear_status = getattr(owner, "clear_card_browser_title_status", None)
+        if callable(clear_status):
+            clear_status(source=source)
+        sync = getattr(owner, "_sync_card_browser_title_toolbar", None)
+        if callable(sync):
+            sync()
+
     def _current_browser_folder(self) -> Path | None:
         try:
             filter_kind, filter_value = self._current_filter_data()
@@ -202,6 +238,8 @@ class ResourceBrowserScanStreamMixin:
             self.scan_progress_bar.setFormat(_scan_progress_bar_format(display_text))
             self.scan_progress_bar.setToolTip(display_text)
             self.scan_progress_label.setText(f"\u6b63\u5728\u52a0\u8f7d {current}/{total}")
+            state = "cache" if "\u7f13\u5b58" in display_text else "scan"
+            self._set_browser_title_status("\u52a0\u8f7d\u8d44\u6e90", state, source="browser", priority=60)
             self.scan_progress_frame.show()
         except RuntimeError:
             return
@@ -211,6 +249,7 @@ class ResourceBrowserScanStreamMixin:
             return
         try:
             self.scan_progress_frame.hide()
+            self._clear_browser_title_status(source="browser")
         except RuntimeError:
             return
 
@@ -223,6 +262,7 @@ class ResourceBrowserScanStreamMixin:
             self.scan_progress_bar.setValue(0)
             self.scan_progress_bar.setFormat("\u626b\u63cf\u5931\u8d25")
             self.scan_progress_label.setText(str(text or "").strip()[:220])
+            self._set_browser_title_status("\u626b\u63cf\u5931\u8d25", "error", source="browser", priority=90)
         except RuntimeError:
             return
 

@@ -18,7 +18,7 @@ class DraculaTitleBar(QFrame):
         super().__init__(parent)
         self._drag_pos = None
         self._title_expanded = True
-        self._base_brand_expanded_width = 200
+        self._base_brand_expanded_width = 180
         self._base_brand_collapsed_width = 62
         self._ui_scale = 1.0
         self._brand_expanded_width = self._base_brand_expanded_width
@@ -65,14 +65,14 @@ class DraculaTitleBar(QFrame):
 
         self.brand_text = QFrame(self.brand_box)
         self.brand_text.setObjectName("TitleBrandText")
-        self.brand_text.setFixedSize(130, 36)
-        self.brand_text.move(72, 8)
+        self.brand_text.setFixedSize(112, 36)
+        self.brand_text.move(62, 8)
         brand_text_layout = QVBoxLayout(self.brand_text)
         brand_text_layout.setContentsMargins(0, 0, 0, 0)
         brand_text_layout.setSpacing(0)
         self.brand_title = QLabel("Onion Protocol")
         self.brand_title.setObjectName("BrandTitleLabel")
-        self.brand_subtitle = QLabel("洋葱协议 / GUI界面")
+        self.brand_subtitle = QLabel("洋葱协议 / 2.0.2")
         self.brand_subtitle.setObjectName("BrandSubtitleLabel")
         brand_text_layout.addWidget(self.brand_title)
         brand_text_layout.addWidget(self.brand_subtitle)
@@ -150,8 +150,8 @@ class DraculaTitleBar(QFrame):
     def _lock_brand_text_position(self):
         """固定品牌文字坐标，避免 Hide 动画时被布局挤动。"""
         if hasattr(self, "brand_text"):
-            self.brand_text.setFixedSize(self._scaled(130), self._scaled(36))
-            self.brand_text.move(self._scaled(72), self._scaled(8))
+            self.brand_text.setFixedSize(self._scaled(112), self._scaled(36))
+            self.brand_text.move(self._scaled(62), self._scaled(8))
             self.brand_text.raise_()
 
     def set_title_expanded(self, expanded=True, animated=True):

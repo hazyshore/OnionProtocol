@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, QThread, QTimer, Slot
+from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal, Slot
 
 from ui.pages.koi_card_manage_scan_filters import _manage_report_was_cancelled
 from ui.pages.koi_card_manage_scan_progress import (
@@ -14,6 +14,8 @@ from ui.pages.koi_card_manage_scan_progress import (
 
 class _BatchScanUiBridge(QObject):
     """Receive worker signals on the GUI thread."""
+
+    thumbnailStatus = Signal(str, str, int, int)
 
     def __init__(
         self,
@@ -28,6 +30,7 @@ class _BatchScanUiBridge(QObject):
         self.cache_options = dict(cache_options or {})
         self.complete_callback = complete_callback
         self._done = False
+        self.thumbnailStatus.connect(self.on_thumbnail_status, Qt.ConnectionType.QueuedConnection)
 
     def _finish_thread(self) -> None:
         if self._done:
@@ -56,9 +59,56 @@ class _BatchScanUiBridge(QObject):
     def _close_progress(self) -> None:
         _hide_manage_scan_progress(self.page)
 
+    def emit_thumbnail_status(self, text: str, state: str, current: int, total: int) -> None:
+        try:
+            self.page._koi_manage_thumbnail_status_bridge = self
+            self.thumbnailStatus.emit(str(text or ""), str(state or "thumbnail"), int(current), int(total))
+        except RuntimeError:
+            pass
+
+    def _release_thumbnail_bridge_ref(self) -> None:
+        try:
+            if getattr(self.page, "_koi_manage_thumbnail_status_bridge", None) is self:
+                self.page._koi_manage_thumbnail_status_bridge = None
+        except RuntimeError:
+            pass
+
+    def _set_thumbnail_prewarm_active(self, active: bool) -> None:
+        if not active:
+            clear_status = getattr(self.page, "clear_card_browser_title_status", None)
+            task_status = getattr(self.page, "set_card_browser_background_task", None)
+            if callable(task_status):
+                task_status("scan_thumbnail_prewarm", False)
+            if callable(clear_status):
+                clear_status(source="thumbnail")
+                clear_status(source="thumbnail_visible")
+
+    def _clear_thumbnail_title_statuses(self) -> None:
+        self._set_thumbnail_prewarm_active(False)
+        task_status = getattr(self.page, "set_card_browser_background_task", None)
+        if callable(task_status):
+            task_status("resource_thumbnail_generation", False)
+        clear_status = getattr(self.page, "clear_card_browser_title_status", None)
+        if callable(clear_status):
+            clear_status(source="thumbnail")
+            clear_status(source="thumbnail_visible")
+
     @Slot(int, int, str)
     def on_progress(self, current: int, total: int, path: str):
         _set_manage_scan_progress(self.page, current, total, path)
+
+    @Slot(str, str, int, int)
+    def on_thumbnail_status(self, text: str, state: str, current: int, total: int):
+        state = str(state or "thumbnail")
+        if state == "normal":
+            self._clear_thumbnail_title_statuses()
+            self._release_thumbnail_bridge_ref()
+            return
+        if state == "thumbnail":
+            self.page._koi_manage_thumbnail_status_bridge = self
+            return
+        self._clear_thumbnail_title_statuses()
+        self._release_thumbnail_bridge_ref()
 
     @Slot(object)
     def on_finished(self, report):

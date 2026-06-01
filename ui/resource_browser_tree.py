@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QModelIndex, QPropertyAnimation, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QScrollBar, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView
+from PySide6.QtCore import QByteArray, QEasingCurve, QModelIndex, QMimeData, QPropertyAnimation, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QDrag, QFontMetrics, QIcon, QPainter, QPen
+from PySide6.QtWidgets import QApplication, QAbstractItemView, QGraphicsOpacityEffect, QScrollBar, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView
 
 from ui.resource_browser_models import _TREE_COUNT_ROLE, _TREE_FILTER_ROLE, _TREE_KIND_ROLE
 from ui.resource_browser_scroll import _FLOATING_SCROLLBAR_STYLE
@@ -19,7 +19,11 @@ from ui.resource_browser_widget_helpers import (
 class ResourceFolderTreeView(QTreeView):
     folderAddRequested = Signal()
     folderDropRequested = Signal(list, str)
+    folderMoveRequested = Signal(str, str)
+    folderCopyRequested = Signal(str, str)
     folderExternalDropRequested = Signal(str)
+    folderExternalItemsDropRequested = Signal(list, str, bool)
+    _FOLDER_MIME = "application/x-onion-resource-folder-key"
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -33,7 +37,11 @@ class ResourceFolderTreeView(QTreeView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setEditTriggers(QTreeView.EditTrigger.NoEditTriggers)
         self.setSelectionMode(QTreeView.SelectionMode.SingleSelection)
+        self.setDragEnabled(True)
         self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDropIndicatorShown(False)
         self.setIndentation(0)
         self._floating_scrollbar = QScrollBar(Qt.Orientation.Vertical, self)
@@ -61,6 +69,8 @@ class ResourceFolderTreeView(QTreeView):
         self._folder_add_tooltip_provider = None
         self._folder_add_hovered = False
         self._drop_target_key = ""
+        self._drag_start_pos = None
+        self._drag_start_folder_key = ""
 
     def set_folder_add_tooltip_provider(self, provider) -> None:
         self._folder_add_tooltip_provider = provider
@@ -81,24 +91,75 @@ class ResourceFolderTreeView(QTreeView):
             return ""
         return str(data[1] or "")
 
+    def _folder_key_from_mime(self, event) -> str | None:
+        mime = event.mimeData() if event is not None else None
+        if mime is None or not mime.hasFormat(self._FOLDER_MIME):
+            return None
+        try:
+            return bytes(mime.data(self._FOLDER_MIME)).decode("utf-8", errors="ignore")
+        except Exception:
+            return ""
+
     def _is_folder_index(self, index: QModelIndex) -> bool:
         data = index.data(_TREE_FILTER_ROLE) if index.isValid() else None
         return isinstance(data, tuple) and len(data) == 2 and data[0] == "folder"
+
+    def _is_internal_folder_drag(self, event) -> bool:
+        return self._folder_key_from_mime(event) is not None
 
     def _is_internal_card_drag(self, event) -> bool:
         mime = event.mimeData() if event is not None else None
         return bool(mime is not None and mime.hasFormat("application/x-onion-resource-card-paths"))
 
+    def _can_drop_folder_on_index(self, source_key: str, index: QModelIndex) -> bool:
+        if not source_key:
+            return False
+        if not self._is_folder_index(index):
+            return False
+        target_key = self._folder_key_from_index(index)
+        return target_key != source_key
+
     def _dropped_folder_paths(self, event) -> list[str]:
+        return [path for path in self._dropped_local_paths(event) if Path(path).is_dir()]
+
+    def _dropped_local_paths(self, event) -> list[str]:
         mime = event.mimeData() if event is not None else None
         if mime is None or not mime.hasUrls():
             return []
         out: list[str] = []
         for url in mime.urls():
             path = url.toLocalFile()
-            if path and Path(path).is_dir():
+            if path and Path(path).exists():
                 out.append(path)
         return out
+
+    def _folder_drop_action(self, event) -> Qt.DropAction:
+        modifiers = event.keyboardModifiers() if event is not None and hasattr(event, "keyboardModifiers") else Qt.KeyboardModifier.NoModifier
+        if modifiers & Qt.KeyboardModifier.ControlModifier:
+            return Qt.DropAction.CopyAction
+        return Qt.DropAction.MoveAction
+
+    def _external_drop_action(self, event) -> Qt.DropAction:
+        modifiers = event.keyboardModifiers() if event is not None and hasattr(event, "keyboardModifiers") else Qt.KeyboardModifier.NoModifier
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            return Qt.DropAction.MoveAction
+        return Qt.DropAction.CopyAction
+
+    def _start_folder_drag(self, source_key: str) -> None:
+        if not source_key:
+            return
+        mime = QMimeData()
+        mime.setData(self._FOLDER_MIME, QByteArray(source_key.encode("utf-8")))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.exec(Qt.DropAction.CopyAction | Qt.DropAction.MoveAction, Qt.DropAction.MoveAction)
+
+    def startDrag(self, supportedActions) -> None:
+        source_key = self._folder_key_from_index(self.currentIndex())
+        if source_key:
+            self._start_folder_drag(source_key)
+            return
+        super().startDrag(supportedActions)
 
     def _folder_add_rect(self, index: QModelIndex) -> QRect:
         rect = self.visualRect(index).adjusted(0, 1, -2, -1)
@@ -227,6 +288,8 @@ class ResourceFolderTreeView(QTreeView):
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         index = self.indexAt(pos)
         button = event.button() if hasattr(event, "button") else Qt.MouseButton.LeftButton
+        self._drag_start_pos = None
+        self._drag_start_folder_key = ""
         if (
             button == Qt.MouseButton.LeftButton
             and self._is_folder_section_index(index)
@@ -239,10 +302,25 @@ class ResourceFolderTreeView(QTreeView):
             self.setExpanded(index, not self.isExpanded(index))
             event.accept()
             return
+        if button == Qt.MouseButton.LeftButton and self._is_folder_index(index):
+            self._drag_start_pos = pos
+            self._drag_start_folder_key = self._folder_key_from_index(index)
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        buttons = event.buttons() if hasattr(event, "buttons") else Qt.MouseButton.NoButton
+        if (
+            buttons & Qt.MouseButton.LeftButton
+            and self._drag_start_pos is not None
+            and bool(self._drag_start_folder_key)
+            and (pos - self._drag_start_pos).manhattanLength() >= QApplication.startDragDistance()
+        ):
+            source_key = str(self._drag_start_folder_key)
+            self._drag_start_pos = None
+            self._drag_start_folder_key = ""
+            self._start_folder_drag(source_key)
+            return
         index = self.indexAt(pos)
         hovered = self._is_folder_section_index(index) and self._folder_add_rect(index).contains(pos)
         if hovered:
@@ -260,6 +338,10 @@ class ResourceFolderTreeView(QTreeView):
         super().mouseMoveEvent(event)
 
     def dragEnterEvent(self, event) -> None:
+        if self._is_internal_folder_drag(event):
+            event.setDropAction(self._folder_drop_action(event))
+            event.accept()
+            return
         if self._is_internal_card_drag(event):
             event.setDropAction(Qt.DropAction.MoveAction)
             event.accept()
@@ -272,12 +354,42 @@ class ResourceFolderTreeView(QTreeView):
         event.ignore()
 
     def dragMoveEvent(self, event) -> None:
+        if self._is_internal_folder_drag(event):
+            source_key = self._folder_key_from_mime(event)
+            pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+            index = self.indexAt(pos)
+            if source_key is not None and self._can_drop_folder_on_index(str(source_key), index):
+                self._drop_target_key = _tree_index_key(index)
+                event.setDropAction(self._folder_drop_action(event))
+                event.accept()
+                self.viewport().update()
+                return
+            if self._drop_target_key:
+                self._drop_target_key = ""
+                self.viewport().update()
+            event.ignore()
+            return
         if not self._is_internal_card_drag(event):
-            if self._dropped_folder_paths(event):
+            paths = self._dropped_local_paths(event)
+            if paths:
+                pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+                index = self.indexAt(pos)
+                if self._is_folder_index(index):
+                    self._drop_target_key = _tree_index_key(index)
+                    event.setDropAction(self._external_drop_action(event))
+                    event.accept()
+                    self.viewport().update()
+                    return
+                if self._dropped_folder_paths(event):
+                    if self._drop_target_key:
+                        self._drop_target_key = ""
+                        self.viewport().update()
+                    event.acceptProposedAction()
+                    return
                 if self._drop_target_key:
                     self._drop_target_key = ""
                     self.viewport().update()
-                event.acceptProposedAction()
+                event.ignore()
                 return
             if self._drop_target_key:
                 self._drop_target_key = ""
@@ -303,8 +415,38 @@ class ResourceFolderTreeView(QTreeView):
         super().dragLeaveEvent(event)
 
     def dropEvent(self, event) -> None:
+        if self._is_internal_folder_drag(event):
+            source_key = self._folder_key_from_mime(event)
+            pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+            index = self.indexAt(pos)
+            target_key = self._folder_key_from_index(index)
+            drop_action = self._folder_drop_action(event)
+            self._drop_target_key = ""
+            self.viewport().update()
+            if source_key is not None and self._can_drop_folder_on_index(str(source_key), index):
+                if drop_action == Qt.DropAction.CopyAction:
+                    self.folderCopyRequested.emit(str(source_key), target_key)
+                else:
+                    self.folderMoveRequested.emit(str(source_key), target_key)
+                event.setDropAction(drop_action)
+                event.accept()
+                return
+            event.ignore()
+            return
         if not self._is_internal_card_drag(event):
-            folders = self._dropped_folder_paths(event)
+            paths = self._dropped_local_paths(event)
+            pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+            index = self.indexAt(pos)
+            folder_key = self._folder_key_from_index(index)
+            if paths and self._is_folder_index(index):
+                drop_action = self._external_drop_action(event)
+                self._drop_target_key = ""
+                self.viewport().update()
+                self.folderExternalItemsDropRequested.emit(paths, folder_key, drop_action == Qt.DropAction.MoveAction)
+                event.setDropAction(drop_action)
+                event.accept()
+                return
+            folders = [path for path in paths if Path(path).is_dir()]
             if folders:
                 self._drop_target_key = ""
                 self.viewport().update()

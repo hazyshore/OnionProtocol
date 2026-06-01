@@ -170,18 +170,46 @@ def _base_dark_stylesheet():
             QPushButton#CardBrowserTitleUserDataButton:pressed {
                 background-color: #303348;
             }
+            QFrame#CardBrowserTitleThumbControl {
+                background-color: transparent;
+                border: none;
+                border-radius: 0px;
+            }
             QPushButton#CardBrowserTitleThumbButton {
                 background-color: transparent;
-                color: #9aa2bd;
+                color: #7f838c;
                 border: none;
-                border-radius: 12px;
+                border-radius: 0px;
                 padding: 0px;
                 font-size: 16px;
-                font-weight: 800;
+                font-weight: 700;
             }
             QPushButton#CardBrowserTitleThumbButton:hover {
-                background-color: #343746;
-                color: #f8f8f2;
+                background-color: transparent;
+                color: #ffffff;
+            }
+            QSlider#CardBrowserTitleThumbSlider::groove:horizontal {
+                background: #55575d;
+                height: 3px;
+                border-radius: 1px;
+            }
+            QSlider#CardBrowserTitleThumbSlider::sub-page:horizontal {
+                background: #55575d;
+                height: 3px;
+                border-radius: 1px;
+            }
+            QSlider#CardBrowserTitleThumbSlider::add-page:horizontal {
+                background: #55575d;
+                height: 3px;
+                border-radius: 1px;
+            }
+            QSlider#CardBrowserTitleThumbSlider::handle:horizontal {
+                background: #f8f8f8;
+                border: none;
+                width: 14px;
+                height: 14px;
+                margin: -6px 0px;
+                border-radius: 7px;
             }
             QLineEdit#CardBrowserTitleSearch {
                 background-color: #1b1d26;
@@ -234,7 +262,7 @@ def _base_dark_stylesheet():
                 border: none;
                 border-left: 3px solid transparent;
                 border-radius: 8px;
-                padding: 8px 8px 8px 10px;
+                padding: 8px 8px 8px 8px;
                 text-align: left;
                 font-size: 13px;
                 font-weight: 700;
