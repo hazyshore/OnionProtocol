@@ -83,6 +83,7 @@ class RenameOperationWorker(QObject):
             "completed": [],
             "skipped": [],
             "errors": [],
+            "failed": [],
             "canceled": False,
         }
         total = max(1, len(self.tasks))
@@ -94,6 +95,11 @@ class RenameOperationWorker(QObject):
                 break
             if not task.source.exists():
                 result["errors"].append(f"{task.source.name}: source does not exist")
+                result["failed"].append({
+                    "source": str(task.source),
+                    "target": str(task.target),
+                    "is_dir": task.is_dir,
+                })
                 done += 1
                 self.progress.emit(done, total, task.source.name)
                 continue
@@ -104,6 +110,11 @@ class RenameOperationWorker(QObject):
                 continue
             if task.target.exists() and resolved_path_key(task.source) != resolved_path_key(task.target):
                 result["errors"].append(f"{task.source.name}: target already exists")
+                result["failed"].append({
+                    "source": str(task.source),
+                    "target": str(task.target),
+                    "is_dir": task.is_dir,
+                })
                 done += 1
                 self.progress.emit(done, total, task.target.name)
                 continue
@@ -122,6 +133,11 @@ class RenameOperationWorker(QObject):
                 self.progress.emit(done, total, task.target.name)
             except Exception as exc:
                 result["errors"].append(f"{task.source.name}: {exc}")
+                result["failed"].append({
+                    "source": str(task.source),
+                    "target": str(task.target),
+                    "is_dir": task.is_dir,
+                })
                 done += 1
                 self.progress.emit(done, total, task.source.name)
         if self._canceled:

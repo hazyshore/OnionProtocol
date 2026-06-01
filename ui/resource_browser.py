@@ -165,6 +165,8 @@ class ResourceBrowserWindow(
         self._folder_paths_by_key: dict[str, Path] = {}
         self._folder_counts_by_key: dict[str, int] = {}
         self._manual_folder_paths: set[str] = set()
+        self._resource_favorite_folders: list[str] = []
+        self._resource_recent_folders: list[str] = []
         self._category_counts: dict[str, int] = {}
         self._updating_detail_name_edit = False
         self._grid_entries: list[ResourceBrowserEntry] = []

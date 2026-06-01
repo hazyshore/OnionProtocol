@@ -76,6 +76,7 @@ class DeleteOperationWorker(QObject):
             "completed": [],
             "skipped": [],
             "errors": [],
+            "failed": [],
             "canceled": False,
         }
         seen: set[str] = set()
@@ -110,6 +111,10 @@ class DeleteOperationWorker(QObject):
                 )
             except Exception as exc:
                 result["errors"].append(f"{path.name}: {exc}")
+                result["failed"].append({
+                    "source": str(path),
+                    "is_dir": is_dir,
+                })
             done += 1
             self.progress.emit(done, total, path.name)
         if self._canceled:

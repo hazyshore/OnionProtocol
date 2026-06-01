@@ -33,12 +33,31 @@ def top_level_conflicts(sources: list[str | Path], target_folder: str | Path) ->
     return conflicts
 
 
+def top_level_conflict_pairs(sources: list[str | Path], target_folder: str | Path) -> list[tuple[Path, Path]]:
+    target_root = Path(target_folder)
+    conflicts: list[tuple[Path, Path]] = []
+    seen: set[str] = set()
+    for raw in sources:
+        source = Path(raw)
+        if not source.exists():
+            continue
+        target = target_root / source.name
+        key = resolved_path_key(target)
+        if key in seen:
+            continue
+        seen.add(key)
+        if target.exists():
+            conflicts.append((source, target))
+    return conflicts
+
+
 @dataclass
 class FileOperationTask:
     source: Path
     target: Path
     is_dir: bool
     units: int
+    conflict_policy: str
 
 
 class FileOperationWorker(QObject):
@@ -53,12 +72,18 @@ class FileOperationWorker(QObject):
         target_folder: str | Path,
         mode: str,
         conflict_policy: str = CONFLICT_AUTO_RENAME,
+        conflict_policy_by_source: dict[str, str] | None = None,
     ) -> None:
         super().__init__()
         self.sources = [Path(path) for path in sources]
         self.target_folder = Path(target_folder)
         self.mode = "move" if str(mode).lower() == "move" else "copy"
         self.conflict_policy = str(conflict_policy or CONFLICT_AUTO_RENAME)
+        self.conflict_policy_by_source = {
+            resolved_path_key(key): str(value or self.conflict_policy)
+            for key, value in dict(conflict_policy_by_source or {}).items()
+            if str(key or "").strip()
+        }
         self._canceled = False
 
     @Slot()
@@ -73,6 +98,7 @@ class FileOperationWorker(QObject):
             "completed": [],
             "skipped": [],
             "errors": [],
+            "failed": [],
             "canceled": False,
         }
         done = 0
@@ -99,6 +125,12 @@ class FileOperationWorker(QObject):
                     )
                 except Exception as exc:
                     result["errors"].append(f"{task.source.name}: {exc}")
+                    result["failed"].append({
+                        "source": str(task.source),
+                        "target": str(task.target),
+                        "is_dir": task.is_dir,
+                        "mode": self.mode,
+                    })
             if self._canceled:
                 result["canceled"] = True
         except Exception as exc:
@@ -138,17 +170,18 @@ class FileOperationWorker(QObject):
 
             target = self.target_folder / source.name
             target_key = resolved_path_key(target)
+            source_policy = self.conflict_policy_by_source.get(source_key, self.conflict_policy)
             if target_key == source_key and self.mode == "copy":
-                if self.conflict_policy == CONFLICT_SKIP:
+                if source_policy == CONFLICT_SKIP:
                     result["skipped"].append(f"{source.name}: target exists")
                     continue
                 # Never let overwrite delete the source when copying inside its own folder.
                 target = unique_destination(self.target_folder, source, reserved)
             elif target_key in reserved or target.exists():
-                if self.conflict_policy == CONFLICT_SKIP:
+                if source_policy == CONFLICT_SKIP:
                     result["skipped"].append(f"{source.name}: target exists")
                     continue
-                if self.conflict_policy == CONFLICT_OVERWRITE:
+                if source_policy == CONFLICT_OVERWRITE:
                     reserved.add(target_key)
                 else:
                     target = unique_destination(self.target_folder, source, reserved)
@@ -161,6 +194,7 @@ class FileOperationWorker(QObject):
                     target=target,
                     is_dir=source.is_dir(),
                     units=self._count_units(source),
+                    conflict_policy=source_policy,
                 )
             )
         return tasks
@@ -178,8 +212,8 @@ class FileOperationWorker(QObject):
             return 1
         return max(1, count)
 
-    def _prepare_overwrite_target(self, target: Path) -> None:
-        if self.conflict_policy != CONFLICT_OVERWRITE or not target.exists():
+    def _prepare_overwrite_target(self, target: Path, conflict_policy: str) -> None:
+        if conflict_policy != CONFLICT_OVERWRITE or not target.exists():
             return
         if target.is_dir():
             shutil.rmtree(target)
@@ -187,7 +221,7 @@ class FileOperationWorker(QObject):
             target.unlink()
 
     def _run_file_task(self, task: FileOperationTask, done: int, total: int) -> int:
-        self._prepare_overwrite_target(task.target)
+        self._prepare_overwrite_target(task.target, task.conflict_policy)
         task.target.parent.mkdir(parents=True, exist_ok=True)
         if self.mode == "move":
             shutil.move(str(task.source), str(task.target))
@@ -198,7 +232,7 @@ class FileOperationWorker(QObject):
         return done
 
     def _run_dir_task(self, task: FileOperationTask, done: int, total: int) -> int:
-        self._prepare_overwrite_target(task.target)
+        self._prepare_overwrite_target(task.target, task.conflict_policy)
         if self.mode == "move":
             shutil.move(str(task.source), str(task.target))
             done = min(total, done + task.units)
@@ -227,7 +261,7 @@ class FileOperationWorker(QObject):
                 src_file = root_path / filename
                 dst_file = target_root / filename
                 dst_file.parent.mkdir(parents=True, exist_ok=True)
-                if dst_file.exists() and self.conflict_policy == CONFLICT_OVERWRITE:
+                if dst_file.exists() and task.conflict_policy == CONFLICT_OVERWRITE:
                     if dst_file.is_dir():
                         shutil.rmtree(dst_file)
                     else:

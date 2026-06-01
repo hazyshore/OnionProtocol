@@ -9,7 +9,7 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_detail_helpers import _safe_detail_filename
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import ResourceBrowserEntry
-from ui.resource_browser_operation_dialogs import BulkRenamePreviewDialog
+from ui.resource_browser_operation_dialogs import BatchRenameOptionsDialog, BulkRenamePreviewDialog
 
 
 class ResourceBrowserCardFileOpsMixin:
@@ -97,25 +97,16 @@ class ResourceBrowserCardFileOpsMixin:
         entries = [entry for entry in entries if Path(entry.path).is_file()]
         if len(entries) < 2:
             return
-        template, ok = QInputDialog.getText(
-            self,
-            "\u6279\u91cf\u91cd\u547d\u540d",
-            "\u6587\u4ef6\u540d\u6a21\u677f\uff08\u53ef\u7528 {n}/{n:03} \u5e8f\u53f7\u3001{stem} \u539f\u540d\uff09\uff1a",
-            text="{stem}_{n}",
-        )
-        if not ok:
+        options_dialog = BatchRenameOptionsDialog(self)
+        if options_dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        template = str(template or "").strip()
-        if not template:
-            QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", "\u6587\u4ef6\u540d\u6a21\u677f\u4e0d\u80fd\u4e3a\u7a7a\u3002")
-            return
+        options = options_dialog.options()
         targets: list[tuple[Path, Path]] = []
         reserved: set[str] = set()
         for index, entry in enumerate(entries, 1):
             source = Path(entry.path)
-            stem = source.stem
             try:
-                raw_name = template.format(n=index, stem=stem, name=source.name)
+                raw_name = self._bulk_rename_name_for_source(source, index, options)
             except Exception as exc:
                 QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", f"\u6a21\u677f\u683c\u5f0f\u65e0\u6548\uff1a\n{exc}")
                 return
@@ -148,6 +139,35 @@ class ResourceBrowserCardFileOpsMixin:
                 for source, target in targets
             ],
         )
+
+    def _bulk_rename_name_for_source(self, source: Path, index: int, options: dict) -> str:
+        mode = str(options.get("mode") or "template")
+        stem = source.stem
+        if mode == "template":
+            template = str(options.get("template") or "").strip()
+            if not template:
+                raise ValueError("文件名模板不能为空。")
+            start = int(options.get("start") or 1)
+            step = int(options.get("step") or 1)
+            pad = int(options.get("pad") or 0)
+            number = start + (index - 1) * step
+            number_text = str(number).zfill(pad) if pad > 0 else str(number)
+            return template.format(n=number, number=number_text, stem=stem, name=source.name)
+        if mode == "replace":
+            find_text = str(options.get("find") or "")
+            if not find_text:
+                raise ValueError("查找内容不能为空。")
+            return stem.replace(find_text, str(options.get("replace") or ""))
+        if mode == "affix":
+            return f"{options.get('prefix') or ''}{stem}{options.get('suffix') or ''}"
+        if mode == "case":
+            case_mode = str(options.get("case") or "lower")
+            if case_mode == "upper":
+                return stem.upper()
+            if case_mode == "title":
+                return stem.title()
+            return stem.lower()
+        return stem
 
     @Slot(object, object)
     def _show_card_context_menu(self, entry: ResourceBrowserEntry, global_pos) -> None:

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QMimeData, QThread, QTimer, QUrl
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QProgressDialog
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox, QProgressDialog
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_detail_helpers import _open_path_parent_in_explorer, _safe_detail_folder_name
@@ -11,17 +12,17 @@ from ui.resource_browser_delete_worker import DeleteOperationWorker
 from ui.resource_browser_file_operation_worker import (
     CONFLICT_AUTO_RENAME,
     CONFLICT_OVERWRITE,
-    CONFLICT_SKIP,
     FileOperationWorker,
-    top_level_conflicts,
+    top_level_conflict_pairs,
 )
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import _TREE_FILTER_ROLE
-from ui.resource_browser_operation_dialogs import OperationMonitorDialog
+from ui.resource_browser_operation_dialogs import ConflictPolicyDialog, OperationMonitorDialog
 from ui.resource_browser_operation_sync import ResourceBrowserOperationSync
 from ui.resource_browser_path_utils import (
     path_is_inside,
     resolved_path_key,
+    unique_destination,
 )
 from ui.resource_browser_rename_worker import RenameOperationWorker
 
@@ -206,6 +207,26 @@ class ResourceBrowserFolderOpsMixin:
         refresh_action = menu.addAction("\u5237\u65b0\u6b64\u6587\u4ef6\u5939")
         history_action = menu.addAction("\u6700\u8fd1\u64cd\u4f5c")
         queue_action = menu.addAction("\u64cd\u4f5c\u961f\u5217")
+        favorite_key = resolved_path_key(folder)
+        favorites = list(getattr(self, "_resource_favorite_folders", []) or [])
+        favorite_keys = {resolved_path_key(raw) for raw in favorites}
+        favorite_action = menu.addAction("\u53d6\u6d88\u6536\u85cf" if favorite_key in favorite_keys else "\u6536\u85cf\u6587\u4ef6\u5939")
+        favorite_menu_actions: dict[object, Path] = {}
+        favorite_menu = menu.addMenu("\u6536\u85cf\u5939")
+        for raw in favorites[:12]:
+            path = Path(raw)
+            action_item = favorite_menu.addAction(path.name or str(path))
+            action_item.setToolTip(str(path))
+            favorite_menu_actions[action_item] = path
+        favorite_menu.setEnabled(bool(favorite_menu_actions))
+        recent_menu_actions: dict[object, Path] = {}
+        recent_menu = menu.addMenu("\u6700\u8fd1\u4f4d\u7f6e")
+        for raw in list(getattr(self, "_resource_recent_folders", []) or [])[:12]:
+            path = Path(raw)
+            action_item = recent_menu.addAction(path.name or str(path))
+            action_item.setToolTip(str(path))
+            recent_menu_actions[action_item] = path
+        recent_menu.setEnabled(bool(recent_menu_actions))
         menu.addSeparator()
         rename_action = menu.addAction("\u91cd\u547d\u540d")
         create_action = menu.addAction("\u521b\u5efa\u6587\u4ef6\u5939")
@@ -234,6 +255,12 @@ class ResourceBrowserFolderOpsMixin:
             self._show_operation_history_dialog()
         elif action == queue_action:
             self._show_operation_monitor_dialog()
+        elif action == favorite_action:
+            self._toggle_favorite_folder(folder)
+        elif action in favorite_menu_actions:
+            self._jump_to_folder_path(favorite_menu_actions[action])
+        elif action in recent_menu_actions:
+            self._jump_to_folder_path(recent_menu_actions[action])
         elif action == rename_action:
             self._rename_folder_from_tree(folder, folder_key)
         elif action == create_action:
@@ -255,6 +282,7 @@ class ResourceBrowserFolderOpsMixin:
         if not folder.exists():
             QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
             return
+        self._remember_recent_folder(folder)
         if not _open_path_parent_in_explorer(folder):
             QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u65e0\u6cd5\u6253\u5f00\u6587\u4ef6\u5939\uff1a\n{folder}")
 
@@ -273,6 +301,41 @@ class ResourceBrowserFolderOpsMixin:
                 status(str(text or ""), "ready", source="browser", priority=55, min_visible_ms=1200)
             except Exception:
                 pass
+
+    def _remember_recent_folder(self, folder: str | Path) -> None:
+        path = Path(folder)
+        key = resolved_path_key(path)
+        if not key:
+            return
+        recent = [
+            raw for raw in list(getattr(self, "_resource_recent_folders", []) or [])
+            if resolved_path_key(raw) != key
+        ]
+        recent.insert(0, str(path.resolve(strict=False)))
+        self._resource_recent_folders = recent[:30]
+
+    def _toggle_favorite_folder(self, folder: str | Path) -> None:
+        path = Path(folder)
+        key = resolved_path_key(path)
+        favorites = [
+            raw for raw in list(getattr(self, "_resource_favorite_folders", []) or [])
+            if resolved_path_key(raw) != key
+        ]
+        if len(favorites) == len(list(getattr(self, "_resource_favorite_folders", []) or [])):
+            favorites.insert(0, str(path.resolve(strict=False)))
+            self._show_folder_operation_status("\u5df2\u6536\u85cf\u6587\u4ef6\u5939")
+        else:
+            self._show_folder_operation_status("\u5df2\u53d6\u6d88\u6536\u85cf")
+        self._resource_favorite_folders = favorites[:50]
+
+    def _jump_to_folder_path(self, folder: str | Path) -> None:
+        path = Path(folder)
+        if not path.is_dir():
+            QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{path}")
+            return
+        self._manual_folder_paths.add(str(path.resolve(strict=False)))
+        self._remember_recent_folder(path)
+        self._refresh_after_folder_tree_operation(select_folder=path, repair_missing=False)
 
     def _operation_is_running(self) -> bool:
         threads = [
@@ -319,6 +382,9 @@ class ResourceBrowserFolderOpsMixin:
         skipped: list,
         errors: list,
         canceled: bool = False,
+        undo_label: str = "",
+        undo_operation: dict | None = None,
+        retry_operation: dict | None = None,
     ) -> None:
         completed_count = len(completed or [])
         skipped_count = len(skipped or [])
@@ -342,6 +408,10 @@ class ResourceBrowserFolderOpsMixin:
             "title": str(title or ""),
             "summary": summary,
             "details": "\n".join(details),
+            "errors": [str(error) for error in list(errors or [])],
+            "undo_label": str(undo_label or ""),
+            "undo_operation": dict(undo_operation or {}),
+            "retry_operation": dict(retry_operation or {}),
         })
         self._resource_operation_history = history[-30:]
 
@@ -409,25 +479,121 @@ class ResourceBrowserFolderOpsMixin:
             labels.append(f"{index}. {self._operation_payload_label(kind, payload)}")
         return labels
 
-    def _history_labels(self) -> list[str]:
+    def _history_items_for_dialog(self) -> list[dict]:
         history = list(getattr(self, "_resource_operation_history", []) or [])
         return [
-            str(item.get("details") or item.get("summary") or "")
+            dict(item)
             for item in history[-20:]
-            if isinstance(item, dict) and str(item.get("details") or item.get("summary") or "").strip()
+            if isinstance(item, dict)
         ]
 
     def _show_operation_monitor_dialog(self) -> None:
         dialog = OperationMonitorDialog(
             current=self._current_operation_labels(),
             queued=self._queued_operation_labels(),
-            history=self._history_labels(),
+            history=self._history_items_for_dialog(),
             parent=self,
         )
         dialog.exec()
-        if dialog.clear_queue_requested:
+        if dialog.action == "cancel_current":
+            self._cancel_current_operation()
+        elif dialog.action == "remove_queued":
+            self._remove_queued_operation(dialog.queue_index)
+        elif dialog.action == "clear_queue":
             self._resource_operation_queue = []
             self._show_folder_operation_status("\u5df2\u6e05\u7a7a\u7b49\u5f85\u961f\u5217")
+        elif dialog.action == "undo_history":
+            self._undo_history_operation(dialog.history_index)
+        elif dialog.action == "retry_history":
+            self._retry_history_operation(dialog.history_index)
+        elif dialog.action == "copy_errors":
+            self._copy_history_errors(dialog.history_index)
+        elif dialog.action == "export_errors":
+            self._export_history_errors(dialog.history_index)
+
+    def _history_item_by_dialog_index(self, index: int) -> dict:
+        items = self._history_items_for_dialog()
+        if index < 0 or index >= len(items):
+            return {}
+        return dict(items[index] or {})
+
+    def _cancel_current_operation(self) -> None:
+        for attr in ("_file_operation_worker", "_delete_operation_worker", "_rename_operation_worker"):
+            worker = getattr(self, attr, None)
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                try:
+                    cancel()
+                    self._show_folder_operation_status("\u6b63\u5728\u53d6\u6d88\u5f53\u524d\u64cd\u4f5c")
+                    return
+                except Exception:
+                    pass
+
+    def _remove_queued_operation(self, index: int) -> None:
+        queue = list(getattr(self, "_resource_operation_queue", []) or [])
+        if index < 0 or index >= len(queue):
+            return
+        queue.pop(index)
+        self._resource_operation_queue = queue
+        self._show_folder_operation_status(f"\u5df2\u79fb\u9664\u7b49\u5f85\u9879\uff08\u5269\u4f59 {len(queue)}\uff09")
+
+    def _run_operation_payload(self, payload: dict) -> None:
+        kind = str(payload.get("kind") or "")
+        data = dict(payload.get("payload") or {})
+        if kind == "file":
+            self._start_file_operation_to_folder(**data)
+        elif kind == "delete":
+            self._start_delete_operation(**data)
+        elif kind == "rename":
+            self._start_rename_operation(**data)
+        elif kind == "open_recycle_bin":
+            self._open_recycle_bin()
+
+    def _undo_history_operation(self, index: int) -> None:
+        item = self._history_item_by_dialog_index(index)
+        undo = dict(item.get("undo_operation") or {})
+        if not undo:
+            QMessageBox.information(self, "\u65e0\u6cd5\u64a4\u9500", "\u8fd9\u6761\u8bb0\u5f55\u6ca1\u6709\u53ef\u64a4\u9500\u7684\u64cd\u4f5c\u3002")
+            return
+        self._run_operation_payload(undo)
+
+    def _retry_history_operation(self, index: int) -> None:
+        item = self._history_item_by_dialog_index(index)
+        retry = dict(item.get("retry_operation") or {})
+        if not retry:
+            QMessageBox.information(self, "\u65e0\u6cd5\u91cd\u8bd5", "\u8fd9\u6761\u8bb0\u5f55\u6ca1\u6709\u53ef\u91cd\u8bd5\u7684\u5931\u8d25\u9879\u3002")
+            return
+        self._run_operation_payload(retry)
+
+    def _copy_history_errors(self, index: int) -> None:
+        item = self._history_item_by_dialog_index(index)
+        errors = [str(error) for error in list(item.get("errors") or []) if str(error).strip()]
+        if not errors:
+            QMessageBox.information(self, "\u5931\u8d25\u8be6\u60c5", "\u8fd9\u6761\u8bb0\u5f55\u6ca1\u6709\u5931\u8d25\u8be6\u60c5\u3002")
+            return
+        QApplication.clipboard().setText("\n".join(errors))
+        self._show_folder_operation_status("\u5df2\u590d\u5236\u5931\u8d25\u8be6\u60c5")
+
+    def _export_history_errors(self, index: int) -> None:
+        item = self._history_item_by_dialog_index(index)
+        errors = [str(error) for error in list(item.get("errors") or []) if str(error).strip()]
+        if not errors:
+            QMessageBox.information(self, "\u5931\u8d25\u8be6\u60c5", "\u8fd9\u6761\u8bb0\u5f55\u6ca1\u6709\u5931\u8d25\u8be6\u60c5\u3002")
+            return
+        path, _selected = QFileDialog.getSaveFileName(self, "\u5bfc\u51fa\u5931\u8d25\u8be6\u60c5", "resource_operation_errors.txt", "Text Files (*.txt)")
+        if not path:
+            return
+        try:
+            Path(path).write_text("\n".join(errors), encoding="utf-8")
+            self._show_folder_operation_status("\u5df2\u5bfc\u51fa\u5931\u8d25\u8be6\u60c5")
+        except Exception as exc:
+            QMessageBox.warning(self, "\u5bfc\u51fa\u5931\u8d25", f"\u65e0\u6cd5\u5199\u5165\u6587\u4ef6\uff1a\n{exc}")
+
+    def _open_recycle_bin(self) -> None:
+        try:
+            subprocess.Popen(["explorer.exe", "shell:RecycleBinFolder"])
+        except Exception as exc:
+            QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u65e0\u6cd5\u6253\u5f00\u56de\u6536\u7ad9\uff1a\n{exc}")
 
     def _create_child_folder_from_tree(self, folder: Path) -> None:
         if not folder.exists():
@@ -617,37 +783,29 @@ class ResourceBrowserFolderOpsMixin:
             clear_clipboard_on_finish=clear_clipboard,
         )
 
-    def _file_operation_conflict_policy(self, sources: list[Path], target_folder: Path) -> str:
-        conflicts = top_level_conflicts(sources, target_folder)
-        if not conflicts:
-            return CONFLICT_AUTO_RENAME
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("\u76ee\u6807\u5df2\u5b58\u5728")
-        preview = "\n".join(str(path.name) for path in conflicts[:8])
-        if len(conflicts) > 8:
-            preview += f"\n... \u5171 {len(conflicts)} \u9879"
-        box.setText("\u76ee\u6807\u6587\u4ef6\u5939\u4e2d\u5df2\u6709\u540c\u540d\u9879\uff0c\u8981\u600e\u4e48\u5904\u7406\uff1f")
-        box.setInformativeText(preview)
-        rename_button = box.addButton("\u81ea\u52a8\u91cd\u547d\u540d", QMessageBox.ButtonRole.AcceptRole)
-        skip_button = box.addButton("\u8df3\u8fc7\u540c\u540d", QMessageBox.ButtonRole.DestructiveRole)
-        overwrite_button = box.addButton("\u8986\u76d6", QMessageBox.ButtonRole.DestructiveRole)
-        cancel_button = box.addButton("\u53d6\u6d88", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(rename_button)
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked == cancel_button:
-            return ""
-        if clicked == skip_button:
-            return CONFLICT_SKIP
-        if clicked == overwrite_button:
+    def _file_operation_conflict_policy(self, sources: list[Path], target_folder: Path) -> tuple[str, dict[str, str]]:
+        conflict_pairs = top_level_conflict_pairs(sources, target_folder)
+        if not conflict_pairs:
+            return CONFLICT_AUTO_RENAME, {}
+
+        reserved: set[str] = set()
+        preview_pairs: list[tuple[Path, Path, Path]] = []
+        for source, target in conflict_pairs:
+            preview_pairs.append((source, target, unique_destination(target_folder, source, reserved)))
+
+        dialog = ConflictPolicyDialog(preview_pairs, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return "", {}
+        policies = dialog.selected_policies()
+        if any(policy == CONFLICT_OVERWRITE for policy in policies.values()):
             confirm = QMessageBox.question(
                 self,
                 "\u786e\u8ba4\u8986\u76d6",
                 "\u8986\u76d6\u4f1a\u5148\u5220\u9664\u76ee\u6807\u4f4d\u7f6e\u7684\u540c\u540d\u9879\uff0c\u518d\u6267\u884c\u590d\u5236\u6216\u79fb\u52a8\u3002\u786e\u5b9a\u8981\u8986\u76d6\u5417\uff1f",
             )
-            return CONFLICT_OVERWRITE if confirm == QMessageBox.StandardButton.Yes else ""
-        return CONFLICT_AUTO_RENAME
+            if confirm != QMessageBox.StandardButton.Yes:
+                return "", {}
+        return CONFLICT_AUTO_RENAME, policies
 
     def _start_file_operation_to_folder(
         self,
@@ -681,7 +839,7 @@ class ResourceBrowserFolderOpsMixin:
             QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u53ef\u5904\u7406\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
             self._continue_queue_after_skipped_operation(queue_if_busy)
             return
-        conflict_policy = self._file_operation_conflict_policy(source_paths, target)
+        conflict_policy, conflict_policy_by_source = self._file_operation_conflict_policy(source_paths, target)
         if not conflict_policy:
             self._continue_queue_after_skipped_operation(queue_if_busy)
             return
@@ -704,6 +862,7 @@ class ResourceBrowserFolderOpsMixin:
             target_folder=target,
             mode=mode,
             conflict_policy=conflict_policy,
+            conflict_policy_by_source=conflict_policy_by_source,
         )
         worker.moveToThread(thread)
         self._file_operation_thread = thread
@@ -715,6 +874,8 @@ class ResourceBrowserFolderOpsMixin:
             "clear_clipboard": bool(clear_clipboard_on_finish),
             "title": title,
             "count": len(source_paths),
+            "sources": [str(path) for path in source_paths],
+            "conflict_policy_by_source": dict(conflict_policy_by_source),
         }
 
         thread.started.connect(worker.run)
@@ -756,6 +917,7 @@ class ResourceBrowserFolderOpsMixin:
         completed = list(data.get("completed") or [])
         skipped = list(data.get("skipped") or [])
         errors = list(data.get("errors") or [])
+        failed = [item for item in list(data.get("failed") or []) if isinstance(item, dict)]
         canceled = bool(data.get("canceled"))
         title = "\u79fb\u52a8" if mode == "move" else "\u590d\u5236"
 
@@ -780,7 +942,59 @@ class ResourceBrowserFolderOpsMixin:
             self._show_folder_operation_status("\u5df2\u79fb\u52a8" if mode == "move" else "\u5df2\u590d\u5236")
         elif not errors:
             QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u79fb\u52a8\u6216\u590d\u5236\u7684\u9879\u76ee\u3002")
-        self._record_operation_history(title, completed=completed, skipped=skipped, errors=errors, canceled=canceled)
+        completed_items = [item for item in completed if isinstance(item, dict)]
+        undo_operation: dict = {}
+        undo_label = ""
+        if completed_items and mode == "copy":
+            undo_operation = {
+                "kind": "delete",
+                "payload": {
+                    "paths": [str(item.get("target") or "") for item in completed_items if str(item.get("target") or "").strip()],
+                    "title": "\u64a4\u9500\u590d\u5236",
+                    "select_folder": target_folder,
+                },
+            }
+            undo_label = "\u5220\u9664\u526f\u672c"
+        elif completed_items and mode == "move":
+            undo_operation = {
+                "kind": "rename",
+                "payload": {
+                    "title": "\u64a4\u9500\u79fb\u52a8",
+                    "select_folder": Path(str(completed_items[0].get("source") or "")).parent,
+                    "operations": [
+                        {
+                            "source": str(item.get("target") or ""),
+                            "target": str(item.get("source") or ""),
+                            "is_dir": bool(item.get("is_dir")),
+                        }
+                        for item in completed_items
+                        if str(item.get("source") or "").strip() and str(item.get("target") or "").strip()
+                    ],
+                },
+            }
+            undo_label = "\u79fb\u56de\u539f\u4f4d"
+        retry_operation = {}
+        if failed:
+            retry_operation = {
+                "kind": "file",
+                "payload": {
+                    "sources": [str(item.get("source") or "") for item in failed if str(item.get("source") or "").strip()],
+                    "target_folder": target_folder,
+                    "mode": mode,
+                    "title": f"\u91cd\u8bd5{title}",
+                    "clear_clipboard_on_finish": False,
+                },
+            }
+        self._record_operation_history(
+            title,
+            completed=completed,
+            skipped=skipped,
+            errors=errors,
+            canceled=canceled,
+            undo_label=undo_label,
+            undo_operation=undo_operation,
+            retry_operation=retry_operation,
+        )
         if errors:
             QMessageBox.warning(self, "\u64cd\u4f5c\u90e8\u5206\u5931\u8d25", "\n".join(str(error) for error in errors[:10]))
         elif skipped and not completed:
@@ -879,6 +1093,7 @@ class ResourceBrowserFolderOpsMixin:
         completed = [item for item in list(data.get("completed") or []) if isinstance(item, dict)]
         skipped = list(data.get("skipped") or [])
         errors = list(data.get("errors") or [])
+        failed = [item for item in list(data.get("failed") or []) if isinstance(item, dict)]
         canceled = bool(data.get("canceled"))
         deleted_paths = [str(item.get("source") or "") for item in completed if str(item.get("source") or "").strip()]
         deleted_folders = [
@@ -896,7 +1111,26 @@ class ResourceBrowserFolderOpsMixin:
             self._show_folder_operation_status("\u5df2\u5220\u9664")
         elif not errors:
             QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u5220\u9664\u7684\u9879\u76ee\u3002")
-        self._record_operation_history("\u5220\u9664", completed=completed, skipped=skipped, errors=errors, canceled=canceled)
+        retry_operation = {}
+        if failed:
+            retry_operation = {
+                "kind": "delete",
+                "payload": {
+                    "paths": [str(item.get("source") or "") for item in failed if str(item.get("source") or "").strip()],
+                    "title": "\u91cd\u8bd5\u5220\u9664",
+                    "select_folder": select_folder,
+                },
+            }
+        self._record_operation_history(
+            "\u5220\u9664",
+            completed=completed,
+            skipped=skipped,
+            errors=errors,
+            canceled=canceled,
+            undo_label="\u6253\u5f00\u56de\u6536\u7ad9" if completed else "",
+            undo_operation={"kind": "open_recycle_bin"} if completed else {},
+            retry_operation=retry_operation,
+        )
         if errors:
             QMessageBox.warning(self, "\u5220\u9664\u90e8\u5206\u5931\u8d25", "\n".join(str(error) for error in errors[:10]))
         elif skipped and not deleted_paths:
@@ -1013,6 +1247,7 @@ class ResourceBrowserFolderOpsMixin:
         completed = [item for item in list(data.get("completed") or []) if isinstance(item, dict)]
         skipped = list(data.get("skipped") or [])
         errors = list(data.get("errors") or [])
+        failed = [item for item in list(data.get("failed") or []) if isinstance(item, dict)]
         canceled = bool(data.get("canceled"))
 
         operation_sync = ResourceBrowserOperationSync(self)
@@ -1029,7 +1264,52 @@ class ResourceBrowserFolderOpsMixin:
             self._show_folder_operation_status("\u91cd\u547d\u540d\u5df2\u53d6\u6d88")
         elif not errors:
             QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u91cd\u547d\u540d\u7684\u9879\u76ee\u3002")
-        self._record_operation_history(title, completed=completed, skipped=skipped, errors=errors, canceled=canceled)
+        undo_operation = {}
+        if completed:
+            undo_operation = {
+                "kind": "rename",
+                "payload": {
+                    "title": f"\u64a4\u9500{title}",
+                    "select_folder": Path(str(completed[0].get("source") or "")).parent,
+                    "operations": [
+                        {
+                            "source": str(item.get("target") or ""),
+                            "target": str(item.get("source") or ""),
+                            "is_dir": bool(item.get("is_dir")),
+                        }
+                        for item in completed
+                        if str(item.get("source") or "").strip() and str(item.get("target") or "").strip()
+                    ],
+                },
+            }
+        retry_operation = {}
+        if failed:
+            retry_operation = {
+                "kind": "rename",
+                "payload": {
+                    "title": f"\u91cd\u8bd5{title}",
+                    "select_folder": select_folder,
+                    "operations": [
+                        {
+                            "source": str(item.get("source") or ""),
+                            "target": str(item.get("target") or ""),
+                            "is_dir": bool(item.get("is_dir")),
+                        }
+                        for item in failed
+                        if str(item.get("source") or "").strip() and str(item.get("target") or "").strip()
+                    ],
+                },
+            }
+        self._record_operation_history(
+            title,
+            completed=completed,
+            skipped=skipped,
+            errors=errors,
+            canceled=canceled,
+            undo_label="\u53cd\u5411\u91cd\u547d\u540d" if completed else "",
+            undo_operation=undo_operation,
+            retry_operation=retry_operation,
+        )
         if errors:
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", "\n".join(str(error) for error in errors[:10]))
 

@@ -122,6 +122,9 @@ class ResourceBrowserDetailViewMixin:
         folder_path = self._folder_path_from_key(folder_key)
         self.selected_folder_path = folder_path
         self.selected_folder_key = folder_key
+        remember_recent = getattr(self, "_remember_recent_folder", None)
+        if callable(remember_recent) and folder_path:
+            remember_recent(folder_path)
         title = folder_path.name if str(folder_path) else "\u6587\u4ef6\u5939"
         if not title and self.folder:
             title = Path(self.folder).name or "\u6587\u4ef6\u5939"
