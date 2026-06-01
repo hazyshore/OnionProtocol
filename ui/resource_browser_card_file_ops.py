@@ -6,9 +6,9 @@ from PySide6.QtCore import QByteArray, QMimeData, QTimer, QUrl, Slot
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_detail_helpers import _safe_detail_filename
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import ResourceBrowserEntry
-from ui.resource_browser_path_utils import rename_path_on_disk
 
 
 class ResourceBrowserCardFileOpsMixin:
@@ -76,28 +76,74 @@ class ResourceBrowserCardFileOpsMixin:
         name, ok = QInputDialog.getText(self, "\u91cd\u547d\u540d\u5361\u7247", "\u65b0\u6587\u4ef6\u540d\uff1a", text=source.name)
         if not ok:
             return
-        name = str(name or "").strip()
-        if not name or name in {".", ".."} or any(ch in name for ch in '\\/:*?"<>|'):
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", "\u6587\u4ef6\u540d\u4e3a\u7a7a\u6216\u5305\u542b\u975e\u6cd5\u5b57\u7b26\u3002")
+        filename, error = _safe_detail_filename(name, source.suffix)
+        if error:
+            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", error)
             return
-        target = source.with_name(name)
-        if not target.suffix:
-            target = target.with_suffix(source.suffix)
+        target = source.with_name(filename)
         if _path_key(source) != _path_key(target) and target.exists():
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5df2\u5b58\u5728\uff1a\n{target}")
             return
-        try:
-            rename_path_on_disk(source, target, temp_prefix=".onion_rename")
-            if self._resource_cache_conn is not None:
-                try:
-                    rb_cache.rename_cached_resource_path(self._resource_cache_conn, source, target, folder=self.folder)
-                except Exception:
-                    pass
-            self._sync_moved_entry_to_index(entry, source, target)
-            self._update_entry_after_path_change(entry, source, target)
-            self._refresh_after_folder_tree_operation(select_folder=target.parent, repair_missing=False)
-        except Exception as exc:
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u65e0\u6cd5\u91cd\u547d\u540d\u5361\u7247\uff1a\n{exc}")
+        self._start_rename_operation(
+            source,
+            target,
+            title="\u91cd\u547d\u540d\u5361\u7247",
+            is_dir=False,
+            select_folder=target.parent,
+        )
+
+    def _bulk_rename_card_entries(self, entries: list[ResourceBrowserEntry]) -> None:
+        entries = [entry for entry in entries if Path(entry.path).is_file()]
+        if len(entries) < 2:
+            return
+        template, ok = QInputDialog.getText(
+            self,
+            "\u6279\u91cf\u91cd\u547d\u540d",
+            "\u6587\u4ef6\u540d\u6a21\u677f\uff08\u53ef\u7528 {n} \u5e8f\u53f7\u3001{stem} \u539f\u540d\uff09\uff1a",
+            text="{stem}_{n}",
+        )
+        if not ok:
+            return
+        template = str(template or "").strip()
+        if not template:
+            QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", "\u6587\u4ef6\u540d\u6a21\u677f\u4e0d\u80fd\u4e3a\u7a7a\u3002")
+            return
+        targets: list[tuple[Path, Path]] = []
+        reserved: set[str] = set()
+        for index, entry in enumerate(entries, 1):
+            source = Path(entry.path)
+            stem = source.stem
+            try:
+                raw_name = template.format(n=index, stem=stem, name=source.name)
+            except Exception as exc:
+                QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", f"\u6a21\u677f\u683c\u5f0f\u65e0\u6548\uff1a\n{exc}")
+                return
+            filename, error = _safe_detail_filename(raw_name, source.suffix)
+            if error:
+                QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", f"{source.name}\uff1a{error}")
+                return
+            target = source.with_name(filename)
+            key = _path_key(target)
+            if key in reserved:
+                QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", f"\u6a21\u677f\u751f\u6210\u4e86\u91cd\u590d\u6587\u4ef6\u540d\uff1a\n{target.name}")
+                return
+            reserved.add(key)
+            if _path_key(source) != key and target.exists():
+                QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5df2\u5b58\u5728\uff1a\n{target}")
+                return
+            if _path_key(source) != key or source.name != target.name:
+                targets.append((source, target))
+        if not targets:
+            QMessageBox.information(self, "\u6279\u91cf\u91cd\u547d\u540d", "\u6ca1\u6709\u9700\u8981\u91cd\u547d\u540d\u7684\u5361\u7247\u3002")
+            return
+        self._start_rename_operation(
+            title="\u6279\u91cf\u91cd\u547d\u540d\u5361\u7247",
+            select_folder=targets[0][1].parent,
+            operations=[
+                {"source": source, "target": target, "is_dir": False}
+                for source, target in targets
+            ],
+        )
 
     @Slot(object, object)
     def _show_card_context_menu(self, entry: ResourceBrowserEntry, global_pos) -> None:
@@ -113,10 +159,13 @@ class ResourceBrowserCardFileOpsMixin:
         open_action = menu.addAction("\u6253\u5f00\u6240\u5728\u6587\u4ef6\u5939")
         rename_action = menu.addAction("\u91cd\u547d\u540d")
         rename_action.setEnabled(len(entries) == 1)
+        bulk_rename_action = menu.addAction("\u6279\u91cf\u91cd\u547d\u540d")
+        bulk_rename_action.setEnabled(len(entries) > 1)
         paste_action = menu.addAction("\u7c98\u8d34\u5230\u6240\u5728\u6587\u4ef6\u5939")
         clipboard_reader = getattr(self, "_clipboard_paths_for_paste", None)
         clipboard_paths = clipboard_reader()[0] if callable(clipboard_reader) else []
         paste_action.setEnabled(bool(clipboard_paths))
+        history_action = menu.addAction("\u6700\u8fd1\u64cd\u4f5c")
         menu.addSeparator()
         copy_action = menu.addAction("\u590d\u5236")
         cut_action = menu.addAction("\u526a\u5207")
@@ -128,10 +177,14 @@ class ResourceBrowserCardFileOpsMixin:
             self._open_selected_folder()
         elif action == rename_action and entries:
             self._rename_single_card_entry(entries[-1])
+        elif action == bulk_rename_action:
+            self._bulk_rename_card_entries(entries)
         elif action == paste_action:
             paste = getattr(self, "_paste_clipboard_to_folder", None)
             if callable(paste):
                 paste(Path(entry.path).parent)
+        elif action == history_action:
+            self._show_operation_history_dialog()
         elif action == copy_action:
             self._copy_card_paths_to_clipboard(paths, cut=False)
         elif action == cut_action:

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEasingCurve, QModelIndex, QMimeData, QPropertyAnimation, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QFontMetrics, QIcon, QPainter, QPen
-from PySide6.QtWidgets import QApplication, QAbstractItemView, QGraphicsOpacityEffect, QScrollBar, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView
+from PySide6.QtWidgets import QApplication, QAbstractItemView, QGraphicsOpacityEffect, QMenu, QScrollBar, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView
 
 from ui.resource_browser_models import _TREE_COUNT_ROLE, _TREE_FILTER_ROLE, _TREE_KIND_ROLE
 from ui.resource_browser_scroll import _FLOATING_SCROLLBAR_STYLE
@@ -150,6 +150,30 @@ class ResourceFolderTreeView(QTreeView):
         if modifiers & Qt.KeyboardModifier.ShiftModifier:
             return Qt.DropAction.MoveAction
         return Qt.DropAction.CopyAction
+
+    def _choose_drop_action(self, event, default_action: Qt.DropAction) -> Qt.DropAction:
+        modifiers = event.keyboardModifiers() if event is not None and hasattr(event, "keyboardModifiers") else Qt.KeyboardModifier.NoModifier
+        if modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+            return default_action
+        pos = event.position().toPoint() if event is not None and hasattr(event, "position") else (event.pos() if event is not None else self.rect().center())
+        menu = QMenu(self)
+        menu.setObjectName("ResourceBrowserTagContextMenu")
+        copy_action = menu.addAction("\u590d\u5236\u5230\u8fd9\u91cc")
+        move_action = menu.addAction("\u79fb\u52a8\u5230\u8fd9\u91cc")
+        menu.addSeparator()
+        cancel_action = menu.addAction("\u53d6\u6d88")
+        if default_action == Qt.DropAction.MoveAction:
+            menu.setDefaultAction(move_action)
+        else:
+            menu.setDefaultAction(copy_action)
+        action = menu.exec(self.viewport().mapToGlobal(pos))
+        if action == copy_action:
+            return Qt.DropAction.CopyAction
+        if action == move_action:
+            return Qt.DropAction.MoveAction
+        if action == cancel_action:
+            return Qt.DropAction.IgnoreAction
+        return Qt.DropAction.IgnoreAction
 
     def _start_folder_drag(self, source_key: str) -> None:
         if not source_key:
@@ -426,9 +450,12 @@ class ResourceFolderTreeView(QTreeView):
             pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
             index = self.indexAt(pos)
             target_key = self._folder_key_from_index(index)
-            drop_action = self._folder_drop_action(event)
+            drop_action = self._choose_drop_action(event, self._folder_drop_action(event))
             self._drop_target_key = ""
             self.viewport().update()
+            if drop_action == Qt.DropAction.IgnoreAction:
+                event.ignore()
+                return
             if source_key is not None and self._can_drop_folder_on_index(str(source_key), index):
                 if drop_action == Qt.DropAction.CopyAction:
                     self.folderCopyRequested.emit(str(source_key), target_key)
@@ -445,9 +472,12 @@ class ResourceFolderTreeView(QTreeView):
             index = self.indexAt(pos)
             folder_key = self._folder_key_from_index(index)
             if paths and self._is_folder_index(index):
-                drop_action = self._external_drop_action(event)
+                drop_action = self._choose_drop_action(event, self._external_drop_action(event))
                 self._drop_target_key = ""
                 self.viewport().update()
+                if drop_action == Qt.DropAction.IgnoreAction:
+                    event.ignore()
+                    return
                 self.folderExternalItemsDropRequested.emit(paths, folder_key, drop_action == Qt.DropAction.MoveAction)
                 event.setDropAction(drop_action)
                 event.accept()
@@ -472,7 +502,10 @@ class ResourceFolderTreeView(QTreeView):
         self._drop_target_key = ""
         self.viewport().update()
         if self._is_folder_index(index) and paths:
-            drop_action = self._card_drop_action(event)
+            drop_action = self._choose_drop_action(event, self._card_drop_action(event))
+            if drop_action == Qt.DropAction.IgnoreAction:
+                event.ignore()
+                return
             self.folderDropRequested.emit(paths, folder_key, drop_action == Qt.DropAction.MoveAction)
             event.setDropAction(drop_action)
             event.accept()
