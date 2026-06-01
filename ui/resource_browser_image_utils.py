@@ -8,13 +8,14 @@ from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath, QPixmap
 
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_path_utils import path_key
 
 MAX_PREVIEW_SOURCE_PIXELS = 80_000_000
 MAX_PREVIEW_FALLBACK_BYTES = 16 * 1024 * 1024
 
 
 def _path_key(path: str | Path) -> str:
-    return str(path or "").replace("\\", "/").rstrip("/").lower()
+    return path_key(path)
 
 
 def _file_size(path: str | Path) -> int:

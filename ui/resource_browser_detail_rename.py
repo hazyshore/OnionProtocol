@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 
 from PySide6.QtWidgets import QMessageBox
@@ -9,6 +8,7 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_detail_helpers import _safe_detail_filename, _safe_detail_folder_name
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_path_utils import rename_path_on_disk
 
 
 class ResourceBrowserDetailRenameMixin:
@@ -70,25 +70,11 @@ class ResourceBrowserDetailRenameMixin:
             return
 
         try:
-            self._rename_file_on_disk(source, target)
+            rename_path_on_disk(source, target, temp_prefix=".onion_rename")
             self._apply_renamed_entry(entry, source, target)
         except Exception as exc:
             QMessageBox.warning(self, "重命名失败", f"无法重命名文件：\n{exc}")
             self._set_detail_name_text(self._detail_filename_text(entry), editable=True)
-
-    def _rename_file_on_disk(self, source: Path, target: Path) -> None:
-        if _path_key(source) != _path_key(target):
-            source.rename(target)
-            return
-
-        temp = source.with_name(f".onion_rename_{uuid.uuid4().hex}{source.suffix}")
-        source.rename(temp)
-        try:
-            temp.rename(target)
-        except Exception:
-            if temp.exists() and not source.exists():
-                temp.rename(source)
-            raise
 
     def _rename_folder_from_detail(self, raw_name: str) -> None:
         source = self.selected_folder_path
@@ -122,26 +108,12 @@ class ResourceBrowserDetailRenameMixin:
             return
 
         try:
-            self._rename_folder_on_disk(source, target)
+            rename_path_on_disk(source, target, temp_prefix=".onion_rename_folder")
             self._apply_renamed_folder(source, target, folder_key)
         except Exception as exc:
             QMessageBox.warning(self, "重命名失败", f"无法重命名文件夹：\n{exc}")
             if source.exists():
                 self._set_detail_name_text(source.name or str(source), editable=True, folder=True)
-
-    def _rename_folder_on_disk(self, source: Path, target: Path) -> None:
-        if _path_key(source) != _path_key(target):
-            source.rename(target)
-            return
-
-        temp = source.with_name(f".onion_rename_folder_{uuid.uuid4().hex}")
-        source.rename(temp)
-        try:
-            temp.rename(target)
-        except Exception:
-            if temp.exists() and not source.exists():
-                temp.rename(source)
-            raise
 
     def _move_memory_cache_key(self, cache: dict, old_key: str, new_key: str) -> None:
         for key in list(cache.keys()):

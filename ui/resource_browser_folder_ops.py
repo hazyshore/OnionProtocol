@@ -16,11 +16,16 @@ from ui.resource_browser_file_operation_worker import (
     CONFLICT_OVERWRITE,
     CONFLICT_SKIP,
     FileOperationWorker,
-    path_is_inside,
     top_level_conflicts,
 )
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import _TREE_FILTER_ROLE
+from ui.resource_browser_operation_sync import ResourceBrowserOperationSync
+from ui.resource_browser_path_utils import (
+    path_is_inside,
+    rename_path_on_disk,
+    resolved_path_key,
+)
 
 
 class ResourceBrowserFolderOpsMixin:
@@ -337,75 +342,25 @@ class ResourceBrowserFolderOpsMixin:
                 cut = False
         return paths, cut
 
-    def _index_pasted_file(self, path: Path, fallback_entry=None) -> bool:
-        try:
-            return bool(self._upsert_index_file(path, fallback_entry=fallback_entry))
-        except Exception:
-            return False
-
-    def _copy_user_tags_between_paths(self, source: Path, target: Path) -> None:
-        if self._index_cache_conn is None:
-            return
-        try:
-            tags = rb_cache.get_resource_user_tags(self._index_cache_conn, source)
-            if tags:
-                rb_cache.set_resource_user_tags(self._index_cache_conn, target, tags)
-        except Exception:
-            pass
-
-    def _copy_user_tags_between_folders(self, source: Path, target: Path) -> None:
-        if self._index_cache_conn is None:
-            return
-        try:
-            for path in source.rglob("*"):
-                if not path.is_file():
-                    continue
-                rel = path.resolve(strict=False).relative_to(source.resolve(strict=False))
-                self._copy_user_tags_between_paths(path, target / rel)
-        except Exception:
-            pass
-
-    def _move_manual_folder_paths(self, source: Path, target: Path) -> None:
-        old_key = _path_key(source)
-        moved_paths: set[str] = set()
-        for raw in list(getattr(self, "_manual_folder_paths", set()) or set()):
-            raw_key = _path_key(raw)
-            if raw_key != old_key and not raw_key.startswith(old_key + "/"):
-                moved_paths.add(raw)
-                continue
-            try:
-                rel = Path(raw).resolve(strict=False).relative_to(source.resolve(strict=False))
-            except Exception:
-                rel_text = raw_key[len(old_key):].lstrip("/")
-                rel = Path(*rel_text.split("/")) if rel_text else Path()
-            moved_paths.add(str((target / rel).resolve(strict=False)))
-        self._manual_folder_paths = moved_paths
-
     def _remove_folder_watch_paths(self, folder: Path) -> None:
         watcher = getattr(self, "_folder_watcher", None)
         if watcher is None:
             return
-        folder_key = _path_key(folder)
+        folder_key = resolved_path_key(folder)
         if not folder_key:
             return
         try:
             watched = [
                 path
                 for path in list(watcher.directories())
-                if _path_key(path) == folder_key or _path_key(path).startswith(folder_key + "/")
+                if resolved_path_key(path) == folder_key
+                or resolved_path_key(path).startswith(folder_key + "/")
             ]
             if watched:
                 watcher.removePaths(watched)
                 QApplication.processEvents()
         except Exception:
             pass
-
-    def _index_pasted_folder_files(self, folder: Path) -> None:
-        if self._index_cache_conn is None or not folder.is_dir():
-            return
-        for path in folder.rglob("*.png"):
-            if path.is_file():
-                self._index_pasted_file(path)
 
     def _move_folder_to_folder_from_tree(self, source_key: str, target_key: str) -> None:
         if not str(source_key or ""):
@@ -630,6 +585,7 @@ class ResourceBrowserFolderOpsMixin:
         errors = list(data.get("errors") or [])
         canceled = bool(data.get("canceled"))
 
+        operation_sync = ResourceBrowserOperationSync(self)
         for item in completed:
             if not isinstance(item, dict):
                 continue
@@ -638,7 +594,7 @@ class ResourceBrowserFolderOpsMixin:
             is_dir = bool(item.get("is_dir"))
             if not str(source) or not str(target):
                 continue
-            self._sync_completed_file_operation(source, target, is_dir=is_dir, mode=mode)
+            operation_sync.sync_completed_file_operation(source, target, is_dir=is_dir, mode=mode)
 
         if completed:
             self._refresh_after_folder_tree_operation(select_folder=target_folder, repair_missing=False)
@@ -661,56 +617,6 @@ class ResourceBrowserFolderOpsMixin:
             self._file_operation_progress = None
             self._file_operation_context = {}
 
-    def _sync_completed_file_operation(self, source: Path, target: Path, *, is_dir: bool, mode: str) -> None:
-        if is_dir:
-            if mode == "move":
-                if self._index_cache_conn is not None:
-                    try:
-                        rb_cache.rename_resource_index_folder(self._index_cache_conn, source, target)
-                        rb_cache.rename_resource_user_tag_folder(self._index_cache_conn, source, target)
-                    except Exception:
-                        pass
-                if self._resource_cache_conn is not None:
-                    try:
-                        rb_cache.rename_cached_resource_folder(self._resource_cache_conn, source, target, folder=self.folder)
-                    except Exception:
-                        pass
-                old_key = self._folder_selection_key_for_path(source)
-                if self._is_folder_tree_root_key(old_key):
-                    self._replace_index_root(source, target)
-                self._move_manual_folder_paths(source, target)
-                if not self._index_mode:
-                    self._apply_renamed_folder(source, target, old_key)
-            else:
-                self._copy_user_tags_between_folders(source, target)
-                self._index_pasted_folder_files(target)
-                self._manual_folder_paths.add(str(target.resolve(strict=False)))
-            return
-
-        if mode == "move":
-            entries = self._paths_to_entries([source])
-            if entries:
-                entry = entries[0]
-                self._sync_moved_entry_to_index(entry, source, target)
-                self._update_entry_after_path_change(entry, source, target)
-            else:
-                if self._resource_cache_conn is not None:
-                    try:
-                        rb_cache.rename_cached_resource_path(self._resource_cache_conn, source, target, folder=self.folder)
-                    except Exception:
-                        pass
-                if self._index_cache_conn is not None:
-                    try:
-                        self._copy_user_tags_between_paths(source, target)
-                        rb_cache.delete_resource_index_paths(self._index_cache_conn, [source])
-                        rb_cache.delete_resource_user_tags_for_paths(self._index_cache_conn, [source])
-                    except Exception:
-                        pass
-                self._index_pasted_file(target)
-        else:
-            self._copy_user_tags_between_paths(source, target)
-            self._index_pasted_file(target)
-
     def _rename_folder_from_tree(self, folder: Path, folder_key: str) -> None:
         if not folder.exists():
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
@@ -732,7 +638,7 @@ class ResourceBrowserFolderOpsMixin:
         try:
             self._suspend_folder_watcher(8.0)
             self._remove_folder_watch_paths(folder)
-            self._rename_folder_on_disk(folder, target)
+            rename_path_on_disk(folder, target, temp_prefix=".onion_rename_folder")
             if self._index_cache_conn is not None:
                 rb_cache.rename_resource_index_folder(self._index_cache_conn, folder, target)
                 rb_cache.rename_resource_user_tag_folder(self._index_cache_conn, folder, target)
@@ -798,9 +704,13 @@ class ResourceBrowserFolderOpsMixin:
                 rb_cache.delete_resource_user_tags_for_folder(self._index_cache_conn, folder)
             if self._is_folder_tree_root_key(folder_key):
                 self._remove_index_root_from_view(folder)
+            deleted_folder_key = resolved_path_key(folder)
             self._manual_folder_paths = {
                 raw for raw in self._manual_folder_paths
-                if not (_path_key(raw) == _path_key(folder) or _path_key(raw).startswith(_path_key(folder) + "/"))
+                if not (
+                    resolved_path_key(raw) == deleted_folder_key
+                    or resolved_path_key(raw).startswith(deleted_folder_key + "/")
+                )
             }
             self._refresh_after_folder_tree_operation()
         except Exception as exc:

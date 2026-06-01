@@ -7,40 +7,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal, Slot
 
+from ui.resource_browser_path_utils import path_is_inside, resolved_path_key, unique_destination
+
 
 CONFLICT_AUTO_RENAME = "auto_rename"
 CONFLICT_SKIP = "skip"
 CONFLICT_OVERWRITE = "overwrite"
-
-
-def _path_key(path: str | Path) -> str:
-    try:
-        return os.path.normcase(str(Path(path).resolve(strict=False))).replace("\\", "/")
-    except Exception:
-        return os.path.normcase(str(path)).replace("\\", "/")
-
-
-def path_is_inside(path: Path, folder: Path) -> bool:
-    try:
-        path.resolve(strict=False).relative_to(folder.resolve(strict=False))
-        return True
-    except Exception:
-        return False
-
-
-def unique_destination(folder: Path, source: Path, reserved: set[str]) -> Path:
-    target = folder / source.name
-    stem = source.stem
-    suffix = source.suffix
-    index = 1
-    while _path_key(target) in reserved or target.exists():
-        if source.is_file():
-            target = folder / f"{stem} ({index}){suffix}"
-        else:
-            target = folder / f"{source.name} ({index})"
-        index += 1
-    reserved.add(_path_key(target))
-    return target
 
 
 def top_level_conflicts(sources: list[str | Path], target_folder: str | Path) -> list[Path]:
@@ -52,7 +24,7 @@ def top_level_conflicts(sources: list[str | Path], target_folder: str | Path) ->
         if not source.exists():
             continue
         target = target_root / source.name
-        key = _path_key(target)
+        key = resolved_path_key(target)
         if key in seen:
             continue
         seen.add(key)
@@ -145,7 +117,7 @@ class FileOperationWorker(QObject):
             if not source.exists():
                 result["skipped"].append(f"{source}: source does not exist")
                 continue
-            source_key = _path_key(source)
+            source_key = resolved_path_key(source)
             if source_key in seen_sources:
                 continue
             seen_sources.add(source_key)
@@ -165,7 +137,7 @@ class FileOperationWorker(QObject):
                     pass
 
             target = self.target_folder / source.name
-            target_key = _path_key(target)
+            target_key = resolved_path_key(target)
             if target_key == source_key and self.mode == "copy":
                 if self.conflict_policy == CONFLICT_SKIP:
                     result["skipped"].append(f"{source.name}: target exists")

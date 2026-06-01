@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
 from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_path_utils import rename_path_on_disk
 
 
 class ResourceBrowserCardFileOpsMixin:
@@ -111,7 +112,7 @@ class ResourceBrowserCardFileOpsMixin:
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5df2\u5b58\u5728\uff1a\n{target}")
             return
         try:
-            self._rename_file_on_disk(source, target)
+            rename_path_on_disk(source, target, temp_prefix=".onion_rename")
             if self._resource_cache_conn is not None:
                 try:
                     rb_cache.rename_cached_resource_path(self._resource_cache_conn, source, target, folder=self.folder)
