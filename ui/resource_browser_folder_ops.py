@@ -17,6 +17,7 @@ from ui.resource_browser_file_operation_worker import (
 )
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import _TREE_FILTER_ROLE
+from ui.resource_browser_operation_dialogs import OperationMonitorDialog
 from ui.resource_browser_operation_sync import ResourceBrowserOperationSync
 from ui.resource_browser_path_utils import (
     path_is_inside,
@@ -204,6 +205,7 @@ class ResourceBrowserFolderOpsMixin:
         copy_path_action = menu.addAction("\u590d\u5236\u8def\u5f84")
         refresh_action = menu.addAction("\u5237\u65b0\u6b64\u6587\u4ef6\u5939")
         history_action = menu.addAction("\u6700\u8fd1\u64cd\u4f5c")
+        queue_action = menu.addAction("\u64cd\u4f5c\u961f\u5217")
         menu.addSeparator()
         rename_action = menu.addAction("\u91cd\u547d\u540d")
         create_action = menu.addAction("\u521b\u5efa\u6587\u4ef6\u5939")
@@ -230,6 +232,8 @@ class ResourceBrowserFolderOpsMixin:
             self._refresh_after_folder_tree_operation(select_folder=folder, repair_missing=True)
         elif action == history_action:
             self._show_operation_history_dialog()
+        elif action == queue_action:
+            self._show_operation_monitor_dialog()
         elif action == rename_action:
             self._rename_folder_from_tree(folder, folder_key)
         elif action == create_action:
@@ -357,6 +361,73 @@ class ResourceBrowserFolderOpsMixin:
             return
         text = "\n\n".join(str(item.get("details") or item.get("summary") or "") for item in history[-12:])
         QMessageBox.information(self, "\u6700\u8fd1\u64cd\u4f5c", text)
+
+    def _operation_payload_label(self, kind: str, payload: dict) -> str:
+        title = str(payload.get("title") or "").strip()
+        if not title:
+            title = {"file": "\u6587\u4ef6\u64cd\u4f5c", "delete": "\u5220\u9664", "rename": "\u91cd\u547d\u540d"}.get(kind, "\u6587\u4ef6\u64cd\u4f5c")
+        if kind == "file":
+            sources = list(payload.get("sources") or [])
+            target = payload.get("target_folder")
+            mode = "\u79fb\u52a8" if str(payload.get("mode") or "").lower() == "move" else "\u590d\u5236"
+            return f"{title}（{mode} {len(sources)} 项）\n目标：{Path(target) if target else ''}"
+        if kind == "delete":
+            paths = list(payload.get("paths") or [])
+            return f"{title}（{len(paths)} 项）"
+        if kind == "rename":
+            operations = list(payload.get("operations") or [])
+            count = len(operations) if operations else (1 if payload.get("source") and payload.get("target") else 0)
+            return f"{title}（{count} 项）"
+        return title
+
+    def _current_operation_labels(self) -> list[str]:
+        labels: list[str] = []
+        file_thread = getattr(self, "_file_operation_thread", None)
+        if file_thread is not None and file_thread.isRunning():
+            context = getattr(self, "_file_operation_context", {}) or {}
+            labels.append(
+                f"{context.get('title') or ('移动' if context.get('mode') == 'move' else '复制')}（{int(context.get('count') or 0)} 项）\n"
+                f"目标：{context.get('target_folder') or ''}"
+            )
+        delete_thread = getattr(self, "_delete_operation_thread", None)
+        if delete_thread is not None and delete_thread.isRunning():
+            context = getattr(self, "_delete_operation_context", {}) or {}
+            labels.append(f"{context.get('title') or '删除'}（{int(context.get('count') or 0)} 项）")
+        rename_thread = getattr(self, "_rename_operation_thread", None)
+        if rename_thread is not None and rename_thread.isRunning():
+            context = getattr(self, "_rename_operation_context", {}) or {}
+            labels.append(f"{context.get('title') or '重命名'}（{int(context.get('count') or 0)} 项）")
+        return labels
+
+    def _queued_operation_labels(self) -> list[str]:
+        labels: list[str] = []
+        for index, operation in enumerate(list(getattr(self, "_resource_operation_queue", []) or []), 1):
+            if not isinstance(operation, dict):
+                continue
+            kind = str(operation.get("kind") or "")
+            payload = dict(operation.get("payload") or {})
+            labels.append(f"{index}. {self._operation_payload_label(kind, payload)}")
+        return labels
+
+    def _history_labels(self) -> list[str]:
+        history = list(getattr(self, "_resource_operation_history", []) or [])
+        return [
+            str(item.get("details") or item.get("summary") or "")
+            for item in history[-20:]
+            if isinstance(item, dict) and str(item.get("details") or item.get("summary") or "").strip()
+        ]
+
+    def _show_operation_monitor_dialog(self) -> None:
+        dialog = OperationMonitorDialog(
+            current=self._current_operation_labels(),
+            queued=self._queued_operation_labels(),
+            history=self._history_labels(),
+            parent=self,
+        )
+        dialog.exec()
+        if dialog.clear_queue_requested:
+            self._resource_operation_queue = []
+            self._show_folder_operation_status("\u5df2\u6e05\u7a7a\u7b49\u5f85\u961f\u5217")
 
     def _create_child_folder_from_tree(self, folder: Path) -> None:
         if not folder.exists():
@@ -642,6 +713,8 @@ class ResourceBrowserFolderOpsMixin:
             "target_folder": target,
             "mode": "move" if str(mode).lower() == "move" else "copy",
             "clear_clipboard": bool(clear_clipboard_on_finish),
+            "title": title,
+            "count": len(source_paths),
         }
 
         thread.started.connect(worker.run)
@@ -764,6 +837,8 @@ class ResourceBrowserFolderOpsMixin:
         self._delete_operation_progress = progress
         self._delete_operation_context = {
             "select_folder": Path(select_folder) if select_folder else None,
+            "title": title,
+            "count": len(source_paths),
         }
 
         thread.started.connect(worker.run)
@@ -896,6 +971,7 @@ class ResourceBrowserFolderOpsMixin:
         self._rename_operation_context = {
             "select_folder": Path(select_folder) if select_folder else (fallback_target.parent if fallback_target else None),
             "title": title,
+            "count": len(rename_operations),
         }
 
         thread.started.connect(worker.run)

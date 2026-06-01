@@ -3,12 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QMimeData, QTimer, QUrl, Slot
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QInputDialog, QMenu, QMessageBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_detail_helpers import _safe_detail_filename
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_operation_dialogs import BulkRenamePreviewDialog
 
 
 class ResourceBrowserCardFileOpsMixin:
@@ -99,7 +100,7 @@ class ResourceBrowserCardFileOpsMixin:
         template, ok = QInputDialog.getText(
             self,
             "\u6279\u91cf\u91cd\u547d\u540d",
-            "\u6587\u4ef6\u540d\u6a21\u677f\uff08\u53ef\u7528 {n} \u5e8f\u53f7\u3001{stem} \u539f\u540d\uff09\uff1a",
+            "\u6587\u4ef6\u540d\u6a21\u677f\uff08\u53ef\u7528 {n}/{n:03} \u5e8f\u53f7\u3001{stem} \u539f\u540d\uff09\uff1a",
             text="{stem}_{n}",
         )
         if not ok:
@@ -136,6 +137,9 @@ class ResourceBrowserCardFileOpsMixin:
         if not targets:
             QMessageBox.information(self, "\u6279\u91cf\u91cd\u547d\u540d", "\u6ca1\u6709\u9700\u8981\u91cd\u547d\u540d\u7684\u5361\u7247\u3002")
             return
+        preview = BulkRenamePreviewDialog(targets, self)
+        if preview.exec() != QDialog.DialogCode.Accepted:
+            return
         self._start_rename_operation(
             title="\u6279\u91cf\u91cd\u547d\u540d\u5361\u7247",
             select_folder=targets[0][1].parent,
@@ -166,6 +170,7 @@ class ResourceBrowserCardFileOpsMixin:
         clipboard_paths = clipboard_reader()[0] if callable(clipboard_reader) else []
         paste_action.setEnabled(bool(clipboard_paths))
         history_action = menu.addAction("\u6700\u8fd1\u64cd\u4f5c")
+        queue_action = menu.addAction("\u64cd\u4f5c\u961f\u5217")
         menu.addSeparator()
         copy_action = menu.addAction("\u590d\u5236")
         cut_action = menu.addAction("\u526a\u5207")
@@ -185,6 +190,8 @@ class ResourceBrowserCardFileOpsMixin:
                 paste(Path(entry.path).parent)
         elif action == history_action:
             self._show_operation_history_dialog()
+        elif action == queue_action:
+            self._show_operation_monitor_dialog()
         elif action == copy_action:
             self._copy_card_paths_to_clipboard(paths, cut=False)
         elif action == cut_action:
