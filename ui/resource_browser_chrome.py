@@ -34,21 +34,6 @@ class ResourceBrowserTitleBar(QFrame):
         separator.setFixedSize(1, 24)
         layout.addWidget(separator)
 
-        if embedded:
-            self.btn_kk_userdata = QPushButton("选择 KK UserData")
-            self.btn_kk_userdata.setObjectName("ResourceBrowserUserDataButton")
-            self.btn_kk_userdata.setFixedHeight(30)
-            self.btn_kk_userdata.setToolTip("扫描 KK UserData 下的角色卡、服装卡和场景卡")
-            self.btn_kk_userdata.clicked.connect(lambda: window._request_userdata_scan("kk"))
-            layout.addWidget(self.btn_kk_userdata)
-
-            self.btn_kks_userdata = QPushButton("选择 KKS UserData")
-            self.btn_kks_userdata.setObjectName("ResourceBrowserUserDataButton")
-            self.btn_kks_userdata.setFixedHeight(30)
-            self.btn_kks_userdata.setToolTip("扫描 KKS UserData 下的角色卡、服装卡和场景卡")
-            self.btn_kks_userdata.clicked.connect(lambda: window._request_userdata_scan("kks"))
-            layout.addWidget(self.btn_kks_userdata)
-
         self.library_label = QLabel(Path(window.folder).name if window.folder else "当前扫描结果")
         self.library_label.setObjectName("ResourceBrowserTitle")
         layout.addWidget(self.library_label)

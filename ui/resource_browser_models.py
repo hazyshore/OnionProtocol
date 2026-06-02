@@ -32,3 +32,6 @@ class ResourceBrowserEntry:
 _TREE_FILTER_ROLE = Qt.ItemDataRole.UserRole + 40
 _TREE_COUNT_ROLE = Qt.ItemDataRole.UserRole + 41
 _TREE_KIND_ROLE = Qt.ItemDataRole.UserRole + 42
+_TREE_FAVORITE_ROLE = Qt.ItemDataRole.UserRole + 43
+_TREE_TEXT_COLOR_ROLE = Qt.ItemDataRole.UserRole + 44
+_TREE_BG_COLOR_ROLE = Qt.ItemDataRole.UserRole + 45

@@ -61,7 +61,8 @@ def update_manage_send_scene_button_state(self) -> None:
     button = getattr(self, "koi_manage_send_scene_button", None)
     if button is None:
         return
-    enabled = _selected_manage_item_is_scene(self)
+    enabled = len(selected_card_paths(self)) == 1 and _selected_manage_item_is_scene(self)
+    button.setVisible(_selected_manage_item_is_scene(self))
     button.setEnabled(enabled)
     button.setToolTip("发送当前选中的场景卡到场景卡工具" if enabled else "请选择卡片浏览器中的单张场景卡")
 

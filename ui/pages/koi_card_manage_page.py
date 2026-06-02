@@ -56,6 +56,7 @@ from ui.pages.koi_card_manage_browser_embed import (
 )
 from ui.pages.koi_card_manage_scan import (
     _activate_recent_manage_folder,
+    _forget_manage_recent_folder,
     _refresh_manage_recent_folder_combo,
     _scan_manage_dropped_folder,
     choose_game_userdata_folder,
@@ -248,6 +249,7 @@ def setup_koi_card_manage_page(window):
     self.koi_manage_folder_drop_filter = _ManageFolderDropFilter(self)
     self.tab_koi_manage.installEventFilter(self.koi_manage_folder_drop_filter)
     self.koi_manage_choose_userdata_folder = lambda game: choose_game_userdata_folder(self, game)
+    self.koi_manage_forget_recent_folder = lambda folder: _forget_manage_recent_folder(self, folder)
     self.koi_manage_scan_dropped_folder = lambda folder: _scan_manage_dropped_folder(self, folder)
 
     self.koi_manage_folder_line = _ManageFolderComboBox()

@@ -17,7 +17,7 @@ class ResourceColorPalette(QWidget):
         self._hover_timer = QTimer(self)
         self._hover_timer.setInterval(16)
         self._hover_timer.timeout.connect(self._advance_hover_animation)
-        self.setFixedHeight(39)
+        self.setFixedHeight(30)
         self.setMinimumWidth(180)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
@@ -103,10 +103,10 @@ class ResourceColorPalette(QWidget):
             base_x + base_diameter / 2 + index * (base_diameter + spacing)
             for index in range(len(self._colors))
         ]
-        circle_center_y = 26
+        circle_center_y = 15
         hit_top = circle_center_y - (base_diameter + hover_extra) // 2 - 4
-        hovered_rect = QRect()
         hovered_color = QColor()
+        hovered_draw: tuple[QRect, QColor, float] | None = None
         hovered_progress = 0.0
         for index, color in enumerate(self._colors):
             diameter = diameters[index]
@@ -128,14 +128,20 @@ class ResourceColorPalette(QWidget):
             self._hit_rects.append((hit_rect, color))
             progress = self._eased_hover_progress(index)
             is_hovered = progress > 0.02
+            if index == self._hover_index and is_hovered:
+                hovered_color = color
+                hovered_progress = progress
+                hovered_draw = (rect, color, progress)
+                continue
             painter.setPen(QPen(QColor("#ffffff" if is_hovered else "#2d2f36"), 2 if is_hovered else 1))
             painter.setBrush(color)
             painter.drawEllipse(rect)
-            if index == self._hover_index and is_hovered:
-                hovered_rect = rect
-                hovered_color = color
-                hovered_progress = progress
-        if self._hover_index >= 0 and hovered_rect.isValid() and hovered_color.isValid():
+        if hovered_draw is not None:
+            hovered_rect, hovered_color, hovered_progress = hovered_draw
+            painter.setPen(QPen(QColor("#ffffff"), 2))
+            painter.setBrush(hovered_color)
+            painter.drawEllipse(hovered_rect)
+        if self.height() >= 34 and self._hover_index >= 0 and hovered_draw is not None and hovered_color.isValid():
             text = self._hex(hovered_color).upper()
             metrics = painter.fontMetrics()
             label_width = max(54, metrics.horizontalAdvance(text) + 12)

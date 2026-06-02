@@ -3,8 +3,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QMimeData, QThread, QTimer, QUrl
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox, QProgressDialog
+from PySide6.QtCore import QByteArray, QMimeData, QObject, QThread, QTimer, QUrl, Slot
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QApplication, QColorDialog, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox, QProgressDialog
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_detail_helpers import _open_path_parent_in_explorer, _safe_detail_folder_name
@@ -25,6 +26,42 @@ from ui.resource_browser_path_utils import (
     unique_destination,
 )
 from ui.resource_browser_rename_worker import RenameOperationWorker
+
+
+class _ResourceOperationUiBridge(QObject):
+    def __init__(self, browser, kind: str, thread: QThread, progress: QProgressDialog) -> None:
+        super().__init__(browser)
+        self.browser = browser
+        self.kind = str(kind or "")
+        self.thread = thread
+        self.progress = progress
+
+    @Slot(int)
+    def on_ready(self, total: int) -> None:
+        if self.kind == "file":
+            self.browser._on_file_operation_ready(self.progress, total)
+        elif self.kind == "delete":
+            self.browser._on_delete_operation_ready(self.progress, total)
+        elif self.kind == "rename":
+            self.browser._on_rename_operation_ready(self.progress, total)
+
+    @Slot(int, int, str)
+    def on_progress(self, done: int, total: int, text: str) -> None:
+        if self.kind == "file":
+            self.browser._on_file_operation_progress(self.progress, done, total, text)
+        elif self.kind == "delete":
+            self.browser._on_delete_operation_progress(self.progress, done, total, text)
+        elif self.kind == "rename":
+            self.browser._on_rename_operation_progress(self.progress, done, total, text)
+
+    @Slot(object)
+    def on_finished(self, result: object) -> None:
+        if self.kind == "file":
+            self.browser._finish_file_operation(result, self.thread, self.progress)
+        elif self.kind == "delete":
+            self.browser._finish_delete_operation(result, self.thread, self.progress)
+        elif self.kind == "rename":
+            self.browser._finish_rename_operation(result, self.thread, self.progress)
 
 
 class ResourceBrowserFolderOpsMixin:
@@ -208,11 +245,16 @@ class ResourceBrowserFolderOpsMixin:
         history_action = menu.addAction("\u6700\u8fd1\u64cd\u4f5c")
         queue_action = menu.addAction("\u64cd\u4f5c\u961f\u5217")
         favorite_key = resolved_path_key(folder)
-        favorites = list(getattr(self, "_resource_favorite_folders", []) or [])
+        favorites = self._favorite_folder_paths()
         favorite_keys = {resolved_path_key(raw) for raw in favorites}
-        favorite_action = menu.addAction("\u53d6\u6d88\u6536\u85cf" if favorite_key in favorite_keys else "\u6536\u85cf\u6587\u4ef6\u5939")
+        is_favorite = favorite_key in favorite_keys or bool(self._folder_mark_for_path(folder).get("favorite"))
+        favorite_action = menu.addAction("\u66f4\u6539\u6536\u85cf\u6587\u5b57\u989c\u8272..." if is_favorite else "\u6536\u85cf\u5e76\u9009\u62e9\u6587\u5b57\u989c\u8272...")
+        unfavorite_action = menu.addAction("\u53d6\u6d88\u6536\u85cf") if is_favorite else None
+        background_color_action = menu.addAction("\u8bbe\u7f6e\u80cc\u666f\u989c\u8272...")
+        clear_folder_mark_action = menu.addAction("\u6e05\u9664\u6587\u4ef6\u5939\u989c\u8272")
         favorite_menu_actions: dict[object, Path] = {}
         favorite_menu = menu.addMenu("\u6536\u85cf\u5939")
+        favorite_menu.setObjectName("ResourceBrowserTagContextMenu")
         for raw in favorites[:12]:
             path = Path(raw)
             action_item = favorite_menu.addAction(path.name or str(path))
@@ -221,6 +263,7 @@ class ResourceBrowserFolderOpsMixin:
         favorite_menu.setEnabled(bool(favorite_menu_actions))
         recent_menu_actions: dict[object, Path] = {}
         recent_menu = menu.addMenu("\u6700\u8fd1\u4f4d\u7f6e")
+        recent_menu.setObjectName("ResourceBrowserTagContextMenu")
         for raw in list(getattr(self, "_resource_recent_folders", []) or [])[:12]:
             path = Path(raw)
             action_item = recent_menu.addAction(path.name or str(path))
@@ -256,7 +299,13 @@ class ResourceBrowserFolderOpsMixin:
         elif action == queue_action:
             self._show_operation_monitor_dialog()
         elif action == favorite_action:
-            self._toggle_favorite_folder(folder)
+            self._choose_favorite_folder_text_color(folder)
+        elif unfavorite_action is not None and action == unfavorite_action:
+            self._set_folder_favorite(folder, False)
+        elif action == background_color_action:
+            self._choose_folder_background_color(folder)
+        elif action == clear_folder_mark_action:
+            self._clear_folder_mark_colors(folder)
         elif action in favorite_menu_actions:
             self._jump_to_folder_path(favorite_menu_actions[action])
         elif action in recent_menu_actions:
@@ -294,13 +343,51 @@ class ResourceBrowserFolderOpsMixin:
         QApplication.clipboard().setText(text)
         self._show_folder_operation_status("\u5df2\u590d\u5236\u8def\u5f84")
 
-    def _show_folder_operation_status(self, text: str) -> None:
+    def _show_folder_operation_status(self, text: str, visible_ms: int = 3000) -> None:
         status = getattr(self, "_set_browser_title_status", None)
         if callable(status):
             try:
-                status(str(text or ""), "ready", source="browser", priority=55, min_visible_ms=1200)
+                source = "browser_operation"
+                owner = getattr(self, "owner_window", None)
+                clear_status = getattr(owner, "clear_card_browser_title_status", None)
+                if callable(clear_status):
+                    clear_status(source=source)
+                token = status(
+                    str(text or ""),
+                    "ready",
+                    source=source,
+                    priority=55,
+                    role="foreground",
+                    min_visible_ms=max(0, int(visible_ms)),
+                )
+                self._folder_operation_status_token = token
+                if token and visible_ms > 0:
+                    QTimer.singleShot(
+                        max(0, int(visible_ms)),
+                        lambda task_token=token: self._clear_folder_operation_status(task_token),
+                    )
             except Exception:
                 pass
+
+    def _clear_folder_operation_status(self, token: str) -> None:
+        if str(getattr(self, "_folder_operation_status_token", "") or "") != str(token or ""):
+            return
+        owner = getattr(self, "owner_window", None)
+        finish_status = getattr(owner, "finish_card_browser_title_task", None)
+        if callable(finish_status):
+            try:
+                finish_status(token)
+                self._folder_operation_status_token = ""
+                return
+            except Exception:
+                pass
+        clear_status = getattr(owner, "clear_card_browser_title_status", None)
+        if callable(clear_status):
+            try:
+                clear_status(source="browser_operation")
+            except Exception:
+                pass
+        self._folder_operation_status_token = ""
 
     def _remember_recent_folder(self, folder: str | Path) -> None:
         path = Path(folder)
@@ -314,19 +401,119 @@ class ResourceBrowserFolderOpsMixin:
         recent.insert(0, str(path.resolve(strict=False)))
         self._resource_recent_folders = recent[:30]
 
-    def _toggle_favorite_folder(self, folder: str | Path) -> None:
+    def _folder_mark_key_for_path(self, folder: str | Path) -> str:
+        return resolved_path_key(folder)
+
+    def _folder_mark_for_path(self, folder: str | Path) -> dict[str, object]:
+        key = self._folder_mark_key_for_path(folder)
+        if not key:
+            return {}
+        marks = dict(getattr(self, "_resource_folder_marks", {}) or {})
+        mark = marks.get(key)
+        return dict(mark) if isinstance(mark, dict) else {}
+
+    def _favorite_folder_paths(self) -> list[str]:
+        out: list[str] = []
+        seen: set[str] = set()
+        for key, mark in dict(getattr(self, "_resource_folder_marks", {}) or {}).items():
+            if not isinstance(mark, dict) or not mark.get("favorite"):
+                continue
+            path = str(mark.get("path") or key or "").strip()
+            favorite_key = resolved_path_key(path)
+            if path and favorite_key not in seen:
+                seen.add(favorite_key)
+                out.append(path)
+        for raw in list(getattr(self, "_resource_favorite_folders", []) or []):
+            favorite_key = resolved_path_key(raw)
+            if str(raw or "").strip() and favorite_key not in seen:
+                seen.add(favorite_key)
+                out.append(str(raw))
+        return out[:50]
+
+    def _update_folder_mark(
+        self,
+        folder: str | Path,
+        *,
+        favorite: bool | None = None,
+        text_color: str | None = None,
+        bg_color: str | None = None,
+        clear_text: bool = False,
+        clear_bg: bool = False,
+    ) -> None:
         path = Path(folder)
-        key = resolved_path_key(path)
-        favorites = [
-            raw for raw in list(getattr(self, "_resource_favorite_folders", []) or [])
-            if resolved_path_key(raw) != key
-        ]
-        if len(favorites) == len(list(getattr(self, "_resource_favorite_folders", []) or [])):
-            favorites.insert(0, str(path.resolve(strict=False)))
-            self._show_folder_operation_status("\u5df2\u6536\u85cf\u6587\u4ef6\u5939")
+        key = self._folder_mark_key_for_path(path)
+        if not key:
+            return
+        marks = dict(getattr(self, "_resource_folder_marks", {}) or {})
+        mark = dict(marks.get(key) or {})
+        try:
+            mark["path"] = str(path.resolve(strict=False))
+        except Exception:
+            mark["path"] = str(path)
+        if favorite is not None:
+            mark["favorite"] = bool(favorite)
+            if not favorite:
+                mark.pop("text_color", None)
+        if text_color is not None:
+            color = QColor(str(text_color or ""))
+            if color.isValid():
+                mark["text_color"] = color.name()
+                mark["favorite"] = True
+        if bg_color is not None:
+            color = QColor(str(bg_color or ""))
+            if color.isValid():
+                mark["bg_color"] = color.name()
+        if clear_text:
+            mark.pop("text_color", None)
+        if clear_bg:
+            mark.pop("bg_color", None)
+        if not mark.get("favorite") and not mark.get("text_color") and not mark.get("bg_color"):
+            marks.pop(key, None)
         else:
-            self._show_folder_operation_status("\u5df2\u53d6\u6d88\u6536\u85cf")
-        self._resource_favorite_folders = favorites[:50]
+            marks[key] = mark
+        self._resource_folder_marks = marks
+        normalizer = getattr(self, "_normalized_folder_marks", None)
+        if callable(normalizer):
+            normalizer()
+        saver = getattr(self, "_save_tag_metadata", None)
+        if callable(saver):
+            saver()
+        self._populate_categories()
+
+    def _set_folder_favorite(self, folder: str | Path, favorite: bool) -> None:
+        self._update_folder_mark(folder, favorite=bool(favorite))
+        self._show_folder_operation_status("\u5df2\u6536\u85cf\u6587\u4ef6\u5939" if favorite else "\u5df2\u53d6\u6d88\u6536\u85cf")
+
+    def _choose_favorite_folder_text_color(self, folder: str | Path) -> None:
+        mark = self._folder_mark_for_path(folder)
+        current = QColor(str(mark.get("text_color") or "#f6c85f"))
+        color = QColorDialog.getColor(current, self, "\u9009\u62e9\u6536\u85cf\u6587\u4ef6\u5939\u6587\u5b57\u989c\u8272")
+        if not color.isValid():
+            return
+        self._update_folder_mark(folder, favorite=True, text_color=color.name())
+        self._show_folder_operation_status("\u5df2\u6536\u85cf\u5e76\u8bbe\u7f6e\u6587\u5b57\u989c\u8272")
+
+    def _choose_folder_background_color(self, folder: str | Path) -> None:
+        mark = self._folder_mark_for_path(folder)
+        current = QColor(str(mark.get("bg_color") or "#314259"))
+        color = QColorDialog.getColor(current, self, "\u9009\u62e9\u6587\u4ef6\u5939\u80cc\u666f\u989c\u8272")
+        if not color.isValid():
+            return
+        self._update_folder_mark(folder, bg_color=color.name())
+        self._show_folder_operation_status("\u5df2\u8bbe\u7f6e\u6587\u4ef6\u5939\u80cc\u666f\u989c\u8272")
+
+    def _choose_folder_background_color_from_key(self, folder_key: str) -> None:
+        folder = self._folder_path_from_key(str(folder_key or ""))
+        if folder:
+            self._choose_folder_background_color(folder)
+
+    def _clear_folder_mark_colors(self, folder: str | Path) -> None:
+        self._update_folder_mark(folder, clear_text=True, clear_bg=True)
+        self._show_folder_operation_status("\u5df2\u6e05\u9664\u6587\u4ef6\u5939\u989c\u8272")
+
+    def _toggle_favorite_folder(self, folder: str | Path) -> None:
+        favorite = bool(self._folder_mark_for_path(folder).get("favorite"))
+        self._set_folder_favorite(folder, not favorite)
 
     def _jump_to_folder_path(self, folder: str | Path) -> None:
         path = Path(folder)
@@ -868,6 +1055,8 @@ class ResourceBrowserFolderOpsMixin:
         self._file_operation_thread = thread
         self._file_operation_worker = worker
         self._file_operation_progress = progress
+        bridge = _ResourceOperationUiBridge(self, "file", thread, progress)
+        self._file_operation_bridge = bridge
         self._file_operation_context = {
             "target_folder": target,
             "mode": "move" if str(mode).lower() == "move" else "copy",
@@ -880,11 +1069,12 @@ class ResourceBrowserFolderOpsMixin:
 
         thread.started.connect(worker.run)
         progress.canceled.connect(worker.cancel)
-        worker.ready.connect(lambda total: self._on_file_operation_ready(progress, total))
-        worker.progress.connect(lambda done, total, text: self._on_file_operation_progress(progress, done, total, text))
-        worker.finished.connect(lambda result: self._finish_file_operation(result, thread, progress))
+        worker.ready.connect(bridge.on_ready)
+        worker.progress.connect(bridge.on_progress)
+        worker.finished.connect(bridge.on_finished)
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(bridge.deleteLater)
         thread.finished.connect(thread.deleteLater)
         thread.start()
         progress.show()
@@ -1004,6 +1194,7 @@ class ResourceBrowserFolderOpsMixin:
             self._file_operation_thread = None
             self._file_operation_worker = None
             self._file_operation_progress = None
+            self._file_operation_bridge = None
             self._file_operation_context = {}
         QTimer.singleShot(0, self._start_next_queued_operation)
 
@@ -1049,6 +1240,8 @@ class ResourceBrowserFolderOpsMixin:
         self._delete_operation_thread = thread
         self._delete_operation_worker = worker
         self._delete_operation_progress = progress
+        bridge = _ResourceOperationUiBridge(self, "delete", thread, progress)
+        self._delete_operation_bridge = bridge
         self._delete_operation_context = {
             "select_folder": Path(select_folder) if select_folder else None,
             "title": title,
@@ -1057,11 +1250,12 @@ class ResourceBrowserFolderOpsMixin:
 
         thread.started.connect(worker.run)
         progress.canceled.connect(worker.cancel)
-        worker.ready.connect(lambda total: self._on_delete_operation_ready(progress, total))
-        worker.progress.connect(lambda done, total, text: self._on_delete_operation_progress(progress, done, total, text))
-        worker.finished.connect(lambda result: self._finish_delete_operation(result, thread, progress))
+        worker.ready.connect(bridge.on_ready)
+        worker.progress.connect(bridge.on_progress)
+        worker.finished.connect(bridge.on_finished)
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(bridge.deleteLater)
         thread.finished.connect(thread.deleteLater)
         thread.start()
         progress.show()
@@ -1140,6 +1334,7 @@ class ResourceBrowserFolderOpsMixin:
             self._delete_operation_thread = None
             self._delete_operation_worker = None
             self._delete_operation_progress = None
+            self._delete_operation_bridge = None
             self._delete_operation_context = {}
         QTimer.singleShot(0, self._start_next_queued_operation)
 
@@ -1201,6 +1396,8 @@ class ResourceBrowserFolderOpsMixin:
         self._rename_operation_thread = thread
         self._rename_operation_worker = worker
         self._rename_operation_progress = progress
+        bridge = _ResourceOperationUiBridge(self, "rename", thread, progress)
+        self._rename_operation_bridge = bridge
         fallback_target = Path(rename_operations[0].get("target")) if isinstance(rename_operations[0], dict) and rename_operations[0].get("target") is not None else None
         self._rename_operation_context = {
             "select_folder": Path(select_folder) if select_folder else (fallback_target.parent if fallback_target else None),
@@ -1210,11 +1407,12 @@ class ResourceBrowserFolderOpsMixin:
 
         thread.started.connect(worker.run)
         progress.canceled.connect(worker.cancel)
-        worker.ready.connect(lambda total: self._on_rename_operation_ready(progress, total))
-        worker.progress.connect(lambda done, total, text: self._on_rename_operation_progress(progress, done, total, text))
-        worker.finished.connect(lambda result: self._finish_rename_operation(result, thread, progress))
+        worker.ready.connect(bridge.on_ready)
+        worker.progress.connect(bridge.on_progress)
+        worker.finished.connect(bridge.on_finished)
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(bridge.deleteLater)
         thread.finished.connect(thread.deleteLater)
         thread.start()
         progress.show()
@@ -1317,6 +1515,7 @@ class ResourceBrowserFolderOpsMixin:
             self._rename_operation_thread = None
             self._rename_operation_worker = None
             self._rename_operation_progress = None
+            self._rename_operation_bridge = None
             self._rename_operation_context = {}
         QTimer.singleShot(0, self._start_next_queued_operation)
 

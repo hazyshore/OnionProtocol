@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressDialog,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QSizePolicy,
     QWidget,
@@ -50,6 +52,7 @@ from ui.pages.koi_share_import import (
     _share_import_mod_target_map,
     _share_import_target_for_card,
 )
+from ui.pages.koi_share_reconcile import setup_share_import_tab, setup_share_reconcile_tab
 from ui.queue_widgets import DropListWidget
 from app.icon_resources import icon_file_path
 
@@ -526,7 +529,22 @@ class ShareQueueStatusLabel(QLabel):
 
 def setup_koi_share_page(window):
     self = window
-    layout = QVBoxLayout(self.tab_koi_share)
+    root_layout = QVBoxLayout(self.tab_koi_share)
+    root_layout.setContentsMargins(0, 0, 0, 0)
+    root_layout.setSpacing(8)
+
+    self.koi_share_tabs = QTabWidget()
+    self.koi_share_tabs.setObjectName("KoiShareTabs")
+    self.koi_share_tabs.setDocumentMode(True)
+    package_tab = QWidget()
+    import_tab = QWidget()
+    reconcile_tab = QWidget()
+    self.koi_share_tabs.addTab(package_tab, "生成分享包")
+    self.koi_share_tabs.addTab(import_tab, "导入/恢复")
+    self.koi_share_tabs.addTab(reconcile_tab, "离线对账")
+    root_layout.addWidget(self.koi_share_tabs, 1)
+
+    layout = QVBoxLayout(package_tab)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
@@ -589,11 +607,9 @@ def setup_koi_share_page(window):
     btn_package.setObjectName("PrimaryActionButton")
     btn_package.clicked.connect(lambda: create_share_package_ui(self))
     self.koi_share_folder_only.toggled.connect(lambda *_: update_share_package_button_text(self))
-    btn_restore = QPushButton("导入/恢复")
-    btn_restore.clicked.connect(lambda: import_or_restore_share_package(self))
     btn_open = QPushButton("打开输出目录")
     btn_open.clicked.connect(lambda: open_share_output_dir(self))
-    for button in (btn_package, btn_restore, btn_open):
+    for button in (btn_package, btn_open):
         button.setFixedHeight(30)
         row_actions.addWidget(button)
     row_actions.addStretch(1)
@@ -634,6 +650,8 @@ def setup_koi_share_page(window):
     self.koi_share_last_output = ""
     self.koi_share_queue_card_metadata = {}
     update_share_queue_status(self)
+    setup_share_import_tab(self, import_tab, import_or_restore_share_package, open_share_output_dir)
+    setup_share_reconcile_tab(self, reconcile_tab, share_queue_paths)
 
 
 def choose_g_pack_baseline_json(self):

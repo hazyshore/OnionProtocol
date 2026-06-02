@@ -478,6 +478,7 @@ def build_multi_card_share_package(
     package_layout: str = "grouped",
     output_as_folder: bool = False,
     card_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    include_only_guids: Iterable[str] | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> SharePackageResult:
     cards: list[Path] = []
@@ -504,6 +505,10 @@ def build_multi_card_share_package(
 
     game_mods_paths = game_mods_paths or {}
     card_games = card_games or {}
+    include_only_guid_set = (
+        {str(guid or "").strip().lower() for guid in include_only_guids if str(guid or "").strip()}
+        if include_only_guids is not None else None
+    )
     total_progress = max(len(cards), 1) + 2
     _emit_progress(progress_callback, 0, total_progress, "正在准备分享包...")
     baseline = load_guid_baseline(guid_baseline_path) if exclude_guid_baseline and str(guid_baseline_path or "").strip() else None
@@ -606,6 +611,9 @@ def build_multi_card_share_package(
 
             for req in dep_report.required:
                 guid = str(getattr(req, "guid", "") or "").strip().lower()
+                if include_only_guid_set is not None and guid not in include_only_guid_set:
+                    card_entry["mods"].append({"guid": req.guid, "status": "excluded_by_guid_filter"})
+                    continue
                 hit = baseline.lookup(req.guid) if baseline else None
                 if hit is not None:
                     baseline_hits.append((req, hit))

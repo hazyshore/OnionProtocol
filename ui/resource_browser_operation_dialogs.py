@@ -30,6 +30,86 @@ from ui.resource_browser_file_operation_worker import (
 )
 
 
+_OPERATION_MONITOR_STYLE = """
+    QDialog#ResourceBrowserOperationMonitorDialog {
+        background-color: #1e1f29;
+        color: #f4f4f5;
+        font-family: 'Microsoft YaHei';
+    }
+    QTabWidget#ResourceBrowserOperationTabs::pane {
+        background-color: #1b1c24;
+        border: 1px solid #343746;
+        border-radius: 8px;
+        top: -1px;
+    }
+    QTabWidget#ResourceBrowserOperationTabs QTabBar {
+        background-color: transparent;
+    }
+    QTabWidget#ResourceBrowserOperationTabs QTabBar::tab {
+        background-color: #242633;
+        color: #aeb6c8;
+        border: 1px solid #343746;
+        border-bottom: none;
+        border-top-left-radius: 7px;
+        border-top-right-radius: 7px;
+        min-height: 24px;
+        padding: 6px 18px;
+        margin-right: 4px;
+        font-weight: 700;
+    }
+    QTabWidget#ResourceBrowserOperationTabs QTabBar::tab:selected {
+        background-color: #343b4d;
+        color: #f8fbff;
+        border-color: #5d9cec;
+    }
+    QTabWidget#ResourceBrowserOperationTabs QTabBar::tab:hover:!selected {
+        background-color: #2d3140;
+        color: #f4f4f5;
+    }
+    QPlainTextEdit#ResourceBrowserOperationTextPanel,
+    QTableWidget#ResourceBrowserOperationTable {
+        background-color: #191a22;
+        color: #edf1f7;
+        border: 1px solid #323642;
+        border-radius: 8px;
+        selection-background-color: #3a4052;
+        selection-color: #ffffff;
+    }
+    QPlainTextEdit#ResourceBrowserOperationTextPanel {
+        padding: 10px;
+        font-size: 13px;
+    }
+    QTableWidget#ResourceBrowserOperationTable {
+        gridline-color: #323642;
+        alternate-background-color: #20222c;
+        font-size: 12px;
+    }
+    QTableWidget#ResourceBrowserOperationTable::item {
+        padding: 6px 8px;
+        border: none;
+    }
+    QTableWidget#ResourceBrowserOperationTable::item:selected {
+        background-color: #343b4d;
+        color: #ffffff;
+    }
+    QTableWidget#ResourceBrowserOperationTable QHeaderView::section {
+        background-color: #242633;
+        color: #dbe4f0;
+        border: none;
+        border-right: 1px solid #343746;
+        border-bottom: 1px solid #343746;
+        padding: 7px 8px;
+        font-weight: 800;
+    }
+    QDialog#ResourceBrowserOperationMonitorDialog QTableCornerButton::section {
+        background-color: #242633;
+        border: none;
+        border-right: 1px solid #343746;
+        border-bottom: 1px solid #343746;
+    }
+"""
+
+
 class BatchRenameOptionsDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -246,6 +326,8 @@ class OperationMonitorDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
+        self.setObjectName("ResourceBrowserOperationMonitorDialog")
+        self.setStyleSheet(_OPERATION_MONITOR_STYLE)
         self.setWindowTitle("操作队列")
         self.resize(760, 560)
         self.action: str = ""
@@ -257,6 +339,7 @@ class OperationMonitorDialog(QDialog):
         layout.setSpacing(10)
 
         tabs = QTabWidget(self)
+        tabs.setObjectName("ResourceBrowserOperationTabs")
         tabs.addTab(self._text_panel(current, "当前没有正在执行的文件操作。"), "正在执行")
         tabs.addTab(self._queue_panel(queued), f"等待队列（{len(queued)}）")
         tabs.addTab(self._history_panel(history), "最近操作")
@@ -295,6 +378,7 @@ class OperationMonitorDialog(QDialog):
 
     def _text_panel(self, lines: list[str], empty_text: str) -> QPlainTextEdit:
         panel = QPlainTextEdit(self)
+        panel.setObjectName("ResourceBrowserOperationTextPanel")
         panel.setReadOnly(True)
         panel.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         panel.setPlainText("\n\n".join(lines) if lines else empty_text)
@@ -302,6 +386,7 @@ class OperationMonitorDialog(QDialog):
 
     def _queue_panel(self, queued: list[str]) -> QTableWidget:
         table = QTableWidget(len(queued), 1, self)
+        table.setObjectName("ResourceBrowserOperationTable")
         self.queue_table = table
         table.setHorizontalHeaderLabels(["等待操作"])
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -319,6 +404,7 @@ class OperationMonitorDialog(QDialog):
 
     def _history_panel(self, history: list[dict]) -> QTableWidget:
         table = QTableWidget(len(history), 3, self)
+        table.setObjectName("ResourceBrowserOperationTable")
         self.history_table = table
         table.setHorizontalHeaderLabels(["结果", "撤销", "详情"])
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)

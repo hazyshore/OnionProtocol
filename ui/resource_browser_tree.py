@@ -3,10 +3,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEasingCurve, QModelIndex, QMimeData, QPropertyAnimation, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QDrag, QFontMetrics, QIcon, QPainter, QPen
+from PySide6.QtGui import QColor, QDrag, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QAbstractItemView, QGraphicsOpacityEffect, QMenu, QScrollBar, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView
 
-from ui.resource_browser_models import _TREE_COUNT_ROLE, _TREE_FILTER_ROLE, _TREE_KIND_ROLE
+from ui.resource_browser_models import (
+    _TREE_BG_COLOR_ROLE,
+    _TREE_COUNT_ROLE,
+    _TREE_FAVORITE_ROLE,
+    _TREE_FILTER_ROLE,
+    _TREE_KIND_ROLE,
+    _TREE_TEXT_COLOR_ROLE,
+)
 from ui.resource_browser_scroll import _FLOATING_SCROLLBAR_STYLE
 from ui.resource_browser_widget_helpers import (
     _paint_arrow_triangle,
@@ -18,6 +25,7 @@ from ui.resource_browser_widget_helpers import (
 
 class ResourceFolderTreeView(QTreeView):
     folderAddRequested = Signal()
+    folderBackgroundColorRequested = Signal(str)
     folderDropRequested = Signal(list, str, bool)
     folderMoveRequested = Signal(str, str)
     folderCopyRequested = Signal(str, str)
@@ -322,6 +330,14 @@ class ResourceFolderTreeView(QTreeView):
         self._drag_start_folder_key = ""
         if (
             button == Qt.MouseButton.LeftButton
+            and event.modifiers() & Qt.KeyboardModifier.AltModifier
+            and self._is_folder_index(index)
+        ):
+            self.folderBackgroundColorRequested.emit(self._folder_key_from_index(index))
+            event.accept()
+            return
+        if (
+            button == Qt.MouseButton.LeftButton
             and self._is_folder_section_index(index)
             and self._folder_add_rect(index).contains(pos)
         ):
@@ -569,6 +585,8 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         drop_target = bool(option.widget and getattr(option.widget, "_drop_target_key", "") == _tree_index_key(index))
+        favorite = bool(index.data(_TREE_FAVORITE_ROLE))
+        custom_bg = QColor(str(index.data(_TREE_BG_COLOR_ROLE) or ""))
         if drop_target:
             painter.setPen(QPen(QColor("#8ab4ff"), 1.4))
             painter.setBrush(QColor("#314259"))
@@ -581,6 +599,29 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor("#2b2c31"))
             painter.drawRoundedRect(rect, 7, 7)
+        if custom_bg.isValid() and not drop_target:
+            bg = QColor(custom_bg)
+            center_alpha = 132 if selected else (104 if hovered else 76)
+            bg.setAlpha(center_alpha)
+            edge = QColor(custom_bg)
+            edge.setAlpha(max(12, int(center_alpha * 0.35)))
+            transparent = QColor(custom_bg)
+            transparent.setAlpha(0)
+            bg_rect = rect.adjusted(4, 2, -4, -2)
+            gradient = QLinearGradient(bg_rect.left(), bg_rect.center().y(), bg_rect.right(), bg_rect.center().y())
+            gradient.setColorAt(0.0, transparent)
+            gradient.setColorAt(0.12, edge)
+            gradient.setColorAt(0.28, bg)
+            gradient.setColorAt(0.72, bg)
+            gradient.setColorAt(0.88, edge)
+            gradient.setColorAt(1.0, transparent)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(gradient)
+            painter.drawRoundedRect(bg_rect, 6, 6)
+            if selected:
+                painter.setPen(QPen(QColor("#f4f8ff"), 1.0))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 7, 7)
 
         depth = _tree_index_depth(index)
         base_x = rect.left() + 6
@@ -625,10 +666,16 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             if kind == "folder":
                 expanded = bool(option.widget and option.widget.isExpanded(index))
                 folder_state_icon = self.folder_open_icon if expanded else self.folder_close_icon
+                icon_color = QColor("#f6c85f") if favorite else QColor("#cfd2da")
                 if folder_state_icon.isNull():
-                    _paint_folder_outline(painter, icon_rect, QColor("#cfd2da"))
+                    _paint_folder_outline(painter, icon_rect, icon_color)
                 else:
-                    _paint_tinted_icon(painter, folder_state_icon, icon_rect, QColor("#cfd2da"))
+                    _paint_tinted_icon(painter, folder_state_icon, icon_rect, icon_color)
+                if favorite:
+                    badge_rect = QRect(icon_rect.right() - 7, icon_rect.top() + 1, 7, 7)
+                    painter.setPen(QPen(QColor("#4a3609"), 0.8))
+                    painter.setBrush(QColor("#ffe08a"))
+                    painter.drawEllipse(badge_rect)
             else:
                 _paint_tinted_icon(painter, icon, icon_rect, QColor("#cfd2da"))
             x = icon_rect.right() + 4
@@ -639,7 +686,14 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         count_rect = QRect(rect.right() - count_width - 8, rect.top(), count_width, rect.height())
         text_rect = QRect(x, rect.top(), max(8, count_rect.left() - x - 6), rect.height())
 
-        painter.setPen(QColor("#f4f8ff") if (selected or drop_target) else QColor("#e7e7ea"))
+        custom_text = QColor(str(index.data(_TREE_TEXT_COLOR_ROLE) or ""))
+        if selected or drop_target:
+            text_color = QColor("#f4f8ff")
+        elif custom_text.isValid():
+            text_color = custom_text
+        else:
+            text_color = QColor("#e7e7ea")
+        painter.setPen(text_color)
         font = option.font
         font.setBold(True)
         painter.setFont(font)

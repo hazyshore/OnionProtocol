@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QImageReader, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QMessageBox,
     QPushButton,
-    QInputDialog,
     QSpinBox,
     QSplitter,
     QSlider,
@@ -205,15 +204,19 @@ def _largest_crop_rect(image: QImage, aspect: float) -> QRectF:
 
 
 class _KoiPreviewCropWidget(QWidget):
+    cropScaleChanged = Signal(int)
+
     def __init__(self, image: QImage, aspect: float, parent=None):
         super().__init__(parent)
         self.image = image
         self.aspect = aspect
+        self.crop_scale = 100
         self.crop_rect = _largest_crop_rect(image, aspect)
         self._drag_offset = QPointF()
         self._dragging = False
         self.setMinimumSize(360, 430)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.WheelFocus)
 
     def sizeHint(self):
         return QSize(420, 500)
@@ -222,13 +225,29 @@ class _KoiPreviewCropWidget(QWidget):
         base = _largest_crop_rect(self.image, self.aspect)
         if base.isNull():
             return
-        scale = max(25, min(100, int(value))) / 100.0
+        self.crop_scale = max(25, min(100, int(value)))
+        scale = self.crop_scale / 100.0
         center = self.crop_rect.center() if not self.crop_rect.isNull() else base.center()
         width = base.width() * scale
         height = base.height() * scale
         self.crop_rect = QRectF(center.x() - width / 2, center.y() - height / 2, width, height)
         self._clamp_crop()
         self.update()
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if delta == 0:
+            delta = event.pixelDelta().y()
+        if delta == 0:
+            super().wheelEvent(event)
+            return
+        steps = max(1, round(abs(delta) / 120))
+        direction = -1 if delta > 0 else 1
+        value = max(25, min(100, self.crop_scale + direction * steps * 5))
+        if value != self.crop_scale:
+            self.set_crop_scale(value)
+            self.cropScaleChanged.emit(value)
+        event.accept()
 
     def _draw_rect(self) -> QRectF:
         return _image_draw_rect(self.image, self.rect().adjusted(10, 10, -10, -10))
@@ -356,6 +375,7 @@ class KoiPreviewCropDialog(QDialog):
         self.scale_slider.setRange(25, 100)
         self.scale_slider.setValue(100)
         self.scale_slider.valueChanged.connect(self.crop_widget.set_crop_scale)
+        self.crop_widget.cropScaleChanged.connect(self.scale_slider.setValue)
         slider_row.addWidget(slider_label)
         slider_row.addWidget(self.scale_slider, 1)
         layout.addLayout(slider_row)
@@ -1192,24 +1212,13 @@ def convert_edit_card_game(self):
         QMessageBox.warning(self, "提示", "请先选择有效人物卡。")
         return
     try:
-        info = load_character_edit_info(source)
+        info = getattr(self, "koi_last_edit_info", None)
+        if not info or str(Path(getattr(info, "source_path", ""))) != str(Path(source)):
+            info = load_character_edit_info(source)
     except Exception as exc:
         QMessageBox.warning(self, "读取失败", str(exc))
         return
-
-    choices = ["转换为 KK 角色卡", "转换为 KKS 角色卡"]
-    default_index = 0 if info.game_key == "kks" else 1
-    selected, ok = QInputDialog.getItem(
-        self,
-        "转换为KK/KKS角色卡",
-        "请选择目标类型：",
-        choices,
-        default_index,
-        False,
-    )
-    if not ok:
-        return
-    target_game = "kks" if "KKS" in selected else "kk"
+    target_game = "kk" if str(info.game_key).lower() == "kks" else "kks"
     target_label = "KKS / Koikatsu Sunshine" if target_game == "kks" else "KK / Koikatu"
     if target_game == info.game_key:
         QMessageBox.information(self, "无需转换", f"当前角色卡已经识别为 {target_label}。")

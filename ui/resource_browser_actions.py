@@ -38,18 +38,39 @@ class ResourceBrowserActionsMixin:
             getattr(self, "resource_btn_batch_check", None),
             getattr(self, "resource_btn_copy_mods", None),
             getattr(self, "resource_btn_rename", None),
-            getattr(self, "resource_btn_share", None),
         ):
             if button is not None:
                 button.setEnabled(count > 0)
         single = count == 1 and self.selected_entry is not None
+        file_type = str(getattr(self.selected_entry, "file_type", "") or "").strip().lower() if single else ""
+        is_scene = file_type == "scene"
+        share_button = getattr(self, "detail_btn_share", None)
+        scene_button = getattr(self, "detail_btn_scene", None)
+        selection_panel = getattr(self, "detail_selection_actions", None)
+        selection_grid = getattr(self, "detail_selection_action_grid", None)
+        if selection_panel is not None:
+            selection_panel.setVisible(count > 0)
+        if selection_grid is not None and share_button is not None and scene_button is not None:
+            selection_grid.removeWidget(scene_button)
+            selection_grid.removeWidget(share_button)
+            if is_scene:
+                selection_grid.addWidget(scene_button, 0, 0)
+                selection_grid.addWidget(share_button, 0, 1)
+            else:
+                selection_grid.addWidget(share_button, 0, 0)
+        if share_button is not None:
+            share_button.setVisible(count > 0)
+            share_button.setEnabled(count > 0)
         single_panel = getattr(self, "detail_single_actions", None)
         if single_panel is not None:
-            single_panel.setVisible(single)
-        scene_button = getattr(self, "detail_btn_scene", None)
+            single_panel.setVisible(single and not is_scene)
+        for button_name in ("detail_btn_json", "detail_btn_csv", "detail_btn_info", "detail_btn_edit"):
+            button = getattr(self, button_name, None)
+            if button is not None:
+                button.setVisible(single and not is_scene)
         if scene_button is not None:
-            file_type = str(getattr(self.selected_entry, "file_type", "") or "").strip().lower() if single else ""
-            scene_button.setEnabled(file_type == "scene")
+            scene_button.setVisible(single and is_scene)
+            scene_button.setEnabled(single and is_scene)
 
     def _clear_resource_selection(self) -> None:
         self.selected_entry = None

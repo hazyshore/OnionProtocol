@@ -7,7 +7,15 @@ from PySide6.QtGui import QIcon, QStandardItem, QStandardItemModel
 
 from ui.qt_lifecycle import qt_is_valid
 from ui.resource_browser_image_utils import _path_key
-from ui.resource_browser_models import ResourceBrowserEntry, _TREE_COUNT_ROLE, _TREE_FILTER_ROLE, _TREE_KIND_ROLE
+from ui.resource_browser_models import (
+    ResourceBrowserEntry,
+    _TREE_BG_COLOR_ROLE,
+    _TREE_COUNT_ROLE,
+    _TREE_FAVORITE_ROLE,
+    _TREE_FILTER_ROLE,
+    _TREE_KIND_ROLE,
+    _TREE_TEXT_COLOR_ROLE,
+)
 
 
 class ResourceBrowserSidebarMixin:
@@ -143,7 +151,19 @@ class ResourceBrowserSidebarMixin:
             item.setData(None, _TREE_COUNT_ROLE)
         if icon is not None:
             item.setIcon(icon)
+        if filter_data[0] == "folder":
+            self._apply_folder_mark_to_item(item, str(filter_data[1] or ""))
         return item
+
+    def _apply_folder_mark_to_item(self, item: QStandardItem, folder_key: str) -> None:
+        try:
+            folder = self._folder_path_from_key(folder_key)
+        except Exception:
+            folder = Path(folder_key)
+        mark = self._folder_mark_for_path(folder)
+        item.setData(bool(mark.get("favorite")), _TREE_FAVORITE_ROLE)
+        item.setData(str(mark.get("text_color") or ""), _TREE_TEXT_COLOR_ROLE)
+        item.setData(str(mark.get("bg_color") or ""), _TREE_BG_COLOR_ROLE)
 
     def _folder_filter_key(self, path: str | Path) -> str:
         return _path_key(path) if path else ""

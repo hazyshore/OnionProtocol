@@ -48,11 +48,15 @@ def delete_path(path: str | Path, *, recycle: bool = True) -> None:
     if not target.exists():
         return
     if recycle and move_path_to_recycle_bin(target):
-        return
+        if not target.exists():
+            return
+        raise OSError("system reported recycle-bin deletion success, but the path still exists")
     if target.is_dir():
         shutil.rmtree(target)
     else:
         target.unlink()
+    if target.exists():
+        raise OSError("delete operation finished, but the path still exists")
 
 
 class DeleteOperationWorker(QObject):

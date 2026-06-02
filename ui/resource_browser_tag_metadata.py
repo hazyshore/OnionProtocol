@@ -26,6 +26,8 @@ class ResourceBrowserTagMetadataMixin:
     def _load_tag_metadata(self) -> dict[str, list[str]]:
         self._favorite_tags: set[str] = set()
         self._tag_groups: list[dict[str, object]] = []
+        self._resource_folder_marks: dict[str, dict[str, object]] = {}
+        self._resource_favorite_folders: list[str] = []
         try:
             path = self._tag_metadata_path()
             if not path.is_file():
@@ -55,6 +57,30 @@ class ResourceBrowserTagMetadataMixin:
                         "tags": tags,
                     })
                 self._tag_groups = groups
+                folder_marks: dict[str, dict[str, object]] = {}
+                favorite_folders: list[str] = []
+                for key, value in dict(raw.get("folder_marks") or {}).items():
+                    if not isinstance(value, dict):
+                        continue
+                    mark_key = str(key or "").strip()
+                    if not mark_key:
+                        continue
+                    mark: dict[str, object] = {}
+                    path_text = str(value.get("path") or "").strip()
+                    if path_text:
+                        mark["path"] = path_text
+                    if bool(value.get("favorite")):
+                        mark["favorite"] = True
+                    for color_key in ("text_color", "bg_color"):
+                        color_value = str(value.get(color_key) or "").strip()
+                        if color_value.startswith("#") and len(color_value) in {4, 7, 9}:
+                            mark[color_key] = color_value
+                    if mark:
+                        folder_marks[mark_key] = mark
+                        if mark.get("favorite"):
+                            favorite_folders.append(path_text or mark_key)
+                self._resource_folder_marks = folder_marks
+                self._resource_favorite_folders = favorite_folders[:50]
             source = raw.get("tags_by_path", raw) if isinstance(raw, dict) else {}
             if not isinstance(source, dict):
                 return {}
@@ -108,6 +134,7 @@ class ResourceBrowserTagMetadataMixin:
                             if str(tag).strip()
                         ),
                         "tag_groups": self._normalized_tag_groups(),
+                        "folder_marks": self._normalized_folder_marks(),
                     },
                     ensure_ascii=False,
                     indent=2,
@@ -116,6 +143,33 @@ class ResourceBrowserTagMetadataMixin:
             )
         except Exception:
             pass
+
+    def _normalized_folder_marks(self) -> dict[str, dict[str, object]]:
+        marks: dict[str, dict[str, object]] = {}
+        favorites: list[str] = []
+        for key, value in dict(getattr(self, "_resource_folder_marks", {}) or {}).items():
+            if not isinstance(value, dict):
+                continue
+            mark_key = str(key or "").strip()
+            if not mark_key:
+                continue
+            mark: dict[str, object] = {}
+            path_text = str(value.get("path") or "").strip()
+            if path_text:
+                mark["path"] = path_text
+            if bool(value.get("favorite")):
+                mark["favorite"] = True
+            for color_key in ("text_color", "bg_color"):
+                color_value = str(value.get(color_key) or "").strip()
+                if color_value.startswith("#") and len(color_value) in {4, 7, 9}:
+                    mark[color_key] = color_value
+            if mark.get("favorite") or mark.get("text_color") or mark.get("bg_color"):
+                marks[mark_key] = mark
+                if mark.get("favorite"):
+                    favorites.append(path_text or mark_key)
+        self._resource_folder_marks = marks
+        self._resource_favorite_folders = favorites[:50]
+        return marks
 
     def _normalized_tag_groups(self) -> list[dict[str, object]]:
         groups: list[dict[str, object]] = []

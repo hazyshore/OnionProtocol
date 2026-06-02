@@ -197,7 +197,7 @@ from .game_resource_index import (
 )
 
 from .character_preview import (
-    CharacterPreviewPart,
+    CharacterPreviewPart as CharacterAutoPreviewPart,
     CharacterAutoPreviewReport,
     CharacterSmartPreviewReport,
     build_character_auto_preview,
@@ -245,13 +245,17 @@ from .precise_asset_exporter import (
 )
 
 from .character_preview_builder import (
-    CharacterPreviewPart,
+    CharacterPreviewPart as CharacterPreviewBuildPart,
     CharacterPreviewBuildReport,
     build_character_preview_from_precise_export,
     character_preview_report_to_json,
     character_preview_report_to_text,
     save_character_preview_report,
 )
+
+# Backward-compatible public name.  The two preview pipelines have different
+# part schemas, so explicit aliases are exported above for unambiguous imports.
+CharacterPreviewPart = CharacterPreviewBuildPart
 
 from .character_preview_assembler import (
     PreviewTransform,

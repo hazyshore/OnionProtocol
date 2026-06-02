@@ -56,6 +56,7 @@ class ResourceBrowserDetailViewMixin:
 
     def _show_multi_selection_detail(self, entries: list[ResourceBrowserEntry]) -> None:
         self._set_detail_mode(folder=False)
+        self.btn_open.setVisible(False)
         self.selected_folder_path = None
         self.selected_folder_key = None
         paths = [entry.path for entry in entries]

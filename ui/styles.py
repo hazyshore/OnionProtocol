@@ -714,13 +714,15 @@ def _base_dark_stylesheet():
             }
 
 
-            QTabWidget#KoiManageTabs::pane {
+            QTabWidget#KoiManageTabs::pane,
+            QTabWidget#KoiShareTabs::pane {
                 border: 1px solid #2f3548;
                 border-radius: 14px;
                 background: #151823;
                 top: -1px;
             }
-            QTabWidget#KoiManageTabs QTabBar::tab {
+            QTabWidget#KoiManageTabs QTabBar::tab,
+            QTabWidget#KoiShareTabs QTabBar::tab {
                 background: #181c28;
                 color: #9aa4b2;
                 padding: 6px 18px;
@@ -733,12 +735,14 @@ def _base_dark_stylesheet():
                 font-size: 11px;
                 font-weight: 700;
             }
-            QTabWidget#KoiManageTabs QTabBar::tab:selected {
+            QTabWidget#KoiManageTabs QTabBar::tab:selected,
+            QTabWidget#KoiShareTabs QTabBar::tab:selected {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #89b4fa, stop:1 #a6e3a1);
                 color: #0f1320;
                 border-color: #89b4fa;
             }
-            QTabWidget#KoiManageTabs QTabBar::tab:hover {
+            QTabWidget#KoiManageTabs QTabBar::tab:hover,
+            QTabWidget#KoiShareTabs QTabBar::tab:hover {
                 background: #202638;
                 color: #d7e1f2;
             }

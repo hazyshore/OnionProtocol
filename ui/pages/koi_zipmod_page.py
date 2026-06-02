@@ -445,26 +445,6 @@ class _ZipmodPreviewQueryUiBridge(QObject):
         finally:
             self.thread.quit()
 
-    @Slot(str)
-    def on_failed(self, error: str):
-        try:
-            self.progress.close()
-            _set_zipmod_repository_busy(self.page, False)
-            QMessageBox.warning(self.page, "整理失败", error)
-        finally:
-            self.thread.quit()
-
-
-def _zipmod_preview_query_bridge_on_failed(self, request_id: int, needle: str, error: str):
-    try:
-        _handle_zipmod_preview_query_failed(self.page, request_id, needle, error)
-    finally:
-        self.thread.quit()
-
-
-_ZipmodPreviewQueryUiBridge.on_failed = _zipmod_preview_query_bridge_on_failed
-
-
 def setup_koi_zipmod_page(window):
     self = window
     layout = QVBoxLayout(self.tab_koi_zipmod)

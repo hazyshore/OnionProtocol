@@ -19,9 +19,6 @@ from PySide6.QtWidgets import (
 )
 
 from core.koi_loader import resource_browser_cache as rb_cache
-from ui.resource_browser_image_utils import (
-    _path_key,
-)
 from ui.resource_browser_actions import ResourceBrowserActionsMixin
 from ui.resource_browser_detail import ResourceBrowserDetailMixin
 from ui.resource_browser_file_ops import ResourceBrowserFileOpsMixin
@@ -155,6 +152,9 @@ class ResourceBrowserWindow(
             self._index_cache_conn = self._index_cache_context.conn
         except Exception:
             self._index_cache_conn = None
+        self._resource_folder_marks: dict[str, dict[str, object]] = {}
+        self._resource_favorite_folders: list[str] = []
+        self._resource_recent_folders: list[str] = []
         self._thumb_queue: deque[ResourceCard] = deque()
         self._thumb_queued_keys: set[str] = set()
         self._tag_metadata = self._load_tag_metadata()
@@ -165,8 +165,9 @@ class ResourceBrowserWindow(
         self._folder_paths_by_key: dict[str, Path] = {}
         self._folder_counts_by_key: dict[str, int] = {}
         self._manual_folder_paths: set[str] = set()
-        self._resource_favorite_folders: list[str] = []
-        self._resource_recent_folders: list[str] = []
+        self._resource_folder_marks = dict(getattr(self, "_resource_folder_marks", {}) or {})
+        self._resource_favorite_folders = list(getattr(self, "_resource_favorite_folders", []) or [])
+        self._resource_recent_folders = list(getattr(self, "_resource_recent_folders", []) or [])
         self._category_counts: dict[str, int] = {}
         self._updating_detail_name_edit = False
         self._grid_entries: list[ResourceBrowserEntry] = []
@@ -247,25 +248,49 @@ class ResourceBrowserWindow(
         if callable(callback):
             callback(str(game or "").strip().lower())
 
+    def _configured_userdata_folder(self, game: str) -> str:
+        owner = getattr(self, "owner_window", None)
+        cfg = getattr(owner, "koi_paths", {}) if owner is not None else {}
+        if not isinstance(cfg, dict):
+            return ""
+        game_key = str(game or "").strip().lower()
+        if not game_key:
+            return ""
+        root_raw = str(cfg.get(f"{game_key}_root", "") or "").strip()
+        if root_raw:
+            userdata = Path(root_raw) / "UserData"
+            if userdata.is_dir():
+                return str(userdata)
+        for key in ("female", "male", "coordinate", "scene"):
+            raw = str(cfg.get(f"{game_key}_{key}", "") or "").strip()
+            if not raw:
+                continue
+            path = Path(raw)
+            for candidate in (path, *path.parents):
+                if candidate.name.lower() == "userdata" and candidate.is_dir():
+                    return str(candidate)
+        return ""
+
+    def _add_userdata_folder_action(self, menu: QMenu, game: str, label: str) -> None:
+        userdata = self._configured_userdata_folder(game)
+        action = menu.addAction(label)
+        if userdata:
+            action.setToolTip(userdata)
+            action.triggered.connect(lambda _checked=False, value=game: self._request_userdata_scan(value))
+            return
+        action.setEnabled(False)
+        action.setToolTip(f"未配置 {label} 路径，请先到软件设置里选择游戏根目录。")
+
     def _recent_folder_paths(self) -> list[str]:
         owner = getattr(self, "owner_window", None)
         combo = getattr(owner, "koi_manage_folder_line", None)
         values: list[str] = []
-        current = ""
         if combo is not None:
-            try:
-                current = str(combo.currentText() or "").strip()
-            except Exception:
-                current = ""
             for index in range(int(getattr(combo, "count", lambda: 0)())):
                 try:
                     values.append(str(combo.itemText(index) or "").strip())
                 except Exception:
                     pass
-        if current:
-            values.insert(0, current)
-        elif self.folder:
-            values.insert(0, str(self.folder))
 
         out: list[str] = []
         seen: set[str] = set()
@@ -285,6 +310,13 @@ class ResourceBrowserWindow(
                 break
         return out
 
+    def _forget_recent_folder_from_sidebar(self, folder: str) -> None:
+        owner = getattr(self, "owner_window", None)
+        callback = getattr(owner, "koi_manage_forget_recent_folder", None)
+        if callable(callback):
+            callback(str(folder or ""))
+        self.category_tree.viewport().update()
+
     def _recent_folder_tooltip_text(self) -> str:
         return "\u9009\u62e9\u6700\u8fd1\u6216\u65b0\u7684\u6587\u4ef6\u5939"
 
@@ -292,10 +324,13 @@ class ResourceBrowserWindow(
         recent = self._recent_folder_paths()
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
+        title = menu.addAction("\u6700\u8fd1\u9009\u62e9\u8fc7\u7684\u8def\u5f84")
+        title.setEnabled(False)
+        menu.addSeparator()
+        self._add_userdata_folder_action(menu, "kk", "KK UserData")
+        self._add_userdata_folder_action(menu, "kks", "KKS UserData")
+        menu.addSeparator()
         if recent:
-            title = menu.addAction("\u6700\u8fd1\u9009\u62e9\u8fc7\u7684\u8def\u5f84")
-            title.setEnabled(False)
-            menu.addSeparator()
             for path in recent:
                 action = menu.addAction(path)
                 action.triggered.connect(lambda _checked=False, value=path: self._scan_folder_from_sidebar(value))
@@ -304,6 +339,13 @@ class ResourceBrowserWindow(
             empty = menu.addAction("\u6682\u65e0\u6700\u8fd1\u8def\u5f84")
             empty.setEnabled(False)
             menu.addSeparator()
+        delete_menu = menu.addMenu("\u5220\u9664\u6700\u8fd1\u8def\u5f84")
+        delete_menu.setObjectName("ResourceBrowserTagContextMenu")
+        delete_menu.setEnabled(bool(recent))
+        for path in recent:
+            action = delete_menu.addAction(path)
+            action.triggered.connect(lambda _checked=False, value=path: self._forget_recent_folder_from_sidebar(value))
+        menu.addSeparator()
         browse_action = menu.addAction("\u9009\u62e9\u65b0\u6587\u4ef6\u5939...")
         browse_action.triggered.connect(self._choose_folder_from_sidebar)
         menu.exec(QCursor.pos())

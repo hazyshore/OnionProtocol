@@ -72,23 +72,6 @@ class CardBrowserTitleToolbarController:
         self.status_label = title
         self._render_status()
 
-        separator = QFrame()
-        separator.setObjectName("CardBrowserTitleSeparator")
-        separator.setFixedSize(1, 24)
-        toolbar_layout.addWidget(separator)
-
-        self.btn_kk = QPushButton("选择 KK UserData")
-        self.btn_kk.setObjectName("CardBrowserTitleUserDataButton")
-        self.btn_kk.setFixedHeight(30)
-        self.btn_kk.clicked.connect(lambda: self.choose_userdata("kk"))
-        toolbar_layout.addWidget(self.btn_kk)
-
-        self.btn_kks = QPushButton("选择 KKS UserData")
-        self.btn_kks.setObjectName("CardBrowserTitleUserDataButton")
-        self.btn_kks.setFixedHeight(30)
-        self.btn_kks.clicked.connect(lambda: self.choose_userdata("kks"))
-        toolbar_layout.addWidget(self.btn_kks)
-
         toolbar_layout.addStretch(1)
 
         thumb_control = QFrame()

@@ -7,7 +7,7 @@ class ResourceBrowserStyleMixin:
         root_border = "none" if self._embedded else "1px solid #292c36"
         root_radius = "0px" if self._embedded else "12px"
         root_bottom_right_radius = "16px" if self._embedded else root_radius
-        browser_bg = "#1e1f29" if self._embedded else "#14151b"
+        browser_bg = "transparent" if self._embedded else "#14151b"
         self.setStyleSheet("""
             QWidget#ResourceBrowserRoot {
                 background-color: __BROWSER_BG__;
@@ -612,7 +612,8 @@ class ResourceBrowserStyleMixin:
                 background-color: #242631;
                 color: #6f7488;
             }
-            QWidget#ResourceBrowserSingleActions {
+            QWidget#ResourceBrowserSingleActions,
+            QWidget#ResourceBrowserSelectionActions {
                 background-color: transparent;
                 border: none;
             }

@@ -409,6 +409,26 @@ def _remember_manage_recent_folder(self, folder: str) -> None:
     _refresh_manage_recent_folder_combo(self, folder)
 
 
+def _forget_manage_recent_folder(self, folder: str) -> None:
+    folder = _normalize_manage_recent_folder(folder)
+    key = _resource_browser_folder_key(folder)
+    if not key:
+        return
+    recent = [
+        value
+        for value in _load_manage_recent_folders()
+        if _resource_browser_folder_key(value) != key
+    ]
+    _save_manage_recent_folders(recent)
+    combo = getattr(self, "koi_manage_folder_line", None)
+    current = ""
+    if isinstance(combo, QComboBox):
+        current_text = str(combo.currentText() or "").strip()
+        if _resource_browser_folder_key(current_text) != key:
+            current = current_text
+    _refresh_manage_recent_folder_combo(self, current)
+
+
 def _activate_recent_manage_folder(self, folder: str) -> None:
     folder = _normalize_manage_recent_folder(folder)
     if not folder:

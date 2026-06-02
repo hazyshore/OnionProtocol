@@ -80,6 +80,7 @@ class ResourceBrowserLayoutMixin:
         )
         self.category_tree.set_folder_add_tooltip_provider(self._recent_folder_tooltip_text)
         self.category_tree.folderAddRequested.connect(self._request_add_folder_from_sidebar)
+        self.category_tree.folderBackgroundColorRequested.connect(self._choose_folder_background_color_from_key)
         self.category_tree.folderDropRequested.connect(self._move_dropped_cards_to_folder)
         self.category_tree.folderMoveRequested.connect(self._move_folder_to_folder_from_tree)
         self.category_tree.folderCopyRequested.connect(self._copy_folder_to_folder_from_tree)
@@ -149,7 +150,6 @@ class ResourceBrowserLayoutMixin:
         self.resource_btn_batch_check = self._make_action_toolbar_button("\u6279\u91cf Mod \u7f3a\u5931\u68c0\u67e5", self._run_check_selected_mods)
         self.resource_btn_copy_mods = self._make_action_toolbar_button("\u590d\u5236\u53ef\u8865 Mod", self._run_copy_available_mods)
         self.resource_btn_rename = self._make_action_toolbar_button("\u6309\u5361\u7247\u540d\u91cd\u547d\u540d", self._run_rename_selected_cards)
-        self.resource_btn_share = self._make_action_toolbar_button("\u53d1\u9001\u81f3\u5206\u4eab\u961f\u5217", self._run_send_selected_to_share_center)
         for button in (
             self.resource_btn_clear,
             self.resource_btn_refresh,
@@ -158,7 +158,6 @@ class ResourceBrowserLayoutMixin:
             self.resource_btn_batch_check,
             self.resource_btn_copy_mods,
             self.resource_btn_rename,
-            self.resource_btn_share,
         ):
             action_layout.addWidget(button)
         action_layout.addStretch(1)
@@ -229,15 +228,22 @@ class ResourceBrowserLayoutMixin:
         detail_layout.setContentsMargins(12, 12, 12, 12)
         detail_layout.setSpacing(8)
 
+        self.detail_preview_palette_panel = QWidget()
+        self.detail_preview_palette_panel.setObjectName("ResourceBrowserPreviewPalettePanel")
+        preview_palette_layout = QVBoxLayout(self.detail_preview_palette_panel)
+        preview_palette_layout.setContentsMargins(0, 0, 0, 0)
+        preview_palette_layout.setSpacing(14)
+
         self.detail_preview = ResourceStackPreviewLabel("\u9009\u62e9\u8d44\u6e90")
         self.detail_preview.setObjectName("ResourceBrowserDetailPreview")
         self.detail_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.detail_preview.setFixedSize(216, 302)
-        detail_layout.addWidget(self.detail_preview)
+        preview_palette_layout.addWidget(self.detail_preview)
 
         self.detail_palette = ResourceColorPalette()
         self.detail_palette.setObjectName("ResourceBrowserPalette")
-        detail_layout.addWidget(self.detail_palette)
+        preview_palette_layout.addWidget(self.detail_palette)
+        detail_layout.addWidget(self.detail_preview_palette_panel)
 
         self.detail_title = QLineEdit("-")
         self.detail_title.setObjectName("ResourceBrowserDetailTitle")
@@ -310,19 +316,37 @@ class ResourceBrowserLayoutMixin:
             "\u89d2\u8272\u5361\u7f16\u8f91",
             lambda: self._run_owner_single_card_action("open_selected_card_in_editor"),
         )
-        self.detail_btn_scene = self._make_detail_action_button(
-            "\u53d1\u9001\u5230\u573a\u666f\u5361\u5de5\u5177",
-            lambda: self._run_owner_single_card_action("send_selected_scene_to_scene_tool"),
-        )
         single_action_grid.addWidget(self.detail_btn_json, 0, 0)
         single_action_grid.addWidget(self.detail_btn_csv, 0, 1)
         single_action_grid.addWidget(self.detail_btn_info, 1, 0)
         single_action_grid.addWidget(self.detail_btn_edit, 1, 1)
-        single_action_grid.addWidget(self.detail_btn_scene, 2, 0, 1, 2)
         single_action_grid.setColumnStretch(0, 1)
         single_action_grid.setColumnStretch(1, 1)
         self.detail_single_actions.hide()
         detail_layout.addWidget(self.detail_single_actions)
+        self.detail_selection_actions = QWidget()
+        self.detail_selection_actions.setObjectName("ResourceBrowserSelectionActions")
+        selection_action_grid = QGridLayout(self.detail_selection_actions)
+        selection_action_grid.setContentsMargins(0, 0, 0, 0)
+        selection_action_grid.setHorizontalSpacing(6)
+        selection_action_grid.setVerticalSpacing(8)
+        self.detail_selection_action_grid = selection_action_grid
+        self.detail_btn_scene = self._make_detail_action_button(
+            "\u53d1\u9001\u5230\u573a\u666f\u5361\u5de5\u5177",
+            lambda: self._run_owner_single_card_action("send_selected_scene_to_scene_tool"),
+        )
+        self.detail_btn_share = self._make_detail_action_button(
+            "\u53d1\u9001\u81f3\u5206\u4eab\u961f\u5217",
+            self._run_send_selected_to_share_center,
+        )
+        selection_action_grid.addWidget(self.detail_btn_scene, 0, 0)
+        selection_action_grid.addWidget(self.detail_btn_share, 0, 1)
+        selection_action_grid.setColumnStretch(0, 1)
+        selection_action_grid.setColumnStretch(1, 1)
+        self.detail_btn_scene.hide()
+        self.detail_btn_share.hide()
+        self.detail_selection_actions.hide()
+        detail_layout.addWidget(self.detail_selection_actions)
         detail_layout.addStretch(1)
         detail_scroll.setWidget(detail)
         layout.addWidget(detail_scroll)
