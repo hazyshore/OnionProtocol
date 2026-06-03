@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -54,6 +55,7 @@ PEER_INDEX_SCHEMA = "onion.peer_index.v1"
 PEER_INDEX_SCHEMA_V2 = "onion.peer_index.v2"
 MOD_LEDGER_SCHEMA = "onion.mod_ledger.v1"
 RECONCILE_IDENTITY_CONFIG_KEY = "share_reconcile_identity"
+DEFAULT_RECONCILE_LIBRARY_NAME = "本机 Mod 持有记录"
 
 
 @dataclass
@@ -93,6 +95,65 @@ def _new_reconcile_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:16]}"
 
 
+def _is_safe_reconcile_id(value: object, prefix: str, *, allow_legacy: bool = False) -> bool:
+    text = str(value or "").strip().lower()
+    if re.fullmatch(rf"{re.escape(prefix)}_[0-9a-f]{{16}}", text):
+        return True
+    return allow_legacy and re.fullmatch(rf"{re.escape(prefix)}_legacy_[0-9a-f]{{12}}", text) is not None
+
+
+def _safe_import_reconcile_id(value: object, prefix: str, seed: str) -> str:
+    text = str(value or "").strip().lower()
+    if _is_safe_reconcile_id(text, prefix, allow_legacy=True):
+        return text
+    digest = hashlib.sha1(f"{prefix}|{seed}|{value}".encode("utf-8", errors="ignore")).hexdigest()
+    return f"{prefix}_legacy_{digest[:12]}"
+
+
+def _string_list(value: object) -> list[str]:
+    if isinstance(value, (list, tuple, set)):
+        raw_items = value
+    else:
+        raw_items = [value]
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        text = str(item or "").strip().lower()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        out.append(text)
+    return out
+
+
+def _remember_reconcile_alias(bucket: dict[str, object], key: str, value: object) -> bool:
+    text = str(value or "").strip().lower()
+    if not text:
+        return False
+    aliases = _string_list(bucket.get(key))
+    if text in aliases:
+        bucket[key] = aliases
+        return False
+    aliases.append(text)
+    bucket[key] = aliases
+    return True
+
+
+def _identity_aliases(raw_aliases: object, raw_id: object, canonical_id: str) -> list[str]:
+    aliases = _string_list(raw_aliases)
+    raw_text = str(raw_id or "").strip().lower()
+    if raw_text and raw_text != canonical_id:
+        aliases.append(raw_text)
+    out: list[str] = []
+    seen = {canonical_id}
+    for alias in aliases:
+        if not alias or alias in seen:
+            continue
+        seen.add(alias)
+        out.append(alias)
+    return out
+
+
 def _short_reconcile_id(value: object) -> str:
     text = str(value or "").strip()
     if "_" in text:
@@ -128,16 +189,28 @@ def _identity_from_index(index: Mapping[str, object], fallback_path: str | Path 
     library_raw = index.get("library") if isinstance(index.get("library"), Mapping) else {}
     seed = f"{fallback_path}|{index.get('created_at') or ''}|{len(index.get('mods') or [])}"
     digest = hashlib.sha1(seed.encode("utf-8", errors="ignore")).hexdigest()
-    holder_id = str(holder_raw.get("holder_id") or index.get("holder_id") or f"hld_legacy_{digest[:12]}")
-    library_id = str(library_raw.get("library_id") or index.get("library_id") or f"lib_legacy_{digest[12:24]}")
+    raw_holder_id = holder_raw.get("holder_id") or index.get("holder_id") or f"hld_legacy_{digest[:12]}"
+    raw_library_id = library_raw.get("library_id") or index.get("library_id") or f"lib_legacy_{digest[12:24]}"
+    holder_id = _safe_import_reconcile_id(
+        raw_holder_id,
+        "hld",
+        seed,
+    )
+    library_id = _safe_import_reconcile_id(
+        raw_library_id,
+        "lib",
+        seed,
+    )
     fallback_name = Path(str(fallback_path)).stem if fallback_path else "未知持有人"
     holder = {
         "holder_id": holder_id,
         "display_name": str(holder_raw.get("display_name") or index.get("display_name") or fallback_name),
+        "legacy_holder_ids": _identity_aliases(holder_raw.get("legacy_holder_ids"), raw_holder_id, holder_id),
     }
     library = {
         "library_id": library_id,
-        "display_name": str(library_raw.get("display_name") or "默认 Mod 仓库"),
+        "display_name": str(library_raw.get("display_name") or DEFAULT_RECONCILE_LIBRARY_NAME),
+        "legacy_library_ids": _identity_aliases(library_raw.get("legacy_library_ids"), raw_library_id, library_id),
     }
     owner_key = f"{holder_id}|{library_id}"
     return holder, library, owner_key
@@ -264,10 +337,14 @@ def build_peer_index(
         mods, errors = _scan_mod_roots(mod_roots, progress_callback=progress_callback)
     holder_data = dict(holder or {})
     library_data = dict(library or {})
-    holder_data.setdefault("holder_id", _new_reconcile_id("hld"))
+    holder_id = str(holder_data.get("holder_id") or "").strip().lower()
+    holder_data["holder_id"] = holder_id if _is_safe_reconcile_id(holder_id, "hld") else _new_reconcile_id("hld")
+    holder_data["legacy_holder_ids"] = _identity_aliases(holder_data.get("legacy_holder_ids"), holder_id, holder_data["holder_id"])
     holder_data.setdefault("display_name", _default_holder_display_name())
-    library_data.setdefault("library_id", _new_reconcile_id("lib"))
-    library_data.setdefault("display_name", "默认 Mod 仓库")
+    library_id = str(library_data.get("library_id") or "").strip().lower()
+    library_data["library_id"] = library_id if _is_safe_reconcile_id(library_id, "lib") else _new_reconcile_id("lib")
+    library_data["legacy_library_ids"] = _identity_aliases(library_data.get("legacy_library_ids"), library_id, library_data["library_id"])
+    library_data.setdefault("display_name", DEFAULT_RECONCILE_LIBRARY_NAME)
     return {
         "schema": PEER_INDEX_SCHEMA_V2,
         "snapshot_id": _new_reconcile_id("idx"),
@@ -325,8 +402,24 @@ def _mod_display_identity(item: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def _identity_id_set(identity: Mapping[str, object], id_key: str, aliases_key: str) -> set[str]:
+    ids = set(_string_list(identity.get(id_key)))
+    ids.update(_string_list(identity.get(aliases_key)))
+    return {item for item in ids if item}
+
+
+def _same_reconcile_identity(record: Mapping[str, object], holder_ids: set[str], library_ids: set[str]) -> bool:
+    record_holder_ids = set(_string_list(record.get("holder_id")))
+    record_holder_ids.update(_string_list(record.get("legacy_holder_ids")))
+    record_library_ids = set(_string_list(record.get("library_id")))
+    record_library_ids.update(_string_list(record.get("legacy_library_ids")))
+    return bool(record_holder_ids & holder_ids) and bool(record_library_ids & library_ids)
+
+
 def _add_index_to_ledger(ledger: dict[str, object], index: Mapping[str, object], source_path: str | Path = "") -> None:
     holder, library, owner_key = _identity_from_index(index, source_path)
+    holder_ids = _identity_id_set(holder, "holder_id", "legacy_holder_ids")
+    library_ids = _identity_id_set(library, "library_id", "legacy_library_ids")
     holders = ledger.setdefault("holders", {})
     libraries = ledger.setdefault("libraries", {})
     snapshots = ledger.setdefault("snapshots", [])
@@ -334,8 +427,22 @@ def _add_index_to_ledger(ledger: dict[str, object], index: Mapping[str, object],
     snapshot_created_at = str(index.get("created_at") or "")
     snapshot_id = str(index.get("snapshot_id") or _new_reconcile_id("idx"))
     if isinstance(holders, dict):
+        for key, item in list(holders.items()):
+            item_ids = set(_string_list(key))
+            if isinstance(item, Mapping):
+                item_ids.update(_string_list(item.get("holder_id")))
+                item_ids.update(_string_list(item.get("legacy_holder_ids")))
+            if item_ids & holder_ids and str(key) != holder["holder_id"]:
+                holders.pop(key, None)
         holders[holder["holder_id"]] = holder
     if isinstance(libraries, dict):
+        for key, item in list(libraries.items()):
+            item_ids = set(_string_list(key))
+            if isinstance(item, Mapping):
+                item_ids.update(_string_list(item.get("library_id")))
+                item_ids.update(_string_list(item.get("legacy_library_ids")))
+            if item_ids & library_ids and str(key) != library["library_id"]:
+                libraries.pop(key, None)
         libraries[library["library_id"]] = {
             **library,
             "holder_id": holder["holder_id"],
@@ -344,8 +451,7 @@ def _add_index_to_ledger(ledger: dict[str, object], index: Mapping[str, object],
         existing = [
             item for item in snapshots
             if isinstance(item, Mapping)
-            and str(item.get("holder_id") or "") == holder["holder_id"]
-            and str(item.get("library_id") or "") == library["library_id"]
+            and _same_reconcile_identity(item, holder_ids, library_ids)
         ]
         latest_existing = max((_timestamp_value(item.get("created_at")) for item in existing), default=0.0)
         incoming_time = _timestamp_value(snapshot_created_at)
@@ -355,8 +461,7 @@ def _add_index_to_ledger(ledger: dict[str, object], index: Mapping[str, object],
             item for item in snapshots
             if not (
                 isinstance(item, Mapping)
-                and str(item.get("holder_id") or "") == holder["holder_id"]
-                and str(item.get("library_id") or "") == library["library_id"]
+                and _same_reconcile_identity(item, holder_ids, library_ids)
             )
         ]
         if isinstance(mods, dict):
@@ -368,7 +473,13 @@ def _add_index_to_ledger(ledger: dict[str, object], index: Mapping[str, object],
                 if isinstance(owners, list):
                     mod["owners"] = [
                         owner for owner in owners
-                        if not (isinstance(owner, Mapping) and str(owner.get("owner_key") or "") == owner_key)
+                        if not (
+                            isinstance(owner, Mapping)
+                            and (
+                                str(owner.get("owner_key") or "") == owner_key
+                                or _same_reconcile_identity(owner, holder_ids, library_ids)
+                            )
+                        )
                     ]
                     if not mod["owners"]:
                         empty_guids.append(str(guid))
@@ -380,6 +491,8 @@ def _add_index_to_ledger(ledger: dict[str, object], index: Mapping[str, object],
             "source_path": str(source_path or ""),
             "holder_id": holder["holder_id"],
             "library_id": library["library_id"],
+            "legacy_holder_ids": list(holder.get("legacy_holder_ids") or []),
+            "legacy_library_ids": list(library.get("legacy_library_ids") or []),
         })
     if not isinstance(mods, dict):
         return
@@ -403,8 +516,10 @@ def _add_index_to_ledger(ledger: dict[str, object], index: Mapping[str, object],
                 "owner_key": owner_key,
                 "holder_id": holder["holder_id"],
                 "holder_name": holder["display_name"],
+                "legacy_holder_ids": list(holder.get("legacy_holder_ids") or []),
                 "library_id": library["library_id"],
                 "library_name": library["display_name"],
+                "legacy_library_ids": list(library.get("legacy_library_ids") or []),
                 "relative_path": str(item.get("relative_path") or item.get("file_name") or ""),
                 "file_name": str(item.get("file_name") or ""),
             })
@@ -893,38 +1008,64 @@ def _ensure_share_reconcile_global_index(self, sources: Iterable[Mapping[str, ob
     return False
 
 
-def _reconcile_identity_bucket(self) -> dict[str, str]:
+def _reconcile_identity_bucket(self) -> dict[str, object]:
     cfg = getattr(self, "koi_paths", {}) or {}
+    changed = False
     if not isinstance(cfg, dict):
         cfg = {}
         self.koi_paths = cfg
+        changed = True
     bucket = cfg.get(RECONCILE_IDENTITY_CONFIG_KEY)
     if not isinstance(bucket, dict):
         bucket = {}
         cfg[RECONCILE_IDENTITY_CONFIG_KEY] = bucket
-    if not str(bucket.get("holder_id") or "").strip():
+        changed = True
+    if not _is_safe_reconcile_id(bucket.get("holder_id"), "hld"):
+        changed = _remember_reconcile_alias(bucket, "legacy_holder_ids", bucket.get("holder_id")) or changed
         bucket["holder_id"] = _new_reconcile_id("hld")
-    if not str(bucket.get("library_id") or "").strip():
+        changed = True
+    else:
+        holder_id = str(bucket.get("holder_id") or "").strip().lower()
+        if bucket.get("holder_id") != holder_id:
+            bucket["holder_id"] = holder_id
+            changed = True
+    if not _is_safe_reconcile_id(bucket.get("library_id"), "lib"):
+        changed = _remember_reconcile_alias(bucket, "legacy_library_ids", bucket.get("library_id")) or changed
         bucket["library_id"] = _new_reconcile_id("lib")
+        changed = True
+    else:
+        library_id = str(bucket.get("library_id") or "").strip().lower()
+        if bucket.get("library_id") != library_id:
+            bucket["library_id"] = library_id
+            changed = True
     if not str(bucket.get("display_name") or "").strip():
         bucket["display_name"] = _default_holder_display_name()
-    if not str(bucket.get("library_name") or "").strip():
-        bucket["library_name"] = "默认 Mod 仓库"
+        changed = True
+    library_name = str(bucket.get("library_name") or "").strip()
+    if not library_name or library_name == "默认 Mod 仓库":
+        bucket["library_name"] = DEFAULT_RECONCILE_LIBRARY_NAME
+        changed = True
+    legacy_holder_ids = _identity_aliases(bucket.get("legacy_holder_ids"), None, str(bucket.get("holder_id") or ""))
+    if bucket.get("legacy_holder_ids") != legacy_holder_ids:
+        bucket["legacy_holder_ids"] = legacy_holder_ids
+        changed = True
+    legacy_library_ids = _identity_aliases(bucket.get("legacy_library_ids"), None, str(bucket.get("library_id") or ""))
+    if bucket.get("legacy_library_ids") != legacy_library_ids:
+        bucket["legacy_library_ids"] = legacy_library_ids
+        changed = True
+    if changed and hasattr(self, "save_config"):
+        self.save_config()
     return bucket
 
 
-def _save_reconcile_identity_from_ui(self) -> dict[str, str]:
+def _save_reconcile_identity_from_ui(self) -> dict[str, object]:
     bucket = _reconcile_identity_bucket(self)
     display = getattr(self, "koi_reconcile_holder_name_line", None)
-    library = getattr(self, "koi_reconcile_library_name_line", None)
     if display is not None:
         text = display.text().strip()
         if text:
             bucket["display_name"] = text
-    if library is not None:
-        text = library.text().strip()
-        if text:
-            bucket["library_name"] = text
+    bucket["library_name"] = DEFAULT_RECONCILE_LIBRARY_NAME
     if hasattr(self, "save_config"):
         self.save_config()
     refresh_share_reconcile_identity(self)
@@ -934,15 +1075,12 @@ def _save_reconcile_identity_from_ui(self) -> dict[str, str]:
 def refresh_share_reconcile_identity(self) -> None:
     bucket = _reconcile_identity_bucket(self)
     holder_line = getattr(self, "koi_reconcile_holder_name_line", None)
-    library_line = getattr(self, "koi_reconcile_library_name_line", None)
     identity_label = getattr(self, "koi_reconcile_identity_label", None)
     if holder_line is not None:
         holder_line.setText(str(bucket.get("display_name") or ""))
-    if library_line is not None:
-        library_line.setText(str(bucket.get("library_name") or ""))
     if identity_label is not None:
         identity_label.setText(
-            f"识别码 {_short_reconcile_id(bucket.get('holder_id'))} / 仓库 {_short_reconcile_id(bucket.get('library_id'))}"
+            f"识别码 {_short_reconcile_id(bucket.get('holder_id'))}"
         )
 
 
@@ -1069,7 +1207,7 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     group, group_layout = self.create_card("Mod 对账账本", "KoiSharePanel")
     group_layout.setContentsMargins(18, 14, 18, 14)
     group_layout.setSpacing(7)
-    hint = QLabel("导入一个或多个个人索引/群账本后，会合并成“唯一 Mod + 持有人列表”，默认只对账 Mod 文件；卡片依赖补齐仍可作为单独模式使用。")
+    hint = QLabel("导入一个或多个索引/群账本后，会合并成“唯一 Mod + 持有人列表”；生成分享包时可按接收方跳过对方已经持有的 Mod。")
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     group_layout.addWidget(hint)
@@ -1080,10 +1218,6 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     self.koi_reconcile_holder_name_line.setPlaceholderText("持有人昵称")
     self.koi_reconcile_holder_name_line.editingFinished.connect(lambda: _save_reconcile_identity_from_ui(self))
     identity_row.addWidget(self.koi_reconcile_holder_name_line)
-    self.koi_reconcile_library_name_line = QLineEdit()
-    self.koi_reconcile_library_name_line.setPlaceholderText("仓库名称")
-    self.koi_reconcile_library_name_line.editingFinished.connect(lambda: _save_reconcile_identity_from_ui(self))
-    identity_row.addWidget(self.koi_reconcile_library_name_line)
     self.koi_reconcile_identity_label = QLabel("")
     self.koi_reconcile_identity_label.setObjectName("ToolHintLabel")
     identity_row.addWidget(self.koi_reconcile_identity_label)
@@ -1098,43 +1232,19 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     self.koi_reconcile_peer_index_line.setPlaceholderText("选择对方索引或已合并的 Mod 群账本 JSON，可多选")
     btn_choose = QPushButton("导入索引/账本")
     btn_choose.clicked.connect(lambda: choose_peer_index(self))
-    btn_export = QPushButton("导出我的 Mod 索引")
-    btn_export.clicked.connect(lambda: export_my_peer_index(self))
-    btn_export_ledger = QPushButton("导出当前账本")
-    btn_export_ledger.clicked.connect(lambda: export_current_mod_ledger(self))
     index_row.addWidget(self.koi_reconcile_peer_index_line, 1)
     index_row.addWidget(btn_choose)
-    index_row.addWidget(btn_export)
-    index_row.addWidget(btn_export_ledger)
     group_layout.addLayout(index_row)
-
-    opts = QHBoxLayout()
-    opts.addWidget(QLabel("对账模式"))
-    self.koi_reconcile_scope_combo = QComboBox()
-    self.koi_reconcile_scope_combo.addItem("Mod 群账本", "mod_ledger")
-    self.koi_reconcile_scope_combo.addItem("按分享队列补齐 Mod", "cards_mods")
-    opts.addWidget(self.koi_reconcile_scope_combo)
-    opts.addWidget(QLabel("排除策略"))
-    self.koi_reconcile_strategy_combo = QComboBox()
-    self.koi_reconcile_strategy_combo.addItem("按导入账本排除", "peer")
-    self.koi_reconcile_strategy_combo.addItem("导入账本 + G大整合风险提示", "peer_g_pack")
-    self.koi_reconcile_strategy_combo.addItem("不排除，只分析差异", "none")
-    opts.addWidget(self.koi_reconcile_strategy_combo)
-    self.koi_reconcile_pack_exclude_g_pack = QCheckBox("缺失包仍按 G大整合排除")
-    self.koi_reconcile_pack_exclude_g_pack.setChecked(False)
-    opts.addWidget(self.koi_reconcile_pack_exclude_g_pack)
-    opts.addStretch(1)
-    group_layout.addLayout(opts)
 
     actions = QHBoxLayout()
     btn_analyze = QPushButton("分析账本")
     btn_analyze.setObjectName("PrimaryActionButton")
     btn_analyze.clicked.connect(lambda: run_reconcile_analysis(self))
+    btn_export = QPushButton("导出账本")
+    btn_export.clicked.connect(lambda: export_current_mod_ledger(self))
     btn_report = QPushButton("导出对账报告")
     btn_report.clicked.connect(lambda: export_reconcile_report(self))
-    btn_package = QPushButton("按队列缺失 Mod 生成分享包")
-    btn_package.clicked.connect(lambda: create_missing_share_package(self))
-    for button in (btn_analyze, btn_report, btn_package):
+    for button in (btn_analyze, btn_export, btn_report):
         button.setFixedHeight(30)
         actions.addWidget(button)
     actions.addStretch(1)
@@ -1174,11 +1284,11 @@ def choose_peer_index(self) -> None:
         refresh_package_combo()
 
 
-def export_my_peer_index(self) -> None:
+def export_current_mod_ledger(self) -> None:
     roots = _configured_index_mod_roots(self)
     sources = _configured_index_mod_sources(self)
     if not roots:
-        QMessageBox.information(self, "提示", "没有可导出的 Mods 路径。请先在设置里配置 KK/KKS Mods 或 Mod 仓库。")
+        QMessageBox.information(self, "提示", "没有可扫描的本机 Mods 路径。请先在设置里配置 KK/KKS Mods 或 Mod 仓库。")
         return
     if not _ensure_share_reconcile_global_index(self, sources):
         return
@@ -1191,12 +1301,12 @@ def export_my_peer_index(self) -> None:
         "library_id": identity.get("library_id"),
         "display_name": identity.get("library_name"),
     }
-    default = Path.cwd() / f"OnionProtocol_Mod索引_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-    target, _ = QFileDialog.getSaveFileName(self, "导出我的 Mod 索引", str(default), "JSON 文件 (*.json);;所有文件 (*.*)")
+    default = Path.cwd() / f"OnionProtocol_Mod群账本_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+    target, _ = QFileDialog.getSaveFileName(self, "导出 Mod 群账本", str(default), "JSON 文件 (*.json);;所有文件 (*.*)")
     if not target:
         return
-    progress = QProgressDialog("正在生成 Mod 索引...", "取消", 0, 0, self)
-    progress.setWindowTitle("导出 Mod 索引")
+    progress = QProgressDialog("正在刷新本机 Mod 持有记录...", "取消", 0, 0, self)
+    progress.setWindowTitle("导出 Mod 群账本")
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
@@ -1210,46 +1320,50 @@ def export_my_peer_index(self) -> None:
         return not progress.wasCanceled()
 
     try:
-        index = build_peer_index(
+        ledger = getattr(self, "koi_reconcile_peer_ledger", None)
+        if isinstance(ledger, Mapping):
+            ledger = dict(ledger)
+        else:
+            paths = getattr(self, "koi_reconcile_peer_index_paths", None) or []
+            if paths:
+                ledger = merge_reconcile_documents(paths)
+            else:
+                now = _now_iso()
+                ledger = {
+                    "schema": MOD_LEDGER_SCHEMA,
+                    "created_at": now,
+                    "updated_at": now,
+                    "holders": {},
+                    "libraries": {},
+                    "snapshots": [],
+                    "mods": {},
+                    "errors": [],
+                }
+        local_index = build_peer_index(
             mod_roots=roots,
             mod_sources=sources,
             holder=holder,
             library=library,
             progress_callback=callback,
         )
-        save_peer_index(index, target)
-        self.koi_reconcile_report.setPlainText(peer_index_summary(index))
-        if hasattr(self, "log"):
-            self.log(f"[分享整理导入] 已导出 Mod 索引：{target}")
-        QMessageBox.information(self, "完成", f"Mod 索引已导出：\n{target}")
+        progress.setLabelText("正在写入当前账本...")
+        QApplication.processEvents()
+        _add_index_to_ledger(ledger, local_index, "本机当前全局 Mod 索引")
+        ledger["updated_at"] = _now_iso()
+        self.koi_reconcile_peer_ledger = ledger
+        refresh_package_combo = getattr(self, "refresh_share_package_reconcile_owner_combo", None)
+        if callable(refresh_package_combo):
+            refresh_package_combo()
+        save_peer_index(ledger, target)
+        self.koi_reconcile_report.setPlainText("已刷新本机持有记录并导出当前账本。\n\n" + mod_ledger_summary(ledger))
+        QMessageBox.information(self, "完成", f"Mod 群账本已导出：\n{target}")
     except Exception as exc:
         QMessageBox.warning(self, "导出失败", str(exc))
     finally:
         progress.close()
 
 
-def export_current_mod_ledger(self) -> None:
-    ledger = getattr(self, "koi_reconcile_peer_ledger", None)
-    if not isinstance(ledger, Mapping):
-        paths = getattr(self, "koi_reconcile_peer_index_paths", None) or []
-        if paths:
-            ledger = merge_reconcile_documents(paths)
-        else:
-            QMessageBox.information(self, "提示", "请先导入一个或多个索引/账本。")
-            return
-    default = Path.cwd() / f"OnionProtocol_Mod群账本_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-    target, _ = QFileDialog.getSaveFileName(self, "导出当前 Mod 群账本", str(default), "JSON 文件 (*.json);;所有文件 (*.*)")
-    if not target:
-        return
-    ledger = dict(ledger)
-    ledger.setdefault("created_at", _now_iso())
-    ledger["updated_at"] = _now_iso()
-    save_peer_index(ledger, target)
-    QMessageBox.information(self, "完成", f"Mod 群账本已导出：\n{target}")
-
-
 def run_reconcile_analysis(self) -> None:
-    scope = str(self.koi_reconcile_scope_combo.currentData() or "mod_ledger")
     paths = list(getattr(self, "koi_reconcile_peer_index_paths", None) or [])
     path_text = self.koi_reconcile_peer_index_line.text().strip()
     if not paths and path_text and Path(path_text).is_file():
@@ -1257,85 +1371,24 @@ def run_reconcile_analysis(self) -> None:
     if not paths and not isinstance(getattr(self, "koi_reconcile_peer_ledger", None), Mapping):
         QMessageBox.information(self, "提示", "请先导入对方索引或 Mod 群账本。")
         return
-    if scope == "mod_ledger":
-        roots = _configured_index_mod_roots(self)
-        sources = _configured_index_mod_sources(self)
-        if not roots:
-            QMessageBox.information(self, "提示", "没有可扫描的本机 Mods 路径。请先在设置里配置 KK/KKS Mods 或 Mod 仓库。")
-            return
-        if not _ensure_share_reconcile_global_index(self, sources):
-            return
-        identity = _save_reconcile_identity_from_ui(self)
-        holder = {
-            "holder_id": identity.get("holder_id"),
-            "display_name": identity.get("display_name"),
-        }
-        library = {
-            "library_id": identity.get("library_id"),
-            "display_name": identity.get("library_name"),
-        }
-        progress = QProgressDialog("正在读取全局 Mod 索引并分析账本...", "取消", 0, 0, self)
-        progress.setWindowTitle("Mod 群账本")
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(0)
-        progress.setAutoClose(False)
-        progress.setAutoReset(False)
-        fix_progress_dialog_width(progress)
-        progress.show()
-
-        def scan_callback(message: str) -> bool:
-            progress.setLabelText(message)
-            QApplication.processEvents()
-            return not progress.wasCanceled()
-
-        try:
-            ledger = getattr(self, "koi_reconcile_peer_ledger", None)
-            if not isinstance(ledger, Mapping):
-                ledger = merge_reconcile_documents(paths)
-                self.koi_reconcile_peer_ledger = ledger
-            local_index = build_peer_index(
-                mod_roots=roots,
-                mod_sources=sources,
-                holder=holder,
-                library=library,
-                progress_callback=scan_callback,
-            )
-            text = compare_mod_ledger_text(local_index, ledger)
-            self.koi_share_reconcile_result = None
-            self.koi_reconcile_report.setPlainText(text)
-            if hasattr(self, "log"):
-                self.log(f"[分享整理导入] {text}")
-        except Exception as exc:
-            QMessageBox.warning(self, "对账失败", str(exc))
-        finally:
-            progress.close()
+    roots = _configured_index_mod_roots(self)
+    sources = _configured_index_mod_sources(self)
+    if not roots:
+        QMessageBox.information(self, "提示", "没有可扫描的本机 Mods 路径。请先在设置里配置 KK/KKS Mods 或 Mod 仓库。")
         return
-
-    cards = _reconcile_queue_paths(self)
-    if not cards:
-        QMessageBox.information(self, "提示", "请先在生成分享包页把卡片加入分享队列。")
+    if not _ensure_share_reconcile_global_index(self, sources):
         return
-    card_games: dict[str, str] = {}
-    invalid: list[str] = []
-    for card in cards:
-        try:
-            card_path = Path(card)
-            game = _game_from_card(self, card)
-            card_games[str(card_path)] = game
-            card_games[str(card_path.resolve(strict=False)).lower()] = game
-        except Exception as exc:
-            invalid.append(f"{Path(card).name}：{exc}")
-    if invalid:
-        QMessageBox.warning(self, "队列中存在无效卡片", "\n".join(invalid[:12]))
-        return
-    kk_mods, repo = _paths_for_game(self, "kk")
-    kks_mods, _repo2 = _paths_for_game(self, "kks")
-    include_installed = _checkbox_checked(self, "koi_share_include_installed", True)
-    include_repo = _checkbox_checked(self, "koi_share_include_repo", True)
-    strategy = self.koi_reconcile_strategy_combo.currentData()
-    g_pack_json = _g_pack_baseline_json_path(self) if strategy == "peer_g_pack" else ""
-    progress = QProgressDialog("正在对账...", "取消", 0, len(cards), self)
-    progress.setWindowTitle("离线对账")
+    identity = _save_reconcile_identity_from_ui(self)
+    holder = {
+        "holder_id": identity.get("holder_id"),
+        "display_name": identity.get("display_name"),
+    }
+    library = {
+        "library_id": identity.get("library_id"),
+        "display_name": identity.get("library_name"),
+    }
+    progress = QProgressDialog("正在读取全局 Mod 索引并分析账本...", "取消", 0, 0, self)
+    progress.setWindowTitle("Mod 群账本")
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
@@ -1343,29 +1396,37 @@ def run_reconcile_analysis(self) -> None:
     fix_progress_dialog_width(progress)
     progress.show()
 
-    def callback(current: int, total: int, message: str) -> bool:
-        progress.setMaximum(max(total, 1))
-        progress.setValue(min(max(current, 0), max(total, 1)))
+    def scan_callback(message: str) -> bool:
         progress.setLabelText(message)
         QApplication.processEvents()
         return not progress.wasCanceled()
 
     try:
         peer_path = paths[0] if paths else path_text
-        result = analyze_reconcile(
-            cards=cards,
-            peer_index_path=peer_path,
-            card_games=card_games,
-            game_mods_paths={"kk": kk_mods, "kks": kks_mods},
-            repository_path=repo,
-            include_installed=include_installed,
-            include_repository=include_repo,
-            guid_baseline_path=g_pack_json,
-            scope=scope,
-            progress_callback=callback,
+        ledger = getattr(self, "koi_reconcile_peer_ledger", None)
+        if not isinstance(ledger, Mapping):
+            ledger = merge_reconcile_documents(paths or [peer_path])
+            self.koi_reconcile_peer_ledger = ledger
+        local_index = build_peer_index(
+            mod_roots=roots,
+            mod_sources=sources,
+            holder=holder,
+            library=library,
+            progress_callback=scan_callback,
         )
-        self.koi_share_reconcile_result = result
-        text = reconcile_result_text(result)
+        progress.setLabelText("正在刷新我的持有记录到当前账本...")
+        QApplication.processEvents()
+        if not isinstance(ledger, dict):
+            ledger = dict(ledger)
+        _add_index_to_ledger(ledger, local_index, "本机当前全局 Mod 索引")
+        ledger["updated_at"] = _now_iso()
+        self.koi_reconcile_peer_ledger = ledger
+        refresh_package_combo = getattr(self, "refresh_share_package_reconcile_owner_combo", None)
+        if callable(refresh_package_combo):
+            refresh_package_combo()
+        text = compare_mod_ledger_text(local_index, ledger)
+        text = "已刷新我的持有记录到当前工作账本；导出账本会包含这次本机快照。\n\n" + text
+        self.koi_share_reconcile_result = None
         self.koi_reconcile_report.setPlainText(text)
         if hasattr(self, "log"):
             self.log(f"[分享整理导入] {text}")
@@ -1386,86 +1447,6 @@ def export_reconcile_report(self) -> None:
         return
     Path(target).write_text(text, encoding="utf-8")
     QMessageBox.information(self, "完成", f"对账报告已导出：\n{target}")
-
-
-def create_missing_share_package(self) -> None:
-    result = getattr(self, "koi_share_reconcile_result", None)
-    if result is None:
-        QMessageBox.information(self, "提示", "请先完成离线对账。")
-        return
-    include_guids = set(result.missing_pack_guids)
-    if not include_guids:
-        QMessageBox.information(self, "提示", "没有“对方缺失且我本地可补”的 Mod。")
-        return
-    cards = _reconcile_queue_paths(self)
-    if not cards:
-        QMessageBox.information(self, "提示", "分享队列为空。")
-        return
-    card_games, card_metadata, invalid = _card_games_and_metadata(self, cards)
-    if invalid:
-        QMessageBox.warning(self, "队列中存在无效卡片", "\n".join(invalid[:12]))
-        return
-    kk_mods, repo = _paths_for_game(self, "kk")
-    kks_mods, _repo2 = _paths_for_game(self, "kks")
-    include_installed = _checkbox_checked(self, "koi_share_include_installed", True)
-    include_repo = _checkbox_checked(self, "koi_share_include_repo", True)
-    exclude_g_pack = bool(self.koi_reconcile_pack_exclude_g_pack.isChecked())
-    g_pack_json = _g_pack_baseline_json_path(self) if exclude_g_pack else ""
-    folder_only = _share_folder_only(self)
-    package_layout = _share_package_layout(self)
-    default_name = Path(cards[0]).with_name(f"OnionProtocol_对方缺失分享包_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip")
-    if folder_only:
-        target = QFileDialog.getExistingDirectory(self, "选择缺失分享包输出文件夹", str(default_name.with_suffix("")))
-        if target:
-            reason = _folder_only_block_reason(self, cards, target)
-            if reason:
-                QMessageBox.warning(self, "仅分类不可用", reason)
-                return
-    else:
-        target, _ = QFileDialog.getSaveFileName(self, "保存对方缺失分享包", str(default_name), "Zip 压缩包 (*.zip);;所有文件 (*.*)")
-    if not target:
-        return
-    progress = QProgressDialog("正在生成缺失分享包...", "取消", 0, max(len(cards), 1) + 2, self)
-    progress.setWindowTitle("生成缺失分享包")
-    progress.setWindowModality(Qt.WindowModality.WindowModal)
-    progress.setMinimumDuration(0)
-    progress.setAutoClose(False)
-    progress.setAutoReset(False)
-    fix_progress_dialog_width(progress)
-    progress.show()
-
-    def callback(current: int, total: int, message: str) -> bool:
-        progress.setMaximum(max(total, 1))
-        progress.setValue(min(max(current, 0), max(total, 1)))
-        progress.setLabelText(message or "正在生成缺失分享包...")
-        QApplication.processEvents()
-        return not progress.wasCanceled()
-
-    try:
-        package = build_multi_card_share_package(
-            cards,
-            target,
-            {"kk": kk_mods, "kks": kks_mods},
-            repo,
-            card_games=card_games,
-            include_installed=include_installed,
-            include_repository=include_repo,
-            exclude_guid_baseline=exclude_g_pack,
-            guid_baseline_path=g_pack_json,
-            package_layout=package_layout,
-            output_as_folder=folder_only,
-            card_metadata=card_metadata,
-            include_only_guids=include_guids,
-            progress_callback=callback,
-        )
-        self.koi_share_last_output = package.package_path
-        QMessageBox.information(self, "完成", f"缺失分享包已生成：\n{package.package_path}")
-        if hasattr(self, "log"):
-            self.log(f"[分享整理导入] 已生成对方缺失分享包：{package.package_path} | zipmod {len(package.included_mods)} 个")
-    except Exception as exc:
-        QMessageBox.warning(self, "生成失败", str(exc))
-    finally:
-        progress.close()
 
 
 def _reconcile_queue_paths(self) -> list[str]:
