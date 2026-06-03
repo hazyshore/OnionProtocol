@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
+import shutil
+import sqlite3
+import tempfile
 import uuid
-from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
@@ -28,63 +29,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.koi_tools import (
-    analyze_card_mod_dependencies,
-    build_multi_card_share_package,
-    load_global_zipmod_scan,
-    load_global_zipmod_status,
-)
-from core.koi_loader.g_pack_baseline import is_builtin_guid_baseline_path, load_guid_baseline
+from core.koi_tools import load_global_zipmod_scan, load_global_zipmod_status
 from core.koi_loader.zipmod_reader import iter_zipmod_files, read_zipmod_manifest
 from ui.dialogs import fix_progress_dialog_width
-from ui.pages.koi_share_options import (
-    _checkbox_checked,
-    _detect_card_info,
-    _folder_only_block_reason,
-    _g_pack_baseline_display_text,
-    _g_pack_baseline_json_path,
-    _game_from_card,
-    _paths_for_game,
-    _share_export_gender_for_card,
-    _share_folder_only,
-    _share_package_layout,
-)
 
 
-PEER_INDEX_SCHEMA = "onion.peer_index.v1"
 PEER_INDEX_SCHEMA_V2 = "onion.peer_index.v2"
-MOD_LEDGER_SCHEMA = "onion.mod_ledger.v1"
 RECONCILE_IDENTITY_CONFIG_KEY = "share_reconcile_identity"
 DEFAULT_RECONCILE_LIBRARY_NAME = "本机 Mod 持有记录"
-
-
-@dataclass
-class ReconcileRow:
-    card: str
-    guid: str
-    status: str
-    local_status: str = ""
-    source_path: str = ""
-    name: str = ""
-    version: str = ""
-    note: str = ""
-
-
-@dataclass
-class ReconcileResult:
-    peer_index_path: str
-    peer_summary: str
-    cards: list[str] = field(default_factory=list)
-    owned: list[ReconcileRow] = field(default_factory=list)
-    missing_local_available: list[ReconcileRow] = field(default_factory=list)
-    missing_local_missing: list[ReconcileRow] = field(default_factory=list)
-    baseline_risk: list[ReconcileRow] = field(default_factory=list)
-    version_mismatch: list[ReconcileRow] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
-
-    @property
-    def missing_pack_guids(self) -> set[str]:
-        return {row.guid for row in self.missing_local_available if row.guid}
+OPLEDGER_SCHEMA = "onion.mod_ledger.sqlite.v1"
+OPLEDGER_EXT = ".opledger"
 
 
 def _normalize_guid(value: object) -> str:
@@ -356,273 +310,363 @@ def build_peer_index(
     }
 
 
-def save_peer_index(index: Mapping[str, object], output_path: str | Path) -> None:
-    Path(output_path).write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def load_peer_index(path: str | Path) -> dict[str, object]:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError("索引文件格式无效。")
-    if str(data.get("schema") or "") not in {PEER_INDEX_SCHEMA, PEER_INDEX_SCHEMA_V2, MOD_LEDGER_SCHEMA}:
-        raise ValueError("这不是 OnionProtocol 离线对账索引或 Mod 群账本。")
-    return data
-
-
-def peer_index_summary(index: Mapping[str, object]) -> str:
-    if str(index.get("schema") or "") == MOD_LEDGER_SCHEMA:
-        return mod_ledger_summary(index)
-    mods = index.get("mods") or []
-    errors = index.get("errors") or []
-    holder, library, _owner_key = _identity_from_index(index)
-    return (
-        f"持有人：{holder.get('display_name') or '-'}（{_short_reconcile_id(holder.get('holder_id'))}）\n"
-        f"仓库：{library.get('display_name') or '-'}（{_short_reconcile_id(library.get('library_id'))}）\n"
-        f"生成时间：{index.get('created_at') or '-'}\n"
-        f"快照：{_short_reconcile_id(index.get('snapshot_id'))}\n"
-        f"Mod：{len(mods)} 个\n"
-        f"索引异常：{len(errors)} 条"
-    )
-
-
-def _ledger_mods(index: Mapping[str, object]) -> Mapping[str, object]:
-    mods = index.get("mods") or {}
-    return mods if isinstance(mods, Mapping) else {}
-
-
-def _mod_display_identity(item: Mapping[str, object]) -> dict[str, object]:
-    return {
-        "guid": _normalize_guid(item.get("guid")),
-        "file_name": str(item.get("file_name") or ""),
-        "name": str(item.get("name") or item.get("file_name") or item.get("guid") or ""),
-        "version": str(item.get("version") or ""),
-        "author": str(item.get("author") or ""),
-        "game": str(item.get("game") or ""),
-        "aliases": [_normalize_guid(alias) for alias in item.get("aliases") or [] if _normalize_guid(alias)],
-    }
-
-
 def _identity_id_set(identity: Mapping[str, object], id_key: str, aliases_key: str) -> set[str]:
     ids = set(_string_list(identity.get(id_key)))
     ids.update(_string_list(identity.get(aliases_key)))
     return {item for item in ids if item}
 
 
-def _same_reconcile_identity(record: Mapping[str, object], holder_ids: set[str], library_ids: set[str]) -> bool:
-    record_holder_ids = set(_string_list(record.get("holder_id")))
-    record_holder_ids.update(_string_list(record.get("legacy_holder_ids")))
-    record_library_ids = set(_string_list(record.get("library_id")))
-    record_library_ids.update(_string_list(record.get("legacy_library_ids")))
-    return bool(record_holder_ids & holder_ids) and bool(record_library_ids & library_ids)
+def _connect_opledger(path: str | Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(path))
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
-def _add_index_to_ledger(ledger: dict[str, object], index: Mapping[str, object], source_path: str | Path = "") -> None:
-    holder, library, owner_key = _identity_from_index(index, source_path)
+def _init_opledger(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        CREATE TABLE IF NOT EXISTS meta(
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
+        CREATE TABLE IF NOT EXISTS holders(
+            holder_id TEXT PRIMARY KEY,
+            display_name TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS holder_aliases(
+            holder_id TEXT NOT NULL,
+            alias_id TEXT NOT NULL,
+            PRIMARY KEY(holder_id, alias_id)
+        );
+        CREATE TABLE IF NOT EXISTS libraries(
+            library_id TEXT PRIMARY KEY,
+            holder_id TEXT NOT NULL,
+            display_name TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_aliases(
+            library_id TEXT NOT NULL,
+            alias_id TEXT NOT NULL,
+            PRIMARY KEY(library_id, alias_id)
+        );
+        CREATE TABLE IF NOT EXISTS mods(
+            guid TEXT PRIMARY KEY,
+            file_name TEXT,
+            name TEXT,
+            version TEXT,
+            author TEXT,
+            game TEXT
+        );
+        CREATE TABLE IF NOT EXISTS mod_aliases(
+            guid TEXT NOT NULL,
+            alias_guid TEXT NOT NULL,
+            PRIMARY KEY(guid, alias_guid)
+        );
+        CREATE TABLE IF NOT EXISTS ownership(
+            guid TEXT NOT NULL,
+            holder_id TEXT NOT NULL,
+            library_id TEXT NOT NULL,
+            relative_path TEXT,
+            file_name TEXT,
+            PRIMARY KEY(guid, holder_id, library_id)
+        );
+        CREATE TABLE IF NOT EXISTS snapshots(
+            snapshot_id TEXT PRIMARY KEY,
+            created_at TEXT NOT NULL,
+            source_path TEXT,
+            holder_id TEXT NOT NULL,
+            library_id TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS errors(
+            message TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ownership_owner ON ownership(holder_id, library_id);
+        CREATE INDEX IF NOT EXISTS idx_ownership_guid ON ownership(guid);
+        CREATE INDEX IF NOT EXISTS idx_holder_alias ON holder_aliases(alias_id);
+        CREATE INDEX IF NOT EXISTS idx_library_alias ON library_aliases(alias_id);
+        CREATE INDEX IF NOT EXISTS idx_mod_alias ON mod_aliases(alias_guid);
+        """
+    )
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES('schema', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (OPLEDGER_SCHEMA,),
+    )
+    now = _now_iso()
+    conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('created_at', ?)", (now,))
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES('updated_at', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (now,),
+    )
+    conn.commit()
+
+
+def _validate_opledger(path: str | Path) -> None:
+    if not Path(path).is_file():
+        raise ValueError("账本文件不存在。")
+    try:
+        with _connect_opledger(path) as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
+    except sqlite3.DatabaseError as exc:
+        raise ValueError("这不是可读取的 OnionProtocol Mod 账本。") from exc
+    if not row or str(row["value"] or "") != OPLEDGER_SCHEMA:
+        raise ValueError("这不是 OnionProtocol SQLite Mod 账本。")
+
+
+def _new_temp_opledger_path() -> str:
+    handle = tempfile.NamedTemporaryFile(prefix="onion_mod_ledger_", suffix=OPLEDGER_EXT, delete=False)
+    path = handle.name
+    handle.close()
+    with _connect_opledger(path) as conn:
+        _init_opledger(conn)
+    return path
+
+
+def _resolved_holder_ids(conn: sqlite3.Connection, holder_ids: set[str]) -> set[str]:
+    out = set(holder_ids)
+    if not holder_ids:
+        return out
+    values = sorted(holder_ids)
+    placeholders = ",".join("?" for _ in values)
+    for row in conn.execute(f"SELECT holder_id FROM holder_aliases WHERE alias_id IN ({placeholders})", values):
+        out.add(str(row["holder_id"]))
+    return out
+
+
+def _resolved_library_ids(conn: sqlite3.Connection, library_ids: set[str]) -> set[str]:
+    out = set(library_ids)
+    if not library_ids:
+        return out
+    values = sorted(library_ids)
+    placeholders = ",".join("?" for _ in values)
+    for row in conn.execute(f"SELECT library_id FROM library_aliases WHERE alias_id IN ({placeholders})", values):
+        out.add(str(row["library_id"]))
+    return out
+
+
+def _add_index_to_opledger(conn: sqlite3.Connection, index: Mapping[str, object], source_path: str | Path = "") -> None:
+    _init_opledger(conn)
+    holder, library, _owner_key = _identity_from_index(index, source_path)
+    holder_id = str(holder["holder_id"])
+    library_id = str(library["library_id"])
     holder_ids = _identity_id_set(holder, "holder_id", "legacy_holder_ids")
     library_ids = _identity_id_set(library, "library_id", "legacy_library_ids")
-    holders = ledger.setdefault("holders", {})
-    libraries = ledger.setdefault("libraries", {})
-    snapshots = ledger.setdefault("snapshots", [])
-    mods = ledger.setdefault("mods", {})
-    snapshot_created_at = str(index.get("created_at") or "")
+    resolved_holders = _resolved_holder_ids(conn, holder_ids)
+    resolved_libraries = _resolved_library_ids(conn, library_ids)
+    if holder_id:
+        resolved_holders.add(holder_id)
+    if library_id:
+        resolved_libraries.add(library_id)
+    snapshot_created_at = str(index.get("created_at") or _now_iso())
     snapshot_id = str(index.get("snapshot_id") or _new_reconcile_id("idx"))
-    if isinstance(holders, dict):
-        for key, item in list(holders.items()):
-            item_ids = set(_string_list(key))
-            if isinstance(item, Mapping):
-                item_ids.update(_string_list(item.get("holder_id")))
-                item_ids.update(_string_list(item.get("legacy_holder_ids")))
-            if item_ids & holder_ids and str(key) != holder["holder_id"]:
-                holders.pop(key, None)
-        holders[holder["holder_id"]] = holder
-    if isinstance(libraries, dict):
-        for key, item in list(libraries.items()):
-            item_ids = set(_string_list(key))
-            if isinstance(item, Mapping):
-                item_ids.update(_string_list(item.get("library_id")))
-                item_ids.update(_string_list(item.get("legacy_library_ids")))
-            if item_ids & library_ids and str(key) != library["library_id"]:
-                libraries.pop(key, None)
-        libraries[library["library_id"]] = {
-            **library,
-            "holder_id": holder["holder_id"],
-        }
-    if isinstance(snapshots, list):
-        existing = [
-            item for item in snapshots
-            if isinstance(item, Mapping)
-            and _same_reconcile_identity(item, holder_ids, library_ids)
-        ]
-        latest_existing = max((_timestamp_value(item.get("created_at")) for item in existing), default=0.0)
+    if resolved_holders and resolved_libraries:
+        holder_values = sorted(resolved_holders)
+        library_values = sorted(resolved_libraries)
+        holder_placeholders = ",".join("?" for _ in holder_values)
+        library_placeholders = ",".join("?" for _ in library_values)
+        existing = conn.execute(
+            f"SELECT created_at FROM snapshots WHERE holder_id IN ({holder_placeholders}) "
+            f"AND library_id IN ({library_placeholders})",
+            holder_values + library_values,
+        ).fetchall()
+        latest_existing = max((_timestamp_value(row["created_at"]) for row in existing), default=0.0)
         incoming_time = _timestamp_value(snapshot_created_at)
         if latest_existing and incoming_time < latest_existing:
             return
-        snapshots[:] = [
-            item for item in snapshots
-            if not (
-                isinstance(item, Mapping)
-                and _same_reconcile_identity(item, holder_ids, library_ids)
-            )
-        ]
-        if isinstance(mods, dict):
-            empty_guids: list[str] = []
-            for guid, mod in list(mods.items()):
-                if not isinstance(mod, dict):
-                    continue
-                owners = mod.get("owners") or []
-                if isinstance(owners, list):
-                    mod["owners"] = [
-                        owner for owner in owners
-                        if not (
-                            isinstance(owner, Mapping)
-                            and (
-                                str(owner.get("owner_key") or "") == owner_key
-                                or _same_reconcile_identity(owner, holder_ids, library_ids)
-                            )
-                        )
-                    ]
-                    if not mod["owners"]:
-                        empty_guids.append(str(guid))
-            for guid in empty_guids:
-                mods.pop(guid, None)
-        snapshots.append({
-            "snapshot_id": snapshot_id,
-            "created_at": snapshot_created_at,
-            "source_path": str(source_path or ""),
-            "holder_id": holder["holder_id"],
-            "library_id": library["library_id"],
-            "legacy_holder_ids": list(holder.get("legacy_holder_ids") or []),
-            "legacy_library_ids": list(library.get("legacy_library_ids") or []),
-        })
-    if not isinstance(mods, dict):
-        return
+        conn.execute(
+            f"DELETE FROM ownership WHERE holder_id IN ({holder_placeholders}) "
+            f"AND library_id IN ({library_placeholders})",
+            holder_values + library_values,
+        )
+        conn.execute(
+            f"DELETE FROM snapshots WHERE holder_id IN ({holder_placeholders}) "
+            f"AND library_id IN ({library_placeholders})",
+            holder_values + library_values,
+        )
+    conn.execute(
+        "INSERT INTO holders(holder_id, display_name) VALUES(?, ?) "
+        "ON CONFLICT(holder_id) DO UPDATE SET display_name=excluded.display_name",
+        (holder_id, str(holder.get("display_name") or holder_id)),
+    )
+    conn.execute(
+        "INSERT INTO libraries(library_id, holder_id, display_name) VALUES(?, ?, ?) "
+        "ON CONFLICT(library_id) DO UPDATE SET holder_id=excluded.holder_id, display_name=excluded.display_name",
+        (library_id, holder_id, str(library.get("display_name") or DEFAULT_RECONCILE_LIBRARY_NAME)),
+    )
+    conn.execute("DELETE FROM holder_aliases WHERE holder_id=?", (holder_id,))
+    for alias in _string_list(holder.get("legacy_holder_ids")):
+        conn.execute("INSERT OR IGNORE INTO holder_aliases(holder_id, alias_id) VALUES(?, ?)", (holder_id, alias))
+    conn.execute("DELETE FROM library_aliases WHERE library_id=?", (library_id,))
+    for alias in _string_list(library.get("legacy_library_ids")):
+        conn.execute("INSERT OR IGNORE INTO library_aliases(library_id, alias_id) VALUES(?, ?)", (library_id, alias))
+    conn.execute(
+        "INSERT OR REPLACE INTO snapshots(snapshot_id, created_at, source_path, holder_id, library_id) VALUES(?, ?, ?, ?, ?)",
+        (snapshot_id, snapshot_created_at, str(source_path or ""), holder_id, library_id),
+    )
     for item in index.get("mods") or []:
         if not isinstance(item, Mapping):
             continue
         guid = _normalize_guid(item.get("guid"))
         if not guid:
             continue
-        entry = mods.setdefault(guid, _mod_display_identity(item))
-        if not isinstance(entry, dict):
-            continue
-        aliases = set(entry.get("aliases") or [])
-        aliases.update(_normalize_guid(alias) for alias in item.get("aliases") or [] if _normalize_guid(alias))
-        entry["aliases"] = sorted(aliases)
-        owners = entry.setdefault("owners", [])
-        if not isinstance(owners, list):
-            entry["owners"] = owners = []
-        if not any(str(owner.get("owner_key") or "") == owner_key for owner in owners if isinstance(owner, Mapping)):
-            owners.append({
-                "owner_key": owner_key,
-                "holder_id": holder["holder_id"],
-                "holder_name": holder["display_name"],
-                "legacy_holder_ids": list(holder.get("legacy_holder_ids") or []),
-                "library_id": library["library_id"],
-                "library_name": library["display_name"],
-                "legacy_library_ids": list(library.get("legacy_library_ids") or []),
-                "relative_path": str(item.get("relative_path") or item.get("file_name") or ""),
-                "file_name": str(item.get("file_name") or ""),
-            })
+        file_name = str(item.get("file_name") or "")
+        name = str(item.get("name") or file_name or guid)
+        version = str(item.get("version") or "")
+        author = str(item.get("author") or "")
+        game = str(item.get("game") or "")
+        conn.execute(
+            """
+            INSERT INTO mods(guid, file_name, name, version, author, game) VALUES(?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guid) DO UPDATE SET
+                file_name=CASE WHEN excluded.file_name!='' THEN excluded.file_name ELSE mods.file_name END,
+                name=CASE WHEN excluded.name!='' THEN excluded.name ELSE mods.name END,
+                version=CASE WHEN excluded.version!='' THEN excluded.version ELSE mods.version END,
+                author=CASE WHEN excluded.author!='' THEN excluded.author ELSE mods.author END,
+                game=CASE WHEN excluded.game!='' THEN excluded.game ELSE mods.game END
+            """,
+            (guid, file_name, name, version, author, game),
+        )
+        for alias in _string_list(item.get("aliases")):
+            if alias and alias != guid:
+                conn.execute("INSERT OR IGNORE INTO mod_aliases(guid, alias_guid) VALUES(?, ?)", (guid, alias))
+        conn.execute(
+            "INSERT OR REPLACE INTO ownership(guid, holder_id, library_id, relative_path, file_name) VALUES(?, ?, ?, ?, ?)",
+            (guid, holder_id, library_id, str(item.get("relative_path") or file_name), file_name),
+        )
+    conn.execute("DELETE FROM mods WHERE guid NOT IN (SELECT DISTINCT guid FROM ownership)")
+    conn.execute("DELETE FROM libraries WHERE library_id NOT IN (SELECT DISTINCT library_id FROM ownership UNION SELECT DISTINCT library_id FROM snapshots)")
+    conn.execute("DELETE FROM holders WHERE holder_id NOT IN (SELECT DISTINCT holder_id FROM libraries UNION SELECT DISTINCT holder_id FROM snapshots)")
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES('updated_at', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (_now_iso(),),
+    )
+    conn.commit()
 
 
-def merge_reconcile_documents(paths: Iterable[str | Path]) -> dict[str, object]:
-    now = _now_iso()
-    ledger: dict[str, object] = {
-        "schema": MOD_LEDGER_SCHEMA,
-        "created_at": now,
-        "updated_at": now,
-        "holders": {},
-        "libraries": {},
-        "snapshots": [],
-        "mods": {},
+def _index_from_opledger_owner(conn: sqlite3.Connection, holder_id: str, library_id: str, created_at: str = "", snapshot_id: str = "") -> dict[str, object]:
+    holder_row = conn.execute("SELECT holder_id, display_name FROM holders WHERE holder_id=?", (holder_id,)).fetchone()
+    library_row = conn.execute("SELECT library_id, holder_id, display_name FROM libraries WHERE library_id=?", (library_id,)).fetchone()
+    holder_aliases = [row["alias_id"] for row in conn.execute("SELECT alias_id FROM holder_aliases WHERE holder_id=?", (holder_id,))]
+    library_aliases = [row["alias_id"] for row in conn.execute("SELECT alias_id FROM library_aliases WHERE library_id=?", (library_id,))]
+    mods: list[dict[str, object]] = []
+    for row in conn.execute(
+        """
+        SELECT m.guid, m.file_name AS mod_file_name, m.name, m.version, m.author, m.game,
+               o.relative_path, o.file_name AS owner_file_name
+        FROM ownership o
+        JOIN mods m ON m.guid=o.guid
+        WHERE o.holder_id=? AND o.library_id=?
+        """,
+        (holder_id, library_id),
+    ):
+        aliases = [alias["alias_guid"] for alias in conn.execute("SELECT alias_guid FROM mod_aliases WHERE guid=?", (row["guid"],))]
+        mods.append({
+            "guid": str(row["guid"] or ""),
+            "aliases": aliases,
+            "file_name": str(row["owner_file_name"] or row["mod_file_name"] or ""),
+            "name": str(row["name"] or row["mod_file_name"] or row["guid"] or ""),
+            "version": str(row["version"] or ""),
+            "author": str(row["author"] or ""),
+            "game": str(row["game"] or ""),
+            "relative_path": str(row["relative_path"] or row["owner_file_name"] or ""),
+        })
+    return {
+        "schema": PEER_INDEX_SCHEMA_V2,
+        "snapshot_id": snapshot_id or _new_reconcile_id("idx"),
+        "created_at": created_at or _now_iso(),
+        "holder": {
+            "holder_id": holder_id,
+            "display_name": str(holder_row["display_name"] if holder_row else holder_id),
+            "legacy_holder_ids": holder_aliases,
+        },
+        "library": {
+            "library_id": library_id,
+            "display_name": str(library_row["display_name"] if library_row else DEFAULT_RECONCILE_LIBRARY_NAME),
+            "legacy_library_ids": library_aliases,
+        },
+        "mods": mods,
         "errors": [],
     }
-    errors = ledger["errors"]
-    for path in paths:
-        try:
-            data = load_peer_index(path)
-            schema = str(data.get("schema") or "")
-            if schema == MOD_LEDGER_SCHEMA:
-                created_at = str(data.get("created_at") or "").strip()
-                if created_at:
-                    current_created = str(ledger.get("created_at") or "")
-                    if not current_created or _timestamp_value(created_at) < _timestamp_value(current_created):
-                        ledger["created_at"] = created_at
-                for snapshot in data.get("snapshots") or []:
-                    if isinstance(snapshot, Mapping):
-                        holder_id = str(snapshot.get("holder_id") or "")
-                        library_id = str(snapshot.get("library_id") or "")
-                        holder = (data.get("holders") or {}).get(holder_id, {}) if isinstance(data.get("holders"), Mapping) else {}
-                        library = (data.get("libraries") or {}).get(library_id, {}) if isinstance(data.get("libraries"), Mapping) else {}
-                        pseudo = {
-                            "schema": PEER_INDEX_SCHEMA_V2,
-                            "snapshot_id": snapshot.get("snapshot_id"),
-                            "created_at": snapshot.get("created_at"),
-                            "holder": holder,
-                            "library": library,
-                            "mods": [],
-                        }
-                        for guid, mod in _ledger_mods(data).items():
-                            if not isinstance(mod, Mapping):
-                                continue
-                            owners = mod.get("owners") or []
-                            if any(
-                                isinstance(owner, Mapping)
-                                and str(owner.get("holder_id") or "") == holder_id
-                                and str(owner.get("library_id") or "") == library_id
-                                for owner in owners
-                            ):
-                                pseudo["mods"].append({**dict(mod), "guid": str(guid)})
-                        _add_index_to_ledger(ledger, pseudo, snapshot.get("source_path") or path)
-            else:
-                _add_index_to_ledger(ledger, data, path)
-        except Exception as exc:
-            if isinstance(errors, list):
-                errors.append(f"{path} | {exc}")
-    ledger["updated_at"] = now
-    return ledger
 
 
-def mod_ledger_summary(ledger: Mapping[str, object]) -> str:
-    holders = ledger.get("holders") or {}
-    libraries = ledger.get("libraries") or {}
-    snapshots = ledger.get("snapshots") or []
-    mods = _ledger_mods(ledger)
-    errors = ledger.get("errors") or []
+def merge_opledger_documents(paths: Iterable[str | Path]) -> str:
+    target = _new_temp_opledger_path()
+    with _connect_opledger(target) as dst:
+        _init_opledger(dst)
+        for path in paths:
+            _validate_opledger(path)
+            with _connect_opledger(path) as src:
+                snapshots = src.execute(
+                    "SELECT snapshot_id, created_at, source_path, holder_id, library_id FROM snapshots ORDER BY created_at"
+                ).fetchall()
+                if not snapshots:
+                    snapshots = src.execute(
+                        "SELECT '' AS snapshot_id, '' AS created_at, '' AS source_path, holder_id, library_id FROM ownership GROUP BY holder_id, library_id"
+                    ).fetchall()
+                for snapshot in snapshots:
+                    index = _index_from_opledger_owner(
+                        src,
+                        str(snapshot["holder_id"] or ""),
+                        str(snapshot["library_id"] or ""),
+                        str(snapshot["created_at"] or ""),
+                        str(snapshot["snapshot_id"] or ""),
+                    )
+                    _add_index_to_opledger(dst, index, snapshot["source_path"] or path)
+                for row in src.execute("SELECT message FROM errors"):
+                    dst.execute("INSERT INTO errors(message) VALUES(?)", (str(row["message"] or ""),))
+                dst.commit()
+    return target
+
+
+def copy_opledger(source: str | Path, target: str | Path) -> None:
+    target_path = Path(target)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    with _connect_opledger(source) as conn:
+        conn.execute("PRAGMA wal_checkpoint(FULL)")
+    shutil.copy2(source, target_path)
+
+
+def _ledger_meta(conn: sqlite3.Connection, key: str) -> str:
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return str(row["value"] or "") if row else ""
+
+
+def mod_ledger_summary(ledger: object) -> str:
+    if not ledger:
+        return "Mod 账本\n尚未导入账本。"
+    with _connect_opledger(str(ledger)) as conn:
+        _validate_opledger(str(ledger))
+        holder_count = int(conn.execute("SELECT COUNT(*) AS c FROM holders").fetchone()["c"])
+        library_count = int(conn.execute("SELECT COUNT(*) AS c FROM libraries").fetchone()["c"])
+        snapshot_count = int(conn.execute("SELECT COUNT(*) AS c FROM snapshots").fetchone()["c"])
+        mod_count = int(conn.execute("SELECT COUNT(*) AS c FROM mods").fetchone()["c"])
+        error_count = int(conn.execute("SELECT COUNT(*) AS c FROM errors").fetchone()["c"])
+        holders = conn.execute("SELECT holder_id, display_name FROM holders ORDER BY display_name LIMIT 20").fetchall()
+        created_at = _ledger_meta(conn, "created_at")
+        updated_at = _ledger_meta(conn, "updated_at")
     lines = [
-        "Mod 群账本",
-        f"生成时间：{ledger.get('created_at') or '-'}",
-        f"更新时间：{ledger.get('updated_at') or '-'}",
-        f"持有人：{len(holders) if isinstance(holders, Mapping) else 0} 个",
-        f"仓库：{len(libraries) if isinstance(libraries, Mapping) else 0} 个",
-        f"快照：{len(snapshots) if isinstance(snapshots, list) else 0} 份",
-        f"唯一 Mod：{len(mods)} 个",
-        f"导入异常：{len(errors) if isinstance(errors, list) else 0} 条",
+        "Mod 账本",
+        f"生成时间：{created_at or '-'}",
+        f"更新时间：{updated_at or '-'}",
+        f"持有人：{holder_count} 个",
+        f"仓库：{library_count} 个",
+        f"快照：{snapshot_count} 份",
+        f"唯一 Mod：{mod_count} 个",
+        f"导入异常：{error_count} 条",
     ]
-    if isinstance(holders, Mapping) and holders:
+    if holders:
         lines.append("")
         lines.append("持有人列表：")
-        for holder in list(holders.values())[:20]:
-            if not isinstance(holder, Mapping):
-                continue
-            lines.append(f"- {holder.get('display_name') or '-'}（{_short_reconcile_id(holder.get('holder_id'))}）")
+        for holder in holders:
+            lines.append(f"- {holder['display_name'] or '-'}（{_short_reconcile_id(holder['holder_id'])}）")
     return "\n".join(lines)
 
 
 def _peer_guid_map(index: Mapping[str, object]) -> dict[str, dict[str, object]]:
     out: dict[str, dict[str, object]] = {}
-    if str(index.get("schema") or "") == MOD_LEDGER_SCHEMA:
-        for guid, item in _ledger_mods(index).items():
-            if not isinstance(item, Mapping):
-                continue
-            key = _normalize_guid(guid or item.get("guid"))
-            if key:
-                out.setdefault(key, dict(item))
-            for alias in item.get("aliases") or []:
-                alias_key = _normalize_guid(alias)
-                if alias_key:
-                    out.setdefault(alias_key, dict(item))
-        return out
     for item in index.get("mods") or []:
         if not isinstance(item, Mapping):
             continue
@@ -632,166 +676,8 @@ def _peer_guid_map(index: Mapping[str, object]) -> dict[str, dict[str, object]]:
         for alias in item.get("aliases") or []:
             alias_key = _normalize_guid(alias)
             if alias_key:
-                out.setdefault(alias_key, dict(item))
+                    out.setdefault(alias_key, dict(item))
     return out
-
-
-def _local_mod_for_guid(report, guid: str):
-    resolution = report.resolution_for(guid)
-    if resolution is not None and getattr(resolution, "path", ""):
-        return {
-            "status": getattr(resolution, "status", ""),
-            "path": getattr(resolution, "path", ""),
-            "name": getattr(resolution, "mod_name", ""),
-            "version": "",
-        }
-    for index in (getattr(report, "game_index", {}) or {}, getattr(report, "repo_index", {}) or {}):
-        item = index.get(_normalize_guid(guid))
-        if item is not None:
-            return {
-                "status": "installed",
-                "path": getattr(item, "path", ""),
-                "name": getattr(item, "name", ""),
-                "version": getattr(item, "version", ""),
-            }
-    return None
-
-
-def analyze_reconcile(
-    *,
-    cards: Iterable[str | Path],
-    peer_index_path: str | Path,
-    card_games: Mapping[str, str],
-    game_mods_paths: Mapping[str, str],
-    repository_path: str,
-    include_installed: bool,
-    include_repository: bool,
-    guid_baseline_path: str = "",
-    scope: str = "cards_mods",
-    progress_callback: Callable[[int, int, str], bool] | None = None,
-) -> ReconcileResult:
-    peer_index = load_peer_index(peer_index_path)
-    peer_guids = _peer_guid_map(peer_index)
-    baseline = load_guid_baseline(guid_baseline_path) if guid_baseline_path else None
-    card_list = [Path(path) for path in cards if Path(path).is_file()]
-    result = ReconcileResult(
-        peer_index_path=str(peer_index_path),
-        peer_summary=peer_index_summary(peer_index),
-        cards=[str(path) for path in card_list],
-    )
-    scope = str(scope or "cards_mods")
-    total = max(len(card_list), 1)
-    for index, card in enumerate(card_list, 1):
-        if progress_callback is not None:
-            if progress_callback(index - 1, total, f"正在对账：{index}/{len(card_list)}\n{card.name}") is False:
-                raise RuntimeError("用户取消对账。")
-        key = str(card.resolve(strict=False)).lower()
-        game = str(card_games.get(str(card), card_games.get(key, "kk")) or "kk").lower()
-        if game not in {"kk", "kks"}:
-            game = "kk"
-        try:
-            report = analyze_card_mod_dependencies(
-                card,
-                game_mods_paths.get(game, "") if include_installed else "",
-                repository_path if include_repository else "",
-                game=game,
-                collect_plugin_records=False,
-            )
-        except Exception as exc:
-            result.errors.append(f"{card.name}：依赖分析失败：{exc}")
-            continue
-        for req in report.required:
-            guid = _normalize_guid(getattr(req, "guid", ""))
-            if not guid:
-                continue
-            peer_item = peer_guids.get(guid)
-            local_item = _local_mod_for_guid(report, guid)
-            g_hit = baseline.lookup(guid) if baseline else None
-            row = ReconcileRow(
-                card=card.name,
-                guid=guid,
-                status="peer_owned" if peer_item else "peer_missing",
-                local_status=str((local_item or {}).get("status", "")),
-                source_path=str((local_item or {}).get("path", "")),
-                name=str((local_item or peer_item or {}).get("name", "")),
-                version=str((local_item or peer_item or {}).get("version", "")),
-            )
-            if peer_item:
-                result.owned.append(row)
-                local_version = str((local_item or {}).get("version", "") or "")
-                peer_version = str(peer_item.get("version", "") or "")
-                if local_version and peer_version and local_version != peer_version:
-                    result.version_mismatch.append(ReconcileRow(
-                        card=card.name,
-                        guid=guid,
-                        status="version_mismatch",
-                        local_status=row.local_status,
-                        source_path=row.source_path,
-                        name=row.name,
-                        version=f"我：{local_version} / 对方：{peer_version}",
-                    ))
-                continue
-            if local_item:
-                result.missing_local_available.append(row)
-            else:
-                result.missing_local_missing.append(row)
-            if g_hit is not None:
-                result.baseline_risk.append(ReconcileRow(
-                    card=card.name,
-                    guid=guid,
-                    status="g_pack_risk",
-                    local_status=row.local_status,
-                    source_path=row.source_path,
-                    name=row.name or str(getattr(g_hit, "name", "") or ""),
-                    version=row.version or str(getattr(g_hit, "version", "") or ""),
-                    note="命中 G大整合基准，但对方索引里没有。",
-                ))
-    if progress_callback is not None:
-        progress_callback(total, total, "对账完成")
-    return result
-
-
-def reconcile_result_text(result: ReconcileResult) -> str:
-    lines = [
-        "离线对账结果",
-        "=" * 42,
-        f"对方索引：{result.peer_index_path}",
-        result.peer_summary,
-        "",
-        f"参与依赖分析卡片：{len(result.cards)} 张",
-        f"对方已有依赖：{len(result.owned)} 个",
-        f"对方缺失，我本地可补：{len(result.missing_local_available)} 个",
-        f"对方缺失，我本地也没有：{len(result.missing_local_missing)} 个",
-        f"G大整合规则风险：{len(result.baseline_risk)} 个",
-        f"版本疑似不同：{len(result.version_mismatch)} 个",
-    ]
-    _append_rows(lines, "对方缺失，我本地可补", result.missing_local_available, show_path=True)
-    _append_rows(lines, "G大整合规则风险", result.baseline_risk, show_path=True)
-    _append_rows(lines, "对方缺失，我本地也没有", result.missing_local_missing, show_path=False)
-    _append_rows(lines, "版本疑似不同", result.version_mismatch, show_path=False)
-    if result.errors:
-        lines.extend(["", f"异常：{len(result.errors)} 条"])
-        lines.extend(f"- {item}" for item in result.errors[:40])
-    return "\n".join(lines)
-
-
-def _append_rows(lines: list[str], title: str, rows: list[ReconcileRow], *, show_path: bool) -> None:
-    if not rows:
-        return
-    lines.extend(["", f"{title}："])
-    for row in rows[:80]:
-        detail = f"{row.guid}"
-        if row.name:
-            detail += f" | {row.name}"
-        if row.version:
-            detail += f" | {row.version}"
-        if row.note:
-            detail += f" | {row.note}"
-        if show_path and row.source_path:
-            detail += f" | {row.source_path}"
-        lines.append(f"- {row.card} | {detail}")
-    if len(rows) > 80:
-        lines.append(f"... 其余 {len(rows) - 80} 项已省略")
 
 
 def _index_guid_set(index: Mapping[str, object]) -> set[str]:
@@ -809,29 +695,37 @@ def _ledger_owner_label(owner: Mapping[str, object]) -> str:
     return f"{holder}/{library}({short})" if library else f"{holder}({short})"
 
 
-def ledger_owner_options(ledger: Mapping[str, object] | None) -> list[dict[str, object]]:
-    if not isinstance(ledger, Mapping):
+def ledger_owner_options(ledger: object | None) -> list[dict[str, object]]:
+    if not ledger or not Path(str(ledger)).is_file():
         return []
-    out: dict[str, dict[str, object]] = {}
-    for item in _ledger_mods(ledger).values():
-        if not isinstance(item, Mapping):
-            continue
-        for owner in item.get("owners") or []:
-            if not isinstance(owner, Mapping):
-                continue
-            owner_key = str(owner.get("owner_key") or "")
-            if not owner_key:
-                continue
-            row = out.setdefault(owner_key, {
-                "owner_key": owner_key,
-                "holder_id": str(owner.get("holder_id") or ""),
-                "holder_name": str(owner.get("holder_name") or owner.get("holder_id") or "未知持有人"),
-                "library_id": str(owner.get("library_id") or ""),
-                "library_name": str(owner.get("library_name") or ""),
-                "mod_count": 0,
-            })
-            row["mod_count"] = int(row.get("mod_count") or 0) + 1
-    options = list(out.values())
+    try:
+        with _connect_opledger(str(ledger)) as conn:
+            _validate_opledger(str(ledger))
+            rows = conn.execute(
+                """
+                SELECT o.holder_id, h.display_name AS holder_name,
+                       o.library_id, l.display_name AS library_name,
+                       COUNT(*) AS mod_count
+                FROM ownership o
+                LEFT JOIN holders h ON h.holder_id=o.holder_id
+                LEFT JOIN libraries l ON l.library_id=o.library_id
+                GROUP BY o.holder_id, o.library_id
+                """
+            ).fetchall()
+    except Exception:
+        return []
+    options: list[dict[str, object]] = []
+    for row in rows:
+        holder_id = str(row["holder_id"] or "")
+        library_id = str(row["library_id"] or "")
+        options.append({
+            "owner_key": f"{holder_id}|{library_id}",
+            "holder_id": holder_id,
+            "holder_name": str(row["holder_name"] or holder_id or "未知持有人"),
+            "library_id": library_id,
+            "library_name": str(row["library_name"] or ""),
+            "mod_count": int(row["mod_count"] or 0),
+        })
     for option in options:
         label = _ledger_owner_label({
             "holder_id": option.get("holder_id"),
@@ -843,67 +737,122 @@ def ledger_owner_options(ledger: Mapping[str, object] | None) -> list[dict[str, 
     return options
 
 
-def ledger_owned_guids_for_owner(ledger: Mapping[str, object] | None, owner_key: str) -> set[str]:
+def ledger_owned_guids_for_owner(ledger: object | None, owner_key: str) -> set[str]:
     owner_key = str(owner_key or "").strip()
-    if not owner_key or not isinstance(ledger, Mapping):
+    if not owner_key or "|" not in owner_key or not ledger or not Path(str(ledger)).is_file():
         return set()
-    guids: set[str] = set()
-    for guid, item in _ledger_mods(ledger).items():
-        if not isinstance(item, Mapping):
-            continue
-        owners = item.get("owners") or []
-        if not any(isinstance(owner, Mapping) and str(owner.get("owner_key") or "") == owner_key for owner in owners):
-            continue
-        normalized = _normalize_guid(guid or item.get("guid"))
-        if normalized:
-            guids.add(normalized)
-        for alias in item.get("aliases") or []:
-            alias_key = _normalize_guid(alias)
-            if alias_key:
-                guids.add(alias_key)
-    return guids
+    holder_id, library_id = owner_key.split("|", 1)
+    try:
+        with _connect_opledger(str(ledger)) as conn:
+            _validate_opledger(str(ledger))
+            guids = {
+                _normalize_guid(row["guid"])
+                for row in conn.execute(
+                    "SELECT guid FROM ownership WHERE holder_id=? AND library_id=?",
+                    (holder_id, library_id),
+                )
+                if _normalize_guid(row["guid"])
+            }
+            for row in conn.execute(
+                """
+                SELECT ma.alias_guid
+                FROM mod_aliases ma
+                JOIN ownership o ON o.guid=ma.guid
+                WHERE o.holder_id=? AND o.library_id=?
+                """,
+                (holder_id, library_id),
+            ):
+                alias = _normalize_guid(row["alias_guid"])
+                if alias:
+                    guids.add(alias)
+            return guids
+    except Exception:
+        return set()
 
 
-def compare_mod_ledger_text(local_index: Mapping[str, object], ledger: Mapping[str, object]) -> str:
+def compare_mod_ledger_text(local_index: Mapping[str, object], ledger: object) -> str:
     local_guids = _index_guid_set(local_index)
     local_map = _peer_guid_map(local_index)
-    ledger_mods = _ledger_mods(ledger)
-    holder, library, owner_key = _identity_from_index(local_index)
+    holder, library, _owner_key = _identity_from_index(local_index)
+    holder_ids = _identity_id_set(holder, "holder_id", "legacy_holder_ids")
+    library_ids = _identity_id_set(library, "library_id", "legacy_library_ids")
     other_mod_guids: set[str] = set()
     owner_missing_counts: dict[str, int] = {}
     owner_labels: dict[str, str] = {}
-    only_one_owner: list[tuple[str, Mapping[str, object]]] = []
-    missing_for_me: list[tuple[str, Mapping[str, object], list[Mapping[str, object]]]] = []
-
-    for guid, item in ledger_mods.items():
-        if not isinstance(item, Mapping):
-            continue
-        owners = [owner for owner in item.get("owners") or [] if isinstance(owner, Mapping)]
-        other_owners = [owner for owner in owners if str(owner.get("owner_key") or "") != owner_key]
-        if other_owners:
-            other_mod_guids.add(_normalize_guid(guid))
-        if len(owners) == 1:
-            only_one_owner.append((str(guid), item))
-        if _normalize_guid(guid) not in local_guids and other_owners:
-            missing_for_me.append((str(guid), item, other_owners))
-        for owner in other_owners:
-            key = str(owner.get("owner_key") or "")
-            if not key:
+    only_one_owner: list[tuple[str, dict[str, object]]] = []
+    missing_for_me: list[tuple[str, dict[str, object], list[dict[str, object]]]] = []
+    ledger_mod_count = 0
+    created_at = ""
+    updated_at = ""
+    error_rows: list[str] = []
+    if not ledger or not Path(str(ledger)).is_file():
+        return "Mod 账本对账结果\n请先导入账本。"
+    with _connect_opledger(str(ledger)) as conn:
+        _validate_opledger(str(ledger))
+        created_at = _ledger_meta(conn, "created_at")
+        updated_at = _ledger_meta(conn, "updated_at")
+        ledger_mod_count = int(conn.execute("SELECT COUNT(*) AS c FROM mods").fetchone()["c"])
+        error_rows = [str(row["message"] or "") for row in conn.execute("SELECT message FROM errors LIMIT 30")]
+        for row in conn.execute("SELECT guid, file_name, name, version FROM mods"):
+            guid = _normalize_guid(row["guid"])
+            if not guid:
                 continue
-            owner_labels.setdefault(key, _ledger_owner_label(owner))
-            if _normalize_guid(guid) not in local_guids:
-                owner_missing_counts[key] = owner_missing_counts.get(key, 0) + 1
-
+            owners: list[dict[str, object]] = []
+            for owner_row in conn.execute(
+                """
+                SELECT o.holder_id, h.display_name AS holder_name,
+                       o.library_id, l.display_name AS library_name
+                FROM ownership o
+                LEFT JOIN holders h ON h.holder_id=o.holder_id
+                LEFT JOIN libraries l ON l.library_id=o.library_id
+                WHERE o.guid=?
+                """,
+                (guid,),
+            ):
+                owner = {
+                    "owner_key": f"{owner_row['holder_id']}|{owner_row['library_id']}",
+                    "holder_id": str(owner_row["holder_id"] or ""),
+                    "holder_name": str(owner_row["holder_name"] or owner_row["holder_id"] or "未知持有人"),
+                    "library_id": str(owner_row["library_id"] or ""),
+                    "library_name": str(owner_row["library_name"] or ""),
+                }
+                owners.append(owner)
+            other_owners = [
+                owner for owner in owners
+                if not (
+                    str(owner.get("holder_id") or "").lower() in holder_ids
+                    and str(owner.get("library_id") or "").lower() in library_ids
+                )
+            ]
+            if other_owners:
+                other_mod_guids.add(guid)
+            item = {
+                "guid": guid,
+                "file_name": str(row["file_name"] or ""),
+                "name": str(row["name"] or row["file_name"] or guid),
+                "version": str(row["version"] or ""),
+            }
+            if len(owners) == 1:
+                only_one_owner.append((guid, item))
+            if guid not in local_guids and other_owners:
+                missing_for_me.append((guid, item, other_owners))
+            for owner in other_owners:
+                key = str(owner.get("owner_key") or "")
+                if not key:
+                    continue
+                owner_labels.setdefault(key, _ledger_owner_label(owner))
+                if guid not in local_guids:
+                    owner_missing_counts[key] = owner_missing_counts.get(key, 0) + 1
     local_extra = sorted(guid for guid in local_guids if guid not in other_mod_guids and guid)
     lines = [
-        "Mod 群账本对账结果",
+        "Mod 账本对账结果",
         "=" * 42,
         f"我的身份：{holder.get('display_name') or '-'} / {library.get('display_name') or '-'}（{_short_reconcile_id(holder.get('holder_id'))}）",
-        f"账本生成时间：{ledger.get('created_at') or '-'}",
-        f"账本更新时间：{ledger.get('updated_at') or '-'}",
+        f"账本生成时间：{created_at or '-'}",
+        f"账本更新时间：{updated_at or '-'}",
         "",
         f"我的 Mod：{len(local_guids)} 个",
-        f"账本唯一 Mod：{len(ledger_mods)} 个",
+        f"账本唯一 Mod：{ledger_mod_count} 个",
         f"我缺、群内有人持有：{len(missing_for_me)} 个",
         f"我有、账本其他人未记录：{len(local_extra)} 个",
         f"群内单人持有 Mod：{len(only_one_owner)} 个",
@@ -932,9 +881,9 @@ def compare_mod_ledger_text(local_index: Mapping[str, object], ledger: Mapping[s
             lines.append(f"- {guid} | {name}{(' | ' + version) if version else ''}")
         if len(local_extra) > 80:
             lines.append(f"... 其余 {len(local_extra) - 80} 项已省略")
-    if ledger.get("errors"):
+    if error_rows:
         lines.extend(["", "账本导入异常："])
-        lines.extend(f"- {item}" for item in list(ledger.get("errors") or [])[:30])
+        lines.extend(f"- {item}" for item in error_rows)
     return "\n".join(lines)
 
 
@@ -1084,6 +1033,26 @@ def refresh_share_reconcile_identity(self) -> None:
         )
 
 
+def _has_share_reconcile_ledger(self) -> bool:
+    ledger = getattr(self, "koi_reconcile_peer_ledger", None)
+    if ledger and Path(str(ledger)).is_file():
+        return True
+    paths = getattr(self, "koi_reconcile_peer_index_paths", None) or []
+    return any(Path(str(path)).is_file() for path in paths)
+
+
+def refresh_share_reconcile_export_button(self) -> None:
+    button = getattr(self, "koi_reconcile_export_button", None)
+    if button is None:
+        return
+    if _has_share_reconcile_ledger(self):
+        button.setText("导出账本")
+        button.setToolTip("刷新本机持有记录并导出当前账本。")
+    else:
+        button.setText("生成账本")
+        button.setToolTip("用本机当前全局 Mod 索引生成一个新的账本。")
+
+
 def setup_share_import_tab(
     self,
     tab: QWidget,
@@ -1197,7 +1166,6 @@ def setup_share_import_tab(
 
 
 def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
-    self._koi_share_reconcile_queue_paths = queue_paths_callback
     self.koi_share_reconcile_result = None
     self.refresh_share_reconcile_identity = lambda: refresh_share_reconcile_identity(self)
     layout = QVBoxLayout(tab)
@@ -1207,7 +1175,7 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     group, group_layout = self.create_card("Mod 对账账本", "KoiSharePanel")
     group_layout.setContentsMargins(18, 14, 18, 14)
     group_layout.setSpacing(7)
-    hint = QLabel("导入一个或多个索引/群账本后，会合并成“唯一 Mod + 持有人列表”；生成分享包时可按接收方跳过对方已经持有的 Mod。")
+    hint = QLabel("导入一个或多个账本后，会合并成“唯一 Mod + 持有人列表”；生成分享包时可按接收方跳过对方已经持有的 Mod。")
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     group_layout.addWidget(hint)
@@ -1229,8 +1197,8 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     self.koi_reconcile_peer_index_line = QLineEdit()
     self.koi_reconcile_peer_index_line.setObjectName("PathLineEdit")
     self.koi_reconcile_peer_index_line.setReadOnly(True)
-    self.koi_reconcile_peer_index_line.setPlaceholderText("选择对方索引或已合并的 Mod 群账本 JSON，可多选")
-    btn_choose = QPushButton("导入索引/账本")
+    self.koi_reconcile_peer_index_line.setPlaceholderText("选择对方或已合并的 Mod 账本，可多选")
+    btn_choose = QPushButton("导入账本")
     btn_choose.clicked.connect(lambda: choose_peer_index(self))
     index_row.addWidget(self.koi_reconcile_peer_index_line, 1)
     index_row.addWidget(btn_choose)
@@ -1241,6 +1209,7 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     btn_analyze.setObjectName("PrimaryActionButton")
     btn_analyze.clicked.connect(lambda: run_reconcile_analysis(self))
     btn_export = QPushButton("导出账本")
+    self.koi_reconcile_export_button = btn_export
     btn_export.clicked.connect(lambda: export_current_mod_ledger(self))
     btn_report = QPushButton("导出对账报告")
     btn_report.clicked.connect(lambda: export_reconcile_report(self))
@@ -1249,6 +1218,7 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
         actions.addWidget(button)
     actions.addStretch(1)
     group_layout.addLayout(actions)
+    refresh_share_reconcile_export_button(self)
     layout.addWidget(group)
 
     result_group, result_layout = self.create_card("", "KoiShareQueuePanel")
@@ -1267,52 +1237,87 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
 
 
 def choose_peer_index(self) -> None:
-    paths, _ = QFileDialog.getOpenFileNames(self, "导入索引或 Mod 群账本", "", "JSON 文件 (*.json);;所有文件 (*.*)")
+    paths, _ = QFileDialog.getOpenFileNames(self, "导入 Mod 账本", "", "OnionProtocol 账本 (*.opledger);;所有文件 (*.*)")
     if not paths:
         return
     try:
-        ledger = merge_reconcile_documents(paths)
+        ledger = merge_opledger_documents(paths)
     except Exception as exc:
-        QMessageBox.warning(self, "索引不可用", str(exc))
+        QMessageBox.warning(self, "账本不可用", str(exc))
         return
     self.koi_reconcile_peer_index_paths = list(paths)
     self.koi_reconcile_peer_ledger = ledger
-    self.koi_reconcile_peer_index_line.setText("；".join(paths) if len(paths) <= 2 else f"已导入 {len(paths)} 个索引/账本")
+    self.koi_reconcile_peer_index_line.setText("；".join(paths) if len(paths) <= 2 else f"已导入 {len(paths)} 个账本")
     self.koi_reconcile_report.setPlainText(mod_ledger_summary(ledger))
+    refresh_share_reconcile_export_button(self)
     refresh_package_combo = getattr(self, "refresh_share_package_reconcile_owner_combo", None)
     if callable(refresh_package_combo):
         refresh_package_combo()
 
 
 def export_current_mod_ledger(self) -> None:
-    roots = _configured_index_mod_roots(self)
-    sources = _configured_index_mod_sources(self)
-    if not roots:
-        QMessageBox.information(self, "提示", "没有可扫描的本机 Mods 路径。请先在设置里配置 KK/KKS Mods 或 Mod 仓库。")
-        return
-    if not _ensure_share_reconcile_global_index(self, sources):
-        return
-    identity = _save_reconcile_identity_from_ui(self)
-    holder = {
-        "holder_id": identity.get("holder_id"),
-        "display_name": identity.get("display_name"),
-    }
-    library = {
-        "library_id": identity.get("library_id"),
-        "display_name": identity.get("library_name"),
-    }
-    default = Path.cwd() / f"OnionProtocol_Mod群账本_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-    target, _ = QFileDialog.getSaveFileName(self, "导出 Mod 群账本", str(default), "JSON 文件 (*.json);;所有文件 (*.*)")
+    has_existing_ledger = _has_share_reconcile_ledger(self)
+    action_label = "导出" if has_existing_ledger else "生成"
+    default = Path.cwd() / f"OnionProtocol_Mod账本_{datetime.now().strftime('%Y%m%d_%H%M%S')}.opledger"
+    target, _ = QFileDialog.getSaveFileName(self, f"{action_label} Mod 账本", str(default), "OnionProtocol 账本 (*.opledger);;所有文件 (*.*)")
     if not target:
         return
-    progress = QProgressDialog("正在刷新本机 Mod 持有记录...", "取消", 0, 0, self)
-    progress.setWindowTitle("导出 Mod 群账本")
+    if Path(target).suffix.lower() != OPLEDGER_EXT:
+        target = str(Path(target).with_suffix(OPLEDGER_EXT))
+    progress = QProgressDialog("正在检查 Mod 路径...", "取消", 0, 0, self)
+    progress.setWindowTitle(f"{action_label} Mod 账本")
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
     progress.show()
+    QApplication.processEvents()
+
+    def stop_with_message(title: str, message: str) -> None:
+        progress.close()
+        self.koi_reconcile_report.setPlainText(message)
+        QMessageBox.information(self, title, message)
+
+    roots = _configured_index_mod_roots(self)
+    sources = _configured_index_mod_sources(self)
+    if not roots:
+        stop_with_message("提示", "没有可扫描的本机 Mods 路径。请先在设置里配置 KK/KKS Mods 或 Mod 仓库。")
+        return
+    progress.setLabelText("正在检查 Mod 全局索引缓存...")
+    QApplication.processEvents()
+    missing = _share_reconcile_global_index_missing(self, sources)
+    if missing:
+        progress.close()
+        message = (
+            "生成账本需要先建立 Mod 全局索引，避免实时遍历大型 Mod 文件夹。\n\n"
+            + "\n".join(f"- {item}" for item in missing[:8])
+            + "\n\n是否跳转到【Mod 仓库】页建立全局索引？"
+        )
+        self.koi_reconcile_report.setPlainText(message)
+        reply = QMessageBox.question(
+            self,
+            "需要建立 Mod 全局索引",
+            message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply == QMessageBox.StandardButton.Yes and hasattr(self, "switch_page"):
+            self.switch_page(6)
+        return
+    identity = _save_reconcile_identity_from_ui(self)
+    holder = {
+        "holder_id": identity.get("holder_id"),
+        "display_name": identity.get("display_name"),
+        "legacy_holder_ids": identity.get("legacy_holder_ids") or [],
+    }
+    library = {
+        "library_id": identity.get("library_id"),
+        "display_name": identity.get("library_name"),
+        "legacy_library_ids": identity.get("legacy_library_ids") or [],
+    }
+    progress.setLabelText("正在刷新本机 Mod 持有记录...")
+    QApplication.processEvents()
 
     def callback(message: str) -> bool:
         progress.setLabelText(message)
@@ -1321,24 +1326,12 @@ def export_current_mod_ledger(self) -> None:
 
     try:
         ledger = getattr(self, "koi_reconcile_peer_ledger", None)
-        if isinstance(ledger, Mapping):
-            ledger = dict(ledger)
-        else:
+        if not ledger or not Path(str(ledger)).is_file():
             paths = getattr(self, "koi_reconcile_peer_index_paths", None) or []
             if paths:
-                ledger = merge_reconcile_documents(paths)
+                ledger = merge_opledger_documents(paths)
             else:
-                now = _now_iso()
-                ledger = {
-                    "schema": MOD_LEDGER_SCHEMA,
-                    "created_at": now,
-                    "updated_at": now,
-                    "holders": {},
-                    "libraries": {},
-                    "snapshots": [],
-                    "mods": {},
-                    "errors": [],
-                }
+                ledger = _new_temp_opledger_path()
         local_index = build_peer_index(
             mod_roots=roots,
             mod_sources=sources,
@@ -1348,15 +1341,16 @@ def export_current_mod_ledger(self) -> None:
         )
         progress.setLabelText("正在写入当前账本...")
         QApplication.processEvents()
-        _add_index_to_ledger(ledger, local_index, "本机当前全局 Mod 索引")
-        ledger["updated_at"] = _now_iso()
+        with _connect_opledger(str(ledger)) as conn:
+            _add_index_to_opledger(conn, local_index, "本机当前全局 Mod 索引")
         self.koi_reconcile_peer_ledger = ledger
+        refresh_share_reconcile_export_button(self)
         refresh_package_combo = getattr(self, "refresh_share_package_reconcile_owner_combo", None)
         if callable(refresh_package_combo):
             refresh_package_combo()
-        save_peer_index(ledger, target)
-        self.koi_reconcile_report.setPlainText("已刷新本机持有记录并导出当前账本。\n\n" + mod_ledger_summary(ledger))
-        QMessageBox.information(self, "完成", f"Mod 群账本已导出：\n{target}")
+        copy_opledger(str(ledger), target)
+        self.koi_reconcile_report.setPlainText(f"已刷新本机持有记录并{action_label}当前账本。\n\n" + mod_ledger_summary(ledger))
+        QMessageBox.information(self, "完成", f"Mod 账本已{action_label}：\n{target}")
     except Exception as exc:
         QMessageBox.warning(self, "导出失败", str(exc))
     finally:
@@ -1368,8 +1362,9 @@ def run_reconcile_analysis(self) -> None:
     path_text = self.koi_reconcile_peer_index_line.text().strip()
     if not paths and path_text and Path(path_text).is_file():
         paths = [path_text]
-    if not paths and not isinstance(getattr(self, "koi_reconcile_peer_ledger", None), Mapping):
-        QMessageBox.information(self, "提示", "请先导入对方索引或 Mod 群账本。")
+    current_ledger = getattr(self, "koi_reconcile_peer_ledger", None)
+    if not paths and (not current_ledger or not Path(str(current_ledger)).is_file()):
+        QMessageBox.information(self, "提示", "请先导入对方 Mod 账本。")
         return
     roots = _configured_index_mod_roots(self)
     sources = _configured_index_mod_sources(self)
@@ -1382,13 +1377,15 @@ def run_reconcile_analysis(self) -> None:
     holder = {
         "holder_id": identity.get("holder_id"),
         "display_name": identity.get("display_name"),
+        "legacy_holder_ids": identity.get("legacy_holder_ids") or [],
     }
     library = {
         "library_id": identity.get("library_id"),
         "display_name": identity.get("library_name"),
+        "legacy_library_ids": identity.get("legacy_library_ids") or [],
     }
     progress = QProgressDialog("正在读取全局 Mod 索引并分析账本...", "取消", 0, 0, self)
-    progress.setWindowTitle("Mod 群账本")
+    progress.setWindowTitle("Mod 账本")
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
@@ -1404,8 +1401,8 @@ def run_reconcile_analysis(self) -> None:
     try:
         peer_path = paths[0] if paths else path_text
         ledger = getattr(self, "koi_reconcile_peer_ledger", None)
-        if not isinstance(ledger, Mapping):
-            ledger = merge_reconcile_documents(paths or [peer_path])
+        if not ledger or not Path(str(ledger)).is_file():
+            ledger = merge_opledger_documents(paths or [peer_path])
             self.koi_reconcile_peer_ledger = ledger
         local_index = build_peer_index(
             mod_roots=roots,
@@ -1416,11 +1413,10 @@ def run_reconcile_analysis(self) -> None:
         )
         progress.setLabelText("正在刷新我的持有记录到当前账本...")
         QApplication.processEvents()
-        if not isinstance(ledger, dict):
-            ledger = dict(ledger)
-        _add_index_to_ledger(ledger, local_index, "本机当前全局 Mod 索引")
-        ledger["updated_at"] = _now_iso()
+        with _connect_opledger(str(ledger)) as conn:
+            _add_index_to_opledger(conn, local_index, "本机当前全局 Mod 索引")
         self.koi_reconcile_peer_ledger = ledger
+        refresh_share_reconcile_export_button(self)
         refresh_package_combo = getattr(self, "refresh_share_package_reconcile_owner_combo", None)
         if callable(refresh_package_combo):
             refresh_package_combo()
@@ -1447,32 +1443,3 @@ def export_reconcile_report(self) -> None:
         return
     Path(target).write_text(text, encoding="utf-8")
     QMessageBox.information(self, "完成", f"对账报告已导出：\n{target}")
-
-
-def _reconcile_queue_paths(self) -> list[str]:
-    callback = getattr(self, "_koi_share_reconcile_queue_paths", None)
-    return callback(self) if callable(callback) else []
-
-
-def _card_games_and_metadata(self, cards: list[str]) -> tuple[dict[str, str], dict[str, dict[str, str]], list[str]]:
-    card_games: dict[str, str] = {}
-    card_metadata: dict[str, dict[str, str]] = {}
-    invalid: list[str] = []
-    for card in cards:
-        try:
-            info = _detect_card_info(card)
-            game = _game_from_card(self, card)
-            card_type = str(getattr(info, "card_type", "") or "").strip().lower()
-            path = Path(card)
-            metadata = {
-                "game": game,
-                "gender": _share_export_gender_for_card(self, card, game, info),
-                "file_type": card_type,
-            }
-            card_games[str(path)] = game
-            card_games[str(path.resolve(strict=False)).lower()] = game
-            card_metadata[str(path)] = metadata
-            card_metadata[path.name] = metadata
-        except Exception as exc:
-            invalid.append(f"{Path(card).name}：{exc}")
-    return card_games, card_metadata, invalid

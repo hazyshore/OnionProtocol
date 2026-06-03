@@ -1838,7 +1838,7 @@ def refresh_share_package_reconcile_owner_combo(self) -> None:
         combo.blockSignals(False)
     combo.setEnabled(combo.count() > 1)
     if combo.count() <= 1:
-        combo.setToolTip("导入 Mod 群账本后，可以在这里选择接收方并跳过对方已有 Mod。")
+        combo.setToolTip("导入 Mod 账本后，可以在这里选择接收方并跳过对方已有 Mod。")
     else:
         combo.setToolTip("选择账本里的接收方后，生成分享包会跳过对方已经持有的 Mod。")
 

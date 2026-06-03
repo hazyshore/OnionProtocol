@@ -52,6 +52,7 @@ class _HeadlessProgressDialog(QObject):
     def setMinimumWidth(self, *_): pass
     def setMaximumWidth(self, *_): pass
     def setFixedWidth(self, *_): pass
+    def setCancelButton(self, *_): pass
     def setCancelButtonText(self, *_): pass
     def setLabelText(self, text): self._label = str(text or "")
     def setMinimum(self, value): self._minimum = int(value or 0)
@@ -65,6 +66,7 @@ class _HeadlessProgressDialog(QObject):
     def maximum(self): return self._maximum
     def findChild(self, *_): return None
     def show(self): _write_crash_log(f"[popup-blocked] QProgressDialog.show title={self._title!r} label={self._label!r}")
+    def hide(self): pass
     def close(self): pass
     def reset(self): pass
     def cancel(self):
@@ -93,6 +95,10 @@ class _TopLevelWindowLogger(QObject):
 
 def _install_qt_dialog_guards() -> None:
     global _ORIGINAL_MESSAGEBOX_INFORMATION, _ORIGINAL_MESSAGEBOX_WARNING
+    guard_flag = os.environ.get("ONION_HEADLESS_DIALOG_GUARD", "").strip().lower()
+    platform = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+    if guard_flag not in {"1", "true", "yes", "on"} and platform not in {"offscreen", "minimal"}:
+        return
     try:
         QtWidgets.QProgressDialog = _HeadlessProgressDialog
     except Exception:
