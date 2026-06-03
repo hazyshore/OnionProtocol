@@ -359,10 +359,10 @@ class ShareCardQueueWidget(DropListWidget):
         self._layout_refresh_timer.timeout.connect(self.refresh_deferred_layout)
         self.setStyleSheet("""
             QListWidget#TaskQueue {
-                background-color: #1b1c25;
-                border: 1px solid #2c3040;
+                background-color: #1a1b24;
+                border: 1px solid #292d3d;
                 border-radius: 8px;
-                padding: 6px;
+                padding: 8px;
                 outline: none;
             }
             QListWidget#TaskQueue::item,
@@ -378,7 +378,7 @@ class ShareCardQueueWidget(DropListWidget):
                 border-radius: 8px;
             }
             QLabel#ShareCardPreviewThumb {
-                background-color: #15161d;
+                background-color: #151720;
                 color: #ff79c6;
                 font-weight: 800;
                 border-radius: 8px;
@@ -633,6 +633,7 @@ def setup_koi_share_page(window):
     self.koi_share_tabs.setObjectName("KoiShareTabs")
     self.koi_share_tabs.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
     self.koi_share_tabs.setDocumentMode(True)
+    self.koi_share_tabs.tabBar().setExpanding(False)
     package_tab = QWidget()
     import_tab = QWidget()
     organize_tab = QWidget()
@@ -649,7 +650,9 @@ def setup_koi_share_page(window):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
-    group, group_layout = self.create_card("分享包设置")
+    group, group_layout = self.create_card("分享包设置", "KoiSharePanel")
+    group_layout.setContentsMargins(18, 14, 18, 14)
+    group_layout.setSpacing(7)
     hint = QLabel("把 KK / KKS 角色卡、服装卡或场景卡加入下方队列后，可以生成分享包或仅分类文件夹；导入/恢复可读取本程序生成的分享包，并按导出信息自动判断目标游戏和卡片目录。")
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
@@ -729,7 +732,9 @@ def setup_koi_share_page(window):
     self.refresh_share_package_reconcile_owner_combo = lambda: refresh_share_package_reconcile_owner_combo(self)
     refresh_share_package_reconcile_owner_combo(self)
 
-    group_queue, queue_layout = self.create_card("")
+    group_queue, queue_layout = self.create_card("", "KoiShareQueuePanel")
+    queue_layout.setContentsMargins(18, 14, 18, 16)
+    queue_layout.setSpacing(8)
     group_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     queue_header = QHBoxLayout()
     queue_title = QLabel("卡片分享队列")
@@ -1529,7 +1534,9 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
-    group, group_layout = self.create_card("整理设置")
+    group, group_layout = self.create_card("整理设置", "KoiSharePanel")
+    group_layout.setContentsMargins(18, 14, 18, 14)
+    group_layout.setSpacing(7)
     mode_row = QHBoxLayout()
     mode_row.addWidget(QLabel("整理类型"))
     self.koi_share_organize_mode_combo = QComboBox()
@@ -1708,7 +1715,9 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
 
     layout.addWidget(group)
 
-    table_group, table_layout = self.create_card("")
+    table_group, table_layout = self.create_card("", "KoiShareQueuePanel")
+    table_layout.setContentsMargins(18, 14, 18, 16)
+    table_layout.setSpacing(8)
     table_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     table_header = QHBoxLayout()
     table_title = QLabel("文件列表")

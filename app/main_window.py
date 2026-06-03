@@ -365,13 +365,17 @@ class AutoUnpackerApp(QMainWindow):
     def _apply_current_page_edge_mode(self):
         if not hasattr(self, "content_stack") or not hasattr(self, "right_layout"):
             return
-        edge_to_edge = self.content_stack.currentIndex() == CARD_BROWSER_PAGE_INDEX
+        current_index = self.content_stack.currentIndex()
+        edge_to_edge = current_index == CARD_BROWSER_PAGE_INDEX
         if edge_to_edge:
             self.right_layout.setContentsMargins(0, 0, 0, 0)
             self.right_layout.setSpacing(0)
             if hasattr(self, "content_layout"):
                 self.content_layout.setContentsMargins(0, 0, 0, 0)
                 self.content_layout.setSpacing(0)
+        elif current_index == 4:
+            self._scale_layout(getattr(self, "right_layout", None), (18, 4, 18, 16), 6)
+            self._scale_layout(getattr(self, "content_layout", None), (0, 0, 0, 0), 0)
         else:
             self._scale_layout(getattr(self, "right_layout", None), (18, 16, 18, 16), 12)
             self._scale_layout(getattr(self, "content_layout", None), (0, 0, 0, 0), 0)
@@ -766,8 +770,12 @@ class AutoUnpackerApp(QMainWindow):
             title, subtitle, status = page_meta.get(index, page_meta[0])
             self.page_title.setText(title)
             self.page_subtitle.setText(subtitle)
+            if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_page_title"):
+                self.top_bar.set_page_title(title, subtitle, enabled=(index == 4))
+            elif hasattr(self, "top_bar") and hasattr(self.top_bar, "title_label"):
+                self.top_bar.title_label.setText("洋葱协议 - KK/KKS工具箱")
             if hasattr(self, 'page_header_bar'):
-                self.page_header_bar.setVisible(index != CARD_BROWSER_PAGE_INDEX)
+                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 4})
             self._apply_current_page_edge_mode()
             if hasattr(self, 'side_status'):
                 self.side_status.setText(status)

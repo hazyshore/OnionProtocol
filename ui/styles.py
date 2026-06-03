@@ -125,6 +125,27 @@ def _base_dark_stylesheet():
                 font-weight: 600;
                 background: transparent;
             }
+            QFrame#TitlePageGroup {
+                background: transparent;
+                border: none;
+            }
+            QFrame#TitlePageAccent {
+                background-color: #ff79c6;
+                border: none;
+                border-radius: 2px;
+            }
+            QFrame#TitlePageTextBox {
+                background: transparent;
+                border: none;
+            }
+            QLabel#TitlePageTitleLabel {
+                color: #f8f8f2;
+                background: transparent;
+            }
+            QLabel#TitlePageSubtitleLabel {
+                color: #8b91a8;
+                background: transparent;
+            }
             QFrame#CardBrowserTitleToolbar {
                 background: transparent;
                 border: none;
@@ -461,6 +482,32 @@ def _base_dark_stylesheet():
                 color: #f8f8f2;
                 background: transparent;
             }
+            QGroupBox#KoiSharePanel,
+            QGroupBox#KoiShareQueuePanel {
+                background-color: #242633;
+                border: 1px solid #303448;
+                border-radius: 8px;
+                margin-top: 0px;
+                padding: 0px;
+            }
+            QGroupBox#KoiSharePanel:hover,
+            QGroupBox#KoiShareQueuePanel:hover {
+                border-color: #3a4057;
+            }
+            QGroupBox#KoiSharePanel QLabel#CardTitle,
+            QGroupBox#KoiShareQueuePanel QLabel#CardTitle {
+                color: #e8ddff;
+                font-size: 15px;
+                font-weight: 900;
+                padding-bottom: 1px;
+            }
+            QGroupBox#KoiSharePanel QLabel#ToolHintLabel,
+            QGroupBox#KoiShareQueuePanel QLabel#ToolHintLabel {
+                color: #8f98b3;
+            }
+            QGroupBox#KoiShareQueuePanel {
+                background-color: #222431;
+            }
 
             QLabel#FormLabel {
                 color: #f8f8f2;
@@ -714,23 +761,18 @@ def _base_dark_stylesheet():
             }
 
 
-            QTabWidget#KoiManageTabs::pane,
-            QTabWidget#KoiShareTabs::pane {
+            QTabWidget#KoiManageTabs::pane {
                 border: 1px solid #2f3548;
                 border-radius: 14px;
                 background: #151823;
                 top: -1px;
             }
             QTabWidget#KoiManageTabs,
-            QTabWidget#KoiShareTabs,
             QTabWidget#KoiManageTabs > QWidget,
-            QTabWidget#KoiShareTabs > QWidget,
-            QTabWidget#KoiManageTabs QTabBar,
-            QTabWidget#KoiShareTabs QTabBar {
+            QTabWidget#KoiManageTabs QTabBar {
                 background: transparent;
             }
-            QTabWidget#KoiManageTabs QTabBar::tab,
-            QTabWidget#KoiShareTabs QTabBar::tab {
+            QTabWidget#KoiManageTabs QTabBar::tab {
                 background: #181c28;
                 color: #9aa4b2;
                 padding: 6px 18px;
@@ -743,16 +785,56 @@ def _base_dark_stylesheet():
                 font-size: 11px;
                 font-weight: 700;
             }
-            QTabWidget#KoiManageTabs QTabBar::tab:selected,
-            QTabWidget#KoiShareTabs QTabBar::tab:selected {
+            QTabWidget#KoiManageTabs QTabBar::tab:selected {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #89b4fa, stop:1 #a6e3a1);
                 color: #0f1320;
                 border-color: #89b4fa;
             }
-            QTabWidget#KoiManageTabs QTabBar::tab:hover,
-            QTabWidget#KoiShareTabs QTabBar::tab:hover {
+            QTabWidget#KoiManageTabs QTabBar::tab:hover {
                 background: #202638;
                 color: #d7e1f2;
+            }
+
+            QTabWidget#KoiShareTabs {
+                background: transparent;
+            }
+            QTabWidget#KoiShareTabs::pane {
+                border: none;
+                background: transparent;
+                top: 4px;
+            }
+            QTabWidget#KoiShareTabs::tab-bar {
+                left: 0px;
+            }
+            QTabWidget#KoiShareTabs > QWidget {
+                background: transparent;
+            }
+            QTabWidget#KoiShareTabs QTabBar {
+                background-color: transparent;
+                border: none;
+                padding: 0px;
+            }
+            QTabWidget#KoiShareTabs QTabBar::tab {
+                background: transparent;
+                color: #9aa4b2;
+                padding: 7px 20px 8px 20px;
+                min-height: 20px;
+                border: none;
+                border-bottom: 2px solid transparent;
+                border-radius: 0px;
+                margin: 0px 10px 0px 0px;
+                font-size: 11px;
+                font-weight: 800;
+            }
+            QTabWidget#KoiShareTabs QTabBar::tab:hover {
+                background-color: transparent;
+                color: #d7e1f2;
+                border-bottom-color: #44475a;
+            }
+            QTabWidget#KoiShareTabs QTabBar::tab:selected {
+                background: transparent;
+                color: #f8f8f2;
+                border-bottom-color: #ff79c6;
             }
 
             QPushButton {

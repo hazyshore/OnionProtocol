@@ -432,7 +432,9 @@ class CardBrowserTitleToolbarController:
         visible = content_stack.currentIndex() == CARD_BROWSER_PAGE_INDEX
         toolbar.setVisible(visible)
         self._set_title_area_left_margin(visible)
-        if top_bar is not None and hasattr(top_bar, "title_label"):
+        if top_bar is not None and hasattr(top_bar, "set_window_title_visible"):
+            top_bar.set_window_title_visible(not visible)
+        elif top_bar is not None and hasattr(top_bar, "title_label"):
             top_bar.title_label.setVisible(not visible)
         if not visible:
             return

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLayout
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize
-from PySide6.QtGui import QPixmap, QIcon
+from PySide6.QtGui import QPixmap, QIcon, QFont
 from app.icon_resources import icon_dir_available, icon_exists, icon_file_path
 
 class DraculaTitleBar(QFrame):
@@ -21,6 +21,7 @@ class DraculaTitleBar(QFrame):
         self._base_brand_expanded_width = 180
         self._base_brand_collapsed_width = 62
         self._ui_scale = 1.0
+        self._page_title_enabled = False
         self._brand_expanded_width = self._base_brand_expanded_width
         self._brand_collapsed_width = self._base_brand_collapsed_width
         self.setObjectName("TopBar")
@@ -91,6 +92,34 @@ class DraculaTitleBar(QFrame):
         self.title_label.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
         title_area_layout.addWidget(self.title_label, 1)
 
+        self.page_title_group = QFrame()
+        self.page_title_group.setObjectName("TitlePageGroup")
+        self.page_title_group.setVisible(False)
+        page_title_layout = QHBoxLayout(self.page_title_group)
+        page_title_layout.setContentsMargins(0, 0, 0, 0)
+        page_title_layout.setSpacing(7)
+
+        self.page_title_accent = QFrame()
+        self.page_title_accent.setObjectName("TitlePageAccent")
+        page_title_layout.addWidget(self.page_title_accent, 0, Qt.AlignVCenter)
+
+        self.page_title_text_box = QFrame()
+        self.page_title_text_box.setObjectName("TitlePageTextBox")
+        page_text_layout = QVBoxLayout(self.page_title_text_box)
+        page_text_layout.setContentsMargins(0, 0, 0, 0)
+        page_text_layout.setSpacing(0)
+        self.page_title_label = QLabel("")
+        self.page_title_label.setObjectName("TitlePageTitleLabel")
+        self.page_title_label.setAlignment(Qt.AlignLeft | Qt.AlignBottom)
+        self.page_subtitle_label = QLabel("")
+        self.page_subtitle_label.setObjectName("TitlePageSubtitleLabel")
+        self.page_subtitle_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        page_text_layout.addWidget(self.page_title_label)
+        page_text_layout.addWidget(self.page_subtitle_label)
+        page_title_layout.addWidget(self.page_title_text_box, 1, Qt.AlignVCenter)
+        title_area_layout.addWidget(self.page_title_group, 1)
+        self._apply_page_title_scale()
+
         self.btn_min = self.create_title_button("line.svg", "—", "最小化")
         if parent is not None:
             self.btn_min.clicked.connect(parent.showMinimized)
@@ -140,6 +169,42 @@ class DraculaTitleBar(QFrame):
         for button in (self.btn_min, self.btn_max, self.btn_close):
             button.setFixedSize(self._scaled(34), self._scaled(30))
             button.setIconSize(QSize(self._scaled(14), self._scaled(14)))
+        self._apply_page_title_scale()
+
+    def _apply_page_title_scale(self):
+        if not hasattr(self, "page_title_group"):
+            return
+        self.page_title_group.setFixedHeight(self._scaled(34))
+        self.page_title_accent.setFixedSize(self._scaled(3), self._scaled(27))
+        self.page_title_text_box.setMinimumHeight(self._scaled(30))
+        self.page_title_label.setFixedHeight(self._scaled(16))
+        self.page_subtitle_label.setFixedHeight(self._scaled(12))
+
+        title_font = QFont(self.page_title_label.font())
+        title_font.setPixelSize(self._scaled(13))
+        title_font.setWeight(QFont.Weight.ExtraBold)
+        self.page_title_label.setFont(title_font)
+
+        subtitle_font = QFont(self.page_subtitle_label.font())
+        subtitle_font.setPixelSize(self._scaled(10))
+        subtitle_font.setWeight(QFont.Weight.DemiBold)
+        self.page_subtitle_label.setFont(subtitle_font)
+
+    def set_page_title(self, title="", subtitle="", enabled=False):
+        enabled = bool(enabled)
+        self._page_title_enabled = enabled
+        if hasattr(self, "page_title_group"):
+            self.page_title_label.setText(title or "")
+            self.page_subtitle_label.setText(subtitle or "")
+            self.page_title_group.setVisible(enabled)
+            self.title_label.setVisible(not enabled)
+            self._apply_page_title_scale()
+
+    def set_window_title_visible(self, visible=True):
+        if getattr(self, "_page_title_enabled", False):
+            self.title_label.setVisible(False)
+            return
+        self.title_label.setVisible(bool(visible))
 
     def finish_title_animation(self):
         brand_width = self._brand_expanded_width if self._title_expanded else self._brand_collapsed_width
