@@ -1328,6 +1328,12 @@ class AutoUnpackerApp(QMainWindow):
                     self.out_pack_line.setText(out_pack)
                 self.koi_paths = config.get("koi_paths", {}) if isinstance(config.get("koi_paths", {}), dict) else {}
                 try:
+                    refresh_share_recent = getattr(self, "refresh_share_organize_recent_path_combos", None)
+                    if callable(refresh_share_recent):
+                        refresh_share_recent()
+                except Exception:
+                    pass
+                try:
                     from core.koi_tools import configure_zipmod_cache_dir
                     configure_zipmod_cache_dir(self.koi_paths.get("zipmod_index_dir", ""))
                     from core.koi_loader import resource_browser_cache as rb_cache
@@ -1345,6 +1351,12 @@ class AutoUnpackerApp(QMainWindow):
                 self.log(f"⚠️ 读取配置文件失败: {e}")
         else:
             self.koi_paths = getattr(self, "koi_paths", {}) or {}
+            try:
+                refresh_share_recent = getattr(self, "refresh_share_organize_recent_path_combos", None)
+                if callable(refresh_share_recent):
+                    refresh_share_recent()
+            except Exception:
+                pass
             try:
                 from core.koi_tools import configure_zipmod_cache_dir
                 configure_zipmod_cache_dir(self.koi_paths.get("zipmod_index_dir", ""))

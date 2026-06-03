@@ -747,6 +747,7 @@ def setup_koi_share_page(window):
     self.koi_share_last_output = ""
     self.koi_share_queue_card_metadata = {}
     update_share_queue_status(self)
+    self.refresh_share_organize_recent_path_combos = lambda: refresh_share_organize_recent_path_combos(self)
     setup_share_import_tab(
         self,
         import_tab,
@@ -1091,6 +1092,12 @@ def _activate_share_recent_path(self, key: str, folder: str) -> None:
         _apply_share_mixed_source_folder(self, folder, remember=True)
     elif key == "mixed_output":
         _apply_share_mixed_output_folder(self, folder, remember=True)
+
+
+def refresh_share_organize_recent_path_combos(self) -> None:
+    _refresh_share_recent_path_combo(self, "koi_share_organize_source_line", "queue_source")
+    _refresh_share_recent_path_combo(self, "koi_share_mixed_source_line", "mixed_source")
+    _refresh_share_recent_path_combo(self, "koi_share_mixed_output_line", "mixed_output")
 
 
 def _set_share_organize_mode(self, mode: str) -> None:
