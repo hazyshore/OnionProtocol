@@ -23,6 +23,7 @@ _analysis_*/
 _env_backups/
 out put/
 解压/
+tfm _reference/
 
 # Local configuration and generated local data
 OnionProtocol_config.json
@@ -30,6 +31,7 @@ OnionProtocol_config.json
 chara.xml
 G大整合_guid_mod.json
 !OnionProtocol_config.example.json
+HANDOFF_SUMMARY.md
 
 # Editor and OS files
 .vscode/
