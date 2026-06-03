@@ -58,7 +58,12 @@ from ui.pages.koi_share_import import (
     _share_import_mod_target_map,
     _share_import_target_for_card,
 )
-from ui.pages.koi_share_reconcile import setup_share_import_tab, setup_share_reconcile_tab
+from ui.pages.koi_share_reconcile import (
+    ledger_owned_guids_for_owner,
+    ledger_owner_options,
+    setup_share_import_tab,
+    setup_share_reconcile_tab,
+)
 from ui.queue_widgets import DropListWidget
 from app.icon_resources import icon_file_path
 
@@ -680,6 +685,14 @@ def setup_koi_share_page(window):
     row_g_pack.addWidget(btn_choose_g_pack)
     group_layout.addLayout(row_g_pack)
 
+    row_reconcile = QHBoxLayout()
+    row_reconcile.addWidget(QLabel("对账排除"))
+    self.koi_share_reconcile_owner_combo = QComboBox()
+    self.koi_share_reconcile_owner_combo.setObjectName("ValueComboBox")
+    self.koi_share_reconcile_owner_combo.setToolTip("选择账本里的接收方后，生成分享包会跳过对方已经持有的 Mod。")
+    row_reconcile.addWidget(self.koi_share_reconcile_owner_combo, 1)
+    group_layout.addLayout(row_reconcile)
+
     row_structure = QHBoxLayout()
     self.koi_share_layout_grouped = QCheckBox("按角色分组")
     self.koi_share_layout_grouped.setChecked(True)
@@ -713,6 +726,8 @@ def setup_koi_share_page(window):
     group_layout.addLayout(row_actions)
     layout.addWidget(group)
     update_share_package_button_text(self)
+    self.refresh_share_package_reconcile_owner_combo = lambda: refresh_share_package_reconcile_owner_combo(self)
+    refresh_share_package_reconcile_owner_combo(self)
 
     group_queue, queue_layout = self.create_card("")
     group_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -1790,6 +1805,47 @@ def update_share_package_button_text(self):
     button.setText("备份当前队列" if folder_only.isChecked() else "生成分享包")
 
 
+def refresh_share_package_reconcile_owner_combo(self) -> None:
+    combo = getattr(self, "koi_share_reconcile_owner_combo", None)
+    if combo is None:
+        return
+    current_key = str(combo.currentData() or "")
+    combo.blockSignals(True)
+    try:
+        combo.clear()
+        combo.addItem("不按对账账本排除", "")
+        ledger = getattr(self, "koi_reconcile_peer_ledger", None)
+        for option in ledger_owner_options(ledger):
+            owner_key = str(option.get("owner_key") or "")
+            if not owner_key:
+                continue
+            combo.addItem(str(option.get("label") or owner_key), owner_key)
+        if current_key:
+            for index in range(combo.count()):
+                if str(combo.itemData(index) or "") == current_key:
+                    combo.setCurrentIndex(index)
+                    break
+    finally:
+        combo.blockSignals(False)
+    combo.setEnabled(combo.count() > 1)
+    if combo.count() <= 1:
+        combo.setToolTip("导入 Mod 群账本后，可以在这里选择接收方并跳过对方已有 Mod。")
+    else:
+        combo.setToolTip("选择账本里的接收方后，生成分享包会跳过对方已经持有的 Mod。")
+
+
+def _share_reconcile_exclude_guids(self) -> tuple[set[str], str]:
+    combo = getattr(self, "koi_share_reconcile_owner_combo", None)
+    if combo is None:
+        return set(), ""
+    owner_key = str(combo.currentData() or "").strip()
+    if not owner_key:
+        return set(), ""
+    ledger = getattr(self, "koi_reconcile_peer_ledger", None)
+    label = combo.currentText().strip()
+    return ledger_owned_guids_for_owner(ledger, owner_key), label
+
+
 def _remove_source_cards_after_organize(
     cards: list[str],
     output_dir: str | Path,
@@ -2122,6 +2178,10 @@ def create_share_package_ui(
 
     package_layout = package_layout_override or _share_package_layout(self)
     folder_only = True if force_folder_only else _share_folder_only(self)
+    reconcile_exclude_guids: set[str] = set()
+    reconcile_exclude_label = ""
+    if not force_folder_only:
+        reconcile_exclude_guids, reconcile_exclude_label = _share_reconcile_exclude_guids(self)
     if len(cards) == 1:
         first = Path(cards[0])
         suffix = "_onion_organized" if force_folder_only else "_onion_share"
@@ -2179,6 +2239,7 @@ def create_share_package_ui(
             package_layout=package_layout,
             output_as_folder=folder_only,
             card_metadata=card_metadata,
+            exclude_guids=reconcile_exclude_guids or None,
             progress_callback=progress_callback,
         )
         self.koi_share_last_output = result.package_path
@@ -2199,12 +2260,20 @@ def create_share_package_ui(
                     detail += "\n" + "\n".join(move_errors[:20])
                 self.log(f"[分享备份导入] {detail}")
         if hasattr(self, "log"):
+            reconcile_text = (
+                f"，对账账本已排除 {len(result.excluded_reconcile_guids)} 个"
+                if reconcile_exclude_label else ""
+            )
             self.log(
                 f"[分享备份导入] 已{action_label}：{result.package_path} | 卡片 {len(cards)} 张 | "
                 f"zipmod {len(result.included_mods)} 个，G大整合已排除 {len(result.excluded_baseline_guids)} 个，"
-                f"未找到 {len(result.missing_guids)} 个。{moved_source_text}\n{result.report_text}"
+                f"未找到 {len(result.missing_guids)} 个{reconcile_text}。{moved_source_text}\n{result.report_text}"
             )
-        QMessageBox.information(self, "完成", f"{action_label}已完成：\n{result.package_path}{moved_source_text}")
+        reconcile_done_text = (
+            f"\n对账账本排除：{reconcile_exclude_label}，已跳过 {len(result.excluded_reconcile_guids)} 个 Mod"
+            if reconcile_exclude_label else ""
+        )
+        QMessageBox.information(self, "完成", f"{action_label}已完成：\n{result.package_path}{reconcile_done_text}{moved_source_text}")
     except Exception as exc:
         _log_share_message(self, f"{action_label}失败：{exc}")
         QMessageBox.warning(self, f"{action_label}失败", str(exc))

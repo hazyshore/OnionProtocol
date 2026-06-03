@@ -1334,6 +1334,12 @@ class AutoUnpackerApp(QMainWindow):
                 except Exception:
                     pass
                 try:
+                    refresh_reconcile_identity = getattr(self, "refresh_share_reconcile_identity", None)
+                    if callable(refresh_reconcile_identity):
+                        refresh_reconcile_identity()
+                except Exception:
+                    pass
+                try:
                     from core.koi_tools import configure_zipmod_cache_dir
                     configure_zipmod_cache_dir(self.koi_paths.get("zipmod_index_dir", ""))
                     from core.koi_loader import resource_browser_cache as rb_cache
@@ -1355,6 +1361,12 @@ class AutoUnpackerApp(QMainWindow):
                 refresh_share_recent = getattr(self, "refresh_share_organize_recent_path_combos", None)
                 if callable(refresh_share_recent):
                     refresh_share_recent()
+            except Exception:
+                pass
+            try:
+                refresh_reconcile_identity = getattr(self, "refresh_share_reconcile_identity", None)
+                if callable(refresh_reconcile_identity):
+                    refresh_reconcile_identity()
             except Exception:
                 pass
             try:

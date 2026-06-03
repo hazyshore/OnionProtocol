@@ -22,6 +22,7 @@ class SharePackageResult:
     card_paths: List[str] = field(default_factory=list)
     included_mods: List[str] = field(default_factory=list)
     excluded_baseline_guids: List[str] = field(default_factory=list)
+    excluded_reconcile_guids: List[str] = field(default_factory=list)
     skipped_mods: List[str] = field(default_factory=list)
     missing_guids: List[str] = field(default_factory=list)
     report_text: str = ""
@@ -528,6 +529,7 @@ def build_multi_card_share_package(
     output_as_folder: bool = False,
     card_metadata: Mapping[str, Mapping[str, object]] | None = None,
     include_only_guids: Iterable[str] | None = None,
+    exclude_guids: Iterable[str] | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> SharePackageResult:
     cards: list[Path] = []
@@ -558,6 +560,7 @@ def build_multi_card_share_package(
         {str(guid or "").strip().lower() for guid in include_only_guids if str(guid or "").strip()}
         if include_only_guids is not None else None
     )
+    exclude_guid_set = {str(guid or "").strip().lower() for guid in exclude_guids or [] if str(guid or "").strip()}
     total_progress = max(len(cards), 1) + 2
     _emit_progress(progress_callback, 0, total_progress, "正在准备分享包...")
     baseline = load_guid_baseline(guid_baseline_path) if exclude_guid_baseline and str(guid_baseline_path or "").strip() else None
@@ -595,6 +598,7 @@ def build_multi_card_share_package(
         "cards": card_entries,
         "mods": [],
         "excluded_g_pack_guids": [],
+        "excluded_reconcile_guids": [],
     }
 
     with _ShareOutputWriter(output, as_folder=output_as_folder) as zf:
@@ -662,6 +666,13 @@ def build_multi_card_share_package(
                 guid = str(getattr(req, "guid", "") or "").strip().lower()
                 if include_only_guid_set is not None and guid not in include_only_guid_set:
                     card_entry["mods"].append({"guid": req.guid, "status": "excluded_by_guid_filter"})
+                    continue
+                if guid and guid in exclude_guid_set:
+                    card_entry["mods"].append({"guid": req.guid, "status": "excluded_by_reconcile_ledger"})
+                    if guid not in excluded_seen:
+                        excluded_seen.add(guid)
+                        package.excluded_reconcile_guids.append(guid)
+                        manifest["excluded_reconcile_guids"].append(guid)
                     continue
                 hit = baseline.lookup(req.guid) if baseline else None
                 if hit is not None:
@@ -742,6 +753,7 @@ def build_multi_card_share_package(
 
         manifest["mods"] = list(written_mods.values())
         manifest["excluded_g_pack_guids"] = list(package.excluded_baseline_guids)
+        manifest["excluded_reconcile_guids"] = list(package.excluded_reconcile_guids)
         aggregate_lines = [
             "OnionProtocol 卡片+Mod 分享包报告",
             "=" * 48,
@@ -761,6 +773,7 @@ def build_multi_card_share_package(
             else:
                 aggregate_lines[7] = "说明：分享包按卡片名创建文件夹；每个卡片文件夹内包含 card/ 和 mods/。"
         aggregate_lines.insert(5, f"G大整合已排除：{len(package.excluded_baseline_guids)}")
+        aggregate_lines.insert(6, f"对账账本已排除：{len(package.excluded_reconcile_guids)}")
         if baseline:
             aggregate_lines.extend([
                 f"G大整合基准：{baseline.name}{(' ' + baseline.version) if baseline.version else ''}",
@@ -812,6 +825,7 @@ def share_package_summary(result: SharePackageResult) -> str:
         f"复制失败：{len(result.skipped_mods)}",
     ]
     lines.insert(6, f"G大整合已排除：{len(result.excluded_baseline_guids)}")
+    lines.insert(7, f"对账账本已排除：{len(result.excluded_reconcile_guids)}")
     if result.missing_guids:
         lines.append("")
         lines.append("未找到 GUID：")
