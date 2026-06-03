@@ -1803,7 +1803,7 @@ def choose_g_pack_baseline_json(self):
         if checkbox is not None:
             checkbox.setChecked(True)
     if hasattr(self, "log"):
-        self.log(f"[分享备份导入] 已选择 G大整合 JSON：{path}")
+        self.log(f"[分享整理导入] 已选择 G大整合 JSON：{path}")
 
 
 def update_share_package_button_text(self):
@@ -1907,7 +1907,7 @@ def _remove_source_cards_after_organize(
 
 def _log_share_message(self, message: str) -> None:
     if message and hasattr(self, "log"):
-        self.log(f"[分享备份导入] {message}")
+        self.log(f"[分享整理导入] {message}")
 
 
 def share_queue_paths(self) -> list[str]:
@@ -1986,7 +1986,7 @@ def add_cards_to_share_queue(self, paths, source_label: str = "外部", card_met
     """
     queue = getattr(self, "koi_share_queue", None)
     if queue is None:
-        return [], ["分享备份导入页面尚未初始化"]
+        return [], ["分享整理导入页面尚未初始化"]
 
     accepted: list[str] = []
     rejected: list[str] = []
@@ -2267,14 +2267,14 @@ def create_share_package_ui(
                 detail = moved_source_text
                 if move_errors:
                     detail += "\n" + "\n".join(move_errors[:20])
-                self.log(f"[分享备份导入] {detail}")
+                self.log(f"[分享整理导入] {detail}")
         if hasattr(self, "log"):
             reconcile_text = (
                 f"，对账账本已排除 {len(result.excluded_reconcile_guids)} 个"
                 if reconcile_exclude_label else ""
             )
             self.log(
-                f"[分享备份导入] 已{action_label}：{result.package_path} | 卡片 {len(cards)} 张 | "
+                f"[分享整理导入] 已{action_label}：{result.package_path} | 卡片 {len(cards)} 张 | "
                 f"zipmod {len(result.included_mods)} 个，G大整合已排除 {len(result.excluded_baseline_guids)} 个，"
                 f"未找到 {len(result.missing_guids)} 个{reconcile_text}。{moved_source_text}\n{result.report_text}"
             )
@@ -2749,7 +2749,7 @@ def import_or_restore_share_package(self):
             report.extend(f"- {item}" for item in errors[:30])
         text = "\n".join(report)
         if hasattr(self, "log"):
-            self.log(f"[分享备份导入] {text}")
+            self.log(f"[分享整理导入] {text}")
         if target_mode == "folder" and target_folder:
             self.koi_share_last_output = target_folder
         QMessageBox.information(self, "导入/恢复完成", text)

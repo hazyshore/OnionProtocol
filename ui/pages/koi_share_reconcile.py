@@ -1220,7 +1220,7 @@ def export_my_peer_index(self) -> None:
         save_peer_index(index, target)
         self.koi_reconcile_report.setPlainText(peer_index_summary(index))
         if hasattr(self, "log"):
-            self.log(f"[分享备份导入] 已导出 Mod 索引：{target}")
+            self.log(f"[分享整理导入] 已导出 Mod 索引：{target}")
         QMessageBox.information(self, "完成", f"Mod 索引已导出：\n{target}")
     except Exception as exc:
         QMessageBox.warning(self, "导出失败", str(exc))
@@ -1304,7 +1304,7 @@ def run_reconcile_analysis(self) -> None:
             self.koi_share_reconcile_result = None
             self.koi_reconcile_report.setPlainText(text)
             if hasattr(self, "log"):
-                self.log(f"[分享备份导入] {text}")
+                self.log(f"[分享整理导入] {text}")
         except Exception as exc:
             QMessageBox.warning(self, "对账失败", str(exc))
         finally:
@@ -1368,7 +1368,7 @@ def run_reconcile_analysis(self) -> None:
         text = reconcile_result_text(result)
         self.koi_reconcile_report.setPlainText(text)
         if hasattr(self, "log"):
-            self.log(f"[分享备份导入] {text}")
+            self.log(f"[分享整理导入] {text}")
     except Exception as exc:
         QMessageBox.warning(self, "对账失败", str(exc))
     finally:
@@ -1461,7 +1461,7 @@ def create_missing_share_package(self) -> None:
         self.koi_share_last_output = package.package_path
         QMessageBox.information(self, "完成", f"缺失分享包已生成：\n{package.package_path}")
         if hasattr(self, "log"):
-            self.log(f"[分享备份导入] 已生成对方缺失分享包：{package.package_path} | zipmod {len(package.included_mods)} 个")
+            self.log(f"[分享整理导入] 已生成对方缺失分享包：{package.package_path} | zipmod {len(package.included_mods)} 个")
     except Exception as exc:
         QMessageBox.warning(self, "生成失败", str(exc))
     finally:

@@ -244,7 +244,7 @@ class ResourceBrowserDetailViewMixin:
         try:
             from ui.pages.koi_share_page import add_cards_to_share_queue
         except Exception as exc:
-            QMessageBox.warning(self, "发送失败", f"分享备份导入入口不可用：{exc}")
+            QMessageBox.warning(self, "发送失败", f"分享整理导入入口不可用：{exc}")
             return
 
         paths = [entry.path for entry in entries]
@@ -269,7 +269,7 @@ class ResourceBrowserDetailViewMixin:
             owner.switch_page(4)
         if accepted:
             if rejected:
-                QMessageBox.information(self, "已发送", f"已加入分享队列：{len(accepted)} 张。\n\n未加入：{len(rejected)} 项，详情已显示在分享备份导入报告区。")
+                QMessageBox.information(self, "已发送", f"已加入分享队列：{len(accepted)} 张。\n\n未加入：{len(rejected)} 项，详情已显示在分享整理导入报告区。")
             else:
                 QMessageBox.information(self, "已发送", f"已加入分享队列：{len(accepted)} 张。")
             return

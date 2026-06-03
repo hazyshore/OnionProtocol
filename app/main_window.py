@@ -759,7 +759,7 @@ class AutoUnpackerApp(QMainWindow):
                 1: ("解包 / 打包", "自动解包、修复、多层压缩与媒体伪装处理", "解包 / 打包\n左右双栏"),
                 CARD_BROWSER_PAGE_INDEX: ("卡片浏览器", "识别角色卡、检查缺失 Mod，并批量整理卡片资源", "卡片浏览器\n识别 / 检查 / 批量"),
                 3: ("角色卡编辑", "低风险字段安全写回，默认另存为并支持覆盖前自动备份", "角色卡编辑\n安全写回"),
-                4: ("分享备份导入", "生成角色卡分享包、导入分享包，并按 G大整合基准排除常见依赖", "分享备份导入\n分享包与导入"),
+                4: ("分享整理导入", "生成分享包、整理文件、导入恢复", "分享整理导入\n分享 / 整理 / 导入"),
                 6: ("Mod 仓库", "扫描本地 Mod manifest，生成 GUID、版本和路径索引", "Mod 仓库\n本地资源索引"),
                 7: ("模型预览", "关联角色卡依赖资源，读取 zipmod Unity 对象并预览单 Mesh", "模型预览\n角色资源桥接"),
                 8: ("场景卡工具", "分析 KK/KKS Studio 场景卡、提取内嵌角色并检查依赖", "场景卡工具\n分析与提取"),
@@ -985,7 +985,7 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_unpack = self.create_nav_button("解包 / 打包", "unpack.svg")
         self.btn_nav_koi_manage = self.create_nav_button("卡片浏览器", "koi.svg")
         self.btn_nav_koi_editor = self.create_nav_button("角色卡编辑", "CardEdit.svg")
-        self.btn_nav_koi_share = self.create_nav_button("分享备份导入", "CardShare.svg")
+        self.btn_nav_koi_share = self.create_nav_button("分享整理导入", "CardShare.svg")
         self.btn_nav_koi_zipmod = self.create_nav_button("Mod 仓库", "Modcangku.svg")
         self.btn_nav_koi_model = self.create_nav_button("模型预览", "koi.svg")
         self.btn_nav_koi_scene = self.create_nav_button("场景卡工具", "CardScene.svg")

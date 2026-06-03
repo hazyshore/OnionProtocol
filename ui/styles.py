@@ -952,6 +952,173 @@ def _base_dark_stylesheet():
                 background-color: #bd93f9;
                 border: 1px solid #bd93f9;
             }
+
+            QTabWidget#KoiShareTabs QLineEdit,
+            QTabWidget#KoiShareTabs QComboBox,
+            QTabWidget#KoiShareTabs QSpinBox {
+                background-color: #1b1d29;
+                border: 1px solid #33384c;
+                border-radius: 6px;
+                padding: 5px 9px;
+                color: #bfd4ff;
+                selection-background-color: #bd93f9;
+                selection-color: #151722;
+            }
+            QTabWidget#KoiShareTabs QLineEdit:hover,
+            QTabWidget#KoiShareTabs QComboBox:hover,
+            QTabWidget#KoiShareTabs QSpinBox:hover {
+                border-color: #49506a;
+                background-color: #1f2230;
+            }
+            QTabWidget#KoiShareTabs QLineEdit:focus,
+            QTabWidget#KoiShareTabs QComboBox:focus,
+            QTabWidget#KoiShareTabs QSpinBox:focus {
+                border-color: #ff79c6;
+                background-color: #202331;
+            }
+            QTabWidget#KoiShareTabs QLineEdit:disabled,
+            QTabWidget#KoiShareTabs QComboBox:disabled,
+            QTabWidget#KoiShareTabs QSpinBox:disabled {
+                background-color: #1a1c25;
+                border-color: #2b2f3f;
+                color: #717a96;
+            }
+            QTabWidget#KoiShareTabs QLineEdit[readOnly="true"] {
+                background-color: #1b1d29;
+                color: #a9bdf1;
+            }
+            QTabWidget#KoiShareTabs QLineEdit::placeholder {
+                color: #707b99;
+            }
+            QTabWidget#KoiShareTabs QComboBox {
+                padding-right: 28px;
+                min-height: 20px;
+            }
+            QTabWidget#KoiShareTabs QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 27px;
+                border: none;
+                border-left: 1px solid #303448;
+                background: transparent;
+                border-top-right-radius: 6px;
+                border-bottom-right-radius: 6px;
+            }
+            QTabWidget#KoiShareTabs QComboBox::drop-down:hover {
+                background-color: #252837;
+                border-left-color: #4d5570;
+            }
+            QTabWidget#KoiShareTabs QComboBox::down-arrow {
+                image: none;
+                border-left: 4px solid transparent;
+                border-right: 4px solid transparent;
+                border-top: 5px solid #d9b9ff;
+                margin-right: 8px;
+            }
+            QTabWidget#KoiShareTabs QComboBox:focus::down-arrow,
+            QTabWidget#KoiShareTabs QComboBox:hover::down-arrow {
+                border-top-color: #ff79c6;
+            }
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView {
+                background-color: #1b1d29;
+                color: #d7e1f2;
+                border: 1px solid #4a5068;
+                border-radius: 6px;
+                padding: 4px;
+                outline: 0px;
+                selection-background-color: #343044;
+                selection-color: #ffffff;
+            }
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item {
+                min-height: 24px;
+                padding: 5px 9px;
+                border-radius: 4px;
+            }
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item:hover,
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item:selected {
+                background-color: #343044;
+                color: #ffffff;
+            }
+
+            QTabWidget#KoiShareTabs QPushButton {
+                background-color: #3a3e52;
+                color: #eef3ff;
+                border: 1px solid #444a61;
+                border-radius: 7px;
+                padding: 5px 12px;
+                font-size: 11px;
+                font-weight: 800;
+            }
+            QTabWidget#KoiShareTabs QPushButton:hover {
+                background-color: #454a62;
+                border-color: #5a627d;
+                color: #ffffff;
+            }
+            QTabWidget#KoiShareTabs QPushButton:pressed {
+                background-color: #303448;
+                border-color: #bd93f9;
+            }
+            QTabWidget#KoiShareTabs QPushButton:disabled {
+                background-color: #272a38;
+                border-color: #303448;
+                color: #747c95;
+            }
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #bd93f9, stop:1 #ff79c6);
+                color: #151722;
+                border: 1px solid #ff91d0;
+                border-radius: 7px;
+                font-size: 13px;
+                font-weight: 900;
+                padding: 5px 13px;
+            }
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #caa9fa, stop:1 #ff92d0);
+                border-color: #ffc0df;
+            }
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton:pressed {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #a97ee4, stop:1 #e865b0);
+                border-color: #ff79c6;
+            }
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton:disabled {
+                background: #323546;
+                border-color: #3a4054;
+                color: #858ca4;
+            }
+
+            QTabWidget#KoiShareTabs QCheckBox {
+                spacing: 6px;
+                color: #edf2ff;
+                font-size: 11px;
+                font-weight: 700;
+                background: transparent;
+            }
+            QTabWidget#KoiShareTabs QCheckBox:hover {
+                color: #ffffff;
+            }
+            QTabWidget#KoiShareTabs QCheckBox::indicator {
+                width: 14px;
+                height: 14px;
+                border-radius: 4px;
+                border: 1px solid #5b6f93;
+                background-color: #1b1d29;
+            }
+            QTabWidget#KoiShareTabs QCheckBox::indicator:hover {
+                border-color: #9c89c8;
+                background-color: #212434;
+            }
+            QTabWidget#KoiShareTabs QCheckBox::indicator:checked {
+                border: 1px solid #a989d7;
+                background-color: #a989d7;
+            }
+            QTabWidget#KoiShareTabs QCheckBox::indicator:checked:hover {
+                border-color: #c4a7ea;
+                background-color: #b796e1;
+            }
+            QTabWidget#KoiShareTabs QCheckBox::indicator:disabled {
+                border-color: #343746;
+                background-color: #20222d;
+            }
         """
 
 
