@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6 import QtWidgets
-from PySide6.QtCore import QEvent, QObject, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication
 
 
@@ -81,10 +81,11 @@ class _TopLevelWindowLogger(QObject):
                 cls = obj.__class__.__name__
                 name = obj.objectName()
                 _write_crash_log(f"[window-show] class={cls} title={title!r} object={name!r}")
-                if cls in {"QWidget", "QFrame"} and not title and (not name or str(name).startswith("ResourceBrowser")):
-                    _write_crash_log(f"[window-blocked] class={cls} title={title!r} object={name!r}")
-                    obj.hide()
-                    return True
+                flags = obj.windowFlags()
+                if flags & (Qt.WindowType.Popup | Qt.WindowType.ToolTip):
+                    return False
+                if cls in {"QWidget", "QFrame"} and not title and not name:
+                    _write_crash_log(f"[window-observed-empty] class={cls} title={title!r} object={name!r}")
         except Exception:
             pass
         return False

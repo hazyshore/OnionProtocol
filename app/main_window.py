@@ -422,6 +422,8 @@ class AutoUnpackerApp(QMainWindow):
         if hasattr(self, "top_bar"):
             for child_name in ("brand_box", "title_area"):
                 self._set_polished_property(getattr(self.top_bar, child_name, None), "isMaximized", is_maximized)
+        if hasattr(self, "_sync_card_browser_title_toolbar"):
+            self._sync_card_browser_title_toolbar()
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -683,6 +685,12 @@ class AutoUnpackerApp(QMainWindow):
         if hasattr(self, "sidebar"):
             self.sidebar.setFixedWidth(target_width)
         self.update_sidebar_button_texts(self.sidebar_expanded)
+        queue = getattr(self, "koi_share_queue", None)
+        if queue is not None and hasattr(queue, "refresh_deferred_layout"):
+            try:
+                queue.refresh_deferred_layout()
+            except RuntimeError:
+                pass
 
     def toggle_sidebar(self):
         if not hasattr(self, "sidebar"):

@@ -443,17 +443,96 @@ def _configured_index_mod_roots(self) -> list[str]:
     return roots
 
 
-def setup_share_import_tab(self, tab: QWidget, import_callback, open_callback) -> None:
+def setup_share_import_tab(
+    self,
+    tab: QWidget,
+    choose_file_callback,
+    choose_folder_callback,
+    choose_target_folder_callback,
+    preview_widget_factory,
+    preview_callback,
+    import_callback,
+    open_callback,
+) -> None:
     layout = QVBoxLayout(tab)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
-    group, group_layout = self.create_card("导入/恢复")
-    hint = QLabel("读取 OnionProtocol 分享包或仅分类文件夹，把卡片与 zipmod 复制到已配置的游戏目录。同名文件会跳过，不覆盖。")
+
+    group, group_layout = self.create_card("分享包预览")
+    hint = QLabel("先选择 OnionProtocol 分享包或仅分类文件夹，确认里面的卡片与 Mod 内容，再选择导入到自选文件夹或游戏目录。")
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     group_layout.addWidget(hint)
+
+    package_row = QHBoxLayout()
+    self.koi_share_import_package_line = QLineEdit()
+    self.koi_share_import_package_line.setObjectName("PathLineEdit")
+    self.koi_share_import_package_line.setReadOnly(True)
+    self.koi_share_import_package_line.setPlaceholderText("选择 OnionProtocol 分享包 zip 或仅分类文件夹")
+    btn_choose_file = QPushButton("选择分享包")
+    btn_choose_file.clicked.connect(lambda: choose_file_callback(self))
+    btn_choose_folder = QPushButton("选择分类文件夹")
+    btn_choose_folder.clicked.connect(lambda: choose_folder_callback(self))
+    package_row.addWidget(self.koi_share_import_package_line, 1)
+    package_row.addWidget(btn_choose_file)
+    package_row.addWidget(btn_choose_folder)
+    group_layout.addLayout(package_row)
+
+    self.koi_share_import_card_preview = preview_widget_factory(tab)
+    group_layout.addWidget(self.koi_share_import_card_preview, 1)
+
+    info_group, info_layout = self.create_card("分享包信息")
+    self.koi_share_import_preview_report = QTextEdit()
+    self.koi_share_import_preview_report.setReadOnly(True)
+    self.koi_share_import_preview_report.setObjectName("LogText")
+    self.koi_share_import_preview_report.setPlaceholderText("分享包统计、导入计划和跳过项会显示在这里。")
+    self.koi_share_import_preview_report.setMaximumHeight(150)
+    info_layout.addWidget(self.koi_share_import_preview_report)
+
+    target_group, target_layout = self.create_card("导入目标")
+    target_hint = QLabel("导入到自选文件夹会保留分享包内的 cards/mods 或按角色分组结构；导入到游戏目录会按 KK/KKS 配置路径放置卡片和 Mod。")
+    target_hint.setObjectName("ToolHintLabel")
+    target_hint.setWordWrap(True)
+    target_layout.addWidget(target_hint)
+
+    target_row = QHBoxLayout()
+    target_row.addWidget(QLabel("目标"))
+    self.koi_share_import_target_combo = QComboBox()
+    self.koi_share_import_target_combo.addItem("导入到自选文件夹", "folder")
+    self.koi_share_import_target_combo.addItem("导入到游戏目录", "game")
+    target_row.addWidget(self.koi_share_import_target_combo)
+    self.koi_share_import_target_folder_line = QLineEdit()
+    self.koi_share_import_target_folder_line.setObjectName("PathLineEdit")
+    self.koi_share_import_target_folder_line.setReadOnly(True)
+    self.koi_share_import_target_folder_line.setPlaceholderText("选择自选导入文件夹")
+    btn_target_folder = QPushButton("选择目标文件夹")
+    btn_target_folder.clicked.connect(lambda: choose_target_folder_callback(self))
+    target_row.addWidget(self.koi_share_import_target_folder_line, 1)
+    target_row.addWidget(btn_target_folder)
+    target_layout.addLayout(target_row)
+
+    def refresh_target_state():
+        folder_mode = self.koi_share_import_target_combo.currentData() == "folder"
+        self.koi_share_import_target_folder_line.setEnabled(folder_mode)
+        btn_target_folder.setEnabled(folder_mode)
+        preview_callback(self)
+
+    self.koi_share_import_target_combo.currentIndexChanged.connect(lambda *_: refresh_target_state())
+
+    opts = QHBoxLayout()
+    self.koi_share_import_cards_check = QCheckBox("导入卡片")
+    self.koi_share_import_cards_check.setChecked(True)
+    self.koi_share_import_mods_check = QCheckBox("导入 Mod")
+    self.koi_share_import_mods_check.setChecked(True)
+    self.koi_share_import_cards_check.toggled.connect(lambda *_: preview_callback(self))
+    self.koi_share_import_mods_check.toggled.connect(lambda *_: preview_callback(self))
+    opts.addWidget(self.koi_share_import_cards_check)
+    opts.addWidget(self.koi_share_import_mods_check)
+    opts.addStretch(1)
+    target_layout.addLayout(opts)
+
     row = QHBoxLayout()
-    btn_import = QPushButton("导入/恢复分享包")
+    btn_import = QPushButton("执行导入")
     btn_import.setObjectName("PrimaryActionButton")
     btn_import.clicked.connect(lambda: import_callback(self))
     btn_open = QPushButton("打开最近输出目录")
@@ -462,8 +541,11 @@ def setup_share_import_tab(self, tab: QWidget, import_callback, open_callback) -
         button.setFixedHeight(30)
         row.addWidget(button)
     row.addStretch(1)
-    group_layout.addLayout(row)
+    target_layout.addLayout(row)
+
     layout.addWidget(group)
+    layout.addWidget(info_group)
+    layout.addWidget(target_group)
     layout.addStretch(1)
 
 

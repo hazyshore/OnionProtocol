@@ -55,6 +55,48 @@ def _unique_arcname(base: str, used: set[str]) -> str:
     return candidate
 
 
+def _normalize_package_layout(package_layout: str) -> str:
+    value = str(package_layout or "").strip().lower()
+    if value in {"centralized", "organized_categories"}:
+        return value
+    return "grouped"
+
+
+def _organized_card_type(meta: Mapping[str, object] | None) -> str:
+    raw = str((meta or {}).get("organize_file_type") or (meta or {}).get("file_type") or "").strip().lower()
+    if raw == "scene":
+        return "scene"
+    if raw in {"coordinate", "clothes"}:
+        return "coordinate"
+    return "character"
+
+
+def _organized_card_subdir(meta: Mapping[str, object] | None) -> str:
+    card_type = _organized_card_type(meta)
+    if card_type == "scene":
+        author = _safe_name(str((meta or {}).get("scene_author") or "未知作者")).strip() or "未知作者"
+        return f"场景卡/{author}"
+    if card_type == "coordinate":
+        return "服装卡"
+    return "角色卡"
+
+
+def _card_archive_path(card: Path, card_folder: str, package_layout: str, meta: Mapping[str, object] | None = None) -> str:
+    if package_layout == "centralized":
+        return f"cards/{card.name}"
+    if package_layout == "organized_categories":
+        return f"{_organized_card_subdir(meta)}/{card.name}"
+    return f"{card_folder}/card/{card.name}"
+
+
+def _mod_archive_path(src: Path, card_folder: str, package_layout: str) -> str:
+    if package_layout == "centralized":
+        return f"mods/{src.name}"
+    if package_layout == "organized_categories":
+        return f"Mods/{src.name}"
+    return f"{card_folder}/mods/{src.name}"
+
+
 class _ShareOutputWriter:
     def __init__(self, output: Path, *, as_folder: bool):
         self.output = Path(output)
@@ -222,6 +264,13 @@ def _share_readme_text_for_output(
             "- cards/：全部卡片 PNG。",
             "- mods/：本次实际打包的 zipmod。",
         ])
+    elif package_layout == "organized_categories":
+        lines.extend([
+            "- Mods/：本次实际打包的 zipmod。",
+            "- 角色卡/：角色卡 PNG。",
+            "- 场景卡/作者名/：场景卡 PNG。",
+            "- 服装卡/：服装卡 PNG。",
+        ])
     else:
         lines.extend([
             "- 每张卡片一个独立文件夹。",
@@ -242,7 +291,7 @@ def _share_readme_text_for_output(
             f"G大整合已排除：{excluded_count}",
             "",
             f"已启用【排除 G大整合中已有的 Mod】：{name}{version}",
-            "命中 G大整合 JSON 的依赖不会放入 mods/ 文件夹。",
+            f"命中 G大整合 JSON 的依赖不会放入 {'Mods/' if package_layout == 'organized_categories' else 'mods/'} 文件夹。",
             "接收方需要已经拥有对应的 G大整合资源；如果没有，请进行下载补全后重试。",
         ])
     else:
@@ -337,7 +386,7 @@ def build_share_package(
     if not card.is_file():
         raise FileNotFoundError(f"卡片不存在：{card}")
     output = Path(output_path)
-    package_layout = "centralized" if package_layout == "centralized" else "grouped"
+    package_layout = _normalize_package_layout(package_layout)
     if output_as_folder:
         output = output.with_suffix("") if output.suffix.lower() == ".zip" else output
     elif output.suffix.lower() != ".zip":
@@ -389,7 +438,7 @@ def build_share_package(
     with _ShareOutputWriter(output, as_folder=output_as_folder) as zf:
         _emit_progress(progress_callback, 2, 3, f"正在写入分享包：{card.name}")
         card_folder = _unique_arcname(_safe_name(card.stem), used)
-        card_arc = _unique_arcname(f"cards/{card.name}" if package_layout == "centralized" else f"{card_folder}/card/{card.name}", used)
+        card_arc = _unique_arcname(_card_archive_path(card, card_folder, package_layout, meta), used)
         zf.write_file(card, card_arc)
         manifest["card_folder"] = card_folder
         manifest["card_archive_path"] = card_arc
@@ -419,7 +468,7 @@ def build_share_package(
                 manifest["missing_guids"].append(req.guid)
                 manifest["mods"].append({"guid": req.guid, "status": "missing"})
                 continue
-            arc = _unique_arcname(f"mods/{src.name}" if package_layout == "centralized" else f"{card_folder}/mods/{src.name}", used)
+            arc = _unique_arcname(_mod_archive_path(src, card_folder, package_layout), used)
             try:
                 zf.write_file(src, arc)
                 package.included_mods.append(str(src))
@@ -496,7 +545,7 @@ def build_multi_card_share_package(
         raise ValueError("分享队列为空。")
 
     output = Path(output_path)
-    package_layout = "centralized" if package_layout == "centralized" else "grouped"
+    package_layout = _normalize_package_layout(package_layout)
     if output_as_folder:
         output = output.with_suffix("") if output.suffix.lower() == ".zip" else output
     elif output.suffix.lower() != ".zip":
@@ -571,9 +620,9 @@ def build_multi_card_share_package(
                 game = "kk"
             game_mods = str(game_mods_paths.get(game, "") or "") if include_installed else ""
             card_folder = _unique_arcname(_safe_name(card.stem), used_archive_names)
-            card_arc = _unique_arcname(f"cards/{card.name}" if package_layout == "centralized" else f"{card_folder}/card/{card.name}", used_archive_names)
-            zf.write_file(card, card_arc)
             meta = _card_metadata_lookup(card_metadata, card)
+            card_arc = _unique_arcname(_card_archive_path(card, card_folder, package_layout, meta), used_archive_names)
+            zf.write_file(card, card_arc)
             share_info_cards.append({
                 "file_name": card.name,
                 "archive_path": card_arc,
@@ -634,7 +683,7 @@ def build_multi_card_share_package(
                     continue
 
                 mod_key = _file_match_key(src)
-                dedupe_mods = written_mods if package_layout == "centralized" else per_card_written_mods
+                dedupe_mods = written_mods if package_layout in {"centralized", "organized_categories"} else per_card_written_mods
                 if mod_key in dedupe_mods:
                     mod_entry = dedupe_mods[mod_key]
                     arc = str(mod_entry.get("archive_path", ""))
@@ -652,7 +701,7 @@ def build_multi_card_share_package(
                     })
                     continue
 
-                arc = _unique_arcname(f"mods/{src.name}" if package_layout == "centralized" else f"{card_folder}/mods/{src.name}", used_archive_names)
+                arc = _unique_arcname(_mod_archive_path(src, card_folder, package_layout), used_archive_names)
                 try:
                     zf.write_file(src, arc)
                     package.included_mods.append(str(src))
@@ -669,7 +718,7 @@ def build_multi_card_share_package(
                         "relative_path": getattr(info, "relative_path", "") if info else "",
                     }
                     dedupe_mods[mod_key] = mod_entry
-                    if package_layout != "centralized":
+                    if package_layout == "grouped":
                         written_mods[f"{card_folder}|{mod_key}"] = mod_entry
                     card_entry["mods"].append({
                         "guid": req.guid,
@@ -705,11 +754,12 @@ def build_multi_card_share_package(
             "",
         ]
         if len(aggregate_lines) > 7:
-            aggregate_lines[7] = (
-                "说明：分享包使用集中分类结构，cards/ 放卡片，mods/ 放 zipmod。"
-                if package_layout == "centralized"
-                else "说明：分享包按卡片名创建文件夹；每个卡片文件夹内包含 card/ 和 mods/。"
-            )
+            if package_layout == "centralized":
+                aggregate_lines[7] = "说明：分享包使用集中分类结构，cards/ 放卡片，mods/ 放 zipmod。"
+            elif package_layout == "organized_categories":
+                aggregate_lines[7] = "说明：整理输出使用分类结构，Mods/ 放 zipmod，角色卡/、场景卡/作者名/、服装卡/ 分别放卡片。"
+            else:
+                aggregate_lines[7] = "说明：分享包按卡片名创建文件夹；每个卡片文件夹内包含 card/ 和 mods/。"
         aggregate_lines.insert(5, f"G大整合已排除：{len(package.excluded_baseline_guids)}")
         if baseline:
             aggregate_lines.extend([

@@ -721,6 +721,14 @@ def _base_dark_stylesheet():
                 background: #151823;
                 top: -1px;
             }
+            QTabWidget#KoiManageTabs,
+            QTabWidget#KoiShareTabs,
+            QTabWidget#KoiManageTabs > QWidget,
+            QTabWidget#KoiShareTabs > QWidget,
+            QTabWidget#KoiManageTabs QTabBar,
+            QTabWidget#KoiShareTabs QTabBar {
+                background: transparent;
+            }
             QTabWidget#KoiManageTabs QTabBar::tab,
             QTabWidget#KoiShareTabs QTabBar::tab {
                 background: #181c28;
