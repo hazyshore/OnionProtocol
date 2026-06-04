@@ -537,6 +537,22 @@ def _base_dark_stylesheet():
             QSplitter#KoiEditorSplitter::handle:hover {
                 background-color: #bd93f9;
             }
+            QSplitter#KoiReconcileSplitter::handle:horizontal {
+                background-color: #343746;
+                width: 6px;
+                margin: 0px 3px;
+                border-radius: 2px;
+            }
+            QSplitter#KoiReconcileDiffSplitter::handle:vertical {
+                background-color: #343746;
+                height: 6px;
+                margin: 3px 0px;
+                border-radius: 2px;
+            }
+            QSplitter#KoiReconcileSplitter::handle:hover,
+            QSplitter#KoiReconcileDiffSplitter::handle:hover {
+                background-color: #6272a4;
+            }
             QTabWidget#KoiEditorTabs::pane {
                 background-color: #1f2029;
                 border: 1px solid #343746;

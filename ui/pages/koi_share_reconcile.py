@@ -12,22 +12,34 @@ from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
     QProgressDialog,
     QPushButton,
     QSizePolicy,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
+try:
+    from PySide6.QtSvg import QSvgRenderer
+except Exception:
+    QSvgRenderer = None
 
 from core.koi_tools import load_global_zipmod_scan, load_global_zipmod_status
 from core.koi_loader.zipmod_reader import iter_zipmod_files, read_zipmod_manifest
@@ -39,6 +51,8 @@ RECONCILE_IDENTITY_CONFIG_KEY = "share_reconcile_identity"
 DEFAULT_RECONCILE_LIBRARY_NAME = "本机 Mod 持有记录"
 OPLEDGER_SCHEMA = "onion.mod_ledger.sqlite.v1"
 OPLEDGER_EXT = ".opledger"
+RECONCILE_TOTAL_COLUMNS = ["状态", "GUID", "名称", "版本", "作者", "游戏", "持有人", "文件名"]
+RECONCILE_DIFF_TREE_COLUMNS = ["差异/分组", "GUID", "名称", "版本", "持有人/来源", "文件名"]
 
 
 def _normalize_guid(value: object) -> str:
@@ -695,6 +709,43 @@ def _ledger_owner_label(owner: Mapping[str, object]) -> str:
     return f"{holder}/{library}({short})" if library else f"{holder}({short})"
 
 
+def _ledger_holder_group_label(owner: Mapping[str, object]) -> str:
+    return str(owner.get("holder_name") or owner.get("holder_id") or "未知持有人")
+
+
+def _ledger_owner_rows_for_guid(conn: sqlite3.Connection, guid: str) -> list[dict[str, object]]:
+    owners: list[dict[str, object]] = []
+    for owner_row in conn.execute(
+        """
+        SELECT o.holder_id, h.display_name AS holder_name,
+               o.library_id, l.display_name AS library_name
+        FROM ownership o
+        LEFT JOIN holders h ON h.holder_id=o.holder_id
+        LEFT JOIN libraries l ON l.library_id=o.library_id
+        WHERE o.guid=?
+        """,
+        (guid,),
+    ):
+        owners.append(
+            {
+                "owner_key": f"{owner_row['holder_id']}|{owner_row['library_id']}",
+                "holder_id": str(owner_row["holder_id"] or ""),
+                "holder_name": str(owner_row["holder_name"] or owner_row["holder_id"] or "未知持有人"),
+                "library_id": str(owner_row["library_id"] or ""),
+                "library_name": str(owner_row["library_name"] or ""),
+            }
+        )
+    return owners
+
+
+def _format_ledger_owner_list(owners: Iterable[Mapping[str, object]], *, limit: int = 4) -> str:
+    owner_list = list(owners or [])
+    text = "、".join(_ledger_owner_label(owner) for owner in owner_list[:limit])
+    if len(owner_list) > limit:
+        text += f" 等 {len(owner_list)} 人"
+    return text
+
+
 def ledger_owner_options(ledger: object | None) -> list[dict[str, object]]:
     if not ledger or not Path(str(ledger)).is_file():
         return []
@@ -770,7 +821,7 @@ def ledger_owned_guids_for_owner(ledger: object | None, owner_key: str) -> set[s
         return set()
 
 
-def compare_mod_ledger_text(local_index: Mapping[str, object], ledger: object) -> str:
+def compare_mod_ledger_data(local_index: Mapping[str, object], ledger: object) -> dict[str, object]:
     local_guids = _index_guid_set(local_index)
     local_map = _peer_guid_map(local_index)
     holder, library, _owner_key = _identity_from_index(local_index)
@@ -785,38 +836,37 @@ def compare_mod_ledger_text(local_index: Mapping[str, object], ledger: object) -
     created_at = ""
     updated_at = ""
     error_rows: list[str] = []
+    ledger_rows: list[dict[str, object]] = []
+    data: dict[str, object] = {
+        "holder": holder,
+        "library": library,
+        "created_at": "",
+        "updated_at": "",
+        "local_guids": local_guids,
+        "ledger_mod_count": 0,
+        "ledger_rows": ledger_rows,
+        "missing_for_me": missing_for_me,
+        "local_extra": [],
+        "only_one_owner": only_one_owner,
+        "owner_missing_counts": owner_missing_counts,
+        "owner_labels": owner_labels,
+        "errors": error_rows,
+        "message": "",
+    }
     if not ledger or not Path(str(ledger)).is_file():
-        return "Mod 账本对账结果\n请先导入账本。"
+        data["message"] = "请先导入账本。"
+        return data
     with _connect_opledger(str(ledger)) as conn:
         _validate_opledger(str(ledger))
         created_at = _ledger_meta(conn, "created_at")
         updated_at = _ledger_meta(conn, "updated_at")
         ledger_mod_count = int(conn.execute("SELECT COUNT(*) AS c FROM mods").fetchone()["c"])
         error_rows = [str(row["message"] or "") for row in conn.execute("SELECT message FROM errors LIMIT 30")]
-        for row in conn.execute("SELECT guid, file_name, name, version FROM mods"):
+        for row in conn.execute("SELECT guid, file_name, name, version, author, game FROM mods ORDER BY name, file_name, guid"):
             guid = _normalize_guid(row["guid"])
             if not guid:
                 continue
-            owners: list[dict[str, object]] = []
-            for owner_row in conn.execute(
-                """
-                SELECT o.holder_id, h.display_name AS holder_name,
-                       o.library_id, l.display_name AS library_name
-                FROM ownership o
-                LEFT JOIN holders h ON h.holder_id=o.holder_id
-                LEFT JOIN libraries l ON l.library_id=o.library_id
-                WHERE o.guid=?
-                """,
-                (guid,),
-            ):
-                owner = {
-                    "owner_key": f"{owner_row['holder_id']}|{owner_row['library_id']}",
-                    "holder_id": str(owner_row["holder_id"] or ""),
-                    "holder_name": str(owner_row["holder_name"] or owner_row["holder_id"] or "未知持有人"),
-                    "library_id": str(owner_row["library_id"] or ""),
-                    "library_name": str(owner_row["library_name"] or ""),
-                }
-                owners.append(owner)
+            owners = _ledger_owner_rows_for_guid(conn, guid)
             other_owners = [
                 owner for owner in owners
                 if not (
@@ -831,6 +881,8 @@ def compare_mod_ledger_text(local_index: Mapping[str, object], ledger: object) -
                 "file_name": str(row["file_name"] or ""),
                 "name": str(row["name"] or row["file_name"] or guid),
                 "version": str(row["version"] or ""),
+                "author": str(row["author"] or ""),
+                "game": str(row["game"] or ""),
             }
             if len(owners) == 1:
                 only_one_owner.append((guid, item))
@@ -843,7 +895,65 @@ def compare_mod_ledger_text(local_index: Mapping[str, object], ledger: object) -
                 owner_labels.setdefault(key, _ledger_owner_label(owner))
                 if guid not in local_guids:
                     owner_missing_counts[key] = owner_missing_counts.get(key, 0) + 1
+            if guid in local_guids and other_owners:
+                status = "已持有"
+            elif guid in local_guids:
+                status = "我有"
+            elif other_owners:
+                status = "我缺"
+            else:
+                status = "账本记录"
+            ledger_rows.append(
+                {
+                    **item,
+                    "status": status,
+                    "owners": owners,
+                    "other_owners": other_owners,
+                    "owner_text": _format_ledger_owner_list(owners, limit=5),
+                }
+            )
     local_extra = sorted(guid for guid in local_guids if guid not in other_mod_guids and guid)
+    local_extra_rows: list[dict[str, object]] = []
+    for guid in local_extra:
+        item = local_map.get(guid, {})
+        local_extra_rows.append(
+            {
+                "guid": guid,
+                "name": str(item.get("name") or item.get("file_name") or guid),
+                "version": str(item.get("version") or ""),
+                "file_name": str(item.get("file_name") or ""),
+                "source": str(item.get("source_label") or item.get("source_root") or "我"),
+            }
+        )
+    data.update(
+        {
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "ledger_mod_count": ledger_mod_count,
+            "local_extra": local_extra_rows,
+            "errors": error_rows,
+        }
+    )
+    return data
+
+
+def compare_mod_ledger_text(local_index: Mapping[str, object], ledger: object) -> str:
+    data = compare_mod_ledger_data(local_index, ledger)
+    holder = data.get("holder", {}) if isinstance(data.get("holder"), Mapping) else {}
+    library = data.get("library", {}) if isinstance(data.get("library"), Mapping) else {}
+    created_at = str(data.get("created_at") or "")
+    updated_at = str(data.get("updated_at") or "")
+    local_guids = set(data.get("local_guids") or [])
+    ledger_mod_count = int(data.get("ledger_mod_count") or 0)
+    missing_for_me = list(data.get("missing_for_me") or [])
+    local_extra = list(data.get("local_extra") or [])
+    only_one_owner = list(data.get("only_one_owner") or [])
+    owner_missing_counts = dict(data.get("owner_missing_counts") or {})
+    owner_labels = dict(data.get("owner_labels") or {})
+    error_rows = list(data.get("errors") or [])
+    message = str(data.get("message") or "")
+    if message:
+        return "Mod 账本对账结果\n" + message
     lines = [
         "Mod 账本对账结果",
         "=" * 42,
@@ -866,16 +976,14 @@ def compare_mod_ledger_text(local_index: Mapping[str, object], ledger: object) -
         for guid, item, owners in missing_for_me[:120]:
             name = str(item.get("name") or item.get("file_name") or guid)
             version = str(item.get("version") or "")
-            owner_text = "、".join(_ledger_owner_label(owner) for owner in owners[:4])
-            if len(owners) > 4:
-                owner_text += f" 等 {len(owners)} 人"
+            owner_text = _format_ledger_owner_list(owners)
             lines.append(f"- {guid} | {name}{(' | ' + version) if version else ''} | {owner_text}")
         if len(missing_for_me) > 120:
             lines.append(f"... 其余 {len(missing_for_me) - 120} 项已省略")
     if local_extra:
         lines.extend(["", "我有、账本其他人未记录："])
-        for guid in local_extra[:80]:
-            item = local_map.get(guid, {})
+        for item in local_extra[:80]:
+            guid = str(item.get("guid") or "")
             name = str(item.get("name") or item.get("file_name") or guid)
             version = str(item.get("version") or "")
             lines.append(f"- {guid} | {name}{(' | ' + version) if version else ''}")
@@ -1053,6 +1161,397 @@ def refresh_share_reconcile_export_button(self) -> None:
         button.setToolTip("用本机当前全局 Mod 索引生成一个新的账本。")
 
 
+def _reconcile_icon_path(file_name: str) -> str:
+    return str(Path(__file__).resolve().parents[2] / "icons" / file_name)
+
+
+def _reconcile_branch_icon_path(*, direction: str, color: str = "#D9B9FF", size: int = 14) -> str:
+    source_path = _reconcile_icon_path("zhankai.svg")
+    if not Path(source_path).is_file():
+        return ""
+    cache_dir = Path(tempfile.gettempdir()) / "OnionProtocol"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / f"reconcile_zhankai_{direction}_{size}.png"
+    if target.is_file():
+        return str(target).replace("\\", "/")
+
+    base = QPixmap(size, size)
+    base.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(base)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if QSvgRenderer is not None:
+            renderer = QSvgRenderer(source_path)
+            renderer.render(painter)
+        else:
+            raw = QPixmap(source_path).scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            painter.drawPixmap((size - raw.width()) // 2, (size - raw.height()) // 2, raw)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(base.rect(), QColor(color))
+    finally:
+        painter.end()
+
+    rotation = -90 if direction == "right" else 0
+    pixmap = base.transformed(QTransform().rotate(rotation), Qt.TransformationMode.SmoothTransformation)
+    pixmap.save(str(target), "PNG")
+    return str(target).replace("\\", "/")
+
+
+def _refresh_reconcile_total_toggle_button(self) -> None:
+    button = getattr(self, "koi_reconcile_total_toggle_button", None)
+    if button is None:
+        return
+    collapsed = bool(getattr(self, "koi_reconcile_total_collapsed", False))
+    button.setText("› 显示总账本" if collapsed else "‹ 隐藏总账本")
+    button.setToolTip("展开左侧总账本。" if collapsed else "向左折叠总账本，给差异列表腾出空间。")
+
+
+def _reconcile_status_brush(status: str) -> tuple[QBrush, QBrush]:
+    status = str(status or "")
+    if status == "我缺":
+        return QBrush(QColor("#ff79c6")), QBrush(QColor(255, 121, 198, 28))
+    if status in {"我有", "仅本机记录"}:
+        return QBrush(QColor("#a6e3a1")), QBrush(QColor(166, 227, 161, 24))
+    if status == "已持有":
+        return QBrush(QColor("#8be9fd")), QBrush(QColor(139, 233, 253, 18))
+    return QBrush(QColor("#cfd6f6")), QBrush(QColor(255, 255, 255, 0))
+
+
+def _setup_reconcile_table(table: QTableWidget, columns: list[str]) -> None:
+    table.setColumnCount(len(columns))
+    table.setHorizontalHeaderLabels(columns)
+    table.setAlternatingRowColors(True)
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(28)
+    header = table.horizontalHeader()
+    header.setStretchLastSection(True)
+    header.setMinimumSectionSize(72)
+    for column in range(len(columns)):
+        header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+
+
+def _reconcile_table_item(value: object, *, status: str = "") -> QTableWidgetItem:
+    text = str(value or "")
+    item = QTableWidgetItem(text)
+    item.setToolTip(text)
+    if status:
+        fg, bg = _reconcile_status_brush(status)
+        item.setForeground(fg)
+        item.setBackground(bg)
+    return item
+
+
+def _fill_reconcile_table(table: QTableWidget, rows: list[dict[str, object]], keys: list[str]) -> None:
+    table.setSortingEnabled(False)
+    table.setRowCount(len(rows))
+    for row_index, row in enumerate(rows):
+        status = str(row.get("status") or "")
+        for column_index, key in enumerate(keys):
+            item = _reconcile_table_item(row.get(key, ""), status=status)
+            if key in {"status", "version", "game"}:
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            table.setItem(row_index, column_index, item)
+        table.setRowHeight(row_index, 28)
+    table.setSortingEnabled(True)
+
+
+def _setup_reconcile_diff_tree(tree: QTreeWidget) -> None:
+    tree.setObjectName("KoiReconcileDiffTree")
+    branch_open = _reconcile_branch_icon_path(direction="down")
+    branch_closed = _reconcile_branch_icon_path(direction="right")
+    branch_open_rule = f"image: url({branch_open});" if branch_open else ""
+    branch_closed_rule = f"image: url({branch_closed});" if branch_closed else ""
+    tree.setStyleSheet(
+        """
+        QTreeWidget#KoiReconcileDiffTree {
+            background-color: #1f2029;
+            alternate-background-color: #232531;
+            color: #B4D2FF;
+            border: 1px solid #343746;
+            border-radius: 8px;
+            selection-background-color: #343746;
+            selection-color: #ffffff;
+            font-size: 10px;
+        }
+        QTreeWidget#KoiReconcileDiffTree::item {
+            padding: 4px 6px;
+            border: none;
+        }
+        QTreeWidget#KoiReconcileDiffTree::item:selected {
+            background-color: #343746;
+            color: #ffffff;
+        }
+        QTreeWidget#KoiReconcileDiffTree::branch {
+            background-color: #1f2029;
+        }
+        QTreeWidget#KoiReconcileDiffTree::branch:has-children:closed,
+        QTreeWidget#KoiReconcileDiffTree::branch:closed:has-children:has-siblings,
+        QTreeWidget#KoiReconcileDiffTree::branch:closed:has-children:!has-siblings {
+            __BRANCH_CLOSED_RULE__
+        }
+        QTreeWidget#KoiReconcileDiffTree::branch:open:has-children,
+        QTreeWidget#KoiReconcileDiffTree::branch:open:has-children:has-siblings,
+        QTreeWidget#KoiReconcileDiffTree::branch:open:has-children:!has-siblings {
+            __BRANCH_OPEN_RULE__
+        }
+        QTreeWidget#KoiReconcileDiffTree QHeaderView::section {
+            background-color: #282a36;
+            color: #D9B9FF;
+            border: none;
+            border-right: 1px solid #343746;
+            border-bottom: 1px solid #343746;
+            padding: 5px 7px;
+            font-size: 10px;
+            font-weight: 800;
+        }
+        """
+        .replace("__BRANCH_CLOSED_RULE__", branch_closed_rule)
+        .replace("__BRANCH_OPEN_RULE__", branch_open_rule)
+    )
+    tree.setColumnCount(len(RECONCILE_DIFF_TREE_COLUMNS))
+    tree.setHeaderLabels(RECONCILE_DIFF_TREE_COLUMNS)
+    tree.setAlternatingRowColors(True)
+    tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    tree.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    tree.setUniformRowHeights(True)
+    header = tree.header()
+    header.setStretchLastSection(True)
+    header.setMinimumSectionSize(72)
+    for column in range(len(RECONCILE_DIFF_TREE_COLUMNS)):
+        header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+
+
+def _diff_tree_item(values: list[object], *, status: str = "") -> QTreeWidgetItem:
+    item = QTreeWidgetItem([str(value or "") for value in values])
+    if status:
+        fg, bg = _reconcile_status_brush(status)
+        for column in range(len(values)):
+            item.setForeground(column, fg)
+            item.setBackground(column, bg)
+    for column, value in enumerate(values):
+        item.setToolTip(column, str(value or ""))
+    return item
+
+
+def _add_diff_group(
+    tree: QTreeWidget,
+    title: str,
+    rows: list[dict[str, object]],
+    *,
+    status: str,
+    expanded: bool = True,
+) -> None:
+    group = _diff_tree_item([f"{title} ({len(rows)})", "", "", "", "", ""], status=status)
+    group.setFirstColumnSpanned(False)
+    tree.addTopLevelItem(group)
+    for row in rows:
+        child = _diff_tree_item(
+            [
+                row.get("status", status),
+                row.get("guid", ""),
+                row.get("name", ""),
+                row.get("version", ""),
+                row.get("owner_text", row.get("source", "")),
+                row.get("file_name", ""),
+            ],
+            status=status,
+        )
+        group.addChild(child)
+    group.setExpanded(expanded)
+
+
+def _fill_reconcile_diff_tree(tree: QTreeWidget, missing_rows: list[dict[str, object]], local_rows: list[dict[str, object]]) -> None:
+    tree.setSortingEnabled(False)
+    tree.clear()
+    missing_groups: dict[str, dict[str, object]] = {}
+    for row in missing_rows:
+        owners = list(row.get("owners") or [])
+        if not owners:
+            bucket = missing_groups.setdefault("unknown", {"label": "未知持有人", "rows": []})
+            bucket["rows"].append(row)
+            continue
+        for owner in owners:
+            label = _ledger_holder_group_label(owner)
+            key = str(owner.get("holder_id") or label).strip().lower() or label
+            grouped_row = dict(row)
+            grouped_row["owner_text"] = str(owner.get("library_name") or label)
+            bucket = missing_groups.setdefault(key, {"label": label, "rows": []})
+            bucket["rows"].append(grouped_row)
+    for bucket in sorted(missing_groups.values(), key=lambda item: (-len(item["rows"]), str(item["label"]).lower())):
+        _add_diff_group(tree, f"{bucket['label']}（我缺）", list(bucket["rows"]), status="我缺", expanded=True)
+
+    for row in local_rows:
+        row["source"] = "我"
+    if local_rows:
+        _add_diff_group(tree, "我（我有）", local_rows, status="我有", expanded=not missing_groups)
+
+
+def _ledger_total_rows_for_table(ledger: object) -> list[dict[str, object]]:
+    if not ledger or not Path(str(ledger)).is_file():
+        return []
+    rows: list[dict[str, object]] = []
+    try:
+        with _connect_opledger(str(ledger)) as conn:
+            _validate_opledger(str(ledger))
+            for row in conn.execute("SELECT guid, file_name, name, version, author, game FROM mods ORDER BY name, file_name, guid"):
+                guid = _normalize_guid(row["guid"])
+                if not guid:
+                    continue
+                owners = _ledger_owner_rows_for_guid(conn, guid)
+                rows.append(
+                    {
+                        "status": "账本记录",
+                        "guid": guid,
+                        "name": str(row["name"] or row["file_name"] or guid),
+                        "version": str(row["version"] or ""),
+                        "author": str(row["author"] or ""),
+                        "game": str(row["game"] or ""),
+                        "owner_text": _format_ledger_owner_list(owners, limit=5),
+                        "file_name": str(row["file_name"] or ""),
+                    }
+                )
+    except Exception:
+        return []
+    return rows
+
+
+def _clear_reconcile_tables(self) -> None:
+    table = getattr(self, "koi_reconcile_total_table", None)
+    if table is not None:
+        table.setRowCount(0)
+    tree = getattr(self, "koi_reconcile_diff_tree", None)
+    if tree is not None:
+        tree.clear()
+
+
+def _render_reconcile_message(self, message: str) -> None:
+    report = getattr(self, "koi_reconcile_report", None)
+    if report is not None:
+        report.setPlainText(str(message or ""))
+    label = getattr(self, "koi_reconcile_summary_label", None)
+    if label is not None:
+        label.setText(str(message or ""))
+    _clear_reconcile_tables(self)
+
+
+def _render_reconcile_ledger_summary(self, ledger: object) -> None:
+    text = mod_ledger_summary(ledger)
+    report = getattr(self, "koi_reconcile_report", None)
+    if report is not None:
+        report.setPlainText(text)
+    rows = _ledger_total_rows_for_table(ledger)
+    total_rows = [
+        {
+            "status": row.get("status", ""),
+            "guid": row.get("guid", ""),
+            "name": row.get("name", ""),
+            "version": row.get("version", ""),
+            "author": row.get("author", ""),
+            "game": row.get("game", ""),
+            "owner_text": row.get("owner_text", ""),
+            "file_name": row.get("file_name", ""),
+        }
+        for row in rows
+    ]
+    table = getattr(self, "koi_reconcile_total_table", None)
+    if table is not None:
+        _fill_reconcile_table(table, total_rows, ["status", "guid", "name", "version", "author", "game", "owner_text", "file_name"])
+    tree = getattr(self, "koi_reconcile_diff_tree", None)
+    if tree is not None:
+        tree.clear()
+    label = getattr(self, "koi_reconcile_summary_label", None)
+    if label is not None:
+        label.setText(f"总账本 {len(total_rows)} 项；尚未运行差异分析。")
+
+
+def _render_reconcile_diff(self, data: Mapping[str, object], text: str) -> None:
+    report = getattr(self, "koi_reconcile_report", None)
+    if report is not None:
+        report.setPlainText(text)
+    ledger_rows = list(data.get("ledger_rows") or [])
+    total_rows = [
+        {
+            "status": row.get("status", ""),
+            "guid": row.get("guid", ""),
+            "name": row.get("name", ""),
+            "version": row.get("version", ""),
+            "author": row.get("author", ""),
+            "game": row.get("game", ""),
+            "owner_text": row.get("owner_text", ""),
+            "file_name": row.get("file_name", ""),
+        }
+        for row in ledger_rows
+    ]
+    missing_rows = []
+    for guid, item, owners in list(data.get("missing_for_me") or []):
+        missing_rows.append(
+            {
+                "status": "我缺",
+                "guid": guid,
+                "name": str(item.get("name") or item.get("file_name") or guid),
+                "version": str(item.get("version") or ""),
+                "owner_text": _format_ledger_owner_list(owners, limit=5),
+                "owners": list(owners or []),
+                "file_name": str(item.get("file_name") or ""),
+            }
+        )
+    local_rows = []
+    for item in list(data.get("local_extra") or []):
+        local_rows.append(
+            {
+                "status": "我有",
+                "guid": str(item.get("guid") or ""),
+                "name": str(item.get("name") or item.get("file_name") or item.get("guid") or ""),
+                "version": str(item.get("version") or ""),
+                "source": "我",
+                "file_name": str(item.get("file_name") or ""),
+            }
+        )
+    total_table = getattr(self, "koi_reconcile_total_table", None)
+    if total_table is not None:
+        _fill_reconcile_table(total_table, total_rows, ["status", "guid", "name", "version", "author", "game", "owner_text", "file_name"])
+    tree = getattr(self, "koi_reconcile_diff_tree", None)
+    if tree is not None:
+        _fill_reconcile_diff_tree(tree, missing_rows, local_rows)
+    label = getattr(self, "koi_reconcile_summary_label", None)
+    if label is not None:
+        local_guids = set(data.get("local_guids") or [])
+        label.setText(
+            f"总账本 {len(total_rows)} 项；我的 Mod {len(local_guids)} 项；"
+            f"我缺 {len(missing_rows)} 项；我有 {len(local_rows)} 项。"
+        )
+
+
+def _toggle_reconcile_total_panel(self) -> None:
+    panel = getattr(self, "koi_reconcile_total_panel", None)
+    splitter = getattr(self, "koi_reconcile_splitter", None)
+    if panel is None or splitter is None:
+        return
+    collapsed = bool(getattr(self, "koi_reconcile_total_collapsed", False))
+    if not collapsed:
+        sizes = splitter.sizes()
+        if sizes:
+            self.koi_reconcile_total_splitter_sizes = list(sizes)
+        self.koi_reconcile_total_collapsed = True
+        panel.setVisible(False)
+        splitter.setSizes([0, max(sum(sizes) if sizes else 1, 1)])
+        _refresh_reconcile_total_toggle_button(self)
+    else:
+        self.koi_reconcile_total_collapsed = False
+        panel.setVisible(True)
+        sizes = getattr(self, "koi_reconcile_total_splitter_sizes", None) or [760, 720]
+        splitter.setSizes(list(sizes))
+        _refresh_reconcile_total_toggle_button(self)
+
+
 def setup_share_import_tab(
     self,
     tab: QWidget,
@@ -1225,14 +1724,79 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     result_layout.setContentsMargins(18, 14, 18, 16)
     result_layout.setSpacing(8)
     result_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    title_row = QHBoxLayout()
+    title_row.setContentsMargins(0, 0, 0, 0)
+    title_row.setSpacing(8)
     title = QLabel("对账结果")
     title.setObjectName("CardTitle")
-    result_layout.addWidget(title)
-    self.koi_reconcile_report = QTextEdit()
+    title_row.addWidget(title)
+    self.koi_reconcile_summary_label = QLabel("导入账本后会显示总账本；分析后右侧只显示差异。")
+    self.koi_reconcile_summary_label.setObjectName("ToolHintLabel")
+    self.koi_reconcile_summary_label.setWordWrap(False)
+    title_row.addWidget(self.koi_reconcile_summary_label, 1)
+    title_row.addStretch(1)
+    result_layout.addLayout(title_row)
+
+    toggle_row = QHBoxLayout()
+    toggle_row.setContentsMargins(0, 0, 0, 0)
+    toggle_row.setSpacing(8)
+    self.koi_reconcile_total_toggle_button = QPushButton("")
+    self.koi_reconcile_total_toggle_button.setFixedHeight(26)
+    self.koi_reconcile_total_toggle_button.clicked.connect(lambda: _toggle_reconcile_total_panel(self))
+    _refresh_reconcile_total_toggle_button(self)
+    toggle_row.addWidget(self.koi_reconcile_total_toggle_button)
+    toggle_row.addStretch(1)
+    result_layout.addLayout(toggle_row)
+
+    self.koi_reconcile_report = QTextEdit(tab)
     self.koi_reconcile_report.setReadOnly(True)
-    self.koi_reconcile_report.setObjectName("LogTextEdit")
-    self.koi_reconcile_report.setPlaceholderText("对账结果会显示在这里。")
-    result_layout.addWidget(self.koi_reconcile_report, 1)
+    self.koi_reconcile_report.hide()
+
+    splitter = QSplitter(Qt.Orientation.Horizontal)
+    splitter.setObjectName("KoiReconcileSplitter")
+    self.koi_reconcile_splitter = splitter
+
+    total_panel = QWidget()
+    self.koi_reconcile_total_panel = total_panel
+    self.koi_reconcile_total_collapsed = False
+    total_layout = QVBoxLayout(total_panel)
+    total_layout.setContentsMargins(0, 0, 0, 0)
+    total_layout.setSpacing(6)
+    total_title = QLabel("总账本")
+    total_title.setObjectName("ToolDetailLabel")
+    total_layout.addWidget(total_title)
+    self.koi_reconcile_total_table = QTableWidget(0, len(RECONCILE_TOTAL_COLUMNS))
+    _setup_reconcile_table(self.koi_reconcile_total_table, RECONCILE_TOTAL_COLUMNS)
+    self.koi_reconcile_total_table.setColumnWidth(0, 88)
+    self.koi_reconcile_total_table.setColumnWidth(1, 190)
+    self.koi_reconcile_total_table.setColumnWidth(2, 220)
+    self.koi_reconcile_total_table.setColumnWidth(3, 86)
+    self.koi_reconcile_total_table.setColumnWidth(4, 130)
+    self.koi_reconcile_total_table.setColumnWidth(5, 76)
+    self.koi_reconcile_total_table.setColumnWidth(6, 260)
+    self.koi_reconcile_total_table.setColumnWidth(7, 260)
+    total_layout.addWidget(self.koi_reconcile_total_table, 1)
+    splitter.addWidget(total_panel)
+
+    diff_panel = QWidget()
+    diff_layout = QVBoxLayout(diff_panel)
+    diff_layout.setContentsMargins(0, 0, 0, 0)
+    diff_layout.setSpacing(6)
+    diff_title = QLabel("差异")
+    diff_title.setObjectName("ToolDetailLabel")
+    diff_layout.addWidget(diff_title)
+    self.koi_reconcile_diff_tree = QTreeWidget()
+    _setup_reconcile_diff_tree(self.koi_reconcile_diff_tree)
+    self.koi_reconcile_diff_tree.setColumnWidth(0, 210)
+    self.koi_reconcile_diff_tree.setColumnWidth(1, 190)
+    self.koi_reconcile_diff_tree.setColumnWidth(2, 230)
+    self.koi_reconcile_diff_tree.setColumnWidth(3, 86)
+    self.koi_reconcile_diff_tree.setColumnWidth(4, 240)
+    self.koi_reconcile_diff_tree.setColumnWidth(5, 230)
+    diff_layout.addWidget(self.koi_reconcile_diff_tree, 1)
+    splitter.addWidget(diff_panel)
+    splitter.setSizes([760, 720])
+    result_layout.addWidget(splitter, 1)
     layout.addWidget(result_group, 1)
 
 
@@ -1248,7 +1812,7 @@ def choose_peer_index(self) -> None:
     self.koi_reconcile_peer_index_paths = list(paths)
     self.koi_reconcile_peer_ledger = ledger
     self.koi_reconcile_peer_index_line.setText("；".join(paths) if len(paths) <= 2 else f"已导入 {len(paths)} 个账本")
-    self.koi_reconcile_report.setPlainText(mod_ledger_summary(ledger))
+    _render_reconcile_ledger_summary(self, ledger)
     refresh_share_reconcile_export_button(self)
     refresh_package_combo = getattr(self, "refresh_share_package_reconcile_owner_combo", None)
     if callable(refresh_package_combo):
@@ -1276,7 +1840,7 @@ def export_current_mod_ledger(self) -> None:
 
     def stop_with_message(title: str, message: str) -> None:
         progress.close()
-        self.koi_reconcile_report.setPlainText(message)
+        _render_reconcile_message(self, message)
         QMessageBox.information(self, title, message)
 
     roots = _configured_index_mod_roots(self)
@@ -1294,7 +1858,7 @@ def export_current_mod_ledger(self) -> None:
             + "\n".join(f"- {item}" for item in missing[:8])
             + "\n\n是否跳转到【Mod 仓库】页建立全局索引？"
         )
-        self.koi_reconcile_report.setPlainText(message)
+        _render_reconcile_message(self, message)
         reply = QMessageBox.question(
             self,
             "需要建立 Mod 全局索引",
@@ -1349,6 +1913,7 @@ def export_current_mod_ledger(self) -> None:
         if callable(refresh_package_combo):
             refresh_package_combo()
         copy_opledger(str(ledger), target)
+        _render_reconcile_ledger_summary(self, ledger)
         self.koi_reconcile_report.setPlainText(f"已刷新本机持有记录并{action_label}当前账本。\n\n" + mod_ledger_summary(ledger))
         QMessageBox.information(self, "完成", f"Mod 账本已{action_label}：\n{target}")
     except Exception as exc:
@@ -1420,10 +1985,11 @@ def run_reconcile_analysis(self) -> None:
         refresh_package_combo = getattr(self, "refresh_share_package_reconcile_owner_combo", None)
         if callable(refresh_package_combo):
             refresh_package_combo()
+        data = compare_mod_ledger_data(local_index, ledger)
         text = compare_mod_ledger_text(local_index, ledger)
         text = "已刷新我的持有记录到当前工作账本；导出账本会包含这次本机快照。\n\n" + text
         self.koi_share_reconcile_result = None
-        self.koi_reconcile_report.setPlainText(text)
+        _render_reconcile_diff(self, data, text)
         if hasattr(self, "log"):
             self.log(f"[分享整理导入] {text}")
     except Exception as exc:

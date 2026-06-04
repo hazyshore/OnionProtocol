@@ -57,6 +57,7 @@ except ImportError:
     HAS_DND = False
 
 HIDE_MODEL_PREVIEW_PAGE = True
+CONFIG_FILENAME = "OnionProtocol_config.json"
 
 class AutoUnpackerApp(QMainWindow):
     def __init__(self):
@@ -105,7 +106,10 @@ class AutoUnpackerApp(QMainWindow):
         # 只有当用户当前配置实际使用这些目录，或首次运行尚无配置时，
         # 才由 ensure_output_dirs() 创建当前选中的输出目录。
         
-        self.config_file = os.path.join(os.getcwd(), "OnionProtocol_config.json")
+        self.config_file = str(self.app_dir / CONFIG_FILENAME)
+        self._config_save_suspended = True
+        self._config_save_requested_while_suspended = False
+        self.koi_paths = self.load_startup_koi_paths()
         self.winrar_path = self.find_exe(["WinRAR.exe"], [r"C:\Program Files\WinRAR", r"C:\Program Files (x86)\WinRAR", r"D:\Program Files\WinRAR"])
         self.sz_path = self.find_exe(["7z.exe"], [r"C:\Program Files\7-Zip", r"C:\Program Files (x86)\7-Zip", r"D:\Program Files\7-Zip"])
         self.winrar_version_info = detect_tool_version(
@@ -131,6 +135,9 @@ class AutoUnpackerApp(QMainWindow):
         
         self.set_dark_titlebar()
         self.load_config()
+        self._config_save_suspended = False
+        if self._config_save_requested_while_suspended or not Path(self.config_file).exists():
+            self.save_config()
         QTimer.singleShot(0, lambda: auto_load_zipmod_index_on_startup(self, force=True))
         self.apply_value_text_colors()
         self.ensure_output_dirs()
@@ -1305,6 +1312,57 @@ class AutoUnpackerApp(QMainWindow):
     def apply_dark_theme(self):
         self.setStyleSheet(get_dark_stylesheet(getattr(self, "_ui_scale", 1.0)))
 
+    def user_config_file(self) -> Path:
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        root = Path(base) if base else Path.home() / "AppData" / "Local"
+        return root / "OnionProtocol" / CONFIG_FILENAME
+
+    def config_load_candidates(self):
+        candidates = [Path(self.config_file)]
+        for candidate in (Path.cwd() / CONFIG_FILENAME, self.user_config_file()):
+            if not any(is_same_path(candidate, existing) for existing in candidates):
+                candidates.append(candidate)
+        return candidates
+
+    def existing_config_file(self):
+        for candidate in self.config_load_candidates():
+            try:
+                if candidate.exists():
+                    return candidate
+            except Exception:
+                continue
+        return None
+
+    def load_startup_koi_paths(self):
+        source_config_file = self.existing_config_file()
+        if not source_config_file:
+            return {}
+        try:
+            with source_config_file.open('r', encoding='utf-8') as f:
+                config = json.load(f)
+            koi_paths = config.get("koi_paths", {})
+            return koi_paths if isinstance(koi_paths, dict) else {}
+        except Exception:
+            return {}
+
+    def write_config_file(self, config: dict):
+        primary = Path(self.config_file)
+        try:
+            primary.parent.mkdir(parents=True, exist_ok=True)
+            with primary.open('w', encoding='utf-8') as f:
+                json.dump(config, f, ensure_ascii=False, indent=4)
+            return primary
+        except Exception as primary_error:
+            fallback = self.user_config_file()
+            if is_same_path(primary, fallback):
+                raise primary_error
+            fallback.parent.mkdir(parents=True, exist_ok=True)
+            with fallback.open('w', encoding='utf-8') as f:
+                json.dump(config, f, ensure_ascii=False, indent=4)
+            self.config_file = str(fallback)
+            self.log(f"⚠️ 程序目录配置不可写，已改用用户配置目录：{fallback}")
+            return fallback
+
     def update_btn_anim(self):
         if not self.active_btn: return
         frames = ["⏳", "⌛"]; dots = ["", ".", "..", "..."]
@@ -1312,9 +1370,10 @@ class AutoUnpackerApp(QMainWindow):
         self.anim_frame += 1
 
     def load_config(self):
-        if os.path.exists(self.config_file):
+        source_config_file = self.existing_config_file()
+        if source_config_file:
             try:
-                with open(self.config_file, 'r', encoding='utf-8') as f: config = json.load(f)
+                with source_config_file.open('r', encoding='utf-8') as f: config = json.load(f)
                 if "passwords" in config: self.pw_text.setPlainText("\n".join(config["passwords"]))
                 if "out_unpack" in config:
                     out_unpack = config["out_unpack"]
@@ -1360,7 +1419,11 @@ class AutoUnpackerApp(QMainWindow):
                 except Exception:
                     pass
                 self.apply_value_text_colors()
-                self.log("💡 已加载配置文件。")
+                self.log(f"💡 已加载配置文件：{source_config_file}")
+                if not is_same_path(source_config_file, self.config_file):
+                    written_config_file = self.save_config()
+                    if written_config_file:
+                        self.log(f"💡 已同步配置到稳定位置：{written_config_file}")
             except Exception as e: 
                 self.log(f"⚠️ 读取配置文件失败: {e}")
         else:
@@ -1394,6 +1457,9 @@ class AutoUnpackerApp(QMainWindow):
             self.log("💡 未检测到配置文件，已重新生成。")
 
     def save_config(self):
+        if getattr(self, "_config_save_suspended", False):
+            self._config_save_requested_while_suspended = True
+            return None
         raw_pw = self.pw_text.toPlainText()
         passwords = [p.strip() for p in raw_pw.split('\n') if p.strip()]
         config = {
@@ -1404,9 +1470,10 @@ class AutoUnpackerApp(QMainWindow):
             "koi_paths": getattr(self, "koi_paths", {}) or {}
         }
         try:
-            with open(self.config_file, 'w', encoding='utf-8') as f: json.dump(config, f, ensure_ascii=False, indent=4)
+            return self.write_config_file(config)
         except Exception as e:
             self.log(f"⚠️ 保存配置文件失败: {e}")
+            return None
 
     def ensure_output_dirs(self, verbose=False):
         targets = [
