@@ -65,6 +65,18 @@ class UnpackWorker(QThread):
             if note not in self.failure_reason_notes:
                 self.failure_reason_notes.append(note)
 
+    def clear_transient_extraction_failure(self, file_name):
+        """撤销同一文件后续已成功修复提取时留下的前置失败记录。"""
+        name = str(file_name or "").strip()
+        if not name:
+            return
+        self.password_failure_files.discard(name)
+        self.interactive_cancel_files.discard(name)
+        self.failure_reason_notes = [
+            note for note in self.failure_reason_notes
+            if not str(note).startswith(f"{name}：")
+        ]
+
     def summarize_failure_reasons(self):
         reasons = []
         if self.password_failure_files:
@@ -782,6 +794,7 @@ class UnpackWorker(QThread):
                         success_repair, _ = self.try_extract_with_passwords(repaired_target, temp_dir)
                         if success_repair:
                             repaired_success_count += 1
+                            self.clear_transient_extraction_failure(temp_zip_path.name)
                             self.log("  [成功] 修复产物已提取，后续进入深度扫描。")
                             if self.delete_source:
                                 try:

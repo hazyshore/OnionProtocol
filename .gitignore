@@ -32,6 +32,8 @@ chara.xml
 G大整合_guid_mod.json
 !OnionProtocol_config.example.json
 HANDOFF_SUMMARY.md
+Unpacked_Output/
+
 
 # Editor and OS files
 .vscode/
