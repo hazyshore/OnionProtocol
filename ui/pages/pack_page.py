@@ -1,5 +1,5 @@
 import os
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QComboBox, QLabel, QSizePolicy
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QComboBox, QLabel, QSizePolicy, QProgressBar
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
 from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, PACK_DICTIONARY_OPTIONS
@@ -68,15 +68,15 @@ def setup_pack_page(window):
     self.media_line.setObjectName("PathLineEdit")
     self.media_line.setPlaceholderText("请选择包含素材的文件夹...")
     self.media_line.setReadOnly(True)
-    btn_media = QPushButton("更改目录")
-    btn_media.clicked.connect(lambda: self.choose_dir(self.media_line, "伪装素材池目录"))
-    btn_open_media = QPushButton("打开目录")
-    btn_open_media.clicked.connect(lambda: self.open_dir_from_line(self.media_line, "伪装素材池目录"))
-    for button in (btn_media, btn_open_media):
+    self.btn_pack_choose_media = QPushButton("更改目录")
+    self.btn_pack_choose_media.clicked.connect(lambda: self.choose_dir(self.media_line, "伪装素材池目录"))
+    self.btn_pack_open_media = QPushButton("打开目录")
+    self.btn_pack_open_media.clicked.connect(lambda: self.open_dir_from_line(self.media_line, "伪装素材池目录"))
+    for button in (self.btn_pack_choose_media, self.btn_pack_open_media):
         button.setFixedHeight(30)
     lm.addWidget(self.media_line)
-    lm.addWidget(btn_media)
-    lm.addWidget(btn_open_media)
+    lm.addWidget(self.btn_pack_choose_media)
+    lm.addWidget(self.btn_pack_open_media)
     lm_outer.addLayout(lm)
     layout.addWidget(group_media)
 
@@ -98,10 +98,10 @@ def setup_pack_page(window):
     self.pack_space_label.setWordWrap(True)
     self.apply_space_label_style(self.pack_space_label, "idle")
     lq.addWidget(self.pack_space_label)
-    btn_clear2 = QPushButton("清空列表")
-    btn_clear2.setFixedHeight(30)
-    btn_clear2.clicked.connect(self.clear_pack_queue)
-    lq.addWidget(btn_clear2)
+    self.btn_clear_pack_queue = QPushButton("清空列表")
+    self.btn_clear_pack_queue.setFixedHeight(30)
+    self.btn_clear_pack_queue.clicked.connect(self.clear_pack_queue)
+    lq.addWidget(self.btn_clear_pack_queue)
     layout.addWidget(group_queue, 1)
 
     group_out, out_layout = self.create_card("伪装输出目录", "KoiSharePanel")
@@ -113,17 +113,27 @@ def setup_pack_page(window):
     self.out_pack_line.setObjectName("PathLineEdit")
     self.out_pack_line.setReadOnly(True)
     self.out_pack_line.textChanged.connect(lambda *args: self.update_pack_space_preview())
-    btn_dir2 = QPushButton("更改目录")
-    btn_dir2.clicked.connect(lambda: self.choose_dir(self.out_pack_line, "伪装输出目录"))
-    btn_open_pack_dir = QPushButton("打开目录")
-    btn_open_pack_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_pack_line, "伪装输出目录"))
-    for button in (btn_dir2, btn_open_pack_dir):
+    self.btn_pack_choose_out = QPushButton("更改目录")
+    self.btn_pack_choose_out.clicked.connect(lambda: self.choose_dir(self.out_pack_line, "伪装输出目录"))
+    self.btn_pack_open_out = QPushButton("打开目录")
+    self.btn_pack_open_out.clicked.connect(lambda: self.open_dir_from_line(self.out_pack_line, "伪装输出目录"))
+    for button in (self.btn_pack_choose_out, self.btn_pack_open_out):
         button.setFixedHeight(30)
     lo.addWidget(self.out_pack_line)
-    lo.addWidget(btn_dir2)
-    lo.addWidget(btn_open_pack_dir)
+    lo.addWidget(self.btn_pack_choose_out)
+    lo.addWidget(self.btn_pack_open_out)
     out_layout.addLayout(lo)
     layout.addWidget(group_out)
+
+    self.pack_progress_label = QLabel("伪装进度：等待任务")
+    self.pack_progress_label.setObjectName("TaskProgressLabel")
+    self.pack_progress_bar = QProgressBar()
+    self.pack_progress_bar.setObjectName("TaskProgressBar")
+    self.pack_progress_bar.setRange(0, 100)
+    self.pack_progress_bar.setValue(0)
+    self.pack_progress_bar.setFormat("%p%")
+    layout.addWidget(self.pack_progress_label)
+    layout.addWidget(self.pack_progress_bar)
 
     self.btn_start_pack = LongPressActionButton("开始伪装")
     self.btn_start_pack.setObjectName("PrimaryActionButton")

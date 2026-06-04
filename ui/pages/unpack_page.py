@@ -1,5 +1,5 @@
 import os
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit, QPushButton, QCheckBox, QLabel, QSizePolicy
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit, QPushButton, QCheckBox, QLabel, QSizePolicy, QProgressBar
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
 from app.icon_resources import icon_file_path
@@ -30,15 +30,15 @@ def setup_unpack_page(window):
     self.out_line.setObjectName("PathLineEdit")
     self.out_line.setReadOnly(True)
     self.out_line.textChanged.connect(lambda *args: self.update_unpack_space_preview())
-    btn_dir = QPushButton("更改目录")
-    btn_dir.clicked.connect(lambda: self.choose_dir(self.out_line, "解包输出目录"))
-    btn_open_dir = QPushButton("打开目录")
-    btn_open_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_line, "解包输出目录"))
-    for button in (btn_dir, btn_open_dir):
+    self.btn_unpack_choose_dir = QPushButton("更改目录")
+    self.btn_unpack_choose_dir.clicked.connect(lambda: self.choose_dir(self.out_line, "解包输出目录"))
+    self.btn_unpack_open_dir = QPushButton("打开目录")
+    self.btn_unpack_open_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_line, "解包输出目录"))
+    for button in (self.btn_unpack_choose_dir, self.btn_unpack_open_dir):
         button.setFixedHeight(30)
     lo.addWidget(self.out_line)
-    lo.addWidget(btn_dir)
-    lo.addWidget(btn_open_dir)
+    lo.addWidget(self.btn_unpack_choose_dir)
+    lo.addWidget(self.btn_unpack_open_dir)
     out_layout.addLayout(lo)
     layout.addWidget(group_out)
 
@@ -60,10 +60,10 @@ def setup_unpack_page(window):
     self.unpack_space_label.setWordWrap(True)
     self.apply_space_label_style(self.unpack_space_label, "idle")
     lq.addWidget(self.unpack_space_label)
-    btn_clear = QPushButton("清空列表")
-    btn_clear.setFixedHeight(30)
-    btn_clear.clicked.connect(self.clear_unpack_queue)
-    lq.addWidget(btn_clear)
+    self.btn_clear_unpack_queue = QPushButton("清空列表")
+    self.btn_clear_unpack_queue.setFixedHeight(30)
+    self.btn_clear_unpack_queue.clicked.connect(self.clear_unpack_queue)
+    lq.addWidget(self.btn_clear_unpack_queue)
     layout.addWidget(group_queue, 1)
 
     group_opt, lo_opt = self.create_card("操作选项", "KoiSharePanel")
@@ -76,6 +76,16 @@ def setup_unpack_page(window):
     lo_opt.addWidget(self.cb_delete)
     lo_opt.addWidget(self.cb_keep)
     layout.addWidget(group_opt)
+
+    self.unpack_progress_label = QLabel("解包进度：等待任务")
+    self.unpack_progress_label.setObjectName("TaskProgressLabel")
+    self.unpack_progress_bar = QProgressBar()
+    self.unpack_progress_bar.setObjectName("TaskProgressBar")
+    self.unpack_progress_bar.setRange(0, 100)
+    self.unpack_progress_bar.setValue(0)
+    self.unpack_progress_bar.setFormat("%p%")
+    layout.addWidget(self.unpack_progress_label)
+    layout.addWidget(self.unpack_progress_bar)
 
     self.btn_start_unpack = LongPressActionButton("开始解包")
     self.btn_start_unpack.setObjectName("PrimaryActionButton")

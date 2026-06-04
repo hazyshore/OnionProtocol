@@ -1751,7 +1751,55 @@ class AutoUnpackerApp(QMainWindow):
         else:
             self.set_action_button_feedback(button, message, "failed", QIcon())
 
+    def set_task_progress(self, mode, value, message):
+        bar = getattr(self, f"{mode}_progress_bar", None)
+        label = getattr(self, f"{mode}_progress_label", None)
+        try:
+            value = max(0, min(100, int(value)))
+        except Exception:
+            value = 0
+        if bar is not None:
+            bar.setValue(value)
+        if label is not None:
+            prefix = "解包进度" if mode == "unpack" else "伪装进度"
+            label.setText(f"{prefix}：{message or '正在处理'}")
+
+    def set_task_ui_busy(self, busy, mode=""):
+        widget_names = (
+            "pw_text", "out_line", "btn_unpack_choose_dir", "btn_unpack_open_dir",
+            "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep",
+            "btn_start_unpack", "pack_pwd", "pack_rr", "pack_vol", "pack_dict_size",
+            "pack_layers", "media_line", "btn_pack_choose_media", "btn_pack_open_media",
+            "list_widget_pack", "btn_clear_pack_queue", "out_pack_line",
+            "btn_pack_choose_out", "btn_pack_open_out", "btn_start_pack",
+        )
+        for name in widget_names:
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setEnabled(not busy)
+        nav_names = (
+            "btn_nav_unpack", "btn_nav_pack", "btn_nav_koi_manage", "btn_nav_koi_editor",
+            "btn_nav_koi_share", "btn_nav_koi_zipmod", "btn_nav_koi_model",
+            "btn_nav_koi_scene", "btn_nav_log", "btn_nav_settings", "btn_nav_about",
+        )
+        for name in nav_names:
+            button = getattr(self, name, None)
+            if button is not None:
+                button.setEnabled(not busy)
+        if busy:
+            if mode == "unpack" and hasattr(self, "btn_start_unpack"):
+                self.btn_start_unpack.setEnabled(False)
+            if mode == "pack" and hasattr(self, "btn_start_pack"):
+                self.btn_start_pack.setEnabled(False)
+
     def closeEvent(self, event): 
+        if (
+            (hasattr(self, 'unpack_worker') and self.unpack_worker.isRunning())
+            or (hasattr(self, 'pack_worker') and self.pack_worker.isRunning())
+        ):
+            QMessageBox.warning(self, "任务运行中", "当前解包/伪装任务仍在运行，请等待任务完成后再关闭。")
+            event.ignore()
+            return
         self.save_config()
         event.accept()
 
@@ -1867,6 +1915,9 @@ class AutoUnpackerApp(QMainWindow):
         if not self.confirm_space_if_needed(estimate):
             self.set_action_button_feedback(self.btn_start_unpack, "已取消解包任务", "blocked", QIcon(), 2500, "开始解包", self.unpack_start_icon)
             return
+        self.set_task_progress("unpack", 0, "正在准备解包任务")
+        self.set_task_progress("pack", 0, "等待任务")
+        self.set_task_ui_busy(True, "unpack")
         # 运行时隐藏 package-open 图标，只保留文字与沙漏动画，避免按钮视觉拥挤。
         self.set_button_visual_state(self.btn_start_unpack, "default")
         self.btn_start_unpack.setIcon(QIcon())
@@ -1886,13 +1937,16 @@ class AutoUnpackerApp(QMainWindow):
             self.tool_environment_warnings,
         )
         self.unpack_worker.log_msg.connect(self.log)
+        self.unpack_worker.progress_msg.connect(lambda value, message: self.set_task_progress("unpack", value, message))
         self.unpack_worker.finished_job.connect(self.on_unpack_finished)
         self.unpack_worker.start()
 
     def on_unpack_finished(self):
         self.anim_timer.stop()
         self.active_btn = None
+        self.set_task_ui_busy(False, "unpack")
         self.btn_start_unpack.setEnabled(True)
+        self.set_task_progress("unpack", 100, getattr(self.unpack_worker, "result_message", "解包任务结束"))
         self.apply_worker_result_to_button("unpack", self.unpack_worker)
 
     def start_packing(self):
@@ -1919,6 +1973,9 @@ class AutoUnpackerApp(QMainWindow):
         if not self.confirm_space_if_needed(estimate):
             self.set_action_button_feedback(self.btn_start_pack, "已取消伪装任务", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
             return
+        self.set_task_progress("pack", 0, "正在准备伪装任务")
+        self.set_task_progress("unpack", 0, "等待任务")
+        self.set_task_ui_busy(True, "pack")
         # 运行时隐藏 package-closed 图标，只保留文字与沙漏动画，避免按钮视觉拥挤。
         self.set_button_visual_state(self.btn_start_pack, "default")
         self.btn_start_pack.setIcon(QIcon())
@@ -1941,11 +1998,14 @@ class AutoUnpackerApp(QMainWindow):
             self.tool_environment_warnings,
         )
         self.pack_worker.log_msg.connect(self.log)
+        self.pack_worker.progress_msg.connect(lambda value, message: self.set_task_progress("pack", value, message))
         self.pack_worker.finished_job.connect(self.on_pack_finished)
         self.pack_worker.start()
 
     def on_pack_finished(self): 
         self.anim_timer.stop()
         self.active_btn = None
+        self.set_task_ui_busy(False, "pack")
         self.btn_start_pack.setEnabled(True)
+        self.set_task_progress("pack", 100, getattr(self.pack_worker, "result_message", "伪装任务结束"))
         self.apply_worker_result_to_button("pack", self.pack_worker)

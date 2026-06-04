@@ -26,6 +26,26 @@ def _base_dark_stylesheet():
                 color: #f8f8f2;
                 background: transparent;
             }
+            QLabel#TaskProgressLabel {
+                color: #dfe4ff;
+                font-weight: 700;
+                padding: 2px 4px;
+            }
+            QProgressBar#TaskProgressBar {
+                min-height: 16px;
+                max-height: 16px;
+                border: 1px solid #3b4260;
+                border-radius: 8px;
+                background-color: #171923;
+                color: #f8f8f2;
+                text-align: center;
+                font-size: 10px;
+                font-weight: 700;
+            }
+            QProgressBar#TaskProgressBar::chunk {
+                border-radius: 7px;
+                background-color: #50fa7b;
+            }
             QToolTip {
                 color: #f8f8f2;
                 background-color: #1f2029;

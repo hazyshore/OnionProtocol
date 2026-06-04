@@ -8,13 +8,14 @@ from PySide6.QtCore import QThread, Signal
 
 from app.constants import CREATE_NO_WINDOW, SYSTEM_ENCODING, COMMAND_TIMEOUT_SECONDS
 from core.utils import (
-    compact_output, unique_path, binary_concat, parse_pack_layers,
+    compact_output, unique_path, parse_pack_layers,
     format_bytes, folder_size, collect_output_inventory, compare_output_inventory,
     normalize_pack_dictionary_size, pack_dictionary_7z_switch, pack_dictionary_winrar_switch,
 )
 
 class PackWorker(QThread):
     log_msg = Signal(str)
+    progress_msg = Signal(int, str)
     finished_job = Signal()
 
     def __init__(self, sz_path, winrar_path, folder_queue, output_dir, media_pool_dir, password, volume_size, dictionary_size, recovery_record, pack_layers, tool_environment_warnings=None):
@@ -37,6 +38,13 @@ class PackWorker(QThread):
 
     def log(self, message):
         self.log_msg.emit(message)
+
+    def report_progress(self, value, message):
+        try:
+            value = max(0, min(100, int(value)))
+        except Exception:
+            value = 0
+        self.progress_msg.emit(value, str(message or ""))
 
     def mark_failure_reason(self, detail):
         detail = str(detail or "").strip()
@@ -111,6 +119,26 @@ class PackWorker(QThread):
             self.mark_failure_reason(f"外部命令执行异常：{tool_name} | {e}")
             return False
 
+    def binary_concat_with_progress(self, source_a, source_b, target, progress_start, progress_end, label, buffer_size=4 * 1024 * 1024):
+        source_a = Path(source_a)
+        source_b = Path(source_b)
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        total_size = max(1, source_a.stat().st_size + source_b.stat().st_size)
+        copied = 0
+        with source_a.open("rb") as f1, source_b.open("rb") as f2, target.open("wb") as out:
+            for src in (f1, f2):
+                while True:
+                    chunk = src.read(buffer_size)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    copied += len(chunk)
+                    fraction = copied / total_size
+                    current = progress_start + int((progress_end - progress_start) * fraction)
+                    self.report_progress(current, label)
+        return target.exists() and target.stat().st_size >= total_size
+
     def run(self):
         processed_folders = 0
         skipped_folders = 0
@@ -120,6 +148,7 @@ class PackWorker(QThread):
         output_delta = {"file_count": 0, "dir_count": 0, "total_size": 0, "has_output": False}
 
         try:
+            self.report_progress(0, "正在准备伪装任务")
             base_dir = Path(os.getcwd())
             temp_pack_dir = base_dir / "packed_temp"
             final_out_dir = Path(self.output_dir)
@@ -139,6 +168,7 @@ class PackWorker(QThread):
 
             if temp_pack_dir.exists():
                 self.log(f"[准备] 清理旧临时目录：{temp_pack_dir}")
+                self.report_progress(3, "正在清理旧伪装临时目录")
                 shutil.rmtree(temp_pack_dir, ignore_errors=True)
             temp_pack_dir.mkdir(parents=True, exist_ok=True)
 
@@ -160,6 +190,9 @@ class PackWorker(QThread):
 
             for folder_index, folder_str in enumerate(self.folder_queue, 1):
                 folder_path = Path(folder_str)
+                folder_base = 5 + int(((folder_index - 1) / max(1, len(self.folder_queue))) * 85)
+                folder_done = 5 + int((folder_index / max(1, len(self.folder_queue))) * 85)
+                self.report_progress(folder_base, f"正在处理文件夹 [{folder_index}/{len(self.folder_queue)}] {folder_path.name}")
                 if not folder_path.is_dir():
                     skipped_folders += 1
                     self.log(f"\n[跳过] [{folder_index}/{len(self.folder_queue)}] 文件夹不存在：{folder_path}")
@@ -175,6 +208,7 @@ class PackWorker(QThread):
                 folder_temp.mkdir(parents=True, exist_ok=True)
 
                 self.log("  [阶段] 生成底层核心压缩包。")
+                self.report_progress(folder_base + 2, f"正在生成核心压缩包：{folder_path.name}")
                 if use_winrar:
                     archive_base = folder_temp / f"{folder_path.name}.rar"
                     cmd_pack = [self.winrar_path, "a", "-m0", "-ep1", pack_dictionary_winrar_switch(self.dictionary_size)]
@@ -210,10 +244,16 @@ class PackWorker(QThread):
                 for idx, vol in enumerate(volumes, 1):
                     current_file = vol
                     self.log(f"  [分卷] [{idx}/{total_vols}] {vol.name}")
+                    volume_base = folder_base + int((idx - 1) / max(1, total_vols) * max(1, folder_done - folder_base - 4)) + 4
+                    volume_done = folder_base + int(idx / max(1, total_vols) * max(1, folder_done - folder_base - 4)) + 4
+                    self.report_progress(volume_base, f"正在处理分卷 [{idx}/{total_vols}] {vol.name}")
                     volume_ok = True
 
                     for layer in range(1, self.pack_layers + 1):
                         self.log(f"    [层级] L{layer}/{self.pack_layers} 开始。")
+                        layer_base = volume_base + int((layer - 1) / max(1, self.pack_layers) * max(1, volume_done - volume_base))
+                        layer_done = volume_base + int(layer / max(1, self.pack_layers) * max(1, volume_done - volume_base))
+                        self.report_progress(layer_base, f"正在构建 L{layer}/{self.pack_layers}：{vol.name}")
                         if layer > 1:
                             nested_name = f"nested_L{layer}_{idx}"
                             if use_winrar:
@@ -243,6 +283,7 @@ class PackWorker(QThread):
                             current_file = nested_target
 
                         zip_target = folder_temp / f"wrap_L{layer}_{idx}.zip"
+                        self.report_progress(layer_base + max(1, (layer_done - layer_base) // 3), f"正在包装 ZIP：{vol.name}")
                         if not self.run_command([self.sz_path, "a", "-tzip", "-mx0", str(zip_target), str(current_file)]):
                             self.log(f"    [失败] L{layer} ZIP 包装失败，跳过该分卷。")
                             self.mark_failure_reason(f"L{layer} ZIP 包装失败：{vol.name}")
@@ -263,7 +304,15 @@ class PackWorker(QThread):
 
                         try:
                             final_target = unique_path(final_target)
-                            if not binary_concat(media, zip_target, final_target):
+                            self.report_progress(layer_base + max(1, (layer_done - layer_base) * 2 // 3), f"正在注入媒体壳：{vol.name}")
+                            if not self.binary_concat_with_progress(
+                                media,
+                                zip_target,
+                                final_target,
+                                layer_base + max(1, (layer_done - layer_base) * 2 // 3),
+                                layer_done,
+                                f"正在注入媒体壳：{vol.name}",
+                            ):
                                 self.log(f"    [失败] L{layer} 媒体注入后体积校验异常。")
                                 self.mark_failure_reason(f"L{layer} 媒体注入体积校验异常：{vol.name}")
                                 volume_ok = False
@@ -280,9 +329,11 @@ class PackWorker(QThread):
                             except Exception:
                                 pass
                         current_file = final_target
+                        self.report_progress(layer_done, f"已完成 L{layer}/{self.pack_layers}：{vol.name}")
 
                     if volume_ok:
                         generated_count += 1
+                        self.report_progress(volume_done, f"已完成分卷 [{idx}/{total_vols}] {vol.name}")
                     else:
                         failed_volumes += 1
 
@@ -290,8 +341,10 @@ class PackWorker(QThread):
             output_delta = compare_output_inventory(output_before, output_after)
 
             self.log("[清理] 正在清理伪装临时目录。")
+            self.report_progress(94, "正在清理伪装临时目录")
             shutil.rmtree(temp_pack_dir, ignore_errors=True)
             self.log("[清理] 伪装临时目录已清理。")
+            self.report_progress(98, "正在验证伪装输出")
         except Exception as e:
             fatal_error = e
             self.mark_failure_reason(f"伪装任务异常终止：{e}")
@@ -347,4 +400,5 @@ class PackWorker(QThread):
                 self.result_message = self.classify_result_message("failed", detail)
                 self.log(f"任务结果：失败。{detail}。")
             self.log("=" * 40)
+            self.report_progress(100, self.result_message)
             self.finished_job.emit()

@@ -1,6 +1,7 @@
 import os
 import re
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from core.utils import (
 
 class UnpackWorker(QThread):
     log_msg = Signal(str)
+    progress_msg = Signal(int, str)
     finished_job = Signal()
 
     def __init__(self, winrar_path, file_queue, output_dir, passwords, delete_source, keep_temp, sz_path="", tool_environment_warnings=None):
@@ -35,6 +37,13 @@ class UnpackWorker(QThread):
 
     def log(self, message):
         self.log_msg.emit(message)
+
+    def report_progress(self, value, message):
+        try:
+            value = max(0, min(100, int(value)))
+        except Exception:
+            value = 0
+        self.progress_msg.emit(value, str(message or ""))
 
     def mark_failure_reason(self, detail):
         """记录可明确归因的问题，最终写入任务结果。"""
@@ -507,6 +516,298 @@ class UnpackWorker(QThread):
 
         return self.try_extract_with_passwords(file_path, out_dir)
 
+    def iter_signature_offsets(self, file_path, signature, max_hits=20, chunk_size=4 * 1024 * 1024):
+        signature = bytes(signature)
+        if not signature:
+            return
+        overlap_size = max(0, len(signature) - 1)
+        overlap = b""
+        offset = 0
+        hits = 0
+        try:
+            with open(file_path, "rb") as f:
+                while hits < max_hits:
+                    chunk = f.read(chunk_size)
+                    if not chunk:
+                        break
+                    data = overlap + chunk
+                    base_offset = offset - len(overlap)
+                    start = 0
+                    while hits < max_hits:
+                        index = data.find(signature, start)
+                        if index < 0:
+                            break
+                        absolute = base_offset + index
+                        if absolute >= 0:
+                            hits += 1
+                            yield absolute
+                        start = index + 1
+                    overlap = data[-overlap_size:] if overlap_size else b""
+                    offset += len(chunk)
+        except Exception as e:
+            self.log(f"  [剥离] 扫描内嵌压缩签名失败：{Path(file_path).name} | {e}")
+
+    def decode_zip_name(self, raw_name, flags=0):
+        encodings = ["utf-8"] if flags & 0x0800 else ["utf-8", "gbk", "cp936", SYSTEM_ENCODING, "cp437"]
+        for encoding in encodings:
+            try:
+                return raw_name.decode(encoding)
+            except Exception:
+                continue
+        return raw_name.decode("utf-8", errors="replace")
+
+    def parse_zip64_sizes(self, extra, needs_uncompressed, needs_compressed):
+        index = 0
+        uncompressed_size = None
+        compressed_size = None
+        while index + 4 <= len(extra):
+            header_id, data_size = struct.unpack_from("<HH", extra, index)
+            index += 4
+            data = extra[index:index + data_size]
+            index += data_size
+            if header_id != 0x0001:
+                continue
+            data_index = 0
+            if needs_uncompressed and data_index + 8 <= len(data):
+                uncompressed_size = struct.unpack_from("<Q", data, data_index)[0]
+                data_index += 8
+            if needs_compressed and data_index + 8 <= len(data):
+                compressed_size = struct.unpack_from("<Q", data, data_index)[0]
+            break
+        return uncompressed_size, compressed_size
+
+    def parse_zip_local_entry(self, file_path, offset, file_size):
+        try:
+            with open(file_path, "rb") as f:
+                f.seek(offset)
+                header = f.read(30)
+                if len(header) != 30:
+                    return None
+                (
+                    signature,
+                    _version_needed,
+                    flags,
+                    compression_method,
+                    _mod_time,
+                    _mod_date,
+                    _crc32,
+                    compressed_size,
+                    uncompressed_size,
+                    file_name_length,
+                    extra_length,
+                ) = struct.unpack("<IHHHHHIIIHH", header)
+                if signature != 0x04034B50:
+                    return None
+                raw_name = f.read(file_name_length)
+                extra = f.read(extra_length)
+                if len(raw_name) != file_name_length or len(extra) != extra_length:
+                    return None
+                needs_uncompressed = uncompressed_size == 0xFFFFFFFF
+                needs_compressed = compressed_size == 0xFFFFFFFF
+                if needs_uncompressed or needs_compressed:
+                    zip64_uncompressed, zip64_compressed = self.parse_zip64_sizes(
+                        extra,
+                        needs_uncompressed,
+                        needs_compressed,
+                    )
+                    if zip64_uncompressed is not None:
+                        uncompressed_size = zip64_uncompressed
+                    if zip64_compressed is not None:
+                        compressed_size = zip64_compressed
+                data_start = offset + 30 + file_name_length + extra_length
+                if data_start < 0 or data_start > file_size:
+                    return None
+                if compressed_size in (None, 0, 0xFFFFFFFF):
+                    compressed_size = self.infer_stored_zip_entry_size(file_path, offset, data_start, file_size)
+                if compressed_size in (None, 0) or data_start + compressed_size > file_size:
+                    return None
+                name = Path(self.decode_zip_name(raw_name, flags)).name or "embedded_payload"
+                return {
+                    "offset": offset,
+                    "data_start": data_start,
+                    "compressed_size": int(compressed_size),
+                    "uncompressed_size": int(uncompressed_size) if uncompressed_size != 0xFFFFFFFF else int(compressed_size),
+                    "compression_method": compression_method,
+                    "name": name,
+                }
+        except Exception as e:
+            self.log(f"  [剥离] 解析 ZIP 本地文件头失败：偏移 {offset} | {e}")
+            return None
+
+    def infer_stored_zip_entry_size(self, file_path, zip_start, data_start, file_size):
+        """兼容带 data descriptor 的 ZIP：本地头未写大小时，从后续中央目录推断。"""
+        central_offset = self.find_zip_central_directory_offset(file_path, zip_start, file_size)
+        if central_offset and central_offset > data_start:
+            return central_offset - data_start
+        return None
+
+    def find_zip_central_directory_offset(self, file_path, zip_start, file_size):
+        try:
+            with open(file_path, "rb") as f:
+                search_size = min(128 * 1024 * 1024, max(0, file_size - zip_start))
+                f.seek(file_size - search_size)
+                data = f.read(search_size)
+            marker = b"PK\x01\x02"
+            index = data.find(marker)
+            while index >= 0:
+                absolute = file_size - search_size + index
+                if absolute > zip_start:
+                    return absolute
+                index = data.find(marker, index + 1)
+        except Exception as e:
+            self.log(f"  [剥离] 推断 ZIP 中央目录失败：偏移 {zip_start} | {e}")
+        return None
+
+    def embedded_payload_target_name(self, entry, payload_head):
+        raw_name = Path(entry.get("name") or "embedded_payload").name
+        cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", raw_name).strip(" .")
+        if not cleaned:
+            cleaned = "embedded_payload"
+        lower_name = cleaned.lower()
+        if self.is_supported_embedded_payload_name(cleaned):
+            return cleaned
+        if payload_head.startswith(b"7z\xbc\xaf\x27\x1c"):
+            return f"{cleaned}.7z"
+        if payload_head.startswith(b"Rar!\x1a\x07"):
+            return f"{cleaned}.rar"
+        if payload_head.startswith(b"PK\x03\x04"):
+            return f"{cleaned}.zip"
+        return cleaned
+
+    def is_supported_embedded_payload_name(self, name):
+        lower_name = str(name or "").lower()
+        if lower_name.endswith((".7z", ".rar", ".zip")):
+            return True
+        if re.search(r"\.7z\.\d{3}$", lower_name):
+            return True
+        if re.search(r"\.part\d+\.rar$", lower_name):
+            return True
+        if re.search(r"\.r\d{2,3}$", lower_name):
+            return True
+        if re.search(r"\.z\d{2,3}$", lower_name):
+            return True
+        return False
+
+    def copy_file_range(self, source, target, offset, size, buffer_size=4 * 1024 * 1024, progress_start=None, progress_end=None, progress_label=""):
+        source = Path(source)
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        remaining = int(size)
+        total_size = max(1, int(size))
+        copied = 0
+        with source.open("rb") as src, target.open("wb") as dst:
+            src.seek(int(offset))
+            while remaining > 0:
+                chunk = src.read(min(buffer_size, remaining))
+                if not chunk:
+                    break
+                dst.write(chunk)
+                remaining -= len(chunk)
+                copied += len(chunk)
+                if progress_start is not None and progress_end is not None:
+                    fraction = copied / total_size
+                    current = int(progress_start + (progress_end - progress_start) * fraction)
+                    self.report_progress(current, progress_label or f"正在切出内嵌压缩包：{target.name}")
+        return remaining == 0 and target.exists() and target.stat().st_size == int(size)
+
+    def extract_embedded_payload_candidate(self, candidate, out_dir):
+        info = self.split_volume_info(candidate)
+        if info:
+            return self.try_extract_split_archive(candidate, out_dir, info)[0]
+        return self.try_extract_with_passwords(candidate, out_dir)[0]
+
+    def try_extract_embedded_zip_payload(self, file_path, out_dir, source_failure_name=""):
+        file_path = Path(file_path)
+        out_dir = Path(out_dir)
+        try:
+            file_size = file_path.stat().st_size
+        except Exception as e:
+            self.log(f"  [剥离] 无法读取源文件大小，跳过伪装壳剥离：{file_path.name} | {e}")
+            return False
+
+        self.log("  [剥离] 尝试定位媒体伪装壳内的 ZIP 本地文件头。")
+        checked_entries = 0
+        for offset in self.iter_signature_offsets(file_path, b"PK\x03\x04", max_hits=40):
+            entry = self.parse_zip_local_entry(file_path, offset, file_size)
+            if not entry:
+                continue
+            checked_entries += 1
+            if entry["compression_method"] != 0:
+                self.log(f"  [剥离] 跳过非存储 ZIP 条目：{entry['name']}（method={entry['compression_method']}）")
+                continue
+            try:
+                with file_path.open("rb") as f:
+                    f.seek(entry["data_start"])
+                    payload_head = f.read(8)
+            except Exception as e:
+                self.log(f"  [剥离] 读取内嵌条目头失败：{entry['name']} | {e}")
+                continue
+            supported_name = self.is_supported_embedded_payload_name(entry["name"])
+            if not (
+                payload_head.startswith(b"7z\xbc\xaf\x27\x1c")
+                or payload_head.startswith(b"Rar!\x1a\x07")
+                or payload_head.startswith(b"PK\x03\x04")
+                or supported_name
+            ):
+                self.log(f"  [剥离] 跳过非压缩数据条目：{entry['name']}")
+                continue
+
+            target_name = self.embedded_payload_target_name(entry, payload_head)
+            candidate = unique_path(out_dir / target_name)
+            self.log(
+                f"  [剥离] 发现内嵌压缩数据：{entry['name']} | "
+                f"偏移 {entry['data_start']} | 大小 {format_bytes(entry['compressed_size'])}"
+            )
+            try:
+                if not self.copy_file_range(
+                    file_path,
+                    candidate,
+                    entry["data_start"],
+                    entry["compressed_size"],
+                    progress_start=15,
+                    progress_end=48,
+                    progress_label=f"正在切出内嵌压缩包：{candidate.name}",
+                ):
+                    self.log(f"  [剥离] 候选包切出不完整，跳过：{candidate.name}")
+                    continue
+                self.log(f"  [剥离] 已切出候选压缩包：{candidate.name}")
+                if self.split_volume_info(candidate):
+                    self.clear_transient_extraction_failure(source_failure_name)
+                    self.log(f"  [剥离] 已切出分卷片段，稍后由深度扫描统一处理：{candidate.name}")
+                    return True
+                if self.extract_embedded_payload_candidate(candidate, out_dir):
+                    self.clear_transient_extraction_failure(source_failure_name)
+                    self.clear_transient_extraction_failure(candidate.name)
+                    try:
+                        candidate.unlink(missing_ok=True)
+                    except Exception as e:
+                        self.log(f"  [警告] 清理剥离候选包失败：{candidate.name} | {e}")
+                    self.log("  [成功] 媒体伪装壳剥离提取成功，后续进入深度扫描。")
+                    return True
+                self.clear_transient_extraction_failure(candidate.name)
+                self.log(f"  [剥离] 候选压缩包未能提取：{candidate.name}")
+                try:
+                    candidate.unlink(missing_ok=True)
+                except Exception as e:
+                    self.log(f"  [警告] 清理失败的剥离候选包失败：{candidate.name} | {e}")
+            except Exception as e:
+                self.log(f"  [剥离] 候选压缩包处理异常：{candidate.name} | {e}")
+                self.clear_transient_extraction_failure(candidate.name)
+                try:
+                    candidate.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+        if checked_entries == 0:
+            self.log("  [剥离] 未找到可解析的 ZIP 本地文件头。")
+        else:
+            self.log(f"  [剥离] 已检查 {checked_entries} 个 ZIP 本地条目，未提取成功。")
+        return False
+
+    def should_try_embedded_payload_first(self, file_path):
+        media_exts = {'.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3', '.wav', '.bmp', '.avi'}
+        return Path(file_path).suffix.lower() in media_exts
+
     def might_be_archive(self, filepath):
         try:
             if filepath.stat().st_size < 100:
@@ -528,6 +829,7 @@ class UnpackWorker(QThread):
         return False
 
     def process_inner_layer(self, temp_dir, final_dir):
+        self.report_progress(82, "正在扫描内层压缩结构")
         self.log("[阶段] 深度扫描内层压缩结构")
         self.log(f"  扫描目录：{temp_dir}")
         self.log("  支持目标：.001 / .7z / .rar / .zip / 媒体伪装壳")
@@ -635,6 +937,7 @@ class UnpackWorker(QThread):
             self.log("  [警告] 已达到 15 轮扫描上限，可能仍存在更深层结构。")
 
         self.log("[阶段] 整理输出文件")
+        self.report_progress(92, "正在整理输出文件")
         for item in temp_dir.iterdir():
             dest = unique_path(final_dir / item.name)
             try:
@@ -649,6 +952,7 @@ class UnpackWorker(QThread):
         processed_count = 0
         standard_success_count = 0
         repaired_success_count = 0
+        embedded_success_count = 0
         volume_success_count = 0
         fallback_count = 0
         skipped_count = 0
@@ -656,6 +960,7 @@ class UnpackWorker(QThread):
         output_delta = {"file_count": 0, "dir_count": 0, "total_size": 0, "has_output": False}
 
         try:
+            self.report_progress(0, "正在准备解包任务")
             base_dir = Path(os.getcwd())
             temp_dir = base_dir / "decrypted_files" / "temp_extract"
             temp_repair_dir = base_dir / "decrypted_files" / "repaired_temp"
@@ -690,6 +995,9 @@ class UnpackWorker(QThread):
 
             for index, task in enumerate(tasks, 1):
                 file_path = Path(task["path"])
+                file_progress_base = 5 + int(((index - 1) / max(1, total_files)) * 75)
+                file_progress_done = 5 + int((index / max(1, total_files)) * 75)
+                self.report_progress(file_progress_base, f"正在处理 [{index}/{total_files}] {file_path.name}")
 
                 processed_count += 1
                 if task.get("kind") == "volume":
@@ -702,6 +1010,7 @@ class UnpackWorker(QThread):
                     if parts:
                         self.log("  分卷列表：" + "、".join(part.name for part in parts[:8]) + (" ..." if len(parts) > 8 else ""))
                     self.log("  [提取] 分卷压缩包将直接从首卷提取，不进入 ZIP 伪装修复流程。")
+                    self.report_progress(file_progress_base + 5, f"正在提取分卷 [{index}/{total_files}] {file_path.name}")
                     success, _ = self.try_extract_split_archive(file_path, temp_dir, info)
                     if success:
                         volume_success_count += 1
@@ -725,6 +1034,24 @@ class UnpackWorker(QThread):
                 self.log(f"\n[文件] [{index}/{total_files}] {file_path.name}")
                 self.log(f"  原始大小：{format_bytes(safe_file_size(file_path))}")
                 self.log(f"  原始路径：{file_path}")
+
+                if self.should_try_embedded_payload_first(file_path):
+                    self.log("  [剥离] 媒体伪装格式优先尝试直切内嵌压缩数据。")
+                    self.report_progress(file_progress_base + 4, f"正在剥离媒体伪装壳 [{index}/{total_files}] {file_path.name}")
+                    if self.try_extract_embedded_zip_payload(file_path, temp_dir):
+                        embedded_success_count += 1
+                        if self.delete_source:
+                            try:
+                                file_path.unlink(missing_ok=True)
+                                self.log("  [清理] 源文件已删除。")
+                            except Exception as e:
+                                self.log(f"  [警告] 删除源文件失败：{e}")
+                        else:
+                            self.log("  [保留] 源文件未删除。")
+                        self.report_progress(file_progress_done, f"已完成 [{index}/{total_files}] {file_path.name}")
+                        continue
+                    self.log("  [剥离] 直切未成功，回退到标准解包流程。")
+
                 temp_zip_path = temp_dir / (file_path.stem + ".zip")
 
                 try:
@@ -737,6 +1064,7 @@ class UnpackWorker(QThread):
                     continue
 
                 self.log("  [提取] 尝试标准提取。")
+                self.report_progress(file_progress_base + 8, f"正在标准提取 [{index}/{total_files}] {file_path.name}")
                 success, _ = self.try_extract_with_passwords(temp_zip_path, temp_dir)
                 if success:
                     standard_success_count += 1
@@ -753,8 +1081,29 @@ class UnpackWorker(QThread):
                             self.log(f"  [警告] 删除源文件失败：{e}")
                     else:
                         self.log("  [保留] 源文件未删除。")
+                    self.report_progress(file_progress_done, f"已完成 [{index}/{total_files}] {file_path.name}")
                 else:
-                    self.log("  [警告] 标准提取失败，进入 WinRAR 修复流程。")
+                    self.log("  [警告] 标准提取失败，尝试媒体伪装壳剥离。")
+                    self.report_progress(file_progress_base + 18, f"正在剥离媒体伪装壳 [{index}/{total_files}] {file_path.name}")
+                    if self.try_extract_embedded_zip_payload(file_path, temp_dir, temp_zip_path.name):
+                        embedded_success_count += 1
+                        try:
+                            temp_zip_path.unlink(missing_ok=True)
+                        except Exception as e:
+                            self.log(f"  [警告] 清理失败的临时 ZIP 副本失败：{e}")
+                        if self.delete_source:
+                            try:
+                                file_path.unlink(missing_ok=True)
+                                self.log("  [清理] 源文件已删除。")
+                            except Exception as e:
+                                self.log(f"  [警告] 删除源文件失败：{e}")
+                        else:
+                            self.log("  [保留] 源文件未删除。")
+                        self.report_progress(file_progress_done, f"已完成 [{index}/{total_files}] {file_path.name}")
+                        continue
+
+                    self.log("  [警告] 媒体伪装壳剥离未成功，进入 WinRAR 修复流程。")
+                    self.report_progress(file_progress_base + 28, f"正在修复提取 [{index}/{total_files}] {file_path.name}")
                     try:
                         temp_zip_path.unlink(missing_ok=True)
                     except Exception as e:
@@ -804,6 +1153,7 @@ class UnpackWorker(QThread):
                                     self.log(f"  [警告] 删除源文件失败：{e}")
                             else:
                                 self.log("  [保留] 源文件未删除。")
+                            self.report_progress(file_progress_done, f"已完成 [{index}/{total_files}] {file_path.name}")
                         else:
                             fallback_count += 1
                             fallback_target = unique_path(final_dir / repaired_target.name)
@@ -816,6 +1166,7 @@ class UnpackWorker(QThread):
                         shutil.copy2(file_path, fallback_target)
                         self.log(f"  [保留] 修复未生成可用产物，原文件已复制到输出目录：{fallback_target.name}")
                         self.mark_failure_reason(f"标准提取失败且修复未生成可用产物：{file_path.name}")
+                    self.report_progress(file_progress_done, f"已处理 [{index}/{total_files}] {file_path.name}")
 
                     try:
                         temp_target_zip.unlink(missing_ok=True)
@@ -826,6 +1177,7 @@ class UnpackWorker(QThread):
 
             if not self.keep_temp:
                 self.log("[清理] 正在清理临时目录。")
+                self.report_progress(96, "正在清理解包临时目录")
                 shutil.rmtree(temp_repair_dir, ignore_errors=True)
                 shutil.rmtree(temp_dir, ignore_errors=True)
                 self.log("[清理] 临时目录已清理。")
@@ -834,6 +1186,7 @@ class UnpackWorker(QThread):
 
             output_after = collect_output_inventory(final_dir)
             output_delta = compare_output_inventory(output_before, output_after)
+            self.report_progress(98, "正在验证解包输出")
         except Exception as e:
             fatal_error = e
             self.log(f"[致命错误] 解包任务异常终止：{e}")
@@ -841,14 +1194,15 @@ class UnpackWorker(QThread):
             self.log("\n========== 解包任务汇总 ==========")
             self.log(
                 f"处理任务：{processed_count} 个；标准提取成功：{standard_success_count} 个；"
-                f"修复提取成功：{repaired_success_count} 个；分卷提取成功：{volume_success_count} 个；"
+                f"修复提取成功：{repaired_success_count} 个；伪装剥离成功：{embedded_success_count} 个；"
+                f"分卷提取成功：{volume_success_count} 个；"
                 f"失败/保留：{fallback_count} 个；跳过：{skipped_count} 个。"
             )
             self.log(
                 f"输出验证：新增或变更文件 {output_delta['file_count']} 个，新增目录 {output_delta['dir_count']} 个，"
                 f"新增/变更文件体积约 {format_bytes(output_delta['total_size'])}。"
             )
-            valid_success_count = standard_success_count + repaired_success_count + volume_success_count
+            valid_success_count = standard_success_count + repaired_success_count + embedded_success_count + volume_success_count
             if valid_success_count > 0 and not output_delta.get("has_output"):
                 self.mark_failure_reason("流程记录存在成功项，但输出目录验证未检测到新增或变更文件")
             if skipped_count > 0 and processed_count == 0:
@@ -902,4 +1256,5 @@ class UnpackWorker(QThread):
                 self.result_message = self.classify_result_message("failed", detail)
                 self.log(f"任务结果：失败。{detail}。")
             self.log("=" * 40)
+            self.report_progress(100, self.result_message)
             self.finished_job.emit()
