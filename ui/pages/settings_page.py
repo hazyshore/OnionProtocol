@@ -14,11 +14,13 @@ from core.koi_tools import (
 
 def setup_settings_page(window):
     self = window
+    self.tab_settings.setObjectName("SettingsPage")
     layout = QVBoxLayout(self.tab_settings)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
+    layout.setSpacing(8)
 
-    group_koi, koi_layout = self.create_card("恋活路径设置", "SettingsCard")
+    group_koi, koi_layout = self.create_card("恋活路径设置", "KoiSharePanel")
+    _apply_settings_card_layout(koi_layout)
     koi_hint = QLabel("只需要选择 KK / KKS 游戏根目录，软件会自动推导 Mods、角色卡、坐标卡、场景卡和 BepInEx 目录。特殊目录后续可再做手动覆盖。")
     koi_hint.setObjectName("ToolHintLabel")
     koi_hint.setWordWrap(True)
@@ -34,7 +36,8 @@ def setup_settings_page(window):
     koi_layout.addWidget(self.koi_paths_status_label)
     layout.addWidget(group_koi)
 
-    group_index, index_layout = self.create_card("Mod 索引缓存", "SettingsCard")
+    group_index, index_layout = self.create_card("Mod 索引缓存", "KoiSharePanel")
+    _apply_settings_card_layout(index_layout)
     index_hint = QLabel("Mod 仓库、卡片浏览器、分享包和场景卡工具会共用这里的全局 GUID 索引缓存。更换目录后，需要在 Mod 仓库菜单重新建立一次全局索引。")
     index_hint.setObjectName("ToolHintLabel")
     index_hint.setWordWrap(True)
@@ -42,7 +45,8 @@ def setup_settings_page(window):
     self.koi_zipmod_index_line = _path_row(self, index_layout, "Mod 索引目录", lambda: choose_zipmod_index_dir(self), lambda: open_zipmod_index_dir(self))
     layout.addWidget(group_index)
 
-    group_resource_cache, resource_cache_layout = self.create_card("资源浏览器缓存", "SettingsCard")
+    group_resource_cache, resource_cache_layout = self.create_card("资源浏览器缓存", "KoiSharePanel")
+    _apply_settings_card_layout(resource_cache_layout)
     resource_cache_hint = QLabel("可把资源浏览器的索引库和缩略图缓存放到固态盘。留空时继续使用所选文件夹下的 .onion_resource_cache。")
     resource_cache_hint.setObjectName("ToolHintLabel")
     resource_cache_hint.setWordWrap(True)
@@ -60,8 +64,15 @@ def setup_settings_page(window):
     refresh_koi_path_settings(self)
 
 
+def _apply_settings_card_layout(card_layout):
+    card_layout.setContentsMargins(18, 14, 18, 14)
+    card_layout.setSpacing(7)
+
+
 def _path_row(self, parent_layout, label_text, choose_callback, open_callback):
     row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
     label = QLabel(label_text)
     label.setObjectName("FormLabel")
     label.setMinimumWidth(96)
@@ -70,9 +81,13 @@ def _path_row(self, parent_layout, label_text, choose_callback, open_callback):
     line.setReadOnly(True)
     line.setPlaceholderText("未设置")
     btn_choose = QPushButton("选择")
+    btn_choose.setObjectName("SettingsPathButton")
     btn_choose.clicked.connect(choose_callback)
     btn_open = QPushButton("打开")
+    btn_open.setObjectName("SettingsPathButton")
     btn_open.clicked.connect(open_callback)
+    for button in (btn_choose, btn_open):
+        button.setFixedHeight(30)
     row.addWidget(label)
     row.addWidget(line, 1)
     row.addWidget(btn_choose)

@@ -575,17 +575,18 @@ def _update_card_preview(self, path: str = ""):
 
 def setup_koi_editor_page(window):
     self = window
+    self.tab_koi_editor.setObjectName("KoiEditorPage")
     layout = QVBoxLayout(self.tab_koi_editor)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
+    layout.setSpacing(8)
     layout.setProperty("_no_auto_scale", True)
 
     self.koi_editor_path_line = _path_line("请选择 KK/KKS 人物卡 PNG")
     self.koi_editor_path_line.setParent(self.tab_koi_editor)
     self.koi_editor_path_line.hide()
 
-    group_fields, fields_layout = self.create_card("")
-    group_fields.setObjectName("KoiEditorFieldsCard")
+    group_fields, fields_layout = self.create_card("", "KoiSharePanel")
+    _apply_editor_card_layout(fields_layout)
     main_splitter = QSplitter(Qt.Orientation.Horizontal)
     main_splitter.setObjectName("KoiEditorSplitter")
     main_splitter.setChildrenCollapsible(False)
@@ -772,7 +773,8 @@ def setup_koi_editor_page(window):
     _mark_no_auto_scale_tree(group_fields)
     main_splitter.addWidget(group_fields)
 
-    group_report, report_layout = self.create_card("")
+    group_report, report_layout = self.create_card("", "KoiShareQueuePanel")
+    _apply_editor_card_layout(report_layout)
     group_report.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     group_report.setMinimumHeight(0)
     report_header = QHBoxLayout()
@@ -837,6 +839,11 @@ def setup_koi_editor_page(window):
     layout.addWidget(main_splitter, 1)
     layout.setStretch(0, 1)
     _install_editor_drop_support(self)
+
+
+def _apply_editor_card_layout(card_layout):
+    card_layout.setContentsMargins(18, 14, 18, 14)
+    card_layout.setSpacing(8)
 
 
 def choose_edit_card(self):

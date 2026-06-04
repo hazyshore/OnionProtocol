@@ -10,9 +10,10 @@ def setup_pack_page(window):
     self = window
     layout = QVBoxLayout(self.tab_pack)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
+    layout.setSpacing(8)
 
-    group_params, lp = self.create_card("伪装打包规则设置")
+    group_params, lp = self.create_card("伪装打包规则设置", "KoiSharePanel")
+    _apply_pack_card_layout(lp)
 
     h_row1 = QHBoxLayout()
     h_row1.setContentsMargins(0, 0, 0, 0)
@@ -50,7 +51,8 @@ def setup_pack_page(window):
     lp.addLayout(h_row2)
     layout.addWidget(group_params)
 
-    group_media, lm_outer = self.create_card("伪装素材池 (存放正常图片/视频的文件夹)")
+    group_media, lm_outer = self.create_card("伪装素材池 (存放正常图片/视频的文件夹)", "KoiSharePanel")
+    _apply_pack_card_layout(lm_outer)
     lm = QHBoxLayout()
     lm.setContentsMargins(0, 0, 0, 0)
     lm.setSpacing(10)
@@ -62,13 +64,16 @@ def setup_pack_page(window):
     btn_media.clicked.connect(lambda: self.choose_dir(self.media_line, "伪装素材池目录"))
     btn_open_media = QPushButton("打开目录")
     btn_open_media.clicked.connect(lambda: self.open_dir_from_line(self.media_line, "伪装素材池目录"))
+    for button in (btn_media, btn_open_media):
+        button.setFixedHeight(30)
     lm.addWidget(self.media_line)
     lm.addWidget(btn_media)
     lm.addWidget(btn_open_media)
     lm_outer.addLayout(lm)
     layout.addWidget(group_media)
 
-    group_queue, lq = self.create_card("待伪装文件夹队列 (拖入需要伪装的文件夹)")
+    group_queue, lq = self.create_card("待伪装文件夹队列 (拖入需要伪装的文件夹)", "KoiShareQueuePanel")
+    _apply_pack_card_layout(lq)
     group_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     group_queue.setMinimumHeight(150)
     self.list_widget_pack = DropListWidget(is_dir_only=True, placeholder_text="⬇️ 请将需要伪装的【文件夹】拖拽到此处...")
@@ -86,11 +91,13 @@ def setup_pack_page(window):
     self.apply_space_label_style(self.pack_space_label, "idle")
     lq.addWidget(self.pack_space_label)
     btn_clear2 = QPushButton("清空列表")
+    btn_clear2.setFixedHeight(30)
     btn_clear2.clicked.connect(self.clear_pack_queue)
     lq.addWidget(btn_clear2)
     layout.addWidget(group_queue, 1)
 
-    group_out, out_layout = self.create_card("伪装输出目录")
+    group_out, out_layout = self.create_card("伪装输出目录", "KoiSharePanel")
+    _apply_pack_card_layout(out_layout)
     lo = QHBoxLayout()
     lo.setContentsMargins(0, 0, 0, 0)
     lo.setSpacing(10)
@@ -102,6 +109,8 @@ def setup_pack_page(window):
     btn_dir2.clicked.connect(lambda: self.choose_dir(self.out_pack_line, "伪装输出目录"))
     btn_open_pack_dir = QPushButton("打开目录")
     btn_open_pack_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_pack_line, "伪装输出目录"))
+    for button in (btn_dir2, btn_open_pack_dir):
+        button.setFixedHeight(30)
     lo.addWidget(self.out_pack_line)
     lo.addWidget(btn_dir2)
     lo.addWidget(btn_open_pack_dir)
@@ -118,3 +127,8 @@ def setup_pack_page(window):
     self.btn_start_pack.setFixedHeight(48) 
     self.btn_start_pack.longPressed.connect(self.start_packing)
     layout.addWidget(self.btn_start_pack)
+
+
+def _apply_pack_card_layout(card_layout):
+    card_layout.setContentsMargins(18, 14, 18, 14)
+    card_layout.setSpacing(8)

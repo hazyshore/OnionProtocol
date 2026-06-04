@@ -16,11 +16,13 @@ from core.koi_tools import (
 
 def setup_koi_scene_page(window):
     self = window
+    self.tab_koi_scene.setObjectName("KoiScenePage")
     layout = QVBoxLayout(self.tab_koi_scene)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
+    layout.setSpacing(8)
 
-    group_actions, actions_layout = self.create_card("场景卡分析")
+    group_actions, actions_layout = self.create_card("场景卡分析", "KoiSharePanel")
+    _apply_scene_card_layout(actions_layout)
     hint = QLabel(
         "选择 KK/KKS Studio 场景卡 PNG，识别场景版本、声明对象数、内嵌角色线索、疑似 Mod 依赖，并可提取场景中的内嵌角色卡。"
     )
@@ -38,6 +40,8 @@ def setup_koi_scene_page(window):
     btn_extract.clicked.connect(lambda: extract_scene_embedded_characters(self))
     btn_export = QPushButton("导出场景 JSON")
     btn_export.clicked.connect(lambda: export_scene_json(self))
+    for button in (btn_select, btn_analyze, btn_extract, btn_export):
+        button.setFixedHeight(30)
     row.addWidget(btn_select)
     row.addWidget(btn_analyze)
     row.addWidget(btn_extract)
@@ -51,7 +55,8 @@ def setup_koi_scene_page(window):
     actions_layout.addWidget(self.koi_scene_path_label)
     layout.addWidget(group_actions)
 
-    group_mods, mods_layout = self.create_card("场景卡 Mod 依赖检查")
+    group_mods, mods_layout = self.create_card("场景卡 Mod 依赖检查", "KoiSharePanel")
+    _apply_scene_card_layout(mods_layout)
     mod_hint = QLabel("根据场景卡附加数据中的 GUID 线索，对比已设置的 KK/KKS Mods 目录与本地 Mod 仓库。该检查为只读启发式分析。")
     mod_hint.setObjectName("ToolHintLabel")
     mod_hint.setWordWrap(True)
@@ -59,12 +64,15 @@ def setup_koi_scene_page(window):
 
     mod_row = QHBoxLayout()
     self.koi_scene_game_combo = QComboBox()
+    self.koi_scene_game_combo.setObjectName("ValueComboBox")
     self.koi_scene_game_combo.addItem("KK", "kk")
     self.koi_scene_game_combo.addItem("KKS", "kks")
     btn_check_mods = QPushButton("检查场景缺失 Mod")
     btn_check_mods.clicked.connect(lambda: check_scene_mods(self))
     btn_export_mods = QPushButton("导出依赖报告 TXT")
     btn_export_mods.clicked.connect(lambda: export_scene_mod_report(self))
+    for button in (btn_check_mods, btn_export_mods):
+        button.setFixedHeight(30)
     mod_row.addWidget(self.koi_scene_game_combo)
     mod_row.addWidget(btn_check_mods)
     mod_row.addWidget(btn_export_mods)
@@ -72,7 +80,8 @@ def setup_koi_scene_page(window):
     mods_layout.addLayout(mod_row)
     layout.addWidget(group_mods)
 
-    group_result, result_layout = self.create_card("场景分析结果")
+    group_result, result_layout = self.create_card("场景分析结果", "KoiShareQueuePanel")
+    _apply_scene_card_layout(result_layout)
     group_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.koi_scene_result = QTextEdit()
     self.koi_scene_result.setReadOnly(True)
@@ -81,6 +90,11 @@ def setup_koi_scene_page(window):
     self.koi_scene_result.setPlaceholderText("场景卡分析结果会显示在这里。")
     result_layout.addWidget(self.koi_scene_result)
     layout.addWidget(group_result, 1)
+
+
+def _apply_scene_card_layout(card_layout):
+    card_layout.setContentsMargins(18, 14, 18, 14)
+    card_layout.setSpacing(7)
 
 
 def select_scene_card(self):

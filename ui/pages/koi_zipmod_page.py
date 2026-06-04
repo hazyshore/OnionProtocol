@@ -447,11 +447,13 @@ class _ZipmodPreviewQueryUiBridge(QObject):
 
 def setup_koi_zipmod_page(window):
     self = window
+    self.tab_koi_zipmod.setObjectName("KoiZipmodPage")
     layout = QVBoxLayout(self.tab_koi_zipmod)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
+    layout.setSpacing(8)
 
-    group_actions, actions_layout = self.create_card("Mod 仓库扫描")
+    group_actions, actions_layout = self.create_card("Mod 仓库扫描", "KoiSharePanel")
+    _apply_zipmod_card_layout(actions_layout)
     hint = QLabel("一键扫描 KK Mods、KKS Mods 与自定义 Mod 仓库，建立全局 GUID 索引缓存。卡片浏览器、备份分享、资源关联等模块会优先使用这个缓存，减少重复遍历大型 Mod 文件夹。")
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
@@ -468,6 +470,8 @@ def setup_koi_zipmod_page(window):
     btn_move_unused.clicked.connect(lambda: move_unused_zipmods_to_repository_ui(self))
     btn_cache = QPushButton("清空索引数据")
     btn_cache.clicked.connect(lambda: clear_zipmod_cache_ui(self))
+    for button in (btn_global, btn_status, btn_author, btn_move_unused, btn_cache):
+        button.setFixedHeight(30)
     self.koi_zipmod_operation_busy = False
     self.koi_zipmod_busy_controls = [btn_global, btn_status, btn_cache, btn_move_unused]
     self.koi_zipmod_author_sort_button = btn_author
@@ -481,7 +485,8 @@ def setup_koi_zipmod_page(window):
     actions_layout.addLayout(row)
     layout.addWidget(group_actions)
 
-    group_preview, preview_layout = self.create_card("")
+    group_preview, preview_layout = self.create_card("", "KoiShareQueuePanel")
+    _apply_zipmod_card_layout(preview_layout)
     group_preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     preview_header = QHBoxLayout()
     preview_header.setContentsMargins(0, 0, 0, 0)
@@ -506,6 +511,7 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_guid_search.setMaximumWidth(420)
     preview_header.addWidget(self.koi_zipmod_guid_search)
     self.koi_zipmod_reveal_button = QPushButton("在文件夹中显示")
+    self.koi_zipmod_reveal_button.setFixedHeight(30)
     self.koi_zipmod_reveal_button.setEnabled(False)
     self.koi_zipmod_reveal_button.clicked.connect(lambda: reveal_selected_zipmod_in_folder(self))
     preview_header.addWidget(self.koi_zipmod_reveal_button)
@@ -561,7 +567,8 @@ def setup_koi_zipmod_page(window):
     _update_zipmod_author_organize_button_state(self)
     layout.addWidget(group_preview)
 
-    group_result, result_layout = self.create_card("扫描结果")
+    group_result, result_layout = self.create_card("扫描结果", "KoiShareQueuePanel")
+    _apply_zipmod_card_layout(result_layout)
     group_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.koi_zipmod_result = QTextEdit()
     self.koi_zipmod_result.setReadOnly(True)
@@ -570,6 +577,11 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_result.setPlaceholderText("扫描结果会显示在这里。")
     result_layout.addWidget(self.koi_zipmod_result)
     layout.addWidget(group_result, 1)
+
+
+def _apply_zipmod_card_layout(card_layout):
+    card_layout.setContentsMargins(18, 14, 18, 14)
+    card_layout.setSpacing(8)
 
 
 def _source_path(self, source: str):

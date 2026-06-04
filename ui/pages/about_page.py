@@ -104,11 +104,13 @@ def _add_credit_section(layout, title: str, items: list[dict[str, str]]):
 
 def setup_about_page(window):
     self = window
+    self.tab_about.setObjectName("AboutPage")
     layout = QVBoxLayout(self.tab_about)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
+    layout.setSpacing(8)
 
-    group_tools, tools_layout = self.create_card("压缩工具状态", "ToolStatusCard")
+    group_tools, tools_layout = self.create_card("压缩工具状态", "KoiSharePanel")
+    _apply_about_card_layout(tools_layout)
     group_tools.setSizePolicy(group_tools.sizePolicy().horizontalPolicy(), group_tools.sizePolicy().verticalPolicy())
 
     def add_tool_status(info):
@@ -159,7 +161,8 @@ def setup_about_page(window):
     tools_layout.addWidget(hint)
     layout.addWidget(group_tools)
 
-    group_about, about_layout = self.create_card("关于", "SettingsCard")
+    group_about, about_layout = self.create_card("关于", "KoiSharePanel")
+    _apply_about_card_layout(about_layout)
     about_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
     about_icon = QLabel()
@@ -199,7 +202,8 @@ def setup_about_page(window):
     about_layout.addWidget(about_more)
     layout.addWidget(group_about)
 
-    group_credits, credits_layout = self.create_card("开发者与特别感谢", "SettingsCard")
+    group_credits, credits_layout = self.create_card("开发者与特别感谢", "KoiSharePanel")
+    _apply_about_card_layout(credits_layout)
     credits_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
     credits_body = QFrame()
@@ -263,3 +267,8 @@ def setup_about_page(window):
     layout.addWidget(group_credits)
 
     layout.addStretch(1)
+
+
+def _apply_about_card_layout(card_layout):
+    card_layout.setContentsMargins(18, 14, 18, 14)
+    card_layout.setSpacing(7)

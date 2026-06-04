@@ -380,7 +380,7 @@ class AutoUnpackerApp(QMainWindow):
             if hasattr(self, "content_layout"):
                 self.content_layout.setContentsMargins(0, 0, 0, 0)
                 self.content_layout.setSpacing(0)
-        elif current_index == 4:
+        elif current_index in {0, 3, 4, 6, 8, 9, 10, 11}:
             self._scale_layout(getattr(self, "right_layout", None), (18, 4, 18, 16), 6)
             self._scale_layout(getattr(self, "content_layout", None), (0, 0, 0, 0), 0)
         else:
@@ -609,7 +609,7 @@ class AutoUnpackerApp(QMainWindow):
         return QIcon(pixmap)
 
     def refresh_sidebar_icons(self):
-        normal_color = "#cfd3e6"
+        normal_color = "#b8bfd3"
         active_color = "#ffffff"
         for button in [
             getattr(self, "btn_nav_hide", None),
@@ -651,7 +651,7 @@ class AutoUnpackerApp(QMainWindow):
 
     def create_sidebar_toggle_button(self):
         button = QPushButton("Hide")
-        button.setObjectName("SideMenuButton")
+        button.setObjectName("SideMenuUtilityButton")
         button.setCheckable(False)
         button.setFixedHeight(44)
         button.setCursor(Qt.PointingHandCursor)
@@ -778,11 +778,11 @@ class AutoUnpackerApp(QMainWindow):
             self.page_title.setText(title)
             self.page_subtitle.setText(subtitle)
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_page_title"):
-                self.top_bar.set_page_title(title, subtitle, enabled=(index == 4))
+                self.top_bar.set_page_title(title, subtitle, enabled=(index in {0, 3, 4, 6, 8, 9, 10, 11}))
             elif hasattr(self, "top_bar") and hasattr(self.top_bar, "title_label"):
                 self.top_bar.title_label.setText("洋葱协议 - KK/KKS工具箱")
             if hasattr(self, 'page_header_bar'):
-                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 4})
+                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, 8, 9, 10, 11})
             self._apply_current_page_edge_mode()
             if hasattr(self, 'side_status'):
                 self.side_status.setText(status)
@@ -1029,6 +1029,7 @@ class AutoUnpackerApp(QMainWindow):
         if not self._hide_model_preview_page:
             sidebar_layout.addWidget(self.btn_nav_koi_model)
         sidebar_layout.addWidget(self.btn_nav_koi_scene)
+        sidebar_layout.addSpacing(8)
         sidebar_layout.addWidget(self.btn_nav_log)
         sidebar_layout.addWidget(self.btn_nav_settings)
         sidebar_layout.addStretch()

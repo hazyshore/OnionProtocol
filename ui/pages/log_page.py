@@ -14,11 +14,14 @@ def _clean_log_icon(self):
 
 def setup_log_page(window):
     self = window
+    self.tab_log.setObjectName("LogPage")
     layout = QVBoxLayout(self.tab_log)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
+    layout.setSpacing(8)
 
-    group_log, layout_log = self.create_card("", "LogCard")
+    group_log, layout_log = self.create_card("", "KoiShareQueuePanel")
+    layout_log.setContentsMargins(18, 14, 18, 16)
+    layout_log.setSpacing(8)
     group_log.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     header_layout = QHBoxLayout()
@@ -51,6 +54,7 @@ def setup_log_page(window):
     header_layout.addWidget(self.log_search_line)
 
     self.btn_export_log = QPushButton("导出日志")
+    self.btn_export_log.setObjectName("LogActionButton")
     self.btn_export_log.setFixedHeight(30)
     self.btn_export_log.clicked.connect(lambda: export_log_text(self))
     header_layout.addWidget(self.btn_export_log)

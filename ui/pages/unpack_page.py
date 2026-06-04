@@ -10,9 +10,10 @@ def setup_unpack_page(window):
     self = window
     layout = QVBoxLayout(self.tab_unpack)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(10)
+    layout.setSpacing(8)
 
-    group_pw, pw_layout = self.create_card("密码列表 (一行一个)")
+    group_pw, pw_layout = self.create_card("密码列表 (一行一个)", "KoiSharePanel")
+    _apply_unpack_card_layout(pw_layout)
     self.pw_text = QTextEdit()
     self.pw_text.setObjectName("PasswordBook")
     self.pw_text.setFixedHeight(48)
@@ -20,7 +21,8 @@ def setup_unpack_page(window):
     pw_layout.addWidget(self.pw_text)
     layout.addWidget(group_pw)
 
-    group_out, out_layout = self.create_card("解包输出目录")
+    group_out, out_layout = self.create_card("解包输出目录", "KoiSharePanel")
+    _apply_unpack_card_layout(out_layout)
     lo = QHBoxLayout()
     lo.setContentsMargins(0, 0, 0, 0)
     lo.setSpacing(10)
@@ -32,13 +34,16 @@ def setup_unpack_page(window):
     btn_dir.clicked.connect(lambda: self.choose_dir(self.out_line, "解包输出目录"))
     btn_open_dir = QPushButton("打开目录")
     btn_open_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_line, "解包输出目录"))
+    for button in (btn_dir, btn_open_dir):
+        button.setFixedHeight(30)
     lo.addWidget(self.out_line)
     lo.addWidget(btn_dir)
     lo.addWidget(btn_open_dir)
     out_layout.addLayout(lo)
     layout.addWidget(group_out)
 
-    group_queue, lq = self.create_card("待解包文件队列 (拖入需要解包的文件)")
+    group_queue, lq = self.create_card("待解包文件队列 (拖入需要解包的文件)", "KoiShareQueuePanel")
+    _apply_unpack_card_layout(lq)
     group_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     group_queue.setMinimumHeight(150)
     self.list_widget_unpack = DropListWidget(is_dir_only=False, placeholder_text="⬇️ 请将需要解包的文件拖拽到此处...")
@@ -56,12 +61,13 @@ def setup_unpack_page(window):
     self.apply_space_label_style(self.unpack_space_label, "idle")
     lq.addWidget(self.unpack_space_label)
     btn_clear = QPushButton("清空列表")
+    btn_clear.setFixedHeight(30)
     btn_clear.clicked.connect(self.clear_unpack_queue)
     lq.addWidget(btn_clear)
     layout.addWidget(group_queue, 1)
 
-    group_opt, lo_opt = self.create_card("操作选项")
-    lo_opt.setContentsMargins(14, 12, 14, 14)
+    group_opt, lo_opt = self.create_card("操作选项", "KoiSharePanel")
+    _apply_unpack_card_layout(lo_opt)
     lo_opt.setSpacing(5)
     self.cb_delete = QCheckBox("完全解包成功后，自动删除源文件")
     self.cb_delete.setChecked(False)  # 高风险选项默认关闭，且不从配置自动恢复开启状态
@@ -81,3 +87,8 @@ def setup_unpack_page(window):
     self.btn_start_unpack.setFixedHeight(48) 
     self.btn_start_unpack.longPressed.connect(self.start_unpacking)
     layout.addWidget(self.btn_start_unpack)
+
+
+def _apply_unpack_card_layout(card_layout):
+    card_layout.setContentsMargins(18, 14, 18, 14)
+    card_layout.setSpacing(8)
