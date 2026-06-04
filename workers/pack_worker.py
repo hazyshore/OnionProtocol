@@ -9,14 +9,15 @@ from PySide6.QtCore import QThread, Signal
 from app.constants import CREATE_NO_WINDOW, SYSTEM_ENCODING, COMMAND_TIMEOUT_SECONDS
 from core.utils import (
     compact_output, unique_path, binary_concat, parse_pack_layers,
-    format_bytes, folder_size, collect_output_inventory, compare_output_inventory
+    format_bytes, folder_size, collect_output_inventory, compare_output_inventory,
+    normalize_pack_dictionary_size, pack_dictionary_7z_switch, pack_dictionary_winrar_switch,
 )
 
 class PackWorker(QThread):
     log_msg = Signal(str)
     finished_job = Signal()
 
-    def __init__(self, sz_path, winrar_path, folder_queue, output_dir, media_pool_dir, password, volume_size, recovery_record, pack_layers, tool_environment_warnings=None):
+    def __init__(self, sz_path, winrar_path, folder_queue, output_dir, media_pool_dir, password, volume_size, dictionary_size, recovery_record, pack_layers, tool_environment_warnings=None):
         super().__init__()
         self.sz_path = sz_path
         self.winrar_path = winrar_path
@@ -25,6 +26,7 @@ class PackWorker(QThread):
         self.media_pool_dir = media_pool_dir
         self.password = password
         self.volume_size = volume_size
+        self.dictionary_size = normalize_pack_dictionary_size(dictionary_size)
         self.recovery_record = recovery_record
         self.pack_layers = parse_pack_layers(pack_layers)
         self.tool_environment_warnings = list(tool_environment_warnings or [])
@@ -131,6 +133,7 @@ class PackWorker(QThread):
             self.log(f"输出目录：{final_out_dir}")
             self.log(f"素材池目录：{media_dir}")
             self.log(f"分卷大小：{self.volume_size}")
+            self.log(f"压缩字典大小：{self.dictionary_size}")
             self.log(f"伪装层数：{self.pack_layers} 层")
             self.log(f"恢复记录：{self.recovery_record}")
 
@@ -174,7 +177,7 @@ class PackWorker(QThread):
                 self.log("  [阶段] 生成底层核心压缩包。")
                 if use_winrar:
                     archive_base = folder_temp / f"{folder_path.name}.rar"
-                    cmd_pack = [self.winrar_path, "a", "-m0", "-ep1"]
+                    cmd_pack = [self.winrar_path, "a", "-m0", "-ep1", pack_dictionary_winrar_switch(self.dictionary_size)]
                     if self.password:
                         cmd_pack.extend([f"-hp{self.password}"])
                     cmd_pack.extend([f"-v{self.volume_size}", f"-rr{rr_value}p", str(archive_base), str(folder_path)])
@@ -187,7 +190,7 @@ class PackWorker(QThread):
                         volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.rar")))
                 else:
                     sz_archive = folder_temp / f"{folder_path.name}.7z"
-                    cmd_7z = [self.sz_path, "a", "-t7z", "-mx0"]
+                    cmd_7z = [self.sz_path, "a", "-t7z", "-mx0", pack_dictionary_7z_switch(self.dictionary_size)]
                     if self.password:
                         cmd_7z.extend([f"-p{self.password}", "-mhe=on"])
                     cmd_7z.extend([f"-v{self.volume_size}", str(sz_archive), str(folder_path)])
@@ -215,7 +218,7 @@ class PackWorker(QThread):
                             nested_name = f"nested_L{layer}_{idx}"
                             if use_winrar:
                                 nested_target = folder_temp / f"{nested_name}.rar"
-                                cmd_nest = [self.winrar_path, "a", "-m0", "-ep1"]
+                                cmd_nest = [self.winrar_path, "a", "-m0", "-ep1", pack_dictionary_winrar_switch(self.dictionary_size)]
                                 if self.password:
                                     cmd_nest.append(f"-hp{self.password}")
                                 if rr_value != "0":
@@ -223,7 +226,7 @@ class PackWorker(QThread):
                                 cmd_nest.extend([str(nested_target), str(current_file)])
                             else:
                                 nested_target = folder_temp / f"{nested_name}.7z"
-                                cmd_nest = [self.sz_path, "a", "-t7z", "-mx0"]
+                                cmd_nest = [self.sz_path, "a", "-t7z", "-mx0", pack_dictionary_7z_switch(self.dictionary_size)]
                                 if self.password:
                                     cmd_nest.extend([f"-p{self.password}", "-mhe=on"])
                                 cmd_nest.extend([str(nested_target), str(current_file)])

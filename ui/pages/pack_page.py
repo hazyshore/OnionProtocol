@@ -2,6 +2,7 @@ import os
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QComboBox, QLabel, QSizePolicy
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
+from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, PACK_DICTIONARY_OPTIONS
 from app.icon_resources import icon_file_path
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
@@ -40,6 +41,13 @@ def setup_pack_page(window):
     self.pack_vol.addItems(["100M", "500M", "1G", "2G", "4G"])
     self.pack_vol.setCurrentText("4G") 
     h_row2.addWidget(self.pack_vol)
+    h_row2.addSpacing(20)
+    self.add_form_label(h_row2, "压缩字典大小:")
+    self.pack_dict_size = QComboBox()
+    self.pack_dict_size.setObjectName("ValueComboBox")
+    self.pack_dict_size.addItems(list(PACK_DICTIONARY_OPTIONS))
+    self.pack_dict_size.setCurrentText(DEFAULT_PACK_DICTIONARY_SIZE)
+    h_row2.addWidget(self.pack_dict_size)
     h_row2.addSpacing(20)
     self.add_form_label(h_row2, "伪装层数:")
     self.pack_layers = QComboBox()

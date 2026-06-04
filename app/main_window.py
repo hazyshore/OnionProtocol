@@ -1386,6 +1386,7 @@ class AutoUnpackerApp(QMainWindow):
                 if "keep_temp" in config: self.cb_keep.setChecked(config["keep_temp"])
                 if "pack_pwd" in config: self.pack_pwd.setText(config["pack_pwd"])
                 if "pack_vol" in config: self.pack_vol.setCurrentText(config["pack_vol"])
+                if "pack_dict_size" in config: self.pack_dict_size.setCurrentText(normalize_pack_dictionary_size(config["pack_dict_size"]))
                 if "pack_rr" in config: self.pack_rr.setCurrentText(config["pack_rr"])
                 if "pack_layers" in config: self.pack_layers.setCurrentText(config["pack_layers"])
                 if "media_pool" in config: self.media_line.setText(config["media_pool"])
@@ -1466,7 +1467,7 @@ class AutoUnpackerApp(QMainWindow):
         config = {
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False, 
             "keep_temp": self.cb_keep.isChecked(), "pack_pwd": self.pack_pwd.text(), "pack_vol": self.pack_vol.currentText(), 
-            "pack_rr": self.pack_rr.currentText(), "pack_layers": self.pack_layers.currentText(), 
+            "pack_dict_size": self.pack_dict_size.currentText(), "pack_rr": self.pack_rr.currentText(), "pack_layers": self.pack_layers.currentText(), 
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
             "koi_paths": getattr(self, "koi_paths", {}) or {}
         }
@@ -1718,7 +1719,7 @@ class AutoUnpackerApp(QMainWindow):
             self.pw_text.textChanged.connect(self.reset_unpack_button_feedback)
         if hasattr(self, "list_widget_unpack"):
             self.list_widget_unpack.queueChanged.connect(self.reset_unpack_button_feedback)
-        for widget_name in ("pack_pwd", "pack_vol", "pack_rr", "pack_layers", "media_line", "out_pack_line"):
+        for widget_name in ("pack_pwd", "pack_vol", "pack_dict_size", "pack_rr", "pack_layers", "media_line", "out_pack_line"):
             widget = getattr(self, widget_name, None)
             if widget is None:
                 continue
@@ -1934,6 +1935,7 @@ class AutoUnpackerApp(QMainWindow):
             self.media_line.text(),
             self.pack_pwd.text().strip(),
             self.pack_vol.currentText(),
+            self.pack_dict_size.currentText(),
             self.pack_rr.currentText(),
             self.pack_layers.currentText(),
             self.tool_environment_warnings,

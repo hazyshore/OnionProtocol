@@ -4,7 +4,7 @@ import re
 import shutil
 from pathlib import Path
 
-from app.constants import MAX_LOG_CHARS
+from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, MAX_LOG_CHARS, PACK_DICTIONARY_OPTIONS
 
 def compact_output(text):
     """压缩外部命令输出，避免日志窗口被海啸淹没。"""
@@ -39,6 +39,35 @@ def binary_concat(source_a: Path, source_b: Path, target: Path, buffer_size=1024
 def parse_pack_layers(text):
     match = re.search(r"\d+", str(text))
     return max(1, min(9, int(match.group(0)))) if match else 1
+
+def normalize_pack_dictionary_size(text):
+    """Normalize UI/config dictionary size text to one of the supported combo values."""
+    raw = str(text or "").strip()
+    if not raw:
+        return DEFAULT_PACK_DICTIONARY_SIZE
+    compact = re.sub(r"\s+", "", raw).upper()
+    aliases = {}
+    for option in PACK_DICTIONARY_OPTIONS:
+        option_compact = re.sub(r"\s+", "", option).upper()
+        aliases[option_compact] = option
+        aliases[option_compact.replace("MB", "M")] = option
+        aliases[option_compact.replace("GB", "G")] = option
+    return aliases.get(compact, DEFAULT_PACK_DICTIONARY_SIZE)
+
+def pack_dictionary_tool_size(text):
+    normalized = normalize_pack_dictionary_size(text)
+    match = re.fullmatch(r"(\d+)\s*(MB|GB)", normalized, re.IGNORECASE)
+    if not match:
+        return "32m"
+    number, unit = match.groups()
+    suffix = "g" if unit.upper() == "GB" else "m"
+    return f"{number}{suffix}"
+
+def pack_dictionary_7z_switch(text):
+    return f"-md={pack_dictionary_tool_size(text)}"
+
+def pack_dictionary_winrar_switch(text):
+    return f"-md{pack_dictionary_tool_size(text)}"
 
 def get_app_dir() -> Path:
     """返回软件所在目录：脚本模式为 main.py 所在目录，打包后为 exe 所在目录。"""
