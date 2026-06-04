@@ -11,7 +11,7 @@ from app.icon_resources import icon_exists
 DEVELOPER_CREDITS = [
     {
         "name": "朦胧の彼岸",
-        "role": "主开发 / UI / 工具链整合",
+        "role": "开发者",
         "url": "https://space.bilibili.com/58672844",
     },
 ]
@@ -19,7 +19,7 @@ DEVELOPER_CREDITS = [
 SPECIAL_THANKS = [
     {
         "name": "内部测试伙伴：KTCCOOOOO",
-        "role": "反馈问题、验证流程与整理使用场景",
+        "role": "优化建议、功能构想与内测反馈",
         "url": "",
     },
 ]
