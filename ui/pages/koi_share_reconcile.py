@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
+import json
 import os
 import re
 import shutil
 import sqlite3
 import tempfile
 import uuid
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
@@ -16,8 +20,11 @@ from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -26,8 +33,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressDialog,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSplitter,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -1192,7 +1201,13 @@ def _reconcile_branch_icon_path(*, direction: str, color: str = "#D9B9FF", size:
     finally:
         painter.end()
 
-    rotation = -90 if direction == "right" else 0
+    rotations = {
+        "down": 0,
+        "right": -90,
+        "up": 180,
+        "left": 90,
+    }
+    rotation = rotations.get(direction, 0)
     pixmap = base.transformed(QTransform().rotate(rotation), Qt.TransformationMode.SmoothTransformation)
     pixmap.save(str(target), "PNG")
     return str(target).replace("\\", "/")
@@ -1394,6 +1409,589 @@ def _fill_reconcile_diff_tree(tree: QTreeWidget, missing_rows: list[dict[str, ob
         _add_diff_group(tree, "我（我有）", local_rows, status="我有", expanded=not missing_groups)
 
 
+def _safe_export_file_name(value: object, fallback: str = "mod") -> str:
+    text = str(value or "").strip() or fallback
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", text)
+    text = re.sub(r"\s+", " ", text).strip(" .")
+    return text or fallback
+
+
+def _format_file_size(size: int) -> str:
+    value = float(max(int(size or 0), 0))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
+def _local_identity_holder_ids(local_index: Mapping[str, object]) -> set[str]:
+    holder_raw = local_index.get("holder") if isinstance(local_index.get("holder"), Mapping) else {}
+    holder, _library, _owner_key = _identity_from_index(local_index)
+    holder_ids = _identity_id_set(holder, "holder_id", "legacy_holder_ids")
+    holder_ids.update(_string_list(holder_raw.get("holder_id")))
+    holder_ids.update(_string_list(holder_raw.get("legacy_holder_ids")))
+    return {item for item in holder_ids if item}
+
+
+def _ledger_recipient_options(ledger: object, local_index: Mapping[str, object]) -> list[dict[str, object]]:
+    if not ledger or not Path(str(ledger)).is_file():
+        return []
+    local_holder_ids = _local_identity_holder_ids(local_index)
+    try:
+        with _connect_opledger(str(ledger)) as conn:
+            _validate_opledger(str(ledger))
+            rows = conn.execute(
+                """
+                SELECT h.holder_id, h.display_name AS holder_name, COUNT(DISTINCT o.guid) AS mod_count
+                FROM holders h
+                LEFT JOIN ownership o ON o.holder_id=h.holder_id
+                GROUP BY h.holder_id, h.display_name
+                """
+            ).fetchall()
+            options: list[dict[str, object]] = []
+            for row in rows:
+                holder_id = str(row["holder_id"] or "")
+                if not holder_id or holder_id.lower() in local_holder_ids:
+                    continue
+                libraries = conn.execute(
+                    """
+                    SELECT l.library_id, l.display_name AS library_name
+                    FROM libraries l
+                    WHERE l.holder_id=?
+                    ORDER BY l.display_name, l.library_id
+                    """,
+                    (holder_id,),
+                ).fetchall()
+                owner_keys = [f"{holder_id}|{str(library['library_id'] or '')}" for library in libraries if str(library["library_id"] or "")]
+                if not owner_keys:
+                    continue
+                holder_name = str(row["holder_name"] or holder_id or "未知持有人")
+                options.append(
+                    {
+                        "recipient_id": holder_id,
+                        "holder_id": holder_id,
+                        "label": f"{holder_name}（{_short_reconcile_id(holder_id)}）",
+                        "holder_name": holder_name,
+                        "owner_keys": owner_keys,
+                        "mod_count": int(row["mod_count"] or 0),
+                    }
+                )
+    except Exception:
+        return []
+    options.sort(key=lambda item: str(item.get("holder_name") or item.get("label") or "").lower())
+    return options
+
+
+def _unique_local_mod_items(local_index: Mapping[str, object]) -> list[dict[str, object]]:
+    by_guid: dict[str, dict[str, object]] = {}
+    for item in local_index.get("mods") or []:
+        if not isinstance(item, Mapping):
+            continue
+        guid = _normalize_guid(item.get("guid"))
+        if not guid:
+            continue
+        current = by_guid.get(guid)
+        path = Path(str(item.get("path") or ""))
+        current_path = Path(str(current.get("path") or "")) if current else Path("")
+        if current is None or (path.is_file() and not current_path.is_file()):
+            by_guid[guid] = dict(item)
+    return list(by_guid.values())
+
+
+def _build_missing_mod_export_candidates(
+    local_index: Mapping[str, object],
+    ledger: object,
+    recipients: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    local_items = _unique_local_mod_items(local_index)
+    if not local_items or not recipients:
+        return []
+    recipient_owned: dict[str, set[str]] = {}
+    for recipient in recipients:
+        owned: set[str] = set()
+        for owner_key in recipient.get("owner_keys") or []:
+            owned.update(ledger_owned_guids_for_owner(ledger, str(owner_key or "")))
+        recipient_owned[str(recipient.get("recipient_id") or "")] = owned
+
+    candidates: dict[str, dict[str, object]] = {}
+    for item in local_items:
+        guid = _normalize_guid(item.get("guid"))
+        aliases = {_normalize_guid(alias) for alias in item.get("aliases") or [] if _normalize_guid(alias)}
+        identities = {guid, *aliases}
+        path = Path(str(item.get("path") or ""))
+        file_exists = path.is_file()
+        size = path.stat().st_size if file_exists else 0
+        missing_recipients: list[dict[str, object]] = []
+        for recipient in recipients:
+            recipient_id = str(recipient.get("recipient_id") or "")
+            owned = recipient_owned.get(recipient_id, set())
+            if not identities.intersection(owned):
+                missing_recipients.append(recipient)
+        if not missing_recipients:
+            continue
+        candidates[guid] = {
+            "guid": guid,
+            "name": str(item.get("name") or item.get("file_name") or guid),
+            "version": str(item.get("version") or ""),
+            "file_name": str(item.get("file_name") or path.name or guid),
+            "path": str(path),
+            "file_exists": file_exists,
+            "size": size,
+            "missing_recipients": missing_recipients,
+            "missing_recipient_ids": {str(recipient.get("recipient_id") or "") for recipient in missing_recipients},
+        }
+    return sorted(candidates.values(), key=lambda item: (-len(item["missing_recipients"]), str(item.get("name") or "").lower()))
+
+
+class MissingModExportDialog(QDialog):
+    def __init__(
+        self,
+        recipients: list[dict[str, object]],
+        candidates: list[dict[str, object]],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("MissingModExportDialog")
+        self.setWindowTitle("导出缺失Mod")
+        self.resize(900, 620)
+        spin_up_arrow = _reconcile_branch_icon_path(direction="up", size=9)
+        spin_down_arrow = _reconcile_branch_icon_path(direction="down", size=9)
+        self.setStyleSheet(
+            """
+            QDialog#MissingModExportDialog,
+            QDialog#MissingModExportDialog QWidget {
+                color: #ffffff;
+            }
+            QScrollArea#MissingModPeopleScroll,
+            QScrollArea#MissingModPeopleScroll QWidget#qt_scrollarea_viewport,
+            QWidget#MissingModPeoplePanel {
+                background-color: #1f2029;
+                color: #ffffff;
+            }
+            QScrollArea#MissingModPeopleScroll {
+                border: 1px solid #343746;
+                border-radius: 6px;
+            }
+            QCheckBox#MissingModPersonCheck {
+                color: #ffffff;
+                background-color: transparent;
+            }
+            QPushButton#MissingModRangeButton {
+                min-height: 32px;
+                padding: 0 12px;
+                border: 1px solid #343746;
+                border-radius: 8px;
+                background-color: #1f2029;
+                color: #ffffff;
+                text-align: center;
+            }
+            QPushButton#MissingModRangeButton:hover {
+                border-color: #a879ff;
+                background-color: #282a36;
+            }
+            QPushButton#MissingModRangeButton:checked {
+                border-color: #bb86fc;
+                background-color: rgba(187, 134, 252, 45);
+                color: #ffffff;
+                font-weight: 700;
+            }
+            QSpinBox#MissingModCountSpin {
+                min-width: 92px;
+                min-height: 34px;
+                padding: 0 28px 0 12px;
+                border: 1px solid #343746;
+                border-radius: 8px;
+                background-color: #1f2029;
+                color: #ffffff;
+            }
+            QSpinBox#MissingModCountSpin:hover,
+            QSpinBox#MissingModCountSpin:focus {
+                border-color: #bb86fc;
+            }
+            QSpinBox#MissingModCountSpin::up-button {
+                subcontrol-origin: border;
+                subcontrol-position: top right;
+                width: 22px;
+                height: 15px;
+                margin-top: 3px;
+                margin-right: 4px;
+                border: none;
+                border-radius: 4px;
+                background-color: transparent;
+            }
+            QSpinBox#MissingModCountSpin::down-button {
+                subcontrol-origin: border;
+                subcontrol-position: bottom right;
+                width: 22px;
+                height: 15px;
+                margin-bottom: 3px;
+                margin-right: 4px;
+                border: none;
+                border-radius: 4px;
+                background-color: transparent;
+            }
+            QSpinBox#MissingModCountSpin::up-button:hover,
+            QSpinBox#MissingModCountSpin::down-button:hover {
+                background-color: #343746;
+            }
+            QSpinBox#MissingModCountSpin::up-arrow {
+                image: url(__SPIN_UP_ARROW__);
+                width: 9px;
+                height: 9px;
+            }
+            QSpinBox#MissingModCountSpin::down-arrow {
+                image: url(__SPIN_DOWN_ARROW__);
+                width: 9px;
+                height: 9px;
+            }
+            """
+            .replace("__SPIN_UP_ARROW__", spin_up_arrow)
+            .replace("__SPIN_DOWN_ARROW__", spin_down_arrow)
+        )
+        self.recipients = recipients
+        self.candidates = candidates
+        self.recipient_checks: dict[str, QCheckBox] = {}
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        hint = QLabel("选择要补齐的人，再选择导出范围。合集包会把相同 Mod 只放一份。")
+        hint.setObjectName("ToolHintLabel")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        people_row = QHBoxLayout()
+        people_row.setSpacing(10)
+        people_label = QLabel("选择人员")
+        people_label.setObjectName("ToolDetailLabel")
+        people_row.addWidget(people_label)
+        people_row.addStretch(1)
+        btn_all = QPushButton("全选")
+        btn_none = QPushButton("全不选")
+        people_row.addWidget(btn_all)
+        people_row.addWidget(btn_none)
+        layout.addLayout(people_row)
+
+        people_scroll = QScrollArea()
+        people_scroll.setObjectName("MissingModPeopleScroll")
+        people_scroll.setWidgetResizable(True)
+        people_scroll.setMaximumHeight(128)
+        people_scroll.viewport().setStyleSheet("background-color: #1f2029; color: #ffffff;")
+        people_panel = QWidget()
+        people_panel.setObjectName("MissingModPeoplePanel")
+        people_layout = QVBoxLayout(people_panel)
+        people_layout.setContentsMargins(0, 0, 0, 0)
+        people_layout.setSpacing(4)
+        missing_count_by_recipient: dict[str, int] = {}
+        for candidate in candidates:
+            for recipient in candidate.get("missing_recipients") or []:
+                recipient_id = str(recipient.get("recipient_id") or "")
+                missing_count_by_recipient[recipient_id] = missing_count_by_recipient.get(recipient_id, 0) + 1
+        for recipient in recipients:
+            recipient_id = str(recipient.get("recipient_id") or "")
+            count = missing_count_by_recipient.get(recipient_id, 0)
+            check = QCheckBox(f"{recipient.get('label')} 缺 {count} 个")
+            check.setObjectName("MissingModPersonCheck")
+            check.setChecked(count > 0)
+            check.setEnabled(count > 0)
+            check.stateChanged.connect(self._refresh_preview)
+            self.recipient_checks[recipient_id] = check
+            people_layout.addWidget(check)
+        people_layout.addStretch(1)
+        people_scroll.setWidget(people_panel)
+        layout.addWidget(people_scroll)
+        btn_all.clicked.connect(lambda: self._set_all_people(True))
+        btn_none.clicked.connect(lambda: self._set_all_people(False))
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(10)
+        mode_label = QLabel("导出范围")
+        mode_label.setObjectName("ToolDetailLabel")
+        mode_row.addWidget(mode_label)
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.setExclusive(True)
+        self.mode_all = QPushButton("补齐全部缺失")
+        self.mode_common = QPushButton("只导出共同缺失")
+        self.mode_threshold = QPushButton("缺失人数 >=")
+        self.threshold_spin = QSpinBox()
+        self.threshold_spin.setObjectName("MissingModCountSpin")
+        self.threshold_spin.setRange(1, max(len(recipients), 1))
+        self.threshold_spin.setValue(2 if len(recipients) >= 2 else 1)
+        self.mode_top = QPushButton("前")
+        self.top_spin = QSpinBox()
+        self.top_spin.setObjectName("MissingModCountSpin")
+        self.top_spin.setRange(1, max(len(candidates), 1))
+        self.top_spin.setValue(min(100, max(len(candidates), 1)))
+        top_suffix = QLabel("个最多人缺的 Mod")
+        for button in (self.mode_all, self.mode_common, self.mode_threshold, self.mode_top):
+            button.setObjectName("MissingModRangeButton")
+            button.setCheckable(True)
+            self.mode_group.addButton(button)
+            button.toggled.connect(self._refresh_preview)
+            mode_row.addWidget(button)
+        self.mode_all.setChecked(True)
+        self.threshold_spin.valueChanged.connect(self._refresh_preview)
+        self.top_spin.valueChanged.connect(self._refresh_preview)
+        mode_row.insertWidget(4, self.threshold_spin)
+        mode_row.addWidget(self.top_spin)
+        mode_row.addWidget(top_suffix)
+        mode_row.addStretch(1)
+        layout.addLayout(mode_row)
+
+        export_row = QHBoxLayout()
+        export_row.setSpacing(8)
+        export_row.addWidget(QLabel("导出方式"))
+        self.export_mode_combo = QComboBox()
+        self.export_mode_combo.addItem("合集包，一个 Mod 只放一份", "bundle")
+        self.export_mode_combo.addItem("按人分别打包", "per_person")
+        self.export_mode_combo.addItem("只导出清单", "manifest")
+        export_row.addWidget(self.export_mode_combo)
+        export_row.addStretch(1)
+        self.summary_label = QLabel("")
+        self.summary_label.setObjectName("ToolHintLabel")
+        export_row.addWidget(self.summary_label)
+        layout.addLayout(export_row)
+
+        self.preview_table = QTableWidget(0, 6)
+        self.preview_table.setHorizontalHeaderLabels(["Mod", "版本", "缺失人数", "缺失的人", "大小", "状态"])
+        self.preview_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.preview_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.preview_table.setAlternatingRowColors(True)
+        self.preview_table.verticalHeader().setVisible(False)
+        self.preview_table.horizontalHeader().setStretchLastSection(True)
+        self.preview_table.setColumnWidth(0, 240)
+        self.preview_table.setColumnWidth(1, 90)
+        self.preview_table.setColumnWidth(2, 80)
+        self.preview_table.setColumnWidth(3, 260)
+        self.preview_table.setColumnWidth(4, 90)
+        layout.addWidget(self.preview_table, 1)
+
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("继续导出")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self._refresh_preview()
+
+    def _set_all_people(self, checked: bool) -> None:
+        for check in self.recipient_checks.values():
+            if check.isEnabled():
+                check.setChecked(checked)
+
+    def selected_recipient_ids(self) -> set[str]:
+        return {
+            recipient_id
+            for recipient_id, check in self.recipient_checks.items()
+            if check.isEnabled() and check.isChecked()
+        }
+
+    def selected_export_mode(self) -> str:
+        return str(self.export_mode_combo.currentData() or "bundle")
+
+    def selected_candidates(self) -> list[dict[str, object]]:
+        selected_ids = self.selected_recipient_ids()
+        if not selected_ids:
+            return []
+        rows: list[dict[str, object]] = []
+        selected_count = len(selected_ids)
+        threshold = int(self.threshold_spin.value())
+        for candidate in self.candidates:
+            missing_ids = set(candidate.get("missing_recipient_ids") or set()).intersection(selected_ids)
+            if not missing_ids:
+                continue
+            row = dict(candidate)
+            row["selected_missing_ids"] = missing_ids
+            row["selected_missing_recipients"] = [
+                recipient
+                for recipient in candidate.get("missing_recipients") or []
+                if str(recipient.get("recipient_id") or "") in missing_ids
+            ]
+            missing_count = len(missing_ids)
+            if self.mode_common.isChecked() and missing_count != selected_count:
+                continue
+            if self.mode_threshold.isChecked() and missing_count < threshold:
+                continue
+            rows.append(row)
+        rows.sort(key=lambda item: (-len(item.get("selected_missing_ids") or []), str(item.get("name") or "").lower()))
+        if self.mode_top.isChecked():
+            rows = rows[: int(self.top_spin.value())]
+        return rows
+
+    def _refresh_preview(self) -> None:
+        if not hasattr(self, "summary_label"):
+            return
+        rows = self.selected_candidates()
+        exportable = [row for row in rows if row.get("file_exists")]
+        total_size = sum(int(row.get("size") or 0) for row in exportable)
+        self.summary_label.setText(f"将导出 {len(exportable)}/{len(rows)} 个文件，约 {_format_file_size(total_size)}")
+        ok_button = self.buttons.button(QDialogButtonBox.StandardButton.Ok) if hasattr(self, "buttons") else None
+        if ok_button is not None:
+            ok_button.setEnabled(bool(rows))
+        if not hasattr(self, "preview_table"):
+            return
+        self.preview_table.setSortingEnabled(False)
+        self.preview_table.setRowCount(len(rows))
+        for row_index, row in enumerate(rows):
+            missing_people = "、".join(str(recipient.get("holder_name") or recipient.get("label") or "") for recipient in row.get("selected_missing_recipients") or [])
+            values = [
+                row.get("name") or row.get("file_name") or row.get("guid"),
+                row.get("version") or "",
+                f"{len(row.get('selected_missing_ids') or [])}/{len(self.selected_recipient_ids())}",
+                missing_people,
+                _format_file_size(int(row.get("size") or 0)) if row.get("file_exists") else "-",
+                "可导出" if row.get("file_exists") else "本机文件未找到",
+            ]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value or ""))
+                item.setToolTip(str(value or ""))
+                if column in {1, 2, 4, 5}:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if not row.get("file_exists"):
+                    item.setForeground(QBrush(QColor("#ffb4a8")))
+                self.preview_table.setItem(row_index, column, item)
+            self.preview_table.setRowHeight(row_index, 28)
+        self.preview_table.setSortingEnabled(True)
+
+
+def _missing_mod_csv_bytes(rows: list[dict[str, object]]) -> bytes:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(["GUID", "Mod名称", "版本", "文件名", "缺失人数", "缺失的人", "文件大小", "状态", "包内路径", "本机路径"])
+    for row in rows:
+        missing_people = "、".join(str(recipient.get("holder_name") or recipient.get("label") or "") for recipient in row.get("selected_missing_recipients") or [])
+        writer.writerow(
+            [
+                row.get("guid") or "",
+                row.get("name") or "",
+                row.get("version") or "",
+                row.get("file_name") or "",
+                len(row.get("selected_missing_ids") or []),
+                missing_people,
+                int(row.get("size") or 0),
+                "已导出" if row.get("archive_path") else ("本机文件未找到" if not row.get("file_exists") else "未写入"),
+                row.get("archive_path") or "",
+                row.get("path") or "",
+            ]
+        )
+    return ("\ufeff" + buffer.getvalue()).encode("utf-8")
+
+
+def _missing_mod_json_bytes(rows: list[dict[str, object]], recipients: list[dict[str, object]]) -> bytes:
+    by_person: dict[str, list[dict[str, object]]] = {
+        str(recipient.get("holder_name") or recipient.get("label") or recipient.get("recipient_id") or ""): []
+        for recipient in recipients
+    }
+    recipient_names = {
+        str(recipient.get("recipient_id") or ""): str(recipient.get("holder_name") or recipient.get("label") or recipient.get("recipient_id") or "")
+        for recipient in recipients
+    }
+    mods: list[dict[str, object]] = []
+    for row in rows:
+        missing_ids = set(row.get("selected_missing_ids") or [])
+        mod_payload = {
+            "guid": row.get("guid") or "",
+            "name": row.get("name") or "",
+            "version": row.get("version") or "",
+            "file_name": row.get("file_name") or "",
+            "size": int(row.get("size") or 0),
+            "archive_path": row.get("archive_path") or "",
+            "local_path": row.get("path") or "",
+            "file_exists": bool(row.get("file_exists")),
+            "missing_people": [recipient_names.get(recipient_id, recipient_id) for recipient_id in sorted(missing_ids)],
+        }
+        mods.append(mod_payload)
+        for recipient_id in missing_ids:
+            name = recipient_names.get(recipient_id, recipient_id)
+            by_person.setdefault(name, []).append(
+                {
+                    "guid": mod_payload["guid"],
+                    "name": mod_payload["name"],
+                    "version": mod_payload["version"],
+                    "file_name": mod_payload["file_name"],
+                    "archive_path": mod_payload["archive_path"],
+                    "file_exists": mod_payload["file_exists"],
+                }
+            )
+    payload = {
+        "schema": "onion.missing_mod_export.v1",
+        "created_at": _now_iso(),
+        "mod_count": len(rows),
+        "file_count": sum(1 for row in rows if row.get("archive_path")),
+        "people": [recipient_names.get(str(recipient.get("recipient_id") or ""), "") for recipient in recipients],
+        "mods": mods,
+        "by_person": by_person,
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def _missing_mod_readme_bytes(rows: list[dict[str, object]], recipients: list[dict[str, object]]) -> bytes:
+    file_count = sum(1 for row in rows if row.get("archive_path"))
+    missing_file_count = sum(1 for row in rows if not row.get("file_exists"))
+    people = "、".join(str(recipient.get("holder_name") or recipient.get("label") or "") for recipient in recipients)
+    lines = [
+        "OnionProtocol 缺失 Mod 导出包",
+        f"生成时间：{_now_iso()}",
+        f"选择人员：{people or '-'}",
+        f"清单 Mod：{len(rows)} 个",
+        f"已写入文件：{file_count} 个",
+        f"本机文件未找到：{missing_file_count} 个",
+        "",
+        "说明：",
+        "- mods/ 目录中的 Mod 文件只保留一份，具体谁缺请看 缺失统计.csv 或 按人缺失清单.json。",
+        "- 清单使用 UTF-8 编码；CSV 带 BOM，方便 Excel 直接打开。",
+    ]
+    return "\n".join(lines).encode("utf-8")
+
+
+def _unique_archive_name(used: set[str], folder: str, file_name: object, guid: object) -> str:
+    safe_name = _safe_export_file_name(file_name, fallback=f"{guid or 'mod'}.zipmod")
+    path = Path(safe_name)
+    stem = path.stem or "mod"
+    suffix = path.suffix or ".zipmod"
+    candidate = f"{folder}/{safe_name}"
+    if candidate not in used:
+        used.add(candidate)
+        return candidate
+    short = _short_reconcile_id(guid)
+    index = 2
+    while True:
+        candidate = f"{folder}/{stem}_{short}_{index}{suffix}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        index += 1
+
+
+def _write_missing_mod_files_to_zip(zip_file: zipfile.ZipFile, rows: list[dict[str, object]], folder: str = "mods") -> None:
+    used: set[str] = set()
+    for row in rows:
+        row["archive_path"] = ""
+    for row in rows:
+        path = Path(str(row.get("path") or ""))
+        if not path.is_file():
+            continue
+        arcname = _unique_archive_name(used, folder, row.get("file_name") or path.name, row.get("guid"))
+        zip_file.write(path, arcname)
+        row["archive_path"] = arcname
+
+
+def _write_missing_mod_manifests_to_zip(
+    zip_file: zipfile.ZipFile,
+    rows: list[dict[str, object]],
+    recipients: list[dict[str, object]],
+    *,
+    prefix: str = "",
+) -> None:
+    prefix = prefix.strip("/")
+    base = f"{prefix}/" if prefix else ""
+    zip_file.writestr(base + "缺失统计.csv", _missing_mod_csv_bytes(rows))
+    zip_file.writestr(base + "按人缺失清单.json", _missing_mod_json_bytes(rows, recipients))
+    zip_file.writestr(base + "导出说明.txt", _missing_mod_readme_bytes(rows, recipients))
+
+
 def _ledger_total_rows_for_table(ledger: object) -> list[dict[str, object]]:
     if not ledger or not Path(str(ledger)).is_file():
         return []
@@ -1433,6 +2031,8 @@ def _clear_reconcile_tables(self) -> None:
 
 
 def _render_reconcile_message(self, message: str) -> None:
+    self.koi_reconcile_diff_data = None
+    self.koi_reconcile_local_index = None
     report = getattr(self, "koi_reconcile_report", None)
     if report is not None:
         report.setPlainText(str(message or ""))
@@ -1443,6 +2043,8 @@ def _render_reconcile_message(self, message: str) -> None:
 
 
 def _render_reconcile_ledger_summary(self, ledger: object) -> None:
+    self.koi_reconcile_diff_data = None
+    self.koi_reconcile_local_index = None
     text = mod_ledger_summary(ledger)
     report = getattr(self, "koi_reconcile_report", None)
     if report is not None:
@@ -1473,6 +2075,7 @@ def _render_reconcile_ledger_summary(self, ledger: object) -> None:
 
 
 def _render_reconcile_diff(self, data: Mapping[str, object], text: str) -> None:
+    self.koi_reconcile_diff_data = dict(data)
     report = getattr(self, "koi_reconcile_report", None)
     if report is not None:
         report.setPlainText(text)
@@ -1666,6 +2269,8 @@ def setup_share_import_tab(
 
 def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     self.koi_share_reconcile_result = None
+    self.koi_reconcile_diff_data = None
+    self.koi_reconcile_local_index = None
     self.refresh_share_reconcile_identity = lambda: refresh_share_reconcile_identity(self)
     layout = QVBoxLayout(tab)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -1735,6 +2340,10 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     self.koi_reconcile_summary_label.setWordWrap(False)
     title_row.addWidget(self.koi_reconcile_summary_label, 1)
     title_row.addStretch(1)
+    self.koi_reconcile_missing_export_button = QPushButton("导出缺失Mod")
+    self.koi_reconcile_missing_export_button.setFixedHeight(28)
+    self.koi_reconcile_missing_export_button.clicked.connect(lambda: export_missing_mods(self))
+    title_row.addWidget(self.koi_reconcile_missing_export_button)
     result_layout.addLayout(title_row)
 
     toggle_row = QHBoxLayout()
@@ -1922,6 +2531,116 @@ def export_current_mod_ledger(self) -> None:
         progress.close()
 
 
+def export_missing_mods(self) -> None:
+    ledger = getattr(self, "koi_reconcile_peer_ledger", None)
+    local_index = getattr(self, "koi_reconcile_local_index", None)
+    if not ledger or not Path(str(ledger)).is_file() or not isinstance(local_index, Mapping):
+        QMessageBox.information(self, "提示", "请先导入账本并点击“分析账本”，分析完成后才能导出别人缺的 Mod。")
+        return
+    recipients = _ledger_recipient_options(ledger, local_index)
+    if not recipients:
+        QMessageBox.information(self, "提示", "当前账本里没有可导出的其他持有人。")
+        return
+    candidates = _build_missing_mod_export_candidates(local_index, ledger, recipients)
+    if not candidates:
+        QMessageBox.information(self, "提示", "没有发现“我有、别人缺”的 Mod。")
+        return
+    dialog = MissingModExportDialog(recipients, candidates, self)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return
+    selected_ids = dialog.selected_recipient_ids()
+    selected_recipients = [recipient for recipient in recipients if str(recipient.get("recipient_id") or "") in selected_ids]
+    rows = dialog.selected_candidates()
+    if not selected_recipients or not rows:
+        QMessageBox.information(self, "提示", "没有选择可导出的人员或 Mod。")
+        return
+    export_mode = dialog.selected_export_mode()
+    missing_file_count = sum(1 for row in rows if not row.get("file_exists"))
+    if missing_file_count and export_mode != "manifest":
+        reply = QMessageBox.question(
+            self,
+            "部分文件未找到",
+            f"有 {missing_file_count} 个 Mod 在本机索引里找不到真实文件，只会写入清单，不会打进包里。\n\n是否继续导出？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    target_root: Path | None = None
+    target = ""
+    if export_mode == "per_person":
+        target_dir = QFileDialog.getExistingDirectory(self, "选择按人打包导出目录", str(Path.cwd()))
+        if not target_dir:
+            return
+        target_root = Path(target_dir)
+    else:
+        title = "导出缺失Mod清单" if export_mode == "manifest" else "导出缺失Mod合集"
+        default_name = "OnionProtocol_缺失Mod清单" if export_mode == "manifest" else "OnionProtocol_缺失Mod合集"
+        default = Path.cwd() / f"{default_name}_{timestamp}.zip"
+        target, _ = QFileDialog.getSaveFileName(self, title, str(default), "Zip 压缩包 (*.zip);;所有文件 (*.*)")
+        if not target:
+            return
+        if Path(target).suffix.lower() != ".zip":
+            target = str(Path(target).with_suffix(".zip"))
+
+    progress = QProgressDialog("正在导出缺失 Mod...", "取消", 0, 0, self)
+    progress.setWindowTitle("导出缺失Mod")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+    fix_progress_dialog_width(progress)
+    progress.show()
+    QApplication.processEvents()
+    try:
+        if export_mode == "per_person":
+            created: list[Path] = []
+            for recipient in selected_recipients:
+                if progress.wasCanceled():
+                    raise RuntimeError("用户取消导出。")
+                recipient_id = str(recipient.get("recipient_id") or "")
+                recipient_rows: list[dict[str, object]] = []
+                for row in rows:
+                    if recipient_id not in set(row.get("selected_missing_ids") or []):
+                        continue
+                    item = dict(row)
+                    item["selected_missing_ids"] = {recipient_id}
+                    item["selected_missing_recipients"] = [recipient]
+                    recipient_rows.append(item)
+                if not recipient_rows:
+                    continue
+                safe_name = _safe_export_file_name(recipient.get("holder_name") or recipient.get("label") or recipient_id, "未知持有人")
+                target = target_root / f"缺失Mod_{safe_name}_{timestamp}.zip"
+                progress.setLabelText(f"正在打包：{safe_name}")
+                QApplication.processEvents()
+                with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zip_file:
+                    _write_missing_mod_files_to_zip(zip_file, recipient_rows)
+                    _write_missing_mod_manifests_to_zip(zip_file, recipient_rows, [recipient])
+                created.append(target)
+            progress.close()
+            if created:
+                QMessageBox.information(self, "完成", f"已按人导出 {len(created)} 个缺失 Mod 包：\n{target_root}")
+            else:
+                QMessageBox.information(self, "提示", "没有生成任何导出包。")
+            return
+
+        progress.setLabelText("正在写入合集包..." if export_mode != "manifest" else "正在写入清单...")
+        QApplication.processEvents()
+        export_rows = [dict(row) for row in rows]
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zip_file:
+            if export_mode != "manifest":
+                _write_missing_mod_files_to_zip(zip_file, export_rows)
+            _write_missing_mod_manifests_to_zip(zip_file, export_rows, selected_recipients)
+        progress.close()
+        file_count = sum(1 for row in export_rows if row.get("archive_path"))
+        QMessageBox.information(self, "完成", f"已导出 {file_count}/{len(export_rows)} 个缺失 Mod 文件：\n{target}")
+    except Exception as exc:
+        progress.close()
+        QMessageBox.warning(self, "导出失败", str(exc))
+
+
 def run_reconcile_analysis(self) -> None:
     paths = list(getattr(self, "koi_reconcile_peer_index_paths", None) or [])
     path_text = self.koi_reconcile_peer_index_line.text().strip()
@@ -1989,6 +2708,7 @@ def run_reconcile_analysis(self) -> None:
         text = compare_mod_ledger_text(local_index, ledger)
         text = "已刷新我的持有记录到当前工作账本；导出账本会包含这次本机快照。\n\n" + text
         self.koi_share_reconcile_result = None
+        self.koi_reconcile_local_index = local_index
         _render_reconcile_diff(self, data, text)
         if hasattr(self, "log"):
             self.log(f"[分享整理导入] {text}")
