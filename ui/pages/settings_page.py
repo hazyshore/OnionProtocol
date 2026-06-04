@@ -1,7 +1,15 @@
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QMessageBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
-from core.koi_tools import configure_zipmod_cache_dir, default_cache_path, derive_game_paths, detect_game_type, path_status
+from core.koi_tools import (
+    configure_zipmod_cache_dir,
+    default_cache_path,
+    derive_game_paths,
+    detect_game_type,
+    path_status,
+    validate_game_root_pair,
+    validate_mod_repository,
+)
 
 
 def setup_settings_page(window):
@@ -78,7 +86,14 @@ def choose_game_root(self, game_key: str):
     path = QFileDialog.getExistingDirectory(self, title, "")
     if not path:
         return
-    self.koi_paths = getattr(self, "koi_paths", {}) or {}
+    cfg = getattr(self, "koi_paths", {}) or {}
+    ok, message = validate_game_root_pair(path, game_key, cfg)
+    if not ok:
+        QMessageBox.warning(self, "路径选择错误", message)
+        if hasattr(self, "log"):
+            self.log(f"[恋活路径] {game_key.upper()} 根目录无效：{message}")
+        return
+    self.koi_paths = cfg
     self.koi_paths.update(derive_game_paths(path, game_key))
     self.save_config()
     refresh_koi_path_settings(self)
@@ -91,6 +106,12 @@ def choose_mod_repository(self):
     if not path:
         return
     self.koi_paths = getattr(self, "koi_paths", {}) or {}
+    ok, message = validate_mod_repository(path, self.koi_paths)
+    if not ok:
+        QMessageBox.warning(self, "路径选择错误", message)
+        if hasattr(self, "log"):
+            self.log(f"[恋活路径] Mod 仓库目录无效：{message}")
+        return
     self.koi_paths["mod_repository"] = path
     self.save_config()
     refresh_koi_path_settings(self)
@@ -168,7 +189,12 @@ def refresh_koi_path_settings(self):
     lines = []
     for game_key, game_label in (("kk", "KK"), ("kks", "KKS")):
         root = cfg.get(f"{game_key}_root", "")
-        lines.append(f"{game_label}：{detect_game_type(root) if root else '未设置'}")
+        if root:
+            ok, message = validate_game_root_pair(root, game_key, cfg)
+            game_status = detect_game_type(root) if ok else message
+        else:
+            game_status = "未设置"
+        lines.append(f"{game_label}：{game_status}")
         for key, label in (
             ("mods", "Mods"),
             ("bepinex", "BepInEx"),
@@ -181,7 +207,12 @@ def refresh_koi_path_settings(self):
             path = cfg.get(full_key, "")
             lines.append(f"  - {label}：{path_status(path)} | {path or '未设置'}")
     repo = cfg.get("mod_repository", "")
-    lines.append(f"Mod 仓库：{path_status(repo)} | {repo or '未设置'}")
+    if repo:
+        ok, message = validate_mod_repository(repo, cfg)
+        repo_status = path_status(repo) if ok else message
+    else:
+        repo_status = path_status(repo)
+    lines.append(f"Mod 仓库：{repo_status} | {repo or '未设置'}")
     index_dir = str(default_cache_path().parent)
     lines.append(f"Mod 索引目录：{path_status(index_dir)} | {index_dir}")
     resource_cache_dir = str(cfg.get("resource_browser_cache_dir", "") or "").strip()
