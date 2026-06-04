@@ -1,11 +1,28 @@
-import os
 from importlib import metadata
+from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
 
 from app.icon_resources import icon_exists
+
+
+DEVELOPER_CREDITS = [
+    {
+        "name": "朦胧の彼岸",
+        "role": "主开发 / UI / 工具链整合",
+        "url": "https://space.bilibili.com/58672844",
+    },
+]
+
+SPECIAL_THANKS = [
+    {
+        "name": "内部测试伙伴：KTCCOOOOO",
+        "role": "反馈问题、验证流程与整理使用场景",
+        "url": "",
+    },
+]
 
 
 def _package_status(name: str) -> str:
@@ -14,6 +31,75 @@ def _package_status(name: str) -> str:
         return f"已安装 · {version}"
     except Exception:
         return "未安装"
+
+
+def _credit_name_html(item: dict[str, str]) -> str:
+    name = item.get("name", "")
+    url = item.get("url", "")
+    if url:
+        return f'<a style="color: #ffffff; text-decoration: none;" href="{url}">{name}</a>'
+    return name
+
+
+def _round_avatar_pixmap(path: str, size: int) -> QPixmap:
+    source = QPixmap(path)
+    if source.isNull():
+        return QPixmap()
+
+    scaled = source.scaled(
+        size,
+        size,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    offset_x = max(0, (scaled.width() - size) // 2)
+    offset_y = max(0, (scaled.height() - size) // 2)
+
+    avatar = QPixmap(size, size)
+    avatar.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(avatar)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        clip = QPainterPath()
+        clip.addEllipse(0, 0, size, size)
+        painter.setClipPath(clip)
+        painter.drawPixmap(-offset_x, -offset_y, scaled)
+        painter.setClipping(False)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawEllipse(1, 1, size - 2, size - 2)
+    finally:
+        painter.end()
+    return avatar
+
+
+def _add_credit_section(layout, title: str, items: list[dict[str, str]]):
+    title_label = QLabel(title)
+    title_label.setObjectName("SettingsTitle")
+    title_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
+    layout.addWidget(title_label)
+
+    for item in items:
+        row = QFrame()
+        row.setObjectName("ToolStatusRow")
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(10)
+
+        name_label = QLabel(_credit_name_html(item))
+        name_label.setObjectName("ToolNameLabel")
+        name_label.setTextFormat(Qt.TextFormat.RichText)
+        name_label.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        name_label.setOpenExternalLinks(True)
+        name_label.setMinimumWidth(150)
+
+        role_label = QLabel(item.get("role", ""))
+        role_label.setObjectName("ToolDetailLabel")
+        role_label.setWordWrap(True)
+
+        row_layout.addWidget(name_label)
+        row_layout.addWidget(role_label, 1)
+        layout.addWidget(row)
 
 
 def setup_about_page(window):
@@ -112,4 +198,68 @@ def setup_about_page(window):
     about_layout.addWidget(about_desc)
     about_layout.addWidget(about_more)
     layout.addWidget(group_about)
+
+    group_credits, credits_layout = self.create_card("开发者与特别感谢", "SettingsCard")
+    credits_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+    credits_body = QFrame()
+    credits_body.setObjectName("ToolStatusRow")
+    credits_body_layout = QHBoxLayout(credits_body)
+    credits_body_layout.setContentsMargins(0, 2, 0, 0)
+    credits_body_layout.setSpacing(22)
+
+    profile_panel = QFrame()
+    profile_panel.setObjectName("ToolStatusRow")
+    profile_layout = QVBoxLayout(profile_panel)
+    profile_layout.setContentsMargins(0, 0, 0, 0)
+    profile_layout.setSpacing(5)
+
+    developer_avatar = QLabel()
+    developer_avatar.setObjectName("AboutAppIcon")
+    developer_avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    developer_avatar.setFixedHeight(76)
+    developer_avatar_path = str(Path(__file__).resolve().parents[2] / "icons" / "developer_avatar.png")
+    if icon_exists(developer_avatar_path):
+        developer_avatar.setPixmap(_round_avatar_pixmap(developer_avatar_path, 72))
+    elif icon_exists(self.icon_path):
+        developer_avatar.setPixmap(_round_avatar_pixmap(self.icon_path, 72))
+    else:
+        developer_avatar.setText("OP")
+
+    developer_name = QLabel(_credit_name_html(DEVELOPER_CREDITS[0]))
+    developer_name.setObjectName("SettingsTitle")
+    developer_name.setTextFormat(Qt.TextFormat.RichText)
+    developer_name.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+    developer_name.setOpenExternalLinks(True)
+    developer_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    developer_role = QLabel(DEVELOPER_CREDITS[0].get("role", ""))
+    developer_role.setObjectName("SettingsText")
+    developer_role.setWordWrap(True)
+    developer_role.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    profile_layout.addWidget(developer_avatar)
+    profile_layout.addWidget(developer_name)
+    profile_layout.addWidget(developer_role)
+    profile_layout.addStretch(1)
+
+    divider = QFrame()
+    divider.setFrameShape(QFrame.Shape.VLine)
+    divider.setFrameShadow(QFrame.Shadow.Plain)
+    divider.setStyleSheet("color: #343746; background: #343746; max-width: 1px;")
+
+    thanks_panel = QFrame()
+    thanks_panel.setObjectName("ToolStatusRow")
+    thanks_layout = QVBoxLayout(thanks_panel)
+    thanks_layout.setContentsMargins(0, 0, 0, 0)
+    thanks_layout.setSpacing(6)
+    _add_credit_section(thanks_layout, "特别感谢", SPECIAL_THANKS)
+    thanks_layout.addStretch(1)
+
+    credits_body_layout.addWidget(profile_panel, 5)
+    credits_body_layout.addWidget(divider)
+    credits_body_layout.addWidget(thanks_panel, 4)
+    credits_layout.addWidget(credits_body)
+    layout.addWidget(group_credits)
+
     layout.addStretch(1)
