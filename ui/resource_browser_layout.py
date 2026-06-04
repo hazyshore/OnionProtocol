@@ -79,6 +79,7 @@ class ResourceBrowserLayoutMixin:
             )
         )
         self.category_tree.set_folder_add_tooltip_provider(self._recent_folder_tooltip_text)
+        self.category_tree.set_folder_drag_allowed_provider(lambda key: not self._is_folder_tree_root_key(str(key or "")))
         self.category_tree.folderAddRequested.connect(self._request_add_folder_from_sidebar)
         self.category_tree.folderBackgroundColorRequested.connect(self._choose_folder_background_color_from_key)
         self.category_tree.folderDropRequested.connect(self._move_dropped_cards_to_folder)

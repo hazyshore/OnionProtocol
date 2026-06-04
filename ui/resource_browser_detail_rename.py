@@ -81,7 +81,14 @@ class ResourceBrowserDetailRenameMixin:
         folder_key = self.selected_folder_key
         if source is None or folder_key is None:
             return
-        if not folder_key:
+        is_root = False
+        root_checker = getattr(self, "_folder_source_is_protected_root", None)
+        if callable(root_checker):
+            try:
+                is_root = bool(root_checker(source, folder_key))
+            except Exception:
+                is_root = False
+        if is_root or not folder_key:
             QMessageBox.information(self, "暂不支持", "资源浏览器的根目录请在资源管理器中重命名。")
             self._set_detail_name_text(source.name or str(source), editable=False, folder=True)
             return

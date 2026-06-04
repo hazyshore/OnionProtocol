@@ -75,6 +75,7 @@ class ResourceFolderTreeView(QTreeView):
         self.expanded.connect(lambda index: self._start_arrow_animation(index, 0.0))
         self.collapsed.connect(lambda index: self._start_arrow_animation(index, -90.0))
         self._folder_add_tooltip_provider = None
+        self._folder_drag_allowed_provider = None
         self._folder_add_hovered = False
         self._drop_target_key = ""
         self._drag_start_pos = None
@@ -82,6 +83,21 @@ class ResourceFolderTreeView(QTreeView):
 
     def set_folder_add_tooltip_provider(self, provider) -> None:
         self._folder_add_tooltip_provider = provider
+
+    def set_folder_drag_allowed_provider(self, provider) -> None:
+        self._folder_drag_allowed_provider = provider
+
+    def _folder_drag_allowed(self, folder_key: str) -> bool:
+        key = str(folder_key or "")
+        if not key:
+            return False
+        provider = self._folder_drag_allowed_provider
+        if callable(provider):
+            try:
+                return bool(provider(key))
+            except Exception:
+                return False
+        return True
 
     def _is_folder_section_index(self, index: QModelIndex) -> bool:
         if not index.isValid():
@@ -120,7 +136,7 @@ class ResourceFolderTreeView(QTreeView):
         return bool(mime is not None and mime.hasFormat("application/x-onion-resource-card-paths"))
 
     def _can_drop_folder_on_index(self, source_key: str, index: QModelIndex) -> bool:
-        if not source_key:
+        if not source_key or not self._folder_drag_allowed(source_key):
             return False
         if not self._is_folder_index(index):
             return False
@@ -184,7 +200,7 @@ class ResourceFolderTreeView(QTreeView):
         return Qt.DropAction.IgnoreAction
 
     def _start_folder_drag(self, source_key: str) -> None:
-        if not source_key:
+        if not source_key or not self._folder_drag_allowed(source_key):
             return
         mime = QMimeData()
         mime.setData(self._FOLDER_MIME, QByteArray(source_key.encode("utf-8")))
@@ -193,9 +209,11 @@ class ResourceFolderTreeView(QTreeView):
         drag.exec(Qt.DropAction.CopyAction | Qt.DropAction.MoveAction, Qt.DropAction.MoveAction)
 
     def startDrag(self, supportedActions) -> None:
-        source_key = self._folder_key_from_index(self.currentIndex())
-        if source_key:
-            self._start_folder_drag(source_key)
+        index = self.currentIndex()
+        if self._is_folder_index(index):
+            source_key = self._folder_key_from_index(index)
+            if self._folder_drag_allowed(source_key):
+                self._start_folder_drag(source_key)
             return
         super().startDrag(supportedActions)
 
@@ -349,8 +367,10 @@ class ResourceFolderTreeView(QTreeView):
             event.accept()
             return
         if button == Qt.MouseButton.LeftButton and self._is_folder_index(index):
-            self._drag_start_pos = pos
-            self._drag_start_folder_key = self._folder_key_from_index(index)
+            folder_key = self._folder_key_from_index(index)
+            if self._folder_drag_allowed(folder_key):
+                self._drag_start_pos = pos
+                self._drag_start_folder_key = folder_key
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:

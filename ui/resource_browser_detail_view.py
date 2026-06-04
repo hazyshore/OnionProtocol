@@ -135,7 +135,8 @@ class ResourceBrowserDetailViewMixin:
                 total_size += Path(entry.path).stat().st_size
             except Exception:
                 pass
-        self._set_detail_name_text(title, editable=bool(folder_key), folder=True)
+        is_root = bool(getattr(self, "_is_folder_tree_root_key", lambda _key: not bool(_key))(folder_key))
+        self._set_detail_name_text(title, editable=bool(folder_key) and not is_root, folder=True)
         self.detail_palette.set_colors([])
         self.detail_text.setText(_detail_info_html([
             ("\u6587\u4ef6\u6570", str(len(entries))),
