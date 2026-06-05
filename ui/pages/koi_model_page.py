@@ -46,6 +46,7 @@ from core.koi_preview_engine.context import (
     default_chara_asset_index_path,
     default_characustom_index_path,
 )
+from core.koi_preview_engine.data import choose_preview_coordinate_index
 
 from core.koi_loader.precise_chara_index import (
     build_precise_card_asset_report,
@@ -469,12 +470,16 @@ def build_precise_card_asset_hit_report(self):
         QMessageBox.information(self, "提示", f"未找到 chara asset 索引：\n{chara_asset_index}")
         return
     try:
+        game = _selected_link_game(self)
+        game_root = _selected_game_root(self, game) or ""
+        context = _preview_context(path, game, game_root)
         report = build_precise_card_asset_report(
             path,
             characustom_index,
             chara_asset_index,
-            game=_selected_link_game(self),
-            coordinate_index=0,
+            game=game,
+            coordinate_index=choose_preview_coordinate_index(context),
+            mods_root=context.mods_root,
         )
         self.koi_model_precise_asset_hit_report = report
         self.koi_model_result.setPlainText(precise_card_asset_report_to_text(report))
@@ -500,7 +505,10 @@ def build_precise_resource_report(self):
         QMessageBox.information(self, "提示", "请先选择 TextAsset.zip / .bytes / characustom 目录，或在设置里配置 KK/KKS 根目录。")
         return
     try:
-        report = resolve_character_card_resources(path, source, game=_selected_link_game(self), coordinate_index=0)
+        game = _selected_link_game(self)
+        game_root = _selected_game_root(self, game) or ""
+        coordinate_index = choose_preview_coordinate_index(_preview_context(path, game, game_root))
+        report = resolve_character_card_resources(path, source, game=game, coordinate_index=coordinate_index)
         self.koi_model_precise_report = report
         text = character_resource_report_to_text(report)
         self.koi_model_result.setPlainText(text)
@@ -687,7 +695,7 @@ def build_precise_one_click_preview(self):
 
         load_paths = result.visible_obj_paths
         if load_paths:
-            load_paths = load_paths[:32]
+            load_paths = load_paths[:96]
             enhanced_note = ""
             stats = result.stats
             mesh_count = stats.mesh_count
@@ -758,7 +766,7 @@ def assemble_precise_preview_scene(self):
         if load_paths:
             try:
                 win = _enhanced_preview_window(self)
-                scene = win.load_obj_paths(load_paths[:32], title="OnionKoi 装配预览")
+                scene = win.load_obj_paths(load_paths[:96], title="OnionKoi 装配预览")
                 self.koi_enhanced_viewer_label.setText(
                     f"增强预览已加载装配结果：Mesh {scene.mesh_count} | 顶点 {scene.vertex_count} | 三角面 {scene.triangle_count}。"
                 )

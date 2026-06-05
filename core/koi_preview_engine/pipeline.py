@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import shutil
 from typing import Any
 
 from .assembly import assemble_preview_scene
 from .context import KoiPreviewContext
-from .data import build_asset_report
+from .data import build_asset_report, choose_preview_coordinate_index
 from .export import build_preview_manifest, export_precise_assets
 from .types import PreviewOutputPaths, PreviewSceneStats
 
@@ -33,8 +34,10 @@ class KoiPreviewPipelineResult:
 
 
 def run_one_click_preview(context: KoiPreviewContext) -> KoiPreviewPipelineResult:
+    _clean_default_preview_output(context)
     context.emit("???????????? ID ?????...")
-    asset_report = build_asset_report(context, coordinate_index=0)
+    coordinate_index = choose_preview_coordinate_index(context)
+    asset_report = build_asset_report(context, coordinate_index=coordinate_index)
 
     context.emit(f"??????????? resolved={asset_report.resolved_count}?????????...")
     export_report = export_precise_assets(
@@ -60,3 +63,18 @@ def run_one_click_preview(context: KoiPreviewContext) -> KoiPreviewPipelineResul
         assembly_report=assembly_report,
         output_dir=context.output_dir,
     )
+
+
+def _clean_default_preview_output(context: KoiPreviewContext) -> None:
+    output_dir = Path(context.output_dir)
+    expected = f"{Path(context.card_path).stem}_precise_base_preview"
+    if output_dir.name != expected:
+        return
+    try:
+        resolved = output_dir.resolve()
+        card_parent = Path(context.card_path).parent.resolve()
+    except Exception:
+        return
+    if resolved.parent != card_parent or not resolved.exists():
+        return
+    shutil.rmtree(resolved)

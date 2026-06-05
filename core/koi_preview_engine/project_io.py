@@ -142,6 +142,7 @@ def _scene_from_dict(data: dict[str, Any]) -> PreviewScene:
                 texture_path=str(raw.get("texture_path") or ""),
                 material_texture_path=str(raw.get("material_texture_path") or ""),
                 diffuse_color=_rgb_tuple_or_none(raw.get("diffuse_color")),
+                shader_info=dict(raw.get("shader_info") or {}),
             )
         )
     return scene

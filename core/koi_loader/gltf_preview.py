@@ -25,6 +25,7 @@ class PreviewSceneMesh:
     texture_path: str = ""
     material_texture_path: str = ""
     diffuse_color: tuple[float, float, float] | None = None
+    shader_info: dict = field(default_factory=dict)
 
     @property
     def vertex_count(self) -> int:
@@ -113,6 +114,7 @@ class PreviewScene:
                     "texture_path": mesh.texture_path,
                     "material_texture_path": mesh.material_texture_path,
                     "diffuse_color": list(mesh.diffuse_color) if mesh.diffuse_color else None,
+                    "shader_info": dict(mesh.shader_info),
                     "vertex_count": mesh.vertex_count,
                     "triangle_count": mesh.triangle_count,
                 }
@@ -228,6 +230,7 @@ def preview_scene_from_obj_paths(paths: Sequence[str | Path], *, title: str = "O
                     texture_path=mesh.material_texture_path,
                     material_texture_path=mesh.material_texture_path,
                     diffuse_color=mesh.diffuse_color,
+                    shader_info=dict(mesh.shader_info),
                 )
             )
             scene.warnings.extend(mesh.warnings[:5])

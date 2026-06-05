@@ -148,9 +148,10 @@ def _clean_guid(raw: str) -> str:
     return text
 
 
-def _looks_like_guid(text: str) -> bool:
+def _looks_like_guid(text: str, *, require_dot: bool = True) -> bool:
     text = _clean_guid(text)
-    if not text or len(text) < 8 or len(text) > 180:
+    min_length = 8 if require_dot else 3
+    if not text or len(text) < min_length or len(text) > 180:
         return False
     if text in NOISE_WORDS:
         return False
@@ -159,7 +160,9 @@ def _looks_like_guid(text: str) -> bool:
     if text.startswith("com.bepis.sideloader"):
         return False
     alnum = sum(ch.isalnum() for ch in text)
-    return alnum >= 6 and "." in text
+    if alnum < 6:
+        return False
+    return "." in text if require_dot else True
 
 
 def _make_requirement(
@@ -174,7 +177,10 @@ def _make_requirement(
     ext_id: str = "",
 ) -> Optional[ModRequirement]:
     cleaned = _clean_guid(guid)
-    if not _looks_like_guid(cleaned):
+    source_text = str(source or "").lower()
+    ext_text = str(ext_id or "").strip().lower()
+    formal_uar = source_text.startswith("uar_modid") or ext_text in UAR_EXT_IDS
+    if not _looks_like_guid(cleaned, require_dot=not formal_uar):
         return None
     return ModRequirement(
         guid=cleaned,

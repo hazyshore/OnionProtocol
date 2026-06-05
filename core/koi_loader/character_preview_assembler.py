@@ -51,6 +51,25 @@ class CharacterPreviewAssemblyPart:
     vertex_count: int = 0
     triangle_count: int = 0
     parent_key: str = ""
+    accessory_type_id: int = 0
+    add_move_position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    add_move_rotation: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    add_move_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    renderer_path_id: str = ""
+    renderer_type: str = ""
+    game_object_path_id: str = ""
+    game_object_name: str = ""
+    transform_path_id: str = ""
+    transform_path: str = ""
+    transform_local_position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    transform_local_rotation: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    transform_local_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    transform_world_position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    transform_world_rotation: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    transform_world_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    material_path_ids: List[str] = field(default_factory=list)
+    root_bone_path_id: str = ""
+    bone_count: int = 0
     placement_role: str = ""
     placement_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0)
     original_bounds_min: Tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -238,20 +257,40 @@ def assemble_character_preview_scene(
     )
     report.transform = transform
     dynamic_offsets = _dynamic_head_hair_offsets(meshes, transform)
+    dynamic_offsets.update(_dynamic_body_role_offsets(meshes, transform))
+    symmetry_offsets = _dynamic_symmetry_offsets(meshes, transform, dynamic_offsets)
+    for key, value in symmetry_offsets.items():
+        dynamic_offsets[key] = _add_offsets(dynamic_offsets.get(key, (0.0, 0.0, 0.0)), value)
+    accessory_offsets = _dynamic_accessory_anchor_offsets(meshes, transform, dynamic_offsets)
+    dynamic_offsets.update(accessory_offsets)
     if dynamic_offsets:
-        report.diagnostics.append(f"Head/hair anchor offsets prepared: {len(dynamic_offsets)} mesh(es).")
+        report.diagnostics.append(f"Dynamic placement offsets prepared: {len(dynamic_offsets)} mesh(es).")
+    if symmetry_offsets:
+        report.diagnostics.append(f"Symmetric pair fallback offsets applied: {len(symmetry_offsets)} mesh(es).")
+    if accessory_offsets:
+        report.diagnostics.append(f"Accessory parent/addMove anchors applied: {len(accessory_offsets)} mesh(es).")
 
     assembled_parts: List[CharacterPreviewAssemblyPart] = []
     for index, (part, mesh) in enumerate(meshes):
         source_path = Path(part.obj_path)
         out_path = _unique_path(obj_dir, f"{index + 1:03d}_{_safe_stem(part.role)}_{_safe_stem(part.display_name)}", ".obj")
         placement_offset = _add_offsets(_placement_offset_for_part(part), dynamic_offsets.get(str(source_path.resolve()).lower(), (0.0, 0.0, 0.0)))
+        local_origin = _bounds_center(*_part_transformed_bounds(part, mesh, transform))
+        local_rotation = _float3_tuple(part.add_move_rotation, default=(0.0, 0.0, 0.0)) if str(part.role or "").startswith("accessory") else (0.0, 0.0, 0.0)
+        local_scale = _float3_tuple(part.add_move_scale, default=(1.0, 1.0, 1.0)) if str(part.role or "").startswith("accessory") else (1.0, 1.0, 1.0)
+        unity_position, unity_rotation, unity_scale = _unity_mesh_transform_for_part(part)
         try:
             _write_transformed_obj(
                 source_path,
                 out_path,
                 transform,
                 placement_offset=placement_offset,
+                unity_position=unity_position,
+                unity_rotation=unity_rotation,
+                unity_scale=unity_scale,
+                local_origin=local_origin,
+                local_rotation=local_rotation,
+                local_scale=local_scale,
                 copy_materials=copy_materials,
                 warnings=report.warnings,
             )
@@ -285,6 +324,25 @@ def assemble_character_preview_scene(
                 vertex_count=assembled_mesh.vertex_count,
                 triangle_count=assembled_mesh.face_count,
                 parent_key=part.parent_key,
+                accessory_type_id=part.accessory_type_id,
+                add_move_position=part.add_move_position,
+                add_move_rotation=part.add_move_rotation,
+                add_move_scale=part.add_move_scale,
+                renderer_path_id=getattr(part, "renderer_path_id", ""),
+                renderer_type=getattr(part, "renderer_type", ""),
+                game_object_path_id=getattr(part, "game_object_path_id", ""),
+                game_object_name=getattr(part, "game_object_name", ""),
+                transform_path_id=getattr(part, "transform_path_id", ""),
+                transform_path=getattr(part, "transform_path", ""),
+                transform_local_position=getattr(part, "transform_local_position", (0.0, 0.0, 0.0)),
+                transform_local_rotation=getattr(part, "transform_local_rotation", (0.0, 0.0, 0.0, 1.0)),
+                transform_local_scale=getattr(part, "transform_local_scale", (1.0, 1.0, 1.0)),
+                transform_world_position=getattr(part, "transform_world_position", (0.0, 0.0, 0.0)),
+                transform_world_rotation=getattr(part, "transform_world_rotation", (0.0, 0.0, 0.0, 1.0)),
+                transform_world_scale=getattr(part, "transform_world_scale", (1.0, 1.0, 1.0)),
+                material_path_ids=list(getattr(part, "material_path_ids", []) or []),
+                root_bone_path_id=getattr(part, "root_bone_path_id", ""),
+                bone_count=int(getattr(part, "bone_count", 0) or 0),
                 placement_role=_placement_role_for_part(part),
                 placement_offset=placement_offset,
                 original_bounds_min=lo,
@@ -383,7 +441,23 @@ def _coerce_part_dict(data: dict) -> dict:
         assembled_obj_path="",
     ).to_dict()
     out = {**defaults, **(data or {})}
-    for key in ("placement_offset", "original_bounds_min", "original_bounds_max", "assembled_bounds_min", "assembled_bounds_max"):
+    for key in (
+        "placement_offset",
+        "original_bounds_min",
+        "original_bounds_max",
+        "assembled_bounds_min",
+        "assembled_bounds_max",
+        "add_move_position",
+        "add_move_rotation",
+        "add_move_scale",
+        "transform_local_position",
+        "transform_local_scale",
+        "transform_world_position",
+        "transform_world_scale",
+    ):
+        value = out.get(key) or defaults[key]
+        out[key] = tuple(float(x) for x in value)
+    for key in ("transform_local_rotation", "transform_world_rotation"):
         value = out.get(key) or defaults[key]
         out[key] = tuple(float(x) for x in value)
     return out
@@ -450,6 +524,12 @@ def _write_transformed_obj(
     transform: PreviewTransform,
     *,
     placement_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    unity_position: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    unity_rotation: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+    unity_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0),
+    local_origin: Tuple[float, float, float] | None = None,
+    local_rotation: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    local_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0),
     copy_materials: bool,
     warnings: List[str],
 ) -> None:
@@ -479,7 +559,18 @@ def _write_transformed_obj(
                 if len(parts) >= 4:
                     try:
                         point = (float(parts[1]), float(parts[2]), float(parts[3]))
-                        x, y, z = _apply_point(point, scale, offset, placement_offset)
+                        point = _apply_unity_trs(point, unity_position, unity_rotation, unity_scale)
+                        x, y, z = _apply_point(point, scale, offset)
+                        if local_origin is not None:
+                            x, y, z = _apply_local_srt(
+                                (x, y, z),
+                                origin=local_origin,
+                                rotation_degrees=local_rotation,
+                                local_scale=local_scale,
+                            )
+                        x += float(placement_offset[0])
+                        y += float(placement_offset[1])
+                        z += float(placement_offset[2])
                         rest = " " + " ".join(parts[4:]) if len(parts) > 4 else ""
                         lines.append(f"v {x:.8f} {y:.8f} {z:.8f}{rest}\n")
                         continue
@@ -502,12 +593,88 @@ def _apply_point(
     )
 
 
+def _unity_mesh_transform_for_part(
+    part: CharacterPreviewPart,
+) -> Tuple[Tuple[float, float, float], Tuple[float, float, float, float], Tuple[float, float, float]]:
+    if not _uses_unity_mesh_transform(part):
+        return (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0)
+    return (
+        _float3_tuple(getattr(part, "transform_world_position", (0.0, 0.0, 0.0)), default=(0.0, 0.0, 0.0)),
+        _quat4_tuple(getattr(part, "transform_world_rotation", (0.0, 0.0, 0.0, 1.0))),
+        _float3_tuple(getattr(part, "transform_world_scale", (1.0, 1.0, 1.0)), default=(1.0, 1.0, 1.0)),
+    )
+
+
+def _uses_unity_mesh_transform(part: CharacterPreviewPart) -> bool:
+    if str(getattr(part, "renderer_type", "") or "") != "MeshRenderer":
+        return False
+    return str(getattr(part, "role", "") or "").startswith("accessory")
+
+
+def _apply_unity_trs(
+    point: Tuple[float, float, float],
+    position: Tuple[float, float, float],
+    rotation: Tuple[float, float, float, float],
+    scale: Tuple[float, float, float],
+) -> Tuple[float, float, float]:
+    scaled = (float(point[0]) * float(scale[0]), float(point[1]) * float(scale[1]), float(point[2]) * float(scale[2]))
+    rotated = _quat_rotate(rotation, scaled)
+    return (rotated[0] + float(position[0]), rotated[1] + float(position[1]), rotated[2] + float(position[2]))
+
+
+def _quat_rotate(q: Tuple[float, float, float, float], point: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    x, y, z, w = q
+    px, py, pz = point
+    tx = 2.0 * (y * pz - z * py)
+    ty = 2.0 * (z * px - x * pz)
+    tz = 2.0 * (x * py - y * px)
+    return (
+        px + w * tx + (y * tz - z * ty),
+        py + w * ty + (z * tx - x * tz),
+        pz + w * tz + (x * ty - y * tx),
+    )
+
+
+def _apply_local_srt(
+    point: Tuple[float, float, float],
+    *,
+    origin: Tuple[float, float, float],
+    rotation_degrees: Tuple[float, float, float],
+    local_scale: Tuple[float, float, float],
+) -> Tuple[float, float, float]:
+    x = (float(point[0]) - float(origin[0])) * float(local_scale[0])
+    y = (float(point[1]) - float(origin[1])) * float(local_scale[1])
+    z = (float(point[2]) - float(origin[2])) * float(local_scale[2])
+    x, y, z = _rotate_xyz_degrees((x, y, z), rotation_degrees)
+    return (x + float(origin[0]), y + float(origin[1]), z + float(origin[2]))
+
+
+def _rotate_xyz_degrees(
+    point: Tuple[float, float, float],
+    degrees: Tuple[float, float, float],
+) -> Tuple[float, float, float]:
+    x, y, z = (float(point[0]), float(point[1]), float(point[2]))
+    rx, ry, rz = (math.radians(float(value) % 360.0) for value in degrees)
+    if abs(rx) > 1e-8:
+        c, s = math.cos(rx), math.sin(rx)
+        y, z = y * c - z * s, y * s + z * c
+    if abs(ry) > 1e-8:
+        c, s = math.cos(ry), math.sin(ry)
+        x, z = x * c + z * s, -x * s + z * c
+    if abs(rz) > 1e-8:
+        c, s = math.cos(rz), math.sin(rz)
+        x, y = x * c - y * s, x * s + y * c
+    return (x, y, z)
+
+
 def _placement_role_for_part(part: CharacterPreviewPart) -> str:
     role = str(part.role or "unknown")
     return role if role.startswith("accessory_") else ""
 
 
 def _placement_offset_for_part(part: CharacterPreviewPart) -> Tuple[float, float, float]:
+    if str(part.role or "").startswith("accessory") and str(part.parent_key or "").strip():
+        return (0.0, 0.0, 0.0)
     return _ROLE_PLACEMENT_OFFSETS.get(str(part.role or ""), (0.0, 0.0, 0.0))
 
 
@@ -519,13 +686,25 @@ def _dynamic_head_hair_offsets(
     if height <= 1e-8:
         return {}
     base_y = float(transform.target_bounds_min[1])
-    # The normalized scene top is usually driven by T-pose arms/shoulders, not by
-    # the actual head position. Let the face/hair anchor live above that line.
-    head_target_y = base_y + height * 1.04
-    hair_target_y = base_y + height * 1.03
+    body_bounds = [
+        _part_transformed_bounds(part, mesh, transform)
+        for part, mesh in meshes
+        if str(part.role or "") == "body"
+    ]
+    if body_bounds:
+        body_lo, body_hi = _merge_bounds(body_bounds)
+        body_height = max(1e-6, body_hi[1] - body_lo[1])
+        head_target_y = body_hi[1] + body_height * 0.24
+        hair_target_y = body_hi[1] + body_height * 0.22
+        max_up_delta = body_height * 0.24
+        max_down_delta = body_height * 0.18
+    else:
+        # Fallback for partial previews without body geometry.
+        head_target_y = base_y + height * 1.04
+        hair_target_y = base_y + height * 1.03
+        max_up_delta = height * 0.24
+        max_down_delta = height * 0.10
     min_delta = height * 0.015
-    max_up_delta = height * 0.24
-    max_down_delta = height * 0.10
     out: Dict[str, Tuple[float, float, float]] = {}
 
     head_deltas: List[float] = []
@@ -533,7 +712,7 @@ def _dynamic_head_hair_offsets(
         role = str(part.role or "")
         if role not in {"head", "face", "eye", "eyeline", "eyebrow", "noseline"}:
             continue
-        lo, hi = _transformed_bounds(mesh, transform)
+        lo, hi = _part_transformed_bounds(part, mesh, transform)
         center_y = (lo[1] + hi[1]) / 2.0
         delta = _clamp(head_target_y - center_y, -max_down_delta, max_up_delta)
         if abs(delta) < min_delta:
@@ -548,7 +727,7 @@ def _dynamic_head_hair_offsets(
         if not _is_hair_role(role):
             continue
         if shared_hair_delta is None:
-            lo, hi = _transformed_bounds(mesh, transform)
+            lo, hi = _part_transformed_bounds(part, mesh, transform)
             center_y = (lo[1] + hi[1]) / 2.0
             delta = _clamp(hair_target_y - center_y, -max_down_delta, max_up_delta)
         else:
@@ -558,6 +737,217 @@ def _dynamic_head_hair_offsets(
         source_path = Path(part.obj_path)
         out[str(source_path.resolve()).lower()] = (0.0, delta, 0.0)
     return out
+
+
+def _dynamic_body_role_offsets(
+    meshes: Sequence[Tuple[CharacterPreviewPart, ObjMesh]],
+    transform: PreviewTransform,
+) -> Dict[str, Tuple[float, float, float]]:
+    body_bounds: list[Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = []
+    head_bounds: list[Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = []
+    for part, mesh in meshes:
+        role = str(part.role or "")
+        bounds = _part_transformed_bounds(part, mesh, transform)
+        if role == "body":
+            body_bounds.append(bounds)
+        elif role in {"face", "head", "eye", "eyeline", "eyebrow", "noseline", "hair", "hair_front", "hair_back", "hair_side"}:
+            head_bounds.append(bounds)
+    if not body_bounds:
+        return {}
+    body_lo, body_hi = _merge_bounds(body_bounds)
+    body_height = max(1e-6, body_hi[1] - body_lo[1])
+    head_lo, head_hi = _merge_bounds(head_bounds) if head_bounds else (body_lo, body_hi)
+    torso_center_y = body_lo[1] + body_height * 0.76
+    arm_center_y = body_lo[1] + body_height * 0.70
+    head_center_y = (head_lo[1] + head_hi[1]) / 2.0
+    out: Dict[str, Tuple[float, float, float]] = {}
+
+    for part, mesh in meshes:
+        role = str(part.role or "")
+        if role not in {"clothes_top", "underwear", "gloves", "accessory_hair_pin", "accessory_headtop"}:
+            continue
+        lo, hi = _part_transformed_bounds(part, mesh, transform)
+        center_y = (lo[1] + hi[1]) / 2.0
+        delta = 0.0
+        if role == "clothes_top" and lo[1] > body_hi[1] + body_height * 0.18:
+            delta = _clamp(torso_center_y - center_y, -body_height * 1.1, 0.0)
+        elif role == "underwear" and lo[1] > body_hi[1] + body_height * 0.08:
+            pelvis_center_y = body_lo[1] + body_height * 0.55
+            delta = _clamp(pelvis_center_y - center_y, -body_height * 1.1, 0.0)
+        elif role == "gloves" and lo[1] > body_hi[1] + body_height * 0.18:
+            delta = _clamp(arm_center_y - center_y, -body_height * 1.1, 0.0)
+        elif role in {"accessory_hair_pin", "accessory_headtop"} and lo[1] > head_hi[1] + body_height * 0.18:
+            delta = _clamp(head_center_y - center_y, -body_height * 0.8, 0.0)
+        if abs(delta) <= body_height * 0.015:
+            continue
+        source_path = Path(part.obj_path)
+        out[str(source_path.resolve()).lower()] = (0.0, delta, 0.0)
+    return out
+
+
+def _dynamic_accessory_anchor_offsets(
+    meshes: Sequence[Tuple[CharacterPreviewPart, ObjMesh]],
+    transform: PreviewTransform,
+    pre_offsets: Dict[str, Tuple[float, float, float]],
+) -> Dict[str, Tuple[float, float, float]]:
+    body_bounds: list[Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = []
+    head_bounds: list[Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = []
+    hair_bounds: list[Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = []
+    for part, mesh in meshes:
+        role = str(part.role or "")
+        source_key = str(Path(part.obj_path).resolve()).lower()
+        bounds = _offset_bounds(_part_transformed_bounds(part, mesh, transform), pre_offsets.get(source_key, (0.0, 0.0, 0.0)))
+        if role == "body":
+            body_bounds.append(bounds)
+        elif role in {"face", "head", "eye", "eyeline", "eyebrow", "noseline"}:
+            head_bounds.append(bounds)
+        elif _is_hair_role(role):
+            hair_bounds.append(bounds)
+            head_bounds.append(bounds)
+
+    if not body_bounds and not head_bounds and not hair_bounds:
+        return {}
+
+    body_lo, body_hi = _merge_bounds(body_bounds) if body_bounds else ((0.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    head_lo, head_hi = _merge_bounds(head_bounds) if head_bounds else (body_lo, body_hi)
+    hair_lo, hair_hi = _merge_bounds(hair_bounds) if hair_bounds else (head_lo, head_hi)
+    body_height = max(1e-6, body_hi[1] - body_lo[1])
+    move_unit = body_height / 100.0
+    out: Dict[str, Tuple[float, float, float]] = {}
+
+    for part, mesh in meshes:
+        if not str(part.role or "").startswith("accessory"):
+            continue
+        parent_key = str(part.parent_key or "").strip().lower()
+        if not parent_key:
+            continue
+        source_key = str(Path(part.obj_path).resolve()).lower()
+        lo, hi = _part_transformed_bounds(part, mesh, transform)
+        center = _bounds_center(lo, hi)
+        anchor = _anchor_for_parent_key(parent_key, part.role, body_lo, body_hi, head_lo, head_hi, hair_lo, hair_hi)
+        add = tuple(float(v) * move_unit for v in _float3_tuple(part.add_move_position, default=(0.0, 0.0, 0.0)))
+        target = (anchor[0] + add[0], anchor[1] + add[1], anchor[2] + add[2])
+        out[source_key] = (target[0] - center[0], target[1] - center[1], target[2] - center[2])
+    return out
+
+
+def _dynamic_symmetry_offsets(
+    meshes: Sequence[Tuple[CharacterPreviewPart, ObjMesh]],
+    transform: PreviewTransform,
+    pre_offsets: Dict[str, Tuple[float, float, float]],
+) -> Dict[str, Tuple[float, float, float]]:
+    by_role: Dict[str, List[Tuple[CharacterPreviewPart, ObjMesh, Tuple[float, float, float], Tuple[float, float, float]]]] = defaultdict(list)
+    for part, mesh in meshes:
+        role = str(part.role or "")
+        if role not in {"gloves", "shoes"}:
+            continue
+        source_key = str(Path(part.obj_path).resolve()).lower()
+        bounds = _offset_bounds(_part_transformed_bounds(part, mesh, transform), pre_offsets.get(source_key, (0.0, 0.0, 0.0)))
+        by_role[role].append((part, mesh, bounds[0], bounds[1]))
+
+    out: Dict[str, Tuple[float, float, float]] = {}
+    for role, items in by_role.items():
+        if len(items) < 2:
+            continue
+        centers = [_bounds_center(lo, hi) for _, _, lo, hi in items]
+        signs = [1 if center[0] > 0.02 else -1 if center[0] < -0.02 else 0 for center in centers]
+        if not signs or 0 in signs or len(set(signs)) != 1:
+            continue
+        ordered = sorted(zip(items, centers), key=lambda item: (item[0][0].source_path_id, item[0][0].obj_path))
+        half = len(ordered) // 2
+        if half <= 0:
+            continue
+        for (part, _mesh, _lo, _hi), center in ordered[half:]:
+            if abs(center[0]) < 0.05:
+                continue
+            source_key = str(Path(part.obj_path).resolve()).lower()
+            out[source_key] = (-2.0 * center[0], 0.0, 0.0)
+    return out
+
+
+def _anchor_for_parent_key(
+    parent_key: str,
+    role: str,
+    body_lo: Tuple[float, float, float],
+    body_hi: Tuple[float, float, float],
+    head_lo: Tuple[float, float, float],
+    head_hi: Tuple[float, float, float],
+    hair_lo: Tuple[float, float, float],
+    hair_hi: Tuple[float, float, float],
+) -> Tuple[float, float, float]:
+    parent = str(parent_key or "").lower()
+    head = _bounds_center(head_lo, head_hi)
+    hair = _bounds_center(hair_lo, hair_hi)
+    body = _bounds_center(body_lo, body_hi)
+    if "hair_twin_r" in parent:
+        return (hair_hi[0], hair[1], hair[2])
+    if "hair_twin_l" in parent:
+        return (hair_lo[0], hair[1], hair[2])
+    if "hair" in parent:
+        return hair
+    if "headside" in parent:
+        return (head[0], head_lo[1] + (head_hi[1] - head_lo[1]) * 0.46, head[2])
+    if "headtop" in parent or "forehead" in parent:
+        return (head[0], head_hi[1], head[2])
+    if "face" in parent or "eye" in parent or "mouth" in parent or "nose" in parent:
+        return (head[0], head_lo[1] + (head_hi[1] - head_lo[1]) * 0.48, head_lo[2])
+    if "neck" in parent:
+        return (body[0], body_lo[1] + (body_hi[1] - body_lo[1]) * 0.86, body[2])
+    if "chest" in parent or "bust" in parent or "mune" in parent:
+        return (body[0], body_lo[1] + (body_hi[1] - body_lo[1]) * 0.70, body_lo[2])
+    if "waist" in parent or "kosi" in parent or "pelvis" in parent:
+        return (body[0], body_lo[1] + (body_hi[1] - body_lo[1]) * 0.52, body[2])
+    if "leg" in parent or "knee" in parent or "thigh" in parent:
+        return (body[0], body_lo[1] + (body_hi[1] - body_lo[1]) * 0.30, body[2])
+    if "foot" in parent or "ankle" in parent:
+        return (body[0], body_lo[1] + (body_hi[1] - body_lo[1]) * 0.08, body[2])
+    if str(role or "") in {"accessory_hair_pin", "accessory_headtop", "accessory_face"}:
+        return head
+    return body
+
+
+def _merge_bounds(
+    bounds: Sequence[Tuple[Tuple[float, float, float], Tuple[float, float, float]]],
+) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+    mins = tuple(min(item[0][axis] for item in bounds) for axis in range(3))
+    maxs = tuple(max(item[1][axis] for item in bounds) for axis in range(3))
+    return mins, maxs
+
+
+def _offset_bounds(
+    bounds: Tuple[Tuple[float, float, float], Tuple[float, float, float]],
+    offset: Tuple[float, float, float],
+) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+    lo, hi = bounds
+    return (
+        (lo[0] + offset[0], lo[1] + offset[1], lo[2] + offset[2]),
+        (hi[0] + offset[0], hi[1] + offset[1], hi[2] + offset[2]),
+    )
+
+
+def _bounds_center(
+    lo: Tuple[float, float, float],
+    hi: Tuple[float, float, float],
+) -> Tuple[float, float, float]:
+    return ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0)
+
+
+def _float3_tuple(value: object, *, default: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    if not isinstance(value, (list, tuple)) or len(value) < 3:
+        return default
+    try:
+        return (float(value[0]), float(value[1]), float(value[2]))
+    except Exception:
+        return default
+
+
+def _quat4_tuple(value: object) -> Tuple[float, float, float, float]:
+    if not isinstance(value, (list, tuple)) or len(value) < 4:
+        return (0.0, 0.0, 0.0, 1.0)
+    try:
+        return (float(value[0]), float(value[1]), float(value[2]), float(value[3]))
+    except Exception:
+        return (0.0, 0.0, 0.0, 1.0)
 
 
 def _is_hair_role(role: str) -> bool:
@@ -599,6 +989,32 @@ def _transformed_bounds(
     return mins, maxs
 
 
+def _part_transformed_bounds(
+    part: CharacterPreviewPart,
+    mesh: ObjMesh,
+    transform: PreviewTransform,
+) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+    lo, hi = mesh.bounds()
+    unity_position, unity_rotation, unity_scale = _unity_mesh_transform_for_part(part)
+    corners = (
+        (lo[0], lo[1], lo[2]),
+        (lo[0], lo[1], hi[2]),
+        (lo[0], hi[1], lo[2]),
+        (lo[0], hi[1], hi[2]),
+        (hi[0], lo[1], lo[2]),
+        (hi[0], lo[1], hi[2]),
+        (hi[0], hi[1], lo[2]),
+        (hi[0], hi[1], hi[2]),
+    )
+    points = [
+        _apply_point(_apply_unity_trs(point, unity_position, unity_rotation, unity_scale), transform.scale, transform.offset)
+        for point in corners
+    ]
+    mins = tuple(min(point[i] for point in points) for i in range(3))
+    maxs = tuple(max(point[i] for point in points) for i in range(3))
+    return mins, maxs
+
+
 def _add_offsets(
     a: Tuple[float, float, float],
     b: Tuple[float, float, float],
@@ -617,6 +1033,7 @@ def _copy_mtl_and_textures(source_obj: Path, mtl_name: str, target_dir: Path, wa
     target = _unique_path(target_dir, mtl_path.stem, mtl_path.suffix or ".mtl")
     try:
         _copy_mtl_with_local_textures(mtl_path, target, warnings)
+        _copy_kk_shader_sidecar(mtl_path, target, warnings)
         return target.name
     except Exception as exc:
         warnings.append(f"???? MTL ???{mtl_path} | {exc}")
@@ -657,6 +1074,18 @@ def _copy_mtl_with_local_textures(mtl_path: Path, target: Path, warnings: List[s
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+
+
+def _copy_kk_shader_sidecar(source_mtl: Path, target_mtl: Path, warnings: List[str]) -> None:
+    source = source_mtl.with_suffix(".kkshader.json")
+    if not source.exists() or not source.is_file():
+        return
+    target = target_mtl.with_suffix(".kkshader.json")
+    try:
+        shutil.copyfile(source, target)
+    except Exception as exc:
+        warnings.append(f"Failed to copy KK shader sidecar: {source} | {exc}")
+
 
 def _visible_by_default(role: str, *, hide_unknown: bool) -> bool:
     role_key = str(role or "unknown")
@@ -747,6 +1176,11 @@ def character_preview_assembly_report_to_text(report: CharacterPreviewAssemblyRe
             lines.append(f"- ID：{part.item_id} | List：{part.list_name or '-'}")
             if part.parent_key:
                 lines.append(f"- ParentKey：{part.parent_key}")
+                lines.append(
+                    f"- AddMove：pos={tuple(round(v, 6) for v in part.add_move_position)}, "
+                    f"rot={tuple(round(v, 6) for v in part.add_move_rotation)}, "
+                    f"scale={tuple(round(v, 6) for v in part.add_move_scale)}"
+                )
             if part.main_ab:
                 lines.append(f"- MainAB：{part.main_ab}")
             if part.main_data:

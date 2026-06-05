@@ -15,5 +15,5 @@ def assemble_preview_scene(context: KoiPreviewContext, preview_report: Any) -> A
         normalize=True,
         target_height=1.75,
         hide_unknown=True,
-        max_meshes=64,
+        max_meshes=96,
     )

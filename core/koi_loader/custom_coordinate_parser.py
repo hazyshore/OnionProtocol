@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import struct
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -55,6 +56,9 @@ class ParsedAccessorySlot:
     type_id: int = 120
     item_id: int = 0
     parent_key: str = ""
+    add_move_position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    add_move_rotation: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    add_move_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
 
     @property
     def occupied(self) -> bool:
@@ -66,6 +70,9 @@ class ParsedAccessorySlot:
             "type_id": self.type_id,
             "item_id": self.item_id,
             "parent_key": self.parent_key,
+            "add_move_position": list(self.add_move_position),
+            "add_move_rotation": list(self.add_move_rotation),
+            "add_move_scale": list(self.add_move_scale),
             "occupied": self.occupied,
         }
 
@@ -446,9 +453,41 @@ def _compact_int_list(value: Any, *, max_len: int = 16) -> List[int]:
 
 
 def _coordinate_segment(obj: Any, index: int) -> Any:
+    if isinstance(obj, (list, tuple)):
+        if index == 0:
+            for item in obj:
+                if _looks_like_clothes_segment(item):
+                    return item
+        if index == 1:
+            for item in obj:
+                if _looks_like_accessory_segment(item):
+                    return item
     if isinstance(obj, (list, tuple)) and 0 <= index < len(obj):
         return obj[index]
     return obj
+
+
+def _looks_like_clothes_segment(value: Any) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    parts = value.get("parts")
+    if not isinstance(parts, (list, tuple)) or len(parts) < 9:
+        return False
+    if "subPartsId" in value or "hideBraOpt" in value or "hideShortsOpt" in value:
+        return True
+    return all(isinstance(item, Mapping) and "id" in item for item in parts[:9])
+
+
+def _looks_like_accessory_segment(value: Any) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    parts = value.get("parts")
+    if not isinstance(parts, (list, tuple)) or len(parts) < 10:
+        return False
+    for item in parts:
+        if isinstance(item, Mapping) and ("type" in item or "parentKey" in item):
+            return True
+    return False
 
 
 def _extract_coordinate_clothes(obj: Any) -> List[int]:
@@ -591,15 +630,151 @@ def _extract_accessory_slots(obj: Any) -> List[ParsedAccessorySlot]:
         type_id = _to_int(item.get("type"))
         item_id = _to_int(item.get("id"))
         parent_key = item.get("parentKey", "")
+        add_pos, add_rot, add_scale = _parse_accessory_add_move(item.get("addMove"))
         slots.append(
             ParsedAccessorySlot(
                 slot_index=slot_index,
                 type_id=120 if type_id is None else int(type_id),
                 item_id=0 if item_id is None else int(item_id),
                 parent_key=str(parent_key or ""),
+                add_move_position=add_pos,
+                add_move_rotation=add_rot,
+                add_move_scale=add_scale,
             )
         )
     return [slot for slot in slots if slot.occupied]
+
+
+def _parse_accessory_add_move(value: Any) -> Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]:
+    pos = (0.0, 0.0, 0.0)
+    rot = (0.0, 0.0, 0.0)
+    scale = (1.0, 1.0, 1.0)
+    moves: Any = None
+    if isinstance(value, Mapping):
+        moves = value.get("values") or value.get("moves") or value.get("move") or value.get("data")
+        pos = _float3(value.get("pos") or value.get("position") or value.get("p"), default=pos)
+        rot = _float3(value.get("rot") or value.get("rotation") or value.get("r"), default=rot)
+        scale = _float3(value.get("scale") or value.get("s"), default=scale)
+    elif isinstance(value, (list, tuple)):
+        moves = value[2] if len(value) >= 3 else value
+    if isinstance(moves, (list, tuple)) and moves:
+        pos = _float3(moves[0] if len(moves) > 0 else None, default=pos)
+        rot = _float3(moves[1] if len(moves) > 1 else None, default=rot)
+        scale = _float3(moves[2] if len(moves) > 2 else None, default=scale)
+    return pos, rot, scale
+
+
+def _parse_more_accessories_xml(xml_text: str) -> dict[int, list[ParsedAccessorySlot]]:
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return {}
+    if root.tag != "additionalAccessories":
+        return {}
+    by_coordinate: dict[int, list[ParsedAccessorySlot]] = {}
+    for accessory_set in root.findall("accessorySet"):
+        coordinate_index = _xml_int(accessory_set.attrib.get("type"))
+        if coordinate_index is None:
+            continue
+        slots: list[ParsedAccessorySlot] = []
+        for xml_slot_index, accessory in enumerate(accessory_set.findall("accessory")):
+            type_id = _xml_int(accessory.attrib.get("type"), default=120)
+            item_id = _xml_int(accessory.attrib.get("id"), default=0)
+            parent_key = accessory.attrib.get("parentKey", "")
+            if (type_id is None or type_id == 120) and not item_id and not parent_key:
+                continue
+            slots.append(
+                ParsedAccessorySlot(
+                    slot_index=20 + xml_slot_index,
+                    type_id=120 if type_id is None else int(type_id),
+                    item_id=0 if item_id is None else int(item_id),
+                    parent_key=str(parent_key or ""),
+                    add_move_position=_xml_float3(accessory.attrib, "addMove00", default=(0.0, 0.0, 0.0)),
+                    add_move_rotation=_xml_float3(accessory.attrib, "addMove01", default=(0.0, 0.0, 0.0)),
+                    add_move_scale=_xml_float3(accessory.attrib, "addMove02", default=(1.0, 1.0, 1.0)),
+                )
+            )
+        if slots:
+            by_coordinate[int(coordinate_index)] = slots
+    return by_coordinate
+
+
+def _xml_int(value: Any, *, default: Optional[int] = None) -> Optional[int]:
+    if value is None or value == "":
+        return default
+    try:
+        return int(value)
+    except Exception:
+        return default
+
+
+def _xml_float3(attrs: Mapping[str, str], prefix: str, *, default: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    values: list[float] = []
+    for axis in ("x", "y", "z"):
+        raw = attrs.get(f"{prefix}{axis}")
+        if raw is None:
+            return default
+        try:
+            values.append(float(raw))
+        except Exception:
+            return default
+    return (values[0], values[1], values[2])
+
+
+def _extract_more_accessories_xml(value: Any) -> Optional[str]:
+    value = _decode_nested_msgpack(value)
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            key_text = _key_text(key)
+            if key_text == "additionalAccessories" and isinstance(item, str):
+                return item
+            found = _extract_more_accessories_xml(item)
+            if found:
+                return found
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            found = _extract_more_accessories_xml(item)
+            if found:
+                return found
+    return None
+
+
+def _extract_more_accessories_from_kkex(raw: bytes) -> dict[int, list[ParsedAccessorySlot]]:
+    kkex = _decode_nested_msgpack(_try_unpack(raw))
+    if not isinstance(kkex, Mapping):
+        return {}
+    for key, value in kkex.items():
+        if _key_text(key).lower() != "moreaccessories":
+            continue
+        xml_text = _extract_more_accessories_xml(value)
+        if not xml_text:
+            return {}
+        return _parse_more_accessories_xml(xml_text)
+    return {}
+
+
+def _merge_more_accessories(parsed: ParsedCoordinate, extra_slots: Mapping[int, list[ParsedAccessorySlot]]) -> None:
+    if not extra_slots:
+        return
+    for coordinate_set in parsed.sets:
+        additions = extra_slots.get(coordinate_set.index)
+        if not additions:
+            continue
+        coordinate_set.accessory_slots.extend(additions)
+        coordinate_set.accessory_ids = [slot.item_id for slot in coordinate_set.accessory_slots]
+        coordinate_set.warnings.append(f"MoreAccessories: merged {len(additions)} extension accessory slots.")
+
+
+def _float3(value: Any, *, default: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    if not isinstance(value, (list, tuple)) or len(value) < 3:
+        return default
+    out: list[float] = []
+    for item in value[:3]:
+        try:
+            out.append(float(item))
+        except Exception:
+            return default
+    return (out[0], out[1], out[2])
 
 
 def parse_custom_block(raw: bytes) -> ParsedCustom:
@@ -724,6 +899,9 @@ def parse_character_card_ids(path: str | Path, *, game: str = "auto") -> ParsedC
     coord_block = card.blocks.get("Coordinate")
     if coord_block:
         result.coordinate = parse_coordinate_block(coord_block.raw)
+        kkex_block = card.blocks.get("KKEx")
+        if kkex_block:
+            _merge_more_accessories(result.coordinate, _extract_more_accessories_from_kkex(kkex_block.raw))
     else:
         result.warnings.append("角色卡缺少 Coordinate 块。")
     return result

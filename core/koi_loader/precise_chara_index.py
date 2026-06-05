@@ -4,10 +4,11 @@ import json
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .custom_coordinate_parser import ParsedAccessorySlot, ParsedCharacterIds, ParsedColorInfo, parse_character_card_ids
 from .game_profiles import get_game_profile
+from .zipmod_preview_index import ZipmodPreviewIndex, build_card_zipmod_preview_index
 
 
 @dataclass
@@ -125,6 +126,13 @@ class PreciseCardAssetSlot:
     source_container: str = ""
     note: str = ""
     color_infos: List[ParsedColorInfo] = field(default_factory=list)
+    texture_slots: Dict[str, str] = field(default_factory=dict)
+    texture_names: List[str] = field(default_factory=list)
+    accessory_type_id: int = 0
+    parent_key: str = ""
+    add_move_position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    add_move_rotation: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    add_move_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
     asset_group: Optional[PreciseAssetGroup] = None
 
     @property
@@ -161,6 +169,9 @@ class PreciseCardAssetReport:
     sub_part_ids: List[int] = field(default_factory=list)
     accessory_ids: List[int] = field(default_factory=list)
     accessory_slots: List[ParsedAccessorySlot] = field(default_factory=list)
+    mod_zipmods: List[Dict[str, str]] = field(default_factory=list)
+    mod_zipmod_paths: List[str] = field(default_factory=list)
+    missing_mod_guids: List[str] = field(default_factory=list)
     slots: List[PreciseCardAssetSlot] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
 
@@ -193,6 +204,9 @@ class PreciseCardAssetReport:
             "sub_part_ids": list(self.sub_part_ids),
             "accessory_ids": list(self.accessory_ids),
             "accessory_slots": [slot.to_dict() for slot in self.accessory_slots],
+            "mod_zipmods": [dict(item) for item in self.mod_zipmods],
+            "mod_zipmod_paths": list(self.mod_zipmod_paths),
+            "missing_mod_guids": list(self.missing_mod_guids),
             "resolved_count": self.resolved_count,
             "missing_count": self.missing_count,
             "asset_count": self.asset_count,
@@ -203,13 +217,21 @@ class PreciseCardAssetReport:
 
 
 class PreciseCharaIndex:
-    def __init__(self, characustom_index: str | Path, chara_asset_index: str | Path) -> None:
+    def __init__(
+        self,
+        characustom_index: str | Path,
+        chara_asset_index: str | Path,
+        *,
+        zipmod_preview_index: ZipmodPreviewIndex | None = None,
+    ) -> None:
         self.characustom_index_path = str(Path(characustom_index))
         self.chara_asset_index_path = str(Path(chara_asset_index))
         self._entries_by_list_id: Dict[tuple[str, int], PreciseIndexEntry] = {}
         self._entries_by_category_id: Dict[tuple[int, int], List[PreciseIndexEntry]] = {}
         self._asset_packages: Dict[str, Dict[str, Any]] = {}
         self._load_characustom(Path(characustom_index))
+        if zipmod_preview_index is not None:
+            self._load_zipmod_preview_entries(zipmod_preview_index)
         self._load_chara_assets(Path(chara_asset_index))
 
     def _load_characustom(self, path: Path) -> None:
@@ -218,10 +240,40 @@ class PreciseCharaIndex:
             source_container = str(item.get("source_container") or "")
             for raw_entry in item.get("entries") or []:
                 entry = PreciseIndexEntry.from_dict(raw_entry, source_container=source_container)
-                key = (_norm_key(entry.list_name), int(entry.id))
+                self._register_entry(entry, prefer=False)
+
+    def _load_zipmod_preview_entries(self, index: ZipmodPreviewIndex) -> None:
+        for entry in index.entries:
+            raw_info = dict(entry.raw_info or {})
+            source_container = str(raw_info.get("__zipmod_entry") or entry.source_path or "")
+            precise = PreciseIndexEntry(
+                list_name=entry.list_name,
+                id=int(entry.id),
+                category_no=int(entry.category_no),
+                name=entry.name,
+                main_ab=entry.main_ab,
+                main_data=entry.main_data,
+                thumb_ab=entry.thumb_ab,
+                thumb_tex=entry.thumb_tex,
+                source_path=entry.source_path,
+                source_container=source_container,
+                raw_info=raw_info,
+            )
+            self._register_entry(precise, prefer=True)
+
+    def _register_entry(self, entry: PreciseIndexEntry, *, prefer: bool) -> None:
+        for list_name in _entry_list_aliases(entry.list_name, entry.source_container):
+            key = (_norm_key(list_name), int(entry.id))
+            if prefer:
                 self._entries_by_list_id[key] = entry
-                if entry.category_no >= 0:
-                    self._entries_by_category_id.setdefault((int(entry.category_no), int(entry.id)), []).append(entry)
+            else:
+                self._entries_by_list_id.setdefault(key, entry)
+        if entry.category_no >= 0:
+            bucket = self._entries_by_category_id.setdefault((int(entry.category_no), int(entry.id)), [])
+            if prefer:
+                bucket.insert(0, entry)
+            else:
+                bucket.append(entry)
 
     def _load_chara_assets(self, path: Path) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -274,6 +326,13 @@ class PreciseCharaIndex:
         prefabs = dict(package_data.get("prefabs") or {})
         raw_group = prefabs.get(child_key)
         if raw_group is None:
+            for alias in _entry_list_aliases(child_name, ""):
+                alias_key = _norm_key(alias)
+                if alias_key != child_key:
+                    raw_group = prefabs.get(alias_key)
+                    if raw_group is not None:
+                        break
+        if raw_group is None:
             raw_group = next((v for k, v in prefabs.items() if _norm_key(k) == child_key), None)
         if not raw_group:
             return None
@@ -298,10 +357,17 @@ def build_precise_card_asset_report(
     *,
     game: str = "auto",
     coordinate_index: int = 0,
+    mods_root: str | Path | None = None,
+    include_zipmods: bool = True,
 ) -> PreciseCardAssetReport:
     parsed = parse_character_card_ids(card_path, game=game)
     profile = get_game_profile(parsed.profile_key if str(game or "auto").lower() == "auto" else game)
-    index = PreciseCharaIndex(characustom_index, chara_asset_index)
+    zipmod_preview = (
+        build_card_zipmod_preview_index(card_path, mods_root, game=profile.key)
+        if include_zipmods and mods_root
+        else ZipmodPreviewIndex(mods_root=str(mods_root or ""))
+    )
+    index = PreciseCharaIndex(characustom_index, chara_asset_index, zipmod_preview_index=zipmod_preview)
     report = PreciseCardAssetReport(
         card_path=str(card_path),
         game=profile.key,
@@ -311,20 +377,32 @@ def build_precise_card_asset_report(
         coordinate_index=coordinate_index,
         warnings=list(parsed.warnings) + list(parsed.custom.warnings) + list(parsed.coordinate.warnings),
     )
+    report.mod_zipmods = [source.to_dict() for source in zipmod_preview.sources]
+    report.mod_zipmod_paths = zipmod_preview.zipmod_paths
+    report.missing_mod_guids = list(zipmod_preview.missing_guids)
+    report.warnings.extend(zipmod_preview.warnings)
+    if zipmod_preview.entries:
+        report.warnings.append(
+            f"Loaded {len(zipmod_preview.entries)} zipmod ChaList entries from {len(zipmod_preview.sources)} card mod(s)."
+        )
+    if zipmod_preview.missing_guids:
+        report.warnings.append(f"Missing card zipmods: {', '.join(zipmod_preview.missing_guids[:20])}")
 
     report.slots.append(_resolve_base_body_slot(index, parsed))
     report.slots.append(_resolve_base_head_slot(index, parsed))
 
     report.hair_ids = list(parsed.custom.hair.part_ids)
     for slot, item_id in enumerate(report.hair_ids):
-        report.slots.append(_resolve_slot(
+        resolved_slot = _resolve_slot(
             index,
             group="hair",
             slot_index=slot,
             slot_name=_slot_label(profile.hair_slot_labels, slot, f"hair part {slot}"),
             item_id=item_id,
             candidates=profile.hair_candidates_for_slot(slot),
-        ))
+        )
+        resolved_slot.color_infos = _hair_color_infos(parsed, slot)
+        report.slots.append(resolved_slot)
 
     coord = _coordinate_set(parsed, coordinate_index, report)
     if coord is not None:
@@ -381,6 +459,8 @@ def _resolve_base_head_slot(index: PreciseCharaIndex, parsed: ParsedCharacterIds
     slot.thumb_ab = entry.thumb_ab
     slot.thumb_tex = entry.thumb_tex
     slot.source_container = entry.source_container
+    slot.texture_slots = _entry_texture_slots(entry)
+    slot.texture_names = list(slot.texture_slots.values())
     if not entry.main_data:
         slot.status = "missing_main_data"
         slot.note = "Head ChaListData entry has no MainData."
@@ -391,9 +471,7 @@ def _resolve_base_head_slot(index: PreciseCharaIndex, parsed: ParsedCharacterIds
         return slot
     asset_group = index.find_asset_group(entry.list_name, entry.main_data, main_ab=entry.main_ab)
     if asset_group is None:
-        slot.status = "missing_assets"
-        slot.note = "Head MainData was not found in chara asset index."
-        return slot
+        return _mark_unindexed_resolved(slot, "Head MainData was not found in chara asset index; exporter will probe MainAB directly.")
     slot.asset_group = asset_group
     slot.status = "resolved"
     slot.note = f"Resolved head {asset_group.asset_count} assets, Mesh={asset_group.mesh_count}."
@@ -413,11 +491,15 @@ def _resolve_base_body_slot(index: PreciseCharaIndex, parsed: ParsedCharacterIds
         main_data=main_data,
         tried_lists=[package_name, main_data],
     )
+    slot.texture_slots = (
+        {"MainTex": "cm_body_00_t", "ColorMaskTex": "cm_body_00_mc"}
+        if _is_male_card(parsed)
+        else {"MainTex": "cf_body_00_t", "ColorMaskTex": "cf_body_00_mc"}
+    )
+    slot.texture_names = list(slot.texture_slots.values())
     asset_group = index.find_asset_group(slot.list_name, slot.main_data, main_ab=slot.main_ab)
     if asset_group is None:
-        slot.status = "missing_assets"
-        slot.note = f"Base body {main_data} was not found in chara asset index."
-        return slot
+        return _mark_unindexed_resolved(slot, f"Base body {main_data} was not found in chara asset index; exporter will probe MainAB directly.")
     slot.main_ab = "chara/oo_base.unity3d"
     slot.asset_group = asset_group
     slot.status = "resolved"
@@ -428,6 +510,39 @@ def _resolve_base_body_slot(index: PreciseCharaIndex, parsed: ParsedCharacterIds
 def _is_male_card(parsed: ParsedCharacterIds) -> bool:
     hay = f"{getattr(parsed, 'profile_key', '')} {getattr(parsed, 'sex', '')} {getattr(parsed, 'gender', '')}".lower()
     return "male" in hay or "man" in hay or "cm_" in hay
+
+
+def _hair_color_infos(parsed: ParsedCharacterIds, slot_index: int) -> List[ParsedColorInfo]:
+    hair = getattr(getattr(parsed, "custom", None), "hair", None)
+    raw_object = getattr(hair, "raw_object", None)
+    if not isinstance(raw_object, dict):
+        return []
+    parts = raw_object.get("parts")
+    if not isinstance(parts, (list, tuple)) or slot_index < 0 or slot_index >= len(parts):
+        return []
+    part = parts[slot_index]
+    if not isinstance(part, dict):
+        return []
+    colors: List[ParsedColorInfo] = []
+    for key in ("baseColor", "startColor", "endColor", "outlineColor"):
+        color = _rgba_from_value(part.get(key))
+        if color is not None:
+            colors.append(ParsedColorInfo(base_color=color))
+    return colors
+
+
+def _rgba_from_value(value: Any) -> tuple[float, float, float, float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) < 3:
+        return None
+    try:
+        values = [float(item) for item in list(value)[:4]]
+    except Exception:
+        return None
+    while len(values) < 4:
+        values.append(1.0)
+    if any(item > 1.01 for item in values):
+        values = [item / 255.0 for item in values]
+    return tuple(max(0.0, min(1.0, item)) for item in values[:4])  # type: ignore[return-value]
 
 
 def _resolve_slot(
@@ -459,6 +574,8 @@ def _resolve_slot(
     slot.thumb_ab = entry.thumb_ab
     slot.thumb_tex = entry.thumb_tex
     slot.source_container = entry.source_container
+    slot.texture_slots = _entry_texture_slots(entry)
+    slot.texture_names = list(slot.texture_slots.values())
     if not entry.main_data:
         slot.status = "missing_main_data"
         slot.note = "ChaListData entry has no MainData."
@@ -469,9 +586,7 @@ def _resolve_slot(
         return slot
     asset_group = index.find_asset_group(entry.list_name, entry.main_data, main_ab=entry.main_ab)
     if asset_group is None:
-        slot.status = "missing_assets"
-        slot.note = "MainData was not found in chara asset index."
-        return slot
+        return _mark_unindexed_resolved(slot, "MainData was not found in chara asset index; exporter will probe MainAB directly.")
     slot.asset_group = asset_group
     slot.status = "resolved"
     slot.note = f"Resolved {asset_group.asset_count} assets, Mesh={asset_group.mesh_count}."
@@ -561,6 +676,8 @@ def _resolve_composite_part_slot(
     slot.thumb_ab = entry.thumb_ab
     slot.thumb_tex = entry.thumb_tex
     slot.source_container = entry.source_container
+    slot.texture_slots = _entry_texture_slots(entry)
+    slot.texture_names = list(slot.texture_slots.values())
     if not entry.main_data:
         slot.status = "missing_main_data"
         slot.note = "Composite ChaListData entry has no MainData."
@@ -571,9 +688,7 @@ def _resolve_composite_part_slot(
         return slot
     asset_group = index.find_nested_asset_group(package_name, entry.list_name, entry.main_data)
     if asset_group is None:
-        slot.status = "missing_assets"
-        slot.note = f"Composite MainData was not found in {package_name}/{entry.list_name}."
-        return slot
+        return _mark_unindexed_resolved(slot, f"Composite MainData was not found in {package_name}/{entry.list_name}; exporter will probe MainAB directly.")
     slot.asset_group = asset_group
     slot.status = "resolved"
     slot.note = f"Resolved composite {asset_group.asset_count} assets, Mesh={asset_group.mesh_count}."
@@ -587,6 +702,11 @@ def _resolve_accessory_slot(index: PreciseCharaIndex, accessory_slot: ParsedAcce
         slot_name=f"type {accessory_slot.type_id} / parent {accessory_slot.parent_key or '-'}",
         item_id=accessory_slot.item_id,
         tried_lists=[f"category {accessory_slot.type_id}"],
+        accessory_type_id=accessory_slot.type_id,
+        parent_key=accessory_slot.parent_key,
+        add_move_position=accessory_slot.add_move_position,
+        add_move_rotation=accessory_slot.add_move_rotation,
+        add_move_scale=accessory_slot.add_move_scale,
     )
     if accessory_slot.type_id == 120:
         slot.status = "dummy"
@@ -609,6 +729,8 @@ def _resolve_accessory_slot(index: PreciseCharaIndex, accessory_slot: ParsedAcce
     slot.thumb_ab = entry.thumb_ab
     slot.thumb_tex = entry.thumb_tex
     slot.source_container = entry.source_container
+    slot.texture_slots = _entry_texture_slots(entry)
+    slot.texture_names = list(slot.texture_slots.values())
     if not entry.main_data:
         slot.status = "missing_main_data"
         slot.note = "Accessory ChaListData entry has no MainData."
@@ -619,9 +741,7 @@ def _resolve_accessory_slot(index: PreciseCharaIndex, accessory_slot: ParsedAcce
         return slot
     asset_group = index.find_asset_group(entry.list_name, entry.main_data, main_ab=entry.main_ab)
     if asset_group is None:
-        slot.status = "missing_assets"
-        slot.note = "Accessory MainData was not found in chara asset index."
-        return slot
+        return _mark_unindexed_resolved(slot, "Accessory MainData was not found in chara asset index; exporter will probe MainAB directly.")
     slot.asset_group = asset_group
     slot.status = "resolved"
     slot.note = f"Resolved accessory {asset_group.asset_count} assets, Mesh={asset_group.mesh_count}."
@@ -635,6 +755,16 @@ def _prefer_accessory_entry(entries: Sequence[PreciseIndexEntry], type_id: int) 
         if found is not None:
             return found
     return entries[0] if entries else None
+
+
+def _mark_unindexed_resolved(slot: PreciseCardAssetSlot, note: str) -> PreciseCardAssetSlot:
+    if slot.main_ab and slot.main_data and slot.main_data.lower() != "p_dummy":
+        slot.status = "resolved"
+        slot.note = note
+    else:
+        slot.status = "missing_assets"
+        slot.note = note
+    return slot
 
 
 _ACCESSORY_TYPE_PREFIXES = {
@@ -668,6 +798,52 @@ def _prefer_head_entry(entries: Sequence[PreciseIndexEntry], head_id: int) -> Op
     return entries[0] if entries else None
 
 
+def _entry_list_aliases(list_name: str, source_container: str = "") -> List[str]:
+    raw = str(list_name or "")
+    aliases = [raw]
+    container_stem = Path(str(source_container or "")).stem
+    if container_stem and raw.endswith(f"_{container_stem}"):
+        aliases.append(raw[: -(len(container_stem) + 1)])
+    parts = raw.rsplit("_", 1)
+    if len(parts) == 2 and parts[1].isdigit():
+        aliases.append(parts[0])
+    out: list[str] = []
+    seen: set[str] = set()
+    for alias in aliases:
+        key = _norm_key(alias)
+        if key and key not in seen:
+            out.append(alias)
+            seen.add(key)
+    return out
+
+
+def _entry_texture_names(entry: PreciseIndexEntry) -> List[str]:
+    return list(_entry_texture_slots(entry).values())
+
+
+def _entry_texture_slots(entry: PreciseIndexEntry) -> Dict[str, str]:
+    raw = dict(entry.raw_info or {})
+    keys = (
+        "MainTex",
+        "MainTex02",
+        "ColorMaskTex",
+        "ColorMask02Tex",
+        "OverBodyMask",
+        "OverBraMask",
+    )
+    out: Dict[str, str] = {}
+    seen: set[str] = set()
+    for key in keys:
+        value = str(raw.get(key) or "").strip()
+        if not value or value == "0":
+            continue
+        norm = _norm_key(value)
+        if norm and norm not in seen:
+            out[key] = value
+            seen.add(norm)
+    return out
+
+
 def precise_card_asset_report_to_json(report: PreciseCardAssetReport) -> str:
     return json.dumps(report.to_dict(), ensure_ascii=False, indent=2)
 
@@ -693,7 +869,7 @@ def precise_card_asset_report_to_text(report: PreciseCardAssetReport) -> str:
         lines.append(f"Accessory IDs: {', '.join(str(v) for v in report.accessory_ids)}")
     if report.accessory_slots:
         lines.append("Accessory slots:")
-        for slot in report.accessory_slots[:20]:
+        for slot in report.accessory_slots:
             lines.append(
                 f"- slot {slot.slot_index}: type={slot.type_id}, id={slot.item_id}, parent={slot.parent_key or '-'}"
             )

@@ -50,3 +50,22 @@ Thumbs.db
 
 # Logs
 *.log
+
+
+chara_asset_index.json
+chara_asset_index.md
+chara_upack_index.json
+chara_upack_index.md
+characustom_full_index.md
+coordinate_probe_report.json
+KK 预览引擎技术参考.md
+PACKAGING_FAILURE_SUMMARY.md
+material_map_json/
+characustom_Upack/
+precise_asset_hits_accessory.md
+precise_asset_hits_clothes.md
+precise_asset_hits_original.md
+precise_asset_hits_test.md
+precise_export_test_accessory_report.md
+
+

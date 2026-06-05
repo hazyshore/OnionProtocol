@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class ObjMesh:
     material_texture: str = ""
     material_texture_path: str = ""
     diffuse_color: Optional[Tuple[float, float, float]] = None
+    shader_info: dict[str, Any] = field(default_factory=dict)
 
     @property
     def vertex_count(self) -> int:
@@ -76,6 +78,7 @@ class ObjMesh:
             "material_texture": self.material_texture,
             "material_texture_path": self.material_texture_path,
             "diffuse_color": self.diffuse_color,
+            "shader_info": dict(self.shader_info),
             "warnings": list(self.warnings),
         }
 
@@ -157,6 +160,25 @@ def _load_first_material(obj_path: Path, mtllib: str, material_name: str = "") -
     return chosen_color or first_color, texture, _resolve_texture_path(obj_path, mtllib, texture)
 
 
+def _load_kk_shader_sidecar(obj_path: Path, mtllib: str) -> dict[str, Any]:
+    candidates = [obj_path.with_suffix(".kkshader.json")]
+    if mtllib:
+        candidates.append(((obj_path.parent / mtllib).resolve()).with_suffix(".kkshader.json"))
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = str(candidate).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if candidate.exists() and candidate.is_file():
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+        except Exception:
+            continue
+    return {}
+
+
 def _parse_obj_index(token: str, item_count: int) -> int | None:
     if not token:
         return None
@@ -188,7 +210,7 @@ def load_obj_mesh(path: str | Path, max_faces: int = 120_000, max_vertices: int 
     obj_path = Path(path)
     mesh = ObjMesh(path=str(obj_path), name=obj_path.stem)
     if not obj_path.exists():
-        mesh.warnings.append(f"OBJ 不存在：{obj_path}")
+        mesh.warnings.append(f"OBJ does not exist: {obj_path}")
         return mesh
 
     try:
@@ -211,17 +233,17 @@ def load_obj_mesh(path: str | Path, max_faces: int = 120_000, max_vertices: int 
                     continue
                 if line.startswith("v "):
                     if len(mesh.vertices) >= max_vertices:
-                        if not any("顶点数量达到上限" in item for item in mesh.warnings):
-                            mesh.warnings.append(f"顶点数量达到上限：{max_vertices}，后续顶点已忽略。")
+                        if not any("Vertex limit reached" in item for item in mesh.warnings):
+                            mesh.warnings.append(f"Vertex limit reached: {max_vertices}; remaining vertices skipped.")
                         continue
                     parts = line.split()
                     if len(parts) < 4:
-                        mesh.warnings.append(f"第 {line_no} 行顶点格式不完整。")
+                        mesh.warnings.append(f"Line {line_no}: incomplete vertex row.")
                         continue
                     try:
                         mesh.vertices.append((float(parts[1]), float(parts[2]), float(parts[3])))
                     except ValueError:
-                        mesh.warnings.append(f"第 {line_no} 行顶点坐标无法解析。")
+                        mesh.warnings.append(f"Line {line_no}: invalid vertex coordinates.")
                     continue
                 if line.startswith("vt "):
                     parts = line.split()
@@ -229,12 +251,12 @@ def load_obj_mesh(path: str | Path, max_faces: int = 120_000, max_vertices: int 
                         try:
                             mesh.texcoords.append((float(parts[1]), float(parts[2])))
                         except ValueError:
-                            mesh.warnings.append(f"第 {line_no} 行 UV 坐标无法解析。")
+                            mesh.warnings.append(f"Line {line_no}: invalid UV coordinates.")
                     continue
                 if line.startswith("f "):
                     if len(mesh.faces) >= max_faces:
-                        if not any("面数量达到上限" in item for item in mesh.warnings):
-                            mesh.warnings.append(f"面数量达到上限：{max_faces}，后续面已忽略。")
+                        if not any("Face limit reached" in item for item in mesh.warnings):
+                            mesh.warnings.append(f"Face limit reached: {max_faces}; remaining faces skipped.")
                         continue
                     tokens = line.split()[1:]
                     indices = []
@@ -248,7 +270,7 @@ def load_obj_mesh(path: str | Path, max_faces: int = 120_000, max_vertices: int 
                         mesh.faces.append(ObjFace(indices=tuple(indices), texcoord_indices=tuple(texcoord_indices)))
                     continue
     except Exception as exc:
-        mesh.warnings.append(f"读取 OBJ 失败：{exc}")
+        mesh.warnings.append(f"Failed to read OBJ: {exc}")
 
     if mesh.mtllib:
         color, texture, texture_path = _load_first_material(obj_path, mesh.mtllib, mesh.material_name)
@@ -258,35 +280,38 @@ def load_obj_mesh(path: str | Path, max_faces: int = 120_000, max_vertices: int 
             mesh.material_texture = texture
         if texture_path:
             mesh.material_texture_path = texture_path
+        mesh.shader_info = _load_kk_shader_sidecar(obj_path, mesh.mtllib)
     if not mesh.vertices:
-        mesh.warnings.append("OBJ 中没有读取到顶点。")
+        mesh.warnings.append("OBJ contains no readable vertices.")
     if not mesh.faces:
-        mesh.warnings.append("OBJ 中没有读取到面，预览器将只能显示点轮廓。")
+        mesh.warnings.append("OBJ contains no readable faces; preview may only show a point outline.")
     return mesh
 
 
 def obj_mesh_summary_text(mesh: ObjMesh) -> str:
     lo, hi = mesh.bounds()
     lines = [
-        "OBJ 预览模型",
-        f"文件：{mesh.path}",
-        f"名称：{mesh.name or '-'}",
-        f"顶点：{mesh.vertex_count}",
-        f"面：{mesh.face_count}",
-        f"UV：{len(mesh.texcoords)}",
-        f"范围：X {lo[0]:.4f} ~ {hi[0]:.4f} | Y {lo[1]:.4f} ~ {hi[1]:.4f} | Z {lo[2]:.4f} ~ {hi[2]:.4f}",
+        "OBJ preview mesh",
+        f"File: {mesh.path}",
+        f"Name: {mesh.name or '-'}",
+        f"Vertices: {mesh.vertex_count}",
+        f"Faces: {mesh.face_count}",
+        f"UV: {len(mesh.texcoords)}",
+        f"Bounds: X {lo[0]:.4f} ~ {hi[0]:.4f} | Y {lo[1]:.4f} ~ {hi[1]:.4f} | Z {lo[2]:.4f} ~ {hi[2]:.4f}",
     ]
     if mesh.material_name or mesh.mtllib:
         lines.extend(
             [
-                f"材质：{mesh.material_name or '-'}",
-                f"MTL：{mesh.mtllib or '-'}",
-                f"贴图：{mesh.material_texture or '-'}",
-                f"贴图路径：{mesh.material_texture_path or '-'}",
+                f"Material: {mesh.material_name or '-'}",
+                f"MTL: {mesh.mtllib or '-'}",
+                f"Texture: {mesh.material_texture or '-'}",
+                f"Texture path: {mesh.material_texture_path or '-'}",
             ]
         )
+    if mesh.shader_info:
+        lines.append(f"Shader: {mesh.shader_info.get('shader_name') or '-'}")
     if mesh.warnings:
         lines.append("")
-        lines.append("警告：")
+        lines.append("Warnings:")
         lines.extend(f"- {item}" for item in mesh.warnings[:20])
     return "\n".join(lines)

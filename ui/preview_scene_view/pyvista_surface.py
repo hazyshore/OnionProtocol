@@ -212,6 +212,7 @@ class _PyVistaPreviewSurface(QWidget):
                     rgb = (1.0, 1.0, 1.0)
                 else:
                     rgb = self._mesh_display_rgb(mesh, role)
+                render_settings = self._mesh_render_settings(mesh, role=role, textured=textured)
                 opacity = self._mesh_opacity(mesh, role=role, selected=selected, body_as_reference=body_as_reference)
                 try:
                     style, show_edges = self._mesh_render_options()
@@ -230,11 +231,11 @@ class _PyVistaPreviewSurface(QWidget):
                         smooth_shading=not textured,
                         pbr=False,
                         metallic=0.0,
-                        roughness=0.92 if textured else 0.78,
-                        ambient=0.38 if textured else 0.30,
-                        diffuse=0.90 if textured else 0.85,
-                        specular=0.18 if textured else 0.12,
-                        specular_power=28.0 if textured else 18.0,
+                        roughness=render_settings["roughness"],
+                        ambient=render_settings["ambient"],
+                        diffuse=render_settings["diffuse"],
+                        specular=render_settings["specular"],
+                        specular_power=render_settings["specular_power"],
                         name=f"mesh_{idx}_{mesh.name}",
                     )
                     added += 1
@@ -252,11 +253,11 @@ class _PyVistaPreviewSurface(QWidget):
                                 smooth_shading=True,
                                 pbr=False,
                                 metallic=0.0,
-                                roughness=0.78,
-                                ambient=0.30,
-                                diffuse=0.85,
-                                specular=0.12,
-                                specular_power=18.0,
+                                roughness=render_settings["roughness"],
+                                ambient=render_settings["ambient"],
+                                diffuse=render_settings["diffuse"],
+                                specular=render_settings["specular"],
+                                specular_power=render_settings["specular_power"],
                                 name=f"mesh_{idx}_{mesh.name}",
                             )
                             added += 1
@@ -400,11 +401,55 @@ class _PyVistaPreviewSurface(QWidget):
         return any(getattr(mesh, "visible", True) and self._mesh_role(mesh) in worn_roles for mesh in self.scene.meshes)
 
     def _mesh_opacity(self, mesh: PreviewSceneMesh, *, role: str, selected: bool, body_as_reference: bool) -> float:
+        shader_info = self._mesh_shader_info(mesh)
+        if role in {"body", "head", "face"}:
+            return 1.0
+        alpha_mode = str(shader_info.get("alpha_mode") or "").lower()
+        if alpha_mode == "blend":
+            return self._setting_float(shader_info, "opacity", 0.74, 0.08, 1.0)
+        if alpha_mode == "cutout":
+            return self._setting_float(shader_info, "opacity", 0.92, 0.08, 1.0)
         color = mesh.color or (0.54, 0.70, 0.98, 1.0)
         base = float(max(0.05, min(1.0, color[3] if len(color) > 3 else 1.0)))
-        if role == "body" and body_as_reference:
-            return 0.44 if selected else 0.26
         return base
+
+    def _mesh_render_settings(self, mesh: PreviewSceneMesh, *, role: str, textured: bool) -> dict[str, float]:
+        shader_info = self._mesh_shader_info(mesh)
+        defaults = {
+            "roughness": 0.92 if textured else 0.78,
+            "ambient": 0.38 if textured else 0.30,
+            "diffuse": 0.90 if textured else 0.85,
+            "specular": 0.18 if textured else 0.12,
+            "specular_power": 28.0 if textured else 18.0,
+        }
+        if role in {"body", "head", "face"}:
+            defaults.update({"roughness": 0.88, "ambient": 0.50, "diffuse": 0.86, "specular": 0.12, "specular_power": 22.0})
+        elif role in {"eye", "hitomi", "pupil"}:
+            defaults.update({"roughness": 0.46, "ambient": 0.42, "diffuse": 0.82, "specular": 0.36, "specular_power": 54.0})
+        elif role in {"eyeline", "eyebrow"}:
+            defaults.update({"roughness": 0.96, "ambient": 0.36, "diffuse": 0.78, "specular": 0.04, "specular_power": 12.0})
+        elif role.startswith("hair"):
+            defaults.update({"roughness": 0.66, "ambient": 0.40, "diffuse": 0.84, "specular": 0.22, "specular_power": 36.0})
+        return {
+            "roughness": self._setting_float(shader_info, "roughness", defaults["roughness"], 0.0, 1.0),
+            "ambient": self._setting_float(shader_info, "ambient", defaults["ambient"], 0.0, 1.0),
+            "diffuse": self._setting_float(shader_info, "diffuse", defaults["diffuse"], 0.0, 1.0),
+            "specular": self._setting_float(shader_info, "specular", defaults["specular"], 0.0, 1.0),
+            "specular_power": self._setting_float(shader_info, "specular_power", defaults["specular_power"], 1.0, 128.0),
+        }
+
+    @staticmethod
+    def _mesh_shader_info(mesh: PreviewSceneMesh) -> dict:
+        value = getattr(mesh, "shader_info", None)
+        return value if isinstance(value, dict) else {}
+
+    @staticmethod
+    def _setting_float(data: dict, key: str, default: float, minimum: float, maximum: float) -> float:
+        try:
+            value = float(data.get(key, default))
+        except Exception:
+            value = default
+        return float(max(minimum, min(maximum, value)))
 
     def _mesh_display_rgb(self, mesh: PreviewSceneMesh, role: str) -> tuple[float, float, float]:
         color = mesh.color or (0.54, 0.70, 0.98, 1.0)

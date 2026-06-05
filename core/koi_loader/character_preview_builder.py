@@ -34,6 +34,25 @@ class CharacterPreviewPart:
     score: float = 0.0
     role: str = ""
     parent_key: str = ""
+    accessory_type_id: int = 0
+    add_move_position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    add_move_rotation: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    add_move_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    renderer_path_id: str = ""
+    renderer_type: str = ""
+    game_object_path_id: str = ""
+    game_object_name: str = ""
+    transform_path_id: str = ""
+    transform_path: str = ""
+    transform_local_position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    transform_local_rotation: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    transform_local_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    transform_world_position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    transform_world_rotation: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    transform_world_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    material_path_ids: List[str] = field(default_factory=list)
+    root_bone_path_id: str = ""
+    bone_count: int = 0
     load_order: int = 999
     geometry_key: str = ""
     note: str = ""
@@ -295,19 +314,36 @@ def build_character_preview_from_precise_export(
         grouped[key].append(part)
 
     selected: List[CharacterPreviewPart] = []
-    # Preserve character-card slot order first, then choose the best candidate
-    # within each target. This keeps hair/clothes readable in the UI instead of
-    # letting one noisy bundle dominate the scene.
-    for key in sorted(grouped, key=lambda k: (_group_order(k[0]), k[1], k[2], k[3])):
+    # First keep one representative from every resolved target, then spend the
+    # remaining budget on multi-mesh hair/clothes/accessories. This keeps late
+    # MoreAccessories slots visible instead of letting early hair slots consume
+    # the whole preview budget.
+    ordered_keys = sorted(grouped, key=lambda k: (_group_order(k[0]), k[1], k[2], k[3]))
+    ranked_groups: List[Tuple[Tuple[str, int, int, str], List[CharacterPreviewPart], int]] = []
+    for key in ordered_keys:
         bucket = grouped[key]
         bucket.sort(key=lambda p: (-p.score, p.load_order, -p.vertex_count, -p.triangle_count, p.obj_path))
         bucket_limit = _dynamic_target_limit(bucket[0], per_target_limit)
-        for part in bucket[:bucket_limit]:
-            selected.append(part)
+        ranked_groups.append((key, bucket, bucket_limit))
+        if bucket:
+            selected.append(bucket[0])
             if len(selected) >= max_meshes:
                 break
-        if len(selected) >= max_meshes:
-            break
+
+    if len(selected) < max_meshes:
+        selected_paths = {str(Path(part.obj_path).resolve()).lower() for part in selected if part.obj_path}
+        for _key, bucket, bucket_limit in ranked_groups:
+            for part in bucket[1:bucket_limit]:
+                path_key = str(Path(part.obj_path).resolve()).lower() if part.obj_path else ""
+                if path_key and path_key in selected_paths:
+                    continue
+                if path_key:
+                    selected_paths.add(path_key)
+                selected.append(part)
+                if len(selected) >= max_meshes:
+                    break
+            if len(selected) >= max_meshes:
+                break
 
     selected.sort(key=lambda p: (p.load_order, _group_order(p.group), _slot_order(p.slot_name), p.slot_index, -p.score, p.obj_path))
 
@@ -374,7 +410,9 @@ def _mesh_candidates(export_report: PreciseAssetExportReport, *, include_fallbac
                 mesh = load_obj_mesh(path)
                 vertex_count = mesh.vertex_count
                 triangle_count = mesh.face_count
-            parent_key = _accessory_parent_key(f"{item.slot_name} {item.main_data}") if role.startswith("accessory") else ""
+            parent_key = str(getattr(item, "parent_key", "") or "")
+            if not parent_key and role.startswith("accessory"):
+                parent_key = _accessory_parent_key(f"{item.slot_name} {item.main_data}")
             score = _score_mesh_item(item, role, match_kind=match_kind, vertex_count=vertex_count, triangle_count=triangle_count)
             note = _note_for_item(item)
             if fallback_reason:
@@ -397,6 +435,25 @@ def _mesh_candidates(export_report: PreciseAssetExportReport, *, include_fallbac
                 score=score,
                 role=role,
                 parent_key=parent_key,
+                accessory_type_id=int(getattr(item, "accessory_type_id", 0) or 0),
+                add_move_position=_coerce_float3(getattr(item, "add_move_position", (0.0, 0.0, 0.0)), default=(0.0, 0.0, 0.0)),
+                add_move_rotation=_coerce_float3(getattr(item, "add_move_rotation", (0.0, 0.0, 0.0)), default=(0.0, 0.0, 0.0)),
+                add_move_scale=_coerce_float3(getattr(item, "add_move_scale", (1.0, 1.0, 1.0)), default=(1.0, 1.0, 1.0)),
+                renderer_path_id=str(getattr(item, "renderer_path_id", "") or ""),
+                renderer_type=str(getattr(item, "renderer_type", "") or ""),
+                game_object_path_id=str(getattr(item, "game_object_path_id", "") or ""),
+                game_object_name=str(getattr(item, "game_object_name", "") or ""),
+                transform_path_id=str(getattr(item, "transform_path_id", "") or ""),
+                transform_path=str(getattr(item, "transform_path", "") or ""),
+                transform_local_position=_coerce_float3(getattr(item, "transform_local_position", (0.0, 0.0, 0.0)), default=(0.0, 0.0, 0.0)),
+                transform_local_rotation=_coerce_quat4(getattr(item, "transform_local_rotation", (0.0, 0.0, 0.0, 1.0))),
+                transform_local_scale=_coerce_float3(getattr(item, "transform_local_scale", (1.0, 1.0, 1.0)), default=(1.0, 1.0, 1.0)),
+                transform_world_position=_coerce_float3(getattr(item, "transform_world_position", (0.0, 0.0, 0.0)), default=(0.0, 0.0, 0.0)),
+                transform_world_rotation=_coerce_quat4(getattr(item, "transform_world_rotation", (0.0, 0.0, 0.0, 1.0))),
+                transform_world_scale=_coerce_float3(getattr(item, "transform_world_scale", (1.0, 1.0, 1.0)), default=(1.0, 1.0, 1.0)),
+                material_path_ids=[str(value) for value in (getattr(item, "material_path_ids", []) or [])],
+                root_bone_path_id=str(getattr(item, "root_bone_path_id", "") or ""),
+                bone_count=int(getattr(item, "bone_count", 0) or 0),
                 load_order=_ROLE_LOAD_ORDER.get(role, 999),
                 note=note,
             )
@@ -439,6 +496,8 @@ def _score_mesh_item(
         score -= 100.0
     elif vertices < 20:
         score -= 8.0
+    if role in {"head", "face"} and any(token in source_norm for token in ("gag", "namida", "tooth", "tang", "canine")):
+        score -= 35.0
     if effective_match_kind == "same_bundle_fallback":
         score -= 35.0
     return score
@@ -447,6 +506,11 @@ def _score_mesh_item(
 def _trusted_fallback_reason(target: PreciseTargetExportReport, item: PreciseExportedAsset, role: str) -> str:
     if role not in _TRUSTED_FALLBACK_ROLES:
         return ""
+    candidate_count = int(target.candidate_mesh_count or 0)
+    exported_count = int(target.exported_mesh_count or 0)
+    if role in {"hair_front", "hair_back", "hair_side", "hair"} and candidate_count <= 4 and exported_count <= 4:
+        if any(token in _norm_text(item.name) for token in ("hair", "kami")):
+            return "hair_family_fallback"
     if int(target.candidate_mesh_count or 0) != 1 or int(target.exported_mesh_count or 0) != 1:
         return ""
     mesh_tokens = _meaningful_tokens(item.name)
@@ -538,7 +602,11 @@ def _accessory_parent_key(text: str) -> str:
 
 def _dynamic_target_limit(part: CharacterPreviewPart, base_limit: int) -> int:
     base = max(1, int(base_limit or 1))
-    if part.role in {"hair_front", "hair_back", "hair_side", "hair", "clothes_top", "clothes_bottom"}:
+    if part.role in {"hair_front", "hair_back", "hair_side", "hair"}:
+        return 1
+    if part.role in {"underwear", "legwear", "shoes"}:
+        return 1
+    if part.role in {"clothes_top", "clothes_bottom"}:
         return max(base, 2)
     if part.role in {"face", "head", "eye", "eyeline", "eyebrow", "noseline"}:
         return max(base, 8)
@@ -552,9 +620,36 @@ def _dynamic_target_limit(part: CharacterPreviewPart, base_limit: int) -> int:
 def _mesh_geometry_key(part: CharacterPreviewPart) -> str:
     name = _norm_text(part.source_name or Path(part.obj_path).stem)
     main = _norm_text(part.main_data)
+    if str(part.role or "").startswith("accessory"):
+        renderer = _norm_text(getattr(part, "renderer_path_id", "") or getattr(part, "transform_path", ""))
+        return (
+            f"{part.role}|slot{int(part.slot_index or 0)}|type{int(part.accessory_type_id or 0)}|"
+            f"{main}|{name}|{renderer}|v{int(part.vertex_count or 0)}|t{int(part.triangle_count or 0)}"
+        )
     # Keep main_data in the key so two different slots that coincidentally share
     # a generic mesh name do not erase each other.
     return f"{part.role}|{main}|{name}|v{int(part.vertex_count or 0)}|t{int(part.triangle_count or 0)}"
+
+
+def _coerce_float3(value: Any, *, default: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    if not isinstance(value, (list, tuple)) or len(value) < 3:
+        return default
+    out: List[float] = []
+    for item in value[:3]:
+        try:
+            out.append(float(item))
+        except Exception:
+            return default
+    return (out[0], out[1], out[2])
+
+
+def _coerce_quat4(value: Any) -> Tuple[float, float, float, float]:
+    if not isinstance(value, (list, tuple)) or len(value) < 4:
+        return (0.0, 0.0, 0.0, 1.0)
+    try:
+        return (float(value[0]), float(value[1]), float(value[2]), float(value[3]))
+    except Exception:
+        return (0.0, 0.0, 0.0, 1.0)
 
 
 def _display_name_for_item(item: PreciseExportedAsset, role: str = "") -> str:
@@ -701,6 +796,10 @@ def _preview_load_plan(report: CharacterPreviewBuildReport) -> dict:
                 "list_name": part.list_name,
                 "item_id": part.item_id,
                 "parent_key": part.parent_key,
+                "accessory_type_id": part.accessory_type_id,
+                "add_move_position": list(part.add_move_position),
+                "add_move_rotation": list(part.add_move_rotation),
+                "add_move_scale": list(part.add_move_scale),
                 "match_kind": part.match_kind,
                 "score": part.score,
                 "transform_hint": {"scale": 1.0, "offset": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0]},

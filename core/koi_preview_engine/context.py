@@ -15,6 +15,7 @@ class KoiPreviewContext:
     game_root: Path
     output_dir: Path | None = None
     project_root: Path = field(default_factory=Path.cwd)
+    mods_root: Path | None = None
     characustom_index_path: Path | None = None
     chara_asset_index_path: Path | None = None
     material_map_roots: Sequence[Path] = field(default_factory=tuple)
@@ -26,6 +27,7 @@ class KoiPreviewContext:
         self.card_path = Path(self.card_path)
         self.game_root = Path(self.game_root)
         self.project_root = Path(self.project_root)
+        self.mods_root = Path(self.mods_root) if self.mods_root else default_mods_root(self.game_root)
         self.output_dir = Path(self.output_dir) if self.output_dir else default_output_dir(self.card_path)
         self.characustom_index_path = (
             Path(self.characustom_index_path)
@@ -63,6 +65,13 @@ def default_output_dir(card_path: str | Path | None) -> Path:
     return Path.cwd() / "koi_precise_base_preview"
 
 
+def default_mods_root(game_root: str | Path | None = None) -> Path | None:
+    if not game_root:
+        return None
+    path = Path(game_root) / "mods"
+    return path if path.exists() else None
+
+
 def default_characustom_index_path(project_root: str | Path | None = None) -> Path:
     root = Path(project_root) if project_root else Path.cwd()
     return root / "characustom_Upack" / "characustom_full_index.json"
@@ -95,7 +104,65 @@ def default_material_maps(project_root: str | Path | None = None, extra_roots: I
                 if path.exists() and path.is_file() and key not in seen and material_map_has_entries(path):
                     found.append(path)
                     seen.add(key)
+            renderer_indexes = sorted(
+                directory.rglob("renderer_texture_bindings_*.jsonl"),
+                key=lambda item: _renderer_texture_index_sort_key(item),
+            )
+            for path in renderer_indexes:
+                if not path.exists() or not path.is_file() or not renderer_texture_index_is_default_candidate(path):
+                    continue
+                key = str(path.resolve()).lower()
+                if key not in seen:
+                    found.append(path)
+                    seen.add(key)
     return found
+
+
+def default_material_graphs(project_root: str | Path | None = None, extra_roots: Iterable[str | Path] = ()) -> list[Path]:
+    root = Path(project_root) if project_root else Path.cwd()
+    roots = [root, *[Path(p) for p in extra_roots]]
+    names = (
+        "preview_material_graph_index.json",
+        "preview_material_graph_54_index.json",
+        "preview_material_graph.json",
+        "preview_material_graph_54.json",
+    )
+    found: list[Path] = []
+    seen: set[str] = set()
+    for root_item in roots:
+        for directory in (root_item, root_item / "material_map_json", root_item / "map json"):
+            if not directory.exists() or not directory.is_dir():
+                continue
+            for name in names:
+                path = directory / name
+                if path.exists() and path.is_file():
+                    key = str(path.resolve()).lower()
+                    if key not in seen:
+                        found.append(path)
+                        seen.add(key)
+            for path in sorted(directory.glob("*material_graph*_index.json")):
+                key = str(path.resolve()).lower()
+                if path.exists() and path.is_file() and key not in seen:
+                    found.append(path)
+                    seen.add(key)
+    return found
+
+
+def renderer_texture_index_is_default_candidate(path: str | Path) -> bool:
+    text = str(path).replace("\\", "/").lower()
+    if any(token in text for token in ("/renderer_texture_bindings_mods", "/renderer_texture_bindings_mods_test", "/renderer_texture_bindings_test")):
+        return False
+    return "renderer_texture_bindings" in text and text.endswith(".jsonl")
+
+
+def _renderer_texture_index_sort_key(path: Path) -> tuple[int, float, str]:
+    text = str(path).replace("\\", "/").lower()
+    priority = 0 if "renderer_texture_bindings_chara" in text else 1
+    try:
+        mtime = -path.stat().st_mtime
+    except Exception:
+        mtime = 0.0
+    return priority, mtime, text
 
 
 def default_renderer_reports(project_root: str | Path | None = None, extra_roots: Iterable[str | Path] = ()) -> list[Path]:

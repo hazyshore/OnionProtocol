@@ -529,6 +529,7 @@ class PreviewDockEditorWindow(QMainWindow):
         self._command_stack = command_stack_from_dict(document, load_preview_project_edits(project_dir))
         if document.scene is not None:
             self.viewer.load_scene(document.scene)
+            self._sync_texture_preview_for_scene(document.scene)
         self._set_document_panels(document)
         self.console_panel.append_line(f"Project opened: {self._project_dir} | {manifest.get('title') or document.title}")
         self._update_edit_actions()
@@ -537,18 +538,21 @@ class PreviewDockEditorWindow(QMainWindow):
 
     def load_scene(self, scene: PreviewScene):
         self.viewer.load_scene(scene)
+        self._sync_texture_preview_for_scene(scene)
         self._set_scene_panels(scene)
         self._activate()
         return scene
 
     def load_obj_paths(self, paths: list[str | Path], *, title: str = "OBJ Dock Editor Preview") -> PreviewScene:
         scene = self.viewer.load_obj_paths(paths, title=title)
+        self._sync_texture_preview_for_scene(scene)
         self._set_scene_panels(scene)
         self._activate()
         return scene
 
     def load_glb(self, path: str | Path) -> PreviewScene:
         scene = self.viewer.load_glb(path)
+        self._sync_texture_preview_for_scene(scene)
         self._set_scene_panels(scene)
         self._activate()
         return scene
@@ -558,6 +562,19 @@ class PreviewDockEditorWindow(QMainWindow):
 
     def save_screenshot(self, path: str | Path) -> bool:
         return self.viewer.save_screenshot(path)
+
+    def _sync_texture_preview_for_scene(self, scene: PreviewScene | None) -> None:
+        if scene is None:
+            return
+        has_textures = any(
+            str(getattr(mesh, "texture_path", "") or getattr(mesh, "material_texture_path", "") or "").strip()
+            for mesh in getattr(scene, "meshes", []) or []
+        )
+        if not has_textures:
+            return
+        if hasattr(self, "texture_action"):
+            self.texture_action.setChecked(True)
+        self.viewer.set_texture_preview_enabled(True)
 
     def _save_screenshot_dialog(self):
         path, _ = QFileDialog.getSaveFileName(
