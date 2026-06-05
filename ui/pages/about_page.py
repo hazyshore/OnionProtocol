@@ -1,11 +1,10 @@
 from importlib import metadata
-from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
 
-from app.icon_resources import icon_exists
+from app.icon_resources import icon_exists, icon_file_path
 
 
 DEVELOPER_CREDITS = [
@@ -222,7 +221,7 @@ def setup_about_page(window):
     developer_avatar.setObjectName("AboutAppIcon")
     developer_avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
     developer_avatar.setFixedHeight(76)
-    developer_avatar_path = str(Path(__file__).resolve().parents[2] / "icons" / "developer_avatar.png")
+    developer_avatar_path = icon_file_path("developer_avatar.png", getattr(self, "icons_dir", ""))
     if icon_exists(developer_avatar_path):
         developer_avatar.setPixmap(_round_avatar_pixmap(developer_avatar_path, 72))
     elif icon_exists(self.icon_path):

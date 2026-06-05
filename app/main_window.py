@@ -56,7 +56,7 @@ try:
 except ImportError:
     HAS_DND = False
 
-HIDE_MODEL_PREVIEW_PAGE = True
+HIDE_MODEL_PREVIEW_PAGE = False
 CONFIG_FILENAME = "OnionProtocol_config.json"
 
 class AutoUnpackerApp(QMainWindow):
@@ -1029,7 +1029,6 @@ class AutoUnpackerApp(QMainWindow):
         if not self._hide_model_preview_page:
             sidebar_layout.addWidget(self.btn_nav_koi_model)
         sidebar_layout.addWidget(self.btn_nav_koi_scene)
-        sidebar_layout.addSpacing(8)
         sidebar_layout.addWidget(self.btn_nav_log)
         sidebar_layout.addWidget(self.btn_nav_settings)
         sidebar_layout.addStretch()
