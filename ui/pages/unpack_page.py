@@ -1,10 +1,18 @@
 import os
+import re
+from pathlib import Path
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit, QPushButton, QCheckBox, QLabel, QSizePolicy, QProgressBar
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
 from app.icon_resources import icon_file_path
+from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
+
+try:
+    from core.koi_loader.zipmod_reader import read_zipmod_manifest
+except Exception:
+    read_zipmod_manifest = None
 
 def setup_unpack_page(window):
     self = window
@@ -29,7 +37,6 @@ def setup_unpack_page(window):
     self.out_line = QLineEdit(str(self.default_unpack_dir))
     self.out_line.setObjectName("PathLineEdit")
     self.out_line.setReadOnly(True)
-    self.out_line.textChanged.connect(lambda *args: self.update_unpack_space_preview())
     self.btn_unpack_choose_dir = QPushButton("更改目录")
     self.btn_unpack_choose_dir.clicked.connect(lambda: self.choose_dir(self.out_line, "解包输出目录"))
     self.btn_unpack_open_dir = QPushButton("打开目录")
@@ -42,29 +49,41 @@ def setup_unpack_page(window):
     out_layout.addLayout(lo)
     layout.addWidget(group_out)
 
-    group_queue, lq = self.create_card("待解包文件队列 (拖入需要解包的文件)", "KoiShareQueuePanel")
+    group_queue, lq = self.create_card("", "KoiShareQueuePanel")
     _apply_unpack_card_layout(lq)
     group_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     group_queue.setMinimumHeight(150)
-    self.list_widget_unpack = DropListWidget(is_dir_only=False, placeholder_text="⬇️ 请将需要解包的文件拖拽到此处...")
+    queue_header = QHBoxLayout()
+    queue_header.setContentsMargins(0, 0, 0, 0)
+    queue_header.setSpacing(8)
+    queue_title = QLabel("待解包文件队列 (拖入需要解包的文件或文件夹)")
+    queue_title.setObjectName("CardTitle")
+    self.unpack_queue_count_label = QLabel("当前：0 个")
+    self.unpack_queue_count_label.setObjectName("QueueCountBadge")
+    self.unpack_queue_count_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    queue_header.addWidget(queue_title)
+    queue_header.addStretch(1)
+    queue_header.addWidget(self.unpack_queue_count_label)
+    lq.addLayout(queue_header)
+
+    self.list_widget_unpack = DropListWidget(is_dir_only=False, placeholder_text="⬇️ 请将需要解包的文件或包含伪装包的文件夹拖拽到此处...")
     self.list_widget_unpack.setObjectName("TaskQueue")
     self.list_widget_unpack.set_remove_icon_path(icon_file_path("cancel.svg", self.icons_dir))
     self.list_widget_unpack.set_compact_queue_items()
+    self.list_widget_unpack.set_folder_drop_scan(True, recursive=True, file_filter=_is_unpack_folder_candidate)
     self.list_widget_unpack.setMinimumHeight(78)
     self.list_widget_unpack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    self.list_widget_unpack.model().rowsInserted.connect(lambda *args: self.update_unpack_space_preview())
-    self.list_widget_unpack.model().rowsRemoved.connect(lambda *args: self.update_unpack_space_preview())
-    self.list_widget_unpack.queueChanged.connect(self.update_unpack_space_preview)
+    self.list_widget_unpack.model().rowsInserted.connect(lambda *args: _refresh_unpack_queue_count(self))
+    self.list_widget_unpack.model().rowsRemoved.connect(lambda *args: _refresh_unpack_queue_count(self))
+    self.list_widget_unpack.queueChanged.connect(lambda: _refresh_unpack_queue_state(self))
+    self.list_widget_unpack.folderScanFinished.connect(lambda added, scanned, folder: self.log(f"[队列] 已扫描拖入文件夹，识别候选 {scanned} 个，新增 {added} 个。"))
     lq.addWidget(self.list_widget_unpack)
-    self.unpack_space_label = QLabel("📊 解包时空间预估：等待添加文件")
-    self.unpack_space_label.setWordWrap(True)
-    self.apply_space_label_style(self.unpack_space_label, "idle")
-    lq.addWidget(self.unpack_space_label)
     self.btn_clear_unpack_queue = QPushButton("清空列表")
     self.btn_clear_unpack_queue.setFixedHeight(30)
     self.btn_clear_unpack_queue.clicked.connect(self.clear_unpack_queue)
     lq.addWidget(self.btn_clear_unpack_queue)
     layout.addWidget(group_queue, 1)
+    _refresh_unpack_queue_state(self)
 
     group_opt, lo_opt = self.create_card("操作选项", "KoiSharePanel")
     _apply_unpack_card_layout(lo_opt)
@@ -73,11 +92,14 @@ def setup_unpack_page(window):
     self.cb_delete.setChecked(False)  # 高风险选项默认关闭，且不从配置自动恢复开启状态
     self.cb_delete.setToolTip("高风险操作：建议确认输出完整后再手动清理源文件。")
     self.cb_keep = QCheckBox("保留中间解包产生的临时文件")
+    self.cb_clear_unpack_queue_done = QCheckBox("解压完清空队列")
+    self.cb_clear_unpack_queue_done.setToolTip("解包成功或部分完成后，自动清空待解包文件队列。失败时保留队列，方便重试。")
     lo_opt.addWidget(self.cb_delete)
     lo_opt.addWidget(self.cb_keep)
+    lo_opt.addWidget(self.cb_clear_unpack_queue_done)
     layout.addWidget(group_opt)
 
-    self.unpack_progress_label = QLabel("解包进度：等待任务")
+    self.unpack_progress_label = ElidedLabel("解包进度：等待任务")
     self.unpack_progress_label.setObjectName("TaskProgressLabel")
     self.unpack_progress_bar = QProgressBar()
     self.unpack_progress_bar.setObjectName("TaskProgressBar")
@@ -102,3 +124,44 @@ def setup_unpack_page(window):
 def _apply_unpack_card_layout(card_layout):
     card_layout.setContentsMargins(18, 14, 18, 14)
     card_layout.setSpacing(8)
+
+
+def _refresh_unpack_queue_state(window):
+    _refresh_unpack_queue_count(window)
+
+
+def _refresh_unpack_queue_count(window):
+    label = getattr(window, "unpack_queue_count_label", None)
+    queue = getattr(window, "list_widget_unpack", None)
+    if label is not None and queue is not None:
+        label.setText(f"当前：{queue.real_count()} 个")
+
+
+def _is_unpack_folder_candidate(path):
+    path = Path(path)
+    lower_name = path.name.lower()
+    archive_exts = (".zip", ".rar", ".7z")
+    media_exts = (".jpg", ".jpeg", ".png", ".gif", ".mp4", ".mp3", ".wav", ".bmp", ".avi")
+    if lower_name.endswith(".zip") and _is_koi_zipmod_archive(path):
+        return False
+    if lower_name.endswith(archive_exts):
+        return True
+    if lower_name.endswith(media_exts):
+        return True
+    if (
+        ".part" in lower_name and lower_name.endswith(".rar")
+        or bool(re.search(r"\.\d{3}$", lower_name))
+        or bool(re.search(r"\.(r|z)\d{2,3}$", lower_name))
+        or bool(re.search(r"\.7z\.\d{3}$", lower_name))
+    ):
+        return True
+    return False
+
+
+def _is_koi_zipmod_archive(path):
+    if read_zipmod_manifest is None:
+        return False
+    try:
+        return bool(read_zipmod_manifest(Path(path)))
+    except Exception:
+        return False

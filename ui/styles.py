@@ -544,6 +544,15 @@ def _base_dark_stylesheet():
                 font-weight: 900;
                 padding-bottom: 1px;
             }
+            QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge {
+                color: #B4D2FF;
+                background-color: #303448;
+                border: 1px solid #3b4260;
+                border-radius: 8px;
+                padding: 2px 8px;
+                font-size: 10px;
+                font-weight: 800;
+            }
             QGroupBox#KoiSharePanel QLabel#ToolHintLabel,
             QGroupBox#KoiShareQueuePanel QLabel#ToolHintLabel {
                 color: #8f98b3;

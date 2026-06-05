@@ -3,6 +3,7 @@ import re
 import shutil
 import struct
 import subprocess
+import hashlib
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -12,6 +13,11 @@ from core.utils import (
     compact_output, unique_path, format_bytes, safe_file_size,
     collect_output_inventory, compare_output_inventory
 )
+
+try:
+    from core.koi_loader.zipmod_reader import read_zipmod_manifest
+except Exception:
+    read_zipmod_manifest = None
 
 class UnpackWorker(QThread):
     log_msg = Signal(str)
@@ -85,6 +91,22 @@ class UnpackWorker(QThread):
             note for note in self.failure_reason_notes
             if not str(note).startswith(f"{name}：")
         ]
+
+    def snapshot_failure_state(self):
+        return (
+            set(self.password_failure_files),
+            set(self.interactive_cancel_files),
+            list(self.failure_reason_notes),
+        )
+
+    def restore_failure_state(self, state):
+        try:
+            password_files, cancel_files, notes = state
+        except Exception:
+            return
+        self.password_failure_files = set(password_files)
+        self.interactive_cancel_files = set(cancel_files)
+        self.failure_reason_notes = list(notes)
 
     def summarize_failure_reasons(self):
         reasons = []
@@ -674,6 +696,21 @@ class UnpackWorker(QThread):
             return f"{cleaned}.zip"
         return cleaned
 
+    def embedded_split_group_dir(self, source_path, out_dir):
+        """Keep disguised split volumes from different source folders separated."""
+        source_path = Path(source_path)
+        out_dir = Path(out_dir)
+        try:
+            group_key = str(source_path.parent.resolve(strict=False)).lower()
+        except Exception:
+            group_key = str(source_path.parent).lower()
+        digest = hashlib.sha1(group_key.encode("utf-8", errors="replace")).hexdigest()[:10]
+        folder_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", source_path.parent.name or "source").strip(" .")
+        if not folder_name:
+            folder_name = "source"
+        folder_name = folder_name[:48]
+        return out_dir / "__embedded_split_groups" / f"{folder_name}_{digest}"
+
     def is_supported_embedded_payload_name(self, name):
         lower_name = str(name or "").lower()
         if lower_name.endswith((".7z", ".rar", ".zip")):
@@ -753,7 +790,10 @@ class UnpackWorker(QThread):
                 continue
 
             target_name = self.embedded_payload_target_name(entry, payload_head)
-            candidate = unique_path(out_dir / target_name)
+            target_dir = out_dir
+            if self.split_volume_info(Path(target_name)):
+                target_dir = self.embedded_split_group_dir(file_path, out_dir)
+            candidate = unique_path(target_dir / target_name)
             self.log(
                 f"  [剥离] 发现内嵌压缩数据：{entry['name']} | "
                 f"偏移 {entry['data_start']} | 大小 {format_bytes(entry['compressed_size'])}"
@@ -828,6 +868,17 @@ class UnpackWorker(QThread):
             self.log(f"  [警告] 文件探测失败，已跳过：{filepath.name} | {e}")
         return False
 
+    def is_koi_zipmod_archive(self, file_path):
+        if read_zipmod_manifest is None:
+            return False
+        path = Path(file_path)
+        if path.suffix.lower() not in {".zip", ".zipmod"}:
+            return False
+        try:
+            return bool(read_zipmod_manifest(path))
+        except Exception:
+            return False
+
     def process_inner_layer(self, temp_dir, final_dir):
         self.report_progress(82, "正在扫描内层压缩结构")
         self.log("[阶段] 深度扫描内层压缩结构")
@@ -855,8 +906,20 @@ class UnpackWorker(QThread):
                     if filepath_str in scanned_shells:
                         continue
 
+                    if ext == ".zip" and self.is_koi_zipmod_archive(file_path):
+                        scanned_shells.add(filepath_str)
+                        self.log(f"    [跳过] 检测到 KK/KKS Mod zip，作为成品保留：{file_path.name}")
+                        continue
+
                     self.log(f"    发现候选压缩壳：{file_path.name}")
-                    success, _ = self.try_extract_with_passwords(file_path, temp_dir)
+                    split_info = self.split_volume_info(file_path)
+                    if split_info:
+                        success, _ = self.try_extract_split_archive(file_path, temp_dir, split_info)
+                    else:
+                        failure_state = self.snapshot_failure_state()
+                        success, _ = self.try_extract_with_passwords(file_path, temp_dir)
+                        if not success:
+                            self.restore_failure_state(failure_state)
                     if success:
                         archive_hits += 1
                         round_hits += 1
@@ -912,7 +975,10 @@ class UnpackWorker(QThread):
                 test_zip = file_path.with_name(file_path.name + "_test.zip")
                 try:
                     shutil.copy2(file_path, test_zip)
+                    failure_state = self.snapshot_failure_state()
                     success, _ = self.try_extract_with_passwords(test_zip, temp_dir)
+                    if not success:
+                        self.restore_failure_state(failure_state)
                     test_zip.unlink(missing_ok=True)
                     if success:
                         hidden_media_hits += 1
@@ -935,6 +1001,13 @@ class UnpackWorker(QThread):
 
         if loop_count >= 15 and has_more_layers:
             self.log("  [警告] 已达到 15 轮扫描上限，可能仍存在更深层结构。")
+
+        for dir_path in sorted((p for p in temp_dir.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+            try:
+                if dir_path != temp_dir and not any(dir_path.iterdir()):
+                    dir_path.rmdir()
+            except Exception:
+                pass
 
         self.log("[阶段] 整理输出文件")
         self.report_progress(92, "正在整理输出文件")

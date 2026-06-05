@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from PySide6.QtWidgets import (
     QWidget, QPushButton, QLabel, QHBoxLayout, QVBoxLayout,
@@ -170,6 +171,7 @@ class QueuePlaceholderWidget(QWidget):
 class DropListWidget(QListWidget):
     PLACEHOLDER_MARK = "__queue_placeholder__"
     queueChanged = Signal()
+    folderScanFinished = Signal(int, int, str)
 
     def __init__(self, parent=None, is_dir_only=False, placeholder_text=""):
         super().__init__(parent)
@@ -190,6 +192,9 @@ class DropListWidget(QListWidget):
         self.queue_item_spacing = 7
         self.queue_remove_button_size = 22
         self.queue_remove_icon_size = 20
+        self.accept_folder_drop = False
+        self.folder_scan_recursive = True
+        self.folder_scan_filter = None
         if placeholder_text:
             self.ensure_placeholder()
 
@@ -202,6 +207,14 @@ class DropListWidget(QListWidget):
             for i in range(self.count())
             if not self._is_placeholder_item(self.item(i))
         ]
+
+    def real_count(self):
+        return len(self._real_items())
+
+    def set_folder_drop_scan(self, enabled, recursive=True, file_filter=None):
+        self.accept_folder_drop = bool(enabled)
+        self.folder_scan_recursive = bool(recursive)
+        self.folder_scan_filter = file_filter
 
     def set_placeholder_text(self, text):
         self.placeholder_text = str(text or "")
@@ -278,6 +291,13 @@ class DropListWidget(QListWidget):
         self.queueChanged.emit()
         return True
 
+    def add_queue_paths(self, paths):
+        added = 0
+        for path in paths:
+            if self.add_queue_path(path):
+                added += 1
+        return added
+
     def remove_queue_item(self, item):
         row = self.row(item)
         if row >= 0:
@@ -301,13 +321,48 @@ class DropListWidget(QListWidget):
     def dropEvent(self, event):
         if event.mimeData().hasUrls():
             event.accept()
+            added = 0
+            scanned = 0
+            folder_count = 0
+            last_folder = ""
             for url in event.mimeData().urls():
                 file_path = url.toLocalFile()
+                if os.path.isdir(file_path):
+                    last_folder = file_path
+                    if self.is_dir_only:
+                        if self.add_queue_path(file_path):
+                            added += 1
+                    elif self.accept_folder_drop:
+                        folder_count += 1
+                        candidates = self.scan_folder_drop_candidates(file_path)
+                        scanned += len(candidates)
+                        added += self.add_queue_paths(candidates)
+                    continue
                 if self.is_dir_only and not os.path.isdir(file_path):
                     continue
                 if not self.is_dir_only and not os.path.isfile(file_path):
                     continue
-                self.add_queue_path(file_path)
+                if self.add_queue_path(file_path):
+                    added += 1
             self.ensure_placeholder()
+            if folder_count:
+                self.folderScanFinished.emit(added, scanned, os.path.normpath(last_folder))
         else:
             event.ignore()
+
+    def scan_folder_drop_candidates(self, folder_path):
+        root = Path(folder_path)
+        if not root.is_dir():
+            return []
+        iterator = root.rglob("*") if self.folder_scan_recursive else root.glob("*")
+        candidates = []
+        for path in iterator:
+            try:
+                if not path.is_file():
+                    continue
+                if self.folder_scan_filter and not self.folder_scan_filter(path):
+                    continue
+                candidates.append(str(path))
+            except Exception:
+                continue
+        return sorted(candidates, key=lambda item: item.lower())

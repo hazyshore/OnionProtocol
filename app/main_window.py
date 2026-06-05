@@ -16,7 +16,7 @@ from PySide6.QtGui import QIcon, QDesktopServices, QAction, QPixmap, QPainter, Q
 
 from app.card_browser_title_toolbar import CARD_BROWSER_PAGE_INDEX, CardBrowserTitleToolbarController
 from app.constants import (
-    UNPACK_SPACE_MULTIPLIER, PACK_SPACE_BASE_MULTIPLIER, EXTRA_TOOL_SCAN_DRIVES, EXTRA_TOOL_SCAN_PARENT_DIRS,
+    EXTRA_TOOL_SCAN_DRIVES, EXTRA_TOOL_SCAN_PARENT_DIRS,
     WINRAR_MIN_RECOMMENDED_VERSION, WINRAR_LATEST_REFERENCE_VERSION,
     SEVENZIP_MIN_RECOMMENDED_VERSION, SEVENZIP_LATEST_REFERENCE_VERSION,
 )
@@ -141,7 +141,6 @@ class AutoUnpackerApp(QMainWindow):
         QTimer.singleShot(0, lambda: auto_load_zipmod_index_on_startup(self, force=True))
         self.apply_value_text_colors()
         self.ensure_output_dirs()
-        self.update_space_previews()
         self.check_environment_startup()
 
     # === 标签栏样式：静态样式，避免动态 padding 触发布局反馈循环 ===
@@ -1383,6 +1382,8 @@ class AutoUnpackerApp(QMainWindow):
                 # 自动删除源文件属于高风险操作：每次启动都默认关闭，不从配置文件恢复为开启。
                 self.cb_delete.setChecked(False)
                 if "keep_temp" in config: self.cb_keep.setChecked(config["keep_temp"])
+                if "clear_unpack_queue_done" in config:
+                    self.cb_clear_unpack_queue_done.setChecked(bool(config["clear_unpack_queue_done"]))
                 if "pack_pwd" in config: self.pack_pwd.setText(config["pack_pwd"])
                 if "pack_vol" in config: self.pack_vol.setCurrentText(config["pack_vol"])
                 if "pack_dict_size" in config: self.pack_dict_size.setCurrentText(normalize_pack_dictionary_size(config["pack_dict_size"]))
@@ -1465,7 +1466,9 @@ class AutoUnpackerApp(QMainWindow):
         passwords = [p.strip() for p in raw_pw.split('\n') if p.strip()]
         config = {
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False, 
-            "keep_temp": self.cb_keep.isChecked(), "pack_pwd": self.pack_pwd.text(), "pack_vol": self.pack_vol.currentText(), 
+            "keep_temp": self.cb_keep.isChecked(),
+            "clear_unpack_queue_done": self.cb_clear_unpack_queue_done.isChecked(),
+            "pack_pwd": self.pack_pwd.text(), "pack_vol": self.pack_vol.currentText(), 
             "pack_dict_size": self.pack_dict_size.currentText(), "pack_rr": self.pack_rr.currentText(), "pack_layers": self.pack_layers.currentText(), 
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
             "koi_paths": getattr(self, "koi_paths", {}) or {}
@@ -1513,166 +1516,14 @@ class AutoUnpackerApp(QMainWindow):
     def clear_unpack_queue(self):
         removed_count = len(self.queue_paths(self.list_widget_unpack, want_dir=False))
         self.list_widget_unpack.clear_queue()
-        self.update_unpack_space_preview()
         self.log(f"[操作] 已清空解包队列，移除 {removed_count} 个项目。")
         self.reset_unpack_button_feedback()
 
     def clear_pack_queue(self):
         removed_count = len(self.queue_paths(self.list_widget_pack, want_dir=True))
         self.list_widget_pack.clear_queue()
-        self.update_pack_space_preview()
         self.log(f"[操作] 已清空伪装队列，移除 {removed_count} 个项目。")
         self.reset_pack_button_feedback()
-
-    def apply_space_label_style(self, label, state="idle"):
-        colors = {
-            "idle": ("#aab2bf", "#3c4458", "#2b2d3a"),
-            "ok": ("#50fa7b", "#3d6f4e", "#25343a"),
-            "warn": ("#f1fa8c", "#caa94a", "#3b3426"),
-        }
-        fg, border, bg = colors.get(state, colors["idle"])
-        radius = self.scaled_px(8) if hasattr(self, "scaled_px") else 8
-        pad_y = self.scaled_px(9) if hasattr(self, "scaled_px") else 9
-        pad_x = self.scaled_px(10) if hasattr(self, "scaled_px") else 10
-        font_size = max(8, int(round(12 * getattr(self, "_ui_scale", 1.0) * 0.85)))
-        label.setStyleSheet(f"""
-            QLabel {{
-                background-color: {bg};
-                border: 1px solid {border};
-                border-radius: {radius}px;
-                padding: {pad_y}px {pad_x}px;
-                color: {fg};
-                font-family: 'Microsoft YaHei';
-                font-size: {font_size}px;
-            }}
-        """)
-
-    def build_space_estimate(self, mode):
-        if mode == "unpack":
-            items = self.queue_paths(self.list_widget_unpack, want_dir=False)
-            total_size = sum(safe_file_size(p) for p in items)
-            multiplier = UNPACK_SPACE_MULTIPLIER
-            estimated = total_size * multiplier
-            temp_path = Path(os.getcwd()) / "decrypted_files"
-            output_path = Path(self.out_line.text().strip() or self.default_unpack_dir)
-            title = "解包时空间预估"
-            source_label = "待解包文件"
-            estimate_formula = f"源文件 × {multiplier}"
-        else:
-            items = self.queue_paths(self.list_widget_pack, want_dir=True)
-            total_size = sum(folder_size(p) for p in items)
-            layers = parse_pack_layers(self.pack_layers.currentText()) if hasattr(self, 'pack_layers') else 1
-            multiplier = PACK_SPACE_BASE_MULTIPLIER + layers
-            estimated = total_size * multiplier
-            temp_path = Path(os.getcwd()) / "packed_temp"
-            output_path = Path(self.out_pack_line.text().strip() or self.default_pack_dir)
-            title = "伪装时空间预估"
-            source_label = "待伪装文件夹"
-            estimate_formula = f"文件夹 × {multiplier}（基础 {PACK_SPACE_BASE_MULTIPLIER} + 伪装 {layers} 层）"
-
-        temp_free = disk_free_bytes(temp_path)
-        output_free = disk_free_bytes(output_path)
-        same_disk = disk_key(temp_path) == disk_key(output_path)
-        problems = []
-        if items and estimated > 0:
-            if temp_free is not None and temp_free < estimated:
-                problems.append("临时目录所在磁盘空间可能不足")
-            if (not same_disk) and output_free is not None and output_free < estimated:
-                problems.append("输出目录所在磁盘空间可能不足")
-            if same_disk and temp_free is not None and temp_free < estimated:
-                problems = ["临时目录与输出目录位于同一磁盘，剩余空间可能不足"]
-
-        ok = len(problems) == 0
-        has_items = len(items) > 0
-        status = "空间充足" if has_items and ok else ("空间可能不足" if has_items else "等待添加任务")
-        return {
-            "mode": mode,
-            "title": title,
-            "items": items,
-            "source_label": source_label,
-            "source_total": total_size,
-            "estimated": estimated,
-            "estimate_formula": estimate_formula,
-            "temp_path": temp_path,
-            "output_path": output_path,
-            "temp_free": temp_free,
-            "output_free": output_free,
-            "same_disk": same_disk,
-            "problems": problems,
-            "ok": ok,
-            "has_items": has_items,
-            "status": status,
-        }
-
-    def format_space_preview(self, estimate):
-        if not estimate["has_items"]:
-            return "📊 解包时空间预估：等待添加文件" if estimate["mode"] == "unpack" else "📊 伪装时空间预估：等待添加文件夹"
-        temp_free = format_bytes(estimate["temp_free"]) if estimate["temp_free"] is not None else "无法读取"
-        output_free = format_bytes(estimate["output_free"]) if estimate["output_free"] is not None else "无法读取"
-        same_note = "同盘" if estimate["same_disk"] else "异盘"
-        status_icon = "✅" if estimate["ok"] else "⚠️"
-        return (
-            f"📊 {estimate['title']}：{estimate['source_label']} {format_bytes(estimate['source_total'])}  |  "
-            f"{'解包时' if estimate['mode'] == 'unpack' else '伪装时'}预计占用约 {format_bytes(estimate['estimated'])}  |  "
-            f"临时盘剩余 {temp_free}  |  输出盘剩余 {output_free}（{same_note}）  |  "
-            f"{status_icon} {estimate['status']}"
-        )
-
-    def update_unpack_space_preview(self):
-        if not hasattr(self, 'unpack_space_label'):
-            return
-        estimate = self.build_space_estimate("unpack")
-        self.unpack_space_label.setText(self.format_space_preview(estimate))
-        self.apply_space_label_style(self.unpack_space_label, "ok" if estimate["has_items"] and estimate["ok"] else ("warn" if estimate["has_items"] else "idle"))
-
-    def update_pack_space_preview(self):
-        if not hasattr(self, 'pack_space_label'):
-            return
-        estimate = self.build_space_estimate("pack")
-        self.pack_space_label.setText(self.format_space_preview(estimate))
-        self.apply_space_label_style(self.pack_space_label, "ok" if estimate["has_items"] and estimate["ok"] else ("warn" if estimate["has_items"] else "idle"))
-
-    def update_space_previews(self):
-        self.update_unpack_space_preview()
-        self.update_pack_space_preview()
-
-    def log_space_estimate(self, estimate):
-        if not estimate["has_items"]:
-            return
-        temp_free = format_bytes(estimate["temp_free"]) if estimate["temp_free"] is not None else "无法读取"
-        output_free = format_bytes(estimate["output_free"]) if estimate["output_free"] is not None else "无法读取"
-        self.log(
-            f"📊 {estimate['title']}：\n"
-            f"  {estimate['source_label']}总大小：{format_bytes(estimate['source_total'])}\n"
-            f"  {'解包时' if estimate['mode'] == 'unpack' else '伪装时'}预计占用：约 {format_bytes(estimate['estimated'])}（{estimate['estimate_formula']}）\n"
-            f"  临时目录所在磁盘剩余：{temp_free}\n"
-            f"  输出目录所在磁盘剩余：{output_free}\n"
-            f"  磁盘位置：{'临时目录与输出目录同盘' if estimate['same_disk'] else '临时目录与输出目录异盘'}\n"
-            f"  状态：{estimate['status']}"
-        )
-
-    def confirm_space_if_needed(self, estimate):
-        self.log_space_estimate(estimate)
-        if estimate["ok"] or not estimate["has_items"]:
-            return True
-        problem_text = "\n".join(f"• {p}" for p in estimate["problems"])
-        msg = (
-            f"{estimate['title']}\n\n"
-            f"{estimate['source_label']}总大小：{format_bytes(estimate['source_total'])}\n"
-            f"{'解包时' if estimate['mode'] == 'unpack' else '伪装时'}预计占用：约 {format_bytes(estimate['estimated'])}\n"
-            f"临时目录所在磁盘剩余：{format_bytes(estimate['temp_free']) if estimate['temp_free'] is not None else '无法读取'}\n"
-            f"输出目录所在磁盘剩余：{format_bytes(estimate['output_free']) if estimate['output_free'] is not None else '无法读取'}\n\n"
-            f"⚠️ {problem_text}\n\n"
-            "空间不足可能导致任务中途失败。是否仍然继续？"
-        )
-        reply = QMessageBox.warning(
-            self,
-            "空间可能不足",
-            msg,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
-        )
-        return reply == QMessageBox.StandardButton.Yes
 
     def set_button_visual_state(self, button, state="default"):
         if hasattr(button, "setVisualState"):
@@ -1766,7 +1617,7 @@ class AutoUnpackerApp(QMainWindow):
     def set_task_ui_busy(self, busy, mode=""):
         widget_names = (
             "pw_text", "out_line", "btn_unpack_choose_dir", "btn_unpack_open_dir",
-            "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep",
+            "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
             "btn_start_unpack", "pack_pwd", "pack_rr", "pack_vol", "pack_dict_size",
             "pack_layers", "media_line", "btn_pack_choose_media", "btn_pack_open_media",
             "list_widget_pack", "btn_clear_pack_queue", "out_pack_line",
@@ -1817,7 +1668,6 @@ class AutoUnpackerApp(QMainWindow):
                 self.log(f"[设置] {label}已变更：{old_path or '未设置'} -> {new_path}")
             line_edit.setText(new_path)
             self.ensure_output_dirs(verbose=True)
-            self.update_space_previews()
             self.apply_value_text_colors()
             if "解压" in label or "解包" in label:
                 self.reset_unpack_button_feedback()
@@ -1909,11 +1759,6 @@ class AutoUnpackerApp(QMainWindow):
         pws = [p.strip() for p in self.pw_text.toPlainText().split('\n') if p.strip()]
         # 未输入密码时保持空列表，让 WinRAR 在遇到加密包时弹出密码输入窗口。
         self.ensure_output_dirs()
-        estimate = self.build_space_estimate("unpack")
-        self.update_unpack_space_preview()
-        if not self.confirm_space_if_needed(estimate):
-            self.set_action_button_feedback(self.btn_start_unpack, "已取消解包任务", "blocked", QIcon(), 2500, "开始解包", self.unpack_start_icon)
-            return
         self.set_task_progress("unpack", 0, "正在准备解包任务")
         self.set_task_progress("pack", 0, "等待任务")
         self.set_task_ui_busy(True, "unpack")
@@ -1947,6 +1792,14 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_start_unpack.setEnabled(True)
         self.set_task_progress("unpack", 100, getattr(self.unpack_worker, "result_message", "解包任务结束"))
         self.apply_worker_result_to_button("unpack", self.unpack_worker)
+        if (
+            getattr(self, "cb_clear_unpack_queue_done", None) is not None
+            and self.cb_clear_unpack_queue_done.isChecked()
+            and getattr(self.unpack_worker, "result_status", "") in {"success", "partial"}
+        ):
+            removed_count = len(self.queue_paths(self.list_widget_unpack, want_dir=False))
+            self.list_widget_unpack.clear_queue()
+            self.log(f"[操作] 解包完成，已自动清空队列，移除 {removed_count} 个项目。")
 
     def start_packing(self):
         if hasattr(self, 'pack_worker') and self.pack_worker.isRunning():
@@ -1967,11 +1820,6 @@ class AutoUnpackerApp(QMainWindow):
             self.set_action_button_feedback(self.btn_start_pack, "请选择素材池", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
             return
         self.ensure_output_dirs()
-        estimate = self.build_space_estimate("pack")
-        self.update_pack_space_preview()
-        if not self.confirm_space_if_needed(estimate):
-            self.set_action_button_feedback(self.btn_start_pack, "已取消伪装任务", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
-            return
         self.set_task_progress("pack", 0, "正在准备伪装任务")
         self.set_task_progress("unpack", 0, "等待任务")
         self.set_task_ui_busy(True, "pack")

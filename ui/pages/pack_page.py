@@ -4,6 +4,7 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
 from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, PACK_DICTIONARY_OPTIONS
 from app.icon_resources import icon_file_path
+from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
 
@@ -55,7 +56,6 @@ def setup_pack_page(window):
     self.pack_layers.addItems(["1层 (标准)", "2层", "3层", "4层"])
     self.pack_layers.setCurrentText("1层 (标准)")
     h_row2.addWidget(self.pack_layers)
-    self.pack_layers.currentTextChanged.connect(lambda *args: self.update_pack_space_preview())
     lp.addLayout(h_row2)
     layout.addWidget(group_params)
 
@@ -90,14 +90,7 @@ def setup_pack_page(window):
     self.list_widget_pack.set_compact_queue_items()
     self.list_widget_pack.setMinimumHeight(78)
     self.list_widget_pack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    self.list_widget_pack.model().rowsInserted.connect(lambda *args: self.update_pack_space_preview())
-    self.list_widget_pack.model().rowsRemoved.connect(lambda *args: self.update_pack_space_preview())
-    self.list_widget_pack.queueChanged.connect(self.update_pack_space_preview)
     lq.addWidget(self.list_widget_pack)
-    self.pack_space_label = QLabel("📊 伪装时空间预估：等待添加文件夹")
-    self.pack_space_label.setWordWrap(True)
-    self.apply_space_label_style(self.pack_space_label, "idle")
-    lq.addWidget(self.pack_space_label)
     self.btn_clear_pack_queue = QPushButton("清空列表")
     self.btn_clear_pack_queue.setFixedHeight(30)
     self.btn_clear_pack_queue.clicked.connect(self.clear_pack_queue)
@@ -112,7 +105,6 @@ def setup_pack_page(window):
     self.out_pack_line = QLineEdit(str(self.default_pack_dir))
     self.out_pack_line.setObjectName("PathLineEdit")
     self.out_pack_line.setReadOnly(True)
-    self.out_pack_line.textChanged.connect(lambda *args: self.update_pack_space_preview())
     self.btn_pack_choose_out = QPushButton("更改目录")
     self.btn_pack_choose_out.clicked.connect(lambda: self.choose_dir(self.out_pack_line, "伪装输出目录"))
     self.btn_pack_open_out = QPushButton("打开目录")
@@ -125,7 +117,7 @@ def setup_pack_page(window):
     out_layout.addLayout(lo)
     layout.addWidget(group_out)
 
-    self.pack_progress_label = QLabel("伪装进度：等待任务")
+    self.pack_progress_label = ElidedLabel("伪装进度：等待任务")
     self.pack_progress_label.setObjectName("TaskProgressLabel")
     self.pack_progress_bar = QProgressBar()
     self.pack_progress_bar.setObjectName("TaskProgressBar")
