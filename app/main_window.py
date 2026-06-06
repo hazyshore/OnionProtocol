@@ -1400,6 +1400,9 @@ class AutoUnpackerApp(QMainWindow):
                     refresh_share_recent = getattr(self, "refresh_share_organize_recent_path_combos", None)
                     if callable(refresh_share_recent):
                         refresh_share_recent()
+                    apply_share_organize_options = getattr(self, "apply_share_organize_options_from_config", None)
+                    if callable(apply_share_organize_options):
+                        apply_share_organize_options()
                 except Exception:
                     pass
                 try:
@@ -1434,6 +1437,9 @@ class AutoUnpackerApp(QMainWindow):
                 refresh_share_recent = getattr(self, "refresh_share_organize_recent_path_combos", None)
                 if callable(refresh_share_recent):
                     refresh_share_recent()
+                apply_share_organize_options = getattr(self, "apply_share_organize_options_from_config", None)
+                if callable(apply_share_organize_options):
+                    apply_share_organize_options()
             except Exception:
                 pass
             try:
@@ -1464,6 +1470,12 @@ class AutoUnpackerApp(QMainWindow):
             return None
         raw_pw = self.pw_text.toPlainText()
         passwords = [p.strip() for p in raw_pw.split('\n') if p.strip()]
+        try:
+            persist_share_organize_options = getattr(self, "persist_share_organize_options_to_koi_paths", None)
+            if callable(persist_share_organize_options):
+                persist_share_organize_options()
+        except Exception:
+            pass
         config = {
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False, 
             "keep_temp": self.cb_keep.isChecked(),

@@ -104,6 +104,7 @@ class ShareMixedOrganizeWorker(QObject):
         rows: list[dict[str, object]],
         output_root: str | Path,
         move_mode: bool,
+        skip_scene_cards: bool = False,
         is_actionable: Callable[[dict[str, object]], tuple[bool, str]],
         unique_destination: Callable[[Path, Path], Path | None],
     ) -> None:
@@ -111,6 +112,7 @@ class ShareMixedOrganizeWorker(QObject):
         self.rows = [dict(row) for row in rows or []]
         self.output_root = Path(output_root)
         self.move_mode = bool(move_mode)
+        self.skip_scene_cards = bool(skip_scene_cards)
         self.is_actionable = is_actionable
         self.unique_destination = unique_destination
         self.cancelled = False
@@ -127,11 +129,18 @@ class ShareMixedOrganizeWorker(QObject):
             "copied": 0,
             "moved": 0,
             "skipped": 0,
+            "skipped_scene_cards": 0,
             "errors": 0,
             "cancelled": False,
         }
         try:
-            actionable = [row for row in self.rows if str(row.get("target_kind") or "") in {"card", "mod"}]
+            finished_statuses = {"已复制", "已移动", "已存在，跳过", "跳过场景卡"}
+            actionable = [
+                row
+                for row in self.rows
+                if str(row.get("target_kind") or "") in {"card", "mod"}
+                and str(row.get("status") or "").strip() not in finished_statuses
+            ]
             total = max(len(actionable), 1)
             processed = 0
             verb = "移动" if self.move_mode else "复制"
@@ -144,6 +153,13 @@ class ShareMixedOrganizeWorker(QObject):
                 source = Path(str(row.get("path") or ""))
                 if processed == 1 or processed % 10 == 0:
                     self.progress.emit(processed - 1, total, f"正在{verb}：{processed}/{len(actionable)}\n{source.name}")
+                if self.skip_scene_cards and str(row.get("file_type") or "").strip().lower() == "scene":
+                    row["status"] = "跳过场景卡"
+                    row["action_label"] = "跳过"
+                    row["target_kind"] = "skip"
+                    result["skipped"] += 1
+                    result["skipped_scene_cards"] += 1
+                    continue
                 ok, reason = self.is_actionable(row)
                 if not ok:
                     row["status"] = reason
