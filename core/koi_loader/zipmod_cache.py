@@ -820,6 +820,75 @@ def load_global_zipmod_scan(
         conn.close()
 
 
+def load_global_zipmod_scan_for_guids(
+    source_key: str,
+    guids: Iterable[str],
+    root: str | Path | None = None,
+    *,
+    cache_path: str | Path | None = None,
+) -> ZipmodScanResult | None:
+    """Load only global-index rows needed to resolve the requested GUIDs."""
+
+    key = str(source_key or "").strip()
+    if not key:
+        return None
+    candidates: set[str] = set()
+    for guid in guids or []:
+        for candidate in guid_lookup_candidates(str(guid or "")):
+            value = str(candidate or "").strip().lower()
+            if value:
+                candidates.add(value)
+    if not candidates:
+        return ZipmodScanResult(root=str(root or ""))
+    conn = _connect(cache_path)
+    try:
+        meta = conn.execute(
+            "SELECT source_root, source_root_key, warnings, duplicates, bad_files, updated_at FROM zipmod_global_sources WHERE source_key=?",
+            (key,),
+        ).fetchone()
+        if not meta:
+            return None
+        source_root, source_root_key, warnings_json, duplicates_json, bad_files_json, updated_at = meta
+        if root is not None and str(root).strip():
+            if _path_key(root) != str(source_root_key):
+                return None
+        scan = ZipmodScanResult(root=str(root or source_root))
+        values = sorted(candidates)
+        for offset in range(0, len(values), 800):
+            chunk = values[offset : offset + 800]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"""
+                SELECT guid, payload
+                FROM zipmod_global_index
+                WHERE source_key=?
+                  AND (guid IN ({placeholders}) OR primary_guid IN ({placeholders}))
+                """,
+                tuple([key, *chunk, *chunk]),
+            ).fetchall()
+            for guid, payload in rows:
+                info = _info_from_payload(str(payload))
+                if info is not None:
+                    scan.index[str(guid)] = info
+        try:
+            scan.duplicates = [ZipmodInfo(**item) for item in json.loads(duplicates_json or "[]")]
+        except Exception:
+            scan.duplicates = []
+        try:
+            scan.bad_files = list(json.loads(bad_files_json or "[]"))
+        except Exception:
+            scan.bad_files = []
+        try:
+            old_warnings = list(json.loads(warnings_json or "[]"))
+        except Exception:
+            old_warnings = []
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(updated_at or 0)))
+        scan.warnings = [f"已使用全局 Zipmod 索引缓存按需查询（{stamp}），未重新遍历目录。", *old_warnings]
+        return scan
+    finally:
+        conn.close()
+
+
 def load_global_zipmod_status(cache_path: str | Path | None = None) -> list[dict[str, object]]:
     conn = _connect(cache_path)
     try:

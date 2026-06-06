@@ -23,11 +23,16 @@ from PySide6.QtWidgets import (
 
 from ui.dialogs import fix_progress_dialog_width
 from ui.floating_scrollbars import FloatingScrollBars
+from ui.queue_widgets import DropListWidget
+from ui.pages.koi_card_manage_context import _game_from_card_marker, _paths_for_game, _selected_game
+from ui.pages.koi_card_manage_dependency_report import dependency_report_to_text
+from ui.pages.koi_card_manage_file_ops import _copy_files_skip_existing, _path_match_key
 
 from core.koi_tools import (
     build_global_zipmod_index,
     clear_zipmod_cache_detail,
     load_global_zipmod_scan,
+    load_global_zipmod_scan_for_guids,
     load_global_zipmod_status,
     load_global_zipmod_preview_rows,
     move_unused_zipmods_to_repository,
@@ -35,11 +40,64 @@ from core.koi_tools import (
     save_zipmod_index,
     scan_zipmods_result_cached,
 )
+from core.koi_loader.dependency_reader import extract_plugin_records_from_card, extract_requirements_from_card
+from core.koi_loader.models import DependencyCheckResult, DependencyResolution, ZipmodScanResult
+from core.koi_loader.zipmod_cache import lookup_zipmod_hit
 
 
 ZIPMOD_PREVIEW_LIMIT = 500
 ZIPMOD_PREVIEW_PATH_ROLE = int(Qt.ItemDataRole.UserRole.value) + 1
 ZIPMOD_PREVIEW_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 2
+_MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
+_MOD_CHECK_CARD_DEP_CACHE_LIMIT = 2048
+
+
+def _mod_check_queue_req_guid(req) -> str:
+    return str(getattr(req, "guid", "") or "").strip()
+
+
+def _mod_check_queue_req_detail(req) -> str:
+    detail: list[str] = []
+    source = str(getattr(req, "source", "") or "").strip()
+    if source:
+        detail.append(f"source={source}")
+    slot = str(getattr(req, "slot", "") or "").strip()
+    if slot:
+        detail.append(f"slot={slot}")
+    local_slot = str(getattr(req, "local_slot", "") or "").strip()
+    if local_slot:
+        detail.append(f"local_slot={local_slot}")
+    category = str(getattr(req, "category", "") or "").strip()
+    if category:
+        detail.append(f"category={category}")
+    property_name = str(getattr(req, "property_name", "") or "").strip()
+    if property_name:
+        detail.append(f"property={property_name}")
+    ext_id = str(getattr(req, "ext_id", "") or "").strip()
+    if ext_id:
+        detail.append(f"ext_id={ext_id}")
+    return " | ".join(detail)
+
+
+def _append_mod_check_queue_guid_section(lines: list[str], title: str, requirements: list, report=None) -> None:
+    if not requirements:
+        return
+    lines.append(f"  {title}：")
+    for req in requirements:
+        guid = _mod_check_queue_req_guid(req) or "(empty guid)"
+        parts = [f"    - {guid}"]
+        detail = _mod_check_queue_req_detail(req)
+        if detail:
+            parts.append(detail)
+        resolution = report.resolution_for(guid) if report is not None and hasattr(report, "resolution_for") else None
+        if resolution is not None and getattr(resolution, "status", "") == "available":
+            mod_name = str(getattr(resolution, "mod_name", "") or "").strip()
+            relative_path = str(getattr(resolution, "relative_path", "") or "").strip()
+            if mod_name:
+                parts.append(f"mod={mod_name}")
+            if relative_path:
+                parts.append(f"path={relative_path}")
+        lines.append(" | ".join(parts))
 
 
 def _zipmod_progress_file_name(path: str) -> str:
@@ -90,6 +148,408 @@ def _zipmod_author_progress_text(current: int, total: int, message: str) -> str:
     except Exception:
         name = path
     return f"{source}\n{count}\n{name or '准备中...'}"
+
+
+def mod_check_queue_paths(self) -> list[str]:
+    queue = getattr(self, "koi_zipmod_mod_check_queue", None)
+    if queue is None:
+        return []
+    paths: list[str] = []
+    for index in range(queue.count()):
+        item = queue.item(index)
+        if item is None:
+            continue
+        value = item.data(Qt.ItemDataRole.UserRole)
+        if value == getattr(queue, "PLACEHOLDER_MARK", "__queue_placeholder__"):
+            continue
+        text = str(value or "").strip()
+        if text:
+            paths.append(text)
+    return paths
+
+
+def _mod_check_queue_metadata_keys(path: str | Path) -> list[str]:
+    text = str(path or "")
+    keys = [text, text.lower()]
+    try:
+        p = Path(text)
+        keys.extend([str(p), str(p).lower(), p.name])
+    except Exception:
+        pass
+    out: list[str] = []
+    seen: set[str] = set()
+    for key in keys:
+        value = str(key or "").strip()
+        if value and value not in seen:
+            seen.add(value)
+            out.append(value)
+    return out
+
+
+def _remember_mod_check_queue_metadata(self, path: str | Path, metadata: dict[str, object] | None) -> None:
+    if not hasattr(self, "koi_zipmod_mod_check_queue_metadata"):
+        self.koi_zipmod_mod_check_queue_metadata = {}
+    clean = {
+        "game": str((metadata or {}).get("game", "") or "").strip().lower(),
+        "file_type": str((metadata or {}).get("file_type", "") or "").strip().lower(),
+    }
+    for key in _mod_check_queue_metadata_keys(path):
+        self.koi_zipmod_mod_check_queue_metadata[key] = clean
+
+
+def _mod_check_queue_metadata_for_path(self, path: str | Path) -> dict[str, str]:
+    metadata = getattr(self, "koi_zipmod_mod_check_queue_metadata", {}) or {}
+    for key in _mod_check_queue_metadata_keys(path):
+        value = metadata.get(key)
+        if isinstance(value, dict):
+            return {
+                "game": str(value.get("game", "") or "").strip().lower(),
+                "file_type": str(value.get("file_type", "") or "").strip().lower(),
+            }
+    return {}
+
+
+def _mod_check_queue_card_is_valid(path: str | Path) -> tuple[bool, str]:
+    p = Path(str(path or ""))
+    if not p.is_file():
+        return False, "文件不存在"
+    if p.suffix.lower() != ".png":
+        return False, "只支持 PNG 卡片"
+    return True, ""
+
+
+def add_cards_to_mod_check_queue(
+    self,
+    paths,
+    source_label: str = "外部",
+    card_metadata: dict[str, dict[str, object]] | None = None,
+) -> tuple[list[str], list[str]]:
+    queue = getattr(self, "koi_zipmod_mod_check_queue", None)
+    if queue is None:
+        return [], ["Mod 检查队列尚未初始化"]
+
+    accepted: list[str] = []
+    rejected: list[str] = []
+    added: list[str] = []
+    already: list[str] = []
+    existing = {_path_match_key(path) for path in mod_check_queue_paths(self)}
+    seen_input: set[str] = set()
+
+    for raw in paths or []:
+        if not raw:
+            continue
+        path = str(Path(str(raw)))
+        key = _path_match_key(path)
+        if not key or key in seen_input:
+            continue
+        seen_input.add(key)
+        ok, reason = _mod_check_queue_card_is_valid(path)
+        if not ok:
+            rejected.append(f"{Path(path).name}: {reason}")
+            continue
+        metadata = {}
+        if card_metadata:
+            metadata = card_metadata.get(path) or card_metadata.get(path.lower()) or card_metadata.get(Path(path).name) or {}
+        _remember_mod_check_queue_metadata(self, path, metadata)
+        if key in existing:
+            accepted.append(path)
+            already.append(path)
+            continue
+        if queue.add_queue_path(path):
+            accepted.append(path)
+            added.append(path)
+            existing.add(key)
+        else:
+            accepted.append(path)
+            already.append(path)
+            existing.add(key)
+
+    queue.ensure_placeholder()
+    update_mod_check_queue_status(self)
+
+    if accepted or rejected:
+        lines = [f"来自{source_label}的卡片已发送到 Mod 检查队列："]
+        lines.append(f"新增：{len(added)} 张 | 已在队列：{len(already)} 张 | 未加入：{len(rejected)} 项")
+        if added:
+            lines.extend(["", "新增卡片："])
+            lines.extend(f"- {Path(path).name}" for path in added[:40])
+        if already:
+            lines.extend(["", "已在队列："])
+            lines.extend(f"- {Path(path).name}" for path in already[:20])
+        if rejected:
+            lines.extend(["", "未加入："])
+            lines.extend(f"- {item}" for item in rejected[:20])
+        output = getattr(self, "koi_zipmod_result", None)
+        if output is not None:
+            output.setPlainText("\n".join(lines))
+        logger = getattr(self, "log", None)
+        if callable(logger):
+            logger("\n".join(lines))
+    return accepted, rejected
+
+
+def update_mod_check_queue_status(self) -> None:
+    paths = mod_check_queue_paths(self)
+    label = getattr(self, "koi_zipmod_mod_check_queue_status", None)
+    if label is not None:
+        label.setText(f"队列：{len(paths)} 张卡片")
+    busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
+    has_items = bool(paths)
+    has_global_index = _global_zipmod_index_available(self)
+    reports = getattr(self, "koi_zipmod_mod_check_reports", {}) or {}
+    current_keys = {_path_match_key(path) for path in paths}
+    has_current_reports = bool(current_keys) and all(key in reports for key in current_keys)
+
+    check_button = getattr(self, "koi_zipmod_mod_check_button", None)
+    if check_button is not None:
+        check_enabled = (not busy) and has_items and has_global_index
+        check_button.setEnabled(check_enabled)
+        if busy:
+            check_button.setToolTip("当前 Mod 仓库任务执行中")
+        elif not has_items:
+            check_button.setToolTip("请先把卡片加入队列")
+        elif not has_global_index:
+            check_button.setToolTip("请先建立全局索引")
+        else:
+            check_button.setToolTip("")
+
+    copy_button = getattr(self, "koi_zipmod_mod_copy_button", None)
+    if copy_button is not None:
+        copy_enabled = (not busy) and has_items and has_current_reports
+        copy_button.setEnabled(copy_enabled)
+        if busy:
+            copy_button.setToolTip("当前 Mod 仓库任务执行中")
+        elif not has_items:
+            copy_button.setToolTip("请先把卡片加入队列")
+        elif not has_current_reports:
+            copy_button.setToolTip("请先检查当前队列")
+        else:
+            copy_button.setToolTip("")
+
+    clear_button = getattr(self, "koi_zipmod_mod_queue_clear_button", None)
+    if clear_button is not None:
+        clear_button.setEnabled((not busy) and has_items)
+
+
+def clear_mod_check_queue(self) -> None:
+    queue = getattr(self, "koi_zipmod_mod_check_queue", None)
+    if queue is not None:
+        queue.clear_queue()
+    if hasattr(self, "koi_zipmod_mod_check_queue_metadata"):
+        self.koi_zipmod_mod_check_queue_metadata.clear()
+    if hasattr(self, "koi_zipmod_mod_check_reports"):
+        self.koi_zipmod_mod_check_reports.clear()
+    update_mod_check_queue_status(self)
+    output = getattr(self, "koi_zipmod_result", None)
+    if output is not None:
+        output.setPlainText("Mod 检查队列已清空。")
+
+
+def _queue_card_game(self, path: str | Path) -> str:
+    metadata = _mod_check_queue_metadata_for_path(self, path)
+    game = str(metadata.get("game", "") or "").strip().lower()
+    if game in {"kk", "kks"}:
+        return game
+    game = _game_from_card_marker(path)
+    if game in {"kk", "kks"}:
+        return game
+    return _selected_game(self, path=str(path))
+
+
+def check_mod_check_queue(self) -> None:
+    paths = [path for path in mod_check_queue_paths(self) if Path(path).is_file()]
+    if not paths:
+        QMessageBox.information(self, "提示", "请先把卡片加入 Mod 检查队列。")
+        return
+    if not _global_zipmod_index_available(self):
+        update_mod_check_queue_status(self)
+        QMessageBox.information(self, "提示", "请先建立全局索引，再检查 Mod 队列。")
+        return
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "当前 Mod 仓库还有任务正在执行，请稍后再检查队列。")
+        return
+
+    jobs: list[dict[str, str]] = []
+    for path in paths:
+        game = _queue_card_game(self, path)
+        mods, repo = _paths_for_game(self, game)
+        jobs.append({
+            "path": str(path),
+            "game": str(game or "kk").strip().lower() or "kk",
+            "mods": str(mods or ""),
+            "repo": str(repo or ""),
+        })
+
+    progress = QProgressDialog("准备检查 Mod 缺失...", "取消", 0, len(jobs), self)
+    progress.setWindowTitle("Mod 检查队列")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+    fix_progress_dialog_width(progress)
+    progress.show()
+
+    thread = QThread(self)
+    worker = _ZipmodModCheckQueueWorker(jobs)
+    worker.moveToThread(thread)
+    bridge = _ZipmodModCheckQueueUiBridge(self, progress, thread)
+    progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
+    thread.started.connect(worker.run)
+    worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
+    worker.finished.connect(bridge.on_finished, Qt.ConnectionType.QueuedConnection)
+    worker.failed.connect(bridge.on_failed, Qt.ConnectionType.QueuedConnection)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(bridge.on_thread_finished, Qt.ConnectionType.QueuedConnection)
+    self.koi_zipmod_mod_check_thread = thread
+    self.koi_zipmod_mod_check_worker = worker
+    self.koi_zipmod_mod_check_bridge = bridge
+    self.koi_zipmod_mod_check_progress = progress
+    _set_zipmod_repository_busy(self, True, "正在检查 Mod 队列，请稍候...")
+    thread.start()
+
+
+def _cleanup_mod_check_queue_thread(self, thread: QThread) -> None:
+    if getattr(self, "koi_zipmod_mod_check_thread", None) is thread:
+        self.koi_zipmod_mod_check_thread = None
+        self.koi_zipmod_mod_check_worker = None
+        self.koi_zipmod_mod_check_bridge = None
+        self.koi_zipmod_mod_check_progress = None
+
+
+def _apply_mod_check_queue_result(self, payload) -> None:
+    data = dict(payload or {}) if isinstance(payload, dict) else {}
+    reports = dict(data.get("reports") or {})
+    errors = list(data.get("errors") or [])
+    processed = int(data.get("processed") or len(reports))
+    total = int(data.get("total") or processed)
+    cancelled = bool(data.get("cancelled"))
+    total_required = int(data.get("total_required") or 0)
+    total_missing = int(data.get("total_missing") or 0)
+    total_available = int(data.get("total_available") or 0)
+    total_not_found = int(data.get("total_not_found") or 0)
+    lines = list(data.get("lines") or ["Mod 检查队列报告", ""])
+    self.koi_zipmod_mod_check_reports = reports
+    summary = [
+        f"已检查 {processed} / {total} 张卡片。" if not cancelled else f"已取消，已检查 {processed} / {total} 张卡片。",
+        f"所需 {total_required}，缺失 {total_missing}，仓库可补 {total_available}，仓库未找到 {total_not_found}。",
+    ]
+    if errors:
+        summary.append(f"失败 {len(errors)} 项：")
+        summary.extend(f"- {line}" for line in errors[:12])
+    output = getattr(self, "koi_zipmod_result", None)
+    if output is not None:
+        output.setPlainText("\n".join([*summary, "", *lines]))
+    logger = getattr(self, "log", None)
+    if callable(logger):
+        for text in list(data.get("report_logs") or []):
+            logger(str(text))
+    QMessageBox.information(self, "完成" if not cancelled else "已取消", "\n".join(summary[:4]))
+    update_mod_check_queue_status(self)
+
+
+def _available_mod_paths_from_queue_report(report) -> list[Path]:
+    paths: list[Path] = []
+    seen: set[str] = set()
+    if report is None:
+        return paths
+    for req in getattr(report, "available", []) or []:
+        resolution = report.resolution_for(getattr(req, "guid", "")) if hasattr(report, "resolution_for") else None
+        raw = str(getattr(resolution, "path", "") or "") if resolution is not None else ""
+        if not raw:
+            continue
+        path = Path(raw)
+        key = _path_match_key(path)
+        if path.is_file() and key not in seen:
+            seen.add(key)
+            paths.append(path)
+    return paths
+
+
+def copy_available_mods_from_mod_check_queue(self) -> None:
+    paths = mod_check_queue_paths(self)
+    reports = getattr(self, "koi_zipmod_mod_check_reports", {}) or {}
+    if not paths:
+        QMessageBox.information(self, "提示", "请先把卡片加入 Mod 检查队列。")
+        return
+    if not reports:
+        QMessageBox.information(self, "提示", "请先执行“检查队列”，再复制可补 Mod。")
+        return
+    current_keys = {_path_match_key(path) for path in paths}
+    if not current_keys or not all(key in reports for key in current_keys):
+        update_mod_check_queue_status(self)
+        QMessageBox.information(self, "提示", "请先检查当前队列，再复制可补 Mod。")
+        return
+
+    groups: dict[str, dict] = {}
+    skipped: list[str] = []
+    warnings: list[str] = []
+    for path in paths:
+        report = reports.get(_path_match_key(path))
+        available_paths = _available_mod_paths_from_queue_report(report)
+        if not available_paths:
+            skipped.append(f"{Path(path).name}: 没有可补 Mod")
+            continue
+        game = str(getattr(report, "game", "") or _queue_card_game(self, path)).strip().lower()
+        mods, _repo = _paths_for_game(self, game)
+        target = Path(mods) if mods else Path(path).parent
+        label = f"{game.upper()} 游戏 Mods" if mods else "卡片所在文件夹"
+        if not mods:
+            warnings.append(f"{Path(path).name}: 未设置 {game.upper()} Mods，改为复制到卡片所在文件夹")
+        group_key = _path_match_key(target)
+        group = groups.setdefault(group_key, {"target": target, "label": label, "sources": [], "source_keys": set()})
+        for src in available_paths:
+            src_key = _path_match_key(src)
+            if src_key and src_key not in group["source_keys"]:
+                group["source_keys"].add(src_key)
+                group["sources"].append(src)
+
+    if not groups:
+        message = "队列里没有可复制的仓库可补 Mod。"
+        if skipped:
+            message += "\n\n" + "\n".join(skipped[:12])
+        QMessageBox.information(self, "提示", message)
+        return
+
+    lines = ["将复制队列卡片的仓库可补 Mod：", ""]
+    total_sources = 0
+    for group in groups.values():
+        total_sources += len(group["sources"])
+        lines.append(f"- {group['label']}: {len(group['sources'])} 个 -> {group['target']}")
+    if warnings:
+        lines.extend(["", "提示：", *[f"- {line}" for line in warnings[:8]]])
+    if skipped:
+        lines.extend(["", f"无可补 / 跳过：{len(skipped)} 项", *[f"- {line}" for line in skipped[:8]]])
+    lines.extend(["", f"待复制 Mod：{total_sources} 个", "同名文件已存在时会跳过，不覆盖。", "", "是否继续？"])
+    if QMessageBox.question(
+        self,
+        "确认复制可补 Mod",
+        "\n".join(lines),
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    ) != QMessageBox.StandardButton.Yes:
+        return
+
+    copied = 0
+    skipped_existing = 0
+    errors: list[str] = []
+    result_lines = ["复制可补 Mod 完成", ""]
+    for group in groups.values():
+        group_copied, group_skipped, group_errors = _copy_files_skip_existing(group["sources"], group["target"])
+        copied += group_copied
+        skipped_existing += len(group_skipped)
+        errors.extend(group_errors)
+        result_lines.append(f"- {group['label']}: 复制 {group_copied}，同名跳过 {len(group_skipped)} -> {group['target']}")
+    if skipped:
+        result_lines.extend(["", "无可补 / 跳过：", *[f"- {line}" for line in skipped[:12]]])
+    if errors:
+        result_lines.extend(["", "异常：", *[f"- {line}" for line in errors[:12]]])
+    output = getattr(self, "koi_zipmod_result", None)
+    if output is not None:
+        output.setPlainText("\n".join(result_lines))
+    logger = getattr(self, "log", None)
+    if callable(logger):
+        logger("\n".join(result_lines))
+    QMessageBox.information(self, "完成", f"已复制 {copied} 个 Mod，同名跳过 {skipped_existing} 个。")
 
 
 def _zipmod_bad_reason(item: object) -> str:
@@ -217,6 +677,266 @@ class _ZipmodUnusedMoveWorker(QObject):
                     progress_callback=callback,
                 )
             )
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class _ZipmodModCheckQueueWorker(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, jobs: list[dict[str, str]]):
+        super().__init__()
+        self.jobs = list(jobs or [])
+        self.cancelled = False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    def _card_signature(self, path: str) -> str:
+        try:
+            stat = Path(path).stat()
+            return f"{Path(path).resolve(strict=False)}|{int(stat.st_size)}|{int(stat.st_mtime_ns)}"
+        except Exception:
+            return str(path or "")
+
+    def _requirements_for_card(self, path: str) -> tuple[list, list]:
+        signature = self._card_signature(path)
+        cached = _MOD_CHECK_CARD_DEP_CACHE.get(signature)
+        if isinstance(cached, dict):
+            return list(cached.get("required") or []), list(cached.get("plugin_records") or [])
+        required = list(extract_requirements_from_card(Path(path)))
+        plugin_records = list(extract_plugin_records_from_card(Path(path)))
+        if len(_MOD_CHECK_CARD_DEP_CACHE) >= _MOD_CHECK_CARD_DEP_CACHE_LIMIT:
+            try:
+                for key in list(_MOD_CHECK_CARD_DEP_CACHE.keys())[: max(1, _MOD_CHECK_CARD_DEP_CACHE_LIMIT // 4)]:
+                    _MOD_CHECK_CARD_DEP_CACHE.pop(key, None)
+            except Exception:
+                _MOD_CHECK_CARD_DEP_CACHE.clear()
+        _MOD_CHECK_CARD_DEP_CACHE[signature] = {
+            "required": list(required),
+            "plugin_records": list(plugin_records),
+        }
+        return required, plugin_records
+
+    def _scan_for_guids(self, root: str, source_key: str, guids: set[str], cache: dict[tuple[str, str], object]):
+        raw = str(root or "").strip()
+        if not raw:
+            return None
+        if not guids:
+            return ZipmodScanResult(root=raw)
+        path = Path(raw)
+        cache_key = (str(source_key or ""), str(path.resolve(strict=False)).replace("\\", "/").rstrip("/").lower())
+        if cache_key in cache:
+            return cache[cache_key]
+        scan = None
+        if path.is_dir() and source_key and guids:
+            scan = load_global_zipmod_scan_for_guids(source_key, guids, path)
+        if scan is None:
+            scan = scan_zipmods_result_cached(path)
+            if path.is_dir() and source_key:
+                scan.warnings.append("未找到匹配的全局 Zipmod 索引，已回退为实时目录扫描。")
+        cache[cache_key] = scan
+        return scan
+
+    def _build_report(
+        self,
+        *,
+        path: str,
+        game: str,
+        mods: str,
+        repo: str,
+        required: list,
+        plugin_records: list,
+        game_scan,
+        repo_scan,
+    ):
+        if game_scan is None:
+            game_scan = ZipmodScanResult(root=str(mods or ""))
+        repo_index = repo_scan.index if repo_scan else {}
+        installed = []
+        missing = []
+        available = []
+        not_found = []
+        resolutions: dict[str, DependencyResolution] = {}
+        for req in required:
+            req_key = str(getattr(req, "guid", "") or "").strip().lower()
+            game_hit = lookup_zipmod_hit(game_scan.index, req_key)
+            if game_hit is not None:
+                installed.append(req)
+                info = game_hit.info
+                resolutions[req_key] = DependencyResolution(
+                    guid=req_key,
+                    status="installed",
+                    source="game",
+                    matched_guid=game_hit.matched_guid,
+                    primary_guid=game_hit.primary_guid,
+                    match_method=game_hit.match_method,
+                    mod_name=info.name or info.file_name or game_hit.primary_guid,
+                    relative_path=info.relative_path or "",
+                    path=info.path or "",
+                )
+                continue
+            missing.append(req)
+            repo_hit = lookup_zipmod_hit(repo_index, req_key)
+            if repo_hit is not None:
+                available.append(req)
+                info = repo_hit.info
+                resolutions[req_key] = DependencyResolution(
+                    guid=req_key,
+                    status="available",
+                    source="repository",
+                    matched_guid=repo_hit.matched_guid,
+                    primary_guid=repo_hit.primary_guid,
+                    match_method=repo_hit.match_method,
+                    mod_name=info.name or info.file_name or repo_hit.primary_guid,
+                    relative_path=info.relative_path or "",
+                    path=info.path or "",
+                )
+            else:
+                not_found.append(req)
+                resolutions[req_key] = DependencyResolution(guid=req_key, status="not_found", source="none")
+        warnings: list[str] = []
+        if plugin_records:
+            warnings.append(f"检测到 PluginListTool/BepInEx 插件记录 {len(plugin_records)} 项，已从 zipmod 缺失统计中排除。")
+        if not required:
+            if plugin_records:
+                warnings.append("未检测到可用于 zipmod 检查的 UAR/ModID 依赖，本次只发现插件列表记录。")
+            else:
+                warnings.append("未提取到 Mod GUID。")
+        if not str(mods or "").strip():
+            warnings.append("未设置游戏 Mods 目录，无法判断该游戏已安装 Mod。")
+        if not str(repo or "").strip():
+            warnings.append("未设置 Mod 仓库目录，只能判断游戏 Mods 是否已安装。")
+        for item in getattr(game_scan, "warnings", []) or []:
+            warnings.append(f"游戏 Mods：{item}")
+        if repo_scan:
+            for item in getattr(repo_scan, "warnings", []) or []:
+                warnings.append(f"Mod 仓库：{item}")
+        return DependencyCheckResult(
+            card_path=str(path),
+            game=game,
+            game_mods_path=str(mods or ""),
+            repository_path=str(repo or ""),
+            required=list(required),
+            installed=installed,
+            missing=missing,
+            available=available,
+            not_found=not_found,
+            game_duplicates=getattr(game_scan, "duplicates", []),
+            repo_duplicates=getattr(repo_scan, "duplicates", []) if repo_scan else [],
+            game_bad_files=getattr(game_scan, "bad_files", []),
+            repo_bad_files=getattr(repo_scan, "bad_files", []) if repo_scan else [],
+            repo_index=repo_index,
+            game_index=getattr(game_scan, "index", {}),
+            warnings=warnings,
+            resolutions=resolutions,
+        )
+
+    @Slot()
+    def run(self):
+        total = len(self.jobs)
+        scan_cache: dict[tuple[str, str], object] = {}
+        reports: dict[str, object] = {}
+        report_logs: list[str] = []
+        errors: list[str] = []
+        total_required = total_missing = total_available = total_not_found = 0
+        lines = ["Mod 检查队列报告", ""]
+        processed = 0
+        try:
+            prepared_jobs: list[dict[str, object]] = []
+            source_guids: dict[tuple[str, str], set[str]] = {}
+            for index, job in enumerate(self.jobs, 1):
+                if self.cancelled:
+                    break
+                path = str(job.get("path", "") or "")
+                game = str(job.get("game", "") or "kk").strip().lower() or "kk"
+                mods = str(job.get("mods", "") or "")
+                repo = str(job.get("repo", "") or "")
+                try:
+                    self.progress.emit(index - 1, total, f"正在解析卡片依赖：{index}/{total}\n{Path(path).name}")
+                    required, plugin_records = self._requirements_for_card(path)
+                except Exception as exc:
+                    errors.append(f"{Path(path).name}: {exc}")
+                    continue
+                guid_set = {str(getattr(req, "guid", "") or "").strip().lower() for req in required if str(getattr(req, "guid", "") or "").strip()}
+                prepared = {
+                    "path": path,
+                    "game": game,
+                    "mods": mods,
+                    "repo": repo,
+                    "required": required,
+                    "plugin_records": plugin_records,
+                    "guids": guid_set,
+                }
+                prepared_jobs.append(prepared)
+                if mods:
+                    source_guids.setdefault((f"{game}_mods", mods), set()).update(guid_set)
+                if repo:
+                    source_guids.setdefault(("mod_repository", repo), set()).update(guid_set)
+
+            if not self.cancelled:
+                total_sources = max(len(source_guids), 1)
+                for source_index, ((source_key, root), guids) in enumerate(source_guids.items(), 1):
+                    if self.cancelled:
+                        break
+                    label = "Mod 仓库" if source_key == "mod_repository" else source_key
+                    self.progress.emit(source_index - 1, total_sources, f"正在按需查询索引缓存：{source_index}/{total_sources}\n{label}")
+                    self._scan_for_guids(root, source_key, guids, scan_cache)
+
+            for index, job in enumerate(prepared_jobs, 1):
+                if self.cancelled:
+                    break
+                path = str(job.get("path", "") or "")
+                game = str(job.get("game", "") or "kk")
+                mods = str(job.get("mods", "") or "")
+                repo = str(job.get("repo", "") or "")
+                self.progress.emit(index - 1, total, f"正在检查：{index}/{total}\n{Path(path).name}")
+                game_scan = scan_cache.get((f"{game}_mods", str(Path(mods).resolve(strict=False)).replace("\\", "/").rstrip("/").lower())) if mods else None
+                repo_scan = scan_cache.get(("mod_repository", str(Path(repo).resolve(strict=False)).replace("\\", "/").rstrip("/").lower())) if repo else None
+                report = self._build_report(
+                    path=path,
+                    game=game,
+                    mods=mods,
+                    repo=repo,
+                    required=list(job.get("required") or []),
+                    plugin_records=list(job.get("plugin_records") or []),
+                    game_scan=game_scan,
+                    repo_scan=repo_scan,
+                )
+                key = _path_match_key(path)
+                reports[key] = report
+                report_logs.append(dependency_report_to_text(report))
+                total_required += len(report.required)
+                total_missing += len(report.missing)
+                total_available += len(report.available)
+                total_not_found += len(report.not_found)
+                lines.append(f"[{game.upper()}] {Path(path).name}")
+                lines.append(
+                    f"  所需 {len(report.required)} | 缺失 {len(report.missing)} | "
+                    f"仓库可补 {len(report.available)} | 未找到 {len(report.not_found)}"
+                )
+                _append_mod_check_queue_guid_section(lines, "仓库可补 GUID", list(report.available), report)
+                _append_mod_check_queue_guid_section(lines, "未找到 GUID", list(report.not_found), report)
+                if getattr(report, "warnings", None):
+                    lines.extend(f"  - {warning}" for warning in list(report.warnings)[:5])
+                lines.append("")
+                processed += 1
+                self.progress.emit(index, total, f"已检查：{index}/{total}\n{Path(path).name}")
+            self.finished.emit({
+                "reports": reports,
+                "report_logs": report_logs,
+                "errors": errors,
+                "processed": processed,
+                "total": total,
+                "cancelled": bool(self.cancelled),
+                "total_required": total_required,
+                "total_missing": total_missing,
+                "total_available": total_available,
+                "total_not_found": total_not_found,
+                "lines": lines,
+            })
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -423,6 +1143,59 @@ class _ZipmodUnusedMoveUiBridge(QObject):
             self.thread.quit()
 
 
+class _ZipmodModCheckQueueUiBridge(QObject):
+    def __init__(self, page, progress: QProgressDialog, thread: QThread):
+        super().__init__(page)
+        self.page = page
+        self.progress = progress
+        self.thread = thread
+        self.pending_result = None
+        self.pending_error = ""
+
+    @Slot(int, int, str)
+    def on_progress(self, current: int, total: int, message: str):
+        total = max(int(total or 0), 1)
+        current = min(max(int(current or 0), 0), total)
+        self.progress.setRange(0, total)
+        self.progress.setValue(current)
+        self.progress.setLabelText(str(message or "正在检查 Mod 缺失..."))
+
+    @Slot(object)
+    def on_finished(self, payload):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            self.pending_result = payload
+        finally:
+            self.thread.quit()
+
+    @Slot(str)
+    def on_failed(self, error: str):
+        try:
+            self.progress.close()
+            _set_zipmod_repository_busy(self.page, False)
+            self.pending_error = str(error or "Mod 检查队列执行失败。")
+        finally:
+            self.thread.quit()
+
+    @Slot()
+    def on_thread_finished(self):
+        page = self.page
+        result = self.pending_result
+        error = self.pending_error
+        thread = self.thread
+        _cleanup_mod_check_queue_thread(page, thread)
+        try:
+            thread.deleteLater()
+        except RuntimeError:
+            pass
+        if error:
+            QTimer.singleShot(0, lambda target=page, message=error: QMessageBox.warning(target, "检查失败", message))
+        elif result is not None:
+            QTimer.singleShot(0, lambda target=page, payload=result: _apply_mod_check_queue_result(target, payload))
+        self.deleteLater()
+
+
 class _ZipmodPreviewQueryUiBridge(QObject):
     """Apply async preview-query results only when they are still current."""
 
@@ -484,6 +1257,60 @@ def setup_koi_zipmod_page(window):
     row.addStretch(1)
     actions_layout.addLayout(row)
     layout.addWidget(group_actions)
+
+    group_mod_queue, mod_queue_layout = self.create_card("", "KoiShareQueuePanel")
+    _apply_zipmod_card_layout(mod_queue_layout)
+    group_mod_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    queue_header = QHBoxLayout()
+    queue_header.setContentsMargins(0, 0, 0, 0)
+    queue_header.setSpacing(8)
+    queue_title = QLabel("Mod 检查队列")
+    queue_title.setObjectName("CardTitle")
+    queue_header.addWidget(queue_title)
+    self.koi_zipmod_mod_check_queue_status = QLabel("队列：0 张卡片")
+    self.koi_zipmod_mod_check_queue_status.setObjectName("QueueCountBadge")
+    self.koi_zipmod_mod_check_queue_status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    queue_header.addWidget(self.koi_zipmod_mod_check_queue_status)
+    queue_header.addStretch(1)
+    self.koi_zipmod_mod_check_button = QPushButton("检查队列")
+    self.koi_zipmod_mod_check_button.clicked.connect(lambda: check_mod_check_queue(self))
+    self.koi_zipmod_mod_copy_button = QPushButton("复制可补 Mod")
+    self.koi_zipmod_mod_copy_button.clicked.connect(lambda: copy_available_mods_from_mod_check_queue(self))
+    self.koi_zipmod_mod_queue_clear_button = QPushButton("清空队列")
+    self.koi_zipmod_mod_queue_clear_button.clicked.connect(lambda: clear_mod_check_queue(self))
+    for button in (self.koi_zipmod_mod_check_button, self.koi_zipmod_mod_copy_button, self.koi_zipmod_mod_queue_clear_button):
+        button.setFixedHeight(30)
+        queue_header.addWidget(button)
+    mod_queue_layout.addLayout(queue_header)
+    self.koi_zipmod_mod_check_queue = DropListWidget(
+        self,
+        placeholder_text="",
+    )
+    self.koi_zipmod_mod_check_queue.set_compact_queue_items()
+    self.koi_zipmod_mod_check_queue.setMinimumHeight(110)
+    self.koi_zipmod_mod_check_queue.set_folder_drop_scan(
+        True,
+        recursive=True,
+        file_filter=lambda path: Path(path).suffix.lower() == ".png",
+    )
+    self.koi_zipmod_mod_check_queue.queueChanged.connect(lambda: update_mod_check_queue_status(self))
+    self.koi_zipmod_mod_check_queue.folderScanFinished.connect(
+        lambda added, scanned, folder: self.log(f"[Mod 检查队列] 已扫描拖入文件夹：识别 {scanned} 张 PNG，新增 {added} 张。")
+    )
+    self.koi_zipmod_mod_check_queue_metadata = {}
+    self.koi_zipmod_mod_check_reports = {}
+    self.koi_zipmod_mod_check_thread = None
+    self.koi_zipmod_mod_check_worker = None
+    self.koi_zipmod_mod_check_bridge = None
+    self.koi_zipmod_mod_check_progress = None
+    mod_queue_layout.addWidget(self.koi_zipmod_mod_check_queue)
+    self.koi_zipmod_busy_controls.extend([
+        self.koi_zipmod_mod_check_button,
+        self.koi_zipmod_mod_copy_button,
+        self.koi_zipmod_mod_queue_clear_button,
+    ])
+    update_mod_check_queue_status(self)
+    layout.addWidget(group_mod_queue)
 
     group_preview, preview_layout = self.create_card("", "KoiShareQueuePanel")
     _apply_zipmod_card_layout(preview_layout)
@@ -565,6 +1392,7 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_preview_query_jobs = []
     _invalidate_zipmod_status_cache(self)
     _update_zipmod_author_organize_button_state(self)
+    update_mod_check_queue_status(self)
     layout.addWidget(group_preview)
 
     group_result, result_layout = self.create_card("扫描结果", "KoiShareQueuePanel")
@@ -759,6 +1587,7 @@ def _set_zipmod_repository_busy(self, busy: bool, message: str = ""):
             label.setText("暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。")
     _update_zipmod_author_organize_button_state(self)
     _update_zipmod_reveal_button_state(self)
+    update_mod_check_queue_status(self)
 
 
 
@@ -1391,6 +2220,7 @@ def _handle_zipmod_preview_query_failed(self, request_id: int, needle: str, erro
 
 def render_global_zipmod_index_result(self, result):
     _set_zipmod_status_cache(self, _status_rows_from_global_index_result(result))
+    update_mod_check_queue_status(self)
     unique_count = int(getattr(result, "unique_guid_count", 0) or getattr(result, "unique_guids", 0) or 0)
     bad_rows = []
     duplicate_rows = []
@@ -1739,6 +2569,7 @@ def clear_zipmod_cache_ui(self):
         if hasattr(self, "koi_zipmod_result"):
             self.koi_zipmod_result.clear()
         _update_zipmod_author_organize_button_state(self)
+        update_mod_check_queue_status(self)
         QMessageBox.information(
             self,
             "完成",
