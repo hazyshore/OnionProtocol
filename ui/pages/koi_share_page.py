@@ -2422,13 +2422,19 @@ def _share_import_base(self, package: str | Path) -> dict:
             "rel": rel,
             "rel_parts": rel_parts,
         })
+    detected_cards = [
+        record["card"]
+        for record in card_records
+        if isinstance(record.get("card"), Path)
+    ]
 
     cache = {
         "key": key,
         "package": str(package),
         "root": root,
         "temp_holder": temp_holder,
-        "cards": cards,
+        "candidate_cards": cards,
+        "cards": detected_cards,
         "mods": mods,
         "share_info": share_info,
         "card_records": card_records,

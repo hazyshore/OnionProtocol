@@ -14,6 +14,10 @@ def _share_import_extract_package(package_path: str | Path) -> tuple[Path, tempf
     temp = tempfile.TemporaryDirectory(prefix="onion_share_import_")
     root = Path(temp.name)
     with zipfile.ZipFile(package, "r") as zf:
+        encrypted = [item.filename for item in zf.infolist() if item.flag_bits & 0x1]
+        if encrypted:
+            temp.cleanup()
+            raise RuntimeError("暂不支持预览加密 zip，请先解密后再导入。")
         zf.extractall(root)
     return root, temp
 
@@ -26,7 +30,7 @@ def _share_import_collect_files(root: Path) -> tuple[list[Path], list[Path]]:
             continue
         rel_parts = [part.lower() for part in path.relative_to(root).parts]
         suffix = path.suffix.lower()
-        if suffix == ".png" and ("card" in rel_parts or "cards" in rel_parts):
+        if suffix == ".png":
             cards.append(path)
         elif suffix in {".zipmod", ".zip", ".zi_mod", ".zi_"} and "mods" in rel_parts:
             mods.append(path)
