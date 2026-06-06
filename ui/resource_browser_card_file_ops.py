@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QMimeData, QTimer, QUrl, Slot
+from PySide6.QtCore import QByteArray, QMimeData, QObject, Qt, QThread, QTimer, QUrl, Slot
 from PySide6.QtWidgets import QApplication, QDialog, QInputDialog, QMenu, QMessageBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
@@ -10,6 +10,31 @@ from ui.resource_browser_detail_helpers import _safe_detail_filename
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import ResourceBrowserEntry
 from ui.resource_browser_operation_dialogs import BatchRenameOptionsDialog, BulkRenamePreviewDialog
+from ui.qt_lifecycle import qt_is_valid
+from ui.resource_browser_stale_index_worker import StaleResourceIndexRepairWorker
+
+
+class _ResourceBrowserStaleIndexRepairUiBridge(QObject):
+    """Deliver stale-index repair results on the browser GUI thread."""
+
+    def __init__(self, page, thread: QThread) -> None:
+        super().__init__(page)
+        self.page = page
+        self.thread = thread
+
+    @Slot(object)
+    def on_finished(self, result: object) -> None:
+        page = self.page
+        if page is None or not qt_is_valid(page):
+            return
+        page._finish_stale_cached_folder_index_repair(result)
+
+    @Slot()
+    def on_thread_finished(self) -> None:
+        page = self.page
+        if page is not None and qt_is_valid(page):
+            page._clear_stale_cached_folder_index_repair_refs(self.thread)
+        self.deleteLater()
 
 
 class ResourceBrowserCardFileOpsMixin:
@@ -222,6 +247,234 @@ class ResourceBrowserCardFileOpsMixin:
     def _scan_folder_from_sidebar(self, folder: str) -> None:
         QTimer.singleShot(0, lambda value=str(folder or ""): self._perform_scan_folder_from_sidebar(value))
 
+    def _log_cached_index_debug(self, message: str) -> None:
+        watcher_log = getattr(self, "_log_watcher_debug", None)
+        if callable(watcher_log):
+            watcher_log(message)
+            return
+        logger = getattr(getattr(self, "owner_window", None), "log", None)
+        if not callable(logger):
+            logger = getattr(self, "log", None)
+        if callable(logger):
+            try:
+                logger(f"[资源浏览器][Cache] {message}")
+            except Exception:
+                pass
+
+    def _cached_folder_index_miss_reason(self, folder: str, *, recursive: bool) -> str:
+        try:
+            manifest_path = rb_cache.scan_manifest_path(folder)
+        except Exception:
+            manifest_path = None
+        try:
+            manifest = rb_cache.get_resource_index_manifest(folder)
+        except Exception as exc:
+            return f"manifest 读取异常：{exc} path={manifest_path}"
+        if not manifest:
+            return f"manifest 缺失或无 resource_index：path={manifest_path}"
+        if bool(manifest.get("dirty", False)):
+            return f"manifest dirty：reason={manifest.get('dirty_reason', '')} path={manifest_path}"
+        version = int(manifest.get("version", 0) or 0)
+        if version != rb_cache.RESOURCE_INDEX_VERSION:
+            return f"manifest version 不匹配：manifest={version} current={rb_cache.RESOURCE_INDEX_VERSION}"
+        manifest_recursive = bool(manifest.get("recursive", True))
+        if manifest_recursive != bool(recursive):
+            return f"recursive 不匹配：manifest={manifest_recursive} current={bool(recursive)}"
+        index_count = int(manifest.get("index_count", 0) or 0)
+        if index_count <= 0:
+            return f"manifest index_count 无效：index_count={index_count}"
+        try:
+            current_signature = rb_cache.resource_index_signature(folder, recursive=bool(recursive))
+        except Exception as exc:
+            return f"当前 signature 计算异常：{exc}"
+        manifest_signature = str(manifest.get("signature", "") or "")
+        if manifest_signature != str(current_signature or ""):
+            return (
+                "signature 不匹配："
+                f"manifest={manifest_signature[:12]} current={str(current_signature or '')[:12]} "
+                f"index_count={index_count} path={manifest_path}"
+            )
+        return f"manifest fresh 判断未知失败：path={manifest_path} index_count={index_count}"
+
+    def _stale_cached_folder_index_is_usable(self, folder: str, *, recursive: bool) -> bool:
+        try:
+            manifest = rb_cache.get_resource_index_manifest(folder)
+        except Exception:
+            return True
+        if not manifest:
+            return True
+        version = int(manifest.get("version", 0) or 0)
+        if version and version != rb_cache.RESOURCE_INDEX_VERSION:
+            return False
+        if "recursive" in manifest and bool(manifest.get("recursive", True)) != bool(recursive):
+            return False
+        return True
+
+    def _cached_folder_index_open_state(self, folder: str, *, recursive: bool) -> tuple[bool, bool, str]:
+        try:
+            manifest = rb_cache.get_resource_index_manifest(folder)
+        except Exception as exc:
+            return True, True, f"manifest read failed: {exc}"
+        if not manifest:
+            return True, True, "manifest missing"
+        if bool(manifest.get("dirty", False)):
+            return True, True, f"manifest dirty: {manifest.get('dirty_reason', '')}"
+        version = int(manifest.get("version", 0) or 0)
+        if version != rb_cache.RESOURCE_INDEX_VERSION:
+            return False, False, f"manifest version mismatch: manifest={version} current={rb_cache.RESOURCE_INDEX_VERSION}"
+        manifest_recursive = bool(manifest.get("recursive", True))
+        if manifest_recursive != bool(recursive):
+            return False, False, f"recursive mismatch: manifest={manifest_recursive} current={bool(recursive)}"
+        index_count = int(manifest.get("index_count", 0) or 0)
+        if index_count <= 0:
+            return True, True, f"manifest index_count invalid: {index_count}"
+        return True, True, "signature check deferred"
+
+    def _repair_stale_cached_folder_index(
+        self,
+        folder: str,
+        *,
+        recursive: bool,
+        previous_filter: tuple[str, object] | None = None,
+    ) -> None:
+        if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
+            return
+        if getattr(self, "_index_cache_conn", None) is None:
+            return
+        thread = getattr(self, "_stale_index_repair_thread", None)
+        if thread is not None and thread.isRunning():
+            self._log_cached_index_debug(f"stale cache repair skipped: worker already running, folder={folder}")
+            return
+        target = Path(folder)
+        if not target.is_dir():
+            return
+        self._log_cached_index_debug(f"stale cache repair start: folder={folder} recursive={recursive}")
+        self._show_stale_index_sync_status("\u6b63\u5728\u540c\u6b65\u7d22\u5f15", state="cache", priority=65, visible_ms=0)
+
+        thread = QThread(self)
+        worker = StaleResourceIndexRepairWorker(folder=str(target), recursive=bool(recursive))
+        worker.moveToThread(thread)
+        bridge = _ResourceBrowserStaleIndexRepairUiBridge(self, thread)
+        self._stale_index_repair_thread = thread
+        self._stale_index_repair_worker = worker
+        self._stale_index_repair_bridge = bridge
+        self._stale_index_repair_filter = previous_filter
+        thread.started.connect(worker.run)
+        worker.finished.connect(bridge.on_finished, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(bridge.on_thread_finished, Qt.ConnectionType.QueuedConnection)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _clear_stale_cached_folder_index_repair_refs(self, thread: QThread) -> None:
+        try:
+            if getattr(self, "_stale_index_repair_thread", None) is thread:
+                self._stale_index_repair_thread = None
+                self._stale_index_repair_worker = None
+                self._stale_index_repair_bridge = None
+                self._stale_index_repair_filter = None
+        except RuntimeError:
+            return
+        if getattr(self, "_stale_index_close_pending", False) and qt_is_valid(self):
+            self._stale_index_close_pending = False
+            QTimer.singleShot(0, self.close)
+
+    def _finish_stale_cached_folder_index_repair(self, result: object) -> None:
+        if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
+            return
+        if getattr(self, "_stale_index_close_pending", False):
+            self._log_cached_index_debug("stale cache repair finished while close is pending; UI refresh skipped")
+            return
+        if getattr(self, "_index_cache_conn", None) is None:
+            return
+        data = dict(result or {}) if isinstance(result, dict) else {}
+        previous_filter = getattr(self, "_stale_index_repair_filter", None)
+        error = str(data.get("error") or "")
+        if error:
+            self._log_cached_index_debug(f"stale cache repair failed: folder={data.get('folder', '')} error={error}")
+            self._show_stale_index_sync_status("\u7d22\u5f15\u540c\u6b65\u5931\u8d25", state="error", priority=80, visible_ms=2600)
+            return
+        changed = int(data.get("changed") or 0)
+        refresh_view = getattr(self, "_refresh_index_view_after_diff", None)
+        if changed > 0 and callable(refresh_view):
+            refresh_view(previous_filter)
+        self._show_stale_index_sync_status("\u7d22\u5f15\u5df2\u540c\u6b65", state="normal", priority=55, visible_ms=1600)
+        self._log_cached_index_debug(
+            "stale cache repair done: "
+            f"folder={data.get('folder', '')} changed={changed} "
+            f"stale={int(data.get('stale') or 0)} upserted={int(data.get('upserted') or 0)} "
+            f"total={int(data.get('total') or 0)} manifest_written={bool(data.get('manifest_written'))}"
+        )
+
+    def _show_stale_index_sync_status(
+        self,
+        text: str,
+        *,
+        state: str = "cache",
+        priority: int = 65,
+        visible_ms: int = 0,
+    ) -> None:
+        if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
+            return
+        source = "index-sync"
+        if visible_ms <= 0:
+            clear_status = getattr(self, "_clear_browser_title_status", None)
+            if callable(clear_status):
+                try:
+                    clear_status(source=source)
+                except Exception:
+                    pass
+        status = getattr(self, "_set_browser_title_status", None)
+        if not callable(status):
+            return
+        try:
+            token = status(
+                str(text or ""),
+                str(state or "cache"),
+                source=source,
+                priority=int(priority),
+                role="background",
+                min_visible_ms=max(0, int(visible_ms)),
+            )
+        except Exception:
+            return
+        self._stale_index_sync_status_token = str(token or "")
+        if visible_ms > 0:
+            self._schedule_stale_index_sync_status_clear(max(0, int(visible_ms)), str(token or ""))
+
+    def _schedule_stale_index_sync_status_clear(self, visible_ms: int, token: str) -> None:
+        if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
+            return
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+
+        def clear_status(expected_token: str = str(token or ""), current_timer: QTimer = timer) -> None:
+            try:
+                current_timer.deleteLater()
+            except RuntimeError:
+                pass
+            if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
+                return
+            self._clear_stale_index_sync_status(expected_token)
+
+        timer.timeout.connect(clear_status)
+        timer.start(max(0, int(visible_ms)))
+
+    def _clear_stale_index_sync_status(self, expected_token: str = "") -> None:
+        if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
+            return
+        current_token = str(getattr(self, "_stale_index_sync_status_token", "") or "")
+        if str(expected_token or "") and current_token != str(expected_token or ""):
+            return
+        clear_status = getattr(self, "_clear_browser_title_status", None)
+        if callable(clear_status):
+            try:
+                clear_status(source="index-sync")
+            except Exception:
+                pass
+        self._stale_index_sync_status_token = ""
+
     def _perform_scan_folder_from_sidebar(self, folder: str) -> None:
         folder = str(folder or "").strip()
         if not folder:
@@ -241,19 +494,29 @@ class ResourceBrowserCardFileOpsMixin:
 
     def _try_activate_cached_folder_index(self, folder: str) -> bool:
         if self._index_cache_conn is None:
+            self._log_cached_index_debug(f"缓存索引未命中：index_cache_conn 不可用，folder={folder}")
             return False
         owner = getattr(self, "owner_window", None)
         recursive_check = getattr(owner, "koi_manage_recursive_check", None)
         recursive = bool(recursive_check.isChecked()) if recursive_check is not None else True
+        stale_cache = False
+        stale_reason = ""
+        usable_cache, stale_cache, stale_reason = self._cached_folder_index_open_state(folder, recursive=recursive)
+        if not usable_cache:
+            self._log_cached_index_debug(f"cached index unusable: {stale_reason} folder={folder}")
+            return False
         try:
-            if not rb_cache.resource_index_manifest_is_fresh(folder, recursive=recursive):
-                return False
             total = rb_cache.count_resource_index(self._index_cache_conn, root=folder)
-        except Exception:
+        except Exception as exc:
+            self._log_cached_index_debug(f"缓存索引未命中：检查异常 {exc} folder={folder}")
             return False
         if total <= 0:
+            self._log_cached_index_debug(f"缓存索引未命中：索引计数为 0，folder={folder}")
             return False
 
+        self._log_cached_index_debug(
+            f"缓存索引命中：folder={folder} total={total} recursive={recursive}"
+        )
         self._add_index_root(folder)
         self.report = None
         self._index_mode = True
@@ -271,8 +534,52 @@ class ResourceBrowserCardFileOpsMixin:
             self._set_current_filter(("category", "all"))
         self._apply_filters()
         self._update_folder_watcher()
+        if stale_cache:
+            self._log_cached_index_debug(
+                f"stale cache reused, diff scheduled: folder={folder} total={total} recursive={recursive} reason={stale_reason}"
+            )
+            try:
+                previous_filter = self._current_filter_data()
+            except Exception:
+                previous_filter = ("folder", target_key)
+            self._schedule_stale_cached_folder_index_repair(folder, recursive=recursive, previous_filter=previous_filter)
         if hasattr(self, "log"):
             self.log(f"[\u8d44\u6e90\u6d4f\u89c8\u5668] \u5df2\u4f7f\u7528\u672a\u53d8\u66f4\u7684\u7f13\u5b58\u7d22\u5f15\uff1a{folder}")
         return True
+
+    def _schedule_stale_cached_folder_index_repair(
+        self,
+        folder: str,
+        *,
+        recursive: bool,
+        previous_filter: tuple[str, object] | None = None,
+    ) -> None:
+        if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
+            return
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+
+        def start_repair(
+            value: str = str(folder),
+            rec: bool = bool(recursive),
+            current_filter: tuple[str, object] | None = previous_filter,
+            current_timer: QTimer = timer,
+        ) -> None:
+            try:
+                current_timer.deleteLater()
+            except RuntimeError:
+                pass
+            if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
+                return
+            if getattr(self, "_index_cache_conn", None) is None:
+                return
+            self._repair_stale_cached_folder_index(
+                value,
+                recursive=rec,
+                previous_filter=current_filter,
+            )
+
+        timer.timeout.connect(start_repair)
+        timer.start(1200)
 
 

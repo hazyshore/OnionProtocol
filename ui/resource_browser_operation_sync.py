@@ -56,6 +56,20 @@ class ResourceBrowserOperationSync:
             return True
         return source_root == target_root
 
+    def _mark_roots_dirty_for_paths(self, paths: list[str | Path], *, reason: str) -> None:
+        marker = getattr(self.browser, "_mark_resource_index_roots_dirty", None)
+        if not callable(marker):
+            return
+        roots: set[str] = set()
+        for path in paths:
+            try:
+                root, _recursive = self.browser._root_for_path(path)
+            except Exception:
+                root = ""
+            if root:
+                roots.add(root)
+        marker(roots, reason=reason)
+
     def _child_path_after_folder_operation(self, path: str | Path, source: Path, target: Path) -> Path | None:
         current = Path(path)
         try:
@@ -321,12 +335,13 @@ class ResourceBrowserOperationSync:
             and is_deleted(getattr(self.browser.selected_entry, "path", ""))
         ):
             self.browser.selected_entry = None
-        if self.browser._index_cache_conn is not None:
-            try:
-                rb_cache.delete_resource_index_paths(self.browser._index_cache_conn, deleted_paths)
-                rb_cache.delete_resource_user_tags_for_paths(self.browser._index_cache_conn, deleted_paths)
-            except Exception:
-                pass
+            if self.browser._index_cache_conn is not None:
+                try:
+                    rb_cache.delete_resource_index_paths(self.browser._index_cache_conn, deleted_paths)
+                    rb_cache.delete_resource_user_tags_for_paths(self.browser._index_cache_conn, deleted_paths)
+                    self._mark_roots_dirty_for_paths(deleted_paths, reason="delete")
+                except Exception:
+                    pass
 
     def _sync_deleted_folders(self, folders: list[Path]) -> None:
         for folder in folders:
@@ -335,6 +350,7 @@ class ResourceBrowserOperationSync:
                 try:
                     rb_cache.delete_resource_index_folder(self.browser._index_cache_conn, folder)
                     rb_cache.delete_resource_user_tags_for_folder(self.browser._index_cache_conn, folder)
+                    self._mark_roots_dirty_for_paths([folder], reason="folder-delete")
                 except Exception:
                     pass
             if self.browser._is_folder_tree_root_key(folder_key):
@@ -359,6 +375,7 @@ class ResourceBrowserOperationSync:
                     else:
                         rb_cache.delete_resource_index_folder(self.browser._index_cache_conn, source)
                         self._index_pasted_folder_files(target)
+                    self._mark_roots_dirty_for_paths([source, target], reason="folder-move")
                 except Exception:
                     pass
             if self.browser._resource_cache_conn is not None:
@@ -400,6 +417,7 @@ class ResourceBrowserOperationSync:
                     self._copy_user_tags_between_paths(source, target)
                     rb_cache.delete_resource_index_paths(self.browser._index_cache_conn, [source])
                     rb_cache.delete_resource_user_tags_for_paths(self.browser._index_cache_conn, [source])
+                    self._mark_roots_dirty_for_paths([source, target], reason="file-move")
                 except Exception:
                     pass
             self._index_pasted_file(target)

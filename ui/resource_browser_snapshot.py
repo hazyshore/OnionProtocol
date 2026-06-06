@@ -12,6 +12,7 @@ from ui.resource_browser_image_utils import _entry_title, _path_key
 from ui.resource_browser_loading import (
     _REPORT_ENTRIES_CACHE,
     _REPORT_INDEX_CACHE,
+    _REPORT_INDEX_CACHE_VERSION,
     _report_folder_cache_key,
     _resource_browser_item_is_ordinary_png,
 )
@@ -314,6 +315,7 @@ class ResourceBrowserSnapshotMixin:
         root = Path(self.folder).resolve(strict=False) if self.folder else None
         if root is not None:
             folder_paths[""] = root
+            folder_counts[""] = 0
 
         for entry in self.entries:
             if entry.game in {"kk", "kks"}:
@@ -327,6 +329,7 @@ class ResourceBrowserSnapshotMixin:
             if entry.not_found_count > 0:
                 category_counts["not_found"] += 1
             folder = Path(entry.path).parent
+            direct_counted = False
             while True:
                 try:
                     resolved = folder.resolve(strict=False)
@@ -340,7 +343,11 @@ class ResourceBrowserSnapshotMixin:
                         break
                 key = "" if root is not None and resolved == root else self._folder_filter_key(folder)
                 folder_paths[key] = folder
-                folder_counts[key] = folder_counts.get(key, 0) + 1
+                if not direct_counted:
+                    folder_counts[key] = folder_counts.get(key, 0) + 1
+                    direct_counted = True
+                else:
+                    folder_counts.setdefault(key, 0)
                 if root is not None and resolved == root:
                     break
                 parent = folder.parent
@@ -361,6 +368,8 @@ class ResourceBrowserSnapshotMixin:
         if not isinstance(cache, dict):
             return None
         cached = cache.get(cache_key)
+        if isinstance(cached, dict) and int(cached.get("version", 0) or 0) != _REPORT_INDEX_CACHE_VERSION:
+            return None
         return cached if isinstance(cached, dict) else None
 
     def _store_report_index(self, cache_key: str) -> None:
@@ -377,6 +386,7 @@ class ResourceBrowserSnapshotMixin:
             except Exception:
                 return
         cache[cache_key] = {
+            "version": _REPORT_INDEX_CACHE_VERSION,
             "category_counts": dict(self._category_counts),
             "folder_paths_by_key": dict(self._folder_paths_by_key),
             "folder_counts_by_key": dict(self._folder_counts_by_key),

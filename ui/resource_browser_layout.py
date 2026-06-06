@@ -147,18 +147,10 @@ class ResourceBrowserLayoutMixin:
         self.resource_btn_clear = self._make_action_toolbar_button("\u6e05\u7a7a\u9009\u62e9", self._clear_resource_selection)
         self.resource_btn_refresh = self._make_action_toolbar_button("\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939", self._refresh_current_folder)
         self.resource_btn_import = self._make_action_toolbar_button("\u5bfc\u5165\u5230\u6e38\u620f", self._run_import_selected_to_game)
-        self.resource_btn_check = self._make_action_toolbar_button("Mod \u7f3a\u5931\u68c0\u67e5", self._run_check_selected_mods)
-        self.resource_btn_batch_check = self._make_action_toolbar_button("\u6279\u91cf Mod \u7f3a\u5931\u68c0\u67e5", self._run_check_selected_mods)
-        self.resource_btn_copy_mods = self._make_action_toolbar_button("\u590d\u5236\u53ef\u8865 Mod", self._run_copy_available_mods)
-        self.resource_btn_rename = self._make_action_toolbar_button("\u6309\u5361\u7247\u540d\u91cd\u547d\u540d", self._run_rename_selected_cards)
         for button in (
             self.resource_btn_clear,
             self.resource_btn_refresh,
             self.resource_btn_import,
-            self.resource_btn_check,
-            self.resource_btn_batch_check,
-            self.resource_btn_copy_mods,
-            self.resource_btn_rename,
         ):
             action_layout.addWidget(button)
         action_layout.addStretch(1)
@@ -340,12 +332,18 @@ class ResourceBrowserLayoutMixin:
             "\u53d1\u9001\u81f3\u5206\u4eab\u961f\u5217",
             self._run_send_selected_to_share_center,
         )
+        self.detail_btn_mod_queue = self._make_detail_action_button(
+            "\u53d1\u9001\u5230 Mod \u68c0\u67e5\u961f\u5217",
+            self._run_send_selected_to_mod_check_queue,
+        )
         selection_action_grid.addWidget(self.detail_btn_scene, 0, 0)
         selection_action_grid.addWidget(self.detail_btn_share, 0, 1)
+        selection_action_grid.addWidget(self.detail_btn_mod_queue, 1, 1)
         selection_action_grid.setColumnStretch(0, 1)
         selection_action_grid.setColumnStretch(1, 1)
         self.detail_btn_scene.hide()
         self.detail_btn_share.hide()
+        self.detail_btn_mod_queue.hide()
         self.detail_selection_actions.hide()
         detail_layout.addWidget(self.detail_selection_actions)
         detail_layout.addStretch(1)

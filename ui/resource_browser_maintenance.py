@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtWidgets import QMessageBox
+
+from core.koi_loader import resource_browser_cache as rb_cache
+from ui.pages.koi_card_manage_scan_worker import _MANAGE_THUMB_BASE_HEIGHT, _write_thumbnail_cache
+
+
+class _ResourceBrowserMaintenanceWorker(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(str, object)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        *,
+        mode: str,
+        roots: list[str],
+        cache_base: str = "",
+        thumbnail_dir: str = "",
+    ) -> None:
+        super().__init__()
+        self.mode = str(mode or "")
+        self.roots = [str(root or "") for root in roots if str(root or "").strip()]
+        self.cache_base = str(cache_base or "")
+        self.thumbnail_dir = str(thumbnail_dir or "")
+        self._cancelled = False
+
+    def request_cancel(self) -> None:
+        self._cancelled = True
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            if self.mode == "prewarm_thumbnails":
+                self._run_thumbnail_prewarm()
+            elif self.mode == "cleanup_thumbnails":
+                self._run_thumbnail_cleanup()
+            else:
+                self.failed.emit("Unknown maintenance task")
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+    def _run_thumbnail_prewarm(self) -> None:
+        index_ctx = None
+        cache_ctx = None
+        generated = 0
+        skipped = 0
+        failed = 0
+        try:
+            index_ctx = rb_cache.connect_resource_index()
+            cache_ctx = rb_cache.connect_for_folder(self.roots[0] if self.roots else "", cache_base=self.cache_base or None)
+            total = rb_cache.count_resource_index(index_ctx.conn, roots=self.roots)
+            done = 0
+            self.progress.emit(0, max(total, 1), "\u51c6\u5907\u751f\u6210\u7f29\u7565\u56fe...")
+            for root in self.roots:
+                offset = 0
+                while not self._cancelled:
+                    page = rb_cache.query_resource_index_page(
+                        index_ctx.conn,
+                        root=root,
+                        limit=500,
+                        offset=offset,
+                        include_total=False,
+                    )
+                    items = list(page.get("items") or [])
+                    if not items:
+                        break
+                    offset += len(items)
+                    for raw in items:
+                        if self._cancelled:
+                            break
+                        done += 1
+                        path = str(raw.get("path", "") or "") if isinstance(raw, dict) else ""
+                        if not path:
+                            skipped += 1
+                            continue
+                        status = _write_thumbnail_cache(cache_ctx.conn, path, cache_ctx.thumbnail_dir)
+                        if status == "generated":
+                            generated += 1
+                        elif status == "failed":
+                            failed += 1
+                        else:
+                            skipped += 1
+                        if done == total or done % 25 == 0:
+                            self.progress.emit(done, max(total, 1), f"\u751f\u6210\u7f29\u7565\u56fe {done}/{total}")
+                if self._cancelled:
+                    break
+            result = {
+                "generated": generated,
+                "skipped": skipped,
+                "failed": failed,
+                "cancelled": self._cancelled,
+            }
+            self.finished.emit("prewarm_thumbnails", result)
+        finally:
+            for ctx in (cache_ctx, index_ctx):
+                if ctx is not None:
+                    try:
+                        ctx.conn.close()
+                    except Exception:
+                        pass
+
+    def _run_thumbnail_cleanup(self) -> None:
+        cache_ctx = None
+        try:
+            cache_ctx = rb_cache.connect_for_folder(self.roots[0] if self.roots else "", cache_base=self.cache_base or None)
+            self.progress.emit(0, 1, "\u6b63\u5728\u6e05\u7406\u7f29\u7565\u56fe\u7f13\u5b58...")
+            result = rb_cache.cleanup_thumbnail_cache(
+                cache_ctx.conn,
+                thumbnail_dir=self.thumbnail_dir or cache_ctx.thumbnail_dir,
+                keep_heights={_MANAGE_THUMB_BASE_HEIGHT},
+            )
+            result["cancelled"] = False
+            self.progress.emit(1, 1, "\u7f29\u7565\u56fe\u7f13\u5b58\u6e05\u7406\u5b8c\u6210")
+            self.finished.emit("cleanup_thumbnails", result)
+        finally:
+            if cache_ctx is not None:
+                try:
+                    cache_ctx.conn.close()
+                except Exception:
+                    pass
+
+
+class _ResourceBrowserMaintenanceUiBridge(QObject):
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+
+    @Slot(int, int, str)
+    def on_progress(self, current: int, total: int, text: str) -> None:
+        self.page._on_maintenance_progress(current, total, text)
+
+    @Slot(str, object)
+    def on_finished(self, mode: str, result) -> None:
+        self.page._on_maintenance_finished(mode, result)
+
+    @Slot(str)
+    def on_failed(self, error: str) -> None:
+        self.page._on_maintenance_failed(error)
+
+
+class ResourceBrowserMaintenanceMixin:
+    def _cache_base_path(self) -> str:
+        owner = getattr(self, "owner_window", None)
+        paths = getattr(owner, "koi_paths", {}) if owner is not None else {}
+        if isinstance(paths, dict):
+            return str(paths.get("resource_browser_cache_dir", "") or "")
+        return ""
+
+    def _maintenance_roots(self) -> list[str]:
+        roots = [str(root or "") for root in self._index_query_roots() if str(root or "").strip()]
+        if roots:
+            return roots
+        if self.folder:
+            return [str(Path(self.folder).resolve(strict=False))]
+        return []
+
+    def _start_thumbnail_prewarm_task(self, _checked: bool = False) -> None:
+        if self._maintenance_thread is not None and self._maintenance_thread.isRunning():
+            QMessageBox.information(self, "\u6b63\u5728\u7ef4\u62a4", "\u5df2\u6709\u7ef4\u62a4\u4efb\u52a1\u5728\u8fd0\u884c\u3002")
+            return
+        roots = self._maintenance_roots()
+        if not roots or self._index_cache_conn is None:
+            QMessageBox.information(self, "\u65e0\u6cd5\u751f\u6210", "\u5f53\u524d\u6ca1\u6709\u53ef\u7528\u7d22\u5f15\u3002")
+            return
+        total = rb_cache.count_resource_index(self._index_cache_conn, roots=roots)
+        if total <= 0:
+            QMessageBox.information(self, "\u65e0\u6cd5\u751f\u6210", "\u5f53\u524d\u7d22\u5f15\u4e2d\u6ca1\u6709\u5361\u7247\u3002")
+            return
+        reply = QMessageBox.question(
+            self,
+            "\u751f\u6210\u5168\u90e8\u7f29\u7565\u56fe",
+            f"\u5c06\u4e3a {total} \u5f20\u5361\u7247\u751f\u6210\u6807\u51c6\u7f29\u7565\u56fe\u7f13\u5b58\u3002\n\n\u8fd9\u662f\u663e\u5f0f\u7ef4\u62a4\u4efb\u52a1\uff0c\u53ef\u53d6\u6d88\uff0c\u4e0d\u4f1a\u56e0\u5207\u6362\u5206\u7c7b\u81ea\u52a8\u89e6\u53d1\u3002\u7ee7\u7eed\u5417\uff1f",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._start_maintenance_worker("prewarm_thumbnails", roots)
+
+    def _start_thumbnail_cleanup_task(self, _checked: bool = False) -> None:
+        if self._maintenance_thread is not None and self._maintenance_thread.isRunning():
+            QMessageBox.information(self, "\u6b63\u5728\u7ef4\u62a4", "\u5df2\u6709\u7ef4\u62a4\u4efb\u52a1\u5728\u8fd0\u884c\u3002")
+            return
+        roots = self._maintenance_roots()
+        reply = QMessageBox.question(
+            self,
+            "\u6e05\u7406\u7f29\u7565\u56fe\u7f13\u5b58",
+            "\u5c06\u5220\u9664\u8fc7\u671f\u3001\u5b64\u7acb\u6216\u975e\u6807\u51c6\u5c3a\u5bf8\u7684\u7f29\u7565\u56fe\u7f13\u5b58\u3002\u7ee7\u7eed\u5417\uff1f",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._start_maintenance_worker("cleanup_thumbnails", roots)
+
+    def _start_maintenance_worker(self, mode: str, roots: list[str]) -> None:
+        thread = QThread(self)
+        worker = _ResourceBrowserMaintenanceWorker(
+            mode=mode,
+            roots=roots,
+            cache_base=self._cache_base_path(),
+            thumbnail_dir=str(getattr(self, "_resource_thumbnail_dir", "") or ""),
+        )
+        worker.moveToThread(thread)
+        bridge = _ResourceBrowserMaintenanceUiBridge(self)
+        thread.started.connect(worker.run)
+        worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(bridge.on_finished, Qt.ConnectionType.QueuedConnection)
+        worker.failed.connect(bridge.on_failed, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(bridge.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        self._maintenance_thread = thread
+        self._maintenance_worker = worker
+        self._maintenance_bridge = bridge
+        thread.start()
+
+    def _on_maintenance_progress(self, current: int, total: int, text: str) -> None:
+        self._show_scan_progress(current, total, text)
+        self._set_browser_title_status(str(text or "\u7ef4\u62a4\u4e2d"), "thumbnail", source="maintenance", priority=70)
+
+    def _on_maintenance_finished(self, mode: str, result) -> None:
+        try:
+            self._hide_scan_progress()
+            data = dict(result or {}) if isinstance(result, dict) else {}
+            if mode == "prewarm_thumbnails":
+                text = f"\u7f29\u7565\u56fe\u5b8c\u6210\uff1a\u65b0\u751f\u6210 {int(data.get('generated', 0) or 0)}\uff0c\u8df3\u8fc7 {int(data.get('skipped', 0) or 0)}\uff0c\u5931\u8d25 {int(data.get('failed', 0) or 0)}"
+            else:
+                text = f"\u7f13\u5b58\u6e05\u7406\u5b8c\u6210\uff1a\u5220\u9664\u8bb0\u5f55 {int(data.get('removed_records', 0) or 0)}\uff0c\u5220\u9664\u6587\u4ef6 {int(data.get('removed_files', 0) or 0)}"
+            if data.get("cancelled"):
+                text = "\u5df2\u53d6\u6d88\uff1a" + text
+            self._set_browser_title_status(text, "normal", source="maintenance", priority=60, min_visible_ms=2200)
+        finally:
+            self._finish_maintenance_thread()
+
+    def _on_maintenance_failed(self, error: str) -> None:
+        try:
+            self._show_scan_progress_error(f"\u7ef4\u62a4\u5931\u8d25\uff1a{str(error or '').strip()[:180]}")
+        finally:
+            self._finish_maintenance_thread()
+
+    def _finish_maintenance_thread(self) -> None:
+        thread = self._maintenance_thread
+
+        def clear_refs() -> None:
+            if getattr(self, "_maintenance_thread", None) is thread:
+                self._maintenance_thread = None
+            self._maintenance_worker = None
+            self._maintenance_bridge = None
+
+        if thread is not None:
+            try:
+                if thread.isRunning():
+                    thread.finished.connect(clear_refs)
+                    thread.quit()
+                else:
+                    clear_refs()
+            except RuntimeError:
+                clear_refs()
+        else:
+            clear_refs()
+
+    def _cancel_maintenance_task(self) -> bool:
+        worker = getattr(self, "_maintenance_worker", None)
+        thread = getattr(self, "_maintenance_thread", None)
+        if worker is None or thread is None or not thread.isRunning():
+            return False
+        try:
+            worker.request_cancel()
+            self.scan_progress_bar.setFormat("\u6b63\u5728\u53d6\u6d88...")
+            self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88")
+        except RuntimeError:
+            pass
+        return True

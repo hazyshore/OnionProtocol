@@ -25,6 +25,7 @@ _MANAGE_SCAN_WORKERS = 6
 _MANAGE_THUMB_BASE_HEIGHT = 168
 _MANAGE_THUMB_PAGE_SIZE = 500
 _MANAGE_THUMB_BACKGROUND_PAUSE = 0.025
+_MANAGE_THUMB_AUTO_PREWARM_LIMIT = 1200
 
 ThumbnailStatusCallback = Callable[[str, str, int, int], None]
 ThumbnailWriteStatus = str
@@ -423,6 +424,15 @@ class _BatchScanWorker(QObject):
 
     def _start_thumbnail_prewarm_background(self) -> None:
         if self._index_count <= 0:
+            return
+        if self._index_count > _MANAGE_THUMB_AUTO_PREWARM_LIMIT:
+            _emit_thumbnail_status(
+                self.thumbnail_status_callback,
+                "\u7f29\u7565\u56fe\u5df2\u6539\u4e3a\u6309\u9700\u751f\u6210",
+                "normal",
+                0,
+                self._index_count,
+            )
             return
         if self._thumbnail_prewarm_thread is not None and self._thumbnail_prewarm_thread.is_alive():
             return

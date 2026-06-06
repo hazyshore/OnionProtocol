@@ -20,6 +20,7 @@ from .zipmod_cache import (
     configure_zipmod_cache_dir,
     default_cache_path,
     load_global_zipmod_scan,
+    load_global_zipmod_scan_for_guids,
     load_global_zipmod_status,
     load_global_zipmod_preview_rows,
     move_unused_zipmods_to_repository,

@@ -136,6 +136,10 @@ def sync_item_to_index(owner, item: BatchKoiItem, *, previous_path: str | Path |
             rb_cache.refresh_resource_index_root_count(context.conn, root=root)
         except Exception:
             pass
+        try:
+            rb_cache.mark_resource_index_manifest_dirty(root, reason="item-sync")
+        except Exception:
+            pass
     except Exception:
         return
     finally:

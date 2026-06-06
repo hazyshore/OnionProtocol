@@ -208,6 +208,8 @@ class ResourceBrowserFolderOpsMixin:
                 return
             if select_folder is not None and repair_missing:
                 self._repair_folder_index_from_disk(select_folder)
+            if select_folder is not None:
+                self._manual_folder_paths.add(str(Path(select_folder).resolve(strict=False)))
             self._load_index_sidebars()
             self._populate_categories()
             if select_folder is not None:
@@ -232,6 +234,85 @@ class ResourceBrowserFolderOpsMixin:
                 return
         self._apply_filters()
         self._update_folder_watcher()
+
+    def _current_tree_filter_data(self) -> tuple[str, object]:
+        try:
+            current = self.category_tree.currentIndex()
+            filter_data = current.data(_TREE_FILTER_ROLE) if current.isValid() else ("category", "all")
+        except RuntimeError:
+            filter_data = ("category", "all")
+        if not isinstance(filter_data, tuple) or len(filter_data) != 2:
+            filter_data = ("category", "all")
+        return str(filter_data[0]), filter_data[1]
+
+    def _refresh_after_preserved_rename_operation(self, completed: list[dict], context: dict) -> None:
+        filter_data = context.get("filter_data")
+        if not isinstance(filter_data, tuple) or len(filter_data) != 2:
+            filter_data = ("category", "all")
+        scroll_value = context.get("scroll_value")
+        target_loaded_count = max(0, int(context.get("index_loaded_count") or 0))
+        selected_keys = {str(key) for key in list(context.get("selected_keys") or []) if str(key or "")}
+        current_key = str(context.get("current_key") or "")
+        for item in completed:
+            if not isinstance(item, dict):
+                continue
+            source = str(item.get("source") or "")
+            target = str(item.get("target") or "")
+            if not source or not target:
+                continue
+            old_key = _path_key(source)
+            new_key = _path_key(target)
+            if old_key in selected_keys:
+                selected_keys.remove(old_key)
+                selected_keys.add(new_key)
+            if current_key == old_key:
+                current_key = new_key
+
+        self._suspend_folder_watcher()
+        if getattr(self, "_index_mode", False):
+            self._load_index_sidebars()
+            self._populate_categories()
+            self._set_current_filter((str(filter_data[0]), filter_data[1]))
+            if self._load_index_page(append=False):
+                while self._index_loaded_count < min(target_loaded_count, self._index_total_count):
+                    previous_count = self._index_loaded_count
+                    if not self._load_index_page(append=True) or self._index_loaded_count <= previous_count:
+                        break
+                self._sync_selection_to_filtered()
+                self.count_label.setText(f"\u663e\u793a {self._index_loaded_count} / {self._index_total_count} \u9879")
+                self._reset_grid_scroll_on_rebuild = True
+                self._rebuild_grid()
+                if str(filter_data[0]) == "folder":
+                    self._show_folder_detail(str(filter_data[1] or ""), self.filtered_entries)
+                elif self.selected_entry is None:
+                    self._show_empty_detail()
+            else:
+                self._apply_filters()
+        else:
+            self._clear_report_index_cache()
+            self._rebuild_fast_indexes()
+            self._merge_manual_folder_paths()
+            self._populate_categories()
+            self._set_current_filter((str(filter_data[0]), filter_data[1]))
+            self._apply_filters()
+        visible_by_key = {_path_key(entry.path): entry for entry in self.filtered_entries}
+        selected_keys.intersection_update(visible_by_key.keys())
+        current_entry = visible_by_key.get(current_key)
+        if current_entry is None and selected_keys:
+            current_entry = visible_by_key.get(next(iter(selected_keys)))
+        if selected_keys:
+            self._set_selected_keys(selected_keys, current_entry=current_entry)
+            self._show_current_selection_detail()
+        elif self.selected_entry is None:
+            self._show_empty_detail()
+        self._update_folder_watcher()
+        if scroll_value is not None:
+            try:
+                value = int(scroll_value)
+            except Exception:
+                value = 0
+            QTimer.singleShot(0, lambda value=value: self._restore_grid_scroll_value(value))
+            QTimer.singleShot(80, lambda value=value: self._restore_grid_scroll_value(value))
 
     def _merge_manual_folder_paths(self) -> None:
         for raw in list(getattr(self, "_manual_folder_paths", set()) or set()):
@@ -1417,6 +1498,10 @@ class ResourceBrowserFolderOpsMixin:
         select_folder: str | Path | None = None,
         operations: list[dict] | None = None,
         queue_if_busy: bool = True,
+        preserve_view: bool = False,
+        preserve_filter: tuple[str, object] | None = None,
+        preserve_scroll: int | None = None,
+        preserve_selection_keys: list[str] | set[str] | tuple[str, ...] | None = None,
     ) -> None:
         if self._operation_is_running():
             if queue_if_busy:
@@ -1427,6 +1512,10 @@ class ResourceBrowserFolderOpsMixin:
                     "is_dir": is_dir,
                     "select_folder": select_folder,
                     "operations": list(operations or []),
+                    "preserve_view": preserve_view,
+                    "preserve_filter": preserve_filter,
+                    "preserve_scroll": preserve_scroll,
+                    "preserve_selection_keys": list(preserve_selection_keys or []),
                 })
             else:
                 QTimer.singleShot(250, self._start_next_queued_operation)
@@ -1476,6 +1565,12 @@ class ResourceBrowserFolderOpsMixin:
             "select_folder": Path(select_folder) if select_folder else (fallback_target.parent if fallback_target else None),
             "title": title,
             "count": len(rename_operations),
+            "preserve_view": bool(preserve_view),
+            "filter_data": preserve_filter if preserve_filter is not None else self._current_tree_filter_data(),
+            "scroll_value": preserve_scroll if preserve_scroll is not None else int(self.scroll.verticalScrollBar().value()),
+            "index_loaded_count": int(getattr(self, "_index_loaded_count", 0) or 0),
+            "selected_keys": list(preserve_selection_keys if preserve_selection_keys is not None else getattr(self, "selected_entry_keys", set())),
+            "current_key": _path_key(getattr(getattr(self, "selected_entry", None), "path", "")),
         }
 
         thread.started.connect(worker.run)
@@ -1505,12 +1600,20 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
-    def _finish_rename_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
+    def _show_rename_operation_finalizing_progress(self, progress: QProgressDialog, text: str) -> None:
         try:
-            progress.close()
+            progress.setWindowTitle("\u6b63\u5728\u540c\u6b65")
+            progress.setCancelButton(None)
+            progress.setRange(0, 0)
+            progress.setValue(0)
+            progress.setLabelText(str(text or "\u6b63\u5728\u66f4\u65b0\u5361\u7247\u6d4f\u89c8\u5668..."))
+            progress.show()
+            progress.raise_()
+            QApplication.processEvents()
         except RuntimeError:
             pass
 
+    def _finish_rename_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
         context = getattr(self, "_rename_operation_context", {}) or {}
         select_folder = context.get("select_folder")
         title = str(context.get("title") or "\u91cd\u547d\u540d")
@@ -1526,15 +1629,24 @@ class ResourceBrowserFolderOpsMixin:
             source = Path(str(item.get("source") or ""))
             target = Path(str(item.get("target") or ""))
             if str(source) and str(target):
+                self._show_rename_operation_finalizing_progress(progress, f"\u6b63\u5728\u540c\u6b65\uff1a{source.name} -> {target.name}")
                 operation_sync.sync_completed_file_operation(source, target, is_dir=bool(item.get("is_dir")), mode="move")
 
         if completed:
-            self._refresh_after_folder_tree_operation(select_folder=select_folder, repair_missing=False)
+            self._show_rename_operation_finalizing_progress(progress, "\u6b63\u5728\u5237\u65b0\u5361\u7247\u6d4f\u89c8\u5668...")
+            if bool(context.get("preserve_view")):
+                self._refresh_after_preserved_rename_operation(completed, context)
+            else:
+                self._refresh_after_folder_tree_operation(select_folder=select_folder, repair_missing=False)
             self._show_folder_operation_status("\u5df2\u91cd\u547d\u540d")
         elif canceled:
             self._show_folder_operation_status("\u91cd\u547d\u540d\u5df2\u53d6\u6d88")
         elif not errors:
             QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u91cd\u547d\u540d\u7684\u9879\u76ee\u3002")
+        try:
+            progress.close()
+        except RuntimeError:
+            pass
         undo_operation = {}
         if completed:
             undo_operation = {

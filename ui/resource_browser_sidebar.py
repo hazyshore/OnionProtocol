@@ -298,7 +298,7 @@ class ResourceBrowserSidebarMixin:
         if not folder_key:
             return True
         parent_key = _path_key(Path(entry.path).parent)
-        return parent_key == folder_key or parent_key.startswith(folder_key + "/")
+        return parent_key == folder_key
 
     def _apply_filters(self) -> None:
         if bool(getattr(self, "_managed_embed_removing", False)) or bool(getattr(self, "_category_rebuild_in_progress", False)):

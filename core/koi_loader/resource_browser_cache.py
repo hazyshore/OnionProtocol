@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 LOCAL_RESOURCE_CACHE_DIR = ".onion_resource_cache"
-RESOURCE_BROWSER_SNAPSHOT_VERSION = 1
+RESOURCE_BROWSER_SNAPSHOT_VERSION = 2
 RESOURCE_SCAN_REPORT_VERSION = 2
 RESOURCE_INDEX_VERSION = 2
 _RESOURCE_BROWSER_CACHE_BASE: Path | None = None
@@ -649,6 +649,80 @@ def delete_thumbnail_path(conn, path: str | Path, width: int, height: int) -> No
         (file_path, int(width), int(height)),
     )
     conn.commit()
+
+
+def cleanup_thumbnail_cache(
+    conn,
+    *,
+    thumbnail_dir: str | Path | None = None,
+    keep_heights: set[int] | list[int] | tuple[int, ...] | None = None,
+) -> dict[str, int]:
+    rows = conn.execute(
+        """
+        SELECT path, file_size, mtime_ns, thumb_width, thumb_height, thumbnail_path
+        FROM resource_thumbnail_cache
+        """
+    ).fetchall()
+    keep_height_values = {int(value) for value in list(keep_heights or []) if int(value or 0) > 0}
+    stale_records: list[tuple[str, int, int]] = []
+    referenced_files: set[str] = set()
+    removed_files = 0
+    for path_text, file_size, mtime_ns, width, height, thumb_path in rows:
+        thumb_file = Path(str(thumb_path or ""))
+        remove_record = False
+        if keep_height_values and int(height or 0) not in keep_height_values:
+            remove_record = True
+        elif not thumb_file.is_file():
+            remove_record = True
+        else:
+            try:
+                current_size, current_mtime = file_signature(path_text)
+                if int(current_size) != int(file_size or 0) or int(current_mtime) != int(mtime_ns or 0):
+                    remove_record = True
+            except Exception:
+                remove_record = True
+        if remove_record:
+            stale_records.append((str(path_text or ""), int(width or 0), int(height or 0)))
+            if thumb_file.is_file():
+                try:
+                    thumb_file.unlink()
+                    removed_files += 1
+                except Exception:
+                    pass
+        elif str(thumb_file):
+            try:
+                referenced_files.add(str(thumb_file.resolve(strict=False)))
+            except Exception:
+                referenced_files.add(str(thumb_file))
+    for path_text, width, height in stale_records:
+        conn.execute(
+            """
+            DELETE FROM resource_thumbnail_cache
+            WHERE path=? AND thumb_width=? AND thumb_height=?
+            """,
+            (path_text, int(width), int(height)),
+        )
+    orphan_files = 0
+    root = Path(thumbnail_dir) if thumbnail_dir else None
+    if root is not None and root.is_dir():
+        for file_path in root.glob("*.png"):
+            try:
+                file_key = str(file_path.resolve(strict=False))
+            except Exception:
+                file_key = str(file_path)
+            if file_key in referenced_files:
+                continue
+            try:
+                file_path.unlink()
+                orphan_files += 1
+            except Exception:
+                pass
+    conn.commit()
+    return {
+        "removed_records": len(stale_records),
+        "removed_files": removed_files + orphan_files,
+        "orphan_files": orphan_files,
+    }
 
 
 def rename_cached_resource_path(conn, old_path: str | Path, new_path: str | Path, *, folder: str | Path = "") -> None:
@@ -1539,28 +1613,23 @@ def resource_index_folder_counts(conn, *, root: str | Path) -> tuple[dict[str, s
         (root_key,),
     ).fetchall()
     folder_paths: dict[str, str] = {"": str(root_path)}
-    folder_counts: dict[str, int] = {}
+    folder_counts: dict[str, int] = {"": 0}
     for folder_key, direct_count in rows:
-        key = str(folder_key or "")
+        key = str(folder_key or "").replace("\\", "/").rstrip("/")
         if not key:
             continue
-        folder = Path(key)
+        direct_key = "" if key == root_key else key
+        folder_counts[direct_key] = folder_counts.get(direct_key, 0) + int(direct_count or 0)
+        folder = key
         while True:
-            try:
-                resolved = folder.resolve(strict=False)
-            except Exception:
-                resolved = folder
-            try:
-                if resolved != root_path and root_path not in resolved.parents:
-                    break
-            except Exception:
+            if folder != root_key and not folder.startswith(root_key + "/"):
                 break
-            item_key = "" if resolved == root_path else _normalized_path_text(resolved)
-            folder_paths[item_key] = str(resolved)
-            folder_counts[item_key] = folder_counts.get(item_key, 0) + int(direct_count or 0)
-            if resolved == root_path:
+            item_key = "" if folder == root_key else folder
+            folder_paths[item_key] = str(root_path) if item_key == "" else folder
+            folder_counts.setdefault(item_key, 0)
+            if folder == root_key:
                 break
-            parent = folder.parent
+            parent = folder.rsplit("/", 1)[0] if "/" in folder else ""
             if parent == folder:
                 break
             folder = parent
@@ -1619,8 +1688,8 @@ def _resource_index_where(
         args.append(str(file_type).strip().lower())
     if folder:
         folder_key = _normalized_path_text(folder)
-        clauses.append("(e.folder_key=? OR e.folder_key LIKE ?)")
-        args.extend([folder_key, folder_key + "/%"])
+        clauses.append("e.folder_key=?")
+        args.append(folder_key)
     if tag:
         clauses.append(
             """
@@ -2656,9 +2725,34 @@ def write_resource_index_manifest(
         pass
 
 
+def mark_resource_index_manifest_dirty(folder: str | Path, *, reason: str = "incremental") -> None:
+    path = scan_manifest_path(folder)
+    if path is None:
+        return
+    payload = {}
+    if path.is_file():
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8") or "{}")
+        except Exception:
+            payload = {}
+    manifest = payload.get("resource_index") if isinstance(payload, dict) else None
+    if not isinstance(manifest, dict):
+        manifest = {}
+    manifest["dirty"] = True
+    manifest["dirty_reason"] = str(reason or "incremental")
+    manifest["updated_at"] = time.time()
+    payload["resource_index"] = manifest
+    try:
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def resource_index_manifest_is_fresh(folder: str | Path, *, recursive: bool = True) -> bool:
     manifest = get_resource_index_manifest(folder)
     if not manifest:
+        return False
+    if bool(manifest.get("dirty", False)):
         return False
     if int(manifest.get("version", 0) or 0) != RESOURCE_INDEX_VERSION:
         return False

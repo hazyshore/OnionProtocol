@@ -30,6 +30,16 @@ def _scan_progress_bar_format(text: str) -> str:
 
 class ResourceBrowserScanStreamMixin:
 
+    def _log_watcher_debug(self, message: str) -> None:
+        logger = getattr(getattr(self, "owner_window", None), "log", None)
+        if not callable(logger):
+            logger = getattr(self, "log", None)
+        if callable(logger):
+            try:
+                logger(f"[资源浏览器][Watcher] {message}")
+            except Exception:
+                pass
+
     def _set_browser_title_status(
         self,
         text: str,
@@ -206,11 +216,16 @@ class ResourceBrowserScanStreamMixin:
 
         root = Path(self._stream_scan_root).resolve(strict=False) if self._stream_scan_root else None
         current = Path(entry.path).parent.resolve(strict=False)
+        direct_counted = False
         while True:
             key = "" if root is not None and current == root else _path_key(current)
             if key or root is not None:
                 self._folder_paths_by_key.setdefault(key, current)
-                self._folder_counts_by_key[key] = self._folder_counts_by_key.get(key, 0) + 1
+                if not direct_counted:
+                    self._folder_counts_by_key[key] = self._folder_counts_by_key.get(key, 0) + 1
+                    direct_counted = True
+                else:
+                    self._folder_counts_by_key.setdefault(key, 0)
             if root is not None and current == root:
                 break
             parent = current.parent
@@ -267,6 +282,9 @@ class ResourceBrowserScanStreamMixin:
             return
 
     def _cancel_stream_scan(self) -> None:
+        cancel_maintenance = getattr(self, "_cancel_maintenance_task", None)
+        if callable(cancel_maintenance) and cancel_maintenance():
+            return
         initial_worker = getattr(self, "_initial_load_worker", None)
         if initial_worker is not None and hasattr(initial_worker, "request_cancel"):
             try:
@@ -295,19 +313,52 @@ class ResourceBrowserScanStreamMixin:
     def _refresh_current_folder(self, _checked: bool = False, *, automatic: bool = False) -> None:
         current_folder = self._current_browser_folder()
         if current_folder is None or not current_folder.is_dir():
+            if automatic:
+                self._log_watcher_debug("自动刷新跳过：当前没有有效文件夹。")
             if not automatic:
                 QMessageBox.information(self, "\u65e0\u6cd5\u5237\u65b0", "\u5f53\u524d\u6ca1\u6709\u53ef\u5237\u65b0\u7684\u6587\u4ef6\u5939\u3002")
             return
         if self._folder_add_thread is not None and self._folder_add_thread.isRunning():
+            if automatic:
+                self._log_watcher_debug(f"自动刷新延后：已有扫描线程运行，folder={current_folder}")
             self._folder_watch_timer.start(2200)
             if not automatic:
                 QMessageBox.information(self, "\u6b63\u5728\u5237\u65b0", "\u5f53\u524d\u5df2\u6709\u6587\u4ef6\u5939\u6b63\u5728\u626b\u63cf\uff0c\u8bf7\u7a0d\u540e\u518d\u5237\u65b0\u3002")
             return
+        if getattr(self, "_index_mode", False) and getattr(self, "_index_cache_conn", None) is not None:
+            try:
+                current_filter = self._current_filter_data()
+            except Exception:
+                current_filter = ("category", "all")
+            changed = 0
+            refresher = getattr(self, "_refresh_folder_index_from_disk", None)
+            if callable(refresher):
+                changed = int(refresher(current_folder, recursive=False) or 0)
+            if automatic:
+                self._log_watcher_debug(
+                    f"自动刷新走当前文件夹增量：folder={current_folder} changed={changed} filter={current_filter}"
+                )
+            refresh_view = getattr(self, "_refresh_index_view_after_diff", None)
+            if callable(refresh_view):
+                refresh_view(current_filter)
+            if not automatic:
+                text = "\u5df2\u540c\u6b65\u5f53\u524d\u6587\u4ef6\u5939" if changed else "\u5f53\u524d\u6587\u4ef6\u5939\u65e0\u53d8\u5316"
+                self._set_browser_title_status(text, "normal", source="browser", priority=45, min_visible_ms=1200)
+            return
         scan_root = self._scan_root_for_folder(current_folder)
         if scan_root is None or not scan_root.is_dir():
+            if automatic:
+                self._log_watcher_debug(f"自动刷新无法扫描：scan_root 无效，current_folder={current_folder}")
             if not automatic:
                 QMessageBox.warning(self, "\u5237\u65b0\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{current_folder}")
             return
+        if automatic:
+            self._log_watcher_debug(
+                "自动刷新 fallback 到流式扫描："
+                f"current_folder={current_folder} scan_root={scan_root} "
+                f"index_mode={bool(getattr(self, '_index_mode', False))} "
+                f"index_conn={getattr(self, '_index_cache_conn', None) is not None}"
+            )
         self._folder_add_pending_select_folder = str(current_folder.resolve(strict=False))
         self._folder_add_refresh_mode = True
         self._folder_add_auto_refresh = bool(automatic)
@@ -315,6 +366,33 @@ class ResourceBrowserScanStreamMixin:
             str(scan_root),
             title="\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939",
             initial_label="\u51c6\u5907\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939...",
+        )
+
+    def _rebuild_current_folder_index(self, _checked: bool = False) -> None:
+        current_folder = self._current_browser_folder()
+        if current_folder is None or not current_folder.is_dir():
+            QMessageBox.information(self, "\u65e0\u6cd5\u91cd\u5efa", "\u5f53\u524d\u6ca1\u6709\u53ef\u91cd\u5efa\u7d22\u5f15\u7684\u6587\u4ef6\u5939\u3002")
+            return
+        scan_root = self._scan_root_for_folder(current_folder)
+        if scan_root is None or not scan_root.is_dir():
+            QMessageBox.warning(self, "\u91cd\u5efa\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{current_folder}")
+            return
+        reply = QMessageBox.question(
+            self,
+            "\u91cd\u5efa\u7d22\u5f15",
+            f"\u5c06\u91cd\u65b0\u626b\u63cf\u7d22\u5f15\uff1a\n{scan_root}\n\n\u5927\u578b\u5361\u5e93\u53ef\u80fd\u9700\u8981\u8f83\u957f\u65f6\u95f4\u3002\u7ee7\u7eed\u5417\uff1f",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._folder_add_pending_select_folder = str(current_folder.resolve(strict=False))
+        self._folder_add_refresh_mode = True
+        self._folder_add_auto_refresh = False
+        self._start_add_folder_scan(
+            str(scan_root),
+            title="\u91cd\u5efa\u5f53\u524d\u7d22\u5f15",
+            initial_label="\u51c6\u5907\u91cd\u5efa\u5f53\u524d\u7d22\u5f15...",
         )
 
     def _watched_folder_candidates(self) -> list[str]:
@@ -378,15 +456,101 @@ class ResourceBrowserScanStreamMixin:
     @Slot(str)
     def _on_watched_folder_changed(self, path: str) -> None:
         if time.monotonic() < float(getattr(self, "_folder_watch_suspended_until", 0.0) or 0.0):
+            self._log_watcher_debug(f"忽略事件：watcher 暂停中，path={path}")
             return
-        self._folder_watch_dirty_paths.add(str(path or ""))
+        text = str(path or "")
+        self._folder_watch_dirty_paths.add(text)
+        key = _path_key(text)
+        if key and key not in getattr(self, "_folder_watch_pending_keys", set()):
+            self._folder_watch_pending_paths.append(text)
+            self._folder_watch_pending_keys.add(key)
+        self._log_watcher_debug(
+            f"收到目录变更：path={text} pending={len(getattr(self, '_folder_watch_pending_paths', []) or [])} "
+            f"index_mode={bool(getattr(self, '_index_mode', False))} "
+            f"index_conn={getattr(self, '_index_cache_conn', None) is not None}"
+        )
         self._folder_watch_timer.start()
 
     def _refresh_current_folder_from_watcher(self) -> None:
         if time.monotonic() < float(getattr(self, "_folder_watch_suspended_until", 0.0) or 0.0):
+            self._log_watcher_debug("刷新跳过：watcher 暂停仍未结束，清空 pending。")
             self._folder_watch_dirty_paths.clear()
+            if hasattr(self, "_folder_watch_pending_paths"):
+                self._folder_watch_pending_paths.clear()
+            if hasattr(self, "_folder_watch_pending_keys"):
+                self._folder_watch_pending_keys.clear()
             return
+        pending = getattr(self, "_folder_watch_pending_paths", None)
+        pending_keys = getattr(self, "_folder_watch_pending_keys", None)
+        dirty_paths: list[Path] = []
+        if pending is not None and pending_keys is not None:
+            while pending and len(dirty_paths) < 24:
+                raw = pending.popleft()
+                pending_keys.discard(_path_key(raw))
+                if str(raw or "").strip():
+                    dirty_paths.append(Path(raw))
+        else:
+            dirty_paths = [
+                Path(path)
+                for path in list(getattr(self, "_folder_watch_dirty_paths", set()) or set())[:24]
+                if str(path or "").strip()
+            ]
         self._folder_watch_dirty_paths.clear()
+        self._log_watcher_debug(
+            f"开始处理变更：dirty={len(dirty_paths)} "
+            f"paths={[str(path) for path in dirty_paths[:6]]} "
+            f"pending_left={len(pending or []) if pending is not None else 0} "
+            f"index_mode={bool(getattr(self, '_index_mode', False))} "
+            f"index_conn={getattr(self, '_index_cache_conn', None) is not None}"
+        )
+        if getattr(self, "_index_mode", False) and dirty_paths:
+            changed = 0
+            refresher = getattr(self, "_refresh_folder_index_from_disk", None)
+            if callable(refresher):
+                recursive_allowed = len(dirty_paths) <= 4
+                for folder in dirty_paths:
+                    if folder.is_dir():
+                        one_changed = int(refresher(folder, recursive=recursive_allowed) or 0)
+                        changed += one_changed
+                        self._log_watcher_debug(
+                            f"增量 diff：folder={folder} recursive={recursive_allowed} changed={one_changed}"
+                        )
+                    elif getattr(self, "_index_cache_conn", None) is not None:
+                        try:
+                            one_changed = int(rb_cache.delete_resource_index_folder(self._index_cache_conn, folder) or 0)
+                            changed += one_changed
+                            root, _recursive = self._root_for_path(folder)
+                            if root:
+                                self._mark_resource_index_roots_dirty({root}, reason="folder-delete-watch")
+                            self._log_watcher_debug(f"增量删除目录索引：folder={folder} changed={one_changed}")
+                        except Exception:
+                            self._log_watcher_debug(f"增量删除目录索引异常：folder={folder}")
+                            pass
+            if changed > 0:
+                refresh_view = getattr(self, "_refresh_index_view_after_diff", None)
+                if callable(refresh_view):
+                    refresh_view()
+                self._log_watcher_debug(f"增量完成并刷新视图：changed={changed}")
+            else:
+                self._update_folder_watcher()
+                self._log_watcher_debug("增量完成：无变化，仅更新 watcher。")
+            if pending:
+                self._folder_watch_timer.start(250)
+                self._log_watcher_debug(f"仍有 pending，继续排队：left={len(pending)}")
+                return
+            return
+        if pending:
+            self._folder_watch_timer.start(250)
+            self._log_watcher_debug(
+                f"未处理增量但仍有 pending，继续等待：left={len(pending)} "
+                f"dirty={len(dirty_paths)} index_mode={bool(getattr(self, '_index_mode', False))}"
+            )
+            return
+        self._log_watcher_debug(
+            "没有可增量处理的 dirty_paths，转自动刷新："
+            f"index_mode={bool(getattr(self, '_index_mode', False))} "
+            f"index_conn={getattr(self, '_index_cache_conn', None) is not None}"
+        )
         self._refresh_current_folder(automatic=True)
 
     def _suspend_folder_watcher(self, seconds: float = 2.5) -> None:
@@ -395,5 +559,9 @@ class ResourceBrowserScanStreamMixin:
             time.monotonic() + float(seconds),
         )
         self._folder_watch_dirty_paths.clear()
+        if hasattr(self, "_folder_watch_pending_paths"):
+            self._folder_watch_pending_paths.clear()
+        if hasattr(self, "_folder_watch_pending_keys"):
+            self._folder_watch_pending_keys.clear()
         if hasattr(self, "_folder_watch_timer"):
             self._folder_watch_timer.stop()

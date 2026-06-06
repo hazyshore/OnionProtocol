@@ -14,6 +14,7 @@ from ui.resource_browser_models import ResourceBrowserEntry
 
 _REPORT_ENTRIES_CACHE = "_resource_browser_entries_cache"
 _REPORT_INDEX_CACHE = "_resource_browser_index_cache"
+_REPORT_INDEX_CACHE_VERSION = 2
 _INDEX_PAGE_SIZE = 1200
 
 
@@ -202,6 +203,7 @@ def _resource_browser_build_fast_indexes(entries: list[ResourceBrowserEntry], fo
     root = Path(folder).resolve(strict=False) if folder else None
     if root is not None:
         folder_paths[""] = root
+        folder_counts[""] = 0
 
     total = len(entries)
     for index, entry in enumerate(entries, 1):
@@ -219,6 +221,7 @@ def _resource_browser_build_fast_indexes(entries: list[ResourceBrowserEntry], fo
         if entry.not_found_count > 0:
             category_counts["not_found"] += 1
         current_folder = Path(entry.path).parent
+        direct_counted = False
         while True:
             try:
                 resolved = current_folder.resolve(strict=False)
@@ -232,7 +235,11 @@ def _resource_browser_build_fast_indexes(entries: list[ResourceBrowserEntry], fo
                     break
             key = "" if root is not None and resolved == root else _path_key(current_folder)
             folder_paths[key] = current_folder
-            folder_counts[key] = folder_counts.get(key, 0) + 1
+            if not direct_counted:
+                folder_counts[key] = folder_counts.get(key, 0) + 1
+                direct_counted = True
+            else:
+                folder_counts.setdefault(key, 0)
             if root is not None and resolved == root:
                 break
             parent = current_folder.parent

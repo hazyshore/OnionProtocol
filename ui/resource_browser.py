@@ -26,6 +26,7 @@ from ui.resource_browser_grid import ResourceBrowserGridMixin
 from ui.resource_browser_index import ResourceBrowserIndexMixin
 from ui.resource_browser_layout import ResourceBrowserLayoutMixin
 from ui.resource_browser_loading import _ResourceBrowserInitialLoadWorker
+from ui.resource_browser_maintenance import ResourceBrowserMaintenanceMixin
 from ui.resource_browser_models import ResourceBrowserEntry
 from ui.resource_browser_scan import ResourceBrowserScanMixin
 from ui.resource_browser_selection import ResourceBrowserSelectionMixin
@@ -44,6 +45,7 @@ class ResourceBrowserWindow(
     ResourceBrowserGridMixin,
     ResourceBrowserSnapshotMixin,
     ResourceBrowserIndexMixin,
+    ResourceBrowserMaintenanceMixin,
     ResourceBrowserScanMixin,
     ResourceBrowserFileOpsMixin,
     ResourceBrowserTagMixin,
@@ -125,6 +127,8 @@ class ResourceBrowserWindow(
         self._folder_add_refresh_mode = False
         self._folder_add_auto_refresh = False
         self._folder_watch_dirty_paths: set[str] = set()
+        self._folder_watch_pending_paths: deque[str] = deque()
+        self._folder_watch_pending_keys: set[str] = set()
         self._folder_watch_suspended_until = 0.0
         self._folder_watcher = QFileSystemWatcher(self)
         self._folder_watcher.directoryChanged.connect(self._on_watched_folder_changed)
@@ -132,6 +136,15 @@ class ResourceBrowserWindow(
         self._folder_watch_timer.setSingleShot(True)
         self._folder_watch_timer.setInterval(1400)
         self._folder_watch_timer.timeout.connect(self._refresh_current_folder_from_watcher)
+        self._maintenance_thread: QThread | None = None
+        self._maintenance_worker = None
+        self._maintenance_bridge = None
+        self._stale_index_repair_thread: QThread | None = None
+        self._stale_index_repair_worker = None
+        self._stale_index_repair_bridge = None
+        self._stale_index_repair_filter = None
+        self._stale_index_close_pending = False
+        self._resource_browser_closing = False
         self._stream_ui_update_timer = QTimer(self)
         self._stream_ui_update_timer.setSingleShot(True)
         self._stream_ui_update_timer.setInterval(140)
@@ -199,16 +212,6 @@ class ResourceBrowserWindow(
         self._thumb_timer = QTimer(self)
         self._thumb_timer.setInterval(16)
         self._thumb_timer.timeout.connect(self._load_thumbnail_batch)
-        self._full_thumb_queue: deque[tuple[ResourceBrowserEntry, QSize, str]] = deque()
-        self._full_thumb_queued_keys: set[str] = set()
-        self._full_thumb_done_keys: set[str] = set()
-        self._full_thumb_index_query: dict[str, object] = {}
-        self._full_thumb_index_offset = 0
-        self._full_thumb_index_total = 0
-        self.thumbnail_prewarm_active = False
-        self._full_thumb_timer = QTimer(self)
-        self._full_thumb_timer.setInterval(90)
-        self._full_thumb_timer.timeout.connect(self._load_full_thumbnail_batch)
         self._pruning_missing_entries = False
         self._missing_entry_timer = QTimer(self)
         self._missing_entry_timer.setInterval(2500)
@@ -497,6 +500,33 @@ class ResourceBrowserWindow(
                 return
         except RuntimeError:
             pass
+        try:
+            thread = self._maintenance_thread
+            if thread is not None and thread.isRunning():
+                worker = self._maintenance_worker
+                if worker is not None and hasattr(worker, "request_cancel"):
+                    worker.request_cancel()
+                if hasattr(self, "scan_progress_label"):
+                    self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88\u7ef4\u62a4\uff0c\u8bf7\u7a0d\u5019...")
+                event.ignore()
+                return
+        except RuntimeError:
+            pass
+        try:
+            thread = self._stale_index_repair_thread
+            if thread is not None and thread.isRunning():
+                self._stale_index_close_pending = True
+                self._show_stale_index_sync_status(
+                    "\u6b63\u5728\u540c\u6b65\u7d22\u5f15\uff0c\u7a0d\u540e\u5173\u95ed...",
+                    state="cache",
+                    priority=80,
+                    visible_ms=0,
+                )
+                event.ignore()
+                return
+        except RuntimeError:
+            pass
+        self._resource_browser_closing = True
         try:
             if hasattr(self, "_missing_entry_timer"):
                 self._missing_entry_timer.stop()

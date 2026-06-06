@@ -6,10 +6,11 @@ from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from ui.pages.koi_card_manage_scan_worker import _MANAGE_THUMB_BASE_HEIGHT
 from ui.resource_browser_image_utils import (
     _entry_image_size,
     _image_size_text,
@@ -69,8 +70,6 @@ class ResourceBrowserGridMixin:
     def _clear_grid(self) -> None:
         if hasattr(self, "_thumb_timer"):
             self._thumb_timer.stop()
-        if hasattr(self, "_full_thumb_timer"):
-            self._full_thumb_timer.stop()
         if hasattr(self, "_grid_timer"):
             self._grid_timer.stop()
         if hasattr(self, "_visible_grid_timer"):
@@ -79,13 +78,6 @@ class ResourceBrowserGridMixin:
         self._thumb_queued_keys = set()
         self._thumb_generation_total = 0
         self._thumb_generation_done = 0
-        self._full_thumb_queue = deque()
-        self._full_thumb_queued_keys = set()
-        self._full_thumb_done_keys = set()
-        self._full_thumb_index_query = {}
-        self._full_thumb_index_offset = 0
-        self._full_thumb_index_total = 0
-        self._set_thumbnail_prewarm_active(False)
         self._grid_entries = []
         self._grid_rows = []
         self._grid_row_widgets = []
@@ -133,7 +125,6 @@ class ResourceBrowserGridMixin:
             self.grid.addWidget(self._grid_top_spacer)
             self.grid.addWidget(self._grid_bottom_spacer)
             self._render_visible_grid(force=True)
-            self._restart_full_thumbnail_prewarm()
         finally:
             self._set_grid_updates_enabled(True)
             try:
@@ -152,6 +143,9 @@ class ResourceBrowserGridMixin:
         target_height = max(72, int(self.thumb_width))
         max_item_width = max(120, int(self._grid_available_width * 0.52))
         return max(48, min(max_item_width, int(round(target_height * aspect))))
+
+    def _thumb_width_for_height(self, aspect: float, height: int) -> int:
+        return max(48, min(680, int(round(max(1, int(height)) * aspect))))
 
     def _make_justified_row(
         self,
@@ -381,21 +375,55 @@ class ResourceBrowserGridMixin:
             except Exception:
                 pass
 
+    def _fit_thumbnail_to_canvas(self, pix: QPixmap, size: QSize) -> QPixmap:
+        if pix.isNull() or not size.isValid():
+            return pix
+        if pix.size() == size:
+            return pix
+        out = QPixmap(size)
+        out.fill(Qt.GlobalColor.transparent)
+        scaled = pix.scaled(size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        painter = QPainter(out)
+        try:
+            x = (size.width() - scaled.width()) // 2
+            y = (size.height() - scaled.height()) // 2
+            painter.drawPixmap(x, y, scaled)
+        finally:
+            painter.end()
+        return out
+
     def _load_persistent_thumbnail(self, card: ResourceCard) -> QPixmap:
         return self._load_persistent_thumbnail_for_entry(card.entry, card.preview.size())
 
     def _load_persistent_thumbnail_for_entry(self, entry: ResourceBrowserEntry, size: QSize) -> QPixmap:
         if self._resource_cache_conn is None:
             return QPixmap()
+        lookup_size = QSize(size)
         try:
             persistent_thumb = rb_cache.get_thumbnail_path(
                 self._resource_cache_conn,
                 entry.path,
-                size.width(),
-                size.height(),
+                lookup_size.width(),
+                lookup_size.height(),
             )
         except Exception:
             persistent_thumb = ""
+        if not persistent_thumb:
+            standard_size = QSize(
+                self._thumb_width_for_height(self._entry_aspect(entry), _MANAGE_THUMB_BASE_HEIGHT),
+                _MANAGE_THUMB_BASE_HEIGHT,
+            )
+            if standard_size != lookup_size:
+                try:
+                    persistent_thumb = rb_cache.get_thumbnail_path(
+                        self._resource_cache_conn,
+                        entry.path,
+                        standard_size.width(),
+                        standard_size.height(),
+                    )
+                    lookup_size = standard_size if persistent_thumb else lookup_size
+                except Exception:
+                    persistent_thumb = ""
         if not persistent_thumb:
             return QPixmap()
         pix = QPixmap(persistent_thumb)
@@ -404,15 +432,23 @@ class ResourceBrowserGridMixin:
                 rb_cache.delete_thumbnail_path(
                     self._resource_cache_conn,
                     entry.path,
-                    size.width(),
-                    size.height(),
+                    lookup_size.width(),
+                    lookup_size.height(),
                 )
             except Exception:
                 pass
+        elif pix.size() != size:
+            pix = self._fit_thumbnail_to_canvas(pix, size)
         return pix
 
     def _store_generated_thumbnail(self, entry: ResourceBrowserEntry, size: QSize, pix: QPixmap) -> None:
         if pix.isNull() or self._resource_cache_conn is None:
+            return
+        standard_size = QSize(
+            self._thumb_width_for_height(self._entry_aspect(entry), _MANAGE_THUMB_BASE_HEIGHT),
+            _MANAGE_THUMB_BASE_HEIGHT,
+        )
+        if size != standard_size:
             return
         try:
             thumb_path = rb_cache.new_thumbnail_path(
@@ -496,168 +532,6 @@ class ResourceBrowserGridMixin:
 
     def _clear_visible_thumbnail_status_if_done(self) -> None:
         return
-
-    def _set_thumbnail_prewarm_active(self, active: bool) -> None:
-        self.thumbnail_prewarm_active = bool(active)
-        if not active:
-            clear_status = getattr(self, "_clear_browser_title_status", None)
-            if callable(clear_status):
-                clear_status(source="thumbnail")
-                clear_status(source="thumbnail_visible")
-
-    def _full_thumb_queue_key(self, entry: ResourceBrowserEntry, size: QSize) -> str:
-        return f"{_path_key(entry.path)}|{int(size.width())}x{int(size.height())}"
-
-    def _restart_full_thumbnail_prewarm(self) -> None:
-        if self._resource_cache_conn is None:
-            if hasattr(self, "_full_thumb_timer"):
-                self._full_thumb_timer.stop()
-            self._full_thumb_queue = deque()
-            self._full_thumb_queued_keys = set()
-            self._full_thumb_done_keys = set()
-            self._full_thumb_index_query = {}
-            self._full_thumb_index_offset = 0
-            self._full_thumb_index_total = 0
-            self._set_thumbnail_prewarm_active(False)
-            return
-        self._full_thumb_timer.stop()
-        self._full_thumb_queue = deque()
-        self._full_thumb_queued_keys = set()
-        self._full_thumb_done_keys = set()
-        for row, _spacing in getattr(self, "_grid_rows", []):
-            for entry, size in row:
-                key = self._full_thumb_queue_key(entry, size)
-                if key in self._full_thumb_queued_keys or key in self._full_thumb_done_keys:
-                    continue
-                self._full_thumb_queue.append((entry, size, key))
-                self._full_thumb_queued_keys.add(key)
-        self._prepare_full_index_thumbnail_prewarm()
-        if self._full_thumb_queue or self._full_thumb_index_query:
-            self._set_thumbnail_prewarm_active(True)
-            self._full_thumb_timer.start()
-        else:
-            self._set_thumbnail_prewarm_active(False)
-
-    def _prepare_full_index_thumbnail_prewarm(self) -> None:
-        self._full_thumb_index_query = {}
-        self._full_thumb_index_offset = 0
-        self._full_thumb_index_total = 0
-        if not getattr(self, "_index_mode", False) or getattr(self, "_index_cache_conn", None) is None:
-            return
-        roots = self._index_query_roots() if hasattr(self, "_index_query_roots") else []
-        if not roots:
-            return
-        query_getter = getattr(self, "_index_query_for_current_filter", None)
-        query = query_getter() if callable(query_getter) else None
-        if isinstance(query, dict):
-            query = dict(query)
-            query.pop("limit", None)
-            query.pop("offset", None)
-        else:
-            query = {}
-            if len(roots) > 1:
-                query["roots"] = roots
-            else:
-                query["root"] = roots[0]
-        try:
-            total = rb_cache.count_resource_index(self._index_cache_conn, **query)
-        except Exception:
-            total = int(getattr(self, "_index_total_count", 0) or 0)
-        if total <= 0:
-            return
-        self._full_thumb_index_query = query
-        self._full_thumb_index_offset = 0
-        self._full_thumb_index_total = total
-
-    def _queue_more_full_index_thumbnails(self) -> bool:
-        if not self._full_thumb_index_query or self._index_cache_conn is None:
-            return False
-        if self._full_thumb_index_offset >= self._full_thumb_index_total:
-            self._full_thumb_index_query = {}
-            return False
-        query = dict(self._full_thumb_index_query)
-        query["limit"] = 500
-        query["offset"] = self._full_thumb_index_offset
-        query["include_total"] = False
-        try:
-            page = rb_cache.query_resource_index_page(self._index_cache_conn, **query)
-        except Exception:
-            self._full_thumb_index_query = {}
-            return False
-        raw_items = list(page.get("items") or [])
-        if "total" in page:
-            self._full_thumb_index_total = int(page.get("total", self._full_thumb_index_total) or self._full_thumb_index_total)
-        if not raw_items:
-            self._full_thumb_index_query = {}
-            return False
-        self._full_thumb_index_offset += len(raw_items)
-        queued = False
-        for raw in raw_items:
-            if not isinstance(raw, dict):
-                continue
-            entry = _resource_browser_entry_from_item(_resource_browser_dict_item(raw), self._resource_cache_conn)
-            if entry is None:
-                continue
-            size = QSize(self._thumb_width_from_aspect(self._entry_aspect(entry)), max(72, int(self.thumb_width)))
-            key = self._full_thumb_queue_key(entry, size)
-            if (
-                key in self._full_thumb_done_keys
-                or key in self._full_thumb_queued_keys
-            ):
-                continue
-            self._full_thumb_queue.append((entry, size, key))
-            self._full_thumb_queued_keys.add(key)
-            queued = True
-        if self._full_thumb_index_offset >= self._full_thumb_index_total:
-            self._full_thumb_index_query = {}
-        return queued
-
-    def _load_full_thumbnail_batch(self) -> None:
-        if self._resource_cache_conn is None:
-            self._full_thumb_queue = deque()
-            self._full_thumb_queued_keys = set()
-            self._full_thumb_timer.stop()
-            self._set_thumbnail_prewarm_active(False)
-            return
-        if not self._full_thumb_queue:
-            self._queue_more_full_index_thumbnails()
-        queued_before = len(self._full_thumb_queue)
-        done_before = len(self._full_thumb_done_keys)
-        total_estimate = max(
-            done_before + queued_before,
-            done_before + queued_before + int(getattr(self, "_full_thumb_index_total", 0) or 0) - int(getattr(self, "_full_thumb_index_offset", 0) or 0),
-        )
-        batch_size = 1
-        loaded = 0
-        while self._full_thumb_queue and loaded < batch_size:
-            entry, size, queue_key = self._full_thumb_queue.popleft()
-            self._full_thumb_queued_keys.discard(queue_key)
-            if not Path(entry.path).is_file():
-                self._full_thumb_done_keys.add(queue_key)
-                continue
-            key = self._thumbnail_cache_key_for_entry(entry, size)
-            cached_pix = self._thumb_cache.get(key)
-            if isinstance(cached_pix, QPixmap) and not cached_pix.isNull():
-                self._full_thumb_done_keys.add(queue_key)
-                continue
-            pix = self._load_persistent_thumbnail_for_entry(entry, size)
-            if pix.isNull():
-                if total_estimate > 0:
-                    self._set_thumbnail_prewarm_active(True)
-                if not entry.image_size:
-                    entry.image_size = _image_size_text(entry.path)
-                pix = _load_preview_pixmap(entry.path, size)
-                self._store_generated_thumbnail(entry, size, pix)
-                self._store_entry_image_record(entry)
-            if not pix.isNull():
-                self._remember_thumb_pixmap(key, pix)
-            self._full_thumb_done_keys.add(queue_key)
-            loaded += 1
-        if self._full_thumb_queue or self._full_thumb_index_query:
-            self._full_thumb_timer.start()
-        else:
-            self._full_thumb_timer.stop()
-            self._set_thumbnail_prewarm_active(False)
 
     def _load_thumbnail_batch(self) -> None:
         batch_size = 1

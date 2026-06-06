@@ -80,6 +80,16 @@ class ResourceBrowserScanFolderMixin:
         recursive_check = getattr(owner, "koi_manage_recursive_check", None)
         recursive = bool(recursive_check.isChecked()) if recursive_check is not None else True
         select_folder = str(getattr(self, "_folder_add_pending_select_folder", "") or folder)
+        watcher_log = getattr(self, "_log_watcher_debug", None)
+        if callable(watcher_log):
+            watcher_log(
+                "启动流式扫描："
+                f"title={title} folder={folder} select_folder={select_folder} "
+                f"refresh_mode={bool(getattr(self, '_folder_add_refresh_mode', False))} "
+                f"auto_refresh={bool(getattr(self, '_folder_add_auto_refresh', False))} "
+                f"recursive={recursive} index_mode={bool(getattr(self, '_index_mode', False))} "
+                f"index_conn={getattr(self, '_index_cache_conn', None) is not None}"
+            )
         self._begin_stream_scan_view(folder, select_folder=select_folder)
         self._show_scan_progress(0, 1, initial_label)
         worker = _BatchScanWorker(

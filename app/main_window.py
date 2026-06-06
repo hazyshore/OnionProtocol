@@ -56,7 +56,7 @@ try:
 except ImportError:
     HAS_DND = False
 
-HIDE_MODEL_PREVIEW_PAGE = False
+HIDE_MODEL_PREVIEW_PAGE = True
 CONFIG_FILENAME = "OnionProtocol_config.json"
 
 class AutoUnpackerApp(QMainWindow):
