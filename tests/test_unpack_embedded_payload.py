@@ -42,7 +42,7 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             worker = UnpackWorker("WinRAR.exe", [], str(tmp_path), [], False, False, "7z.exe")
             worker.mark_password_failure("disguised.zip", "已尝试 1 个密码候选")
             self.assertTrue(worker.try_extract_embedded_zip_payload(source, tmp_path, "disguised.zip"))
-            carved = tmp_path / "payload.7z.001"
+            carved = next(tmp_path.rglob("payload.7z.001"))
             self.assertTrue(carved.exists())
             self.assertEqual(carved.read_bytes(), payload)
             self.assertEqual(worker.summarize_failure_reasons(), [])
@@ -60,9 +60,173 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             worker = UnpackWorker("WinRAR.exe", [], str(tmp_path), [], False, False, "7z.exe")
 
             self.assertTrue(worker.try_extract_embedded_zip_payload(source, tmp_path, "disguised.zip"))
-            carved = tmp_path / "payload.7z.004"
+            carved = next(tmp_path.rglob("payload.7z.004"))
             self.assertTrue(carved.exists())
             self.assertEqual(carved.read_bytes(), payload)
+
+    def test_same_embedded_split_names_from_different_folders_are_isolated(self):
+        def write_disguised_split(folder, payload):
+            folder.mkdir()
+            zip_buffer = io.BytesIO()
+            with zipfile.ZipFile(zip_buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("25.7z.001", payload)
+            source = folder / "disguised.mp4"
+            source.write_bytes(b"\x00\x00\x00\x20ftypisom" + zip_buffer.getvalue())
+            return source
+
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            source_a = write_disguised_split(tmp_path / "set_a", b"7z\xbc\xaf\x27\x1cset-a")
+            source_b = write_disguised_split(tmp_path / "set_b", b"7z\xbc\xaf\x27\x1cset-b")
+            out_dir = tmp_path / "out"
+            worker = UnpackWorker("WinRAR.exe", [], str(out_dir), [], False, False, "7z.exe")
+
+            self.assertTrue(worker.try_extract_embedded_zip_payload(source_a, out_dir))
+            self.assertTrue(worker.try_extract_embedded_zip_payload(source_b, out_dir))
+
+            carved = sorted(out_dir.rglob("25.7z.001"))
+            self.assertEqual(len(carved), 2)
+            self.assertEqual({path.read_bytes() for path in carved}, {b"7z\xbc\xaf\x27\x1cset-a", b"7z\xbc\xaf\x27\x1cset-b"})
+            self.assertFalse(list(out_dir.rglob("25.7z_提取保留_*.001")))
+
+    def test_speculative_inner_zip_failure_does_not_pollute_task_failure_reason(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            temp_dir.mkdir()
+            final_dir.mkdir()
+            (temp_dir / "asset.png.zip").write_bytes(b"not this password")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            def fail_extract(file_path, out_dir):
+                worker.mark_password_failure(Path(file_path).name, "已尝试 1 个密码候选")
+                return False, None
+
+            worker.try_extract_with_passwords = fail_extract
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertEqual(worker.summarize_failure_reasons(), [])
+            self.assertTrue((final_dir / "asset.png.zip").exists())
+
+    def test_speculative_inner_split_failure_does_not_pollute_task_failure_reason(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            temp_dir.mkdir()
+            final_dir.mkdir()
+            (temp_dir / "broken.7z.001").write_bytes(b"incomplete")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            def fail_split(file_path, out_dir, info):
+                worker.mark_password_failure(Path(file_path).name, "分卷压缩包已尝试 1 个密码候选")
+                return False, None
+
+            worker.try_extract_split_archive = fail_split
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertEqual(worker.summarize_failure_reasons(), [])
+            self.assertTrue((final_dir / "broken.7z.001").exists())
+
+    def test_koi_zip_mod_zip_is_preserved_during_inner_scan(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            temp_dir.mkdir()
+            final_dir.mkdir()
+            mod_zip = temp_dir / "example_mod.zip"
+            with zipfile.ZipFile(mod_zip, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr(
+                    "manifest.xml",
+                    "<manifest><guid>com.example.mod</guid><name>Example Mod</name><version>1.0</version></manifest>",
+                )
+                archive.writestr("abdata/list/characustom/example.csv", "id,name\n")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            def fail_if_called(file_path, out_dir):
+                self.fail(f"Mod zip should be preserved, not extracted: {file_path}")
+
+            worker.try_extract_with_passwords = fail_if_called
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertTrue((final_dir / "example_mod.zip").exists())
+            self.assertEqual(worker.summarize_failure_reasons(), [])
+
+    def test_scattered_split_volumes_are_consolidated_next_to_single_first_volume(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            root = tmp_path / "temp"
+            nested = root / "__embedded_split_groups" / "source_123"
+            nested.mkdir(parents=True)
+            first = root / "Makise.7z.001"
+            second = nested / "Makise.7z.002"
+            first.write_bytes(b"first")
+            second.write_bytes(b"second")
+            worker = UnpackWorker("WinRAR.exe", [], str(tmp_path / "out"), ["pw"], False, False, "7z.exe")
+
+            moved = worker.consolidate_split_groups(root)
+
+            self.assertEqual(moved, 1)
+            self.assertTrue(first.exists())
+            self.assertTrue((root / "Makise.7z.002").exists())
+            self.assertFalse(second.exists())
+
+    def test_scattered_split_volumes_are_not_merged_when_multiple_first_volumes_exist(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            root = tmp_path / "temp"
+            nested = root / "__embedded_split_groups" / "source_123"
+            nested.mkdir(parents=True)
+            (root / "Makise.7z.001").write_bytes(b"first-a")
+            nested_first = nested / "Makise.7z.001"
+            nested_second = nested / "Makise.7z.002"
+            nested_first.write_bytes(b"first-b")
+            nested_second.write_bytes(b"second-b")
+            worker = UnpackWorker("WinRAR.exe", [], str(tmp_path / "out"), ["pw"], False, False, "7z.exe")
+
+            moved = worker.consolidate_split_groups(root)
+
+            self.assertEqual(moved, 0)
+            self.assertTrue(nested_first.exists())
+            self.assertTrue(nested_second.exists())
+
+    def test_split_consolidation_keeps_case_distinct_archive_names_separate(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            root = tmp_path / "temp"
+            lower_dir = root / "__embedded_split_groups" / "lower_123"
+            upper_dir = root / "__embedded_split_groups" / "upper_123"
+            lower_dir.mkdir(parents=True)
+            upper_dir.mkdir(parents=True)
+            (lower_dir / "makise.7z.001").write_bytes(b"lower-first")
+            upper_first = root / "Makise.7z.001"
+            upper_second = upper_dir / "Makise.7z.002"
+            upper_first.write_bytes(b"upper-first")
+            upper_second.write_bytes(b"upper-second")
+            worker = UnpackWorker("WinRAR.exe", [], str(tmp_path / "out"), ["pw"], False, False, "7z.exe")
+
+            moved = worker.consolidate_split_groups(root)
+
+            self.assertEqual(moved, 1)
+            self.assertTrue((root / "Makise.7z.002").exists())
+            self.assertTrue((lower_dir / "makise.7z.001").exists())
+            self.assertFalse(upper_second.exists())
+
+    def test_unpack_folder_scan_skips_koi_zip_mod_zip(self):
+        from ui.pages.unpack_page import _is_unpack_folder_candidate
+
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            mod_zip = tmp_path / "example_mod.zip"
+            normal_zip = tmp_path / "payload.zip"
+            with zipfile.ZipFile(mod_zip, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("manifest.xml", "<manifest><guid>com.example.mod</guid></manifest>")
+            normal_zip.write_bytes(b"PK\x03\x04payload")
+
+            self.assertFalse(_is_unpack_folder_candidate(mod_zip))
+            self.assertTrue(_is_unpack_folder_candidate(normal_zip))
 
 
 if __name__ == "__main__":

@@ -868,6 +868,56 @@ class UnpackWorker(QThread):
             self.log(f"  [警告] 文件探测失败，已跳过：{filepath.name} | {e}")
         return False
 
+    def consolidate_split_groups(self, root_dir):
+        """Move scattered split volumes next to their single detected first volume.
+
+        Some disguised files contain encrypted ZIP entries that must be extracted
+        by the tool, while sibling volumes can be directly carved. That can leave
+        ``name.7z.001`` in the temp root and ``name.7z.002`` in an isolated
+        carved-volume folder. 7-Zip needs those parts side by side.
+        """
+        root_dir = Path(root_dir)
+        groups = {}
+        try:
+            files = [p for p in root_dir.rglob("*") if p.is_file()]
+        except Exception as e:
+            self.log(f"  [分卷] 归拢分卷前扫描失败：{e}")
+            return 0
+
+        for path in files:
+            info = self.split_volume_info(path)
+            if not info:
+                continue
+            key = (info.get("type", ""), str(info.get("base_name", "")))
+            if not key[0] or not key[1]:
+                continue
+            groups.setdefault(key, []).append((path, info))
+
+        moved_count = 0
+        for (_group_type, base_name), entries in groups.items():
+            first_entries = [(path, info) for path, info in entries if info.get("entry_is_first")]
+            if len(first_entries) != 1:
+                if len(first_entries) > 1:
+                    self.log(f"  [分卷] 检测到多个同名首卷，保持隔离：{base_name}")
+                continue
+
+            first_path, _first_info = first_entries[0]
+            target_dir = first_path.parent
+            for path, info in sorted(entries, key=lambda item: int(item[1].get("num", 0) or 0)):
+                if path.parent == target_dir:
+                    continue
+                target = target_dir / path.name
+                if target.exists():
+                    self.log(f"  [分卷] 归拢跳过，目标已存在：{target.name}")
+                    continue
+                try:
+                    shutil.move(str(path), str(target))
+                    moved_count += 1
+                    self.log(f"  [分卷] 已归拢附属分卷：{path.name} -> {target_dir}")
+                except Exception as e:
+                    self.log(f"  [分卷] 归拢附属分卷失败：{path.name} | {e}")
+        return moved_count
+
     def is_koi_zipmod_archive(self, file_path):
         if read_zipmod_manifest is None:
             return False
@@ -884,6 +934,9 @@ class UnpackWorker(QThread):
         self.log("[阶段] 深度扫描内层压缩结构")
         self.log(f"  扫描目录：{temp_dir}")
         self.log("  支持目标：.001 / .7z / .rar / .zip / 媒体伪装壳")
+        moved_split_parts = self.consolidate_split_groups(temp_dir)
+        if moved_split_parts:
+            self.log(f"  [分卷] 深扫前已归拢散落分卷 {moved_split_parts} 个。")
         has_more_layers = True
         loop_count = 0
         scanned_shells = set()
@@ -913,13 +966,13 @@ class UnpackWorker(QThread):
 
                     self.log(f"    发现候选压缩壳：{file_path.name}")
                     split_info = self.split_volume_info(file_path)
+                    failure_state = self.snapshot_failure_state()
                     if split_info:
                         success, _ = self.try_extract_split_archive(file_path, temp_dir, split_info)
                     else:
-                        failure_state = self.snapshot_failure_state()
                         success, _ = self.try_extract_with_passwords(file_path, temp_dir)
-                        if not success:
-                            self.restore_failure_state(failure_state)
+                    if not success:
+                        self.restore_failure_state(failure_state)
                     if success:
                         archive_hits += 1
                         round_hits += 1
