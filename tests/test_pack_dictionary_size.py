@@ -3,9 +3,11 @@ import unittest
 from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, PACK_DICTIONARY_OPTIONS
 from core.utils import (
     normalize_pack_dictionary_size,
+    pack_7z_compression_switch,
     pack_dictionary_7z_switch,
     pack_dictionary_tool_size,
     pack_dictionary_winrar_switch,
+    pack_winrar_compression_switch,
 )
 
 
@@ -29,6 +31,10 @@ class PackDictionarySizeTests(unittest.TestCase):
         self.assertEqual(pack_dictionary_tool_size("4 GB"), "4g")
         self.assertEqual(pack_dictionary_7z_switch("32 MB"), "-md=32m")
         self.assertEqual(pack_dictionary_winrar_switch("32 MB"), "-md32m")
+
+    def test_pack_compression_switches_do_not_use_store_mode(self):
+        self.assertEqual(pack_7z_compression_switch(), "-mx=9")
+        self.assertEqual(pack_winrar_compression_switch(), "-m5")
 
 
 if __name__ == "__main__":

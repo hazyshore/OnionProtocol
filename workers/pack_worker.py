@@ -11,6 +11,7 @@ from core.utils import (
     compact_output, unique_path, parse_pack_layers,
     format_bytes, folder_size, collect_output_inventory, compare_output_inventory,
     normalize_pack_dictionary_size, pack_dictionary_7z_switch, pack_dictionary_winrar_switch,
+    pack_7z_compression_switch, pack_winrar_compression_switch,
 )
 
 class PackWorker(QThread):
@@ -211,7 +212,13 @@ class PackWorker(QThread):
                 self.report_progress(folder_base + 2, f"正在生成核心压缩包：{folder_path.name}")
                 if use_winrar:
                     archive_base = folder_temp / f"{folder_path.name}.rar"
-                    cmd_pack = [self.winrar_path, "a", "-m0", "-ep1", pack_dictionary_winrar_switch(self.dictionary_size)]
+                    cmd_pack = [
+                        self.winrar_path,
+                        "a",
+                        pack_winrar_compression_switch(),
+                        "-ep1",
+                        pack_dictionary_winrar_switch(self.dictionary_size),
+                    ]
                     if self.password:
                         cmd_pack.extend([f"-hp{self.password}"])
                     cmd_pack.extend([f"-v{self.volume_size}", f"-rr{rr_value}p", str(archive_base), str(folder_path)])
@@ -224,7 +231,13 @@ class PackWorker(QThread):
                         volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.rar")))
                 else:
                     sz_archive = folder_temp / f"{folder_path.name}.7z"
-                    cmd_7z = [self.sz_path, "a", "-t7z", "-mx0", pack_dictionary_7z_switch(self.dictionary_size)]
+                    cmd_7z = [
+                        self.sz_path,
+                        "a",
+                        "-t7z",
+                        pack_7z_compression_switch(),
+                        pack_dictionary_7z_switch(self.dictionary_size),
+                    ]
                     if self.password:
                         cmd_7z.extend([f"-p{self.password}", "-mhe=on"])
                     cmd_7z.extend([f"-v{self.volume_size}", str(sz_archive), str(folder_path)])
@@ -258,7 +271,7 @@ class PackWorker(QThread):
                             nested_name = f"nested_L{layer}_{idx}"
                             if use_winrar:
                                 nested_target = folder_temp / f"{nested_name}.rar"
-                                cmd_nest = [self.winrar_path, "a", "-m0", "-ep1", pack_dictionary_winrar_switch(self.dictionary_size)]
+                                cmd_nest = [self.winrar_path, "a", "-m0", "-ep1"]
                                 if self.password:
                                     cmd_nest.append(f"-hp{self.password}")
                                 if rr_value != "0":
@@ -266,7 +279,7 @@ class PackWorker(QThread):
                                 cmd_nest.extend([str(nested_target), str(current_file)])
                             else:
                                 nested_target = folder_temp / f"{nested_name}.7z"
-                                cmd_nest = [self.sz_path, "a", "-t7z", "-mx0", pack_dictionary_7z_switch(self.dictionary_size)]
+                                cmd_nest = [self.sz_path, "a", "-t7z", "-mx0"]
                                 if self.password:
                                     cmd_nest.extend([f"-p{self.password}", "-mhe=on"])
                                 cmd_nest.extend([str(nested_target), str(current_file)])

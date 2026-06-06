@@ -69,6 +69,12 @@ def pack_dictionary_7z_switch(text):
 def pack_dictionary_winrar_switch(text):
     return f"-md{pack_dictionary_tool_size(text)}"
 
+def pack_7z_compression_switch():
+    return "-mx=9"
+
+def pack_winrar_compression_switch():
+    return "-m5"
+
 def get_app_dir() -> Path:
     """返回软件所在目录：脚本模式为 main.py 所在目录，打包后为 exe 所在目录。"""
     if getattr(sys, "frozen", False):
