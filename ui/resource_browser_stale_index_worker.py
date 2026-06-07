@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_loader.card_detector import detect_card
+from ui.resource_browser_index_personality import apply_fast_character_personality
 
 
 class StaleResourceIndexRepairWorker(QObject):
@@ -47,7 +48,7 @@ class StaleResourceIndexRepairWorker(QObject):
             status = "普通 PNG" if str(card.card_label or "") == "普通 PNG" else "未知附加数据"
         if file_type == "png" and status == "普通 PNG":
             return None
-        return {
+        data = {
             "path": str(path.resolve(strict=False)),
             "file_name": path.name,
             "game": game,
@@ -73,6 +74,8 @@ class StaleResourceIndexRepairWorker(QObject):
             "status": status,
             "error": error,
         }
+        apply_fast_character_personality(data, path)
+        return data
 
     def _disk_files(self, folder: Path) -> dict[str, tuple[Path, int, int]]:
         iterator = folder.rglob("*.png") if self.recursive else folder.glob("*.png")

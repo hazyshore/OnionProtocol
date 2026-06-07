@@ -1360,6 +1360,183 @@ def _resource_index_search_text(item: object, auto_tags: list[str], manual_tags:
     return " ".join(_clean_index_text(part) for part in parts if _clean_index_text(part)).casefold()
 
 
+def _resource_index_missing_personality_where(
+    *,
+    roots: list[str | Path] | None = None,
+    root: str | Path | None = None,
+) -> tuple[str, list[object]]:
+    root_values = list(roots or [])
+    if root:
+        root_values.append(root)
+    root_keys = sorted({_folder_key(value) for value in root_values if str(value or "").strip()})
+    clauses = [
+        "e.file_type='character'",
+        """
+        (
+            TRIM(COALESCE(e.personality, ''))=''
+            AND TRIM(COALESCE(e.personality_name, ''))=''
+        )
+        """,
+    ]
+    args: list[object] = []
+    if root_keys:
+        clauses.append("e.root_key IN (" + ",".join("?" for _ in root_keys) + ")")
+        args.extend(root_keys)
+    return "WHERE " + " AND ".join(clauses), args
+
+
+def resource_index_missing_personality_count(
+    conn,
+    *,
+    roots: list[str | Path] | None = None,
+    root: str | Path | None = None,
+) -> int:
+    where, args = _resource_index_missing_personality_where(roots=roots, root=root)
+    row = conn.execute(
+        f"SELECT COUNT(*) FROM resource_index_entries e {where}",
+        tuple(args),
+    ).fetchone()
+    return int(row[0] or 0) if row else 0
+
+
+def backfill_resource_index_personality(
+    conn,
+    *,
+    roots: list[str | Path] | None = None,
+    root: str | Path | None = None,
+    progress_callback=None,
+    cancel_callback=None,
+) -> dict[str, int | bool]:
+    from .character_data import load_character_edit_info_fast
+
+    where, args = _resource_index_missing_personality_where(roots=roots, root=root)
+    rows = conn.execute(
+        f"""
+        SELECT path_key, path, file_name, game, file_type, label, name, nickname, item_json
+        FROM resource_index_entries e
+        {where}
+        ORDER BY e.file_name COLLATE NOCASE, e.path COLLATE NOCASE
+        """,
+        tuple(args),
+    ).fetchall()
+    total = len(rows)
+    processed = 0
+    updated = 0
+    skipped = 0
+    failed = 0
+    update_rows: list[tuple[str, str, str, object, str, str, str, str, float, str]] = []
+    tag_rows: list[tuple[str, str, str]] = []
+    updated_keys: list[str] = []
+
+    def flush() -> None:
+        nonlocal updated
+        if not update_rows:
+            return
+        keys = list(updated_keys)
+        conn.executemany(
+            """
+            UPDATE resource_index_entries
+            SET name=?, nickname=?, personality=?, personality_id=?, personality_name=?,
+                auto_tags_json=?, item_json=?, search_text=?, updated_at=?
+            WHERE path_key=?
+            """,
+            update_rows,
+        )
+        placeholders = ",".join("?" for _ in keys)
+        conn.execute(
+            f"DELETE FROM resource_index_entry_tags WHERE source='auto' AND path_key IN ({placeholders})",
+            tuple(keys),
+        )
+        if tag_rows:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO resource_index_entry_tags(path_key, tag, source)
+                VALUES (?, ?, ?)
+                """,
+                tag_rows,
+            )
+        conn.commit()
+        updated += len(update_rows)
+        update_rows.clear()
+        tag_rows.clear()
+        updated_keys.clear()
+
+    for path_key, path_text, file_name, game, file_type, label, name, nickname, item_json in rows:
+        if cancel_callback is not None:
+            try:
+                if cancel_callback():
+                    break
+            except Exception:
+                pass
+        processed += 1
+        path = Path(str(path_text or ""))
+        if not path.is_file():
+            skipped += 1
+            continue
+        try:
+            edit = load_character_edit_info_fast(path)
+        except Exception:
+            failed += 1
+            continue
+        personality = edit.personality_name or edit.personality
+        if not personality and edit.personality_id is None:
+            skipped += 1
+            continue
+        try:
+            item = json.loads(item_json or "{}")
+        except Exception:
+            item = {}
+        if not isinstance(item, dict):
+            item = {}
+        item["path"] = str(path.resolve(strict=False))
+        item["file_name"] = _clean_index_text(item.get("file_name", "")) or _clean_index_text(file_name) or path.name
+        item["game"] = _clean_index_text(item.get("game", "")) or _clean_index_text(game)
+        item["file_type"] = "character"
+        item["label"] = _clean_index_text(item.get("label", "")) or _clean_index_text(label)
+        if not _clean_index_text(item.get("name", "")):
+            item["name"] = edit.display_name or _clean_index_text(name)
+        if not _clean_index_text(item.get("nickname", "")):
+            item["nickname"] = edit.nickname or _clean_index_text(nickname)
+        if personality:
+            item["personality"] = personality
+        if edit.personality_id is not None:
+            item["personality_id"] = edit.personality_id
+        if edit.personality_name:
+            item["personality_name"] = edit.personality_name
+        auto_tags = _resource_index_auto_tags(item)
+        for tag in auto_tags:
+            tag_rows.append((str(path_key or ""), tag, "auto"))
+        update_rows.append((
+            _clean_index_text(item.get("name", "")),
+            _clean_index_text(item.get("nickname", "")),
+            _clean_index_text(item.get("personality", "")),
+            item.get("personality_id", None),
+            _clean_index_text(item.get("personality_name", "")),
+            json.dumps(auto_tags, ensure_ascii=False, separators=(",", ":")),
+            json.dumps(item, ensure_ascii=False, separators=(",", ":")),
+            _resource_index_search_text(item, auto_tags, []),
+            time.time(),
+            str(path_key or ""),
+        ))
+        updated_keys.append(str(path_key or ""))
+        if len(update_rows) >= 200:
+            flush()
+        if progress_callback is not None and (processed == 1 or processed % 25 == 0 or processed == total):
+            try:
+                progress_callback(processed, max(total, 1), str(path_text or ""))
+            except Exception:
+                pass
+    flush()
+    return {
+        "total": total,
+        "processed": processed,
+        "updated": updated,
+        "skipped": skipped,
+        "failed": failed,
+        "cancelled": processed < total,
+    }
+
+
 def _resource_index_rel_path(root: str | Path, path: str | Path) -> str:
     try:
         return str(Path(path).resolve(strict=False).relative_to(Path(root).resolve(strict=False))).replace("\\", "/")

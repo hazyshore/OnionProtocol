@@ -533,6 +533,7 @@ class ResourceBrowserCardFileOpsMixin:
         if not self._set_current_filter(("folder", target_key)):
             self._set_current_filter(("category", "all"))
         self._apply_filters()
+        self._schedule_personality_backfill()
         self._update_folder_watcher()
         if stale_cache:
             self._log_cached_index_debug(

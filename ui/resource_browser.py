@@ -139,6 +139,7 @@ class ResourceBrowserWindow(
         self._maintenance_thread: QThread | None = None
         self._maintenance_worker = None
         self._maintenance_bridge = None
+        self._personality_backfill_roots: set[str] = set()
         self._stale_index_repair_thread: QThread | None = None
         self._stale_index_repair_worker = None
         self._stale_index_repair_bridge = None

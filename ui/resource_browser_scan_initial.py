@@ -217,6 +217,7 @@ class ResourceBrowserInitialLoadMixin:
         self._load_index_sidebars()
         self._populate_categories()
         self._apply_filters()
+        self._schedule_personality_backfill()
         if self._pending_selected_path:
             self._select_by_path(self._pending_selected_path)
         elif self.filtered_entries:

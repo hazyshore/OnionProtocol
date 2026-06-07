@@ -287,6 +287,13 @@ def _enrich_item(
         item.warnings.append(f"深度摘要读取失败：{exc}")
 
 
+def _item_missing_personality(item: BatchKoiItem) -> bool:
+    return (
+        item.file_type == "character"
+        and (not (item.personality_name or item.personality) or item.personality_id is None)
+    )
+
+
 def _type_from_card_type(card_type: str) -> str:
     if card_type in {"kk_character", "kk_character_sp", "kk_character_steam", "kks_character"}:
         return "character"
@@ -466,6 +473,8 @@ def build_batch_koi_report(
                 item = BatchKoiItem(**reusable.to_dict())
                 item.path = str(path)
                 item.file_name = path.name
+                if _item_missing_personality(item):
+                    _enrich_item(item, path, deep=False, update_dependency_summary=False)
                 return index, path, item, True
             card = detect_card(
                 path,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtWidgets import QMessageBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
@@ -39,6 +39,8 @@ class _ResourceBrowserMaintenanceWorker(QObject):
                 self._run_thumbnail_prewarm()
             elif self.mode == "cleanup_thumbnails":
                 self._run_thumbnail_cleanup()
+            elif self.mode == "backfill_personality":
+                self._run_personality_backfill()
             else:
                 self.failed.emit("Unknown maintenance task")
         except Exception as exc:
@@ -124,6 +126,37 @@ class _ResourceBrowserMaintenanceWorker(QObject):
                 except Exception:
                     pass
 
+    def _run_personality_backfill(self) -> None:
+        index_ctx = None
+        try:
+            index_ctx = rb_cache.connect_resource_index()
+            total = rb_cache.resource_index_missing_personality_count(index_ctx.conn, roots=self.roots)
+            if total <= 0:
+                self.finished.emit("backfill_personality", {"total": 0, "updated": 0, "cancelled": False})
+                return
+            self.progress.emit(0, max(total, 1), "\u6b63\u5728\u8865\u9f50\u89d2\u8272\u5361\u6027\u683c...")
+
+            def progress(current: int, count: int, path: str) -> None:
+                self.progress.emit(
+                    int(current),
+                    max(int(count or total), 1),
+                    f"\u6b63\u5728\u8865\u9f50\u6027\u683c {int(current)}/{max(int(count or total), 1)}",
+                )
+
+            result = rb_cache.backfill_resource_index_personality(
+                index_ctx.conn,
+                roots=self.roots,
+                progress_callback=progress,
+                cancel_callback=lambda: self._cancelled,
+            )
+            self.finished.emit("backfill_personality", result)
+        finally:
+            if index_ctx is not None:
+                try:
+                    index_ctx.conn.close()
+                except Exception:
+                    pass
+
 
 class _ResourceBrowserMaintenanceUiBridge(QObject):
     def __init__(self, page):
@@ -198,6 +231,31 @@ class ResourceBrowserMaintenanceMixin:
             return
         self._start_maintenance_worker("cleanup_thumbnails", roots)
 
+    def _schedule_personality_backfill(self) -> None:
+        roots = self._maintenance_roots()
+        if not roots or self._index_cache_conn is None:
+            return
+        root_key = "\n".join(sorted(str(root) for root in roots))
+        seen = getattr(self, "_personality_backfill_roots", None)
+        if not isinstance(seen, set):
+            seen = set()
+            self._personality_backfill_roots = seen
+        if root_key in seen:
+            return
+        thread = getattr(self, "_maintenance_thread", None)
+        if thread is not None and thread.isRunning():
+            QTimer.singleShot(1500, self._schedule_personality_backfill)
+            return
+        try:
+            total = rb_cache.resource_index_missing_personality_count(self._index_cache_conn, roots=roots)
+        except Exception:
+            return
+        if total <= 0:
+            seen.add(root_key)
+            return
+        seen.add(root_key)
+        self._start_maintenance_worker("backfill_personality", roots)
+
     def _start_maintenance_worker(self, mode: str, roots: list[str]) -> None:
         thread = QThread(self)
         worker = _ResourceBrowserMaintenanceWorker(
@@ -224,7 +282,9 @@ class ResourceBrowserMaintenanceMixin:
 
     def _on_maintenance_progress(self, current: int, total: int, text: str) -> None:
         self._show_scan_progress(current, total, text)
-        self._set_browser_title_status(str(text or "\u7ef4\u62a4\u4e2d"), "thumbnail", source="maintenance", priority=70)
+        mode = str(getattr(getattr(self, "_maintenance_worker", None), "mode", "") or "")
+        state = "thumbnail" if mode in {"prewarm_thumbnails", "cleanup_thumbnails"} else "cache"
+        self._set_browser_title_status(str(text or "\u7ef4\u62a4\u4e2d"), state, source="maintenance", priority=70)
 
     def _on_maintenance_finished(self, mode: str, result) -> None:
         try:
@@ -232,6 +292,14 @@ class ResourceBrowserMaintenanceMixin:
             data = dict(result or {}) if isinstance(result, dict) else {}
             if mode == "prewarm_thumbnails":
                 text = f"\u7f29\u7565\u56fe\u5b8c\u6210\uff1a\u65b0\u751f\u6210 {int(data.get('generated', 0) or 0)}\uff0c\u8df3\u8fc7 {int(data.get('skipped', 0) or 0)}\uff0c\u5931\u8d25 {int(data.get('failed', 0) or 0)}"
+            elif mode == "backfill_personality":
+                text = f"\u6027\u683c\u7d22\u5f15\u5df2\u8865\u9f50\uff1a\u66f4\u65b0 {int(data.get('updated', 0) or 0)}\uff0c\u8df3\u8fc7 {int(data.get('skipped', 0) or 0)}\uff0c\u5931\u8d25 {int(data.get('failed', 0) or 0)}"
+                try:
+                    self._load_index_sidebars()
+                    self._populate_categories()
+                    self._apply_filters()
+                except Exception:
+                    pass
             else:
                 text = f"\u7f13\u5b58\u6e05\u7406\u5b8c\u6210\uff1a\u5220\u9664\u8bb0\u5f55 {int(data.get('removed_records', 0) or 0)}\uff0c\u5220\u9664\u6587\u4ef6 {int(data.get('removed_files', 0) or 0)}"
             if data.get("cancelled"):

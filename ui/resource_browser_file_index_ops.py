@@ -5,6 +5,7 @@ from pathlib import Path
 from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_loader.card_detector import detect_card
 from ui.resource_browser_image_utils import _path_key
+from ui.resource_browser_index_personality import apply_fast_character_personality
 from ui.resource_browser_loading import _resource_browser_entry_from_item
 from ui.resource_browser_models import ResourceBrowserEntry
 
@@ -117,6 +118,7 @@ class ResourceBrowserFileIndexOpsMixin:
         }
         if fallback_entry is not None and fallback_entry.tags:
             data["tags"] = list(fallback_entry.tags)
+        apply_fast_character_personality(data, path)
         return data
 
     def _upsert_index_file(self, path: Path, fallback_entry: ResourceBrowserEntry | None = None) -> bool:
