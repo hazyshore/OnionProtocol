@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -2155,12 +2155,51 @@ def _toggle_reconcile_total_panel(self) -> None:
         _refresh_reconcile_total_toggle_button(self)
 
 
+class _ShareImportPackageDropFilter(QObject):
+    def __init__(self, owner, set_package_callback):
+        super().__init__(owner)
+        self.owner = owner
+        self.set_package_callback = set_package_callback
+
+    def _zip_paths_from_event(self, event) -> list[str]:
+        mime = event.mimeData() if event is not None else None
+        if mime is None or not mime.hasUrls():
+            return []
+        paths: list[str] = []
+        for url in mime.urls():
+            if not url.isLocalFile():
+                continue
+            path = Path(url.toLocalFile())
+            if path.is_file() and path.suffix.lower() == ".zip":
+                paths.append(str(path))
+        return paths
+
+    def eventFilter(self, source, event) -> bool:
+        event_type = event.type()
+        if event_type in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
+            if self._zip_paths_from_event(event):
+                event.acceptProposedAction()
+                return True
+            event.ignore()
+            return True
+        if event_type == QEvent.Type.Drop:
+            paths = self._zip_paths_from_event(event)
+            if paths:
+                self.set_package_callback(self.owner, paths[0])
+                event.acceptProposedAction()
+                return True
+            event.ignore()
+            return True
+        return False
+
+
 def setup_share_import_tab(
     self,
     tab: QWidget,
     choose_file_callback,
     choose_folder_callback,
     choose_target_folder_callback,
+    set_package_callback,
     preview_widget_factory,
     preview_callback,
     import_callback,
@@ -2173,7 +2212,7 @@ def setup_share_import_tab(
     group, group_layout = self.create_card("分享包预览", "KoiSharePanel")
     group_layout.setContentsMargins(18, 14, 18, 14)
     group_layout.setSpacing(7)
-    hint = QLabel("先选择 OnionProtocol 分享包或仅分类文件夹，确认里面的卡片与 Mod 内容，再选择导入到自选文件夹或游戏目录。")
+    hint = QLabel("先选择或拖入 OnionProtocol 分享包，也可以选择仅分类文件夹，确认里面的卡片与 Mod 内容，再选择导入到自选文件夹或游戏目录。")
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     group_layout.addWidget(hint)
@@ -2182,7 +2221,7 @@ def setup_share_import_tab(
     self.koi_share_import_package_line = QLineEdit()
     self.koi_share_import_package_line.setObjectName("PathLineEdit")
     self.koi_share_import_package_line.setReadOnly(True)
-    self.koi_share_import_package_line.setPlaceholderText("选择 OnionProtocol 分享包 zip 或仅分类文件夹")
+    self.koi_share_import_package_line.setPlaceholderText("选择或拖入 OnionProtocol 分享包 zip，也可选择仅分类文件夹")
     btn_choose_file = QPushButton("选择分享包")
     btn_choose_file.clicked.connect(lambda: choose_file_callback(self))
     btn_choose_folder = QPushButton("选择分类文件夹")
@@ -2265,6 +2304,28 @@ def setup_share_import_tab(
     layout.addWidget(info_group)
     layout.addWidget(target_group)
     layout.addStretch(1)
+
+    drop_filter = _ShareImportPackageDropFilter(self, set_package_callback)
+    self.koi_share_import_package_drop_filter = drop_filter
+    preview_viewport = (
+        self.koi_share_import_card_preview.viewport()
+        if hasattr(self.koi_share_import_card_preview, "viewport")
+        else None
+    )
+    for widget in (
+        tab,
+        group,
+        self.koi_share_import_package_line,
+        self.koi_share_import_card_preview,
+        preview_viewport,
+        info_group,
+        self.koi_share_import_preview_report,
+        target_group,
+    ):
+        if widget is None:
+            continue
+        widget.setAcceptDrops(True)
+        widget.installEventFilter(drop_filter)
 
 
 def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:

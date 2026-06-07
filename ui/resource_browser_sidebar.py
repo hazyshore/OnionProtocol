@@ -246,8 +246,6 @@ class ResourceBrowserSidebarMixin:
                 icon=self._folder_icon,
             )
             parent_item.appendRow(item)
-            if parent_item is root_item:
-                self.category_tree.expand(item.index())
             items_by_key[key] = item
 
     def _find_tree_item(self, filter_data: tuple[str, str], parent: QStandardItem | None = None) -> QStandardItem | None:

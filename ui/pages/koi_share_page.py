@@ -546,6 +546,41 @@ class ShareCardQueueWidget(DropListWidget):
             self.cardsRejected.emit("\n".join(rejected[:12]))
 
 
+class _SharePackageCardDropFilter(QObject):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+
+    def _png_paths_from_event(self, event) -> list[str]:
+        mime = event.mimeData() if event is not None else None
+        if mime is None or not mime.hasUrls():
+            return []
+        paths: list[str] = []
+        for url in mime.urls():
+            if not url.isLocalFile():
+                continue
+            path = Path(url.toLocalFile())
+            if path.is_file() and path.suffix.lower() == ".png":
+                paths.append(str(path))
+        return paths
+
+    def eventFilter(self, source, event) -> bool:
+        event_type = event.type()
+        if event_type in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
+            if self._png_paths_from_event(event):
+                event.acceptProposedAction()
+                return True
+            return False
+        if event_type == QEvent.Type.Drop:
+            paths = self._png_paths_from_event(event)
+            if not paths:
+                return False
+            add_cards_to_share_queue(self.owner, paths, source_label="生成分享包拖拽")
+            event.acceptProposedAction()
+            return True
+        return False
+
+
 class ShareRecentPathComboBox(QComboBox):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -842,6 +877,13 @@ def setup_koi_share_page(window):
     queue_layout.addWidget(self.koi_share_queue)
     layout.addWidget(group_queue, 1)
 
+    package_drop_filter = _SharePackageCardDropFilter(self)
+    self.koi_share_package_card_drop_filter = package_drop_filter
+    package_drop_widgets = [package_tab, *package_tab.findChildren(QWidget)]
+    for widget in package_drop_widgets:
+        widget.setAcceptDrops(True)
+        widget.installEventFilter(package_drop_filter)
+
     self.koi_share_last_output = ""
     self.koi_share_queue_card_metadata = {}
     update_share_queue_status(self)
@@ -854,6 +896,7 @@ def setup_koi_share_page(window):
         choose_share_import_package_file,
         choose_share_import_package_folder,
         choose_share_import_target_folder,
+        _set_share_import_package,
         create_share_import_preview_widget,
         preview_share_import_package,
         import_or_restore_share_package,
@@ -2777,7 +2820,7 @@ def create_share_import_preview_widget(parent=None):
     preview.setAcceptDrops(False)
     preview.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
     preview.setMinimumHeight(250)
-    preview.set_placeholder_text("选择分享包后，包内卡片会显示在这里。")
+    preview.set_placeholder_text("选择或拖入 zip 分享包后，包内卡片会显示在这里。")
     return preview
 
 

@@ -23,6 +23,10 @@ from ui.resource_browser_widget_helpers import (
     _tree_index_key,
 )
 
+
+_FOLDER_ADD_ACTION_TEXT = "+ 添加文件夹或拖入文件夹"
+
+
 class ResourceFolderTreeView(QTreeView):
     folderAddRequested = Signal()
     folderBackgroundColorRequested = Signal(str)
@@ -229,7 +233,7 @@ class ResourceFolderTreeView(QTreeView):
         if size > 0:
             action_font.setPointSize(max(8, size - 1))
         metrics = QFontMetrics(action_font)
-        action_text = "+ 添加"
+        action_text = _FOLDER_ADD_ACTION_TEXT
         width = metrics.horizontalAdvance(action_text) + 6
         x = rect.left() + 12 + title_metrics.horizontalAdvance(text) + 8
         x = min(x, rect.right() - width - 8)
@@ -576,7 +580,7 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             painter.setFont(font)
             painter.setPen(QColor("#858a96"))
             text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
-            action_text = "+ 添加"
+            action_text = _FOLDER_ADD_ACTION_TEXT
             title_metrics = painter.fontMetrics()
             action_font = option.font
             action_font.setBold(True)
