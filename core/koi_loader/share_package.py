@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import zipfile
@@ -25,6 +26,10 @@ class SharePackageResult:
     excluded_reconcile_guids: List[str] = field(default_factory=list)
     skipped_mods: List[str] = field(default_factory=list)
     missing_guids: List[str] = field(default_factory=list)
+    collision_renamed: int = 0
+    collision_skipped_same_size: int = 0
+    collision_skipped_same_hash: int = 0
+    collision_hash_errors: int = 0
     report_text: str = ""
 
     def to_dict(self) -> dict[str, object]:
@@ -99,10 +104,17 @@ def _mod_archive_path(src: Path, card_folder: str, package_layout: str) -> str:
 
 
 class _ShareOutputWriter:
-    def __init__(self, output: Path, *, as_folder: bool):
+    def __init__(self, output: Path, *, as_folder: bool, strict_duplicate_check: bool = False):
         self.output = Path(output)
         self.as_folder = bool(as_folder)
+        self.strict_duplicate_check = bool(strict_duplicate_check)
         self._zip: zipfile.ZipFile | None = None
+        self.collision_stats = {
+            "renamed": 0,
+            "skipped_same_size": 0,
+            "skipped_same_hash": 0,
+            "hash_errors": 0,
+        }
 
     def __enter__(self):
         if self.as_folder:
@@ -116,20 +128,65 @@ class _ShareOutputWriter:
             self._zip.close()
         return False
 
-    def write_file(self, source: str | Path, archive_path: str) -> None:
+    def _file_sha256(self, path: Path, chunk_size: int = 4 * 1024 * 1024) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(chunk_size), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _unique_collision_target(self, target: Path) -> Path:
+        index = 2
+        candidate = target
+        while candidate.exists():
+            candidate = target.with_name(f"{target.stem}_{index}{target.suffix}")
+            index += 1
+        return candidate
+
+    def _resolve_folder_target(self, source: Path, target: Path) -> tuple[Path | None, str]:
+        if not target.exists():
+            return target, "new"
+        try:
+            source_size = source.stat().st_size
+            target_size = target.stat().st_size
+        except Exception:
+            return self._unique_collision_target(target), "renamed_stat_error"
+        if source_size != target_size:
+            return self._unique_collision_target(target), "renamed_size"
+        if not self.strict_duplicate_check:
+            return None, "skipped_same_size"
+        try:
+            if self._file_sha256(source) == self._file_sha256(target):
+                return None, "skipped_same_hash"
+        except Exception:
+            return self._unique_collision_target(target), "renamed_hash_error"
+        return self._unique_collision_target(target), "renamed_hash"
+
+    def _record_collision(self, status: str) -> None:
+        if status.startswith("renamed_"):
+            self.collision_stats["renamed"] += 1
+        elif status == "skipped_same_hash":
+            self.collision_stats["skipped_same_hash"] += 1
+        elif status == "skipped_same_size":
+            self.collision_stats["skipped_same_size"] += 1
+        if status == "renamed_hash_error":
+            self.collision_stats["hash_errors"] += 1
+
+    def write_file(self, source: str | Path, archive_path: str) -> str:
         if self.as_folder:
-            target = self.output / Path(str(archive_path).replace("\\", "/"))
+            source_path = Path(source)
+            requested_target = self.output / Path(str(archive_path).replace("\\", "/"))
+            requested_target.parent.mkdir(parents=True, exist_ok=True)
+            target, status = self._resolve_folder_target(source_path, requested_target)
+            self._record_collision(status)
+            if target is None:
+                return Path(str(archive_path).replace("\\", "/")).as_posix()
             target.parent.mkdir(parents=True, exist_ok=True)
-            if target.exists():
-                base = target
-                index = 2
-                while target.exists():
-                    target = base.with_name(f"{base.stem}_{index}{base.suffix}")
-                    index += 1
             shutil.copy2(source, target)
-            return
+            return str(target.relative_to(self.output).as_posix())
         assert self._zip is not None
         self._zip.write(source, archive_path)
+        return archive_path
 
     def write_text(self, archive_path: str, text: str) -> None:
         if self.as_folder:
@@ -139,6 +196,32 @@ class _ShareOutputWriter:
             return
         assert self._zip is not None
         self._zip.writestr(archive_path, text)
+
+
+def _apply_collision_stats(package: SharePackageResult, writer: _ShareOutputWriter) -> None:
+    package.collision_renamed = int(writer.collision_stats.get("renamed", 0) or 0)
+    package.collision_skipped_same_size = int(writer.collision_stats.get("skipped_same_size", 0) or 0)
+    package.collision_skipped_same_hash = int(writer.collision_stats.get("skipped_same_hash", 0) or 0)
+    package.collision_hash_errors = int(writer.collision_stats.get("hash_errors", 0) or 0)
+
+
+def _collision_report_lines(package: SharePackageResult) -> list[str]:
+    if not any((
+        package.collision_renamed,
+        package.collision_skipped_same_size,
+        package.collision_skipped_same_hash,
+        package.collision_hash_errors,
+    )):
+        return []
+    lines = [
+        "同名文件处理：",
+        f"- 同名不同内容/大小改名保留：{package.collision_renamed}",
+        f"- 同名同大小跳过：{package.collision_skipped_same_size}",
+        f"- 同名同哈希跳过：{package.collision_skipped_same_hash}",
+    ]
+    if package.collision_hash_errors:
+        lines.append(f"- 哈希校验失败后改名保留：{package.collision_hash_errors}")
+    return lines
 
 
 ProgressCallback = Callable[[int, int, str], bool]
@@ -381,6 +464,7 @@ def build_share_package(
     package_layout: str = "grouped",
     output_as_folder: bool = False,
     card_metadata: Mapping[str, Mapping[str, object]] | None = None,
+    strict_duplicate_check: bool = False,
     progress_callback: ProgressCallback | None = None,
 ) -> SharePackageResult:
     card = Path(card_path)
@@ -436,11 +520,11 @@ def build_share_package(
         "mods": [],
     }
 
-    with _ShareOutputWriter(output, as_folder=output_as_folder) as zf:
+    with _ShareOutputWriter(output, as_folder=output_as_folder, strict_duplicate_check=strict_duplicate_check) as zf:
         _emit_progress(progress_callback, 2, 3, f"正在写入分享包：{card.name}")
         card_folder = _unique_arcname(_safe_name(card.stem), used)
         card_arc = _unique_arcname(_card_archive_path(card, card_folder, package_layout, meta), used)
-        zf.write_file(card, card_arc)
+        card_arc = zf.write_file(card, card_arc)
         manifest["card_folder"] = card_folder
         manifest["card_archive_path"] = card_arc
         share_info = {
@@ -471,7 +555,7 @@ def build_share_package(
                 continue
             arc = _unique_arcname(_mod_archive_path(src, card_folder, package_layout), used)
             try:
-                zf.write_file(src, arc)
+                arc = zf.write_file(src, arc)
                 package.included_mods.append(str(src))
                 resolution = dep_report.resolution_for(req.guid)
                 info = lookup_zipmod_info(dep_report.game_index, req.guid)[0] or lookup_zipmod_info(dep_report.repo_index, req.guid)[0]
@@ -493,6 +577,10 @@ def build_share_package(
         if baseline_hits:
             report_text = f"{report_text}{_baseline_report_text(baseline, baseline_hits)}"
             package.report_text = report_text
+        _apply_collision_stats(package, zf)
+        collision_lines = _collision_report_lines(package)
+        if collision_lines:
+            package.report_text = f"{package.report_text}\n\n" + "\n".join(collision_lines)
         zf.write_text(
             "onion_share_info.json",
             json.dumps(share_info, ensure_ascii=False, indent=2),
@@ -530,6 +618,7 @@ def build_multi_card_share_package(
     card_metadata: Mapping[str, Mapping[str, object]] | None = None,
     include_only_guids: Iterable[str] | None = None,
     exclude_guids: Iterable[str] | None = None,
+    strict_duplicate_check: bool = False,
     progress_callback: ProgressCallback | None = None,
 ) -> SharePackageResult:
     cards: list[Path] = []
@@ -601,7 +690,7 @@ def build_multi_card_share_package(
         "excluded_reconcile_guids": [],
     }
 
-    with _ShareOutputWriter(output, as_folder=output_as_folder) as zf:
+    with _ShareOutputWriter(output, as_folder=output_as_folder, strict_duplicate_check=strict_duplicate_check) as zf:
         _emit_progress(progress_callback, 1, total_progress, "正在加载 Mod 索引...")
         game_scan_cache = {}
         repo_scan = None
@@ -626,7 +715,7 @@ def build_multi_card_share_package(
             card_folder = _unique_arcname(_safe_name(card.stem), used_archive_names)
             meta = _card_metadata_lookup(card_metadata, card)
             card_arc = _unique_arcname(_card_archive_path(card, card_folder, package_layout, meta), used_archive_names)
-            zf.write_file(card, card_arc)
+            card_arc = zf.write_file(card, card_arc)
             share_info_cards.append({
                 "file_name": card.name,
                 "archive_path": card_arc,
@@ -714,7 +803,7 @@ def build_multi_card_share_package(
 
                 arc = _unique_arcname(_mod_archive_path(src, card_folder, package_layout), used_archive_names)
                 try:
-                    zf.write_file(src, arc)
+                    arc = zf.write_file(src, arc)
                     package.included_mods.append(str(src))
                     info = lookup_zipmod_info(dep_report.game_index, req.guid)[0] or lookup_zipmod_info(dep_report.repo_index, req.guid)[0]
                     mod_entry = {
@@ -780,6 +869,10 @@ def build_multi_card_share_package(
                 f"G大整合 JSON：{baseline.path}",
                 "",
             ])
+        _apply_collision_stats(package, zf)
+        collision_lines = _collision_report_lines(package)
+        if collision_lines:
+            aggregate_lines.extend(["", *collision_lines, ""])
         for name, text in per_card_reports:
             aggregate_lines.append(f"--- {name} ---")
             aggregate_lines.append(text)

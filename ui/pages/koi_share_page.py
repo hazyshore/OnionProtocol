@@ -76,7 +76,7 @@ from ui.pages.koi_share_organize_utils import (
     share_organize_file_type as _share_organize_file_type,
     share_organize_path_is_visible as _share_organize_path_is_visible,
     share_scene_author_for_card as _share_scene_author_for_card,
-    unique_organize_destination as _unique_organize_destination,
+    resolve_organize_destination as _resolve_organize_destination,
 )
 from ui.queue_widgets import DropListWidget
 from app.icon_resources import icon_file_path
@@ -1104,6 +1104,7 @@ def _set_share_organize_busy(self, busy: bool) -> None:
         "koi_share_organize_source_recursive_check",
         "koi_share_organize_move_sources_check",
         "koi_share_organize_skip_scene_check",
+        "koi_share_organize_strict_duplicate_check",
         "koi_share_organize_fill_mods",
         "koi_share_organize_layout_grouped",
         "koi_share_organize_layout_centralized",
@@ -1119,6 +1120,7 @@ def _set_share_organize_busy(self, busy: bool) -> None:
         "koi_share_mixed_recursive_check",
         "koi_share_mixed_move_check",
         "koi_share_mixed_skip_scene_check",
+        "koi_share_mixed_strict_duplicate_check",
     ):
         widget = getattr(self, attr_name, None)
         if widget is not None and hasattr(widget, "setEnabled"):
@@ -1498,6 +1500,7 @@ def _share_organize_current_options(self) -> dict[str, object]:
             "recursive": _checkbox_checked(self, "koi_share_organize_source_recursive_check", True),
             "move_sources": _checkbox_checked(self, "koi_share_organize_move_sources_check", False),
             "skip_scene_cards": _checkbox_checked(self, "koi_share_organize_skip_scene_check", False),
+            "strict_duplicate_check": _checkbox_checked(self, "koi_share_organize_strict_duplicate_check", False),
             "fill_mods": _checkbox_checked(self, "koi_share_organize_fill_mods", True),
             "exclude_g_pack": _checkbox_checked(self, "koi_share_organize_exclude_g_pack", True),
             "layout": _queue_organize_layout_mode(self),
@@ -1506,6 +1509,7 @@ def _share_organize_current_options(self) -> dict[str, object]:
             "recursive": _checkbox_checked(self, "koi_share_mixed_recursive_check", True),
             "move_sources": _checkbox_checked(self, "koi_share_mixed_move_check", False),
             "skip_scene_cards": _checkbox_checked(self, "koi_share_mixed_skip_scene_check", False),
+            "strict_duplicate_check": _checkbox_checked(self, "koi_share_mixed_strict_duplicate_check", False),
             "layout": _mixed_layout_mode(self),
         },
     }
@@ -1544,6 +1548,7 @@ def apply_share_organize_options_from_config(self) -> None:
         _set_checkbox_from_config(self, "koi_share_organize_source_recursive_check", queue_options, "recursive")
         _set_checkbox_from_config(self, "koi_share_organize_move_sources_check", queue_options, "move_sources")
         _set_checkbox_from_config(self, "koi_share_organize_skip_scene_check", queue_options, "skip_scene_cards")
+        _set_checkbox_from_config(self, "koi_share_organize_strict_duplicate_check", queue_options, "strict_duplicate_check")
         _set_checkbox_from_config(self, "koi_share_organize_fill_mods", queue_options, "fill_mods")
         _set_checkbox_from_config(self, "koi_share_organize_exclude_g_pack", queue_options, "exclude_g_pack")
         queue_layout = str(queue_options.get("layout") or "").strip().lower()
@@ -1555,6 +1560,7 @@ def apply_share_organize_options_from_config(self) -> None:
         _set_checkbox_from_config(self, "koi_share_mixed_recursive_check", mixed_options, "recursive")
         _set_checkbox_from_config(self, "koi_share_mixed_move_check", mixed_options, "move_sources")
         _set_checkbox_from_config(self, "koi_share_mixed_skip_scene_check", mixed_options, "skip_scene_cards")
+        _set_checkbox_from_config(self, "koi_share_mixed_strict_duplicate_check", mixed_options, "strict_duplicate_check")
         mixed_layout = str(mixed_options.get("layout") or "").strip().lower()
         if mixed_layout == "grouped" and getattr(self, "koi_share_mixed_layout_grouped", None) is not None:
             self.koi_share_mixed_layout_grouped.setChecked(True)
@@ -1724,6 +1730,7 @@ def execute_share_mixed_organize_ui(self) -> None:
         return
     move_mode = _checkbox_checked(self, "koi_share_mixed_move_check", False)
     skip_scene_cards = _checkbox_checked(self, "koi_share_mixed_skip_scene_check", False)
+    strict_duplicate_check = _checkbox_checked(self, "koi_share_mixed_strict_duplicate_check", False)
     skipped_scene_candidates = [
         row for row in candidates if str(row.get("file_type") or "").strip().lower() == "scene"
     ] if skip_scene_cards else []
@@ -1735,11 +1742,16 @@ def execute_share_mixed_organize_ui(self) -> None:
     if not _confirm_share_output_space(self, output_root, required_bytes, move_mode=move_mode):
         return
     skip_scene_confirm_text = f"\n跳过场景卡：{len(skipped_scene_candidates)} 张。" if skipped_scene_candidates else ""
+    duplicate_policy_text = (
+        "\n同名策略：同名不同大小改名保留；同名同大小会计算哈希，哈希相同跳过，哈希不同改名保留。"
+        if strict_duplicate_check
+        else "\n同名策略：同名不同大小改名保留；同名同大小跳过。"
+    )
     ret = QMessageBox.question(
         self,
         f"确认{verb}",
-        f"将{verb} {len(transfer_candidates)} 个卡片/Mod 到输出文件夹。同名已存在会跳过，不覆盖。"
-        f"{skip_scene_confirm_text}\n是否继续？",
+        f"将{verb} {len(transfer_candidates)} 个卡片/Mod 到输出文件夹。不会覆盖已有文件。"
+        f"{skip_scene_confirm_text}{duplicate_policy_text}\n是否继续？",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
@@ -1750,8 +1762,9 @@ def execute_share_mixed_organize_ui(self) -> None:
         output_root=output_root,
         move_mode=move_mode,
         skip_scene_cards=skip_scene_cards,
+        strict_duplicate_check=strict_duplicate_check,
         is_actionable=_mixed_row_is_currently_actionable,
-        unique_destination=_unique_organize_destination,
+        resolve_destination=_resolve_organize_destination,
     )
 
     def finish_organize(result) -> None:
@@ -1765,10 +1778,21 @@ def execute_share_mixed_organize_ui(self) -> None:
         moved = int(data.get("moved", 0) or 0)
         skipped = int(data.get("skipped", 0) or 0)
         skipped_scene_cards = int(data.get("skipped_scene_cards", 0) or 0)
+        renamed_collisions = int(data.get("renamed_collisions", 0) or 0)
+        skipped_same_size = int(data.get("skipped_same_size", 0) or 0)
+        skipped_same_hash = int(data.get("skipped_same_hash", 0) or 0)
+        collision_hash_errors = int(data.get("collision_hash_errors", 0) or 0)
         errors = int(data.get("errors", 0) or 0)
         cancelled = bool(data.get("cancelled"))
         scene_skip_text = f"\n跳过场景卡：{skipped_scene_cards} 张。" if skip_scene_cards else ""
-        summary = f"复制 {copied} 个，移动 {moved} 个，跳过 {skipped} 个，失败 {errors} 个。{scene_skip_text}"
+        collision_text = (
+            f"\n重名改名保留：{renamed_collisions} 个。"
+            f"\n同名同大小跳过：{skipped_same_size} 个。"
+            f"\n同名同哈希跳过：{skipped_same_hash} 个。"
+        )
+        if collision_hash_errors:
+            collision_text += f"\n哈希校验失败后改名保留：{collision_hash_errors} 个。"
+        summary = f"复制 {copied} 个，移动 {moved} 个，跳过 {skipped} 个，失败 {errors} 个。{scene_skip_text}{collision_text}"
         if hasattr(self, "log"):
             self.log(
                 f"[分享整理导入] 混合文件夹整理{'已取消，' if cancelled else '完成：'}"
@@ -1901,12 +1925,16 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     self.koi_share_organize_move_sources_check.setToolTip("整理成功后，若输出结构中已存在同名副本，会移除原位置的卡片源文件。")
     self.koi_share_organize_skip_scene_check = QCheckBox("跳过场景卡")
     self.koi_share_organize_skip_scene_check.setToolTip("整理当前队列时不输出场景卡，完成弹窗会显示跳过数量。")
+    self.koi_share_organize_strict_duplicate_check = QCheckBox("严格校验同名文件")
+    self.koi_share_organize_strict_duplicate_check.setToolTip("同名且大小相同时才计算哈希；哈希相同跳过，哈希不同改名保留。")
     self.koi_share_organize_source_recursive_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
     self.koi_share_organize_move_sources_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
     self.koi_share_organize_skip_scene_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
+    self.koi_share_organize_strict_duplicate_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
     row_source_options.addWidget(self.koi_share_organize_source_recursive_check)
     row_source_options.addWidget(self.koi_share_organize_move_sources_check)
     row_source_options.addWidget(self.koi_share_organize_skip_scene_check)
+    row_source_options.addWidget(self.koi_share_organize_strict_duplicate_check)
     row_source_options.addWidget(self.koi_share_organize_fill_mods)
     row_source_options.addWidget(self.koi_share_organize_layout_grouped)
     row_source_options.addWidget(self.koi_share_organize_layout_centralized)
@@ -2008,15 +2036,19 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     self.koi_share_mixed_move_check.setToolTip("不勾选时只复制到输出文件夹；勾选后会移动可整理项目。")
     self.koi_share_mixed_skip_scene_check = QCheckBox("跳过场景卡")
     self.koi_share_mixed_skip_scene_check.setToolTip("执行混合整理时不复制或移动场景卡，完成弹窗会显示跳过数量。")
+    self.koi_share_mixed_strict_duplicate_check = QCheckBox("严格校验同名文件")
+    self.koi_share_mixed_strict_duplicate_check.setToolTip("同名且大小相同时才计算哈希；哈希相同跳过，哈希不同改名保留。")
     self.koi_share_mixed_skip_scene_check.toggled.connect(lambda *_: _refresh_share_organize_action_buttons(self))
     self.koi_share_mixed_recursive_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
     self.koi_share_mixed_move_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
     self.koi_share_mixed_skip_scene_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
+    self.koi_share_mixed_strict_duplicate_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
     row_mixed_options.addWidget(self.koi_share_mixed_layout_grouped)
     row_mixed_options.addWidget(self.koi_share_mixed_layout_centralized)
     row_mixed_options.addWidget(self.koi_share_mixed_recursive_check)
     row_mixed_options.addWidget(self.koi_share_mixed_move_check)
     row_mixed_options.addWidget(self.koi_share_mixed_skip_scene_check)
+    row_mixed_options.addWidget(self.koi_share_mixed_strict_duplicate_check)
     row_mixed_options.addStretch(1)
     mixed_layout.addLayout(row_mixed_options)
 
@@ -2135,6 +2167,7 @@ def organize_share_queue_ui(self) -> None:
         exclude_g_pack_override=_checkbox_checked(self, "koi_share_organize_exclude_g_pack", True),
         move_source_after_success=_checkbox_checked(self, "koi_share_organize_move_sources_check", True),
         skip_scene_cards=_checkbox_checked(self, "koi_share_organize_skip_scene_check", False),
+        strict_duplicate_check=_checkbox_checked(self, "koi_share_organize_strict_duplicate_check", False),
         action_label="整理",
     )
 
@@ -2491,6 +2524,7 @@ def create_share_package_ui(
     card_metadata_override: dict[str, dict[str, object]] | None = None,
     move_source_after_success: bool = False,
     skip_scene_cards: bool = False,
+    strict_duplicate_check: bool = False,
     action_label: str = "生成分享包",
 ):
     cards = list(cards_override or share_queue_paths(self))
@@ -2651,6 +2685,7 @@ def create_share_package_ui(
         "reconcile_exclude_label": reconcile_exclude_label,
         "move_source_after_success": move_source_after_success,
         "skipped_scene_cards": skipped_scene_count,
+        "strict_duplicate_check": strict_duplicate_check,
         "action_label": action_label,
     }
     worker = SharePackageBuildWorker(
@@ -2692,10 +2727,17 @@ def create_share_package_ui(
             f"\n对账账本排除：{reconcile_exclude_label}，已跳过 {len(result.excluded_reconcile_guids)} 个 Mod"
             if reconcile_exclude_label else ""
         )
+        collision_text = (
+            f"\n重名改名保留：{int(getattr(result, 'collision_renamed', 0) or 0)} 个"
+            f"\n同名同大小跳过：{int(getattr(result, 'collision_skipped_same_size', 0) or 0)} 个"
+            f"\n同名同哈希跳过：{int(getattr(result, 'collision_skipped_same_hash', 0) or 0)} 个"
+        )
+        if int(getattr(result, "collision_hash_errors", 0) or 0):
+            collision_text += f"\n哈希校验失败后改名保留：{int(getattr(result, 'collision_hash_errors', 0) or 0)} 个"
         if cancelled:
-            QMessageBox.information(self, f"{action_label}已取消", f"已停止后续操作，当前输出可能是不完整结果：\n{result.package_path}{moved_source_text}{skipped_scene_text}")
+            QMessageBox.information(self, f"{action_label}已取消", f"已停止后续操作，当前输出可能是不完整结果：\n{result.package_path}{moved_source_text}{skipped_scene_text}{collision_text}")
         else:
-            QMessageBox.information(self, "完成", f"{action_label}已完成：\n{result.package_path}{reconcile_done_text}{moved_source_text}{skipped_scene_text}")
+            QMessageBox.information(self, "完成", f"{action_label}已完成：\n{result.package_path}{reconcile_done_text}{moved_source_text}{skipped_scene_text}{collision_text}")
 
     progress = _share_organize_progress_dialog(self, action_label, f"正在准备{action_label}...", max(len(cards), 1) + 2)
     _start_share_organize_worker(self, worker, progress, finish_package, f"{action_label}失败")

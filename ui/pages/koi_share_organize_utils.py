@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import zipfile
 from pathlib import Path
 
@@ -239,12 +240,48 @@ def classify_mixed_file(
     }
 
 
-def unique_organize_destination(target_dir: Path, source: Path) -> Path | None:
+def _file_sha256(path: Path, chunk_size: int = 4 * 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _unique_collision_destination(target: Path) -> Path:
+    index = 2
+    candidate = target
+    while candidate.exists():
+        candidate = target.with_name(f"{target.stem}_{index}{target.suffix}")
+        index += 1
+    return candidate
+
+
+def resolve_organize_destination(target_dir: Path, source: Path, *, strict_hash: bool = False) -> tuple[Path | None, str]:
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / source.name
     if not target.exists():
-        return target
-    return None
+        return target, "new"
+    try:
+        source_size = source.stat().st_size
+        target_size = target.stat().st_size
+    except Exception:
+        return _unique_collision_destination(target), "renamed_stat_error"
+    if source_size != target_size:
+        return _unique_collision_destination(target), "renamed_size"
+    if not strict_hash:
+        return None, "skipped_same_size"
+    try:
+        if _file_sha256(source) == _file_sha256(target):
+            return None, "skipped_same_hash"
+    except Exception:
+        return _unique_collision_destination(target), "renamed_hash_error"
+    return _unique_collision_destination(target), "renamed_hash"
+
+
+def unique_organize_destination(target_dir: Path, source: Path) -> Path | None:
+    target, _status = resolve_organize_destination(target_dir, source, strict_hash=False)
+    return target
 
 
 def mixed_row_is_currently_actionable(row: dict[str, object]) -> tuple[bool, str]:

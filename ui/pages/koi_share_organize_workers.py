@@ -105,16 +105,18 @@ class ShareMixedOrganizeWorker(QObject):
         output_root: str | Path,
         move_mode: bool,
         skip_scene_cards: bool = False,
+        strict_duplicate_check: bool = False,
         is_actionable: Callable[[dict[str, object]], tuple[bool, str]],
-        unique_destination: Callable[[Path, Path], Path | None],
+        resolve_destination: Callable[..., tuple[Path | None, str]],
     ) -> None:
         super().__init__()
         self.rows = [dict(row) for row in rows or []]
         self.output_root = Path(output_root)
         self.move_mode = bool(move_mode)
         self.skip_scene_cards = bool(skip_scene_cards)
+        self.strict_duplicate_check = bool(strict_duplicate_check)
         self.is_actionable = is_actionable
-        self.unique_destination = unique_destination
+        self.resolve_destination = resolve_destination
         self.cancelled = False
 
     @Slot()
@@ -130,6 +132,10 @@ class ShareMixedOrganizeWorker(QObject):
             "moved": 0,
             "skipped": 0,
             "skipped_scene_cards": 0,
+            "renamed_collisions": 0,
+            "skipped_same_size": 0,
+            "skipped_same_hash": 0,
+            "collision_hash_errors": 0,
             "errors": 0,
             "cancelled": False,
         }
@@ -170,9 +176,26 @@ class ShareMixedOrganizeWorker(QObject):
                 kind = str(row.get("target_kind") or "")
                 target_subdir = str(row.get("target_subdir") or ("cards" if kind == "card" else "mods"))
                 target_root = self.output_root / target_subdir
-                target = self.unique_destination(target_root, source)
+                expected_target = target_root / source.name
+                if self.strict_duplicate_check and expected_target.exists():
+                    try:
+                        same_size = source.stat().st_size == expected_target.stat().st_size
+                    except Exception:
+                        same_size = False
+                    if same_size:
+                        self.progress.emit(processed - 1, total, f"正在严格校验同名文件：{processed}/{len(actionable)}\n{source.name}")
+                target, collision_status = self.resolve_destination(
+                    target_root,
+                    source,
+                    strict_hash=self.strict_duplicate_check,
+                )
                 if target is None:
-                    row["status"] = "已存在，跳过"
+                    if collision_status == "skipped_same_hash":
+                        row["status"] = "同名同哈希，跳过"
+                        result["skipped_same_hash"] += 1
+                    else:
+                        row["status"] = "同名同大小，跳过"
+                        result["skipped_same_size"] += 1
                     result["skipped"] += 1
                     continue
                 try:
@@ -184,6 +207,11 @@ class ShareMixedOrganizeWorker(QObject):
                         shutil.copy2(source, target)
                         row["status"] = "已复制"
                         result["copied"] += 1
+                    if collision_status.startswith("renamed_"):
+                        row["status"] = f"{row['status']}（重名改名）"
+                        result["renamed_collisions"] += 1
+                        if collision_status == "renamed_hash_error":
+                            result["collision_hash_errors"] += 1
                     row["target_label"] = str(target)
                     row["action_label"] = "已移动" if self.move_mode else "已复制"
                 except Exception as exc:
@@ -238,6 +266,7 @@ class SharePackageBuildWorker(QObject):
                 output_as_folder=bool(self.request.get("folder_only")),
                 card_metadata=self.request.get("card_metadata") or {},
                 exclude_guids=self.request.get("reconcile_exclude_guids") or None,
+                strict_duplicate_check=bool(self.request.get("strict_duplicate_check")),
                 progress_callback=progress_callback,
             )
             moved_source_text = ""
