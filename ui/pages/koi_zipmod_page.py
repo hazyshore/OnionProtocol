@@ -3,7 +3,7 @@ import subprocess
 import sys
 import time
 
-from PySide6.QtCore import QEvent, QObject, QThread, Signal, Qt, Slot, QTimer
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QThread, Signal, Qt, Slot, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -15,10 +15,12 @@ from PySide6.QtWidgets import (
     QPushButton,
     QProgressDialog,
     QSizePolicy,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
+    QWidget,
 )
 
 from ui.dialogs import fix_progress_dialog_width
@@ -48,6 +50,7 @@ from core.koi_loader.zipmod_cache import lookup_zipmod_hit
 ZIPMOD_PREVIEW_LIMIT = 500
 ZIPMOD_PREVIEW_PATH_ROLE = int(Qt.ItemDataRole.UserRole.value) + 1
 ZIPMOD_PREVIEW_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 2
+ZIPMOD_PREVIEW_HEADER_HEIGHT_SCALE = 0.4
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 _MOD_CHECK_CARD_DEP_CACHE_LIMIT = 2048
 
@@ -150,6 +153,16 @@ def _zipmod_author_progress_text(current: int, total: int, message: str) -> str:
     return f"{source}\n{count}\n{name or '准备中...'}"
 
 
+def _set_zipmod_preview_info(self, text: str, compact: str | None = None) -> None:
+    label = getattr(self, "koi_zipmod_preview_info", None)
+    if label is None:
+        return
+    full_text = str(text or "")
+    display_text = str(compact if compact is not None else full_text)
+    label.setText(display_text)
+    label.setToolTip(full_text if full_text and full_text != display_text else "")
+
+
 def mod_check_queue_paths(self) -> list[str]:
     queue = getattr(self, "koi_zipmod_mod_check_queue", None)
     if queue is None:
@@ -226,7 +239,7 @@ def add_cards_to_mod_check_queue(
 ) -> tuple[list[str], list[str]]:
     queue = getattr(self, "koi_zipmod_mod_check_queue", None)
     if queue is None:
-        return [], ["Mod 检查队列尚未初始化"]
+        return [], ["卡片Mod检查队列尚未初始化"]
 
     accepted: list[str] = []
     rejected: list[str] = []
@@ -268,7 +281,7 @@ def add_cards_to_mod_check_queue(
     update_mod_check_queue_status(self)
 
     if accepted or rejected:
-        lines = [f"来自{source_label}的卡片已发送到 Mod 检查队列："]
+        lines = [f"来自{source_label}的卡片已发送到卡片Mod检查队列："]
         lines.append(f"新增：{len(added)} 张 | 已在队列：{len(already)} 张 | 未加入：{len(rejected)} 项")
         if added:
             lines.extend(["", "新增卡片："])
@@ -293,6 +306,10 @@ def update_mod_check_queue_status(self) -> None:
     label = getattr(self, "koi_zipmod_mod_check_queue_status", None)
     if label is not None:
         label.setText(f"队列：{len(paths)} 张卡片")
+        try:
+            label.setFixedWidth(max(1, label.sizeHint().width()))
+        except RuntimeError:
+            pass
     busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
     has_items = bool(paths)
     has_global_index = _global_zipmod_index_available(self)
@@ -342,7 +359,7 @@ def clear_mod_check_queue(self) -> None:
     update_mod_check_queue_status(self)
     output = getattr(self, "koi_zipmod_result", None)
     if output is not None:
-        output.setPlainText("Mod 检查队列已清空。")
+        output.setPlainText("卡片Mod检查队列已清空。")
 
 
 def _queue_card_game(self, path: str | Path) -> str:
@@ -359,7 +376,7 @@ def _queue_card_game(self, path: str | Path) -> str:
 def check_mod_check_queue(self) -> None:
     paths = [path for path in mod_check_queue_paths(self) if Path(path).is_file()]
     if not paths:
-        QMessageBox.information(self, "提示", "请先把卡片加入 Mod 检查队列。")
+        QMessageBox.information(self, "提示", "请先把卡片加入卡片Mod检查队列。")
         return
     if not _global_zipmod_index_available(self):
         update_mod_check_queue_status(self)
@@ -381,7 +398,7 @@ def check_mod_check_queue(self) -> None:
         })
 
     progress = QProgressDialog("准备检查 Mod 缺失...", "取消", 0, len(jobs), self)
-    progress.setWindowTitle("Mod 检查队列")
+    progress.setWindowTitle("卡片Mod检查队列")
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
@@ -427,7 +444,7 @@ def _apply_mod_check_queue_result(self, payload) -> None:
     total_missing = int(data.get("total_missing") or 0)
     total_available = int(data.get("total_available") or 0)
     total_not_found = int(data.get("total_not_found") or 0)
-    lines = list(data.get("lines") or ["Mod 检查队列报告", ""])
+    lines = list(data.get("lines") or ["卡片Mod检查队列报告", ""])
     self.koi_zipmod_mod_check_reports = reports
     summary = [
         f"已检查 {processed} / {total} 张卡片。" if not cancelled else f"已取消，已检查 {processed} / {total} 张卡片。",
@@ -469,7 +486,7 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
     paths = mod_check_queue_paths(self)
     reports = getattr(self, "koi_zipmod_mod_check_reports", {}) or {}
     if not paths:
-        QMessageBox.information(self, "提示", "请先把卡片加入 Mod 检查队列。")
+        QMessageBox.information(self, "提示", "请先把卡片加入卡片Mod检查队列。")
         return
     if not reports:
         QMessageBox.information(self, "提示", "请先执行“检查队列”，再复制可补 Mod。")
@@ -842,7 +859,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         report_logs: list[str] = []
         errors: list[str] = []
         total_required = total_missing = total_available = total_not_found = 0
-        lines = ["Mod 检查队列报告", ""]
+        lines = ["卡片Mod检查队列报告", ""]
         processed = 0
         try:
             prepared_jobs: list[dict[str, object]] = []
@@ -1174,7 +1191,7 @@ class _ZipmodModCheckQueueUiBridge(QObject):
         try:
             self.progress.close()
             _set_zipmod_repository_busy(self.page, False)
-            self.pending_error = str(error or "Mod 检查队列执行失败。")
+            self.pending_error = str(error or "卡片Mod检查队列执行失败。")
         finally:
             self.thread.quit()
 
@@ -1218,6 +1235,119 @@ class _ZipmodPreviewQueryUiBridge(QObject):
         finally:
             self.thread.quit()
 
+
+def _sync_zipmod_workbench_chrome(self) -> None:
+    stack = getattr(self, "koi_zipmod_workbench_stack", None)
+    index = int(stack.currentIndex()) if stack is not None else 0
+    is_preview = index == 1
+
+    title = getattr(self, "koi_zipmod_workbench_title", None)
+    if title is not None:
+        title.setText("Mod 预览表格" if is_preview else "卡片Mod检查队列")
+
+    badge = getattr(self, "koi_zipmod_workbench_face_badge", None)
+    if badge is not None:
+        badge.setText("当前：索引视图" if is_preview else "当前：检查视图")
+
+    switch_button = getattr(self, "koi_zipmod_workbench_flip_button", None)
+    if switch_button is not None:
+        switch_button.setText("查看卡片Mod检查队列" if is_preview else "查看预览表格")
+        switch_button.setToolTip("翻到卡片正面" if is_preview else "翻到卡片反面")
+    for button in (
+        getattr(self, "koi_zipmod_mod_check_button", None),
+        getattr(self, "koi_zipmod_mod_copy_button", None),
+        getattr(self, "koi_zipmod_mod_queue_clear_button", None),
+    ):
+        if button is not None:
+            button.setVisible(not is_preview)
+    for widget in (
+        getattr(self, "koi_zipmod_preview_info", None),
+        getattr(self, "koi_zipmod_guid_search_label", None),
+        getattr(self, "koi_zipmod_guid_search", None),
+        getattr(self, "koi_zipmod_reveal_button", None),
+    ):
+        if widget is not None:
+            widget.setVisible(is_preview)
+    for widget in (
+        getattr(self, "koi_zipmod_workbench_face_badge", None),
+        getattr(self, "koi_zipmod_mod_check_queue_status", None),
+        getattr(self, "koi_zipmod_mod_check_button", None),
+        getattr(self, "koi_zipmod_mod_copy_button", None),
+        getattr(self, "koi_zipmod_mod_queue_clear_button", None),
+        getattr(self, "koi_zipmod_guid_search_label", None),
+        getattr(self, "koi_zipmod_reveal_button", None),
+    ):
+        if widget is not None:
+            try:
+                widget.setFixedWidth(max(1, widget.sizeHint().width()))
+            except RuntimeError:
+                pass
+
+
+def _set_zipmod_workbench_face(self, index: int, *, animated: bool = True) -> None:
+    stack = getattr(self, "koi_zipmod_workbench_stack", None)
+    if stack is None:
+        return
+    target = 1 if int(index or 0) == 1 else 0
+    if stack.currentIndex() == target:
+        _sync_zipmod_workbench_chrome(self)
+        return
+
+    switch_button = getattr(self, "koi_zipmod_workbench_flip_button", None)
+    if not animated or not stack.isVisible() or stack.width() <= 8:
+        stack.setCurrentIndex(target)
+        _sync_zipmod_workbench_chrome(self)
+        return
+
+    if getattr(self, "koi_zipmod_workbench_animating", False):
+        return
+    self.koi_zipmod_workbench_animating = True
+    if switch_button is not None:
+        switch_button.setEnabled(False)
+
+    natural_width = max(stack.width(), 320)
+    stack.setMinimumWidth(0)
+    stack.setMaximumWidth(natural_width)
+
+    collapse = QPropertyAnimation(stack, b"maximumWidth", stack)
+    collapse.setDuration(120)
+    collapse.setStartValue(natural_width)
+    collapse.setEndValue(1)
+    collapse.setEasingCurve(QEasingCurve.Type.InCubic)
+
+    expand = QPropertyAnimation(stack, b"maximumWidth", stack)
+    expand.setDuration(150)
+    expand.setStartValue(1)
+    expand.setEndValue(natural_width)
+    expand.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def switch_face() -> None:
+        stack.setCurrentIndex(target)
+        _sync_zipmod_workbench_chrome(self)
+        expand.start()
+
+    def finish() -> None:
+        stack.setMaximumWidth(16777215)
+        self.koi_zipmod_workbench_animating = False
+        if switch_button is not None:
+            switch_button.setEnabled(True)
+        if target == 1:
+            _update_zipmod_reveal_button_state(self)
+
+    collapse.finished.connect(switch_face)
+    expand.finished.connect(finish)
+    self.koi_zipmod_workbench_collapse_animation = collapse
+    self.koi_zipmod_workbench_expand_animation = expand
+    collapse.start()
+
+
+def toggle_zipmod_workbench_face(self) -> None:
+    stack = getattr(self, "koi_zipmod_workbench_stack", None)
+    if stack is None:
+        return
+    _set_zipmod_workbench_face(self, 0 if stack.currentIndex() == 1 else 1, animated=True)
+
+
 def setup_koi_zipmod_page(window):
     self = window
     self.tab_koi_zipmod.setObjectName("KoiZipmodPage")
@@ -1255,23 +1385,48 @@ def setup_koi_zipmod_page(window):
     row.addWidget(btn_move_unused)
     row.addWidget(btn_cache)
     row.addStretch(1)
+    self.koi_zipmod_workbench_flip_button = QPushButton("查看预览表格")
+    self.koi_zipmod_workbench_flip_button.setObjectName("ZipmodWorkbenchFlipButton")
+    self.koi_zipmod_workbench_flip_button.setFixedHeight(30)
+    self.koi_zipmod_workbench_flip_button.clicked.connect(lambda: toggle_zipmod_workbench_face(self))
+    row.addWidget(self.koi_zipmod_workbench_flip_button)
     actions_layout.addLayout(row)
     layout.addWidget(group_actions)
 
-    group_mod_queue, mod_queue_layout = self.create_card("", "KoiShareQueuePanel")
-    _apply_zipmod_card_layout(mod_queue_layout)
-    group_mod_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-    queue_header = QHBoxLayout()
-    queue_header.setContentsMargins(0, 0, 0, 0)
-    queue_header.setSpacing(8)
-    queue_title = QLabel("Mod 检查队列")
-    queue_title.setObjectName("CardTitle")
-    queue_header.addWidget(queue_title)
+    group_workbench, workbench_layout = self.create_card("", "KoiShareQueuePanel")
+    _apply_zipmod_card_layout(workbench_layout)
+    workbench_layout.setSpacing(5)
+    group_workbench.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    group_workbench.setMinimumHeight(320)
+
+    workbench_header = QHBoxLayout()
+    workbench_header.setContentsMargins(0, 0, 0, 0)
+    workbench_header.setSpacing(8)
+    self.koi_zipmod_workbench_title = QLabel("卡片Mod检查队列")
+    self.koi_zipmod_workbench_title.setObjectName("CardTitle")
+    self.koi_zipmod_workbench_title.setFixedHeight(26)
+    self.koi_zipmod_workbench_title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    workbench_header.addWidget(self.koi_zipmod_workbench_title, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.koi_zipmod_workbench_face_badge = QLabel("当前：检查视图")
+    self.koi_zipmod_workbench_face_badge.setObjectName("QueueCountBadge")
+    self.koi_zipmod_workbench_face_badge.setFixedHeight(26)
+    self.koi_zipmod_workbench_face_badge.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    self.koi_zipmod_workbench_face_badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    workbench_header.addWidget(self.koi_zipmod_workbench_face_badge, 0, Qt.AlignmentFlag.AlignVCenter)
     self.koi_zipmod_mod_check_queue_status = QLabel("队列：0 张卡片")
     self.koi_zipmod_mod_check_queue_status.setObjectName("QueueCountBadge")
+    self.koi_zipmod_mod_check_queue_status.setFixedHeight(26)
     self.koi_zipmod_mod_check_queue_status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    queue_header.addWidget(self.koi_zipmod_mod_check_queue_status)
-    queue_header.addStretch(1)
+    self.koi_zipmod_mod_check_queue_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    workbench_header.addWidget(self.koi_zipmod_mod_check_queue_status, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.koi_zipmod_preview_info = QLabel("暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。")
+    self.koi_zipmod_preview_info.setObjectName("ToolHintLabel")
+    self.koi_zipmod_preview_info.setFixedHeight(26)
+    self.koi_zipmod_preview_info.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    self.koi_zipmod_preview_info.setWordWrap(False)
+    self.koi_zipmod_preview_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+    workbench_header.addWidget(self.koi_zipmod_preview_info, 1, Qt.AlignmentFlag.AlignVCenter)
+    workbench_header.addStretch(1)
     self.koi_zipmod_mod_check_button = QPushButton("检查队列")
     self.koi_zipmod_mod_check_button.clicked.connect(lambda: check_mod_check_queue(self))
     self.koi_zipmod_mod_copy_button = QPushButton("复制可补 Mod")
@@ -1279,15 +1434,49 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_mod_queue_clear_button = QPushButton("清空队列")
     self.koi_zipmod_mod_queue_clear_button.clicked.connect(lambda: clear_mod_check_queue(self))
     for button in (self.koi_zipmod_mod_check_button, self.koi_zipmod_mod_copy_button, self.koi_zipmod_mod_queue_clear_button):
-        button.setFixedHeight(30)
-        queue_header.addWidget(button)
-    mod_queue_layout.addLayout(queue_header)
+        button.setFixedHeight(26)
+        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        workbench_header.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.koi_zipmod_guid_search_label = QLabel("GUID 搜索")
+    self.koi_zipmod_guid_search_label.setFixedHeight(26)
+    self.koi_zipmod_guid_search_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    self.koi_zipmod_guid_search_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    workbench_header.addWidget(self.koi_zipmod_guid_search_label, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.koi_zipmod_guid_search = QLineEdit()
+    self.koi_zipmod_guid_search.setPlaceholderText("输入 GUID 查找 Mod")
+    self.koi_zipmod_guid_search.setClearButtonEnabled(True)
+    self.koi_zipmod_guid_search.setMinimumWidth(260)
+    self.koi_zipmod_guid_search.setMaximumWidth(420)
+    self.koi_zipmod_guid_search.setFixedHeight(26)
+    self.koi_zipmod_guid_search.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    workbench_header.addWidget(self.koi_zipmod_guid_search, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.koi_zipmod_reveal_button = QPushButton("在文件夹中显示")
+    self.koi_zipmod_reveal_button.setFixedHeight(26)
+    self.koi_zipmod_reveal_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    self.koi_zipmod_reveal_button.setEnabled(False)
+    self.koi_zipmod_reveal_button.clicked.connect(lambda: reveal_selected_zipmod_in_folder(self))
+    workbench_header.addWidget(self.koi_zipmod_reveal_button, 0, Qt.AlignmentFlag.AlignVCenter)
+    self.koi_zipmod_busy_controls.append(self.koi_zipmod_reveal_button)
+    workbench_layout.addLayout(workbench_header)
+
+    self.koi_zipmod_workbench_stack = QStackedWidget()
+    self.koi_zipmod_workbench_stack.setObjectName("ZipmodWorkbenchStack")
+    self.koi_zipmod_workbench_stack.setContentsMargins(0, 0, 0, 0)
+    self.koi_zipmod_workbench_stack.setMinimumHeight(240)
+    self.koi_zipmod_workbench_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    self.koi_zipmod_workbench_animating = False
+
+    mod_queue_face = QWidget()
+    mod_queue_face.setObjectName("ZipmodWorkbenchFace")
+    mod_queue_layout = QVBoxLayout(mod_queue_face)
+    mod_queue_layout.setContentsMargins(0, 0, 0, 0)
+    mod_queue_layout.setSpacing(0)
     self.koi_zipmod_mod_check_queue = DropListWidget(
         self,
         placeholder_text="",
     )
     self.koi_zipmod_mod_check_queue.set_compact_queue_items()
-    self.koi_zipmod_mod_check_queue.setMinimumHeight(110)
+    self.koi_zipmod_mod_check_queue.setMinimumHeight(226)
     self.koi_zipmod_mod_check_queue.set_folder_drop_scan(
         True,
         recursive=True,
@@ -1295,7 +1484,7 @@ def setup_koi_zipmod_page(window):
     )
     self.koi_zipmod_mod_check_queue.queueChanged.connect(lambda: update_mod_check_queue_status(self))
     self.koi_zipmod_mod_check_queue.folderScanFinished.connect(
-        lambda added, scanned, folder: self.log(f"[Mod 检查队列] 已扫描拖入文件夹：识别 {scanned} 张 PNG，新增 {added} 张。")
+        lambda added, scanned, folder: self.log(f"[卡片Mod检查队列] 已扫描拖入文件夹：识别 {scanned} 张 PNG，新增 {added} 张。")
     )
     self.koi_zipmod_mod_check_queue_metadata = {}
     self.koi_zipmod_mod_check_reports = {}
@@ -1310,40 +1499,12 @@ def setup_koi_zipmod_page(window):
         self.koi_zipmod_mod_queue_clear_button,
     ])
     update_mod_check_queue_status(self)
-    layout.addWidget(group_mod_queue)
 
-    group_preview, preview_layout = self.create_card("", "KoiShareQueuePanel")
-    _apply_zipmod_card_layout(preview_layout)
-    group_preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-    preview_header = QHBoxLayout()
-    preview_header.setContentsMargins(0, 0, 0, 0)
-    preview_header.setSpacing(10)
-    preview_title_box = QVBoxLayout()
-    preview_title_box.setContentsMargins(0, 0, 0, 0)
-    preview_title_box.setSpacing(1)
-    preview_title = QLabel("Mod 预览表格")
-    preview_title.setObjectName("CardTitle")
-    preview_title_box.addWidget(preview_title)
-    self.koi_zipmod_preview_info = QLabel("暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。")
-    self.koi_zipmod_preview_info.setObjectName("ToolHintLabel")
-    self.koi_zipmod_preview_info.setWordWrap(False)
-    self.koi_zipmod_preview_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-    preview_title_box.addWidget(self.koi_zipmod_preview_info)
-    preview_header.addLayout(preview_title_box, 1)
-    preview_header.addWidget(QLabel("GUID 搜索"))
-    self.koi_zipmod_guid_search = QLineEdit()
-    self.koi_zipmod_guid_search.setPlaceholderText("输入 GUID 查找 Mod")
-    self.koi_zipmod_guid_search.setClearButtonEnabled(True)
-    self.koi_zipmod_guid_search.setMinimumWidth(260)
-    self.koi_zipmod_guid_search.setMaximumWidth(420)
-    preview_header.addWidget(self.koi_zipmod_guid_search)
-    self.koi_zipmod_reveal_button = QPushButton("在文件夹中显示")
-    self.koi_zipmod_reveal_button.setFixedHeight(30)
-    self.koi_zipmod_reveal_button.setEnabled(False)
-    self.koi_zipmod_reveal_button.clicked.connect(lambda: reveal_selected_zipmod_in_folder(self))
-    preview_header.addWidget(self.koi_zipmod_reveal_button)
-    self.koi_zipmod_busy_controls.append(self.koi_zipmod_reveal_button)
-    preview_layout.addLayout(preview_header)
+    preview_face = QWidget()
+    preview_face.setObjectName("ZipmodWorkbenchFace")
+    preview_layout = QVBoxLayout(preview_face)
+    preview_layout.setContentsMargins(0, 0, 0, 0)
+    preview_layout.setSpacing(0)
 
     self.koi_zipmod_preview_search_timer = QTimer(self)
     self.koi_zipmod_preview_search_timer.setSingleShot(True)
@@ -1352,6 +1513,7 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_guid_search.textChanged.connect(lambda text: _on_zipmod_preview_search_changed(self, text))
 
     self.koi_zipmod_preview_table = QTableWidget()
+    self.koi_zipmod_preview_table.setObjectName("ZipmodPreviewTable")
     self.koi_zipmod_preview_table.setColumnCount(9)
     self.koi_zipmod_preview_table.setHorizontalHeaderLabels(["来源", "GUID", "名称", "版本", "作者", "状态", "文件名", "相对路径", "完整路径"])
     self.koi_zipmod_preview_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -1362,11 +1524,12 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_preview_table.setSortingEnabled(True)
     self.koi_zipmod_preview_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
     self.koi_zipmod_preview_table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-    self.koi_zipmod_preview_table.setMinimumHeight(170)
+    self.koi_zipmod_preview_table.setMinimumHeight(190)
     self.koi_zipmod_preview_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     header = self.koi_zipmod_preview_table.horizontalHeader()
     header.setStretchLastSection(False)
     header.setMinimumSectionSize(70)
+    _apply_zipmod_preview_header_height(self)
     for column in range(8):
         header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
     self.koi_zipmod_preview_table.setColumnWidth(0, 110)
@@ -1393,7 +1556,15 @@ def setup_koi_zipmod_page(window):
     _invalidate_zipmod_status_cache(self)
     _update_zipmod_author_organize_button_state(self)
     update_mod_check_queue_status(self)
-    layout.addWidget(group_preview)
+
+    self.koi_zipmod_workbench_stack.addWidget(mod_queue_face)
+    self.koi_zipmod_workbench_stack.addWidget(preview_face)
+    self.koi_zipmod_workbench_stack.setCurrentIndex(0)
+    workbench_layout.addWidget(self.koi_zipmod_workbench_stack)
+    _sync_zipmod_workbench_chrome(self)
+    QTimer.singleShot(0, lambda: _sync_zipmod_workbench_chrome(self))
+    QTimer.singleShot(0, lambda: _apply_zipmod_preview_header_height(self))
+    layout.addWidget(group_workbench)
 
     group_result, result_layout = self.create_card("扫描结果", "KoiShareQueuePanel")
     _apply_zipmod_card_layout(result_layout)
@@ -1582,9 +1753,9 @@ def _set_zipmod_repository_busy(self, busy: bool, message: str = ""):
     label = getattr(self, "koi_zipmod_preview_info", None)
     if label is not None:
         if busy:
-            label.setText(message or "正在执行 Mod 仓库操作，请稍候……")
+            _set_zipmod_preview_info(self, message or "正在执行 Mod 仓库操作，请稍候……", "正在执行...")
         elif not getattr(self, "koi_zipmod_preview_rows", None):
-            label.setText("暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。")
+            _set_zipmod_preview_info(self, "暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。", "暂无索引预览")
     _update_zipmod_author_organize_button_state(self)
     _update_zipmod_reveal_button_state(self)
     update_mod_check_queue_status(self)
@@ -1939,6 +2110,21 @@ def _preview_item(text: object) -> QTableWidgetItem:
     return item
 
 
+def _apply_zipmod_preview_header_height(self) -> None:
+    table = getattr(self, "koi_zipmod_preview_table", None)
+    if table is None:
+        return
+    try:
+        header = table.horizontalHeader()
+    except RuntimeError:
+        return
+    base_height = max(header.sizeHint().height(), header.height(), 1)
+    target_height = max(16, int(round(base_height * ZIPMOD_PREVIEW_HEADER_HEIGHT_SCALE)))
+    header.setMinimumHeight(target_height)
+    header.setMaximumHeight(target_height)
+    header.setFixedHeight(target_height)
+
+
 def _zipmod_preview_row(source_label: str, source_key: str, guid: str, info) -> dict[str, object]:
     primary_guid = str(getattr(info, "guid", "") or guid or "").strip().lower()
     migration_guids = list(getattr(info, "migration_guids", []) or [])
@@ -2089,17 +2275,25 @@ def _apply_zipmod_preview_filter(self, text: str | None = None):
     total = len(all_rows)
     matched_total = len(matched)
     if not total:
-        label.setText("暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。")
+        _set_zipmod_preview_info(self, "暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。", "暂无索引预览")
         return
     limit_hint = f"，表格仅显示前 {ZIPMOD_PREVIEW_LIMIT} 条" if matched_total > ZIPMOD_PREVIEW_LIMIT else ""
     if needle:
-        label.setText(f"GUID 搜索：匹配 {matched_total}/{total} 条{limit_hint}。")
+        _set_zipmod_preview_info(
+            self,
+            f"GUID 搜索：匹配 {matched_total}/{total} 条{limit_hint}。",
+            f"搜索：{matched_total}/{total} 条",
+        )
     elif getattr(self, "koi_zipmod_preview_summary", ""):
         extra = f"（表格仅显示前 {ZIPMOD_PREVIEW_LIMIT}/{total} 条）" if total > ZIPMOD_PREVIEW_LIMIT else ""
-        label.setText(f"{self.koi_zipmod_preview_summary}{extra}")
+        _set_zipmod_preview_info(self, f"{self.koi_zipmod_preview_summary}{extra}", self.koi_zipmod_preview_summary)
     else:
         extra = f"，表格仅显示前 {ZIPMOD_PREVIEW_LIMIT} 条" if total > ZIPMOD_PREVIEW_LIMIT else ""
-        label.setText(f"当前预览 {total} 条 Mod 索引记录{extra}。可在右侧输入 GUID 过滤。")
+        _set_zipmod_preview_info(
+            self,
+            f"当前预览 {total} 条 Mod 索引记录{extra}。可在右侧输入 GUID 过滤。",
+            f"预览：{total} 条",
+        )
 
 
 def _restore_zipmod_preview_default(self):
@@ -2120,9 +2314,14 @@ def _restore_zipmod_preview_default(self):
     if label is None:
         return
     if total:
-        label.setText(f"已清空 GUID 搜索，恢复缓存预览前 {min(len(rows), ZIPMOD_PREVIEW_LIMIT)}/{total} 条。")
+        shown = min(len(rows), ZIPMOD_PREVIEW_LIMIT)
+        _set_zipmod_preview_info(
+            self,
+            f"已清空 GUID 搜索，恢复缓存预览前 {shown}/{total} 条。",
+            f"预览：{shown}/{total} 条",
+        )
     else:
-        label.setText("已清空 GUID 搜索。输入 GUID 可直接从全局缓存查找 Mod。")
+        _set_zipmod_preview_info(self, "已清空 GUID 搜索。输入 GUID 可直接从全局缓存查找 Mod。", "已清空搜索")
 
 
 def _on_zipmod_preview_search_changed(self, text: str):
@@ -2154,7 +2353,7 @@ def auto_load_zipmod_index_on_startup(self, *, force: bool = False):
     except Exception as exc:
         label = getattr(self, "koi_zipmod_preview_info", None)
         if label is not None:
-            label.setText(f"自动加载索引失败：{exc}")
+            _set_zipmod_preview_info(self, f"自动加载索引失败：{exc}", "索引加载失败")
         _update_zipmod_author_organize_button_state(self)
         return
 
@@ -2168,12 +2367,16 @@ def auto_load_zipmod_index_on_startup(self, *, force: bool = False):
         self.koi_zipmod_preview_rows = []
         _render_zipmod_preview_table(self, [])
         if label is not None:
-            label.setText("未检测到可用全局索引。建立全局索引后会在启动时自动加载。")
+            _set_zipmod_preview_info(self, "未检测到可用全局索引。建立全局索引后会在启动时自动加载。", "无可用索引")
         _update_zipmod_author_organize_button_state(self)
         return
 
     if label is not None:
-        label.setText(f"已自动加载索引状态：共 {total_valid} 条记录。输入 GUID 可直接从缓存查找 Mod。")
+        _set_zipmod_preview_info(
+            self,
+            f"已自动加载索引状态：共 {total_valid} 条记录。输入 GUID 可直接从缓存查找 Mod。",
+            f"索引：{total_valid} 条",
+        )
     _update_zipmod_author_organize_button_state(self)
 
 
@@ -2197,13 +2400,23 @@ def _apply_zipmod_preview_query_result(self, request_id: int, needle: str, rows:
     if label is not None:
         if not total:
             if needle:
-                label.setText(f"GUID 搜索：没有找到 {needle}。")
+                _set_zipmod_preview_info(self, f"GUID 搜索：没有找到 {needle}。", f"未找到：{needle}")
             else:
-                label.setText("全局索引里暂无可预览记录。请先建立全局索引。")
+                _set_zipmod_preview_info(self, "全局索引里暂无可预览记录。请先建立全局索引。", "无可预览记录")
         elif needle:
-            label.setText(f"GUID 搜索：匹配 {total} 条，显示前 {min(len(rows), ZIPMOD_PREVIEW_LIMIT)} 条。")
+            shown = min(len(rows), ZIPMOD_PREVIEW_LIMIT)
+            _set_zipmod_preview_info(
+                self,
+                f"GUID 搜索：匹配 {total} 条，显示前 {shown} 条。",
+                f"搜索：{total} 条",
+            )
         else:
-            label.setText(f"已从全局缓存读取索引状态，表格轻量预览前 {min(len(rows), ZIPMOD_PREVIEW_LIMIT)}/{total} 条。输入 GUID 可直接从缓存查找。")
+            shown = min(len(rows), ZIPMOD_PREVIEW_LIMIT)
+            _set_zipmod_preview_info(
+                self,
+                f"已从全局缓存读取索引状态，表格轻量预览前 {shown}/{total} 条。输入 GUID 可直接从缓存查找。",
+                f"预览：{shown}/{total} 条",
+            )
 
 
 def _handle_zipmod_preview_query_failed(self, request_id: int, needle: str, error: str):
@@ -2215,7 +2428,7 @@ def _handle_zipmod_preview_query_failed(self, request_id: int, needle: str, erro
         return
     label = getattr(self, "koi_zipmod_preview_info", None)
     if label is not None:
-        label.setText(f"读取全局索引失败：{error}")
+        _set_zipmod_preview_info(self, f"读取全局索引失败：{error}", "读取索引失败")
 
 
 def render_global_zipmod_index_result(self, result):
@@ -2458,7 +2671,11 @@ def show_global_zipmod_index_status(self):
         self.koi_zipmod_preview_mode = "global_cache"
         label = getattr(self, "koi_zipmod_preview_info", None)
         if label is not None:
-            label.setText(f"索引状态已读取：共 {total_valid} 条记录。输入 GUID 可从缓存查找 Mod。")
+            _set_zipmod_preview_info(
+                self,
+                f"索引状态已读取：共 {total_valid} 条记录。输入 GUID 可从缓存查找 Mod。",
+                f"索引：{total_valid} 条",
+            )
     self.koi_zipmod_result.setPlainText("\n".join(lines))
     _update_zipmod_author_organize_button_state(self)
 

@@ -90,9 +90,6 @@ class ResourceBrowserSidebarMixin:
             ("character", "\u89d2\u8272\u5361"),
             ("coordinate", "\u670d\u88c5\u5361"),
             ("scene", "\u573a\u666f\u5361"),
-            ("missing", "\u6709\u7f3a\u5931 Mod"),
-            ("available", "\u4ed3\u5e93\u53ef\u8865 Mod"),
-            ("not_found", "\u4ed3\u5e93\u672a\u627e\u5230 Mod"),
         ]
         for key, label in categories:
             root_item.appendRow(self._make_tree_item(label, self._count_for_category(key), ("category", key)))

@@ -560,6 +560,33 @@ def _base_dark_stylesheet():
             QGroupBox#KoiShareQueuePanel {
                 background-color: #222431;
             }
+            QGroupBox#KoiSharePanel QPushButton#ZipmodWorkbenchFlipButton,
+            QGroupBox#KoiShareQueuePanel QPushButton#ZipmodWorkbenchFlipButton {
+                background-color: #303448;
+                color: #e8ddff;
+                border: 1px solid #454b66;
+                border-radius: 8px;
+                padding: 0px 14px;
+                font-size: 11px;
+                font-weight: 800;
+                min-width: 112px;
+            }
+            QGroupBox#KoiSharePanel QPushButton#ZipmodWorkbenchFlipButton:hover,
+            QGroupBox#KoiShareQueuePanel QPushButton#ZipmodWorkbenchFlipButton:hover {
+                background-color: #3b4260;
+                color: #ffffff;
+                border-color: #5b6385;
+            }
+            QGroupBox#KoiSharePanel QPushButton#ZipmodWorkbenchFlipButton:pressed,
+            QGroupBox#KoiShareQueuePanel QPushButton#ZipmodWorkbenchFlipButton:pressed {
+                background-color: #292d3e;
+            }
+            QGroupBox#KoiSharePanel QPushButton#ZipmodWorkbenchFlipButton:disabled,
+            QGroupBox#KoiShareQueuePanel QPushButton#ZipmodWorkbenchFlipButton:disabled {
+                color: #8f98b3;
+                background-color: #282b3a;
+                border-color: #363b51;
+            }
 
             QWidget#SettingsPage QLineEdit,
             QWidget#SettingsPage QComboBox,
@@ -924,6 +951,9 @@ def _base_dark_stylesheet():
                 padding: 5px 7px;
                 font-size: 10px;
                 font-weight: 800;
+            }
+            QWidget#KoiZipmodPage QTableWidget#ZipmodPreviewTable QHeaderView::section {
+                padding: 1px 7px;
             }
             QWidget#KoiEditorPage QLineEdit,
             QWidget#KoiEditorPage QComboBox,
