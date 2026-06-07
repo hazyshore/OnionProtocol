@@ -1,6 +1,6 @@
 # OnionProtocol 软件教程
 
-适用版本：OnionProtocol 2.0.3 Alpha  
+适用版本：OnionProtocol 2.0.4 Alpha  
 适用系统：Windows 10 / Windows 11
 
 OnionProtocol 是一个面向 KK / KKS 玩家资源管理的桌面工具。它可以处理压缩包解包、伪装打包、角色卡和场景卡分析、Mod 依赖检查、Mod 仓库索引、分享包整理与导入等工作。
@@ -385,4 +385,3 @@ password2
 - 角色卡编辑优先使用“另存为新卡”，确认无误后再覆盖。
 - 分享包导入到游戏目录前，确认软件设置中的 KK / KKS 路径正确。
 - 建立或清空索引不会删除 Mod 本体，但整理和归档功能会移动文件，使用前请确认目标目录。
-

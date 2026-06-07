@@ -178,7 +178,7 @@ def setup_about_page(window):
     else:
         about_icon.setText("OP")
 
-    about_title = QLabel("洋葱协议(Onion Protocol) V2.0.3 Alpha")
+    about_title = QLabel("洋葱协议(Onion Protocol) V2.0.4 Alpha")
     about_title.setObjectName("SettingsTitle")
     about_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -187,7 +187,7 @@ def setup_about_page(window):
     about_desc.setWordWrap(True)
     about_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-    about_more = QLabel('省时间神器 禁止外传分享<br>Release: 2026/6/6<br>©2026 <a style="color: #ffffff; text-decoration: none;" href="https://space.bilibili.com/58672844">朦胧の彼岸</a>')
+    about_more = QLabel('内测版本 禁止外传分享<br>Release: 2026/6/7<br>©2026 <a style="color: #ffffff; text-decoration: none;" href="https://space.bilibili.com/58672844">朦胧の彼岸</a>')
     about_more.setObjectName("SettingsText")
     about_more.setTextFormat(Qt.TextFormat.RichText)
     about_more.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
