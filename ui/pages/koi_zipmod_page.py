@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import subprocess
 import sys
 import time
@@ -347,6 +348,41 @@ def update_mod_check_queue_status(self) -> None:
     if clear_button is not None:
         clear_button.setEnabled((not busy) and has_items)
 
+    for game in ("kk", "kks"):
+        button = getattr(self, f"koi_zipmod_add_{game}_cards_button", None)
+        if button is None:
+            continue
+        roots = _configured_character_card_roots(self, game)
+        button.setEnabled((not busy) and bool(roots))
+        if busy:
+            button.setToolTip("当前 Mod 仓库任务执行中")
+        elif roots:
+            button.setToolTip(f"加入已配置的 {game.upper()} 女性/男性角色卡目录中的 PNG。")
+        else:
+            button.setToolTip(f"请先到软件设置里配置 {game.upper()} 游戏根目录。")
+
+    export_missing_button = getattr(self, "koi_zipmod_export_missing_list_button", None)
+    if export_missing_button is not None:
+        export_missing_button.setEnabled((not busy) and has_items and has_current_reports)
+        if busy:
+            export_missing_button.setToolTip("当前 Mod 仓库任务执行中")
+        elif not has_items:
+            export_missing_button.setToolTip("请先把卡片加入队列")
+        elif not has_current_reports:
+            export_missing_button.setToolTip("请先检查当前队列")
+        else:
+            export_missing_button.setToolTip("导出当前队列检查后仍未找到的 GUID 清单。")
+
+    import_missing_button = getattr(self, "koi_zipmod_import_missing_list_button", None)
+    if import_missing_button is not None:
+        import_missing_button.setEnabled((not busy) and has_global_index)
+        if busy:
+            import_missing_button.setToolTip("当前 Mod 仓库任务执行中")
+        elif not has_global_index:
+            import_missing_button.setToolTip("请先建立全局索引")
+        else:
+            import_missing_button.setToolTip("先导入缺失清单，再从当前电脑的全局索引导出可提供 Mod。")
+
 
 def clear_mod_check_queue(self) -> None:
     queue = getattr(self, "koi_zipmod_mod_check_queue", None)
@@ -567,6 +603,347 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
     if callable(logger):
         logger("\n".join(result_lines))
     QMessageBox.information(self, "完成", f"已复制 {copied} 个 Mod，同名跳过 {skipped_existing} 个。")
+
+
+def _configured_character_card_roots(self, game: str) -> list[Path]:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    game_key = str(game or "").strip().lower()
+    roots: list[Path] = []
+    seen: set[str] = set()
+    for key in ("female", "male"):
+        raw = str(cfg.get(f"{game_key}_{key}", "") or "").strip()
+        if not raw:
+            continue
+        path = Path(raw)
+        if not path.is_dir():
+            continue
+        match_key = _path_match_key(path)
+        if match_key in seen:
+            continue
+        seen.add(match_key)
+        roots.append(path)
+    return roots
+
+
+def _character_png_paths_from_roots(roots: list[Path]) -> list[str]:
+    paths: list[str] = []
+    seen: set[str] = set()
+    for root in roots:
+        try:
+            iterator = root.rglob("*.png")
+        except Exception:
+            continue
+        for path in iterator:
+            try:
+                if not path.is_file():
+                    continue
+                key = _path_match_key(path)
+                if key in seen:
+                    continue
+                seen.add(key)
+                paths.append(str(path))
+            except Exception:
+                continue
+    return sorted(paths, key=lambda item: item.lower())
+
+
+def add_game_character_cards_to_mod_check_queue(self, game: str) -> None:
+    game_key = str(game or "").strip().lower()
+    if game_key not in {"kk", "kks"}:
+        game_key = "kk"
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+
+    roots = _configured_character_card_roots(self, game_key)
+    if not roots:
+        QMessageBox.information(self, "提示", f"未找到已配置的 {game_key.upper()} 角色卡目录，请先到软件设置里配置游戏根目录。")
+        return
+
+    paths = _character_png_paths_from_roots(roots)
+    if not paths:
+        QMessageBox.information(self, "提示", f"已配置的 {game_key.upper()} 角色卡目录中没有 PNG 卡片。")
+        return
+    if len(paths) >= 500:
+        if QMessageBox.question(
+            self,
+            "确认加入角色卡",
+            f"将把 {len(paths)} 张 {game_key.upper()} 角色卡加入检查队列。\n\n是否继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+
+    metadata = {path: {"game": game_key, "file_type": "character"} for path in paths}
+    accepted, rejected = add_cards_to_mod_check_queue(
+        self,
+        paths,
+        source_label=f"{game_key.upper()} 角色卡目录",
+        card_metadata=metadata,
+    )
+    _set_zipmod_workbench_face(self, 0, animated=False)
+    update_mod_check_queue_status(self)
+    QMessageBox.information(self, "已加入队列", f"已处理 {len(paths)} 张角色卡。\n加入/已存在：{len(accepted)} 张\n未加入：{len(rejected)} 项")
+
+
+def _current_mod_check_reports_for_queue(self) -> tuple[list[str], dict[str, object]]:
+    paths = [path for path in mod_check_queue_paths(self) if Path(path).is_file()]
+    reports = getattr(self, "koi_zipmod_mod_check_reports", {}) or {}
+    keys = [_path_match_key(path) for path in paths]
+    if not paths or not keys:
+        return paths, {}
+    if not all(key in reports for key in keys):
+        return paths, {}
+    return paths, {key: reports[key] for key in keys}
+
+
+def _missing_list_records_from_reports(self, paths: list[str], reports: dict[str, object]) -> list[dict[str, str]]:
+    records: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for path in paths:
+        report = reports.get(_path_match_key(path))
+        if report is None:
+            continue
+        card_name = Path(str(getattr(report, "card_path", "") or path)).name
+        game = str(getattr(report, "game", "") or _queue_card_game(self, path) or "kk").strip().upper()
+        if game not in {"KK", "KKS"}:
+            game = "KK"
+        for req in getattr(report, "not_found", []) or []:
+            guid = str(getattr(req, "guid", "") or "").strip().lower()
+            if not guid:
+                continue
+            key = (guid, card_name, game)
+            if key in seen:
+                continue
+            seen.add(key)
+            records.append({"guid": guid, "card_name": card_name, "game": game})
+    return records
+
+
+def export_missing_mod_list_from_queue(self) -> None:
+    paths, reports = _current_mod_check_reports_for_queue(self)
+    if not paths:
+        QMessageBox.information(self, "提示", "请先把卡片加入卡片Mod检查队列。")
+        return
+    if not reports:
+        QMessageBox.information(self, "提示", "请先检查当前队列，再导出缺失清单。")
+        return
+    records = _missing_list_records_from_reports(self, paths, reports)
+    if not records:
+        QMessageBox.information(self, "提示", "当前队列没有“仓库未找到”的 Mod。")
+        return
+
+    path, _ = QFileDialog.getSaveFileName(
+        self,
+        "导出缺失 Mod 清单",
+        "missing_mod_guid_list.json",
+        "JSON 文件 (*.json);;所有文件 (*.*)",
+    )
+    if not path:
+        return
+    target = Path(path)
+    if target.suffix.lower() != ".json":
+        target = target.with_suffix(".json")
+    try:
+        target.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as exc:
+        QMessageBox.warning(self, "导出失败", f"无法写入缺失清单：\n{target}\n\n{exc}")
+        return
+
+    lines = [
+        "缺失 Mod 清单已导出",
+        "=" * 48,
+        f"文件：{target}",
+        f"记录：{len(records)} 条",
+        "",
+        "字段：guid / card_name / game",
+    ]
+    for item in records[:40]:
+        lines.append(f"- [{item['game']}] {item['guid']} | {item['card_name']}")
+    if len(records) > 40:
+        lines.append(f"... 剩余 {len(records) - 40} 条已写入文件")
+    output = getattr(self, "koi_zipmod_result", None)
+    if output is not None:
+        output.setPlainText("\n".join(lines))
+    if hasattr(self, "log"):
+        self.log(f"[Mod 仓库] 已导出缺失 Mod 清单：{target}，记录 {len(records)} 条。")
+    QMessageBox.information(self, "导出完成", f"已导出 {len(records)} 条缺失 GUID。")
+
+
+def _load_missing_mod_list(path: str | Path) -> tuple[list[dict[str, str]], list[str]]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        return [], [f"读取清单失败：{exc}"]
+    if isinstance(data, dict):
+        if isinstance(data.get("items"), list):
+            data = data.get("items")
+        elif isinstance(data.get("missing"), list):
+            data = data.get("missing")
+    if not isinstance(data, list):
+        return [], ["清单格式不正确，应为 JSON 数组。"]
+
+    records: list[dict[str, str]] = []
+    errors: list[str] = []
+    seen: set[tuple[str, str, str]] = set()
+    for index, item in enumerate(data, 1):
+        if not isinstance(item, dict):
+            errors.append(f"第 {index} 项不是对象，已跳过。")
+            continue
+        guid = str(item.get("guid", "") or "").strip().lower()
+        card_name = str(item.get("card_name", "") or item.get("来源卡片名", "") or "").strip()
+        game = str(item.get("game", "") or item.get("游戏", "") or "").strip().upper()
+        if game not in {"KK", "KKS"}:
+            game = "KK" if game in {"", "KOIKATSU"} else game
+        if not guid:
+            errors.append(f"第 {index} 项缺少 guid，已跳过。")
+            continue
+        if game not in {"KK", "KKS"}:
+            errors.append(f"第 {index} 项游戏不是 KK/KKS，已跳过：{game}")
+            continue
+        key = (guid, card_name, game)
+        if key in seen:
+            continue
+        seen.add(key)
+        records.append({"guid": guid, "card_name": card_name or "-", "game": game})
+    return records, errors
+
+
+def _lookup_mod_paths_for_missing_records(self, records: list[dict[str, str]]) -> tuple[list[Path], list[dict[str, str]], list[str]]:
+    guids = {str(item.get("guid", "") or "").strip().lower() for item in records if str(item.get("guid", "") or "").strip()}
+    if not guids:
+        return [], list(records), []
+
+    scans: dict[str, object] = {}
+    warnings: list[str] = []
+    for source in _global_zipmod_sources(self):
+        source_key = str(source.get("source_key", "") or "").strip()
+        root = str(source.get("root", "") or "").strip()
+        if not source_key or not root:
+            continue
+        root_path = Path(root)
+        if not root_path.is_dir():
+            warnings.append(f"{source.get('source_label') or source_key} 目录不可用：{root}")
+            continue
+        try:
+            scan = load_global_zipmod_scan_for_guids(source_key, guids, root_path)
+        except Exception as exc:
+            warnings.append(f"{source.get('source_label') or source_key} 查询失败：{exc}")
+            continue
+        if scan is not None:
+            scans[source_key] = scan
+
+    found_paths: list[Path] = []
+    found_source_keys: set[str] = set()
+    unresolved: list[dict[str, str]] = []
+    for item in records:
+        guid = str(item.get("guid", "") or "").strip().lower()
+        game = str(item.get("game", "") or "").strip().upper()
+        if game == "KKS":
+            source_order = ("kks_mods", "mod_repository", "kk_mods")
+        else:
+            source_order = ("kk_mods", "mod_repository", "kks_mods")
+        hit_info = None
+        for source_key in source_order:
+            scan = scans.get(source_key)
+            if scan is None:
+                continue
+            hit = lookup_zipmod_hit(getattr(scan, "index", {}) or {}, guid)
+            if hit is not None:
+                hit_info = hit.info
+                break
+        if hit_info is None:
+            unresolved.append(item)
+            continue
+        path = Path(str(getattr(hit_info, "path", "") or ""))
+        path_key = _path_match_key(path)
+        if path.is_file() and path_key not in found_source_keys:
+            found_source_keys.add(path_key)
+            found_paths.append(path)
+        elif not path.is_file():
+            unresolved.append(item)
+    return found_paths, unresolved, warnings
+
+
+def export_mods_from_missing_mod_list(self) -> None:
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+    if not _global_zipmod_index_available(self):
+        QMessageBox.information(self, "提示", "请先建立全局索引，再按清单导出 Mod。")
+        return
+    list_path, _ = QFileDialog.getOpenFileName(
+        self,
+        "导入缺失 Mod 清单",
+        "",
+        "JSON 文件 (*.json);;所有文件 (*.*)",
+    )
+    if not list_path:
+        return
+    records, load_errors = _load_missing_mod_list(list_path)
+    if not records:
+        message = "清单中没有可用 GUID。"
+        if load_errors:
+            message += "\n\n" + "\n".join(load_errors[:8])
+        QMessageBox.warning(self, "导入失败", message)
+        return
+
+    target_dir = QFileDialog.getExistingDirectory(self, "选择 Mod 导出目录", str(Path(list_path).parent))
+    if not target_dir:
+        return
+
+    found_paths, unresolved, warnings = _lookup_mod_paths_for_missing_records(self, records)
+    if not found_paths:
+        lines = ["按清单导出 Mod", "=" * 48, "当前全局索引没有找到可导出的 Mod。"]
+        if unresolved:
+            lines.extend(["", f"仍未找到：{len(unresolved)} 条"])
+            lines.extend(f"- [{item['game']}] {item['guid']} | {item['card_name']}" for item in unresolved[:40])
+        if warnings:
+            lines.extend(["", "提示：", *[f"- {item}" for item in warnings[:12]]])
+        output = getattr(self, "koi_zipmod_result", None)
+        if output is not None:
+            output.setPlainText("\n".join(lines))
+        QMessageBox.information(self, "未找到", "当前全局索引没有找到清单中的 Mod。")
+        return
+
+    copied, skipped_existing, errors = _copy_files_skip_existing(found_paths, Path(target_dir))
+    unresolved_path = ""
+    if unresolved:
+        target = Path(target_dir) / "still_missing_mod_guid_list.json"
+        try:
+            target.write_text(json.dumps(unresolved, ensure_ascii=False, indent=2), encoding="utf-8")
+            unresolved_path = str(target)
+        except Exception as exc:
+            errors.append(f"写入仍缺失清单失败：{exc}")
+
+    lines = [
+        "按清单导出 Mod 完成",
+        "=" * 48,
+        f"清单：{list_path}",
+        f"导出目录：{target_dir}",
+        f"清单记录：{len(records)}",
+        f"找到唯一 Mod 文件：{len(found_paths)}",
+        f"已复制：{copied}",
+        f"同名跳过：{len(skipped_existing)}",
+        f"仍未找到：{len(unresolved)}",
+    ]
+    if unresolved_path:
+        lines.append(f"仍缺失清单：{unresolved_path}")
+    if warnings:
+        lines.extend(["", "提示：", *[f"- {item}" for item in warnings[:12]]])
+    if errors:
+        lines.extend(["", "异常：", *[f"- {item}" for item in errors[:12]]])
+    if found_paths:
+        lines.extend(["", "导出文件："])
+        lines.extend(f"- {path.name}" for path in found_paths[:80])
+        if len(found_paths) > 80:
+            lines.append(f"... 剩余 {len(found_paths) - 80} 个文件已省略")
+    output = getattr(self, "koi_zipmod_result", None)
+    if output is not None:
+        output.setPlainText("\n".join(lines))
+    if hasattr(self, "log"):
+        self.log(f"[Mod 仓库] 按清单导出 Mod 完成：复制 {copied}，同名跳过 {len(skipped_existing)}，仍缺失 {len(unresolved)}。")
+    QMessageBox.information(self, "完成", f"已复制 {copied} 个 Mod，同名跳过 {len(skipped_existing)} 个。\n仍未找到 {len(unresolved)} 条。")
 
 
 def _zipmod_bad_reason(item: object) -> str:
@@ -1254,6 +1631,9 @@ def _sync_zipmod_workbench_chrome(self) -> None:
         switch_button.setText("查看卡片Mod检查队列" if is_preview else "查看预览表格")
         switch_button.setToolTip("翻到卡片正面" if is_preview else "翻到卡片反面")
     for button in (
+        getattr(self, "koi_zipmod_add_kk_cards_button", None),
+        getattr(self, "koi_zipmod_add_kks_cards_button", None),
+        getattr(self, "koi_zipmod_export_missing_list_button", None),
         getattr(self, "koi_zipmod_mod_check_button", None),
         getattr(self, "koi_zipmod_mod_copy_button", None),
         getattr(self, "koi_zipmod_mod_queue_clear_button", None),
@@ -1373,10 +1753,12 @@ def setup_koi_zipmod_page(window):
     btn_move_unused.clicked.connect(lambda: move_unused_zipmods_to_repository_ui(self))
     btn_cache = QPushButton("清空索引数据")
     btn_cache.clicked.connect(lambda: clear_zipmod_cache_ui(self))
-    for button in (btn_global, btn_status, btn_author, btn_move_unused, btn_cache):
+    self.koi_zipmod_import_missing_list_button = QPushButton("导入清单并导出 Mod")
+    self.koi_zipmod_import_missing_list_button.clicked.connect(lambda: export_mods_from_missing_mod_list(self))
+    for button in (btn_global, btn_status, btn_author, btn_move_unused, btn_cache, self.koi_zipmod_import_missing_list_button):
         button.setFixedHeight(30)
     self.koi_zipmod_operation_busy = False
-    self.koi_zipmod_busy_controls = [btn_global, btn_status, btn_cache, btn_move_unused]
+    self.koi_zipmod_busy_controls = [btn_global, btn_status, btn_cache, btn_move_unused, self.koi_zipmod_import_missing_list_button]
     self.koi_zipmod_author_sort_button = btn_author
     self.koi_zipmod_move_unused_button = btn_move_unused
     row.addWidget(btn_global)
@@ -1384,6 +1766,7 @@ def setup_koi_zipmod_page(window):
     row.addWidget(btn_author)
     row.addWidget(btn_move_unused)
     row.addWidget(btn_cache)
+    row.addWidget(self.koi_zipmod_import_missing_list_button)
     row.addStretch(1)
     self.koi_zipmod_workbench_flip_button = QPushButton("查看预览表格")
     self.koi_zipmod_workbench_flip_button.setObjectName("ZipmodWorkbenchFlipButton")
@@ -1419,6 +1802,23 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_mod_check_queue_status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     self.koi_zipmod_mod_check_queue_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     workbench_header.addWidget(self.koi_zipmod_mod_check_queue_status, 0, Qt.AlignmentFlag.AlignVCenter)
+    workbench_header.addStretch(1)
+
+    self.koi_zipmod_add_kk_cards_button = QPushButton("加入 KK 角色卡")
+    self.koi_zipmod_add_kk_cards_button.clicked.connect(lambda: add_game_character_cards_to_mod_check_queue(self, "kk"))
+    self.koi_zipmod_add_kks_cards_button = QPushButton("加入 KKS 角色卡")
+    self.koi_zipmod_add_kks_cards_button.clicked.connect(lambda: add_game_character_cards_to_mod_check_queue(self, "kks"))
+    self.koi_zipmod_export_missing_list_button = QPushButton("导出缺失清单")
+    self.koi_zipmod_export_missing_list_button.clicked.connect(lambda: export_missing_mod_list_from_queue(self))
+    for button in (
+        self.koi_zipmod_add_kk_cards_button,
+        self.koi_zipmod_add_kks_cards_button,
+        self.koi_zipmod_export_missing_list_button,
+    ):
+        button.setFixedHeight(26)
+        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        workbench_header.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+
     self.koi_zipmod_preview_info = QLabel("暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。")
     self.koi_zipmod_preview_info.setObjectName("ToolHintLabel")
     self.koi_zipmod_preview_info.setFixedHeight(26)
@@ -1426,7 +1826,6 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_preview_info.setWordWrap(False)
     self.koi_zipmod_preview_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
     workbench_header.addWidget(self.koi_zipmod_preview_info, 1, Qt.AlignmentFlag.AlignVCenter)
-    workbench_header.addStretch(1)
     self.koi_zipmod_mod_check_button = QPushButton("检查队列")
     self.koi_zipmod_mod_check_button.clicked.connect(lambda: check_mod_check_queue(self))
     self.koi_zipmod_mod_copy_button = QPushButton("复制可补 Mod")
@@ -1458,6 +1857,11 @@ def setup_koi_zipmod_page(window):
     workbench_header.addWidget(self.koi_zipmod_reveal_button, 0, Qt.AlignmentFlag.AlignVCenter)
     self.koi_zipmod_busy_controls.append(self.koi_zipmod_reveal_button)
     workbench_layout.addLayout(workbench_header)
+    self.koi_zipmod_busy_controls.extend([
+        self.koi_zipmod_add_kk_cards_button,
+        self.koi_zipmod_add_kks_cards_button,
+        self.koi_zipmod_export_missing_list_button,
+    ])
 
     self.koi_zipmod_workbench_stack = QStackedWidget()
     self.koi_zipmod_workbench_stack.setObjectName("ZipmodWorkbenchStack")
