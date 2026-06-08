@@ -7,6 +7,9 @@ msgpack>=1.1.2
 # Read Unity AssetBundle / zipmod internal assets.
 UnityPy>=1.10.0
 
+# Call OpenAI-compatible vision APIs such as DashScope / Qwen VL.
+openai>=1.0.0
+
 # PyVistaQt enhanced 3D preview route. Heavy but more mature than WebEngine/WebGL.
 # Install when you want embedded native 3D model preview.
 pyvista>=0.44.0
