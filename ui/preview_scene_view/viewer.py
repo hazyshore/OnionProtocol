@@ -86,6 +86,12 @@ class Enhanced3DViewer(QWidget):
         except TypeError:
             self.view.load_scene(self._scene)
 
+    def sync_scene_edits(self) -> None:
+        if hasattr(self.view, "sync_scene_edits"):
+            self.view.sync_scene_edits()
+        elif hasattr(self.view, "update"):
+            self.view.update()
+
     def reset_view(self):
         self.view.reset_view()
 

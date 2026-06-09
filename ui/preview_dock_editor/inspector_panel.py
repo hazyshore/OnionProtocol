@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QCheckBox,
     QColorDialog,
     QDoubleSpinBox,
@@ -58,8 +59,8 @@ class InspectorPanel(QWidget):
         self.setObjectName("PreviewDockInspectorPanel")
         self._selection: PreviewDocumentSelection | None = None
         self._updating_controls = False
-        self.setMinimumWidth(280)
-        self.setMaximumWidth(460)
+        self.setMinimumWidth(340)
+        self.setMaximumWidth(560)
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
@@ -81,27 +82,19 @@ class InspectorPanel(QWidget):
         layout.setSpacing(8)
         scroll.setWidget(content)
 
-        self.transform_labels = self._add_group(
-            layout,
-            "Transform",
-            ("Center", "Size", "Bounds Min", "Bounds Max"),
-        )
+        self._add_object_header(layout)
+        self._add_transform_editor_group(layout)
         self.mesh_labels = self._add_group(
             layout,
             "Mesh",
-            ("Node", "Role", "Mesh", "Vertices", "Triangles", "Renderer", "Enabled", "Selected"),
+            ("Mesh", "Vertices", "Triangles", "Renderer", "Center", "Size", "Bounds Min", "Bounds Max"),
         )
-        self.material_labels = self._add_group(
-            layout,
-            "Material",
-            ("Preview Color", "Material", "MTL", "Texture", "Texture Path"),
-        )
+        self.transform_labels = {key: self.mesh_labels[key] for key in ("Center", "Size", "Bounds Min", "Bounds Max")}
         self.source_labels = self._add_group(
             layout,
             "Source",
             ("Type", "PathID", "File", "Folder", "Full Path"),
         )
-        self._add_edit_group(layout)
 
         self.notes = QPlainTextEdit(content)
         self.notes.setObjectName("PreviewInspectorNotes")
@@ -111,24 +104,76 @@ class InspectorPanel(QWidget):
         self.notes.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.notes.setPlaceholderText("Select a mesh in Hierarchy")
         layout.addWidget(self.notes)
+        self.material_labels = self._add_material_group(layout)
         layout.addStretch(1)
         self.clear()
 
-    def _add_edit_group(self, layout: QVBoxLayout) -> None:
-        group = QGroupBox("Edit")
-        group.setObjectName("PreviewInspectorGroup")
-        form = QFormLayout(group)
-        form.setContentsMargins(8, 8, 8, 8)
-        form.setHorizontalSpacing(8)
-        form.setVerticalSpacing(6)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+    def _add_object_header(self, layout: QVBoxLayout) -> None:
+        header = QWidget(self)
+        header.setObjectName("PreviewInspectorObjectHeader")
+        row = QHBoxLayout(header)
+        row.setContentsMargins(6, 5, 6, 5)
+        row.setSpacing(6)
 
-        self.enabled_check = QCheckBox("Visible", group)
+        self.enabled_check = QCheckBox(header)
+        self.enabled_check.setObjectName("PreviewInspectorObjectToggle")
+        self.enabled_check.setToolTip("Active")
         self.enabled_check.stateChanged.connect(self._emit_renderer_enabled)
-        form.addRow("Renderer", self.enabled_check)
+        row.addWidget(self.enabled_check, 0)
 
+        self.object_name_edit = QLineEdit(header)
+        self.object_name_edit.setObjectName("PreviewInspectorObjectName")
+        self.object_name_edit.setReadOnly(True)
+        self.object_name_edit.setText("-")
+        self.object_name_edit.setMinimumWidth(0)
+        self.object_name_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        row.addWidget(self.object_name_edit, 1)
+
+        layout.addWidget(header)
+
+    def _add_transform_editor_group(self, layout: QVBoxLayout) -> None:
+        group = QGroupBox("Transform")
+        group.setObjectName("PreviewInspectorGroup")
+        grid = QGridLayout(group)
+        grid.setContentsMargins(8, 8, 8, 8)
+        grid.setHorizontalSpacing(4)
+        grid.setVerticalSpacing(4)
+        self.position_spins = self._add_vec3_row(grid, 0, "Position")
+        self.rotation_spins = self._add_vec3_row(grid, 1, "Rotation")
+        self.scale_spins = self._add_vec3_row(grid, 2, "Scale", minimum=0.001, default=1.0)
+        for col in (2, 4, 6):
+            grid.setColumnStretch(col, 1)
+            grid.setColumnMinimumWidth(col, 82)
+        for spin in self.position_spins + self.rotation_spins + self.scale_spins:
+            spin.editingFinished.connect(self._apply_transform)
+        layout.addWidget(group)
+
+    def _add_material_group(self, layout: QVBoxLayout) -> dict[str, QLabel]:
+        group = QGroupBox("Material")
+        group.setObjectName("PreviewInspectorGroup")
+        group.setCheckable(True)
+        group.setChecked(False)
+        outer = QVBoxLayout(group)
+        outer.setContentsMargins(8, 8, 8, 8)
+        outer.setSpacing(6)
+        body = QWidget(group)
+        body_layout = QFormLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setHorizontalSpacing(8)
+        body_layout.setVerticalSpacing(6)
+        body_layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        body_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        body_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        labels: dict[str, QLabel] = {}
+        for field in ("Preview Color", "Material", "MTL", "Texture", "Texture Path"):
+            label = QLabel("-")
+            label.setObjectName("PreviewInspectorValue")
+            label.setWordWrap(True)
+            label.setMinimumWidth(0)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            body_layout.addRow(field, label)
+            labels[field] = label
         color_row = QHBoxLayout()
         color_row.setContentsMargins(0, 0, 0, 0)
         color_row.setSpacing(4)
@@ -142,7 +187,7 @@ class InspectorPanel(QWidget):
         self.apply_color_button = QPushButton("Apply", group)
         self.apply_color_button.clicked.connect(self._apply_color)
         color_row.addWidget(self.apply_color_button, 0)
-        form.addRow("RGBA", color_row)
+        body_layout.addRow("RGBA", color_row)
 
         texture_row = QHBoxLayout()
         texture_row.setContentsMargins(0, 0, 0, 0)
@@ -159,20 +204,12 @@ class InspectorPanel(QWidget):
         self.apply_texture_button = QPushButton("Apply", group)
         self.apply_texture_button.clicked.connect(self._apply_texture)
         texture_row.addWidget(self.apply_texture_button, 0)
-        form.addRow("Texture", texture_row)
-
-        transform_grid = QGridLayout()
-        transform_grid.setContentsMargins(0, 0, 0, 0)
-        transform_grid.setHorizontalSpacing(4)
-        transform_grid.setVerticalSpacing(4)
-        self.position_spins = self._add_vec3_row(transform_grid, 0, "P")
-        self.rotation_spins = self._add_vec3_row(transform_grid, 1, "R")
-        self.scale_spins = self._add_vec3_row(transform_grid, 2, "S", minimum=0.001, default=1.0)
-        self.apply_transform_button = QPushButton("Apply Transform", group)
-        self.apply_transform_button.clicked.connect(self._apply_transform)
-        transform_grid.addWidget(self.apply_transform_button, 3, 1, 1, 3)
-        form.addRow("Transform", transform_grid)
+        body_layout.addRow("Texture", texture_row)
+        outer.addWidget(body)
+        body.setVisible(False)
+        group.toggled.connect(body.setVisible)
         layout.addWidget(group)
+        return labels
 
     def _make_float_spin(self, parent: QWidget, *, minimum: float = -100000.0, maximum: float = 100000.0, default: float = 0.0) -> QDoubleSpinBox:
         spin = QDoubleSpinBox(parent)
@@ -181,9 +218,10 @@ class InspectorPanel(QWidget):
         spin.setDecimals(4)
         spin.setSingleStep(0.05)
         spin.setValue(default)
-        spin.setMinimumWidth(0)
-        spin.setMaximumWidth(72)
-        spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        spin.setMinimumWidth(82)
+        spin.setMaximumWidth(122)
+        spin.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         return spin
 
     def _make_unit_spin(self, parent: QWidget) -> QDoubleSpinBox:
@@ -200,10 +238,15 @@ class InspectorPanel(QWidget):
         minimum: float = -100000.0,
         default: float = 0.0,
     ) -> list[QDoubleSpinBox]:
-        layout.addWidget(QLabel(label), row, 0)
+        row_label = QLabel(label)
+        row_label.setObjectName("PreviewInspectorAxisLabel")
+        layout.addWidget(row_label, row, 0)
         spins = [self._make_float_spin(self, minimum=minimum, default=default) for _ in range(3)]
         for index, spin in enumerate(spins):
-            layout.addWidget(spin, row, index + 1)
+            axis = QLabel(("X", "Y", "Z")[index])
+            axis.setObjectName("PreviewInspectorAxisLabel")
+            layout.addWidget(axis, row, 1 + index * 2)
+            layout.addWidget(spin, row, 2 + index * 2)
         return spins
 
     def _add_group(self, layout: QVBoxLayout, title: str, fields: tuple[str, ...]) -> dict[str, QLabel]:
@@ -232,6 +275,15 @@ class InspectorPanel(QWidget):
     def set_scene(self, scene: PreviewScene | None):
         document = document_from_scene(scene) if scene else None
         self.set_document(document)
+
+    def _set_object_header(self, name: str | None, enabled: bool, can_toggle: bool) -> None:
+        self.object_name_edit.setText(name or "-")
+        blocked = self.enabled_check.blockSignals(True)
+        try:
+            self.enabled_check.setChecked(enabled)
+        finally:
+            self.enabled_check.blockSignals(blocked)
+        self.enabled_check.setEnabled(can_toggle)
 
     def set_document(self, document: PreviewDocument | None):
         mesh = first_scene_mesh(document)
@@ -264,14 +316,16 @@ class InspectorPanel(QWidget):
         ref = (node.source_ref if node else None) or (mesh_asset.source_ref if mesh_asset else None)
 
         if node is not None:
-            self.mesh_labels["Node"].setText(node.name or "-")
-            self.mesh_labels["Role"].setText(node.role or "-")
-            self.transform_labels["Center"].setText(_fmt_vec(node.transform.local_position))
-            self.transform_labels["Bounds Min"].setText(_fmt_vec(node.transform.bounds_min))
-            self.transform_labels["Bounds Max"].setText(_fmt_vec(node.transform.bounds_max))
+            bounds_min = tuple(float(v) for v in node.transform.bounds_min)
+            bounds_max = tuple(float(v) for v in node.transform.bounds_max)
+            center = tuple((bounds_min[i] + bounds_max[i]) / 2.0 for i in range(3))
+            size = tuple(bounds_max[i] - bounds_min[i] for i in range(3))
+            self.transform_labels["Center"].setText(_fmt_vec(center))
+            self.transform_labels["Size"].setText(_fmt_vec(size))
+            self.transform_labels["Bounds Min"].setText(_fmt_vec(bounds_min))
+            self.transform_labels["Bounds Max"].setText(_fmt_vec(bounds_max))
         if renderer is not None:
             self.mesh_labels["Renderer"].setText(renderer.renderer_type or "-")
-            self.mesh_labels["Enabled"].setText("Yes" if renderer.enabled else "No")
         if mesh_asset is not None:
             self.mesh_labels["Mesh"].setText(mesh_asset.name or "-")
             self.mesh_labels["Vertices"].setText(str(mesh_asset.vertex_count))
@@ -331,19 +385,16 @@ class InspectorPanel(QWidget):
             if candidate.exists():
                 texture_path = candidate
 
+        self._set_object_header(mesh.name, True, False)
         self.transform_labels["Center"].setText(_fmt_vec(center))
         self.transform_labels["Size"].setText(_fmt_vec(size))
         self.transform_labels["Bounds Min"].setText(_fmt_vec(bounds_min))
         self.transform_labels["Bounds Max"].setText(_fmt_vec(bounds_max))
 
-        self.mesh_labels["Node"].setText(mesh.name or "-")
-        self.mesh_labels["Role"].setText(role)
         self.mesh_labels["Mesh"].setText(mesh.name or "-")
         self.mesh_labels["Vertices"].setText(str(mesh.vertex_count))
         self.mesh_labels["Triangles"].setText(str(mesh.triangle_count))
         self.mesh_labels["Renderer"].setText("MeshRenderer")
-        self.mesh_labels["Enabled"].setText("Yes")
-        self.mesh_labels["Selected"].setText("Yes")
 
         self.material_labels["Preview Color"].setText(", ".join(f"{float(v):.3f}" for v in mesh.color))
         self.material_labels["Material"].setText(mesh.material_name or "-")
@@ -379,8 +430,7 @@ class InspectorPanel(QWidget):
         self.mesh_labels["Vertices"].setText("0")
         self.mesh_labels["Triangles"].setText("0")
         self.mesh_labels["Renderer"].setText("-")
-        self.mesh_labels["Enabled"].setText("No")
-        self.mesh_labels["Selected"].setText("No")
+        self._set_object_header(None, False, False)
         self.notes.clear()
         self._set_edit_controls_enabled(False)
 
@@ -394,7 +444,10 @@ class InspectorPanel(QWidget):
             if material is not None and material.texture_ids:
                 texture = selection.document.textures.get(material.texture_ids[0]) or texture
 
-            self.enabled_check.setChecked(bool(renderer.enabled) if renderer else False)
+            header_name = (node.name if node and node.name else None) or (
+                selection.scene_mesh.name if selection.scene_mesh else None
+            ) or (selection.mesh.name if selection.mesh else None)
+            self._set_object_header(header_name, bool(renderer.enabled) if renderer else False, renderer is not None)
             color = tuple(material.color) if material else (0.54, 0.70, 0.98, 1.0)
             for spin, value in zip(self.color_spins, color):
                 spin.setValue(float(value))
@@ -407,7 +460,6 @@ class InspectorPanel(QWidget):
                     spin.setValue(float(value))
                 for spin, value in zip(self.scale_spins, node.transform.local_scale):
                     spin.setValue(float(value))
-            self.enabled_check.setEnabled(renderer is not None)
             self.apply_color_button.setEnabled(material is not None)
             self.color_button.setEnabled(material is not None)
             for spin in self.color_spins:
@@ -419,7 +471,6 @@ class InspectorPanel(QWidget):
             transform_enabled = node is not None
             for spin in self.position_spins + self.rotation_spins + self.scale_spins:
                 spin.setEnabled(transform_enabled)
-            self.apply_transform_button.setEnabled(transform_enabled)
         finally:
             self._updating_controls = False
 
@@ -431,7 +482,6 @@ class InspectorPanel(QWidget):
             self.texture_edit,
             self.texture_browse_button,
             self.apply_texture_button,
-            self.apply_transform_button,
         ):
             widget.setEnabled(enabled)
         for spin in self.color_spins + self.position_spins + self.rotation_spins + self.scale_spins:

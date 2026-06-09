@@ -1,7 +1,16 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QLineEdit,
+    QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.koi_preview_engine.document import (
     PreviewDocument,
@@ -59,7 +68,7 @@ class HierarchyPanel(QWidget):
         self.tree.addTopLevelItem(root)
         self._root_item = root
         if not document or not document.nodes:
-            self.tree.expandAll()
+            self._expand_default_level()
             return
 
         for node_id in document.root_ids:
@@ -71,8 +80,59 @@ class HierarchyPanel(QWidget):
                     self._add_node_item(root, document, child_id)
             else:
                 self._add_node_item(root, document, node_id)
-        self.tree.expandAll()
+        self._expand_default_level()
         self._apply_filter(self.search.text())
+
+    def _expand_default_level(self) -> None:
+        if self._root_item is None:
+            return
+        self.tree.collapseAll()
+        self._root_item.setExpanded(True)
+
+    def select_selection(self, selection: PreviewDocumentSelection | None) -> bool:
+        if selection is None or self._root_item is None:
+            return False
+        item = self._find_selection_item(self._root_item, selection)
+        if item is None:
+            return False
+        parent = item.parent()
+        while parent is not None:
+            parent.setExpanded(True)
+            parent = parent.parent()
+        blocker = QSignalBlocker(self.tree)
+        try:
+            self.tree.clearSelection()
+            self.tree.setCurrentItem(item)
+            item.setSelected(True)
+            self.tree.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
+        finally:
+            del blocker
+        return True
+
+    def _find_selection_item(
+        self,
+        item: QTreeWidgetItem,
+        target: PreviewDocumentSelection,
+    ) -> QTreeWidgetItem | None:
+        selection = item.data(0, Qt.ItemDataRole.UserRole)
+        if isinstance(selection, PreviewDocumentSelection) and self._selection_matches(selection, target):
+            return item
+        for index in range(item.childCount()):
+            found = self._find_selection_item(item.child(index), target)
+            if found is not None:
+                return found
+        return None
+
+    @staticmethod
+    def _selection_matches(candidate: PreviewDocumentSelection, target: PreviewDocumentSelection) -> bool:
+        target_kind = getattr(target, "hierarchy_item_kind", "")
+        if target_kind and getattr(candidate, "hierarchy_item_kind", "") != target_kind:
+            return False
+        for field in ("node_id", "renderer_id", "mesh_id", "material_id", "texture_id"):
+            value = getattr(target, field)
+            if value and getattr(candidate, field) != value:
+                return False
+        return bool(target.node_id or target.renderer_id or target.mesh_id or target.material_id or target.texture_id)
 
     def _add_node_item(self, parent: QTreeWidgetItem, document: PreviewDocument, node_id: str):
         node = document.nodes.get(node_id)
@@ -80,6 +140,7 @@ class HierarchyPanel(QWidget):
             return
         item = QTreeWidgetItem([node.name])
         selection = PreviewDocumentSelection(document=document, node_id=node.id)
+        setattr(selection, "hierarchy_item_kind", "node")
         renderer = document.renderer_for_node(node.id)
         if renderer is not None:
             selection.renderer_id = renderer.id
@@ -93,6 +154,15 @@ class HierarchyPanel(QWidget):
         parent.addChild(item)
 
         if renderer is not None:
+            renderer_selection = PreviewDocumentSelection(
+                document=document,
+                node_id=node.id,
+                renderer_id=renderer.id,
+                mesh_id=renderer.mesh_id,
+                material_id=renderer.material_ids[0] if renderer.material_ids else "",
+                scene_mesh=selection.scene_mesh,
+            )
+            setattr(renderer_selection, "hierarchy_item_kind", "renderer")
             mesh_asset = document.meshes.get(renderer.mesh_id)
             renderer_label = renderer.renderer_type
             if renderer.source_ref.path_id:
@@ -100,7 +170,7 @@ class HierarchyPanel(QWidget):
             if mesh_asset is not None:
                 renderer_label = f"{renderer_label}: {mesh_asset.name}"
             renderer_item = QTreeWidgetItem([renderer_label])
-            renderer_item.setData(0, Qt.ItemDataRole.UserRole, selection)
+            renderer_item.setData(0, Qt.ItemDataRole.UserRole, renderer_selection)
             item.addChild(renderer_item)
             for material_id in renderer.material_ids:
                 material = document.materials.get(material_id)
@@ -114,6 +184,7 @@ class HierarchyPanel(QWidget):
                     material_id=material.id,
                     scene_mesh=selection.scene_mesh,
                 )
+                setattr(material_selection, "hierarchy_item_kind", "material")
                 material_label = f"Material: {material.name}"
                 if material.source_ref.path_id:
                     material_label = f"{material_label} #{material.source_ref.path_id}"

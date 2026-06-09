@@ -406,10 +406,16 @@ class PreviewDockEditorWindow(QMainWindow):
                     texture_id=selection.texture_id,
                     scene_mesh=document.scene_mesh_for_asset(selection.mesh_id),
                 )
+                item_kind = getattr(selection, "hierarchy_item_kind", "")
+                if item_kind:
+                    setattr(refreshed, "hierarchy_item_kind", item_kind)
                 self._selected_item = refreshed
+                self.hierarchy_panel.select_selection(refreshed)
                 self.inspector_panel.set_selection(refreshed)
                 self.viewer.set_selected_mesh(refreshed.scene_mesh)
-        if hasattr(self.viewer, "refresh_scene"):
+        if hasattr(self.viewer, "sync_scene_edits"):
+            self.viewer.sync_scene_edits()
+        elif hasattr(self.viewer, "refresh_scene"):
             self.viewer.refresh_scene(reset_camera=False)
         elif document is not None and document.scene is not None:
             self.viewer.load_scene(document.scene)

@@ -83,6 +83,9 @@ class _NativePreviewSurface(QWidget):
         self.reset_view(update=False)
         self.update()
 
+    def sync_scene_edits(self) -> None:
+        self.update()
+
     def reset_view(self, *, update: bool = True):
         self.rotation_x = -0.32
         self.rotation_y = 0.50

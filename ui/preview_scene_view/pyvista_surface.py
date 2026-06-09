@@ -37,6 +37,7 @@ class _PyVistaPreviewSurface(QWidget):
         self._selected_mesh_key = ""
         self._texture_preview_enabled = True
         self._texture_cache: dict[str, tuple[int, int, object]] = {}
+        self._mesh_actors: dict[str, object] = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -194,78 +195,13 @@ class _PyVistaPreviewSurface(QWidget):
         camera_snapshot = None if reset_camera else self._camera_snapshot()
         try:
             self._plotter.clear()
+            self._mesh_actors.clear()
             self._plotter.set_background("#10131c")
             added = 0
             body_as_reference = self._scene_has_worn_parts()
             for idx, mesh in enumerate(self.scene.meshes):
-                if not getattr(mesh, "visible", True):
-                    continue
-                poly, has_texcoords = self._mesh_to_polydata(mesh)
-                if poly is None:
-                    continue
-                selected = self._is_selected_mesh(mesh)
-                role = self._mesh_role(mesh)
-                color = mesh.color or (0.54, 0.70, 0.98, 1.0)
-                texture = self._load_texture(mesh) if self._texture_preview_enabled else None
-                textured = texture is not None and has_texcoords
-                if textured:
-                    rgb = (1.0, 1.0, 1.0)
-                else:
-                    rgb = self._mesh_display_rgb(mesh, role)
-                render_settings = self._mesh_render_settings(mesh, role=role, textured=textured)
-                opacity = self._mesh_opacity(mesh, role=role, selected=selected, body_as_reference=body_as_reference)
-                try:
-                    style, show_edges = self._mesh_render_options()
-                    self._plotter.add_mesh(
-                        poly,
-                        color=rgb,
-                        opacity=opacity,
-                        style=style,
-                        show_edges=True if selected else show_edges,
-                        edge_color="#ff9f2a" if selected else "#313244",
-                        line_width=2.6 if selected else 1.0,
-                        texture=texture if textured else None,
-                        # PyVista 0.48 can drop texture coordinates while
-                        # smoothing/PBR textured PolyData, which makes those
-                        # meshes fail to add and disappear from the viewport.
-                        smooth_shading=not textured,
-                        pbr=False,
-                        metallic=0.0,
-                        roughness=render_settings["roughness"],
-                        ambient=render_settings["ambient"],
-                        diffuse=render_settings["diffuse"],
-                        specular=render_settings["specular"],
-                        specular_power=render_settings["specular_power"],
-                        name=f"mesh_{idx}_{mesh.name}",
-                    )
+                if self._add_or_update_mesh_actor(mesh, idx, body_as_reference=body_as_reference, add_missing=True):
                     added += 1
-                except Exception as exc:
-                    if textured:
-                        try:
-                            self._plotter.add_mesh(
-                                poly,
-                                color=tuple(float(max(0.0, min(1.0, color[i]))) for i in range(3)),
-                                opacity=opacity,
-                                style=style,
-                                show_edges=True if selected else show_edges,
-                                edge_color="#ff9f2a" if selected else "#313244",
-                                line_width=2.6 if selected else 1.0,
-                                smooth_shading=True,
-                                pbr=False,
-                                metallic=0.0,
-                                roughness=render_settings["roughness"],
-                                ambient=render_settings["ambient"],
-                                diffuse=render_settings["diffuse"],
-                                specular=render_settings["specular"],
-                                specular_power=render_settings["specular_power"],
-                                name=f"mesh_{idx}_{mesh.name}",
-                            )
-                            added += 1
-                            self.scene.warnings.append(f"PyVista textured mesh used solid fallback: {mesh.name} | {exc}")
-                            continue
-                        except Exception as fallback_exc:
-                            self.scene.warnings.append(f"PyVista solid fallback failed: {mesh.name} | {fallback_exc}")
-                    self.scene.warnings.append(f"PyVista 添加 Mesh 失败：{mesh.name} | {exc}")
             if added <= 0:
                 self._draw_empty_scene("没有可显示的 Mesh。请检查 OBJ / GLB 是否成功生成。")
                 return
@@ -302,6 +238,125 @@ class _PyVistaPreviewSurface(QWidget):
             self._last_error = str(exc)
             self._draw_empty_scene(f"PyVistaQt 绘制失败：{exc}")
 
+    def _add_or_update_mesh_actor(
+        self,
+        mesh: PreviewSceneMesh,
+        idx: int,
+        *,
+        body_as_reference: bool,
+        add_missing: bool,
+    ) -> bool:
+        key = self._mesh_key(mesh)
+        actor = self._mesh_actors.get(key)
+        visible = bool(getattr(mesh, "visible", True))
+        if not visible:
+            if actor is not None:
+                self._set_actor_visible(actor, False)
+            return False
+        poly, has_texcoords = self._mesh_to_polydata(mesh)
+        if poly is None:
+            return False
+        selected = self._is_selected_mesh(mesh)
+        role = self._mesh_role(mesh)
+        color = mesh.color or (0.54, 0.70, 0.98, 1.0)
+        texture = self._load_texture(mesh) if self._texture_preview_enabled else None
+        textured = texture is not None and has_texcoords
+        rgb = (1.0, 1.0, 1.0) if textured else self._mesh_display_rgb(mesh, role)
+        render_settings = self._mesh_render_settings(mesh, role=role, textured=textured)
+        opacity = self._mesh_opacity(mesh, role=role, selected=selected, body_as_reference=body_as_reference)
+        style, show_edges = self._mesh_render_options()
+        if actor is not None:
+            self._update_actor_geometry(actor, poly)
+            self._set_actor_visible(actor, True)
+            self._update_actor_appearance(actor, rgb=rgb, opacity=opacity)
+            return True
+        if not add_missing:
+            return False
+        try:
+            actor = self._plotter.add_mesh(
+                poly,
+                color=rgb,
+                opacity=opacity,
+                style=style,
+                show_edges=True if selected else show_edges,
+                edge_color="#ff9f2a" if selected else "#313244",
+                line_width=2.6 if selected else 1.0,
+                texture=texture if textured else None,
+                smooth_shading=not textured,
+                pbr=False,
+                metallic=0.0,
+                roughness=render_settings["roughness"],
+                ambient=render_settings["ambient"],
+                diffuse=render_settings["diffuse"],
+                specular=render_settings["specular"],
+                specular_power=render_settings["specular_power"],
+                name=f"mesh_{idx}_{mesh.name}",
+            )
+            self._mesh_actors[key] = actor
+            return True
+        except Exception as exc:
+            if textured:
+                try:
+                    actor = self._plotter.add_mesh(
+                        poly,
+                        color=tuple(float(max(0.0, min(1.0, color[i]))) for i in range(3)),
+                        opacity=opacity,
+                        style=style,
+                        show_edges=True if selected else show_edges,
+                        edge_color="#ff9f2a" if selected else "#313244",
+                        line_width=2.6 if selected else 1.0,
+                        smooth_shading=True,
+                        pbr=False,
+                        metallic=0.0,
+                        roughness=render_settings["roughness"],
+                        ambient=render_settings["ambient"],
+                        diffuse=render_settings["diffuse"],
+                        specular=render_settings["specular"],
+                        specular_power=render_settings["specular_power"],
+                        name=f"mesh_{idx}_{mesh.name}",
+                    )
+                    self._mesh_actors[key] = actor
+                    self.scene.warnings.append(f"PyVista textured mesh used solid fallback: {mesh.name} | {exc}")
+                    return True
+                except Exception as fallback_exc:
+                    self.scene.warnings.append(f"PyVista solid fallback failed: {mesh.name} | {fallback_exc}")
+            self.scene.warnings.append(f"PyVista 添加 Mesh 失败：{mesh.name} | {exc}")
+            return False
+
+    def _update_actor_geometry(self, actor, poly) -> None:
+        try:
+            mapper = actor.mapper
+            if hasattr(mapper, "SetInputData"):
+                mapper.SetInputData(poly)
+            elif hasattr(mapper, "dataset"):
+                mapper.dataset = poly
+            if hasattr(mapper, "Update"):
+                mapper.Update()
+        except Exception:
+            pass
+
+    def _update_actor_appearance(self, actor, *, rgb: tuple[float, float, float], opacity: float) -> None:
+        try:
+            prop = actor.GetProperty() if hasattr(actor, "GetProperty") else getattr(actor, "prop", None)
+            if prop is None:
+                return
+            if hasattr(prop, "SetColor"):
+                prop.SetColor(float(rgb[0]), float(rgb[1]), float(rgb[2]))
+            if hasattr(prop, "SetOpacity"):
+                prop.SetOpacity(float(opacity))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _set_actor_visible(actor, visible: bool) -> None:
+        try:
+            if hasattr(actor, "SetVisibility"):
+                actor.SetVisibility(bool(visible))
+            elif hasattr(actor, "visibility"):
+                actor.visibility = bool(visible)
+        except Exception:
+            pass
+
     def _mesh_key(self, mesh: PreviewSceneMesh) -> str:
         return (mesh.source_path or mesh.name or "").strip().lower()
 
@@ -315,6 +370,18 @@ class _PyVistaPreviewSurface(QWidget):
             if getattr(mesh, "visible", True) and self._mesh_key(mesh) == self._selected_mesh_key:
                 return mesh
         return None
+
+    def sync_scene_edits(self) -> None:
+        if not self.available:
+            return
+        try:
+            body_as_reference = self._scene_has_worn_parts()
+            for idx, mesh in enumerate(self.scene.meshes):
+                self._add_or_update_mesh_actor(mesh, idx, body_as_reference=body_as_reference, add_missing=True)
+            self._redraw_selection_overlay()
+            self._plotter.render()
+        except Exception as exc:
+            self._last_error = str(exc)
 
     def _mesh_bounds(self, mesh: PreviewSceneMesh) -> tuple[tuple[float, float, float], tuple[float, float, float]] | None:
         positions = mesh.positions or []
@@ -369,6 +436,28 @@ class _PyVistaPreviewSurface(QWidget):
                 self._plotter.add_mesh(_pv.Sphere(radius=tip_radius, center=end), color=color, opacity=1.0, name=f"{name}_tip")
             except Exception:
                 continue
+
+    def _redraw_selection_overlay(self) -> None:
+        self._clear_selection_overlay()
+        self._draw_selection_overlay()
+
+    def _clear_selection_overlay(self) -> None:
+        if not self.available:
+            return
+        for name in (
+            "selection_bounds",
+            "selection_pivot",
+            "selection_axis_x",
+            "selection_axis_y",
+            "selection_axis_z",
+            "selection_axis_x_tip",
+            "selection_axis_y_tip",
+            "selection_axis_z_tip",
+        ):
+            try:
+                self._plotter.remove_actor(name, render=False)
+            except Exception:
+                pass
 
     def _mesh_role(self, mesh: PreviewSceneMesh) -> str:
         text = f"{mesh.name or ''} {mesh.source_path or ''}".lower()
@@ -499,7 +588,13 @@ class _PyVistaPreviewSurface(QWidget):
         if self._selected_mesh_key == key:
             return
         self._selected_mesh_key = key
-        self._reload_scene_preserving_camera()
+        if not self.available:
+            return
+        try:
+            self._redraw_selection_overlay()
+            self._plotter.render()
+        except Exception as exc:
+            self._last_error = str(exc)
 
     def _mesh_render_options(self) -> tuple[str, bool]:
         if self._display_mode == "wireframe":
