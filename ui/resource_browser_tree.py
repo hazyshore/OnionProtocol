@@ -568,6 +568,15 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         self.folder_open_icon = folder_open_icon or QIcon()
         self.folder_close_icon = folder_close_icon or QIcon()
 
+    def _theme_color(self, option: QStyleOptionViewItem, name: str, fallback: str) -> QColor:
+        widget = getattr(option, "widget", None)
+        if widget is not None:
+            value = widget.property(name)
+            color = QColor(str(value or ""))
+            if color.isValid():
+                return color
+        return QColor(fallback)
+
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -578,7 +587,7 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             font = option.font
             font.setBold(True)
             painter.setFont(font)
-            painter.setPen(QColor("#858a96"))
+            painter.setPen(self._theme_color(option, "rb_section_text", "#858a96"))
             text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
             action_text = _FOLDER_ADD_ACTION_TEXT
             title_metrics = painter.fontMetrics()
@@ -600,7 +609,11 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             data = index.data(_TREE_FILTER_ROLE)
             if isinstance(data, tuple) and data == ("section", "folders"):
                 action_hovered = bool(getattr(option.widget, "_folder_add_hovered", False))
-                painter.setPen(QColor("#EFDBFF") if action_hovered else QColor("#D9B9FF"))
+                painter.setPen(
+                    self._theme_color(option, "rb_section_action_hover", "#EFDBFF")
+                    if action_hovered
+                    else self._theme_color(option, "rb_section_action", "#D9B9FF")
+                )
                 painter.setFont(action_font)
                 painter.drawText(add_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, action_text)
             painter.restore()
@@ -612,16 +625,16 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         favorite = bool(index.data(_TREE_FAVORITE_ROLE))
         custom_bg = QColor(str(index.data(_TREE_BG_COLOR_ROLE) or ""))
         if drop_target:
-            painter.setPen(QPen(QColor("#8ab4ff"), 1.4))
-            painter.setBrush(QColor("#314259"))
+            painter.setPen(QPen(self._theme_color(option, "rb_drop_border", "#8ab4ff"), 1.4))
+            painter.setBrush(self._theme_color(option, "rb_drop_bg", "#314259"))
             painter.drawRoundedRect(rect, 7, 7)
         elif selected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#37383f"))
+            painter.setBrush(self._theme_color(option, "rb_selected_bg", "#37383f"))
             painter.drawRoundedRect(rect, 7, 7)
         elif hovered:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#2b2c31"))
+            painter.setBrush(self._theme_color(option, "rb_hover_bg", "#2b2c31"))
             painter.drawRoundedRect(rect, 7, 7)
         if custom_bg.isValid() and not drop_target:
             bg = QColor(custom_bg)
@@ -643,14 +656,14 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             painter.setBrush(gradient)
             painter.drawRoundedRect(bg_rect, 6, 6)
             if selected:
-                painter.setPen(QPen(QColor("#f4f8ff"), 1.0))
+                painter.setPen(QPen(self._theme_color(option, "rb_custom_selected_outline", "#f4f8ff"), 1.0))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 7, 7)
 
         depth = _tree_index_depth(index)
         base_x = rect.left() + 6
         step = 24
-        line_color = QColor("#3f424c")
+        line_color = self._theme_color(option, "rb_tree_line", "#3f424c")
         line_pen = QPen(line_color)
         line_pen.setWidthF(1.0)
         painter.setPen(line_pen)
@@ -676,7 +689,7 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             painter.drawLine(guide_x, arrow_rect.bottom() + 2, guide_x, row_rect.bottom() + 1)
         if has_children:
             angle = option.widget.arrow_angle(index) if hasattr(option.widget, "arrow_angle") else 0.0
-            _paint_arrow_triangle(painter, arrow_rect, QColor("#aeb4c6"), angle)
+            _paint_arrow_triangle(painter, arrow_rect, self._theme_color(option, "rb_arrow", "#aeb4c6"), angle)
 
         icon = index.data(Qt.ItemDataRole.DecorationRole)
         x = arrow_rect.right() + 6
@@ -690,18 +703,22 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             if kind == "folder":
                 expanded = bool(option.widget and option.widget.isExpanded(index))
                 folder_state_icon = self.folder_open_icon if expanded else self.folder_close_icon
-                icon_color = QColor("#f6c85f") if favorite else QColor("#cfd2da")
+                icon_color = (
+                    self._theme_color(option, "rb_favorite_icon", "#f6c85f")
+                    if favorite
+                    else self._theme_color(option, "rb_folder_icon", "#cfd2da")
+                )
                 if folder_state_icon.isNull():
                     _paint_folder_outline(painter, icon_rect, icon_color)
                 else:
                     _paint_tinted_icon(painter, folder_state_icon, icon_rect, icon_color)
                 if favorite:
                     badge_rect = QRect(icon_rect.right() - 7, icon_rect.top() + 1, 7, 7)
-                    painter.setPen(QPen(QColor("#4a3609"), 0.8))
-                    painter.setBrush(QColor("#ffe08a"))
+                    painter.setPen(QPen(self._theme_color(option, "rb_favorite_badge_border", "#4a3609"), 0.8))
+                    painter.setBrush(self._theme_color(option, "rb_favorite_badge_bg", "#ffe08a"))
                     painter.drawEllipse(badge_rect)
             else:
-                _paint_tinted_icon(painter, icon, icon_rect, QColor("#cfd2da"))
+                _paint_tinted_icon(painter, icon, icon_rect, self._theme_color(option, "rb_icon", "#cfd2da"))
             x = icon_rect.right() + 4
 
         raw_count = index.data(_TREE_COUNT_ROLE)
@@ -712,11 +729,11 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
 
         custom_text = QColor(str(index.data(_TREE_TEXT_COLOR_ROLE) or ""))
         if selected or drop_target:
-            text_color = QColor("#f4f8ff")
+            text_color = self._theme_color(option, "rb_selected_text", "#f4f8ff")
         elif custom_text.isValid():
             text_color = custom_text
         else:
-            text_color = QColor("#e7e7ea")
+            text_color = self._theme_color(option, "rb_text", "#e7e7ea")
         painter.setPen(text_color)
         font = option.font
         font.setBold(True)
@@ -726,7 +743,11 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, metrics.elidedText(text, Qt.TextElideMode.ElideRight, text_rect.width()))
 
         if count_text:
-            painter.setPen(QColor("#d9e6ff") if (selected or drop_target) else QColor("#a0a2aa"))
+            painter.setPen(
+                self._theme_color(option, "rb_selected_count", "#d9e6ff")
+                if (selected or drop_target)
+                else self._theme_color(option, "rb_count", "#a0a2aa")
+            )
             painter.drawText(count_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count_text)
         painter.restore()
 

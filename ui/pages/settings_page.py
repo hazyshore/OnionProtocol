@@ -1,4 +1,6 @@
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QMessageBox
+from pathlib import Path
+
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QMessageBox, QComboBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_tools import (
@@ -10,6 +12,22 @@ from core.koi_tools import (
     validate_game_root_pair,
     validate_mod_repository,
 )
+from ui.themes import (
+    DEFAULT_THEME_ID,
+    ThemeOption,
+    ensure_user_theme_dir,
+    list_theme_options,
+    load_theme,
+)
+
+
+class _NoClosedWheelComboBox(QComboBox):
+    def wheelEvent(self, event) -> None:
+        view = self.view()
+        if view is not None and view.isVisible():
+            super().wheelEvent(event)
+            return
+        event.ignore()
 
 
 def setup_settings_page(window):
@@ -32,6 +50,7 @@ def setup_settings_page(window):
 
     self.koi_paths_status_label = QLabel("未加载路径设置。")
     self.koi_paths_status_label.setObjectName("ToolDetailLabel")
+    self.koi_paths_status_label.setProperty("_theme_no_text_glow", True)
     self.koi_paths_status_label.setWordWrap(True)
     koi_layout.addWidget(self.koi_paths_status_label)
     layout.addWidget(group_koi)
@@ -60,7 +79,48 @@ def setup_settings_page(window):
     )
     layout.addWidget(group_resource_cache)
 
+    group_theme, theme_layout = self.create_card("界面主题", "KoiSharePanel")
+    _apply_settings_card_layout(theme_layout)
+    theme_hint = QLabel("可从 themes 文件夹读取 JSON 主题，也可以直接加载外部主题文件。主题缺少的颜色会自动沿用默认深色。")
+    theme_hint.setObjectName("ToolHintLabel")
+    theme_hint.setWordWrap(True)
+    theme_layout.addWidget(theme_hint)
+
+    theme_row = QHBoxLayout()
+    theme_row.setContentsMargins(0, 0, 0, 0)
+    theme_row.setSpacing(8)
+    theme_label = QLabel("当前主题")
+    theme_label.setObjectName("FormLabel")
+    theme_label.setMinimumWidth(96)
+    self.theme_combo = _NoClosedWheelComboBox()
+    self.theme_combo.setObjectName("ValueComboBox")
+    self.theme_combo.currentIndexChanged.connect(lambda _index: apply_selected_theme(self))
+    self.btn_refresh_themes = QPushButton("刷新")
+    self.btn_refresh_themes.setObjectName("SettingsPathButton")
+    self.btn_refresh_themes.clicked.connect(lambda: refresh_theme_settings(self))
+    self.btn_open_theme_dir = QPushButton("打开主题文件夹")
+    self.btn_open_theme_dir.setObjectName("SettingsPathButton")
+    self.btn_open_theme_dir.clicked.connect(lambda: open_theme_folder(self))
+    self.btn_load_theme_file = QPushButton("加载文件")
+    self.btn_load_theme_file.setObjectName("SettingsPathButton")
+    self.btn_load_theme_file.clicked.connect(lambda: choose_theme_file(self))
+    for button in (self.btn_refresh_themes, self.btn_open_theme_dir, self.btn_load_theme_file):
+        button.setFixedHeight(30)
+    theme_row.addWidget(theme_label)
+    theme_row.addWidget(self.theme_combo, 1)
+    theme_row.addWidget(self.btn_refresh_themes)
+    theme_row.addWidget(self.btn_open_theme_dir)
+    theme_row.addWidget(self.btn_load_theme_file)
+    theme_layout.addLayout(theme_row)
+    self.theme_status_label = QLabel("")
+    self.theme_status_label.setObjectName("ToolDetailLabel")
+    self.theme_status_label.setProperty("_theme_no_text_glow", True)
+    self.theme_status_label.setWordWrap(True)
+    theme_layout.addWidget(self.theme_status_label)
+    layout.addWidget(group_theme)
+
     layout.addStretch(1)
+    refresh_theme_settings(self)
     refresh_koi_path_settings(self)
 
 
@@ -94,6 +154,115 @@ def _path_row(self, parent_layout, label_text, choose_callback, open_callback):
     row.addWidget(btn_open)
     parent_layout.addLayout(row)
     return line
+
+
+def refresh_theme_settings(self):
+    combo = getattr(self, "theme_combo", None)
+    if combo is None:
+        return
+    self._theme_settings_refreshing = True
+    try:
+        current_ref = str(getattr(self, "theme_ref", DEFAULT_THEME_ID) or DEFAULT_THEME_ID)
+        combo.clear()
+        options = list_theme_options(getattr(self, "app_dir", Path.cwd()))
+        if current_ref != DEFAULT_THEME_ID and not any(_same_theme_ref(current_ref, option.ref) for option in options):
+            current_theme = load_theme(current_ref, getattr(self, "app_dir", Path.cwd()))
+            label = current_theme.name if not current_theme.errors else Path(current_ref).stem or "外部主题"
+            options.append(
+                ThemeOption(
+                    ref=current_ref,
+                    name=f"{label} (外部文件)",
+                    description=getattr(current_theme, "description", ""),
+                    path=Path(current_ref) if current_ref else None,
+                )
+            )
+        for option in options:
+            suffix = "  !" if option.error else ""
+            combo.addItem(f"{_theme_option_label(option)}{suffix}", option.ref)
+        target_index = 0
+        for index in range(combo.count()):
+            if _same_theme_ref(current_ref, str(combo.itemData(index) or "")):
+                target_index = index
+                break
+        combo.setCurrentIndex(target_index)
+    finally:
+        self._theme_settings_refreshing = False
+    _refresh_theme_status(self)
+
+
+def apply_selected_theme(self):
+    if getattr(self, "_theme_settings_refreshing", False):
+        return
+    combo = getattr(self, "theme_combo", None)
+    if combo is None:
+        return
+    ref = combo.currentData()
+    if not ref:
+        return
+    loaded = self.apply_theme_reference(ref)
+    self.save_config()
+    refresh_theme_settings(self)
+    if hasattr(self, "log"):
+        self.log(f"[主题] 已切换到：{loaded.name}")
+
+
+def open_theme_folder(self):
+    directory = ensure_user_theme_dir()
+    if hasattr(self, "open_path_in_explorer"):
+        return self.open_path_in_explorer(str(directory), "主题文件夹")
+
+
+def choose_theme_file(self):
+    path, _ = QFileDialog.getOpenFileName(self, "加载主题文件", str(ensure_user_theme_dir()), "主题 JSON (*.json);;所有文件 (*.*)")
+    if not path:
+        return
+    loaded = self.apply_theme_reference(path)
+    self.save_config()
+    refresh_theme_settings(self)
+    if loaded.errors:
+        QMessageBox.warning(self, "主题加载提示", "\n".join(loaded.errors[:8]))
+    elif hasattr(self, "log"):
+        self.log(f"[主题] 已加载主题文件：{path}")
+
+
+def _refresh_theme_status(self):
+    label = getattr(self, "theme_status_label", None)
+    if label is None:
+        return
+    theme = getattr(self, "current_theme", None)
+    if theme is None:
+        label.setText("当前：默认深色")
+        return
+    parts = [f"当前：{theme.name}"]
+    if getattr(theme, "description", ""):
+        parts.append(f"描述：{theme.description}")
+    if getattr(theme, "path", None):
+        parts.append(f"文件：{theme.path}")
+    if getattr(theme, "errors", None):
+        parts.append("提示：" + "；".join(theme.errors[:4]))
+    label.setText("\n".join(parts))
+
+
+def _theme_option_label(option: ThemeOption) -> str:
+    description = str(getattr(option, "description", "") or "").strip()
+    if description:
+        return f"{option.name} - {description}"
+    return option.name
+
+
+def _same_theme_ref(first: str, second: str) -> bool:
+    first = str(first or DEFAULT_THEME_ID)
+    second = str(second or DEFAULT_THEME_ID)
+    if first == second:
+        return True
+    try:
+        first_path = Path(first)
+        second_path = Path(second)
+        if first_path.is_absolute() or second_path.is_absolute():
+            return first_path.resolve() == second_path.resolve()
+    except Exception:
+        pass
+    return first.lower() == second.lower()
 
 
 def choose_game_root(self, game_key: str):

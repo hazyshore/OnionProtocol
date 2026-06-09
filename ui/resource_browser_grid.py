@@ -340,7 +340,7 @@ class ResourceBrowserGridMixin:
 
     def _thumbnail_cache_key_for_entry(self, entry: ResourceBrowserEntry, size: QSize) -> str:
         signature = self._thumbnail_file_signature(entry.path)
-        return f"{_path_key(entry.path)}|{signature}|{size.width()}x{size.height()}"
+        return f"{_path_key(entry.path)}|{signature}|{size.width()}x{size.height()}|bg:{self._preview_background_color().lower()}"
 
     def _thumbnail_file_signature(self, path: str | Path) -> str:
         try:
@@ -398,6 +398,8 @@ class ResourceBrowserGridMixin:
     def _load_persistent_thumbnail_for_entry(self, entry: ResourceBrowserEntry, size: QSize) -> QPixmap:
         if self._resource_cache_conn is None:
             return QPixmap()
+        if self._preview_background_color().lower() != "#1f2029":
+            return QPixmap()
         lookup_size = QSize(size)
         try:
             persistent_thumb = rb_cache.get_thumbnail_path(
@@ -443,6 +445,8 @@ class ResourceBrowserGridMixin:
 
     def _store_generated_thumbnail(self, entry: ResourceBrowserEntry, size: QSize, pix: QPixmap) -> None:
         if pix.isNull() or self._resource_cache_conn is None:
+            return
+        if self._preview_background_color().lower() != "#1f2029":
             return
         standard_size = QSize(
             self._thumb_width_for_height(self._entry_aspect(entry), _MANAGE_THUMB_BASE_HEIGHT),
@@ -553,7 +557,11 @@ class ResourceBrowserGridMixin:
                     card.size_label.setText(card.entry.image_size or " ")
                 pix = self._load_persistent_thumbnail(card)
                 if pix.isNull():
-                    pix = _load_preview_pixmap(card.entry.path, card.preview.size())
+                    pix = _load_preview_pixmap(
+                        card.entry.path,
+                        card.preview.size(),
+                        background_color=self._preview_background_color(),
+                    )
                     self._store_generated_thumbnail(card.entry, card.preview.size(), pix)
                 self._store_entry_image_record(card.entry)
                 self._remember_thumb_pixmap(key, pix)

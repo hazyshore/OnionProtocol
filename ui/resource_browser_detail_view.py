@@ -24,10 +24,20 @@ from ui.resource_browser_image_utils import (
     _path_key,
     _resource_type_text,
 )
+from ui.themes import default_theme, theme_color
 from ui.resource_browser_models import ResourceBrowserEntry
 
 
 class ResourceBrowserDetailViewMixin:
+    def _detail_info_theme_html(self, rows: list[tuple[str, str]]) -> str:
+        theme_getter = getattr(self, "_theme", None)
+        theme = theme_getter() if callable(theme_getter) else default_theme()
+        return _detail_info_html(
+            rows,
+            heading_color=theme_color(theme, "text_soft"),
+            label_color=theme_color(theme, "text"),
+            value_color=theme_color(theme, "text_value"),
+        )
 
     def _show_empty_detail(self) -> None:
         self._close_detail_tag_picker()
@@ -105,9 +115,7 @@ class ResourceBrowserDetailViewMixin:
         self.btn_open.setVisible(True)
         self._set_detail_tag_panel_visible(False)
         self.btn_open.setText("\u6253\u5f00\u6587\u4ef6\u5939")
-        self.detail_title.setStyleSheet(
-            "background-color: #1b1c22; border: 1px solid #30323b; border-radius: 8px; padding: 9px 10px;"
-        )
+        self.detail_title.setStyleSheet("")
         self.detail_multi_panel.setVisible(False)
         self.detail_text.setVisible(True)
 
@@ -138,7 +146,7 @@ class ResourceBrowserDetailViewMixin:
         is_root = bool(getattr(self, "_is_folder_tree_root_key", lambda _key: not bool(_key))(folder_key))
         self._set_detail_name_text(title, editable=bool(folder_key) and not is_root, folder=True)
         self.detail_palette.set_colors([])
-        self.detail_text.setText(_detail_info_html([
+        self.detail_text.setText(self._detail_info_theme_html([
             ("\u6587\u4ef6\u6570", str(len(entries))),
             ("\u5360\u7528\u7a7a\u95f4", _format_bytes(total_size)),
             ("\u6dfb\u52a0\u65e5\u671f", _format_mtime(folder_path)),
@@ -157,7 +165,12 @@ class ResourceBrowserDetailViewMixin:
         self.selected_entry = entry
         self.selected_folder_path = None
         self.selected_folder_key = None
-        pix = _load_preview_pixmap(entry.path, QSize(self.detail_preview.width(), self.detail_preview.height()))
+        preview_bg = self._preview_background_color() if hasattr(self, "_preview_background_color") else None
+        pix = _load_preview_pixmap(
+            entry.path,
+            QSize(self.detail_preview.width(), self.detail_preview.height()),
+            background_color=preview_bg,
+        )
         if pix.isNull():
             self.detail_preview.setPixmap(QPixmap())
             self.detail_preview.setText("无预览")
@@ -200,7 +213,7 @@ class ResourceBrowserDetailViewMixin:
                 )
             except Exception:
                 pass
-        self.detail_text.setText(_detail_info_html([
+        self.detail_text.setText(self._detail_info_theme_html([
             ("\u7c7b\u578b", resource_type),
             ("\u5c3a\u5bf8", image_size or "-"),
             ("\u6587\u4ef6\u5927\u5c0f", _format_bytes(file_size)),

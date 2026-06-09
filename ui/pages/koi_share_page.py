@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, QSize, QRectF, QTimer, QEvent, QObject, QThread, Slot
-from PySide6.QtGui import QColor, QDesktopServices, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -79,6 +79,7 @@ from ui.pages.koi_share_organize_utils import (
     resolve_organize_destination as _resolve_organize_destination,
 )
 from ui.queue_widgets import DropListWidget
+from ui.themes import theme_color, theme_font, theme_shape
 from app.icon_resources import icon_file_path
 
 try:
@@ -97,6 +98,7 @@ _SHARE_ALLOWED_CARD_TYPES = _CHARACTER_CARD_TYPES | {"clothes", "scene"}
 _G_PACK_BASELINE_JSON_NAME = "G大整合_guid_mod.json"
 _SHARE_CARD_PREVIEW_SIZE = QSize(71, 100)
 _SHARE_CARD_ITEM_SIZE = QSize(90, 144)
+_SHARE_CARD_DELETE_BUTTON_SIZE = QSize(32, 28)
 _SHARE_MIXED_ORGANIZE_COLUMNS = ["文件名", "类型", "名称", "操作", "大小", "状态", "完整路径"]
 _SHARE_ORGANIZE_FILE_COLUMN = 0
 _SHARE_ORGANIZE_DEPENDENCY_COLUMNS: set[int] = set()
@@ -154,7 +156,6 @@ class ShareCardDeleteHitArea(QPushButton):
     def __init__(self, icon_path: str = "", parent=None):
         super().__init__(parent)
         self.icon_path = str(icon_path or "")
-        self._delete_press = False
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
     def enterEvent(self, event):
@@ -165,37 +166,28 @@ class ShareCardDeleteHitArea(QPushButton):
         super().leaveEvent(event)
 
     def mouseMoveEvent(self, event):
-        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-        self.setCursor(
-            Qt.CursorShape.PointingHandCursor
-            if pos.y() >= self.height() / 2
-            else Qt.CursorShape.ArrowCursor
-        )
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         super().mouseMoveEvent(event)
 
     def mousePressEvent(self, event):
-        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-        self._delete_press = bool(event.button() == Qt.MouseButton.LeftButton and pos.y() >= self.height() / 2)
-        if self._delete_press:
+        if event.button() == Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
         else:
             self.setDown(False)
             event.accept()
 
     def mouseReleaseEvent(self, event):
-        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-        if self._delete_press and pos.y() >= self.height() / 2:
+        if event.button() == Qt.MouseButton.LeftButton:
             super().mouseReleaseEvent(event)
         else:
             self.setDown(False)
             event.accept()
-        self._delete_press = False
 
     def _draw_icon(self, painter: QPainter, rect: QRectF) -> None:
-        icon_size = 18
+        icon_size = 16
         icon_rect = QRectF(
             rect.center().x() - icon_size / 2,
-            rect.center().y() - icon_size / 2 + 32,
+            rect.center().y() - icon_size / 2,
             icon_size,
             icon_size,
         )
@@ -228,11 +220,11 @@ class ShareCardDeleteHitArea(QPushButton):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         x = icon_rect.x()
         y = icon_rect.y()
-        painter.drawLine(int(x + 5), int(y + 6), int(x + 17), int(y + 6))
-        painter.drawLine(int(x + 8), int(y + 3), int(x + 14), int(y + 3))
-        painter.drawRoundedRect(QRectF(x + 6, y + 7, 10, 12), 1.5, 1.5)
-        painter.drawLine(int(x + 9), int(y + 10), int(x + 9), int(y + 17))
-        painter.drawLine(int(x + 13), int(y + 10), int(x + 13), int(y + 17))
+        painter.drawLine(int(x + 3), int(y + 5), int(x + 13), int(y + 5))
+        painter.drawLine(int(x + 6), int(y + 2), int(x + 10), int(y + 2))
+        painter.drawRoundedRect(QRectF(x + 4, y + 6, 8, 10), 1.5, 1.5)
+        painter.drawLine(int(x + 7), int(y + 8), int(x + 7), int(y + 14))
+        painter.drawLine(int(x + 10), int(y + 8), int(x + 10), int(y + 14))
         painter.restore()
 
     def paintEvent(self, event):
@@ -240,15 +232,9 @@ class ShareCardDeleteHitArea(QPushButton):
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             rect = QRectF(self.rect())
-            clip = QPainterPath()
-            clip.addRoundedRect(rect, 8, 8)
-            painter.setClipPath(clip)
-            gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            gradient.setColorAt(0.0, QColor(0, 0, 0, 0))
-            gradient.setColorAt(0.34, QColor(0, 0, 0, 18))
-            gradient.setColorAt(0.62, QColor(0, 0, 0, 172))
-            gradient.setColorAt(1.0, QColor(0, 0, 0, 252))
-            painter.fillRect(rect, gradient)
+            painter.setPen(QPen(QColor(255, 255, 255, 185), 1.0))
+            painter.setBrush(QColor(0, 0, 0, 190))
+            painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
             painter.setPen(QColor("#ffffff"))
             self._draw_icon(painter, rect)
         finally:
@@ -306,11 +292,13 @@ class ShareCardPreviewWidget(QWidget):
         if self.remove_hit_area is None:
             return
         preview_rect = self.preview.geometry()
+        button_width = _SHARE_CARD_DELETE_BUTTON_SIZE.width()
+        button_height = _SHARE_CARD_DELETE_BUTTON_SIZE.height()
         self.remove_hit_area.setGeometry(
-            preview_rect.x() - 2,
-            preview_rect.y() - 1,
-            preview_rect.width() + 2,
-            preview_rect.height() + 2,
+            preview_rect.x() + (preview_rect.width() - button_width) // 2,
+            preview_rect.y() + preview_rect.height() - button_height - 6,
+            button_width,
+            button_height,
         )
         self.remove_hit_area.raise_()
 
@@ -336,15 +324,12 @@ class ShareCardPreviewWidget(QWidget):
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            if self._hovered:
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor("#1d2029"))
-                painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 8, 8)
-
+            theme = getattr(self.window(), "current_theme", None)
             thumb_rect = QRectF(self.preview.geometry()).adjusted(0.5, 0.5, -0.5, -0.5)
-            painter.setPen(QPen(QColor("#ffffff") if self._hovered else QColor("#2a2d3a"), 1.2))
+            border_color = QColor(theme_color(theme, "panel_border_hover" if self._hovered else "queue_border"))
+            painter.setPen(QPen(border_color, 1.2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(thumb_rect, 8, 8)
+            painter.drawRoundedRect(thumb_rect, theme_shape(theme, "radius_md"), theme_shape(theme, "radius_md"))
         finally:
             painter.end()
 
@@ -372,43 +357,48 @@ class ShareCardQueueWidget(DropListWidget):
         self._layout_refresh_timer.setSingleShot(True)
         self._layout_refresh_timer.setInterval(120)
         self._layout_refresh_timer.timeout.connect(self.refresh_deferred_layout)
-        self.setStyleSheet("""
-            QListWidget#TaskQueue {
-                background-color: #1a1b24;
-                border: 1px solid #292d3d;
-                border-radius: 8px;
+        self.apply_theme_styles()
+        self.setMinimumHeight(96)
+
+    def apply_theme_styles(self):
+        theme = getattr(self.window(), "current_theme", None)
+        radius = theme_shape(theme, "radius_md")
+        self.setStyleSheet(f"""
+            QListWidget#TaskQueue {{
+                background-color: {theme_color(theme, "queue_bg_deep")};
+                border: 1px solid {theme_color(theme, "queue_border_deep")};
+                border-radius: {radius}px;
                 padding: 8px;
                 outline: none;
-            }
+            }}
             QListWidget#TaskQueue::item,
             QListWidget#TaskQueue::item:hover,
             QListWidget#TaskQueue::item:selected,
             QListWidget#TaskQueue::item:selected:active,
-            QListWidget#TaskQueue::item:selected:!active {
+            QListWidget#TaskQueue::item:selected:!active {{
                 background: transparent;
                 border: none;
-            }
-            QWidget#ShareCardPreviewItem {
+            }}
+            QWidget#ShareCardPreviewItem {{
                 background: transparent;
-                border-radius: 8px;
-            }
-            QLabel#ShareCardPreviewThumb {
-                background-color: #151720;
-                color: #ff79c6;
+                border-radius: {radius}px;
+            }}
+            QLabel#ShareCardPreviewThumb {{
+                background-color: {theme_color(theme, "tab_pane_bg")};
+                color: {theme_color(theme, "accent")};
                 font-weight: 800;
-                border-radius: 8px;
-            }
-            QLabel#ShareCardPreviewTitle {
-                color: #f8f8f2;
-                font-size: 9px;
-                font-weight: 800;
-            }
-            QPushButton#ShareCardDeleteHitArea {
+                border-radius: {radius}px;
+            }}
+            QLabel#ShareCardPreviewTitle {{
+                color: {theme_color(theme, "text")};
+                font-size: {theme_font(theme, "size_tiny")}px;
+                font-weight: {theme_font(theme, "weight_bold")};
+            }}
+            QPushButton#ShareCardDeleteHitArea {{
                 background: transparent;
                 border: none;
-            }
+            }}
         """)
-        self.setMinimumHeight(96)
 
     def set_compact_queue_items(self):
         self.setSpacing(3)
@@ -890,6 +880,7 @@ def setup_koi_share_page(window):
     self.refresh_share_organize_recent_path_combos = lambda: refresh_share_organize_recent_path_combos(self)
     self.apply_share_organize_options_from_config = lambda: apply_share_organize_options_from_config(self)
     self.persist_share_organize_options_to_koi_paths = lambda: persist_share_organize_options_to_koi_paths(self)
+    self.refresh_theme_local_styles = lambda: refresh_share_theme_local_styles(self)
     setup_share_import_tab(
         self,
         import_tab,
@@ -904,6 +895,11 @@ def setup_koi_share_page(window):
     )
     setup_share_organize_tab(self, organize_tab)
     setup_share_reconcile_tab(self, reconcile_tab, share_queue_paths)
+
+
+def refresh_share_theme_local_styles(self) -> None:
+    for queue in self.findChildren(ShareCardQueueWidget):
+        queue.apply_theme_styles()
 
 
 def _share_organize_mode(self) -> str:

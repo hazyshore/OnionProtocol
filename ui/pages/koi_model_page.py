@@ -3,7 +3,6 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -67,18 +66,6 @@ def _compact_action_button(text: str, callback=None, primary: bool = False) -> Q
     return button
 
 
-def _add_button_grid(parent_layout, buttons, columns: int = 4):
-    grid = QGridLayout()
-    grid.setContentsMargins(0, 0, 0, 0)
-    grid.setHorizontalSpacing(8)
-    grid.setVerticalSpacing(6)
-    for index, button in enumerate(buttons):
-        row = index // columns
-        col = index % columns
-        grid.addWidget(button, row, col)
-    parent_layout.addLayout(grid)
-
-
 def setup_koi_model_page(window):
     self = window
 
@@ -132,19 +119,6 @@ def setup_koi_model_page(window):
     self.koi_model_card_path_label.setWordWrap(True)
     precise_layout.addWidget(self.koi_model_card_path_label)
 
-    precise_debug_buttons = [
-        _compact_action_button("解析角色真实 ID", lambda: parse_real_card_ids(self)),
-        _compact_action_button("本体索引命中报告", lambda: build_precise_card_asset_hit_report(self)),
-        _compact_action_button("定位本体对象", lambda: locate_precise_bundle_objects(self)),
-        _compact_action_button("导出真实部件", lambda: export_precise_base_preview_assets(self)),
-        _compact_action_button("实验性一键预览", lambda: build_precise_one_click_preview(self)),
-        _compact_action_button("装配预览场景", lambda: assemble_precise_preview_scene(self)),
-        _compact_action_button("导出对象定位报告", lambda: export_precise_bundle_report(self)),
-        _compact_action_button("导出部件报告", lambda: export_precise_asset_export_report(self)),
-        _compact_action_button("导出预览清单", lambda: export_precise_preview_manifest(self)),
-        _compact_action_button("导出装配报告", lambda: export_precise_assembly_manifest(self)),
-    ]
-    _add_button_grid(precise_layout, precise_debug_buttons, columns=4)
     self.koi_model_chalist_label = QLabel("ChaListData：优先使用游戏根目录下的 abdata/list/characustom，也可手动选择 TextAsset.zip / .bytes。")
     self.koi_model_chalist_label.setObjectName("ToolHintLabel")
     self.koi_model_chalist_label.setWordWrap(True)
@@ -155,26 +129,9 @@ def setup_koi_model_page(window):
     precise_layout.addWidget(self.koi_model_precise_label)
     layout.addWidget(group_precise)
 
-    group_enhanced, enhanced_layout = self.create_card("独立 PyVistaQt 增强 3D 预览窗口（VTK / OBJ / GLB）")
-    group_enhanced.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    group_enhanced.setMinimumHeight(130)
-    enhanced_hint = QLabel(
-        "增强 3D 预览不再嵌入主窗口卡片，而是弹出独立普通窗口。这样可以避开主窗口无边框、透明背景和整体缩放对 VTK/OpenGL 画布的影响。"
-    )
-    enhanced_hint.setObjectName("ToolHintLabel")
-    enhanced_hint.setWordWrap(True)
-    enhanced_layout.addWidget(enhanced_hint)
     self.koi_enhanced_preview_window = None
-    enhanced_buttons = [
-        _compact_action_button("保存截图", lambda: save_enhanced_view_screenshot(self)),
-        _compact_action_button("重置视角", lambda: reset_enhanced_view(self)),
-    ]
-    _add_button_grid(enhanced_layout, enhanced_buttons, columns=2)
-    self.koi_enhanced_viewer_label = QLabel("独立增强预览：未打开。点击“实验性一键预览”后会弹出单独窗口。")
-    self.koi_enhanced_viewer_label.setObjectName("ToolHintLabel")
-    self.koi_enhanced_viewer_label.setWordWrap(True)
-    enhanced_layout.addWidget(self.koi_enhanced_viewer_label)
-    layout.addWidget(group_enhanced)
+    self.koi_enhanced_viewer_label = QLabel(self.koi_model_scroll_content)
+    self.koi_enhanced_viewer_label.hide()
 
     group_result, result_layout = self.create_card("资源读取 / 导出结果")
     group_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)

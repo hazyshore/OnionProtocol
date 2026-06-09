@@ -9,6 +9,20 @@ from PySide6.QtWidgets import QApplication, QFrame, QLabel, QSizePolicy, QVBoxLa
 from ui.resource_browser_image_utils import _load_preview_pixmap, _resource_thumb_size
 from ui.resource_browser_models import ResourceBrowserEntry
 
+
+def _ancestor_color(widget, name: str, fallback: str) -> QColor:
+    current = widget
+    while current is not None:
+        try:
+            color = QColor(str(current.property(name) or ""))
+            if color.isValid():
+                return color
+            current = current.parentWidget()
+        except RuntimeError:
+            break
+    return QColor(fallback)
+
+
 class ResourceTitleLabel(QLabel):
     def __init__(self, text: str, parent=None):
         super().__init__(text, parent)
@@ -43,9 +57,13 @@ class ResourceTitleLabel(QLabel):
         text_rect = QRect(x, y, text_width, text_height)
         if self._selected and text.strip():
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#2f8cff"))
+            painter.setBrush(_ancestor_color(self, "rb_card_selected_title_bg", "#2f8cff"))
             painter.drawRoundedRect(QRectF(text_rect), 2, 2)
-        painter.setPen(QColor("#ffffff" if self._selected else "#f8f8f2"))
+        painter.setPen(
+            _ancestor_color(self, "rb_card_selected_title_text", "#ffffff")
+            if self._selected
+            else _ancestor_color(self, "rb_card_title_text", "#f8f8f2")
+        )
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, text)
         painter.end()
 
@@ -65,7 +83,7 @@ class ResourcePreviewLabel(QLabel):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(QColor("#6ecbff"), 2)
+        pen = QPen(_ancestor_color(self, "rb_stack_accent", "#6ecbff"), 2)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         rect = QRectF(1, 1, self.width() - 2, self.height() - 2)
@@ -115,8 +133,9 @@ class ResourceStackPreviewLabel(QLabel):
         target = self._stack_target_size()
         loaded_paths: list[str] = []
         pixmaps: list[QPixmap] = []
+        background = _ancestor_color(self, "rb_preview_bg", "#1f2029")
         for path in paths:
-            pix = _load_preview_pixmap(path, target)
+            pix = _load_preview_pixmap(path, target, background_color=background)
             if not pix.isNull():
                 loaded_paths.append(path)
                 pixmaps.append(pix)
@@ -192,11 +211,11 @@ class ResourceStackPreviewLabel(QLabel):
             painter.translate(rect.center())
             painter.rotate(angle)
             local = QRectF(-rect.width() / 2, -rect.height() / 2, rect.width(), rect.height())
-            painter.setPen(QPen(QColor("#35384a"), 1.2))
-            painter.setBrush(QColor("#252733"))
+            painter.setPen(QPen(_ancestor_color(self, "rb_stack_frame_border", "#35384a"), 1.2))
+            painter.setBrush(_ancestor_color(self, "rb_stack_frame_bg", "#252733"))
             painter.drawRoundedRect(local.adjusted(-4, -4, 4, 4), 8, 8)
             painter.drawPixmap(local.toRect(), pix)
-            painter.setPen(QPen(QColor("#6ecbff"), 1.6))
+            painter.setPen(QPen(_ancestor_color(self, "rb_stack_accent", "#6ecbff"), 1.6))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(local, 7, 7)
             painter.restore()
@@ -214,11 +233,11 @@ class ResourceStackPreviewLabel(QLabel):
             scale = 1.0 + 0.035 * slap_bump
             painter.scale(scale, scale)
             local = QRectF(-rect.width() / 2, -rect.height() / 2, rect.width(), rect.height())
-            painter.setPen(QPen(QColor("#6ecbff"), 2.0))
-            painter.setBrush(QColor("#252733"))
+            painter.setPen(QPen(_ancestor_color(self, "rb_stack_accent", "#6ecbff"), 2.0))
+            painter.setBrush(_ancestor_color(self, "rb_stack_frame_bg", "#252733"))
             painter.drawRoundedRect(local.adjusted(-4, -4, 4, 4), 8, 8)
             painter.drawPixmap(local.toRect(), pix)
-            painter.setPen(QPen(QColor("#ffffff"), 1.1))
+            painter.setPen(QPen(_ancestor_color(self, "rb_stack_badge_text", "#ffffff"), 1.1))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(local, 7, 7)
             painter.restore()
@@ -228,9 +247,9 @@ class ResourceStackPreviewLabel(QLabel):
         badge_width = max(44, metrics.horizontalAdvance(badge) + 18)
         badge_rect = QRectF(self.width() - badge_width - 12, 12, badge_width, 26)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#bd93f9"))
+        painter.setBrush(_ancestor_color(self, "rb_stack_badge_bg", "#bd93f9"))
         painter.drawRoundedRect(badge_rect, 13, 13)
-        painter.setPen(QColor("#ffffff"))
+        painter.setPen(_ancestor_color(self, "rb_stack_badge_text", "#ffffff"))
         painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, badge)
         painter.end()
 

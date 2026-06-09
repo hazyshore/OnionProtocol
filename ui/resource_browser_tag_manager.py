@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.koi_loader import resource_browser_cache as rb_cache
-from ui.resource_browser_image_utils import _detail_info_html, _path_key
+from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import _TREE_COUNT_ROLE
 from ui.resource_browser_scroll import ResourceFloatingScrollArea
 
@@ -1060,7 +1060,7 @@ class ResourceBrowserTagManagerMixin:
         self._set_detail_tag_panel_visible(False)
         self._set_detail_name_text(f"标签管理 ({len(tags)})", editable=False)
         total = len(self.entries) if total_count is None else int(total_count)
-        self.detail_text.setText(_detail_info_html([
+        self.detail_text.setText(self._detail_info_theme_html([
             ("标签数", str(len(tags))),
             ("已标记资源", str(tagged_count)),
             ("未标记资源", str(max(0, total - tagged_count))),

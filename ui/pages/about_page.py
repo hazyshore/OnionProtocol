@@ -1,3 +1,4 @@
+from html import escape
 from importlib import metadata
 
 from PySide6.QtCore import Qt
@@ -5,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
 
 from app.icon_resources import icon_exists, icon_file_path
+from ui.themes import theme_color
 
 
 DEVELOPER_CREDITS = [
@@ -32,12 +34,45 @@ def _package_status(name: str) -> str:
         return "未安装"
 
 
-def _credit_name_html(item: dict[str, str]) -> str:
-    name = item.get("name", "")
-    url = item.get("url", "")
+def _credit_name_html(item: dict[str, str], link_color: str | None = None) -> str:
+    name = escape(item.get("name", ""))
+    url = escape(item.get("url", ""), quote=True)
     if url:
-        return f'<a style="color: #ffffff; text-decoration: none;" href="{url}">{name}</a>'
+        style = "text-decoration: none;"
+        if link_color:
+            style += f" color: {escape(str(link_color), quote=True)};"
+        return f'<a style="{style}" href="{url}">{name}</a>'
     return name
+
+
+def _about_more_html(link_color: str | None = None) -> str:
+    return (
+        "内测版本 禁止外传分享<br>"
+        "Release: 2026/6/7<br>"
+        f"©2026 {_credit_name_html(DEVELOPER_CREDITS[0], link_color)}"
+    )
+
+
+def _is_cyberpunk_theme(theme) -> bool:
+    return str(getattr(theme, "name", "") or "").strip().casefold() == "cyberpunk 2077"
+
+
+def refresh_about_theme_local_styles(window) -> None:
+    theme = getattr(window, "current_theme", None)
+    link_color = theme_color(theme, "accent") if _is_cyberpunk_theme(theme) else None
+
+    about_more = getattr(window, "about_more_label", None)
+    if about_more is not None:
+        about_more.setText(_about_more_html(link_color))
+
+    developer_name = getattr(window, "about_developer_name_label", None)
+    if developer_name is not None:
+        developer_name.setText(_credit_name_html(DEVELOPER_CREDITS[0], link_color))
+
+
+def _disable_theme_text_glow(label: QLabel) -> QLabel:
+    label.setProperty("_theme_no_text_glow", True)
+    return label
 
 
 def _round_avatar_pixmap(path: str, size: int) -> QPixmap:
@@ -94,6 +129,7 @@ def _add_credit_section(layout, title: str, items: list[dict[str, str]]):
 
         role_label = QLabel(item.get("role", ""))
         role_label.setObjectName("ToolDetailLabel")
+        _disable_theme_text_glow(role_label)
         role_label.setWordWrap(True)
 
         row_layout.addWidget(name_label)
@@ -121,6 +157,8 @@ def setup_about_page(window):
 
         name_label = QLabel(info.name if info else "未知工具")
         name_label.setObjectName("ToolNameLabel")
+        name_label.setProperty("aboutToolStatusGlow", True)
+        name_label.setProperty("aboutToolStatusGlowToken", "report_text")
         name_label.setMinimumWidth(72)
 
         if not info or not info.found:
@@ -140,10 +178,17 @@ def setup_about_page(window):
 
         status_label = QLabel(status_text)
         status_label.setObjectName(state_name)
+        status_label.setProperty("aboutToolStatusGlow", True)
+        status_label.setProperty(
+            "aboutToolStatusGlowToken",
+            {"ToolStatusOk": "success", "ToolStatusWarn": "warning", "ToolStatusMissing": "danger"}.get(state_name, "report_text"),
+        )
         status_label.setMinimumWidth(160)
 
         detail_label = QLabel(detail_text)
         detail_label.setObjectName("ToolDetailLabel")
+        detail_label.setProperty("aboutToolDetail", True)
+        _disable_theme_text_glow(detail_label)
         detail_label.setWordWrap(True)
 
         row_layout.addWidget(name_label)
@@ -156,6 +201,7 @@ def setup_about_page(window):
 
     hint = QLabel("提示：旧版压缩工具可能导致修复、分卷或加密包处理异常。建议只从官方站点下载更新。")
     hint.setObjectName("ToolHintLabel")
+    _disable_theme_text_glow(hint)
     hint.setWordWrap(True)
     tools_layout.addWidget(hint)
     layout.addWidget(group_tools)
@@ -184,16 +230,19 @@ def setup_about_page(window):
 
     about_desc = QLabel("内部测试版解压缩/恋活集成工具箱")
     about_desc.setObjectName("SettingsText")
+    about_desc.setProperty("aboutInfoText", True)
     about_desc.setWordWrap(True)
     about_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-    about_more = QLabel('内测版本 禁止外传分享<br>Release: 2026/6/7<br>©2026 <a style="color: #ffffff; text-decoration: none;" href="https://space.bilibili.com/58672844">朦胧の彼岸</a>')
+    about_more = QLabel(_about_more_html())
     about_more.setObjectName("SettingsText")
+    about_more.setProperty("aboutInfoText", True)
     about_more.setTextFormat(Qt.TextFormat.RichText)
     about_more.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
     about_more.setOpenExternalLinks(True)
     about_more.setWordWrap(True)
     about_more.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    self.about_more_label = about_more
 
     about_layout.addWidget(about_icon)
     about_layout.addWidget(about_title)
@@ -235,9 +284,11 @@ def setup_about_page(window):
     developer_name.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
     developer_name.setOpenExternalLinks(True)
     developer_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    self.about_developer_name_label = developer_name
 
     developer_role = QLabel(DEVELOPER_CREDITS[0].get("role", ""))
     developer_role.setObjectName("SettingsText")
+    developer_role.setProperty("aboutCreditRole", True)
     developer_role.setWordWrap(True)
     developer_role.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -247,9 +298,9 @@ def setup_about_page(window):
     profile_layout.addStretch(1)
 
     divider = QFrame()
+    divider.setObjectName("AboutDivider")
     divider.setFrameShape(QFrame.Shape.VLine)
     divider.setFrameShadow(QFrame.Shadow.Plain)
-    divider.setStyleSheet("color: #343746; background: #343746; max-width: 1px;")
 
     thanks_panel = QFrame()
     thanks_panel.setObjectName("ToolStatusRow")
@@ -266,6 +317,7 @@ def setup_about_page(window):
     layout.addWidget(group_credits)
 
     layout.addStretch(1)
+    refresh_about_theme_local_styles(self)
 
 
 def _apply_about_card_layout(card_layout):

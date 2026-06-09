@@ -2374,12 +2374,6 @@ def organize_zipmods_by_author_ui(self):
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setCancelButton(None)
-    progress.setStyleSheet(
-        """
-        QProgressDialog QLabel { color: #ffffff; }
-        QProgressBar { color: #ffffff; }
-        """
-    )
     fix_progress_dialog_width(progress)
     _stop_zipmod_preview_timer(self)
     _set_zipmod_repository_busy(self, True, "正在按作者名整理 Mod，点击进度窗口 X 可请求取消……")

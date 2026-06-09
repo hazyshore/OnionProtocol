@@ -28,6 +28,7 @@ from ui.resource_browser_file_operation_worker import (
     CONFLICT_OVERWRITE,
     CONFLICT_SKIP,
 )
+from ui.themes import theme_color
 
 
 _OPERATION_MONITOR_STYLE = """
@@ -108,6 +109,21 @@ _OPERATION_MONITOR_STYLE = """
         border-bottom: 1px solid #343746;
     }
 """
+
+
+def _operation_monitor_theme_override(parent) -> str:
+    theme = getattr(parent, "current_theme", None)
+    if theme is None:
+        theme = getattr(getattr(parent, "owner_window", None), "current_theme", None)
+    if theme is None:
+        return ""
+    return f"""
+    QPlainTextEdit#ResourceBrowserOperationTextPanel {{
+        color: {theme_color(theme, "report_text")};
+        selection-background-color: {theme_color(theme, "selection_bg")};
+        selection-color: {theme_color(theme, "selection_text")};
+    }}
+    """
 
 
 class BatchRenameOptionsDialog(QDialog):
@@ -327,7 +343,7 @@ class OperationMonitorDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("ResourceBrowserOperationMonitorDialog")
-        self.setStyleSheet(_OPERATION_MONITOR_STYLE)
+        self.setStyleSheet(f"{_OPERATION_MONITOR_STYLE}\n{_operation_monitor_theme_override(parent)}")
         self.setWindowTitle("操作队列")
         self.resize(760, 560)
         self.action: str = ""

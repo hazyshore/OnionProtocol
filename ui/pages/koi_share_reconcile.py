@@ -53,6 +53,7 @@ except Exception:
 from core.koi_tools import load_global_zipmod_scan, load_global_zipmod_status
 from core.koi_loader.zipmod_reader import iter_zipmod_files, read_zipmod_manifest
 from ui.dialogs import fix_progress_dialog_width
+from ui.themes import theme_color
 
 
 PEER_INDEX_SCHEMA_V2 = "onion.peer_index.v2"
@@ -1284,27 +1285,6 @@ def _setup_reconcile_diff_tree(tree: QTreeWidget) -> None:
     branch_closed_rule = f"image: url({branch_closed});" if branch_closed else ""
     tree.setStyleSheet(
         """
-        QTreeWidget#KoiReconcileDiffTree {
-            background-color: #1f2029;
-            alternate-background-color: #232531;
-            color: #B4D2FF;
-            border: 1px solid #343746;
-            border-radius: 8px;
-            selection-background-color: #343746;
-            selection-color: #ffffff;
-            font-size: 10px;
-        }
-        QTreeWidget#KoiReconcileDiffTree::item {
-            padding: 4px 6px;
-            border: none;
-        }
-        QTreeWidget#KoiReconcileDiffTree::item:selected {
-            background-color: #343746;
-            color: #ffffff;
-        }
-        QTreeWidget#KoiReconcileDiffTree::branch {
-            background-color: #1f2029;
-        }
         QTreeWidget#KoiReconcileDiffTree::branch:has-children:closed,
         QTreeWidget#KoiReconcileDiffTree::branch:closed:has-children:has-siblings,
         QTreeWidget#KoiReconcileDiffTree::branch:closed:has-children:!has-siblings {
@@ -1314,16 +1294,6 @@ def _setup_reconcile_diff_tree(tree: QTreeWidget) -> None:
         QTreeWidget#KoiReconcileDiffTree::branch:open:has-children:has-siblings,
         QTreeWidget#KoiReconcileDiffTree::branch:open:has-children:!has-siblings {
             __BRANCH_OPEN_RULE__
-        }
-        QTreeWidget#KoiReconcileDiffTree QHeaderView::section {
-            background-color: #282a36;
-            color: #D9B9FF;
-            border: none;
-            border-right: 1px solid #343746;
-            border-bottom: 1px solid #343746;
-            padding: 5px 7px;
-            font-size: 10px;
-            font-weight: 800;
         }
         """
         .replace("__BRANCH_CLOSED_RULE__", branch_closed_rule)
@@ -1557,57 +1527,74 @@ class MissingModExportDialog(QDialog):
         self.resize(900, 620)
         spin_up_arrow = _reconcile_branch_icon_path(direction="up", size=9)
         spin_down_arrow = _reconcile_branch_icon_path(direction="down", size=9)
+        theme = getattr(parent, "current_theme", None)
+        dialog_bg = theme_color(theme, "dialog_bg")
+        dialog_panel_bg = theme_color(theme, "dialog_panel_bg")
+        dialog_text = theme_color(theme, "dialog_text")
+        dialog_border = theme_color(theme, "dialog_border")
+        button_bg = theme_color(theme, "button_bg")
+        button_hover = theme_color(theme, "button_bg_hover")
+        button_text = theme_color(theme, "button_text")
+        button_border = theme_color(theme, "button_border")
+        field_bg = theme_color(theme, "field_bg")
+        field_hover_bg = theme_color(theme, "field_hover_bg")
+        value_text = theme_color(theme, "text_value")
+        accent = theme_color(theme, "accent")
+        accent_hover = theme_color(theme, "accent_hover")
+        selected_bg = theme_color(theme, "combo_selected_bg")
+        selected_text = theme_color(theme, "combo_selected_text")
         self.setStyleSheet(
-            """
+            f"""
             QDialog#MissingModExportDialog,
             QDialog#MissingModExportDialog QWidget {
-                color: #ffffff;
+                background-color: {dialog_bg};
+                color: {dialog_text};
             }
             QScrollArea#MissingModPeopleScroll,
             QScrollArea#MissingModPeopleScroll QWidget#qt_scrollarea_viewport,
             QWidget#MissingModPeoplePanel {
-                background-color: #1f2029;
-                color: #ffffff;
+                background-color: {dialog_panel_bg};
+                color: {dialog_text};
             }
             QScrollArea#MissingModPeopleScroll {
-                border: 1px solid #343746;
+                border: 1px solid {dialog_border};
                 border-radius: 6px;
             }
             QCheckBox#MissingModPersonCheck {
-                color: #ffffff;
+                color: {dialog_text};
                 background-color: transparent;
             }
             QPushButton#MissingModRangeButton {
                 min-height: 32px;
                 padding: 0 12px;
-                border: 1px solid #343746;
+                border: 1px solid {button_border};
                 border-radius: 8px;
-                background-color: #1f2029;
-                color: #ffffff;
+                background-color: {button_bg};
+                color: {button_text};
                 text-align: center;
             }
             QPushButton#MissingModRangeButton:hover {
-                border-color: #a879ff;
-                background-color: #282a36;
+                border-color: {accent_hover};
+                background-color: {button_hover};
             }
             QPushButton#MissingModRangeButton:checked {
-                border-color: #bb86fc;
-                background-color: rgba(187, 134, 252, 45);
-                color: #ffffff;
+                border-color: {accent};
+                background-color: {selected_bg};
+                color: {selected_text};
                 font-weight: 700;
             }
             QSpinBox#MissingModCountSpin {
                 min-width: 92px;
                 min-height: 34px;
                 padding: 0 28px 0 12px;
-                border: 1px solid #343746;
+                border: 1px solid {dialog_border};
                 border-radius: 8px;
-                background-color: #1f2029;
-                color: #ffffff;
+                background-color: {field_bg};
+                color: {value_text};
             }
             QSpinBox#MissingModCountSpin:hover,
             QSpinBox#MissingModCountSpin:focus {
-                border-color: #bb86fc;
+                border-color: {accent};
             }
             QSpinBox#MissingModCountSpin::up-button {
                 subcontrol-origin: border;
@@ -1633,7 +1620,7 @@ class MissingModExportDialog(QDialog):
             }
             QSpinBox#MissingModCountSpin::up-button:hover,
             QSpinBox#MissingModCountSpin::down-button:hover {
-                background-color: #343746;
+                background-color: {field_hover_bg};
             }
             QSpinBox#MissingModCountSpin::up-arrow {
                 image: url(__SPIN_UP_ARROW__);
@@ -1678,7 +1665,7 @@ class MissingModExportDialog(QDialog):
         people_scroll.setObjectName("MissingModPeopleScroll")
         people_scroll.setWidgetResizable(True)
         people_scroll.setMaximumHeight(128)
-        people_scroll.viewport().setStyleSheet("background-color: #1f2029; color: #ffffff;")
+        people_scroll.viewport().setStyleSheet(f"background-color: {dialog_panel_bg}; color: {dialog_text};")
         people_panel = QWidget()
         people_panel.setObjectName("MissingModPeoplePanel")
         people_layout = QVBoxLayout(people_panel)

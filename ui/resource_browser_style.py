@@ -1,14 +1,367 @@
 from __future__ import annotations
 
+from ui.themes import default_theme, theme_color, theme_font, theme_shape
+
 
 class ResourceBrowserStyleMixin:
+    def _theme(self):
+        owner = getattr(self, "owner_window", None)
+        return getattr(owner, "current_theme", None) or default_theme()
+
+    def _apply_tree_theme_properties(self, theme) -> None:
+        tree = getattr(self, "category_tree", None)
+        if tree is None:
+            return
+        properties = {
+            "rb_section_text": theme_color(theme, "text_soft"),
+            "rb_section_action": theme_color(theme, "accent_soft"),
+            "rb_section_action_hover": theme_color(theme, "accent"),
+            "rb_selected_bg": theme_color(theme, "resource_browser_selected_bg"),
+            "rb_selected_text": theme_color(theme, "resource_browser_selected_text"),
+            "rb_hover_bg": theme_color(theme, "nav_bg_hover"),
+            "rb_drop_bg": theme_color(theme, "combo_selected_bg"),
+            "rb_drop_border": theme_color(theme, "accent"),
+            "rb_tree_line": theme_color(theme, "panel_border"),
+            "rb_arrow": theme_color(theme, "text_muted"),
+            "rb_icon": theme_color(theme, "text_muted"),
+            "rb_folder_icon": theme_color(theme, "text_muted"),
+            "rb_favorite_icon": theme_color(theme, "warning"),
+            "rb_favorite_badge_bg": theme_color(theme, "warning"),
+            "rb_favorite_badge_border": theme_color(theme, "text_value"),
+            "rb_text": theme_color(theme, "text_soft"),
+            "rb_count": theme_color(theme, "text_dim"),
+            "rb_selected_count": theme_color(theme, "resource_browser_selected_count"),
+            "rb_custom_selected_outline": theme_color(theme, "resource_browser_selected_outline"),
+        }
+        for name, value in properties.items():
+            tree.setProperty(name, value)
+        try:
+            tree.viewport().update()
+        except RuntimeError:
+            pass
+
+    def _apply_widget_theme_properties(self, theme) -> None:
+        properties = {
+            "rb_card_title_text": theme_color(theme, "text_strong"),
+            "rb_card_selected_title_bg": theme_color(theme, "resource_browser_selected_bg"),
+            "rb_card_selected_title_text": theme_color(theme, "resource_browser_selected_text"),
+            "rb_stack_frame_bg": theme_color(theme, "panel_bg"),
+            "rb_stack_frame_border": theme_color(theme, "panel_border"),
+            "rb_stack_accent": theme_color(theme, "accent"),
+            "rb_stack_badge_bg": theme_color(theme, "accent"),
+            "rb_stack_badge_text": theme_color(theme, "primary_button_text"),
+            "rb_preview_bg": theme_color(theme, "page_bg"),
+        }
+        targets = [self]
+        root = self.centralWidget()
+        if root is not None:
+            targets.append(root)
+        for target in targets:
+            for name, value in properties.items():
+                target.setProperty(name, value)
+
+    def _preview_background_color(self) -> str:
+        root = self.centralWidget()
+        for target in (root, self):
+            if target is None:
+                continue
+            try:
+                value = str(target.property("rb_preview_bg") or "").strip()
+            except RuntimeError:
+                value = ""
+            if value:
+                return value
+        theme_getter = getattr(self, "_theme", None)
+        theme = theme_getter() if callable(theme_getter) else default_theme()
+        return theme_color(theme, "panel_bg")
+
+    def _theme_override_stylesheet(self, theme, browser_bg: str) -> str:
+        page_bg = browser_bg if self._embedded else theme_color(theme, "app_bg")
+        return f"""
+            QWidget#ResourceBrowserRoot {{
+                background-color: {page_bg};
+                color: {theme_color(theme, "text")};
+                border-color: {theme_color(theme, "window_border")};
+                font-family: '{theme_font(theme, "family")}';
+                font-size: {theme_font(theme, "size_base")}px;
+            }}
+            QFrame#ResourceBrowserChrome {{
+                background-color: {theme_color(theme, "titlebar_bg")};
+                border-bottom-color: {theme_color(theme, "titlebar_border")};
+            }}
+            QWidget#ResourceBrowserBody,
+            QWidget#ResourceBrowserMiddle,
+            QWidget#ResourceBrowserMiddleContent,
+            QWidget#ResourceBrowserGridHost,
+            QScrollArea#ResourceBrowserScroll,
+            QScrollArea#ResourceBrowserDetailScroll,
+            QScrollArea#ResourceBrowserScroll > QWidget,
+            QScrollArea#ResourceBrowserScroll > QWidget > QWidget,
+            QScrollArea#ResourceBrowserDetailScroll > QWidget,
+            QScrollArea#ResourceBrowserDetailScroll > QWidget > QWidget {{
+                background-color: {page_bg};
+                color: {theme_color(theme, "text")};
+            }}
+            QTreeView#ResourceBrowserSidebar {{
+                background-color: {page_bg};
+                border-right: 1px solid {theme_color(theme, "panel_border")};
+                color: {theme_color(theme, "text_soft")};
+            }}
+            QWidget#ResourceBrowserDetail {{
+                background-color: {page_bg};
+                border-left: 1px solid {theme_color(theme, "panel_border")};
+            }}
+            QLabel#ResourceBrowserChromeTitle,
+            QLabel#ResourceBrowserTitle,
+            QLabel#ResourceBrowserCardTitle,
+            QLineEdit#ResourceBrowserDetailTitle,
+            QLabel#ResourceBrowserDetailKey,
+            QLabel#ResourceBrowserTagGroupTitle,
+            QLabel#ResourceBrowserTagManagerTitle {{
+                color: {theme_color(theme, "text_title")};
+            }}
+            QLabel#ResourceBrowserHint,
+            QLabel#ResourceBrowserCardSub,
+            QLabel#ResourceBrowserCardSize,
+            QLabel#ResourceBrowserDetailText,
+            QLabel#ResourceBrowserDetailValue,
+            QLabel#ResourceBrowserEmptyTags,
+            QLabel#ResourceBrowserTagPickerFooter,
+            QLabel#ResourceBrowserTagPickerEmpty,
+            QLabel#ResourceBrowserTagManagerHint,
+            QPushButton#ResourceBrowserTagGroupDescription {{
+                color: {theme_color(theme, "text_muted")};
+            }}
+            QLabel#ResourceBrowserToolbarIcon,
+            QPushButton#ResourceBrowserChromeIconButton,
+            QPushButton#ResourceBrowserWindowButton,
+            QPushButton#ResourceBrowserCloseButton {{
+                color: {theme_color(theme, "titlebar_button")};
+            }}
+            QPushButton#ResourceBrowserChromeIconButton:hover,
+            QPushButton#ResourceBrowserWindowButton:hover,
+            QPushButton#ResourceBrowserThumbButton:hover {{
+                background-color: {theme_color(theme, "titlebar_button_hover_bg")};
+                color: {theme_color(theme, "text_strong")};
+            }}
+            QPushButton#ResourceBrowserThumbButton,
+            QLabel#ResourceBrowserThumbMark,
+            QLabel#ResourceBrowserToolbarIconMuted {{
+                color: {theme_color(theme, "text_dim")};
+            }}
+            QLineEdit#ResourceBrowserSearch,
+            QLineEdit#ResourceBrowserDetailTitle,
+            QLineEdit#ResourceBrowserTagInput,
+            QLineEdit#ResourceBrowserTagPickerSearch,
+            QLineEdit#ResourceBrowserTagManagerSearch,
+            QLineEdit#ResourceBrowserTagGroupPickerSearch {{
+                background-color: {theme_color(theme, "field_bg")};
+                color: {theme_color(theme, "text_value")};
+                border: 1px solid {theme_color(theme, "field_border")};
+                selection-background-color: {theme_color(theme, "selection_bg")};
+                selection-color: {theme_color(theme, "selection_text")};
+            }}
+            QLineEdit#ResourceBrowserSearch:hover,
+            QLineEdit#ResourceBrowserDetailTitle:hover,
+            QLineEdit#ResourceBrowserTagInput:hover,
+            QLineEdit#ResourceBrowserTagManagerSearch:hover {{
+                background-color: {theme_color(theme, "field_hover_bg")};
+                border-color: {theme_color(theme, "field_border_hover")};
+            }}
+            QLineEdit#ResourceBrowserSearch:focus,
+            QLineEdit#ResourceBrowserDetailTitle:focus,
+            QLineEdit#ResourceBrowserTagInput:focus,
+            QLineEdit#ResourceBrowserTagPickerSearch:focus,
+            QLineEdit#ResourceBrowserTagManagerSearch:focus,
+            QLineEdit#ResourceBrowserTagGroupPickerSearch:focus {{
+                background-color: {theme_color(theme, "field_focus_bg")};
+                border-color: {theme_color(theme, "field_border_focus")};
+            }}
+            QFrame#ResourceBrowserDetailSeparator,
+            QFrame#ResourceBrowserTagGroupSeparator,
+            QFrame#ResourceBrowserTagGroupPickerSeparator {{
+                background-color: {theme_color(theme, "panel_border")};
+            }}
+            QLabel#ResourceBrowserDetailSection,
+            QLabel#ResourceBrowserTagPickerSection,
+            QLabel#ResourceBrowserTagManagerSection,
+            QLabel#ResourceBrowserTagManagerSectionInline,
+            QLabel#ResourceBrowserTagManagerGroup,
+            QLabel#ResourceBrowserTagGroupPickerSection {{
+                color: {theme_color(theme, "text_soft")};
+            }}
+            QFrame#ResourceBrowserTagPickerPopup,
+            QFrame#ResourceBrowserTagGroupPickerPopup,
+            QMenu#ResourceBrowserTagContextMenu {{
+                background-color: {theme_color(theme, "dialog_bg")};
+                color: {theme_color(theme, "dialog_text")};
+                border: 1px solid {theme_color(theme, "dialog_border")};
+            }}
+            QWidget#ResourceBrowserTagPickerHeader {{
+                border-bottom-color: {theme_color(theme, "dialog_border")};
+            }}
+            QPushButton#ResourceBrowserTagPickerIconButton,
+            QPushButton#ResourceBrowserTagPickerRow,
+            QPushButton#ResourceBrowserTagManagerNavRow,
+            QPushButton#ResourceBrowserTagManagerGroupRow,
+            QPushButton#ResourceBrowserTagManagerTagRow,
+            QPushButton#ResourceBrowserTagGroupPickerRow {{
+                background-color: transparent;
+                color: {theme_color(theme, "text_soft")};
+            }}
+            QPushButton#ResourceBrowserTagPickerIconButton:hover,
+            QPushButton#ResourceBrowserTagPickerRow:hover,
+            QPushButton#ResourceBrowserTagManagerNavRow:hover,
+            QPushButton#ResourceBrowserTagManagerGroupRow:hover,
+            QPushButton#ResourceBrowserTagManagerTagRow:hover,
+            QPushButton#ResourceBrowserTagGroupDescription:hover,
+            QPushButton#ResourceBrowserTagGroupPickerRow:hover,
+            QMenu#ResourceBrowserTagContextMenu::item:selected {{
+                background-color: {theme_color(theme, "nav_bg_hover")};
+                color: {theme_color(theme, "text_strong")};
+            }}
+            QPushButton#ResourceBrowserTagPickerRow[selected="true"],
+            QPushButton#ResourceBrowserTagManagerNavRow[selected="true"],
+            QPushButton#ResourceBrowserTagManagerGroupRow[selected="true"],
+            QPushButton#ResourceBrowserTagManagerTagRow[selected="true"],
+            QPushButton#ResourceBrowserTagGroupPickerRow[selected="true"] {{
+                background-color: {theme_color(theme, "resource_browser_selected_bg")};
+                color: {theme_color(theme, "resource_browser_selected_text")};
+            }}
+            QPushButton#ResourceBrowserTagPickerRow[create="true"],
+            QPushButton#ResourceBrowserTagChip,
+            QFrame#ResourceBrowserTagRow {{
+                background-color: {theme_color(theme, "field_bg_alt")};
+                color: {theme_color(theme, "text_soft")};
+                border: 1px solid {theme_color(theme, "panel_border")};
+            }}
+            QPushButton#ResourceBrowserTagChip:hover {{
+                background-color: {theme_color(theme, "field_hover_bg")};
+                border-color: {theme_color(theme, "field_border_hover")};
+            }}
+            QPushButton#ResourceBrowserInlineAddButton,
+            QPushButton#ResourceBrowserEmptyTagAddButton {{
+                color: {theme_color(theme, "accent_soft")};
+            }}
+            QPushButton#ResourceBrowserInlineAddButton:hover,
+            QPushButton#ResourceBrowserEmptyTagAddButton:hover,
+            QPushButton#ResourceBrowserInlineAddButton[wide="true"],
+            QPushButton#ResourceBrowserInlineAddButton[wide="true"]:hover,
+            QPushButton#ResourceBrowserTagManagerAddButton,
+            QPushButton#ResourceBrowserTagManagerAddButton:hover {{
+                background-color: {theme_color(theme, "button_bg")};
+                color: {theme_color(theme, "button_text")};
+            }}
+            QSlider::groove:horizontal,
+            QSlider::add-page:horizontal {{
+                background: {theme_color(theme, "progress_bg")};
+            }}
+            QSlider::sub-page:horizontal {{
+                background: {theme_color(theme, "progress_fill")};
+            }}
+            QSlider::handle:horizontal {{
+                background: {theme_color(theme, "accent")};
+                border: 1px solid {theme_color(theme, "panel_bg")};
+            }}
+            QFrame#ResourceBrowserScanProgress {{
+                background-color: {theme_color(theme, "panel_bg")};
+                border-top: 1px solid {theme_color(theme, "panel_border")};
+            }}
+            QProgressBar#ResourceBrowserScanProgressBar {{
+                background-color: {theme_color(theme, "progress_bg")};
+                color: {theme_color(theme, "progress_text")};
+                border: 1px solid {theme_color(theme, "panel_border")};
+            }}
+            QProgressBar#ResourceBrowserScanProgressBar::chunk {{
+                background-color: {theme_color(theme, "progress_fill")};
+            }}
+            QLabel#ResourceBrowserScanProgressLabel {{
+                color: {theme_color(theme, "text_strong")};
+            }}
+            QPushButton#ResourceBrowserScanCancelButton {{
+                color: {theme_color(theme, "text_soft")};
+            }}
+            QPushButton#ResourceBrowserScanCancelButton:hover {{
+                background-color: {theme_color(theme, "nav_bg_hover")};
+                color: {theme_color(theme, "text_strong")};
+            }}
+            QPushButton,
+            QPushButton#ResourceBrowserActionButton,
+            QPushButton#ResourceBrowserDetailActionButton,
+            QPushButton#ResourceBrowserUserDataButton {{
+                background-color: {theme_color(theme, "button_bg")};
+                color: {theme_color(theme, "button_text")};
+                border: 1px solid {theme_color(theme, "button_border")};
+                border-radius: {theme_shape(theme, "radius_md")}px;
+            }}
+            QPushButton:hover,
+            QPushButton#ResourceBrowserActionButton:hover,
+            QPushButton#ResourceBrowserDetailActionButton:hover,
+            QPushButton#ResourceBrowserUserDataButton:hover {{
+                background-color: {theme_color(theme, "button_bg_hover")};
+                color: {theme_color(theme, "button_hover_text")};
+                border-color: {theme_color(theme, "button_border_hover")};
+            }}
+            QPushButton:pressed,
+            QPushButton#ResourceBrowserActionButton:pressed,
+            QPushButton#ResourceBrowserDetailActionButton:pressed,
+            QPushButton#ResourceBrowserUserDataButton:pressed {{
+                background-color: {theme_color(theme, "button_bg_pressed")};
+                color: {theme_color(theme, "button_pressed_text")};
+                border-color: {theme_color(theme, "field_border_focus")};
+            }}
+            QPushButton:disabled,
+            QPushButton#ResourceBrowserActionButton:disabled,
+            QPushButton#ResourceBrowserDetailActionButton:disabled {{
+                background-color: {theme_color(theme, "button_disabled_bg")};
+                color: {theme_color(theme, "button_disabled_text")};
+                border-color: {theme_color(theme, "panel_border")};
+            }}
+            QFrame#ResourceBrowserCard:hover {{
+                background-color: {theme_color(theme, "queue_bg_deep")};
+            }}
+            QFrame#ResourceBrowserCard:hover QLabel#ResourceBrowserThumb {{
+                border: 2px solid {theme_color(theme, "panel_border_hover")};
+            }}
+            QLabel#ResourceBrowserThumb,
+            QLabel#ResourceBrowserDetailPreview {{
+                background-color: {theme_color(theme, "page_bg")};
+                color: {theme_color(theme, "accent")};
+                border: 1px solid {theme_color(theme, "panel_border")};
+            }}
+            QLabel#ResourceBrowserThumb[selected="true"] {{
+                background-color: {theme_color(theme, "resource_browser_selected_bg")};
+                border: 2px solid {theme_color(theme, "resource_browser_selected_outline")};
+            }}
+            QLabel#ResourceBrowserDetailPreview {{
+                border-radius: {theme_shape(theme, "radius_md")}px;
+            }}
+            QWidget#ResourceBrowserTagManager,
+            QWidget#ResourceBrowserTagManagerHost,
+            QWidget#ResourceBrowserTagManagerNav,
+            QWidget#ResourceBrowserTagManagerListPanel,
+            QWidget#ResourceBrowserTagManagerList,
+            QWidget#ResourceBrowserTagManagerGroupGrid,
+            QScrollArea#ResourceBrowserTagManagerListScroll,
+            QScrollArea#ResourceBrowserTagManagerListScroll > QWidget,
+            QScrollArea#ResourceBrowserTagManagerListScroll > QWidget > QWidget {{
+                background-color: {page_bg};
+                color: {theme_color(theme, "text")};
+            }}
+            QWidget#ResourceBrowserTagManagerNav,
+            QWidget#ResourceBrowserTagManagerListPanel {{
+                border-right: 1px solid {theme_color(theme, "panel_border")};
+            }}
+        """
 
     def _apply_style(self) -> None:
+        theme = self._theme()
         root_border = "none" if self._embedded else "1px solid #292c36"
         root_radius = "0px" if self._embedded else "12px"
         root_bottom_right_radius = "16px" if self._embedded else root_radius
         browser_bg = "transparent" if self._embedded else "#14151b"
-        self.setStyleSheet("""
+        base_style = (
+        """
             QWidget#ResourceBrowserRoot {
                 background-color: __BROWSER_BG__;
                 color: #f8f8f2;
@@ -699,4 +1052,8 @@ class ResourceBrowserStyleMixin:
         """.replace("__ROOT_BORDER__", root_border)
             .replace("__ROOT_RADIUS__", root_radius)
             .replace("__ROOT_BOTTOM_RIGHT_RADIUS__", root_bottom_right_radius)
-            .replace("__BROWSER_BG__", browser_bg))
+            .replace("__BROWSER_BG__", browser_bg)
+        )
+        self.setStyleSheet(f"{base_style}\n{self._theme_override_stylesheet(theme, browser_bg)}")
+        self._apply_tree_theme_properties(theme)
+        self._apply_widget_theme_properties(theme)

@@ -72,7 +72,7 @@ def _count_role_coordinates(card_path: str | Path) -> int:
     return sum(1 for p in coord_dir.glob("*.png") if p.is_file())
 
 
-def _load_preview_pixmap(path: str | Path, target: QSize) -> QPixmap:
+def _load_preview_pixmap(path: str | Path, target: QSize, background_color: str | QColor | None = None) -> QPixmap:
     pix = QPixmap()
     try:
         reader = QImageReader(str(path))
@@ -107,7 +107,7 @@ def _load_preview_pixmap(path: str | Path, target: QSize) -> QPixmap:
             )
     if pix.isNull():
         return pix
-    return _fit_resource_pixmap(pix, target)
+    return _fit_resource_pixmap(pix, target, background_color)
 
 
 def _entry_image_size(entry: ResourceBrowserEntry) -> QSize:
@@ -155,7 +155,7 @@ def _resource_thumb_size(entry: ResourceBrowserEntry, base_width: int) -> QSize:
     return QSize(thumb_width, thumb_height)
 
 
-def _fit_resource_pixmap(pix: QPixmap, target: QSize) -> QPixmap:
+def _fit_resource_pixmap(pix: QPixmap, target: QSize, background_color: str | QColor | None = None) -> QPixmap:
     if pix.isNull() or not target.isValid() or target.width() <= 0 or target.height() <= 0:
         return pix
     scaled = pix.scaled(
@@ -164,7 +164,10 @@ def _fit_resource_pixmap(pix: QPixmap, target: QSize) -> QPixmap:
         Qt.TransformationMode.SmoothTransformation,
     )
     out = QPixmap(target)
-    out.fill(QColor("#1f2029"))
+    fill = QColor(background_color) if background_color is not None else QColor("#1f2029")
+    if not fill.isValid():
+        fill = QColor("#1f2029")
+    out.fill(fill)
     painter = QPainter(out)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     clip = QPainterPath()
@@ -219,17 +222,23 @@ def _hex_to_color(value: str) -> QColor:
     return color if color.isValid() else QColor()
 
 
-def _detail_info_html(rows: list[tuple[str, str]]) -> str:
+def _detail_info_html(
+    rows: list[tuple[str, str]],
+    *,
+    heading_color: str = "#9aa2bd",
+    label_color: str = "#f8f8f2",
+    value_color: str = "#b8bfd3",
+) -> str:
     row_html = []
     for label, value in rows:
         row_html.append(
             "<tr>"
-            f"<td style='padding:3px 0; color:#f8f8f2;'>{escape(label)}</td>"
-            f"<td align='right' style='padding:3px 0 3px 8px; color:#b8bfd3; font-weight:700;'>{escape(value)}</td>"
+            f"<td style='padding:3px 0; color:{escape(label_color)};'>{escape(label)}</td>"
+            f"<td align='right' style='padding:3px 0 3px 8px; color:{escape(value_color)}; font-weight:700;'>{escape(value)}</td>"
             "</tr>"
         )
     return (
-        "<div style='color:#9aa2bd; font-weight:800; margin-bottom:7px;'>\u57fa\u672c\u4fe1\u606f</div>"
+        f"<div style='color:{escape(heading_color)}; font-weight:800; margin-bottom:7px;'>\u57fa\u672c\u4fe1\u606f</div>"
         "<table width='100%' cellspacing='0' cellpadding='0' style='line-height:1.45;'>"
         + "".join(row_html)
         + "</table>"
