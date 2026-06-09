@@ -9,10 +9,15 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
     QPushButton, QCheckBox, QTextEdit, QLineEdit, QFileDialog,
-    QMessageBox, QComboBox, QLabel, QFrame, QButtonGroup, QStackedWidget, QListView, QSizePolicy
+    QMessageBox, QComboBox, QLabel, QFrame, QButtonGroup, QStackedWidget, QListView, QListWidget, QSizePolicy,
+    QSpinBox,
+    QGraphicsDropShadowEffect,
 )
-from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPropertyAnimation, QEasingCurve
-from PySide6.QtGui import QIcon, QDesktopServices, QAction, QPixmap, QPainter, QColor, QPalette, QBrush, QCursor
+from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPropertyAnimation, QEasingCurve, QEvent
+from PySide6.QtGui import (
+    QIcon, QDesktopServices, QAction, QPixmap, QPainter, QColor, QPalette, QBrush, QCursor,
+    QTextCharFormat, QTextCursor,
+)
 
 from app.card_browser_title_toolbar import CARD_BROWSER_PAGE_INDEX, CardBrowserTitleToolbarController
 from app.constants import (
@@ -27,11 +32,23 @@ from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
 from ui.title_bar import DraculaTitleBar
 from ui.cards import create_card as build_card, add_form_label as build_form_label
+from ui.cut_corner_overlay import set_cut_corner_overlay
 from ui.scrollbar_fade import install_scrollbar_fade_for_widgets
-from ui.styles import get_dark_stylesheet
+from ui.styles import get_stylesheet
+from ui.themes import (
+    CONFIG_THEME_KEY,
+    DEFAULT_THEME_ID,
+    ensure_user_theme_dir,
+    load_theme,
+    theme_color,
+    theme_effect_color,
+    theme_effect_radius,
+    theme_font,
+    theme_shape,
+)
 from ui.pages.log_page import setup_log_page
 from ui.pages.settings_page import setup_settings_page
-from ui.pages.about_page import setup_about_page
+from ui.pages.about_page import refresh_about_theme_local_styles, setup_about_page
 from ui.pages.koi_card_manage_page import setup_koi_card_manage_page
 from ui.pages.koi_editor_page import setup_koi_editor_page
 from ui.pages.koi_share_page import setup_koi_share_page
@@ -56,8 +73,36 @@ try:
 except ImportError:
     HAS_DND = False
 
-HIDE_MODEL_PREVIEW_PAGE = True
 CONFIG_FILENAME = "OnionProtocol_config.json"
+USER_MODE_CONFIG_KEY = "user_mode"
+DEFAULT_USER_MODE = "user"
+DEVELOPER_USER_MODE = "Developer"
+
+
+def normalize_user_mode(value) -> str:
+    if str(value or "").strip().lower() == DEVELOPER_USER_MODE.lower():
+        return DEVELOPER_USER_MODE
+    return DEFAULT_USER_MODE
+
+
+def should_hide_model_preview_page(user_mode) -> bool:
+    return normalize_user_mode(user_mode) != DEVELOPER_USER_MODE
+
+
+def _hex_color_luma(value: str) -> float:
+    text = str(value or "").strip().lstrip("#")
+    if len(text) == 3:
+        text = "".join(ch * 2 for ch in text)
+    if len(text) != 6:
+        return 0.0
+    try:
+        red = int(text[0:2], 16)
+        green = int(text[2:4], 16)
+        blue = int(text[4:6], 16)
+    except ValueError:
+        return 0.0
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
 
 class AutoUnpackerApp(QMainWindow):
     def __init__(self):
@@ -73,7 +118,8 @@ class AutoUnpackerApp(QMainWindow):
         self._normal_window_margin = 0
         self._maximized_window_margin = 0
         self._resize_border_width = 7
-        self._hide_model_preview_page = HIDE_MODEL_PREVIEW_PAGE
+        self.user_mode = DEFAULT_USER_MODE
+        self._hide_model_preview_page = True
         
         self.anim_timer = QTimer(self)
         self.anim_timer.timeout.connect(self.update_btn_anim)
@@ -109,6 +155,12 @@ class AutoUnpackerApp(QMainWindow):
         self.config_file = str(self.app_dir / CONFIG_FILENAME)
         self._config_save_suspended = True
         self._config_save_requested_while_suspended = False
+        ensure_user_theme_dir()
+        self.theme_ref = self.load_startup_theme_ref()
+        self.current_theme = load_theme(self.theme_ref, self.app_dir)
+        self.theme_ref = self.current_theme.ref if self.current_theme.path else DEFAULT_THEME_ID
+        self.user_mode = self.load_startup_user_mode()
+        self._hide_model_preview_page = should_hide_model_preview_page(self.user_mode)
         self.koi_paths = self.load_startup_koi_paths()
         self.winrar_path = self.find_exe(["WinRAR.exe"], [r"C:\Program Files\WinRAR", r"C:\Program Files (x86)\WinRAR", r"D:\Program Files\WinRAR"])
         self.sz_path = self.find_exe(["7z.exe"], [r"C:\Program Files\7-Zip", r"C:\Program Files (x86)\7-Zip", r"D:\Program Files\7-Zip"])
@@ -149,43 +201,47 @@ class AutoUnpackerApp(QMainWindow):
             return
 
         scale = getattr(self, "_ui_scale", 1.0)
+        theme = getattr(self, "current_theme", None)
         def sp(value):
             return max(1, int(round(value * scale)))
         def fs(value):
             return max(8, int(round(value * scale * 0.85)))
+        tab_radius = theme_shape(theme, "radius_lg")
+        tab_top_radius = theme_shape(theme, "radius_md")
+        tab_font_size = theme_font(theme, "size_tab")
 
         tab_style = f"""
             QTabWidget::pane {{
-                border: 1px solid #2f3548;
-                border-radius: {sp(14)}px;
-                background: #151823;
+                border: 1px solid {theme_color(theme, "tab_border")};
+                border-radius: {sp(tab_radius)}px;
+                background: {theme_color(theme, "tab_pane_bg")};
                 top: -1px;
             }}
             QTabBar {{
                 background: transparent;
             }}
             QTabBar::tab {{
-                background: #181c28;
-                color: #9aa4b2;
+                background: {theme_color(theme, "tab_bg")};
+                color: {theme_color(theme, "text_dim")};
                 padding-left: {sp(24)}px;
                 padding-right: {sp(24)}px;
                 height: {sp(36)}px;
-                font-size: {fs(14)}px;
-                border: 1px solid #2f3548;
+                font-size: {fs(tab_font_size)}px;
+                border: 1px solid {theme_color(theme, "tab_border")};
                 border-bottom: none;
-                border-top-left-radius: {sp(12)}px;
-                border-top-right-radius: {sp(12)}px;
+                border-top-left-radius: {sp(tab_top_radius)}px;
+                border-top-right-radius: {sp(tab_top_radius)}px;
                 margin-right: {sp(4)}px;
             }}
             QTabBar::tab:hover {{
-                background: #202638;
-                color: #d7e1f2;
+                background: {theme_color(theme, "tab_hover_bg")};
+                color: {theme_color(theme, "text_soft")};
             }}
             QTabBar::tab:selected {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #89b4fa, stop:1 #a6e3a1);
-                color: #0f1320;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {theme_color(theme, "accent_alt")}, stop:1 {theme_color(theme, "accent_alt_2")});
+                color: {theme_color(theme, "dark_text")};
                 font-weight: bold;
-                border-color: #89b4fa;
+                border-color: {theme_color(theme, "accent_alt")};
             }}
             QTabBar::scroller {{
                 width: 0px;
@@ -409,7 +465,7 @@ class AutoUnpackerApp(QMainWindow):
         try:
             self._ui_scale = new_scale
             self._last_applied_ui_scale = new_scale
-            self.setStyleSheet(get_dark_stylesheet(new_scale))
+            self.apply_dark_theme()
             self.apply_scaled_layout_geometry()
             self.apply_tab_style()
             self.refresh_scaled_card_previews()
@@ -476,11 +532,14 @@ class AutoUnpackerApp(QMainWindow):
         return super().nativeEvent(event_type, message)
 
     def set_dark_titlebar(self):
+        theme = getattr(self, "current_theme", None)
+        titlebar_bg = theme_color(theme, "titlebar_bg")
+        dark_mode = 1 if _hex_color_luma(titlebar_bg) < 140 else 0
         if os.name == 'nt':
             try:
                 hwnd = int(self.winId())
-                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
-                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(ctypes.c_int(1)), 4)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(dark_mode)), 4)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(ctypes.c_int(dark_mode)), 4)
             except: pass
 
     def find_exe(self, exe_names, common_paths):
@@ -608,8 +667,30 @@ class AutoUnpackerApp(QMainWindow):
         return QIcon(pixmap)
 
     def refresh_sidebar_icons(self):
-        normal_color = "#b8bfd3"
-        active_color = "#ffffff"
+        theme = getattr(self, "current_theme", None)
+        normal_color = theme_color(theme, "text_nav")
+        hover_color = theme_color(theme, "nav_icon_hover")
+        active_color = theme_color(theme, "nav_icon_checked")
+        hover_glow = theme_effect_color(theme, "nav_hover_glow", "nav_glow_hover")
+        active_glow = theme_effect_color(theme, "nav_checked_glow", "nav_glow_checked")
+        hover_glow_radius = theme_effect_radius(theme, "nav_hover_glow", 16)
+        active_glow_radius = theme_effect_radius(theme, "nav_checked_glow", 16)
+
+        def apply_button_glow(button: QPushButton, color_hex: str, radius: int) -> None:
+            color = QColor(str(color_hex or "").strip())
+            enabled = color.isValid() and color.name().lower() not in {"#000000"}
+            if not enabled:
+                if button.property("_theme_sidebar_glow"):
+                    button.setGraphicsEffect(None)
+                    button.setProperty("_theme_sidebar_glow", False)
+                return
+            effect = QGraphicsDropShadowEffect(button)
+            effect.setBlurRadius(radius)
+            effect.setOffset(0, 0)
+            effect.setColor(color)
+            button.setGraphicsEffect(effect)
+            button.setProperty("_theme_sidebar_glow", True)
+
         for button in [
             getattr(self, "btn_nav_hide", None),
             getattr(self, "btn_nav_unpack", None),
@@ -629,9 +710,65 @@ class AutoUnpackerApp(QMainWindow):
             icon_file = button.property("iconFile")
             if not icon_file:
                 continue
-            icon_color = active_color if button.isCheckable() and button.isChecked() else normal_color
+            checked = button.isCheckable() and button.isChecked()
+            hovered = button.underMouse()
+            if checked:
+                icon_color = active_color
+                glow_color = active_glow
+                glow_radius = active_glow_radius
+            elif hovered:
+                icon_color = hover_color
+                glow_color = hover_glow
+                glow_radius = hover_glow_radius
+            else:
+                icon_color = normal_color
+                glow_color = "#000000"
+                glow_radius = 0
             button.setIcon(self.tinted_svg_icon(str(icon_file), icon_color, 22))
             button.setIconSize(QSize(22, 22))
+            apply_button_glow(button, glow_color, glow_radius)
+
+    def refresh_titlebar_icons(self):
+        theme = getattr(self, "current_theme", None)
+        title_bar = getattr(self, "top_bar", None)
+        if title_bar is None:
+            return
+
+        for button in (
+            getattr(title_bar, "btn_min", None),
+            getattr(title_bar, "btn_max", None),
+            getattr(title_bar, "btn_close", None),
+        ):
+            if button is None:
+                continue
+            icon_file = button.property("titleIconFile")
+            if not icon_file:
+                continue
+            is_close = bool(button.property("titleCloseButton"))
+            if is_close and button.isDown():
+                icon_color = theme_color(theme, "titlebar_close_pressed_text")
+            elif is_close and button.underMouse():
+                icon_color = theme_color(theme, "titlebar_close_hover_text")
+            elif button.isDown():
+                icon_color = theme_color(theme, "titlebar_button_pressed_text")
+            elif button.underMouse():
+                icon_color = theme_color(theme, "titlebar_button_hover_text")
+            else:
+                icon_color = theme_color(theme, "titlebar_button")
+            button.setIcon(self.tinted_svg_icon(str(icon_file), icon_color, max(16, button.iconSize().width() or 16)))
+
+    def eventFilter(self, source, event):
+        if isinstance(source, QPushButton):
+            if source.objectName() in {"SideMenuButton", "SideMenuUtilityButton"} and event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+                QTimer.singleShot(0, self.refresh_sidebar_icons)
+            elif source.objectName() in {"TitleBarButton", "TitleBarCloseButton"} and event.type() in (
+                QEvent.Type.Enter,
+                QEvent.Type.Leave,
+                QEvent.Type.MouseButtonPress,
+                QEvent.Type.MouseButtonRelease,
+            ):
+                QTimer.singleShot(0, self.refresh_titlebar_icons)
+        return super().eventFilter(source, event)
 
     def create_nav_button(self, title, icon_file=""):
         button = QPushButton(title)
@@ -643,8 +780,9 @@ class AutoUnpackerApp(QMainWindow):
         button.setProperty("fullText", title)
         button.setProperty("collapsedText", "")
         button.setProperty("iconFile", icon_file)
+        button.installEventFilter(self)
         if icon_file:
-            button.setIcon(self.tinted_svg_icon(icon_file, "#cfd3e6", 22))
+            button.setIcon(self.tinted_svg_icon(icon_file, theme_color(getattr(self, "current_theme", None), "text_nav"), 22))
             button.setIconSize(QSize(22, 22))
         return button
 
@@ -658,7 +796,8 @@ class AutoUnpackerApp(QMainWindow):
         button.setProperty("fullText", "Hide")
         button.setProperty("collapsedText", "")
         button.setProperty("iconFile", "rightLeft.svg")
-        button.setIcon(self.tinted_svg_icon("rightLeft.svg", "#cfd3e6", 22))
+        button.installEventFilter(self)
+        button.setIcon(self.tinted_svg_icon("rightLeft.svg", theme_color(getattr(self, "current_theme", None), "text_nav"), 22))
         button.setIconSize(QSize(22, 22))
         return button
 
@@ -1207,11 +1346,23 @@ class AutoUnpackerApp(QMainWindow):
 
     def apply_value_text_colors(self):
         """统一修正用户输入值、路径值和下拉选项文字颜色。"""
-        value_color = QColor("#B4D2FF")
-        placeholder_color = QColor("#7f8ca8")
-        popup_bg = QColor("#282a36")
-        selected_bg = QColor("#343746")
-        selection_text = QColor("#ffffff")
+        theme = getattr(self, "current_theme", None)
+        value_hex = theme_color(theme, "text_value")
+        path_hex = theme_color(theme, "path_text")
+        placeholder_hex = theme_color(theme, "placeholder_text")
+        popup_bg_hex = theme_color(theme, "combo_popup_bg")
+        selected_bg_hex = theme_color(theme, "combo_selected_bg")
+        selection_text_hex = theme_color(theme, "combo_selected_text")
+        combo_open_bg_hex = theme_color(theme, "combo_open_bg")
+        combo_open_border_hex = theme_color(theme, "combo_open_border")
+        combo_arrow_open_bg_hex = theme_color(theme, "combo_arrow_open_bg")
+        combo_radius = theme_shape(theme, "radius_sm")
+        value_color = QColor(value_hex)
+        path_color = QColor(path_hex)
+        placeholder_color = QColor(placeholder_hex)
+        popup_bg = QColor(popup_bg_hex)
+        selected_bg = QColor(selected_bg_hex)
+        selection_text = QColor(selection_text_hex)
 
         value_widgets = [
             getattr(self, "pw_text", None),
@@ -1228,6 +1379,11 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "koi_edit_birth_month", None),
             getattr(self, "koi_edit_birth_day", None),
             getattr(self, "koi_edit_comment", None),
+            getattr(self, "koi_kk_root_line", None),
+            getattr(self, "koi_kks_root_line", None),
+            getattr(self, "koi_repo_line", None),
+            getattr(self, "koi_zipmod_index_line", None),
+            getattr(self, "resource_browser_cache_line", None),
         ]
         for widget in value_widgets:
             if widget is None:
@@ -1242,39 +1398,128 @@ class AutoUnpackerApp(QMainWindow):
             widget.setPalette(palette)
             widget.update()
 
-        combo_style = """
-            QComboBox#ValueComboBox {
-                color: #B4D2FF;
-            }
+        for cls in (QLineEdit, QComboBox):
+            for widget in self.findChildren(cls):
+                if widget.objectName() not in {"PathLineEdit", "PathComboBox"}:
+                    continue
+                palette = widget.palette()
+                palette.setColor(QPalette.ColorRole.Text, path_color)
+                palette.setColor(QPalette.ColorRole.WindowText, path_color)
+                palette.setColor(QPalette.ColorRole.ButtonText, path_color)
+                palette.setColor(QPalette.ColorRole.Highlight, selected_bg)
+                palette.setColor(QPalette.ColorRole.HighlightedText, selection_text)
+                widget.setPalette(palette)
+                widget.update()
+
+        combo_style = f"""
+            QComboBox,
+            QComboBox#ValueComboBox {{
+                background-color: {theme_color(theme, "field_bg")};
+                border: 1px solid {theme_color(theme, "field_border")};
+                border-radius: {combo_radius}px;
+                color: {value_hex};
+                padding: 5px 28px 5px 9px;
+                selection-background-color: {selected_bg_hex};
+                selection-color: {selection_text_hex};
+            }}
+            QComboBox:hover,
+            QComboBox#ValueComboBox:hover {{
+                background-color: {theme_color(theme, "field_hover_bg")};
+                border-color: {theme_color(theme, "field_border_hover")};
+            }}
+            QComboBox:focus,
+            QComboBox#ValueComboBox:focus {{
+                background-color: {theme_color(theme, "field_focus_bg")};
+                border-color: {theme_color(theme, "field_border_focus")};
+            }}
+            QComboBox:on,
+            QComboBox:pressed,
+            QComboBox#ValueComboBox:on,
+            QComboBox#ValueComboBox:pressed {{
+                background-color: {combo_open_bg_hex};
+                border-color: {combo_open_border_hex};
+                color: {theme_color(theme, "combo_open_text")};
+            }}
+            QComboBox::drop-down,
+            QComboBox#ValueComboBox::drop-down {{
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 27px;
+                border: none;
+                border-left: 1px solid {theme_color(theme, "combo_arrow_border")};
+                background-color: {theme_color(theme, "combo_arrow_bg")};
+                border-top-right-radius: {combo_radius}px;
+                border-bottom-right-radius: {combo_radius}px;
+            }}
+            QComboBox::drop-down:hover,
+            QComboBox#ValueComboBox::drop-down:hover {{
+                background-color: {theme_color(theme, "combo_arrow_hover_bg")};
+                border-left-color: {theme_color(theme, "field_border_hover")};
+            }}
+            QComboBox::drop-down:on,
+            QComboBox::drop-down:pressed,
+            QComboBox#ValueComboBox::drop-down:on,
+            QComboBox#ValueComboBox::drop-down:pressed {{
+                background-color: {combo_arrow_open_bg_hex};
+                border-left-color: {combo_open_border_hex};
+            }}
+            QComboBox::down-arrow,
+            QComboBox#ValueComboBox::down-arrow {{
+                image: none;
+                border-left: 4px solid transparent;
+                border-right: 4px solid transparent;
+                border-top: 5px solid {theme_color(theme, "accent_soft")};
+                margin-right: 8px;
+            }}
+            QComboBox:hover::down-arrow,
+            QComboBox:focus::down-arrow,
+            QComboBox::down-arrow:on,
+            QComboBox::down-arrow:pressed,
+            QComboBox#ValueComboBox:hover::down-arrow,
+            QComboBox#ValueComboBox:focus::down-arrow,
+            QComboBox#ValueComboBox::down-arrow:on,
+            QComboBox#ValueComboBox::down-arrow:pressed {{
+                border-top-color: {theme_color(theme, "accent")};
+            }}
             QComboBox#ValueComboBox QAbstractItemView,
-            QListView#ComboPopupView {
-                background-color: #282a36;
-                color: #B4D2FF;
-                border: 1px solid #44475a;
-                border-radius: 8px;
+            QListView#ComboPopupView {{
+                background-color: {popup_bg_hex};
+                color: {theme_color(theme, "combo_popup_text")};
+                border: 1px solid {theme_color(theme, "field_border")};
+                border-radius: {combo_radius}px;
                 outline: 0px;
-                selection-background-color: #343746;
-                selection-color: #B4D2FF;
-            }
+                selection-background-color: {selected_bg_hex};
+                selection-color: {selection_text_hex};
+                show-decoration-selected: 0;
+            }}
             QComboBox#ValueComboBox QAbstractItemView::item,
-            QListView#ComboPopupView::item {
-                color: #B4D2FF;
+            QListView#ComboPopupView::item {{
+                color: {theme_color(theme, "combo_popup_text")};
                 min-height: 28px;
                 padding: 4px 10px;
                 background: transparent;
-            }
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
+            }}
             QComboBox#ValueComboBox QAbstractItemView::item:hover,
             QComboBox#ValueComboBox QAbstractItemView::item:selected,
+            QComboBox#ValueComboBox QAbstractItemView::item:focus,
             QListView#ComboPopupView::item:hover,
-            QListView#ComboPopupView::item:selected {
-                color: #B4D2FF;
-                background-color: #343746;
-            }
+            QListView#ComboPopupView::item:selected,
+            QListView#ComboPopupView::item:focus {{
+                color: {selection_text_hex};
+                background-color: {selected_bg_hex};
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
+            }}
         """
 
         for combo in (
             getattr(self, "pack_vol", None),
             getattr(self, "pack_rr", None),
+            getattr(self, "pack_dict_size", None),
             getattr(self, "pack_layers", None),
         ):
             if combo is None:
@@ -1288,7 +1533,7 @@ class AutoUnpackerApp(QMainWindow):
             palette.setColor(QPalette.ColorRole.Text, value_color)
             palette.setColor(QPalette.ColorRole.ButtonText, value_color)
             palette.setColor(QPalette.ColorRole.WindowText, value_color)
-            palette.setColor(QPalette.ColorRole.HighlightedText, value_color)
+            palette.setColor(QPalette.ColorRole.HighlightedText, selection_text)
             palette.setColor(QPalette.ColorRole.PlaceholderText, placeholder_color)
             palette.setColor(QPalette.ColorRole.Base, popup_bg)
             palette.setColor(QPalette.ColorRole.Window, popup_bg)
@@ -1298,9 +1543,12 @@ class AutoUnpackerApp(QMainWindow):
 
             view = combo.view()
             if view is not None:
+                view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                view.setUniformItemSizes(True)
                 view.setPalette(palette)
                 view.setStyleSheet(combo_style)
                 if view.viewport():
+                    view.viewport().setFocusPolicy(Qt.FocusPolicy.NoFocus)
                     view.viewport().setPalette(palette)
                     view.viewport().update()
 
@@ -1308,8 +1556,333 @@ class AutoUnpackerApp(QMainWindow):
                 combo.setItemData(index, QBrush(value_color), Qt.ItemDataRole.ForegroundRole)
             combo.update()
 
+        popup_view_style = f"""
+            QListView#ComboPopupView {{
+                background-color: {popup_bg_hex};
+                color: {theme_color(theme, "combo_popup_text")};
+                border: 1px solid {theme_color(theme, "field_border")};
+                border-radius: {combo_radius}px;
+                outline: 0px;
+                selection-background-color: {selected_bg_hex};
+                selection-color: {selection_text_hex};
+                show-decoration-selected: 0;
+            }}
+            QListView#ComboPopupView::item {{
+                color: {theme_color(theme, "combo_popup_text")};
+                min-height: 28px;
+                padding: 4px 10px;
+                background: transparent;
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
+            }}
+            QListView#ComboPopupView::item:hover,
+            QListView#ComboPopupView::item:selected,
+            QListView#ComboPopupView::item:focus {{
+                color: {selection_text_hex};
+                background-color: {selected_bg_hex};
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
+            }}
+        """
+
+        for combo in self.findChildren(QComboBox):
+            if combo.objectName() == "ComboPopupView":
+                continue
+            if not isinstance(combo.view(), QListView):
+                combo.setView(QListView(combo))
+            view = combo.view()
+            if view is None:
+                continue
+            combo_text_color = path_color if combo.objectName() == "PathComboBox" else value_color
+            combo_palette = combo.palette()
+            combo_palette.setColor(QPalette.ColorRole.Text, combo_text_color)
+            combo_palette.setColor(QPalette.ColorRole.ButtonText, combo_text_color)
+            combo_palette.setColor(QPalette.ColorRole.WindowText, combo_text_color)
+            combo_palette.setColor(QPalette.ColorRole.PlaceholderText, placeholder_color)
+            combo_palette.setColor(QPalette.ColorRole.Base, popup_bg)
+            combo_palette.setColor(QPalette.ColorRole.Window, popup_bg)
+            combo_palette.setColor(QPalette.ColorRole.Highlight, selected_bg)
+            combo_palette.setColor(QPalette.ColorRole.HighlightedText, selection_text)
+            combo.setPalette(combo_palette)
+            view.setObjectName("ComboPopupView")
+            view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            view.setUniformItemSizes(True)
+            view.setPalette(combo_palette)
+            view.setStyleSheet(popup_view_style)
+            if view.viewport():
+                view.viewport().setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                view.viewport().setPalette(combo_palette)
+                view.viewport().update()
+
+    def apply_report_text_colors(self):
+        """同步报告/日志 QTextEdit 的主题文字色，包括已经写入的纯文本日志。"""
+        theme = getattr(self, "current_theme", None)
+        report_color = QColor(theme_color(theme, "report_text"))
+        if not report_color.isValid():
+            return
+
+        report_widgets = [
+            getattr(self, "log_text", None),
+            getattr(self, "koi_batch_summary", None),
+            getattr(self, "koi_card_result", None),
+            getattr(self, "koi_mod_result", None),
+            getattr(self, "koi_model_result", None),
+            getattr(self, "koi_scene_result", None),
+            getattr(self, "koi_coordinate_report", None),
+            getattr(self, "koi_editor_report", None),
+            getattr(self, "koi_editor_detail_view", None),
+            getattr(self, "koi_editor_json_view", None),
+            getattr(self, "koi_editor_face_view", None),
+            getattr(self, "koi_zipmod_result", None),
+            getattr(self, "koi_share_import_preview_report", None),
+            getattr(self, "koi_reconcile_report", None),
+        ]
+        fmt = QTextCharFormat()
+        fmt.setForeground(report_color)
+
+        for widget in report_widgets:
+            if widget is None:
+                continue
+            palette = widget.palette()
+            palette.setColor(QPalette.ColorRole.Text, report_color)
+            palette.setColor(QPalette.ColorRole.WindowText, report_color)
+            widget.setPalette(palette)
+
+            cursor = widget.textCursor()
+            position = cursor.position()
+            cursor.select(QTextCursor.SelectionType.Document)
+            cursor.mergeCharFormat(fmt)
+            cursor.clearSelection()
+            cursor.setPosition(min(position, len(widget.toPlainText())))
+            widget.setTextCursor(cursor)
+            widget.setCurrentCharFormat(fmt)
+            widget.update()
+
+    def apply_primary_action_button_theme(self):
+        theme = getattr(self, "current_theme", None)
+        colors = {
+            "primary_button_text": theme_color(theme, "primary_button_text"),
+            "primary_button_bg_start": theme_color(theme, "primary_button_bg_start"),
+            "primary_button_bg_end": theme_color(theme, "primary_button_bg_end"),
+            "primary_button_hover_start": theme_color(theme, "primary_button_hover_start"),
+            "primary_button_hover_end": theme_color(theme, "primary_button_hover_end"),
+            "primary_button_pressed_start": theme_color(theme, "primary_button_pressed_start"),
+            "primary_button_pressed_end": theme_color(theme, "primary_button_pressed_end"),
+            "primary_button_border": theme_color(theme, "primary_button_border"),
+            "primary_button_border_hover": theme_color(theme, "primary_button_border_hover"),
+            "primary_button_disabled_bg": theme_color(theme, "primary_button_disabled_bg"),
+            "primary_button_disabled_text": theme_color(theme, "primary_button_disabled_text"),
+            "primary_button_hint_text": theme_color(theme, "primary_button_hint_text"),
+            "primary_button_progress_start": theme_color(theme, "primary_button_progress_start"),
+            "primary_button_progress_mid": theme_color(theme, "primary_button_progress_mid"),
+            "primary_button_progress_end": theme_color(theme, "primary_button_progress_end"),
+            "success": theme_color(theme, "success"),
+            "warning": theme_color(theme, "warning"),
+            "danger": theme_color(theme, "danger"),
+        }
+        for button in self.findChildren(LongPressActionButton):
+            button.setThemeColors(colors)
+
+    def apply_card_panel_shape_theme(self):
+        theme = getattr(self, "current_theme", None)
+        cut_size = theme_shape(theme, "panel_cut_corner_size")
+        cut_enabled = cut_size > 0
+        for card in self.findChildren(QGroupBox):
+            setter = getattr(card, "set_cut_corner_style", None)
+            if not callable(setter):
+                continue
+            name = card.objectName()
+            is_queue = name == "KoiShareQueuePanel"
+            setter(
+                cut_enabled,
+                background=theme_color(theme, "queue_panel_bg" if is_queue else "panel_bg"),
+                border=theme_color(theme, "panel_border"),
+                hover_border=theme_color(theme, "panel_border_hover"),
+                cut_size=cut_size,
+            )
+
+    def apply_field_cut_corner_theme(self):
+        theme = getattr(self, "current_theme", None)
+        cut_size = theme_shape(theme, "field_cut_corner_size")
+        enabled = cut_size > 0
+
+        def outside_color_for(widget):
+            parent = widget.parentWidget()
+            while parent is not None:
+                if isinstance(parent, QGroupBox):
+                    if parent.objectName() == "KoiShareQueuePanel":
+                        return theme_color(theme, "queue_panel_bg")
+                    if parent.objectName() == "KoiSharePanel":
+                        return theme_color(theme, "panel_bg")
+                parent = parent.parentWidget()
+            return theme_color(theme, "panel_bg")
+
+        widgets = []
+        for cls in (QTextEdit, QLineEdit, QComboBox, QSpinBox, QListWidget):
+            widgets.extend(self.findChildren(cls))
+
+        for widget in widgets:
+            if widget.objectName() in {"ComboPopupView"}:
+                continue
+            widget.setProperty("cutCornerField", enabled)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+            set_cut_corner_overlay(
+                widget,
+                enabled,
+                cut_size=cut_size,
+                border=theme_color(theme, "field_border"),
+                hover_border=theme_color(theme, "field_border_hover"),
+                focus_border=theme_color(theme, "field_border_focus"),
+                outside=outside_color_for(widget),
+            )
+
+    def apply_button_cut_corner_theme(self):
+        theme = getattr(self, "current_theme", None)
+        cut_size = theme_shape(theme, "button_cut_corner_size")
+        enabled = cut_size > 0
+        content_stack = getattr(self, "content_stack", None)
+
+        def is_content_button(widget):
+            parent = widget
+            while parent is not None:
+                if parent is content_stack:
+                    return True
+                parent = parent.parentWidget()
+            return False
+
+        def outside_color_for(widget):
+            parent = widget.parentWidget()
+            while parent is not None:
+                if isinstance(parent, QGroupBox):
+                    if parent.objectName() == "KoiShareQueuePanel":
+                        return theme_color(theme, "queue_panel_bg")
+                    if parent.objectName() == "KoiSharePanel":
+                        return theme_color(theme, "panel_bg")
+                parent = parent.parentWidget()
+            return theme_color(theme, "page_bg")
+
+        for button in self.findChildren(QPushButton):
+            if isinstance(button, LongPressActionButton) or not is_content_button(button) or not enabled:
+                button.setProperty("cutCornerButton", False)
+                if button.property("_theme_cut_corner_overlay") is not None:
+                    set_cut_corner_overlay(
+                        button,
+                        False,
+                        cut_size=cut_size,
+                        border=theme_color(theme, "button_border"),
+                        hover_border=theme_color(theme, "button_border_hover"),
+                        focus_border=theme_color(theme, "field_border_focus"),
+                        outside=theme_color(theme, "page_bg"),
+                        full_outline=False,
+                    )
+                continue
+
+            is_primary = button.objectName() == "PrimaryActionButton"
+            border = theme_color(theme, "danger" if is_primary else "queue_border")
+            hover_border = theme_color(theme, "danger" if is_primary else "accent")
+            button.setProperty("cutCornerButton", enabled)
+            set_cut_corner_overlay(
+                button,
+                enabled,
+                cut_size=cut_size,
+                border=border,
+                hover_border=hover_border,
+                focus_border=hover_border,
+                outside=outside_color_for(button),
+                full_outline=False,
+            )
+
+    def apply_card_text_glow_theme(self):
+        theme = getattr(self, "current_theme", None)
+        is_cyberpunk = str(getattr(theme, "name", "") or "").strip().casefold() == "cyberpunk 2077"
+
+        def clear_glow(label: QLabel) -> None:
+            if label.property("_theme_text_glow") or label.graphicsEffect() is not None:
+                label.setGraphicsEffect(None)
+                label.setProperty("_theme_text_glow", False)
+
+        def apply_glow(label: QLabel, color_hex: str, *, radius: int = 14) -> None:
+            color = QColor(str(color_hex or "").strip())
+            enabled = color.isValid() and color.name().lower() not in {"#000000"}
+            if not enabled:
+                clear_glow(label)
+                return
+            effect = QGraphicsDropShadowEffect(label)
+            effect.setBlurRadius(radius)
+            effect.setOffset(0, 0)
+            effect.setColor(color)
+            label.setGraphicsEffect(effect)
+            label.setProperty("_theme_text_glow", True)
+
+        title_glow = theme_effect_color(theme, "card_title_glow", "card_title_glow")
+        body_glow = theme_effect_color(theme, "card_body_glow", "card_body_glow")
+        title_glow_radius = theme_effect_radius(theme, "card_title_glow", 14)
+        body_glow_radius = theme_effect_radius(theme, "card_body_glow", 14)
+        page_title_glow = theme_effect_color(theme, "page_title_glow", "page_title_glow")
+        page_title_glow_radius = theme_effect_radius(theme, "page_title_glow", 12)
+        for label in self.findChildren(QLabel):
+            if label.property("_theme_no_text_glow"):
+                clear_glow(label)
+                continue
+            if label.property("aboutToolStatusGlow"):
+                if is_cyberpunk:
+                    token = str(label.property("aboutToolStatusGlowToken") or "report_text")
+                    apply_glow(label, theme_color(theme, token), radius=12)
+                else:
+                    clear_glow(label)
+                continue
+            name = label.objectName()
+            if name == "CardTitle":
+                apply_glow(label, title_glow, radius=title_glow_radius)
+            elif name in {"ToolHintLabel", "ToolDetailLabel", "FormLabel"}:
+                apply_glow(label, body_glow, radius=body_glow_radius)
+            elif name == "TitlePageTitleLabel":
+                apply_glow(label, page_title_glow, radius=page_title_glow_radius)
+
     def apply_dark_theme(self):
-        self.setStyleSheet(get_dark_stylesheet(getattr(self, "_ui_scale", 1.0)))
+        if not hasattr(self, "current_theme"):
+            self.current_theme = load_theme(DEFAULT_THEME_ID, self.app_dir)
+            self.theme_ref = self.current_theme.ref
+        self.setStyleSheet(get_stylesheet(self.current_theme, getattr(self, "_ui_scale", 1.0)))
+        self.apply_card_panel_shape_theme()
+        self.apply_field_cut_corner_theme()
+        self.apply_button_cut_corner_theme()
+        self.apply_primary_action_button_theme()
+        self.apply_card_text_glow_theme()
+        self.apply_report_text_colors()
+        self.refresh_titlebar_icons()
+        self.set_dark_titlebar()
+        self.apply_tab_style()
+        refresh_local_styles = getattr(self, "refresh_theme_local_styles", None)
+        if callable(refresh_local_styles):
+            refresh_local_styles()
+        refresh_about_theme_local_styles(self)
+        browser = getattr(self, "koi_manage_embedded_resource_browser", None)
+        if browser is not None and hasattr(browser, "_apply_style"):
+            try:
+                browser._apply_style()
+            except RuntimeError:
+                pass
+        card_toolbar = getattr(self, "card_browser_title_controller", None)
+        if card_toolbar is not None and hasattr(card_toolbar, "_render_status"):
+            try:
+                card_toolbar._render_status()
+            except RuntimeError:
+                pass
+
+    def apply_theme_reference(self, theme_ref):
+        loaded = load_theme(theme_ref, self.app_dir)
+        self.current_theme = loaded
+        self.theme_ref = loaded.ref if loaded.path else DEFAULT_THEME_ID
+        self.apply_dark_theme()
+        self.apply_value_text_colors()
+        if loaded.errors and hasattr(self, "log"):
+            for error in loaded.errors:
+                self.log(f"⚠️ 主题：{error}")
+        return loaded
 
     def user_config_file(self) -> Path:
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
@@ -1344,6 +1917,28 @@ class AutoUnpackerApp(QMainWindow):
         except Exception:
             return {}
 
+    def load_startup_user_mode(self):
+        source_config_file = self.existing_config_file()
+        if not source_config_file:
+            return DEFAULT_USER_MODE
+        try:
+            with source_config_file.open('r', encoding='utf-8') as f:
+                config = json.load(f)
+            return normalize_user_mode(config.get(USER_MODE_CONFIG_KEY, DEFAULT_USER_MODE))
+        except Exception:
+            return DEFAULT_USER_MODE
+
+    def load_startup_theme_ref(self):
+        source_config_file = self.existing_config_file()
+        if not source_config_file:
+            return DEFAULT_THEME_ID
+        try:
+            with source_config_file.open('r', encoding='utf-8') as f:
+                config = json.load(f)
+            return config.get(CONFIG_THEME_KEY, DEFAULT_THEME_ID)
+        except Exception:
+            return DEFAULT_THEME_ID
+
     def write_config_file(self, config: dict):
         primary = Path(self.config_file)
         try:
@@ -1373,6 +1968,15 @@ class AutoUnpackerApp(QMainWindow):
         if source_config_file:
             try:
                 with source_config_file.open('r', encoding='utf-8') as f: config = json.load(f)
+                raw_user_mode = config.get(USER_MODE_CONFIG_KEY, getattr(self, "user_mode", DEFAULT_USER_MODE))
+                self.user_mode = normalize_user_mode(raw_user_mode)
+                self._hide_model_preview_page = should_hide_model_preview_page(self.user_mode)
+                if USER_MODE_CONFIG_KEY not in config or raw_user_mode != self.user_mode:
+                    self._config_save_requested_while_suspended = True
+                raw_theme_ref = config.get(CONFIG_THEME_KEY, getattr(self, "theme_ref", DEFAULT_THEME_ID))
+                loaded_theme = self.apply_theme_reference(raw_theme_ref)
+                if CONFIG_THEME_KEY not in config or raw_theme_ref != self.theme_ref or loaded_theme.errors:
+                    self._config_save_requested_while_suspended = True
                 if "passwords" in config: self.pw_text.setPlainText("\n".join(config["passwords"]))
                 if "out_unpack" in config:
                     out_unpack = config["out_unpack"]
@@ -1419,7 +2023,8 @@ class AutoUnpackerApp(QMainWindow):
                 except Exception as exc:
                     self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
                 try:
-                    from ui.pages.settings_page import refresh_koi_path_settings
+                    from ui.pages.settings_page import refresh_koi_path_settings, refresh_theme_settings
+                    refresh_theme_settings(self)
                     refresh_koi_path_settings(self)
                 except Exception:
                     pass
@@ -1457,7 +2062,8 @@ class AutoUnpackerApp(QMainWindow):
                 self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
             self.save_config()
             try:
-                from ui.pages.settings_page import refresh_koi_path_settings
+                from ui.pages.settings_page import refresh_koi_path_settings, refresh_theme_settings
+                refresh_theme_settings(self)
                 refresh_koi_path_settings(self)
             except Exception:
                 pass
@@ -1477,6 +2083,8 @@ class AutoUnpackerApp(QMainWindow):
         except Exception:
             pass
         config = {
+            USER_MODE_CONFIG_KEY: normalize_user_mode(getattr(self, "user_mode", DEFAULT_USER_MODE)),
+            CONFIG_THEME_KEY: getattr(self, "theme_ref", DEFAULT_THEME_ID) or DEFAULT_THEME_ID,
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False, 
             "keep_temp": self.cb_keep.isChecked(),
             "clear_unpack_queue_done": self.cb_clear_unpack_queue_done.isChecked(),
@@ -1748,7 +2356,21 @@ class AutoUnpackerApp(QMainWindow):
             self.log(f"[操作] 打开{label}失败：系统拒绝打开：{target}")
 
     def log(self, message): 
-        self.log_text.append(message)
+        if not hasattr(self, "log_text") or self.log_text is None:
+            return
+        report_color = QColor(theme_color(getattr(self, "current_theme", None), "report_text"))
+        fmt = QTextCharFormat()
+        if report_color.isValid():
+            fmt.setForeground(report_color)
+
+        cursor = self.log_text.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if self.log_text.toPlainText():
+            cursor.insertBlock()
+        cursor.setCharFormat(fmt)
+        cursor.insertText(str(message), fmt)
+        self.log_text.setTextCursor(cursor)
+        self.log_text.setCurrentCharFormat(fmt)
         scrollbar = self.log_text.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
 

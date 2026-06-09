@@ -122,17 +122,20 @@ class DraculaTitleBar(QFrame):
 
         self.btn_min = self.create_title_button("line.svg", "—", "最小化")
         if parent is not None:
+            self.btn_min.installEventFilter(parent)
             self.btn_min.clicked.connect(parent.showMinimized)
         title_area_layout.addWidget(self.btn_min)
 
         self.btn_max = self.create_title_button("zuidahua.svg", "□", "最大化 / 还原")
         self._max_icon_loaded = not self.btn_max.icon().isNull()
         if parent is not None:
+            self.btn_max.installEventFilter(parent)
             self.btn_max.clicked.connect(self.toggle_max_restore)
         title_area_layout.addWidget(self.btn_max)
 
         self.btn_close = self.create_title_button("X.svg", "×", "关闭", close=True)
         if parent is not None:
+            self.btn_close.installEventFilter(parent)
             self.btn_close.clicked.connect(parent.close)
         title_area_layout.addWidget(self.btn_close)
 
@@ -259,6 +262,8 @@ class DraculaTitleBar(QFrame):
         button.setObjectName("TitleBarCloseButton" if close else "TitleBarButton")
         button.setToolTip(tooltip)
         button.setFixedSize(34, 30)
+        button.setProperty("titleIconFile", icon_file)
+        button.setProperty("titleCloseButton", bool(close))
         icon_path = self.find_title_icon(icon_file)
         if icon_path:
             button.setIcon(QIcon(icon_path))

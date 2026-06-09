@@ -1,0 +1,1550 @@
+import json
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+CONFIG_THEME_KEY = "theme"
+DEFAULT_THEME_ID = "builtin:default_dark"
+THEME_FILE_EXTENSION = ".json"
+MIN_THEME_SCHEMA_VERSION = 1
+CURRENT_THEME_SCHEMA_VERSION = 2
+
+
+DEFAULT_THEME_COLORS: dict[str, str] = {
+    "app_bg": "#1e1f29",
+    "window_border": "#2f3142",
+    "body_bg": "#181818",
+    "sidebar_bg": "#1b1d29",
+    "sidebar_border": "#2a2d3d",
+    "titlebar_bg": "#21252b",
+    "titlebar_border": "#191a21",
+    "titlebar_text": "#f8f8f2",
+    "titlebar_subtitle": "#bd93f9",
+    "titlebar_muted": "#8b91a8",
+    "titlebar_button": "#d7dce9",
+    "titlebar_button_border": "#21252b",
+    "titlebar_button_hover_bg": "#343746",
+    "titlebar_button_hover_text": "#ffffff",
+    "titlebar_button_hover_border": "#44475a",
+    "titlebar_button_pressed_bg": "#2b2d3a",
+    "titlebar_button_pressed_text": "#ffffff",
+    "titlebar_button_pressed_border": "#6272a4",
+    "titlebar_close_hover_bg": "#ff5555",
+    "titlebar_close_hover_text": "#ffffff",
+    "titlebar_close_hover_border": "#ff5555",
+    "titlebar_close_pressed_bg": "#d94141",
+    "titlebar_close_pressed_text": "#ffffff",
+    "titlebar_close_pressed_border": "#d94141",
+    "titlebar_logo_bg": "#343241",
+    "titlebar_logo_border": "#4a4264",
+    "page_title_text": "#f8f8f2",
+    "page_title_glow": "#000000",
+    "page_bg": "#1e1f29",
+    "panel_bg": "#242633",
+    "queue_panel_bg": "#222431",
+    "panel_border": "#303448",
+    "panel_border_hover": "#3a4057",
+    "field_bg": "#1f2029",
+    "field_bg_alt": "#22242e",
+    "field_hover_bg": "#1f2230",
+    "field_focus_bg": "#232531",
+    "field_disabled_bg": "#1a1c25",
+    "field_border": "#343746",
+    "field_border_hover": "#49506a",
+    "field_border_focus": "#bd93f9",
+    "selection_bg": "#44475a",
+    "selection_text": "#ffffff",
+    "placeholder_text": "#707b99",
+    "disabled_text": "#717a96",
+    "queue_bg": "#1f2029",
+    "queue_bg_deep": "#1a1b24",
+    "queue_border": "#44475a",
+    "queue_border_deep": "#292d3d",
+    "queue_badge_bg": "#303448",
+    "queue_badge_text": "#B4D2FF",
+    "queue_badge_border": "#3b4260",
+    "button_bg": "#3a3e52",
+    "button_bg_hover": "#454a62",
+    "button_bg_pressed": "#303448",
+    "button_text": "#f8f8f2",
+    "button_hover_text": "#ffffff",
+    "button_pressed_text": "#ffffff",
+    "button_border": "#444a61",
+    "button_border_hover": "#5a627d",
+    "button_disabled_bg": "#2b2d3a",
+    "button_disabled_text": "#7f859d",
+    "primary_button_text": "#151722",
+    "primary_button_bg_start": "#bd93f9",
+    "primary_button_bg_end": "#ff79c6",
+    "primary_button_hover_start": "#caa9fa",
+    "primary_button_hover_end": "#ff92d0",
+    "primary_button_pressed_start": "#a97ee4",
+    "primary_button_pressed_end": "#e865b0",
+    "primary_button_border": "#ff91d0",
+    "primary_button_border_hover": "#ffc0df",
+    "primary_button_disabled_bg": "#2b2d3a",
+    "primary_button_disabled_text": "#7f859d",
+    "primary_button_hint_text": "#2a2036",
+    "primary_button_progress_start": "#caa9fa",
+    "primary_button_progress_mid": "#ff79c6",
+    "primary_button_progress_end": "#e865b0",
+    "progress_bg": "#171923",
+    "progress_fill": "#50fa7b",
+    "progress_text": "#f8f8f2",
+    "checkbox_text": "#f8f8f2",
+    "checkbox_disabled_text": "#717a96",
+    "checkbox_indicator_bg": "#1f2029",
+    "checkbox_indicator_border": "#6282a4",
+    "checkbox_indicator_hover_bg": "#212434",
+    "checkbox_indicator_hover_border": "#bd93f9",
+    "checkbox_checked_bg": "#a989d7",
+    "checkbox_checked_border": "#a989d7",
+    "checkbox_checked_hover_bg": "#b796e1",
+    "checkbox_checked_hover_border": "#c4a7ea",
+    "combo_popup_bg": "#282a36",
+    "combo_popup_text": "#B4D2FF",
+    "combo_selected_bg": "#343746",
+    "combo_selected_text": "#ffffff",
+    "combo_open_bg": "#232531",
+    "combo_open_text": "#B4D2FF",
+    "combo_open_border": "#bd93f9",
+    "combo_arrow_bg": "#1f2029",
+    "combo_arrow_hover_bg": "#252837",
+    "combo_arrow_open_bg": "#303448",
+    "combo_arrow_border": "#303448",
+    "nav_bg_hover": "#242633",
+    "nav_bg_checked": "#303448",
+    "nav_bg_checked_hover": "#34384a",
+    "nav_border_checked": "#444a61",
+    "nav_text_hover": "#c5cce0",
+    "nav_text_checked": "#ffffff",
+    "nav_text_checked_hover": "#ffffff",
+    "nav_icon_hover": "#c5cce0",
+    "nav_icon_checked": "#ffffff",
+    "nav_glow_hover": "#000000",
+    "nav_glow_checked": "#000000",
+    "resource_browser_selected_bg": "#303448",
+    "resource_browser_selected_text": "#ffffff",
+    "resource_browser_selected_count": "#B4D2FF",
+    "resource_browser_selected_outline": "#242633",
+    "text": "#f8f8f2",
+    "text_strong": "#ffffff",
+    "text_soft": "#dfe4ff",
+    "text_muted": "#8f98b3",
+    "text_dim": "#707b99",
+    "text_nav": "#c5cce0",
+    "text_value": "#B4D2FF",
+    "text_value_soft": "#bfd4ff",
+    "path_text": "#B4D2FF",
+    "text_title": "#e8ddff",
+    "report_text": "#f8f8f2",
+    "card_title_text": "#ffffff",
+    "card_body_text": "#8f98b3",
+    "card_title_glow": "#000000",
+    "card_body_glow": "#000000",
+    "form_label_text": "#ffffff",
+    "accent": "#ff79c6",
+    "accent_hover": "#ff92d0",
+    "accent_soft": "#bd93f9",
+    "accent_soft_hover": "#caa9fa",
+    "accent_alt": "#89b4fa",
+    "accent_alt_2": "#a6e3a1",
+    "success": "#50fa7b",
+    "success_text": "#b8f5c7",
+    "warning": "#f1fa8c",
+    "danger": "#ff5555",
+    "dark_text": "#0f1320",
+    "tab_pane_bg": "#151823",
+    "tab_bg": "#181c28",
+    "tab_hover_bg": "#202638",
+    "tab_border": "#2f3548",
+    "table_bg": "#1a1b24",
+    "table_bg_alt": "#1f2230",
+    "table_text": "#B4D2FF",
+    "table_border": "#292d3d",
+    "table_grid": "#303448",
+    "table_header_bg": "#242633",
+    "table_header_text": "#edf2ff",
+    "table_header_border": "#303448",
+    "table_selection_bg": "#343746",
+    "table_selection_text": "#ffffff",
+    "table_corner_bg": "#242633",
+    "dialog_bg": "#282a36",
+    "dialog_panel_bg": "#242633",
+    "dialog_text": "#f8f8f2",
+    "dialog_text_muted": "#8f98b3",
+    "dialog_border": "#343746",
+    "scrollbar_bg": "#343746",
+    "scrollbar_handle": "#44475a",
+}
+
+
+SOURCE_COLOR_TOKENS: dict[str, str] = {
+    "#1e1f29": "app_bg",
+    "#181818": "body_bg",
+    "#2f3142": "window_border",
+    "#1b1d29": "sidebar_bg",
+    "#2a2d3d": "sidebar_border",
+    "#21252b": "titlebar_bg",
+    "#191a21": "titlebar_border",
+    "#282a36": "dialog_bg",
+    "#343241": "titlebar_logo_bg",
+    "#4a4264": "titlebar_logo_border",
+    "#242633": "panel_bg",
+    "#222431": "queue_panel_bg",
+    "#303448": "panel_border",
+    "#3a4057": "panel_border_hover",
+    "#1f2029": "field_bg",
+    "#22242e": "field_bg_alt",
+    "#232531": "field_focus_bg",
+    "#202331": "field_focus_bg",
+    "#1a1c25": "field_disabled_bg",
+    "#343746": "field_border",
+    "#33384c": "field_border",
+    "#49506a": "field_border_hover",
+    "#4a5068": "field_border_hover",
+    "#4d5570": "field_border_hover",
+    "#bd93f9": "field_border_focus",
+    "#ff91d0": "primary_button_border",
+    "#ffc0df": "primary_button_border_hover",
+    "#a97ee4": "primary_button_pressed_start",
+    "#e865b0": "primary_button_pressed_end",
+    "#1a1b24": "queue_bg_deep",
+    "#44475a": "queue_border",
+    "#292d3d": "queue_border_deep",
+    "#3a3e52": "button_bg",
+    "#454a62": "button_bg_hover",
+    "#272a38": "button_disabled_bg",
+    "#444a61": "button_border",
+    "#5a627d": "button_border_hover",
+    "#747c95": "button_disabled_text",
+    "#34384a": "nav_bg_checked_hover",
+    "#f8f8f2": "text",
+    "#ffffff": "text_strong",
+    "#dfe4ff": "text_soft",
+    "#d7e1f2": "text_soft",
+    "#8f98b3": "text_muted",
+    "#707b99": "text_dim",
+    "#c5cce0": "text_nav",
+    "#B4D2FF": "text_value",
+    "#bfd4ff": "text_value_soft",
+    "#e8ddff": "text_title",
+    "#d9b9ff": "text_title",
+    "#ff79c6": "accent",
+    "#ff92d0": "accent_hover",
+    "#caa9fa": "accent_soft_hover",
+    "#89b4fa": "accent_alt",
+    "#a6e3a1": "accent_alt_2",
+    "#50fa7b": "success",
+    "#b8f5c7": "success_text",
+    "#f1fa8c": "warning",
+    "#ff5555": "danger",
+    "#0f1320": "dark_text",
+    "#151722": "dark_text",
+    "#343044": "selection_bg",
+    "#212434": "checkbox_indicator_hover_bg",
+    "#536078": "checkbox_indicator_border",
+    "#5b6f93": "checkbox_indicator_border",
+    "#9c89c8": "checkbox_indicator_hover_border",
+    "#a989d7": "checkbox_checked_bg",
+    "#b796e1": "checkbox_checked_hover_bg",
+    "#c4a7ea": "checkbox_checked_hover_border",
+    "#151823": "tab_pane_bg",
+    "#181c28": "tab_bg",
+    "#202638": "tab_hover_bg",
+    "#2f3548": "tab_border",
+}
+
+
+DEFAULT_THEME_FONTS: dict[str, str | int] = {
+    "family": "Microsoft YaHei",
+    "mono_family": "Consolas, 'Cascadia Mono', 'Microsoft YaHei'",
+    "size_tiny": 9,
+    "size_small": 10,
+    "size_base": 11,
+    "size_control": 12,
+    "size_nav": 13,
+    "size_tab": 14,
+    "size_title": 15,
+    "size_window_button": 16,
+    "size_heading": 18,
+    "size_display": 22,
+    "size_logo": 24,
+    "weight_normal": 500,
+    "weight_medium": 600,
+    "weight_semibold": 700,
+    "weight_nav": 760,
+    "weight_bold": 800,
+    "weight_title": 900,
+}
+
+
+SOURCE_FONT_SIZE_TOKENS: dict[str, str] = {
+    "9": "size_tiny",
+    "10": "size_small",
+    "11": "size_base",
+    "12": "size_control",
+    "13": "size_nav",
+    "14": "size_tab",
+    "15": "size_title",
+    "16": "size_window_button",
+    "18": "size_heading",
+    "22": "size_display",
+    "24": "size_logo",
+}
+
+
+SOURCE_FONT_WEIGHT_TOKENS: dict[str, str] = {
+    "600": "weight_medium",
+    "700": "weight_semibold",
+    "760": "weight_nav",
+    "800": "weight_bold",
+    "900": "weight_title",
+    "bold": "weight_bold",
+}
+
+
+DEFAULT_THEME_SHAPE: dict[str, int] = {
+    "radius_xs": 2,
+    "radius_sm": 6,
+    "radius_md": 8,
+    "radius_lg": 14,
+    "radius_xl": 16,
+    "radius_pill": 22,
+    "border_width": 1,
+    "border_width_strong": 2,
+    "border_width_accent": 3,
+    "panel_cut_corner_size": 0,
+    "button_cut_corner_size": 0,
+    "field_cut_corner_size": 0,
+}
+
+
+DEFAULT_THEME_EFFECTS: dict[str, dict[str, str | int | bool]] = {
+    "card_title_glow": {"enabled": False, "color": "#000000", "radius": 14},
+    "card_body_glow": {"enabled": False, "color": "#000000", "radius": 14},
+    "page_title_glow": {"enabled": False, "color": "#000000", "radius": 12},
+    "nav_hover_glow": {"enabled": False, "color": "#000000", "radius": 16},
+    "nav_checked_glow": {"enabled": False, "color": "#000000", "radius": 16},
+}
+
+
+COMPONENT_COLOR_TOKENS: dict[str, dict[str, str]] = {
+    "card": {
+        "background": "panel_bg",
+        "queue_background": "queue_panel_bg",
+        "border": "panel_border",
+        "hover_border": "panel_border_hover",
+        "title_color": "card_title_text",
+        "body_color": "card_body_text",
+    },
+    "button": {
+        "background": "button_bg",
+        "text": "button_text",
+        "hover_background": "button_bg_hover",
+        "hover_text": "button_hover_text",
+        "pressed_background": "button_bg_pressed",
+        "pressed_text": "button_pressed_text",
+        "border": "button_border",
+        "hover_border": "button_border_hover",
+        "disabled_background": "button_disabled_bg",
+        "disabled_text": "button_disabled_text",
+    },
+    "primary_button": {
+        "background": "primary_button_bg_start",
+        "background_end": "primary_button_bg_end",
+        "text": "primary_button_text",
+        "hover_background": "primary_button_hover_start",
+        "hover_background_end": "primary_button_hover_end",
+        "pressed_background": "primary_button_pressed_start",
+        "pressed_background_end": "primary_button_pressed_end",
+        "border": "primary_button_border",
+        "hover_border": "primary_button_border_hover",
+        "disabled_background": "primary_button_disabled_bg",
+        "disabled_text": "primary_button_disabled_text",
+        "hint_text": "primary_button_hint_text",
+        "progress_start": "primary_button_progress_start",
+        "progress_mid": "primary_button_progress_mid",
+        "progress_end": "primary_button_progress_end",
+    },
+    "input": {
+        "background": "field_bg",
+        "background_alt": "field_bg_alt",
+        "hover_background": "field_hover_bg",
+        "focus_background": "field_focus_bg",
+        "text": "text_value",
+        "border": "field_border",
+        "hover_border": "field_border_hover",
+        "focus_border": "field_border_focus",
+        "placeholder": "placeholder_text",
+    },
+    "sidebar": {
+        "background": "sidebar_bg",
+        "border": "sidebar_border",
+        "text": "text_nav",
+        "hover_text": "nav_text_hover",
+        "selected_text": "nav_text_checked",
+        "selected_hover_text": "nav_text_checked_hover",
+        "hover_background": "nav_bg_hover",
+        "selected_background": "nav_bg_checked",
+        "selected_hover_background": "nav_bg_checked_hover",
+        "selected_border": "nav_border_checked",
+        "hover_icon": "nav_icon_hover",
+        "selected_icon": "nav_icon_checked",
+    },
+    "window_controls": {
+        "text": "titlebar_button",
+        "border": "titlebar_button_border",
+        "hover_background": "titlebar_button_hover_bg",
+        "hover_text": "titlebar_button_hover_text",
+        "hover_border": "titlebar_button_hover_border",
+        "pressed_background": "titlebar_button_pressed_bg",
+        "pressed_text": "titlebar_button_pressed_text",
+        "pressed_border": "titlebar_button_pressed_border",
+        "close_hover_background": "titlebar_close_hover_bg",
+        "close_hover_text": "titlebar_close_hover_text",
+        "close_hover_border": "titlebar_close_hover_border",
+        "close_pressed_background": "titlebar_close_pressed_bg",
+        "close_pressed_text": "titlebar_close_pressed_text",
+        "close_pressed_border": "titlebar_close_pressed_border",
+    },
+}
+
+
+COMPONENT_SHAPE_TOKENS: dict[str, dict[str, str]] = {
+    "card": {
+        "cut_corner_size": "panel_cut_corner_size",
+        "radius": "radius_md",
+        "border_width": "border_width",
+    },
+    "button": {
+        "cut_corner_size": "button_cut_corner_size",
+        "radius": "radius_md",
+        "border_width": "border_width",
+    },
+    "primary_button": {
+        "cut_corner_size": "button_cut_corner_size",
+        "radius": "radius_md",
+        "border_width": "border_width",
+    },
+    "input": {
+        "cut_corner_size": "field_cut_corner_size",
+        "radius": "radius_sm",
+        "border_width": "border_width",
+    },
+}
+
+
+COMPONENT_EXTRA_FIELDS: dict[str, set[str]] = {
+    "button": {
+        "left_border",
+        "hover_left_border",
+        "pressed_border",
+        "pressed_left_border",
+        "disabled_border",
+        "disabled_left_border",
+        "left_border_width",
+        "font_weight",
+        "padding_horizontal",
+        "padding_vertical",
+    },
+    "primary_button": {
+        "left_border",
+        "right_border",
+        "hover_left_border",
+        "hover_right_border",
+        "hover_text",
+        "pressed_border",
+        "pressed_text",
+        "disabled_border",
+        "disabled_left_border",
+        "disabled_right_border",
+        "left_border_width",
+        "right_border_width",
+        "font_weight",
+        "padding_horizontal",
+        "padding_vertical",
+    },
+}
+
+
+COMPONENT_EXTRA_COLOR_FIELDS: dict[str, set[str]] = {
+    "button": {
+        "left_border",
+        "hover_left_border",
+        "pressed_border",
+        "pressed_left_border",
+        "disabled_border",
+        "disabled_left_border",
+    },
+    "primary_button": {
+        "left_border",
+        "right_border",
+        "hover_left_border",
+        "hover_right_border",
+        "hover_text",
+        "pressed_border",
+        "pressed_text",
+        "disabled_border",
+        "disabled_left_border",
+        "disabled_right_border",
+    },
+}
+
+
+COLOR_REFERENCES: dict[str, str] = {
+    "background.app": "app_bg",
+    "background.body": "body_bg",
+    "background.page": "page_bg",
+    "background.panel": "panel_bg",
+    "background.panel_alt": "queue_panel_bg",
+    "background.queue": "queue_bg",
+    "text.primary": "text",
+    "text.strong": "text_strong",
+    "text.secondary": "text_soft",
+    "text.muted": "text_muted",
+    "text.dim": "text_dim",
+    "text.title": "text_title",
+    "text.value": "text_value",
+    "text.path": "path_text",
+    "accent.primary": "accent",
+    "accent.secondary": "accent_alt",
+    "accent.soft": "accent_soft",
+    "accent.danger": "danger",
+    "accent.success": "success",
+    "accent.warning": "warning",
+    "border.normal": "panel_border",
+    "border.hover": "panel_border_hover",
+    "border.focus": "field_border_focus",
+    "control.field_bg": "field_bg",
+    "control.button_bg": "button_bg",
+    "control.selection_bg": "selection_bg",
+}
+
+
+SCHEMA2_SEMANTIC_COLOR_ALIASES: dict[str, str] = {
+    "app": "app_bg",
+    "body": "body_bg",
+    "page": "page_bg",
+    "surface": "panel_bg",
+    "surface_alt": "queue_panel_bg",
+    "panel": "panel_bg",
+    "panel_alt": "queue_panel_bg",
+    "field": "field_bg",
+    "field_border": "field_border",
+    "selection": "selection_bg",
+    "selection_text": "selection_text",
+    "text_primary": "text",
+    "text": "text",
+    "text_strong": "text_strong",
+    "text_secondary": "text_soft",
+    "text_muted": "text_muted",
+    "text_dim": "text_dim",
+    "text_value": "text_value",
+    "accent": "accent",
+    "accent_hover": "accent_hover",
+    "accent_soft": "accent_soft",
+    "accent_alt": "accent_alt",
+    "success": "success",
+    "warning": "warning",
+    "danger": "danger",
+    "border": "panel_border",
+    "border_hover": "panel_border_hover",
+    "border_focus": "field_border_focus",
+}
+
+
+COMPONENT_STATE_FIELD_ALIASES: dict[str, dict[str, dict[str, str]]] = {
+    "card": {
+        "normal": {
+            "bg": "background",
+            "background": "background",
+            "queue_bg": "queue_background",
+            "queue_background": "queue_background",
+            "border": "border",
+            "title": "title_color",
+            "title_color": "title_color",
+            "body": "body_color",
+            "body_color": "body_color",
+        },
+        "hover": {
+            "border": "hover_border",
+            "hover_border": "hover_border",
+        },
+    },
+    "button": {
+        "normal": {
+            "bg": "background",
+            "background": "background",
+            "text": "text",
+            "color": "text",
+            "border": "border",
+            "left_border": "left_border",
+        },
+        "hover": {
+            "bg": "hover_background",
+            "background": "hover_background",
+            "text": "hover_text",
+            "color": "hover_text",
+            "border": "hover_border",
+            "left_border": "hover_left_border",
+        },
+        "pressed": {
+            "bg": "pressed_background",
+            "background": "pressed_background",
+            "text": "pressed_text",
+            "color": "pressed_text",
+            "border": "pressed_border",
+            "left_border": "pressed_left_border",
+        },
+        "disabled": {
+            "bg": "disabled_background",
+            "background": "disabled_background",
+            "text": "disabled_text",
+            "color": "disabled_text",
+            "border": "disabled_border",
+            "left_border": "disabled_left_border",
+        },
+    },
+    "primary_button": {
+        "normal": {
+            "bg": "background",
+            "background": "background",
+            "bg_end": "background_end",
+            "background_end": "background_end",
+            "text": "text",
+            "color": "text",
+            "border": "border",
+            "left_border": "left_border",
+            "right_border": "right_border",
+        },
+        "hover": {
+            "bg": "hover_background",
+            "background": "hover_background",
+            "bg_end": "hover_background_end",
+            "background_end": "hover_background_end",
+            "text": "hover_text",
+            "color": "hover_text",
+            "border": "hover_border",
+            "left_border": "hover_left_border",
+            "right_border": "hover_right_border",
+        },
+        "pressed": {
+            "bg": "pressed_background",
+            "background": "pressed_background",
+            "bg_end": "pressed_background_end",
+            "background_end": "pressed_background_end",
+            "text": "pressed_text",
+            "color": "pressed_text",
+            "border": "pressed_border",
+        },
+        "disabled": {
+            "bg": "disabled_background",
+            "background": "disabled_background",
+            "text": "disabled_text",
+            "color": "disabled_text",
+            "border": "disabled_border",
+            "left_border": "disabled_left_border",
+            "right_border": "disabled_right_border",
+        },
+    },
+    "input": {
+        "normal": {
+            "bg": "background",
+            "background": "background",
+            "bg_alt": "background_alt",
+            "background_alt": "background_alt",
+            "text": "text",
+            "color": "text",
+            "border": "border",
+            "placeholder": "placeholder",
+        },
+        "hover": {
+            "bg": "hover_background",
+            "background": "hover_background",
+            "border": "hover_border",
+        },
+        "focus": {
+            "bg": "focus_background",
+            "background": "focus_background",
+            "border": "focus_border",
+        },
+    },
+    "sidebar": {
+        "normal": {
+            "bg": "background",
+            "background": "background",
+            "text": "text",
+            "color": "text",
+            "border": "border",
+        },
+        "hover": {
+            "bg": "hover_background",
+            "background": "hover_background",
+            "text": "hover_text",
+            "color": "hover_text",
+            "icon": "hover_icon",
+        },
+        "selected": {
+            "bg": "selected_background",
+            "background": "selected_background",
+            "text": "selected_text",
+            "color": "selected_text",
+            "border": "selected_border",
+            "icon": "selected_icon",
+        },
+        "selected_hover": {
+            "bg": "selected_hover_background",
+            "background": "selected_hover_background",
+            "text": "selected_hover_text",
+            "color": "selected_hover_text",
+        },
+    },
+    "window_controls": {
+        "normal": {
+            "text": "text",
+            "color": "text",
+            "border": "border",
+        },
+        "hover": {
+            "bg": "hover_background",
+            "background": "hover_background",
+            "text": "hover_text",
+            "color": "hover_text",
+            "border": "hover_border",
+        },
+        "pressed": {
+            "bg": "pressed_background",
+            "background": "pressed_background",
+            "text": "pressed_text",
+            "color": "pressed_text",
+            "border": "pressed_border",
+        },
+        "close_hover": {
+            "bg": "close_hover_background",
+            "background": "close_hover_background",
+            "text": "close_hover_text",
+            "color": "close_hover_text",
+            "border": "close_hover_border",
+        },
+        "close_pressed": {
+            "bg": "close_pressed_background",
+            "background": "close_pressed_background",
+            "text": "close_pressed_text",
+            "color": "close_pressed_text",
+            "border": "close_pressed_border",
+        },
+    },
+}
+
+
+COMPONENT_NESTED_GROUPS = {"normal", "hover", "pressed", "disabled", "focus", "selected", "selected_hover", "close_hover", "close_pressed", "shape"}
+
+
+SOURCE_RADIUS_TOKENS: dict[str, str] = {
+    "1": "radius_xs",
+    "2": "radius_xs",
+    "3": "radius_xs",
+    "4": "radius_sm",
+    "6": "radius_sm",
+    "7": "radius_md",
+    "8": "radius_md",
+    "14": "radius_lg",
+    "16": "radius_xl",
+    "22": "radius_pill",
+}
+
+
+SOURCE_BORDER_WIDTH_TOKENS: dict[str, str] = {
+    "1": "border_width",
+    "2": "border_width_strong",
+    "3": "border_width_accent",
+}
+
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$")
+
+
+@dataclass(frozen=True)
+class LoadedTheme:
+    ref: str
+    theme_id: str
+    schema_version: int
+    name: str
+    description: str
+    meta: dict[str, Any]
+    colors: dict[str, str]
+    fonts: dict[str, str | int]
+    shape: dict[str, int]
+    effects: dict[str, dict[str, str | int | bool]]
+    components: dict[str, dict[str, Any]]
+    path: Path | None = None
+    errors: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ThemeOption:
+    ref: str
+    name: str
+    description: str = ""
+    path: Path | None = None
+    error: str = ""
+
+
+def user_theme_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+    root = Path(base) if base else Path.home() / "AppData" / "Local"
+    return root / "OnionProtocol" / "themes"
+
+
+def bundled_theme_dir(app_dir: str | Path) -> Path:
+    return Path(app_dir) / "themes"
+
+
+def theme_dirs(app_dir: str | Path) -> list[Path]:
+    dirs = [bundled_theme_dir(app_dir), user_theme_dir()]
+    unique: list[Path] = []
+    for directory in dirs:
+        if not any(_same_path(directory, existing) for existing in unique):
+            unique.append(directory)
+    return unique
+
+
+def ensure_user_theme_dir() -> Path:
+    directory = user_theme_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def default_theme() -> LoadedTheme:
+    return LoadedTheme(
+        ref=DEFAULT_THEME_ID,
+        theme_id="default_dark",
+        schema_version=CURRENT_THEME_SCHEMA_VERSION,
+        name="默认深色",
+        description="默认深色界面主题。",
+        meta={},
+        colors=dict(DEFAULT_THEME_COLORS),
+        fonts=dict(DEFAULT_THEME_FONTS),
+        shape=dict(DEFAULT_THEME_SHAPE),
+        effects=_default_effects_for_colors(DEFAULT_THEME_COLORS),
+        components={},
+        errors=(),
+    )
+
+
+def list_theme_options(app_dir: str | Path) -> list[ThemeOption]:
+    options = [ThemeOption(ref=DEFAULT_THEME_ID, name="默认深色", description="默认深色界面主题。")]
+    seen: set[str] = {DEFAULT_THEME_ID.lower()}
+    for directory in theme_dirs(app_dir):
+        try:
+            files = sorted(directory.glob(f"*{THEME_FILE_EXTENSION}"))
+        except Exception:
+            continue
+        for path in files:
+            ref = str(path.resolve())
+            key = ref.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            name, description, error = _read_theme_display_info(path)
+            options.append(ThemeOption(ref=ref, name=name or path.stem, description=description, path=path, error=error))
+    return options
+
+
+def load_theme(theme_ref: Any, app_dir: str | Path) -> LoadedTheme:
+    ref = _normalize_theme_ref(theme_ref)
+    if not ref or ref == DEFAULT_THEME_ID:
+        return default_theme()
+    path = resolve_theme_path(ref, app_dir)
+    if path is None:
+        return LoadedTheme(
+            ref=DEFAULT_THEME_ID,
+            theme_id="default_dark",
+            schema_version=CURRENT_THEME_SCHEMA_VERSION,
+            name="默认深色",
+            description="默认深色界面主题。",
+            meta={},
+            colors=dict(DEFAULT_THEME_COLORS),
+            fonts=dict(DEFAULT_THEME_FONTS),
+            shape=dict(DEFAULT_THEME_SHAPE),
+            effects=_default_effects_for_colors(DEFAULT_THEME_COLORS),
+            components={},
+            errors=(f"找不到主题文件：{ref}",),
+        )
+    return _load_theme_file(path)
+
+
+def resolve_theme_path(theme_ref: str, app_dir: str | Path) -> Path | None:
+    raw = str(theme_ref or "").strip()
+    if not raw or raw == DEFAULT_THEME_ID:
+        return None
+    candidates: list[Path] = []
+    path = Path(raw)
+    if path.is_absolute():
+        candidates.append(path)
+    else:
+        candidates.append(path)
+        for directory in theme_dirs(app_dir):
+            candidates.append(directory / raw)
+            if not raw.lower().endswith(THEME_FILE_EXTENSION):
+                candidates.append(directory / f"{raw}{THEME_FILE_EXTENSION}")
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate.resolve()
+        except Exception:
+            continue
+    return None
+
+
+def theme_color(theme: LoadedTheme | dict[str, str] | None, token: str) -> str:
+    colors = theme.colors if isinstance(theme, LoadedTheme) else theme
+    if isinstance(colors, dict):
+        value = colors.get(token)
+        if isinstance(value, str) and value:
+            return value
+    return DEFAULT_THEME_COLORS.get(token, "#ffffff")
+
+
+def theme_font(theme: LoadedTheme | None, token: str) -> str | int:
+    fonts = theme.fonts if isinstance(theme, LoadedTheme) else None
+    if isinstance(fonts, dict):
+        value = fonts.get(token)
+        if value is not None:
+            return value
+    return DEFAULT_THEME_FONTS.get(token, "")
+
+
+def theme_shape(theme: LoadedTheme | None, token: str) -> int:
+    shape = theme.shape if isinstance(theme, LoadedTheme) else None
+    if isinstance(shape, dict):
+        value = shape.get(token)
+        if isinstance(value, int):
+            return value
+    return DEFAULT_THEME_SHAPE.get(token, 0)
+
+
+def theme_effect_enabled(theme: LoadedTheme | None, effect: str) -> bool:
+    value = _theme_effect_value(theme, effect, "enabled")
+    return bool(value)
+
+
+def theme_effect_color(theme: LoadedTheme | None, effect: str, fallback_token: str = "") -> str:
+    if not theme_effect_enabled(theme, effect):
+        return "#000000"
+    value = _theme_effect_value(theme, effect, "color")
+    if isinstance(value, str) and value:
+        return value
+    return theme_color(theme, fallback_token) if fallback_token else "#000000"
+
+
+def theme_effect_radius(theme: LoadedTheme | None, effect: str, fallback: int = 12) -> int:
+    value = _theme_effect_value(theme, effect, "radius")
+    if isinstance(value, int):
+        return value
+    return fallback
+
+
+def _theme_effect_value(theme: LoadedTheme | None, effect: str, field: str) -> str | int | bool | None:
+    effects = theme.effects if isinstance(theme, LoadedTheme) else None
+    if isinstance(effects, dict):
+        config = effects.get(effect)
+        if isinstance(config, dict):
+            return config.get(field)
+    return DEFAULT_THEME_EFFECTS.get(effect, {}).get(field)
+
+
+def apply_theme_to_stylesheet(stylesheet: str, theme: LoadedTheme | dict[str, str] | None) -> str:
+    colors = theme.colors if isinstance(theme, LoadedTheme) else theme
+    if not isinstance(colors, dict):
+        colors = DEFAULT_THEME_COLORS
+    fonts = theme.fonts if isinstance(theme, LoadedTheme) else DEFAULT_THEME_FONTS
+    shape = theme.shape if isinstance(theme, LoadedTheme) else DEFAULT_THEME_SHAPE
+
+    def replace_color(match: re.Match[str]) -> str:
+        source = match.group(0)
+        token = SOURCE_COLOR_TOKENS.get(source) or SOURCE_COLOR_TOKENS.get(source.upper()) or SOURCE_COLOR_TOKENS.get(source.lower())
+        if not token:
+            return source
+        return colors.get(token, DEFAULT_THEME_COLORS.get(token, source))
+
+    def replace_font_size(match: re.Match[str]) -> str:
+        source = match.group(1)
+        token = SOURCE_FONT_SIZE_TOKENS.get(source)
+        if not token:
+            return match.group(0)
+        return f"font-size: {fonts.get(token, DEFAULT_THEME_FONTS[token])}px"
+
+    def replace_font_weight(match: re.Match[str]) -> str:
+        source = match.group(1).strip()
+        token = SOURCE_FONT_WEIGHT_TOKENS.get(source)
+        if not token:
+            return match.group(0)
+        return f"font-weight: {fonts.get(token, DEFAULT_THEME_FONTS[token])}"
+
+    def replace_radius(match: re.Match[str]) -> str:
+        source = match.group(1)
+        token = SOURCE_RADIUS_TOKENS.get(source)
+        if not token:
+            return match.group(0)
+        return f"border-radius: {shape.get(token, DEFAULT_THEME_SHAPE[token])}px"
+
+    def replace_border_width(match: re.Match[str]) -> str:
+        prefix, source = match.group(1), match.group(2)
+        token = SOURCE_BORDER_WIDTH_TOKENS.get(source)
+        if not token:
+            return match.group(0)
+        return f"{prefix}{shape.get(token, DEFAULT_THEME_SHAPE[token])}px"
+
+    themed = re.sub(r"#[0-9A-Fa-f]{3,6}\b", replace_color, stylesheet)
+    mono_family = str(fonts.get("mono_family", DEFAULT_THEME_FONTS["mono_family"]))
+    family = str(fonts.get("family", DEFAULT_THEME_FONTS["family"]))
+    themed = re.sub(r"font-family:\s*Consolas,\s*'Cascadia Mono',\s*'Microsoft YaHei';", f"font-family: {mono_family};", themed)
+    themed = re.sub(r"font-family:\s*Consolas,\s*'Microsoft YaHei';", f"font-family: {mono_family};", themed)
+    themed = re.sub(r"font-family:\s*'Microsoft YaHei';", f"font-family: '{family}';", themed)
+    themed = re.sub(r"font-size:\s*(\d+)px", replace_font_size, themed)
+    themed = re.sub(r"font-weight:\s*(bold|\d+)", replace_font_weight, themed)
+    themed = re.sub(r"border-radius:\s*(\d+)px", replace_radius, themed)
+    themed = re.sub(r"(border(?:-(?!radius\b)[a-z-]+)?\s*:\s*)([123])px", replace_border_width, themed)
+    return themed
+
+
+def _load_theme_file(path: Path) -> LoadedTheme:
+    errors: list[str] = []
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception as exc:
+        return LoadedTheme(
+            ref=DEFAULT_THEME_ID,
+            theme_id="default_dark",
+            schema_version=CURRENT_THEME_SCHEMA_VERSION,
+            name="默认深色",
+            description="默认深色界面主题。",
+            meta={},
+            colors=dict(DEFAULT_THEME_COLORS),
+            fonts=dict(DEFAULT_THEME_FONTS),
+            shape=dict(DEFAULT_THEME_SHAPE),
+            effects=_default_effects_for_colors(DEFAULT_THEME_COLORS),
+            components={},
+            path=path,
+            errors=(f"读取主题失败：{exc}",),
+        )
+    if not isinstance(data, dict):
+        return LoadedTheme(
+            ref=DEFAULT_THEME_ID,
+            theme_id="default_dark",
+            schema_version=CURRENT_THEME_SCHEMA_VERSION,
+            name="默认深色",
+            description="默认深色界面主题。",
+            meta={},
+            colors=dict(DEFAULT_THEME_COLORS),
+            fonts=dict(DEFAULT_THEME_FONTS),
+            shape=dict(DEFAULT_THEME_SHAPE),
+            effects=_default_effects_for_colors(DEFAULT_THEME_COLORS),
+            components={},
+            path=path,
+            errors=("主题文件顶层必须是 JSON 对象。",),
+        )
+    schema_version = _parse_int(data.get("schema_version") or 1) or 1
+    if not MIN_THEME_SCHEMA_VERSION <= schema_version <= CURRENT_THEME_SCHEMA_VERSION:
+        errors.append(f"不支持的主题 schema_version：{schema_version}，将按 {CURRENT_THEME_SCHEMA_VERSION} 解析。")
+        schema_version = CURRENT_THEME_SCHEMA_VERSION
+    theme_id = _clean_identifier(data.get("id") or path.stem) or path.stem
+    meta = _clean_theme_meta(data.get("meta", {}), errors)
+    colors = dict(DEFAULT_THEME_COLORS)
+    color_refs: dict[str, dict[str, str]] = {"colors": colors, "color": colors}
+    if schema_version >= 2:
+        palette = _resolve_theme_color_namespace(data.get("palette", {}), colors, color_refs, errors, "palette")
+        color_refs["palette"] = palette
+        semantic = _resolve_theme_color_namespace(data.get("semantic", {}), colors, color_refs, errors, "semantic")
+        color_refs["semantic"] = semantic
+        _apply_schema2_semantic_colors(colors, semantic)
+    raw_colors = data.get("colors", {})
+    if not isinstance(raw_colors, dict):
+        errors.append("colors 必须是对象，已使用默认颜色。")
+        raw_colors = {}
+    for key, value in raw_colors.items():
+        token = str(key or "").strip()
+        if token not in DEFAULT_THEME_COLORS:
+            errors.append(f"未知颜色 token：{token}")
+            continue
+        color = _resolve_theme_color(value, colors, color_refs)
+        if color is None:
+            errors.append(f"{token} 的颜色值无效：{value}")
+            continue
+        colors[token] = color
+    raw_source_colors = data.get("source_colors", {})
+    if isinstance(raw_source_colors, dict):
+        for source, value in raw_source_colors.items():
+            token = SOURCE_COLOR_TOKENS.get(str(source or "").strip())
+            color = str(value or "").strip()
+            if not token:
+                errors.append(f"未知原始色值：{source}")
+                continue
+            if not _is_hex_color(color):
+                errors.append(f"{source} 的替换色无效：{color}")
+                continue
+            colors[token] = _normalize_hex(color)
+    fonts = dict(DEFAULT_THEME_FONTS)
+    raw_fonts = data.get("fonts", data.get("font", {}))
+    if raw_fonts:
+        if not isinstance(raw_fonts, dict):
+            errors.append("fonts 必须是对象，已使用默认字体设置。")
+        else:
+            _merge_theme_fonts(fonts, raw_fonts, errors)
+    shape = dict(DEFAULT_THEME_SHAPE)
+    raw_shape = data.get("shape", {})
+    if raw_shape:
+        if not isinstance(raw_shape, dict):
+            errors.append("shape 必须是对象，已使用默认形状设置。")
+        else:
+            _merge_theme_shape(shape, raw_shape, errors)
+    raw_components = data.get("components", {})
+    if schema_version >= 2:
+        raw_components = _normalize_schema2_components(raw_components, errors)
+    components = _clean_theme_components(raw_components, errors)
+    _apply_theme_components(colors, shape, components, errors, color_refs)
+    effects = _default_effects_for_colors(colors)
+    raw_effects = data.get("effects", {})
+    if raw_effects:
+        if not isinstance(raw_effects, dict):
+            errors.append("effects 必须是对象，已使用默认效果设置。")
+        else:
+            _merge_theme_effects(effects, raw_effects, colors, errors, color_refs)
+    colors["card_title_glow"] = str(effects["card_title_glow"]["color"])
+    colors["card_body_glow"] = str(effects["card_body_glow"]["color"])
+    colors["page_title_glow"] = str(effects["page_title_glow"]["color"])
+    colors["nav_glow_hover"] = str(effects["nav_hover_glow"]["color"])
+    colors["nav_glow_checked"] = str(effects["nav_checked_glow"]["color"])
+    name = str(data.get("name") or meta.get("name") or path.stem).strip() or path.stem
+    description = _clean_theme_description(
+        data.get("description")
+        or data.get("desc")
+        or data.get("summary")
+        or meta.get("description")
+        or meta.get("desc")
+        or meta.get("summary")
+    )
+    return LoadedTheme(
+        ref=str(path.resolve()),
+        theme_id=theme_id,
+        schema_version=schema_version,
+        name=name,
+        description=description,
+        meta=meta,
+        colors=colors,
+        fonts=fonts,
+        shape=shape,
+        effects=effects,
+        components=components,
+        path=path.resolve(),
+        errors=tuple(errors),
+    )
+
+
+def _read_theme_display_info(path: Path) -> tuple[str, str, str]:
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if isinstance(data, dict):
+            meta = data.get("meta")
+            if not isinstance(meta, dict):
+                meta = {}
+            return (
+                str(data.get("name") or meta.get("name") or path.stem),
+                _clean_theme_description(
+                    data.get("description")
+                    or data.get("desc")
+                    or data.get("summary")
+                    or meta.get("description")
+                    or meta.get("desc")
+                    or meta.get("summary")
+                ),
+                "",
+            )
+    except Exception as exc:
+        return path.stem, "", str(exc)
+    return path.stem, "", ""
+
+
+def _clean_theme_description(value: Any) -> str:
+    text = str(value or "").strip()
+    return " ".join(text.split())
+
+
+def _clean_identifier(value: Any) -> str:
+    text = str(value or "").strip()
+    text = re.sub(r"[^a-zA-Z0-9_.-]+", "_", text)
+    return text.strip("_.-")
+
+
+def _clean_theme_meta(value: Any, errors: list[str]) -> dict[str, Any]:
+    if not value:
+        return {}
+    if not isinstance(value, dict):
+        errors.append("meta 必须是对象，已忽略。")
+        return {}
+    meta: dict[str, Any] = {}
+    for key, raw in value.items():
+        token = str(key or "").strip()
+        if not token:
+            continue
+        if isinstance(raw, (str, int, float, bool)) or raw is None:
+            meta[token] = raw
+        elif isinstance(raw, list):
+            meta[token] = [str(item) for item in raw if str(item).strip()]
+        else:
+            errors.append(f"meta.{token} 只支持字符串、数字、布尔值或字符串数组。")
+    return meta
+
+
+def _resolve_theme_color_namespace(
+    value: Any,
+    colors: dict[str, str],
+    refs: dict[str, dict[str, str]],
+    errors: list[str],
+    label: str,
+) -> dict[str, str]:
+    if not value:
+        return {}
+    if not isinstance(value, dict):
+        errors.append(f"{label} 必须是对象，已忽略。")
+        return {}
+    namespace: dict[str, str] = {}
+    local_refs = dict(refs)
+    local_refs[label] = namespace
+    pending = {str(key or "").strip(): raw for key, raw in value.items() if str(key or "").strip()}
+    for _ in range(max(1, len(pending))):
+        progressed = False
+        for key, raw in list(pending.items()):
+            color = _resolve_theme_color(raw, colors, local_refs)
+            if color is None:
+                continue
+            namespace[key] = color
+            pending.pop(key)
+            progressed = True
+        if not pending or not progressed:
+            break
+    for key, raw in pending.items():
+        errors.append(f"{label}.{key} 的颜色值无效或引用无法解析：{raw}")
+    return namespace
+
+
+def _apply_schema2_semantic_colors(colors: dict[str, str], semantic: dict[str, str]) -> None:
+    for key, color in semantic.items():
+        token = SCHEMA2_SEMANTIC_COLOR_ALIASES.get(key, key)
+        if token in DEFAULT_THEME_COLORS:
+            colors[token] = color
+
+
+def _normalize_schema2_components(value: Any, errors: list[str]) -> Any:
+    if not value or not isinstance(value, dict):
+        return value
+    components: dict[str, dict[str, Any]] = {}
+    allowed = set(COMPONENT_COLOR_TOKENS) | set(COMPONENT_SHAPE_TOKENS)
+    for name, raw_config in value.items():
+        component = str(name or "").strip()
+        if component not in allowed or not isinstance(raw_config, dict):
+            components[component] = raw_config
+            continue
+        flat: dict[str, Any] = {}
+        for key, raw in raw_config.items():
+            field = str(key or "").strip()
+            if field in COMPONENT_NESTED_GROUPS and isinstance(raw, dict):
+                _flatten_schema2_component_group(component, field, raw, flat, errors)
+                continue
+            flat[field] = raw
+        components[component] = flat
+    return components
+
+
+def _flatten_schema2_component_group(
+    component: str,
+    group: str,
+    raw_group: dict,
+    target: dict[str, Any],
+    errors: list[str],
+) -> None:
+    if group == "shape":
+        for key, raw in raw_group.items():
+            target[str(key or "").strip()] = raw
+        return
+    aliases = COMPONENT_STATE_FIELD_ALIASES.get(component, {}).get(group, {})
+    for key, raw in raw_group.items():
+        field = str(key or "").strip()
+        mapped = aliases.get(field)
+        if mapped is None:
+            errors.append(f"未知组件状态字段：components.{component}.{group}.{field}")
+            continue
+        target[mapped] = raw
+
+
+def _clean_theme_components(value: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
+    if not value:
+        return {}
+    if not isinstance(value, dict):
+        errors.append("components 必须是对象，已忽略。")
+        return {}
+    components: dict[str, dict[str, Any]] = {}
+    allowed = set(COMPONENT_COLOR_TOKENS) | set(COMPONENT_SHAPE_TOKENS)
+    for name, raw_config in value.items():
+        component = str(name or "").strip()
+        if component not in allowed:
+            errors.append(f"未知组件 token：{component}")
+            continue
+        if not isinstance(raw_config, dict):
+            errors.append(f"components.{component} 必须是对象。")
+            continue
+        components[component] = dict(raw_config)
+    return components
+
+
+def _apply_theme_components(
+    colors: dict[str, str],
+    shape: dict[str, int],
+    components: dict[str, dict[str, Any]],
+    errors: list[str],
+    color_refs: dict[str, dict[str, str]] | None = None,
+) -> None:
+    for component, config in components.items():
+        color_tokens = COMPONENT_COLOR_TOKENS.get(component, {})
+        shape_tokens = COMPONENT_SHAPE_TOKENS.get(component, {})
+        extra_fields = COMPONENT_EXTRA_FIELDS.get(component, set())
+        extra_color_fields = COMPONENT_EXTRA_COLOR_FIELDS.get(component, set())
+        known_keys = set(color_tokens) | set(shape_tokens) | extra_fields | {"style"}
+        for key, value in config.items():
+            field = str(key or "").strip()
+            if field not in known_keys:
+                errors.append(f"未知组件字段：components.{component}.{field}")
+                continue
+            if field == "style":
+                continue
+            if field in extra_fields:
+                if field in extra_color_fields:
+                    color = _resolve_theme_color(value, colors, color_refs)
+                    if color is None:
+                        errors.append(f"components.{component}.{field} 的颜色值无效：{value}")
+                        continue
+                    config[field] = color
+                continue
+            if field in color_tokens:
+                color = _resolve_theme_color(value, colors, color_refs)
+                if color is None:
+                    errors.append(f"components.{component}.{field} 的颜色值无效：{value}")
+                    continue
+                colors[color_tokens[field]] = color
+                continue
+            if field in shape_tokens:
+                parsed = _parse_int(value)
+                token = shape_tokens[field]
+                if parsed is None:
+                    errors.append(f"components.{component}.{field} 必须是整数：{value}")
+                    continue
+                if token.endswith("_cut_corner_size"):
+                    if not 0 <= parsed <= 48:
+                        errors.append(f"components.{component}.{field} 超出允许范围 0-48：{parsed}")
+                        continue
+                elif token.startswith("radius_"):
+                    if not 0 <= parsed <= 36:
+                        errors.append(f"components.{component}.{field} 超出允许范围 0-36：{parsed}")
+                        continue
+                elif token.startswith("border_width"):
+                    if not 0 <= parsed <= 6:
+                        errors.append(f"components.{component}.{field} 超出允许范围 0-6：{parsed}")
+                        continue
+                shape[token] = parsed
+
+
+def _default_effects_for_colors(colors: dict[str, str]) -> dict[str, dict[str, str | int | bool]]:
+    effects = {name: dict(config) for name, config in DEFAULT_THEME_EFFECTS.items()}
+    legacy_map = {
+        "card_title_glow": "card_title_glow",
+        "card_body_glow": "card_body_glow",
+        "page_title_glow": "page_title_glow",
+        "nav_hover_glow": "nav_glow_hover",
+        "nav_checked_glow": "nav_glow_checked",
+    }
+    for effect, color_token in legacy_map.items():
+        color = colors.get(color_token, "#000000")
+        if _is_enabled_color(color):
+            effects[effect]["enabled"] = True
+            effects[effect]["color"] = color
+        else:
+            effects[effect]["enabled"] = False
+            effects[effect]["color"] = "#000000"
+    return effects
+
+
+def _merge_theme_effects(
+    target: dict[str, dict[str, str | int | bool]],
+    raw_effects: dict,
+    colors: dict[str, str],
+    errors: list[str],
+    color_refs: dict[str, dict[str, str]] | None = None,
+) -> None:
+    for key, value in raw_effects.items():
+        effect = str(key or "").strip()
+        if effect not in DEFAULT_THEME_EFFECTS:
+            errors.append(f"未知效果 token：{effect}")
+            continue
+        if not isinstance(value, dict):
+            errors.append(f"effects.{effect} 必须是对象。")
+            continue
+        config = dict(target.get(effect, DEFAULT_THEME_EFFECTS[effect]))
+        for field, raw in value.items():
+            token = str(field or "").strip()
+            if token == "enabled":
+                if not isinstance(raw, bool):
+                    errors.append(f"effects.{effect}.enabled 必须是布尔值。")
+                    continue
+                config["enabled"] = raw
+            elif token == "color":
+                color = _resolve_theme_color(raw, colors, color_refs)
+                if color is None:
+                    errors.append(f"effects.{effect}.color 的颜色值无效：{raw}")
+                    continue
+                config["color"] = color
+            elif token == "radius":
+                parsed = _parse_int(raw)
+                if parsed is None or not 0 <= parsed <= 64:
+                    errors.append(f"effects.{effect}.radius 超出允许范围 0-64：{raw}")
+                    continue
+                config["radius"] = parsed
+            else:
+                errors.append(f"未知效果字段：effects.{effect}.{token}")
+        if not bool(config.get("enabled")):
+            config["color"] = "#000000"
+        elif not _is_enabled_color(str(config.get("color") or "")):
+            config["enabled"] = False
+            config["color"] = "#000000"
+        target[effect] = config
+
+
+def _resolve_theme_color(value: Any, colors: dict[str, str], refs: dict[str, dict[str, str]] | None = None) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    if raw.startswith("{") and raw.endswith("}"):
+        raw = raw[1:-1].strip()
+    if raw.startswith("$"):
+        raw = raw[1:].strip()
+    if _is_hex_color(raw):
+        return _normalize_hex(raw)
+    token = COLOR_REFERENCES.get(raw) or raw
+    if "." in token:
+        namespace, name = token.split(".", 1)
+        namespace = namespace.strip()
+        name = name.strip()
+        if namespace in {"color", "colors"}:
+            token = name
+        elif refs and namespace in refs:
+            value = refs[namespace].get(name)
+            if isinstance(value, str) and value:
+                return value
+            return None
+    if token in colors:
+        return colors[token]
+    if refs:
+        for namespace in ("semantic", "palette"):
+            scoped = refs.get(namespace)
+            if isinstance(scoped, dict):
+                value = scoped.get(token)
+                if isinstance(value, str) and value:
+                    return value
+    return None
+
+
+def _is_enabled_color(value: str) -> bool:
+    color = str(value or "").strip()
+    return _is_hex_color(color) and _normalize_hex(color).lower() != "#000000"
+
+
+def _merge_theme_fonts(target: dict[str, str | int], raw_fonts: dict, errors: list[str]) -> None:
+    for key, value in raw_fonts.items():
+        token = str(key or "").strip()
+        if token not in DEFAULT_THEME_FONTS:
+            errors.append(f"未知字体 token：{token}")
+            continue
+        if token in {"family", "mono_family"}:
+            text = str(value or "").strip()
+            if not text:
+                errors.append(f"{token} 不能为空。")
+                continue
+            target[token] = text
+            continue
+        parsed = _parse_int(value)
+        if parsed is None:
+            errors.append(f"{token} 必须是整数：{value}")
+            continue
+        if token.startswith("size_"):
+            if not 7 <= parsed <= 32:
+                errors.append(f"{token} 超出允许范围 7-32：{parsed}")
+                continue
+        elif token.startswith("weight_"):
+            if not 100 <= parsed <= 1000:
+                errors.append(f"{token} 超出允许范围 100-1000：{parsed}")
+                continue
+        target[token] = parsed
+
+
+def _merge_theme_shape(target: dict[str, int], raw_shape: dict, errors: list[str]) -> None:
+    for key, value in raw_shape.items():
+        token = str(key or "").strip()
+        if token not in DEFAULT_THEME_SHAPE:
+            errors.append(f"未知形状 token：{token}")
+            continue
+        parsed = _parse_int(value)
+        if parsed is None:
+            errors.append(f"{token} 必须是整数：{value}")
+            continue
+        if token.endswith("_cut_corner_size"):
+            if not 0 <= parsed <= 48:
+                errors.append(f"{token} 超出允许范围 0-48：{parsed}")
+                continue
+        elif token.startswith("radius_"):
+            if not 0 <= parsed <= 36:
+                errors.append(f"{token} 超出允许范围 0-36：{parsed}")
+                continue
+        elif token.startswith("border_width"):
+            if not 0 <= parsed <= 6:
+                errors.append(f"{token} 超出允许范围 0-6：{parsed}")
+                continue
+        target[token] = parsed
+
+
+def _parse_int(value: Any) -> int | None:
+    try:
+        if isinstance(value, bool):
+            return None
+        return int(round(float(value)))
+    except Exception:
+        return None
+
+
+def _normalize_theme_ref(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("path") or value.get("ref") or value.get("id") or DEFAULT_THEME_ID).strip()
+    return str(value or DEFAULT_THEME_ID).strip()
+
+
+def _is_hex_color(value: str) -> bool:
+    return bool(_HEX_COLOR_RE.match(value or ""))
+
+
+def _normalize_hex(value: str) -> str:
+    value = value.strip()
+    if len(value) == 4:
+        return "#" + "".join(ch * 2 for ch in value[1:])
+    return value
+
+
+def _same_path(first: Path, second: Path) -> bool:
+    try:
+        return first.resolve() == second.resolve()
+    except Exception:
+        return str(first).lower() == str(second).lower()

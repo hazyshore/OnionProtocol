@@ -1,0 +1,425 @@
+{
+  "schema_version": 2,
+  "id": "death_stranding",
+  "name": "Death Stranding",
+  "description": "仿死亡搁浅配送终端：深色半透明面板、蓝色选中横条、浅青文字、灰绿标题条与红橙警示状态。",
+  "author": "Onion Protocol",
+  "version": "1.0",
+  "meta": {
+    "preview": "",
+    "tags": [
+      "dark",
+      "game-ui",
+      "terminal",
+      "holographic"
+    ]
+  },
+  "palette": {
+    "void": "#05080b",
+    "asphalt": "#0b1014",
+    "carbon": "#0f1a20",
+    "panel": "#15252d",
+    "panel2": "#20333b",
+    "field": "#0a1218",
+    "field2": "#1f668f",
+    "frost": "#dff7f8",
+    "frost2": "#b9dce1",
+    "muted": "#9eb8bf",
+    "dim": "#6b8289",
+    "line": "#53666c",
+    "line_soft": "#1b2b32",
+    "orange": "#d66a35",
+    "orange_hover": "#ee8750",
+    "orange_deep": "#9e331f",
+    "cyan": "#71d7ea",
+    "cyan_soft": "#c8fbff",
+    "blue": "#38a7d8",
+    "success": "#6fc8a0",
+    "warning": "#ff8a00",
+    "danger": "#b52b2a"
+  },
+  "semantic": {
+    "app_bg": "{palette.void}",
+    "body_bg": "{palette.asphalt}",
+    "page_bg": "{palette.asphalt}",
+    "panel_bg": "{palette.carbon}",
+    "queue_panel_bg": "{palette.carbon}",
+    "field": "{palette.field}",
+    "text": "{palette.frost}",
+    "text_strong": "{palette.frost}",
+    "text_secondary": "{palette.frost2}",
+    "text_muted": "{palette.muted}",
+    "text_dim": "{palette.dim}",
+    "text_value": "{palette.cyan}",
+    "path_text": "{palette.frost}",
+    "accent": "{palette.blue}",
+    "accent_hover": "{palette.cyan}",
+    "accent_soft": "{palette.cyan_soft}",
+    "accent_alt": "{palette.cyan}",
+    "danger": "{palette.danger}",
+    "border": "{palette.line}",
+    "border_hover": "{palette.cyan}",
+    "border_focus": "{palette.cyan}"
+  },
+  "colors": {
+    "window_border": "{palette.line}",
+    "sidebar_bg": "{palette.void}",
+    "sidebar_border": "{palette.line}",
+    "titlebar_bg": "{palette.asphalt}",
+    "titlebar_border": "{palette.line}",
+    "titlebar_text": "{palette.frost}",
+    "titlebar_subtitle": "{palette.cyan}",
+    "titlebar_muted": "{palette.muted}",
+    "titlebar_button": "{palette.frost2}",
+    "titlebar_button_border": "{palette.asphalt}",
+    "titlebar_button_hover_bg": "{palette.panel}",
+    "titlebar_button_hover_text": "{palette.cyan_soft}",
+    "titlebar_button_hover_border": "{palette.cyan}",
+    "titlebar_button_pressed_bg": "{palette.field2}",
+    "titlebar_button_pressed_text": "{palette.cyan_soft}",
+    "titlebar_button_pressed_border": "{palette.cyan}",
+    "titlebar_close_hover_bg": "{palette.danger}",
+    "titlebar_close_hover_text": "{palette.frost}",
+    "titlebar_close_hover_border": "{palette.danger}",
+    "titlebar_close_pressed_bg": "{palette.void}",
+    "titlebar_close_pressed_text": "{palette.orange}",
+    "titlebar_close_pressed_border": "{palette.danger}",
+    "titlebar_logo_bg": "{palette.void}",
+    "titlebar_logo_border": "{palette.orange}",
+    "page_title_text": "{palette.cyan_soft}",
+    "page_title_glow": "{palette.blue}",
+    "panel_border": "{palette.line}",
+    "panel_border_hover": "{palette.cyan}",
+    "field_bg": "{palette.field}",
+    "field_bg_alt": "{palette.panel}",
+    "field_hover_bg": "{palette.carbon}",
+    "field_focus_bg": "{palette.asphalt}",
+    "field_disabled_bg": "{palette.panel2}",
+    "field_border": "{palette.line}",
+    "field_border_hover": "{palette.cyan}",
+    "field_border_focus": "{palette.cyan}",
+    "selection_bg": "{palette.field2}",
+    "selection_text": "{palette.frost}",
+    "placeholder_text": "{palette.muted}",
+    "disabled_text": "{palette.dim}",
+    "queue_bg": "{palette.field}",
+    "queue_bg_deep": "{palette.panel}",
+    "queue_border": "{palette.line}",
+    "queue_border_deep": "{palette.line_soft}",
+    "queue_badge_bg": "{palette.void}",
+    "queue_badge_text": "{palette.orange}",
+    "queue_badge_border": "{palette.cyan}",
+    "button_bg": "{palette.field}",
+    "button_bg_hover": "{palette.field2}",
+    "button_bg_pressed": "{palette.blue}",
+    "button_text": "{palette.frost}",
+    "button_hover_text": "{palette.frost}",
+    "button_pressed_text": "{palette.frost}",
+    "button_border": "{palette.line}",
+    "button_border_hover": "{palette.cyan}",
+    "button_disabled_bg": "{palette.panel2}",
+    "button_disabled_text": "{palette.muted}",
+    "primary_button_text": "{palette.frost}",
+    "primary_button_bg_start": "{palette.field2}",
+    "primary_button_bg_end": "{palette.field2}",
+    "primary_button_hover_start": "{palette.blue}",
+    "primary_button_hover_end": "{palette.blue}",
+    "primary_button_pressed_start": "{palette.orange_deep}",
+    "primary_button_pressed_end": "{palette.orange_deep}",
+    "primary_button_border": "{palette.cyan}",
+    "primary_button_border_hover": "{palette.cyan}",
+    "primary_button_disabled_bg": "{palette.panel2}",
+    "primary_button_disabled_text": "{palette.muted}",
+    "primary_button_hint_text": "{palette.frost2}",
+    "primary_button_progress_start": "{palette.cyan}",
+    "primary_button_progress_mid": "{palette.cyan}",
+    "primary_button_progress_end": "{palette.blue}",
+    "progress_bg": "{palette.line_soft}",
+    "progress_fill": "{palette.blue}",
+    "progress_text": "{palette.frost}",
+    "checkbox_text": "{palette.frost}",
+    "checkbox_disabled_text": "{palette.muted}",
+    "checkbox_indicator_bg": "{palette.field}",
+    "checkbox_indicator_border": "{palette.line}",
+    "checkbox_indicator_hover_bg": "{palette.panel}",
+    "checkbox_indicator_hover_border": "{palette.cyan}",
+    "checkbox_checked_bg": "{palette.field2}",
+    "checkbox_checked_border": "{palette.cyan}",
+    "checkbox_checked_hover_bg": "{palette.blue}",
+    "checkbox_checked_hover_border": "{palette.cyan_soft}",
+    "combo_popup_bg": "{palette.carbon}",
+    "combo_popup_text": "{palette.frost}",
+    "combo_selected_bg": "{palette.field2}",
+    "combo_selected_text": "{palette.frost}",
+    "combo_open_bg": "{palette.field}",
+    "combo_open_text": "{palette.cyan_soft}",
+    "combo_open_border": "{palette.cyan}",
+    "combo_arrow_bg": "{palette.panel}",
+    "combo_arrow_hover_bg": "{palette.field2}",
+    "combo_arrow_open_bg": "{palette.field2}",
+    "combo_arrow_border": "{palette.line}",
+    "nav_bg_hover": "{palette.panel}",
+    "nav_bg_checked": "{palette.field2}",
+    "nav_bg_checked_hover": "{palette.blue}",
+    "nav_border_checked": "{palette.cyan}",
+    "nav_text_hover": "{palette.cyan_soft}",
+    "nav_text_checked": "{palette.frost}",
+    "nav_text_checked_hover": "{palette.frost}",
+    "nav_icon_hover": "{palette.cyan}",
+    "nav_icon_checked": "{palette.frost}",
+    "nav_glow_hover": "#000000",
+    "nav_glow_checked": "{palette.blue}",
+    "resource_browser_selected_bg": "{palette.field2}",
+    "resource_browser_selected_text": "{palette.frost}",
+    "resource_browser_selected_count": "{palette.cyan_soft}",
+    "resource_browser_selected_outline": "{palette.cyan}",
+    "text_soft": "{palette.frost2}",
+    "text_nav": "{palette.frost}",
+    "text_value_soft": "{palette.cyan_soft}",
+    "text_title": "{palette.frost}",
+    "report_text": "{palette.frost}",
+    "card_title_text": "{palette.frost}",
+    "card_body_text": "{palette.frost2}",
+    "card_title_glow": "#000000",
+    "card_body_glow": "#000000",
+    "form_label_text": "{palette.frost}",
+    "accent_soft_hover": "{palette.cyan_soft}",
+    "accent_alt_2": "{palette.blue}",
+    "success": "{palette.success}",
+    "success_text": "{palette.success}",
+    "warning": "{palette.warning}",
+    "danger": "{palette.danger}",
+    "dark_text": "{palette.void}",
+    "tab_pane_bg": "{palette.carbon}",
+    "tab_bg": "{palette.field}",
+    "tab_hover_bg": "{palette.panel}",
+    "tab_border": "{palette.line}",
+    "table_bg": "{palette.carbon}",
+    "table_bg_alt": "{palette.field}",
+    "table_text": "{palette.frost}",
+    "table_border": "{palette.line}",
+    "table_grid": "{palette.line_soft}",
+    "table_header_bg": "{palette.line}",
+    "table_header_text": "{palette.frost}",
+    "table_header_border": "{palette.line}",
+    "table_selection_bg": "{palette.field2}",
+    "table_selection_text": "{palette.cyan_soft}",
+    "table_corner_bg": "{palette.void}",
+    "dialog_bg": "{palette.carbon}",
+    "dialog_panel_bg": "{palette.field}",
+    "dialog_text": "{palette.frost}",
+    "dialog_text_muted": "{palette.muted}",
+    "dialog_border": "{palette.line}",
+    "scrollbar_bg": "{palette.asphalt}",
+    "scrollbar_handle": "{palette.line}"
+  },
+  "shape": {
+    "radius_xs": 0,
+    "radius_sm": 2,
+    "radius_md": 2,
+    "radius_lg": 4,
+    "radius_xl": 6,
+    "radius_pill": 6,
+    "border_width": 1,
+    "border_width_strong": 2,
+    "border_width_accent": 3,
+    "panel_cut_corner_size": 0,
+    "button_cut_corner_size": 0,
+    "field_cut_corner_size": 0
+  },
+  "effects": {
+    "card_title_glow": {
+      "enabled": true,
+      "color": "{palette.blue}",
+      "radius": 8
+    },
+    "card_body_glow": {
+      "enabled": false,
+      "color": "#000000",
+      "radius": 12
+    },
+    "page_title_glow": {
+      "enabled": true,
+      "color": "{palette.blue}",
+      "radius": 10
+    },
+    "nav_hover_glow": {
+      "enabled": false,
+      "color": "#000000",
+      "radius": 12
+    },
+    "nav_checked_glow": {
+      "enabled": true,
+      "color": "{palette.blue}",
+      "radius": 10
+    }
+  },
+  "components": {
+    "card": {
+      "style": "hard_edge",
+      "normal": {
+        "bg": "{palette.carbon}",
+        "queue_bg": "{palette.carbon}",
+        "border": "{palette.line}",
+        "title": "{palette.frost}",
+        "body": "{palette.frost2}"
+      },
+      "hover": {
+        "border": "{palette.cyan}"
+      },
+      "shape": {
+        "cut_corner_size": 0,
+        "radius": 2,
+        "border_width": 1
+      }
+    },
+    "button": {
+      "style": "hard_edge",
+      "normal": {
+        "bg": "{palette.field}",
+        "text": "{palette.frost}",
+        "border": "{palette.line}",
+        "left_border": "{palette.cyan}"
+      },
+      "hover": {
+        "bg": "{palette.field2}",
+        "text": "{palette.frost}",
+        "border": "{palette.cyan}",
+        "left_border": "{palette.cyan}"
+      },
+      "pressed": {
+        "bg": "{palette.blue}",
+        "text": "{palette.frost}",
+        "border": "{palette.cyan_soft}",
+        "left_border": "{palette.cyan}"
+      },
+      "disabled": {
+        "bg": "{palette.panel2}",
+        "text": "{palette.muted}",
+        "border": "{palette.line}",
+        "left_border": "{palette.line}"
+      },
+      "left_border_width": 3,
+      "font_weight": 800,
+      "padding_vertical": 6,
+      "padding_horizontal": 13,
+      "shape": {
+        "cut_corner_size": 0,
+        "radius": 2,
+        "border_width": 1
+      }
+    },
+    "primary_button": {
+      "style": "hard_edge",
+      "normal": {
+        "bg": "{palette.field2}",
+        "bg_end": "{palette.field2}",
+        "text": "{palette.frost}",
+        "border": "{palette.cyan}",
+        "left_border": "{palette.cyan}",
+        "right_border": "{palette.cyan}"
+      },
+      "hover": {
+        "bg": "{palette.blue}",
+        "bg_end": "{palette.blue}",
+        "text": "{palette.frost}",
+        "border": "{palette.cyan}",
+        "left_border": "{palette.cyan_soft}",
+        "right_border": "{palette.cyan}"
+      },
+      "pressed": {
+        "bg": "{palette.orange_deep}",
+        "bg_end": "{palette.orange_deep}",
+        "text": "{palette.frost}",
+        "border": "{palette.orange}"
+      },
+      "disabled": {
+        "bg": "{palette.panel2}",
+        "text": "{palette.muted}",
+        "border": "{palette.line}",
+        "left_border": "{palette.line}",
+        "right_border": "{palette.line}"
+      },
+      "left_border_width": 4,
+      "right_border_width": 4,
+      "font_weight": 900,
+      "padding_vertical": 7,
+      "padding_horizontal": 15,
+      "shape": {
+        "cut_corner_size": 0,
+        "radius": 2,
+        "border_width": 1
+      }
+    },
+    "input": {
+      "normal": {
+        "bg": "{palette.field}",
+        "bg_alt": "{palette.panel}",
+        "text": "{palette.frost}",
+        "border": "{palette.line}",
+        "placeholder": "{palette.muted}"
+      },
+      "hover": {
+        "bg": "{palette.carbon}",
+        "border": "{palette.cyan}"
+      },
+      "focus": {
+        "bg": "{palette.asphalt}",
+        "border": "{palette.cyan}"
+      },
+      "shape": {
+        "cut_corner_size": 0,
+        "radius": 2,
+        "border_width": 1
+      }
+    },
+    "sidebar": {
+      "normal": {
+        "bg": "{palette.void}",
+        "text": "{palette.frost}",
+        "border": "{palette.orange}"
+      },
+      "hover": {
+        "bg": "{palette.panel}",
+        "text": "{palette.cyan_soft}",
+        "icon": "{palette.cyan}"
+      },
+      "selected": {
+        "bg": "{palette.field2}",
+        "text": "{palette.frost}",
+        "border": "{palette.cyan}",
+        "icon": "{palette.frost}"
+      },
+      "selected_hover": {
+        "bg": "{palette.blue}",
+        "text": "{palette.frost}"
+      }
+    },
+    "window_controls": {
+      "normal": {
+        "text": "{palette.frost2}",
+        "border": "{palette.asphalt}"
+      },
+      "hover": {
+        "bg": "{palette.panel}",
+        "text": "{palette.cyan_soft}",
+        "border": "{palette.cyan}"
+      },
+      "pressed": {
+        "bg": "{palette.field2}",
+        "text": "{palette.cyan_soft}",
+        "border": "{palette.cyan}"
+      },
+      "close_hover": {
+        "bg": "{palette.danger}",
+        "text": "{palette.void}",
+        "border": "{palette.orange}"
+      },
+      "close_pressed": {
+        "bg": "{palette.void}",
+        "text": "{palette.orange}",
+        "border": "{palette.danger}"
+      }
+    }
+  }
+}

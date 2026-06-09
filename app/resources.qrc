@@ -20,6 +20,11 @@
     <file alias="icons/rightLeft.svg">../icons/rightLeft.svg</file>
     <file alias="icons/settings.svg">../icons/settings.svg</file>
     <file alias="icons/tag_x.svg">../icons/tag_x.svg</file>
+    <file alias="icons/theme/cyberpunk-checkbox.svg">../icons/theme/cyberpunk-checkbox.svg</file>
+    <file alias="icons/theme/cyberpunk-checkbox-hover.svg">../icons/theme/cyberpunk-checkbox-hover.svg</file>
+    <file alias="icons/theme/cyberpunk-checkbox-checked.svg">../icons/theme/cyberpunk-checkbox-checked.svg</file>
+    <file alias="icons/theme/cyberpunk-checkbox-checked-hover.svg">../icons/theme/cyberpunk-checkbox-checked-hover.svg</file>
+    <file alias="icons/theme/cyberpunk-checkbox-disabled.svg">../icons/theme/cyberpunk-checkbox-disabled.svg</file>
     <file alias="icons/unpack.svg">../icons/unpack.svg</file>
     <file alias="icons/X.svg">../icons/X.svg</file>
     <file alias="icons/zhankai.svg">../icons/zhankai.svg</file>

@@ -5,6 +5,34 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+
+def _add_vendor_path() -> None:
+    bases = [
+        Path(__file__).resolve().parent,
+        Path(sys.executable).resolve().parent,
+    ]
+    bundled_base = getattr(sys, "_MEIPASS", None)
+    if bundled_base:
+        bases.append(Path(bundled_base))
+
+    seen = set()
+    for base in bases:
+        try:
+            vendor = (base / "vendor").resolve()
+        except Exception:
+            continue
+        if vendor in seen:
+            continue
+        seen.add(vendor)
+        if vendor.is_dir():
+            vendor_text = str(vendor)
+            if vendor_text not in sys.path:
+                sys.path.insert(0, vendor_text)
+            return
+
+
+_add_vendor_path()
+
 from PySide6 import QtWidgets
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication

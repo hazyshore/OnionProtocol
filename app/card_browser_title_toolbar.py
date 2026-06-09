@@ -7,6 +7,7 @@ from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QSlider
 
 from ui.qt_lifecycle import qt_is_valid
+from ui.themes import default_theme, theme_color
 
 
 CARD_BROWSER_PAGE_INDEX = 2
@@ -20,6 +21,15 @@ _STATUS_STYLES = {
     "cache": "#a6e3a1",
     "warning": "#ffb86c",
     "error": "#ff5555",
+}
+_STATUS_THEME_TOKENS = {
+    "normal": "success_text",
+    "empty": "warning",
+    "scan": "warning",
+    "thumbnail": "accent",
+    "cache": "success_text",
+    "warning": "warning",
+    "error": "danger",
 }
 _ROLE_RANK = {
     "fallback": 0,
@@ -149,7 +159,9 @@ class CardBrowserTitleToolbarController:
         else:
             text, state = _DEFAULT_STATUS_TEXT, "normal"
         text = self._normalize_status_text(text, state)
-        color = _STATUS_STYLES.get(str(state or "normal"), _STATUS_STYLES["normal"])
+        theme = getattr(self.window, "current_theme", None) or default_theme()
+        token = _STATUS_THEME_TOKENS.get(str(state or "normal"), "success_text")
+        color = theme_color(theme, token)
         label.setText(text)
         label.setToolTip(text)
         label.setStyleSheet(

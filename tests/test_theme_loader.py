@@ -1,0 +1,626 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from ui.resource_browser_style import ResourceBrowserStyleMixin
+from ui.styles import get_stylesheet
+from ui.themes import (
+    DEFAULT_THEME_COLORS,
+    DEFAULT_THEME_FONTS,
+    DEFAULT_THEME_ID,
+    list_theme_options,
+    load_theme,
+    theme_effect_color,
+    theme_effect_radius,
+)
+
+
+class _ResourceBrowserStyleProbe(ResourceBrowserStyleMixin):
+    _embedded = False
+
+
+class ThemeLoaderTests(unittest.TestCase):
+    def test_missing_theme_falls_back_to_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            theme = load_theme(str(Path(tmp) / "missing.json"), tmp)
+        self.assertEqual(theme.ref, DEFAULT_THEME_ID)
+        self.assertTrue(theme.errors)
+        self.assertEqual(theme.colors["panel_bg"], DEFAULT_THEME_COLORS["panel_bg"])
+
+    def test_custom_theme_overrides_known_color_tokens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            theme_dir = Path(tmp) / "themes"
+            theme_dir.mkdir()
+            path = theme_dir / "custom.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Custom",
+                    "description": "A compact custom theme.",
+                    "colors": {
+                        "panel_bg": "#123456",
+                        "accent": "#abcdef",
+                    },
+                    "fonts": {
+                        "family": "Arial",
+                        "size_title": 17,
+                        "weight_title": 850,
+                    },
+                    "shape": {
+                        "radius_md": 10,
+                        "border_width": 2,
+                    },
+                    "effects": {
+                        "card_title_glow": {
+                            "enabled": True,
+                            "color": "#445566",
+                            "radius": 11,
+                        },
+                    },
+                    "components": {
+                        "card": {
+                            "background": "#654321",
+                            "cut_corner_size": 18,
+                        },
+                        "button": {
+                            "background": "#102030",
+                            "text": "#ddeeff",
+                        },
+                        "primary_button": {
+                            "background": "#0055ff",
+                            "text": "#ffffff",
+                        },
+                        "window_controls": {
+                            "hover_text": "#112233",
+                            "close_hover_background": "#aa0000",
+                        },
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+            options = list_theme_options(tmp)
+            custom_option = next(option for option in options if option.ref == str(path.resolve()))
+        self.assertEqual(theme.name, "Custom")
+        self.assertEqual(theme.description, "A compact custom theme.")
+        self.assertEqual(theme.colors["panel_bg"], "#654321")
+        self.assertEqual(theme.colors["accent"], "#abcdef")
+        self.assertEqual(theme.colors["button_bg"], "#102030")
+        self.assertEqual(theme.colors["button_text"], "#ddeeff")
+        self.assertEqual(theme.colors["primary_button_bg_start"], "#0055ff")
+        self.assertEqual(theme.colors["primary_button_text"], "#ffffff")
+        self.assertEqual(theme.colors["card_title_glow"], "#445566")
+        self.assertEqual(theme.colors["titlebar_button_hover_text"], "#112233")
+        self.assertEqual(theme.colors["titlebar_close_hover_bg"], "#aa0000")
+        self.assertEqual(theme.colors["text"], DEFAULT_THEME_COLORS["text"])
+        self.assertEqual(theme.fonts["family"], "Arial")
+        self.assertEqual(theme.fonts["size_title"], 17)
+        self.assertEqual(theme.fonts["weight_title"], 850)
+        self.assertEqual(theme.shape["radius_md"], 10)
+        self.assertEqual(theme.shape["border_width"], 2)
+        self.assertEqual(theme.shape["panel_cut_corner_size"], 18)
+        self.assertEqual(theme_effect_color(theme, "card_title_glow"), "#445566")
+        self.assertEqual(theme_effect_radius(theme, "card_title_glow"), 11)
+        self.assertEqual(custom_option.description, "A compact custom theme.")
+
+    def test_schema2_palette_semantic_and_component_states(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            theme_dir = Path(tmp) / "themes"
+            theme_dir.mkdir()
+            path = theme_dir / "schema2.json"
+            path.write_text(
+                json.dumps({
+                    "schema_version": 2,
+                    "id": "schema2_theme",
+                    "meta": {
+                        "name": "Schema Two",
+                        "description": "Uses palette, semantic colors, and component states.",
+                    },
+                    "palette": {
+                        "surface": "#101820",
+                        "hover": "#203040",
+                        "pressed": "#304050",
+                        "text": "#ddeeff",
+                        "accent": "#44aaff",
+                        "border": "#556677",
+                    },
+                    "semantic": {
+                        "panel_bg": "{palette.surface}",
+                        "text": "{palette.text}",
+                        "accent": "{palette.accent}",
+                    },
+                    "colors": {
+                        "button_border": "{palette.border}",
+                    },
+                    "effects": {
+                        "page_title_glow": {
+                            "enabled": True,
+                            "color": "{semantic.accent}",
+                            "radius": 10,
+                        },
+                    },
+                    "components": {
+                        "button": {
+                            "style": "cyberpunk_hard_edge",
+                            "normal": {
+                                "bg": "{semantic.panel_bg}",
+                                "text": "{semantic.text}",
+                                "border": "{colors.button_border}",
+                            },
+                            "hover": {
+                                "bg": "{palette.hover}",
+                                "text": "{semantic.accent}",
+                                "border": "{semantic.accent}",
+                            },
+                            "pressed": {
+                                "bg": "{palette.pressed}",
+                                "text": "#ffffff",
+                            },
+                            "shape": {
+                                "radius": 0,
+                                "border_width": 2,
+                            },
+                        },
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+            options = list_theme_options(tmp)
+            option = next(option for option in options if option.ref == str(path.resolve()))
+        self.assertFalse(theme.errors)
+        self.assertEqual(theme.schema_version, 2)
+        self.assertEqual(theme.name, "Schema Two")
+        self.assertEqual(theme.description, "Uses palette, semantic colors, and component states.")
+        self.assertEqual(option.description, "Uses palette, semantic colors, and component states.")
+        self.assertEqual(theme.colors["panel_bg"], "#101820")
+        self.assertEqual(theme.colors["text"], "#ddeeff")
+        self.assertEqual(theme.colors["accent"], "#44aaff")
+        self.assertEqual(theme.colors["button_bg"], "#101820")
+        self.assertEqual(theme.colors["button_text"], "#ddeeff")
+        self.assertEqual(theme.colors["button_border"], "#556677")
+        self.assertEqual(theme.colors["button_bg_hover"], "#203040")
+        self.assertEqual(theme.colors["button_hover_text"], "#44aaff")
+        self.assertEqual(theme.colors["button_border_hover"], "#44aaff")
+        self.assertEqual(theme.colors["button_bg_pressed"], "#304050")
+        self.assertEqual(theme.colors["button_pressed_text"], "#ffffff")
+        self.assertEqual(theme.shape["radius_md"], 0)
+        self.assertEqual(theme.shape["border_width"], 2)
+        self.assertEqual(theme.components["button"]["background"], "{semantic.panel_bg}")
+        self.assertEqual(theme.components["button"]["hover_text"], "{semantic.accent}")
+        self.assertEqual(theme_effect_color(theme, "page_title_glow"), "#44aaff")
+        self.assertEqual(theme_effect_radius(theme, "page_title_glow"), 10)
+
+    def test_stylesheet_uses_theme_colors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "custom.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Custom",
+                    "colors": {
+                        "panel_bg": "#123456",
+                        "field_hover_bg": "#ddeeff",
+                        "checkbox_checked_bg": "#2244ff",
+                        "primary_button_bg_start": "#0055ff",
+                        "table_header_bg": "#ccddee",
+                        "combo_open_bg": "#eef6ff",
+                        "combo_arrow_open_bg": "#dbeafe",
+                        "text_value": "#abcdef",
+                        "queue_bg": "#334455",
+                    },
+                    "fonts": {
+                        "family": "Arial",
+                        "size_title": 17,
+                        "weight_title": 850,
+                    },
+                    "shape": {
+                        "radius_md": 10,
+                        "border_width": 2,
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+            stylesheet = get_stylesheet(theme)
+        self.assertIn("#123456", stylesheet)
+        self.assertIn("#ddeeff", stylesheet)
+        self.assertIn("#2244ff", stylesheet)
+        self.assertIn("#0055ff", stylesheet)
+        self.assertIn("#ccddee", stylesheet)
+        self.assertIn("#eef6ff", stylesheet)
+        self.assertIn("#dbeafe", stylesheet)
+        self.assertIn("#abcdef", stylesheet)
+        self.assertIn("#334455", stylesheet)
+        self.assertIn("font-family: 'Arial'", stylesheet)
+        self.assertIn("font-size: 14px", stylesheet)
+        self.assertIn("font-weight: 850", stylesheet)
+        self.assertIn("border-radius: 10px", stylesheet)
+
+    def test_invalid_font_and_shape_values_report_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "broken.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Broken",
+                    "fonts": {
+                        "size_title": 99,
+                        "weight_title": "heavy",
+                    },
+                    "shape": {
+                        "radius_md": -1,
+                        "border_width": 99,
+                        "panel_cut_corner_size": -4,
+                    },
+                    "effects": {
+                        "card_title_glow": {
+                            "enabled": "yes",
+                            "color": "not-a-color",
+                            "radius": 99,
+                        },
+                    },
+                    "components": {
+                        "card": {
+                            "background": "missing.token",
+                            "cut_corner_size": 99,
+                        },
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+        self.assertTrue(theme.errors)
+        self.assertEqual(theme.fonts["size_title"], 15)
+        self.assertEqual(theme.fonts["weight_title"], 900)
+        self.assertEqual(theme.shape["radius_md"], 8)
+        self.assertEqual(theme.shape["border_width"], 1)
+        self.assertEqual(theme.shape["panel_cut_corner_size"], 0)
+        self.assertEqual(theme_effect_color(theme, "card_title_glow"), "#000000")
+
+    def test_bundled_cyberpunk_theme_loads_without_font_overrides(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(root / "themes" / "cyberpunk_2077.json", root)
+        self.assertEqual(theme.theme_id, "cyberpunk_2077")
+        self.assertEqual(theme.schema_version, 2)
+        self.assertEqual(theme.name, "CyberPunk 2077")
+        self.assertEqual(theme.description, "夜之城没有活着的传奇")
+        self.assertIn("cut-corner", theme.meta["tags"])
+        self.assertFalse(theme.errors)
+        self.assertEqual(theme.colors["accent"], "#fcee0a")
+        self.assertEqual(theme.colors["accent_alt"], "#00f0ff")
+        self.assertEqual(theme.colors["app_bg"], "#05070d")
+        self.assertEqual(theme.colors["body_bg"], "#04070d")
+        self.assertEqual(theme.colors["panel_bg"], "#0d1320")
+        self.assertEqual(theme.colors["queue_panel_bg"], "#060a12")
+        self.assertEqual(theme.colors["queue_badge_bg"], "#171500")
+        self.assertEqual(theme.colors["queue_badge_text"], "#fcee0a")
+        self.assertEqual(theme.colors["queue_badge_border"], "#00f0ff")
+        self.assertEqual(theme.colors["page_title_text"], "#ff5a4f")
+        self.assertEqual(theme.colors["page_title_glow"], "#8c2020")
+        self.assertEqual(theme.colors["card_title_text"], "#ff5a4f")
+        self.assertEqual(theme.colors["card_body_text"], "#00f0ff")
+        self.assertEqual(theme.colors["report_text"], "#00f0ff")
+        self.assertEqual(theme.colors["card_title_glow"], "#8c2020")
+        self.assertEqual(theme.colors["card_body_glow"], "#000000")
+        self.assertEqual(theme.colors["form_label_text"], "#00f0ff")
+        self.assertEqual(theme.colors["button_text"], "#00f0ff")
+        self.assertEqual(theme.colors["primary_button_text"], "#05070d")
+        self.assertEqual(theme.colors["checkbox_text"], "#00f0ff")
+        self.assertEqual(theme.colors["checkbox_checked_bg"], "#00f0ff")
+        self.assertEqual(theme.colors["checkbox_indicator_hover_border"], "#fcee0a")
+        self.assertEqual(theme.colors["combo_selected_bg"], "#101827")
+        self.assertEqual(theme.colors["combo_selected_text"], "#fcee0a")
+        self.assertEqual(theme.colors["nav_text_hover"], "#00f0ff")
+        self.assertEqual(theme.colors["nav_text_checked"], "#fcee0a")
+        self.assertEqual(theme.colors["nav_icon_hover"], "#00f0ff")
+        self.assertEqual(theme.colors["nav_icon_checked"], "#fcee0a")
+        self.assertEqual(theme.colors["nav_glow_hover"], "#00f0ff")
+        self.assertEqual(theme.colors["nav_glow_checked"], "#fcee0a")
+        self.assertEqual(theme.fonts, DEFAULT_THEME_FONTS)
+        self.assertEqual(theme.shape["panel_cut_corner_size"], 22)
+        self.assertEqual(theme.shape["button_cut_corner_size"], 0)
+        self.assertEqual(theme.shape["field_cut_corner_size"], 0)
+        self.assertEqual(theme.components["card"]["style"], "hard_edge")
+        self.assertEqual(theme.components["card"]["cut_corner_size"], 22)
+        self.assertEqual(theme.components["button"]["style"], "cyberpunk_hard_edge")
+        self.assertEqual(theme.components["button"]["background"], "#101827")
+        self.assertEqual(theme.components["button"]["left_border"], "#00f0ff")
+        self.assertEqual(theme.components["button"]["cut_corner_size"], 0)
+        self.assertEqual(theme.components["primary_button"]["style"], "cyberpunk_hard_edge")
+        self.assertEqual(theme.components["primary_button"]["left_border_width"], 4)
+        self.assertEqual(theme.components["primary_button"]["right_border"], "#ff003c")
+        self.assertEqual(theme.components["input"]["cut_corner_size"], 0)
+        self.assertEqual(theme.components["window_controls"]["hover_text"], "#00f0ff")
+        self.assertEqual(theme.components["window_controls"]["hover_border"], "#00f0ff")
+        self.assertEqual(theme.components["window_controls"]["close_hover_background"], "#ff003c")
+        self.assertEqual(theme.components["window_controls"]["close_hover_border"], "#fcee0a")
+        self.assertEqual(theme_effect_color(theme, "card_title_glow"), "#8c2020")
+        self.assertEqual(theme_effect_radius(theme, "card_title_glow"), 9)
+
+        stylesheet = get_stylesheet(theme, 1.0)
+        log_rule_index = stylesheet.rfind("QWidget#LogPage QTextEdit#LogConsole")
+        self.assertNotEqual(log_rule_index, -1)
+        self.assertIn("QTextEdit#LogText", stylesheet[log_rule_index:stylesheet.find("}", log_rule_index)])
+        self.assertIn("color: #00f0ff;", stylesheet[log_rule_index:stylesheet.find("}", log_rule_index)])
+        self.assertIn("image: url(:/icons/theme/cyberpunk-checkbox.svg);", stylesheet)
+        self.assertIn("image: url(:/icons/theme/cyberpunk-checkbox-checked.svg);", stylesheet)
+        self.assertIn("QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton", stylesheet)
+        self.assertIn("QStackedWidget#ContentStack QPushButton,\n            QDialog QPushButton,\n            QMessageBox QPushButton {\n                background-color: #101827;", stylesheet)
+        self.assertIn("border-left: 3px solid #00f0ff;", stylesheet)
+        self.assertIn("QStackedWidget#ContentStack QPushButton#PrimaryActionButton,\n            QDialog QPushButton#PrimaryActionButton,\n            QMessageBox QPushButton#PrimaryActionButton {\n                background: #fcee0a;", stylesheet)
+        self.assertIn("border-left: 4px solid #00f0ff;", stylesheet)
+        self.assertIn("border-right: 4px solid #ff003c;", stylesheet)
+        self.assertIn("QTabWidget#KoiShareTabs QTabBar::tab:hover {\n                color: #00f0ff;", stylesheet)
+        self.assertIn("QTabWidget#KoiShareTabs QTabBar::tab:selected {\n                color: #fcee0a;", stylesheet)
+        self.assertIn("QPushButton#TitleBarButton:hover {\n                background-color: #101827;\n                color: #00f0ff;\n                border-color: #00f0ff;", stylesheet)
+        self.assertIn("QPushButton#TitleBarButton:pressed {\n                background-color: #171500;\n                color: #fcee0a;\n                border-color: #fcee0a;", stylesheet)
+        self.assertIn("QPushButton#TitleBarCloseButton:hover {\n                background-color: #ff003c;\n                color: #05070d;", stylesheet)
+        self.assertIn("QPushButton#TitleBarCloseButton:pressed {\n                background-color: #7a0818;\n                color: #fcee0a;\n                border-color: #ff003c;", stylesheet)
+        self.assertIn("QComboBox QAbstractItemView::item:hover {\n                background-color: #101827;\n                color: #00f0ff;", stylesheet)
+        self.assertIn("QComboBox QAbstractItemView::item:selected {\n                background-color: #101827;\n                color: #fcee0a;", stylesheet)
+        badge_rule_index = stylesheet.rfind("QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge")
+        self.assertNotEqual(badge_rule_index, -1)
+        badge_rule = stylesheet[badge_rule_index:stylesheet.find("}", badge_rule_index)]
+        self.assertIn("background-color: #171500;", badge_rule)
+        self.assertIn("color: #fcee0a;", badge_rule)
+        self.assertIn("border: 2px solid #00f0ff;", badge_rule)
+        selected_rule_index = stylesheet.rfind("QComboBox QAbstractItemView::item:selected")
+        self.assertNotEqual(selected_rule_index, -1)
+        selected_rule = stylesheet[selected_rule_index:stylesheet.find("}", selected_rule_index)]
+        self.assertIn("border: none;", selected_rule)
+        self.assertIn("outline: 0px;", selected_rule)
+        self.assertIn('QLineEdit[cutCornerField="true"]', stylesheet)
+        self.assertIn("border-radius: 0px;", stylesheet)
+
+    def test_bundled_persona5_theme_loads_schema2_state_groups(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(root / "themes" / "persona5.json", root)
+        self.assertEqual(theme.theme_id, "persona5")
+        self.assertEqual(theme.schema_version, 2)
+        self.assertEqual(theme.name, "Persona 5")
+        self.assertFalse(theme.errors)
+        self.assertEqual(theme.colors["accent"], "#e60012")
+        self.assertEqual(theme.colors["accent_alt"], "#00e5f0")
+        self.assertEqual(theme.colors["button_bg"], "#050505")
+        self.assertEqual(theme.colors["button_text"], "#f7f7f2")
+        self.assertEqual(theme.colors["button_bg_hover"], "#f7f7f2")
+        self.assertEqual(theme.colors["button_hover_text"], "#050505")
+        self.assertEqual(theme.colors["primary_button_text"], "#ffffff")
+        self.assertEqual(theme.colors["path_text"], "#f7f7f2")
+        self.assertEqual(theme.colors["combo_arrow_bg"], "#050505")
+        self.assertEqual(theme.colors["combo_arrow_border"], "#e60012")
+        self.assertEqual(theme.colors["combo_arrow_open_bg"], "#8f0008")
+        self.assertEqual(theme.colors["queue_badge_bg"], "#f7f7f2")
+        self.assertEqual(theme.colors["queue_badge_text"], "#050505")
+        self.assertEqual(theme.colors["queue_badge_border"], "#e60012")
+        self.assertEqual(theme.shape["panel_cut_corner_size"], 0)
+        self.assertEqual(theme.shape["button_cut_corner_size"], 0)
+        self.assertEqual(theme.shape["field_cut_corner_size"], 0)
+        self.assertEqual(theme.components["button"]["style"], "hard_edge")
+        self.assertEqual(theme.components["primary_button"]["hover_text"], "#050505")
+        self.assertEqual(theme.components["primary_button"]["pressed_text"], "#ffffff")
+
+        stylesheet = get_stylesheet(theme, 1.0)
+        self.assertIn("QStackedWidget#ContentStack QPushButton", stylesheet)
+        self.assertIn("border-left: 4px solid #e60012;", stylesheet)
+        self.assertIn("border-right: 5px solid #00e5f0;", stylesheet)
+        self.assertIn("background: #f7f7f2;", stylesheet)
+        path_rule_index = stylesheet.rfind("QWidget#SettingsPage QLineEdit#PathLineEdit")
+        self.assertNotEqual(path_rule_index, -1)
+        path_rule = stylesheet[path_rule_index:stylesheet.find("}", path_rule_index)]
+        self.assertIn("color: #f7f7f2;", path_rule)
+        badge_rule_index = stylesheet.rfind("QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge")
+        self.assertNotEqual(badge_rule_index, -1)
+        badge_rule = stylesheet[badge_rule_index:stylesheet.find("}", badge_rule_index)]
+        self.assertIn("background-color: #f7f7f2;", badge_rule)
+        self.assertIn("color: #050505;", badge_rule)
+        self.assertIn("border: 2px solid #e60012;", badge_rule)
+        combo_rule_index = stylesheet.rfind("QComboBox QAbstractItemView::item:hover")
+        self.assertNotEqual(combo_rule_index, -1)
+        combo_rule = stylesheet[combo_rule_index:stylesheet.find("}", combo_rule_index)]
+        self.assertIn("background-color: #e60012;", combo_rule)
+        self.assertIn("border: none;", combo_rule)
+        self.assertIn("outline: 0px;", combo_rule)
+        self.assertIn("QWidget#KoiEditorPage QComboBox QAbstractItemView", stylesheet)
+        self.assertIn("QListView#ComboPopupView::item:focus", stylesheet)
+        combo_arrow_rule_index = stylesheet.rfind("QComboBox::drop-down,")
+        self.assertNotEqual(combo_arrow_rule_index, -1)
+        combo_arrow_rule = stylesheet[combo_arrow_rule_index:stylesheet.find("}", combo_arrow_rule_index)]
+        self.assertIn("background-color: #050505;", combo_arrow_rule)
+        self.assertIn("border-top-right-radius: 0px;", combo_arrow_rule)
+
+    def test_bundled_nier_automata_theme_loads_schema2_terminal_palette(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(root / "themes" / "nier_automata.json", root)
+        self.assertEqual(theme.theme_id, "nier_automata")
+        self.assertEqual(theme.schema_version, 2)
+        self.assertEqual(theme.name, "NieR Automata")
+        self.assertFalse(theme.errors)
+        self.assertIn("terminal", theme.meta["tags"])
+        self.assertEqual(theme.colors["app_bg"], "#d3ccb8")
+        self.assertEqual(theme.colors["body_bg"], "#c6bea8")
+        self.assertEqual(theme.colors["panel_bg"], "#ded8c8")
+        self.assertEqual(theme.colors["text"], "#2f2a22")
+        self.assertEqual(theme.colors["text_value"], "#2f2a22")
+        self.assertEqual(theme.colors["path_text"], "#2f2a22")
+        self.assertEqual(theme.colors["selection_bg"], "#2f2a22")
+        self.assertEqual(theme.colors["selection_text"], "#ded8c8")
+        self.assertEqual(theme.colors["combo_selected_bg"], "#2f2a22")
+        self.assertEqual(theme.colors["combo_selected_text"], "#ded8c8")
+        self.assertEqual(theme.colors["resource_browser_selected_bg"], "#b8af98")
+        self.assertEqual(theme.colors["resource_browser_selected_text"], "#2f2a22")
+        self.assertEqual(theme.colors["resource_browser_selected_count"], "#575043")
+        self.assertEqual(theme.colors["resource_browser_selected_outline"], "#5f584b")
+        self.assertEqual(theme.colors["queue_badge_bg"], "#2f2a22")
+        self.assertEqual(theme.colors["queue_badge_text"], "#ded8c8")
+        self.assertEqual(theme.colors["primary_button_bg_start"], "#2f2a22")
+        self.assertEqual(theme.colors["primary_button_bg_end"], "#2f2a22")
+        self.assertEqual(theme.shape["radius_md"], 2)
+        self.assertEqual(theme.shape["panel_cut_corner_size"], 0)
+        self.assertEqual(theme.shape["button_cut_corner_size"], 0)
+        self.assertEqual(theme.shape["field_cut_corner_size"], 0)
+        self.assertEqual(theme.components["card"]["style"], "terminal_panel")
+        self.assertEqual(theme.components["button"]["style"], "terminal_flat")
+        self.assertEqual(theme.components["primary_button"]["style"], "terminal_flat")
+
+        stylesheet = get_stylesheet(theme, 1.0)
+        self.assertIn("QWidget#RootWidget", stylesheet)
+        self.assertIn("background-color: #ded8c8;", stylesheet)
+        path_rule_index = stylesheet.rfind("QWidget#SettingsPage QLineEdit#PathLineEdit")
+        self.assertNotEqual(path_rule_index, -1)
+        path_rule = stylesheet[path_rule_index:stylesheet.find("}", path_rule_index)]
+        self.assertIn("color: #2f2a22;", path_rule)
+        badge_rule_index = stylesheet.rfind("QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge")
+        self.assertNotEqual(badge_rule_index, -1)
+        badge_rule = stylesheet[badge_rule_index:stylesheet.find("}", badge_rule_index)]
+        self.assertIn("background-color: #2f2a22;", badge_rule)
+        self.assertIn("color: #ded8c8;", badge_rule)
+        self.assertIn("border: 2px solid #8b7a58;", badge_rule)
+        combo_rule_index = stylesheet.rfind("QComboBox QAbstractItemView::item:hover")
+        self.assertNotEqual(combo_rule_index, -1)
+        combo_rule = stylesheet[combo_rule_index:stylesheet.find("}", combo_rule_index)]
+        self.assertIn("background-color: #2f2a22;", combo_rule)
+        self.assertIn("color: #ded8c8;", combo_rule)
+        resource_browser_stylesheet = _ResourceBrowserStyleProbe()._theme_override_stylesheet(theme, "#d3ccb8")
+        tag_selected_index = resource_browser_stylesheet.rfind('QPushButton#ResourceBrowserTagPickerRow[selected="true"]')
+        self.assertNotEqual(tag_selected_index, -1)
+        tag_selected_rule = resource_browser_stylesheet[
+            tag_selected_index:resource_browser_stylesheet.find("}", tag_selected_index)
+        ]
+        self.assertIn("background-color: #b8af98;", tag_selected_rule)
+        self.assertIn("color: #2f2a22;", tag_selected_rule)
+        thumb_selected_index = resource_browser_stylesheet.rfind('QLabel#ResourceBrowserThumb[selected="true"]')
+        self.assertNotEqual(thumb_selected_index, -1)
+        thumb_selected_rule = resource_browser_stylesheet[
+            thumb_selected_index:resource_browser_stylesheet.find("}", thumb_selected_index)
+        ]
+        self.assertIn("background-color: #b8af98;", thumb_selected_rule)
+        self.assertIn("border: 2px solid #5f584b;", thumb_selected_rule)
+
+    def test_bundled_death_stranding_theme_loads_bridges_terminal_palette(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(root / "themes" / "death_stranding.json", root)
+        self.assertEqual(theme.theme_id, "death_stranding")
+        self.assertEqual(theme.schema_version, 2)
+        self.assertEqual(theme.name, "Death Stranding")
+        self.assertFalse(theme.errors)
+        self.assertIn("holographic", theme.meta["tags"])
+        self.assertEqual(theme.colors["app_bg"], "#05080b")
+        self.assertEqual(theme.colors["body_bg"], "#0b1014")
+        self.assertEqual(theme.colors["panel_bg"], "#0f1a20")
+        self.assertEqual(theme.colors["text"], "#dff7f8")
+        self.assertEqual(theme.colors["accent"], "#38a7d8")
+        self.assertEqual(theme.colors["accent_alt"], "#71d7ea")
+        self.assertEqual(theme.colors["sidebar_bg"], "#05080b")
+        self.assertEqual(theme.colors["nav_bg_checked"], "#1f668f")
+        self.assertEqual(theme.colors["nav_text_checked"], "#dff7f8")
+        self.assertEqual(theme.colors["queue_badge_bg"], "#05080b")
+        self.assertEqual(theme.colors["queue_badge_text"], "#d66a35")
+        self.assertEqual(theme.colors["queue_badge_border"], "#71d7ea")
+        self.assertEqual(theme.colors["combo_selected_bg"], "#1f668f")
+        self.assertEqual(theme.colors["combo_selected_text"], "#dff7f8")
+        self.assertEqual(theme.colors["resource_browser_selected_bg"], "#1f668f")
+        self.assertEqual(theme.colors["resource_browser_selected_text"], "#dff7f8")
+        self.assertEqual(theme.colors["resource_browser_selected_count"], "#c8fbff")
+        self.assertEqual(theme.colors["resource_browser_selected_outline"], "#71d7ea")
+        self.assertEqual(theme.shape["radius_md"], 2)
+        self.assertEqual(theme.shape["panel_cut_corner_size"], 0)
+        self.assertEqual(theme.shape["button_cut_corner_size"], 0)
+        self.assertEqual(theme.shape["field_cut_corner_size"], 0)
+        self.assertEqual(theme.components["card"]["style"], "hard_edge")
+        self.assertEqual(theme.components["button"]["style"], "hard_edge")
+        self.assertEqual(theme.components["button"]["left_border"], "#71d7ea")
+        self.assertEqual(theme.components["primary_button"]["right_border"], "#71d7ea")
+        self.assertEqual(theme.colors["titlebar_close_hover_bg"], "#b52b2a")
+        self.assertEqual(theme.colors["page_title_text"], "#c8fbff")
+        self.assertEqual(theme_effect_color(theme, "page_title_glow"), "#38a7d8")
+        self.assertEqual(theme_effect_radius(theme, "page_title_glow"), 10)
+        self.assertEqual(theme_effect_color(theme, "nav_checked_glow"), "#38a7d8")
+        self.assertEqual(theme_effect_radius(theme, "nav_checked_glow"), 10)
+
+        stylesheet = get_stylesheet(theme, 1.0)
+        self.assertIn("QStackedWidget#ContentStack QPushButton", stylesheet)
+        self.assertIn("border-left: 3px solid #71d7ea;", stylesheet)
+        self.assertIn("QStackedWidget#ContentStack QPushButton#PrimaryActionButton", stylesheet)
+        self.assertIn("background: #1f668f;", stylesheet)
+        self.assertIn("border-right: 4px solid #71d7ea;", stylesheet)
+        badge_rule_index = stylesheet.rfind("QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge")
+        self.assertNotEqual(badge_rule_index, -1)
+        badge_rule = stylesheet[badge_rule_index:stylesheet.find("}", badge_rule_index)]
+        self.assertIn("background-color: #05080b;", badge_rule)
+        self.assertIn("color: #d66a35;", badge_rule)
+        self.assertIn("border: 2px solid #71d7ea;", badge_rule)
+
+        resource_browser_stylesheet = _ResourceBrowserStyleProbe()._theme_override_stylesheet(theme, "#05080b")
+        tag_selected_index = resource_browser_stylesheet.rfind('QPushButton#ResourceBrowserTagPickerRow[selected="true"]')
+        self.assertNotEqual(tag_selected_index, -1)
+        tag_selected_rule = resource_browser_stylesheet[
+            tag_selected_index:resource_browser_stylesheet.find("}", tag_selected_index)
+        ]
+        self.assertIn("background-color: #1f668f;", tag_selected_rule)
+        self.assertIn("color: #dff7f8;", tag_selected_rule)
+
+    def test_bundled_color_series_themes_load_schema2(self):
+        root = Path(__file__).resolve().parents[1]
+        expected = {
+            "amber_dark": ("Amber Dark", "#f59e0b"),
+            "amber_light": ("Amber Light", "#d97706"),
+            "blue_dark": ("Blue Dark", "#3b82f6"),
+            "green_dark": ("Green Dark", "#22c55e"),
+            "green_light": ("Green Light", "#16a34a"),
+            "pink_dark": ("Pink Dark", "#ec4899"),
+            "pink_light": ("Pink Light", "#db2777"),
+            "purple_dark": ("Purple Dark", "#8b5cf6"),
+            "purple_light": ("Purple Light", "#7c3aed"),
+            "slate_light": ("Slate Light", "#475569"),
+            "teal_dark": ("Teal Dark", "#14b8a6"),
+            "teal_light": ("Teal Light", "#0d9488"),
+        }
+        for theme_id, (name, accent) in expected.items():
+            with self.subTest(theme_id=theme_id):
+                theme = load_theme(root / "themes" / f"{theme_id}.json", root)
+                self.assertEqual(theme.theme_id, theme_id)
+                self.assertEqual(theme.schema_version, 2)
+                self.assertEqual(theme.name, name)
+                self.assertFalse(theme.errors)
+                self.assertIn("color-series", theme.meta["tags"])
+                self.assertEqual(theme.colors["accent"], accent)
+                self.assertEqual(theme.shape["panel_cut_corner_size"], 0)
+                self.assertEqual(theme.shape["button_cut_corner_size"], 0)
+                self.assertEqual(theme.shape["field_cut_corner_size"], 0)
+
+    def test_bundled_dark_color_series_use_tinted_backgrounds(self):
+        root = Path(__file__).resolve().parents[1]
+        expected_backgrounds = {
+            "amber_dark": ("#0b0602", "#160d04"),
+            "blue_dark": ("#04070d", "#0a101c"),
+            "green_dark": ("#030804", "#07120c"),
+            "pink_dark": ("#090407", "#130910"),
+            "purple_dark": ("#08050d", "#100a1a"),
+            "teal_dark": ("#020807", "#061312"),
+        }
+        for theme_id, (app_bg, panel_bg) in expected_backgrounds.items():
+            with self.subTest(theme_id=theme_id):
+                theme = load_theme(root / "themes" / f"{theme_id}.json", root)
+                self.assertEqual(theme.colors["app_bg"], app_bg)
+                self.assertEqual(theme.colors["panel_bg"], panel_bg)
+
+    def test_bundled_dark_color_series_use_brighter_text(self):
+        root = Path(__file__).resolve().parents[1]
+        for theme_id in ("amber_dark", "blue_dark", "green_dark", "pink_dark", "purple_dark", "teal_dark"):
+            with self.subTest(theme_id=theme_id):
+                theme = load_theme(root / "themes" / f"{theme_id}.json", root)
+                self.assertEqual(theme.colors["text"], "#ffffff")
+                self.assertEqual(theme.colors["text_soft"], "#eef4ff")
+                self.assertEqual(theme.colors["text_dim"], "#b8c4d6")
+                self.assertEqual(theme.colors["button_text"], "#ffffff")
+                self.assertEqual(theme.colors["text_nav"], "#f5f9ff")
+
+    def test_bundled_dark_theme_keeps_default_checkbox_indicator(self):
+        theme = load_theme(DEFAULT_THEME_ID, Path(__file__).resolve().parents[1])
+        stylesheet = get_stylesheet(theme, 1.0)
+        self.assertNotIn("cyberpunk-checkbox.svg", stylesheet)
+        self.assertNotIn("QStackedWidget#ContentStack QPushButton", stylesheet)
+
+
+if __name__ == "__main__":
+    unittest.main()

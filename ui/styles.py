@@ -1,5 +1,386 @@
-VALUE_TEXT_COLOR = "#B4D2FF"
+from ui.themes import (
+    DEFAULT_THEME_COLORS,
+    LoadedTheme,
+    apply_theme_to_stylesheet,
+    default_theme,
+    theme_color,
+    theme_font,
+    theme_shape,
+)
+
+
+VALUE_TEXT_COLOR = DEFAULT_THEME_COLORS["text_value"]
 CARD_TITLE_COLOR = "#D9B9FF"
+REPORT_TEXT_FONT_SIZE = 14
+
+
+def _is_cyberpunk_theme(theme: LoadedTheme | dict[str, str] | None) -> bool:
+    name = getattr(theme, "name", "") if theme is not None else ""
+    return str(name).strip().casefold() == "cyberpunk 2077"
+
+
+def _component_config(theme: LoadedTheme | dict[str, str] | None, name: str) -> dict:
+    if isinstance(theme, LoadedTheme) and isinstance(theme.components, dict):
+        config = theme.components.get(name)
+        if isinstance(config, dict):
+            return config
+    return {}
+
+
+def _component_value(theme: LoadedTheme | dict[str, str] | None, component: str, key: str, fallback):
+    config = _component_config(theme, component)
+    value = config.get(key)
+    return fallback if value is None or value == "" else value
+
+
+def _component_color(theme: LoadedTheme | dict[str, str] | None, component: str, key: str, fallback: str) -> str:
+    value = _component_value(theme, component, key, fallback)
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("#"):
+            return text
+        color_map = theme.colors if isinstance(theme, LoadedTheme) else theme
+        if (isinstance(color_map, dict) and text in color_map) or text in DEFAULT_THEME_COLORS:
+            resolved = theme_color(theme, text)
+            return resolved
+    return str(fallback)
+
+
+def _component_int(theme: LoadedTheme | dict[str, str] | None, component: str, key: str, fallback: int) -> int:
+    value = _component_value(theme, component, key, fallback)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return int(fallback)
+
+
+def _cyberpunk_checkbox_stylesheet(theme: LoadedTheme | dict[str, str] | None) -> str:
+    if not _is_cyberpunk_theme(theme):
+        return ""
+    selectors = """
+            QCheckBox::indicator,
+            QWidget#UnpackToolPane QCheckBox::indicator,
+            QWidget#PackToolPane QCheckBox::indicator,
+            QTabWidget#KoiShareTabs QCheckBox::indicator,
+            QCheckBox#MissingModPersonCheck::indicator
+    """
+    hover_selectors = """
+            QCheckBox::indicator:hover,
+            QWidget#UnpackToolPane QCheckBox::indicator:hover,
+            QWidget#PackToolPane QCheckBox::indicator:hover,
+            QTabWidget#KoiShareTabs QCheckBox::indicator:hover,
+            QCheckBox#MissingModPersonCheck::indicator:hover
+    """
+    checked_selectors = """
+            QCheckBox::indicator:checked,
+            QWidget#UnpackToolPane QCheckBox::indicator:checked,
+            QWidget#PackToolPane QCheckBox::indicator:checked,
+            QTabWidget#KoiShareTabs QCheckBox::indicator:checked,
+            QCheckBox#MissingModPersonCheck::indicator:checked
+    """
+    checked_hover_selectors = """
+            QCheckBox::indicator:checked:hover,
+            QWidget#UnpackToolPane QCheckBox::indicator:checked:hover,
+            QWidget#PackToolPane QCheckBox::indicator:checked:hover,
+            QTabWidget#KoiShareTabs QCheckBox::indicator:checked:hover,
+            QCheckBox#MissingModPersonCheck::indicator:checked:hover
+    """
+    disabled_selectors = """
+            QCheckBox::indicator:disabled,
+            QWidget#UnpackToolPane QCheckBox::indicator:disabled,
+            QWidget#PackToolPane QCheckBox::indicator:disabled,
+            QTabWidget#KoiShareTabs QCheckBox::indicator:disabled,
+            QCheckBox#MissingModPersonCheck::indicator:disabled
+    """
+    return f"""
+            QCheckBox,
+            QWidget#UnpackToolPane QCheckBox,
+            QWidget#PackToolPane QCheckBox,
+            QTabWidget#KoiShareTabs QCheckBox {{
+                spacing: 8px;
+            }}
+            {selectors} {{
+                width: 24px;
+                height: 24px;
+                border: none;
+                border-radius: 0px;
+                background: transparent;
+                image: url(:/icons/theme/cyberpunk-checkbox.svg);
+            }}
+            {hover_selectors} {{
+                border: none;
+                background: transparent;
+                image: url(:/icons/theme/cyberpunk-checkbox-hover.svg);
+            }}
+            {checked_selectors} {{
+                border: none;
+                background: transparent;
+                image: url(:/icons/theme/cyberpunk-checkbox-checked.svg);
+            }}
+            {checked_hover_selectors} {{
+                border: none;
+                background: transparent;
+                image: url(:/icons/theme/cyberpunk-checkbox-checked-hover.svg);
+            }}
+            {disabled_selectors} {{
+                border: none;
+                background: transparent;
+                image: url(:/icons/theme/cyberpunk-checkbox-disabled.svg);
+            }}
+        """
+
+
+def _cyberpunk_share_controls_stylesheet(theme: LoadedTheme | dict[str, str] | None) -> str:
+    if not _is_cyberpunk_theme(theme):
+        return ""
+    return """
+            QTabWidget#KoiShareTabs QTabBar {
+                border-bottom: 1px solid #1a2336;
+            }
+            QTabWidget#KoiShareTabs QTabBar::tab {
+                color: #dbefff;
+                background: transparent;
+                border: none;
+                border-bottom: 3px solid transparent;
+                border-radius: 0px;
+                padding: 7px 26px 9px 26px;
+                margin: 0px 12px 0px 0px;
+            }
+            QTabWidget#KoiShareTabs QTabBar::tab:hover {
+                color: #00f0ff;
+                border-bottom-color: #00f0ff;
+            }
+            QTabWidget#KoiShareTabs QTabBar::tab:selected {
+                color: #fcee0a;
+                border-bottom-color: #fcee0a;
+            }
+            QTabWidget#KoiShareTabs QPushButton {
+                background-color: #101827;
+                color: #00f0ff;
+                border: 1px solid #31415f;
+                border-left: 3px solid #00f0ff;
+                border-radius: 0px;
+                padding: 6px 13px;
+            }
+            QTabWidget#KoiShareTabs QPushButton:hover {
+                background-color: #171b0c;
+                color: #fcee0a;
+                border-color: #fcee0a;
+                border-left-color: #fcee0a;
+            }
+            QTabWidget#KoiShareTabs QPushButton:pressed {
+                background-color: #05070d;
+                color: #ff5a4f;
+                border-color: #ff5a4f;
+                border-left-color: #ff5a4f;
+            }
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton {
+                background: #fcee0a;
+                color: #05070d;
+                border: 1px solid #fcee0a;
+                border-left: 4px solid #00f0ff;
+                border-right: 4px solid #ff003c;
+                border-radius: 0px;
+                font-weight: 900;
+            }
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton:hover {
+                background: #fff75a;
+                color: #05070d;
+                border-color: #00f0ff;
+                border-left-color: #00f0ff;
+                border-right-color: #ff003c;
+            }
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton:pressed {
+                background: #c8bd00;
+                color: #05070d;
+                border-color: #ff003c;
+            }
+        """
+
+
+def _cyberpunk_button_stylesheet(theme: LoadedTheme | dict[str, str] | None) -> str:
+    button_style = str(_component_value(theme, "button", "style", "")).strip()
+    primary_style = str(_component_value(theme, "primary_button", "style", button_style)).strip()
+    if "hard_edge" not in {button_style, primary_style} and not _is_cyberpunk_theme(theme):
+        return ""
+    button_radius = _component_int(theme, "button", "radius", theme_shape(theme, "radius_md"))
+    button_border_width = _component_int(theme, "button", "border_width", theme_shape(theme, "border_width"))
+    button_left_width = _component_int(theme, "button", "left_border_width", 0)
+    button_padding_v = _component_int(theme, "button", "padding_vertical", 6)
+    button_padding_h = _component_int(theme, "button", "padding_horizontal", 13)
+    button_weight = _component_int(theme, "button", "font_weight", int(theme_font(theme, "weight_semibold")))
+
+    primary_radius = _component_int(theme, "primary_button", "radius", button_radius)
+    primary_border_width = _component_int(theme, "primary_button", "border_width", button_border_width)
+    primary_left_width = _component_int(theme, "primary_button", "left_border_width", 0)
+    primary_right_width = _component_int(theme, "primary_button", "right_border_width", 0)
+    primary_padding_v = _component_int(theme, "primary_button", "padding_vertical", button_padding_v)
+    primary_padding_h = _component_int(theme, "primary_button", "padding_horizontal", button_padding_h)
+    primary_weight = _component_int(theme, "primary_button", "font_weight", int(theme_font(theme, "weight_title")))
+
+    button_bg = _component_color(theme, "button", "background", theme_color(theme, "button_bg"))
+    button_text = _component_color(theme, "button", "text", theme_color(theme, "button_text"))
+    button_border = _component_color(theme, "button", "border", theme_color(theme, "button_border"))
+    button_left = _component_color(theme, "button", "left_border", button_border)
+    button_hover_bg = _component_color(theme, "button", "hover_background", theme_color(theme, "button_bg_hover"))
+    button_hover_text = _component_color(theme, "button", "hover_text", theme_color(theme, "button_hover_text"))
+    button_hover_border = _component_color(theme, "button", "hover_border", theme_color(theme, "button_border_hover"))
+    button_hover_left = _component_color(theme, "button", "hover_left_border", button_hover_border)
+    button_pressed_bg = _component_color(theme, "button", "pressed_background", theme_color(theme, "button_bg_pressed"))
+    button_pressed_text = _component_color(theme, "button", "pressed_text", theme_color(theme, "button_pressed_text"))
+    button_pressed_border = _component_color(theme, "button", "pressed_border", theme_color(theme, "field_border_focus"))
+    button_pressed_left = _component_color(theme, "button", "pressed_left_border", button_pressed_border)
+    button_disabled_bg = _component_color(theme, "button", "disabled_background", theme_color(theme, "button_disabled_bg"))
+    button_disabled_text = _component_color(theme, "button", "disabled_text", theme_color(theme, "button_disabled_text"))
+    button_disabled_border = _component_color(theme, "button", "disabled_border", theme_color(theme, "panel_border"))
+    button_disabled_left = _component_color(theme, "button", "disabled_left_border", button_disabled_border)
+
+    primary_bg = _component_color(theme, "primary_button", "background", theme_color(theme, "primary_button_bg_start"))
+    primary_text = _component_color(theme, "primary_button", "text", theme_color(theme, "primary_button_text"))
+    primary_border = _component_color(theme, "primary_button", "border", theme_color(theme, "primary_button_border"))
+    primary_left = _component_color(theme, "primary_button", "left_border", primary_border)
+    primary_right = _component_color(theme, "primary_button", "right_border", primary_border)
+    primary_hover_bg = _component_color(theme, "primary_button", "hover_background", theme_color(theme, "primary_button_hover_start"))
+    primary_hover_text = _component_color(theme, "primary_button", "hover_text", primary_text)
+    primary_hover_border = _component_color(theme, "primary_button", "hover_border", theme_color(theme, "primary_button_border_hover"))
+    primary_hover_left = _component_color(theme, "primary_button", "hover_left_border", primary_hover_border)
+    primary_hover_right = _component_color(theme, "primary_button", "hover_right_border", primary_right)
+    primary_pressed_bg = _component_color(theme, "primary_button", "pressed_background", theme_color(theme, "primary_button_pressed_start"))
+    primary_pressed_text = _component_color(theme, "primary_button", "pressed_text", primary_text)
+    primary_pressed_border = _component_color(theme, "primary_button", "pressed_border", theme_color(theme, "primary_button_border_hover"))
+    primary_disabled_bg = _component_color(theme, "primary_button", "disabled_background", theme_color(theme, "primary_button_disabled_bg"))
+    primary_disabled_text = _component_color(theme, "primary_button", "disabled_text", theme_color(theme, "primary_button_disabled_text"))
+    primary_disabled_border = _component_color(theme, "primary_button", "disabled_border", theme_color(theme, "panel_border"))
+    primary_disabled_left = _component_color(theme, "primary_button", "disabled_left_border", primary_disabled_border)
+    primary_disabled_right = _component_color(theme, "primary_button", "disabled_right_border", primary_disabled_border)
+
+    return f"""
+            QStackedWidget#ContentStack QPushButton,
+            QDialog QPushButton,
+            QMessageBox QPushButton {{
+                background-color: {button_bg};
+                color: {button_text};
+                border: {button_border_width}px solid {button_border};
+                border-left: {button_left_width}px solid {button_left};
+                border-radius: {button_radius}px;
+                padding: {button_padding_v}px {button_padding_h}px;
+                font-weight: {button_weight};
+            }}
+            QStackedWidget#ContentStack QPushButton:hover,
+            QDialog QPushButton:hover,
+            QMessageBox QPushButton:hover {{
+                background-color: {button_hover_bg};
+                color: {button_hover_text};
+                border-color: {button_hover_border};
+                border-left-color: {button_hover_left};
+            }}
+            QStackedWidget#ContentStack QPushButton:pressed,
+            QDialog QPushButton:pressed,
+            QMessageBox QPushButton:pressed {{
+                background-color: {button_pressed_bg};
+                color: {button_pressed_text};
+                border-color: {button_pressed_border};
+                border-left-color: {button_pressed_left};
+            }}
+            QStackedWidget#ContentStack QPushButton:disabled,
+            QDialog QPushButton:disabled,
+            QMessageBox QPushButton:disabled {{
+                background-color: {button_disabled_bg};
+                color: {button_disabled_text};
+                border-color: {button_disabled_border};
+                border-left-color: {button_disabled_left};
+            }}
+            QStackedWidget#ContentStack QPushButton#PrimaryActionButton,
+            QDialog QPushButton#PrimaryActionButton,
+            QMessageBox QPushButton#PrimaryActionButton {{
+                background: {primary_bg};
+                color: {primary_text};
+                border: {primary_border_width}px solid {primary_border};
+                border-left: {primary_left_width}px solid {primary_left};
+                border-right: {primary_right_width}px solid {primary_right};
+                border-radius: {primary_radius}px;
+                padding: {primary_padding_v}px {primary_padding_h}px;
+                font-weight: {primary_weight};
+            }}
+            QStackedWidget#ContentStack QPushButton#PrimaryActionButton:hover,
+            QDialog QPushButton#PrimaryActionButton:hover,
+            QMessageBox QPushButton#PrimaryActionButton:hover {{
+                background: {primary_hover_bg};
+                color: {primary_hover_text};
+                border-color: {primary_hover_border};
+                border-left-color: {primary_hover_left};
+                border-right-color: {primary_hover_right};
+            }}
+            QStackedWidget#ContentStack QPushButton#PrimaryActionButton:pressed,
+            QDialog QPushButton#PrimaryActionButton:pressed,
+            QMessageBox QPushButton#PrimaryActionButton:pressed {{
+                background: {primary_pressed_bg};
+                color: {primary_pressed_text};
+                border-color: {primary_pressed_border};
+            }}
+            QStackedWidget#ContentStack QPushButton#PrimaryActionButton:disabled,
+            QDialog QPushButton#PrimaryActionButton:disabled,
+            QMessageBox QPushButton#PrimaryActionButton:disabled {{
+                background: {primary_disabled_bg};
+                color: {primary_disabled_text};
+                border-color: {primary_disabled_border};
+                border-left-color: {primary_disabled_left};
+                border-right-color: {primary_disabled_right};
+            }}
+        """
+
+
+def _cyberpunk_combo_stylesheet(theme: LoadedTheme | dict[str, str] | None) -> str:
+    if not _is_cyberpunk_theme(theme):
+        return ""
+    selected_bg = theme_color(theme, "combo_selected_bg")
+    selected_text = theme_color(theme, "combo_selected_text")
+    hover_bg = theme_color(theme, "field_hover_bg")
+    hover_text = theme_color(theme, "accent_soft")
+    return f"""
+            QComboBox QAbstractItemView::item:hover,
+            QListView#ComboPopupView::item:hover,
+            QDialog QComboBox QAbstractItemView::item:hover,
+            QProgressDialog QComboBox QAbstractItemView::item:hover,
+            QWidget#KoiScenePage QComboBox QAbstractItemView::item:hover,
+            QWidget#KoiZipmodPage QComboBox QAbstractItemView::item:hover,
+            QWidget#KoiEditorPage QComboBox QAbstractItemView::item:hover,
+            QWidget#SettingsPage QComboBox QAbstractItemView::item:hover,
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item:hover {{
+                background-color: {hover_bg};
+                color: {hover_text};
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
+            }}
+            QComboBox QAbstractItemView::item:selected,
+            QListView#ComboPopupView::item:selected,
+            QDialog QComboBox QAbstractItemView::item:selected,
+            QProgressDialog QComboBox QAbstractItemView::item:selected,
+            QWidget#KoiScenePage QComboBox QAbstractItemView::item:selected,
+            QWidget#KoiZipmodPage QComboBox QAbstractItemView::item:selected,
+            QWidget#KoiEditorPage QComboBox QAbstractItemView::item:selected,
+            QWidget#SettingsPage QComboBox QAbstractItemView::item:selected,
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item:selected {{
+                background-color: {selected_bg};
+                color: {selected_text};
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
+            }}
+        """
+
+
+def _cyberpunk_about_page_stylesheet(theme: LoadedTheme | dict[str, str] | None) -> str:
+    if not _is_cyberpunk_theme(theme):
+        return ""
+    return f"""
+            QWidget#AboutPage QLabel#ToolDetailLabel[aboutToolDetail="true"],
+            QWidget#AboutPage QLabel#SettingsText[aboutInfoText="true"],
+            QWidget#AboutPage QLabel#SettingsText[aboutCreditRole="true"] {{
+                color: {theme_color(theme, "report_text")};
+            }}
+        """
 
 
 def _base_dark_stylesheet():
@@ -281,7 +662,7 @@ def _base_dark_stylesheet():
                 color: #ffffff;
             }
             QFrame#AppBody {
-                background-color: #1e1f29;
+                background-color: #181818;
                 border-bottom-left-radius: 16px;
                 border-bottom-right-radius: 16px;
             }
@@ -545,12 +926,12 @@ def _base_dark_stylesheet():
                 padding-bottom: 1px;
             }
             QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge {
-                color: #B4D2FF;
+                color: #ffffff;
                 background-color: #303448;
-                border: 1px solid #3b4260;
-                border-radius: 8px;
-                padding: 2px 8px;
-                font-size: 10px;
+                border: 1px solid #6272a4;
+                border-radius: 6px;
+                padding: 3px 10px;
+                font-size: 11px;
                 font-weight: 800;
             }
             QGroupBox#KoiSharePanel QLabel#ToolHintLabel,
@@ -667,12 +1048,17 @@ def _base_dark_stylesheet():
             QWidget#SettingsPage QComboBox QAbstractItemView::item {
                 min-height: 24px;
                 padding: 5px 9px;
-                border-radius: 4px;
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
             }
             QWidget#SettingsPage QComboBox QAbstractItemView::item:hover,
             QWidget#SettingsPage QComboBox QAbstractItemView::item:selected {
                 background-color: #343044;
                 color: #ffffff;
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
             }
             QWidget#SettingsPage QPushButton {
                 background-color: #3a3e52;
@@ -868,7 +1254,9 @@ def _base_dark_stylesheet():
             QWidget#KoiZipmodPage QComboBox QAbstractItemView::item {
                 min-height: 24px;
                 padding: 5px 9px;
-                border-radius: 4px;
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
             }
             QWidget#KoiScenePage QComboBox QAbstractItemView::item:hover,
             QWidget#KoiScenePage QComboBox QAbstractItemView::item:selected,
@@ -876,6 +1264,9 @@ def _base_dark_stylesheet():
             QWidget#KoiZipmodPage QComboBox QAbstractItemView::item:selected {
                 background-color: #343044;
                 color: #ffffff;
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
             }
             QWidget#KoiScenePage QPushButton,
             QWidget#KoiZipmodPage QPushButton {
@@ -958,6 +1349,12 @@ def _base_dark_stylesheet():
             QWidget#KoiEditorPage QLineEdit,
             QWidget#KoiEditorPage QComboBox,
             QWidget#KoiEditorPage QSpinBox,
+            QWidget#KoiScenePage QLineEdit,
+            QWidget#KoiScenePage QComboBox,
+            QWidget#KoiScenePage QSpinBox,
+            QWidget#KoiZipmodPage QLineEdit,
+            QWidget#KoiZipmodPage QComboBox,
+            QWidget#KoiZipmodPage QSpinBox,
             QWidget#UnpackToolPane QLineEdit,
             QWidget#UnpackToolPane QComboBox,
             QWidget#UnpackToolPane QSpinBox,
@@ -975,6 +1372,12 @@ def _base_dark_stylesheet():
             QWidget#KoiEditorPage QLineEdit:hover,
             QWidget#KoiEditorPage QComboBox:hover,
             QWidget#KoiEditorPage QSpinBox:hover,
+            QWidget#KoiScenePage QLineEdit:hover,
+            QWidget#KoiScenePage QComboBox:hover,
+            QWidget#KoiScenePage QSpinBox:hover,
+            QWidget#KoiZipmodPage QLineEdit:hover,
+            QWidget#KoiZipmodPage QComboBox:hover,
+            QWidget#KoiZipmodPage QSpinBox:hover,
             QWidget#UnpackToolPane QLineEdit:hover,
             QWidget#UnpackToolPane QComboBox:hover,
             QWidget#UnpackToolPane QSpinBox:hover,
@@ -987,6 +1390,12 @@ def _base_dark_stylesheet():
             QWidget#KoiEditorPage QLineEdit:focus,
             QWidget#KoiEditorPage QComboBox:focus,
             QWidget#KoiEditorPage QSpinBox:focus,
+            QWidget#KoiScenePage QLineEdit:focus,
+            QWidget#KoiScenePage QComboBox:focus,
+            QWidget#KoiScenePage QSpinBox:focus,
+            QWidget#KoiZipmodPage QLineEdit:focus,
+            QWidget#KoiZipmodPage QComboBox:focus,
+            QWidget#KoiZipmodPage QSpinBox:focus,
             QWidget#UnpackToolPane QLineEdit:focus,
             QWidget#UnpackToolPane QComboBox:focus,
             QWidget#UnpackToolPane QSpinBox:focus,
@@ -1745,12 +2154,17 @@ def _base_dark_stylesheet():
             QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item {
                 min-height: 24px;
                 padding: 5px 9px;
-                border-radius: 4px;
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
             }
             QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item:hover,
             QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item:selected {
                 background-color: #343044;
                 color: #ffffff;
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
             }
 
             QTabWidget#KoiShareTabs QPushButton {
@@ -1867,5 +2281,1040 @@ def _scale_dark_stylesheet(stylesheet: str, ui_scale: float = 1.0, text_factor: 
     return "\n".join(scale_line(line) for line in stylesheet.splitlines())
 
 
+def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None) -> str:
+    return f"""
+            QFrame#WindowShell {{
+                background-color: {theme_color(theme, "app_bg")};
+                border-color: {theme_color(theme, "window_border")};
+            }}
+            QFrame#AppBody {{
+                background-color: {theme_color(theme, "body_bg")};
+            }}
+            QFrame#RightPanel,
+            QFrame#ContentFrame,
+            QStackedWidget#ContentStack {{
+                background-color: {theme_color(theme, "page_bg")};
+            }}
+            QScrollArea#KoiModelScrollArea,
+            QScrollArea#KoiModelScrollArea > QWidget,
+            QWidget#KoiModelScrollContent {{
+                background-color: {theme_color(theme, "page_bg")};
+            }}
+            QFrame#TopBar,
+            QFrame#TitleBrandBox,
+            QFrame#TitleMainArea {{
+                background-color: {theme_color(theme, "titlebar_bg")};
+            }}
+            QFrame#TopBar {{
+                border-bottom-color: {theme_color(theme, "titlebar_border")};
+            }}
+            QFrame#TitleLogoFrame {{
+                background-color: {theme_color(theme, "titlebar_logo_bg")};
+                border-color: {theme_color(theme, "titlebar_logo_border")};
+            }}
+            QLabel#TitleIcon,
+            QLabel#BrandSubtitleLabel {{
+                color: {theme_color(theme, "titlebar_subtitle")};
+            }}
+            QLabel#BrandTitleLabel,
+            QLabel#WindowTitleLabel,
+            QPushButton#CardBrowserTitleIconButton,
+            QLabel#CardBrowserTitleText,
+            QLabel#CardBrowserTitleLibrary {{
+                color: {theme_color(theme, "titlebar_text")};
+            }}
+            QLabel#TitlePageTitleLabel {{
+                color: {theme_color(theme, "page_title_text")};
+            }}
+            QLabel#TitlePageSubtitleLabel {{
+                color: {theme_color(theme, "titlebar_muted")};
+            }}
+            QFrame#TitlePageAccent {{
+                background-color: {theme_color(theme, "accent")};
+            }}
+            QPushButton#TitleBarButton,
+            QPushButton#TitleBarCloseButton {{
+                color: {theme_color(theme, "titlebar_button")};
+                border: 1px solid {theme_color(theme, "titlebar_button_border")};
+            }}
+            QPushButton#CardBrowserTitleIconButton {{
+                color: {theme_color(theme, "titlebar_button")};
+            }}
+            QPushButton#CardBrowserTitleIconButton:hover {{
+                background-color: {theme_color(theme, "titlebar_button_hover_bg")};
+                color: {theme_color(theme, "text_strong")};
+            }}
+            QLabel#CardBrowserTitleText,
+            QLabel#CardBrowserTitleLibrary {{
+                color: {theme_color(theme, "text_title")};
+            }}
+            QFrame#CardBrowserTitleSeparator {{
+                background-color: {theme_color(theme, "panel_border")};
+            }}
+            QPushButton#CardBrowserTitleUserDataButton {{
+                background-color: {theme_color(theme, "button_bg")};
+                color: {theme_color(theme, "button_text")};
+                border: 1px solid {theme_color(theme, "button_border")};
+            }}
+            QPushButton#CardBrowserTitleUserDataButton:hover {{
+                background-color: {theme_color(theme, "button_bg_hover")};
+                color: {theme_color(theme, "button_hover_text")};
+                border-color: {theme_color(theme, "button_border_hover")};
+            }}
+            QFrame#CardBrowserTitleThumbControl {{
+                background-color: transparent;
+                border: none;
+            }}
+            QPushButton#CardBrowserTitleThumbButton {{
+                color: {theme_color(theme, "text_dim")};
+                background-color: transparent;
+            }}
+            QPushButton#CardBrowserTitleThumbButton:hover {{
+                color: {theme_color(theme, "accent")};
+                background-color: {theme_color(theme, "titlebar_button_hover_bg")};
+            }}
+            QSlider#CardBrowserTitleThumbSlider::groove:horizontal,
+            QSlider#CardBrowserTitleThumbSlider::add-page:horizontal {{
+                background: rgba(71, 85, 105, 42);
+                height: 3px;
+                border-radius: 1px;
+            }}
+            QSlider#CardBrowserTitleThumbSlider::sub-page:horizontal {{
+                background: rgba(71, 85, 105, 42);
+                height: 3px;
+                border-radius: 1px;
+            }}
+            QSlider#CardBrowserTitleThumbSlider::handle:horizontal {{
+                background: rgba(71, 85, 105, 210);
+                border: 1px solid {theme_color(theme, "panel_bg")};
+                width: 14px;
+                height: 14px;
+                margin: -6px 0px;
+                border-radius: 7px;
+            }}
+            QLineEdit#CardBrowserTitleSearch {{
+                background-color: {theme_color(theme, "field_bg")};
+                color: {theme_color(theme, "text_value")};
+                border: 1px solid {theme_color(theme, "field_border")};
+                selection-background-color: {theme_color(theme, "selection_bg")};
+                selection-color: {theme_color(theme, "selection_text")};
+            }}
+            QLineEdit#CardBrowserTitleSearch:hover {{
+                background-color: {theme_color(theme, "field_hover_bg")};
+                border-color: {theme_color(theme, "field_border_hover")};
+            }}
+            QLineEdit#CardBrowserTitleSearch:focus {{
+                background-color: {theme_color(theme, "field_focus_bg")};
+                border-color: {theme_color(theme, "field_border_focus")};
+            }}
+            QPushButton#TitleBarButton:hover {{
+                background-color: {theme_color(theme, "titlebar_button_hover_bg")};
+                color: {theme_color(theme, "titlebar_button_hover_text")};
+                border-color: {theme_color(theme, "titlebar_button_hover_border")};
+            }}
+            QPushButton#TitleBarButton:pressed {{
+                background-color: {theme_color(theme, "titlebar_button_pressed_bg")};
+                color: {theme_color(theme, "titlebar_button_pressed_text")};
+                border-color: {theme_color(theme, "titlebar_button_pressed_border")};
+            }}
+            QPushButton#TitleBarCloseButton:hover {{
+                background-color: {theme_color(theme, "titlebar_close_hover_bg")};
+                color: {theme_color(theme, "titlebar_close_hover_text")};
+                border-color: {theme_color(theme, "titlebar_close_hover_border")};
+            }}
+            QPushButton#TitleBarCloseButton:pressed {{
+                background-color: {theme_color(theme, "titlebar_close_pressed_bg")};
+                color: {theme_color(theme, "titlebar_close_pressed_text")};
+                border-color: {theme_color(theme, "titlebar_close_pressed_border")};
+            }}
+            QDialog,
+            QMessageBox,
+            QProgressDialog,
+            QFileDialog,
+            QInputDialog {{
+                background-color: {theme_color(theme, "dialog_bg")};
+                color: {theme_color(theme, "dialog_text")};
+                font-family: '{theme_font(theme, "family")}';
+                font-size: {theme_font(theme, "size_base")}px;
+            }}
+            QDialog QWidget,
+            QMessageBox QWidget,
+            QProgressDialog QWidget,
+            QFileDialog QWidget,
+            QInputDialog QWidget {{
+                background-color: {theme_color(theme, "dialog_bg")};
+                color: {theme_color(theme, "dialog_text")};
+            }}
+            QDialog QLabel,
+            QMessageBox QLabel,
+            QProgressDialog QLabel,
+            QFileDialog QLabel,
+            QInputDialog QLabel {{
+                background: transparent;
+                color: {theme_color(theme, "dialog_text")};
+            }}
+            QProgressDialog QProgressBar,
+            QDialog QProgressBar {{
+                background-color: {theme_color(theme, "progress_bg")};
+                border: 1px solid {theme_color(theme, "dialog_border")};
+                border-radius: {theme_shape(theme, "radius_md")}px;
+                color: {theme_color(theme, "progress_text")};
+                text-align: center;
+                min-height: 14px;
+            }}
+            QProgressDialog QProgressBar::chunk,
+            QDialog QProgressBar::chunk {{
+                background-color: {theme_color(theme, "progress_fill")};
+                border-radius: {theme_shape(theme, "radius_sm")}px;
+            }}
+            QGroupBox#KoiSharePanel {{
+                background-color: {theme_color(theme, "panel_bg")};
+                border-color: {theme_color(theme, "panel_border")};
+            }}
+            QGroupBox#KoiShareQueuePanel {{
+                background-color: {theme_color(theme, "queue_panel_bg")};
+                border-color: {theme_color(theme, "panel_border")};
+            }}
+            QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge {{
+                color: {theme_color(theme, "queue_badge_text")};
+                background-color: {theme_color(theme, "queue_badge_bg")};
+                border: 2px solid {theme_color(theme, "queue_badge_border")};
+                border-radius: {theme_shape(theme, "radius_sm")}px;
+                padding: 3px 12px;
+                font-size: 11px;
+                font-weight: 900;
+            }}
+            QGroupBox#KoiSharePanel[cutCornerPanel="true"],
+            QGroupBox#KoiShareQueuePanel[cutCornerPanel="true"] {{
+                background-color: transparent;
+                border: none;
+                border-radius: 0px;
+            }}
+            QGroupBox#KoiSharePanel:hover,
+            QGroupBox#KoiShareQueuePanel:hover {{
+                border-color: {theme_color(theme, "panel_border_hover")};
+            }}
+            QListWidget#TaskQueue {{
+                background-color: {theme_color(theme, "queue_bg")};
+                border-color: {theme_color(theme, "queue_border")};
+            }}
+            QLineEdit#PathLineEdit[readOnly="true"],
+            QComboBox#PathComboBox {{
+                background-color: {theme_color(theme, "field_bg_alt")};
+            }}
+            QProgressBar#TaskProgressBar {{
+                background-color: {theme_color(theme, "progress_bg")};
+                border-color: {theme_color(theme, "field_border")};
+                color: {theme_color(theme, "progress_text")};
+            }}
+            QProgressBar#TaskProgressBar::chunk {{
+                background-color: {theme_color(theme, "progress_fill")};
+            }}
+            QWidget#LogPage QTextEdit#LogConsole,
+            QWidget#KoiScenePage QTextEdit,
+            QWidget#KoiZipmodPage QTextEdit,
+            QWidget#KoiEditorPage QTextEdit,
+            QWidget#UnpackToolPane QTextEdit,
+            QWidget#PackToolPane QTextEdit,
+            QTabWidget#KoiShareTabs QTextEdit,
+            QTextEdit#LogText,
+            QTextEdit#LogConsole {{
+                background-color: {theme_color(theme, "queue_bg")};
+                border-color: {theme_color(theme, "queue_border")};
+                color: {theme_color(theme, "report_text")};
+                font-size: {REPORT_TEXT_FONT_SIZE}px;
+                selection-background-color: {theme_color(theme, "selection_bg")};
+                selection-color: {theme_color(theme, "selection_text")};
+                placeholder-text-color: {theme_color(theme, "placeholder_text")};
+            }}
+            QTextEdit,
+            QListWidget,
+            QLineEdit,
+            QComboBox,
+            QSpinBox,
+            QDialog QTextEdit,
+            QDialog QListWidget,
+            QDialog QLineEdit,
+            QDialog QComboBox,
+            QDialog QSpinBox,
+            QProgressDialog QTextEdit,
+            QProgressDialog QListWidget,
+            QProgressDialog QLineEdit,
+            QProgressDialog QComboBox,
+            QProgressDialog QSpinBox,
+            QWidget#LogPage QLineEdit,
+            QWidget#KoiEditorPage QLineEdit,
+            QWidget#KoiEditorPage QComboBox,
+            QWidget#KoiEditorPage QSpinBox,
+            QWidget#UnpackToolPane QLineEdit,
+            QWidget#UnpackToolPane QComboBox,
+            QWidget#UnpackToolPane QSpinBox,
+            QWidget#PackToolPane QLineEdit,
+            QWidget#PackToolPane QComboBox,
+            QWidget#PackToolPane QSpinBox,
+            QTabWidget#KoiShareTabs QLineEdit,
+            QTabWidget#KoiShareTabs QComboBox,
+            QTabWidget#KoiShareTabs QSpinBox,
+            QWidget#SettingsPage QLineEdit,
+            QWidget#SettingsPage QComboBox,
+            QWidget#SettingsPage QSpinBox {{
+                background-color: {theme_color(theme, "field_bg")};
+                border-color: {theme_color(theme, "field_border")};
+                color: {theme_color(theme, "text_value")};
+                selection-background-color: {theme_color(theme, "selection_bg")};
+                selection-color: {theme_color(theme, "selection_text")};
+            }}
+            QTextEdit {{
+                font-size: {REPORT_TEXT_FONT_SIZE}px;
+            }}
+            QTextEdit:hover,
+            QListWidget:hover,
+            QLineEdit:hover,
+            QComboBox:hover,
+            QComboBox#ValueComboBox:hover,
+            QSpinBox:hover,
+            QDialog QTextEdit:hover,
+            QDialog QListWidget:hover,
+            QDialog QLineEdit:hover,
+            QDialog QComboBox:hover,
+            QDialog QSpinBox:hover,
+            QProgressDialog QTextEdit:hover,
+            QProgressDialog QListWidget:hover,
+            QProgressDialog QLineEdit:hover,
+            QProgressDialog QComboBox:hover,
+            QProgressDialog QSpinBox:hover,
+            QWidget#LogPage QLineEdit:hover,
+            QWidget#KoiEditorPage QLineEdit:hover,
+            QWidget#KoiEditorPage QComboBox:hover,
+            QWidget#KoiEditorPage QComboBox#ValueComboBox:hover,
+            QWidget#KoiEditorPage QSpinBox:hover,
+            QWidget#KoiScenePage QLineEdit:hover,
+            QWidget#KoiScenePage QComboBox:hover,
+            QWidget#KoiScenePage QComboBox#ValueComboBox:hover,
+            QWidget#KoiScenePage QSpinBox:hover,
+            QWidget#KoiZipmodPage QLineEdit:hover,
+            QWidget#KoiZipmodPage QComboBox:hover,
+            QWidget#KoiZipmodPage QComboBox#ValueComboBox:hover,
+            QWidget#KoiZipmodPage QSpinBox:hover,
+            QWidget#UnpackToolPane QLineEdit:hover,
+            QWidget#UnpackToolPane QComboBox:hover,
+            QWidget#UnpackToolPane QComboBox#ValueComboBox:hover,
+            QWidget#UnpackToolPane QSpinBox:hover,
+            QWidget#PackToolPane QLineEdit:hover,
+            QWidget#PackToolPane QComboBox:hover,
+            QWidget#PackToolPane QComboBox#ValueComboBox:hover,
+            QWidget#PackToolPane QSpinBox:hover,
+            QTabWidget#KoiShareTabs QLineEdit:hover,
+            QTabWidget#KoiShareTabs QComboBox:hover,
+            QTabWidget#KoiShareTabs QSpinBox:hover,
+            QWidget#SettingsPage QLineEdit:hover,
+            QWidget#SettingsPage QComboBox:hover,
+            QWidget#SettingsPage QSpinBox:hover {{
+                background-color: {theme_color(theme, "field_hover_bg")};
+                border-color: {theme_color(theme, "field_border_hover")};
+            }}
+            QTextEdit:focus,
+            QListWidget:focus,
+            QLineEdit:focus,
+            QComboBox:focus,
+            QComboBox#ValueComboBox:focus,
+            QSpinBox:focus,
+            QDialog QTextEdit:focus,
+            QDialog QListWidget:focus,
+            QDialog QLineEdit:focus,
+            QDialog QComboBox:focus,
+            QDialog QSpinBox:focus,
+            QProgressDialog QTextEdit:focus,
+            QProgressDialog QListWidget:focus,
+            QProgressDialog QLineEdit:focus,
+            QProgressDialog QComboBox:focus,
+            QProgressDialog QSpinBox:focus,
+            QWidget#LogPage QLineEdit:focus,
+            QWidget#KoiEditorPage QLineEdit:focus,
+            QWidget#KoiEditorPage QComboBox:focus,
+            QWidget#KoiEditorPage QComboBox#ValueComboBox:focus,
+            QWidget#KoiEditorPage QSpinBox:focus,
+            QWidget#KoiScenePage QLineEdit:focus,
+            QWidget#KoiScenePage QComboBox:focus,
+            QWidget#KoiScenePage QComboBox#ValueComboBox:focus,
+            QWidget#KoiScenePage QSpinBox:focus,
+            QWidget#KoiZipmodPage QLineEdit:focus,
+            QWidget#KoiZipmodPage QComboBox:focus,
+            QWidget#KoiZipmodPage QComboBox#ValueComboBox:focus,
+            QWidget#KoiZipmodPage QSpinBox:focus,
+            QWidget#UnpackToolPane QLineEdit:focus,
+            QWidget#UnpackToolPane QComboBox:focus,
+            QWidget#UnpackToolPane QComboBox#ValueComboBox:focus,
+            QWidget#UnpackToolPane QSpinBox:focus,
+            QWidget#PackToolPane QLineEdit:focus,
+            QWidget#PackToolPane QComboBox:focus,
+            QWidget#PackToolPane QComboBox#ValueComboBox:focus,
+            QWidget#PackToolPane QSpinBox:focus,
+            QTabWidget#KoiShareTabs QLineEdit:focus,
+            QTabWidget#KoiShareTabs QComboBox:focus,
+            QTabWidget#KoiShareTabs QSpinBox:focus,
+            QWidget#SettingsPage QLineEdit:focus,
+            QWidget#SettingsPage QComboBox:focus,
+            QWidget#SettingsPage QSpinBox:focus {{
+                background-color: {theme_color(theme, "field_focus_bg")};
+                border-color: {theme_color(theme, "field_border_focus")};
+            }}
+            QLineEdit#PathLineEdit[readOnly="true"],
+            QComboBox#PathComboBox,
+            QTabWidget#KoiShareTabs QLineEdit[readOnly="true"] {{
+                background-color: {theme_color(theme, "field_bg_alt")};
+                color: {theme_color(theme, "path_text")};
+            }}
+            QLineEdit#PathLineEdit[readOnly="true"]:hover,
+            QComboBox#PathComboBox:hover,
+            QTabWidget#KoiShareTabs QLineEdit[readOnly="true"]:hover {{
+                background-color: {theme_color(theme, "field_hover_bg")};
+                border-color: {theme_color(theme, "field_border_hover")};
+                color: {theme_color(theme, "path_text")};
+            }}
+            QWidget#SettingsPage QLineEdit#PathLineEdit,
+            QWidget#SettingsPage QLineEdit#PathLineEdit[readOnly="true"] {{
+                color: {theme_color(theme, "path_text")};
+                background-color: {theme_color(theme, "field_bg_alt")};
+                border-color: {theme_color(theme, "field_border")};
+            }}
+            QWidget#SettingsPage QLineEdit#PathLineEdit:hover,
+            QWidget#SettingsPage QLineEdit#PathLineEdit[readOnly="true"]:hover {{
+                color: {theme_color(theme, "path_text")};
+                background-color: {theme_color(theme, "field_hover_bg")};
+                border-color: {theme_color(theme, "field_border_hover")};
+            }}
+            QWidget#SettingsPage QLineEdit#PathLineEdit:focus,
+            QWidget#SettingsPage QLineEdit#PathLineEdit[readOnly="true"]:focus {{
+                color: {theme_color(theme, "path_text")};
+                background-color: {theme_color(theme, "field_focus_bg")};
+                border-color: {theme_color(theme, "field_border")};
+            }}
+            QComboBox:on,
+            QComboBox:pressed,
+            QComboBox#PathComboBox:on,
+            QComboBox#PathComboBox:pressed,
+            QComboBox#ValueComboBox:on,
+            QComboBox#ValueComboBox:pressed,
+            QDialog QComboBox:on,
+            QDialog QComboBox:pressed,
+            QProgressDialog QComboBox:on,
+            QProgressDialog QComboBox:pressed,
+            QWidget#KoiEditorPage QComboBox:on,
+            QWidget#KoiEditorPage QComboBox:pressed,
+            QWidget#KoiEditorPage QComboBox#ValueComboBox:on,
+            QWidget#KoiEditorPage QComboBox#ValueComboBox:pressed,
+            QWidget#KoiScenePage QComboBox:on,
+            QWidget#KoiScenePage QComboBox:pressed,
+            QWidget#KoiScenePage QComboBox#ValueComboBox:on,
+            QWidget#KoiScenePage QComboBox#ValueComboBox:pressed,
+            QWidget#KoiZipmodPage QComboBox:on,
+            QWidget#KoiZipmodPage QComboBox:pressed,
+            QWidget#KoiZipmodPage QComboBox#ValueComboBox:on,
+            QWidget#KoiZipmodPage QComboBox#ValueComboBox:pressed,
+            QWidget#UnpackToolPane QComboBox:on,
+            QWidget#UnpackToolPane QComboBox:pressed,
+            QWidget#UnpackToolPane QComboBox#ValueComboBox:on,
+            QWidget#UnpackToolPane QComboBox#ValueComboBox:pressed,
+            QWidget#PackToolPane QComboBox:on,
+            QWidget#PackToolPane QComboBox:pressed,
+            QWidget#PackToolPane QComboBox#ValueComboBox:on,
+            QWidget#PackToolPane QComboBox#ValueComboBox:pressed,
+            QTabWidget#KoiShareTabs QComboBox:on,
+            QTabWidget#KoiShareTabs QComboBox:pressed,
+            QWidget#SettingsPage QComboBox:on,
+            QWidget#SettingsPage QComboBox:pressed {{
+                background-color: {theme_color(theme, "combo_open_bg")};
+                border-color: {theme_color(theme, "combo_open_border")};
+                color: {theme_color(theme, "combo_open_text")};
+                selection-background-color: {theme_color(theme, "combo_selected_bg")};
+                selection-color: {theme_color(theme, "combo_selected_text")};
+            }}
+            QComboBox::drop-down,
+            QComboBox#PathComboBox::drop-down,
+            QComboBox#ValueComboBox::drop-down,
+            QDialog QComboBox::drop-down,
+            QProgressDialog QComboBox::drop-down,
+            QWidget#KoiEditorPage QComboBox::drop-down,
+            QWidget#KoiScenePage QComboBox::drop-down,
+            QWidget#KoiZipmodPage QComboBox::drop-down,
+            QWidget#UnpackToolPane QComboBox::drop-down,
+            QWidget#PackToolPane QComboBox::drop-down,
+            QWidget#SettingsPage QComboBox::drop-down,
+            QTabWidget#KoiShareTabs QComboBox::drop-down {{
+                border-left: 1px solid {theme_color(theme, "combo_arrow_border")};
+                background-color: {theme_color(theme, "combo_arrow_bg")};
+                border-top-right-radius: {theme_shape(theme, "radius_sm")}px;
+                border-bottom-right-radius: {theme_shape(theme, "radius_sm")}px;
+            }}
+            QComboBox::drop-down:hover,
+            QComboBox#PathComboBox::drop-down:hover,
+            QComboBox#ValueComboBox::drop-down:hover,
+            QDialog QComboBox::drop-down:hover,
+            QProgressDialog QComboBox::drop-down:hover,
+            QWidget#KoiEditorPage QComboBox::drop-down:hover,
+            QWidget#KoiScenePage QComboBox::drop-down:hover,
+            QWidget#KoiZipmodPage QComboBox::drop-down:hover,
+            QWidget#UnpackToolPane QComboBox::drop-down:hover,
+            QWidget#PackToolPane QComboBox::drop-down:hover,
+            QWidget#SettingsPage QComboBox::drop-down:hover,
+            QTabWidget#KoiShareTabs QComboBox::drop-down:hover {{
+                background-color: {theme_color(theme, "combo_arrow_hover_bg")};
+                border-left-color: {theme_color(theme, "field_border_hover")};
+            }}
+            QComboBox::drop-down:on,
+            QComboBox::drop-down:pressed,
+            QComboBox#PathComboBox::drop-down:on,
+            QComboBox#PathComboBox::drop-down:pressed,
+            QComboBox#ValueComboBox::drop-down:on,
+            QComboBox#ValueComboBox::drop-down:pressed,
+            QDialog QComboBox::drop-down:on,
+            QDialog QComboBox::drop-down:pressed,
+            QProgressDialog QComboBox::drop-down:on,
+            QProgressDialog QComboBox::drop-down:pressed,
+            QWidget#KoiEditorPage QComboBox::drop-down:on,
+            QWidget#KoiEditorPage QComboBox::drop-down:pressed,
+            QWidget#KoiScenePage QComboBox::drop-down:on,
+            QWidget#KoiScenePage QComboBox::drop-down:pressed,
+            QWidget#KoiZipmodPage QComboBox::drop-down:on,
+            QWidget#KoiZipmodPage QComboBox::drop-down:pressed,
+            QWidget#UnpackToolPane QComboBox::drop-down:on,
+            QWidget#UnpackToolPane QComboBox::drop-down:pressed,
+            QWidget#PackToolPane QComboBox::drop-down:on,
+            QWidget#PackToolPane QComboBox::drop-down:pressed,
+            QWidget#SettingsPage QComboBox::drop-down:on,
+            QWidget#SettingsPage QComboBox::drop-down:pressed,
+            QTabWidget#KoiShareTabs QComboBox::drop-down:on,
+            QTabWidget#KoiShareTabs QComboBox::drop-down:pressed {{
+                background-color: {theme_color(theme, "combo_arrow_open_bg")};
+                border-left-color: {theme_color(theme, "combo_open_border")};
+            }}
+            QComboBox::down-arrow,
+            QComboBox#PathComboBox::down-arrow,
+            QComboBox#ValueComboBox::down-arrow,
+            QDialog QComboBox::down-arrow,
+            QProgressDialog QComboBox::down-arrow,
+            QWidget#KoiEditorPage QComboBox::down-arrow,
+            QWidget#KoiScenePage QComboBox::down-arrow,
+            QWidget#KoiZipmodPage QComboBox::down-arrow,
+            QWidget#UnpackToolPane QComboBox::down-arrow,
+            QWidget#PackToolPane QComboBox::down-arrow,
+            QWidget#SettingsPage QComboBox::down-arrow,
+            QTabWidget#KoiShareTabs QComboBox::down-arrow {{
+                image: none;
+                border-left: 4px solid transparent;
+                border-right: 4px solid transparent;
+                border-top: 5px solid {theme_color(theme, "accent_soft")};
+                margin-right: 8px;
+            }}
+            QComboBox:hover::down-arrow,
+            QComboBox:focus::down-arrow,
+            QComboBox::down-arrow:on,
+            QComboBox::down-arrow:pressed,
+            QComboBox#PathComboBox:hover::down-arrow,
+            QComboBox#PathComboBox:focus::down-arrow,
+            QComboBox#PathComboBox::down-arrow:on,
+            QComboBox#PathComboBox::down-arrow:pressed,
+            QComboBox#ValueComboBox:hover::down-arrow,
+            QComboBox#ValueComboBox:focus::down-arrow,
+            QComboBox#ValueComboBox::down-arrow:on,
+            QComboBox#ValueComboBox::down-arrow:pressed,
+            QDialog QComboBox:hover::down-arrow,
+            QDialog QComboBox:focus::down-arrow,
+            QDialog QComboBox::down-arrow:on,
+            QDialog QComboBox::down-arrow:pressed,
+            QProgressDialog QComboBox:hover::down-arrow,
+            QProgressDialog QComboBox:focus::down-arrow,
+            QProgressDialog QComboBox::down-arrow:on,
+            QProgressDialog QComboBox::down-arrow:pressed,
+            QWidget#KoiEditorPage QComboBox:hover::down-arrow,
+            QWidget#KoiEditorPage QComboBox:focus::down-arrow,
+            QWidget#KoiEditorPage QComboBox::down-arrow:on,
+            QWidget#KoiEditorPage QComboBox::down-arrow:pressed,
+            QWidget#KoiScenePage QComboBox:hover::down-arrow,
+            QWidget#KoiScenePage QComboBox:focus::down-arrow,
+            QWidget#KoiScenePage QComboBox::down-arrow:on,
+            QWidget#KoiScenePage QComboBox::down-arrow:pressed,
+            QWidget#KoiZipmodPage QComboBox:hover::down-arrow,
+            QWidget#KoiZipmodPage QComboBox:focus::down-arrow,
+            QWidget#KoiZipmodPage QComboBox::down-arrow:on,
+            QWidget#KoiZipmodPage QComboBox::down-arrow:pressed,
+            QWidget#UnpackToolPane QComboBox:hover::down-arrow,
+            QWidget#UnpackToolPane QComboBox:focus::down-arrow,
+            QWidget#UnpackToolPane QComboBox::down-arrow:on,
+            QWidget#UnpackToolPane QComboBox::down-arrow:pressed,
+            QWidget#PackToolPane QComboBox:hover::down-arrow,
+            QWidget#PackToolPane QComboBox:focus::down-arrow,
+            QWidget#PackToolPane QComboBox::down-arrow:on,
+            QWidget#PackToolPane QComboBox::down-arrow:pressed,
+            QWidget#SettingsPage QComboBox:hover::down-arrow,
+            QWidget#SettingsPage QComboBox:focus::down-arrow,
+            QWidget#SettingsPage QComboBox::down-arrow:on,
+            QWidget#SettingsPage QComboBox::down-arrow:pressed,
+            QTabWidget#KoiShareTabs QComboBox:hover::down-arrow,
+            QTabWidget#KoiShareTabs QComboBox:focus::down-arrow,
+            QTabWidget#KoiShareTabs QComboBox::down-arrow:on,
+            QTabWidget#KoiShareTabs QComboBox::down-arrow:pressed {{
+                border-top-color: {theme_color(theme, "accent")};
+            }}
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar::tab {{
+                color: {theme_color(theme, "text_muted")};
+                border-bottom-color: transparent;
+            }}
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar::tab:hover {{
+                color: {theme_color(theme, "text_value")};
+                border-bottom-color: {theme_color(theme, "panel_border_hover")};
+            }}
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar::tab:selected {{
+                color: {theme_color(theme, "accent")};
+                border-bottom-color: {theme_color(theme, "accent")};
+            }}
+            QLineEdit::placeholder,
+            QLineEdit#PathLineEdit::placeholder,
+            QLineEdit#ValueLineEdit::placeholder,
+            QDialog QLineEdit::placeholder,
+            QProgressDialog QLineEdit::placeholder,
+            QWidget#LogPage QLineEdit::placeholder,
+            QWidget#KoiScenePage QLineEdit::placeholder,
+            QWidget#KoiZipmodPage QLineEdit::placeholder,
+            QTabWidget#KoiShareTabs QLineEdit::placeholder {{
+                color: {theme_color(theme, "placeholder_text")};
+            }}
+            QTextEdit:disabled,
+            QListWidget:disabled,
+            QLineEdit:disabled,
+            QComboBox:disabled,
+            QSpinBox:disabled,
+            QDialog QTextEdit:disabled,
+            QDialog QListWidget:disabled,
+            QDialog QLineEdit:disabled,
+            QDialog QComboBox:disabled,
+            QDialog QSpinBox:disabled,
+            QProgressDialog QTextEdit:disabled,
+            QProgressDialog QListWidget:disabled,
+            QProgressDialog QLineEdit:disabled,
+            QProgressDialog QComboBox:disabled,
+            QProgressDialog QSpinBox:disabled,
+            QWidget#LogPage QLineEdit:disabled,
+            QWidget#KoiScenePage QLineEdit:disabled,
+            QWidget#KoiScenePage QComboBox:disabled,
+            QWidget#KoiScenePage QSpinBox:disabled,
+            QWidget#KoiZipmodPage QLineEdit:disabled,
+            QWidget#KoiZipmodPage QComboBox:disabled,
+            QWidget#KoiZipmodPage QSpinBox:disabled,
+            QTabWidget#KoiShareTabs QLineEdit:disabled,
+            QTabWidget#KoiShareTabs QComboBox:disabled,
+            QTabWidget#KoiShareTabs QSpinBox:disabled,
+            QWidget#SettingsPage QLineEdit:disabled,
+            QWidget#SettingsPage QComboBox:disabled,
+            QWidget#SettingsPage QSpinBox:disabled {{
+                background-color: {theme_color(theme, "field_disabled_bg")};
+                border-color: {theme_color(theme, "panel_border")};
+                color: {theme_color(theme, "disabled_text")};
+            }}
+            QComboBox QAbstractItemView,
+            QComboBox#PathComboBox QAbstractItemView,
+            QComboBox#ValueComboBox QAbstractItemView,
+            QListView#ComboPopupView,
+            QDialog QComboBox QAbstractItemView,
+            QProgressDialog QComboBox QAbstractItemView,
+            QWidget#KoiEditorPage QComboBox QAbstractItemView,
+            QWidget#KoiScenePage QComboBox QAbstractItemView,
+            QWidget#KoiZipmodPage QComboBox QAbstractItemView,
+            QWidget#SettingsPage QComboBox QAbstractItemView,
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView {{
+                background-color: {theme_color(theme, "combo_popup_bg")};
+                color: {theme_color(theme, "combo_popup_text")};
+                border: 1px solid {theme_color(theme, "field_border")};
+                border-radius: {theme_shape(theme, "radius_sm")}px;
+                outline: 0px;
+                selection-background-color: {theme_color(theme, "combo_selected_bg")};
+                selection-color: {theme_color(theme, "combo_selected_text")};
+                show-decoration-selected: 0;
+            }}
+            QComboBox QAbstractItemView::item,
+            QListView#ComboPopupView::item,
+            QDialog QComboBox QAbstractItemView::item,
+            QProgressDialog QComboBox QAbstractItemView::item,
+            QWidget#KoiEditorPage QComboBox QAbstractItemView::item,
+            QWidget#KoiScenePage QComboBox QAbstractItemView::item,
+            QWidget#KoiZipmodPage QComboBox QAbstractItemView::item,
+            QWidget#SettingsPage QComboBox QAbstractItemView::item,
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item {{
+                color: {theme_color(theme, "combo_popup_text")};
+                background: transparent;
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
+            }}
+            QComboBox QAbstractItemView::item:hover,
+            QComboBox QAbstractItemView::item:selected,
+            QListView#ComboPopupView::item:hover,
+            QListView#ComboPopupView::item:selected,
+            QDialog QComboBox QAbstractItemView::item:hover,
+            QDialog QComboBox QAbstractItemView::item:selected,
+            QProgressDialog QComboBox QAbstractItemView::item:hover,
+            QProgressDialog QComboBox QAbstractItemView::item:selected,
+            QWidget#KoiEditorPage QComboBox QAbstractItemView::item:hover,
+            QWidget#KoiEditorPage QComboBox QAbstractItemView::item:selected,
+            QWidget#KoiScenePage QComboBox QAbstractItemView::item:hover,
+            QWidget#KoiScenePage QComboBox QAbstractItemView::item:selected,
+            QWidget#KoiZipmodPage QComboBox QAbstractItemView::item:hover,
+            QWidget#KoiZipmodPage QComboBox QAbstractItemView::item:selected,
+            QWidget#SettingsPage QComboBox QAbstractItemView::item:hover,
+            QWidget#SettingsPage QComboBox QAbstractItemView::item:selected,
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item:hover,
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item:selected {{
+                background-color: {theme_color(theme, "combo_selected_bg")};
+                color: {theme_color(theme, "combo_selected_text")};
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
+            }}
+            QComboBox QAbstractItemView::item:focus,
+            QListView#ComboPopupView::item:focus,
+            QDialog QComboBox QAbstractItemView::item:focus,
+            QProgressDialog QComboBox QAbstractItemView::item:focus,
+            QWidget#KoiEditorPage QComboBox QAbstractItemView::item:focus,
+            QWidget#KoiScenePage QComboBox QAbstractItemView::item:focus,
+            QWidget#KoiZipmodPage QComboBox QAbstractItemView::item:focus,
+            QWidget#SettingsPage QComboBox QAbstractItemView::item:focus,
+            QTabWidget#KoiShareTabs QComboBox QAbstractItemView::item:focus {{
+                border: none;
+                border-radius: 0px;
+                outline: 0px;
+            }}
+            QTextEdit[cutCornerField="true"],
+            QListWidget[cutCornerField="true"],
+            QLineEdit[cutCornerField="true"],
+            QComboBox[cutCornerField="true"],
+            QSpinBox[cutCornerField="true"] {{
+                border: none;
+                border-radius: 0px;
+            }}
+            QTableWidget,
+            QTableView,
+            QTreeWidget,
+            QTableWidget#KoiCardTable,
+            QWidget#KoiZipmodPage QTableWidget,
+            QTreeWidget#KoiReconcileDiffTree {{
+                background-color: {theme_color(theme, "table_bg")};
+                alternate-background-color: {theme_color(theme, "table_bg_alt")};
+                color: {theme_color(theme, "table_text")};
+                border: 1px solid {theme_color(theme, "table_border")};
+                border-radius: {theme_shape(theme, "radius_md")}px;
+                gridline-color: {theme_color(theme, "table_grid")};
+                selection-background-color: {theme_color(theme, "table_selection_bg")};
+                selection-color: {theme_color(theme, "table_selection_text")};
+            }}
+            QTableWidget::item,
+            QTableView::item,
+            QTreeWidget::item,
+            QTreeWidget#KoiReconcileDiffTree::item {{
+                background: transparent;
+                color: {theme_color(theme, "table_text")};
+                border: none;
+            }}
+            QTableWidget::item:selected,
+            QTableView::item:selected,
+            QTreeWidget::item:selected,
+            QTreeWidget#KoiReconcileDiffTree::item:selected {{
+                background-color: {theme_color(theme, "table_selection_bg")};
+                color: {theme_color(theme, "table_selection_text")};
+            }}
+            QHeaderView::section,
+            QWidget#KoiZipmodPage QHeaderView::section,
+            QTreeWidget#KoiReconcileDiffTree QHeaderView::section {{
+                background-color: {theme_color(theme, "table_header_bg")};
+                color: {theme_color(theme, "table_header_text")};
+                border: none;
+                border-right: 1px solid {theme_color(theme, "table_header_border")};
+                border-bottom: 1px solid {theme_color(theme, "table_header_border")};
+            }}
+            QTableCornerButton::section {{
+                background-color: {theme_color(theme, "table_corner_bg")};
+                border: none;
+                border-right: 1px solid {theme_color(theme, "table_header_border")};
+                border-bottom: 1px solid {theme_color(theme, "table_header_border")};
+            }}
+            QTreeWidget#KoiReconcileDiffTree::branch {{
+                background-color: {theme_color(theme, "table_bg")};
+            }}
+            QCheckBox,
+            QWidget#UnpackToolPane QCheckBox,
+            QWidget#PackToolPane QCheckBox,
+            QTabWidget#KoiShareTabs QCheckBox {{
+                color: {theme_color(theme, "checkbox_text")};
+            }}
+            QCheckBox::indicator,
+            QWidget#UnpackToolPane QCheckBox::indicator,
+            QWidget#PackToolPane QCheckBox::indicator,
+            QTabWidget#KoiShareTabs QCheckBox::indicator,
+            QCheckBox#MissingModPersonCheck::indicator {{
+                background-color: {theme_color(theme, "checkbox_indicator_bg")};
+                border: 1px solid {theme_color(theme, "checkbox_indicator_border")};
+            }}
+            QCheckBox::indicator:hover,
+            QWidget#UnpackToolPane QCheckBox::indicator:hover,
+            QWidget#PackToolPane QCheckBox::indicator:hover,
+            QTabWidget#KoiShareTabs QCheckBox::indicator:hover,
+            QCheckBox#MissingModPersonCheck::indicator:hover {{
+                background-color: {theme_color(theme, "checkbox_indicator_hover_bg")};
+                border-color: {theme_color(theme, "checkbox_indicator_hover_border")};
+            }}
+            QCheckBox::indicator:checked,
+            QWidget#UnpackToolPane QCheckBox::indicator:checked,
+            QWidget#PackToolPane QCheckBox::indicator:checked,
+            QTabWidget#KoiShareTabs QCheckBox::indicator:checked,
+            QCheckBox#MissingModPersonCheck::indicator:checked {{
+                background-color: {theme_color(theme, "checkbox_checked_bg")};
+                border: 1px solid {theme_color(theme, "checkbox_checked_border")};
+            }}
+            QCheckBox::indicator:checked:hover,
+            QWidget#UnpackToolPane QCheckBox::indicator:checked:hover,
+            QWidget#PackToolPane QCheckBox::indicator:checked:hover,
+            QTabWidget#KoiShareTabs QCheckBox::indicator:checked:hover,
+            QCheckBox#MissingModPersonCheck::indicator:checked:hover {{
+                background-color: {theme_color(theme, "checkbox_checked_hover_bg")};
+                border-color: {theme_color(theme, "checkbox_checked_hover_border")};
+            }}
+            QCheckBox:disabled,
+            QWidget#UnpackToolPane QCheckBox:disabled,
+            QWidget#PackToolPane QCheckBox:disabled,
+            QTabWidget#KoiShareTabs QCheckBox:disabled {{
+                color: {theme_color(theme, "checkbox_disabled_text")};
+            }}
+            QCheckBox::indicator:disabled,
+            QWidget#UnpackToolPane QCheckBox::indicator:disabled,
+            QWidget#PackToolPane QCheckBox::indicator:disabled,
+            QTabWidget#KoiShareTabs QCheckBox::indicator:disabled,
+            QCheckBox#MissingModPersonCheck::indicator:disabled {{
+                background-color: {theme_color(theme, "field_disabled_bg")};
+                border-color: {theme_color(theme, "panel_border")};
+            }}
+            QPushButton,
+            QMessageBox QPushButton,
+            QDialog QPushButton,
+            QWidget#SettingsPage QPushButton,
+            QWidget#LogPage QPushButton,
+            QWidget#KoiScenePage QPushButton,
+            QWidget#KoiZipmodPage QPushButton,
+            QWidget#KoiEditorPage QPushButton,
+            QWidget#UnpackToolPane QPushButton,
+            QWidget#PackToolPane QPushButton,
+            QTabWidget#KoiShareTabs QPushButton,
+            QGroupBox#KoiSharePanel QPushButton#ZipmodWorkbenchFlipButton,
+            QGroupBox#KoiShareQueuePanel QPushButton#ZipmodWorkbenchFlipButton {{
+                background-color: {theme_color(theme, "button_bg")};
+                color: {theme_color(theme, "button_text")};
+                border-color: {theme_color(theme, "button_border")};
+            }}
+            QPushButton:hover,
+            QMessageBox QPushButton:hover,
+            QDialog QPushButton:hover,
+            QWidget#SettingsPage QPushButton:hover,
+            QWidget#LogPage QPushButton:hover,
+            QWidget#KoiScenePage QPushButton:hover,
+            QWidget#KoiZipmodPage QPushButton:hover,
+            QWidget#KoiEditorPage QPushButton:hover,
+            QWidget#UnpackToolPane QPushButton:hover,
+            QWidget#PackToolPane QPushButton:hover,
+            QTabWidget#KoiShareTabs QPushButton:hover,
+            QGroupBox#KoiSharePanel QPushButton#ZipmodWorkbenchFlipButton:hover,
+            QGroupBox#KoiShareQueuePanel QPushButton#ZipmodWorkbenchFlipButton:hover {{
+                background-color: {theme_color(theme, "button_bg_hover")};
+                color: {theme_color(theme, "button_hover_text")};
+                border-color: {theme_color(theme, "button_border_hover")};
+            }}
+            QPushButton:pressed,
+            QMessageBox QPushButton:pressed,
+            QDialog QPushButton:pressed,
+            QWidget#SettingsPage QPushButton:pressed,
+            QWidget#LogPage QPushButton:pressed,
+            QWidget#KoiScenePage QPushButton:pressed,
+            QWidget#KoiZipmodPage QPushButton:pressed,
+            QWidget#KoiEditorPage QPushButton:pressed,
+            QWidget#UnpackToolPane QPushButton:pressed,
+            QWidget#PackToolPane QPushButton:pressed,
+            QTabWidget#KoiShareTabs QPushButton:pressed,
+            QGroupBox#KoiSharePanel QPushButton#ZipmodWorkbenchFlipButton:pressed,
+            QGroupBox#KoiShareQueuePanel QPushButton#ZipmodWorkbenchFlipButton:pressed {{
+                background-color: {theme_color(theme, "button_bg_pressed")};
+                color: {theme_color(theme, "button_pressed_text")};
+                border-color: {theme_color(theme, "field_border_focus")};
+            }}
+            QPushButton#PrimaryActionButton,
+            QWidget#KoiScenePage QPushButton#PrimaryActionButton,
+            QWidget#KoiZipmodPage QPushButton#PrimaryActionButton,
+            QWidget#KoiEditorPage QPushButton#PrimaryActionButton,
+            QWidget#UnpackToolPane QPushButton#PrimaryActionButton,
+            QWidget#PackToolPane QPushButton#PrimaryActionButton,
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {theme_color(theme, "primary_button_bg_start")}, stop:1 {theme_color(theme, "primary_button_bg_end")});
+                color: {theme_color(theme, "primary_button_text")};
+                border: 1px solid {theme_color(theme, "primary_button_border")};
+            }}
+            QPushButton#PrimaryActionButton:hover,
+            QWidget#KoiScenePage QPushButton#PrimaryActionButton:hover,
+            QWidget#KoiZipmodPage QPushButton#PrimaryActionButton:hover,
+            QWidget#KoiEditorPage QPushButton#PrimaryActionButton:hover,
+            QWidget#UnpackToolPane QPushButton#PrimaryActionButton:hover,
+            QWidget#PackToolPane QPushButton#PrimaryActionButton:hover,
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton:hover {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {theme_color(theme, "primary_button_hover_start")}, stop:1 {theme_color(theme, "primary_button_hover_end")});
+                color: {theme_color(theme, "primary_button_text")};
+                border-color: {theme_color(theme, "primary_button_border_hover")};
+            }}
+            QPushButton#PrimaryActionButton:pressed,
+            QWidget#KoiScenePage QPushButton#PrimaryActionButton:pressed,
+            QWidget#KoiZipmodPage QPushButton#PrimaryActionButton:pressed,
+            QWidget#KoiEditorPage QPushButton#PrimaryActionButton:pressed,
+            QWidget#UnpackToolPane QPushButton#PrimaryActionButton:pressed,
+            QWidget#PackToolPane QPushButton#PrimaryActionButton:pressed,
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton:pressed {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {theme_color(theme, "primary_button_pressed_start")}, stop:1 {theme_color(theme, "primary_button_pressed_end")});
+                color: {theme_color(theme, "primary_button_text")};
+                border-color: {theme_color(theme, "primary_button_border_hover")};
+            }}
+            QPushButton:disabled,
+            QTabWidget#KoiShareTabs QPushButton:disabled,
+            QWidget#SettingsPage QPushButton:disabled,
+            QWidget#KoiScenePage QPushButton:disabled,
+            QWidget#KoiZipmodPage QPushButton:disabled,
+            QWidget#KoiEditorPage QPushButton:disabled,
+            QWidget#UnpackToolPane QPushButton:disabled,
+            QWidget#PackToolPane QPushButton:disabled,
+            QGroupBox#KoiSharePanel QPushButton#ZipmodWorkbenchFlipButton:disabled,
+            QGroupBox#KoiShareQueuePanel QPushButton#ZipmodWorkbenchFlipButton:disabled {{
+                background-color: {theme_color(theme, "button_disabled_bg")};
+                color: {theme_color(theme, "button_disabled_text")};
+                border-color: {theme_color(theme, "panel_border")};
+            }}
+            QPushButton#PrimaryActionButton:disabled,
+            QWidget#KoiScenePage QPushButton#PrimaryActionButton:disabled,
+            QWidget#KoiZipmodPage QPushButton#PrimaryActionButton:disabled,
+            QWidget#KoiEditorPage QPushButton#PrimaryActionButton:disabled,
+            QWidget#UnpackToolPane QPushButton#PrimaryActionButton:disabled,
+            QWidget#PackToolPane QPushButton#PrimaryActionButton:disabled,
+            QTabWidget#KoiShareTabs QPushButton#PrimaryActionButton:disabled {{
+                background: {theme_color(theme, "primary_button_disabled_bg")};
+                color: {theme_color(theme, "primary_button_disabled_text")};
+                border-color: {theme_color(theme, "panel_border")};
+            }}
+            QWidget#RootWidget {{
+                font-family: '{theme_font(theme, "family")}';
+                font-size: {theme_font(theme, "size_base")}px;
+            }}
+            QFrame#LeftMenu {{
+                background-color: {theme_color(theme, "sidebar_bg")};
+                border-right-color: {theme_color(theme, "sidebar_border")};
+            }}
+            QPushButton#SideMenuButton {{
+                background-color: transparent;
+                color: {theme_color(theme, "text_nav")};
+                border-color: transparent;
+                border-left-color: transparent;
+            }}
+            QPushButton#SideMenuButton:hover {{
+                background-color: {theme_color(theme, "nav_bg_hover")};
+                color: {theme_color(theme, "nav_text_hover")};
+                border-color: {theme_color(theme, "nav_border_checked")};
+                border-left-color: {theme_color(theme, "text_muted")};
+            }}
+            QPushButton#SideMenuButton:checked {{
+                background-color: {theme_color(theme, "nav_bg_checked")};
+                color: {theme_color(theme, "nav_text_checked")};
+                border-color: {theme_color(theme, "nav_border_checked")};
+                border-left-color: {theme_color(theme, "accent")};
+            }}
+            QPushButton#SideMenuButton:checked:hover {{
+                background-color: {theme_color(theme, "nav_bg_checked_hover")};
+                color: {theme_color(theme, "nav_text_checked_hover")};
+                border-color: {theme_color(theme, "nav_border_checked")};
+                border-left-color: {theme_color(theme, "accent_hover")};
+            }}
+            QPushButton#SideMenuUtilityButton {{
+                background-color: transparent;
+                color: {theme_color(theme, "text_nav")};
+                border-color: transparent;
+                border-left-color: transparent;
+            }}
+            QPushButton#SideMenuUtilityButton:hover {{
+                background-color: {theme_color(theme, "nav_bg_hover")};
+                color: {theme_color(theme, "nav_text_hover")};
+                border-color: {theme_color(theme, "nav_border_checked")};
+            }}
+            QLabel#ToolDetailLabel,
+            QGroupBox#KoiSharePanel QLabel#ToolDetailLabel,
+            QGroupBox#KoiShareQueuePanel QLabel#ToolDetailLabel {{
+                color: {theme_color(theme, "card_body_text")};
+            }}
+            QLabel#ToolHintLabel,
+            QGroupBox#KoiSharePanel QLabel#ToolHintLabel,
+            QGroupBox#KoiShareQueuePanel QLabel#ToolHintLabel {{
+                color: {theme_color(theme, "card_body_text")};
+            }}
+            QLabel#SettingsText {{
+                color: {theme_color(theme, "card_body_text")};
+            }}
+            QWidget#AboutPage QLabel#SettingsTitle {{
+                color: {theme_color(theme, "text_title")};
+            }}
+            QWidget#AboutPage QLabel#SettingsText {{
+                color: {theme_color(theme, "text_soft")};
+            }}
+            QWidget#AboutPage QLabel#ToolNameLabel {{
+                color: {theme_color(theme, "text_value")};
+            }}
+            QWidget#AboutPage QLabel#ToolDetailLabel {{
+                color: {theme_color(theme, "text")};
+            }}
+            QWidget#AboutPage QLabel#ToolHintLabel {{
+                color: {theme_color(theme, "text_muted")};
+            }}
+            QWidget#AboutPage QLabel#AboutAppIcon {{
+                color: {theme_color(theme, "accent")};
+            }}
+            QWidget#AboutPage QFrame#AboutDivider {{
+                color: {theme_color(theme, "panel_border_hover")};
+                background-color: {theme_color(theme, "panel_border_hover")};
+                max-width: 1px;
+            }}
+            QLabel#FormLabel {{
+                color: {theme_color(theme, "form_label_text")};
+            }}
+            QLabel#CardTitle {{
+                color: {theme_color(theme, "card_title_text")};
+                font-size: {theme_font(theme, "size_title")}px;
+                font-weight: {theme_font(theme, "weight_title")};
+            }}
+            QGroupBox#KoiSharePanel QLabel#CardTitle,
+            QGroupBox#KoiShareQueuePanel QLabel#CardTitle {{
+                color: {theme_color(theme, "card_title_text")};
+            }}
+            QPushButton#SideMenuButton {{
+                font-size: {theme_font(theme, "size_nav")}px;
+                font-weight: {theme_font(theme, "weight_nav")};
+            }}
+            QGroupBox#KoiSharePanel,
+            QGroupBox#KoiShareQueuePanel {{
+                border-radius: {theme_shape(theme, "radius_md")}px;
+                border-width: {theme_shape(theme, "border_width")}px;
+            }}
+        {_cyberpunk_button_stylesheet(theme)}
+        {_cyberpunk_share_controls_stylesheet(theme)}
+        {_cyberpunk_combo_stylesheet(theme)}
+        {_cyberpunk_about_page_stylesheet(theme)}
+        {_cyberpunk_checkbox_stylesheet(theme)}
+        """
+
+
+def get_stylesheet(theme: LoadedTheme | dict[str, str] | None = None, ui_scale: float = 1.0):
+    active_theme = theme or default_theme()
+    themed = apply_theme_to_stylesheet(_base_dark_stylesheet(), active_theme)
+    themed = f"{themed}\n{_theme_override_stylesheet(active_theme)}"
+    return _scale_dark_stylesheet(themed, ui_scale)
+
+
 def get_dark_stylesheet(ui_scale: float = 1.0):
-    return _scale_dark_stylesheet(_base_dark_stylesheet(), ui_scale)
+    return get_stylesheet(default_theme(), ui_scale)
