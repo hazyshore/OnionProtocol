@@ -8,7 +8,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from core.koi_tools import analyze_card_mod_dependencies
-from ui.dialogs import fix_progress_dialog_width
+from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.pages.koi_card_manage_context import (
     _is_configured_game_folder,
     _manage_folder_text,
@@ -98,6 +98,7 @@ def organize_current_manage_folder(self):
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
 
     try:

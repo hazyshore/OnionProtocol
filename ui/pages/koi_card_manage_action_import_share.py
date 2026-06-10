@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from core.koi_tools import analyze_card_mod_dependencies, detect_card
-from ui.dialogs import fix_progress_dialog_width
+from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.pages.koi_card_manage_action_common import (
     _find_batch_item_by_path,
     _manage_action_target_paths,
@@ -109,6 +109,7 @@ def import_selected_cards_to_game(self):
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
 
     plan: list[tuple[Path, Path, str, str]] = []

@@ -32,7 +32,7 @@ from PySide6.QtCore import QUrl
 
 from core.koi_tools import detect_card
 from core.koi_loader.g_pack_baseline import is_builtin_guid_baseline_path
-from ui.dialogs import fix_progress_dialog_width
+from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.pages.koi_share_options import (
     _checkbox_checked,
     _detect_card_info,
@@ -702,7 +702,8 @@ class _ShareOrganizeUiBridge(QObject):
                 self.progress.setRange(0, total)
                 self.progress.setValue(current)
             else:
-                self.progress.setRange(0, 0)
+                self.progress.setRange(0, 1)
+                self.progress.setValue(0)
             self.progress.setLabelText(str(message or "正在处理..."))
         except RuntimeError:
             pass
@@ -1175,6 +1176,7 @@ def _share_organize_progress_dialog(self, title: str, label: str, maximum: int =
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
     return progress
 

@@ -13,7 +13,7 @@ from core.koi_tools import (
     save_batch_report_json,
     save_batch_report_text,
 )
-from ui.dialogs import fix_progress_dialog_width
+from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.pages.koi_card_browser_action_context import (
     selected_card_path as _selected_manage_card_path,
     selected_item as _selected_manage_item,
@@ -40,6 +40,7 @@ def enrich_manage_batch_report_for_export(self, report) -> bool:
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
 
     def callback(current: int, total: int, path: str) -> bool:

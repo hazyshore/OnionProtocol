@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from core.koi_loader.zipmod_cache import lookup_zipmod_info
 from core.koi_tools import analyze_card_mod_dependencies
-from ui.dialogs import fix_progress_dialog_width
+from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.pages.koi_card_browser_action_context import selected_card_paths as _selected_manage_card_paths
 from ui.pages.koi_card_manage_action_common import (
     _find_batch_item_by_path,
@@ -49,6 +49,7 @@ def check_selected_card_mods(self):
         progress.setAutoClose(False)
         progress.setAutoReset(False)
         fix_progress_dialog_width(progress)
+        configure_total_progress_dialog(progress)
         progress.show()
 
     reports = []

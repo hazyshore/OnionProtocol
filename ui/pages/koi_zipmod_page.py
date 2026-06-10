@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.dialogs import fix_progress_dialog_width
+from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.floating_scrollbars import FloatingScrollBars
 from ui.queue_widgets import DropListWidget
 from ui.pages.koi_card_manage_context import _game_from_card_marker, _paths_for_game, _selected_game
@@ -440,6 +440,7 @@ def check_mod_check_queue(self) -> None:
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
 
     thread = QThread(self)
@@ -1403,7 +1404,8 @@ class _ZipmodScanUiBridge(QObject):
             self.progress.setRange(0, total)
             self.progress.setValue(current)
         else:
-            self.progress.setRange(0, 0)
+            self.progress.setRange(0, 1)
+            self.progress.setValue(0)
         self.progress.setLabelText(_zipmod_progress_text("正在扫描", current, total, path, self.label))
 
     @Slot(str)
@@ -1442,7 +1444,8 @@ class _ZipmodGlobalIndexUiBridge(QObject):
             self.progress.setRange(0, total)
             self.progress.setValue(current)
         else:
-            self.progress.setRange(0, 0)
+            self.progress.setRange(0, 1)
+            self.progress.setValue(0)
         self.progress.setLabelText(_zipmod_progress_text("正在建立全局 Mod 索引", current, total, path))
 
     @Slot(str)
@@ -1483,7 +1486,8 @@ class _ZipmodAuthorOrganizeUiBridge(QObject):
             self.progress.setRange(0, total)
             self.progress.setValue(current)
         else:
-            self.progress.setRange(0, 0)
+            self.progress.setRange(0, 1)
+            self.progress.setValue(0)
         self.progress.setLabelText(_zipmod_author_progress_text(current, total, message))
 
     @Slot(str)
@@ -1524,7 +1528,8 @@ class _ZipmodUnusedMoveUiBridge(QObject):
             self.progress.setRange(0, total)
             self.progress.setValue(current)
         else:
-            self.progress.setRange(0, 0)
+            self.progress.setRange(0, 1)
+            self.progress.setValue(0)
         self.progress.setLabelText(_zipmod_unused_move_progress_text(current, total, message))
 
     @Slot(str)
@@ -2290,6 +2295,7 @@ def scan_zipmod_source(self, source: str):
     progress.setMinimumDuration(0)
     progress.setCancelButton(None)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
     _stop_zipmod_preview_timer(self)
     _set_zipmod_repository_busy(self, True, f"正在扫描 {label}，请稍候……")
@@ -2326,6 +2332,7 @@ def build_global_zipmod_index_ui(self):
     progress.setMinimumDuration(0)
     progress.setCancelButton(None)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
     _stop_zipmod_preview_timer(self)
     _set_zipmod_repository_busy(self, True, "正在建立全局 Mod 索引，大型 Mods 目录可能需要一些时间……")
@@ -2375,6 +2382,7 @@ def organize_zipmods_by_author_ui(self):
     progress.setMinimumDuration(0)
     progress.setCancelButton(None)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     _stop_zipmod_preview_timer(self)
     _set_zipmod_repository_busy(self, True, "正在按作者名整理 Mod，点击进度窗口 X 可请求取消……")
     thread = QThread(self)
@@ -2473,6 +2481,7 @@ def move_unused_zipmods_to_repository_ui(self):
     progress.setMinimumDuration(0)
     progress.setCancelButton(None)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     _stop_zipmod_preview_timer(self)
     _set_zipmod_repository_busy(self, True, "正在扫描卡片并移动无用 Mod，请稍候...")
     thread = QThread(self)

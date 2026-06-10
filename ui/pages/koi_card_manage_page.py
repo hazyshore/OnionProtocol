@@ -78,7 +78,7 @@ from ui.pages.koi_card_manage_actions import (
 from ui.pages.koi_card_manage_organize_command import organize_current_manage_folder
 from ui.floating_scrollbars import FloatingScrollBars
 from ui.preview_dock_editor import get_or_create_preview_dock_editor_window
-from ui.dialogs import fix_progress_dialog_width
+from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 
 
 _TYPE_COLUMN_WIDTH = 60
@@ -428,6 +428,7 @@ def one_key_preview_selected_card(self):
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
 
     thread = QThread(self)

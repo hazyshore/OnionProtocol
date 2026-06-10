@@ -52,7 +52,7 @@ except Exception:
 
 from core.koi_tools import load_global_zipmod_scan, load_global_zipmod_status
 from core.koi_loader.zipmod_reader import iter_zipmod_files, read_zipmod_manifest
-from ui.dialogs import fix_progress_dialog_width
+from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.themes import theme_color
 
 
@@ -2492,6 +2492,7 @@ def export_current_mod_ledger(self) -> None:
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
     QApplication.processEvents()
 
@@ -2640,12 +2641,15 @@ def export_missing_mods(self) -> None:
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
     QApplication.processEvents()
     try:
         if export_mode == "per_person":
             created: list[Path] = []
-            for recipient in selected_recipients:
+            total_people = max(len(selected_recipients), 1)
+            progress.setRange(0, total_people)
+            for index, recipient in enumerate(selected_recipients, 1):
                 if progress.wasCanceled():
                     raise RuntimeError("用户取消导出。")
                 recipient_id = str(recipient.get("recipient_id") or "")
@@ -2658,15 +2662,18 @@ def export_missing_mods(self) -> None:
                     item["selected_missing_recipients"] = [recipient]
                     recipient_rows.append(item)
                 if not recipient_rows:
+                    progress.setValue(index)
                     continue
                 safe_name = _safe_export_file_name(recipient.get("holder_name") or recipient.get("label") or recipient_id, "未知持有人")
                 target = target_root / f"缺失Mod_{safe_name}_{timestamp}.zip"
-                progress.setLabelText(f"正在打包：{safe_name}")
+                progress.setValue(index - 1)
+                progress.setLabelText(f"正在打包：{index}/{len(selected_recipients)}\n{safe_name}")
                 QApplication.processEvents()
                 with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zip_file:
                     _write_missing_mod_files_to_zip(zip_file, recipient_rows)
                     _write_missing_mod_manifests_to_zip(zip_file, recipient_rows, [recipient])
                 created.append(target)
+                progress.setValue(index)
             progress.close()
             if created:
                 QMessageBox.information(self, "完成", f"已按人导出 {len(created)} 个缺失 Mod 包：\n{target_root}")
@@ -2674,13 +2681,17 @@ def export_missing_mods(self) -> None:
                 QMessageBox.information(self, "提示", "没有生成任何导出包。")
             return
 
+        progress.setRange(0, 2)
+        progress.setValue(0)
         progress.setLabelText("正在写入合集包..." if export_mode != "manifest" else "正在写入清单...")
         QApplication.processEvents()
         export_rows = [dict(row) for row in rows]
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zip_file:
             if export_mode != "manifest":
                 _write_missing_mod_files_to_zip(zip_file, export_rows)
+                progress.setValue(1)
             _write_missing_mod_manifests_to_zip(zip_file, export_rows, selected_recipients)
+        progress.setValue(2)
         progress.close()
         file_count = sum(1 for row in export_rows if row.get("archive_path"))
         QMessageBox.information(self, "完成", f"已导出 {file_count}/{len(export_rows)} 个缺失 Mod 文件：\n{target}")
@@ -2723,6 +2734,7 @@ def run_reconcile_analysis(self) -> None:
     progress.setAutoClose(False)
     progress.setAutoReset(False)
     fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
     progress.show()
 
     def scan_callback(message: str) -> bool:

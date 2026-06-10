@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QColorDialog, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox, QProgressDialog
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from ui.dialogs import configure_total_progress_dialog
 from ui.resource_browser_detail_helpers import _open_path_parent_in_explorer, _safe_detail_folder_name
 from ui.resource_browser_delete_worker import DeleteOperationWorker
 from ui.resource_browser_file_operation_worker import (
@@ -1158,6 +1159,7 @@ class ResourceBrowserFolderOpsMixin:
         progress.setAutoReset(False)
         progress.setWindowModality(Qt.WindowModality.ApplicationModal)
         progress.setValue(0)
+        configure_total_progress_dialog(progress)
 
         thread = QThread(self)
         worker = FileOperationWorker(
@@ -1214,7 +1216,7 @@ class ResourceBrowserFolderOpsMixin:
         try:
             progress.setWindowTitle("\u6b63\u5728\u540c\u6b65")
             progress.setCancelButton(None)
-            progress.setRange(0, 0)
+            progress.setRange(0, 1)
             progress.setValue(0)
             progress.setLabelText(str(text or "\u6b63\u5728\u66f4\u65b0\u5361\u7247\u6d4f\u89c8\u5668..."))
             progress.show()
@@ -1383,6 +1385,7 @@ class ResourceBrowserFolderOpsMixin:
         progress.setAutoClose(False)
         progress.setAutoReset(False)
         progress.setValue(0)
+        configure_total_progress_dialog(progress)
 
         thread = QThread(self)
         worker = DeleteOperationWorker(paths=source_paths, recycle=True)
@@ -1551,6 +1554,7 @@ class ResourceBrowserFolderOpsMixin:
         progress.setAutoClose(False)
         progress.setAutoReset(False)
         progress.setValue(0)
+        configure_total_progress_dialog(progress)
 
         thread = QThread(self)
         worker = RenameOperationWorker(operations=rename_operations)
@@ -1604,7 +1608,7 @@ class ResourceBrowserFolderOpsMixin:
         try:
             progress.setWindowTitle("\u6b63\u5728\u540c\u6b65")
             progress.setCancelButton(None)
-            progress.setRange(0, 0)
+            progress.setRange(0, 1)
             progress.setValue(0)
             progress.setLabelText(str(text or "\u6b63\u5728\u66f4\u65b0\u5361\u7247\u6d4f\u89c8\u5668..."))
             progress.show()

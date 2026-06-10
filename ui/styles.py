@@ -416,16 +416,18 @@ def _base_dark_stylesheet():
                 min-height: 16px;
                 max-height: 16px;
                 border: 1px solid #3b4260;
-                border-radius: 8px;
+                border-radius: 6px;
                 background-color: #171923;
                 color: #f8f8f2;
                 text-align: center;
                 font-size: 10px;
                 font-weight: 700;
+                padding: 2px;
             }
             QProgressBar#TaskProgressBar::chunk {
-                border-radius: 7px;
+                border-radius: 4px;
                 background-color: #50fa7b;
+                margin: 0px;
             }
             QToolTip {
                 color: #f8f8f2;
@@ -2457,15 +2459,20 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QDialog QProgressBar {{
                 background-color: {theme_color(theme, "progress_bg")};
                 border: 1px solid {theme_color(theme, "dialog_border")};
-                border-radius: {theme_shape(theme, "radius_md")}px;
+                border-radius: {theme_shape(theme, "radius_sm")}px;
                 color: {theme_color(theme, "progress_text")};
                 text-align: center;
-                min-height: 14px;
+                min-height: 16px;
+                max-height: 16px;
+                padding: 2px;
+                font-size: {theme_font(theme, "size_small")}px;
+                font-weight: {theme_font(theme, "weight_semibold")};
             }}
             QProgressDialog QProgressBar::chunk,
             QDialog QProgressBar::chunk {{
                 background-color: {theme_color(theme, "progress_fill")};
-                border-radius: {theme_shape(theme, "radius_sm")}px;
+                border-radius: {max(0, int(theme_shape(theme, "radius_sm")) - 2)}px;
+                margin: 0px;
             }}
             QGroupBox#KoiSharePanel {{
                 background-color: {theme_color(theme, "panel_bg")};

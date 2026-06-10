@@ -494,16 +494,19 @@ def scan_zipmods_result_cached(
 
     root_key = _path_key(root)
     parsed = reused = bad_reused = refreshed = 0
+    zipmod_paths = [Path(path) for path in iter_zipmod_files(root)]
+    total_paths = len(zipmod_paths)
+    if progress_callback and total_paths <= 0:
+        progress_callback(0, 1, "未找到 zipmod 文件。")
     conn = _connect(cache_path)
     try:
         valid_paths: set[str] = set()
         scanned = 0
         cancelled = False
-        for path in iter_zipmod_files(root):
-            path = Path(path)
+        for path in zipmod_paths:
             rel = str(path.relative_to(root)) if _is_relative_to(path, root) else path.name
             scanned += 1
-            if progress_callback and progress_callback(scanned, 0, str(path)) is False:
+            if progress_callback and progress_callback(scanned, total_paths, str(path)) is False:
                 cancelled = True
                 result.warnings.append("用户取消了 Mod 扫描。")
                 break
@@ -682,8 +685,28 @@ def build_global_zipmod_index(
     The per-file manifest cache is still used to avoid re-reading unchanged zipmods,
     while ``zipmod_global_index`` stores query-ready rows for other modules.
     """
+    sources = list(sources or [])
     cache_file = Path(cache_path) if cache_path else default_cache_path()
     result = ZipmodGlobalIndexBuildResult(cache_path=str(cache_file), updated_at=time.time())
+    source_file_counts: dict[tuple[str, str], int] = {}
+    total_file_count = 0
+    if progress_callback:
+        progress_callback(0, 1, "正在统计 zipmod 文件数量...")
+        for raw in sources:
+            source_key = str(raw.get("source_key") or raw.get("key") or "").strip()
+            root_raw = str(raw.get("root") or "").strip()
+            if not source_key or not root_raw:
+                continue
+            root = Path(root_raw)
+            if not root.is_dir():
+                continue
+            try:
+                count = sum(1 for _ in iter_zipmod_files(root))
+            except Exception:
+                count = 0
+            source_file_counts[(source_key, str(root))] = count
+            total_file_count += count
+    processed_before = 0
     for raw in sources:
         source_key = str(raw.get("source_key") or raw.get("key") or "").strip()
         source_label = str(raw.get("source_label") or raw.get("label") or source_key or "Zipmod 来源").strip()
@@ -723,7 +746,9 @@ def build_global_zipmod_index(
         def source_progress(current: int, total: int, path: str, label: str = source_label) -> bool:
             if not progress_callback:
                 return True
-            return progress_callback(int(current), int(total), f"{label}\n{path}")
+            overall_total = int(total_file_count or total or 1)
+            overall_current = min(max(int(processed_before) + int(current or 0), 0), overall_total)
+            return progress_callback(overall_current, overall_total, f"{label}\n{path}")
 
         scan = scan_zipmods_result_cached(
             root,
@@ -746,6 +771,8 @@ def build_global_zipmod_index(
         finally:
             conn.close()
         result.sources.append(ZipmodGlobalSourceResult(source_key=source_key, source_label=source_label, game=game, root=str(root), scan=scan))
+        if progress_callback:
+            processed_before += int(source_file_counts.get((source_key, str(root)), 0) or 0)
     if result.scanned_sources == 0:
         result.warnings.append("没有可用目录写入全局 Zipmod 索引。")
     try:

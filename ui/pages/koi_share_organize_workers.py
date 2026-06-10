@@ -50,14 +50,15 @@ class ShareOrganizeScanWorker(QObject):
         rows: list[dict[str, object]] = []
         scanned = 0
         try:
+            self.progress.emit(0, 1, f"正在统计{self.title}文件数量...")
             iterator = self.root.rglob("*") if self.recursive else self.root.iterdir()
-            self.progress.emit(0, 0, f"正在{self.title}...")
-            for scanned, path in enumerate(iterator, 1):
+            paths = [path for path in iterator if path.is_file()]
+            total = max(len(paths), 1)
+            self.progress.emit(0, total, f"正在{self.title}...")
+            for scanned, path in enumerate(paths, 1):
                 if self.cancelled:
                     break
                 try:
-                    if not path.is_file():
-                        continue
                     row = self.classify_file(path, self.root, self.output_root, self.layout_mode)
                 except Exception as exc:
                     row = {
@@ -81,7 +82,7 @@ class ShareOrganizeScanWorker(QObject):
                 if row is not None:
                     rows.append(row)
                 if scanned == 1 or scanned % 50 == 0:
-                    self.progress.emit(0, 0, f"正在扫描：{path.name}\n已检查 {scanned} 个，已识别 {len(rows)} 项")
+                    self.progress.emit(scanned, total, f"正在扫描：{scanned}/{len(paths)}\n{path.name}\n已识别 {len(rows)} 项")
             self.finished.emit({
                 "mode": self.mode,
                 "root": str(self.root),

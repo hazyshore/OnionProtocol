@@ -1,5 +1,5 @@
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
-from PySide6.QtCore import QUrl
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QProgressBar
+from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices
 
 class MissingToolDialog(QDialog):
@@ -55,6 +55,23 @@ def fix_progress_dialog_width(progress, width: int = 520):
             label.setWordWrap(True)
             label.setMinimumWidth(max(260, width - 64))
             label.setMaximumWidth(max(260, width - 64))
+    except Exception:
+        pass
+    return progress
+
+
+def configure_total_progress_dialog(progress, format_text: str = "总进度 %p%"):
+    """Make a QProgressDialog use the same determinate total-progress bar style as task pages."""
+    try:
+        if progress.minimum() == 0 and progress.maximum() == 0:
+            progress.setRange(0, 1)
+            progress.setValue(0)
+        for bar in progress.findChildren(QProgressBar):
+            bar.setObjectName("TaskProgressBar")
+            bar.setTextVisible(True)
+            bar.setFormat(str(format_text or "%p%"))
+            bar.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            bar.setInvertedAppearance(False)
     except Exception:
         pass
     return progress
