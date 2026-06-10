@@ -4,6 +4,7 @@ import shutil
 import struct
 import subprocess
 import hashlib
+import json
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -12,6 +13,14 @@ from app.constants import CREATE_NO_WINDOW, SYSTEM_ENCODING, COMMAND_TIMEOUT_SEC
 from core.utils import (
     compact_output, unique_path, format_bytes, safe_file_size,
     collect_output_inventory, compare_output_inventory
+)
+from core.onion_container import (
+    OnionContainerError,
+    OnionCryptoUnavailable,
+    OnionDecryptError,
+    OnionPasswordRequired,
+    open_onion_package,
+    read_footer,
 )
 
 try:
@@ -167,6 +176,8 @@ class UnpackWorker(QThread):
             return "解包未完成：密码输入取消"
         if "密码" in text:
             return "解包失败：密码错误"
+        if "Onion" in text:
+            return "解包失败：Onion 包无法解封"
         if "分卷" in text or "首卷" in text or "不连续" in text:
             return "解包失败：分卷不完整"
         if "源文件不存在" in text:
@@ -753,6 +764,119 @@ class UnpackWorker(QThread):
             return self.try_extract_split_archive(candidate, out_dir, info)[0]
         return self.try_extract_with_passwords(candidate, out_dir)[0]
 
+    def onion_footer(self, file_path):
+        return read_footer(file_path)
+
+    def record_onion_part(self, restored_path, footer, manifest):
+        """Persist decrypted Onion part metadata for clear missing-volume checks."""
+        restored_path = Path(restored_path)
+        index_path = restored_path.parent / "__onion_package_index.json"
+        try:
+            if index_path.exists():
+                data = json.loads(index_path.read_text(encoding="utf-8"))
+            else:
+                data = {
+                    "package_id": footer.get("package_id", ""),
+                    "part_count": int(footer.get("part_count", 1) or 1),
+                    "parts": {},
+                }
+            part_index = str(int(footer.get("part_index", 1) or 1))
+            data["part_count"] = max(int(data.get("part_count", 1) or 1), int(footer.get("part_count", 1) or 1))
+            data.setdefault("parts", {})[part_index] = {
+                "payload": restored_path.name,
+                "size": int(manifest.get("payload_size", 0) or 0),
+            }
+            index_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as e:
+            self.log(f"  [Onion] 写入分卷索引失败：{restored_path.name} | {e}")
+
+    def onion_payload_group_complete(self, payload_path):
+        path = Path(payload_path)
+        index_path = path.parent / "__onion_package_index.json"
+        if not index_path.exists():
+            return True, ""
+        try:
+            data = json.loads(index_path.read_text(encoding="utf-8"))
+            part_count = int(data.get("part_count", 1) or 1)
+            parts = data.get("parts") or {}
+            if part_count <= 1 or len(parts) >= part_count:
+                return True, ""
+            missing = [str(i) for i in range(1, part_count + 1) if str(i) not in parts]
+            package_id = str(data.get("package_id") or path.parent.name)
+            return False, f"Onion 分卷不完整：包 {package_id} 缺少第 {'、'.join(missing[:8])} 卷"
+        except Exception:
+            return True, ""
+
+    def try_extract_onion_package(self, file_path, out_dir):
+        """Decrypt an OnionProtocol package into temp output.
+
+        Returns:
+            None  -> not an Onion package
+            True  -> decrypted payload restored
+            False -> Onion package was detected but could not be decrypted
+        """
+        footer = self.onion_footer(file_path)
+        if not footer:
+            return None
+
+        file_name = Path(file_path).name
+        package_id = str(footer.get("package_id") or "")[:24]
+        part_index = footer.get("part_index", "?")
+        part_count = footer.get("part_count", "?")
+        key_mode = footer.get("kdf", "")
+        self.log(f"  [Onion] 检测到 Onion 专属包：{file_name}（包 {package_id}，分卷 {part_index}/{part_count}）。")
+
+        if key_mode == "password":
+            if not self.passwords:
+                self.log("  [Onion] 该包需要 Onion 密码；请在解包密码列表中填写打包时的密码。")
+                self.mark_password_failure(file_name, "Onion 包需要密码")
+                return False
+            for index, pwd in enumerate(self.passwords, 1):
+                try:
+                    restored, manifest = open_onion_package(file_path, out_dir, password=pwd)
+                    self.record_onion_part(restored, footer, manifest)
+                    self.log(f"  [Onion] 密码候选 #{index} 验证通过，已还原临时分卷：{restored.name}。")
+                    if manifest.get("payload_size") is not None:
+                        self.log(f"  [Onion] 还原大小：{format_bytes(manifest.get('payload_size'))}")
+                    return True
+                except OnionPasswordRequired:
+                    self.mark_password_failure(file_name, "Onion 包需要密码")
+                    return False
+                except OnionDecryptError:
+                    self.log(f"  [Onion] 密码候选 #{index} 未通过或包体校验失败：{file_name}。")
+                except OnionCryptoUnavailable as e:
+                    self.log(f"  [Onion] {e}")
+                    self.mark_failure_reason(str(e))
+                    return False
+                except OnionContainerError as e:
+                    self.log(f"  [Onion] 解密失败：{file_name} | {e}")
+                    self.mark_failure_reason(f"Onion 包解密失败：{file_name} | {e}")
+                    return False
+                except Exception as e:
+                    self.log(f"  [Onion] 解密异常：{file_name} | {e}")
+                    self.mark_failure_reason(f"Onion 包解密异常：{file_name} | {e}")
+                    return False
+            self.mark_password_failure(file_name, f"Onion 包已尝试 {len(self.passwords)} 个密码候选")
+            return False
+
+        try:
+            restored, manifest = open_onion_package(file_path, out_dir, password="")
+            self.record_onion_part(restored, footer, manifest)
+            self.log(f"  [Onion] 专属封装已打开，已还原临时分卷：{restored.name}。")
+            if manifest.get("payload_size") is not None:
+                self.log(f"  [Onion] 还原大小：{format_bytes(manifest.get('payload_size'))}")
+            return True
+        except OnionCryptoUnavailable as e:
+            self.log(f"  [Onion] {e}")
+            self.mark_failure_reason(str(e))
+        except OnionContainerError as e:
+            self.log(f"  [Onion] 专属封装打开失败：{file_name} | {e}")
+            self.mark_failure_reason(f"Onion 专属封装打开失败：{file_name} | {e}")
+        except Exception as e:
+            self.log(f"  [Onion] 专属封装处理异常：{file_name} | {e}")
+            self.mark_failure_reason(f"Onion 专属封装处理异常：{file_name} | {e}")
+        return False
+
     def try_extract_embedded_zip_payload(self, file_path, out_dir, source_failure_name=""):
         file_path = Path(file_path)
         out_dir = Path(out_dir)
@@ -933,7 +1057,7 @@ class UnpackWorker(QThread):
         self.report_progress(82, "正在扫描内层压缩结构")
         self.log("[阶段] 深度扫描内层压缩结构")
         self.log(f"  扫描目录：{temp_dir}")
-        self.log("  支持目标：.001 / .7z / .rar / .zip / 媒体伪装壳")
+        self.log("  支持目标：Onion 专属包 / .001 / .7z / .rar / .zip / 媒体伪装壳")
         moved_split_parts = self.consolidate_split_groups(temp_dir)
         if moved_split_parts:
             self.log(f"  [分卷] 深扫前已归拢散落分卷 {moved_split_parts} 个。")
@@ -951,6 +1075,28 @@ class UnpackWorker(QThread):
             round_hits = 0
             self.log(f"  [扫描] 第 {loop_count}/15 轮开始。")
 
+            for file_path in sorted(temp_dir.rglob("*")):
+                if not file_path.is_file():
+                    continue
+                filepath_str = str(file_path)
+                if filepath_str in scanned_shells:
+                    continue
+                onion_result = self.try_extract_onion_package(file_path, temp_dir)
+                if onion_result is None:
+                    continue
+                if onion_result:
+                    archive_hits += 1
+                    round_hits += 1
+                    self.log(f"    [成功] Onion 专属包已解封：{file_path.name}")
+                    try:
+                        file_path.unlink(missing_ok=True)
+                    except Exception as e:
+                        self.log(f"    [警告] 删除已解封 Onion 壳失败：{file_path.name} | {e}")
+                    has_more_layers = True
+                else:
+                    scanned_shells.add(filepath_str)
+                    self.log(f"    [未提取] Onion 专属包无法解封：{file_path.name}")
+
             for ext in ['.001', '.7z', '.rar', '.zip']:
                 for file_path in sorted(temp_dir.rglob(f"*{ext}")):
                     if not file_path.exists():
@@ -962,6 +1108,13 @@ class UnpackWorker(QThread):
                     if ext == ".zip" and self.is_koi_zipmod_archive(file_path):
                         scanned_shells.add(filepath_str)
                         self.log(f"    [跳过] 检测到 KK/KKS Mod zip，作为成品保留：{file_path.name}")
+                        continue
+
+                    complete, incomplete_note = self.onion_payload_group_complete(file_path)
+                    if not complete:
+                        scanned_shells.add(filepath_str)
+                        self.log(f"    [等待] {incomplete_note}，暂不尝试提取：{file_path.name}")
+                        self.mark_failure_reason(incomplete_note)
                         continue
 
                     self.log(f"    发现候选压缩壳：{file_path.name}")
@@ -1055,6 +1208,12 @@ class UnpackWorker(QThread):
         if loop_count >= 15 and has_more_layers:
             self.log("  [警告] 已达到 15 轮扫描上限，可能仍存在更深层结构。")
 
+        for index_file in sorted(temp_dir.rglob("__onion_package_index.json")):
+            try:
+                index_file.unlink(missing_ok=True)
+            except Exception:
+                pass
+
         for dir_path in sorted((p for p in temp_dir.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
             try:
                 if dir_path != temp_dir and not any(dir_path.iterdir()):
@@ -1079,6 +1238,7 @@ class UnpackWorker(QThread):
         standard_success_count = 0
         repaired_success_count = 0
         embedded_success_count = 0
+        onion_success_count = 0
         volume_success_count = 0
         fallback_count = 0
         skipped_count = 0
@@ -1160,6 +1320,26 @@ class UnpackWorker(QThread):
                 self.log(f"\n[文件] [{index}/{total_files}] {file_path.name}")
                 self.log(f"  原始大小：{format_bytes(safe_file_size(file_path))}")
                 self.log(f"  原始路径：{file_path}")
+
+                onion_result = self.try_extract_onion_package(file_path, temp_dir)
+                if onion_result is not None:
+                    if onion_result:
+                        onion_success_count += 1
+                        self.log("  [成功] Onion 专属包已解封，后续进入深度扫描。")
+                        if self.delete_source:
+                            try:
+                                file_path.unlink(missing_ok=True)
+                                self.log("  [清理] 源文件已删除。")
+                            except Exception as e:
+                                self.log(f"  [警告] 删除源文件失败：{e}")
+                        else:
+                            self.log("  [保留] 源文件未删除。")
+                        self.report_progress(file_progress_done, f"已完成 [{index}/{total_files}] {file_path.name}")
+                    else:
+                        fallback_count += 1
+                        self.log("  [失败] Onion 专属包未能解封。")
+                        self.report_progress(file_progress_done, f"已处理 [{index}/{total_files}] {file_path.name}")
+                    continue
 
                 if self.should_try_embedded_payload_first(file_path):
                     self.log("  [剥离] 媒体伪装格式优先尝试直切内嵌压缩数据。")
@@ -1321,6 +1501,7 @@ class UnpackWorker(QThread):
             self.log(
                 f"处理任务：{processed_count} 个；标准提取成功：{standard_success_count} 个；"
                 f"修复提取成功：{repaired_success_count} 个；伪装剥离成功：{embedded_success_count} 个；"
+                f"Onion 解封成功：{onion_success_count} 个；"
                 f"分卷提取成功：{volume_success_count} 个；"
                 f"失败/保留：{fallback_count} 个；跳过：{skipped_count} 个。"
             )
@@ -1328,7 +1509,7 @@ class UnpackWorker(QThread):
                 f"输出验证：新增或变更文件 {output_delta['file_count']} 个，新增目录 {output_delta['dir_count']} 个，"
                 f"新增/变更文件体积约 {format_bytes(output_delta['total_size'])}。"
             )
-            valid_success_count = standard_success_count + repaired_success_count + embedded_success_count + volume_success_count
+            valid_success_count = standard_success_count + repaired_success_count + embedded_success_count + onion_success_count + volume_success_count
             if valid_success_count > 0 and not output_delta.get("has_output"):
                 self.mark_failure_reason("流程记录存在成功项，但输出目录验证未检测到新增或变更文件")
             if skipped_count > 0 and processed_count == 0:
