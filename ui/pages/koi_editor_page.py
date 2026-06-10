@@ -205,6 +205,7 @@ def _largest_crop_rect(image: QImage, aspect: float) -> QRectF:
 
 class _KoiPreviewCropWidget(QWidget):
     cropScaleChanged = Signal(int)
+    cropOutputSizeChanged = Signal(QSize)
 
     def __init__(self, image: QImage, aspect: float, parent=None):
         super().__init__(parent)
@@ -233,6 +234,7 @@ class _KoiPreviewCropWidget(QWidget):
         self.crop_rect = QRectF(center.x() - width / 2, center.y() - height / 2, width, height)
         self._clamp_crop()
         self.update()
+        self.cropOutputSizeChanged.emit(self.output_size())
 
     def wheelEvent(self, event):
         delta = event.angleDelta().y()
@@ -300,6 +302,7 @@ class _KoiPreviewCropWidget(QWidget):
             self.crop_rect.moveTopLeft(image_pos - self._drag_offset)
             self._clamp_crop()
             self.update()
+            self.cropOutputSizeChanged.emit(self.output_size())
             event.accept()
             return
         super().mouseMoveEvent(event)
@@ -335,11 +338,17 @@ class _KoiPreviewCropWidget(QWidget):
             painter.drawLine(int(x), int(crop.top()), int(x), int(crop.bottom()))
             painter.drawLine(int(crop.left()), int(y), int(crop.right()), int(y))
 
-    def cropped_image(self, target_size: QSize) -> QImage:
+    def output_size(self) -> QSize:
+        rect = self.crop_rect.toAlignedRect().intersected(self.image.rect())
+        return rect.size() if rect.isValid() else QSize()
+
+    def cropped_image(self, target_size: QSize | None = None) -> QImage:
         rect = self.crop_rect.toAlignedRect().intersected(self.image.rect())
         cropped = self.image.copy(rect)
         if cropped.isNull():
             return QImage()
+        if target_size is None or not target_size.isValid() or target_size == cropped.size():
+            return cropped
         return cropped.scaled(
             target_size,
             Qt.AspectRatioMode.IgnoreAspectRatio,
@@ -361,11 +370,12 @@ class KoiPreviewCropDialog(QDialog):
         aspect = target_size.width() / max(1, target_size.height())
 
         layout = QVBoxLayout(self)
-        hint = QLabel(f"裁剪模板：{target_size.width()} x {target_size.height()}。拖动粉色框选择区域，滑条调整裁剪范围。")
-        hint.setObjectName("ToolHintLabel")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self.hint_label = QLabel()
+        self.hint_label.setObjectName("ToolHintLabel")
+        self.hint_label.setWordWrap(True)
+        layout.addWidget(self.hint_label)
         self.crop_widget = _KoiPreviewCropWidget(self.source_image, aspect, self)
+        self.crop_widget.cropOutputSizeChanged.connect(self._update_hint)
         layout.addWidget(self.crop_widget, 1)
 
         slider_row = QHBoxLayout()
@@ -385,9 +395,19 @@ class KoiPreviewCropDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.resize(520, 650)
+        self._update_hint(self.crop_widget.output_size())
+
+    def _update_hint(self, output_size: QSize | None = None):
+        if output_size is None or not output_size.isValid():
+            output_size = self.crop_widget.output_size()
+        self.hint_label.setText(
+            f"输出分辨率：{output_size.width()} x {output_size.height()}。"
+            f"模板比例：{self.target_size.width()} x {self.target_size.height()}。"
+            "拖动粉色框选择区域，滚轮或滑条调整裁剪范围。"
+        )
 
     def output_image(self) -> QImage:
-        return self.crop_widget.cropped_image(self.target_size)
+        return self.crop_widget.cropped_image()
 
 
 class _KoiEditorDropFilter(QObject):
@@ -1115,6 +1135,7 @@ def replace_card_preview_image(self):
     if output.isNull():
         QMessageBox.warning(self, "裁剪失败", "没有生成有效的裁剪图片。")
         return
+    output_size = output.size()
     reply = QMessageBox.question(
         self,
         "确认更换预览图",
@@ -1139,7 +1160,7 @@ def replace_card_preview_image(self):
                     "角色卡预览图已更换。",
                     f"原文件：{result.output_path}",
                     f"备份：{result.backup_path or '无'}",
-                    f"尺寸：{target_size.width()} x {target_size.height()}",
+                    f"尺寸：{output_size.width()} x {output_size.height()}",
                     f"验证：{'通过' if result.verified else '未验证'}",
                 ]
             )
