@@ -2,7 +2,7 @@
   "schema_version": 2,
   "id": "death_stranding",
   "name": "Death Stranding",
-  "description": "仿死亡搁浅配送终端：深色半透明面板、蓝色选中横条、浅青文字、灰绿标题条与红橙警示状态。",
+  "description": "仿死亡搁浅配送终端。",
   "author": "Onion Protocol",
   "version": "1.0",
   "meta": {

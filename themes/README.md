@@ -1,13 +1,17 @@
-# Onion Protocol themes
+# Onion Protocol 主题文件编写说明
 
-Theme files are JSON files. Put them in this folder or in the user theme folder opened from Software Settings.
+主题文件是 JSON 文件。你可以把主题文件放在项目的 `themes/` 目录，也可以放在软件设置里打开的用户主题目录。
 
-All objects are optional. Missing values automatically fall back to the default dark theme.
+推荐做法：复制一个现有主题文件，改 `id`、`name`、`description`，再逐步改颜色和组件样式。
 
-Bundled examples:
+当前推荐格式是 `schema_version: 2`。旧的 `schema_version: 1` 仍然能加载，但新主题建议统一写 2。
 
-- `default_dark.json`
-- `default_light.json`
+## 已有主题
+
+可以从这些文件复制一个作为起点：
+
+- `default_dark.json`：默认深色主题
+- `default_light.json`：蓝色浅色主题
 - `amber_dark.json`
 - `amber_light.json`
 - `blue_dark.json`
@@ -22,159 +26,722 @@ Bundled examples:
 - `purple_dark.json`
 - `purple_light.json`
 - `slate_light.json`
+- `sunglasses_white.json`
 - `teal_dark.json`
 - `teal_light.json`
+
+## 最小可用模板
+
+这是一个最小但结构完整的 schema 2 主题：
 
 ```json
 {
   "schema_version": 2,
   "id": "my_theme",
-  "name": "My Theme",
-  "description": "Short text shown after the theme name in Software Settings.",
+  "name": "我的主题",
+  "description": "显示在软件设置主题名称后面的说明。",
   "author": "Your Name",
   "version": "1.0",
+  "meta": {
+    "preview": "",
+    "tags": ["dark", "custom"]
+  },
   "palette": {
-    "bg0": "#1e1f29",
-    "surface0": "#242633",
-    "text0": "#f8f8f2",
-    "accent0": "#ff79c6"
+    "bg0": "#10131a",
+    "surface0": "#1a2030",
+    "surface1": "#20283a",
+    "text0": "#eef4ff",
+    "text1": "#9aa8c0",
+    "accent0": "#4da3ff",
+    "danger0": "#ff4d6d",
+    "border0": "#33405a"
   },
   "semantic": {
     "app_bg": "{palette.bg0}",
+    "page_bg": "{palette.bg0}",
     "panel_bg": "{palette.surface0}",
+    "queue_panel_bg": "{palette.surface1}",
     "text": "{palette.text0}",
-    "accent": "{palette.accent0}"
+    "text_muted": "{palette.text1}",
+    "accent": "{palette.accent0}",
+    "danger": "{palette.danger0}",
+    "panel_border": "{palette.border0}"
   },
   "colors": {
-    "queue_panel_bg": "#222431",
-    "field_bg": "#1f2029",
-    "field_border": "#343746",
-    "text_value": "#B4D2FF",
-    "accent_hover": "{semantic.accent}"
-  },
-  "fonts": {
-    "family": "Microsoft YaHei",
-    "mono_family": "Consolas, 'Cascadia Mono', 'Microsoft YaHei'",
-    "size_base": 11,
-    "size_title": 15,
-    "weight_bold": 800,
-    "weight_title": 900
+    "field_bg": "#151b27",
+    "field_border": "#40506c",
+    "text_value": "#b9dcff",
+    "button_bg": "#263247",
+    "button_text": "#eef4ff",
+    "button_border": "#52627f"
   },
   "shape": {
     "radius_sm": 6,
     "radius_md": 8,
     "radius_lg": 14,
-    "border_width": 1
+    "border_width": 1,
+    "panel_cut_corner_size": 0,
+    "button_cut_corner_size": 0,
+    "field_cut_corner_size": 0
+  },
+  "effects": {
+    "card_title_glow": {
+      "enabled": false,
+      "color": "#000000",
+      "radius": 14
+    }
+  },
+  "components": {
+    "card": {
+      "background": "{semantic.panel_bg}",
+      "border": "{semantic.panel_border}",
+      "title_color": "{semantic.text}",
+      "body_color": "{semantic.text_muted}",
+      "radius": 8
+    }
   }
 }
 ```
 
-Use 3-digit or 6-digit hex colors such as `#123` or `#112233`.
-Font sizes, font weights, radii, and border widths are integer values.
+## 字段总览
 
-Schema 2 supports color references with braces:
+### `schema_version`
 
-- `{palette.name}`
-- `{semantic.name}`
-- `{colors.token}`
-- existing short references such as `accent.primary`
+主题文件格式版本。新主题写：
 
-`semantic` can use final color token names such as `app_bg`, `panel_bg`, `text`, and `accent`; those values are applied before the explicit `colors` object. Values in `colors` win when both define the same final token.
+```json
+"schema_version": 2
+```
 
-Button component styles:
+### `id`
+
+主题的唯一 ID。建议只用英文、小写、数字、下划线或短横线。
+
+```json
+"id": "blue_light"
+```
+
+### `name`
+
+显示在软件设置里的主题名称。
+
+```json
+"name": "Blue Light"
+```
+
+### `description`
+
+显示在主题名称后面的描述文字。
+
+```json
+"description": "蓝色浅色界面，强调路径与控件可读性。"
+```
+
+### `author` 和 `version`
+
+给主题作者和主题版本用，方便以后分发和维护。
+
+```json
+"author": "Onion Protocol",
+"version": "1.0"
+```
+
+### `meta`
+
+主题附加信息。目前常用：
+
+```json
+"meta": {
+  "preview": "",
+  "tags": ["dark", "neon", "cut-corner"]
+}
+```
+
+`tags` 不直接改变界面，只用于标记主题风格。
+
+## 颜色系统
+
+schema 2 推荐把颜色分三层：
+
+1. `palette`：原始色板。
+2. `semantic`：语义颜色。
+3. `colors`：最终控件 token。
+
+最终生效顺序是：
+
+```text
+默认深色主题 < semantic < colors < components
+```
+
+也就是说，`colors` 里写了同一个 token，会覆盖 `semantic` 写入的值；`components` 里写了组件颜色，会继续覆盖对应的全局 token。
+
+### `palette`
+
+`palette` 是色板，可以随便命名。它不直接绑定控件，只是给后面引用。
+
+```json
+"palette": {
+  "bg0": "#05070d",
+  "surface0": "#0d1320",
+  "cyan": "#00f0ff",
+  "yellow": "#fcee0a",
+  "red": "#ff003c"
+}
+```
+
+适合放：
+
+- 背景色
+- 卡片色
+- 主色
+- 强调色
+- 危险色
+- 边框色
+
+### `semantic`
+
+`semantic` 是语义颜色。它可以引用 `palette`，也可以直接写颜色。
+
+```json
+"semantic": {
+  "app_bg": "{palette.bg0}",
+  "panel_bg": "{palette.surface0}",
+  "text": "#e8f8ff",
+  "text_value": "{palette.cyan}",
+  "accent": "{palette.yellow}",
+  "danger": "{palette.red}"
+}
+```
+
+如果 `semantic` 的 key 是最终颜色 token，比如 `app_bg`、`panel_bg`、`text`、`accent`，程序会自动把它写入最终颜色表。
+
+也可以用一些短语义名：
+
+```json
+"semantic": {
+  "surface": "#242633",
+  "text_primary": "#f8f8f2",
+  "border": "#303448"
+}
+```
+
+这些会映射到常用 token：
+
+- `surface` -> `panel_bg`
+- `surface_alt` -> `queue_panel_bg`
+- `text_primary` -> `text`
+- `text_secondary` -> `text_soft`
+- `border` -> `panel_border`
+- `border_hover` -> `panel_border_hover`
+- `border_focus` -> `field_border_focus`
+
+### `colors`
+
+`colors` 是最终颜色 token。这里写的值会直接影响界面。
+
+```json
+"colors": {
+  "app_bg": "#05070d",
+  "page_bg": "#05070d",
+  "panel_bg": "#0d1320",
+  "field_bg": "#080d18",
+  "text": "#e8f8ff",
+  "text_value": "#00f0ff",
+  "accent": "#fcee0a"
+}
+```
+
+如果你只是想快速改主题，可以先只改 `colors`。如果你要做很多主题，建议使用 `palette` + `semantic`，以后更好维护。
+
+## 颜色引用写法
+
+schema 2 支持引用已有颜色：
+
+```json
+"accent": "{palette.yellow}"
+```
+
+可用引用：
+
+- `{palette.name}`：引用 `palette` 里的颜色。
+- `{semantic.name}`：引用 `semantic` 里的颜色。
+- `{colors.token}`：引用最终颜色 token。
+- `accent.primary`：兼容旧的短引用。
+
+示例：
 
 ```json
 {
-  "components": {
-    "button": {
-      "style": "cyberpunk_hard_edge",
-      "background": "#101827",
-      "text": "#00f0ff",
+  "palette": {
+    "blue": "#2563eb"
+  },
+  "semantic": {
+    "accent": "{palette.blue}"
+  },
+  "colors": {
+    "field_border_focus": "{semantic.accent}",
+    "primary_button_bg_start": "{semantic.accent}"
+  }
+}
+```
+
+颜色值支持 3 位或 6 位十六进制：
+
+```json
+"accent": "#09f"
+```
+
+等价于：
+
+```json
+"accent": "#0099ff"
+```
+
+## 形状系统
+
+`shape` 控制圆角、边框宽度、缺角大小。
+
+```json
+"shape": {
+  "radius_xs": 2,
+  "radius_sm": 6,
+  "radius_md": 8,
+  "radius_lg": 14,
+  "radius_xl": 16,
+  "radius_pill": 22,
+  "border_width": 1,
+  "border_width_strong": 2,
+  "border_width_accent": 3,
+  "panel_cut_corner_size": 0,
+  "button_cut_corner_size": 0,
+  "field_cut_corner_size": 0
+}
+```
+
+常用字段：
+
+- `radius_sm`：输入框、小控件圆角。
+- `radius_md`：按钮、普通卡片圆角。
+- `radius_lg`：大区域圆角。
+- `border_width`：普通边框宽度。
+- `panel_cut_corner_size`：卡片缺角大小。
+- `button_cut_corner_size`：按钮缺角大小。
+- `field_cut_corner_size`：输入框缺角大小。
+
+缺角大小写 `0` 就是不启用缺角。
+
+## 效果系统
+
+`effects` 控制发光等视觉效果。
+
+```json
+"effects": {
+  "card_title_glow": {
+    "enabled": true,
+    "color": "#8c2020",
+    "radius": 9
+  },
+  "card_body_glow": {
+    "enabled": false,
+    "color": "#000000",
+    "radius": 14
+  },
+  "page_title_glow": {
+    "enabled": true,
+    "color": "{semantic.danger}",
+    "radius": 8
+  },
+  "nav_hover_glow": {
+    "enabled": true,
+    "color": "{semantic.accent}",
+    "radius": 16
+  },
+  "nav_checked_glow": {
+    "enabled": true,
+    "color": "{semantic.accent}",
+    "radius": 16
+  }
+}
+```
+
+可用效果：
+
+- `card_title_glow`：卡片标题发光。
+- `card_body_glow`：卡片内容文字发光。
+- `page_title_glow`：页面大标题发光。
+- `nav_hover_glow`：左侧菜单 hover 发光。
+- `nav_checked_glow`：左侧菜单选中发光。
+
+如果不想发光，写：
+
+```json
+"enabled": false
+```
+
+## 组件系统
+
+`components` 用来覆盖某一类控件。它比 `colors` 更精确。
+
+例如，全局按钮文字是白色，但你想让普通按钮在某个主题里变成蓝色，就改：
+
+```json
+"components": {
+  "button": {
+    "text": "#00f0ff"
+  }
+}
+```
+
+当前重点组件：
+
+- `card`：卡片。
+- `button`：普通按钮。
+- `primary_button`：主操作按钮，对应 `PrimaryActionButton`。
+- `input`：输入框、路径框、下拉框一类输入控件。
+- `sidebar`：左侧菜单。
+- `window_controls`：右上角窗口控制按钮。
+
+### 卡片 `components.card`
+
+```json
+"card": {
+  "style": "hard_edge",
+  "background": "#0d1320",
+  "queue_background": "#060a12",
+  "border": "#253149",
+  "hover_border": "#00f0ff",
+  "title_color": "#ff5a4f",
+  "body_color": "#00f0ff",
+  "cut_corner_size": 22,
+  "radius": 4,
+  "border_width": 1
+}
+```
+
+常用字段：
+
+- `background`：普通卡片背景。
+- `queue_background`：文件队列、密码列表这类卡片背景。
+- `border`：边框颜色。
+- `hover_border`：hover 时边框颜色。
+- `title_color`：卡片标题文字颜色。
+- `body_color`：卡片内容文字颜色。
+- `cut_corner_size`：缺角大小。
+- `radius`：圆角。
+- `border_width`：边框宽度。
+
+### 普通按钮 `components.button`
+
+普通按钮包括界面里的大多数普通 `QPushButton`。
+
+```json
+"button": {
+  "style": "soft",
+  "background": "#263247",
+  "text": "#eef4ff",
+  "hover_background": "#31405a",
+  "hover_text": "#ffffff",
+  "pressed_background": "#1d2638",
+  "pressed_text": "#ffffff",
+  "border": "#52627f",
+  "hover_border": "#6f84aa",
+  "pressed_border": "#4da3ff",
+  "disabled_background": "#202633",
+  "disabled_text": "#7f8aa0",
+  "radius": 8,
+  "border_width": 1
+}
+```
+
+赛博朋克硬边按钮示例：
+
+```json
+"button": {
+  "style": "cyberpunk_hard_edge",
+  "background": "#101827",
+  "text": "#00f0ff",
+  "border": "#31415f",
+  "left_border": "#00f0ff",
+  "hover_background": "#171b0c",
+  "hover_text": "#fcee0a",
+  "hover_border": "#fcee0a",
+  "hover_left_border": "#fcee0a",
+  "pressed_background": "#05070d",
+  "pressed_text": "#ff5a4f",
+  "pressed_border": "#ff5a4f",
+  "pressed_left_border": "#ff5a4f",
+  "left_border_width": 3,
+  "font_weight": 700,
+  "padding_vertical": 6,
+  "padding_horizontal": 13,
+  "radius": 0,
+  "border_width": 1
+}
+```
+
+### 主操作按钮 `components.primary_button`
+
+主操作按钮是 `PrimaryActionButton`，通常用于“开始”“扫描”“导入”“整理”等更重要的操作。
+
+```json
+"primary_button": {
+  "style": "gradient",
+  "background": "#2563eb",
+  "background_end": "#60a5fa",
+  "text": "#ffffff",
+  "hover_background": "#1d4ed8",
+  "hover_background_end": "#3b82f6",
+  "pressed_background": "#1e40af",
+  "pressed_background_end": "#2563eb",
+  "border": "#2563eb",
+  "hover_border": "#1d4ed8",
+  "disabled_background": "#d7e0ee",
+  "disabled_text": "#7b879a",
+  "radius": 8,
+  "border_width": 1
+}
+```
+
+赛博朋克硬边主按钮示例：
+
+```json
+"primary_button": {
+  "style": "cyberpunk_hard_edge",
+  "background": "#fcee0a",
+  "background_end": "#fcee0a",
+  "text": "#05070d",
+  "hover_background": "#fff75a",
+  "hover_background_end": "#fcee0a",
+  "pressed_background": "#c8bd00",
+  "pressed_background_end": "#b9ae00",
+  "border": "#fcee0a",
+  "hover_border": "#00f0ff",
+  "pressed_border": "#ff003c",
+  "left_border": "#00f0ff",
+  "right_border": "#ff003c",
+  "left_border_width": 4,
+  "right_border_width": 4,
+  "font_weight": 900,
+  "radius": 0,
+  "border_width": 1
+}
+```
+
+长按按钮的电子纹路动画仍然由代码绘制，但会读取主按钮颜色 token。
+
+### 输入框 `components.input`
+
+```json
+"input": {
+  "background": "#080d18",
+  "background_alt": "#0b1020",
+  "hover_background": "#101827",
+  "focus_background": "#101827",
+  "text": "#00f0ff",
+  "border": "#33415f",
+  "hover_border": "#00f0ff",
+  "focus_border": "#fcee0a",
+  "placeholder": "#6f87a6",
+  "cut_corner_size": 0,
+  "radius": 3,
+  "border_width": 1
+}
+```
+
+常用字段：
+
+- `background`：普通背景。
+- `background_alt`：备用背景。
+- `hover_background`：hover 背景。
+- `focus_background`：获得焦点背景。
+- `text`：输入文字颜色。
+- `border`：边框。
+- `hover_border`：hover 边框。
+- `focus_border`：焦点边框。
+- `placeholder`：占位文字颜色。
+
+### 左侧菜单 `components.sidebar`
+
+```json
+"sidebar": {
+  "background": "#0a0d16",
+  "border": "#1a2235",
+  "text": "#dbefff",
+  "hover_text": "#00f0ff",
+  "selected_text": "#fcee0a",
+  "selected_hover_text": "#fcee0a",
+  "hover_background": "#111827",
+  "selected_background": "#162033",
+  "selected_hover_background": "#1c2942",
+  "selected_border": "#00f0ff",
+  "hover_icon": "#00f0ff",
+  "selected_icon": "#fcee0a"
+}
+```
+
+### 窗口控制按钮 `components.window_controls`
+
+控制右上角最小化、最大化、关闭按钮。
+
+```json
+"window_controls": {
+  "text": "#7de7ff",
+  "border": "#090d18",
+  "hover_background": "#101827",
+  "hover_text": "#00f0ff",
+  "hover_border": "#00f0ff",
+  "pressed_background": "#171500",
+  "pressed_text": "#fcee0a",
+  "pressed_border": "#fcee0a",
+  "close_hover_background": "#ff003c",
+  "close_hover_text": "#05070d",
+  "close_hover_border": "#fcee0a",
+  "close_pressed_background": "#7a0818",
+  "close_pressed_text": "#fcee0a",
+  "close_pressed_border": "#ff003c"
+}
+```
+
+## 组件状态组写法
+
+schema 2 支持更清晰的状态组写法。比如普通按钮可以这样写：
+
+```json
+"components": {
+  "button": {
+    "style": "cyberpunk_hard_edge",
+    "normal": {
+      "bg": "{semantic.panel_bg}",
+      "text": "{palette.cyan}",
       "border": "#31415f",
-      "left_border": "#00f0ff",
-      "hover_background": "#171b0c",
-      "hover_text": "#fcee0a",
-      "pressed_background": "#05070d",
-      "pressed_text": "#ff5a4f",
-      "radius": 0,
-      "border_width": 1,
-      "left_border_width": 3
+      "left_border": "{palette.cyan}"
     },
-    "primary_button": {
-      "style": "cyberpunk_hard_edge",
-      "background": "#fcee0a",
-      "text": "#05070d",
-      "border": "#fcee0a",
-      "left_border": "#00f0ff",
-      "right_border": "#ff003c",
-      "left_border_width": 4,
-      "right_border_width": 4,
-      "radius": 0
-    }
+    "hover": {
+      "bg": "#171b0c",
+      "text": "{palette.yellow}",
+      "border": "{palette.yellow}",
+      "left_border": "{palette.yellow}"
+    },
+    "pressed": {
+      "bg": "#05070d",
+      "text": "#ff5a4f",
+      "border": "#ff5a4f"
+    },
+    "disabled": {
+      "bg": "#111827",
+      "text": "#5c6476",
+      "border": "#263854"
+    },
+    "shape": {
+      "radius": 0,
+      "border_width": 1
+    },
+    "left_border_width": 3
   }
 }
 ```
 
-`button` controls normal content buttons. `primary_button` controls buttons with `PrimaryActionButton`, including most main action buttons. Long-press circuit animation is still drawn by code, but it uses the primary button color tokens.
+程序会把它转换成运行时使用的扁平字段：
 
-Schema 2 also accepts state groups for components. The loader normalizes these groups to the flat runtime tokens used by the app:
+- `normal.bg` -> `background`
+- `normal.text` -> `text`
+- `normal.border` -> `border`
+- `hover.bg` -> `hover_background`
+- `hover.text` -> `hover_text`
+- `hover.border` -> `hover_border`
+- `pressed.bg` -> `pressed_background`
+- `pressed.text` -> `pressed_text`
+- `disabled.bg` -> `disabled_background`
+- `disabled.text` -> `disabled_text`
+- `shape.radius` -> `radius`
+- `shape.border_width` -> `border_width`
+
+新主题建议使用状态组写法，可读性更好。
+
+## 字体字段
+
+主题系统目前仍然支持 `fonts`，但一般不建议主题修改字号。主题最好只负责颜色、边框、圆角、缺角、阴影、发光等视觉样式。
+
+如果确实要写字体，可以参考：
 
 ```json
-{
-  "components": {
-    "button": {
-      "style": "cyberpunk_hard_edge",
-      "normal": {
-        "bg": "{semantic.panel_bg}",
-        "text": "{palette.cyan}",
-        "border": "#31415f",
-        "left_border": "{palette.cyan}"
-      },
-      "hover": {
-        "bg": "#171b0c",
-        "text": "{palette.yellow}",
-        "border": "{palette.yellow}",
-        "left_border": "{palette.yellow}"
-      },
-      "pressed": {
-        "bg": "#05070d",
-        "text": "#ff5a4f",
-        "border": "#ff5a4f"
-      },
-      "shape": {
-        "radius": 0,
-        "border_width": 1
-      },
-      "left_border_width": 3
-    }
-  }
+"fonts": {
+  "family": "Microsoft YaHei",
+  "mono_family": "Consolas, 'Cascadia Mono', 'Microsoft YaHei'",
+  "weight_normal": 500,
+  "weight_medium": 600,
+  "weight_semibold": 700,
+  "weight_nav": 760,
+  "weight_bold": 800,
+  "weight_title": 900
 }
 ```
 
-Available color tokens:
+不建议在普通主题里改这些字号字段：
+
+- `size_tiny`
+- `size_small`
+- `size_base`
+- `size_control`
+- `size_nav`
+- `size_tab`
+- `size_title`
+- `size_window_button`
+- `size_heading`
+- `size_display`
+- `size_logo`
+
+## 常用颜色 token 速查
+
+### 应用背景与标题栏
 
 ```text
 app_bg
 window_border
 body_bg
-sidebar_bg
-sidebar_border
+page_bg
 titlebar_bg
 titlebar_border
 titlebar_text
 titlebar_subtitle
 titlebar_muted
 titlebar_button
+titlebar_button_border
 titlebar_button_hover_bg
+titlebar_button_hover_text
+titlebar_button_hover_border
+titlebar_button_pressed_bg
+titlebar_button_pressed_text
+titlebar_button_pressed_border
+titlebar_close_hover_bg
+titlebar_close_hover_text
+titlebar_close_hover_border
+titlebar_close_pressed_bg
+titlebar_close_pressed_text
+titlebar_close_pressed_border
 titlebar_logo_bg
 titlebar_logo_border
-page_title_text
-page_title_glow
-page_bg
+```
+
+### 卡片、面板、队列
+
+```text
 panel_bg
 queue_panel_bg
 panel_border
 panel_border_hover
+queue_bg
+queue_bg_deep
+queue_border
+queue_border_deep
+queue_badge_bg
+queue_badge_text
+queue_badge_border
+```
+
+### 输入框、选择、下拉框
+
+```text
 field_bg
 field_bg_alt
 field_hover_bg
@@ -187,13 +754,22 @@ selection_bg
 selection_text
 placeholder_text
 disabled_text
-queue_bg
-queue_bg_deep
-queue_border
-queue_border_deep
-queue_badge_bg
-queue_badge_text
-queue_badge_border
+combo_popup_bg
+combo_popup_text
+combo_selected_bg
+combo_selected_text
+combo_open_bg
+combo_open_text
+combo_open_border
+combo_arrow_bg
+combo_arrow_hover_bg
+combo_arrow_open_bg
+combo_arrow_border
+```
+
+### 按钮
+
+```text
 button_bg
 button_bg_hover
 button_bg_pressed
@@ -219,6 +795,11 @@ primary_button_hint_text
 primary_button_progress_start
 primary_button_progress_mid
 primary_button_progress_end
+```
+
+### 复选框、进度条
+
+```text
 progress_bg
 progress_fill
 progress_text
@@ -232,17 +813,13 @@ checkbox_checked_bg
 checkbox_checked_border
 checkbox_checked_hover_bg
 checkbox_checked_hover_border
-combo_popup_bg
-combo_popup_text
-combo_selected_bg
-combo_selected_text
-combo_open_bg
-combo_open_text
-combo_open_border
-combo_arrow_bg
-combo_arrow_hover_bg
-combo_arrow_open_bg
-combo_arrow_border
+```
+
+### 左侧菜单
+
+```text
+sidebar_bg
+sidebar_border
 nav_bg_hover
 nav_bg_checked
 nav_bg_checked_hover
@@ -254,16 +831,17 @@ nav_icon_hover
 nav_icon_checked
 nav_glow_hover
 nav_glow_checked
-resource_browser_selected_bg
-resource_browser_selected_text
-resource_browser_selected_count
-resource_browser_selected_outline
+text_nav
+```
+
+### 文字
+
+```text
 text
 text_strong
 text_soft
 text_muted
 text_dim
-text_nav
 text_value
 text_value_soft
 path_text
@@ -274,6 +852,12 @@ card_body_text
 card_title_glow
 card_body_glow
 form_label_text
+dark_text
+```
+
+### 强调色与状态色
+
+```text
 accent
 accent_hover
 accent_soft
@@ -284,7 +868,11 @@ success
 success_text
 warning
 danger
-dark_text
+```
+
+### 标签页、表格、弹窗、滚动条
+
+```text
 tab_pane_bg
 tab_bg
 tab_hover_bg
@@ -309,31 +897,16 @@ scrollbar_bg
 scrollbar_handle
 ```
 
-Available font tokens:
+### 资源浏览器
 
 ```text
-family
-mono_family
-size_tiny
-size_small
-size_base
-size_control
-size_nav
-size_tab
-size_title
-size_window_button
-size_heading
-size_display
-size_logo
-weight_normal
-weight_medium
-weight_semibold
-weight_nav
-weight_bold
-weight_title
+resource_browser_selected_bg
+resource_browser_selected_text
+resource_browser_selected_count
+resource_browser_selected_outline
 ```
 
-Available shape tokens:
+## 可用形状 token
 
 ```text
 radius_xs
@@ -345,4 +918,89 @@ radius_pill
 border_width
 border_width_strong
 border_width_accent
+panel_cut_corner_size
+button_cut_corner_size
+field_cut_corner_size
 ```
+
+## 做一个新主题的推荐流程
+
+1. 复制一个最接近目标风格的主题文件。
+2. 改 `id`、`name`、`description`、`author`、`version`。
+3. 先改 `palette`，确定整体色板。
+4. 再改 `semantic`，把色板分配到背景、文字、强调色、边框。
+5. 用 `colors` 补齐具体控件。
+6. 用 `components.card`、`components.button`、`components.input` 等处理特殊组件。
+7. 如果主题有强风格，比如赛博朋克、游戏 HUD、拟物材质，再加 `effects` 和 `shape`。
+8. 启动软件，在设置页切换主题，检查按钮、路径框、下拉框、弹窗、表格、资源浏览器。
+
+## 常见问题
+
+### 主题没出现在设置页
+
+检查：
+
+- 文件后缀是不是 `.json`。
+- JSON 语法有没有错误。
+- `id` 是否为空。
+- 文件是否放在 `themes/` 或用户主题目录。
+
+### 某个颜色没有变化
+
+可能原因：
+
+- 改错 token。
+- 组件级 `components` 覆盖了全局 `colors`。
+- 某个控件还有单独的 QSS 或代码绘制逻辑。
+
+处理方式：
+
+1. 先查这个控件属于 `card`、`button`、`primary_button`、`input`、`sidebar` 还是 `window_controls`。
+2. 如果是普通颜色，优先改 `colors`。
+3. 如果只想改某类控件，改 `components`。
+
+### 引用颜色失败
+
+引用要写完整：
+
+```json
+"accent": "{palette.yellow}"
+```
+
+不要写成：
+
+```json
+"accent": "palette.yellow"
+```
+
+虽然部分旧短引用仍能兼容，但新主题建议统一加 `{}`。
+
+### 浅色主题看不清
+
+浅色主题最容易出问题的是：
+
+- `button_text`
+- `button_hover_text`
+- `disabled_text`
+- `placeholder_text`
+- `combo_selected_text`
+- `table_text`
+- `dialog_text`
+- `path_text`
+
+这些文字颜色要比背景明显更深。
+
+### 深色主题切回后样式没恢复
+
+通常是某个控件被代码单独 `setStyleSheet()` 写死了。需要检查对应页面或控件代码，让它也读取主题 token。
+
+## 验证命令
+
+改完主题系统或主题文件后，可以运行：
+
+```powershell
+python -m compileall app ui tests
+python -m unittest discover -s tests
+```
+
+只改 JSON 主题文件时，通常重点是启动软件实际切换主题检查视觉效果。

@@ -615,6 +615,25 @@ class ThemeLoaderTests(unittest.TestCase):
                 self.assertEqual(theme.colors["button_text"], "#ffffff")
                 self.assertEqual(theme.colors["text_nav"], "#f5f9ff")
 
+    def test_bundled_sunglasses_white_theme_loads_prank_palette(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(root / "themes" / "sunglasses_white.json", root)
+        self.assertEqual(theme.theme_id, "sunglasses_white")
+        self.assertEqual(theme.schema_version, 2)
+        self.assertEqual(theme.name, "Sunglasses White")
+        self.assertEqual(theme.description, "请佩戴墨镜使用此主题。")
+        self.assertFalse(theme.errors)
+        self.assertIn("prank", theme.meta["tags"])
+        self.assertEqual(theme.colors["app_bg"], "#ffffff")
+        self.assertEqual(theme.colors["panel_bg"], "#ffffff")
+        self.assertEqual(theme.colors["text"], "#000000")
+        self.assertEqual(theme.colors["text_soft"], "#050505")
+        self.assertEqual(theme.colors["button_bg"], "#ffffff")
+        self.assertEqual(theme.colors["button_text"], "#000000")
+        self.assertEqual(theme.colors["primary_button_bg_start"], "#ffffff")
+        self.assertEqual(theme_effect_color(theme, "page_title_glow"), "#000000")
+        self.assertEqual(theme_effect_color(theme, "card_title_glow"), "#000000")
+
     def test_bundled_dark_theme_keeps_default_checkbox_indicator(self):
         theme = load_theme(DEFAULT_THEME_ID, Path(__file__).resolve().parents[1])
         stylesheet = get_stylesheet(theme, 1.0)
