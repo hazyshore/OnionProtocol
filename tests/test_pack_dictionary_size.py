@@ -9,6 +9,7 @@ from core.utils import (
     pack_dictionary_winrar_switch,
     pack_winrar_compression_switch,
 )
+from workers.pack_worker import PackWorker
 
 
 class PackDictionarySizeTests(unittest.TestCase):
@@ -35,6 +36,13 @@ class PackDictionarySizeTests(unittest.TestCase):
     def test_pack_compression_switches_do_not_use_store_mode(self):
         self.assertEqual(pack_7z_compression_switch(), "-mx=9")
         self.assertEqual(pack_winrar_compression_switch(), "-m5")
+
+    def test_onion_mode_forces_single_layer_but_normal_mode_keeps_layers(self):
+        normal_worker = PackWorker("7z.exe", "WinRAR.exe", [], "", "", "", "4G", "32 MB", "无 (使用 7-Zip)", "3层", False)
+        onion_worker = PackWorker("7z.exe", "WinRAR.exe", [], "", "", "", "4G", "32 MB", "无 (使用 7-Zip)", "3层", True)
+
+        self.assertEqual(normal_worker.pack_layers, 3)
+        self.assertEqual(onion_worker.pack_layers, 1)
 
 
 if __name__ == "__main__":

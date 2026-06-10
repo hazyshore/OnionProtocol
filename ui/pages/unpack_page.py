@@ -20,7 +20,7 @@ def setup_unpack_page(window):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
-    group_pw, pw_layout = self.create_card("密码列表 (一行一个)", "KoiSharePanel")
+    group_pw, pw_layout = self.create_card("密码列表 / Onion 密码 (一行一个)", "KoiSharePanel")
     _apply_unpack_card_layout(pw_layout)
     self.pw_text = QTextEdit()
     self.pw_text.setObjectName("PasswordBook")

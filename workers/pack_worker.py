@@ -13,13 +13,19 @@ from core.utils import (
     normalize_pack_dictionary_size, pack_dictionary_7z_switch, pack_dictionary_winrar_switch,
     pack_7z_compression_switch, pack_winrar_compression_switch,
 )
+from core.onion_container import (
+    OnionContainerError,
+    OnionCryptoUnavailable,
+    new_package_id,
+    seal_file_to_media,
+)
 
 class PackWorker(QThread):
     log_msg = Signal(str)
     progress_msg = Signal(int, str)
     finished_job = Signal()
 
-    def __init__(self, sz_path, winrar_path, folder_queue, output_dir, media_pool_dir, password, volume_size, dictionary_size, recovery_record, pack_layers, tool_environment_warnings=None):
+    def __init__(self, sz_path, winrar_path, folder_queue, output_dir, media_pool_dir, password, volume_size, dictionary_size, recovery_record, pack_layers, onion_encrypt=False, tool_environment_warnings=None):
         super().__init__()
         self.sz_path = sz_path
         self.winrar_path = winrar_path
@@ -30,7 +36,8 @@ class PackWorker(QThread):
         self.volume_size = volume_size
         self.dictionary_size = normalize_pack_dictionary_size(dictionary_size)
         self.recovery_record = recovery_record
-        self.pack_layers = parse_pack_layers(pack_layers)
+        self.onion_encrypt = bool(onion_encrypt)
+        self.pack_layers = 1 if self.onion_encrypt else parse_pack_layers(pack_layers)
         self.tool_environment_warnings = list(tool_environment_warnings or [])
         self.failure_reason_notes = []
         self.result_status = "failed"
@@ -81,6 +88,8 @@ class PackWorker(QThread):
             return "伪装失败：压缩失败"
         if "ZIP" in text:
             return "伪装失败：ZIP包装失败"
+        if "Onion" in text or "cryptography" in text:
+            return "伪装失败：Onion封装失败"
         if "媒体注入" in text or "体积校验" in text:
             return "伪装失败：媒体注入失败"
         if "超时" in text:
@@ -140,6 +149,45 @@ class PackWorker(QThread):
                     self.report_progress(current, label)
         return target.exists() and target.stat().st_size >= total_size
 
+    def seal_onion_media_with_progress(
+        self,
+        source,
+        media,
+        target,
+        package_id,
+        part_index,
+        part_count,
+        progress_start,
+        progress_end,
+        label,
+        compression,
+    ):
+        def progress(done, total):
+            total = max(1, int(total or 1))
+            fraction = max(0.0, min(1.0, float(done) / total))
+            current = progress_start + int((progress_end - progress_start) * fraction)
+            self.report_progress(current, label)
+
+        try:
+            return seal_file_to_media(
+                source,
+                media,
+                target,
+                password=self.password,
+                package_id=package_id,
+                part_index=part_index,
+                part_count=part_count,
+                payload_name=Path(source).name,
+                compression=compression,
+                progress=progress,
+            )
+        except OnionCryptoUnavailable as e:
+            self.mark_failure_reason(str(e))
+            raise
+        except OnionContainerError as e:
+            self.mark_failure_reason(f"Onion 加密封装失败：{Path(source).name} | {e}")
+            raise
+
     def run(self):
         processed_folders = 0
         skipped_folders = 0
@@ -188,6 +236,11 @@ class PackWorker(QThread):
             use_winrar = "无" not in self.recovery_record
             rr_value = self.recovery_record.replace("% (默认)", "").replace("%", "") if use_winrar else "0"
             self.log(f"压缩引擎：{'WinRAR' if use_winrar else '7-Zip'}")
+            if self.onion_encrypt:
+                self.log(f"伪装模式：Onion 专属加密（{'密码加密' if self.password else '无用户密码'}）")
+                self.log("安全策略：底层临时压缩包不再加密；压缩结构由 Onion 层隐藏。")
+            else:
+                self.log("伪装模式：普通伪装（兼容旧版流程）")
 
             for folder_index, folder_str in enumerate(self.folder_queue, 1):
                 folder_path = Path(folder_str)
@@ -201,9 +254,12 @@ class PackWorker(QThread):
                     continue
 
                 processed_folders += 1
+                package_id = new_package_id() if self.onion_encrypt else ""
                 self.log(f"\n[文件夹] [{folder_index}/{len(self.folder_queue)}] {folder_path.name}")
                 self.log(f"  路径：{folder_path}")
                 self.log(f"  估算大小：{format_bytes(folder_size(folder_path))}")
+                if self.onion_encrypt:
+                    self.log(f"  Onion 包 ID：{package_id}")
 
                 folder_temp = temp_pack_dir / folder_path.name
                 folder_temp.mkdir(parents=True, exist_ok=True)
@@ -219,7 +275,7 @@ class PackWorker(QThread):
                         "-ep1",
                         pack_dictionary_winrar_switch(self.dictionary_size),
                     ]
-                    if self.password:
+                    if self.password and not self.onion_encrypt:
                         cmd_pack.extend([f"-hp{self.password}"])
                     cmd_pack.extend([f"-v{self.volume_size}", f"-rr{rr_value}p", str(archive_base), str(folder_path)])
                     if not self.run_command(cmd_pack):
@@ -238,7 +294,7 @@ class PackWorker(QThread):
                         pack_7z_compression_switch(),
                         pack_dictionary_7z_switch(self.dictionary_size),
                     ]
-                    if self.password:
+                    if self.password and not self.onion_encrypt:
                         cmd_7z.extend([f"-p{self.password}", "-mhe=on"])
                     cmd_7z.extend([f"-v{self.volume_size}", str(sz_archive), str(folder_path)])
                     if not self.run_command(cmd_7z):
@@ -272,7 +328,7 @@ class PackWorker(QThread):
                             if use_winrar:
                                 nested_target = folder_temp / f"{nested_name}.rar"
                                 cmd_nest = [self.winrar_path, "a", "-m0", "-ep1"]
-                                if self.password:
+                                if self.password and not self.onion_encrypt:
                                     cmd_nest.append(f"-hp{self.password}")
                                 if rr_value != "0":
                                     cmd_nest.append(f"-rr{rr_value}p")
@@ -280,7 +336,7 @@ class PackWorker(QThread):
                             else:
                                 nested_target = folder_temp / f"{nested_name}.7z"
                                 cmd_nest = [self.sz_path, "a", "-t7z", "-mx0"]
-                                if self.password:
+                                if self.password and not self.onion_encrypt:
                                     cmd_nest.extend([f"-p{self.password}", "-mhe=on"])
                                 cmd_nest.extend([str(nested_target), str(current_file)])
 
@@ -295,18 +351,6 @@ class PackWorker(QThread):
                                 self.log(f"    [警告] 清理上层临时文件失败：{e}")
                             current_file = nested_target
 
-                        zip_target = folder_temp / f"wrap_L{layer}_{idx}.zip"
-                        self.report_progress(layer_base + max(1, (layer_done - layer_base) // 3), f"正在包装 ZIP：{vol.name}")
-                        if not self.run_command([self.sz_path, "a", "-tzip", "-mx0", str(zip_target), str(current_file)]):
-                            self.log(f"    [失败] L{layer} ZIP 包装失败，跳过该分卷。")
-                            self.mark_failure_reason(f"L{layer} ZIP 包装失败：{vol.name}")
-                            volume_ok = False
-                            break
-                        try:
-                            current_file.unlink(missing_ok=True)
-                        except Exception as e:
-                            self.log(f"    [警告] 清理 ZIP 前置文件失败：{e}")
-
                         media = random.choice(media_files)
                         if layer == self.pack_layers:
                             final_name = f"{folder_path.name}_part{idx}{media.suffix}"
@@ -315,32 +359,72 @@ class PackWorker(QThread):
                             final_name = f"shell_L{layer}_{idx}{media.suffix}"
                             final_target = folder_temp / final_name
 
-                        try:
-                            final_target = unique_path(final_target)
-                            self.report_progress(layer_base + max(1, (layer_done - layer_base) * 2 // 3), f"正在注入媒体壳：{vol.name}")
-                            if not self.binary_concat_with_progress(
-                                media,
-                                zip_target,
-                                final_target,
-                                layer_base + max(1, (layer_done - layer_base) * 2 // 3),
-                                layer_done,
-                                f"正在注入媒体壳：{vol.name}",
-                            ):
-                                self.log(f"    [失败] L{layer} 媒体注入后体积校验异常。")
-                                self.mark_failure_reason(f"L{layer} 媒体注入体积校验异常：{vol.name}")
+                        if self.onion_encrypt:
+                            try:
+                                final_target = unique_path(final_target)
+                                self.report_progress(layer_base + max(1, (layer_done - layer_base) // 3), f"正在 Onion 加密封装：{vol.name}")
+                                compression = "rar" if current_file.suffix.lower() == ".rar" else "7z"
+                                self.seal_onion_media_with_progress(
+                                    current_file,
+                                    media,
+                                    final_target,
+                                    package_id,
+                                    idx,
+                                    total_vols,
+                                    layer_base + max(1, (layer_done - layer_base) // 3),
+                                    layer_done,
+                                    f"正在 Onion 加密封装：{vol.name}",
+                                    compression,
+                                )
+                                self.log(f"    [成功] L{layer} Onion 媒体壳输出：{final_target.name}")
+                                try:
+                                    current_file.unlink(missing_ok=True)
+                                except Exception as e:
+                                    self.log(f"    [警告] 清理 Onion 前置文件失败：{e}")
+                            except Exception as e:
+                                self.log(f"    [失败] L{layer} Onion 加密封装异常：{e}")
+                                self.mark_failure_reason(f"L{layer} Onion 加密封装异常：{vol.name} | {e}")
                                 volume_ok = False
                                 break
-                            self.log(f"    [成功] L{layer} 输出：{final_target.name}")
-                        except Exception as e:
-                            self.log(f"    [失败] L{layer} 媒体注入异常：{e}")
-                            self.mark_failure_reason(f"L{layer} 媒体注入异常：{vol.name} | {e}")
-                            volume_ok = False
-                            break
-                        finally:
+                        else:
+                            zip_target = folder_temp / f"wrap_L{layer}_{idx}.zip"
+                            self.report_progress(layer_base + max(1, (layer_done - layer_base) // 3), f"正在包装 ZIP：{vol.name}")
+                            if not self.run_command([self.sz_path, "a", "-tzip", "-mx0", str(zip_target), str(current_file)]):
+                                self.log(f"    [失败] L{layer} ZIP 包装失败，跳过该分卷。")
+                                self.mark_failure_reason(f"L{layer} ZIP 包装失败：{vol.name}")
+                                volume_ok = False
+                                break
                             try:
-                                zip_target.unlink(missing_ok=True)
-                            except Exception:
-                                pass
+                                current_file.unlink(missing_ok=True)
+                            except Exception as e:
+                                self.log(f"    [警告] 清理 ZIP 前置文件失败：{e}")
+
+                            try:
+                                final_target = unique_path(final_target)
+                                self.report_progress(layer_base + max(1, (layer_done - layer_base) * 2 // 3), f"正在注入媒体壳：{vol.name}")
+                                if not self.binary_concat_with_progress(
+                                    media,
+                                    zip_target,
+                                    final_target,
+                                    layer_base + max(1, (layer_done - layer_base) * 2 // 3),
+                                    layer_done,
+                                    f"正在注入媒体壳：{vol.name}",
+                                ):
+                                    self.log(f"    [失败] L{layer} 媒体注入后体积校验异常。")
+                                    self.mark_failure_reason(f"L{layer} 媒体注入体积校验异常：{vol.name}")
+                                    volume_ok = False
+                                    break
+                                self.log(f"    [成功] L{layer} 输出：{final_target.name}")
+                            except Exception as e:
+                                self.log(f"    [失败] L{layer} 媒体注入异常：{e}")
+                                self.mark_failure_reason(f"L{layer} 媒体注入异常：{vol.name} | {e}")
+                                volume_ok = False
+                                break
+                            finally:
+                                try:
+                                    zip_target.unlink(missing_ok=True)
+                                except Exception:
+                                    pass
                         current_file = final_target
                         self.report_progress(layer_done, f"已完成 L{layer}/{self.pack_layers}：{vol.name}")
 

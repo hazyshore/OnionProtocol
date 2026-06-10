@@ -7,6 +7,9 @@ msgpack>=1.1.2
 # Read Unity AssetBundle / zipmod internal assets.
 UnityPy>=1.10.0
 
+# OnionProtocol专属加密伪装包：AES-GCM 流式加密容器。
+cryptography>=42.0.0
+
 # Call OpenAI-compatible vision APIs such as DashScope / Qwen VL.
 openai>=1.0.0
 

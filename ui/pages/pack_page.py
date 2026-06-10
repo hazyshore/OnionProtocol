@@ -1,5 +1,5 @@
 import os
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QComboBox, QLabel, QSizePolicy, QProgressBar
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QComboBox, QLabel, QSizePolicy, QProgressBar, QCheckBox
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
 from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, PACK_DICTIONARY_OPTIONS
@@ -20,9 +20,14 @@ def setup_pack_page(window):
     h_row1 = QHBoxLayout()
     h_row1.setContentsMargins(0, 0, 0, 0)
     h_row1.setSpacing(10)
-    self.add_form_label(h_row1, "统一压缩密码:")
+    self.cb_onion_encrypt = QCheckBox("启用 Onion 专属加密")
+    self.cb_onion_encrypt.setToolTip("启用后压缩包结构会被 Onion 层加密隐藏，压缩软件无法直接识别或修复。")
+    h_row1.addWidget(self.cb_onion_encrypt)
+    h_row1.addSpacing(20)
+    self.add_form_label(h_row1, "密码:")
     self.pack_pwd = QLineEdit()
     self.pack_pwd.setObjectName("ValueLineEdit")
+    self.pack_pwd.setPlaceholderText("普通模式为压缩密码；专属加密模式为 Onion 密码")
     h_row1.addWidget(self.pack_pwd)
     h_row1.addSpacing(20)
     self.add_form_label(h_row1, "防损恢复记录:")
@@ -57,6 +62,7 @@ def setup_pack_page(window):
     self.pack_layers.setCurrentText("1层 (标准)")
     h_row2.addWidget(self.pack_layers)
     lp.addLayout(h_row2)
+    self.cb_onion_encrypt.toggled.connect(lambda checked: self.pack_layers.setEnabled(not checked))
     layout.addWidget(group_params)
 
     group_media, lm_outer = self.create_card("伪装素材池 (存放正常图片/视频的文件夹)", "KoiSharePanel")
