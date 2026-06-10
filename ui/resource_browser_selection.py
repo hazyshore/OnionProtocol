@@ -134,6 +134,9 @@ class ResourceBrowserSelectionMixin:
         self._show_current_selection_detail()
 
     def _select_all_filtered_entries(self) -> None:
+        load_all = getattr(self, "_load_all_index_entries_for_selection", None)
+        if callable(load_all):
+            load_all()
         if not self.filtered_entries:
             self._set_selected_keys(set())
             self._show_empty_detail()

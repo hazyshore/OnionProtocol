@@ -174,6 +174,37 @@ class ResourceBrowserIndexMixin:
         self._index_loaded_count = len(self.filtered_entries)
         return True
 
+    def _load_all_index_entries_for_selection(self) -> bool:
+        if not self._index_mode or self._index_cache_conn is None:
+            return False
+        if self._index_loaded_count >= self._index_total_count:
+            return False
+        if self._index_loading_more:
+            return False
+        self._index_loading_more = True
+        loaded_any = False
+        try:
+            try:
+                previous_value = int(self.scroll.verticalScrollBar().value())
+            except RuntimeError:
+                previous_value = 0
+            while self._index_loaded_count < self._index_total_count:
+                previous_count = self._index_loaded_count
+                if not self._load_index_page(append=True):
+                    break
+                if self._index_loaded_count <= previous_count:
+                    break
+                loaded_any = True
+            if loaded_any:
+                self.count_label.setText(f"\u663e\u793a {self._index_loaded_count} / {self._index_total_count} \u9879")
+                self._rebuild_grid()
+                if previous_value > 0:
+                    QTimer.singleShot(0, lambda value=previous_value: self._restore_grid_scroll_value(value))
+                    QTimer.singleShot(80, lambda value=previous_value: self._restore_grid_scroll_value(value))
+        finally:
+            self._index_loading_more = False
+        return loaded_any
+
     def _maybe_load_more_index_entries(self) -> None:
         if not self._index_mode or self._index_loading_more:
             return
