@@ -224,7 +224,7 @@ def setup_about_page(window):
     else:
         about_icon.setText("OP")
 
-    about_title = QLabel("洋葱协议(Onion Protocol) V2.0.4 Alpha")
+    about_title = QLabel("洋葱协议(Onion Protocol) V2.0.5 Alpha")
     about_title.setObjectName("SettingsTitle")
     about_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 

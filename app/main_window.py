@@ -1989,6 +1989,8 @@ class AutoUnpackerApp(QMainWindow):
                 if "clear_unpack_queue_done" in config:
                     self.cb_clear_unpack_queue_done.setChecked(bool(config["clear_unpack_queue_done"]))
                 if "pack_pwd" in config: self.pack_pwd.setText(config["pack_pwd"])
+                if "pack_onion_encrypt" in config:
+                    self.cb_onion_encrypt.setChecked(bool(config["pack_onion_encrypt"]))
                 if "pack_vol" in config: self.pack_vol.setCurrentText(config["pack_vol"])
                 if "pack_dict_size" in config: self.pack_dict_size.setCurrentText(normalize_pack_dictionary_size(config["pack_dict_size"]))
                 if "pack_rr" in config: self.pack_rr.setCurrentText(config["pack_rr"])
@@ -2088,7 +2090,7 @@ class AutoUnpackerApp(QMainWindow):
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False, 
             "keep_temp": self.cb_keep.isChecked(),
             "clear_unpack_queue_done": self.cb_clear_unpack_queue_done.isChecked(),
-            "pack_pwd": self.pack_pwd.text(), "pack_vol": self.pack_vol.currentText(), 
+            "pack_pwd": self.pack_pwd.text(), "pack_onion_encrypt": self.cb_onion_encrypt.isChecked(), "pack_vol": self.pack_vol.currentText(), 
             "pack_dict_size": self.pack_dict_size.currentText(), "pack_rr": self.pack_rr.currentText(), "pack_layers": self.pack_layers.currentText(), 
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
             "koi_paths": getattr(self, "koi_paths", {}) or {}
@@ -2189,7 +2191,7 @@ class AutoUnpackerApp(QMainWindow):
             self.pw_text.textChanged.connect(self.reset_unpack_button_feedback)
         if hasattr(self, "list_widget_unpack"):
             self.list_widget_unpack.queueChanged.connect(self.reset_unpack_button_feedback)
-        for widget_name in ("pack_pwd", "pack_vol", "pack_dict_size", "pack_rr", "pack_layers", "media_line", "out_pack_line"):
+        for widget_name in ("cb_onion_encrypt", "pack_pwd", "pack_vol", "pack_dict_size", "pack_rr", "pack_layers", "media_line", "out_pack_line"):
             widget = getattr(self, widget_name, None)
             if widget is None:
                 continue
@@ -2197,6 +2199,8 @@ class AutoUnpackerApp(QMainWindow):
                 widget.textChanged.connect(self.reset_pack_button_feedback)
             if hasattr(widget, "currentTextChanged"):
                 widget.currentTextChanged.connect(self.reset_pack_button_feedback)
+            if hasattr(widget, "toggled"):
+                widget.toggled.connect(self.reset_pack_button_feedback)
         if hasattr(self, "list_widget_pack"):
             self.list_widget_pack.queueChanged.connect(self.reset_pack_button_feedback)
         if hasattr(self, "out_line"):
@@ -2238,7 +2242,7 @@ class AutoUnpackerApp(QMainWindow):
         widget_names = (
             "pw_text", "out_line", "btn_unpack_choose_dir", "btn_unpack_open_dir",
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
-            "btn_start_unpack", "pack_pwd", "pack_rr", "pack_vol", "pack_dict_size",
+            "btn_start_unpack", "cb_onion_encrypt", "pack_pwd", "pack_rr", "pack_vol", "pack_dict_size",
             "pack_layers", "media_line", "btn_pack_choose_media", "btn_pack_open_media",
             "list_widget_pack", "btn_clear_pack_queue", "out_pack_line",
             "btn_pack_choose_out", "btn_pack_open_out", "btn_start_pack",
@@ -2256,6 +2260,8 @@ class AutoUnpackerApp(QMainWindow):
             button = getattr(self, name, None)
             if button is not None:
                 button.setEnabled(not busy)
+        if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "pack_layers"):
+            self.pack_layers.setEnabled(not self.cb_onion_encrypt.isChecked())
         if busy:
             if mode == "unpack" and hasattr(self, "btn_start_unpack"):
                 self.btn_start_unpack.setEnabled(False)
@@ -2476,6 +2482,7 @@ class AutoUnpackerApp(QMainWindow):
             self.pack_dict_size.currentText(),
             self.pack_rr.currentText(),
             self.pack_layers.currentText(),
+            self.cb_onion_encrypt.isChecked(),
             self.tool_environment_warnings,
         )
         self.pack_worker.log_msg.connect(self.log)
