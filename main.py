@@ -178,9 +178,11 @@ def _install_crash_logging() -> None:
 def main() -> int:
     _install_crash_logging()
     _install_qt_dialog_guards()
+    app = QApplication(sys.argv)
+    from ui.dialogs import install_themed_dialog_chrome
+    install_themed_dialog_chrome()
     from app.main_window import AutoUnpackerApp
 
-    app = QApplication(sys.argv)
     app._onion_window_logger = _TopLevelWindowLogger(app)
     app.installEventFilter(app._onion_window_logger)
     window = AutoUnpackerApp()

@@ -2429,6 +2429,38 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 color: {theme_color(theme, "titlebar_close_pressed_text")};
                 border-color: {theme_color(theme, "titlebar_close_pressed_border")};
             }}
+            QFrame#ThemedDialogShell {{
+                background-color: {theme_color(theme, "dialog_bg")};
+                border: 1px solid {theme_color(theme, "dialog_border")};
+            }}
+            QFrame#ThemedDialogTitleBar {{
+                background-color: {theme_color(theme, "titlebar_bg")};
+                border-bottom: 1px solid {theme_color(theme, "titlebar_border")};
+            }}
+            QFrame#ThemedDialogContent {{
+                background-color: {theme_color(theme, "dialog_bg")};
+                border: none;
+            }}
+            QLabel#ThemedDialogTitleLabel {{
+                background: transparent;
+                color: {theme_color(theme, "titlebar_text")};
+                font-size: {theme_font(theme, "size_base")}px;
+                font-weight: {theme_font(theme, "weight_semibold")};
+            }}
+            QLabel#ThemedDialogIconLabel {{
+                background: transparent;
+            }}
+            QLabel#ThemedMessageIcon {{
+                background: transparent;
+                color: {theme_color(theme, "accent")};
+                font-size: {theme_font(theme, "size_title")}px;
+                font-weight: {theme_font(theme, "weight_title")};
+            }}
+            QLabel#ThemedMessageText,
+            QLabel#ThemedProgressLabel {{
+                background: transparent;
+                color: {theme_color(theme, "dialog_text")};
+            }}
             QDialog,
             QMessageBox,
             QProgressDialog,

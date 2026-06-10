@@ -236,6 +236,37 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertIn("font-weight: 850", stylesheet)
         self.assertIn("border-radius: 10px", stylesheet)
 
+    def test_themed_dialog_titlebar_uses_shared_title_tokens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "custom.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Custom",
+                    "colors": {
+                        "dialog_bg": "#111827",
+                        "dialog_border": "#334155",
+                        "dialog_text": "#f8fafc",
+                        "titlebar_bg": "#223344",
+                        "titlebar_border": "#445566",
+                        "titlebar_text": "#ddeeff",
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+            stylesheet = get_stylesheet(theme)
+        self.assertIn("QFrame#ThemedDialogShell", stylesheet)
+        self.assertIn("background-color: #111827;", stylesheet)
+        titlebar_index = stylesheet.rfind("QFrame#ThemedDialogTitleBar")
+        self.assertNotEqual(titlebar_index, -1)
+        titlebar_rule = stylesheet[titlebar_index:stylesheet.find("}", titlebar_index)]
+        self.assertIn("background-color: #223344;", titlebar_rule)
+        self.assertIn("border-bottom: 1px solid #445566;", titlebar_rule)
+        title_index = stylesheet.rfind("QLabel#ThemedDialogTitleLabel")
+        self.assertNotEqual(title_index, -1)
+        title_rule = stylesheet[title_index:stylesheet.find("}", title_index)]
+        self.assertIn("color: #ddeeff;", title_rule)
+
     def test_invalid_font_and_shape_values_report_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "broken.json"
