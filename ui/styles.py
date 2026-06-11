@@ -2285,7 +2285,11 @@ def _scale_dark_stylesheet(stylesheet: str, ui_scale: float = 1.0, text_factor: 
     except Exception:
         scale = 1.0
     scale = max(0.72, min(1.45, scale))
-    font_scale = max(0.62, min(1.30, scale * text_factor))
+    if scale <= 1.0:
+        font_scale = scale * text_factor
+    else:
+        font_scale = text_factor + (scale - 1.0) * 1.35
+    font_scale = max(0.62, min(1.42, font_scale))
 
     def scale_px_value(raw: str, factor: float) -> str:
         value = int(raw)

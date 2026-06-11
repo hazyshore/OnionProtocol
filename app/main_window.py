@@ -117,6 +117,7 @@ class AutoUnpackerApp(QMainWindow):
         self._ui_scale = 1.0
         self._last_applied_ui_scale = None
         self._applying_ui_scale = False
+        self._scale_update_pending = False
         self._normal_window_margin = 0
         self._maximized_window_margin = 0
         self._resize_border_width = 7
@@ -207,7 +208,7 @@ class AutoUnpackerApp(QMainWindow):
         def sp(value):
             return max(1, int(round(value * scale)))
         def fs(value):
-            return max(8, int(round(value * scale * 0.85)))
+            return max(8, int(round(value * self._font_scale_factor())))
         tab_radius = theme_shape(theme, "radius_lg")
         tab_top_radius = theme_shape(theme, "radius_md")
         tab_font_size = theme_font(theme, "size_tab")
@@ -270,13 +271,11 @@ class AutoUnpackerApp(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.update_tab_width()
-        # Window resizing should only give flexible content areas more room.
-        # Fonts, buttons, margins and compact tables stay at the base UI scale.
 
     def showEvent(self, event):
         super().showEvent(event)
         self.update_tab_width()
-        QTimer.singleShot(0, self.apply_responsive_ui_scale)
+        self.request_responsive_ui_scale_update()
 
     def _set_polished_property(self, widget, name, value):
         if widget is None:
@@ -287,14 +286,65 @@ class AutoUnpackerApp(QMainWindow):
         widget.update()
 
 
-    def _calculate_ui_scale(self):
-        """Return the fixed application UI scale.
+    def _scale_for_size(self, width, height):
+        design_width, design_height = getattr(self, "_design_window_size", DEFAULT_WINDOW_SIZE)
+        width = max(int(width or 0), design_width)
+        height = max(int(height or 0), design_height)
+        width_ratio = width / max(design_width, 1)
+        height_ratio = height / max(design_height, 1)
 
-        The app now keeps controls, spacing and table density stable while the
-        window size changes.  Qt/Windows DPI scaling still applies outside this
-        app-level scale; ordinary resize only changes available content space.
+        # Height is usually the limiting axis for dense tool pages.  Using the
+        # smaller ratio keeps enlarged text from pushing controls off-screen.
+        fit_ratio = min(width_ratio, height_ratio)
+        if fit_ratio <= 1.08:
+            return 1.0
+        if fit_ratio <= 1.42:
+            return 1.22
+        return 1.38
+
+    def _target_maximized_size(self):
+        screen = self.screen()
+        if screen is None:
+            handle = self.windowHandle()
+            screen = handle.screen() if handle is not None else None
+        geometry = screen.availableGeometry() if screen is not None else self.frameGeometry()
+        return geometry.width(), geometry.height()
+
+    def _calculate_ui_scale(self):
+        """Return a bucketed app-level scale for larger windows.
+
+        Qt/Windows DPI scaling handles monitor density first.  This extra layer
+        makes maximized or fullscreen layouts less tiny on large logical
+        desktops.  Windowed mode always stays at the designed density, even
+        after the user manually resizes the window, so restore/maximize cycles
+        cannot leave dense forms stuck in a large-screen scale bucket.
         """
+        if self.isMaximized() or self.isFullScreen():
+            return self._scale_for_size(*self._target_maximized_size())
         return 1.0
+
+    def _font_scale_factor(self):
+        try:
+            scale = float(getattr(self, "_ui_scale", 1.0))
+        except Exception:
+            scale = 1.0
+        if scale <= 1.0:
+            return 0.85
+        return max(0.85, min(1.42, 0.85 + (scale - 1.0) * 1.35))
+
+    def request_responsive_ui_scale_update(self):
+        if getattr(self, "_applying_ui_scale", False) or getattr(self, "_scale_update_pending", False):
+            return
+        self._scale_update_pending = True
+        QTimer.singleShot(0, self._run_responsive_ui_scale_update)
+
+    def _run_responsive_ui_scale_update(self):
+        self._scale_update_pending = False
+        self.apply_responsive_ui_scale()
+
+    def prepare_window_state_scale(self, maximized):
+        target_scale = self._scale_for_size(*self._target_maximized_size()) if maximized else 1.0
+        self.apply_responsive_ui_scale(target_scale)
 
     def scaled_px(self, value):
         try:
@@ -458,8 +508,8 @@ class AutoUnpackerApp(QMainWindow):
                 target = label.minimumSize()
             label.setPixmap(pixmap.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
 
-    def apply_responsive_ui_scale(self):
-        new_scale = 1.0
+    def apply_responsive_ui_scale(self, target_scale=None):
+        new_scale = self._calculate_ui_scale() if target_scale is None else float(target_scale)
         last = getattr(self, "_last_applied_ui_scale", None)
         if last is not None and abs(new_scale - last) < 0.02:
             return
@@ -497,6 +547,7 @@ class AutoUnpackerApp(QMainWindow):
         super().changeEvent(event)
         if event.type() == event.Type.WindowStateChange:
             self.update_window_chrome()
+            self.request_responsive_ui_scale_update()
 
     def nativeEvent(self, event_type, message):
         # FramelessWindowHint 会拿走系统边框，所以在 Windows 上补回边缘缩放命中测试。

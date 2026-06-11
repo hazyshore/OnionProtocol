@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSlider,
+    QSplitter,
     QStyle,
     QVBoxLayout,
     QWidget,
@@ -61,7 +62,9 @@ class ResourceBrowserLayoutMixin:
         self.category_model = QStandardItemModel(self)
         self.category_tree = ResourceFolderTreeView()
         self.category_tree.setObjectName("ResourceBrowserSidebar")
-        self.category_tree.setFixedWidth(260)
+        self.category_tree.setMinimumWidth(180)
+        self.category_tree.setMaximumWidth(560)
+        self.category_tree.resize(260, self.category_tree.height())
         self.category_tree.setModel(self.category_model)
         self._folder_open_icon = QIcon(_resource_icon_path("Folder-Open.svg"))
         self._folder_close_icon = QIcon(_resource_icon_path("Folder-Close.svg"))
@@ -90,10 +93,10 @@ class ResourceBrowserLayoutMixin:
         self.category_tree.selectionModel().currentChanged.connect(lambda *_: self._apply_filters())
         self.category_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.category_tree.customContextMenuRequested.connect(self._show_folder_tree_context_menu)
-        layout.addWidget(self.category_tree)
 
         middle = QWidget()
         middle.setObjectName("ResourceBrowserMiddle")
+        middle.setMinimumWidth(360)
         middle_layout = QVBoxLayout(middle)
         middle_layout.setContentsMargins(0, 0, 0, 0)
         middle_layout.setSpacing(0)
@@ -206,7 +209,18 @@ class ResourceBrowserLayoutMixin:
         self.tag_manager_layout.setSpacing(10)
         self.tag_manager_panel.hide()
         middle_content_layout.addWidget(self.tag_manager_panel, 1)
-        layout.addWidget(middle, 1)
+
+        main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        main_splitter.setObjectName("ResourceBrowserMainSplitter")
+        main_splitter.setChildrenCollapsible(False)
+        main_splitter.setHandleWidth(7)
+        main_splitter.addWidget(self.category_tree)
+        main_splitter.addWidget(middle)
+        main_splitter.setStretchFactor(0, 0)
+        main_splitter.setStretchFactor(1, 1)
+        main_splitter.setSizes([260, 900])
+        self.resource_main_splitter = main_splitter
+        layout.addWidget(main_splitter, 1)
 
         detail_scroll = ResourceFloatingScrollArea()
         detail_scroll.setObjectName("ResourceBrowserDetailScroll")

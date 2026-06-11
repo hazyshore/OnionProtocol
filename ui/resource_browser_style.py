@@ -90,6 +90,7 @@ class ResourceBrowserStyleMixin:
                 border-bottom-color: {theme_color(theme, "titlebar_border")};
             }}
             QWidget#ResourceBrowserBody,
+            QSplitter#ResourceBrowserMainSplitter,
             QWidget#ResourceBrowserMiddle,
             QWidget#ResourceBrowserMiddleContent,
             QWidget#ResourceBrowserGridHost,
@@ -101,6 +102,14 @@ class ResourceBrowserStyleMixin:
             QScrollArea#ResourceBrowserDetailScroll > QWidget > QWidget {{
                 background-color: {page_bg};
                 color: {theme_color(theme, "text")};
+            }}
+            QSplitter#ResourceBrowserMainSplitter::handle:horizontal {{
+                background-color: transparent;
+                margin: 0px;
+            }}
+            QSplitter#ResourceBrowserMainSplitter::handle:horizontal:hover {{
+                background-color: transparent;
+                border-left: 1px solid {theme_color(theme, "accent")};
             }}
             QTreeView#ResourceBrowserSidebar {{
                 background-color: {page_bg};
@@ -377,6 +386,17 @@ class ResourceBrowserStyleMixin:
             }
             QWidget#ResourceBrowserBody {
                 background-color: __BROWSER_BG__;
+            }
+            QSplitter#ResourceBrowserMainSplitter {
+                background-color: __BROWSER_BG__;
+            }
+            QSplitter#ResourceBrowserMainSplitter::handle:horizontal {
+                background-color: transparent;
+                margin: 0px;
+            }
+            QSplitter#ResourceBrowserMainSplitter::handle:horizontal:hover {
+                background-color: transparent;
+                border-left: 1px solid #5d9cec;
             }
             QLabel#ResourceBrowserChromeTitle {
                 color: #f8f8f2;

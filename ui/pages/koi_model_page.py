@@ -102,15 +102,13 @@ def setup_koi_model_page(window):
     self.koi_model_link_game_combo.setFixedHeight(32)
     self.koi_model_link_game_combo.addItem("KK", "kk")
     self.koi_model_link_game_combo.addItem("KKS", "kks")
-    btn_mapping_verify = _compact_action_button("验证 ID 映射", lambda: build_precise_resource_report(self), primary=True)
-    btn_mapping_verify.setMinimumWidth(180)
-    btn_mapping_verify.setFixedHeight(40)
+    btn_one_click_preview = _compact_action_button("一键预览", lambda: build_precise_one_click_preview(self), primary=True)
+    btn_one_click_preview.setMinimumWidth(180)
+    btn_one_click_preview.setFixedHeight(40)
     mapping_row.addWidget(QLabel("游戏："))
     mapping_row.addWidget(self.koi_model_link_game_combo)
     mapping_row.addWidget(_compact_action_button("选择角色卡", lambda: select_link_card(self), primary=True))
-    mapping_row.addWidget(btn_mapping_verify)
-    mapping_row.addWidget(_compact_action_button("选择 ChaListData", lambda: select_chalist_source(self)))
-    mapping_row.addWidget(_compact_action_button("导出映射报告", lambda: export_precise_resource_report(self)))
+    mapping_row.addWidget(btn_one_click_preview)
     mapping_row.addStretch(1)
     precise_layout.addLayout(mapping_row)
 
@@ -119,7 +117,7 @@ def setup_koi_model_page(window):
     self.koi_model_card_path_label.setWordWrap(True)
     precise_layout.addWidget(self.koi_model_card_path_label)
 
-    self.koi_model_chalist_label = QLabel("ChaListData：优先使用游戏根目录下的 abdata/list/characustom，也可手动选择 TextAsset.zip / .bytes。")
+    self.koi_model_chalist_label = QLabel("ChaListData：优先使用游戏根目录下的 abdata/list/characustom 自动读取。")
     self.koi_model_chalist_label.setObjectName("ToolHintLabel")
     self.koi_model_chalist_label.setWordWrap(True)
     precise_layout.addWidget(self.koi_model_chalist_label)
@@ -207,7 +205,7 @@ def _ensure_one_click_card_path(self) -> str:
         return path
     path, _ = QFileDialog.getOpenFileName(
         self,
-        "选择角色卡后验证 ID 映射",
+        "选择角色卡后一键预览",
         "",
         "KK/KKS 角色卡 PNG (*.png);;所有文件 (*.*)",
     )

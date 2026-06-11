@@ -275,10 +275,16 @@ class DraculaTitleBar(QFrame):
     def toggle_max_restore(self):
         window = self.window()
         if window.isMaximized():
+            prepare_scale = getattr(window, "prepare_window_state_scale", None)
+            if callable(prepare_scale):
+                prepare_scale(False)
             window.showNormal()
             if not self._max_icon_loaded:
                 self.btn_max.setText("□")
         else:
+            prepare_scale = getattr(window, "prepare_window_state_scale", None)
+            if callable(prepare_scale):
+                prepare_scale(True)
             window.showMaximized()
             if not self._max_icon_loaded:
                 self.btn_max.setText("❐")
