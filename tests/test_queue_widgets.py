@@ -69,6 +69,26 @@ class DropListWidgetTests(unittest.TestCase):
         self.assertTrue(dialog.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
         self.assertTrue(dialog.testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground))
 
+    def test_themed_dialog_close_button_stays_square(self):
+        _app()
+        dialog = ThemedMessageBox(icon=QMessageBox.Icon.Information, title="提示", text="hello")
+
+        self.assertEqual(dialog.title_bar.close_button.minimumWidth(), 34)
+        self.assertEqual(dialog.title_bar.close_button.maximumWidth(), 34)
+        self.assertEqual(dialog.title_bar.close_button.minimumHeight(), 34)
+        self.assertEqual(dialog.title_bar.close_button.maximumHeight(), 34)
+
+    def test_themed_message_icon_uses_larger_aligned_box(self):
+        _app()
+        dialog = ThemedMessageBox(icon=QMessageBox.Icon.Warning, title="提示", text="hello")
+        icon = dialog.findChild(type(dialog.title_bar.title_label), "ThemedMessageIcon")
+
+        self.assertIsNotNone(icon)
+        self.assertEqual(icon.minimumWidth(), 34)
+        self.assertEqual(icon.maximumWidth(), 34)
+        self.assertEqual(icon.minimumHeight(), 30)
+        self.assertEqual(icon.maximumHeight(), 30)
+
     def test_themed_progress_dialog_label_is_single_line_with_full_tooltip(self):
         _app()
         dialog = ThemedProgressDialog("", "取消", 0, 10)

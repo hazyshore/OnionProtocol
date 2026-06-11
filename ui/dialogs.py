@@ -35,10 +35,10 @@ class ThemedDialogTitleBar(QFrame):
         self._drag_pos = None
         self._close_callback = close_callback or parent.reject
         self.setObjectName("ThemedDialogTitleBar")
-        self.setFixedHeight(38)
+        self.setFixedHeight(44)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 0, 8, 0)
+        layout.setContentsMargins(16, 0, 12, 0)
         layout.setSpacing(8)
 
         self.icon_label = QLabel(self)
@@ -57,7 +57,7 @@ class ThemedDialogTitleBar(QFrame):
         self.close_button = QPushButton("×", self)
         self.close_button.setObjectName("TitleBarCloseButton")
         self.close_button.setToolTip("关闭")
-        self.close_button.setFixedSize(32, 28)
+        self.close_button.setFixedSize(34, 34)
         self.close_button.clicked.connect(self._close_callback)
         layout.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -176,19 +176,19 @@ class ThemedMessageBox(_ThemedDialogBase):
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(12)
+        body.setSpacing(14)
 
         marker = QLabel(_message_icon_text(icon), self)
         marker.setObjectName("ThemedMessageIcon")
-        marker.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
-        marker.setFixedWidth(26)
-        body.addWidget(marker)
+        marker.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        marker.setFixedSize(34, 30)
+        body.addWidget(marker, 0, Qt.AlignmentFlag.AlignTop)
 
         label = QLabel(str(text or ""), self)
         label.setObjectName("ThemedMessageText")
         label.setWordWrap(True)
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        body.addWidget(label, 1)
+        body.addWidget(label, 1, Qt.AlignmentFlag.AlignTop)
         self.content_layout.addLayout(body)
 
         button_row = QHBoxLayout()

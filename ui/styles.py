@@ -473,6 +473,27 @@ def _base_dark_stylesheet():
             QDialog QPushButton:pressed {
                 background-color: #343746;
             }
+            QDialog QPushButton#TitleBarCloseButton {
+                background-color: transparent;
+                border: none;
+                border-radius: 6px;
+                color: #d7dce9;
+                font-size: 16px;
+                font-weight: 800;
+                min-width: 34px;
+                max-width: 34px;
+                min-height: 34px;
+                max-height: 34px;
+                padding: 0px;
+            }
+            QDialog QPushButton#TitleBarCloseButton:hover {
+                background-color: #ff5555;
+                color: #ffffff;
+            }
+            QDialog QPushButton#TitleBarCloseButton:pressed {
+                background-color: #d94141;
+                color: #ffffff;
+            }
 
             QFrame#TopBar {
                 background-color: #21252b;
@@ -2475,8 +2496,8 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QLabel#ThemedDialogTitleLabel {{
                 background: transparent;
                 color: {theme_color(theme, "titlebar_text")};
-                font-size: {theme_font(theme, "size_base")}px;
-                font-weight: {theme_font(theme, "weight_semibold")};
+                font-size: {theme_font(theme, "size_title")}px;
+                font-weight: {theme_font(theme, "weight_title")};
             }}
             QLabel#ThemedDialogIconLabel {{
                 background: transparent;
@@ -2484,13 +2505,36 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QLabel#ThemedMessageIcon {{
                 background: transparent;
                 color: {theme_color(theme, "accent")};
-                font-size: {theme_font(theme, "size_title")}px;
+                font-size: {theme_font(theme, "size_heading")}px;
                 font-weight: {theme_font(theme, "weight_title")};
             }}
             QLabel#ThemedMessageText,
             QLabel#ThemedProgressLabel {{
                 background: transparent;
                 color: {theme_color(theme, "dialog_text")};
+            }}
+            QDialog QPushButton#TitleBarCloseButton {{
+                background-color: transparent;
+                border: none;
+                border-radius: {theme_shape(theme, "radius_sm")}px;
+                color: {theme_color(theme, "titlebar_button")};
+                font-size: {theme_font(theme, "size_window_button")}px;
+                font-weight: {theme_font(theme, "weight_bold")};
+                min-width: 34px;
+                max-width: 34px;
+                min-height: 34px;
+                max-height: 34px;
+                padding: 0px;
+            }}
+            QDialog QPushButton#TitleBarCloseButton:hover {{
+                background-color: {theme_color(theme, "titlebar_close_hover_bg")};
+                color: {theme_color(theme, "titlebar_close_hover_text")};
+                border: none;
+            }}
+            QDialog QPushButton#TitleBarCloseButton:pressed {{
+                background-color: {theme_color(theme, "titlebar_close_pressed_bg")};
+                color: {theme_color(theme, "titlebar_close_pressed_text")};
+                border: none;
             }}
             QDialog,
             QMessageBox,
