@@ -5,7 +5,17 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, List
 
-from .character_data import KoiCharacterData, KoiCharacterEditInfo
+from .character_data import (
+    ANSWER_FIELDS,
+    ATTRIBUTE_FIELDS,
+    BLOOD_TYPE_OPTIONS,
+    CLUB_ACTIVITY_OPTIONS,
+    DENIAL_FIELDS,
+    SKIN_EFFECT_FIELDS,
+    WEAK_POINT_OPTIONS,
+    KoiCharacterData,
+    KoiCharacterEditInfo,
+)
 from .personality import coerce_personality_id, personality_display
 
 _MAX_STRING = 500
@@ -135,6 +145,40 @@ def _date_label(month: int, day: int) -> str:
     return "未设置"
 
 
+def _option_label(options: tuple[tuple[int, str], ...], value: Any, fallback: str) -> str:
+    try:
+        int_value = int(value)
+    except Exception:
+        return "未读取"
+    for option_value, label in options:
+        if int(option_value) == int_value:
+            return label
+    return f"{fallback} {int_value}"
+
+
+def _bool_label(value: Any) -> str:
+    return "是" if bool(value) else "否"
+
+
+def _append_bool_diffs(
+    diffs: List[Dict[str, str]],
+    *,
+    prefix: str,
+    old_values: dict[str, bool],
+    new_values: Any,
+    fields: tuple[tuple[str, str], ...],
+) -> None:
+    if not isinstance(new_values, dict):
+        return
+    for key, label in fields:
+        if key not in old_values or key not in new_values:
+            continue
+        before = bool(old_values.get(key))
+        after = bool(new_values.get(key))
+        if before != after:
+            diffs.append({"field": f"{prefix}：{label}", "before": _bool_label(before), "after": _bool_label(after)})
+
+
 def preview_low_risk_diff(
     source: str | Path,
     *,
@@ -145,16 +189,34 @@ def preview_low_risk_diff(
     birth_day: int = 0,
     personality: Any = None,
     comment: str = "",
+    blood_type: Any = None,
+    club_activities: Any = None,
+    weak_point: Any = None,
+    answers: Any = None,
+    attributes: Any = None,
+    denials: Any = None,
+    skin_effects: Any = None,
 ) -> List[Dict[str, str]]:
     card = KoiCharacterData.load(source)
     old: KoiCharacterEditInfo = card.get_edit_info()
+    new_personality_id = coerce_personality_id(personality)
+    if new_personality_id is None or new_personality_id == old.personality_id:
+        personality_after = old.personality_name or old.personality
+    else:
+        personality_after = personality_display(new_personality_id, header=old.header)
     proposals = [
         ("姓", old.lastname, lastname),
         ("名", old.firstname, firstname),
         ("昵称", old.nickname, nickname),
         ("生日", _date_label(old.birth_month, old.birth_day), _date_label(int(birth_month or 0), int(birth_day or 0))),
-        ("性格", old.personality_name or old.personality, personality_display(coerce_personality_id(personality), header=old.header) if personality is not None else old.personality_name),
+        ("性格", old.personality_name or old.personality, personality_after),
     ]
+    if blood_type not in (None, "") and old.blood_type >= 0:
+        proposals.append(("血型", old.blood_type_name, _option_label(BLOOD_TYPE_OPTIONS, blood_type, "血型")))
+    if club_activities not in (None, "") and old.club_activities >= 0:
+        proposals.append(("社团", old.club_activities_name, _option_label(CLUB_ACTIVITY_OPTIONS, club_activities, "社团")))
+    if weak_point not in (None, "") and old.weak_point >= 0:
+        proposals.append(("敏感部位", old.weak_point_name, _option_label(WEAK_POINT_OPTIONS, weak_point, "敏感部位")))
     # Comment is only writable when a known comment-like key exists; still show a
     # diff if the old card exposed one or the user typed one, but label it clearly.
     if old.comment or comment:
@@ -165,6 +227,10 @@ def preview_low_risk_diff(
         after_text = "" if after is None else str(after)
         if before_text != after_text:
             diffs.append({"field": field, "before": before_text, "after": after_text})
+    _append_bool_diffs(diffs, prefix="提问", old_values=old.answers, new_values=answers, fields=ANSWER_FIELDS)
+    _append_bool_diffs(diffs, prefix="特点", old_values=old.attributes, new_values=attributes, fields=ATTRIBUTE_FIELDS)
+    _append_bool_diffs(diffs, prefix="H相关", old_values=old.denials, new_values=denials, fields=DENIAL_FIELDS)
+    _append_bool_diffs(diffs, prefix="H插件", old_values=old.skin_effects, new_values=skin_effects, fields=SKIN_EFFECT_FIELDS)
     return diffs
 
 

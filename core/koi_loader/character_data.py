@@ -38,6 +38,79 @@ _DATE_FIELD_ALIASES: Dict[str, tuple[str, ...]] = {
     "birth_day": ("birthDay", "birth_day", "day"),
 }
 
+BLOOD_TYPE_OPTIONS: tuple[tuple[int, str], ...] = (
+    (0, "A"),
+    (1, "B"),
+    (2, "O"),
+    (3, "AB"),
+)
+
+CLUB_ACTIVITY_OPTIONS: tuple[tuple[int, str], ...] = (
+    (0, "归宅部"),
+    (1, "游泳部"),
+    (2, "漫研部"),
+    (3, "拉拉队部"),
+    (4, "茶道部"),
+    (5, "田径部"),
+)
+
+WEAK_POINT_OPTIONS: tuple[tuple[int, str], ...] = (
+    (-1, "无"),
+    (0, "嘴唇"),
+    (1, "胸部"),
+    (2, "股间"),
+    (3, "肛门"),
+    (4, "屁股"),
+    (5, "乳头"),
+)
+
+ANSWER_FIELDS: tuple[tuple[str, str], ...] = (
+    ("animal", "喜欢小动物"),
+    ("eat", "喜欢美食"),
+    ("cook", "擅长料理"),
+    ("exercise", "擅长运动"),
+    ("study", "擅长学习"),
+    ("fashionable", "擅长化妆"),
+    ("blackCoffee", "喜欢无糖咖啡"),
+    ("spicy", "喜欢吃辣"),
+    ("sweet", "喜欢吃甜食"),
+)
+
+ATTRIBUTE_FIELDS: tuple[tuple[str, str], ...] = (
+    ("hinnyo", "尿频"),
+    ("choroi", "好骗"),
+    ("dokusyo", "喜欢读书"),
+    ("ukemi", "被动"),
+    ("taida", "懒惰"),
+    ("undo", "喜欢运动"),
+    ("harapeko", "容易饥饿"),
+    ("bitch", "婊子"),
+    ("ongaku", "喜欢音乐"),
+    ("friendly", "友善的"),
+    ("sinsyutu", "神出鬼没"),
+    ("majime", "认真"),
+    ("donkan", "迟钝"),
+    ("mutturi", "闷骚"),
+    ("kappatu", "活泼"),
+    ("kireizuki", "喜欢干净"),
+    ("hitori", "喜欢独处"),
+    ("likeGirls", "喜欢女孩子"),
+)
+
+DENIAL_FIELDS: tuple[tuple[str, str], ...] = (
+    ("kiss", "接受接吻"),
+    ("aibu", "接受激烈爱抚"),
+    ("anal", "接受肛交"),
+    ("massage", "接受振动棒"),
+    ("notCondom", "接受无套性交"),
+)
+
+SKIN_EFFECT_FIELDS: tuple[tuple[str, str], ...] = (
+    ("StretchedHymen", "伸展处女膜"),
+    ("HymenRegen", "处女膜再生"),
+    ("FragileVag", "脆弱的阴道"),
+)
+
 # Control / private-use characters are a strong signal that we decoded the wrong
 # value.  Keep common whitespace out of single-line fields too.
 _UNSAFE_TEXT_CATEGORIES = {"Cc", "Cs", "Co", "Cn"}
@@ -197,6 +270,112 @@ def _set_int_field(data: Dict[str, Any], key: str, value: Optional[int], *, min_
     return old != int(value)
 
 
+def _pick_named_int(data: Dict[str, Any], key: str, default: int = -1) -> int:
+    if key not in data or data.get(key) is None:
+        return default
+    try:
+        return int(data.get(key))
+    except Exception:
+        return default
+
+
+def _set_named_int(data: Dict[str, Any], key: str, value: Any, *, min_value: int, max_value: int) -> bool:
+    if value is None or value == "":
+        return False
+    if key not in data:
+        return False
+    try:
+        int_value = int(value)
+    except Exception as exc:
+        raise SafeWriteError(f"{key} 必须是数字：{value}") from exc
+    if int_value < min_value or int_value > max_value:
+        raise SafeWriteError(f"{key} 数值超出范围：{int_value}")
+    old = data.get(key)
+    data[key] = int_value
+    return old != int_value
+
+
+def _pick_bool_dict(data: Dict[str, Any], key: str, fields: tuple[tuple[str, str], ...]) -> dict[str, bool]:
+    source = data.get(key)
+    if not isinstance(source, dict):
+        return {}
+    return {field: bool(source.get(field, False)) for field, _label in fields if field in source}
+
+
+def _set_bool_dict(data: Dict[str, Any], key: str, values: Any, fields: tuple[tuple[str, str], ...]) -> bool:
+    if values is None:
+        return False
+    source = data.get(key)
+    if not isinstance(source, dict):
+        return False
+    if not isinstance(values, dict):
+        raise SafeWriteError(f"{key} 必须是布尔字典。")
+    changed = False
+    allowed = {field for field, _label in fields}
+    for field, value in values.items():
+        if field not in allowed or field not in source:
+            continue
+        new_value = bool(value)
+        if source.get(field) != new_value:
+            source[field] = new_value
+            changed = True
+    return changed
+
+
+def _option_label(options: tuple[tuple[int, str], ...], value: int, *, fallback: str) -> str:
+    for option_value, label in options:
+        if int(option_value) == int(value):
+            return label
+    return f"{fallback} {value}" if value >= 0 else "未读取"
+
+
+def _kkex_skin_effect_dict(card: "KoiCharacterData") -> dict[str, bool]:
+    block = card.blocks.get("KKEx")
+    data = block.data if block is not None else None
+    if not isinstance(data, dict):
+        return {}
+    effects = data.get("Marco.SkinEffects")
+    if not isinstance(effects, list):
+        return {}
+    result: dict[str, bool] = {}
+    for item in effects:
+        if not isinstance(item, dict):
+            continue
+        for field, _label in SKIN_EFFECT_FIELDS:
+            if field in item:
+                result[field] = bool(item.get(field))
+    return result
+
+
+def _set_kkex_skin_effect_dict(card: "KoiCharacterData", values: Any) -> bool:
+    if values is None:
+        return False
+    if not isinstance(values, dict):
+        raise SafeWriteError("skin_effects 必须是布尔字典。")
+    block = card.blocks.get("KKEx")
+    data = block.data if block is not None else None
+    if not isinstance(data, dict):
+        return False
+    effects = data.get("Marco.SkinEffects")
+    if not isinstance(effects, list):
+        return False
+    allowed = {field for field, _label in SKIN_EFFECT_FIELDS}
+    changed = False
+    for item in effects:
+        if not isinstance(item, dict):
+            continue
+        for field, value in values.items():
+            if field not in allowed or field not in item:
+                continue
+            new_value = bool(value)
+            if item.get(field) != new_value:
+                item[field] = new_value
+                changed = True
+    if changed:
+        block.changed = True
+    return changed
+
+
 def _format_birthday(month: int, day: int) -> str:
     if month > 0 and day > 0:
         return f"{month:02d}-{day:02d}"
@@ -246,6 +425,16 @@ class KoiCharacterEditInfo:
     personality_id: Optional[int] = None
     personality_name: str = ""
     comment: str = ""
+    blood_type: int = -1
+    blood_type_name: str = ""
+    club_activities: int = -1
+    club_activities_name: str = ""
+    weak_point: int = -1
+    weak_point_name: str = ""
+    answers: dict[str, bool] = field(default_factory=dict)
+    attributes: dict[str, bool] = field(default_factory=dict)
+    denials: dict[str, bool] = field(default_factory=dict)
+    skin_effects: dict[str, bool] = field(default_factory=dict)
     has_parameter: bool = False
     has_about: bool = False
     has_kkex: bool = False
@@ -377,6 +566,9 @@ class KoiCharacterData:
         personality_text = resolve_personality_name(personality_id, game=game_key, header=self.header)
         if personality_text in {"Unknown", "Invalid"}:
             personality_text = ""
+        blood_type = _pick_named_int(param, "bloodType")
+        club_activities = _pick_named_int(param, "clubActivities")
+        weak_point = _pick_named_int(param, "weakPoint")
         info = KoiCharacterEditInfo(
             source_path=self.source_path,
             product_no=self.product_no,
@@ -396,6 +588,16 @@ class KoiCharacterData:
             personality_id=personality_id,
             personality_name=personality_text,
             comment=_pick_text(param, "comment"),
+            blood_type=blood_type,
+            blood_type_name=_option_label(BLOOD_TYPE_OPTIONS, blood_type, fallback="血型"),
+            club_activities=club_activities,
+            club_activities_name=_option_label(CLUB_ACTIVITY_OPTIONS, club_activities, fallback="社团"),
+            weak_point=weak_point,
+            weak_point_name=_option_label(WEAK_POINT_OPTIONS, weak_point, fallback="敏感部位"),
+            answers=_pick_bool_dict(param, "awnser", ANSWER_FIELDS),
+            attributes=_pick_bool_dict(param, "attribute", ATTRIBUTE_FIELDS),
+            denials=_pick_bool_dict(param, "denial", DENIAL_FIELDS),
+            skin_effects=_kkex_skin_effect_dict(self),
             has_parameter="Parameter" in self.blocks,
             has_about="About" in self.blocks,
             has_kkex="KKEx" in self.blocks,
@@ -413,6 +615,13 @@ class KoiCharacterData:
         birth_day: Optional[int] = None,
         personality: Optional[str] = None,
         comment: Optional[str] = None,
+        blood_type: Any = None,
+        club_activities: Any = None,
+        weak_point: Any = None,
+        answers: Any = None,
+        attributes: Any = None,
+        denials: Any = None,
+        skin_effects: Any = None,
     ) -> bool:
         param = self.parameter()
         changed = False
@@ -446,9 +655,16 @@ class KoiCharacterData:
             # Only edit it if the original card already has a known comment-like key.
             safe_comment = _normalise_text(str(comment)) if comment else ""
             changed = _set_existing_or_default(param, "comment", safe_comment, allow_create=False) or changed
+        changed = _set_named_int(param, "bloodType", blood_type, min_value=0, max_value=3) or changed
+        changed = _set_named_int(param, "clubActivities", club_activities, min_value=0, max_value=64) or changed
+        changed = _set_named_int(param, "weakPoint", weak_point, min_value=-1, max_value=64) or changed
+        changed = _set_bool_dict(param, "awnser", answers, ANSWER_FIELDS) or changed
+        changed = _set_bool_dict(param, "attribute", attributes, ATTRIBUTE_FIELDS) or changed
+        changed = _set_bool_dict(param, "denial", denials, DENIAL_FIELDS) or changed
+        kkex_changed = _set_kkex_skin_effect_dict(self, skin_effects)
         if changed:
             self.blocks["Parameter"].changed = True
-        return changed
+        return changed or kkex_changed
 
     def to_bytes(self) -> bytes:
         raw_parts: list[bytes] = []
@@ -559,6 +775,9 @@ def _edit_info_from_parameter(
     personality_text = resolve_personality_name(personality_id, game=game_key, header=header)
     if personality_text in {"Unknown", "Invalid"}:
         personality_text = ""
+    blood_type = _pick_named_int(param, "bloodType")
+    club_activities = _pick_named_int(param, "clubActivities")
+    weak_point = _pick_named_int(param, "weakPoint")
     return KoiCharacterEditInfo(
         source_path=source_path,
         product_no=product_no,
@@ -578,6 +797,15 @@ def _edit_info_from_parameter(
         personality_id=personality_id,
         personality_name=personality_text,
         comment=_pick_text(param, "comment"),
+        blood_type=blood_type,
+        blood_type_name=_option_label(BLOOD_TYPE_OPTIONS, blood_type, fallback="血型"),
+        club_activities=club_activities,
+        club_activities_name=_option_label(CLUB_ACTIVITY_OPTIONS, club_activities, fallback="社团"),
+        weak_point=weak_point,
+        weak_point_name=_option_label(WEAK_POINT_OPTIONS, weak_point, fallback="敏感部位"),
+        answers=_pick_bool_dict(param, "awnser", ANSWER_FIELDS),
+        attributes=_pick_bool_dict(param, "attribute", ATTRIBUTE_FIELDS),
+        denials=_pick_bool_dict(param, "denial", DENIAL_FIELDS),
         has_parameter="Parameter" in blocks,
         has_about="About" in blocks,
         has_kkex="KKEx" in blocks,
@@ -683,6 +911,13 @@ def save_low_risk_character_fields(
     birth_day: Any = None,
     personality: Any = None,
     comment: str = "",
+    blood_type: Any = None,
+    club_activities: Any = None,
+    weak_point: Any = None,
+    answers: Any = None,
+    attributes: Any = None,
+    denials: Any = None,
+    skin_effects: Any = None,
 ) -> SaveCharacterResult:
     card = KoiCharacterData.load(source)
     parsed_month, parsed_day = _parse_legacy_birthday(birthday)
@@ -696,6 +931,13 @@ def save_low_risk_character_fields(
         birth_day=day_value,
         personality=personality,
         comment=comment,
+        blood_type=blood_type,
+        club_activities=club_activities,
+        weak_point=weak_point,
+        answers=answers,
+        attributes=attributes,
+        denials=denials,
+        skin_effects=skin_effects,
     )
     if overwrite:
         return card.overwrite_with_backup(verify=True)

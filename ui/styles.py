@@ -1586,6 +1586,7 @@ def _base_dark_stylesheet():
                 background: transparent;
                 font-size: 11px;
             }
+            QFrame#KoiEditorSummaryFrame,
             QFrame#KoiEditorPreviewFrame,
             QFrame#KoiCardManagePreviewFrame {
                 background-color: #1f2029;

@@ -5,6 +5,7 @@ from PySide6.QtGui import QBrush, QColor, QImage, QImageReader, QPainter, QPen, 
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QCheckBox,
     QFileDialog,
     QGridLayout,
     QHBoxLayout,
@@ -37,11 +38,21 @@ _EDITOR_ACTION_BUTTON_HEIGHT = 28
 _EDITOR_ACTION_BUTTON_WIDTHS = (70, 94, 120, 70)
 _FIELDS_CARD_HEIGHT = 430
 _REPORT_MIN_HEIGHT = 44
-_LEFT_EDITOR_MIN_WIDTH = 410
-_LEFT_EDITOR_MAX_WIDTH = 520
+_LEFT_EDITOR_MIN_WIDTH = 640
+_LEFT_EDITOR_MAX_WIDTH = 780
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 
 from core.koi_loader.personality import coerce_personality_id, game_label, personality_display, personality_options
+from core.koi_loader.character_data import (
+    ANSWER_FIELDS,
+    ATTRIBUTE_FIELDS,
+    BLOOD_TYPE_OPTIONS,
+    CLUB_ACTIVITY_OPTIONS,
+    DENIAL_FIELDS,
+    SKIN_EFFECT_FIELDS,
+    WEAK_POINT_OPTIONS,
+)
 
 from core.koi_tools import (
     KoiCharacterData,
@@ -96,6 +107,77 @@ def _personality_combo() -> QComboBox:
     return combo
 
 
+def _value_combo(options: tuple[tuple[int, str], ...], *, placeholder: str = "不修改 / 保持原值") -> QComboBox:
+    combo = QComboBox()
+    combo.setObjectName("PathLineEdit")
+    combo.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    combo.addItem(placeholder, None)
+    for value, label in options:
+        combo.addItem(str(label), int(value))
+    return combo
+
+
+def _set_combo_data(combo: QComboBox, value):
+    combo.blockSignals(True)
+    try:
+        if value is None:
+            combo.setCurrentIndex(0)
+            return
+        try:
+            target = int(value)
+        except Exception:
+            combo.setCurrentIndex(0)
+            return
+        for index in range(combo.count()):
+            data = combo.itemData(index)
+            if data is not None and int(data) == target:
+                combo.setCurrentIndex(index)
+                return
+        if target < 0:
+            combo.setCurrentIndex(0)
+            return
+        combo.addItem(f"未映射 ID {target}", target)
+        combo.setCurrentIndex(combo.count() - 1)
+    finally:
+        combo.blockSignals(False)
+
+
+def _check_box(label: str) -> QCheckBox:
+    check = QCheckBox(label)
+    check.setObjectName("KoiEditorCheckBox")
+    check.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    return check
+
+
+def _checkbox_grid(fields: tuple[tuple[str, str], ...], *, columns: int = 3) -> tuple[QWidget, dict[str, QCheckBox]]:
+    widget = QWidget()
+    layout = QGridLayout(widget)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setHorizontalSpacing(8)
+    layout.setVerticalSpacing(2)
+    checks: dict[str, QCheckBox] = {}
+    for index, (key, label) in enumerate(fields):
+        check = _check_box(label)
+        checks[key] = check
+        layout.addWidget(check, index // columns, index % columns)
+    for column in range(columns):
+        layout.setColumnStretch(column, 1)
+    return widget, checks
+
+
+def _set_check_dict(checks: dict[str, QCheckBox], values: dict[str, bool]):
+    for key, check in checks.items():
+        check.blockSignals(True)
+        check.setEnabled(key in values)
+        check.setChecked(bool(values.get(key, False)))
+        check.blockSignals(False)
+
+
+def _checks_to_dict(checks: dict[str, QCheckBox]) -> dict[str, bool]:
+    return {key: check.isChecked() for key, check in checks.items() if check.isEnabled()}
+
+
 def _populate_personality_combo(combo: QComboBox, *, header: str = "", current_id=None):
     current_id = coerce_personality_id(current_id)
     combo.blockSignals(True)
@@ -138,6 +220,18 @@ def _add_field(grid: QGridLayout, row: int, label_text: str, widget):
     grid.addWidget(widget, row, 1, Qt.AlignmentFlag.AlignVCenter)
 
 
+def _editor_action_button(text: str, callback, tooltip: str = "") -> QPushButton:
+    button = QPushButton(text)
+    button.setObjectName("KoiEditorActionButton")
+    button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    button.setMinimumWidth(92)
+    button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    if tooltip:
+        button.setToolTip(tooltip)
+    button.clicked.connect(callback)
+    return button
+
+
 def _mark_no_auto_scale_tree(widget: QWidget):
     """让指定区域不参与全局窗口缩放，避免上方固定区域被压扁或撑开。"""
     def mark_layout(layout):
@@ -163,7 +257,7 @@ def _mark_no_auto_scale_tree(widget: QWidget):
         mark_layout(child.layout())
 
 
-def _dropped_png_path(event) -> str:
+def _dropped_image_path(event) -> str:
     mime = event.mimeData()
     if mime is None or not mime.hasUrls():
         return ""
@@ -171,9 +265,19 @@ def _dropped_png_path(event) -> str:
         if not url.isLocalFile():
             continue
         path = url.toLocalFile()
-        if path and Path(path).suffix.lower() == ".png":
+        if path and Path(path).suffix.lower() in _IMAGE_SUFFIXES:
             return path
     return ""
+
+
+def _is_character_card_path(path: str) -> bool:
+    if not path or Path(path).suffix.lower() != ".png":
+        return False
+    try:
+        KoiCharacterData.load(path)
+        return True
+    except Exception:
+        return False
 
 
 def _image_draw_rect(image: QImage, bounds) -> QRectF:
@@ -418,14 +522,17 @@ class _KoiEditorDropFilter(QObject):
     def eventFilter(self, watched, event):
         event_type = event.type()
         if event_type in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
-            if _dropped_png_path(event):
+            if _dropped_image_path(event):
                 event.acceptProposedAction()
                 return True
         elif event_type == QEvent.Type.Drop:
-            path = _dropped_png_path(event)
+            path = _dropped_image_path(event)
             if path:
-                self.window.koi_editor_path_line.setText(path)
-                load_edit_card(self.window)
+                if _is_character_card_path(path):
+                    self.window.koi_editor_path_line.setText(path)
+                    load_edit_card(self.window)
+                else:
+                    set_new_preview_image(self.window, path, show_message=True)
                 event.acceptProposedAction()
                 return True
         return False
@@ -462,6 +569,27 @@ def _append_editor_report_text(self, text: str):
     tabs = getattr(self, "koi_editor_tabs", None)
     if tabs is not None:
         tabs.setCurrentWidget(self.koi_editor_report)
+
+
+def _set_editor_summary(self, info=None, *, message: str = ""):
+    title = getattr(self, "koi_editor_summary_title", None)
+    meta = getattr(self, "koi_editor_summary_meta", None)
+    detail = getattr(self, "koi_editor_summary_detail", None)
+    extra = getattr(self, "koi_editor_summary_extra", None)
+    if title is None or meta is None or detail is None or extra is None:
+        return
+    if info is None:
+        title.setText("未载入角色卡")
+        meta.setText(message or "拖入 PNG 角色卡开始编辑")
+        detail.setText("当前预览与可写字段会在读取后同步。")
+        extra.setText("")
+        return
+
+    display_name = info.display_name or Path(info.source_path).stem
+    title.setText(display_name)
+    meta.setText(f"{info.game_label or '未知类型'} / {info.personality_name or info.personality or '性格未读取'}")
+    detail.setText(f"血型：{info.blood_type_name or '未读取'}    社团：{info.club_activities_name or '未读取'}")
+    extra.setText(f"生日：{info.birthday or '未设置'}    H接受项：{sum(1 for v in info.denials.values() if v)} / {len(info.denials)}")
 
 
 def _format_float_values(values: list[float], *, columns: int = 4) -> list[str]:
@@ -531,7 +659,6 @@ def _face_shape_text(path: str) -> str:
         f"Base makeup：eyeshadow={face.base_makeup.eyeshadow_id}, cheek={face.base_makeup.cheek_id}, lip={face.base_makeup.lip_id}",
         "",
         f"shapeValueFace 数量：{len(face.shape_value_face)}",
-        "说明：当前已能读取原始捏脸数值，但索引对应的中文滑条名还没有完整映射，暂不开放写回。",
         "",
     ]
     lines.extend(_format_float_values(face.shape_value_face))
@@ -553,7 +680,7 @@ def _update_card_preview(self, path: str = ""):
     if not path or not Path(path).is_file():
         label.setProperty("_preview_path", "")
         label.setPixmap(QPixmap())
-        label.setText("角色卡预览")
+        label.setText("拖入角色卡")
         return
     target = QSize(max(10, label.width()), max(10, label.height()))
     if target.width() <= 8 or target.height() <= 8:
@@ -593,6 +720,49 @@ def _update_card_preview(self, path: str = ""):
     label.setPixmap(_fit_manage_preview_pixmap(pixmap, target))
 
 
+def set_new_preview_image(self, path: str = "", *, show_message: bool = False) -> bool:
+    label = getattr(self, "koi_editor_new_preview_label", None)
+    if label is None:
+        return False
+    if not path or not Path(path).is_file():
+        label.setProperty("_preview_path", "")
+        label.setPixmap(QPixmap())
+        label.setText("拖入新预览图")
+        self.koi_editor_new_preview_path = ""
+        return False
+
+    target = QSize(max(10, label.width()), max(10, label.height()))
+    if target.width() <= 8 or target.height() <= 8:
+        target = QSize(_PREVIEW_LABEL_WIDTH, _PREVIEW_LABEL_HEIGHT)
+
+    pixmap = QPixmap()
+    try:
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        original_size = reader.size()
+        if original_size.isValid():
+            scaled_size = QSize(original_size)
+            scaled_size.scale(target, Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+            reader.setScaledSize(scaled_size)
+        image = reader.read()
+        if not image.isNull():
+            pixmap = QPixmap.fromImage(image)
+    except Exception:
+        pixmap = QPixmap()
+
+    if pixmap.isNull():
+        QMessageBox.warning(self, "图片读取失败", "无法读取拖入的新预览图。")
+        return False
+
+    self.koi_editor_new_preview_path = str(path)
+    label.setProperty("_preview_path", str(path))
+    label.setText("")
+    label.setPixmap(_fit_manage_preview_pixmap(pixmap, target))
+    if show_message:
+        _set_editor_report_text(self, f"已放入新的角色卡预览图：\n{path}")
+    return True
+
+
 def setup_koi_editor_page(window):
     self = window
     self.tab_koi_editor.setObjectName("KoiEditorPage")
@@ -604,6 +774,7 @@ def setup_koi_editor_page(window):
     self.koi_editor_path_line = _path_line("请选择 KK/KKS 人物卡 PNG")
     self.koi_editor_path_line.setParent(self.tab_koi_editor)
     self.koi_editor_path_line.hide()
+    self.koi_editor_new_preview_path = ""
 
     group_fields, fields_layout = self.create_card("", "KoiSharePanel")
     _apply_editor_card_layout(fields_layout)
@@ -627,55 +798,98 @@ def setup_koi_editor_page(window):
     title_label.setObjectName("CardTitle")
     fields_header.addWidget(title_label)
     fields_header.addStretch(1)
-    btn_replace_preview = QPushButton("更换角色卡预览图")
+    action_buttons = [
+        _editor_action_button("另存为新卡", lambda: save_edit_card_as(self)),
+        _editor_action_button("覆盖原卡并备份", lambda: overwrite_edit_card(self)),
+        _editor_action_button("转换KK/KKS", lambda: convert_edit_card_game(self), "实验性兼容转换：覆盖原卡前会先备份，只修改卡片 KK/KKS 标记和 Parameter 版本。"),
+    ]
+    for button in action_buttons:
+        button.setObjectName("KoiEditorHeaderActionButton")
+        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        fields_header.addWidget(button)
+    btn_replace_preview = QPushButton("更换预览图")
     btn_replace_preview.setObjectName("KoiEditorHeaderActionButton")
     btn_replace_preview.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    btn_replace_preview.setToolTip("优先使用右上新预览图；未放入时会弹出文件选择。")
     btn_replace_preview.clicked.connect(lambda: replace_card_preview_image(self))
     fields_header.addWidget(btn_replace_preview)
-    btn_clear_card = QPushButton("清除角色卡")
-    btn_clear_card.setObjectName("KoiEditorHeaderActionButton")
-    btn_clear_card.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
-    btn_clear_card.clicked.connect(lambda: clear_current_edit_card(self))
-    fields_header.addWidget(btn_clear_card)
     fields_layout.addLayout(fields_header)
 
-    btn_save_as = QPushButton("另存为新卡")
-    btn_save_as.clicked.connect(lambda: save_edit_card_as(self))
-    btn_overwrite = QPushButton("覆盖原卡并备份")
-    btn_overwrite.clicked.connect(lambda: overwrite_edit_card(self))
-    btn_convert_game = QPushButton("转换为KK/KKS角色卡")
-    btn_convert_game.setToolTip("实验性兼容转换：覆盖原卡前会先备份，只修改卡片 KK/KKS 标记和 Parameter 版本。")
-    btn_convert_game.clicked.connect(lambda: convert_edit_card_game(self))
-    btn_clear = QPushButton("清空字段")
-    btn_clear.clicked.connect(lambda: clear_edit_fields(self))
-    action_buttons = (btn_save_as, btn_overwrite, btn_convert_game, btn_clear)
-    for button, width in zip(action_buttons, _EDITOR_ACTION_BUTTON_WIDTHS):
-        button.setObjectName("KoiEditorActionButton")
-        button.setFixedSize(width, _EDITOR_ACTION_BUTTON_HEIGHT)
-        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    action_grid = QGridLayout()
-    action_grid.setContentsMargins(0, 0, 0, 0)
-    action_grid.setHorizontalSpacing(4)
-    action_grid.setVerticalSpacing(0)
-    action_grid.addWidget(btn_save_as, 0, 0)
-    action_grid.addWidget(btn_overwrite, 0, 1)
-    action_grid.addWidget(btn_convert_game, 0, 2)
-    action_grid.addWidget(btn_clear, 0, 3)
-    action_widget = QWidget()
-    action_widget.setLayout(action_grid)
-    action_widget.setFixedWidth(sum(_EDITOR_ACTION_BUTTON_WIDTHS) + action_grid.horizontalSpacing() * 3)
-    action_widget.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
-    action_widget.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    summary_frame = QFrame()
+    summary_frame.setObjectName("KoiEditorSummaryFrame")
+    summary_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    summary_frame.setMinimumWidth(220)
+    summary_frame.setFixedHeight(_PREVIEW_FRAME_HEIGHT + 22)
+    summary_layout = QVBoxLayout(summary_frame)
+    summary_layout.setContentsMargins(12, 12, 12, 12)
+    summary_layout.setSpacing(8)
+    self.koi_editor_summary_title = QLabel()
+    self.koi_editor_summary_title.setObjectName("CardTitle")
+    self.koi_editor_summary_title.setWordWrap(True)
+    self.koi_editor_summary_meta = QLabel()
+    self.koi_editor_summary_meta.setObjectName("FormLabel")
+    self.koi_editor_summary_meta.setWordWrap(True)
+    self.koi_editor_summary_detail = QLabel()
+    self.koi_editor_summary_detail.setObjectName("FormLabel")
+    self.koi_editor_summary_detail.setWordWrap(True)
+    self.koi_editor_summary_extra = QLabel()
+    self.koi_editor_summary_extra.setObjectName("FormLabel")
+    self.koi_editor_summary_extra.setWordWrap(True)
+    summary_layout.addWidget(self.koi_editor_summary_title)
+    summary_layout.addWidget(self.koi_editor_summary_meta)
+    summary_layout.addWidget(self.koi_editor_summary_detail)
+    summary_layout.addWidget(self.koi_editor_summary_extra)
+    summary_layout.addStretch(1)
+    _set_editor_summary(self)
+
+    preview_widget = QWidget()
+    preview_widget.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    preview_row = QHBoxLayout(preview_widget)
+    preview_row.setContentsMargins(0, 0, 0, 0)
+    preview_row.setSpacing(12)
+
+    def preview_column(title: str, label: QLabel) -> QWidget:
+        column = QWidget()
+        column.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        column_layout = QVBoxLayout(column)
+        column_layout.setContentsMargins(0, 0, 0, 0)
+        column_layout.setSpacing(4)
+        title_label = QLabel(title)
+        title_label.setObjectName("FormLabel")
+        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title_label.setFixedHeight(18)
+        frame = QFrame()
+        frame.setObjectName("KoiEditorPreviewFrame")
+        frame.setProperty("_no_auto_scale", True)
+        frame.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        frame.setFixedSize(_PREVIEW_FRAME_WIDTH, _PREVIEW_FRAME_HEIGHT)
+        frame_layout = QVBoxLayout(frame)
+        frame_layout.setContentsMargins(0, 0, 0, 0)
+        frame_layout.setSpacing(0)
+        label.setObjectName("KoiEditorPreviewLabel")
+        label.setProperty("koiEditorReadWritePreview", True)
+        label.setProperty("_no_auto_scale", True)
+        label.setWordWrap(True)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.setMinimumSize(_PREVIEW_LABEL_WIDTH, _PREVIEW_LABEL_HEIGHT)
+        label.setMaximumSize(_PREVIEW_LABEL_WIDTH, _PREVIEW_LABEL_HEIGHT)
+        label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        frame_layout.addWidget(label, 1)
+        column_layout.addWidget(title_label)
+        column_layout.addWidget(frame)
+        return column
+
+    self.koi_editor_preview_label = QLabel("拖入角色卡")
+    self.koi_editor_new_preview_label = QLabel("拖入新预览图")
+    preview_row.addWidget(preview_column("当前角色卡", self.koi_editor_preview_label))
+    preview_row.addSpacing(8)
+    preview_row.addWidget(preview_column("新预览图", self.koi_editor_new_preview_label))
 
     form_widget = QWidget()
     form_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     form_layout = QVBoxLayout(form_widget)
     form_layout.setContentsMargins(0, 0, 0, 0)
     form_layout.setSpacing(5)
-
-    top_row = QHBoxLayout()
-    top_row.setContentsMargins(0, 0, 0, 0)
-    top_row.setSpacing(14)
 
     top_fields_widget = QWidget()
     top_fields_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -687,7 +901,7 @@ def setup_koi_editor_page(window):
     grid.setColumnMinimumWidth(1, 184)
     grid.setColumnStretch(0, 0)
     grid.setColumnStretch(1, 1)
-    for row_index in range(6):
+    for row_index in range(8):
         grid.setRowMinimumHeight(row_index, _COMPACT_ROW_HEIGHT)
 
     self.koi_edit_lastname = _edit_line("姓 / lastname")
@@ -696,6 +910,8 @@ def setup_koi_editor_page(window):
     self.koi_edit_personality = _personality_combo()
     _populate_personality_combo(self.koi_edit_personality)
     self.koi_edit_fullname = _readonly_line("由 姓 + 名 自动生成，只读")
+    self.koi_edit_blood_type = _value_combo(BLOOD_TYPE_OPTIONS)
+    self.koi_edit_club_activities = _value_combo(CLUB_ACTIVITY_OPTIONS)
     self.koi_edit_birth_month = _birth_spin(12)
     self.koi_edit_birth_day = _birth_spin(31)
     self.koi_edit_birth_month.setFixedWidth(120)
@@ -727,35 +943,15 @@ def setup_koi_editor_page(window):
     birth_widget.setFixedHeight(_COMPACT_FIELD_HEIGHT)
     birth_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    preview_frame = QFrame()
-    preview_frame.setObjectName("KoiEditorPreviewFrame")
-    preview_frame.setProperty("_no_auto_scale", True)
-    preview_frame.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    preview_frame.setFixedSize(_PREVIEW_FRAME_WIDTH, _PREVIEW_FRAME_HEIGHT)
-    preview_frame.setMinimumSize(_PREVIEW_FRAME_WIDTH, _PREVIEW_FRAME_HEIGHT)
-    preview_frame.setMaximumSize(_PREVIEW_FRAME_WIDTH, _PREVIEW_FRAME_HEIGHT)
-    preview_layout = QVBoxLayout(preview_frame)
-    preview_layout.setContentsMargins(0, 0, 0, 0)
-    preview_layout.setSpacing(0)
-    self.koi_editor_preview_label = QLabel("角色卡预览")
-    self.koi_editor_preview_label.setObjectName("KoiEditorPreviewLabel")
-    self.koi_editor_preview_label.setProperty("koiEditorReadWritePreview", True)
-    self.koi_editor_preview_label.setProperty("_no_auto_scale", True)
-    self.koi_editor_preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    self.koi_editor_preview_label.setMinimumSize(_PREVIEW_LABEL_WIDTH, _PREVIEW_LABEL_HEIGHT)
-    self.koi_editor_preview_label.setMaximumSize(_PREVIEW_LABEL_WIDTH, _PREVIEW_LABEL_HEIGHT)
-    self.koi_editor_preview_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    preview_layout.addWidget(self.koi_editor_preview_label, 1)
-
     _add_field(grid, 0, "姓", self.koi_edit_lastname)
     _add_field(grid, 1, "名", self.koi_edit_firstname)
     _add_field(grid, 2, "昵称", self.koi_edit_nickname)
     _add_field(grid, 3, "性格", self.koi_edit_personality)
     _add_field(grid, 4, "完整名", self.koi_edit_fullname)
     _add_field(grid, 5, "备注", self.koi_edit_comment)
-    top_row.addWidget(top_fields_widget, 1, Qt.AlignmentFlag.AlignTop)
-    top_row.addWidget(preview_frame, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
-    form_layout.addLayout(top_row)
+    _add_field(grid, 6, "血型", self.koi_edit_blood_type)
+    _add_field(grid, 7, "社团", self.koi_edit_club_activities)
+    form_layout.addWidget(top_fields_widget)
 
     lower_grid = QGridLayout()
     lower_grid.setContentsMargins(0, 0, 0, 0)
@@ -773,14 +969,57 @@ def setup_koi_editor_page(window):
     lower_grid.addWidget(birth_widget, 0, 1, Qt.AlignmentFlag.AlignVCenter)
     form_layout.addLayout(lower_grid)
 
-    action_row = QHBoxLayout()
-    action_row.setContentsMargins(0, 0, 0, 0)
-    action_row.setSpacing(0)
-    action_row.addStretch(1)
-    action_row.addWidget(action_widget)
-    form_layout.addLayout(action_row)
+    profile_tabs = QTabWidget()
+    profile_tabs.setObjectName("KoiEditorTabs")
+    profile_tabs.setDocumentMode(True)
+    profile_tabs.setFixedHeight(296)
+    profile_tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    fields_layout.addWidget(form_widget, 0, Qt.AlignmentFlag.AlignTop)
+    answer_widget, self.koi_edit_answer_checks = _checkbox_grid(ANSWER_FIELDS, columns=3)
+    attribute_widget, self.koi_edit_attribute_checks = _checkbox_grid(ATTRIBUTE_FIELDS, columns=3)
+
+    h_widget = QWidget()
+    h_layout = QVBoxLayout(h_widget)
+    h_layout.setContentsMargins(0, 0, 0, 0)
+    h_layout.setSpacing(6)
+    weak_row = QHBoxLayout()
+    weak_row.setContentsMargins(0, 0, 0, 0)
+    weak_label = QLabel("敏感部位")
+    weak_label.setObjectName("FormLabel")
+    weak_label.setFixedWidth(64)
+    self.koi_edit_weak_point = _value_combo(WEAK_POINT_OPTIONS)
+    weak_row.addWidget(weak_label)
+    weak_row.addWidget(self.koi_edit_weak_point, 1)
+    h_layout.addLayout(weak_row)
+    denial_widget, self.koi_edit_denial_checks = _checkbox_grid(DENIAL_FIELDS, columns=2)
+    skin_widget, self.koi_edit_skin_effect_checks = _checkbox_grid(SKIN_EFFECT_FIELDS, columns=1)
+    h_layout.addWidget(denial_widget)
+    h_layout.addWidget(skin_widget)
+    h_layout.addStretch(1)
+
+    profile_tabs.addTab(answer_widget, "提问")
+    profile_tabs.addTab(attribute_widget, "特点")
+    profile_tabs.addTab(h_widget, "H相关")
+
+    preview_top_row = QHBoxLayout()
+    preview_top_row.setContentsMargins(0, 0, 0, 0)
+    preview_top_row.setSpacing(22)
+    preview_top_row.addWidget(summary_frame, 1, Qt.AlignmentFlag.AlignTop)
+    preview_top_row.addWidget(preview_widget, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+    fields_layout.addLayout(preview_top_row)
+
+    edit_content_row = QHBoxLayout()
+    edit_content_row.setContentsMargins(0, 0, 0, 0)
+    edit_content_row.setSpacing(18)
+    edit_content_row.addWidget(form_widget, 1, Qt.AlignmentFlag.AlignTop)
+    edit_content_row.addWidget(profile_tabs, 1, Qt.AlignmentFlag.AlignTop)
+    fields_layout.addLayout(edit_content_row)
+
+    _set_check_dict(self.koi_edit_answer_checks, {})
+    _set_check_dict(self.koi_edit_attribute_checks, {})
+    _set_check_dict(self.koi_edit_denial_checks, {})
+    _set_check_dict(self.koi_edit_skin_effect_checks, {})
+
     fields_layout.addStretch(1)
 
     def refresh_fullname():
@@ -805,26 +1044,26 @@ def setup_koi_editor_page(window):
     report_header.addWidget(report_title)
     report_header.addStretch(1)
     btn_diff = QPushButton("预览写回差异")
+    btn_diff.setObjectName("KoiEditorHeaderActionButton")
+    btn_diff.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     btn_diff.setToolTip("预览写回差异")
     btn_diff.clicked.connect(lambda: preview_edit_diff(self))
     btn_blocks = QPushButton("Block")
+    btn_blocks.setObjectName("KoiEditorHeaderActionButton")
+    btn_blocks.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     btn_blocks.setToolTip("查看 Block 概览")
     btn_blocks.clicked.connect(lambda: show_block_overview(self))
     btn_json = QPushButton("JSON")
+    btn_json.setObjectName("KoiEditorHeaderActionButton")
+    btn_json.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     btn_json.setToolTip("查看解析 JSON")
     btn_json.clicked.connect(lambda: show_inspection_json(self))
-    btn_export_json = QPushButton("导出")
+    btn_export_json = QPushButton("导出JSON")
+    btn_export_json.setObjectName("KoiEditorHeaderActionButton")
+    btn_export_json.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     btn_export_json.setToolTip("导出解析 JSON")
     btn_export_json.clicked.connect(lambda: export_inspection_json_file(self))
-    btn_find_backups = QPushButton("备份")
-    btn_find_backups.setToolTip("查看备份")
-    btn_find_backups.clicked.connect(lambda: show_card_backups(self))
-    btn_restore_latest = QPushButton("恢复")
-    btn_restore_latest.setToolTip("恢复最近备份")
-    btn_restore_latest.clicked.connect(lambda: restore_latest_backup(self))
-    for button in (btn_diff, btn_blocks, btn_json, btn_export_json, btn_find_backups, btn_restore_latest):
-        button.setFixedHeight(28)
-        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    for button in (btn_diff, btn_blocks, btn_json, btn_export_json):
         report_header.addWidget(button)
     report_layout.addLayout(report_header)
     self.koi_editor_tabs = QTabWidget()
@@ -855,7 +1094,7 @@ def setup_koi_editor_page(window):
     main_splitter.addWidget(group_report)
     main_splitter.setStretchFactor(0, 0)
     main_splitter.setStretchFactor(1, 1)
-    main_splitter.setSizes([_LEFT_EDITOR_MIN_WIDTH, 900])
+    main_splitter.setSizes([640, 760])
     layout.addWidget(main_splitter, 1)
     layout.setStretch(0, 1)
     _install_editor_drop_support(self)
@@ -896,10 +1135,18 @@ def load_edit_card(self):
         self.koi_edit_nickname.setText(info.nickname)
         _populate_personality_combo(self.koi_edit_personality, header=info.header, current_id=info.personality_id)
         self.koi_edit_fullname.setText(info.display_name)
+        _set_combo_data(self.koi_edit_blood_type, info.blood_type)
+        _set_combo_data(self.koi_edit_club_activities, info.club_activities)
+        _set_combo_data(self.koi_edit_weak_point, info.weak_point)
+        _set_check_dict(self.koi_edit_answer_checks, info.answers)
+        _set_check_dict(self.koi_edit_attribute_checks, info.attributes)
+        _set_check_dict(self.koi_edit_denial_checks, info.denials)
+        _set_check_dict(self.koi_edit_skin_effect_checks, info.skin_effects)
         _set_spin_value(self.koi_edit_birth_month, info.birth_month)
         _set_spin_value(self.koi_edit_birth_day, info.birth_day)
         self.koi_edit_comment.setText(info.comment)
         self.koi_last_edit_info = info
+        _set_editor_summary(self, info)
         _update_card_preview(self, path)
         lines = [
             "读取成功。",
@@ -911,7 +1158,13 @@ def load_edit_card(self):
             f"显示名：{info.display_name or '未读取'}",
             f"昵称：{info.nickname or '未读取'}",
             f"性格：{info.personality_name or info.personality or '未读取'}",
+            f"血型：{info.blood_type_name or '未读取'}",
+            f"社团：{info.club_activities_name or '未读取'}",
             f"生日：{info.birthday or '未设置'}",
+            f"敏感部位：{info.weak_point_name or '未读取'}",
+            f"提问：{sum(1 for v in info.answers.values() if v)} / {len(info.answers)}",
+            f"特点：{sum(1 for v in info.attributes.values() if v)} / {len(info.attributes)}",
+            f"H接受项：{sum(1 for v in info.denials.values() if v)} / {len(info.denials)}",
             f"Parameter：{'存在' if info.has_parameter else '缺失'}",
             f"About：{'存在' if info.has_about else '缺失'}",
             f"KKEx：{'存在' if info.has_kkex else '缺失'}",
@@ -930,6 +1183,7 @@ def load_edit_card(self):
             self.log(f"[角色卡编辑] 已读取：{Path(path).name}")
     except Exception as exc:
         _update_card_preview(self, "")
+        _set_editor_summary(self, message="读取失败，请检查角色卡 PNG。")
         for name in ("koi_editor_detail_view", "koi_editor_json_view", "koi_editor_face_view"):
             widget = getattr(self, name, None)
             if widget is not None:
@@ -947,6 +1201,13 @@ def _field_values(self):
         "birth_day": self.koi_edit_birth_day.value(),
         "personality": self.koi_edit_personality.currentData(),
         "comment": self.koi_edit_comment.text(),
+        "blood_type": self.koi_edit_blood_type.currentData(),
+        "club_activities": self.koi_edit_club_activities.currentData(),
+        "weak_point": self.koi_edit_weak_point.currentData(),
+        "answers": _checks_to_dict(self.koi_edit_answer_checks),
+        "attributes": _checks_to_dict(self.koi_edit_attribute_checks),
+        "denials": _checks_to_dict(self.koi_edit_denial_checks),
+        "skin_effects": _checks_to_dict(self.koi_edit_skin_effect_checks),
     }
 
 
@@ -1115,12 +1376,14 @@ def replace_card_preview_image(self):
     if current_preview.isNull() or not target_size.isValid() or target_size.width() <= 0 or target_size.height() <= 0:
         target_size = QSize(252, 352)
 
-    image_path, _ = QFileDialog.getOpenFileName(
-        self,
-        "选择新的角色卡预览图",
-        "",
-        "图片文件 (*.png *.jpg *.jpeg);;PNG 图片 (*.png);;JPEG 图片 (*.jpg *.jpeg);;所有文件 (*.*)",
-    )
+    image_path = str(getattr(self, "koi_editor_new_preview_path", "") or "").strip()
+    if not image_path or not Path(image_path).is_file():
+        image_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择新的角色卡预览图",
+            "",
+            "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp);;PNG 图片 (*.png);;JPEG 图片 (*.jpg *.jpeg);;所有文件 (*.*)",
+        )
     if not image_path:
         return
     try:
@@ -1167,6 +1430,7 @@ def replace_card_preview_image(self):
         )
         if hasattr(self, "log"):
             self.log(f"[角色卡编辑] 已更换预览图并备份：{Path(source).name}")
+        set_new_preview_image(self, "")
         QMessageBox.information(self, "完成", "已更换角色卡预览图，并创建备份。")
     except Exception as exc:
         _set_editor_report_text(self, f"更换角色卡预览图失败：{exc}")
@@ -1304,6 +1568,9 @@ def clear_edit_fields(self):
         "koi_edit_personality",
         "koi_edit_fullname",
         "koi_edit_comment",
+        "koi_edit_blood_type",
+        "koi_edit_club_activities",
+        "koi_edit_weak_point",
     ):
         widget = getattr(self, name, None)
         if widget:
@@ -1311,6 +1578,15 @@ def clear_edit_fields(self):
                 widget.setCurrentIndex(0)
             else:
                 widget.clear()
+    for checks_name in (
+        "koi_edit_answer_checks",
+        "koi_edit_attribute_checks",
+        "koi_edit_denial_checks",
+        "koi_edit_skin_effect_checks",
+    ):
+        for check in getattr(self, checks_name, {}).values():
+            check.setEnabled(False)
+            check.setChecked(False)
     if hasattr(self, "koi_edit_birth_month"):
         self.koi_edit_birth_month.setValue(0)
     if hasattr(self, "koi_edit_birth_day"):
@@ -1323,6 +1599,7 @@ def clear_current_edit_card(self):
     clear_edit_fields(self)
     _populate_personality_combo(self.koi_edit_personality)
     _update_card_preview(self, "")
+    _set_editor_summary(self)
     self.koi_last_edit_info = None
     for name in ("koi_editor_detail_view", "koi_editor_json_view", "koi_editor_face_view"):
         widget = getattr(self, name, None)
