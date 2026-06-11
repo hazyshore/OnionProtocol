@@ -443,6 +443,11 @@ def _base_dark_stylesheet():
                 font-family: 'Microsoft YaHei';
                 font-size: 13px;
             }
+            QDialog[themedDialog="true"] {
+                background: transparent;
+                background-color: transparent;
+                border: none;
+            }
             QMessageBox QLabel,
             QDialog QLabel {
                 color: #f8f8f2;
@@ -1789,6 +1794,18 @@ def _base_dark_stylesheet():
                 background-color: transparent;
                 color: transparent;
             }
+            QListWidget#FastPlainQueue::item {
+                padding: 4px 8px;
+                margin: 1px 0px;
+                border: none;
+                background-color: transparent;
+                font-family: Consolas, 'Microsoft YaHei';
+                font-size: 10px;
+            }
+            QListWidget#FastPlainQueue::item:hover,
+            QListWidget#FastPlainQueue::item:selected {
+                background-color: transparent;
+            }
             QWidget#QueueItemRow {
                 background-color: transparent;
                 border-radius: 8px;
@@ -2432,14 +2449,23 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QFrame#ThemedDialogShell {{
                 background-color: {theme_color(theme, "dialog_bg")};
                 border: 1px solid {theme_color(theme, "dialog_border")};
+                border-radius: {theme_shape(theme, "radius_md")}px;
             }}
             QFrame#ThemedDialogTitleBar {{
                 background-color: {theme_color(theme, "titlebar_bg")};
                 border-bottom: 1px solid {theme_color(theme, "titlebar_border")};
+                border-top-left-radius: {theme_shape(theme, "radius_md")}px;
+                border-top-right-radius: {theme_shape(theme, "radius_md")}px;
+                border-bottom-left-radius: 0px;
+                border-bottom-right-radius: 0px;
             }}
             QFrame#ThemedDialogContent {{
                 background-color: {theme_color(theme, "dialog_bg")};
                 border: none;
+                border-top-left-radius: 0px;
+                border-top-right-radius: 0px;
+                border-bottom-left-radius: {theme_shape(theme, "radius_md")}px;
+                border-bottom-right-radius: {theme_shape(theme, "radius_md")}px;
             }}
             QLabel#ThemedDialogTitleLabel {{
                 background: transparent;
@@ -2470,6 +2496,11 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 color: {theme_color(theme, "dialog_text")};
                 font-family: '{theme_font(theme, "family")}';
                 font-size: {theme_font(theme, "size_base")}px;
+            }}
+            QDialog[themedDialog="true"] {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
             }}
             QDialog QWidget,
             QMessageBox QWidget,
@@ -2536,6 +2567,25 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QListWidget#TaskQueue {{
                 background-color: {theme_color(theme, "queue_bg")};
                 border-color: {theme_color(theme, "queue_border")};
+            }}
+            QListWidget#FastPlainQueue {{
+                background-color: {theme_color(theme, "queue_bg")};
+                border-color: {theme_color(theme, "queue_border")};
+                color: {theme_color(theme, "report_text")};
+                selection-background-color: {theme_color(theme, "selection_bg")};
+                selection-color: {theme_color(theme, "selection_text")};
+            }}
+            QListWidget#FastPlainQueue::item {{
+                background-color: transparent;
+                color: {theme_color(theme, "report_text")};
+            }}
+            QListWidget#FastPlainQueue::item:hover {{
+                background-color: {theme_color(theme, "field_hover_bg")};
+                color: {theme_color(theme, "text_strong")};
+            }}
+            QListWidget#FastPlainQueue::item:selected {{
+                background-color: {theme_color(theme, "selection_bg")};
+                color: {theme_color(theme, "selection_text")};
             }}
             QLineEdit#PathLineEdit[readOnly="true"],
             QComboBox#PathComboBox {{

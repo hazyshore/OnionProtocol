@@ -250,6 +250,9 @@ class ThemeLoaderTests(unittest.TestCase):
                         "titlebar_border": "#445566",
                         "titlebar_text": "#ddeeff",
                     },
+                    "shape": {
+                        "radius_md": 10,
+                    },
                 }),
                 encoding="utf-8",
             )
@@ -257,11 +260,27 @@ class ThemeLoaderTests(unittest.TestCase):
             stylesheet = get_stylesheet(theme)
         self.assertIn("QFrame#ThemedDialogShell", stylesheet)
         self.assertIn("background-color: #111827;", stylesheet)
+        themed_dialog_index = stylesheet.rfind('QDialog[themedDialog="true"]')
+        self.assertNotEqual(themed_dialog_index, -1)
+        themed_dialog_rule = stylesheet[themed_dialog_index:stylesheet.find("}", themed_dialog_index)]
+        self.assertIn("background-color: transparent;", themed_dialog_rule)
+        self.assertIn("border: none;", themed_dialog_rule)
+        shell_index = stylesheet.rfind("QFrame#ThemedDialogShell")
+        self.assertNotEqual(shell_index, -1)
+        shell_rule = stylesheet[shell_index:stylesheet.find("}", shell_index)]
+        self.assertIn("border-radius: 10px;", shell_rule)
         titlebar_index = stylesheet.rfind("QFrame#ThemedDialogTitleBar")
         self.assertNotEqual(titlebar_index, -1)
         titlebar_rule = stylesheet[titlebar_index:stylesheet.find("}", titlebar_index)]
         self.assertIn("background-color: #223344;", titlebar_rule)
         self.assertIn("border-bottom: 1px solid #445566;", titlebar_rule)
+        self.assertIn("border-top-left-radius: 10px;", titlebar_rule)
+        self.assertIn("border-top-right-radius: 10px;", titlebar_rule)
+        content_index = stylesheet.rfind("QFrame#ThemedDialogContent")
+        self.assertNotEqual(content_index, -1)
+        content_rule = stylesheet[content_index:stylesheet.find("}", content_index)]
+        self.assertIn("border-bottom-left-radius: 10px;", content_rule)
+        self.assertIn("border-bottom-right-radius: 10px;", content_rule)
         title_index = stylesheet.rfind("QLabel#ThemedDialogTitleLabel")
         self.assertNotEqual(title_index, -1)
         title_rule = stylesheet[title_index:stylesheet.find("}", title_index)]
@@ -506,6 +525,10 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertIn("background-color: #2f2a22;", badge_rule)
         self.assertIn("color: #ded8c8;", badge_rule)
         self.assertIn("border: 2px solid #8b7a58;", badge_rule)
+        fast_queue_rule_index = stylesheet.rfind("QListWidget#FastPlainQueue::item")
+        self.assertNotEqual(fast_queue_rule_index, -1)
+        fast_queue_rule = stylesheet[fast_queue_rule_index:stylesheet.find("}", fast_queue_rule_index)]
+        self.assertIn("color: #2f2a22;", fast_queue_rule)
         combo_rule_index = stylesheet.rfind("QComboBox QAbstractItemView::item:hover")
         self.assertNotEqual(combo_rule_index, -1)
         combo_rule = stylesheet[combo_rule_index:stylesheet.find("}", combo_rule_index)]

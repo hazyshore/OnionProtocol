@@ -48,7 +48,7 @@ def _credit_name_html(item: dict[str, str], link_color: str | None = None) -> st
 def _about_more_html(link_color: str | None = None) -> str:
     return (
         "内测版本 禁止外传分享<br>"
-        "Release: 2026/6/7<br>"
+        "Release: 2026/6/10<br>"
         f"©2026 {_credit_name_html(DEVELOPER_CREDITS[0], link_color)}"
     )
 

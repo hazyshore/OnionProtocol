@@ -1,5 +1,6 @@
 import sys
 import faulthandler
+import multiprocessing
 import os
 import traceback
 from datetime import datetime
@@ -176,6 +177,7 @@ def _install_crash_logging() -> None:
 
 
 def main() -> int:
+    multiprocessing.freeze_support()
     _install_crash_logging()
     _install_qt_dialog_guards()
     app = QApplication(sys.argv)

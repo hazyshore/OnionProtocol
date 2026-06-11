@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ui.elided_label import ElidedLabel
+
 
 _THEMED_DIALOGS_INSTALLED = False
 _ORIGINAL_QPROGRESS_DIALOG = None
@@ -44,6 +46,7 @@ class ThemedDialogTitleBar(QFrame):
         self.icon_label.setFixedSize(20, 20)
         self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._icon_visible = False
 
         self.title_label = QLabel(title, self)
         self.title_label.setObjectName("ThemedDialogTitleLabel")
@@ -60,10 +63,18 @@ class ThemedDialogTitleBar(QFrame):
 
         self.refresh_icon()
 
+    def set_icon_visible(self, visible: bool) -> None:
+        self._icon_visible = bool(visible)
+        self.refresh_icon()
+
     def set_title(self, title: str) -> None:
         self.title_label.setText(str(title or ""))
 
     def refresh_icon(self) -> None:
+        if not self._icon_visible:
+            self.icon_label.clear()
+            self.icon_label.hide()
+            return
         window = self.window()
         icon = window.windowIcon() if window is not None else QIcon()
         if icon.isNull():
@@ -99,7 +110,10 @@ class _ThemedDialogBase(QDialog):
     def __init__(self, parent=None, *, title: str = "") -> None:
         super().__init__(parent)
         self._dialog_result = QDialog.DialogCode.Rejected
+        self.setProperty("themedDialog", True)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         root = QVBoxLayout(self)
@@ -218,11 +232,13 @@ class ThemedProgressDialog(_ThemedDialogBase):
         self._auto_reset = True
         self._cancelled = False
         self._cancel_button_text = str(cancel_button_text or "")
+        self._label_text = str(label_text or "")
 
-        self.label = QLabel(str(label_text or ""), self)
+        self.label = ElidedLabel(_progress_label_display_text(self._label_text), self, Qt.TextElideMode.ElideMiddle)
         self.label.setObjectName("ThemedProgressLabel")
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.label.setWordWrap(True)
+        self.label.setWordWrap(False)
+        self.label.setToolTip(self._label_text)
         self.content_layout.addWidget(self.label)
 
         self.progress_bar = QProgressBar(self)
@@ -245,10 +261,12 @@ class ThemedProgressDialog(_ThemedDialogBase):
         self.cancel()
 
     def setLabelText(self, text: str) -> None:
-        self.label.setText(str(text or ""))
+        self._label_text = str(text or "")
+        self.label.setText(_progress_label_display_text(self._label_text))
+        self.label.setToolTip(self._label_text)
 
     def labelText(self) -> str:
-        return self.label.text()
+        return self._label_text
 
     def setCancelButtonText(self, text: str) -> None:
         self._cancel_button_text = str(text or "")
@@ -330,6 +348,11 @@ def _message_icon_text(icon: QMessageBox.Icon) -> str:
     if icon == QMessageBox.Icon.Information:
         return "i"
     return ""
+
+
+def _progress_label_display_text(text: str) -> str:
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    return "  ".join(lines) if lines else str(text or "")
 
 
 def _message_button_text(button: QMessageBox.StandardButton) -> str:
@@ -488,7 +511,10 @@ def fix_progress_dialog_width(progress, width: int = 520):
         progress.setFixedWidth(width)
         label = progress.findChild(QLabel)
         if label is not None:
-            label.setWordWrap(True)
+            if label.objectName() == "ThemedProgressLabel" or hasattr(label, "fullText"):
+                label.setWordWrap(False)
+            else:
+                label.setWordWrap(True)
             label.setMinimumWidth(max(260, width - 64))
             label.setMaximumWidth(max(260, width - 64))
     except Exception:

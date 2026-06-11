@@ -192,6 +192,7 @@ class DropListWidget(QListWidget):
         self.queue_item_spacing = 7
         self.queue_remove_button_size = 22
         self.queue_remove_icon_size = 20
+        self.use_item_widgets = True
         self.accept_folder_drop = False
         self.folder_scan_recursive = True
         self.folder_scan_filter = None
@@ -232,6 +233,18 @@ class DropListWidget(QListWidget):
         self.queue_remove_icon_size = 18
         self.setSpacing(1)
 
+    def set_fast_plain_queue_items(self):
+        self.queue_item_row_height = 26
+        self.queue_item_size_hint_height = 28
+        self.queue_item_margins = (3, 2, 5, 2)
+        self.queue_item_spacing = 4
+        self.queue_remove_button_size = 18
+        self.queue_remove_icon_size = 18
+        self.setSpacing(1)
+        self.use_item_widgets = False
+        self.setObjectName("FastPlainQueue")
+        self.setUniformItemSizes(True)
+
     def ensure_placeholder(self):
         if not self.placeholder_text:
             return
@@ -257,24 +270,36 @@ class DropListWidget(QListWidget):
             if self._is_placeholder_item(item):
                 self.takeItem(i)
 
-    def add_queue_path(self, file_path):
-        file_path = os.path.normpath(str(file_path))
-        existing = {
+    def _existing_path_set(self):
+        return {
             os.path.normpath(str(item.data(Qt.UserRole)))
             for item in self._real_items()
         }
+
+    def add_queue_path(self, file_path, emit_changed=True):
+        file_path = os.path.normpath(str(file_path))
+        existing = self._existing_path_set()
         if file_path in existing:
             return False
 
         self.remove_placeholder()
+        self._append_queue_item(file_path)
+        if emit_changed:
+            self.queueChanged.emit()
+        return True
+
+    def _append_queue_item(self, file_path):
         # QListWidgetItem 自身不显示文字，只保存真实路径。
         # 文字交给 QueueItemWidget 绘制，避免委托文本和自定义行组件叠在一起产生“虚影”。
-        item = QListWidgetItem("")
+        item = QListWidgetItem("" if self.use_item_widgets else file_path)
         item.setData(Qt.UserRole, file_path)
         item.setToolTip(file_path)
         item.setSizeHint(QSize(0, self.queue_item_size_hint_height))
         item.setFlags(Qt.ItemFlag.ItemIsEnabled)
         self.addItem(item)
+
+        if not self.use_item_widgets:
+            return
 
         row_widget = QueueItemWidget(
             file_path,
@@ -288,14 +313,31 @@ class DropListWidget(QListWidget):
         )
         row_widget.removeClicked.connect(lambda item=item: self.remove_queue_item(item))
         self.setItemWidget(item, row_widget)
-        self.queueChanged.emit()
-        return True
 
     def add_queue_paths(self, paths):
         added = 0
+        existing = self._existing_path_set()
+        pending = []
         for path in paths:
-            if self.add_queue_path(path):
+            file_path = os.path.normpath(str(path))
+            if file_path in existing:
+                continue
+            existing.add(file_path)
+            pending.append(file_path)
+        if not pending:
+            return 0
+
+        self.remove_placeholder()
+        old_updates = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
+        try:
+            for file_path in pending:
+                self._append_queue_item(file_path)
                 added += 1
+        finally:
+            self.setUpdatesEnabled(old_updates)
+            self.viewport().update()
+        self.queueChanged.emit()
         return added
 
     def remove_queue_item(self, item):

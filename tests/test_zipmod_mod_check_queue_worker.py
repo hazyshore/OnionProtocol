@@ -1,0 +1,237 @@
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from core.koi_loader.models import ModRequirement
+from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast
+from ui.pages import koi_zipmod_page
+from ui.pages.koi_zipmod_page import _MOD_CHECK_CARD_DEP_CACHE, _ZipmodModCheckQueueWorker
+
+
+class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
+    def setUp(self):
+        _MOD_CHECK_CARD_DEP_CACHE.clear()
+
+    def tearDown(self):
+        _MOD_CHECK_CARD_DEP_CACHE.clear()
+
+    def test_default_process_workers_uses_three_processes(self):
+        worker = _ZipmodModCheckQueueWorker([])
+
+        self.assertEqual(worker.parse_workers, min(3, max(1, koi_zipmod_page.os.cpu_count() or 3)))
+        self.assertTrue(worker.use_process_parser)
+
+    def test_requirements_for_card_skips_plugin_records_by_default(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            card = Path(raw_tmp) / "card.png"
+            card.write_bytes(b"\x89PNG\r\n\x1a\n")
+            worker = _ZipmodModCheckQueueWorker([])
+
+            with (
+                patch.object(worker, "_fast_card_data_for_card", return_value=[ModRequirement("com.example.mod", source="uar_modid")]) as fast_extract,
+                patch.object(koi_zipmod_page, "extract_requirements_from_card", side_effect=AssertionError("deep extraction should not run in fast queue checks")) as extract_requirements,
+                patch.object(koi_zipmod_page, "extract_plugin_records_from_card", side_effect=AssertionError("plugin diagnostics should not run in fast queue checks")) as extract_plugins,
+            ):
+                required, plugin_records = worker._requirements_for_card(str(card))
+
+            self.assertEqual([req.guid for req in required], ["com.example.mod"])
+            self.assertEqual(plugin_records, [])
+            fast_extract.assert_called_once_with(str(card))
+            extract_requirements.assert_not_called()
+            extract_plugins.assert_not_called()
+
+    def test_fast_card_data_reads_png_extra_without_deep_card_parse(self):
+        worker = _ZipmodModCheckQueueWorker([])
+        blob = b"KoiKatuCharaSun prefix ModID\x00com.example.mod\x00Slot suffix"
+
+        with (
+            patch("core.koi_loader.mod_check_parser.read_png_payload", return_value=SimpleNamespace(extra_bytes=blob)) as read_payload,
+            patch.object(koi_zipmod_page, "extract_requirements_from_card", side_effect=AssertionError("deep extraction should not run")),
+        ):
+            required = worker._fast_card_data_for_card(r"D:\cards\card.png")
+
+        self.assertEqual([req.guid for req in required], ["com.example.mod"])
+        read_payload.assert_called_once()
+        self.assertFalse(read_payload.call_args.kwargs.get("keep_png_bytes", True))
+
+    def test_core_fast_parser_reads_modid_records(self):
+        blob = b"prefix ModID\x00com.example.mod\x00Slot suffix"
+
+        with patch("core.koi_loader.mod_check_parser.read_png_payload", return_value=SimpleNamespace(extra_bytes=blob)):
+            required = parse_card_mod_requirements_fast(r"D:\cards\card.png")
+
+        self.assertEqual([req.guid for req in required], ["com.example.mod"])
+
+    def test_fast_card_data_skips_structured_fallback_by_default(self):
+        worker = _ZipmodModCheckQueueWorker([])
+        blob = b"KoiKatuChara prefix no strict mod records"
+
+        with (
+            patch("core.koi_loader.mod_check_parser.read_png_payload", return_value=SimpleNamespace(extra_bytes=blob)),
+            patch("core.koi_loader.dependency_reader.extract_kkex_uar_requirements_from_bytes", side_effect=AssertionError("structured fallback should stay off for queue speed")),
+        ):
+            required = worker._fast_card_data_for_card(r"D:\cards\card.png")
+
+        self.assertEqual(required, [])
+
+    def test_fast_card_data_skips_regex_when_modid_marker_is_absent(self):
+        worker = _ZipmodModCheckQueueWorker([])
+        blob = b"x" * 4096
+
+        with (
+            patch("core.koi_loader.mod_check_parser.read_png_payload", return_value=SimpleNamespace(extra_bytes=blob)),
+            patch("core.koi_loader.mod_check_parser.extract_zipmod_requirements_from_bytes", side_effect=AssertionError("regex scan should be skipped without ModID marker")),
+        ):
+            required = worker._fast_card_data_for_card(r"D:\cards\plain.png")
+
+        self.assertEqual(required, [])
+
+    def test_parse_progress_step_is_batched_for_ui_smoothness(self):
+        worker = _ZipmodModCheckQueueWorker([])
+
+        self.assertEqual(worker._progress_emit_step(30), 5)
+        self.assertEqual(worker._progress_emit_step(500), 10)
+        self.assertEqual(worker._progress_emit_step(5000), 100)
+
+    def test_scan_for_guids_does_not_fallback_to_live_directory_scan(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            worker = _ZipmodModCheckQueueWorker([])
+
+            with (
+                patch.object(koi_zipmod_page, "load_global_zipmod_scan_for_guids", return_value=None) as load_global,
+                patch.object(
+                    koi_zipmod_page,
+                    "scan_zipmods_result_cached",
+                    side_effect=AssertionError("queue checks should not scan a whole mod directory"),
+                ) as live_scan,
+            ):
+                scan = worker._scan_for_guids(
+                    str(root),
+                    "mod_repository",
+                    {"com.example.missing"},
+                    {},
+                )
+
+            self.assertEqual(scan.index, {})
+            self.assertTrue(any("已跳过实时目录扫描" in warning for warning in scan.warnings))
+            load_global.assert_called_once()
+            live_scan.assert_not_called()
+
+    def test_run_parses_cards_concurrently(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            jobs = []
+            for index in range(4):
+                card = tmp / f"card_{index}.png"
+                card.write_bytes(b"\x89PNG\r\n\x1a\n")
+                jobs.append({"path": str(card), "game": "kk", "mods": "", "repo": ""})
+
+            worker = _ZipmodModCheckQueueWorker(jobs)
+            worker.parse_workers = 4
+            worker.use_process_parser = False
+            active = 0
+            max_active = 0
+            active_lock = threading.Lock()
+            finished_payloads = []
+            failed_errors = []
+
+            def slow_extract(path):
+                nonlocal active, max_active
+                with active_lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                try:
+                    time.sleep(0.05)
+                    return [ModRequirement(f"com.example.{Path(path).stem}", source="uar_modid")]
+                finally:
+                    with active_lock:
+                        active -= 1
+
+            worker.finished.connect(lambda payload: finished_payloads.append(payload))
+            worker.failed.connect(lambda error: failed_errors.append(error))
+
+            with patch.object(worker, "_fast_card_data_for_card", side_effect=slow_extract):
+                worker.run()
+
+            self.assertEqual(failed_errors, [])
+            self.assertEqual(len(finished_payloads), 1)
+            self.assertGreater(max_active, 1)
+            self.assertEqual(finished_payloads[0]["processed"], 4)
+
+    def test_parse_job_order_prioritizes_large_files(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            small = tmp / "small.png"
+            large = tmp / "large.png"
+            missing = tmp / "missing.png"
+            small.write_bytes(b"a" * 10)
+            large.write_bytes(b"a" * 100)
+            jobs = [
+                {"path": str(small), "game": "kk", "mods": "", "repo": ""},
+                {"path": str(large), "game": "kk", "mods": "", "repo": ""},
+                {"path": str(missing), "game": "kk", "mods": "", "repo": ""},
+            ]
+            worker = _ZipmodModCheckQueueWorker(jobs)
+
+            ordered = worker._parse_job_order()
+
+            self.assertEqual([index for index, _job in ordered], [2, 1, 3])
+
+    def test_run_throttles_parse_progress_for_large_queues(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            jobs = []
+            for index in range(130):
+                card = tmp / f"card_{index:03d}.png"
+                card.write_bytes(b"\x89PNG\r\n\x1a\n")
+                jobs.append({"path": str(card), "game": "kk", "mods": "", "repo": ""})
+
+            worker = _ZipmodModCheckQueueWorker(jobs)
+            worker.parse_workers = 1
+            worker.use_process_parser = False
+            worker.progress_emit_interval = 999.0
+            progress_messages = []
+
+            worker.progress.connect(lambda _current, _total, message: progress_messages.append(str(message)))
+
+            with patch.object(worker, "_fast_card_data_for_card", return_value=[ModRequirement("com.example.mod", source="uar_modid")]):
+                worker.run()
+
+            parse_messages = [message for message in progress_messages if "解析卡片依赖" in message]
+            self.assertLess(len(parse_messages), len(jobs))
+            self.assertTrue(any(f"{len(jobs)}/{len(jobs)}" in message for message in parse_messages))
+
+    def test_parse_card_job_uses_fallback_game_without_detecting_card_game(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            card = Path(raw_tmp) / "card.png"
+            card.write_bytes(b"\x89PNG\r\n\x1a\n")
+            worker = _ZipmodModCheckQueueWorker([])
+            job = {
+                "path": str(card),
+                "game": "",
+                "fallback_game": "kk",
+                "kk_mods": r"D:\KK\mods",
+                "kks_mods": r"D:\KKS\mods",
+                "repo": r"D:\Repo",
+            }
+
+            with (
+                patch.object(
+                    worker,
+                    "_fast_card_data_for_card",
+                    return_value=[ModRequirement("com.example.mod", source="uar_modid")],
+                ),
+            ):
+                parsed = worker._parse_card_job(1, 1, job)
+
+            self.assertEqual(parsed["game"], "kk")
+            self.assertEqual(parsed["mods"], r"D:\KK\mods")
+
+
+if __name__ == "__main__":
+    unittest.main()

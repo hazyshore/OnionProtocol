@@ -1,8 +1,12 @@
 from pathlib import Path
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 import json
+import os
 import subprocess
 import sys
+import threading
 import time
+import zipfile
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QThread, Signal, Qt, Slot, QTimer
 from PySide6.QtWidgets import (
@@ -27,7 +31,7 @@ from PySide6.QtWidgets import (
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.floating_scrollbars import FloatingScrollBars
 from ui.queue_widgets import DropListWidget
-from ui.pages.koi_card_manage_context import _game_from_card_marker, _paths_for_game, _selected_game
+from ui.pages.koi_card_manage_context import _game_from_configured_path, _paths_for_game
 from ui.pages.koi_card_manage_dependency_report import dependency_report_to_text
 from ui.pages.koi_card_manage_file_ops import _copy_files_skip_existing, _path_match_key
 
@@ -43,7 +47,11 @@ from core.koi_tools import (
     save_zipmod_index,
     scan_zipmods_result_cached,
 )
-from core.koi_loader.dependency_reader import extract_plugin_records_from_card, extract_requirements_from_card
+from core.koi_loader.dependency_reader import (
+    extract_plugin_records_from_card,
+    extract_requirements_from_card,
+)
+from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast, parse_card_mod_requirements_fast_batch
 from core.koi_loader.models import DependencyCheckResult, DependencyResolution, ZipmodScanResult
 from core.koi_loader.zipmod_cache import lookup_zipmod_hit
 
@@ -54,7 +62,7 @@ ZIPMOD_PREVIEW_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 2
 ZIPMOD_PREVIEW_HEADER_HEIGHT_SCALE = 0.4
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 _MOD_CHECK_CARD_DEP_CACHE_LIMIT = 2048
-
+_MOD_CHECK_CARD_DEP_CACHE_LOCK = threading.Lock()
 
 def _mod_check_queue_req_guid(req) -> str:
     return str(getattr(req, "guid", "") or "").strip()
@@ -269,14 +277,17 @@ def add_cards_to_mod_check_queue(
             accepted.append(path)
             already.append(path)
             continue
-        if queue.add_queue_path(path):
-            accepted.append(path)
-            added.append(path)
-            existing.add(key)
-        else:
-            accepted.append(path)
-            already.append(path)
-            existing.add(key)
+        accepted.append(path)
+        added.append(path)
+        existing.add(key)
+
+    really_added = queue.add_queue_paths(added)
+    if really_added != len(added):
+        added = []
+        current_keys = {_path_match_key(path) for path in mod_check_queue_paths(self)}
+        for path in accepted:
+            if _path_match_key(path) in current_keys and path not in already:
+                added.append(path)
 
     queue.ensure_placeholder()
     update_mod_check_queue_status(self)
@@ -403,14 +414,15 @@ def _queue_card_game(self, path: str | Path) -> str:
     game = str(metadata.get("game", "") or "").strip().lower()
     if game in {"kk", "kks"}:
         return game
-    game = _game_from_card_marker(path)
+    game = _game_from_configured_path(self, path)
     if game in {"kk", "kks"}:
         return game
-    return _selected_game(self, path=str(path))
+    game = str(getattr(self, "koi_manage_current_game", "") or "kk").strip().lower()
+    return game if game in {"kk", "kks"} else "kk"
 
 
 def check_mod_check_queue(self) -> None:
-    paths = [path for path in mod_check_queue_paths(self) if Path(path).is_file()]
+    paths = mod_check_queue_paths(self)
     if not paths:
         QMessageBox.information(self, "提示", "请先把卡片加入卡片Mod检查队列。")
         return
@@ -422,15 +434,29 @@ def check_mod_check_queue(self) -> None:
         QMessageBox.information(self, "提示", "当前 Mod 仓库还有任务正在执行，请稍后再检查队列。")
         return
 
+    cfg = getattr(self, "koi_paths", {}) or {}
+    fallback_game = str(getattr(self, "koi_manage_current_game", "") or "kk").strip().lower() or "kk"
+    if fallback_game not in {"kk", "kks"}:
+        fallback_game = "kk"
+    repo = str(cfg.get("mod_repository", "") or "")
+    kk_mods = str(cfg.get("kk_mods", "") or "")
+    kks_mods = str(cfg.get("kks_mods", "") or "")
     jobs: list[dict[str, str]] = []
     for path in paths:
-        game = _queue_card_game(self, path)
-        mods, repo = _paths_for_game(self, game)
+        metadata = _mod_check_queue_metadata_for_path(self, path)
+        game = str(metadata.get("game", "") or "").strip().lower()
+        if game not in {"kk", "kks"}:
+            game = _game_from_configured_path(self, path)
+        if game not in {"kk", "kks"}:
+            game = ""
         jobs.append({
             "path": str(path),
-            "game": str(game or "kk").strip().lower() or "kk",
-            "mods": str(mods or ""),
-            "repo": str(repo or ""),
+            "game": game,
+            "fallback_game": fallback_game,
+            "kk_mods": kk_mods,
+            "kks_mods": kks_mods,
+            "mods": kk_mods if (game or fallback_game) == "kk" else kks_mods,
+            "repo": repo,
         })
 
     progress = QProgressDialog("准备检查 Mod 缺失...", "取消", 0, len(jobs), self)
@@ -459,7 +485,7 @@ def check_mod_check_queue(self) -> None:
     self.koi_zipmod_mod_check_bridge = bridge
     self.koi_zipmod_mod_check_progress = progress
     _set_zipmod_repository_busy(self, True, "正在检查 Mod 队列，请稍候...")
-    thread.start()
+    QTimer.singleShot(50, thread.start)
 
 
 def _cleanup_mod_check_queue_thread(self, thread: QThread) -> None:
@@ -866,12 +892,88 @@ def _lookup_mod_paths_for_missing_records(self, records: list[dict[str, str]]) -
     return found_paths, unresolved, warnings
 
 
+def _zip_entry_name_for_mod(path: Path, used_names: set[str]) -> str:
+    safe_name = str(path.name or "mod.zipmod").replace("\\", "_").replace("/", "_").strip(" .")
+    if not safe_name:
+        safe_name = "mod.zipmod"
+    base = f"mods/{safe_name}"
+    if base.lower() not in used_names:
+        used_names.add(base.lower())
+        return base
+    stem = Path(safe_name).stem or "mod"
+    suffix = Path(safe_name).suffix or path.suffix or ".zipmod"
+    for index in range(2, 10000):
+        candidate = f"mods/{stem}__{index}{suffix}"
+        key = candidate.lower()
+        if key not in used_names:
+            used_names.add(key)
+            return candidate
+    raise RuntimeError(f"无法生成压缩包内不冲突的文件名：{safe_name}")
+
+
+def _write_mod_export_zip(
+    zip_path: str | Path,
+    mod_paths: list[Path],
+    *,
+    list_path: str | Path,
+    records: list[dict[str, str]],
+    unresolved: list[dict[str, str]],
+    warnings: list[str],
+) -> tuple[int, list[str], list[str]]:
+    target = Path(zip_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    used_names: set[str] = set()
+    exported_entries: list[dict[str, str]] = []
+    errors: list[str] = []
+    written = 0
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for path in mod_paths:
+            src = Path(path)
+            if not src.is_file():
+                errors.append(f"文件不存在：{src}")
+                continue
+            try:
+                arcname = _zip_entry_name_for_mod(src, used_names)
+                zf.write(src, arcname)
+                written += 1
+                exported_entries.append(
+                    {
+                        "file": arcname,
+                        "source_path": str(src),
+                        "file_name": src.name,
+                    }
+                )
+            except Exception as exc:
+                errors.append(f"{src.name}: {exc}")
+
+        if unresolved:
+            zf.writestr(
+                "still_missing_mod_guid_list.json",
+                json.dumps(unresolved, ensure_ascii=False, indent=2),
+            )
+
+        report = {
+            "source_list": str(list_path),
+            "record_count": len(records),
+            "unique_mod_file_count": len(mod_paths),
+            "packed_count": written,
+            "still_missing_count": len(unresolved),
+            "exported_files": exported_entries,
+            "still_missing": unresolved,
+            "warnings": list(warnings or []),
+            "errors": list(errors or []),
+        }
+        zf.writestr("export_report.json", json.dumps(report, ensure_ascii=False, indent=2))
+
+    return written, [item["file"] for item in exported_entries], errors
+
+
 def export_mods_from_missing_mod_list(self) -> None:
     if _zipmod_repository_busy(self):
         QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
         return
     if not _global_zipmod_index_available(self):
-        QMessageBox.information(self, "提示", "请先建立全局索引，再按清单导出 Mod。")
+        QMessageBox.information(self, "提示", "请先建立全局索引，再按清单导出压缩包。")
         return
     list_path, _ = QFileDialog.getOpenFileName(
         self,
@@ -889,13 +991,22 @@ def export_mods_from_missing_mod_list(self) -> None:
         QMessageBox.warning(self, "导入失败", message)
         return
 
-    target_dir = QFileDialog.getExistingDirectory(self, "选择 Mod 导出目录", str(Path(list_path).parent))
-    if not target_dir:
+    default_zip = Path(list_path).with_name(f"{Path(list_path).stem}_mods.zip")
+    target_zip, _ = QFileDialog.getSaveFileName(
+        self,
+        "保存 Mod 压缩包",
+        str(default_zip),
+        "ZIP 压缩包 (*.zip);;所有文件 (*.*)",
+    )
+    if not target_zip:
         return
+    zip_target = Path(target_zip)
+    if zip_target.suffix.lower() != ".zip":
+        zip_target = zip_target.with_suffix(".zip")
 
     found_paths, unresolved, warnings = _lookup_mod_paths_for_missing_records(self, records)
     if not found_paths:
-        lines = ["按清单导出 Mod", "=" * 48, "当前全局索引没有找到可导出的 Mod。"]
+        lines = ["按清单导出压缩包", "=" * 48, "当前全局索引没有找到可打包的 Mod。"]
         if unresolved:
             lines.extend(["", f"仍未找到：{len(unresolved)} 条"])
             lines.extend(f"- [{item['game']}] {item['guid']} | {item['card_name']}" for item in unresolved[:40])
@@ -907,44 +1018,47 @@ def export_mods_from_missing_mod_list(self) -> None:
         QMessageBox.information(self, "未找到", "当前全局索引没有找到清单中的 Mod。")
         return
 
-    copied, skipped_existing, errors = _copy_files_skip_existing(found_paths, Path(target_dir))
-    unresolved_path = ""
-    if unresolved:
-        target = Path(target_dir) / "still_missing_mod_guid_list.json"
-        try:
-            target.write_text(json.dumps(unresolved, ensure_ascii=False, indent=2), encoding="utf-8")
-            unresolved_path = str(target)
-        except Exception as exc:
-            errors.append(f"写入仍缺失清单失败：{exc}")
+    try:
+        packed, zip_entries, errors = _write_mod_export_zip(
+            zip_target,
+            found_paths,
+            list_path=list_path,
+            records=records,
+            unresolved=unresolved,
+            warnings=warnings,
+        )
+    except Exception as exc:
+        QMessageBox.warning(self, "导出失败", f"无法写入 Mod 压缩包：\n{zip_target}\n\n{exc}")
+        return
 
     lines = [
-        "按清单导出 Mod 完成",
+        "按清单导出压缩包完成",
         "=" * 48,
         f"清单：{list_path}",
-        f"导出目录：{target_dir}",
+        f"压缩包：{zip_target}",
         f"清单记录：{len(records)}",
         f"找到唯一 Mod 文件：{len(found_paths)}",
-        f"已复制：{copied}",
-        f"同名跳过：{len(skipped_existing)}",
+        f"已打包：{packed}",
         f"仍未找到：{len(unresolved)}",
+        "压缩包内报告：export_report.json",
     ]
-    if unresolved_path:
-        lines.append(f"仍缺失清单：{unresolved_path}")
+    if unresolved:
+        lines.append("压缩包内仍缺失清单：still_missing_mod_guid_list.json")
     if warnings:
         lines.extend(["", "提示：", *[f"- {item}" for item in warnings[:12]]])
     if errors:
         lines.extend(["", "异常：", *[f"- {item}" for item in errors[:12]]])
-    if found_paths:
-        lines.extend(["", "导出文件："])
-        lines.extend(f"- {path.name}" for path in found_paths[:80])
-        if len(found_paths) > 80:
-            lines.append(f"... 剩余 {len(found_paths) - 80} 个文件已省略")
+    if zip_entries:
+        lines.extend(["", "打包文件："])
+        lines.extend(f"- {entry}" for entry in zip_entries[:80])
+        if len(zip_entries) > 80:
+            lines.append(f"... 剩余 {len(zip_entries) - 80} 个文件已省略")
     output = getattr(self, "koi_zipmod_result", None)
     if output is not None:
         output.setPlainText("\n".join(lines))
     if hasattr(self, "log"):
-        self.log(f"[Mod 仓库] 按清单导出 Mod 完成：复制 {copied}，同名跳过 {len(skipped_existing)}，仍缺失 {len(unresolved)}。")
-    QMessageBox.information(self, "完成", f"已复制 {copied} 个 Mod，同名跳过 {len(skipped_existing)} 个。\n仍未找到 {len(unresolved)} 条。")
+        self.log(f"[Mod 仓库] 按清单导出压缩包完成：打包 {packed}，仍缺失 {len(unresolved)}。")
+    QMessageBox.information(self, "完成", f"已打包 {packed} 个 Mod。\n仍未找到 {len(unresolved)} 条。")
 
 
 def _zipmod_bad_reason(item: object) -> str:
@@ -1085,6 +1199,13 @@ class _ZipmodModCheckQueueWorker(QObject):
         super().__init__()
         self.jobs = list(jobs or [])
         self.cancelled = False
+        self.collect_plugin_records = False
+        self.collect_report_logs = False
+        self.use_fast_requirements = True
+        self.use_structured_fast_fallback = False
+        self.use_process_parser = True
+        self.parse_workers = min(3, max(1, int(os.cpu_count() or 3)))
+        self.progress_emit_interval = 0.35
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -1096,24 +1217,108 @@ class _ZipmodModCheckQueueWorker(QObject):
         except Exception:
             return str(path or "")
 
+    def _cache_requirements_for_card(
+        self,
+        path: str,
+        required: list,
+        plugin_records: list | None = None,
+        *,
+        plugin_records_collected: bool = False,
+    ) -> None:
+        signature = self._card_signature(path)
+        with _MOD_CHECK_CARD_DEP_CACHE_LOCK:
+            if len(_MOD_CHECK_CARD_DEP_CACHE) >= _MOD_CHECK_CARD_DEP_CACHE_LIMIT:
+                try:
+                    for key in list(_MOD_CHECK_CARD_DEP_CACHE.keys())[: max(1, _MOD_CHECK_CARD_DEP_CACHE_LIMIT // 4)]:
+                        _MOD_CHECK_CARD_DEP_CACHE.pop(key, None)
+                except Exception:
+                    _MOD_CHECK_CARD_DEP_CACHE.clear()
+            _MOD_CHECK_CARD_DEP_CACHE[signature] = {
+                "required": list(required or []),
+                "plugin_records": list(plugin_records or []),
+                "plugin_records_collected": bool(plugin_records_collected),
+            }
+
+    def _fast_card_data_for_card(self, path: str) -> list:
+        return parse_card_mod_requirements_fast(path, use_structured_fallback=bool(self.use_structured_fast_fallback))
+
+    def _fast_requirements_for_card(self, path: str) -> list:
+        return self._fast_card_data_for_card(path)
+
     def _requirements_for_card(self, path: str) -> tuple[list, list]:
         signature = self._card_signature(path)
-        cached = _MOD_CHECK_CARD_DEP_CACHE.get(signature)
+        with _MOD_CHECK_CARD_DEP_CACHE_LOCK:
+            cached = _MOD_CHECK_CARD_DEP_CACHE.get(signature)
         if isinstance(cached, dict):
-            return list(cached.get("required") or []), list(cached.get("plugin_records") or [])
-        required = list(extract_requirements_from_card(Path(path)))
-        plugin_records = list(extract_plugin_records_from_card(Path(path)))
-        if len(_MOD_CHECK_CARD_DEP_CACHE) >= _MOD_CHECK_CARD_DEP_CACHE_LIMIT:
-            try:
-                for key in list(_MOD_CHECK_CARD_DEP_CACHE.keys())[: max(1, _MOD_CHECK_CARD_DEP_CACHE_LIMIT // 4)]:
-                    _MOD_CHECK_CARD_DEP_CACHE.pop(key, None)
-            except Exception:
-                _MOD_CHECK_CARD_DEP_CACHE.clear()
-        _MOD_CHECK_CARD_DEP_CACHE[signature] = {
-            "required": list(required),
-            "plugin_records": list(plugin_records),
-        }
+            required = list(cached.get("required") or [])
+            plugin_records = []
+            if self.collect_plugin_records:
+                if bool(cached.get("plugin_records_collected")):
+                    plugin_records = list(cached.get("plugin_records") or [])
+                else:
+                    plugin_records = list(extract_plugin_records_from_card(Path(path)))
+                    with _MOD_CHECK_CARD_DEP_CACHE_LOCK:
+                        cached["plugin_records"] = list(plugin_records)
+                        cached["plugin_records_collected"] = True
+            return required, plugin_records
+        if self.use_fast_requirements:
+            required = list(self._fast_card_data_for_card(path))
+        else:
+            required = list(extract_requirements_from_card(Path(path)))
+        plugin_records = list(extract_plugin_records_from_card(Path(path))) if self.collect_plugin_records else []
+        self._cache_requirements_for_card(path, required, plugin_records, plugin_records_collected=bool(self.collect_plugin_records))
         return required, plugin_records
+
+    def _parse_card_job(self, index: int, total: int, job: dict[str, str]) -> dict[str, object]:
+        path = str(job.get("path", "") or "")
+        phase_started = time.perf_counter()
+        required, plugin_records = self._requirements_for_card(path)
+        elapsed = time.perf_counter() - phase_started
+        return self._parsed_card_job(index, total, job, required, plugin_records, elapsed)
+
+    def _parsed_card_job(self, index: int, total: int, job: dict[str, str], required: list, plugin_records: list, elapsed: float) -> dict[str, object]:
+        path = str(job.get("path", "") or "")
+        game = str(job.get("game", "") or "").strip().lower()
+        if game not in {"kk", "kks"}:
+            game = str(job.get("fallback_game", "") or "kk").strip().lower() or "kk"
+        if game not in {"kk", "kks"}:
+            game = "kk"
+        mods = str(job.get(f"{game}_mods", "") or job.get("mods", "") or "")
+        repo = str(job.get("repo", "") or "")
+        guid_set = {str(getattr(req, "guid", "") or "").strip().lower() for req in required if str(getattr(req, "guid", "") or "").strip()}
+        return {
+            "index": int(index),
+            "total": int(total),
+            "path": path,
+            "game": game,
+            "mods": mods,
+            "repo": repo,
+            "required": required,
+            "plugin_records": plugin_records,
+            "guids": guid_set,
+            "parse_seconds": elapsed,
+        }
+
+    def _job_file_size(self, job: dict[str, str]) -> int:
+        try:
+            return int(Path(str(job.get("path", "") or "")).stat().st_size)
+        except Exception:
+            return -1
+
+    def _parse_job_order(self) -> list[tuple[int, dict[str, str]]]:
+        weighted = [
+            (0 if size >= 0 else 1, -size, index, job)
+            for index, job in enumerate(self.jobs, 1)
+            for size in (self._job_file_size(job),)
+        ]
+        weighted.sort(key=lambda item: (item[0], item[1], item[2]))
+        return [(index, job) for _missing, _negative_size, index, job in weighted]
+
+    def _progress_emit_step(self, total: int) -> int:
+        total = max(0, int(total or 0))
+        if total <= 50:
+            return 5
+        return max(10, min(100, total // 50 or 10))
 
     def _scan_for_guids(self, root: str, source_key: str, guids: set[str], cache: dict[tuple[str, str], object]):
         raw = str(root or "").strip()
@@ -1129,9 +1334,11 @@ class _ZipmodModCheckQueueWorker(QObject):
         if path.is_dir() and source_key and guids:
             scan = load_global_zipmod_scan_for_guids(source_key, guids, path)
         if scan is None:
-            scan = scan_zipmods_result_cached(path)
+            scan = ZipmodScanResult(root=raw)
             if path.is_dir() and source_key:
-                scan.warnings.append("未找到匹配的全局 Zipmod 索引，已回退为实时目录扫描。")
+                scan.warnings.append("未找到匹配的全局 Zipmod 索引，已跳过实时目录扫描。请重新建立全局索引。")
+            elif not path.is_dir():
+                scan.warnings.append(f"目录不存在或不可访问，已跳过：{raw}")
         cache[cache_key] = scan
         return scan
 
@@ -1231,6 +1438,7 @@ class _ZipmodModCheckQueueWorker(QObject):
 
     @Slot()
     def run(self):
+        started_at = time.perf_counter()
         total = len(self.jobs)
         scan_cache: dict[tuple[str, str], object] = {}
         reports: dict[str, object] = {}
@@ -1239,32 +1447,192 @@ class _ZipmodModCheckQueueWorker(QObject):
         total_required = total_missing = total_available = total_not_found = 0
         lines = ["卡片Mod检查队列报告", ""]
         processed = 0
+        parse_seconds = 0.0
+        index_seconds = 0.0
+        report_seconds = 0.0
         try:
             prepared_jobs: list[dict[str, object]] = []
             source_guids: dict[tuple[str, str], set[str]] = {}
-            for index, job in enumerate(self.jobs, 1):
-                if self.cancelled:
-                    break
-                path = str(job.get("path", "") or "")
-                game = str(job.get("game", "") or "kk").strip().lower() or "kk"
-                mods = str(job.get("mods", "") or "")
-                repo = str(job.get("repo", "") or "")
+            parse_wall_started = time.perf_counter()
+            parse_workers = min(max(1, int(self.parse_workers or 1)), max(total, 1))
+            parsed_by_index: dict[int, dict[str, object]] = {}
+            progress_state: dict[str, tuple[int, float]] = {}
+            progress_step = self._progress_emit_step(total)
+            use_process_parser = bool(
+                self.use_process_parser
+                and self.use_fast_requirements
+                and not self.collect_plugin_records
+            )
+
+            def emit_progress(current: int, total_count: int, message: str, phase: str, *, force: bool = False) -> None:
+                current = int(current)
+                total_count = int(total_count)
+                now = time.perf_counter()
+                last_current, last_at = progress_state.get(phase, (-10**9, 0.0))
+                should_emit = (
+                    force
+                    or current <= 0
+                    or (total_count > 0 and current >= total_count)
+                    or current - last_current >= progress_step
+                    or now - last_at >= float(self.progress_emit_interval or 0.0)
+                )
+                if not should_emit:
+                    return
+                progress_state[phase] = (current, now)
+                self.progress.emit(current, total_count, message)
+
+            if total > 0:
+                if use_process_parser:
+                    parse_label = "正在进程解析卡片依赖"
+                    parse_worker_text = f"进程：{parse_workers}"
+                else:
+                    parse_label = "正在并行解析卡片依赖" if parse_workers > 1 else "正在解析卡片依赖"
+                    parse_worker_text = f"线程：{parse_workers}"
+                emit_progress(0, total, f"{parse_label}：0/{total}\n{parse_worker_text}", "parse", force=True)
+            if use_process_parser:
+                completed_parses = 0
+                ordered_jobs = self._parse_job_order()
+                jobs_by_index = {index: job for index, job in ordered_jobs}
+                batch_size = 16
                 try:
-                    self.progress.emit(index - 1, total, f"正在解析卡片依赖：{index}/{total}\n{Path(path).name}")
-                    required, plugin_records = self._requirements_for_card(path)
+                    batches = [
+                        [
+                            (index, str(job.get("path", "") or ""), bool(self.use_structured_fast_fallback))
+                            for index, job in ordered_jobs[offset : offset + batch_size]
+                        ]
+                        for offset in range(0, len(ordered_jobs), batch_size)
+                    ]
+                    batch_iter = iter(batches)
+                    futures = {}
+                    with ProcessPoolExecutor(max_workers=parse_workers) as executor:
+                        def submit_next_batch() -> bool:
+                            try:
+                                batch = next(batch_iter)
+                            except StopIteration:
+                                return False
+                            futures[executor.submit(parse_card_mod_requirements_fast_batch, batch)] = batch
+                            return True
+
+                        for _ in range(min(parse_workers, len(batches))):
+                            submit_next_batch()
+
+                        while futures:
+                            if self.cancelled:
+                                for pending_future in futures:
+                                    pending_future.cancel()
+                                break
+                            done, _pending = wait(set(futures.keys()), timeout=0.1, return_when=FIRST_COMPLETED)
+                            if not done:
+                                continue
+                            for future in done:
+                                futures.pop(future, None)
+                                for index, path, required, elapsed, error in future.result():
+                                    job = jobs_by_index.get(int(index), {"path": path})
+                                    if error:
+                                        errors.append(f"{Path(path).name}: {error}")
+                                    self._cache_requirements_for_card(str(path), list(required or []), [], plugin_records_collected=False)
+                                    parsed = self._parsed_card_job(int(index), total, job, list(required or []), [], float(elapsed or 0.0))
+                                    completed_parses += 1
+                                    parsed_by_index[int(index)] = parsed
+                                    parse_seconds += float(elapsed or 0.0)
+                                    emit_progress(
+                                        completed_parses,
+                                        total,
+                                        f"正在进程解析卡片依赖：{completed_parses}/{total}\n{Path(path).name}",
+                                        "parse",
+                                        force=completed_parses >= total,
+                                    )
+                                submit_next_batch()
+                                time.sleep(0.001)
                 except Exception as exc:
-                    errors.append(f"{Path(path).name}: {exc}")
-                    continue
-                guid_set = {str(getattr(req, "guid", "") or "").strip().lower() for req in required if str(getattr(req, "guid", "") or "").strip()}
-                prepared = {
-                    "path": path,
-                    "game": game,
-                    "mods": mods,
-                    "repo": repo,
-                    "required": required,
-                    "plugin_records": plugin_records,
-                    "guids": guid_set,
-                }
+                    errors.append(f"进程解析不可用，已回退到后台线程解析：{exc}")
+                    parsed_by_index.clear()
+                    parse_seconds = 0.0
+                    use_process_parser = False
+
+            if (not use_process_parser) and parse_workers <= 1:
+                completed_parses = 0
+                for index, job in self._parse_job_order():
+                    if self.cancelled:
+                        break
+                    path = str(job.get("path", "") or "")
+                    try:
+                        parsed = self._parse_card_job(index, total, job)
+                    except Exception as exc:
+                        errors.append(f"{Path(path).name}: {exc}")
+                        completed_parses += 1
+                        emit_progress(completed_parses, total, f"解析失败：{completed_parses}/{total}\n{Path(path).name}", "parse", force=True)
+                        continue
+                    completed_parses += 1
+                    parsed_by_index[int(index)] = parsed
+                    parse_seconds += float(parsed.get("parse_seconds") or 0.0)
+                    emit_progress(
+                        completed_parses,
+                        total,
+                        f"正在解析卡片依赖：{completed_parses}/{total}\n{Path(path).name}",
+                        "parse",
+                        force=completed_parses >= total,
+                    )
+                    if completed_parses % progress_step == 0:
+                        time.sleep(0.001)
+            elif not use_process_parser:
+                with ThreadPoolExecutor(max_workers=parse_workers, thread_name_prefix="mod-card-parse") as executor:
+                    job_iter = iter(self._parse_job_order())
+                    futures: dict[object, tuple[int, dict[str, str]]] = {}
+                    completed_parses = 0
+
+                    def submit_next() -> bool:
+                        try:
+                            next_index, next_job = next(job_iter)
+                        except StopIteration:
+                            return False
+                        future = executor.submit(self._parse_card_job, next_index, total, next_job)
+                        futures[future] = (next_index, next_job)
+                        return True
+
+                    for _ in range(min(max(parse_workers * 2, 1), total)):
+                        submit_next()
+
+                    while futures:
+                        if self.cancelled:
+                            for pending_future in futures:
+                                pending_future.cancel()
+                            break
+                        done, _pending = wait(set(futures.keys()), timeout=0.1, return_when=FIRST_COMPLETED)
+                        if not done:
+                            continue
+                        for future in done:
+                            index, job = futures.pop(future)
+                            path = str(job.get("path", "") or "")
+                            try:
+                                parsed = future.result()
+                            except Exception as exc:
+                                errors.append(f"{Path(path).name}: {exc}")
+                                completed_parses += 1
+                                emit_progress(completed_parses, total, f"解析失败：{completed_parses}/{total}\n{Path(path).name}", "parse", force=True)
+                                submit_next()
+                                continue
+                            completed_parses += 1
+                            parsed_by_index[int(index)] = parsed
+                            parse_seconds += float(parsed.get("parse_seconds") or 0.0)
+                            emit_progress(
+                                completed_parses,
+                                total,
+                                f"正在并行解析卡片依赖：{completed_parses}/{total}\n{Path(path).name}",
+                                "parse",
+                                force=completed_parses >= total,
+                            )
+                            submit_next()
+                            if completed_parses % progress_step == 0:
+                                time.sleep(0.001)
+
+            parse_wall_seconds = time.perf_counter() - parse_wall_started
+            for index in sorted(parsed_by_index):
+                prepared = parsed_by_index[index]
+                game = str(prepared.get("game", "") or "kk")
+                mods = str(prepared.get("mods", "") or "")
+                repo = str(prepared.get("repo", "") or "")
+                guid_set = set(prepared.get("guids") or set())
                 prepared_jobs.append(prepared)
                 if mods:
                     source_guids.setdefault((f"{game}_mods", mods), set()).update(guid_set)
@@ -1278,7 +1646,9 @@ class _ZipmodModCheckQueueWorker(QObject):
                         break
                     label = "Mod 仓库" if source_key == "mod_repository" else source_key
                     self.progress.emit(source_index - 1, total_sources, f"正在按需查询索引缓存：{source_index}/{total_sources}\n{label}")
+                    phase_started = time.perf_counter()
                     self._scan_for_guids(root, source_key, guids, scan_cache)
+                    index_seconds += time.perf_counter() - phase_started
 
             for index, job in enumerate(prepared_jobs, 1):
                 if self.cancelled:
@@ -1287,9 +1657,10 @@ class _ZipmodModCheckQueueWorker(QObject):
                 game = str(job.get("game", "") or "kk")
                 mods = str(job.get("mods", "") or "")
                 repo = str(job.get("repo", "") or "")
-                self.progress.emit(index - 1, total, f"正在检查：{index}/{total}\n{Path(path).name}")
+                emit_progress(index - 1, total, f"正在检查：{index}/{total}\n{Path(path).name}", "check", force=index == 1)
                 game_scan = scan_cache.get((f"{game}_mods", str(Path(mods).resolve(strict=False)).replace("\\", "/").rstrip("/").lower())) if mods else None
                 repo_scan = scan_cache.get(("mod_repository", str(Path(repo).resolve(strict=False)).replace("\\", "/").rstrip("/").lower())) if repo else None
+                phase_started = time.perf_counter()
                 report = self._build_report(
                     path=path,
                     game=game,
@@ -1300,9 +1671,11 @@ class _ZipmodModCheckQueueWorker(QObject):
                     game_scan=game_scan,
                     repo_scan=repo_scan,
                 )
+                report_seconds += time.perf_counter() - phase_started
                 key = _path_match_key(path)
                 reports[key] = report
-                report_logs.append(dependency_report_to_text(report))
+                if self.collect_report_logs:
+                    report_logs.append(dependency_report_to_text(report))
                 total_required += len(report.required)
                 total_missing += len(report.missing)
                 total_available += len(report.available)
@@ -1318,7 +1691,20 @@ class _ZipmodModCheckQueueWorker(QObject):
                     lines.extend(f"  - {warning}" for warning in list(report.warnings)[:5])
                 lines.append("")
                 processed += 1
-                self.progress.emit(index, total, f"已检查：{index}/{total}\n{Path(path).name}")
+                emit_progress(index, total, f"已检查：{index}/{total}\n{Path(path).name}", "check", force=index >= len(prepared_jobs))
+            elapsed_seconds = time.perf_counter() - started_at
+            parse_executor_text = "进程 1" if use_process_parser else f"线程 {parse_workers}"
+            lines.extend(
+                [
+                    "耗时统计：",
+                    f"- 总耗时：{elapsed_seconds:.2f} 秒",
+                    f"- 解析卡片依赖：墙钟 {parse_wall_seconds:.2f} 秒 / 累计 {parse_seconds:.2f} 秒 / {parse_executor_text}",
+                    f"- 查询索引缓存：{index_seconds:.2f} 秒",
+                    f"- 生成检查结果：{report_seconds:.2f} 秒",
+                    "- 快速模式：大文件优先解析卡片，默认使用独立进程纯字节 ModID 扫描，进度更新已节流；已跳过 PluginListTool/BepInEx 插件诊断，未命中全局索引时不做实时全目录扫描。",
+                    "",
+                ]
+            )
             self.finished.emit({
                 "reports": reports,
                 "report_logs": report_logs,
@@ -1550,11 +1936,16 @@ class _ZipmodModCheckQueueUiBridge(QObject):
         self.thread = thread
         self.pending_result = None
         self.pending_error = ""
+        self._last_progress_ui_at = 0.0
 
     @Slot(int, int, str)
     def on_progress(self, current: int, total: int, message: str):
         total = max(int(total or 0), 1)
         current = min(max(int(current or 0), 0), total)
+        now = time.perf_counter()
+        if current < total and now - self._last_progress_ui_at < 0.08:
+            return
+        self._last_progress_ui_at = now
         self.progress.setRange(0, total)
         self.progress.setValue(current)
         self.progress.setLabelText(str(message or "正在检查 Mod 缺失..."))
@@ -1758,7 +2149,7 @@ def setup_koi_zipmod_page(window):
     btn_move_unused.clicked.connect(lambda: move_unused_zipmods_to_repository_ui(self))
     btn_cache = QPushButton("清空索引数据")
     btn_cache.clicked.connect(lambda: clear_zipmod_cache_ui(self))
-    self.koi_zipmod_import_missing_list_button = QPushButton("导入清单并导出 Mod")
+    self.koi_zipmod_import_missing_list_button = QPushButton("按清单导出压缩包")
     self.koi_zipmod_import_missing_list_button.clicked.connect(lambda: export_mods_from_missing_mod_list(self))
     for button in (btn_global, btn_status, btn_author, btn_move_unused, btn_cache, self.koi_zipmod_import_missing_list_button):
         button.setFixedHeight(30)
@@ -1884,7 +2275,7 @@ def setup_koi_zipmod_page(window):
         self,
         placeholder_text="",
     )
-    self.koi_zipmod_mod_check_queue.set_compact_queue_items()
+    self.koi_zipmod_mod_check_queue.set_fast_plain_queue_items()
     self.koi_zipmod_mod_check_queue.setMinimumHeight(226)
     self.koi_zipmod_mod_check_queue.set_folder_drop_scan(
         True,
