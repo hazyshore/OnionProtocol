@@ -77,6 +77,8 @@ CONFIG_FILENAME = "OnionProtocol_config.json"
 USER_MODE_CONFIG_KEY = "user_mode"
 DEFAULT_USER_MODE = "user"
 DEVELOPER_USER_MODE = "Developer"
+DEFAULT_WINDOW_SIZE = (1340, 840)
+MINIMUM_WINDOW_SIZE = DEFAULT_WINDOW_SIZE
 
 
 def normalize_user_mode(value) -> str:
@@ -109,9 +111,9 @@ class AutoUnpackerApp(QMainWindow):
         super().__init__()
         self.setWindowTitle("洋葱协议(Onion Protocol) V1.0")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
-        self.resize(1340, 840)
-        self.setMinimumSize(920, 620)
-        self._design_window_size = (1340, 840)
+        self.resize(*DEFAULT_WINDOW_SIZE)
+        self.setMinimumSize(*MINIMUM_WINDOW_SIZE)
+        self._design_window_size = DEFAULT_WINDOW_SIZE
         self._ui_scale = 1.0
         self._last_applied_ui_scale = None
         self._applying_ui_scale = False
