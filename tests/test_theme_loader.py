@@ -695,5 +695,197 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertNotIn("QStackedWidget#ContentStack QPushButton", stylesheet)
 
 
+class ThemePackageTests(unittest.TestCase):
+    def _write_image(self, path: Path) -> None:
+        # 最小合法 PNG（1x1，透明），仅用于让 image 文件存在性校验通过。
+        png = bytes.fromhex(
+            "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+            "1f15c4890000000d49444154789c6360000002000100"
+            "05000100620901d50000000049454e44ae426082"
+        )
+        path.write_bytes(png)
+
+    def test_folder_theme_loads_with_background_and_pkg_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            theme_dir = Path(tmp) / "themes"
+            pkg = theme_dir / "wall_theme"
+            (pkg / "wallpapers").mkdir(parents=True)
+            self._write_image(pkg / "wallpapers" / "bg.png")
+            (pkg / "theme.json").write_text(
+                json.dumps({
+                    "name": "Wall",
+                    "colors": {"panel_bg": "#123456"},
+                    "background": {
+                        "image": "wallpapers/bg.png",
+                        "overlay_opacity": 0.4,
+                        "panel_alpha": 0.5,
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(str(pkg), tmp)
+            options = list_theme_options(tmp)
+        self.assertFalse(theme.errors)
+        self.assertIsNotNone(theme.background)
+        self.assertTrue(theme.background["image"].endswith("bg.png"))
+        self.assertTrue(Path(theme.background["image"]).is_absolute())
+        self.assertEqual(theme.pkg_root, pkg.resolve())
+        self.assertEqual(theme.background["overlay_opacity"], 0.4)
+        self.assertTrue(any(opt.ref == str(pkg.resolve()) for opt in options))
+
+    def test_optheme_zip_loads_and_caches(self):
+        import zipfile as _zip
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            theme_dir = Path(tmp) / "themes"
+            theme_dir.mkdir()
+            zip_path = theme_dir / "shared.optheme"
+            png = bytes.fromhex(
+                "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                "1f15c4890000000d49444154789c6360000002000100"
+                "05000100620901d50000000049454e44ae426082"
+            )
+            manifest = json.dumps({
+                "name": "Shared",
+                "colors": {"panel_bg": "#abcdef"},
+                "background": {"image": "wallpapers/bg.png", "panel_alpha": 0.5},
+            })
+            with _zip.ZipFile(zip_path, "w") as archive:
+                archive.writestr("theme.json", manifest)
+                archive.writestr("wallpapers/bg.png", png)
+            # 解压缓存目录隔离到临时 LOCALAPPDATA，避免污染真实缓存。
+            old = os.environ.get("LOCALAPPDATA")
+            os.environ["LOCALAPPDATA"] = str(Path(tmp) / "appdata")
+            try:
+                theme = load_theme(str(zip_path), tmp)
+                theme2 = load_theme(str(zip_path), tmp)
+                self.assertFalse(theme.errors)
+                self.assertEqual(theme.name, "Shared")
+                self.assertEqual(theme.colors["panel_bg"], "#abcdef")
+                self.assertIsNotNone(theme.background)
+                self.assertTrue(Path(theme.background["image"]).is_file())
+                # 二次加载命中缓存：pkg_root 应一致。
+                self.assertEqual(theme.pkg_root, theme2.pkg_root)
+            finally:
+                if old is None:
+                    os.environ.pop("LOCALAPPDATA", None)
+                else:
+                    os.environ["LOCALAPPDATA"] = old
+
+    def test_legacy_json_without_background_is_unchanged(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(root / "themes" / "default_dark.json", root)
+        self.assertIsNone(theme.background)
+        self.assertEqual(theme.font_files, ())
+        # colors 保持纯 hex（未被透明转换污染）。
+        self.assertTrue(theme.colors["panel_bg"].startswith("#"))
+        self.assertNotIn("rgba", theme.colors["panel_bg"])
+
+    def test_background_block_parsing_clamps_and_degrades(self):
+        from ui.themes import _clean_theme_background
+        errors: list[str] = []
+        # image 不存在 → 降级 None + 记 error。
+        result = _clean_theme_background({"image": "missing.png"}, Path("/nope"), errors)
+        self.assertIsNone(result)
+        self.assertTrue(errors)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "bg.png"
+            img.write_bytes(b"x")
+            errors2: list[str] = []
+            parsed = _clean_theme_background(
+                {
+                    "image": "bg.png",
+                    "overlay_opacity": 5,
+                    "panel_alpha": -2,
+                    "field_alpha": 2,
+                    "display_alpha": -1,
+                    "fit": "tile",
+                },
+                Path(tmp),
+                errors2,
+            )
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["overlay_opacity"], 1.0)  # 夹到 [0,1]
+        self.assertEqual(parsed["panel_alpha"], 0.0)
+        self.assertEqual(parsed["field_alpha"], 1.0)
+        self.assertEqual(parsed["display_alpha"], 0.0)
+        self.assertEqual(parsed["fit"], "cover")  # 容错为 cover
+
+    def test_background_transparency_token_conversion(self):
+        from ui.themes import apply_background_transparency
+        colors = {
+            "panel_bg": "#112233",
+            "app_bg": "#445566",
+            "field_bg": "#abcdef",
+            "queue_bg": "#010203",
+            "titlebar_bg": "#778899",
+        }
+        # 无 background → 原样返回。
+        self.assertEqual(apply_background_transparency(colors, None), colors)
+        active = {
+            "image": "x.png",
+            "surface_alpha": 0.1,
+            "panel_alpha": 0.5,
+            "field_alpha": 0.6,
+            "display_alpha": 0.4,
+        }
+        converted = apply_background_transparency(colors, active)
+        self.assertTrue(converted["panel_bg"].startswith("rgba("))
+        self.assertTrue(converted["app_bg"].startswith("rgba("))
+        self.assertEqual(converted["field_bg"], "rgba(171, 205, 239, 0.600)")
+        self.assertEqual(converted["queue_bg"], "rgba(1, 2, 3, 0.400)")
+        # titlebar 不在透明列表，保持不变。
+        self.assertEqual(converted["titlebar_bg"], "#778899")
+
+    def test_font_file_keys_not_unknown_token_and_collected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / "themes" / "fontpkg"
+            (pkg / "fonts").mkdir(parents=True)
+            font_file = pkg / "fonts" / "myfont.ttf"
+            font_file.write_bytes(b"FAKE-TTF")
+            (pkg / "theme.json").write_text(
+                json.dumps({
+                    "name": "FontPkg",
+                    "fonts": {"family": "MyFont", "family_file": "fonts/myfont.ttf"},
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(str(pkg), tmp)
+        # family_file 不应触发"未知字体 token"错误。
+        self.assertFalse(any("未知字体" in e for e in theme.errors))
+        # 收进 font_files，且不进 fonts 字典。
+        self.assertEqual(len(theme.font_files), 1)
+        self.assertEqual(theme.font_files[0][0], "family_file")
+        self.assertNotIn("family_file", theme.fonts)
+
+    def test_zip_slip_member_rejected(self):
+        from ui.themes import _is_safe_zip_member
+        self.assertFalse(_is_safe_zip_member("../evil.json"))
+        self.assertFalse(_is_safe_zip_member("/etc/passwd"))
+        self.assertFalse(_is_safe_zip_member("a/../../b"))
+        self.assertTrue(_is_safe_zip_member("theme.json"))
+        self.assertTrue(_is_safe_zip_member("wallpapers/bg.png"))
+
+
+class FontRegistryTests(unittest.TestCase):
+    def test_register_returns_cached_families_for_same_ref(self):
+        from unittest.mock import patch
+
+        from ui.font_registry import FontRegistry
+
+        registry = FontRegistry()
+        font_files = (("family_file", Path("fake.otf")),)
+        with patch("ui.font_registry.QFontDatabase.addApplicationFont", return_value=7) as add_font, patch(
+            "ui.font_registry.QFontDatabase.applicationFontFamilies",
+            return_value=["PopRumCute"],
+        ):
+            first = registry.switch("theme-ref", font_files)
+            second = registry.switch("theme-ref", font_files)
+        self.assertEqual(first, {"family_file": "PopRumCute"})
+        self.assertEqual(second, {"family_file": "PopRumCute"})
+        add_font.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

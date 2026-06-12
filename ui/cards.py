@@ -22,9 +22,12 @@ class ThemedCard(QGroupBox):
         border: str,
         hover_border: str,
         cut_size: int = 20,
+        bg_alpha: float | None = None,
     ) -> None:
         self._cut_corner_enabled = bool(enabled)
         self._cyberpunk_bg = QColor(str(background or "#242633"))
+        if bg_alpha is not None and self._cyberpunk_bg.isValid():
+            self._cyberpunk_bg.setAlphaF(max(0.0, min(1.0, float(bg_alpha))))
         self._cyberpunk_border = QColor(str(border or "#303448"))
         self._cyberpunk_hover_border = QColor(str(hover_border or border or "#3a4057"))
         self._cyberpunk_cut_size = max(8, min(36, int(cut_size or 20)))

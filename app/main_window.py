@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
     QPushButton, QCheckBox, QTextEdit, QLineEdit, QFileDialog,
     QMessageBox, QComboBox, QLabel, QFrame, QButtonGroup, QStackedWidget, QListView, QListWidget, QSizePolicy,
-    QSpinBox,
+    QSpinBox, QApplication,
     QGraphicsDropShadowEffect,
 )
 from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPropertyAnimation, QEasingCurve, QEvent
@@ -31,6 +31,7 @@ from ui.dialogs import MissingToolDialog
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
 from ui.title_bar import DraculaTitleBar
+from ui.wallpaper import WallpaperLayer
 from ui.cards import create_card as build_card, add_form_label as build_form_label
 from ui.cut_corner_overlay import set_cut_corner_overlay
 from ui.scrollbar_fade import install_scrollbar_fade_for_widgets
@@ -38,6 +39,8 @@ from ui.styles import get_stylesheet
 from ui.themes import (
     CONFIG_THEME_KEY,
     DEFAULT_THEME_ID,
+    apply_background_transparency,
+    background_is_active,
     ensure_user_theme_dir,
     load_theme,
     theme_color,
@@ -161,6 +164,7 @@ class AutoUnpackerApp(QMainWindow):
         ensure_user_theme_dir()
         self.theme_ref = self.load_startup_theme_ref()
         self.current_theme = load_theme(self.theme_ref, self.app_dir)
+        self.current_theme = self._register_theme_fonts(self.current_theme)
         self.theme_ref = self.current_theme.ref if self.current_theme.path else DEFAULT_THEME_ID
         self.user_mode = self.load_startup_user_mode()
         self._hide_model_preview_page = should_hide_model_preview_page(self.user_mode)
@@ -540,6 +544,7 @@ class AutoUnpackerApp(QMainWindow):
         if hasattr(self, "top_bar"):
             for child_name in ("brand_box", "title_area"):
                 self._set_polished_property(getattr(self.top_bar, child_name, None), "isMaximized", is_maximized)
+        self.sync_wallpaper_layer_geometry()
         if hasattr(self, "_sync_card_browser_title_toolbar"):
             self._sync_card_browser_title_toolbar()
 
@@ -811,6 +816,8 @@ class AutoUnpackerApp(QMainWindow):
             button.setIcon(self.tinted_svg_icon(str(icon_file), icon_color, max(16, button.iconSize().width() or 16)))
 
     def eventFilter(self, source, event):
+        if source is getattr(self, "window_shell", None) and event.type() == QEvent.Type.Resize:
+            self.sync_wallpaper_layer_geometry()
         if isinstance(source, QPushButton):
             if source.objectName() in {"SideMenuButton", "SideMenuUtilityButton"} and event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
                 QTimer.singleShot(0, self.refresh_sidebar_icons)
@@ -1139,6 +1146,12 @@ class AutoUnpackerApp(QMainWindow):
         self.window_shell.setObjectName("WindowShell")
         root_layout.addWidget(self.window_shell, 1)
 
+        # 壁纸层：WindowShell 最底层子 widget，不入布局，靠 Resize 同步几何并 lower() 沉底。
+        self.wallpaper_layer = WallpaperLayer(self.window_shell)
+        self.wallpaper_layer.setGeometry(self.window_shell.rect())
+        self.wallpaper_layer.lower()
+        self.window_shell.installEventFilter(self)
+
         self.shell_layout = QVBoxLayout(self.window_shell)
         shell_layout = self.shell_layout
         shell_layout.setContentsMargins(0, 0, 0, 0)
@@ -1400,20 +1413,28 @@ class AutoUnpackerApp(QMainWindow):
     def apply_value_text_colors(self):
         """统一修正用户输入值、路径值和下拉选项文字颜色。"""
         theme = getattr(self, "current_theme", None)
+        qss_colors = (
+            apply_background_transparency(theme.colors, theme.background)
+            if background_is_active(theme) else theme
+        )
+
+        def qss_color(token: str) -> str:
+            return theme_color(qss_colors, token)
+
         value_hex = theme_color(theme, "text_value")
         path_hex = theme_color(theme, "path_text")
         placeholder_hex = theme_color(theme, "placeholder_text")
-        popup_bg_hex = theme_color(theme, "combo_popup_bg")
+        popup_bg_hex = qss_color("combo_popup_bg")
         selected_bg_hex = theme_color(theme, "combo_selected_bg")
         selection_text_hex = theme_color(theme, "combo_selected_text")
-        combo_open_bg_hex = theme_color(theme, "combo_open_bg")
+        combo_open_bg_hex = qss_color("combo_open_bg")
         combo_open_border_hex = theme_color(theme, "combo_open_border")
-        combo_arrow_open_bg_hex = theme_color(theme, "combo_arrow_open_bg")
+        combo_arrow_open_bg_hex = qss_color("combo_arrow_open_bg")
         combo_radius = theme_shape(theme, "radius_sm")
         value_color = QColor(value_hex)
         path_color = QColor(path_hex)
         placeholder_color = QColor(placeholder_hex)
-        popup_bg = QColor(popup_bg_hex)
+        popup_bg = QColor(theme_color(theme, "combo_popup_bg"))
         selected_bg = QColor(selected_bg_hex)
         selection_text = QColor(selection_text_hex)
 
@@ -1467,7 +1488,7 @@ class AutoUnpackerApp(QMainWindow):
         combo_style = f"""
             QComboBox,
             QComboBox#ValueComboBox {{
-                background-color: {theme_color(theme, "field_bg")};
+                background-color: {qss_color("field_bg")};
                 border: 1px solid {theme_color(theme, "field_border")};
                 border-radius: {combo_radius}px;
                 color: {value_hex};
@@ -1477,12 +1498,12 @@ class AutoUnpackerApp(QMainWindow):
             }}
             QComboBox:hover,
             QComboBox#ValueComboBox:hover {{
-                background-color: {theme_color(theme, "field_hover_bg")};
+                background-color: {qss_color("field_hover_bg")};
                 border-color: {theme_color(theme, "field_border_hover")};
             }}
             QComboBox:focus,
             QComboBox#ValueComboBox:focus {{
-                background-color: {theme_color(theme, "field_focus_bg")};
+                background-color: {qss_color("field_focus_bg")};
                 border-color: {theme_color(theme, "field_border_focus")};
             }}
             QComboBox:on,
@@ -1500,13 +1521,13 @@ class AutoUnpackerApp(QMainWindow):
                 width: 27px;
                 border: none;
                 border-left: 1px solid {theme_color(theme, "combo_arrow_border")};
-                background-color: {theme_color(theme, "combo_arrow_bg")};
+                background-color: {qss_color("combo_arrow_bg")};
                 border-top-right-radius: {combo_radius}px;
                 border-bottom-right-radius: {combo_radius}px;
             }}
             QComboBox::drop-down:hover,
             QComboBox#ValueComboBox::drop-down:hover {{
-                background-color: {theme_color(theme, "combo_arrow_hover_bg")};
+                background-color: {qss_color("combo_arrow_hover_bg")};
                 border-left-color: {theme_color(theme, "field_border_hover")};
             }}
             QComboBox::drop-down:on,
@@ -1742,6 +1763,11 @@ class AutoUnpackerApp(QMainWindow):
         theme = getattr(self, "current_theme", None)
         cut_size = theme_shape(theme, "panel_cut_corner_size")
         cut_enabled = cut_size > 0
+        card_alpha = None
+        if background_is_active(theme):
+            background = getattr(theme, "background", None)
+            if isinstance(background, dict):
+                card_alpha = float(background.get("card_alpha", 0.60))
         for card in self.findChildren(QGroupBox):
             setter = getattr(card, "set_cut_corner_style", None)
             if not callable(setter):
@@ -1754,6 +1780,7 @@ class AutoUnpackerApp(QMainWindow):
                 border=theme_color(theme, "panel_border"),
                 hover_border=theme_color(theme, "panel_border_hover"),
                 cut_size=cut_size,
+                bg_alpha=card_alpha,
             )
 
     def apply_field_cut_corner_theme(self):
@@ -1900,6 +1927,8 @@ class AutoUnpackerApp(QMainWindow):
             self.current_theme = load_theme(DEFAULT_THEME_ID, self.app_dir)
             self.theme_ref = self.current_theme.ref
         self.setStyleSheet(get_stylesheet(self.current_theme, getattr(self, "_ui_scale", 1.0)))
+        self.apply_theme_font_family()
+        self.apply_wallpaper_theme()
         self.apply_card_panel_shape_theme()
         self.apply_field_cut_corner_theme()
         self.apply_button_cut_corner_theme()
@@ -1926,8 +1955,67 @@ class AutoUnpackerApp(QMainWindow):
             except RuntimeError:
                 pass
 
+    def sync_wallpaper_layer_geometry(self):
+        layer = getattr(self, "wallpaper_layer", None)
+        shell = getattr(self, "window_shell", None)
+        if layer is None or shell is None:
+            return
+        layer.setGeometry(shell.rect())
+        radius = 0.0 if self.isMaximized() else 16.0 * float(getattr(self, "_ui_scale", 1.0) or 1.0)
+        if hasattr(layer, "set_corner_radius"):
+            layer.set_corner_radius(radius)
+        layer.lower()
+
+    def apply_theme_font_family(self):
+        """把主题字体 family 应用到现有控件；只换字体族，不改变字号和字重。"""
+        family = str(theme_font(getattr(self, "current_theme", None), "family") or "").strip()
+        if not family:
+            return
+        app = QApplication.instance()
+        if app is not None:
+            app_font = app.font()
+            if app_font.family() != family:
+                app_font.setFamily(family)
+                app.setFont(app_font)
+        widgets = [self]
+        try:
+            widgets.extend(self.findChildren(QWidget))
+        except RuntimeError:
+            return
+        for widget in widgets:
+            if widget is None or widget.property("_theme_no_font_family"):
+                continue
+            try:
+                font = widget.font()
+                if font.family() == family:
+                    continue
+                font.setFamily(family)
+                widget.setFont(font)
+            except RuntimeError:
+                continue
+
+    def apply_wallpaper_theme(self):
+        layer = getattr(self, "wallpaper_layer", None)
+        if layer is None:
+            return
+        theme = getattr(self, "current_theme", None)
+        background = getattr(theme, "background", None)
+        if background_is_active(theme) and isinstance(background, dict):
+            ok = layer.set_wallpaper(
+                background.get("image", ""),
+                overlay_color=background.get("overlay_color", "") or theme_color(theme, "app_bg"),
+                overlay_opacity=float(background.get("overlay_opacity", 0.0)),
+            )
+            if ok:
+                self.sync_wallpaper_layer_geometry()
+                layer.show()
+                return
+        layer.clear_wallpaper()
+        layer.hide()
+
     def apply_theme_reference(self, theme_ref):
         loaded = load_theme(theme_ref, self.app_dir)
+        loaded = self._register_theme_fonts(loaded)
         self.current_theme = loaded
         self.theme_ref = loaded.ref if loaded.path else DEFAULT_THEME_ID
         self.apply_dark_theme()
@@ -1936,6 +2024,27 @@ class AutoUnpackerApp(QMainWindow):
             for error in loaded.errors:
                 self.log(f"⚠️ 主题：{error}")
         return loaded
+
+    def _register_theme_fonts(self, loaded):
+        """注册主题包内置字体，并用真实 family 名回填 fonts（注册失败则原样返回）。"""
+        font_files = getattr(loaded, "font_files", ()) or ()
+        ref = getattr(loaded, "ref", "") or DEFAULT_THEME_ID
+        try:
+            from ui.font_registry import FontRegistry
+            families = FontRegistry.instance().switch(ref, font_files)
+        except Exception as exc:
+            if hasattr(self, "log"):
+                self.log(f"⚠️ 主题字体注册失败：{exc}")
+            return loaded
+        if not families:
+            return loaded
+        fonts = dict(loaded.fonts)
+        if "family_file" in families:
+            fonts["family"] = families["family_file"]
+        if "mono_family_file" in families:
+            fonts["mono_family"] = families["mono_family_file"]
+        from dataclasses import replace as _replace
+        return _replace(loaded, fonts=fonts)
 
     def user_config_file(self) -> Path:
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")

@@ -691,6 +691,81 @@ schema 2 支持更清晰的状态组写法。比如普通按钮可以这样写�
 - `size_display`
 - `size_logo`
 
+## 主题包：壁纸与内置字体
+
+主题除了写成单个 `.json` 文件，还可以做成"主题包"，把壁纸图片和字体文件一起打包。加载器同时支持三种形式：
+
+1. **单文件 `.json`**：放在 `themes/` 或用户主题目录，和以前完全一样。
+2. **文件夹式**（开发/本地用）：一个文件夹里放 `theme.json` 加资源子目录，例如：
+
+   ```text
+   my_theme/
+   ├── theme.json
+   ├── wallpapers/
+   │   └── bg.jpg
+   └── fonts/
+       └── MyFont.ttf
+   ```
+
+3. **`.optheme` 压缩包**（分享用）：把上面那个文件夹打成 zip 再改后缀为 `.optheme`。加载时会自动解压到缓存目录复用，所以图片和字体能被正常读取。
+
+文件夹和 `.optheme` 里的 `theme.json` 字段写法与单文件主题完全一致，只是多了 `background` 块和字体文件声明，并且这两类资源用**相对路径**（相对于包根目录）。
+
+### `background`：整窗壁纸
+
+`background` 是可选块。不写它（或老主题没有它）时，行为和以前一样，没有壁纸。
+
+```json
+"background": {
+  "image": "wallpapers/bg.jpg",
+  "fit": "cover",
+  "overlay_color": "#05070d",
+  "overlay_opacity": 0.35,
+  "surface_alpha": 0.0,
+  "panel_alpha": 0.55,
+  "field_alpha": 0.82,
+  "display_alpha": 0.72,
+  "card_alpha": 0.60
+}
+```
+
+字段说明：
+
+- `image`：壁纸图片相对路径（相对包根目录）。文件不存在时自动忽略壁纸，不报致命错误。
+- `fit`：缩放方式，目前固定 `cover`（铺满裁切，按比例放大后居中裁切，不变形）。
+- `overlay_color`：壁纸上的蒙版颜色，留空时默认用 `app_bg`。
+- `overlay_opacity`：蒙版不透明度（0–1）。值越大壁纸越暗，文字越清楚。
+- `surface_alpha`：最外层容器背景（整窗/正文/页面）的不透明度。`0` 表示完全透出壁纸。
+- `panel_alpha`：卡片、侧边栏、队列面板背景的不透明度。如 `0.55` 是半透明毛玻璃感。
+- `field_alpha`：输入框、路径框、下拉框、搜索框这类可输入区域的不透明度。不写时默认为 `1.0`，保持不透明。
+- `display_alpha`：日志、报告、队列、表格、信息面板这类大面积显示区域的不透明度。不写时默认为 `1.0`，保持不透明。
+- `card_alpha`：缺角卡片（自绘背景）的不透明度。
+
+所有 `*_opacity` / `*_alpha` 都会被夹到 `[0, 1]`。壁纸激活时，上面那些背景 token 会自动从纯色转成半透明 `rgba`，让壁纸透出来；没有壁纸时这些 token 保持原样。
+
+### 包内自带字体
+
+主题包可以携带 `.ttf` / `.otf` 字体文件，运行时用 `QFontDatabase` 注册，这样**不依赖用户系统是否已安装该字体**。在 `fonts` 块里用文件声明：
+
+```json
+"fonts": {
+  "family_file": "fonts/MyFont.ttf",
+  "mono_family_file": "fonts/MyMono.ttf"
+}
+```
+
+说明：
+
+- `family_file` / `mono_family_file` 是字体文件相对路径（相对包根目录）。
+- 注册成功后，程序会读取字体文件里的**真实 family 名**回填到 `fonts.family` / `fonts.mono_family`，所以一般不用再手写 `family`。
+- 字体文件声明只影响 family，**不会改字号**（主题依然禁止改字号）。
+- 文件缺失或注册失败时只记日志、自动回退到系统字体，不会崩。
+- 切换主题时会回收上一个主题注册的字体，避免冲突。
+
+### 在设置页加载主题包
+
+设置页的"加载文件"按钮已支持 `.json` 和 `.optheme`。把主题包（文件夹或 `.optheme`）放进 `themes/` 或用户主题目录后，点"刷新"也会出现在下拉列表里。
+
 ## 常用颜色 token 速查
 
 ### 应用背景与标题栏
@@ -940,7 +1015,7 @@ field_cut_corner_size
 
 检查：
 
-- 文件后缀是不是 `.json`。
+- 文件后缀是不是 `.json` 或 `.optheme`，或文件夹里是否有 `theme.json`。
 - JSON 语法有没有错误。
 - `id` 是否为空。
 - 文件是否放在 `themes/` 或用户主题目录。

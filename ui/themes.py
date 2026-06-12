@@ -1,6 +1,9 @@
+import hashlib
 import json
 import os
 import re
+import shutil
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -9,8 +12,37 @@ from typing import Any
 CONFIG_THEME_KEY = "theme"
 DEFAULT_THEME_ID = "builtin:default_dark"
 THEME_FILE_EXTENSION = ".json"
+THEME_PACKAGE_EXTENSION = ".optheme"
+THEME_FOLDER_MANIFEST = "theme.json"
 MIN_THEME_SCHEMA_VERSION = 1
 CURRENT_THEME_SCHEMA_VERSION = 2
+
+# 字体文件声明键：单独收集到 LoadedTheme.font_files，绝不进 fonts 字号字典。
+FONT_FILE_KEYS = ("family_file", "mono_family_file")
+
+# 壁纸激活时要转半透明的背景 token。
+WALLPAPER_SURFACE_TOKENS = ("app_bg", "body_bg", "page_bg")
+WALLPAPER_PANEL_TOKENS = ("sidebar_bg", "panel_bg", "queue_panel_bg")
+WALLPAPER_FIELD_TOKENS = (
+    "field_bg",
+    "field_bg_alt",
+    "field_hover_bg",
+    "field_focus_bg",
+    "field_disabled_bg",
+    "combo_open_bg",
+    "combo_arrow_bg",
+    "combo_arrow_hover_bg",
+    "combo_arrow_open_bg",
+    "combo_popup_bg",
+)
+WALLPAPER_DISPLAY_TOKENS = (
+    "queue_bg",
+    "queue_bg_deep",
+    "table_bg",
+    "table_bg_alt",
+    "dialog_panel_bg",
+    "tab_pane_bg",
+)
 
 
 DEFAULT_THEME_COLORS: dict[str, str] = {
@@ -783,6 +815,23 @@ class LoadedTheme:
     components: dict[str, dict[str, Any]]
     path: Path | None = None
     errors: tuple[str, ...] = ()
+    background: dict[str, Any] | None = None
+    font_files: tuple[tuple[str, Path], ...] = ()
+    pkg_root: Path | None = None
+
+
+@dataclass(frozen=True)
+class ThemePackage:
+    """统一三种主题形式后的句柄：一个根目录 + 一份 theme.json + 原始 ref。
+
+    - .json 文件：pkg_root = 文件所在目录，manifest = 该文件
+    - 文件夹式：pkg_root = 文件夹，manifest = theme.json（兜底首个 *.json）
+    - .optheme 包：pkg_root = 解压缓存目录，manifest = pkg_root/theme.json
+    """
+
+    ref: str
+    pkg_root: Path
+    manifest: Path
 
 
 @dataclass(frozen=True)
@@ -819,6 +868,112 @@ def ensure_user_theme_dir() -> Path:
     return directory
 
 
+def theme_cache_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+    root = Path(base) if base else Path.home() / "AppData" / "Local"
+    return root / "OnionProtocol" / "theme_cache"
+
+
+def _optheme_cache_key(zip_path: Path) -> str:
+    try:
+        stat = zip_path.stat()
+        signature = f"{zip_path.resolve()}|{int(stat.st_mtime)}|{stat.st_size}"
+    except Exception:
+        signature = str(zip_path)
+    return hashlib.sha1(signature.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _is_safe_zip_member(name: str) -> bool:
+    """zip slip 防护：拒绝绝对路径或包含 .. 的成员。"""
+    normalized = name.replace("\\", "/")
+    if not normalized or normalized.startswith("/"):
+        return False
+    if re.match(r"^[A-Za-z]:", normalized):
+        return False
+    parts = [part for part in normalized.split("/") if part]
+    return ".." not in parts
+
+
+def extract_optheme(zip_path: Path) -> Path:
+    """把 .optheme 解压到缓存目录并返回根目录；已存在且含 theme.json 则复用。"""
+    cache_root = theme_cache_dir()
+    target = cache_root / _optheme_cache_key(zip_path)
+    if (target / THEME_FOLDER_MANIFEST).is_file():
+        return target
+    if target.exists():
+        shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path) as archive:
+        for member in archive.namelist():
+            if member.endswith("/"):
+                continue
+            if not _is_safe_zip_member(member):
+                continue
+            destination = target / member
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(member) as source, destination.open("wb") as handle:
+                shutil.copyfileobj(source, handle)
+    return target
+
+
+def _folder_manifest(directory: Path) -> Path | None:
+    manifest = directory / THEME_FOLDER_MANIFEST
+    if manifest.is_file():
+        return manifest
+    try:
+        candidates = sorted(directory.glob(f"*{THEME_FILE_EXTENSION}"))
+    except Exception:
+        candidates = []
+    return candidates[0] if candidates else None
+
+
+def resolve_theme_package(theme_ref: str, app_dir: str | Path) -> ThemePackage | None:
+    """把 .json / 文件夹 / .optheme 三种形式统一为 (pkg_root, manifest)。"""
+    raw = str(theme_ref or "").strip()
+    if not raw or raw == DEFAULT_THEME_ID:
+        return None
+    candidates: list[Path] = []
+    path = Path(raw)
+    if path.is_absolute():
+        candidates.append(path)
+    else:
+        candidates.append(path)
+        for directory in theme_dirs(app_dir):
+            candidates.append(directory / raw)
+            lowered = raw.lower()
+            if not lowered.endswith(THEME_FILE_EXTENSION) and not lowered.endswith(THEME_PACKAGE_EXTENSION):
+                candidates.append(directory / f"{raw}{THEME_FILE_EXTENSION}")
+                candidates.append(directory / f"{raw}{THEME_PACKAGE_EXTENSION}")
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except Exception:
+            continue
+        try:
+            if resolved.is_dir():
+                manifest = _folder_manifest(resolved)
+                if manifest is not None:
+                    return ThemePackage(ref=str(resolved), pkg_root=resolved, manifest=manifest)
+                continue
+            if not resolved.is_file():
+                continue
+        except Exception:
+            continue
+        suffix = resolved.suffix.lower()
+        if suffix == THEME_PACKAGE_EXTENSION:
+            try:
+                pkg_root = extract_optheme(resolved)
+            except Exception:
+                continue
+            manifest = pkg_root / THEME_FOLDER_MANIFEST
+            if not manifest.is_file():
+                manifest = _folder_manifest(pkg_root) or manifest
+            return ThemePackage(ref=str(resolved), pkg_root=pkg_root, manifest=manifest)
+        # 普通 .json（或任意被指定的文件）
+        return ThemePackage(ref=str(resolved), pkg_root=resolved.parent, manifest=resolved)
+    return None
+
+
 def default_theme() -> LoadedTheme:
     return LoadedTheme(
         ref=DEFAULT_THEME_ID,
@@ -839,28 +994,57 @@ def default_theme() -> LoadedTheme:
 def list_theme_options(app_dir: str | Path) -> list[ThemeOption]:
     options = [ThemeOption(ref=DEFAULT_THEME_ID, name="默认深色", description="默认深色界面主题。")]
     seen: set[str] = {DEFAULT_THEME_ID.lower()}
+
+    def _add(ref: str, manifest: Path | None, source: Path) -> None:
+        key = ref.lower()
+        if key in seen:
+            return
+        seen.add(key)
+        name, description, error = _read_theme_display_info(manifest) if manifest else (source.stem, "", "无法解析主题")
+        options.append(ThemeOption(ref=ref, name=name or source.stem, description=description, path=source, error=error))
+
     for directory in theme_dirs(app_dir):
         try:
-            files = sorted(directory.glob(f"*{THEME_FILE_EXTENSION}"))
+            entries = sorted(directory.iterdir())
         except Exception:
             continue
-        for path in files:
-            ref = str(path.resolve())
-            key = ref.lower()
-            if key in seen:
+        for entry in entries:
+            try:
+                if entry.is_dir():
+                    manifest = _folder_manifest(entry)
+                    if manifest is None:
+                        continue
+                    _add(str(entry.resolve()), manifest, entry)
+                    continue
+                suffix = entry.suffix.lower()
+                if suffix == THEME_FILE_EXTENSION:
+                    _add(str(entry.resolve()), entry.resolve(), entry)
+                elif suffix == THEME_PACKAGE_EXTENSION:
+                    manifest = _optheme_manifest_for_listing(entry)
+                    _add(str(entry.resolve()), manifest, entry)
+            except Exception:
                 continue
-            seen.add(key)
-            name, description, error = _read_theme_display_info(path)
-            options.append(ThemeOption(ref=ref, name=name or path.stem, description=description, path=path, error=error))
     return options
+
+
+def _optheme_manifest_for_listing(zip_path: Path) -> Path | None:
+    """列表展示需要真实 manifest 路径，这里走解压复用逻辑（命中缓存则不重复解压）。"""
+    try:
+        pkg_root = extract_optheme(zip_path)
+    except Exception:
+        return None
+    manifest = pkg_root / THEME_FOLDER_MANIFEST
+    if manifest.is_file():
+        return manifest
+    return _folder_manifest(pkg_root)
 
 
 def load_theme(theme_ref: Any, app_dir: str | Path) -> LoadedTheme:
     ref = _normalize_theme_ref(theme_ref)
     if not ref or ref == DEFAULT_THEME_ID:
         return default_theme()
-    path = resolve_theme_path(ref, app_dir)
-    if path is None:
+    package = resolve_theme_package(ref, app_dir)
+    if package is None or not package.manifest.is_file():
         return LoadedTheme(
             ref=DEFAULT_THEME_ID,
             theme_id="default_dark",
@@ -875,29 +1059,19 @@ def load_theme(theme_ref: Any, app_dir: str | Path) -> LoadedTheme:
             components={},
             errors=(f"找不到主题文件：{ref}",),
         )
-    return _load_theme_file(path)
+    return _load_theme_package(package)
 
 
 def resolve_theme_path(theme_ref: str, app_dir: str | Path) -> Path | None:
-    raw = str(theme_ref or "").strip()
-    if not raw or raw == DEFAULT_THEME_ID:
+    """兼容旧调用：返回主题 manifest 的真实路径（.json / 文件夹内 / 解压后）。"""
+    package = resolve_theme_package(theme_ref, app_dir)
+    if package is None:
         return None
-    candidates: list[Path] = []
-    path = Path(raw)
-    if path.is_absolute():
-        candidates.append(path)
-    else:
-        candidates.append(path)
-        for directory in theme_dirs(app_dir):
-            candidates.append(directory / raw)
-            if not raw.lower().endswith(THEME_FILE_EXTENSION):
-                candidates.append(directory / f"{raw}{THEME_FILE_EXTENSION}")
-    for candidate in candidates:
-        try:
-            if candidate.is_file():
-                return candidate.resolve()
-        except Exception:
-            continue
+    try:
+        if package.manifest.is_file():
+            return package.manifest.resolve()
+    except Exception:
+        return None
     return None
 
 
@@ -1014,6 +1188,15 @@ def apply_theme_to_stylesheet(stylesheet: str, theme: LoadedTheme | dict[str, st
 
 
 def _load_theme_file(path: Path) -> LoadedTheme:
+    """兼容旧调用：按单文件 manifest 加载，pkg_root 取文件所在目录。"""
+    package = ThemePackage(ref=str(path.resolve()), pkg_root=path.resolve().parent, manifest=path.resolve())
+    return _load_theme_package(package)
+
+
+def _load_theme_package(package: ThemePackage) -> LoadedTheme:
+    path = package.manifest
+    pkg_root = package.pkg_root
+    pkg_ref = package.ref
     errors: list[str] = []
     try:
         with path.open("r", encoding="utf-8") as handle:
@@ -1091,12 +1274,16 @@ def _load_theme_file(path: Path) -> LoadedTheme:
                 continue
             colors[token] = _normalize_hex(color)
     fonts = dict(DEFAULT_THEME_FONTS)
+    font_files: tuple[tuple[str, Path], ...] = ()
     raw_fonts = data.get("fonts", data.get("font", {}))
     if raw_fonts:
         if not isinstance(raw_fonts, dict):
             errors.append("fonts 必须是对象，已使用默认字体设置。")
         else:
-            _merge_theme_fonts(fonts, raw_fonts, errors)
+            # 字体文件声明（family_file/mono_family_file）单独收集，不进字号字典。
+            font_files = _collect_font_files(raw_fonts, pkg_root, errors)
+            merge_fonts = {k: v for k, v in raw_fonts.items() if k not in FONT_FILE_KEYS}
+            _merge_theme_fonts(fonts, merge_fonts, errors)
     shape = dict(DEFAULT_THEME_SHAPE)
     raw_shape = data.get("shape", {})
     if raw_shape:
@@ -1130,8 +1317,9 @@ def _load_theme_file(path: Path) -> LoadedTheme:
         or meta.get("desc")
         or meta.get("summary")
     )
+    background = _clean_theme_background(data.get("background"), pkg_root, errors)
     return LoadedTheme(
-        ref=str(path.resolve()),
+        ref=pkg_ref,
         theme_id=theme_id,
         schema_version=schema_version,
         name=name,
@@ -1144,7 +1332,127 @@ def _load_theme_file(path: Path) -> LoadedTheme:
         components=components,
         path=path.resolve(),
         errors=tuple(errors),
+        background=background,
+        font_files=font_files,
+        pkg_root=pkg_root,
     )
+
+
+def _collect_font_files(raw_fonts: dict, pkg_root: Path | None, errors: list[str]) -> tuple[tuple[str, Path], ...]:
+    """从 fonts 块提取 family_file/mono_family_file，解析为相对 pkg_root 的绝对路径。"""
+    collected: list[tuple[str, Path]] = []
+    for key in FONT_FILE_KEYS:
+        raw = raw_fonts.get(key)
+        if raw is None:
+            continue
+        rel = str(raw or "").strip()
+        if not rel:
+            continue
+        path = Path(rel)
+        if not path.is_absolute() and pkg_root is not None:
+            path = (pkg_root / rel)
+        try:
+            resolved = path.resolve()
+        except Exception:
+            resolved = path
+        if not resolved.is_file():
+            errors.append(f"字体文件不存在：{rel}")
+            continue
+        collected.append((key, resolved))
+    return tuple(collected)
+
+
+def _clean_theme_background(raw: Any, pkg_root: Path | None, errors: list[str]) -> dict[str, Any] | None:
+    """解析 background 块；image 不存在则降级为 None（不显示壁纸，不报致命错误）。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        errors.append("background 必须是对象，已忽略壁纸设置。")
+        return None
+    image_rel = str(raw.get("image") or "").strip()
+    if not image_rel:
+        return None
+    image_path = Path(image_rel)
+    if not image_path.is_absolute() and pkg_root is not None:
+        image_path = pkg_root / image_rel
+    try:
+        image_path = image_path.resolve()
+    except Exception:
+        pass
+    if not image_path.is_file():
+        errors.append(f"壁纸图片不存在，已忽略：{image_rel}")
+        return None
+
+    def _clamp01(value: Any, default: float) -> float:
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            return default
+        return max(0.0, min(1.0, num))
+
+    fit = str(raw.get("fit") or "cover").strip().lower()
+    if fit != "cover":
+        fit = "cover"
+    overlay_color = str(raw.get("overlay_color") or "").strip()
+    if overlay_color and not _is_hex_color(overlay_color):
+        errors.append(f"overlay_color 不是有效颜色，已忽略：{overlay_color}")
+        overlay_color = ""
+    return {
+        "image": str(image_path),
+        "fit": fit,
+        "overlay_color": _normalize_hex(overlay_color) if overlay_color else "",
+        "overlay_opacity": _clamp01(raw.get("overlay_opacity"), 0.35),
+        "surface_alpha": _clamp01(raw.get("surface_alpha"), 0.0),
+        "panel_alpha": _clamp01(raw.get("panel_alpha"), 0.55),
+        "field_alpha": _clamp01(raw.get("field_alpha"), 1.0),
+        "display_alpha": _clamp01(raw.get("display_alpha"), 1.0),
+        "card_alpha": _clamp01(raw.get("card_alpha"), 0.60),
+    }
+
+
+def _hex_to_rgba(hex_color: str, alpha: float) -> str:
+    value = str(hex_color or "").strip().lstrip("#")
+    if len(value) == 3:
+        value = "".join(ch * 2 for ch in value)
+    if len(value) != 6:
+        return hex_color
+    try:
+        r = int(value[0:2], 16)
+        g = int(value[2:4], 16)
+        b = int(value[4:6], 16)
+    except ValueError:
+        return hex_color
+    a = max(0.0, min(1.0, float(alpha)))
+    return f"rgba({r}, {g}, {b}, {a:.3f})"
+
+
+def background_is_active(theme: LoadedTheme | None) -> bool:
+    background = getattr(theme, "background", None)
+    return bool(isinstance(background, dict) and background.get("image"))
+
+
+def apply_background_transparency(colors: dict[str, str], background: dict[str, Any] | None) -> dict[str, str]:
+    """壁纸激活时把指定背景 token 转为 rgba，让壁纸透出；否则原样返回。"""
+    if not isinstance(background, dict) or not background.get("image"):
+        return colors
+    surface_alpha = float(background.get("surface_alpha", 0.0))
+    panel_alpha = float(background.get("panel_alpha", 0.55))
+    field_alpha = float(background.get("field_alpha", 1.0))
+    display_alpha = float(background.get("display_alpha", 1.0))
+    result = dict(colors)
+
+    def apply_alpha(tokens: tuple[str, ...], alpha: float) -> None:
+        for token in tokens:
+            if token in result:
+                result[token] = _hex_to_rgba(result[token], alpha)
+
+    apply_alpha(WALLPAPER_SURFACE_TOKENS, surface_alpha)
+    apply_alpha(WALLPAPER_PANEL_TOKENS, panel_alpha)
+    if field_alpha < 1.0:
+        apply_alpha(WALLPAPER_FIELD_TOKENS, field_alpha)
+    if display_alpha < 1.0:
+        apply_alpha(WALLPAPER_DISPLAY_TOKENS, display_alpha)
+    return result
 
 
 def _read_theme_display_info(path: Path) -> tuple[str, str, str]:

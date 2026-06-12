@@ -81,7 +81,7 @@ def setup_settings_page(window):
 
     group_theme, theme_layout = self.create_card("界面主题", "KoiSharePanel")
     _apply_settings_card_layout(theme_layout)
-    theme_hint = QLabel("可从 themes 文件夹读取 JSON 主题，也可以直接加载外部主题文件。主题缺少的颜色会自动沿用默认深色。")
+    theme_hint = QLabel("可从 themes 文件夹读取 JSON / 文件夹 / .optheme 主题包，也可以直接加载外部主题文件。主题包可携带壁纸和字体。主题缺少的颜色会自动沿用默认深色。")
     theme_hint.setObjectName("ToolHintLabel")
     theme_hint.setWordWrap(True)
     theme_layout.addWidget(theme_hint)
@@ -213,7 +213,7 @@ def open_theme_folder(self):
 
 
 def choose_theme_file(self):
-    path, _ = QFileDialog.getOpenFileName(self, "加载主题文件", str(ensure_user_theme_dir()), "主题 JSON (*.json);;所有文件 (*.*)")
+    path, _ = QFileDialog.getOpenFileName(self, "加载主题文件", str(ensure_user_theme_dir()), "主题包 (*.json *.optheme);;主题 JSON (*.json);;主题包 (*.optheme);;所有文件 (*.*)")
     if not path:
         return
     loaded = self.apply_theme_reference(path)

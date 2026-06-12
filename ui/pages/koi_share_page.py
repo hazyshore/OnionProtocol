@@ -79,7 +79,7 @@ from ui.pages.koi_share_organize_utils import (
     resolve_organize_destination as _resolve_organize_destination,
 )
 from ui.queue_widgets import DropListWidget
-from ui.themes import theme_color, theme_font, theme_shape
+from ui.themes import apply_background_transparency, background_is_active, theme_color, theme_font, theme_shape
 from app.icon_resources import icon_file_path
 
 try:
@@ -362,10 +362,18 @@ class ShareCardQueueWidget(DropListWidget):
 
     def apply_theme_styles(self):
         theme = getattr(self.window(), "current_theme", None)
+        qss_colors = (
+            apply_background_transparency(theme.colors, theme.background)
+            if background_is_active(theme) else theme
+        )
+
+        def qss_color(token: str) -> str:
+            return theme_color(qss_colors, token)
+
         radius = theme_shape(theme, "radius_md")
         self.setStyleSheet(f"""
             QListWidget#TaskQueue {{
-                background-color: {theme_color(theme, "queue_bg_deep")};
+                background-color: {qss_color("queue_bg_deep")};
                 border: 1px solid {theme_color(theme, "queue_border_deep")};
                 border-radius: {radius}px;
                 padding: 8px;
@@ -384,7 +392,7 @@ class ShareCardQueueWidget(DropListWidget):
                 border-radius: {radius}px;
             }}
             QLabel#ShareCardPreviewThumb {{
-                background-color: {theme_color(theme, "tab_pane_bg")};
+                background-color: {qss_color("tab_pane_bg")};
                 color: {theme_color(theme, "accent")};
                 font-weight: 800;
                 border-radius: {radius}px;

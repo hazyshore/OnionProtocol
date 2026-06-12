@@ -1,7 +1,11 @@
+from dataclasses import replace as _dataclass_replace
+
 from ui.themes import (
     DEFAULT_THEME_COLORS,
     LoadedTheme,
+    apply_background_transparency,
     apply_theme_to_stylesheet,
+    background_is_active,
     default_theme,
     theme_color,
     theme_font,
@@ -3449,6 +3453,12 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
 
 def get_stylesheet(theme: LoadedTheme | dict[str, str] | None = None, ui_scale: float = 1.0):
     active_theme = theme or default_theme()
+    # 壁纸激活时把容器/面板背景转为半透明 rgba，让壁纸透出；不影响无壁纸主题。
+    if isinstance(active_theme, LoadedTheme) and background_is_active(active_theme):
+        active_theme = _dataclass_replace(
+            active_theme,
+            colors=apply_background_transparency(active_theme.colors, active_theme.background),
+        )
     themed = apply_theme_to_stylesheet(_base_dark_stylesheet(), active_theme)
     themed = f"{themed}\n{_theme_override_stylesheet(active_theme)}"
     return _scale_dark_stylesheet(themed, ui_scale)
