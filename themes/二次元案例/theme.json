@@ -314,7 +314,7 @@
   },
   "components": {
     "card": {
-      "style": "soft_glass",
+      "style": "liquid_glass",
       "normal": {
         "bg": "{palette.glass}",
         "queue_bg": "{palette.glass}",
@@ -329,6 +329,19 @@
         "radius": 12,
         "border_width": 1,
         "cut_corner_size": 0
+      },
+      "glass": {
+        "enabled": true,
+        "tint_color": "{palette.glass}",
+        "hover_tint_color": "{palette.blue_soft}",
+        "highlight_color": "#ffffff",
+        "shadow_color": "{palette.glow_blue}",
+        "rim_color": "#ffffff",
+        "alpha": 0.34,
+        "highlight_alpha": 0.42,
+        "shadow_alpha": 0.10,
+        "rim_alpha": 0.46,
+        "hover_boost": 0.08
       }
     },
     "button": {

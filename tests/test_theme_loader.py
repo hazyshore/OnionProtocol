@@ -140,6 +140,25 @@ class ThemeLoaderTests(unittest.TestCase):
                         },
                     },
                     "components": {
+                        "card": {
+                            "style": "liquid_glass",
+                            "normal": {
+                                "bg": "{semantic.panel_bg}",
+                                "border": "{palette.border}",
+                            },
+                            "glass": {
+                                "enabled": True,
+                                "tint_color": "{semantic.panel_bg}",
+                                "highlight_color": "#ffffff",
+                                "shadow_color": "{palette.accent}",
+                                "rim_color": "{palette.border}",
+                                "alpha": 0.4,
+                                "highlight_alpha": 2,
+                                "shadow_alpha": -1,
+                                "rim_alpha": 0.55,
+                                "hover_boost": 0.08,
+                            },
+                        },
                         "button": {
                             "style": "cyberpunk_hard_edge",
                             "normal": {
@@ -186,6 +205,11 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertEqual(theme.colors["button_pressed_text"], "#ffffff")
         self.assertEqual(theme.shape["radius_md"], 0)
         self.assertEqual(theme.shape["border_width"], 2)
+        self.assertEqual(theme.components["card"]["style"], "liquid_glass")
+        self.assertEqual(theme.components["card"]["glass"]["tint_color"], "#101820")
+        self.assertEqual(theme.components["card"]["glass"]["shadow_color"], "#44aaff")
+        self.assertEqual(theme.components["card"]["glass"]["highlight_alpha"], 1.0)
+        self.assertEqual(theme.components["card"]["glass"]["shadow_alpha"], 0.0)
         self.assertEqual(theme.components["button"]["background"], "{semantic.panel_bg}")
         self.assertEqual(theme.components["button"]["hover_text"], "{semantic.accent}")
         self.assertEqual(theme_effect_color(theme, "page_title_glow"), "#44aaff")
@@ -817,6 +841,7 @@ class ThemePackageTests(unittest.TestCase):
         colors = {
             "panel_bg": "#112233",
             "app_bg": "#445566",
+            "page_bg": "#111111",
             "field_bg": "#abcdef",
             "queue_bg": "#010203",
             "titlebar_bg": "#778899",
@@ -833,6 +858,7 @@ class ThemePackageTests(unittest.TestCase):
         converted = apply_background_transparency(colors, active)
         self.assertTrue(converted["panel_bg"].startswith("rgba("))
         self.assertTrue(converted["app_bg"].startswith("rgba("))
+        self.assertEqual(converted["page_bg"], "rgba(17, 17, 17, 0.000)")
         self.assertEqual(converted["field_bg"], "rgba(171, 205, 239, 0.600)")
         self.assertEqual(converted["queue_bg"], "rgba(1, 2, 3, 0.400)")
         # titlebar 不在透明列表，保持不变。

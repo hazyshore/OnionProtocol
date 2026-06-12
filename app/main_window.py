@@ -1763,6 +1763,13 @@ class AutoUnpackerApp(QMainWindow):
         theme = getattr(self, "current_theme", None)
         cut_size = theme_shape(theme, "panel_cut_corner_size")
         cut_enabled = cut_size > 0
+        card_component = getattr(theme, "components", {}).get("card", {}) if hasattr(theme, "components") else {}
+        if not isinstance(card_component, dict):
+            card_component = {}
+        card_style = str(card_component.get("style") or "").strip().lower()
+        glass_config = card_component.get("glass")
+        if card_style != "liquid_glass" and not (isinstance(glass_config, dict) and glass_config.get("enabled")):
+            glass_config = None
         card_alpha = None
         if background_is_active(theme):
             background = getattr(theme, "background", None)
@@ -1781,6 +1788,9 @@ class AutoUnpackerApp(QMainWindow):
                 hover_border=theme_color(theme, "panel_border_hover"),
                 cut_size=cut_size,
                 bg_alpha=card_alpha,
+                radius=theme_shape(theme, "radius_md"),
+                border_width=theme_shape(theme, "border_width"),
+                glass=glass_config,
             )
 
     def apply_field_cut_corner_theme(self):

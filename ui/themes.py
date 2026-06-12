@@ -20,8 +20,9 @@ CURRENT_THEME_SCHEMA_VERSION = 2
 # 字体文件声明键：单独收集到 LoadedTheme.font_files，绝不进 fonts 字号字典。
 FONT_FILE_KEYS = ("family_file", "mono_family_file")
 
-# 壁纸激活时要转半透明的背景 token。
-WALLPAPER_SURFACE_TOKENS = ("app_bg", "body_bg", "page_bg")
+# 壁纸激活时要转半透明的背景 token；页面容器背景固定透明，避免卡片之间再盖一层底色。
+WALLPAPER_SURFACE_TOKENS = ("app_bg", "body_bg")
+WALLPAPER_PAGE_TOKENS = ("page_bg",)
 WALLPAPER_PANEL_TOKENS = ("sidebar_bg", "panel_bg", "queue_panel_bg")
 WALLPAPER_FIELD_TOKENS = (
     "field_bg",
@@ -774,6 +775,7 @@ COMPONENT_STATE_FIELD_ALIASES: dict[str, dict[str, dict[str, str]]] = {
 
 
 COMPONENT_NESTED_GROUPS = {"normal", "hover", "pressed", "disabled", "focus", "selected", "selected_hover", "close_hover", "close_pressed", "shape"}
+COMPONENT_PASSTHROUGH_GROUPS = {"card": {"glass"}}
 
 
 SOURCE_RADIUS_TOKENS: dict[str, str] = {
@@ -1447,6 +1449,7 @@ def apply_background_transparency(colors: dict[str, str], background: dict[str, 
                 result[token] = _hex_to_rgba(result[token], alpha)
 
     apply_alpha(WALLPAPER_SURFACE_TOKENS, surface_alpha)
+    apply_alpha(WALLPAPER_PAGE_TOKENS, 0.0)
     apply_alpha(WALLPAPER_PANEL_TOKENS, panel_alpha)
     if field_alpha < 1.0:
         apply_alpha(WALLPAPER_FIELD_TOKENS, field_alpha)
@@ -1624,13 +1627,20 @@ def _apply_theme_components(
         shape_tokens = COMPONENT_SHAPE_TOKENS.get(component, {})
         extra_fields = COMPONENT_EXTRA_FIELDS.get(component, set())
         extra_color_fields = COMPONENT_EXTRA_COLOR_FIELDS.get(component, set())
-        known_keys = set(color_tokens) | set(shape_tokens) | extra_fields | {"style"}
+        known_keys = set(color_tokens) | set(shape_tokens) | extra_fields | {"style"} | COMPONENT_PASSTHROUGH_GROUPS.get(component, set())
         for key, value in config.items():
             field = str(key or "").strip()
             if field not in known_keys:
                 errors.append(f"未知组件字段：components.{component}.{field}")
                 continue
             if field == "style":
+                continue
+            if field == "glass":
+                normalized = _normalize_component_glass(value, colors, errors, color_refs)
+                if normalized is None:
+                    config.pop(field, None)
+                else:
+                    config[field] = normalized
                 continue
             if field in extra_fields:
                 if field in extra_color_fields:
@@ -1666,6 +1676,56 @@ def _apply_theme_components(
                         errors.append(f"components.{component}.{field} 超出允许范围 0-6：{parsed}")
                         continue
                 shape[token] = parsed
+
+
+def _normalize_component_glass(
+    value: Any,
+    colors: dict[str, str],
+    errors: list[str],
+    color_refs: dict[str, dict[str, str]] | None = None,
+) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        errors.append("components.card.glass 必须是对象。")
+        return None
+    result: dict[str, Any] = {}
+    color_fields = {
+        "tint_color",
+        "highlight_color",
+        "shadow_color",
+        "rim_color",
+        "hover_tint_color",
+    }
+    float_fields = {
+        "alpha",
+        "highlight_alpha",
+        "shadow_alpha",
+        "rim_alpha",
+        "hover_boost",
+    }
+    bool_fields = {"enabled"}
+    allowed = color_fields | float_fields | bool_fields
+    for key, raw in value.items():
+        field = str(key or "").strip()
+        if field not in allowed:
+            errors.append(f"未知组件玻璃字段：components.card.glass.{field}")
+            continue
+        if field in color_fields:
+            color = _resolve_theme_color(raw, colors, color_refs)
+            if color is None:
+                errors.append(f"components.card.glass.{field} 的颜色值无效：{raw}")
+                continue
+            result[field] = color
+            continue
+        if field in bool_fields:
+            result[field] = bool(raw)
+            continue
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            errors.append(f"components.card.glass.{field} 必须是 0-1 数值：{raw}")
+            continue
+        result[field] = max(0.0, min(1.0, number))
+    return result
 
 
 def _default_effects_for_colors(colors: dict[str, str]) -> dict[str, dict[str, str | int | bool]]:

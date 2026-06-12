@@ -19,6 +19,7 @@
 - `death_stranding.json`
 - `green_dark.json`
 - `green_light.json`
+- `liquid_glass_aurora.json`：冰蓝极光液态玻璃主题
 - `nier_automata.json`
 - `persona5.json`
 - `pink_dark.json`
@@ -430,6 +431,58 @@ schema 2 支持引用已有颜色：
 - `radius`：圆角。
 - `border_width`：边框宽度。
 
+#### 液态玻璃卡片
+
+主题级“假液态玻璃”不做真实背景模糊，而是用半透明底色、斜向高光、边缘亮线和柔和阴影模拟玻璃质感。写法如下：
+
+```json
+"card": {
+  "style": "liquid_glass",
+  "normal": {
+    "bg": "{palette.glass}",
+    "queue_bg": "{palette.glass}",
+    "border": "{palette.border}"
+  },
+  "hover": {
+    "border": "{palette.blue}"
+  },
+  "shape": {
+    "radius": 12,
+    "border_width": 1,
+    "cut_corner_size": 0
+  },
+  "glass": {
+    "enabled": true,
+    "tint_color": "{palette.glass}",
+    "hover_tint_color": "{palette.blue_soft}",
+    "highlight_color": "#ffffff",
+    "shadow_color": "{palette.glow_blue}",
+    "rim_color": "#ffffff",
+    "alpha": 0.34,
+    "highlight_alpha": 0.42,
+    "shadow_alpha": 0.10,
+    "rim_alpha": 0.46,
+    "hover_boost": 0.08
+  }
+}
+```
+
+`glass` 字段说明：
+
+- `enabled`：是否启用卡片自绘玻璃效果。
+- `tint_color`：玻璃主体底色。
+- `hover_tint_color`：hover 时叠加的轻微亮色。
+- `highlight_color`：左上区域高光颜色。
+- `shadow_color`：右下柔和阴影/染色。
+- `rim_color`：边缘亮线颜色。
+- `alpha`：玻璃主体不透明度。
+- `highlight_alpha`：高光强度。
+- `shadow_alpha`：阴影/染色强度。
+- `rim_alpha`：边缘亮线强度。
+- `hover_boost`：hover 时额外提亮强度。
+
+如果想做干净的雾面玻璃，而不是发光/折射玻璃，可以把 `highlight_alpha`、`shadow_alpha`、`rim_alpha` 和 `hover_boost` 都设为 `0`，只保留 `alpha`。
+
 ### 普通按钮 `components.button`
 
 普通按钮包括界面里的大多数普通 `QPushButton`。
@@ -721,7 +774,7 @@ schema 2 支持更清晰的状态组写法。比如普通按钮可以这样写�
   "fit": "cover",
   "overlay_color": "#05070d",
   "overlay_opacity": 0.35,
-  "surface_alpha": 0.0,
+  "surface_alpha": 0.10,
   "panel_alpha": 0.55,
   "field_alpha": 0.82,
   "display_alpha": 0.72,
@@ -735,7 +788,8 @@ schema 2 支持更清晰的状态组写法。比如普通按钮可以这样写�
 - `fit`：缩放方式，目前固定 `cover`（铺满裁切，按比例放大后居中裁切，不变形）。
 - `overlay_color`：壁纸上的蒙版颜色，留空时默认用 `app_bg`。
 - `overlay_opacity`：蒙版不透明度（0–1）。值越大壁纸越暗，文字越清楚。
-- `surface_alpha`：最外层容器背景（整窗/正文/页面）的不透明度。`0` 表示完全透出壁纸。
+- `surface_alpha`：最外层窗口与正文容器背景的不透明度。`0` 表示完全透出壁纸。
+- 页面容器背景（`page_bg`，也就是卡片之间那层底色）在壁纸激活时会固定为透明，不需要每个主题单独处理。
 - `panel_alpha`：卡片、侧边栏、队列面板背景的不透明度。如 `0.55` 是半透明毛玻璃感。
 - `field_alpha`：输入框、路径框、下拉框、搜索框这类可输入区域的不透明度。不写时默认为 `1.0`，保持不透明。
 - `display_alpha`：日志、报告、队列、表格、信息面板这类大面积显示区域的不透明度。不写时默认为 `1.0`，保持不透明。

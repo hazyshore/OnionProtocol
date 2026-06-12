@@ -70,19 +70,24 @@ class WallpaperLayer(QWidget):
                 path = QPainterPath()
                 path.addRoundedRect(QRectF(rect), radius, radius)
                 painter.setClipPath(path)
-            # cover：按比例放大铺满后居中裁切。
-            scaled = self._pixmap.scaled(
-                rect.size(),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            x = (scaled.width() - rect.width()) // 2
-            y = (scaled.height() - rect.height()) // 2
-            source = QRect(x, y, rect.width(), rect.height())
-            painter.drawPixmap(rect, scaled, source)
-            if self._overlay_opacity > 0.0:
-                overlay = QColor(self._overlay_color)
-                overlay.setAlphaF(self._overlay_opacity)
-                painter.fillRect(rect, overlay)
+            self._draw_wallpaper(painter, rect)
         finally:
             painter.end()
+
+    def _draw_wallpaper(self, painter: QPainter, rect: QRect) -> None:
+        if self._pixmap is None or self._pixmap.isNull():
+            return
+        # cover：按比例放大铺满后居中裁切。
+        scaled = self._pixmap.scaled(
+            rect.size(),
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        x = (scaled.width() - rect.width()) // 2
+        y = (scaled.height() - rect.height()) // 2
+        source = QRect(x, y, rect.width(), rect.height())
+        painter.drawPixmap(rect, scaled, source)
+        if self._overlay_opacity > 0.0:
+            overlay = QColor(self._overlay_color)
+            overlay.setAlphaF(self._overlay_opacity)
+            painter.fillRect(rect, overlay)
