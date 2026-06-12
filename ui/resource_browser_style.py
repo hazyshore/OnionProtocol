@@ -1,12 +1,30 @@
 from __future__ import annotations
 
-from ui.themes import default_theme, theme_color, theme_font, theme_shape
+from dataclasses import replace
+
+from ui.themes import (
+    LoadedTheme,
+    apply_background_transparency,
+    background_is_active,
+    default_theme,
+    theme_color,
+    theme_font,
+    theme_shape,
+)
 
 
 class ResourceBrowserStyleMixin:
     def _theme(self):
         owner = getattr(self, "owner_window", None)
         return getattr(owner, "current_theme", None) or default_theme()
+
+    def _theme_for_resource_browser_styles(self, theme):
+        if isinstance(theme, LoadedTheme) and background_is_active(theme):
+            return replace(
+                theme,
+                colors=apply_background_transparency(theme.colors, theme.background),
+            )
+        return theme
 
     def _apply_tree_theme_properties(self, theme) -> None:
         tree = getattr(self, "category_tree", None)
@@ -76,6 +94,7 @@ class ResourceBrowserStyleMixin:
         return theme_color(theme, "panel_bg")
 
     def _theme_override_stylesheet(self, theme, browser_bg: str) -> str:
+        theme = self._theme_for_resource_browser_styles(theme)
         page_bg = browser_bg if self._embedded else theme_color(theme, "app_bg")
         return f"""
             QWidget#ResourceBrowserRoot {{
@@ -364,7 +383,7 @@ class ResourceBrowserStyleMixin:
         """
 
     def _apply_style(self) -> None:
-        theme = self._theme()
+        theme = self._theme_for_resource_browser_styles(self._theme())
         root_border = "none" if self._embedded else "1px solid #292c36"
         root_radius = "0px" if self._embedded else "12px"
         root_bottom_right_radius = "16px" if self._embedded else root_radius

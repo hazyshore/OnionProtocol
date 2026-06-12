@@ -864,6 +864,19 @@ class ThemePackageTests(unittest.TestCase):
         # titlebar 不在透明列表，保持不变。
         self.assertEqual(converted["titlebar_bg"], "#778899")
 
+    def test_resource_browser_uses_background_transparency_colors(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(root / "themes" / "liquid_glass_aurora.json", root)
+        stylesheet = _ResourceBrowserStyleProbe()._theme_override_stylesheet(theme, "transparent")
+        detail_rule_index = stylesheet.find(
+            "QLineEdit#ResourceBrowserSearch,\n"
+            "            QLineEdit#ResourceBrowserDetailTitle,"
+        )
+        self.assertNotEqual(detail_rule_index, -1)
+        detail_rule = stylesheet[detail_rule_index:stylesheet.find("}", detail_rule_index)]
+        self.assertIn("background-color: rgba(223, 246, 255, 0.520);", detail_rule)
+        self.assertIn("border: 1px solid #70c9ee;", detail_rule)
+
     def test_font_file_keys_not_unknown_token_and_collected(self):
         with tempfile.TemporaryDirectory() as tmp:
             pkg = Path(tmp) / "themes" / "fontpkg"
