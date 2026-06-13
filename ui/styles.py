@@ -957,6 +957,29 @@ def _base_dark_stylesheet():
                 font-weight: 900;
                 padding-bottom: 1px;
             }
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QLabel#CheckinSiteTitle {
+                color: #ffffff;
+                font-size: 24px;
+                font-weight: 500;
+                padding: 0px;
+            }
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QLabel#CheckinLastRunLabel {
+                color: #8f98b3;
+                font-size: 12px;
+                font-weight: 700;
+                padding: 0px;
+            }
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck {
+                color: #d7ddff;
+                font-size: 12px;
+                font-weight: 700;
+                spacing: 10px;
+            }
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator {
+                width: 18px;
+                height: 18px;
+                border-radius: 5px;
+            }
             QGroupBox#KoiSharePanel QLabel#QueueCountBadge,
             QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge {
                 color: #ffffff;
@@ -966,6 +989,15 @@ def _base_dark_stylesheet():
                 padding: 3px 10px;
                 font-size: 11px;
                 font-weight: 800;
+            }
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QLabel#QueueCountBadge {
+                color: #B4D2FF;
+                background-color: #303448;
+                border: 2px solid #3b4260;
+                border-radius: 6px;
+                padding: 4px 16px;
+                font-size: 11px;
+                font-weight: 900;
             }
             QGroupBox#KoiSharePanel QLabel#QueueCountBadge[checkinState="running"] {
                 border-color: #89b4fa;
@@ -1007,8 +1039,8 @@ def _base_dark_stylesheet():
             QGroupBox#KoiSharePanel QLabel#CheckinFeatureSummary {
                 color: #f8f8f2;
                 font-size: 13px;
-                font-weight: 800;
-                padding-top: 2px;
+                font-weight: 900;
+                padding-top: 1px;
             }
             QGroupBox#KoiSharePanel QLabel#CheckinFeatureSummary[waterEnabled="true"] {
                 color: #b8f5c7;
@@ -2698,6 +2730,29 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 background-color: {theme_color(theme, "queue_panel_bg")};
                 border-color: {theme_color(theme, "panel_border")};
             }}
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QLabel#CheckinSiteTitle {{
+                color: {theme_color(theme, "text_strong")};
+                font-size: 24px;
+                font-weight: 500;
+                padding: 0px;
+            }}
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QLabel#CheckinLastRunLabel {{
+                color: {theme_color(theme, "text_muted")};
+                font-size: 12px;
+                font-weight: 700;
+                padding: 0px;
+            }}
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck {{
+                color: {theme_color(theme, "text")};
+                font-size: 12px;
+                font-weight: 700;
+                spacing: 10px;
+            }}
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator {{
+                width: 18px;
+                height: 18px;
+                border-radius: 5px;
+            }}
             QGroupBox#KoiSharePanel QLabel#QueueCountBadge,
             QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge {{
                 color: {theme_color(theme, "queue_badge_text")};
@@ -2712,6 +2767,8 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 color: {theme_color(theme, "checkin_status_text")};
                 background-color: {theme_color(theme, "checkin_status_bg")};
                 border-color: {theme_color(theme, "checkin_status_border")};
+                padding: 4px 16px;
+                font-size: 11px;
             }}
             QGroupBox#KoiSharePanel QLabel#QueueCountBadge[checkinState="running"] {{
                 border-color: {theme_color(theme, "checkin_status_running_border")};
@@ -2753,8 +2810,8 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QGroupBox#KoiSharePanel QLabel#CheckinFeatureSummary {{
                 color: {theme_color(theme, "checkin_feature_text")};
                 font-size: 13px;
-                font-weight: 800;
-                padding-top: 2px;
+                font-weight: 900;
+                padding-top: 1px;
             }}
             QGroupBox#KoiSharePanel QLabel#CheckinFeatureSummary[waterEnabled="true"] {{
                 color: {theme_color(theme, "checkin_feature_enabled_text")};
@@ -3394,6 +3451,23 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QCheckBox#MissingModPersonCheck::indicator:disabled {{
                 background-color: {theme_color(theme, "field_disabled_bg")};
                 border-color: {theme_color(theme, "panel_border")};
+            }}
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck {{
+                min-height: 24px;
+                max-height: 24px;
+            }}
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator,
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator:hover,
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator:checked,
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator:checked:hover,
+            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator:disabled {{
+                width: 18px;
+                height: 18px;
+                min-width: 18px;
+                max-width: 18px;
+                min-height: 18px;
+                max-height: 18px;
+                border-radius: 5px;
             }}
             QPushButton,
             QMessageBox QPushButton,

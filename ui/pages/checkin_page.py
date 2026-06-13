@@ -34,6 +34,18 @@ ZOD_MOOD_OPTIONS = (
     ("奋斗", "fd"),
 )
 
+CHECKIN_RUN_CHECKBOX_STYLE = """
+QCheckBox::indicator {
+    width: 18px;
+    height: 18px;
+    min-width: 18px;
+    max-width: 18px;
+    min-height: 18px;
+    max-height: 18px;
+    border-radius: 5px;
+}
+"""
+
 
 def _now_text() -> str:
     return datetime.now().strftime("%H:%M:%S")
@@ -176,6 +188,8 @@ def setup_checkin_page(window):
     status_row.setSpacing(8)
     group_zod, zod_layout = self.create_card("", "KoiSharePanel")
     group_mguawu, mguawu_layout = self.create_card("", "KoiSharePanel")
+    group_zod.setMinimumHeight(150)
+    group_mguawu.setMinimumHeight(150)
     _apply_checkin_card_layout(zod_layout)
     _apply_checkin_card_layout(mguawu_layout)
     _build_status_card(self, zod_layout, "zod", "ZODGame", "每日签到")
@@ -249,7 +263,7 @@ def setup_checkin_page(window):
 
 
 def _apply_checkin_card_layout(card_layout):
-    card_layout.setContentsMargins(18, 14, 18, 14)
+    card_layout.setContentsMargins(20, 14, 20, 14)
     card_layout.setSpacing(7)
 
 
@@ -258,14 +272,15 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
     title_row.setContentsMargins(0, 0, 0, 0)
     title_row.setSpacing(8)
     title_label = QLabel(title)
-    title_label.setObjectName("CardTitle")
+    title_label.setObjectName("CheckinSiteTitle")
     status = QLabel("待命")
     status.setObjectName("QueueCountBadge")
     status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    status.setMinimumWidth(64)
-    title_row.addWidget(title_label)
+    status.setMinimumWidth(76)
+    status.setMinimumHeight(28)
+    title_row.addWidget(title_label, 1)
     title_row.addStretch(1)
-    title_row.addWidget(status)
+    title_row.addWidget(status, 0, Qt.AlignmentFlag.AlignTop)
     layout.addLayout(title_row)
 
     summary = QLabel(feature_text)
@@ -275,34 +290,28 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
     if site == "mguawu":
         setattr(self, "checkin_mguawu_feature_summary", summary)
 
-    last = QLabel("上次：-")
-    last.setObjectName("ToolHintLabel")
-    layout.addWidget(last)
-
     condition_row = QHBoxLayout()
-    condition_row.setContentsMargins(0, 6, 0, 0)
-    condition_row.setSpacing(10)
+    condition_row.setContentsMargins(0, 4, 0, 0)
+    condition_row.setSpacing(12)
     enabled = QCheckBox("参与运行")
+    enabled.setObjectName("CheckinRunCheck")
     enabled.setChecked(True)
-    cookie_state = QLabel("Cookie 未保存")
-    cookie_state.setObjectName("CheckinCookieState")
-    cookie_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    cookie_state.setMinimumWidth(82)
+    enabled.setFixedHeight(24)
+    enabled.setStyleSheet(CHECKIN_RUN_CHECKBOX_STYLE)
     condition_row.addWidget(enabled)
-    condition_row.addWidget(cookie_state)
     condition_row.addStretch(1)
     layout.addLayout(condition_row)
 
-    ready_hint = QLabel("先保存 Cookie 后运行")
-    ready_hint.setObjectName("CheckinReadyHint")
-    ready_hint.setProperty("ready", False)
-    layout.addWidget(ready_hint)
+    layout.addStretch(1)
+
+    last = QLabel("上次：-")
+    last.setObjectName("CheckinLastRunLabel")
+    last.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    layout.addWidget(last)
 
     setattr(self, f"checkin_{site}_enabled", enabled)
-    setattr(self, f"checkin_{site}_cookie_state", cookie_state)
     setattr(self, f"checkin_{site}_status", status)
     setattr(self, f"checkin_{site}_last_run", last)
-    setattr(self, f"checkin_{site}_ready_hint", ready_hint)
 
 
 def _scroll_page(page: QWidget) -> QScrollArea:

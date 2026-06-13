@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, QThread, Qt, Slot
 from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from core.koi_tools import analyze_card_mod_dependencies, detect_card
@@ -52,7 +52,7 @@ def _infer_card_gender(self, path: str | Path, game: str = "", item=None) -> str
             return gender
     except Exception:
         pass
-    return "unknown"
+    return "female"
 
 
 def _target_dir_for_game_import(self, path: str | Path):
@@ -90,18 +90,7 @@ def _dependency_check_for_import(self, path: str | Path, game: str):
         return None, str(exc)
 
 
-def import_selected_cards_to_game(self):
-    folder = _manage_folder_text(self)
-    if folder and _is_configured_game_folder(self, folder):
-        update_manage_organize_button_state(self)
-        QMessageBox.information(self, "\u63d0\u793a", "\u5f53\u524d\u9009\u62e9\u7684\u662f\u5df2\u914d\u7f6e\u7684\u6e38\u620f\u76ee\u5f55\u6216\u5176\u5b50\u76ee\u5f55\uff0c\u4e0d\u9700\u8981\u518d\u5bfc\u5165\u5230\u6e38\u620f\u3002")
-        return
-
-    paths = _manage_action_target_paths(self)
-    if not paths:
-        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u5bfc\u5165\u6e38\u620f\u7684\u5361\u7247\u3002")
-        return
-
+def _build_game_import_plan(self, paths: list[str]) -> tuple[list[tuple[Path, Path, str, str]], list[str], list[str], list[str]]:
     progress = QProgressDialog("\u6b63\u5728\u68c0\u67e5\u5bfc\u5165\u9879\u76ee...", "\u53d6\u6d88", 0, len(paths), self)
     progress.setWindowTitle("\u5bfc\u5165\u5230\u6e38\u620f")
     progress.setWindowModality(Qt.WindowModality.WindowModal)
@@ -113,7 +102,6 @@ def import_selected_cards_to_game(self):
     progress.show()
 
     plan: list[tuple[Path, Path, str, str]] = []
-    skipped_missing: list[str] = []
     skipped_unsupported: list[str] = []
     skipped_target: list[str] = []
     skipped_error: list[str] = []
@@ -140,37 +128,61 @@ def import_selected_cards_to_game(self):
             else:
                 skipped_target.append(f"{path.name}\uff1a{reason}")
             continue
-        dep_report, error = _dependency_check_for_import(self, path, game)
-        if error:
-            skipped_error.append(f"{path.name}\uff1a\u4f9d\u8d56\u68c0\u67e5\u5931\u8d25\uff1a{error}")
-            continue
-        if dep_report is not None and len(getattr(dep_report, "missing", []) or []) > 0:
-            skipped_missing.append(f"{path.name}\uff1a\u7f3a\u5931 {len(dep_report.missing)} \u4e2a Mod")
-            _sync_item_dependency_report(self, dep_report, path)
-            update_row_dependency_counts_by_path(self, path, dep_report)
-            continue
-        if dep_report is not None:
-            _sync_item_dependency_report(self, dep_report, path)
-            update_row_dependency_counts_by_path(self, path, dep_report)
         plan.append((path, target_dir, file_type, game))
 
     progress.setValue(len(paths))
     progress.close()
+    return plan, skipped_target, skipped_unsupported, skipped_error
 
+
+def _show_no_importable_cards_message(
+    self,
+    *,
+    skipped_missing: list[str] | None = None,
+    skipped_target: list[str] | None = None,
+    skipped_unsupported: list[str] | None = None,
+    skipped_error: list[str] | None = None,
+) -> None:
+    skipped_missing = list(skipped_missing or [])
+    skipped_target = list(skipped_target or [])
+    skipped_unsupported = list(skipped_unsupported or [])
+    skipped_error = list(skipped_error or [])
+    message = ["\u6ca1\u6709\u53ef\u5bfc\u5165\u7684\u5361\u7247\u3002", ""]
+    if skipped_missing:
+        message.append(f"Mod \u7f3a\u5931\u8df3\u8fc7\uff1a{len(skipped_missing)}")
+        message.extend(f"- {line}" for line in skipped_missing[:8])
+    if skipped_target:
+        message.append(f"\u76ee\u6807\u76ee\u5f55\u4e0d\u53ef\u7528\uff1a{len(skipped_target)}")
+        message.extend(f"- {line}" for line in skipped_target[:8])
+    if skipped_unsupported:
+        message.append(f"\u4e0d\u652f\u6301\u7c7b\u578b\uff1a{len(skipped_unsupported)}")
+    if skipped_error:
+        message.append(f"\u5f02\u5e38\uff1a{len(skipped_error)}")
+        message.extend(f"- {line}" for line in skipped_error[:8])
+    QMessageBox.information(self, "\u5bfc\u5165\u5230\u6e38\u620f", "\n".join(message))
+
+
+def _confirm_and_copy_game_import_plan(
+    self,
+    plan: list[tuple[Path, Path, str, str]],
+    *,
+    skipped_missing: list[str] | None = None,
+    skipped_target: list[str] | None = None,
+    skipped_unsupported: list[str] | None = None,
+    skipped_error: list[str] | None = None,
+) -> None:
+    skipped_missing = list(skipped_missing or [])
+    skipped_target = list(skipped_target or [])
+    skipped_unsupported = list(skipped_unsupported or [])
+    skipped_error = list(skipped_error or [])
     if not plan:
-        message = ["\u6ca1\u6709\u53ef\u5bfc\u5165\u7684\u5361\u7247\u3002", ""]
-        if skipped_missing:
-            message.append(f"Mod \u7f3a\u5931\u8df3\u8fc7\uff1a{len(skipped_missing)}")
-            message.extend(f"- {line}" for line in skipped_missing[:8])
-        if skipped_target:
-            message.append(f"\u76ee\u6807\u76ee\u5f55\u4e0d\u53ef\u7528\uff1a{len(skipped_target)}")
-            message.extend(f"- {line}" for line in skipped_target[:8])
-        if skipped_unsupported:
-            message.append(f"\u4e0d\u652f\u6301\u7c7b\u578b\uff1a{len(skipped_unsupported)}")
-        if skipped_error:
-            message.append(f"\u5f02\u5e38\uff1a{len(skipped_error)}")
-            message.extend(f"- {line}" for line in skipped_error[:8])
-        QMessageBox.information(self, "\u5bfc\u5165\u5230\u6e38\u620f", "\n".join(message))
+        _show_no_importable_cards_message(
+            self,
+            skipped_missing=skipped_missing,
+            skipped_target=skipped_target,
+            skipped_unsupported=skipped_unsupported,
+            skipped_error=skipped_error,
+        )
         return
 
     preview = [
@@ -238,6 +250,239 @@ def import_selected_cards_to_game(self):
     if copy_errors:
         message += f"\n\n\u590d\u5236\u5931\u8d25 {len(copy_errors)} \u4e2a\uff1a\n" + "\n".join(copy_errors[:8])
     QMessageBox.information(self, "\u5bfc\u5165\u5b8c\u6210", message)
+
+
+def _game_import_mod_check_jobs(self, plan: list[tuple[Path, Path, str, str]]) -> list[dict[str, str]]:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    fallback_game = str(getattr(self, "koi_manage_current_game", "") or "kk").strip().lower() or "kk"
+    if fallback_game not in {"kk", "kks"}:
+        fallback_game = "kk"
+    repo = str(cfg.get("mod_repository", "") or "")
+    kk_mods = str(cfg.get("kk_mods", "") or "")
+    kks_mods = str(cfg.get("kks_mods", "") or "")
+    jobs: list[dict[str, str]] = []
+    for path, _target_dir, _file_type, game in plan:
+        game = str(game or "").strip().lower()
+        jobs.append({
+            "path": str(path),
+            "game": game if game in {"kk", "kks"} else "",
+            "fallback_game": fallback_game,
+            "kk_mods": kk_mods,
+            "kks_mods": kks_mods,
+            "mods": kk_mods if (game or fallback_game) == "kk" else kks_mods,
+            "repo": repo,
+        })
+    return jobs
+
+
+def _filter_game_import_plan_after_mod_check(
+    self,
+    plan: list[tuple[Path, Path, str, str]],
+    payload,
+    skipped_missing: list[str],
+    skipped_error: list[str],
+) -> list[tuple[Path, Path, str, str]]:
+    data = dict(payload or {}) if isinstance(payload, dict) else {}
+    reports = dict(data.get("reports") or {})
+    for line in list(data.get("errors") or []):
+        skipped_error.append(f"\u4f9d\u8d56\u68c0\u67e5\u5931\u8d25\uff1a{line}")
+    out: list[tuple[Path, Path, str, str]] = []
+    for item in plan:
+        path = item[0]
+        report = reports.get(_path_match_key(path))
+        if report is None:
+            skipped_error.append(f"{path.name}\uff1a\u4f9d\u8d56\u68c0\u67e5\u672a\u8fd4\u56de\u7ed3\u679c")
+            continue
+        _sync_item_dependency_report(self, report, path)
+        update_row_dependency_counts_by_path(self, path, report)
+        missing = list(getattr(report, "missing", []) or [])
+        if missing:
+            skipped_missing.append(f"{path.name}\uff1a\u7f3a\u5931 {len(missing)} \u4e2a Mod")
+            continue
+        out.append(item)
+    return out
+
+
+class _GameImportModCheckBridge(QObject):
+    def __init__(
+        self,
+        page,
+        progress: QProgressDialog,
+        thread: QThread,
+        plan: list[tuple[Path, Path, str, str]],
+        skipped_target: list[str],
+        skipped_unsupported: list[str],
+        skipped_error: list[str],
+    ):
+        super().__init__(page)
+        self.page = page
+        self.progress = progress
+        self.thread = thread
+        self.plan = list(plan)
+        self.skipped_target = list(skipped_target)
+        self.skipped_unsupported = list(skipped_unsupported)
+        self.skipped_error = list(skipped_error)
+        self.pending_result = None
+        self.pending_error = ""
+
+    @Slot(int, int, str)
+    def on_progress(self, current: int, total: int, message: str):
+        self.progress.setRange(0, max(1, int(total or 1)))
+        self.progress.setValue(max(0, int(current or 0)))
+        self.progress.setLabelText(str(message or "\u6b63\u5728\u68c0\u67e5 Mod \u7f3a\u5931..."))
+
+    @Slot(object)
+    def on_finished(self, payload):
+        try:
+            self.pending_result = payload
+            self.progress.close()
+        finally:
+            self.thread.quit()
+
+    @Slot(str)
+    def on_failed(self, error: str):
+        try:
+            self.pending_error = str(error or "\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5\u5931\u8d25\u3002")
+            self.progress.close()
+        finally:
+            self.thread.quit()
+
+    @Slot()
+    def on_thread_finished(self):
+        page = self.page
+        thread = self.thread
+        if getattr(page, "koi_manage_import_mod_check_thread", None) is thread:
+            page.koi_manage_import_mod_check_thread = None
+            page.koi_manage_import_mod_check_worker = None
+            page.koi_manage_import_mod_check_bridge = None
+            page.koi_manage_import_mod_check_progress = None
+        try:
+            thread.deleteLater()
+        except RuntimeError:
+            pass
+        if self.pending_error:
+            QMessageBox.warning(page, "\u68c0\u67e5\u5931\u8d25", self.pending_error)
+            self.deleteLater()
+            return
+        if self.pending_result is not None:
+            data = dict(self.pending_result or {}) if isinstance(self.pending_result, dict) else {}
+            if bool(data.get("cancelled")):
+                QMessageBox.information(page, "\u5df2\u53d6\u6d88", "\u5df2\u53d6\u6d88\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5\uff0c\u672a\u6267\u884c\u5bfc\u5165\u3002")
+                self.deleteLater()
+                return
+            skipped_missing: list[str] = []
+            skipped_error = list(self.skipped_error)
+            filtered = _filter_game_import_plan_after_mod_check(page, self.plan, self.pending_result, skipped_missing, skipped_error)
+            _confirm_and_copy_game_import_plan(
+                page,
+                filtered,
+                skipped_missing=skipped_missing,
+                skipped_target=self.skipped_target,
+                skipped_unsupported=self.skipped_unsupported,
+                skipped_error=skipped_error,
+            )
+        self.deleteLater()
+
+
+def _start_game_import_mod_check(
+    self,
+    plan: list[tuple[Path, Path, str, str]],
+    skipped_target: list[str],
+    skipped_unsupported: list[str],
+    skipped_error: list[str],
+) -> None:
+    try:
+        from ui.pages.koi_zipmod_page import _ZipmodModCheckQueueWorker, _global_zipmod_index_available, _zipmod_repository_busy
+    except Exception as exc:
+        QMessageBox.warning(self, "\u68c0\u67e5\u5931\u8d25", f"Mod \u68c0\u67e5\u961f\u5217\u4e0d\u53ef\u7528\uff1a{exc}")
+        return
+    if not _global_zipmod_index_available(self):
+        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728 Mod \u4ed3\u5e93\u5efa\u7acb\u5168\u5c40\u7d22\u5f15\uff0c\u518d\u6267\u884c\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5\u3002")
+        return
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "\u63d0\u793a", "\u5f53\u524d Mod \u4ed3\u5e93\u8fd8\u6709\u4efb\u52a1\u6b63\u5728\u6267\u884c\uff0c\u8bf7\u7a0d\u540e\u518d\u68c0\u67e5\u3002")
+        return
+    if getattr(self, "koi_manage_import_mod_check_thread", None) is not None:
+        QMessageBox.information(self, "\u63d0\u793a", "\u5df2\u6709\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5\u6b63\u5728\u8fd0\u884c\u3002")
+        return
+
+    jobs = _game_import_mod_check_jobs(self, plan)
+    progress = QProgressDialog("\u6b63\u5728\u68c0\u67e5 Mod \u7f3a\u5931...", "\u53d6\u6d88", 0, len(jobs), self)
+    progress.setWindowTitle("\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+    fix_progress_dialog_width(progress)
+    configure_total_progress_dialog(progress)
+    progress.show()
+
+    thread = QThread(self)
+    worker = _ZipmodModCheckQueueWorker(jobs)
+    worker.moveToThread(thread)
+    bridge = _GameImportModCheckBridge(self, progress, thread, plan, skipped_target, skipped_unsupported, skipped_error)
+    progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
+    thread.started.connect(worker.run)
+    worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
+    worker.finished.connect(bridge.on_finished, Qt.ConnectionType.QueuedConnection)
+    worker.failed.connect(bridge.on_failed, Qt.ConnectionType.QueuedConnection)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(bridge.on_thread_finished, Qt.ConnectionType.QueuedConnection)
+    self.koi_manage_import_mod_check_thread = thread
+    self.koi_manage_import_mod_check_worker = worker
+    self.koi_manage_import_mod_check_bridge = bridge
+    self.koi_manage_import_mod_check_progress = progress
+    thread.start()
+
+
+def _ask_import_mod_check(self, plan_count: int):
+    box = QMessageBox(self)
+    box.setWindowTitle("\u5bfc\u5165\u5230\u6e38\u620f")
+    box.setText("\u662f\u5426\u5728\u5bfc\u5165\u524d\u8fdb\u884c Mod \u7f3a\u5931\u68c0\u67e5\uff1f")
+    box.setInformativeText(
+        f"\u5c06\u5bfc\u5165 {int(plan_count)} \u4e2a\u9879\u76ee\u3002\n"
+        "\u9009\u62e9\u201c\u662f\u201d\u4f1a\u4f7f\u7528 Mod \u4ed3\u5e93\u7684\u5361\u7247 Mod \u68c0\u67e5\u961f\u5217\u903b\u8f91\uff0c\u7f3a Mod \u7684\u5361\u7247\u4f1a\u8df3\u8fc7\u3002\n"
+        "\u9009\u62e9\u201c\u5426\u201d\u5c06\u4e0d\u68c0\u67e5 Mod\uff0c\u76f4\u63a5\u590d\u5236\u5361\u7247\u3002"
+    )
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(QMessageBox.StandardButton.No)
+    return box.exec()
+
+
+def import_selected_cards_to_game(self):
+    folder = _manage_folder_text(self)
+    if folder and _is_configured_game_folder(self, folder):
+        update_manage_organize_button_state(self)
+        QMessageBox.information(self, "\u63d0\u793a", "\u5f53\u524d\u9009\u62e9\u7684\u662f\u5df2\u914d\u7f6e\u7684\u6e38\u620f\u76ee\u5f55\u6216\u5176\u5b50\u76ee\u5f55\uff0c\u4e0d\u9700\u8981\u518d\u5bfc\u5165\u5230\u6e38\u620f\u3002")
+        return
+
+    paths = _manage_action_target_paths(self)
+    if not paths:
+        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u5bfc\u5165\u6e38\u620f\u7684\u5361\u7247\u3002")
+        return
+    plan, skipped_target, skipped_unsupported, skipped_error = _build_game_import_plan(self, paths)
+    if not plan:
+        _show_no_importable_cards_message(
+            self,
+            skipped_target=skipped_target,
+            skipped_unsupported=skipped_unsupported,
+            skipped_error=skipped_error,
+        )
+        return
+    check_choice = _ask_import_mod_check(self, len(plan))
+    if check_choice == QMessageBox.StandardButton.Cancel:
+        return
+    if check_choice == QMessageBox.StandardButton.Yes:
+        _start_game_import_mod_check(self, plan, skipped_target, skipped_unsupported, skipped_error)
+        return
+    _confirm_and_copy_game_import_plan(
+        self,
+        plan,
+        skipped_target=skipped_target,
+        skipped_unsupported=skipped_unsupported,
+        skipped_error=skipped_error,
+    )
 
 
 def send_selected_cards_to_share_center(self):

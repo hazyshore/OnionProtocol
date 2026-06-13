@@ -1091,6 +1091,19 @@ def _zipmod_bad_file_name(item: object) -> str:
     return Path(text).name if text else ""
 
 
+def _zipmod_bad_display_path(item: object, root: str | Path | None = None) -> str:
+    text = _zipmod_bad_path_text(item)
+    if not text:
+        return ""
+    candidate = Path(text)
+    if candidate.is_absolute() or not root:
+        return text
+    try:
+        return str((Path(root) / candidate).resolve(strict=False))
+    except Exception:
+        return str(Path(root) / text)
+
+
 
 class _ZipmodScanWorker(QObject):
     progress = Signal(int, int, str)
@@ -3235,6 +3248,32 @@ def render_global_zipmod_index_result(self, result):
     unique_count = int(getattr(result, "unique_guid_count", 0) or getattr(result, "unique_guids", 0) or 0)
     bad_rows = []
     duplicate_rows = []
+    for source in result.sources:
+        source_label = source.source_label or source.source_key or "-"
+        source_root = source.root or ""
+        if not source.scan:
+            continue
+        for item in source.scan.bad_files:
+            bad_rows.append(
+                [
+                    _zipmod_bad_reason(item),
+                    _zipmod_bad_file_name(item),
+                    _zipmod_bad_path_text(item),
+                    source_label,
+                    _zipmod_bad_display_path(item, source_root),
+                ]
+            )
+        for item in source.scan.duplicates:
+            duplicate_rows.append(
+                [
+                    getattr(item, "guid", "") or "-",
+                    getattr(item, "name", "") or "-",
+                    getattr(item, "version", "") or "-",
+                    getattr(item, "author", "") or "-",
+                    getattr(item, "relative_path", "") or getattr(item, "file_name", "") or "-",
+                    source_label,
+                ]
+            )
     lines = [
         "全局 Mod 索引已建立",
         "=" * 48,
@@ -3248,6 +3287,13 @@ def render_global_zipmod_index_result(self, result):
         f"异常文件：{result.bad_file_count}",
         "",
     ]
+    if bad_rows:
+        lines.append("异常文件明细：")
+        for reason, _name, _rel, source_label, full_path in bad_rows[:200]:
+            lines.append(f"- [{source_label}] {reason} | {full_path}")
+        if len(bad_rows) > 200:
+            lines.append(f"... 剩余 {len(bad_rows) - 200} 项已省略")
+        lines.append("")
     for source in result.sources:
         source_label = source.source_label or source.source_key or "-"
         lines.append(f"[{source.source_label}]")
@@ -3258,19 +3304,6 @@ def render_global_zipmod_index_result(self, result):
         elif source.scan:
             lines.append("状态：已扫描")
             lines.append(f"有效：{len(source.scan.index)} | 重复：{len(source.scan.duplicates)} | 异常：{len(source.scan.bad_files)}")
-            for item in source.scan.bad_files:
-                bad_rows.append([_zipmod_bad_reason(item), _zipmod_bad_file_name(item), _zipmod_bad_path_text(item), source_label])
-            for item in source.scan.duplicates:
-                duplicate_rows.append(
-                    [
-                        getattr(item, "guid", "") or "-",
-                        getattr(item, "name", "") or "-",
-                        getattr(item, "version", "") or "-",
-                        getattr(item, "author", "") or "-",
-                        getattr(item, "relative_path", "") or getattr(item, "file_name", "") or "-",
-                        source_label,
-                    ]
-                )
             for warning in source.scan.warnings[:3]:
                 lines.append(f"提示：{warning}")
         else:
@@ -3282,13 +3315,6 @@ def render_global_zipmod_index_result(self, result):
             lines.append(f"- {warning}")
         lines.append("")
 
-    if bad_rows:
-        lines.append("无法索引明细：")
-        for reason, _name, rel, source_label in bad_rows[:200]:
-            lines.append(f"- [{source_label}] {reason} | {rel}")
-        if len(bad_rows) > 200:
-            lines.append(f"... 剩余 {len(bad_rows) - 200} 项已省略")
-        lines.append("")
     if duplicate_rows:
         lines.append("重复 GUID 明细：")
         for guid, name, version, author, rel, source_label in duplicate_rows[:200]:
@@ -3479,7 +3505,16 @@ def show_global_zipmod_index_status(self):
 
 def render_zipmod_scan_result(self, result, path: str, label: str):
     index, duplicates, bad_files = result.index, result.duplicates, result.bad_files
-    bad_rows = [[_zipmod_bad_reason(item), _zipmod_bad_file_name(item), _zipmod_bad_path_text(item), label] for item in bad_files]
+    bad_rows = [
+        [
+            _zipmod_bad_reason(item),
+            _zipmod_bad_file_name(item),
+            _zipmod_bad_path_text(item),
+            label,
+            _zipmod_bad_display_path(item, path),
+        ]
+        for item in bad_files
+    ]
     duplicate_rows = [
         [
             getattr(item, "guid", "") or "-",
@@ -3499,9 +3534,17 @@ def render_zipmod_scan_result(self, result, path: str, label: str):
         f"重复 GUID：{len(duplicates)}",
         f"无法索引：{len(bad_files)}",
         "",
-        *(result.warnings or []),
-        "",
     ]
+    if bad_rows:
+        lines.append("异常文件明细：")
+        for reason, _name, _rel, source_label, full_path in bad_rows[:100]:
+            lines.append(f"- [{source_label}] {reason} | {full_path}")
+        if len(bad_rows) > 100:
+            lines.append(f"... 剩余 {len(bad_rows) - 100} 项已省略")
+        lines.append("")
+    if result.warnings:
+        lines.extend(result.warnings or [])
+        lines.append("")
     if index:
         lines.append("前 200 项：")
         for i, (guid, info) in enumerate(sorted(index.items()), 1):
@@ -3531,12 +3574,6 @@ def render_zipmod_scan_result(self, result, path: str, label: str):
         if len(duplicate_rows) > 100:
             lines.append(f"... 剩余 {len(duplicate_rows) - 100} 项已省略")
         lines.append("")
-    if bad_files:
-        lines.append("无法索引明细：")
-        for reason, _name, rel, source_label in bad_rows[:100]:
-            lines.append(f"- [{source_label}] {reason} | {rel}")
-        if len(bad_rows) > 100:
-            lines.append(f"... 剩余 {len(bad_rows) - 100} 项已省略")
     self.koi_zipmod_result.setPlainText("\n".join(lines))
     self.koi_zipmod_last_index = index
     self.koi_zipmod_last_label = label
