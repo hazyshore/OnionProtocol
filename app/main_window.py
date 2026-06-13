@@ -26,6 +26,7 @@ from app.constants import (
     SEVENZIP_MIN_RECOMMENDED_VERSION, SEVENZIP_LATEST_REFERENCE_VERSION,
 )
 from core.utils import *
+from core import forum_checkin
 from core.tool_versions import detect_tool_version, format_tool_version_log, build_environment_warnings
 from ui.dialogs import MissingToolDialog
 from ui.long_press_button import LongPressActionButton
@@ -59,6 +60,7 @@ from ui.pages.koi_coordinate_page import setup_koi_coordinate_page
 from ui.pages.koi_zipmod_page import auto_load_zipmod_index_on_startup, setup_koi_zipmod_page
 from ui.pages.koi_model_page import setup_koi_model_page
 from ui.pages.koi_scene_page import setup_koi_scene_page
+from ui.pages.checkin_page import setup_checkin_page
 from ui.pages.unpack_page import setup_unpack_page
 from ui.pages.pack_page import setup_pack_page
 from workers.unpack_worker import UnpackWorker
@@ -82,6 +84,10 @@ DEFAULT_USER_MODE = "user"
 DEVELOPER_USER_MODE = "Developer"
 DEFAULT_WINDOW_SIZE = (1340, 840)
 MINIMUM_WINDOW_SIZE = DEFAULT_WINDOW_SIZE
+CHECKIN_PAGE_INDEX = 9
+LOG_PAGE_INDEX = 10
+SETTINGS_PAGE_INDEX = 11
+ABOUT_PAGE_INDEX = 12
 
 
 def normalize_user_mode(value) -> str:
@@ -439,7 +445,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_hide", None), getattr(self, "btn_nav_unpack", None), getattr(self, "btn_nav_pack", None),
             getattr(self, "btn_nav_koi_manage", None), getattr(self, "btn_nav_koi_editor", None), getattr(self, "btn_nav_koi_share", None),
             getattr(self, "btn_nav_koi_zipmod", None), getattr(self, "btn_nav_koi_model", None), getattr(self, "btn_nav_koi_scene", None),
-            getattr(self, "btn_nav_log", None), getattr(self, "btn_nav_settings", None), getattr(self, "btn_nav_about", None),
+            getattr(self, "btn_nav_checkin", None), getattr(self, "btn_nav_log", None), getattr(self, "btn_nav_settings", None), getattr(self, "btn_nav_about", None),
         ]
         for button in buttons:
             if button is None:
@@ -491,7 +497,7 @@ class AutoUnpackerApp(QMainWindow):
             if hasattr(self, "content_layout"):
                 self.content_layout.setContentsMargins(0, 0, 0, 0)
                 self.content_layout.setSpacing(0)
-        elif current_index in {0, 3, 4, 6, 8, 9, 10, 11}:
+        elif current_index in {0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}:
             self._scale_layout(getattr(self, "right_layout", None), (18, 4, 18, 16), 6)
             self._scale_layout(getattr(self, "content_layout", None), (0, 0, 0, 0), 0)
         else:
@@ -694,7 +700,7 @@ class AutoUnpackerApp(QMainWindow):
 
     def show_about_dialog(self):
         """关于内容已移动到软件设置页；保留这个入口用于菜单或旧信号跳转。"""
-        self.switch_page(11)
+        self.switch_page(ABOUT_PAGE_INDEX)
 
     def sidebar_icon_path(self, file_name):
         return icon_file_path(file_name, self.icons_dir)
@@ -759,6 +765,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_zipmod", None),
             getattr(self, "btn_nav_koi_model", None),
             getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
             getattr(self, "btn_nav_settings", None),
             getattr(self, "btn_nav_about", None),
@@ -875,6 +882,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_zipmod", None),
             getattr(self, "btn_nav_koi_model", None),
             getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
             getattr(self, "btn_nav_settings", None),
             getattr(self, "btn_nav_about", None),
@@ -951,12 +959,14 @@ class AutoUnpackerApp(QMainWindow):
             self.btn_nav_koi_model.setChecked(index == 7)
         if hasattr(self, 'btn_nav_koi_scene'):
             self.btn_nav_koi_scene.setChecked(index == 8)
+        if hasattr(self, 'btn_nav_checkin'):
+            self.btn_nav_checkin.setChecked(index == CHECKIN_PAGE_INDEX)
         if hasattr(self, 'btn_nav_log'):
-            self.btn_nav_log.setChecked(index == 9)
+            self.btn_nav_log.setChecked(index == LOG_PAGE_INDEX)
         if hasattr(self, 'btn_nav_settings'):
-            self.btn_nav_settings.setChecked(index == 10)
+            self.btn_nav_settings.setChecked(index == SETTINGS_PAGE_INDEX)
         if hasattr(self, 'btn_nav_about'):
-            self.btn_nav_about.setChecked(index == 11)
+            self.btn_nav_about.setChecked(index == ABOUT_PAGE_INDEX)
 
         if hasattr(self, 'page_title'):
             page_meta = {
@@ -968,19 +978,20 @@ class AutoUnpackerApp(QMainWindow):
                 6: ("Mod 仓库", "扫描本地 Mod manifest，生成 GUID、版本和路径索引", "Mod 仓库\n本地资源索引"),
                 7: ("模型预览", "关联角色卡依赖资源，读取 zipmod Unity 对象并预览单 Mesh", "模型预览\n角色资源桥接"),
                 8: ("场景卡工具", "分析 KK/KKS Studio 场景卡、提取内嵌角色并检查依赖", "场景卡工具\n分析与提取"),
-                9: ("运行日志", "查看环境检测、目录变更、任务进度与输出验证记录", "日志面板\n实时查看任务输出"),
-                10: ("软件设置", "恋活路径设置、输出路径与后续设置入口", "软件设置\n路径配置"),
-                11: ("关于", "压缩工具状态、软件信息与版本说明", "关于\n状态与信息"),
+                CHECKIN_PAGE_INDEX: ("签到助手", "运行论坛签到、水帖与通知配置", "签到助手\n每日签到"),
+                LOG_PAGE_INDEX: ("运行日志", "查看环境检测、目录变更、任务进度与输出验证记录", "日志面板\n实时查看任务输出"),
+                SETTINGS_PAGE_INDEX: ("软件设置", "恋活路径设置、输出路径与后续设置入口", "软件设置\n路径配置"),
+                ABOUT_PAGE_INDEX: ("关于", "压缩工具状态、软件信息与版本说明", "关于\n状态与信息"),
             }
             title, subtitle, status = page_meta.get(index, page_meta[0])
             self.page_title.setText(title)
             self.page_subtitle.setText(subtitle)
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_page_title"):
-                self.top_bar.set_page_title(title, subtitle, enabled=(index in {0, 3, 4, 6, 8, 9, 10, 11}))
+                self.top_bar.set_page_title(title, subtitle, enabled=(index in {0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}))
             elif hasattr(self, "top_bar") and hasattr(self.top_bar, "title_label"):
                 self.top_bar.title_label.setText("洋葱协议 - KK/KKS工具箱")
             if hasattr(self, 'page_header_bar'):
-                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, 8, 9, 10, 11})
+                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX})
             self._apply_current_page_edge_mode()
             if hasattr(self, 'side_status'):
                 self.side_status.setText(status)
@@ -1200,6 +1211,7 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_koi_zipmod = self.create_nav_button("Mod 仓库", "Modcangku.svg")
         self.btn_nav_koi_model = self.create_nav_button("模型预览", "koi.svg")
         self.btn_nav_koi_scene = self.create_nav_button("场景卡工具", "CardScene.svg")
+        self.btn_nav_checkin = self.create_nav_button("签到助手", "checkin.svg")
         self.btn_nav_log = self.create_nav_button("运行日志", "log.svg")
         self.btn_nav_settings = self.create_nav_button("软件设置", "settings.svg")
         self.btn_nav_about = self.create_nav_button("关于", "settings.svg")
@@ -1211,9 +1223,10 @@ class AutoUnpackerApp(QMainWindow):
         if not self._hide_model_preview_page:
             self.nav_group.addButton(self.btn_nav_koi_model, 7)
         self.nav_group.addButton(self.btn_nav_koi_scene, 8)
-        self.nav_group.addButton(self.btn_nav_log, 9)
-        self.nav_group.addButton(self.btn_nav_settings, 10)
-        self.nav_group.addButton(self.btn_nav_about, 11)
+        self.nav_group.addButton(self.btn_nav_checkin, CHECKIN_PAGE_INDEX)
+        self.nav_group.addButton(self.btn_nav_log, LOG_PAGE_INDEX)
+        self.nav_group.addButton(self.btn_nav_settings, SETTINGS_PAGE_INDEX)
+        self.nav_group.addButton(self.btn_nav_about, ABOUT_PAGE_INDEX)
         self.btn_nav_unpack.clicked.connect(lambda: self.switch_page(0))
         self.btn_nav_koi_manage.clicked.connect(lambda: self.switch_page(CARD_BROWSER_PAGE_INDEX))
         self.btn_nav_koi_editor.clicked.connect(lambda: self.switch_page(3))
@@ -1222,9 +1235,10 @@ class AutoUnpackerApp(QMainWindow):
         if not self._hide_model_preview_page:
             self.btn_nav_koi_model.clicked.connect(lambda: self.switch_page(7))
         self.btn_nav_koi_scene.clicked.connect(lambda: self.switch_page(8))
-        self.btn_nav_log.clicked.connect(lambda: self.switch_page(9))
-        self.btn_nav_settings.clicked.connect(lambda: self.switch_page(10))
-        self.btn_nav_about.clicked.connect(lambda: self.switch_page(11))
+        self.btn_nav_checkin.clicked.connect(lambda: self.switch_page(CHECKIN_PAGE_INDEX))
+        self.btn_nav_log.clicked.connect(lambda: self.switch_page(LOG_PAGE_INDEX))
+        self.btn_nav_settings.clicked.connect(lambda: self.switch_page(SETTINGS_PAGE_INDEX))
+        self.btn_nav_about.clicked.connect(lambda: self.switch_page(ABOUT_PAGE_INDEX))
         sidebar_layout.addWidget(self.btn_nav_unpack)
         sidebar_layout.addWidget(self.btn_nav_koi_manage)
         sidebar_layout.addWidget(self.btn_nav_koi_editor)
@@ -1233,6 +1247,7 @@ class AutoUnpackerApp(QMainWindow):
         if not self._hide_model_preview_page:
             sidebar_layout.addWidget(self.btn_nav_koi_model)
         sidebar_layout.addWidget(self.btn_nav_koi_scene)
+        sidebar_layout.addWidget(self.btn_nav_checkin)
         sidebar_layout.addWidget(self.btn_nav_log)
         sidebar_layout.addWidget(self.btn_nav_settings)
         sidebar_layout.addStretch()
@@ -1311,6 +1326,7 @@ class AutoUnpackerApp(QMainWindow):
         self.tab_koi_zipmod = QWidget()
         self.tab_koi_model = QWidget()
         self.tab_koi_scene = QWidget()
+        self.tab_checkin = QWidget()
         self.tab_log = QWidget()
         self.tab_settings = QWidget()
         self.tab_about = QWidget()
@@ -1323,6 +1339,7 @@ class AutoUnpackerApp(QMainWindow):
         self.content_stack.addWidget(self.tab_koi_zipmod)
         self.content_stack.addWidget(self.tab_koi_model)
         self.content_stack.addWidget(self.tab_koi_scene)
+        self.content_stack.addWidget(self.tab_checkin)
         self.content_stack.addWidget(self.tab_log)
         self.content_stack.addWidget(self.tab_settings)
         self.content_stack.addWidget(self.tab_about)
@@ -1338,6 +1355,7 @@ class AutoUnpackerApp(QMainWindow):
         self.setup_koi_zipmod_tab()
         self.setup_koi_model_tab()
         self.setup_koi_scene_tab()
+        self.setup_checkin_tab()
         self.setup_log_tab()
         self.setup_settings_tab()
         self.setup_about_tab()
@@ -1381,6 +1399,9 @@ class AutoUnpackerApp(QMainWindow):
     def setup_koi_scene_tab(self):
         setup_koi_scene_page(self)
 
+    def setup_checkin_tab(self):
+        setup_checkin_page(self)
+
     def setup_settings_tab(self):
         setup_settings_page(self)
 
@@ -1406,6 +1427,10 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "koi_model_scroll_area", None),
             getattr(self, "koi_model_result", None),
             getattr(self, "koi_scene_result", None),
+            getattr(self, "checkin_log_text", None),
+            getattr(self, "checkin_zod_cookie", None),
+            getattr(self, "checkin_mguawu_cookie", None),
+            getattr(self, "checkin_water_content", None),
             getattr(self, "log_text", None),
         ]
         install_scrollbar_fade_for_widgets(*widgets)
@@ -1704,6 +1729,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "koi_mod_result", None),
             getattr(self, "koi_model_result", None),
             getattr(self, "koi_scene_result", None),
+            getattr(self, "checkin_log_text", None),
             getattr(self, "koi_coordinate_report", None),
             getattr(self, "koi_editor_report", None),
             getattr(self, "koi_editor_detail_view", None),
@@ -2174,6 +2200,17 @@ class AutoUnpackerApp(QMainWindow):
                         out_pack = str(self.default_pack_dir)
                     self.out_pack_line.setText(out_pack)
                 self.koi_paths = config.get("koi_paths", {}) if isinstance(config.get("koi_paths", {}), dict) else {}
+                if forum_checkin.CHECKIN_CONFIG_KEY in config:
+                    self.checkin_config = forum_checkin.normalize_checkin_config(config.get(forum_checkin.CHECKIN_CONFIG_KEY))
+                else:
+                    self.checkin_config = forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {}))
+                    self._config_save_requested_while_suspended = True
+                try:
+                    from ui.pages.checkin_page import load_checkin_configs, refresh_checkin_last_run
+                    load_checkin_configs(self)
+                    refresh_checkin_last_run(self)
+                except Exception:
+                    pass
                 try:
                     refresh_share_recent = getattr(self, "refresh_share_organize_recent_path_combos", None)
                     if callable(refresh_share_recent):
@@ -2212,6 +2249,13 @@ class AutoUnpackerApp(QMainWindow):
                 self.log(f"⚠️ 读取配置文件失败: {e}")
         else:
             self.koi_paths = getattr(self, "koi_paths", {}) or {}
+            self.checkin_config = forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {}))
+            try:
+                from ui.pages.checkin_page import load_checkin_configs, refresh_checkin_last_run
+                load_checkin_configs(self)
+                refresh_checkin_last_run(self)
+            except Exception:
+                pass
             try:
                 refresh_share_recent = getattr(self, "refresh_share_organize_recent_path_combos", None)
                 if callable(refresh_share_recent):
@@ -2265,7 +2309,8 @@ class AutoUnpackerApp(QMainWindow):
             "pack_pwd": self.pack_pwd.text(), "pack_onion_encrypt": self.cb_onion_encrypt.isChecked(), "pack_vol": self.pack_vol.currentText(), 
             "pack_dict_size": self.pack_dict_size.currentText(), "pack_rr": self.pack_rr.currentText(), "pack_layers": self.pack_layers.currentText(), 
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
-            "koi_paths": getattr(self, "koi_paths", {}) or {}
+            "koi_paths": getattr(self, "koi_paths", {}) or {},
+            forum_checkin.CHECKIN_CONFIG_KEY: forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {})),
         }
         try:
             return self.write_config_file(config)
@@ -2426,7 +2471,7 @@ class AutoUnpackerApp(QMainWindow):
         nav_names = (
             "btn_nav_unpack", "btn_nav_pack", "btn_nav_koi_manage", "btn_nav_koi_editor",
             "btn_nav_koi_share", "btn_nav_koi_zipmod", "btn_nav_koi_model",
-            "btn_nav_koi_scene", "btn_nav_log", "btn_nav_settings", "btn_nav_about",
+            "btn_nav_koi_scene", "btn_nav_checkin", "btn_nav_log", "btn_nav_settings", "btn_nav_about",
         )
         for name in nav_names:
             button = getattr(self, name, None)

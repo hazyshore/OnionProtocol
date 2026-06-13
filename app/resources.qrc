@@ -5,6 +5,7 @@
     <file alias="icons/CardScene.svg">../icons/CardScene.svg</file>
     <file alias="icons/CardShare.svg">../icons/CardShare.svg</file>
     <file alias="icons/cancel.svg">../icons/cancel.svg</file>
+    <file alias="icons/checkin.svg">../icons/checkin.svg</file>
     <file alias="icons/clean-log.svg">../icons/clean-log.svg</file>
     <file alias="icons/developer_avatar.png">../icons/developer_avatar.png</file>
     <file alias="icons/Folder-Close.svg">../icons/Folder-Close.svg</file>

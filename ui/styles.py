@@ -957,6 +957,7 @@ def _base_dark_stylesheet():
                 font-weight: 900;
                 padding-bottom: 1px;
             }
+            QGroupBox#KoiSharePanel QLabel#QueueCountBadge,
             QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge {
                 color: #ffffff;
                 background-color: #303448;
@@ -965,6 +966,61 @@ def _base_dark_stylesheet():
                 padding: 3px 10px;
                 font-size: 11px;
                 font-weight: 800;
+            }
+            QGroupBox#KoiSharePanel QLabel#QueueCountBadge[checkinState="running"] {
+                border-color: #89b4fa;
+            }
+            QGroupBox#KoiSharePanel QLabel#QueueCountBadge[checkinState="success"] {
+                border-color: #50fa7b;
+                color: #b8f5c7;
+            }
+            QGroupBox#KoiSharePanel QLabel#QueueCountBadge[checkinState="error"] {
+                border-color: #ff5555;
+                color: #ffb3b3;
+            }
+            QGroupBox#KoiSharePanel QLabel#CheckinCookieState {
+                color: #ffb3b3;
+                background-color: #303448;
+                border: 1px solid #ff5555;
+                border-radius: 6px;
+                padding: 2px 8px;
+                font-size: 10px;
+                font-weight: 800;
+            }
+            QGroupBox#KoiSharePanel QLabel#CheckinCookieState[cookieSaved="true"] {
+                color: #b8f5c7;
+                border-color: #50fa7b;
+            }
+            QGroupBox#KoiSharePanel QLabel#CheckinFeaturePill {
+                color: #d7ddff;
+                background-color: #25283a;
+                border: 1px solid #3a4057;
+                border-radius: 6px;
+                padding: 2px 9px;
+                font-size: 11px;
+                font-weight: 800;
+            }
+            QGroupBox#KoiSharePanel QLabel#CheckinFeaturePill[waterEnabled="true"] {
+                color: #b8f5c7;
+                border-color: #50fa7b;
+            }
+            QGroupBox#KoiSharePanel QLabel#CheckinFeatureSummary {
+                color: #f8f8f2;
+                font-size: 13px;
+                font-weight: 800;
+                padding-top: 2px;
+            }
+            QGroupBox#KoiSharePanel QLabel#CheckinFeatureSummary[waterEnabled="true"] {
+                color: #b8f5c7;
+            }
+            QGroupBox#KoiSharePanel QLabel#CheckinReadyHint {
+                color: #ffb3b3;
+                font-size: 12px;
+                font-weight: 700;
+                padding-top: 1px;
+            }
+            QGroupBox#KoiSharePanel QLabel#CheckinReadyHint[ready="true"] {
+                color: #b8f5c7;
             }
             QGroupBox#KoiSharePanel QLabel#ToolHintLabel,
             QGroupBox#KoiShareQueuePanel QLabel#ToolHintLabel {
@@ -1935,6 +1991,28 @@ def _base_dark_stylesheet():
             QTabWidget#KoiShareTabs > QWidget {
                 background: transparent;
             }
+            QWidget#CheckinPage QScrollArea#CheckinConfigScroll,
+            QWidget#CheckinPage QWidget#CheckinConfigViewport,
+            QWidget#CheckinPage QWidget#CheckinConfigPage {
+                background-color: #242633;
+            }
+            QWidget#CheckinPage QWidget#CheckinConfigPage QLabel#FormLabel {
+                font-size: 14px;
+                padding-top: 8px;
+            }
+            QWidget#CheckinPage QWidget#CheckinConfigPage QLabel#ToolHintLabel {
+                font-size: 13px;
+                padding-top: 8px;
+            }
+            QWidget#CheckinPage QTabWidget#KoiShareTabs QLineEdit,
+            QWidget#CheckinPage QTabWidget#KoiShareTabs QTextEdit,
+            QWidget#CheckinPage QTabWidget#KoiShareTabs QComboBox {
+                font-size: 14px;
+                padding: 8px 12px;
+            }
+            QWidget#CheckinPage QTabWidget#KoiShareTabs QCheckBox {
+                font-size: 14px;
+            }
             QTabWidget#KoiShareTabs QTabBar {
                 background-color: transparent;
                 border: none;
@@ -2594,10 +2672,33 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 background-color: {theme_color(theme, "panel_bg")};
                 border-color: {theme_color(theme, "panel_border")};
             }}
+            QWidget#CheckinPage QScrollArea#CheckinConfigScroll,
+            QWidget#CheckinPage QWidget#CheckinConfigViewport,
+            QWidget#CheckinPage QWidget#CheckinConfigPage {{
+                background-color: {theme_color(theme, "panel_bg")};
+            }}
+            QWidget#CheckinPage QWidget#CheckinConfigPage QLabel#FormLabel {{
+                font-size: 14px;
+                padding-top: 8px;
+            }}
+            QWidget#CheckinPage QWidget#CheckinConfigPage QLabel#ToolHintLabel {{
+                font-size: 13px;
+                padding-top: 8px;
+            }}
+            QWidget#CheckinPage QTabWidget#KoiShareTabs QLineEdit,
+            QWidget#CheckinPage QTabWidget#KoiShareTabs QTextEdit,
+            QWidget#CheckinPage QTabWidget#KoiShareTabs QComboBox {{
+                font-size: 14px;
+                padding: 8px 12px;
+            }}
+            QWidget#CheckinPage QTabWidget#KoiShareTabs QCheckBox {{
+                font-size: 14px;
+            }}
             QGroupBox#KoiShareQueuePanel {{
                 background-color: {theme_color(theme, "queue_panel_bg")};
                 border-color: {theme_color(theme, "panel_border")};
             }}
+            QGroupBox#KoiSharePanel QLabel#QueueCountBadge,
             QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge {{
                 color: {theme_color(theme, "queue_badge_text")};
                 background-color: {theme_color(theme, "queue_badge_bg")};
@@ -2606,6 +2707,66 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 padding: 3px 12px;
                 font-size: 11px;
                 font-weight: 900;
+            }}
+            QGroupBox#KoiSharePanel QLabel#QueueCountBadge {{
+                color: {theme_color(theme, "checkin_status_text")};
+                background-color: {theme_color(theme, "checkin_status_bg")};
+                border-color: {theme_color(theme, "checkin_status_border")};
+            }}
+            QGroupBox#KoiSharePanel QLabel#QueueCountBadge[checkinState="running"] {{
+                border-color: {theme_color(theme, "checkin_status_running_border")};
+            }}
+            QGroupBox#KoiSharePanel QLabel#QueueCountBadge[checkinState="success"] {{
+                color: {theme_color(theme, "checkin_status_success_text")};
+                border-color: {theme_color(theme, "checkin_status_success_border")};
+            }}
+            QGroupBox#KoiSharePanel QLabel#QueueCountBadge[checkinState="error"] {{
+                color: {theme_color(theme, "checkin_status_error_text")};
+                border-color: {theme_color(theme, "checkin_status_error_border")};
+            }}
+            QGroupBox#KoiSharePanel QLabel#CheckinCookieState {{
+                color: {theme_color(theme, "checkin_cookie_text")};
+                background-color: {theme_color(theme, "checkin_cookie_bg")};
+                border: 2px solid {theme_color(theme, "checkin_cookie_border")};
+                border-radius: {theme_shape(theme, "radius_sm")}px;
+                padding: 2px 8px;
+                font-size: 10px;
+                font-weight: 900;
+            }}
+            QGroupBox#KoiSharePanel QLabel#CheckinCookieState[cookieSaved="true"] {{
+                color: {theme_color(theme, "checkin_cookie_saved_text")};
+                border-color: {theme_color(theme, "checkin_cookie_saved_border")};
+            }}
+            QGroupBox#KoiSharePanel QLabel#CheckinFeaturePill {{
+                color: {theme_color(theme, "checkin_feature_text")};
+                background-color: {theme_color(theme, "checkin_feature_bg")};
+                border: 1px solid {theme_color(theme, "checkin_feature_border")};
+                border-radius: {theme_shape(theme, "radius_sm")}px;
+                padding: 2px 9px;
+                font-size: 11px;
+                font-weight: 800;
+            }}
+            QGroupBox#KoiSharePanel QLabel#CheckinFeaturePill[waterEnabled="true"] {{
+                color: {theme_color(theme, "checkin_feature_enabled_text")};
+                border-color: {theme_color(theme, "checkin_feature_enabled_border")};
+            }}
+            QGroupBox#KoiSharePanel QLabel#CheckinFeatureSummary {{
+                color: {theme_color(theme, "checkin_feature_text")};
+                font-size: 13px;
+                font-weight: 800;
+                padding-top: 2px;
+            }}
+            QGroupBox#KoiSharePanel QLabel#CheckinFeatureSummary[waterEnabled="true"] {{
+                color: {theme_color(theme, "checkin_feature_enabled_text")};
+            }}
+            QGroupBox#KoiSharePanel QLabel#CheckinReadyHint {{
+                color: {theme_color(theme, "checkin_ready_text")};
+                font-size: 12px;
+                font-weight: 700;
+                padding-top: 1px;
+            }}
+            QGroupBox#KoiSharePanel QLabel#CheckinReadyHint[ready="true"] {{
+                color: {theme_color(theme, "checkin_ready_ok_text")};
             }}
             QGroupBox#KoiSharePanel[cutCornerPanel="true"],
             QGroupBox#KoiShareQueuePanel[cutCornerPanel="true"] {{
