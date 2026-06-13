@@ -247,6 +247,19 @@ class ResourceBrowserCardFileOpsMixin:
     def _scan_folder_from_sidebar(self, folder: str) -> None:
         QTimer.singleShot(0, lambda value=str(folder or ""): self._perform_scan_folder_from_sidebar(value))
 
+    def _remember_manage_recent_folder_from_sidebar(self, folder: str) -> None:
+        owner = getattr(self, "owner_window", None)
+        if owner is None:
+            return
+        try:
+            from ui.pages.koi_card_manage_scan import _remember_manage_recent_folder
+        except Exception:
+            return
+        try:
+            _remember_manage_recent_folder(owner, folder)
+        except Exception:
+            pass
+
     def _log_cached_index_debug(self, message: str) -> None:
         watcher_log = getattr(self, "_log_watcher_debug", None)
         if callable(watcher_log):
@@ -485,6 +498,7 @@ class ResourceBrowserCardFileOpsMixin:
         if self._folder_add_thread is not None and self._folder_add_thread.isRunning():
             QMessageBox.information(self, "\u6b63\u5728\u6dfb\u52a0", "\u5f53\u524d\u5df2\u6709\u6587\u4ef6\u5939\u6b63\u5728\u626b\u63cf\uff0c\u8bf7\u7a0d\u540e\u518d\u6dfb\u52a0\u3002")
             return
+        self._remember_manage_recent_folder_from_sidebar(folder)
         if self._try_activate_cached_folder_index(folder):
             sync = getattr(getattr(self, "owner_window", None), "_sync_card_browser_title_toolbar", None)
             if callable(sync):
