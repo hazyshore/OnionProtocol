@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, List, Optional, Sequence, Tuple
+
+from .material_profile import load_material_profile_for_obj, primary_texture_from_profile
 
 
 @dataclass(frozen=True)
@@ -160,25 +161,6 @@ def _load_first_material(obj_path: Path, mtllib: str, material_name: str = "") -
     return chosen_color or first_color, texture, _resolve_texture_path(obj_path, mtllib, texture)
 
 
-def _load_kk_shader_sidecar(obj_path: Path, mtllib: str) -> dict[str, Any]:
-    candidates = [obj_path.with_suffix(".kkshader.json")]
-    if mtllib:
-        candidates.append(((obj_path.parent / mtllib).resolve()).with_suffix(".kkshader.json"))
-    seen: set[str] = set()
-    for candidate in candidates:
-        key = str(candidate).lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        try:
-            if candidate.exists() and candidate.is_file():
-                data = json.loads(candidate.read_text(encoding="utf-8"))
-                return data if isinstance(data, dict) else {}
-        except Exception:
-            continue
-    return {}
-
-
 def _parse_obj_index(token: str, item_count: int) -> int | None:
     if not token:
         return None
@@ -280,7 +262,19 @@ def load_obj_mesh(path: str | Path, max_faces: int = 120_000, max_vertices: int 
             mesh.material_texture = texture
         if texture_path:
             mesh.material_texture_path = texture_path
-        mesh.shader_info = _load_kk_shader_sidecar(obj_path, mesh.mtllib)
+        mesh.shader_info = load_material_profile_for_obj(
+            obj_path,
+            mesh.mtllib,
+            mesh.material_name,
+            fallback_texture_name=mesh.material_texture,
+            fallback_texture_path=mesh.material_texture_path,
+            fallback_diffuse=mesh.diffuse_color,
+        )
+        primary_texture, primary_texture_path = primary_texture_from_profile(mesh.shader_info)
+        if primary_texture:
+            mesh.material_texture = primary_texture
+        if primary_texture_path:
+            mesh.material_texture_path = primary_texture_path
     if not mesh.vertices:
         mesh.warnings.append("OBJ contains no readable vertices.")
     if not mesh.faces:

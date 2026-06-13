@@ -225,6 +225,7 @@ def _material_from_dict(data: dict[str, Any]) -> PreviewMaterialAsset:
         diffuse_color=_rgb_tuple_or_none(data.get("diffuse_color")),
         texture_ids=[str(item) for item in data.get("texture_ids") or []],
         mtllib=str(data.get("mtllib") or ""),
+        shader_info=dict(data.get("shader_info") or {}),
         source_ref=_source_ref_from_dict(data.get("source_ref") or {}),
     )
 

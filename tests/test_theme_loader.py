@@ -231,6 +231,10 @@ class ThemeLoaderTests(unittest.TestCase):
                         "combo_arrow_open_bg": "#dbeafe",
                         "text_value": "#abcdef",
                         "queue_bg": "#334455",
+                        "checkin_status_bg": "#112244",
+                        "checkin_cookie_saved_border": "#22dd88",
+                        "checkin_feature_enabled_text": "#33ee99",
+                        "checkin_ready_ok_text": "#44ffaa",
                     },
                     "fonts": {
                         "family": "Arial",
@@ -255,6 +259,10 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertIn("#dbeafe", stylesheet)
         self.assertIn("#abcdef", stylesheet)
         self.assertIn("#334455", stylesheet)
+        self.assertIn("#112244", stylesheet)
+        self.assertIn("#22dd88", stylesheet)
+        self.assertIn("#33ee99", stylesheet)
+        self.assertIn("#44ffaa", stylesheet)
         self.assertIn("font-family: 'Arial'", stylesheet)
         self.assertIn("font-size: 14px", stylesheet)
         self.assertIn("font-weight: 850", stylesheet)

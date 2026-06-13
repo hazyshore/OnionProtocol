@@ -246,6 +246,8 @@ def _sync_scene_mesh_material(
         scene_mesh.material_name = material.name or scene_mesh.material_name
         if material.color:
             scene_mesh.color = material.color
+        if getattr(material, "shader_info", None):
+            scene_mesh.shader_info = dict(material.shader_info)
         texture = _best_texture_for_material(document, material, project_root)
         if texture is None:
             continue

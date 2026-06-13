@@ -55,6 +55,7 @@ class PreviewMaterialAsset:
     diffuse_color: tuple[float, float, float] | None = None
     texture_ids: list[str] = field(default_factory=list)
     mtllib: str = ""
+    shader_info: dict = field(default_factory=dict)
     source_ref: PreviewSourceRef = field(default_factory=PreviewSourceRef)
 
 
@@ -390,6 +391,7 @@ def document_from_scene(scene: PreviewScene | None) -> PreviewDocument:
                 diffuse_color=scene_mesh.diffuse_color,
                 texture_ids=list(texture_ids),
                 mtllib=scene_mesh.mtllib,
+                shader_info=dict(scene_mesh.shader_info),
                 source_ref=PreviewSourceRef(type_name="Material", object_name=scene_mesh.material_name, source_path=scene_mesh.mtllib),
             )
 

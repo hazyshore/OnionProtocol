@@ -284,7 +284,7 @@ class _NativePreviewSurface(QWidget):
             budget = budgets.get(self._mesh_key(mesh), 0)
             if mesh_triangle_count <= 0 or budget <= 0:
                 continue
-            color = mesh.color or (0.54, 0.70, 0.98, 1.0)
+            color = _profile_color(mesh) or mesh.color or (0.54, 0.70, 0.98, 1.0)
             try:
                 r = int(max(0, min(255, float(color[0]) * 255)))
                 g = int(max(0, min(255, float(color[1]) * 255)))
@@ -456,3 +456,25 @@ class _NativePreviewSurface(QWidget):
     def set_axes_visible(self, visible: bool) -> None:
         self.show_axes = bool(visible)
         self.update()
+
+
+def _profile_color(mesh: PreviewSceneMesh) -> tuple[float, float, float, float] | None:
+    shader_info = getattr(mesh, "shader_info", None)
+    if not isinstance(shader_info, dict):
+        return None
+    properties = shader_info.get("properties")
+    if not isinstance(properties, dict):
+        return None
+    colors = properties.get("colors")
+    if not isinstance(colors, dict):
+        return None
+    for key in ("_Color", "_MainColor", "_BaseColor", "_TintColor"):
+        value = colors.get(key)
+        if not isinstance(value, (list, tuple)) or len(value) < 3:
+            continue
+        try:
+            alpha = float(value[3]) if len(value) > 3 else 1.0
+            return (float(value[0]), float(value[1]), float(value[2]), alpha)
+        except Exception:
+            continue
+    return None

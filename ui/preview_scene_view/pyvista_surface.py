@@ -491,6 +491,12 @@ class _PyVistaPreviewSurface(QWidget):
 
     def _mesh_opacity(self, mesh: PreviewSceneMesh, *, role: str, selected: bool, body_as_reference: bool) -> float:
         shader_info = self._mesh_shader_info(mesh)
+        try:
+            render_queue = int(shader_info.get("render_queue"))
+        except Exception:
+            render_queue = 0
+        if render_queue >= 3000:
+            return self._setting_float(shader_info, "opacity", 0.70, 0.08, 1.0)
         if role in {"body", "head", "face"}:
             return 1.0
         alpha_mode = str(shader_info.get("alpha_mode") or "").lower()
@@ -541,7 +547,7 @@ class _PyVistaPreviewSurface(QWidget):
         return float(max(minimum, min(maximum, value)))
 
     def _mesh_display_rgb(self, mesh: PreviewSceneMesh, role: str) -> tuple[float, float, float]:
-        color = mesh.color or (0.54, 0.70, 0.98, 1.0)
+        color = self._profile_color(mesh) or mesh.color or (0.54, 0.70, 0.98, 1.0)
         rgb = tuple(float(max(0.0, min(1.0, color[i]))) for i in range(3))
         if role == "body":
             return (0.94, 0.82, 0.72)
@@ -576,6 +582,25 @@ class _PyVistaPreviewSurface(QWidget):
             "body": (0.94, 0.82, 0.72),
         }
         return role_colors.get(role, rgb)
+
+    def _profile_color(self, mesh: PreviewSceneMesh) -> tuple[float, float, float, float] | None:
+        shader_info = self._mesh_shader_info(mesh)
+        properties = shader_info.get("properties")
+        if not isinstance(properties, dict):
+            return None
+        colors = properties.get("colors")
+        if not isinstance(colors, dict):
+            return None
+        for key in ("_Color", "_MainColor", "_BaseColor", "_TintColor"):
+            value = colors.get(key)
+            if not isinstance(value, (list, tuple)) or len(value) < 3:
+                continue
+            try:
+                alpha = float(value[3]) if len(value) > 3 else 1.0
+                return (float(value[0]), float(value[1]), float(value[2]), alpha)
+            except Exception:
+                continue
+        return None
 
     @staticmethod
     def _has_distinct_color(rgb: tuple[float, float, float]) -> bool:

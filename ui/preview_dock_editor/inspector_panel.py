@@ -165,7 +165,7 @@ class InspectorPanel(QWidget):
         body_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         body_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         labels: dict[str, QLabel] = {}
-        for field in ("Preview Color", "Material", "MTL", "Texture", "Texture Path"):
+        for field in ("Preview Color", "Material", "Shader", "Alpha", "Render Queue", "MTL", "Texture", "Texture Path", "Texture Slots", "Keywords"):
             label = QLabel("-")
             label.setObjectName("PreviewInspectorValue")
             label.setWordWrap(True)
@@ -331,9 +331,15 @@ class InspectorPanel(QWidget):
             self.mesh_labels["Vertices"].setText(str(mesh_asset.vertex_count))
             self.mesh_labels["Triangles"].setText(str(mesh_asset.triangle_count))
         if material is not None:
+            shader_info = getattr(material, "shader_info", {}) or {}
             self.material_labels["Material"].setText(material.name or "-")
             self.material_labels["Preview Color"].setText(", ".join(f"{float(v):.3f}" for v in material.color))
+            self.material_labels["Shader"].setText(_shader_label(shader_info))
+            self.material_labels["Alpha"].setText(_alpha_label(shader_info))
+            self.material_labels["Render Queue"].setText(_render_queue_label(shader_info))
             self.material_labels["MTL"].setText(material.mtllib or "-")
+            self.material_labels["Texture Slots"].setText(_texture_slots_label(shader_info))
+            self.material_labels["Keywords"].setText(_keywords_label(shader_info))
             if material.texture_ids:
                 texture = selection.document.textures.get(material.texture_ids[0]) or texture
         if texture is not None:
@@ -398,11 +404,16 @@ class InspectorPanel(QWidget):
 
         self.material_labels["Preview Color"].setText(", ".join(f"{float(v):.3f}" for v in mesh.color))
         self.material_labels["Material"].setText(mesh.material_name or "-")
+        self.material_labels["Shader"].setText(_shader_label(mesh.shader_info))
+        self.material_labels["Alpha"].setText(_alpha_label(mesh.shader_info))
+        self.material_labels["Render Queue"].setText(_render_queue_label(mesh.shader_info))
         self.material_labels["MTL"].setText(mesh.mtllib or "-")
         self.material_labels["MTL"].setToolTip(str(mtl_path) if mtl_path else "")
         self.material_labels["Texture"].setText(mesh.material_texture or "-")
         self.material_labels["Texture Path"].setText(str(texture_path) if texture_path else (mesh.material_texture_path or "-"))
         self.material_labels["Texture Path"].setToolTip(str(texture_path) if texture_path else "")
+        self.material_labels["Texture Slots"].setText(_texture_slots_label(mesh.shader_info))
+        self.material_labels["Keywords"].setText(_keywords_label(mesh.shader_info))
 
         self.source_labels["Type"].setText("Mesh")
         self.source_labels["PathID"].setText("-")
@@ -416,6 +427,8 @@ class InspectorPanel(QWidget):
             f"source={source_path or '-'}\n"
             f"mtl={mtl_path or '-'}\n"
             f"material={mesh.material_name or '-'}\n"
+            f"shader={_shader_label(mesh.shader_info)}\n"
+            f"alpha={_alpha_label(mesh.shader_info)}\n"
             f"texture={mesh.material_texture or '-'}\n"
             f"texture_path={texture_path or mesh.material_texture_path or '-'}"
         )
@@ -594,3 +607,66 @@ def _texture_hint(mtl_path: Path | None) -> str:
     except Exception:
         return "Unreadable MTL"
     return "No texture reference"
+
+
+def _shader_label(shader_info: dict | None) -> str:
+    if not isinstance(shader_info, dict):
+        return "-"
+    return str(shader_info.get("shader_name") or shader_info.get("shader") or "-")
+
+
+def _alpha_label(shader_info: dict | None) -> str:
+    if not isinstance(shader_info, dict):
+        return "-"
+    mode = str(shader_info.get("alpha_mode") or "-")
+    opacity = shader_info.get("opacity")
+    try:
+        return f"{mode} / opacity={float(opacity):.2f}"
+    except Exception:
+        return mode
+
+
+def _render_queue_label(shader_info: dict | None) -> str:
+    if not isinstance(shader_info, dict):
+        return "-"
+    value = shader_info.get("render_queue")
+    return str(value) if value not in (None, "") else "-"
+
+
+def _texture_slots_label(shader_info: dict | None) -> str:
+    if not isinstance(shader_info, dict):
+        return "-"
+    slots = shader_info.get("texture_slots") or []
+    values: list[str] = []
+    if isinstance(slots, list):
+        for slot in slots[:8]:
+            if isinstance(slot, dict):
+                prop = str(slot.get("property") or "")
+                role = str(slot.get("role") or "")
+                name = str(slot.get("name") or "")
+                label = prop or role or name
+                if name and name != label:
+                    label = f"{label}: {Path(name).name}"
+                if label:
+                    values.append(label)
+            elif slot:
+                values.append(str(slot))
+    if len(slots) > len(values):
+        values.append(f"+{len(slots) - len(values)}")
+    return "\n".join(values) if values else "-"
+
+
+def _keywords_label(shader_info: dict | None) -> str:
+    if not isinstance(shader_info, dict):
+        return "-"
+    props = shader_info.get("properties") if isinstance(shader_info.get("properties"), dict) else {}
+    keywords = props.get("keywords") if isinstance(props, dict) else {}
+    if isinstance(keywords, dict):
+        active = [str(key) for key, enabled in keywords.items() if enabled]
+        return ", ".join(active[:8]) if active else "-"
+    raw = shader_info.get("shader_keywords") or shader_info.get("keywords") or []
+    if isinstance(raw, str):
+        raw = [item for item in raw.replace(";", " ").split() if item]
+    if isinstance(raw, list):
+        return ", ".join(str(item) for item in raw[:8]) if raw else "-"
+    return "-"
