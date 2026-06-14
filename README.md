@@ -1,62 +1,75 @@
+<div align="center">
+
 # OnionProtocol
 
-OnionProtocol（洋葱协议）是一个面向 Windows 的桌面工具集，主要用于压缩包自动解包、伪装打包，以及 Koikatsu / Koikatsu Sunshine（KK/KKS）卡片、场景、zipmod 与资源索引的整理、分析和分享备份。
+**洋葱协议 · Windows 桌面工具箱**
 
-项目当前以 PySide6 构建图形界面，核心能力集中在本地文件处理、压缩工具调用、卡片资源读取、离线索引与资源浏览器管理。
+面向压缩包自动解包、伪装打包、Onion 专属加密包，以及 Koikatsu / Koikatsu Sunshine（KK/KKS）卡片、场景、zipmod、资源索引与分享整理的一体化本地工具。
 
-> 当前版本：`2.0.7 Alpha`
-> 平台定位：Windows x64 优先
-> 注意：这是内部测试/开发版本，部分 UI 文案或注释仍可能存在历史编码问题。
+![Version](https://img.shields.io/badge/version-2.0.7%20Alpha-6f9cff)
+![Platform](https://img.shields.io/badge/platform-Windows%20x64-2f80ed)
+![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
+![UI](https://img.shields.io/badge/UI-PySide6-41cd52)
+![Status](https://img.shields.io/badge/status-internal%20alpha-ffb020)
 
-## 主要功能
+</div>
 
-- 自动解包：批量处理压缩包，支持密码列表、输出目录、保留临时文件、删除源文件等选项。
-- 伪装打包：基于 7-Zip / WinRAR 进行素材池伪装打包，支持分卷、密码、恢复记录、多层打包等配置。
-- 工具环境检测：启动时检测 WinRAR 与 7-Zip 路径和版本，给出兼容性提示。
-- 卡片浏览器：扫描、浏览、搜索、筛选与管理 KK/KKS 卡片资源。
-- 文件管理增强：支持复制、移动、删除、重命名、批量重命名、拖放、冲突处理、操作队列、失败重试与操作历史。
-- 角色卡编辑：读取角色卡信息、修改基础字段、替换预览图、保存或转换。
-- 分享备份导入：整理角色卡、mod 依赖与分享包，支持导入、对账、排除 G-Pack 基线、混合来源整理。
-- Mod 仓库：建立 zipmod 索引、按 GUID 搜索、查看依赖状态、整理未使用 mod。
-- 场景卡工具：分析场景卡依赖、导出报告、提取资源线索。
-- 模型与资源预览：提供角色/资源预览相关管线，部分高级 3D 预览依赖可选包。
-- 日志与设置：集中查看运行日志，管理 KK/KKS 路径、索引路径、缓存目录等配置。
+> 当前为内部测试 / 开发版本。功能迭代很快，部分高级预览、资源解析和签到流程依赖本机环境、游戏目录、第三方库或站点状态。
+
+## 功能概览
+
+| 模块 | 当前能力 |
+| --- | --- |
+| 解包 / 打包 | 批量解包、密码列表、空间预检、队列管理、伪装素材池打包、分卷、恢复记录、字典大小配置 |
+| Onion 专属加密 | 将压缩 payload 以 AES-GCM 方式附加到媒体文件，支持无密码内置密钥或用户密码模式 |
+| 卡片浏览器 | KK/KKS 卡片扫描、预览、筛选、搜索、标签、批量导入游戏、文件操作、依赖状态查看 |
+| 角色卡编辑 | 深度读取角色卡 MessagePack 数据、基础字段编辑、预览图替换、保存写回 |
+| 分享整理导入 | 队列 / 混合来源整理、角色卡依赖补齐、G-Pack 基线排除、分享包导入、资源对账 |
+| Mod 仓库 | zipmod 全局索引、GUID 搜索、预览表、缺失清单、仓库归档、未使用 Mod 移动 |
+| 场景卡工具 | 场景卡头信息、Studio 对象树、内嵌角色、灯光、路径、镜头、文本与疑似依赖解析 |
+| 模型 / 资源预览 | zipmod / 游戏本体资源读取、Mesh / Texture / Material 导出、OBJ / GLB 预览路线 |
+| 签到助手 | ZODGame、麻瓜屋签到配置，麻瓜屋水帖，ServerChan / Bark 通知入口 |
+| 主题与外观 | 自定义标题栏、侧边栏、主题 JSON、背景图、液态玻璃风格、DPI / 最大化缩放适配 |
+| 日志与设置 | 运行日志、压缩工具检测、KK/KKS 路径、缓存目录、用户模式与开发者模式 |
 
 ## 运行环境
 
-### 必需
+### 必需环境
 
-- Windows 10 / 11
-- Python 3.10+（建议 3.11 或 3.12）
+- Windows 10 / 11 x64
+- Python 3.10+，建议 3.11 或 3.12
 - PySide6
-- WinRAR：解包和恢复记录相关能力需要
-- 7-Zip：伪装打包与部分压缩流程需要
+- WinRAR：解包、恢复记录、防损记录相关能力需要
+- 7-Zip：伪装打包和基础压缩流程需要
 
-项目会自动扫描常见安装路径，例如：
+程序会自动扫描常见安装目录，包括：
 
-- `C:\Program Files\WinRAR`
-- `C:\Program Files (x86)\WinRAR`
-- `C:\Program Files\7-Zip`
-- `C:\Program Files (x86)\7-Zip`
-- 部分 `D:\Program Files` 与常见工具目录
+```text
+C:\Program Files\WinRAR
+C:\Program Files (x86)\WinRAR
+C:\Program Files\7-Zip
+C:\Program Files (x86)\7-Zip
+D:\Program Files、E:\Program Files、F:\Program Files 等常见工具目录
+```
 
-### 可选
+### 可选依赖
 
-高级 KK/KKS 资源读取和 3D 预览可安装：
+高级功能建议安装：
 
 ```powershell
 pip install -r requirements_optional.txt
 ```
 
-可选依赖包括：
-
-- `msgpack`：读取/写入角色卡、坐标卡、场景卡中的 MessagePack 数据块。
-- `UnityPy`：读取 Unity AssetBundle / zipmod 内部资源。
-- `pyvista`、`pyvistaqt`、`vtk`：启用更完整的原生 3D 预览路线。
+| 依赖 | 用途 |
+| --- | --- |
+| `msgpack` | 深度读取 / 写回角色卡、坐标卡、场景卡数据块 |
+| `UnityPy` | 读取 Unity AssetBundle、zipmod 内部资源 |
+| `cryptography` | Onion 专属 AES-GCM 加密包 |
+| `openai` | 调用 OpenAI 兼容视觉 API 的实验能力 |
+| `pyvista` / `pyvistaqt` / `vtk` | 更完整的原生 3D 预览路线 |
+| `requests` / `beautifulsoup4` / `lxml` | 论坛签到助手 |
 
 ## 快速开始
-
-在项目根目录执行：
 
 ```powershell
 # Run from the repository root
@@ -67,132 +80,130 @@ pip install -r requirements_optional.txt
 python main.py
 ```
 
-如果只需要基础解包/打包界面，可以先只安装 `PySide6`。高级卡片解析、zipmod 深读和 3D 预览缺少可选依赖时会受到限制。
+如果只使用基础解包 / 伪装打包，可以先只安装 `PySide6`。缺少可选依赖时，卡片深度解析、zipmod 深读、Onion 加密包、签到助手和 3D 预览会受到限制。
 
-## 配置文件
+## 配置说明
 
-首次运行或手动配置时，可以参考：
-
-```text
-OnionProtocol_config.example.json
-```
-
-复制为：
+程序使用本地配置文件：
 
 ```text
 OnionProtocol_config.json
 ```
 
-常用字段说明：
+该文件会保存个人路径、密码、签到 Cookie、主题路径和缓存位置，**不应提交到仓库或分享给他人**。首次运行后程序会自动创建 / 更新配置；也可以在“软件设置”页面中维护 KK/KKS 路径。
+
+常见配置字段：
 
 | 字段 | 说明 |
 | --- | --- |
+| `user_mode` | `user` 或 `Developer`；开发者模式会显示实验性模型预览页 |
+| `theme` | 当前主题 ID 或主题 JSON 路径 |
 | `passwords` | 解包密码列表 |
 | `out_unpack` | 默认解包输出目录 |
-| `delete_source` | 解包完成后是否删除源压缩包 |
+| `delete_source` | 解包完成后是否删除源文件 |
 | `keep_temp` | 是否保留临时目录 |
-| `pack_pwd` | 打包密码 |
+| `clear_unpack_queue_done` | 解包成功或部分成功后是否自动清空队列 |
+| `pack_pwd` | 伪装 / Onion 包密码 |
+| `pack_onion_encrypt` | 是否启用 Onion 专属加密伪装 |
 | `pack_vol` | 分卷大小，例如 `4G` |
-| `pack_rr` | WinRAR 恢复记录比例，例如 `5%` |
-| `pack_layers` | 伪装打包层数 |
+| `pack_dict_size` | 7-Zip 字典大小 |
+| `pack_rr` | WinRAR 恢复记录比例 |
+| `pack_layers` | 普通伪装打包层数 |
 | `media_pool` | 伪装素材池目录 |
 | `out_pack` | 默认打包输出目录 |
-| `koi_paths.kk_root` | Koikatsu 根目录 |
-| `koi_paths.kks_root` | Koikatsu Sunshine 根目录 |
-| `koi_paths.kk_mods` / `koi_paths.kks_mods` | 对应游戏的 mods 目录 |
+| `koi_paths.kk_root` / `koi_paths.kks_root` | KK / KKS 游戏根目录 |
+| `koi_paths.kk_mods` / `koi_paths.kks_mods` | KK / KKS Mods 目录 |
 | `koi_paths.kk_female` / `koi_paths.kks_female` | 女性角色卡目录 |
 | `koi_paths.kk_male` / `koi_paths.kks_male` | 男性角色卡目录 |
 | `koi_paths.kk_coordinate` / `koi_paths.kks_coordinate` | 坐标卡目录 |
 | `koi_paths.kk_scene` / `koi_paths.kks_scene` | 场景卡目录 |
-| `koi_paths.g_pack_baseline_json` | G-Pack 基线 JSON，用于分享/对账排除 |
 | `koi_paths.mod_repository` | Mod 仓库目录 |
-| `koi_paths.zipmod_index_dir` | zipmod 索引缓存目录 |
-| `koi_paths.resource_browser_cache_dir` | 资源浏览器缓存目录 |
+| `koi_paths.resource_browser_cache_dir` | 卡片 / 资源浏览器缓存目录 |
+| `checkin` | 签到站点、Cookie、水帖和通知配置 |
 
-`OnionProtocol_config.json` 包含个人路径与偏好，通常不应提交到仓库。
+## 页面说明
 
-## 使用说明
+### 解包 / 打包
 
-### 解包
-
-1. 打开“解包 / 打包”页的解包区域。
-2. 添加待解包文件。
-3. 按需填写密码列表，每行一个密码。
-4. 选择输出目录。
-5. 根据需要启用“删除源文件”或“保留临时文件”。
-6. 点击开始解包。
-
-程序会估算临时目录和输出目录所在磁盘空间；空间不足时会提示确认。
-
-### 伪装打包
-
-1. 打开“解包 / 打包”页的打包区域。
-2. 添加待打包文件夹。
-3. 选择素材池目录。
-4. 设置密码、分卷大小、恢复记录和层数。
-5. 选择输出目录。
-6. 点击开始打包。
-
-恢复记录相关能力依赖 WinRAR；基础压缩流程依赖 7-Zip。
+- 拖入或选择压缩包，按密码列表批量解包。
+- 支持输出目录、删除源文件、保留临时文件、完成后清空队列。
+- 伪装打包支持素材池、分卷大小、字典大小、恢复记录和层数。
+- Onion 专属加密会将加密 payload 附加到媒体文件尾部，并写入轻量 footer。
 
 ### 卡片浏览器
 
-卡片浏览器用于集中管理本地卡片与资源文件，支持：
+- 扫描角色卡、坐标卡、场景卡等本地资源。
+- 支持预览图、基础信息、类型筛选、依赖状态、自动标签和用户标签。
+- 支持复制、移动、删除、重命名、拖放、冲突处理、操作队列和失败重试。
+- 可以将选中卡片导入对应 KK/KKS 游戏目录。
 
-- 按文件夹扫描卡片。
-- 查看卡片预览和基础信息。
-- 多选、搜索、筛选、自动标签和用户标签。
-- 复制、移动、剪切、粘贴、删除、重命名。
-- 文件夹树拖放与外部文件拖入。
-- 冲突策略：自动重命名、跳过、覆盖。
-- 操作队列、最近操作、失败项重试和错误详情导出。
+### 角色卡编辑
 
-删除操作在 Windows 下优先移入回收站。撤销功能是基于已完成操作构造反向操作，不是完整事务系统。
+- 读取角色卡基础信息和内部 MessagePack 数据。
+- 支持基础字段编辑、预览图替换、保存写回。
+- 写回前会尽量保留无法解释的原始数据块。
 
-### 分享与对账
+### 分享整理导入
 
-分享备份页用于处理卡片与 mod 依赖：
-
-- 从卡片分析依赖 mod。
-- 根据本地已安装 mod 或仓库 mod 组织分享包。
-- 使用 G-Pack 基线排除公共包。
-- 导入分享包到目标卡片/mod 目录。
-- 生成或读取对账索引，比较双方资源差异。
-
-对账和依赖分析的准确度依赖 zipmod 索引、游戏目录配置以及可选解析依赖。
+- 从卡片分析 zipmod 依赖，并从游戏 Mods 或 Mod 仓库补齐。
+- 支持队列模式和混合来源整理。
+- 可排除 G-Pack / 公共整合包中已包含的依赖。
+- 支持分享包导入和本机资源持有记录对账。
 
 ### Mod 仓库
 
-Mod 仓库页用于管理 zipmod 索引：
+- 扫描 KK / KKS Mods 与 Mod 仓库，建立本地 zipmod 索引。
+- 通过 GUID 搜索定位 Mod，查看名称、版本、作者、来源与路径。
+- 支持导出缺失清单、归档 Mod、移动未使用 Mod。
 
-- 扫描全局或指定目录 zipmod。
-- 按 GUID 搜索定位资源。
-- 查看缓存状态。
-- 按作者或使用情况整理 mod。
-- 移动未使用 mod。
+### 场景卡工具
 
-大量 zipmod 首次扫描可能耗时较长，建议将索引缓存目录放在稳定路径。
+- 解析场景卡头信息、Studio 对象树和环境信息。
+- 尝试展开物件、角色、灯光、路径、镜头、文本字段。
+- 提取内嵌角色和疑似 Mod 依赖线索。
+- 分析为只读流程，不会修改场景卡。
+
+### 模型 / 资源预览
+
+- 关联角色卡依赖 zipmod 与游戏本体资源。
+- 导出可预览 Mesh、Texture、Material，生成 OBJ / GLB。
+- 增强预览依赖 `pyvistaqt` / `vtk`，实验性较强。
+- 不处理完整骨骼蒙皮，不复刻游戏 Shader，预览结果以排查和近似检查为主。
+
+### 签到助手
+
+- 支持 ZODGame 每日签到。
+- 支持麻瓜屋签到和可选水帖。
+- 可配置 ServerChan / Bark 通知。
+- Cookie 属于敏感信息，只保存在本地配置中。
+
+### 主题与设置
+
+- 内置多套主题 JSON，支持暗色、亮色、游戏风格主题和液态玻璃效果。
+- 支持背景图、透明度、标题栏、侧边栏、DPI / 最大化缩放适配。
+- KK/KKS 路径、缓存目录、用户模式等集中在设置页维护。
 
 ## 项目结构
 
 ```text
 .
-├── app/                         # 主窗口、常量、图标资源和 Qt 资源入口
-├── core/                        # 核心业务逻辑
-│   ├── koi_loader/              # KK/KKS 卡片、场景、zipmod、资源读取与依赖分析
-│   └── koi_preview_engine/      # 预览文档、材质映射、场景装配和诊断管线
-├── ui/                          # PySide6 UI 组件、页面、资源浏览器和预览器
-│   ├── pages/                   # 解包、打包、设置、Koi 工具等页面
+├── app/                         # 主窗口、常量、Qt 资源、标题工具栏
+├── core/                        # 核心逻辑：压缩工具、Onion 容器、签到、Koi 解析
+│   ├── koi_loader/              # 卡片、场景、zipmod、Unity 资源与依赖分析
+│   └── koi_preview_engine/      # 预览文档、材质图、场景装配
+├── ui/                          # PySide6 UI、主题、资源浏览器、预览器
+│   ├── pages/                   # 解包、打包、卡片、分享、Mod、场景、签到等页面
 │   ├── preview_dock_editor/     # 预览编辑器面板
-│   └── preview_scene_view/      # 场景/模型预览视图
+│   └── preview_scene_view/      # 场景 / 模型预览视图
 ├── workers/                     # 后台解包、打包等 QThread worker
-├── tools/                       # 索引生成、材质映射、GUID 扫描等开发/维护工具
+├── tools/                       # 索引、材质映射、GUID 扫描等维护工具
+├── themes/                      # 主题 JSON
+├── icons/                       # 图标资源
 ├── installer/                   # Inno Setup 安装包脚本
-├── icons/                       # SVG 图标
+├── tests/                       # 单元测试
 ├── main.py                      # 应用入口
 ├── OnionProtocol.spec           # PyInstaller 打包配置
-├── OnionProtocol_config.example.json
-└── requirements_optional.txt
+└── requirements_optional.txt    # 高级功能可选依赖
 ```
 
 ## 开发命令
@@ -203,10 +214,10 @@ Mod 仓库页用于管理 zipmod 索引：
 python -m compileall app core ui workers tools -q
 ```
 
-### 单文件编译检查
+### 运行测试
 
 ```powershell
-python -m py_compile main.py
+python -m pytest tests
 ```
 
 ### 运行应用
@@ -217,7 +228,7 @@ python main.py
 
 ### 生成 Qt 资源
 
-如果修改了 `app/resources.qrc`，需要重新生成 `app/resources_rc.py`：
+修改 `app/resources.qrc` 后需要重新生成：
 
 ```powershell
 pyside6-rcc app\resources.qrc -o app\resources_rc.py
@@ -227,62 +238,57 @@ pyside6-rcc app\resources.qrc -o app\resources_rc.py
 
 ### PyInstaller
 
-项目包含 `OnionProtocol.spec`，可执行：
-
 ```powershell
 pip install pyinstaller
 pyinstaller OnionProtocol.spec
 ```
 
-生成结果通常在 `dist/` 或 spec 指定的输出目录中。
+生成结果通常位于 `dist/` 或 `.spec` 文件指定的目录。
 
-### 安装包
+### Inno Setup 安装包
 
-`installer/OnionProtocol.iss` 是 Inno Setup 脚本。脚本当前引用了本机路径：
+安装脚本位于：
 
 ```text
-.\dist\v2-nuitka\main.dist
-.\icon.ico
-.\installer
+installer/OnionProtocol.iss
 ```
 
-在其他机器上打包前，需要按本机实际目录调整这些路径。
-
-安装包脚本会排除 `OnionProtocol_config.json`，避免把个人配置打进发行包。
+脚本中可能包含开发机路径。换机器打包前，请检查输出目录、图标路径和待打包程序目录是否与本机一致。
 
 ## 日志与排错
 
 ### 崩溃日志
 
-程序启动时会启用崩溃日志，默认写入：
+程序启动后会写入崩溃日志：
 
 ```text
 %LOCALAPPDATA%\OnionProtocol\logs\crash.log
 ```
 
-如果出现窗口闪退、卡死或未捕获异常，优先查看该文件。
+窗口闪退、卡死或未捕获异常时，优先查看该文件。
 
 ### 常见问题
 
 | 问题 | 处理方式 |
 | --- | --- |
-| 启动提示未检测到 WinRAR | 安装 WinRAR，或确认 `WinRAR.exe` 位于常见安装路径 |
-| 启动提示未检测到 7-Zip | 安装 7-Zip，或确认 `7z.exe` 位于常见安装路径 |
-| 卡片/zipmod 深度解析失败 | 安装 `requirements_optional.txt` 中的可选依赖 |
-| 3D 预览不可用 | 安装 `pyvista`、`pyvistaqt`、`vtk`，并确认显卡/驱动支持 |
-| 大量文件操作后列表未刷新 | 在卡片浏览器中手动刷新或重新选择目标文件夹 |
-| 打包/解包空间不足 | 更换临时目录或输出目录所在磁盘，确保有足够剩余空间 |
-| 中文显示异常 | 确认文件以 UTF-8 保存；历史源码中仍有部分乱码文案待修复 |
+| 未检测到 WinRAR | 安装 WinRAR，或确认 `WinRAR.exe` 位于常见安装路径 |
+| 未检测到 7-Zip | 安装 7-Zip，或确认 `7z.exe` 位于常见安装路径 |
+| Onion 加密包无法处理 | 安装 `cryptography` |
+| 卡片 / 场景深度解析失败 | 安装 `msgpack`，并确认文件不是损坏卡 |
+| zipmod / Unity 资源读取失败 | 安装 `UnityPy`，确认 zipmod 未损坏 |
+| 3D 预览不可用 | 安装 `pyvista`、`pyvistaqt`、`vtk`，并检查显卡 / OpenGL 环境 |
+| 签到助手不可用 | 安装 `requests`、`beautifulsoup4`、`lxml`，并更新 Cookie |
+| 依赖检查不准确 | 重新建立 zipmod 全局索引，确认 KK/KKS 路径和 Mod 仓库路径 |
+| 中文显示异常 | 确认文件以 UTF-8 保存，终端和编辑器编码一致 |
 
 ## 开发注意事项
 
-- 不要提交个人配置文件 `OnionProtocol_config.json`。
-- 不要提交大型本地索引、压缩包、构建产物或临时输出目录。
-- `tfm _reference/` 是参考源码目录，通常不要纳入提交。
-- 文件操作大多通过后台 worker 执行，修改时注意 QThread 生命周期和取消逻辑。
-- 删除撤销目前不是自动还原回收站项目，只会提示用户从回收站恢复。
-- 资源浏览器的收藏夹/最近位置当前主要是运行时状态，持久化仍可继续完善。
-- 冲突处理主要覆盖顶层冲突，深层文件夹内部冲突仍按任务级策略处理。
+- 不要提交 `OnionProtocol_config.json`，其中可能包含本机路径、密码和 Cookie。
+- 不要提交大型索引、压缩包、构建产物、缓存目录或临时输出目录。
+- `build/`、`dist/`、`.nuitka-cache/`、输出目录和资源索引通常应保持本地化。
+- 文件操作大多运行在后台 worker 中，修改时注意 QThread 生命周期、取消逻辑和 UI 状态恢复。
+- 场景 / 角色 / zipmod 解析多为只读分析；写回能力应保持谨慎、可回退。
+- 3D 预览是近似预览，不等同于游戏内真实渲染。
 
 ## 许可证
 
