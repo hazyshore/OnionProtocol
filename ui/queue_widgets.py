@@ -155,6 +155,8 @@ class QueuePlaceholderWidget(QWidget):
         super().__init__(parent)
         self.setObjectName("QueuePlaceholderRow")
         self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
@@ -164,6 +166,7 @@ class QueuePlaceholderWidget(QWidget):
         self.label.setObjectName("QueuePlaceholderText")
         self.label.setAlignment(Qt.AlignCenter)
         self.label.setWordWrap(True)
+        self.label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         layout.addStretch(1)
         layout.addWidget(self.label)
         layout.addStretch(1)
@@ -179,6 +182,7 @@ class DropListWidget(QListWidget):
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setMinimumHeight(132)
@@ -198,6 +202,10 @@ class DropListWidget(QListWidget):
         self.folder_scan_filter = None
         if placeholder_text:
             self.ensure_placeholder()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.refresh_placeholder_geometry()
 
     def _is_placeholder_item(self, item):
         return bool(item) and item.data(Qt.UserRole) == self.PLACEHOLDER_MARK
@@ -259,10 +267,30 @@ class DropListWidget(QListWidget):
             # 这样不会被全局 QListWidget::item 的透明文字样式影响。
             item = QListWidgetItem("")
             item.setData(Qt.UserRole, self.PLACEHOLDER_MARK)
-            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            item.setSizeHint(QSize(0, 82))
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            item.setSizeHint(self.placeholder_size_hint())
             self.addItem(item)
             self.setItemWidget(item, QueuePlaceholderWidget(self.placeholder_text, self))
+        self.refresh_placeholder_geometry()
+
+    def placeholder_size_hint(self):
+        height = max(82, min(118, self.viewport().height() - 18))
+        return QSize(0, height)
+
+    def refresh_placeholder_geometry(self):
+        if not self.placeholder_text:
+            return
+        for i in range(self.count()):
+            item = self.item(i)
+            if not self._is_placeholder_item(item):
+                continue
+            item.setSizeHint(self.placeholder_size_hint())
+            widget = self.itemWidget(item)
+            if widget is not None:
+                widget.updateGeometry()
+                widget.update()
+            self.viewport().update()
+            break
 
     def remove_placeholder(self):
         for i in reversed(range(self.count())):

@@ -518,10 +518,37 @@ class AutoUnpackerApp(QMainWindow):
                 target = label.minimumSize()
             label.setPixmap(pixmap.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
 
+    def refresh_queue_placeholder_layouts(self):
+        for queue in self.findChildren(DropListWidget):
+            try:
+                queue.refresh_placeholder_geometry()
+            except RuntimeError:
+                continue
+
+    def finalize_responsive_layout(self):
+        """Finish Qt's polish/layout pass after scale or window-state changes."""
+        for layout_name in ("root_layout", "shell_layout", "body_layout", "right_layout", "content_layout"):
+            layout = getattr(self, layout_name, None)
+            if layout is not None:
+                layout.activate()
+        self.refresh_queue_placeholder_layouts()
+        self.sync_wallpaper_layer_geometry()
+        for widget_name in ("window_shell", "app_body", "right_panel", "sidebar"):
+            widget = getattr(self, widget_name, None)
+            if widget is not None:
+                widget.updateGeometry()
+                widget.update()
+        self.update()
+
+    def request_post_scale_repaint(self):
+        QTimer.singleShot(0, self.finalize_responsive_layout)
+        QTimer.singleShot(80, self.finalize_responsive_layout)
+
     def apply_responsive_ui_scale(self, target_scale=None):
         new_scale = self._calculate_ui_scale() if target_scale is None else float(target_scale)
         last = getattr(self, "_last_applied_ui_scale", None)
         if last is not None and abs(new_scale - last) < 0.02:
+            self.request_post_scale_repaint()
             return
         self._applying_ui_scale = True
         try:
@@ -532,6 +559,8 @@ class AutoUnpackerApp(QMainWindow):
             self.apply_tab_style()
             self.refresh_scaled_card_previews()
             self.apply_value_text_colors()
+            self.finalize_responsive_layout()
+            self.request_post_scale_repaint()
         finally:
             self._applying_ui_scale = False
 
@@ -559,6 +588,7 @@ class AutoUnpackerApp(QMainWindow):
         if event.type() == event.Type.WindowStateChange:
             self.update_window_chrome()
             self.request_responsive_ui_scale_update()
+            self.request_post_scale_repaint()
 
     def nativeEvent(self, event_type, message):
         # FramelessWindowHint 会拿走系统边框，所以在 Windows 上补回边缘缩放命中测试。

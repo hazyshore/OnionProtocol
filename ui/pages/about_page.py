@@ -23,6 +23,11 @@ SPECIAL_THANKS = [
         "role": "优化建议、功能构想与内测反馈",
         "url": "",
     },
+    {
+        "name": "【哈基🧊 】",
+        "role": "提供签到助手源码",
+        "url": "",
+    },
 ]
 
 
@@ -48,7 +53,7 @@ def _credit_name_html(item: dict[str, str], link_color: str | None = None) -> st
 def _about_more_html(link_color: str | None = None) -> str:
     return (
         "内测版本 禁止外传分享<br>"
-        "Release: 2026/6/12<br>"
+        "Release: 2026/6/14<br>"
         f"©2026 {_credit_name_html(DEVELOPER_CREDITS[0], link_color)}"
     )
 
@@ -224,7 +229,7 @@ def setup_about_page(window):
     else:
         about_icon.setText("OP")
 
-    about_title = QLabel("洋葱协议(Onion Protocol) V2.0.6 Alpha")
+    about_title = QLabel("洋葱协议(Onion Protocol) V2.0.7 Alpha")
     about_title.setObjectName("SettingsTitle")
     about_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 

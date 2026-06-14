@@ -1896,6 +1896,7 @@ def _base_dark_stylesheet():
                 border: 1px dashed #44475a;
                 border-radius: 8px;
                 padding: 8px;
+                outline: 0px;
             }
             QListWidget::item {
                 padding: 0px;
@@ -1903,6 +1904,7 @@ def _base_dark_stylesheet():
                 border: none;
                 background-color: transparent;
                 color: transparent;
+                outline: 0px;
             }
             QListWidget::item:hover, QListWidget::item:selected {
                 background-color: transparent;
