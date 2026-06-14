@@ -2028,7 +2028,7 @@ def _base_dark_stylesheet():
             QWidget#CheckinPage QScrollArea#CheckinConfigScroll,
             QWidget#CheckinPage QWidget#CheckinConfigViewport,
             QWidget#CheckinPage QWidget#CheckinConfigPage {
-                background-color: #242633;
+                background-color: transparent;
             }
             QWidget#CheckinPage QWidget#CheckinConfigPage QLabel#FormLabel {
                 font-size: 14px;
@@ -2709,7 +2709,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QWidget#CheckinPage QScrollArea#CheckinConfigScroll,
             QWidget#CheckinPage QWidget#CheckinConfigViewport,
             QWidget#CheckinPage QWidget#CheckinConfigPage {{
-                background-color: {theme_color(theme, "panel_bg")};
+                background-color: transparent;
             }}
             QWidget#CheckinPage QWidget#CheckinConfigPage QLabel#FormLabel {{
                 font-size: 14px;

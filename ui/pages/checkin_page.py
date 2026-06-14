@@ -34,19 +34,6 @@ ZOD_MOOD_OPTIONS = (
     ("奋斗", "fd"),
 )
 
-CHECKIN_RUN_CHECKBOX_STYLE = """
-QCheckBox::indicator {
-    width: 18px;
-    height: 18px;
-    min-width: 18px;
-    max-width: 18px;
-    min-height: 18px;
-    max-height: 18px;
-    border-radius: 5px;
-}
-"""
-
-
 def _now_text() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
@@ -297,7 +284,6 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
     enabled.setObjectName("CheckinRunCheck")
     enabled.setChecked(True)
     enabled.setFixedHeight(24)
-    enabled.setStyleSheet(CHECKIN_RUN_CHECKBOX_STYLE)
     condition_row.addWidget(enabled)
     condition_row.addStretch(1)
     layout.addLayout(condition_row)

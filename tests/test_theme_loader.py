@@ -852,6 +852,8 @@ class ThemePackageTests(unittest.TestCase):
             "page_bg": "#111111",
             "field_bg": "#abcdef",
             "queue_bg": "#010203",
+            "checkin_status_bg": "#102030",
+            "checkin_cookie_bg": "#203040",
             "titlebar_bg": "#778899",
         }
         # 无 background → 原样返回。
@@ -869,8 +871,28 @@ class ThemePackageTests(unittest.TestCase):
         self.assertEqual(converted["page_bg"], "rgba(17, 17, 17, 0.000)")
         self.assertEqual(converted["field_bg"], "rgba(171, 205, 239, 0.600)")
         self.assertEqual(converted["queue_bg"], "rgba(1, 2, 3, 0.400)")
+        self.assertEqual(converted["checkin_status_bg"], "rgba(16, 32, 48, 0.400)")
+        self.assertEqual(converted["checkin_cookie_bg"], "rgba(32, 48, 64, 0.600)")
         # titlebar 不在透明列表，保持不变。
         self.assertEqual(converted["titlebar_bg"], "#778899")
+
+    def test_checkin_tokens_derive_from_theme_when_not_declared(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(root / "themes" / "liquid_glass_aurora.json", root)
+        self.assertFalse(theme.errors)
+        self.assertEqual(theme.colors["checkin_status_bg"], theme.colors["queue_badge_bg"])
+        self.assertEqual(theme.colors["checkin_status_text"], theme.colors["queue_badge_text"])
+        self.assertEqual(theme.colors["checkin_status_border"], theme.colors["queue_badge_border"])
+        self.assertEqual(theme.colors["checkin_feature_text"], theme.colors["text"])
+        self.assertEqual(theme.colors["checkin_cookie_bg"], theme.colors["field_bg_alt"])
+        self.assertEqual(theme.colors["checkin_ready_text"], theme.colors["danger"])
+
+        stylesheet = get_stylesheet(theme, 1.0)
+        checkin_page_index = stylesheet.find("QWidget#CheckinPage QScrollArea#CheckinConfigScroll")
+        self.assertNotEqual(checkin_page_index, -1)
+        checkin_page_rule = stylesheet[checkin_page_index:stylesheet.find("}", checkin_page_index)]
+        self.assertIn("background-color: transparent;", checkin_page_rule)
+        self.assertIn("rgba(17, 59, 87, 0.460)", stylesheet)
 
     def test_resource_browser_uses_background_transparency_colors(self):
         root = Path(__file__).resolve().parents[1]

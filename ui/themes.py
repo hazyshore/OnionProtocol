@@ -35,6 +35,8 @@ WALLPAPER_FIELD_TOKENS = (
     "combo_arrow_hover_bg",
     "combo_arrow_open_bg",
     "combo_popup_bg",
+    "checkin_cookie_bg",
+    "checkin_feature_bg",
 )
 WALLPAPER_DISPLAY_TOKENS = (
     "queue_bg",
@@ -43,6 +45,7 @@ WALLPAPER_DISPLAY_TOKENS = (
     "table_bg_alt",
     "dialog_panel_bg",
     "tab_pane_bg",
+    "checkin_status_bg",
 )
 
 
@@ -1262,12 +1265,14 @@ def _load_theme_package(package: ThemePackage) -> LoadedTheme:
     theme_id = _clean_identifier(data.get("id") or path.stem) or path.stem
     meta = _clean_theme_meta(data.get("meta", {}), errors)
     colors = dict(DEFAULT_THEME_COLORS)
+    explicit_color_tokens: set[str] = set()
     color_refs: dict[str, dict[str, str]] = {"colors": colors, "color": colors}
     if schema_version >= 2:
         palette = _resolve_theme_color_namespace(data.get("palette", {}), colors, color_refs, errors, "palette")
         color_refs["palette"] = palette
         semantic = _resolve_theme_color_namespace(data.get("semantic", {}), colors, color_refs, errors, "semantic")
         color_refs["semantic"] = semantic
+        explicit_color_tokens.update(_semantic_color_tokens(semantic))
         _apply_schema2_semantic_colors(colors, semantic)
     raw_colors = data.get("colors", {})
     if not isinstance(raw_colors, dict):
@@ -1282,6 +1287,7 @@ def _load_theme_package(package: ThemePackage) -> LoadedTheme:
         if color is None:
             errors.append(f"{token} 的颜色值无效：{value}")
             continue
+        explicit_color_tokens.add(token)
         colors[token] = color
     raw_source_colors = data.get("source_colors", {})
     if isinstance(raw_source_colors, dict):
@@ -1294,6 +1300,7 @@ def _load_theme_package(package: ThemePackage) -> LoadedTheme:
             if not _is_hex_color(color):
                 errors.append(f"{source} 的替换色无效：{color}")
                 continue
+            explicit_color_tokens.add(token)
             colors[token] = _normalize_hex(color)
     fonts = dict(DEFAULT_THEME_FONTS)
     font_files: tuple[tuple[str, Path], ...] = ()
@@ -1318,6 +1325,7 @@ def _load_theme_package(package: ThemePackage) -> LoadedTheme:
         raw_components = _normalize_schema2_components(raw_components, errors)
     components = _clean_theme_components(raw_components, errors)
     _apply_theme_components(colors, shape, components, errors, color_refs)
+    _apply_contextual_theme_color_defaults(colors, explicit_color_tokens)
     effects = _default_effects_for_colors(colors)
     raw_effects = data.get("effects", {})
     if raw_effects:
@@ -1571,6 +1579,45 @@ def _apply_schema2_semantic_colors(colors: dict[str, str], semantic: dict[str, s
         token = SCHEMA2_SEMANTIC_COLOR_ALIASES.get(key, key)
         if token in DEFAULT_THEME_COLORS:
             colors[token] = color
+
+
+def _semantic_color_tokens(semantic: dict[str, str]) -> set[str]:
+    tokens: set[str] = set()
+    for key in semantic:
+        token = SCHEMA2_SEMANTIC_COLOR_ALIASES.get(key, key)
+        if token in DEFAULT_THEME_COLORS:
+            tokens.add(token)
+    return tokens
+
+
+def _apply_contextual_theme_color_defaults(colors: dict[str, str], explicit_tokens: set[str]) -> None:
+    """让新增页面 token 跟随当前主题，而不是继承默认深色的局部配色。"""
+    derived_tokens = {
+        "checkin_status_bg": "queue_badge_bg",
+        "checkin_status_text": "queue_badge_text",
+        "checkin_status_border": "queue_badge_border",
+        "checkin_status_running_border": "accent_alt",
+        "checkin_status_success_text": "success_text",
+        "checkin_status_success_border": "success",
+        "checkin_status_error_text": "danger",
+        "checkin_status_error_border": "danger",
+        "checkin_cookie_bg": "field_bg_alt",
+        "checkin_cookie_text": "danger",
+        "checkin_cookie_border": "danger",
+        "checkin_cookie_saved_text": "success_text",
+        "checkin_cookie_saved_border": "success",
+        "checkin_feature_bg": "field_bg_alt",
+        "checkin_feature_text": "text",
+        "checkin_feature_border": "field_border",
+        "checkin_feature_enabled_text": "success_text",
+        "checkin_feature_enabled_border": "success",
+        "checkin_ready_text": "danger",
+        "checkin_ready_ok_text": "success_text",
+    }
+    for token, source in derived_tokens.items():
+        if token in explicit_tokens:
+            continue
+        colors[token] = colors.get(source, DEFAULT_THEME_COLORS.get(source, DEFAULT_THEME_COLORS[token]))
 
 
 def _normalize_schema2_components(value: Any, errors: list[str]) -> Any:
