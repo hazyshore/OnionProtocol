@@ -101,7 +101,9 @@ from .card_resource_linker import (
 from .scene_data import (
     EmbeddedSceneCharacter,
     KoiSceneInfo,
+    SceneEnvironmentSummary,
     SceneHeaderInfo,
+    SceneObjectSummary,
     analyze_scene_mod_dependencies,
     export_scene_info_json,
     extract_scene_characters,

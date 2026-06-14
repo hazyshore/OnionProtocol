@@ -60,6 +60,63 @@ class EmbeddedSceneCharacter:
 
 
 @dataclass
+class SceneObjectSummary:
+    path: str
+    key: str
+    dic_key: int
+    object_type: int
+    type_label: str
+    depth: int
+    name: str = ""
+    visible: bool = True
+    tree_state: int = 0
+    position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rotation: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    child_count: int = 0
+    sex: int = -1
+    character_name: str = ""
+    item_group: int = -1
+    item_category: int = -1
+    item_no: int = -1
+    light_no: int = -1
+    camera_active: bool = False
+    text_id: int = -1
+    fields: Dict[str, Any] = field(default_factory=dict)
+    parse_error: str = ""
+
+    @property
+    def display_name(self) -> str:
+        return self.name or self.character_name or f"{self.type_label} #{self.dic_key}"
+
+
+@dataclass
+class SceneEnvironmentSummary:
+    parse_error: str = ""
+    object_stream_end: int = 0
+    map_id: int = -1
+    map_option: Optional[bool] = None
+    sun_light_type: int = -1
+    ace_no: int = -1
+    ace_blend: float = 0.0
+    enable_bloom: Optional[bool] = None
+    enable_depth: Optional[bool] = None
+    enable_vignette: Optional[bool] = None
+    enable_fog: Optional[bool] = None
+    enable_shadow: Optional[bool] = None
+    background: str = ""
+    frame: str = ""
+    tail: str = ""
+    mod_header: str = ""
+    map_transform: Dict[str, Any] = field(default_factory=dict)
+    settings: Dict[str, Any] = field(default_factory=dict)
+    cameras: List[Dict[str, Any]] = field(default_factory=list)
+    lights: Dict[str, Any] = field(default_factory=dict)
+    audio: Dict[str, Any] = field(default_factory=dict)
+    plugin_data: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class KoiSceneInfo:
     path: str
     file_name: str
@@ -79,6 +136,8 @@ class KoiSceneInfo:
     dependency_source_counts: Dict[str, int] = field(default_factory=dict)
     required_mod_guids: List[str] = field(default_factory=list)
     embedded_characters: List[EmbeddedSceneCharacter] = field(default_factory=list)
+    scene_objects: List[SceneObjectSummary] = field(default_factory=list)
+    environment: SceneEnvironmentSummary = field(default_factory=SceneEnvironmentSummary)
     analysis_notes: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     parser: str = "OnionKoiLoader.Scene"
@@ -254,15 +313,26 @@ def _scene_object_line_counts(header: SceneHeaderInfo, embedded: List[EmbeddedSc
     return counts
 
 
-def _scene_analysis_notes(header: SceneHeaderInfo, embedded: List[EmbeddedSceneCharacter], requirements: List[ModRequirement]) -> List[str]:
+def _scene_analysis_notes(
+    header: SceneHeaderInfo,
+    embedded: List[EmbeddedSceneCharacter],
+    requirements: List[ModRequirement],
+    scene_objects: List[SceneObjectSummary],
+    environment: SceneEnvironmentSummary,
+) -> List[str]:
     notes: list[str] = []
-    if header.object_count > 0:
-        notes.append("当前为轻量场景解析：稳定读取场景头、首个对象类型、内嵌角色线索和依赖 GUID。")
-        notes.append("完整对象树、地图、灯光、镜头与后处理参数需要完整 Studio 对象解析器，暂未在主流程中强制展开。")
+    if scene_objects:
+        notes.append("已递归读取 Studio 对象树与原生字段：层级、基础变换、角色状态、物件颜色/Pattern/骨骼、灯光、路径、镜头和文本字段。")
+        notes.append("文本报告只显示摘要；完整字段请导出 JSON 查看 scene_objects[].fields 与 environment。解析过程只读，不会修改场景卡。")
+        notes.append("插件私有数据会尽量 MessagePack 解包；无法解释的二进制块以大小和 hex 预览保留。")
+    elif header.object_count > 0:
+        notes.append("当前仅读取到场景头，Studio 对象树解析未成功展开。")
     if embedded:
         notes.append("内嵌角色数量来自场景二进制中的角色卡结构扫描，可能包含文件夹/子对象中的角色。")
     if requirements:
         notes.append("疑似 Mod 依赖来自场景附加数据扫描，报告用于排查线索；最终补齐仍以依赖检查结果为准。")
+    if environment.parse_error:
+        notes.append(f"场景全局设置摘要未完全读取：{environment.parse_error}")
     return notes
 
 
@@ -419,6 +489,681 @@ def find_embedded_scene_characters(extra: bytes) -> List[tuple[EmbeddedSceneChar
     return results
 
 
+class _SceneStream:
+    def __init__(self, data: bytes, pos: int = 0):
+        self.data = data
+        self.pos = pos
+
+    def remaining(self) -> int:
+        return len(self.data) - self.pos
+
+    def read(self, size: int, label: str = "data") -> bytes:
+        if size < 0 or self.pos + size > len(self.data):
+            raise ValueError(f"{label} 读取越界：pos={self.pos}, size={size}")
+        out = self.data[self.pos:self.pos + size]
+        self.pos += size
+        return out
+
+    def i32(self, label: str = "int32") -> int:
+        value, self.pos = _read_i32(self.data, self.pos)
+        return value
+
+    def i64(self, label: str = "int64") -> int:
+        value, self.pos = _read_i64(self.data, self.pos)
+        return value
+
+    def f32(self, label: str = "float") -> float:
+        if self.pos + 4 > len(self.data):
+            raise ValueError(f"{label} 越界")
+        value = struct.unpack_from("<f", self.data, self.pos)[0]
+        self.pos += 4
+        return float(value)
+
+    def bool(self, label: str = "bool") -> bool:
+        if self.pos >= len(self.data):
+            raise ValueError(f"{label} 越界")
+        value = self.data[self.pos]
+        self.pos += 1
+        return bool(value)
+
+    def vector3(self) -> Tuple[float, float, float]:
+        return (self.f32("x"), self.f32("y"), self.f32("z"))
+
+    def string(self, max_len: int = 1024 * 1024) -> str:
+        start = self.pos
+        text, pos = _read_7bit_string_unbounded(self.data, self.pos, max_len=max_len)
+        self.pos = pos
+        return text
+
+    def len_bytes(self, len_kind: str, label: str, max_len: int = 128 * 1024 * 1024) -> bytes:
+        if len_kind == "b":
+            if self.pos >= len(self.data):
+                raise ValueError(f"{label} 长度越界")
+            length = self.data[self.pos]
+            self.pos += 1
+        elif len_kind == "i":
+            length = self.i32(f"{label} length")
+        elif len_kind == "q":
+            length = self.i64(f"{label} length")
+        else:
+            raise ValueError(f"未知长度类型：{len_kind}")
+        if length < 0 or length > max_len or self.pos + length > len(self.data):
+            raise ValueError(f"{label} 长度异常：{length}")
+        return self.read(length, label)
+
+
+def _read_7bit_string_unbounded(data: bytes, pos: int = 0, *, max_len: int = 1024 * 1024) -> Tuple[str, int]:
+    length = 0
+    shift = 0
+    for _ in range(5):
+        if pos >= len(data):
+            raise ValueError("字符串长度读取越界")
+        b = data[pos]
+        pos += 1
+        length |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            break
+        shift += 7
+    else:
+        raise ValueError("字符串长度 VarInt 异常")
+    if length < 0 or length > max_len or pos + length > len(data):
+        raise ValueError(f"字符串长度异常：{length}")
+    raw = data[pos:pos + length]
+    pos += length
+    return raw.decode("utf-8", errors="replace"), pos
+
+
+def _version_tuple(version: str) -> Tuple[int, ...]:
+    values: list[int] = []
+    for part in str(version or "").split("."):
+        try:
+            values.append(int(part))
+        except Exception:
+            values.append(0)
+    return tuple(values)
+
+
+def _version_cmp(version: str, target: str) -> int:
+    left = list(_version_tuple(version))
+    right = list(_version_tuple(target))
+    width = max(len(left), len(right))
+    left.extend([0] * (width - len(left)))
+    right.extend([0] * (width - len(right)))
+    return (left > right) - (left < right)
+
+
+def _vec3_dict(value: Tuple[float, float, float]) -> Dict[str, float]:
+    return {"x": value[0], "y": value[1], "z": value[2]}
+
+
+def _read_change_amount(stream: _SceneStream) -> Dict[str, Any]:
+    return {
+        "position": _vec3_dict(stream.vector3()),
+        "rotation": _vec3_dict(stream.vector3()),
+        "scale": _vec3_dict(stream.vector3()),
+    }
+
+
+def _read_bone_info(stream: _SceneStream) -> Dict[str, Any]:
+    return {
+        "dicKey": stream.i32("bone dicKey"),
+        "changeAmount": _read_change_amount(stream),
+    }
+
+
+def _json_from_text(text: str) -> Any:
+    text = str(text or "")
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except Exception:
+        return text
+
+
+def _read_color_string(stream: _SceneStream) -> Any:
+    return _json_from_text(stream.string())
+
+
+def _read_color_len(stream: _SceneStream, len_kind: str = "b") -> Any:
+    raw = stream.len_bytes(len_kind, "color", max_len=4096)
+    return _json_from_text(raw.decode("utf-8", errors="replace"))
+
+
+def _read_pattern_info(stream: _SceneStream) -> Dict[str, Any]:
+    return {
+        "key": stream.i32("pattern key"),
+        "file_path": stream.string(),
+        "clamp": stream.bool("pattern clamp"),
+        "uv": _json_from_text(stream.string()),
+        "rot": stream.f32("pattern rot"),
+    }
+
+
+def _bytes_summary(blob: bytes, *, preview: int = 64) -> Dict[str, Any]:
+    return {
+        "size": len(blob),
+        "hex_preview": blob[:preview].hex(" "),
+    }
+
+
+def _json_safe(value: Any, *, max_list: int = 5000) -> Any:
+    if isinstance(value, bytes):
+        return _bytes_summary(value)
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v, max_list=max_list) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        seq = list(value)
+        if len(seq) > max_list:
+            return {
+                "count": len(seq),
+                "items": [_json_safe(v, max_list=max_list) for v in seq[:max_list]],
+                "truncated": len(seq) - max_list,
+            }
+        return [_json_safe(v, max_list=max_list) for v in seq]
+    return value
+
+
+def _msgpack_or_bytes_summary(blob: bytes) -> Any:
+    unpacked = _try_unpack_msgpack(blob)
+    if unpacked is None:
+        return _bytes_summary(blob)
+    return _json_safe(unpacked)
+
+
+def _read_bool_array(stream: _SceneStream, count: int, label: str) -> List[bool]:
+    return [stream.bool(f"{label}[{idx}]") for idx in range(count)]
+
+
+def _read_int_dict(stream: _SceneStream, label: str) -> Dict[str, int]:
+    count = _safe_count(stream.i32(f"{label} count"), label, 200000)
+    out: Dict[str, int] = {}
+    for _ in range(count):
+        key = stream.i32(f"{label} key")
+        value = stream.i32(f"{label} value")
+        out[str(key)] = value
+    return out
+
+
+def _read_route_point_info(stream: _SceneStream, version: str) -> Dict[str, Any]:
+    item: Dict[str, Any] = {
+        "dicKey": stream.i32("route point key"),
+        "changeAmount": _read_change_amount(stream),
+        "speed": stream.f32("route point speed"),
+        "easeType": stream.i32("route point ease"),
+    }
+    if _version_cmp(version, "1.0.3") == 0:
+        item["legacy_unused"] = stream.bool("route point unused")
+    if _version_cmp(version, "1.0.4.1") >= 0:
+        item["connection"] = stream.i32("route connection")
+        item["aidInfo"] = {
+            "dicKey": stream.i32("route aid key"),
+            "changeAmount": _read_change_amount(stream),
+            "isInit": stream.bool("route aid init"),
+        }
+    if _version_cmp(version, "1.0.4.2") >= 0:
+        item["link"] = stream.bool("route link")
+    return item
+
+
+def _read_camera_data(stream: _SceneStream) -> Dict[str, Any]:
+    version = stream.i32("camera version")
+    data: Dict[str, Any] = {
+        "version": version,
+        "position": _vec3_dict(stream.vector3()),
+        "rotation": _vec3_dict(stream.vector3()),
+    }
+    if version == 1:
+        data["deprecated_distance"] = stream.f32("camera old distance")
+        data["distance"] = {"x": 0.0, "y": 0.0, "z": 0.0}
+    else:
+        data["distance"] = _vec3_dict(stream.vector3())
+    data["fieldOfView"] = stream.f32("camera fov")
+    return data
+
+
+def _read_light_info_base(stream: _SceneStream) -> Dict[str, Any]:
+    return {
+        "color": _read_color_string(stream),
+        "intensity": stream.f32("light intensity"),
+        "rot": [stream.f32("light rot0"), stream.f32("light rot1")],
+        "shadow": stream.bool("light shadow"),
+    }
+
+
+def _safe_count(value: int, label: str, max_count: int = 200000) -> int:
+    if value < 0 or value > max_count:
+        raise ValueError(f"{label} 数量异常：{value}")
+    return value
+
+
+def _parse_scene_base(stream: _SceneStream) -> dict[str, Any]:
+    dic_key = stream.i32("dicKey")
+    position = stream.vector3()
+    rotation = stream.vector3()
+    scale = stream.vector3()
+    return {
+        "dic_key": dic_key,
+        "position": position,
+        "rotation": rotation,
+        "scale": scale,
+        "tree_state": stream.i32("treeState"),
+        "visible": stream.bool("visible"),
+    }
+
+
+def _make_scene_node(
+    *,
+    path: str,
+    key: str,
+    obj_type: int,
+    depth: int,
+    base: dict[str, Any],
+) -> SceneObjectSummary:
+    return SceneObjectSummary(
+        path=path,
+        key=key,
+        dic_key=int(base.get("dic_key", 0)),
+        object_type=obj_type,
+        type_label=OBJECT_TYPE_LABELS.get(obj_type, f"未知类型 {obj_type}"),
+        depth=depth,
+        visible=bool(base.get("visible", True)),
+        tree_state=int(base.get("tree_state", 0)),
+        position=base.get("position", (0.0, 0.0, 0.0)),
+        rotation=base.get("rotation", (0.0, 0.0, 0.0)),
+        scale=base.get("scale", (1.0, 1.0, 1.0)),
+        fields={
+            "base": {
+                "dicKey": int(base.get("dic_key", 0)),
+                "position": _vec3_dict(base.get("position", (0.0, 0.0, 0.0))),
+                "rotation": _vec3_dict(base.get("rotation", (0.0, 0.0, 0.0))),
+                "scale": _vec3_dict(base.get("scale", (1.0, 1.0, 1.0))),
+                "treeState": int(base.get("tree_state", 0)),
+                "visible": bool(base.get("visible", True)),
+            }
+        },
+    )
+
+
+def _parse_child_objects(stream: _SceneStream, version: str, depth: int, path: str) -> list[SceneObjectSummary]:
+    count = _safe_count(stream.i32("child count"), "子对象", 50000)
+    out: list[SceneObjectSummary] = []
+    for idx in range(count):
+        child_type = stream.i32("child type")
+        child_path = f"{path}/{idx}:{child_type}"
+        out.extend(_parse_scene_object(stream, version, child_type, depth=depth, key=str(idx), path=child_path))
+    return out
+
+
+def _parse_char_object_after_card(stream: _SceneStream, version: str, node: SceneObjectSummary, path: str, depth: int) -> list[SceneObjectSummary]:
+    children: list[SceneObjectSummary] = []
+    char_fields = node.fields.setdefault("character", {})
+    bones_count = _safe_count(stream.i32("bones count"), "骨骼", 200000)
+    bones: Dict[str, Any] = {}
+    for _ in range(bones_count):
+        bones[str(stream.i32("bone key"))] = _read_bone_info(stream)
+    char_fields["bones"] = bones
+    ik_count = _safe_count(stream.i32("ik count"), "IK", 200000)
+    ik_targets: Dict[str, Any] = {}
+    for _ in range(ik_count):
+        ik_targets[str(stream.i32("ik key"))] = _read_bone_info(stream)
+    char_fields["ik_targets"] = ik_targets
+    child_group_count = _safe_count(stream.i32("character child group count"), "角色子对象组", 50000)
+    total_child_count = 0
+    child_groups: Dict[str, int] = {}
+    for _ in range(child_group_count):
+        child_key = stream.i32("character child key")
+        group_path = f"{path}/char:{child_key}"
+        parsed = _parse_child_objects(stream, version, depth + 1, group_path)
+        direct_count = len([item for item in parsed if item.depth == depth + 1])
+        total_child_count += direct_count
+        child_groups[str(child_key)] = direct_count
+        children.extend(parsed)
+    node.child_count = total_child_count
+    char_fields["child_groups"] = child_groups
+
+    char_fields["kinematic_mode"] = stream.i32("kinematic mode")
+    char_fields["anime_info"] = {
+        "group": stream.i32("anime group"),
+        "category": stream.i32("anime category"),
+        "no": stream.i32("anime no"),
+    }
+    char_fields["hand_patterns"] = [stream.i32("hand pattern left"), stream.i32("hand pattern right")]
+    char_fields["nipple"] = stream.f32("nipple")
+    char_fields["siru"] = list(stream.read(5, "siru"))
+    char_fields["mouth_open"] = stream.f32("mouth open")
+    char_fields["lip_sync"] = stream.bool("lip sync")
+    char_fields["lookAtTarget"] = {
+        "dicKey": stream.i32("lookAtTarget dicKey"),
+        "changeAmount": _read_change_amount(stream),
+    }
+    char_fields["enable_ik"] = stream.bool("enable ik")
+    char_fields["active_ik"] = _read_bool_array(stream, 5, "active ik")
+    char_fields["enable_fk"] = stream.bool("enable fk")
+    char_fields["active_fk"] = _read_bool_array(stream, 7, "active fk")
+    char_fields["expression"] = _read_bool_array(stream, 8 if _version_cmp(version, "0.0.9") >= 0 else 4, "expression")
+    char_fields["anime_speed"] = stream.f32("anime speed")
+    char_fields["anime_pattern"] = stream.f32("anime pattern")
+    char_fields["anime_option_visible"] = stream.bool("anime option visible")
+    char_fields["is_anime_force_loop"] = stream.bool("anime force loop")
+    voice_count = _safe_count(stream.i32("voice count"), "语音", 200000)
+    voices: list[dict[str, int]] = []
+    for _ in range(voice_count):
+        voices.append({
+            "group": stream.i32("voice group"),
+            "category": stream.i32("voice category"),
+            "no": stream.i32("voice no"),
+        })
+    char_fields["voiceCtrl"] = {"list": voices, "repeat": stream.i32("voice repeat")}
+    char_fields["visible_son"] = stream.bool("visible son")
+    char_fields["son_length"] = stream.f32("son length")
+    char_fields["visible_simple"] = stream.bool("visible simple")
+    char_fields["simple_color"] = _read_color_len(stream, "b")
+    char_fields["anime_option_param"] = [stream.f32("anime option param 0"), stream.f32("anime option param 1")]
+    char_fields["neck_byte_data"] = _bytes_summary(stream.len_bytes("i", "neck byte data"))
+    char_fields["eyes_byte_data"] = _bytes_summary(stream.len_bytes("i", "eyes byte data"))
+    char_fields["anime_normalized_time"] = stream.f32("anime normalized time")
+    char_fields["dic_access_group"] = _read_int_dict(stream, "access group")
+    char_fields["dic_access_no"] = _read_int_dict(stream, "access no")
+    return children
+
+
+def _parse_scene_object(stream: _SceneStream, version: str, obj_type: int, *, depth: int, key: str, path: str) -> list[SceneObjectSummary]:
+    start = stream.pos
+    base = _parse_scene_base(stream)
+    node = _make_scene_node(path=path, key=key, obj_type=obj_type, depth=depth, base=base)
+    nodes = [node]
+    try:
+        if obj_type == 0:
+            node.sex = stream.i32("sex")
+            node.fields.setdefault("character", {})["sex"] = node.sex
+            parsed = _parse_embedded_character(stream.data, stream.pos, len(nodes) - 1)
+            if parsed is None:
+                raise ValueError(f"角色卡数据解析失败：offset={stream.pos}")
+            char_info, _card_bytes = parsed
+            node.character_name = char_info.display_name
+            node.name = node.character_name
+            node.fields["character"]["embedded_card"] = {
+                "offset": char_info.offset,
+                "end_offset": char_info.end_offset,
+                "product_no": char_info.product_no,
+                "header": char_info.header,
+                "version": char_info.version,
+                "face_image_size": char_info.face_image_size,
+                "block_names": list(char_info.block_names),
+                "lastname": char_info.lastname,
+                "firstname": char_info.firstname,
+                "nickname": char_info.nickname,
+                "required_mod_guids": list(char_info.required_mod_guids),
+            }
+            stream.pos = char_info.end_offset
+            nodes.extend(_parse_char_object_after_card(stream, version, node, path, depth))
+        elif obj_type == 1:
+            item_fields = node.fields.setdefault("item", {})
+            node.item_group = stream.i32("item group")
+            node.item_category = stream.i32("item category")
+            node.item_no = stream.i32("item no")
+            item_fields["group"] = node.item_group
+            item_fields["category"] = node.item_category
+            item_fields["no"] = node.item_no
+            if _version_cmp(version, "1.1.1.0") >= 0:
+                item_fields["anime_pattern"] = stream.i32("item anime pattern")
+            else:
+                item_fields["anime_pattern"] = 0
+            item_fields["anime_speed"] = stream.f32("item anime speed")
+            color_count = 8 if _version_cmp(version, "0.0.3") >= 0 else 7
+            colors: list[Any] = []
+            for _ in range(color_count):
+                colors.append(_read_color_string(stream))
+            if color_count < 8:
+                colors.append({"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0})
+            item_fields["colors"] = colors
+            patterns: list[dict[str, Any]] = []
+            for _ in range(3):
+                patterns.append(_read_pattern_info(stream))
+            item_fields["patterns"] = patterns
+            item_fields["alpha"] = stream.f32("item alpha")
+            if _version_cmp(version, "0.0.4") >= 0:
+                item_fields["line_color"] = _read_color_string(stream)
+                item_fields["line_width"] = stream.f32("item line width")
+            else:
+                item_fields["line_color"] = {"r": 128.0 / 255.0, "g": 128.0 / 255.0, "b": 128.0 / 255.0, "a": 1.0}
+                item_fields["line_width"] = 1.0
+            if _version_cmp(version, "0.0.7") >= 0:
+                item_fields["emission_color"] = _read_color_string(stream)
+                item_fields["emission_power"] = stream.f32("item emission power")
+                item_fields["light_cancel"] = stream.f32("item light cancel")
+            else:
+                item_fields["emission_color"] = {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}
+                item_fields["emission_power"] = 0.0
+                item_fields["light_cancel"] = 0.0
+            if _version_cmp(version, "0.0.6") >= 0:
+                item_fields["panel"] = _read_pattern_info(stream)
+            else:
+                item_fields["panel"] = {"key": 0, "file_path": "", "clamp": True, "uv": {"x": 0.0, "y": 0.0, "z": 1.0, "w": 1.0}, "rot": 0.0}
+            item_fields["enable_fk"] = stream.bool("item enable fk")
+            bones_count = _safe_count(stream.i32("item bones count"), "物件骨骼", 200000)
+            bones: Dict[str, Any] = {}
+            for _ in range(bones_count):
+                bone_key = stream.string()
+                bones[bone_key] = _read_bone_info(stream)
+            item_fields["bones"] = bones
+            if _version_cmp(version, "1.0.1") >= 0:
+                item_fields["enable_dynamic_bone"] = stream.bool("item enable dynamic bone")
+            else:
+                item_fields["enable_dynamic_bone"] = True
+            item_fields["anime_normalized_time"] = stream.f32("item anime normalized time")
+            children = _parse_child_objects(stream, version, depth + 1, path)
+            node.child_count = len([item for item in children if item.depth == depth + 1])
+            item_fields["child_count"] = node.child_count
+            nodes.extend(children)
+        elif obj_type == 2:
+            light_fields = node.fields.setdefault("light", {})
+            node.light_no = stream.i32("light no")
+            light_fields["no"] = node.light_no
+            light_fields["color"] = {
+                "r": stream.f32("light color r"),
+                "g": stream.f32("light color g"),
+                "b": stream.f32("light color b"),
+                "a": stream.f32("light color a"),
+            }
+            light_fields["intensity"] = stream.f32("light intensity")
+            light_fields["range"] = stream.f32("light range")
+            light_fields["spotAngle"] = stream.f32("light spotAngle")
+            light_fields["shadow"] = stream.bool("light shadow")
+            light_fields["enable"] = stream.bool("light enable")
+            light_fields["drawTarget"] = stream.bool("light drawTarget")
+        elif obj_type == 3:
+            node.name = stream.string()
+            folder_fields = node.fields.setdefault("folder", {})
+            folder_fields["name"] = node.name
+            children = _parse_child_objects(stream, version, depth + 1, path)
+            node.child_count = len([item for item in children if item.depth == depth + 1])
+            folder_fields["child_count"] = node.child_count
+            nodes.extend(children)
+        elif obj_type == 4:
+            node.name = stream.string()
+            route_fields = node.fields.setdefault("route", {})
+            route_fields["name"] = node.name
+            children = _parse_child_objects(stream, version, depth + 1, path)
+            node.child_count = len([item for item in children if item.depth == depth + 1])
+            route_fields["child_count"] = node.child_count
+            nodes.extend(children)
+            route_count = _safe_count(stream.i32("route point count"), "路径点", 200000)
+            route_fields["route_points"] = [_read_route_point_info(stream, version) for _ in range(route_count)]
+            if _version_cmp(version, "1.0.3") >= 0:
+                route_fields["active"] = stream.bool("route active")
+                route_fields["loop"] = stream.bool("route loop")
+                route_fields["visibleLine"] = stream.bool("route visibleLine")
+            if _version_cmp(version, "1.0.4") >= 0:
+                route_fields["orient"] = stream.i32("route orient")
+            if _version_cmp(version, "1.0.4.1") >= 0:
+                route_fields["color"] = _read_color_string(stream)
+        elif obj_type == 5:
+            node.name = stream.string()
+            node.camera_active = stream.bool("camera active")
+            node.fields["camera"] = {"name": node.name, "active": node.camera_active}
+        elif obj_type == 7:
+            text_fields = node.fields.setdefault("text", {})
+            node.text_id = stream.i32("text id")
+            text_fields["id"] = node.text_id
+            text_fields["color"] = _read_color_string(stream)
+            text_fields["outlineColor"] = _read_color_string(stream)
+            text_fields["outlineSize"] = stream.f32("outline size")
+            text_raw = stream.len_bytes("i", "text msgpack")
+            text_fields["textInfos"] = _msgpack_or_bytes_summary(text_raw)
+        else:
+            raise ValueError(f"未知对象类型：{obj_type}")
+    except Exception as exc:
+        node.parse_error = f"{exc} (start={start}, pos={stream.pos})"
+        raise
+    return nodes
+
+
+def _parse_scene_environment(stream: _SceneStream, version: str, object_stream_end: int) -> SceneEnvironmentSummary:
+    env = SceneEnvironmentSummary(object_stream_end=object_stream_end)
+    try:
+        env.map_id = stream.i32("map")
+        env.map_transform = _read_change_amount(stream)
+        env.sun_light_type = stream.i32("sunLightType")
+        env.map_option = stream.bool("mapOption")
+        env.ace_no = stream.i32("aceNo")
+        env.settings.update({
+            "map": env.map_id,
+            "caMap": env.map_transform,
+            "sunLightType": env.sun_light_type,
+            "mapOption": env.map_option,
+            "aceNo": env.ace_no,
+        })
+        if _version_cmp(version, "0.0.2") >= 0:
+            env.ace_blend = stream.f32("aceBlend")
+            env.settings["aceBlend"] = env.ace_blend
+            env.settings["enableAOE"] = stream.bool("enableAOE")
+            env.settings["aoeColor"] = _read_color_len(stream, "b")
+            env.settings["aoeRadius"] = stream.f32("aoe radius")
+        elif _version_cmp(version, "0.0.1") <= 0:
+            env.settings["deprecated_v001_bool"] = stream.bool("deprecated bool")
+            env.settings["deprecated_v001_float"] = stream.f32("deprecated float")
+            env.settings["deprecated_v001_string"] = stream.len_bytes("b", "deprecated string", max_len=4096).decode("utf-8", errors="replace")
+        env.enable_bloom = stream.bool("enableBloom")
+        env.settings["enableBloom"] = env.enable_bloom
+        env.settings["bloomIntensity"] = stream.f32("bloom intensity")
+        env.settings["bloomBlur"] = stream.f32("bloom blur")
+        if _version_cmp(version, "0.0.2") >= 0:
+            env.settings["bloomThreshold"] = stream.f32("bloom threshold")
+        elif _version_cmp(version, "0.0.1") <= 0:
+            env.settings["deprecated_v001_bool2"] = stream.bool("deprecated bool2")
+        env.enable_depth = stream.bool("enableDepth")
+        env.settings["enableDepth"] = env.enable_depth
+        env.settings["depthFocalSize"] = stream.f32("depth focal")
+        env.settings["depthAperture"] = stream.f32("depth aperture")
+        env.enable_vignette = stream.bool("enableVignette")
+        env.settings["enableVignette"] = env.enable_vignette
+        if _version_cmp(version, "0.0.1") <= 0:
+            env.settings["deprecated_v001_float2"] = stream.f32("deprecated float2")
+        env.enable_fog = stream.bool("enableFog")
+        env.settings["enableFog"] = env.enable_fog
+        if _version_cmp(version, "0.0.2") >= 0:
+            env.settings["fogColor"] = _read_color_len(stream, "b")
+            env.settings["fogHeight"] = stream.f32("fog height")
+            env.settings["fogStartDistance"] = stream.f32("fog start")
+        env.settings["enableSunShafts"] = stream.bool("enableSunShafts")
+        if _version_cmp(version, "0.0.2") >= 0:
+            env.settings["sunThresholdColor"] = _read_color_len(stream, "b")
+            env.settings["sunColor"] = _read_color_len(stream, "b")
+        if _version_cmp(version, "0.0.4") >= 0:
+            env.settings["sunCaster"] = stream.i32("sunCaster")
+        if _version_cmp(version, "0.0.2") >= 0:
+            env.enable_shadow = stream.bool("enableShadow")
+            env.settings["enableShadow"] = env.enable_shadow
+        if _version_cmp(version, "0.0.4") >= 0:
+            env.settings["faceNormal"] = stream.bool("faceNormal")
+            env.settings["faceShadow"] = stream.bool("faceShadow")
+            env.settings["lineColorG"] = stream.f32("lineColorG")
+            env.settings["ambientShadow"] = _read_color_len(stream, "b")
+        if _version_cmp(version, "0.0.5") >= 0:
+            env.settings["lineWidthG"] = stream.f32("lineWidthG")
+            env.settings["rampG"] = stream.i32("rampG")
+            env.settings["ambientShadowG"] = stream.f32("ambientShadowG")
+        if _version_cmp(version, "1.1.0.0") >= 0:
+            env.settings["shaderType"] = stream.i32("shaderType")
+        if _version_cmp(version, "1.1.2.0") >= 0:
+            env.settings["skyInfo"] = _msgpack_or_bytes_summary(stream.len_bytes("i", "skyInfo", max_len=8 * 1024 * 1024))
+        # Camera data: active camera + 10 saved slots.
+        env.cameras.append({"slot": "current", **_read_camera_data(stream)})
+        for idx in range(10):
+            env.cameras.append({"slot": idx, **_read_camera_data(stream)})
+        # Character and map lights.
+        env.lights["character"] = _read_light_info_base(stream)
+        env.lights["map"] = _read_light_info_base(stream)
+        env.lights["map"]["type"] = stream.i32("map light type")
+        # BGM / ENV / outside sound.
+        env.audio["bgm"] = {
+            "repeat": stream.i32("bgm repeat"),
+            "no": stream.i32("bgm no"),
+            "play": stream.bool("bgm play"),
+        }
+        env.audio["env"] = {
+            "repeat": stream.i32("env repeat"),
+            "no": stream.i32("env no"),
+            "play": stream.bool("env play"),
+        }
+        env.audio["outside"] = {
+            "repeat": stream.i32("outside repeat"),
+            "fileName": stream.string(),
+            "play": stream.bool("outside play"),
+        }
+        env.background = stream.string(max_len=4096)
+        env.frame = stream.string(max_len=4096)
+        env.tail = stream.string(max_len=4096)
+        env.settings["background"] = env.background
+        env.settings["frame"] = env.frame
+        env.settings["tail"] = env.tail
+        if stream.remaining() > 0:
+            try:
+                env.mod_header = stream.len_bytes("b", "mod header", max_len=4096).decode("utf-8", errors="replace")
+                env.plugin_data["header"] = env.mod_header
+                if stream.remaining() >= 4:
+                    env.plugin_data["unknown"] = stream.i32("mod unknown")
+                if stream.remaining() >= 4:
+                    env.plugin_data["data"] = _msgpack_or_bytes_summary(stream.len_bytes("i", "mod data", max_len=128 * 1024 * 1024))
+                if stream.remaining() > 0:
+                    env.plugin_data["tail"] = _bytes_summary(stream.read(stream.remaining(), "mod tail"))
+            except Exception:
+                env.mod_header = ""
+    except Exception as exc:
+        env.parse_error = f"{exc} (pos={stream.pos})"
+    return env
+
+
+def parse_scene_object_tree(extra: bytes, header: SceneHeaderInfo) -> tuple[list[SceneObjectSummary], SceneEnvironmentSummary]:
+    if header.parse_error:
+        return [], SceneEnvironmentSummary(parse_error=header.parse_error)
+    stream = _SceneStream(extra, 0)
+    version = stream.string(max_len=64)
+    count = _safe_count(stream.i32("top object count"), "顶层对象", 50000)
+    objects: list[SceneObjectSummary] = []
+    try:
+        for idx in range(count):
+            key = stream.i32("top object key")
+            obj_type = stream.i32("top object type")
+            objects.extend(_parse_scene_object(stream, version, obj_type, depth=0, key=str(key), path=str(key)))
+        object_stream_end = stream.pos
+        env = _parse_scene_environment(stream, version, object_stream_end)
+        return objects, env
+    except Exception as exc:
+        env = SceneEnvironmentSummary(parse_error=f"{exc} (pos={stream.pos})", object_stream_end=stream.pos)
+        return objects, env
+
+
+def _scene_object_type_counts(objects: List[SceneObjectSummary]) -> Dict[str, int]:
+    counts: Dict[str, int] = {}
+    for obj in objects:
+        key = obj.type_label or f"未知类型 {obj.object_type}"
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items(), key=lambda item: item[0].lower()))
+
+
 def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
     path = Path(path)
     payload = read_png_payload(path)
@@ -432,6 +1177,12 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
         warnings.append(f"场景头解析失败：{header.parse_error}")
     embedded_pairs = find_embedded_scene_characters(extra) if is_scene else []
     embedded = [item for item, _ in embedded_pairs]
+    scene_objects: list[SceneObjectSummary] = []
+    environment = SceneEnvironmentSummary()
+    if is_scene:
+        scene_objects, environment = parse_scene_object_tree(extra, header)
+        if environment.parse_error and not scene_objects:
+            warnings.append(f"场景对象树解析失败：{environment.parse_error}")
     requirements = filter_zipmod_requirements(extract_requirements_from_bytes(extra, source="scene_extra")) if is_scene else []
     embedded_requirements = [
         ModRequirement(guid=guid, source="scene_embedded_kkex")
@@ -457,11 +1208,13 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
         game_hint=_scene_game_hint(embedded) if is_scene else "",
         embedded_character_count=len(embedded),
         required_mod_count=len(required_mod_guids),
-        object_type_counts=_scene_object_line_counts(header, embedded) if is_scene else {},
+        object_type_counts=_scene_object_type_counts(scene_objects) if scene_objects else (_scene_object_line_counts(header, embedded) if is_scene else {}),
         dependency_source_counts=_dependency_source_counts(all_requirements) if is_scene else {},
         required_mod_guids=required_mod_guids,
         embedded_characters=embedded,
-        analysis_notes=_scene_analysis_notes(header, embedded, all_requirements) if is_scene else [],
+        scene_objects=scene_objects,
+        environment=environment,
+        analysis_notes=_scene_analysis_notes(header, embedded, all_requirements, scene_objects, environment) if is_scene else [],
         warnings=warnings,
     )
 
@@ -502,6 +1255,40 @@ def scene_info_to_text(info: KoiSceneInfo) -> str:
             lines.append(f"  {key}：{value}")
     lines.append(f"  内嵌角色线索：{info.embedded_character_count}")
     lines.append(f"  疑似 Mod 依赖：{info.required_mod_count}")
+    if info.environment and (info.environment.map_id >= 0 or info.environment.tail or info.environment.mod_header):
+        lines.append("")
+        lines.append("场景全局设置摘要：")
+        lines.append(f"  地图 ID：{info.environment.map_id if info.environment.map_id >= 0 else '-'}")
+        lines.append(f"  背景：{info.environment.background or '-'}")
+        lines.append(f"  画框：{info.environment.frame or '-'}")
+        lines.append(f"  尾标：{info.environment.tail or '-'}")
+        lines.append(f"  插件数据：{info.environment.mod_header or '-'}")
+    if info.scene_objects:
+        lines.append("")
+        lines.append("Studio 对象树：")
+        max_objects = 120
+        for obj in info.scene_objects[:max_objects]:
+            indent = "  " + "  " * obj.depth
+            name = obj.display_name
+            state = "可见" if obj.visible else "隐藏"
+            details: list[str] = []
+            if obj.object_type == 0 and obj.sex >= 0:
+                details.append(f"sex={obj.sex}")
+            if obj.object_type == 1 and obj.item_group >= 0:
+                details.append(f"item={obj.item_group}/{obj.item_category}/{obj.item_no}")
+            if obj.object_type == 2 and obj.light_no >= 0:
+                details.append(f"light={obj.light_no}")
+            if obj.object_type == 5:
+                details.append("active" if obj.camera_active else "inactive")
+            if obj.child_count:
+                details.append(f"children={obj.child_count}")
+            pos = ", ".join(f"{value:.3g}" for value in obj.position)
+            detail_text = f" | {'; '.join(details)}" if details else ""
+            lines.append(f"{indent}- {obj.type_label} #{obj.dic_key}：{name} [{state}] pos=({pos}){detail_text}")
+            if obj.parse_error:
+                lines.append(f"{indent}  解析提示：{obj.parse_error}")
+        if len(info.scene_objects) > max_objects:
+            lines.append(f"  ... 另有 {len(info.scene_objects) - max_objects} 个对象未显示，可导出 JSON 查看完整列表。")
     if info.embedded_characters:
         lines.append("")
         lines.append("内嵌角色：")
@@ -692,6 +1479,7 @@ def analyze_scene_mod_dependencies(
         repo_index=repo_index,
         game_index=game_scan.index,
         warnings=warnings,
+        resolutions=resolutions,
     )
 
 
