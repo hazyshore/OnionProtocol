@@ -1972,6 +1972,17 @@ def count_resource_index(
     return int(row[0] or 0) if row else 0
 
 
+def _resource_index_order_by(sort_key: str = "name", sort_descending: bool = False) -> str:
+    key = str(sort_key or "name").strip().lower()
+    desc = bool(sort_descending)
+    direction = "DESC" if desc else "ASC"
+    if key == "time":
+        return f"e.mtime_ns {direction}, e.file_name COLLATE NOCASE ASC, e.path COLLATE NOCASE ASC"
+    if key == "size":
+        return f"e.file_size {direction}, e.file_name COLLATE NOCASE ASC, e.path COLLATE NOCASE ASC"
+    return f"e.file_name COLLATE NOCASE {direction}, e.path COLLATE NOCASE {direction}"
+
+
 def query_resource_index(
     conn,
     *,
@@ -1989,6 +2000,8 @@ def query_resource_index(
     manual_untagged: bool = False,
     limit: int = 500,
     offset: int = 0,
+    sort_key: str = "name",
+    sort_descending: bool = False,
 ) -> list[dict]:
     where, args = _resource_index_where(
         roots=roots,
@@ -2004,12 +2017,13 @@ def query_resource_index(
         not_found_only=not_found_only,
         manual_untagged=manual_untagged,
     )
+    order_by = _resource_index_order_by(sort_key, sort_descending)
     rows = conn.execute(
         f"""
         SELECT e.item_json
         FROM resource_index_entries e
         {where}
-        ORDER BY e.file_name COLLATE NOCASE, e.path COLLATE NOCASE
+        ORDER BY {order_by}
         LIMIT ? OFFSET ?
         """,
         (*args, max(1, min(5000, int(limit or 500))), max(0, int(offset or 0))),
@@ -2597,6 +2611,8 @@ def query_resource_index_page(
     limit: int = 500,
     offset: int = 0,
     include_total: bool = True,
+    sort_key: str = "name",
+    sort_descending: bool = False,
 ) -> dict[str, object]:
     limit_value = max(1, min(5000, int(limit or 500)))
     offset_value = max(0, int(offset or 0))
@@ -2633,6 +2649,8 @@ def query_resource_index_page(
         manual_untagged=manual_untagged,
         limit=limit_value,
         offset=offset_value,
+        sort_key=sort_key,
+        sort_descending=sort_descending,
     )
     out: dict[str, object] = {"limit": limit_value, "offset": offset_value, "items": items}
     if total is not None:

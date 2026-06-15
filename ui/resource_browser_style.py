@@ -315,6 +315,7 @@ class ResourceBrowserStyleMixin:
             }}
             QPushButton,
             QPushButton#ResourceBrowserActionButton,
+            QPushButton#ResourceBrowserSortButton,
             QPushButton#ResourceBrowserDetailActionButton,
             QPushButton#ResourceBrowserUserDataButton {{
                 background-color: {theme_color(theme, "button_bg")};
@@ -324,6 +325,7 @@ class ResourceBrowserStyleMixin:
             }}
             QPushButton:hover,
             QPushButton#ResourceBrowserActionButton:hover,
+            QPushButton#ResourceBrowserSortButton:hover,
             QPushButton#ResourceBrowserDetailActionButton:hover,
             QPushButton#ResourceBrowserUserDataButton:hover {{
                 background-color: {theme_color(theme, "button_bg_hover")};
@@ -332,6 +334,7 @@ class ResourceBrowserStyleMixin:
             }}
             QPushButton:pressed,
             QPushButton#ResourceBrowserActionButton:pressed,
+            QPushButton#ResourceBrowserSortButton:pressed,
             QPushButton#ResourceBrowserDetailActionButton:pressed,
             QPushButton#ResourceBrowserUserDataButton:pressed {{
                 background-color: {theme_color(theme, "button_bg_pressed")};
@@ -340,6 +343,7 @@ class ResourceBrowserStyleMixin:
             }}
             QPushButton:disabled,
             QPushButton#ResourceBrowserActionButton:disabled,
+            QPushButton#ResourceBrowserSortButton:disabled,
             QPushButton#ResourceBrowserDetailActionButton:disabled {{
                 background-color: {theme_color(theme, "button_disabled_bg")};
                 color: {theme_color(theme, "button_disabled_text")};
@@ -370,6 +374,7 @@ class ResourceBrowserStyleMixin:
             QWidget#ResourceBrowserTagManagerListPanel,
             QWidget#ResourceBrowserTagManagerList,
             QWidget#ResourceBrowserTagManagerGroupGrid,
+            QTreeView#ResourceBrowserTagManagerTree,
             QScrollArea#ResourceBrowserTagManagerListScroll,
             QScrollArea#ResourceBrowserTagManagerListScroll > QWidget,
             QScrollArea#ResourceBrowserTagManagerListScroll > QWidget > QWidget {{
@@ -709,6 +714,13 @@ class ResourceBrowserStyleMixin:
             QWidget#ResourceBrowserTagManagerGroupGrid {
                 background-color: #111218;
             }
+            QTreeView#ResourceBrowserTagManagerTree {
+                background-color: #111218;
+                color: #e8e9ef;
+                border: none;
+                outline: none;
+                font-weight: 800;
+            }
             QScrollArea#ResourceBrowserTagManagerListScroll,
             QScrollArea#ResourceBrowserTagManagerListScroll > QWidget,
             QScrollArea#ResourceBrowserTagManagerListScroll > QWidget > QWidget {
@@ -997,10 +1009,21 @@ class ResourceBrowserStyleMixin:
                 padding: 5px 12px;
                 font-weight: 800;
             }
-            QPushButton#ResourceBrowserActionButton:hover {
+            QPushButton#ResourceBrowserSortButton {
+                background-color: #343746;
+                color: #f8f8f2;
+                border: none;
+                border-radius: 8px;
+                padding: 0px;
+                font-size: 16px;
+                font-weight: 900;
+            }
+            QPushButton#ResourceBrowserActionButton:hover,
+            QPushButton#ResourceBrowserSortButton:hover {
                 background-color: #40445a;
             }
-            QPushButton#ResourceBrowserActionButton:disabled {
+            QPushButton#ResourceBrowserActionButton:disabled,
+            QPushButton#ResourceBrowserSortButton:disabled {
                 background-color: #242631;
                 color: #6f7488;
             }

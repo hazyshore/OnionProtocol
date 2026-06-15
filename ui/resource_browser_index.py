@@ -80,6 +80,8 @@ class ResourceBrowserIndexMixin:
             "search": self.search_line.text().strip() if hasattr(self, "search_line") else "",
             "limit": _INDEX_PAGE_SIZE,
             "offset": 0,
+            "sort_key": str(getattr(self, "_sort_key", "name") or "name"),
+            "sort_descending": bool(getattr(self, "_sort_descending", False)),
         }
         if len(roots) > 1:
             query["roots"] = roots

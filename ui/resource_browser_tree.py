@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QModelIndex, QMimeData, QPropertyAnimation, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEasingCurve, QModelIndex, QMimeData, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QAbstractItemView, QGraphicsOpacityEffect, QMenu, QScrollBar, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView
 
@@ -561,12 +561,16 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         folder_icon: QIcon | None = None,
         folder_open_icon: QIcon | None = None,
         folder_close_icon: QIcon | None = None,
+        tag_tree_icon: QIcon | None = None,
+        tag_icon: QIcon | None = None,
     ):
         super().__init__(parent)
         self.expand_icon = expand_icon or QIcon()
         self.folder_icon = folder_icon or QIcon()
         self.folder_open_icon = folder_open_icon or QIcon()
         self.folder_close_icon = folder_close_icon or QIcon()
+        self.tag_tree_icon = tag_tree_icon or QIcon()
+        self.tag_icon = tag_icon or QIcon()
 
     def _theme_color(self, option: QStyleOptionViewItem, name: str, fallback: str) -> QColor:
         widget = getattr(option, "widget", None)
@@ -694,10 +698,11 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         icon = index.data(Qt.ItemDataRole.DecorationRole)
         x = arrow_rect.right() + 6
         icon_size = 23
+        tag_icon_vertical_offset = 3 if kind in {"tags", "tag_group", "tag"} else 0
         if kind == "folder" and (not isinstance(icon, QIcon) or icon.isNull()):
             icon = self.folder_icon
         if isinstance(icon, QIcon) and not icon.isNull():
-            icon_rect = QRect(x, rect.top() + (rect.height() - icon_size) // 2, icon_size, icon_size)
+            icon_rect = QRect(x, rect.top() + (rect.height() - icon_size) // 2 + 2, icon_size, icon_size)
             if kind == "folder":
                 icon_rect.translate(0, 4)
             if kind == "folder":
@@ -720,6 +725,16 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             else:
                 _paint_tinted_icon(painter, icon, icon_rect, self._theme_color(option, "rb_icon", "#cfd2da"))
             x = icon_rect.right() + 4
+        elif kind in {"tags", "tag_group", "tag"}:
+            icon_size = 21
+            icon_rect = QRect(x, rect.top() + (rect.height() - icon_size) // 2 + tag_icon_vertical_offset, icon_size, icon_size)
+            icon_color = self._theme_color(option, "rb_icon", "#cfd2da")
+            custom_icon = self.tag_tree_icon if kind in {"tags", "tag_group"} else self.tag_icon
+            if isinstance(custom_icon, QIcon) and not custom_icon.isNull():
+                _paint_tinted_icon(painter, custom_icon, icon_rect, icon_color)
+            else:
+                self._paint_tag_tree_icon(painter, icon_rect, kind, icon_color)
+            x = icon_rect.right() + 8
 
         raw_count = index.data(_TREE_COUNT_ROLE)
         count_text = str(int(raw_count)) if raw_count is not None else ""
@@ -754,4 +769,24 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         base = super().sizeHint(option, index)
         return QSize(base.width(), 23)
+
+    def _paint_tag_tree_icon(self, painter: QPainter, rect: QRect, kind: str, color: QColor) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QPen(color, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        box = QRectF(rect.adjusted(2, 2, -2, -2))
+        if kind == "tag_group":
+            painter.drawRoundedRect(box.adjusted(0, 3, 0, 0), 2, 2)
+            painter.drawLine(int(box.left() + 2), int(box.top() + 3), int(box.left() + 6), int(box.top()))
+            painter.drawLine(int(box.left() + 6), int(box.top()), int(box.right() - 3), int(box.top()))
+            painter.drawLine(int(box.right() - 3), int(box.top()), int(box.right()), int(box.top() + 3))
+        elif kind == "tag":
+            painter.drawRoundedRect(box, 3, 3)
+            painter.drawLine(int(box.left() + 4), int(box.top() + 5), int(box.right() - 4), int(box.top() + 5))
+        else:
+            painter.drawRoundedRect(box, 3, 3)
+            painter.drawLine(int(box.left() + 4), int(box.top() + 5), int(box.right() - 4), int(box.top() + 5))
+            painter.drawLine(int(box.left() + 4), int(box.top() + 9), int(box.right() - 6), int(box.top() + 9))
+        painter.restore()
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, QModelIndex, Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QPoint, QModelIndex, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -13,6 +13,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTreeView,
     QVBoxLayout,
     QWidget,
 )
@@ -21,7 +25,13 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import _TREE_COUNT_ROLE
 from ui.resource_browser_scroll import ResourceFloatingScrollArea
+from ui.resource_browser_widget_helpers import _paint_tinted_icon, _resource_icon_path
 
+
+_TAG_TREE_KIND_ROLE = Qt.ItemDataRole.UserRole + 80
+_TAG_TREE_VALUE_ROLE = Qt.ItemDataRole.UserRole + 81
+_TAG_TREE_COUNT_ROLE = Qt.ItemDataRole.UserRole + 82
+_TAG_TREE_GROUP_ROLE = Qt.ItemDataRole.UserRole + 83
 
 _GBK_INITIAL_RANGES: tuple[tuple[int, str], ...] = (
     (0xB0A1, "A"),
@@ -48,6 +58,161 @@ _GBK_INITIAL_RANGES: tuple[tuple[int, str], ...] = (
     (0xD1B9, "Y"),
     (0xD4D1, "Z"),
 )
+
+
+class _TagManagerTreeView(QTreeView):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("ResourceBrowserTagManagerTree")
+        self.setHeaderHidden(True)
+        self.setRootIsDecorated(False)
+        self.setItemsExpandable(True)
+        self.setExpandsOnDoubleClick(False)
+        self.setUniformRowHeights(True)
+        self.setIndentation(0)
+        self.setMouseTracking(True)
+        self.setEditTriggers(QTreeView.EditTrigger.NoEditTriggers)
+        self.setSelectionMode(QTreeView.SelectionMode.SingleSelection)
+        self.setVerticalScrollMode(QTreeView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def _branch_arrow_rect(self, index: QModelIndex) -> QRect:
+        rect = self.visualRect(index).adjusted(0, 2, -2, -2)
+        depth = 0
+        parent = index.parent()
+        while parent.isValid():
+            depth += 1
+            parent = parent.parent()
+        x = rect.left() + 10 + depth * 18
+        return QRect(x - 4, rect.center().y() - 8, 18, 16)
+
+    def mousePressEvent(self, event) -> None:
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        index = self.indexAt(pos)
+        button = event.button() if hasattr(event, "button") else Qt.MouseButton.LeftButton
+        model = self.model()
+        if (
+            button == Qt.MouseButton.LeftButton
+            and index.isValid()
+            and model is not None
+            and model.hasChildren(index)
+            and self._branch_arrow_rect(index).contains(pos)
+        ):
+            self.setExpanded(index, not self.isExpanded(index))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
+class _TagManagerTreeDelegate(QStyledItemDelegate):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.tag_tree_icon = QIcon(_resource_icon_path("tag-tree.svg"))
+        self.tag_icon = QIcon(_resource_icon_path("tag.svg"))
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = option.rect.adjusted(0, 2, -2, -2)
+        tree = option.widget
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        bg = QColor(str(tree.property("rb_selected_bg") or "#303139")) if selected else QColor()
+        if not selected and hovered:
+            bg = QColor(str(tree.property("rb_hover_bg") or "#25272f"))
+        if bg.isValid():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(bg)
+            painter.drawRoundedRect(QRectF(rect), 8, 8)
+
+        kind = str(index.data(_TAG_TREE_KIND_ROLE) or "")
+        depth = self._depth(index)
+        text_color = QColor(str(tree.property("rb_selected_text") or "#f8f8f2")) if selected else QColor(str(tree.property("rb_text") or "#e8e9ef"))
+        count_color = QColor(str(tree.property("rb_count") or "#9aa2bd"))
+        icon_color = QColor(str(tree.property("rb_icon") or "#9aa2bd"))
+        accent = QColor(str(tree.property("rb_accent") or "#bd93f9"))
+        left = rect.left() + 10 + depth * 18
+        center_y = rect.center().y()
+        arrow_slot_width = 16
+        icon_size = 22
+        icon_slot_width = 29
+
+        if index.model().hasChildren(index):
+            self._paint_arrow(painter, left, center_y, tree.isExpanded(index), icon_color)
+        left += arrow_slot_width
+
+        icon_rect = QRectF(left, center_y - icon_size / 2 + 3, icon_size, icon_size)
+        self._paint_icon(painter, icon_rect, kind, accent if selected else icon_color)
+        left += icon_slot_width
+
+        painter.setPen(text_color)
+        font = option.font
+        font.setBold(True)
+        painter.setFont(font)
+        count = int(index.data(_TAG_TREE_COUNT_ROLE) or 0)
+        count_text = str(count) if count >= 0 else ""
+        count_width = painter.fontMetrics().horizontalAdvance(count_text) + 8 if count_text else 0
+        text_rect = rect.adjusted(left - rect.left(), 0, -count_width - 8, 0)
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, str(index.data() or ""))
+        if count_text:
+            painter.setPen(count_color)
+            painter.drawText(rect.adjusted(0, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count_text)
+        painter.restore()
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex):
+        size = super().sizeHint(option, index)
+        size.setHeight(34)
+        return size
+
+    def _depth(self, index: QModelIndex) -> int:
+        depth = 0
+        parent = index.parent()
+        while parent.isValid():
+            depth += 1
+            parent = parent.parent()
+        return depth
+
+    def _paint_arrow(self, painter: QPainter, x: int, center_y: int, expanded: bool, color: QColor) -> None:
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        if expanded:
+            points = [QPoint(x + 1, center_y - 2), QPoint(x + 9, center_y - 2), QPoint(x + 5, center_y + 5)]
+        else:
+            points = [QPoint(x + 2, center_y - 4), QPoint(x + 2, center_y + 4), QPoint(x + 8, center_y)]
+        painter.drawPolygon(points)
+        painter.restore()
+
+    def _paint_icon(self, painter: QPainter, rect: QRectF, kind: str, color: QColor) -> None:
+        target_icon = self.tag_icon if kind in {"tag", "favorite_tag", "ungrouped_tag"} else self.tag_tree_icon
+        if isinstance(target_icon, QIcon) and not target_icon.isNull():
+            _paint_tinted_icon(painter, target_icon, rect.toAlignedRect(), color)
+            return
+        painter.save()
+        painter.setPen(QPen(color, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if kind in {"group", "favorite"}:
+            painter.drawRoundedRect(rect.adjusted(1, 4, -1, -1), 2, 2)
+            painter.drawLine(int(rect.left() + 3), int(rect.top() + 4), int(rect.left() + 7), int(rect.top() + 1))
+            painter.drawLine(int(rect.left() + 7), int(rect.top() + 1), int(rect.left() + 12), int(rect.top() + 1))
+            painter.drawLine(int(rect.left() + 12), int(rect.top() + 1), int(rect.left() + 14), int(rect.top() + 4))
+            if kind == "favorite":
+                painter.drawLine(int(rect.center().x()), int(rect.top() + 6), int(rect.center().x()), int(rect.bottom() - 3))
+                painter.drawLine(int(rect.left() + 5), int(rect.center().y()), int(rect.right() - 5), int(rect.center().y()))
+        elif kind in {"tag", "favorite_tag", "ungrouped_tag"}:
+            painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 3, 3)
+            painter.drawLine(int(rect.left() + 5), int(rect.top() + 6), int(rect.right() - 5), int(rect.top() + 6))
+            if kind == "favorite_tag":
+                painter.drawPoint(int(rect.right() - 5), int(rect.bottom() - 5))
+        elif kind == "untagged":
+            painter.drawEllipse(rect.adjusted(2, 2, -2, -2))
+            painter.drawLine(int(rect.left() + 5), int(rect.bottom() - 5), int(rect.right() - 5), int(rect.top() + 5))
+        else:
+            painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 3, 3)
+            painter.drawLine(int(rect.left() + 5), int(rect.top() + 6), int(rect.right() - 5), int(rect.top() + 6))
+            painter.drawLine(int(rect.left() + 5), int(rect.top() + 10), int(rect.right() - 7), int(rect.top() + 10))
+        painter.restore()
 
 
 class _TagManagerTagButton(QPushButton):
@@ -101,43 +266,10 @@ class ResourceBrowserTagManagerMixin:
         nav_layout = QVBoxLayout(nav)
         nav_layout.setContentsMargins(18, 18, 18, 14)
         nav_layout.setSpacing(8)
-        nav_layout.addWidget(self._make_tag_manager_nav_row(
-            "\u5168\u90e8",
-            len(tags),
-            selected=mode == "all",
-            callback=lambda: self._set_tag_manager_mode("all"),
-        ))
-        nav_layout.addWidget(self._make_tag_manager_nav_row(
-            "\u672a\u5206\u7c7b",
-            max(0, total_count - tagged_count),
-            selected=False,
-            callback=self._show_untagged_entries,
-        ))
-        favorite_count = len([tag for tag in tags if tag in getattr(self, "_favorite_tags", set())])
-        nav_layout.addWidget(self._make_tag_manager_nav_row(
-            "\u5e38\u7528\u6807\u7b7e",
-            favorite_count,
-            selected=mode == "favorite",
-            callback=lambda: self._set_tag_manager_mode("favorite"),
-        ))
-
-        group_header = self._make_tag_manager_group_header(len(groups))
-        nav_layout.addWidget(group_header)
-        for group in groups:
-            name = str(group.get("name", "") or "").strip()
-            if not name:
-                continue
-            visible_group_tags = [
-                str(tag or "").strip()
-                for tag in list(group.get("tags") or [])
-                if str(tag or "").strip() and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
-            ]
-            nav_layout.addWidget(self._make_tag_manager_group_row(
-                name,
-                len(visible_group_tags),
-                selected=mode == "group" and name == str(getattr(self, "_tag_manager_selected_group", "") or ""),
-            ))
-        nav_layout.addStretch(1)
+        header = self._make_tag_manager_tree_header(len(groups))
+        nav_layout.addWidget(header)
+        tree = self._make_tag_manager_tree(tags, counts, groups)
+        nav_layout.addWidget(tree, 1)
         host_layout.addWidget(nav)
 
         list_panel = QWidget()
@@ -152,6 +284,200 @@ class ResourceBrowserTagManagerMixin:
             self._populate_tag_catalog_panel(list_layout, tags, counts)
         host_layout.addWidget(list_panel, 1)
         self._show_tag_management_detail(tags, tagged_count, total_count)
+
+    def _make_tag_manager_tree_header(self, group_count: int) -> QWidget:
+        header = QWidget()
+        header.setObjectName("ResourceBrowserTagManagerSectionHeader")
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        label = QLabel(f"\u6807\u7b7e\u6811 ({group_count})")
+        label.setObjectName("ResourceBrowserTagManagerSectionInline")
+        layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addStretch(1)
+        add_button = QPushButton("+")
+        add_button.setObjectName("ResourceBrowserTagManagerAddButton")
+        add_button.setProperty("compact", "true")
+        add_button.setFixedSize(18, 18)
+        add_button.setToolTip("\u6dfb\u52a0\u7fa4\u7ec4")
+        add_button.clicked.connect(self._create_tag_group)
+        layout.addWidget(add_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        return header
+
+    def _make_tag_manager_tree(
+        self,
+        tags: list[str],
+        counts: dict[str, int],
+        groups: list[dict[str, object]],
+    ) -> QTreeView:
+        tree = _TagManagerTreeView()
+        tree.setItemDelegate(_TagManagerTreeDelegate(tree))
+        self._apply_tag_manager_tree_theme_properties(tree)
+        model = QStandardItemModel(tree)
+        root = model.invisibleRootItem()
+
+        favorite_tags = [
+            tag for tag in tags
+            if tag in getattr(self, "_favorite_tags", set())
+        ]
+        root.appendRow(self._tag_manager_tree_item("\u5168\u90e8", "all", "", len(tags)))
+        favorite_item = self._tag_manager_tree_item("\u5e38\u7528\u6807\u7b7e", "favorite", "", len(favorite_tags))
+        for tag in favorite_tags:
+            favorite_item.appendRow(self._tag_manager_tree_item(tag, "favorite_tag", tag, counts.get(tag, 0)))
+        root.appendRow(favorite_item)
+
+        grouped_tags: set[str] = set()
+        for group in groups:
+            name = str(group.get("name", "") or "").strip()
+            if not name:
+                continue
+            visible_group_tags = [
+                str(tag or "").strip()
+                for tag in list(group.get("tags") or [])
+                if str(tag or "").strip() and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
+            ]
+            grouped_tags.update(visible_group_tags)
+            group_item = self._tag_manager_tree_item(name, "group", name, len(visible_group_tags))
+            for tag in visible_group_tags:
+                group_item.appendRow(self._tag_manager_tree_item(tag, "tag", tag, counts.get(tag, 0), group_name=name))
+            root.appendRow(group_item)
+
+        for tag in self._tag_manager_ungrouped_tags(tags, grouped_tags):
+            root.appendRow(self._tag_manager_tree_item(tag, "ungrouped_tag", tag, counts.get(tag, 0)))
+
+        tree.setModel(model)
+        tree.clicked.connect(self._on_tag_manager_tree_clicked)
+        tree.activated.connect(self._on_tag_manager_tree_clicked)
+        tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        tree.customContextMenuRequested.connect(lambda pos, view=tree: self._show_tag_manager_tree_context_menu(view, pos))
+        tree.expanded.connect(lambda index: self._remember_tag_manager_tree_expanded(index, True))
+        tree.collapsed.connect(lambda index: self._remember_tag_manager_tree_expanded(index, False))
+        self._tag_manager_tree_model = model
+        self._tag_manager_tree = tree
+        self._restore_tag_manager_tree_state(tree)
+        return tree
+
+    def _apply_tag_manager_tree_theme_properties(self, tree: QTreeView) -> None:
+        theme = self._theme() if hasattr(self, "_theme") else None
+        if theme is not None:
+            from ui.themes import theme_color
+
+            properties = {
+                "rb_selected_bg": theme_color(theme, "resource_browser_selected_bg"),
+                "rb_selected_text": theme_color(theme, "resource_browser_selected_text"),
+                "rb_hover_bg": theme_color(theme, "nav_bg_hover"),
+                "rb_text": theme_color(theme, "text_soft"),
+                "rb_count": theme_color(theme, "text_dim"),
+                "rb_icon": theme_color(theme, "text_muted"),
+                "rb_accent": theme_color(theme, "accent"),
+            }
+        else:
+            properties = {}
+        for name, value in properties.items():
+            tree.setProperty(name, value)
+
+    def _tag_manager_tree_item(
+        self,
+        label: str,
+        kind: str,
+        value: str,
+        count: int,
+        *,
+        group_name: str = "",
+    ) -> QStandardItem:
+        item = QStandardItem(str(label or ""))
+        item.setEditable(False)
+        item.setData(str(kind or ""), _TAG_TREE_KIND_ROLE)
+        item.setData(str(value or ""), _TAG_TREE_VALUE_ROLE)
+        item.setData(int(count), _TAG_TREE_COUNT_ROLE)
+        item.setData(str(group_name or ""), _TAG_TREE_GROUP_ROLE)
+        item.setData(self._tag_manager_tree_node_id(str(kind or ""), str(value or ""), str(group_name or "")), Qt.ItemDataRole.UserRole)
+        return item
+
+    def _tag_manager_tree_node_id(self, kind: str, value: str, group_name: str = "") -> str:
+        kind = str(kind or "")
+        value = str(value or "")
+        group_name = str(group_name or "")
+        if group_name:
+            return f"{kind}:{group_name}:{value}"
+        return f"{kind}:{value}"
+
+    def _tag_manager_ungrouped_tags(self, tags: list[str], grouped_tags: set[str]) -> list[str]:
+        return [
+            tag for tag in tags
+            if tag not in grouped_tags
+        ]
+
+    def _remember_tag_manager_tree_expanded(self, index: QModelIndex, expanded: bool) -> None:
+        node_id = str(index.data(Qt.ItemDataRole.UserRole) or "")
+        if not node_id:
+            return
+        values = set(getattr(self, "_tag_manager_expanded_nodes", set()) or set())
+        if expanded:
+            values.add(node_id)
+        else:
+            values.discard(node_id)
+        self._tag_manager_expanded_nodes = values
+
+    def _restore_tag_manager_tree_state(self, tree: QTreeView) -> None:
+        expanded = set(getattr(self, "_tag_manager_expanded_nodes", set()) or set())
+        model = tree.model()
+        if model is None:
+            return
+        selected_index = QModelIndex()
+        target_kind = self._tag_manager_mode()
+        target_value = str(getattr(self, "_tag_manager_selected_group", "") or "") if target_kind == "group" else ""
+        for index in self._iter_tag_manager_tree_indexes(model):
+            node_id = str(index.data(Qt.ItemDataRole.UserRole) or "")
+            if node_id in expanded:
+                tree.expand(index)
+            kind = str(index.data(_TAG_TREE_KIND_ROLE) or "")
+            value = str(index.data(_TAG_TREE_VALUE_ROLE) or "")
+            if target_kind == "all" and kind == "all":
+                selected_index = index
+            elif target_kind == "favorite" and kind == "favorite":
+                selected_index = index
+            elif target_kind == "group" and kind == "group" and value == target_value:
+                selected_index = index
+        if selected_index.isValid():
+            tree.setCurrentIndex(selected_index)
+
+    def _iter_tag_manager_tree_indexes(self, model: QStandardItemModel):
+        def walk(parent: QModelIndex = QModelIndex()):
+            for row in range(model.rowCount(parent)):
+                index = model.index(row, 0, parent)
+                yield index
+                yield from walk(index)
+        yield from walk()
+
+    def _on_tag_manager_tree_clicked(self, index: QModelIndex) -> None:
+        if not index.isValid():
+            return
+        kind = str(index.data(_TAG_TREE_KIND_ROLE) or "")
+        value = str(index.data(_TAG_TREE_VALUE_ROLE) or "")
+        if kind == "all":
+            self._set_tag_manager_mode("all")
+        elif kind == "favorite":
+            self._set_tag_manager_mode("favorite")
+        elif kind == "untagged":
+            return
+        elif kind == "group":
+            self._select_tag_group(value)
+        elif kind in {"tag", "favorite_tag", "ungrouped_tag"}:
+            self._select_tag_for_management(value, refresh=False)
+
+    def _show_tag_manager_tree_context_menu(self, tree: QTreeView, pos: QPoint) -> None:
+        index = tree.indexAt(pos)
+        if not index.isValid():
+            return
+        kind = str(index.data(_TAG_TREE_KIND_ROLE) or "")
+        value = str(index.data(_TAG_TREE_VALUE_ROLE) or "")
+        group = str(index.data(_TAG_TREE_GROUP_ROLE) or "")
+        global_pos = tree.viewport().mapToGlobal(pos)
+        if kind == "group":
+            self._show_tag_group_context_menu(value, global_pos)
+        elif kind in {"tag", "favorite_tag", "ungrouped_tag"}:
+            self._show_tag_context_menu(value, global_pos, group)
 
     def _populate_tag_catalog_panel(self, list_layout: QVBoxLayout, tags: list[str], counts: dict[str, int]) -> None:
         search = QLineEdit()
@@ -286,6 +612,15 @@ class ResourceBrowserTagManagerMixin:
             return current
         return tags[0] if tags else ""
 
+    def _select_tag_for_management(self, tag: str, *, refresh: bool = True) -> None:
+        tag = str(tag or "").strip()
+        if not tag:
+            return
+        self._tag_manager_pending_single_click = ""
+        self._tag_manager_selected_tag = tag
+        if refresh:
+            self._show_tag_management()
+
     def _tag_manager_mode(self) -> str:
         mode = str(getattr(self, "_tag_manager_current_mode", "all") or "all")
         return mode if mode in {"all", "favorite", "group"} else "all"
@@ -335,30 +670,6 @@ class ResourceBrowserTagManagerMixin:
             previous = initial
         return previous
 
-    def _activate_tag_entry_filter(self, kind: str, value: object = "") -> None:
-        self._tag_entry_filter = (kind, value)
-        try:
-            self.category_tree.setCurrentIndex(QModelIndex())
-        except Exception:
-            pass
-        self._apply_filters()
-        if self.filtered_entries:
-            self._select_entry(self.filtered_entries[0])
-            self._scroll_to_entry(self.filtered_entries[0])
-        else:
-            self._show_empty_detail()
-
-    def _show_entries_for_tag(self, tag: str) -> None:
-        tag = str(tag or "").strip()
-        if not tag:
-            return
-        self._tag_manager_pending_single_click = ""
-        self._tag_manager_selected_tag = tag
-        self._activate_tag_entry_filter("tag", tag)
-
-    def _show_untagged_entries(self) -> None:
-        self._activate_tag_entry_filter("untagged", "")
-
     def _sync_tag_management_sidebar_count(self, count: int) -> None:
         finder = getattr(self, "_find_tree_item", None)
         if not callable(finder):
@@ -367,6 +678,26 @@ class ResourceBrowserTagManagerMixin:
             item = finder(("tags", "manage"))
             if item is not None:
                 item.setData(int(count), _TREE_COUNT_ROLE)
+        except Exception:
+            pass
+
+    def _refresh_sidebar_tag_tree(self, group_name: str = "") -> None:
+        populate = getattr(self, "_populate_categories", None)
+        if callable(populate):
+            populate()
+        finder = getattr(self, "_find_tree_item", None)
+        tree = getattr(self, "category_tree", None)
+        if not callable(finder) or tree is None:
+            return
+        try:
+            tag_item = finder(("tags", "manage"))
+            if tag_item is not None:
+                tree.expand(tag_item.index())
+            group_name = str(group_name or "").strip()
+            if group_name:
+                group_item = finder(("tag_group_manage", group_name))
+                if group_item is not None:
+                    tree.expand(group_item.index())
         except Exception:
             pass
 
@@ -492,6 +823,7 @@ class ResourceBrowserTagManagerMixin:
         groups.append({"name": name, "description": "", "tags": []})
         self._tag_groups = groups
         self._save_tag_metadata()
+        self._refresh_sidebar_tag_tree(name)
         self._select_tag_group(name)
 
     def _rename_tag_group(self, name: str) -> None:
@@ -516,6 +848,7 @@ class ResourceBrowserTagManagerMixin:
         self._tag_groups = groups
         self._tag_manager_selected_group = new_name
         self._save_tag_metadata()
+        self._refresh_sidebar_tag_tree(new_name)
         self._show_tag_management()
 
     def _delete_tag_group(self, name: str) -> None:
@@ -537,6 +870,7 @@ class ResourceBrowserTagManagerMixin:
         ]
         self._tag_manager_selected_group = ""
         self._save_tag_metadata()
+        self._refresh_sidebar_tag_tree()
         self._show_tag_management()
 
     def _edit_tag_group_description(self, name: str) -> None:
@@ -747,6 +1081,7 @@ class ResourceBrowserTagManagerMixin:
         groups[index]["tags"] = tags
         self._tag_groups = groups
         self._save_tag_metadata()
+        self._refresh_sidebar_tag_tree(group_name)
         self._show_tag_management()
         self._refresh_tag_group_tag_picker()
         popup = getattr(self, "tag_group_picker_popup", None)
@@ -773,6 +1108,7 @@ class ResourceBrowserTagManagerMixin:
             if str(value or "").strip() and str(value or "").strip() != str(tag or "").strip()
         ]
         self._save_tag_metadata()
+        self._refresh_sidebar_tag_tree(group_name)
         self._show_tag_management()
 
     def _make_tag_manager_nav_row(self, label: str, count: int, *, selected: bool, callback=None) -> QPushButton:
@@ -835,8 +1171,8 @@ class ResourceBrowserTagManagerMixin:
         button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         button.setStyleSheet(self._tag_manager_chip_stylesheet(tag))
         button.setToolTip(f"{tag}  ({count})")
-        button.clicked.connect(lambda _checked=False, value=tag: self._show_entries_for_tag(value))
-        button.doubleClicked.connect(self._show_entries_for_tag)
+        button.clicked.connect(lambda _checked=False, value=tag: self._select_tag_for_management(value))
+        button.doubleClicked.connect(lambda value: self._select_tag_for_management(value))
         button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         button.customContextMenuRequested.connect(
             lambda pos, value=tag, row=button, group=group_name: self._show_tag_context_menu(value, row.mapToGlobal(pos), group)
@@ -878,7 +1214,6 @@ class ResourceBrowserTagManagerMixin:
         self._tag_manager_selected_tag = tag
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
-        search_action = menu.addAction("\u641c\u7d22\u5305\u542b\u6807\u7b7e\u7684\u9879\u76ee")
         remove_from_group_action = None
         if group_name:
             remove_from_group_action = menu.addAction("\u4ece\u7fa4\u7ec4\u79fb\u9664")
@@ -892,9 +1227,7 @@ class ResourceBrowserTagManagerMixin:
         delete_action.setEnabled(self._tag_can_delete(tag))
 
         action = menu.exec(global_pos)
-        if action == search_action:
-            self._show_entries_for_tag(tag)
-        elif remove_from_group_action is not None and action == remove_from_group_action:
+        if remove_from_group_action is not None and action == remove_from_group_action:
             self._remove_tag_from_group(group_name, tag)
         elif action == favorite_action:
             self._toggle_favorite_tag(tag)
@@ -909,21 +1242,11 @@ class ResourceBrowserTagManagerMixin:
             return
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
-        search_action = menu.addAction("\u641c\u7d22\u5305\u542b\u7fa4\u7ec4\u6807\u7b7e\u7684\u9879\u76ee")
         rename_action = menu.addAction("\u91cd\u547d\u540d")
         menu.addSeparator()
         delete_action = menu.addAction("\u5220\u9664\u7fa4\u7ec4")
         action = menu.exec(global_pos)
-        if action == search_action:
-            group = self._find_tag_group(name)
-            tags = [
-                str(tag or "").strip()
-                for tag in list(group.get("tags") or [])
-                if str(tag or "").strip() and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
-            ] if group else []
-            if tags:
-                self._activate_tag_entry_filter("tag_group", tags)
-        elif action == rename_action:
+        if action == rename_action:
             self._rename_tag_group(name)
         elif action == delete_action:
             self._delete_tag_group(name)

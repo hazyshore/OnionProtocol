@@ -72,6 +72,8 @@ class ResourceBrowserLayoutMixin:
         if self._folder_icon.isNull():
             self._folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
         self._expand_icon = QIcon(_resource_icon_path("zhankai.svg"))
+        self._tag_tree_icon = QIcon(_resource_icon_path("tag-tree.svg"))
+        self._tag_icon = QIcon(_resource_icon_path("tag.svg"))
         self.category_tree.setItemDelegate(
             ResourceFolderTreeDelegate(
                 self.category_tree,
@@ -79,6 +81,8 @@ class ResourceBrowserLayoutMixin:
                 folder_icon=self._folder_icon,
                 folder_open_icon=self._folder_open_icon,
                 folder_close_icon=self._folder_close_icon,
+                tag_tree_icon=self._tag_tree_icon,
+                tag_icon=self._tag_icon,
             )
         )
         self.category_tree.set_folder_add_tooltip_provider(self._recent_folder_tooltip_text)
@@ -128,7 +132,7 @@ class ResourceBrowserLayoutMixin:
         toolbar.addStretch(1)
         self.search_line = QLineEdit()
         self.search_line.setObjectName("ResourceBrowserSearch")
-        self.search_line.setPlaceholderText("\u641c\u7d22\u89d2\u8272\u540d / \u6587\u4ef6\u540d / \u7c7b\u578b")
+        self.search_line.setPlaceholderText("\u641c\u7d22\u89d2\u8272\u540d / \u6635\u79f0 / \u6587\u4ef6\u540d / \u7c7b\u578b")
         self.search_line.setClearButtonEnabled(True)
         self.search_line.setFixedWidth(270)
         self.search_line.textChanged.connect(lambda *_: self._apply_filters())
@@ -157,6 +161,8 @@ class ResourceBrowserLayoutMixin:
         ):
             action_layout.addWidget(button)
         action_layout.addStretch(1)
+        self.resource_btn_sort = self._make_sort_button()
+        action_layout.addWidget(self.resource_btn_sort)
         middle_content_layout.addWidget(self.action_toolbar)
         self._update_action_toolbar_state()
 

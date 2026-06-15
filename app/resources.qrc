@@ -20,6 +20,8 @@
     <file alias="icons/package-open.svg">../icons/package-open.svg</file>
     <file alias="icons/rightLeft.svg">../icons/rightLeft.svg</file>
     <file alias="icons/settings.svg">../icons/settings.svg</file>
+    <file alias="icons/tag.svg">../icons/tag.svg</file>
+    <file alias="icons/tag-tree.svg">../icons/tag-tree.svg</file>
     <file alias="icons/tag_x.svg">../icons/tag_x.svg</file>
     <file alias="icons/theme/cyberpunk-checkbox.svg">../icons/theme/cyberpunk-checkbox.svg</file>
     <file alias="icons/theme/cyberpunk-checkbox-hover.svg">../icons/theme/cyberpunk-checkbox-hover.svg</file>

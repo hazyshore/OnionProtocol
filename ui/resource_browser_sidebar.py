@@ -26,6 +26,7 @@ class ResourceBrowserSidebarMixin:
         if not self._category_view_is_available():
             return
         current_filter = self._current_category_filter()
+        expanded_filters = self._category_expanded_filters()
         blockers = self._prepare_category_model_reset()
         if blockers is None:
             return
@@ -34,6 +35,7 @@ class ResourceBrowserSidebarMixin:
             root_item = self._replace_category_model()
             self._append_category_roots(root_item)
             self._append_folder_roots(root_item)
+            self._restore_category_expanded_filters(expanded_filters)
             self._restore_category_filter(current_filter)
         except RuntimeError:
             return
@@ -55,6 +57,42 @@ class ResourceBrowserSidebarMixin:
             return current_index.data(_TREE_FILTER_ROLE) if current_index.isValid() else None
         except RuntimeError:
             return None
+
+    def _category_expanded_filters(self) -> set[tuple[str, str]]:
+        expanded: set[tuple[str, str]] = set()
+        try:
+            model = self.category_model
+            tree = self.category_tree
+            root = model.invisibleRootItem()
+            for row in range(root.rowCount()):
+                self._collect_category_expanded_filters(root.child(row), tree, expanded)
+        except RuntimeError:
+            return expanded
+        return expanded
+
+    def _collect_category_expanded_filters(self, item: QStandardItem | None, tree, expanded: set[tuple[str, str]]) -> None:
+        if item is None:
+            return
+        index = item.index()
+        data = item.data(_TREE_FILTER_ROLE)
+        if index.isValid() and tree.isExpanded(index) and isinstance(data, tuple) and len(data) == 2:
+            expanded.add((str(data[0] or ""), str(data[1] or "")))
+        for row in range(item.rowCount()):
+            self._collect_category_expanded_filters(item.child(row), tree, expanded)
+
+    def _restore_category_expanded_filters(self, expanded_filters: set[tuple[str, str]]) -> None:
+        if not expanded_filters:
+            return
+        finder = getattr(self, "_find_tree_item", None)
+        if not callable(finder):
+            return
+        try:
+            for filter_data in expanded_filters:
+                item = finder(filter_data)
+                if item is not None:
+                    self.category_tree.expand(item.index())
+        except RuntimeError:
+            return
 
     def _prepare_category_model_reset(self) -> list[QSignalBlocker] | None:
         blockers: list[QSignalBlocker] = []
@@ -95,6 +133,7 @@ class ResourceBrowserSidebarMixin:
             root_item.appendRow(self._make_tree_item(label, self._count_for_category(key), ("category", key)))
 
         tag_item = self._make_tree_item("\u6807\u7b7e\u7ba1\u7406", len(self._all_tags()), ("tags", "manage"))
+        self._populate_tag_management_tree(tag_item)
         root_item.appendRow(tag_item)
 
         folder_section = self._make_tree_item(
@@ -120,6 +159,49 @@ class ResourceBrowserSidebarMixin:
             root_item.appendRow(folder_root)
             self._populate_folder_tree(folder_root, folder_key)
             self.category_tree.expand(folder_root.index())
+
+    def _populate_tag_management_tree(self, tag_item: QStandardItem) -> None:
+        ensure_groups = getattr(self, "_ensure_builtin_tag_groups", None)
+        if callable(ensure_groups):
+            ensure_groups()
+        all_tags = [
+            str(tag or "").strip()
+            for tag in list(self._all_tags() or [])
+            if str(tag or "").strip()
+        ]
+        counts = self._tag_counts() if hasattr(self, "_tag_counts") else {}
+        grouped_tags: set[str] = set()
+        groups = self._normalized_tag_groups() if hasattr(self, "_normalized_tag_groups") else []
+        for group in groups:
+            name = str(group.get("name", "") or "").strip() if isinstance(group, dict) else ""
+            if not name:
+                continue
+            visible_group_tags = [
+                str(tag or "").strip()
+                for tag in list(group.get("tags") or [])
+                if str(tag or "").strip()
+                and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
+            ]
+            grouped_tags.update(visible_group_tags)
+            group_item = self._make_tree_item(
+                name,
+                len(visible_group_tags),
+                ("tag_group_manage", name),
+            )
+            group_item.setData("tag_group", _TREE_KIND_ROLE)
+            for tag in visible_group_tags:
+                group_item.appendRow(self._make_tag_tree_item(tag, int(counts.get(tag, 0) or 0)))
+            tag_item.appendRow(group_item)
+
+        for tag in all_tags:
+            if tag in grouped_tags:
+                continue
+            tag_item.appendRow(self._make_tag_tree_item(tag, int(counts.get(tag, 0) or 0)))
+
+    def _make_tag_tree_item(self, tag: str, count: int) -> QStandardItem:
+        item = self._make_tree_item(str(tag or ""), int(count), ("tag", str(tag or "")))
+        item.setData("tag", _TREE_KIND_ROLE)
+        return item
 
     def _restore_category_filter(self, current_filter) -> None:
         if isinstance(current_filter, tuple) and self._set_current_filter(current_filter):
@@ -322,6 +404,27 @@ class ResourceBrowserSidebarMixin:
                 except RuntimeError:
                     return
         if filter_kind == "tags":
+            self._tag_manager_current_mode = "all"
+            self._tag_manager_selected_group = ""
+            self.filtered_entries = []
+            self.selected_entry = None
+            self.selected_entry_keys.clear()
+            self.selected_entry_order = []
+            self.selection_anchor_key = ""
+            if hasattr(self, "_update_action_toolbar_state"):
+                self._update_action_toolbar_state()
+            self._show_tag_management()
+            owner = getattr(self, "owner_window", None)
+            sync = getattr(owner, "_sync_card_browser_title_toolbar", None)
+            if callable(sync):
+                sync()
+            update_watcher = getattr(self, "_update_folder_watcher", None)
+            if callable(update_watcher):
+                update_watcher()
+            return
+        if filter_kind == "tag_group_manage":
+            self._tag_manager_current_mode = "group"
+            self._tag_manager_selected_group = str(filter_value or "")
             self.filtered_entries = []
             self.selected_entry = None
             self.selected_entry_keys.clear()
@@ -399,15 +502,23 @@ class ResourceBrowserSidebarMixin:
                     continue
             if search:
                 tags = self._entry_all_tags(entry) if hasattr(self, "_entry_all_tags") else list(entry.tags or [])
+                item = getattr(entry, "item", None)
                 haystack = " ".join([
                     entry.title,
                     entry.subtitle,
                     entry.path,
+                    str(getattr(item, "name", "") or ""),
+                    str(getattr(item, "nickname", "") or ""),
+                    str(getattr(item, "personality", "") or ""),
+                    str(getattr(item, "personality_name", "") or ""),
                     " ".join(tags),
                 ]).lower()
                 if search not in haystack:
                     continue
             out.append(entry)
+        sorter = getattr(self, "_sort_entries", None)
+        if callable(sorter):
+            out = sorter(out)
         self.filtered_entries = out
         self._sync_selection_to_filtered()
         self.count_label.setText(f"\u663e\u793a {len(out)} / {len(self.entries)} \u9879")

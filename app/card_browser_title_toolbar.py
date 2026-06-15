@@ -115,7 +115,7 @@ class CardBrowserTitleToolbarController:
 
         self.search = QLineEdit()
         self.search.setObjectName("CardBrowserTitleSearch")
-        self.search.setPlaceholderText("搜索角色名 / 文件名 / 类型")
+        self.search.setPlaceholderText("搜索角色名 / 昵称 / 文件名 / 类型")
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(300)
         self.search.textChanged.connect(self.on_search_changed)

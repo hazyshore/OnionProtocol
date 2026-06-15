@@ -32,6 +32,7 @@ from ui.resource_browser_scan import ResourceBrowserScanMixin
 from ui.resource_browser_selection import ResourceBrowserSelectionMixin
 from ui.resource_browser_sidebar import ResourceBrowserSidebarMixin
 from ui.resource_browser_snapshot import ResourceBrowserSnapshotMixin
+from ui.resource_browser_sort import ResourceBrowserSortMixin
 from ui.resource_browser_style import ResourceBrowserStyleMixin
 from ui.resource_browser_tags import ResourceBrowserTagMixin
 from ui.resource_browser_widgets import ResourceCard
@@ -43,6 +44,7 @@ class ResourceBrowserWindow(
     ResourceBrowserStyleMixin,
     ResourceBrowserLayoutMixin,
     ResourceBrowserGridMixin,
+    ResourceBrowserSortMixin,
     ResourceBrowserSnapshotMixin,
     ResourceBrowserIndexMixin,
     ResourceBrowserMaintenanceMixin,
@@ -95,6 +97,8 @@ class ResourceBrowserWindow(
         self.filtered_entries: list[ResourceBrowserEntry] = []
         self.cards: list[ResourceCard] = []
         self.thumb_width = 168
+        self._sort_key = "name"
+        self._sort_descending = False
         self._thumb_cache: dict[str, QPixmap] = {}
         self._palette_cache: dict[str, list[QColor]] = {}
         self._resource_cache_context = None

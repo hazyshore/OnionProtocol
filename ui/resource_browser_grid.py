@@ -170,60 +170,20 @@ class ResourceBrowserGridMixin:
     def _build_justified_rows(self, entries: list[ResourceBrowserEntry]) -> list[tuple[list[tuple[ResourceBrowserEntry, QSize]], int]]:
         if not entries:
             return []
-        bucket_size = 24
-        buckets: dict[int, list[tuple[ResourceBrowserEntry, int]]] = {}
-        min_card_width = 48 + ResourceCard.chrome_width()
-        max_bucket = 0
+        raw_rows: list[list[tuple[ResourceBrowserEntry, int]]] = []
+        row: list[tuple[ResourceBrowserEntry, int]] = []
+        used_width = 0
         for entry in entries:
             width = self._thumb_width_from_aspect(self._entry_aspect(entry))
             card_width = width + ResourceCard.chrome_width()
-            bucket = max(0, card_width // bucket_size)
-            buckets.setdefault(bucket, []).append((entry, width))
-            max_bucket = max(max_bucket, bucket)
-
-        remaining = len(entries)
-
-        def pop_best(max_card_width: int | None = None) -> tuple[ResourceBrowserEntry, int] | None:
-            nonlocal remaining, max_bucket
-            if max_card_width is None:
-                start = max_bucket
-            else:
-                start = min(max_bucket, max(0, max_card_width // bucket_size))
-            for bucket in range(start, -1, -1):
-                stack = buckets.get(bucket)
-                skipped: list[tuple[ResourceBrowserEntry, int]] = []
-                while stack:
-                    entry, width = stack.pop()
-                    card_width = width + ResourceCard.chrome_width()
-                    if max_card_width is None or card_width <= max_card_width:
-                        if skipped:
-                            stack.extend(skipped)
-                        remaining -= 1
-                        if bucket == max_bucket and not stack:
-                            while max_bucket > 0 and not buckets.get(max_bucket):
-                                max_bucket -= 1
-                        return entry, width
-                    skipped.append((entry, width))
-                if skipped:
-                    buckets[bucket] = skipped
-            return None
-
-        raw_rows: list[list[tuple[ResourceBrowserEntry, int]]] = []
-        while remaining > 0:
-            first = pop_best()
-            if first is None:
-                break
-            row = [first]
-            used_width = first[1] + ResourceCard.chrome_width()
-            while True:
-                max_card_width = self._grid_available_width - used_width - self._grid_spacing
-                if max_card_width < min_card_width:
-                    break
-                candidate = pop_best(max_card_width)
-                if candidate is None:
-                    break
-                row.append(candidate)
-                used_width += self._grid_spacing + candidate[1] + ResourceCard.chrome_width()
+            next_width = card_width if not row else used_width + self._grid_spacing + card_width
+            if row and next_width > self._grid_available_width:
+                raw_rows.append(row)
+                row = []
+                used_width = 0
+            row.append((entry, width))
+            used_width = card_width if used_width <= 0 else used_width + self._grid_spacing + card_width
+        if row:
             raw_rows.append(row)
 
         rows: list[tuple[list[tuple[ResourceBrowserEntry, QSize]], int]] = []

@@ -60,7 +60,7 @@ class ResourceBrowserTitleBar(QFrame):
 
         self.search_line = QLineEdit()
         self.search_line.setObjectName("ResourceBrowserSearch")
-        self.search_line.setPlaceholderText("搜索角色名 / 文件名 / 类型")
+        self.search_line.setPlaceholderText("搜索角色名 / 昵称 / 文件名 / 类型")
         self.search_line.setClearButtonEnabled(True)
         self.search_line.setFixedWidth(270)
         layout.addWidget(self.search_line)
