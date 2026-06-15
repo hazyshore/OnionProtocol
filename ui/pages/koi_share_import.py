@@ -1,10 +1,44 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 import zipfile
 from pathlib import Path
+
+
+def _share_import_safe_zip_name(name: str) -> str | None:
+    normalized = str(name or "").replace("\\", "/")
+    if not normalized or "\x00" in normalized:
+        return None
+    if normalized.startswith("/") or normalized.startswith("//"):
+        return None
+    first_part = normalized.split("/", 1)[0]
+    if re.match(r"^[A-Za-z]:", first_part):
+        return None
+    parts = [part for part in normalized.split("/") if part]
+    if not parts or any(part in {".", ".."} for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def _share_import_extract_member(zf: zipfile.ZipFile, item: zipfile.ZipInfo, root: Path) -> None:
+    safe_name = _share_import_safe_zip_name(item.filename)
+    if not safe_name:
+        raise RuntimeError(f"共享包包含不安全路径：{item.filename}")
+    root_resolved = root.resolve(strict=False)
+    target = (root / safe_name).resolve(strict=False)
+    try:
+        target.relative_to(root_resolved)
+    except ValueError:
+        raise RuntimeError(f"共享包包含越界路径：{item.filename}") from None
+    if item.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with zf.open(item, "r") as src, target.open("wb") as dst:
+        shutil.copyfileobj(src, dst)
 
 
 def _share_import_extract_package(package_path: str | Path) -> tuple[Path, tempfile.TemporaryDirectory | None]:
@@ -18,7 +52,12 @@ def _share_import_extract_package(package_path: str | Path) -> tuple[Path, tempf
         if encrypted:
             temp.cleanup()
             raise RuntimeError("暂不支持预览加密 zip，请先解密后再导入。")
-        zf.extractall(root)
+        try:
+            for item in zf.infolist():
+                _share_import_extract_member(zf, item, root)
+        except Exception:
+            temp.cleanup()
+            raise
     return root, temp
 
 
