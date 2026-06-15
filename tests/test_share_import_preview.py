@@ -29,6 +29,20 @@ class ShareImportPreviewTests(unittest.TestCase):
                 if temp_holder is not None:
                     temp_holder.cleanup()
 
+    def test_zip_package_rejects_path_traversal_member(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            package = tmp_path / "unsafe_share.zip"
+            outside = tmp_path / "evil.txt"
+            with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("cards/valid.png", b"\x89PNG\r\n\x1a\n")
+                archive.writestr("../evil.txt", b"escaped")
+
+            with self.assertRaises(RuntimeError):
+                _share_import_extract_package(package)
+
+            self.assertFalse(outside.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
