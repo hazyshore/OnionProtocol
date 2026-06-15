@@ -1,4 +1,4 @@
-import os
+import hashlib
 import shutil
 import subprocess
 import random
@@ -12,6 +12,7 @@ from core.utils import (
     format_bytes, folder_size, collect_output_inventory, compare_output_inventory,
     normalize_pack_dictionary_size, pack_dictionary_7z_switch, pack_dictionary_winrar_switch,
     pack_7z_compression_switch, pack_winrar_compression_switch,
+    create_task_temp_dir, cleanup_task_temp_dir, paths_overlap,
 )
 from core.onion_container import (
     OnionContainerError,
@@ -195,13 +196,15 @@ class PackWorker(QThread):
         failed_volumes = 0
         fatal_error = None
         output_delta = {"file_count": 0, "dir_count": 0, "total_size": 0, "has_output": False}
+        temp_pack_dir = None
 
         try:
             self.report_progress(0, "正在准备伪装任务")
-            base_dir = Path(os.getcwd())
-            temp_pack_dir = base_dir / "packed_temp"
+            temp_pack_dir = create_task_temp_dir("pack")
             final_out_dir = Path(self.output_dir)
             media_dir = Path(self.media_pool_dir)
+            if paths_overlap(temp_pack_dir, final_out_dir):
+                raise RuntimeError("输出目录不能与临时目录重叠，请选择普通输出目录。")
             final_out_dir.mkdir(parents=True, exist_ok=True)
             output_before = collect_output_inventory(final_out_dir)
 
@@ -210,16 +213,11 @@ class PackWorker(QThread):
             self.log(f"任务队列：{len(self.folder_queue)} 个文件夹")
             self.log(f"输出目录：{final_out_dir}")
             self.log(f"素材池目录：{media_dir}")
+            self.log(f"临时目录：{temp_pack_dir}")
             self.log(f"分卷大小：{self.volume_size}")
             self.log(f"压缩字典大小：{self.dictionary_size}")
             self.log(f"伪装层数：{self.pack_layers} 层")
             self.log(f"恢复记录：{self.recovery_record}")
-
-            if temp_pack_dir.exists():
-                self.log(f"[准备] 清理旧临时目录：{temp_pack_dir}")
-                self.report_progress(3, "正在清理旧伪装临时目录")
-                shutil.rmtree(temp_pack_dir, ignore_errors=True)
-            temp_pack_dir.mkdir(parents=True, exist_ok=True)
 
             valid_exts = ['.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3']
             if not media_dir.is_dir():
@@ -261,7 +259,8 @@ class PackWorker(QThread):
                 if self.onion_encrypt:
                     self.log(f"  Onion 包 ID：{package_id}")
 
-                folder_temp = temp_pack_dir / folder_path.name
+                folder_key = hashlib.sha1(str(folder_path.resolve(strict=False)).encode("utf-8", "replace")).hexdigest()[:10]
+                folder_temp = temp_pack_dir / f"{folder_index:03d}_{folder_path.name[:80]}_{folder_key}"
                 folder_temp.mkdir(parents=True, exist_ok=True)
 
                 self.log("  [阶段] 生成底层核心压缩包。")
@@ -439,7 +438,8 @@ class PackWorker(QThread):
 
             self.log("[清理] 正在清理伪装临时目录。")
             self.report_progress(94, "正在清理伪装临时目录")
-            shutil.rmtree(temp_pack_dir, ignore_errors=True)
+            cleanup_task_temp_dir(temp_pack_dir)
+            temp_pack_dir = None
             self.log("[清理] 伪装临时目录已清理。")
             self.report_progress(98, "正在验证伪装输出")
         except Exception as e:
@@ -447,6 +447,11 @@ class PackWorker(QThread):
             self.mark_failure_reason(f"伪装任务异常终止：{e}")
             self.log(f"[致命错误] 伪装任务异常终止：{e}")
         finally:
+            if temp_pack_dir is not None:
+                try:
+                    cleanup_task_temp_dir(temp_pack_dir)
+                except Exception as e:
+                    self.log(f"[警告] 兜底清理伪装临时目录失败：{e}")
             self.log("\n========== 伪装任务汇总 ==========")
             self.log(
                 f"处理文件夹：{processed_folders} 个；跳过文件夹：{skipped_folders} 个；"
