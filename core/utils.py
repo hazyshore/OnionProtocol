@@ -2,6 +2,7 @@ import os
 import sys
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, MAX_LOG_CHARS, PACK_DICTIONARY_OPTIONS
@@ -89,6 +90,44 @@ def is_same_path(path_a, path_b) -> bool:
         return Path(path_a).expanduser().resolve(strict=False) == Path(path_b).expanduser().resolve(strict=False)
     except Exception:
         return str(path_a) == str(path_b)
+
+def path_is_relative_to(path, root) -> bool:
+    try:
+        Path(path).expanduser().resolve(strict=False).relative_to(Path(root).expanduser().resolve(strict=False))
+        return True
+    except Exception:
+        return False
+
+def paths_overlap(path_a, path_b) -> bool:
+    """判断两个路径是否存在父子包含关系。"""
+    try:
+        a = Path(path_a).expanduser().resolve(strict=False)
+        b = Path(path_b).expanduser().resolve(strict=False)
+    except Exception:
+        return False
+    return a == b or path_is_relative_to(a, b) or path_is_relative_to(b, a)
+
+def get_onion_temp_root() -> Path:
+    """返回 OnionProtocol 专用临时目录根，避免任务目录落在当前工作目录。"""
+    base = os.environ.get("LOCALAPPDATA")
+    if base:
+        return Path(base).expanduser() / "OnionProtocol" / "tmp"
+    return Path(tempfile.gettempdir()).expanduser() / "OnionProtocol" / "tmp"
+
+def create_task_temp_dir(prefix: str) -> Path:
+    """创建单次任务专用临时目录。"""
+    root = get_onion_temp_root()
+    root.mkdir(parents=True, exist_ok=True)
+    safe_prefix = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(prefix or "task")).strip("._-") or "task"
+    return Path(tempfile.mkdtemp(prefix=f"{safe_prefix}_", dir=root))
+
+def cleanup_task_temp_dir(path: Path) -> None:
+    """只允许删除 OnionProtocol 专用临时根目录下的任务目录。"""
+    target = Path(path).expanduser().resolve(strict=False)
+    root = get_onion_temp_root().expanduser().resolve(strict=False)
+    if target == root or not path_is_relative_to(target, root):
+        raise RuntimeError(f"拒绝清理非 OnionProtocol 临时目录：{path}")
+    shutil.rmtree(target, ignore_errors=True)
 
 def format_bytes(size_bytes) -> str:
     """把字节数格式化为易读容量。"""
