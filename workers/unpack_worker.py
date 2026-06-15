@@ -12,7 +12,8 @@ from PySide6.QtCore import QThread, Signal
 from app.constants import CREATE_NO_WINDOW, SYSTEM_ENCODING, COMMAND_TIMEOUT_SECONDS
 from core.utils import (
     compact_output, unique_path, format_bytes, safe_file_size,
-    collect_output_inventory, compare_output_inventory
+    collect_output_inventory, compare_output_inventory,
+    create_task_temp_dir, cleanup_task_temp_dir, paths_overlap
 )
 from core.onion_container import (
     OnionContainerError,
@@ -1244,13 +1245,16 @@ class UnpackWorker(QThread):
         skipped_count = 0
         fatal_error = None
         output_delta = {"file_count": 0, "dir_count": 0, "total_size": 0, "has_output": False}
+        temp_task_dir = None
 
         try:
             self.report_progress(0, "正在准备解包任务")
-            base_dir = Path(os.getcwd())
-            temp_dir = base_dir / "decrypted_files" / "temp_extract"
-            temp_repair_dir = base_dir / "decrypted_files" / "repaired_temp"
+            temp_task_dir = create_task_temp_dir("unpack")
+            temp_dir = temp_task_dir / "temp_extract"
+            temp_repair_dir = temp_task_dir / "repaired_temp"
             final_dir = Path(self.output_dir)
+            if paths_overlap(temp_task_dir, final_dir):
+                raise RuntimeError("输出目录不能与临时目录重叠，请选择普通输出目录。")
             raw_total_files = len(self.file_queue)
             password_mode = f"自动密码本（{len(self.passwords)} 个候选）" if self.passwords else "WinRAR 交互输入（未提供密码本）"
 
@@ -1263,15 +1267,13 @@ class UnpackWorker(QThread):
             self.log(f"任务队列：{raw_total_files} 个原始输入")
             self.log(f"密码模式：{password_mode}")
             self.log(f"输出目录：{final_dir}")
+            self.log(f"任务临时目录：{temp_task_dir}")
             self.log(f"临时目录：{temp_dir}")
             self.log(f"修复目录：{temp_repair_dir}")
             self.log(f"源文件策略：{'成功后删除源文件' if self.delete_source else '保留源文件'}")
             self.log(f"临时文件策略：{'保留' if self.keep_temp else '任务结束后清理'}")
 
-            for d in [temp_dir, temp_repair_dir, final_dir]:
-                if d.exists() and d != final_dir:
-                    self.log(f"[准备] 清理旧临时目录：{d}")
-                    shutil.rmtree(d, ignore_errors=True)
+            for d in [temp_dir, temp_repair_dir]:
                 d.mkdir(parents=True, exist_ok=True)
             self.log("[准备] 工作目录已就绪。")
 
@@ -1484,11 +1486,11 @@ class UnpackWorker(QThread):
             if not self.keep_temp:
                 self.log("[清理] 正在清理临时目录。")
                 self.report_progress(96, "正在清理解包临时目录")
-                shutil.rmtree(temp_repair_dir, ignore_errors=True)
-                shutil.rmtree(temp_dir, ignore_errors=True)
+                cleanup_task_temp_dir(temp_task_dir)
+                temp_task_dir = None
                 self.log("[清理] 临时目录已清理。")
             else:
-                self.log("[清理] 已按设置保留中间临时文件。")
+                self.log(f"[清理] 已按设置保留中间临时文件：{temp_task_dir}")
 
             output_after = collect_output_inventory(final_dir)
             output_delta = compare_output_inventory(output_before, output_after)
@@ -1497,6 +1499,11 @@ class UnpackWorker(QThread):
             fatal_error = e
             self.log(f"[致命错误] 解包任务异常终止：{e}")
         finally:
+            if temp_task_dir is not None and not self.keep_temp:
+                try:
+                    cleanup_task_temp_dir(temp_task_dir)
+                except Exception as e:
+                    self.log(f"[警告] 兜底清理解包临时目录失败：{e}")
             self.log("\n========== 解包任务汇总 ==========")
             self.log(
                 f"处理任务：{processed_count} 个；标准提取成功：{standard_success_count} 个；"
