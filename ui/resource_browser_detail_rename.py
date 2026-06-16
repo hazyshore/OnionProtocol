@@ -74,6 +74,7 @@ class ResourceBrowserDetailRenameMixin:
             title="重命名文件",
             is_dir=False,
             select_folder=target.parent,
+            preserve_view=True,
         )
 
     def _rename_folder_from_detail(self, raw_name: str) -> None:

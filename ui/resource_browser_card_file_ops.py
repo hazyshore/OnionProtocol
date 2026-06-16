@@ -116,6 +116,7 @@ class ResourceBrowserCardFileOpsMixin:
             title="\u91cd\u547d\u540d\u5361\u7247",
             is_dir=False,
             select_folder=target.parent,
+            preserve_view=True,
         )
 
     def _bulk_rename_card_entries(self, entries: list[ResourceBrowserEntry]) -> None:
@@ -163,6 +164,7 @@ class ResourceBrowserCardFileOpsMixin:
                 {"source": source, "target": target, "is_dir": False}
                 for source, target in targets
             ],
+            preserve_view=True,
         )
 
     def _bulk_rename_name_for_source(self, source: Path, index: int, options: dict) -> str:
