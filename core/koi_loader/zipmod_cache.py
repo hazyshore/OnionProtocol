@@ -1251,6 +1251,137 @@ def _refresh_global_source_valid_count(conn, source_key: str, updated_at: float)
     )
 
 
+def _upsert_global_source_meta(
+    conn,
+    *,
+    source_key: str,
+    source_label: str,
+    game: str,
+    root: Path,
+    updated_at: float,
+) -> None:
+    existing = conn.execute(
+        "SELECT source_key FROM zipmod_global_sources WHERE source_key=?",
+        (source_key,),
+    ).fetchone()
+    if existing:
+        conn.execute(
+            """
+            UPDATE zipmod_global_sources
+            SET source_label=?, game=?, source_root=?, source_root_key=?, updated_at=?
+            WHERE source_key=?
+            """,
+            (source_label, game, str(root), _path_key(root), updated_at, source_key),
+        )
+        return
+    conn.execute(
+        """
+        INSERT INTO zipmod_global_sources(
+            source_key, source_label, game, source_root, source_root_key,
+            total_valid, duplicate_count, bad_file_count, warnings, duplicates, bad_files, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        (source_key, source_label, game, str(root), _path_key(root), 0, 0, 0, "[]", "[]", "[]", updated_at),
+    )
+
+
+def _upsert_global_rows(conn, rows: list[tuple]) -> int:
+    if not rows:
+        return 0
+    conn.executemany(
+        """
+        INSERT OR REPLACE INTO zipmod_global_index(
+            source_key, guid, primary_guid, name, version, author, description, game, schema_ver,
+            path, relative_path, file_name, file_size, enabled, source_root, migration_guids,
+            manifest_path, assetbundle_count, texture_file_count, thumbnail_count, text_file_count,
+            list_file_count, bundle_candidate_count, total_entries, total_uncompressed_size, sha256,
+            payload, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        rows,
+    )
+    return len(rows)
+
+
+def add_zipmods_to_global_index(
+    files: Iterable[str | Path],
+    *,
+    source_key: str = "mod_repository",
+    source_label: str = "Mod 仓库",
+    game: str = "repository",
+    root: str | Path,
+    cache_path: str | Path | None = None,
+) -> dict[str, object]:
+    """Incrementally add downloaded zipmods to the shared global GUID index."""
+
+    root_path = Path(root).expanduser()
+    source_key = str(source_key or "").strip() or "mod_repository"
+    source_label = str(source_label or source_key).strip() or source_key
+    game = str(game or "").strip().lower() or "repository"
+    updated_at = time.time()
+    scan = ZipmodScanResult(root=str(root_path))
+    indexed_paths: list[str] = []
+    bad_files: list[str] = []
+    cache_rows: list[tuple[str, str, str, float, int, bool, str]] = []
+
+    for raw in files or []:
+        path = Path(raw).expanduser()
+        if not path.is_file():
+            bad_files.append(f"文件不存在：{path}")
+            continue
+        rel = _relative_path_text(path, root_path)
+        try:
+            stat = path.stat()
+        except Exception as exc:
+            bad_files.append(f"状态读取失败：{rel} | {exc}")
+            continue
+        manifest = read_zipmod_manifest(path)
+        if not manifest:
+            bad_files.append(f"manifest 不可用：{rel}")
+            cache_rows.append((_path_key(root_path), _path_key(path), rel, float(stat.st_mtime), int(stat.st_size), False, json.dumps({"reason": "manifest 不可用"}, ensure_ascii=False)))
+            continue
+        if not manifest.get("guid"):
+            bad_files.append(f"GUID 为空：{rel}")
+            cache_rows.append((_path_key(root_path), _path_key(path), rel, float(stat.st_mtime), int(stat.st_size), False, json.dumps({"reason": "GUID 为空"}, ensure_ascii=False)))
+            continue
+        info = _zipmod_info_from_manifest(path, root_path, rel, manifest, with_hash=False)
+        _rebuild_index(scan, info)
+        cache_rows.append((_path_key(root_path), _path_key(path), rel, float(stat.st_mtime), int(stat.st_size), True, json.dumps(info.to_dict(), ensure_ascii=False)))
+        indexed_paths.append(str(path))
+
+    rows = _scan_result_to_global_rows(source_key, scan, updated_at)
+    conn = _connect(cache_path)
+    try:
+        for root_key, path_key, rel, mtime, size, ok, payload in cache_rows:
+            _cache_put(conn, root_key, path_key, rel, mtime, size, ok, payload)
+        _upsert_global_source_meta(
+            conn,
+            source_key=source_key,
+            source_label=source_label,
+            game=game,
+            root=root_path,
+            updated_at=updated_at,
+        )
+        if indexed_paths:
+            conn.executemany(
+                "DELETE FROM zipmod_global_index WHERE source_key=? AND path=?",
+                [(source_key, path) for path in indexed_paths],
+            )
+        upserted = _upsert_global_rows(conn, rows)
+        _refresh_global_source_valid_count(conn, source_key, updated_at)
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "source_key": source_key,
+        "indexed_files": len(indexed_paths),
+        "indexed_rows": upserted,
+        "bad_files": bad_files,
+        "paths": indexed_paths,
+    }
+
+
 def _move_index_info_to_repository(
     conn,
     *,

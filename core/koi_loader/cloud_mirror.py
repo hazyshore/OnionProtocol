@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
+from core.device_identity import stable_device_hash
+
 from .zipmod_reader import read_zipmod_manifest
 
 
@@ -26,6 +28,7 @@ class CloudMirrorError(RuntimeError):
 class CloudMirrorConfig:
     endpoint: str = ""
     token: str = ""
+    device_hash: str = ""
     enabled: bool = False
     timeout: float = 30.0
     max_guids_per_request: int = MAX_RESOLVE_GUIDS
@@ -93,6 +96,7 @@ def normalize_cloud_config(raw: dict | None) -> CloudMirrorConfig:
     return CloudMirrorConfig(
         endpoint=str(data.get("endpoint") or "").strip(),
         token=str(data.get("token") or "").strip(),
+        device_hash=str(data.get("device_hash") or "").strip() or stable_device_hash(),
         enabled=bool(data.get("enabled", False)),
         timeout=float(data.get("timeout") or 30.0),
         max_guids_per_request=max(1, min(MAX_RESOLVE_GUIDS, int(data.get("max_guids_per_request") or MAX_RESOLVE_GUIDS))),
@@ -103,6 +107,7 @@ def cloud_config_to_dict(config: CloudMirrorConfig) -> dict[str, object]:
     return {
         "endpoint": config.endpoint,
         "token": config.token,
+        "device_hash": config.device_hash or stable_device_hash(),
         "enabled": bool(config.enabled),
         "timeout": float(config.timeout),
         "max_guids_per_request": int(config.max_guids_per_request),
@@ -116,7 +121,7 @@ def _join_endpoint(endpoint: str, route: str) -> str:
     return urllib.parse.urljoin(base.rstrip("/") + "/", route.lstrip("/"))
 
 
-def _headers(token: str = "") -> dict[str, str]:
+def _headers(token: str = "", device_hash: str = "") -> dict[str, str]:
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
@@ -124,11 +129,17 @@ def _headers(token: str = "") -> dict[str, str]:
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    device = str(device_hash or "").strip() or stable_device_hash()
+    if device:
+        headers["X-Onion-Device"] = device
     return headers
 
 
 def _download_headers(url: str, config: CloudMirrorConfig) -> dict[str, str]:
     headers = {"User-Agent": "OnionProtocol CloudMirror/1.0"}
+    device = str(config.device_hash or "").strip() or stable_device_hash()
+    if device:
+        headers["X-Onion-Device"] = device
     if not config.token:
         return headers
     try:
@@ -141,9 +152,9 @@ def _download_headers(url: str, config: CloudMirrorConfig) -> dict[str, str]:
     return headers
 
 
-def _post_json(url: str, payload: dict, *, token: str = "", timeout: float = 30.0) -> dict:
+def _post_json(url: str, payload: dict, *, token: str = "", device_hash: str = "", timeout: float = 30.0) -> dict:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    request = urllib.request.Request(url, data=body, headers=_headers(token), method="POST")
+    request = urllib.request.Request(url, data=body, headers=_headers(token, device_hash), method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
@@ -205,7 +216,7 @@ def resolve_cloud_mirror_guids(
         return result
 
     limit = max(1, min(MAX_RESOLVE_GUIDS, int(config.max_guids_per_request or MAX_RESOLVE_GUIDS)))
-    sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, timeout=config.timeout))
+    sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, device_hash=config.device_hash, timeout=config.timeout))
     url = _join_endpoint(config.endpoint, "/resolve")
     for start in range(0, len(unique), limit):
         chunk = unique[start:start + limit]
@@ -232,12 +243,27 @@ def request_cloud_mirror_download_url(
         return entry.download_url
     if not entry.ticket:
         raise CloudMirrorError("云端条目没有下载票据。")
-    sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, timeout=config.timeout))
+    sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, device_hash=config.device_hash, timeout=config.timeout))
     data = sender(_join_endpoint(config.endpoint, "/download"), {"ticket": entry.ticket, "guid": entry.guid})
     url = str(data.get("download_url") or data.get("url") or "").strip()
     if not url:
         raise CloudMirrorError("云端没有返回下载 URL。")
     return url
+
+
+def get_cloud_member_status(
+    config: CloudMirrorConfig,
+    *,
+    post_json: Callable[[str, dict], dict] | None = None,
+) -> dict:
+    endpoint = str(config.endpoint or "").strip()
+    token = str(config.token or "").strip()
+    if not endpoint:
+        raise CloudMirrorError("云端补全 endpoint 未配置。")
+    if not token:
+        raise CloudMirrorError("请先填写会员 Key。")
+    sender = post_json or (lambda url, payload: _post_json(url, payload, token=token, device_hash=config.device_hash, timeout=config.timeout))
+    return sender(_join_endpoint(endpoint, "/member/status"), {})
 
 
 def _safe_filename(name: str, guid: str) -> str:
@@ -292,6 +318,7 @@ def download_cloud_mirror_entry(
     *,
     post_json: Callable[[str, dict], dict] | None = None,
     urlopen: Callable | None = None,
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> CloudMirrorDownloadResult:
     result = CloudMirrorDownloadResult(entry=entry)
     if not entry.available:
@@ -307,11 +334,24 @@ def download_cloud_mirror_entry(
         url = request_cloud_mirror_download_url(entry, config, post_json=post_json)
         request = urllib.request.Request(url, headers=_download_headers(url, config))
         with opener(request, timeout=config.timeout) as response, temp.open("wb") as output:
+            total_size = int(entry.size or 0)
+            if total_size <= 0:
+                try:
+                    header_size = response.headers.get("Content-Length")  # type: ignore[attr-defined]
+                    total_size = int(header_size or 0)
+                except Exception:
+                    total_size = 0
+            downloaded_size = 0
+            if progress_callback:
+                progress_callback(downloaded_size, total_size)
             while True:
                 block = response.read(1024 * 1024)
                 if not block:
                     break
                 output.write(block)
+                downloaded_size += len(block)
+                if progress_callback:
+                    progress_callback(downloaded_size, total_size)
         digest = _sha256_file(temp)
         result.sha256 = digest
         if entry.sha256 and digest.lower() != entry.sha256.lower():

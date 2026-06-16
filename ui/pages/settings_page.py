@@ -1,6 +1,9 @@
 from pathlib import Path
+import time
+import webbrowser
 
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QMessageBox, QComboBox, QCheckBox
+from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtWidgets import QApplication, QFrame, QScrollArea, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QMessageBox, QComboBox, QCheckBox, QWidget
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_tools import (
@@ -12,6 +15,7 @@ from core.koi_tools import (
     validate_game_root_pair,
     validate_mod_repository,
 )
+from core.koi_loader.cloud_mirror import get_cloud_member_status, normalize_cloud_config
 from ui.themes import (
     DEFAULT_THEME_ID,
     ThemeOption,
@@ -19,6 +23,24 @@ from ui.themes import (
     list_theme_options,
     load_theme,
 )
+
+
+DEFAULT_CLOUD_ENDPOINT = "https://mod.hazyshore.com/"
+CLOUD_CLAIM_URL = "https://mod.hazyshore.com/afdian/claim"
+
+
+class _CloudMemberStatusWorker(QObject):
+    finished = Signal(bool, object)
+
+    def __init__(self, config) -> None:
+        super().__init__()
+        self.config = config
+
+    def run(self) -> None:
+        try:
+            self.finished.emit(True, get_cloud_member_status(self.config))
+        except Exception as exc:
+            self.finished.emit(False, str(exc))
 
 
 class _NoClosedWheelComboBox(QComboBox):
@@ -33,9 +55,28 @@ class _NoClosedWheelComboBox(QComboBox):
 def setup_settings_page(window):
     self = window
     self.tab_settings.setObjectName("SettingsPage")
-    layout = QVBoxLayout(self.tab_settings)
-    layout.setContentsMargins(0, 0, 0, 0)
+    page_layout = QVBoxLayout(self.tab_settings)
+    page_layout.setContentsMargins(0, 0, 0, 0)
+    page_layout.setSpacing(0)
+
+    self.settings_scroll_area = QScrollArea()
+    self.settings_scroll_area.setObjectName("SettingsScrollArea")
+    self.settings_scroll_area.setWidgetResizable(True)
+    self.settings_scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+    self.settings_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    self.settings_scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    self.settings_scroll_area.setStyleSheet("QScrollArea#SettingsScrollArea { background: transparent; border: none; } QScrollArea#SettingsScrollArea > QWidget { background: transparent; }")
+    self.settings_scroll_area.viewport().setObjectName("SettingsScrollViewport")
+    self.settings_scroll_area.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+    settings_content = QWidget()
+    settings_content.setObjectName("SettingsScrollContent")
+    settings_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    layout = QVBoxLayout(settings_content)
+    layout.setContentsMargins(0, 0, 14, 0)
     layout.setSpacing(8)
+    self.settings_scroll_area.setWidget(settings_content)
+    page_layout.addWidget(self.settings_scroll_area)
 
     group_koi, koi_layout = self.create_card("恋活路径设置", "KoiSharePanel")
     _apply_settings_card_layout(koi_layout)
@@ -64,18 +105,64 @@ def setup_settings_page(window):
     self.koi_zipmod_index_line = _path_row(self, index_layout, "Mod 索引目录", lambda: choose_zipmod_index_dir(self), lambda: open_zipmod_index_dir(self))
     layout.addWidget(group_index)
 
-    group_cloud, cloud_layout = self.create_card("云端 Mod 补全", "KoiSharePanel")
+    group_cloud, cloud_layout = self.create_card("云端补全服务", "KoiSharePanel")
     _apply_settings_card_layout(cloud_layout)
-    cloud_hint = QLabel("只在本地缺失 Mod 时按 GUID 查询云端补全源；不拉取全量列表，不做公开搜索。Endpoint 应指向 Cloudflare Worker 等私有补档 API。")
+    cloud_hint = QLabel("用于补全角色卡缺失的 Mod。填写会员 Key 后，可按当前额度从云端下载可补资源。")
     cloud_hint.setObjectName("ToolHintLabel")
     cloud_hint.setWordWrap(True)
     cloud_layout.addWidget(cloud_hint)
     self.cloud_mirror_enabled_check = QCheckBox("启用云端补全")
     self.cloud_mirror_enabled_check.stateChanged.connect(lambda _state: save_cloud_mirror_settings(self))
     cloud_layout.addWidget(self.cloud_mirror_enabled_check)
-    self.cloud_mirror_endpoint_line = _editable_row(self, cloud_layout, "Endpoint", "https://your-worker.example.com", lambda: save_cloud_mirror_settings(self))
-    self.cloud_mirror_token_line = _editable_row(self, cloud_layout, "Token", "可选：私有访问令牌", lambda: save_cloud_mirror_settings(self))
+
+    key_row = QHBoxLayout()
+    key_row.setContentsMargins(0, 0, 0, 0)
+    key_row.setSpacing(8)
+    key_label = QLabel("会员 Key")
+    key_label.setObjectName("FormLabel")
+    key_label.setMinimumWidth(96)
+    self.cloud_mirror_token_line = QLineEdit()
+    self.cloud_mirror_token_line.setObjectName("PathLineEdit")
+    self.cloud_mirror_token_line.setPlaceholderText("opz_paid_xxx")
+    self.cloud_mirror_token_line.editingFinished.connect(lambda: save_cloud_mirror_settings(self))
     self.cloud_mirror_token_line.setEchoMode(QLineEdit.EchoMode.Password)
+    self.btn_cloud_claim_page = QPushButton("打开领取页")
+    self.btn_cloud_claim_page.setObjectName("SettingsPathButton")
+    self.btn_cloud_claim_page.clicked.connect(lambda: open_cloud_claim_page(self))
+    self.btn_cloud_key_paste = QPushButton("粘贴")
+    self.btn_cloud_key_paste.setObjectName("SettingsPathButton")
+    self.btn_cloud_key_paste.clicked.connect(lambda: paste_cloud_mirror_key(self))
+    self.btn_cloud_member_status = QPushButton("检查状态")
+    self.btn_cloud_member_status.setObjectName("PrimaryActionButton")
+    self.btn_cloud_member_status.clicked.connect(lambda: check_cloud_member_status(self))
+    self.btn_cloud_key_clear = QPushButton("清除")
+    self.btn_cloud_key_clear.setObjectName("SettingsPathButton")
+    self.btn_cloud_key_clear.clicked.connect(lambda: clear_cloud_mirror_key(self))
+    for button in (self.btn_cloud_claim_page, self.btn_cloud_key_paste, self.btn_cloud_member_status, self.btn_cloud_key_clear):
+        button.setFixedHeight(30)
+    key_row.addWidget(key_label)
+    key_row.addWidget(self.cloud_mirror_token_line, 1)
+    key_row.addWidget(self.btn_cloud_claim_page)
+    key_row.addWidget(self.btn_cloud_key_paste)
+    key_row.addWidget(self.btn_cloud_member_status)
+    key_row.addWidget(self.btn_cloud_key_clear)
+    cloud_layout.addLayout(key_row)
+
+    self.cloud_member_status_label = QLabel("会员状态：未检查")
+    self.cloud_member_status_label.setObjectName("ToolDetailLabel")
+    self.cloud_member_status_label.setProperty("_theme_no_text_glow", True)
+    self.cloud_member_status_label.setWordWrap(True)
+    cloud_layout.addWidget(self.cloud_member_status_label)
+
+    self.cloud_mirror_advanced_check = QCheckBox("高级设置")
+    self.cloud_mirror_advanced_check.stateChanged.connect(lambda _state: toggle_cloud_advanced_settings(self, save=True))
+    cloud_layout.addWidget(self.cloud_mirror_advanced_check)
+    self.cloud_mirror_advanced_panel = QWidget()
+    advanced_layout = QVBoxLayout(self.cloud_mirror_advanced_panel)
+    advanced_layout.setContentsMargins(0, 0, 0, 0)
+    advanced_layout.setSpacing(7)
+    self.cloud_mirror_endpoint_line = _editable_row(self, advanced_layout, "Endpoint", DEFAULT_CLOUD_ENDPOINT, lambda: save_cloud_mirror_settings(self))
+    cloud_layout.addWidget(self.cloud_mirror_advanced_panel)
     layout.addWidget(group_cloud)
 
     group_resource_cache, resource_cache_layout = self.create_card("资源浏览器缓存", "KoiSharePanel")
@@ -188,6 +275,138 @@ def _editable_row(self, parent_layout, label_text, placeholder, changed_callback
     return line
 
 
+def _format_cloud_bytes(value: object) -> str:
+    try:
+        size = float(value or 0)
+    except Exception:
+        size = 0.0
+    units = ("B", "KB", "MB", "GB", "TB")
+    index = 0
+    while size >= 1024 and index < len(units) - 1:
+        size /= 1024
+        index += 1
+    if index == 0:
+        return f"{int(size)}{units[index]}"
+    return f"{size:.1f}{units[index]}"
+
+
+def _format_cloud_time(value: object) -> str:
+    try:
+        ts = int(value or 0)
+    except Exception:
+        ts = 0
+    if ts <= 0:
+        return "永久"
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+
+
+def _cloud_tier_label(value: object) -> str:
+    tier = str(value or "").strip().lower()
+    return {
+        "free": "普通用户",
+        "paid": "月费会员",
+        "lifetime": "永久会员",
+        "pioneer": "先锋测试者",
+        "admin": "管理员",
+    }.get(tier, tier or "未知")
+
+
+def _cloud_status_text(data: dict) -> str:
+    tier = str(data.get("tier") or "")
+    effective = str(data.get("effective_tier") or tier)
+    status = str(data.get("status") or "")
+    quota = int(data.get("quota_bytes_day") or 0)
+    used = int(data.get("downloaded_bytes_today") or 0)
+    remaining = int(data.get("remaining_bytes_today") or max(0, quota - used))
+    max_devices = int(data.get("max_devices") or 0)
+    bound_devices = int(data.get("bound_devices") or 0)
+    lines = [
+        f"当前档位：{_cloud_tier_label(effective)}" + (f"（原档位：{_cloud_tier_label(tier)}）" if tier and effective and tier != effective else ""),
+        f"今日额度：{_format_cloud_bytes(used)} / {_format_cloud_bytes(quota)}（剩余 {_format_cloud_bytes(remaining)}）",
+        f"到期时间：{_format_cloud_time(data.get('expires_at'))}",
+        f"绑定设备：{bound_devices} / {max_devices if max_devices > 0 else '不限制'}",
+        f"状态：{'正常' if status in ('active', '') else status}",
+    ]
+    label = str(data.get("label") or "").strip()
+    if label:
+        lines.append(f"备注：{label}")
+    return "\n".join(lines)
+
+
+def toggle_cloud_advanced_settings(self, save: bool = False):
+    visible = bool(getattr(self, "cloud_mirror_advanced_check", None) and self.cloud_mirror_advanced_check.isChecked())
+    panel = getattr(self, "cloud_mirror_advanced_panel", None)
+    if panel is not None:
+        panel.setVisible(visible)
+    if save:
+        save_cloud_mirror_settings(self)
+
+
+def paste_cloud_mirror_key(self):
+    line = getattr(self, "cloud_mirror_token_line", None)
+    if line is None:
+        return
+    line.setText(QApplication.clipboard().text().strip())
+    save_cloud_mirror_settings(self)
+
+
+def clear_cloud_mirror_key(self):
+    line = getattr(self, "cloud_mirror_token_line", None)
+    if line is None:
+        return
+    line.clear()
+    label = getattr(self, "cloud_member_status_label", None)
+    if label is not None:
+        label.setText("会员状态：未检查")
+    save_cloud_mirror_settings(self)
+
+
+def open_cloud_claim_page(self):
+    webbrowser.open(CLOUD_CLAIM_URL)
+
+
+def _cloud_config_from_settings(self):
+    save_cloud_mirror_settings(self)
+    cfg = getattr(self, "koi_paths", {}) or {}
+    return normalize_cloud_config(cfg.get("cloud_mirror", {}) if isinstance(cfg.get("cloud_mirror", {}), dict) else {})
+
+
+def check_cloud_member_status(self):
+    button = getattr(self, "btn_cloud_member_status", None)
+    label = getattr(self, "cloud_member_status_label", None)
+    config = _cloud_config_from_settings(self)
+    if button is not None:
+        button.setEnabled(False)
+        button.setText("检查中")
+    if label is not None:
+        label.setText("会员状态：正在检查...")
+
+    thread = QThread()
+    worker = _CloudMemberStatusWorker(config)
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+
+    def finish(ok: bool, payload: object) -> None:
+        if label is not None:
+            if ok and isinstance(payload, dict):
+                label.setText(_cloud_status_text(payload))
+            else:
+                label.setText(f"会员状态：检查失败\n{payload}")
+        if button is not None:
+            button.setEnabled(True)
+            button.setText("检查状态")
+        thread.quit()
+
+    worker.finished.connect(finish)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(thread.deleteLater)
+    thread.finished.connect(lambda: setattr(self, "_cloud_member_status_thread", None))
+    thread.finished.connect(lambda: setattr(self, "_cloud_member_status_worker", None))
+    self._cloud_member_status_thread = thread
+    self._cloud_member_status_worker = worker
+    thread.start()
+
+
 def refresh_cloud_mirror_settings(self):
     cfg = getattr(self, "koi_paths", {}) or {}
     cloud = cfg.get("cloud_mirror", {}) if isinstance(cfg.get("cloud_mirror", {}), dict) else {}
@@ -197,12 +416,19 @@ def refresh_cloud_mirror_settings(self):
         self.cloud_mirror_enabled_check.blockSignals(False)
     if hasattr(self, "cloud_mirror_endpoint_line"):
         self.cloud_mirror_endpoint_line.blockSignals(True)
-        self.cloud_mirror_endpoint_line.setText(str(cloud.get("endpoint", "") or ""))
+        self.cloud_mirror_endpoint_line.setText(str(cloud.get("endpoint", "") or DEFAULT_CLOUD_ENDPOINT))
         self.cloud_mirror_endpoint_line.blockSignals(False)
     if hasattr(self, "cloud_mirror_token_line"):
         self.cloud_mirror_token_line.blockSignals(True)
         self.cloud_mirror_token_line.setText(str(cloud.get("token", "") or ""))
         self.cloud_mirror_token_line.blockSignals(False)
+    if hasattr(self, "cloud_mirror_advanced_check"):
+        self.cloud_mirror_advanced_check.blockSignals(True)
+        self.cloud_mirror_advanced_check.setChecked(bool(cloud.get("advanced_visible", False)))
+        self.cloud_mirror_advanced_check.blockSignals(False)
+        toggle_cloud_advanced_settings(self, save=False)
+    if hasattr(self, "cloud_member_status_label"):
+        self.cloud_member_status_label.setText("会员状态：未检查")
 
 
 def save_cloud_mirror_settings(self):
@@ -214,6 +440,8 @@ def save_cloud_mirror_settings(self):
         cloud["endpoint"] = self.cloud_mirror_endpoint_line.text().strip()
     if hasattr(self, "cloud_mirror_token_line"):
         cloud["token"] = self.cloud_mirror_token_line.text().strip()
+    if hasattr(self, "cloud_mirror_advanced_check"):
+        cloud["advanced_visible"] = bool(self.cloud_mirror_advanced_check.isChecked())
     self.koi_paths["cloud_mirror"] = cloud
     if hasattr(self, "save_config"):
         self.save_config()

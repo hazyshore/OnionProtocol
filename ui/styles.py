@@ -787,7 +787,11 @@ def _base_dark_stylesheet():
             }
             QScrollArea#KoiModelScrollArea,
             QScrollArea#KoiModelScrollArea > QWidget,
-            QWidget#KoiModelScrollContent {
+            QWidget#KoiModelScrollContent,
+            QScrollArea#SettingsScrollArea,
+            QScrollArea#SettingsScrollArea > QWidget,
+            QScrollArea#SettingsScrollArea > QWidget > QWidget,
+            QWidget#SettingsScrollContent {
                 background-color: #1e1f29;
                 border: none;
             }
@@ -2458,8 +2462,13 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             }}
             QScrollArea#KoiModelScrollArea,
             QScrollArea#KoiModelScrollArea > QWidget,
-            QWidget#KoiModelScrollContent {{
+            QWidget#KoiModelScrollContent,
+            QScrollArea#SettingsScrollArea,
+            QScrollArea#SettingsScrollArea > QWidget,
+            QScrollArea#SettingsScrollArea > QWidget > QWidget,
+            QWidget#SettingsScrollContent {{
                 background-color: {theme_color(theme, "page_bg")};
+                border: none;
             }}
             QFrame#TopBar,
             QFrame#TitleBrandBox,

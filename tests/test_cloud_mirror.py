@@ -8,6 +8,7 @@ from core.koi_loader.cloud_mirror import (
     CloudMirrorConfig,
     CloudMirrorEntry,
     download_cloud_mirror_entry,
+    get_cloud_member_status,
     resolve_cloud_mirror_guids,
 )
 
@@ -87,6 +88,21 @@ class CloudMirrorTests(unittest.TestCase):
         self.assertEqual(result.available, [])
         self.assertEqual(result.errors, ["云端补全未启用或 endpoint 未配置。"])
 
+    def test_member_status_uses_member_status_route(self):
+        calls = []
+
+        def post_json(url, payload):
+            calls.append((url, payload))
+            return {"tier": "paid", "quota_bytes_day": 123}
+
+        result = get_cloud_member_status(
+            CloudMirrorConfig(endpoint="https://worker.example", token="opz_paid_test", device_hash="a" * 64),
+            post_json=post_json,
+        )
+
+        self.assertEqual(result["tier"], "paid")
+        self.assertEqual(calls, [("https://worker.example/member/status", {})])
+
     def test_download_verifies_sha256_and_manifest_guid(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
@@ -114,6 +130,37 @@ class CloudMirrorTests(unittest.TestCase):
             self.assertTrue(Path(result.path).is_file())
             self.assertEqual(result.sha256, entry.sha256)
 
+    def test_download_reports_byte_progress(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            source = tmp / "source.zipmod"
+            _write_zipmod(source, "com.test.progress")
+            source_bytes = source.read_bytes()
+            entry = CloudMirrorEntry(
+                guid="com.test.progress",
+                status="available",
+                name="Progress.zipmod",
+                size=len(source_bytes),
+                download_url="https://download.example/mod.zipmod",
+            )
+            progress = []
+
+            def urlopen(request, timeout=30):
+                return _Response(source_bytes)
+
+            result = download_cloud_mirror_entry(
+                entry,
+                CloudMirrorConfig(enabled=True, timeout=5),
+                tmp / "mods",
+                urlopen=urlopen,
+                progress_callback=lambda downloaded, total: progress.append((downloaded, total)),
+            )
+
+            self.assertTrue(result.ok, result.error)
+            self.assertGreaterEqual(len(progress), 2)
+            self.assertEqual(progress[0], (0, len(source_bytes)))
+            self.assertEqual(progress[-1], (len(source_bytes), len(source_bytes)))
+
     def test_download_sends_token_only_to_endpoint_host(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
@@ -133,13 +180,14 @@ class CloudMirrorTests(unittest.TestCase):
 
             result = download_cloud_mirror_entry(
                 entry,
-                CloudMirrorConfig(endpoint="https://worker.example", token="secret", enabled=True, timeout=5),
+                CloudMirrorConfig(endpoint="https://worker.example", token="secret", device_hash="a" * 64, enabled=True, timeout=5),
                 tmp / "mods",
                 urlopen=urlopen,
             )
 
             self.assertTrue(result.ok, result.error)
             self.assertEqual(seen_headers.get("Authorization"), "Bearer secret")
+            self.assertEqual(seen_headers.get("X-onion-device") or seen_headers.get("X-Onion-Device"), "a" * 64)
 
     def test_download_rejects_manifest_guid_mismatch(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
