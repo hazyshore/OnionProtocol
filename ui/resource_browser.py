@@ -91,6 +91,7 @@ class ResourceBrowserWindow(
         self.selected_entry_keys: set[str] = set()
         self.selected_entry_order: list[str] = []
         self.selection_anchor_key = ""
+        self._multi_select_mode = False
         self.selected_folder_path: Path | None = None
         self.selected_folder_key: str | None = None
         self.entries: list[ResourceBrowserEntry] = []

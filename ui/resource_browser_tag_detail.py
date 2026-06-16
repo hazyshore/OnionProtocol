@@ -12,9 +12,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QToolButton,
     QVBoxLayout,
     QWidget,
+    QToolButton,
 )
 
 from ui.resource_browser_models import ResourceBrowserEntry
@@ -84,10 +84,14 @@ class ResourceBrowserTagDetailMixin:
             self.detail_tag_layout.addWidget(self._make_detail_tag_chip(tag, automatic=tag in auto_tag_set))
 
         is_multi = len(entries) > 1
-        add_button = QPushButton("+ 添加标签" if is_multi else "+")
+        add_button = QPushButton("+ 添加标签" if is_multi else "")
         add_button.setObjectName("ResourceBrowserInlineAddButton")
         add_button.setProperty("wide", "true" if is_multi else "false")
         add_button.setFixedSize(102 if is_multi else 30, 28)
+        if not is_multi:
+            add_button.setIcon(QIcon(_resource_icon_path("plus.svg")))
+            add_button.setIconSize(QSize(14, 14))
+            add_button.setAccessibleName("添加标签")
         add_button.setToolTip("添加标签")
         add_button.clicked.connect(self._show_detail_tag_picker)
         self.detail_tag_layout.addWidget(add_button)
@@ -105,9 +109,12 @@ class ResourceBrowserTagDetailMixin:
         empty.setObjectName("ResourceBrowserEmptyTags")
         row_layout.addWidget(empty)
 
-        add_button = QPushButton("+")
+        add_button = QPushButton("")
         add_button.setObjectName("ResourceBrowserEmptyTagAddButton")
         add_button.setFixedSize(28, 26)
+        add_button.setIcon(QIcon(_resource_icon_path("plus.svg")))
+        add_button.setIconSize(QSize(14, 14))
+        add_button.setAccessibleName("添加标签")
         add_button.setToolTip("添加标签")
         add_button.clicked.connect(self._show_detail_tag_picker)
         row_layout.addWidget(add_button)

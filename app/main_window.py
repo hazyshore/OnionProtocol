@@ -60,6 +60,7 @@ from ui.pages.koi_coordinate_page import setup_koi_coordinate_page
 from ui.pages.koi_zipmod_page import auto_load_zipmod_index_on_startup, setup_koi_zipmod_page
 from ui.pages.koi_model_page import setup_koi_model_page
 from ui.pages.koi_scene_page import setup_koi_scene_page
+from ui.pages.remote_cloud_page import setup_remote_cloud_page
 from ui.pages.checkin_page import setup_checkin_page
 from ui.pages.unpack_page import setup_unpack_page
 from ui.pages.pack_page import setup_pack_page
@@ -84,10 +85,11 @@ DEFAULT_USER_MODE = "user"
 DEVELOPER_USER_MODE = "Developer"
 DEFAULT_WINDOW_SIZE = (1340, 840)
 MINIMUM_WINDOW_SIZE = DEFAULT_WINDOW_SIZE
-CHECKIN_PAGE_INDEX = 9
-LOG_PAGE_INDEX = 10
-SETTINGS_PAGE_INDEX = 11
-ABOUT_PAGE_INDEX = 12
+REMOTE_CLOUD_PAGE_INDEX = 9
+CHECKIN_PAGE_INDEX = 10
+LOG_PAGE_INDEX = 11
+SETTINGS_PAGE_INDEX = 12
+ABOUT_PAGE_INDEX = 13
 
 
 def normalize_user_mode(value) -> str:
@@ -445,7 +447,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_hide", None), getattr(self, "btn_nav_unpack", None), getattr(self, "btn_nav_pack", None),
             getattr(self, "btn_nav_koi_manage", None), getattr(self, "btn_nav_koi_editor", None), getattr(self, "btn_nav_koi_share", None),
             getattr(self, "btn_nav_koi_zipmod", None), getattr(self, "btn_nav_koi_model", None), getattr(self, "btn_nav_koi_scene", None),
-            getattr(self, "btn_nav_checkin", None), getattr(self, "btn_nav_log", None), getattr(self, "btn_nav_settings", None), getattr(self, "btn_nav_about", None),
+            getattr(self, "btn_nav_remote_cloud", None), getattr(self, "btn_nav_checkin", None), getattr(self, "btn_nav_log", None), getattr(self, "btn_nav_settings", None), getattr(self, "btn_nav_about", None),
         ]
         for button in buttons:
             if button is None:
@@ -497,7 +499,7 @@ class AutoUnpackerApp(QMainWindow):
             if hasattr(self, "content_layout"):
                 self.content_layout.setContentsMargins(0, 0, 0, 0)
                 self.content_layout.setSpacing(0)
-        elif current_index in {0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}:
+        elif current_index in {0, 3, 4, 6, 8, REMOTE_CLOUD_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}:
             self._scale_layout(getattr(self, "right_layout", None), (18, 4, 18, 16), 6)
             self._scale_layout(getattr(self, "content_layout", None), (0, 0, 0, 0), 0)
         else:
@@ -795,6 +797,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_zipmod", None),
             getattr(self, "btn_nav_koi_model", None),
             getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_remote_cloud", None),
             getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
             getattr(self, "btn_nav_settings", None),
@@ -912,6 +915,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_zipmod", None),
             getattr(self, "btn_nav_koi_model", None),
             getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_remote_cloud", None),
             getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
             getattr(self, "btn_nav_settings", None),
@@ -989,6 +993,8 @@ class AutoUnpackerApp(QMainWindow):
             self.btn_nav_koi_model.setChecked(index == 7)
         if hasattr(self, 'btn_nav_koi_scene'):
             self.btn_nav_koi_scene.setChecked(index == 8)
+        if hasattr(self, 'btn_nav_remote_cloud'):
+            self.btn_nav_remote_cloud.setChecked(index == REMOTE_CLOUD_PAGE_INDEX)
         if hasattr(self, 'btn_nav_checkin'):
             self.btn_nav_checkin.setChecked(index == CHECKIN_PAGE_INDEX)
         if hasattr(self, 'btn_nav_log'):
@@ -1008,6 +1014,7 @@ class AutoUnpackerApp(QMainWindow):
                 6: ("Mod 仓库", "扫描本地 Mod manifest，生成 GUID、版本和路径索引", "Mod 仓库\n本地资源索引"),
                 7: ("模型预览", "关联角色卡依赖资源，读取 zipmod Unity 对象并预览单 Mesh", "模型预览\n角色资源桥接"),
                 8: ("场景卡工具", "分析 KK/KKS Studio 场景卡、提取内嵌角色并检查依赖", "场景卡工具\n分析与提取"),
+                REMOTE_CLOUD_PAGE_INDEX: ("远程/云端", "维护远程 Mod 下载源、抓取 Sideloader 目录并查询云端链接", "远程/云端\n链接源与抓取"),
                 CHECKIN_PAGE_INDEX: ("签到助手", "运行论坛签到、水帖与通知配置", "签到助手\n每日签到"),
                 LOG_PAGE_INDEX: ("运行日志", "查看环境检测、目录变更、任务进度与输出验证记录", "日志面板\n实时查看任务输出"),
                 SETTINGS_PAGE_INDEX: ("软件设置", "恋活路径设置、输出路径与后续设置入口", "软件设置\n路径配置"),
@@ -1017,11 +1024,11 @@ class AutoUnpackerApp(QMainWindow):
             self.page_title.setText(title)
             self.page_subtitle.setText(subtitle)
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_page_title"):
-                self.top_bar.set_page_title(title, subtitle, enabled=(index in {0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}))
+                self.top_bar.set_page_title(title, subtitle, enabled=(index in {0, 3, 4, 6, 8, REMOTE_CLOUD_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}))
             elif hasattr(self, "top_bar") and hasattr(self.top_bar, "title_label"):
                 self.top_bar.title_label.setText("洋葱协议 - KK/KKS工具箱")
             if hasattr(self, 'page_header_bar'):
-                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX})
+                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, 8, REMOTE_CLOUD_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX})
             self._apply_current_page_edge_mode()
             if hasattr(self, 'side_status'):
                 self.side_status.setText(status)
@@ -1241,6 +1248,7 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_koi_zipmod = self.create_nav_button("Mod 仓库", "Modcangku.svg")
         self.btn_nav_koi_model = self.create_nav_button("模型预览", "koi.svg")
         self.btn_nav_koi_scene = self.create_nav_button("场景卡工具", "CardScene.svg")
+        self.btn_nav_remote_cloud = self.create_nav_button("远程/云端", "Folder-Open.svg")
         self.btn_nav_checkin = self.create_nav_button("签到助手", "checkin.svg")
         self.btn_nav_log = self.create_nav_button("运行日志", "log.svg")
         self.btn_nav_settings = self.create_nav_button("软件设置", "settings.svg")
@@ -1253,6 +1261,7 @@ class AutoUnpackerApp(QMainWindow):
         if not self._hide_model_preview_page:
             self.nav_group.addButton(self.btn_nav_koi_model, 7)
         self.nav_group.addButton(self.btn_nav_koi_scene, 8)
+        self.nav_group.addButton(self.btn_nav_remote_cloud, REMOTE_CLOUD_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_checkin, CHECKIN_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_log, LOG_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_settings, SETTINGS_PAGE_INDEX)
@@ -1265,6 +1274,7 @@ class AutoUnpackerApp(QMainWindow):
         if not self._hide_model_preview_page:
             self.btn_nav_koi_model.clicked.connect(lambda: self.switch_page(7))
         self.btn_nav_koi_scene.clicked.connect(lambda: self.switch_page(8))
+        self.btn_nav_remote_cloud.clicked.connect(lambda: self.switch_page(REMOTE_CLOUD_PAGE_INDEX))
         self.btn_nav_checkin.clicked.connect(lambda: self.switch_page(CHECKIN_PAGE_INDEX))
         self.btn_nav_log.clicked.connect(lambda: self.switch_page(LOG_PAGE_INDEX))
         self.btn_nav_settings.clicked.connect(lambda: self.switch_page(SETTINGS_PAGE_INDEX))
@@ -1277,6 +1287,7 @@ class AutoUnpackerApp(QMainWindow):
         if not self._hide_model_preview_page:
             sidebar_layout.addWidget(self.btn_nav_koi_model)
         sidebar_layout.addWidget(self.btn_nav_koi_scene)
+        sidebar_layout.addWidget(self.btn_nav_remote_cloud)
         sidebar_layout.addWidget(self.btn_nav_checkin)
         sidebar_layout.addWidget(self.btn_nav_log)
         sidebar_layout.addWidget(self.btn_nav_settings)
@@ -1356,6 +1367,7 @@ class AutoUnpackerApp(QMainWindow):
         self.tab_koi_zipmod = QWidget()
         self.tab_koi_model = QWidget()
         self.tab_koi_scene = QWidget()
+        self.tab_remote_cloud = QWidget()
         self.tab_checkin = QWidget()
         self.tab_log = QWidget()
         self.tab_settings = QWidget()
@@ -1369,6 +1381,7 @@ class AutoUnpackerApp(QMainWindow):
         self.content_stack.addWidget(self.tab_koi_zipmod)
         self.content_stack.addWidget(self.tab_koi_model)
         self.content_stack.addWidget(self.tab_koi_scene)
+        self.content_stack.addWidget(self.tab_remote_cloud)
         self.content_stack.addWidget(self.tab_checkin)
         self.content_stack.addWidget(self.tab_log)
         self.content_stack.addWidget(self.tab_settings)
@@ -1385,6 +1398,7 @@ class AutoUnpackerApp(QMainWindow):
         self.setup_koi_zipmod_tab()
         self.setup_koi_model_tab()
         self.setup_koi_scene_tab()
+        self.setup_remote_cloud_tab()
         self.setup_checkin_tab()
         self.setup_log_tab()
         self.setup_settings_tab()
@@ -1429,6 +1443,9 @@ class AutoUnpackerApp(QMainWindow):
     def setup_koi_scene_tab(self):
         setup_koi_scene_page(self)
 
+    def setup_remote_cloud_tab(self):
+        setup_remote_cloud_page(self)
+
     def setup_checkin_tab(self):
         setup_checkin_page(self)
 
@@ -1457,6 +1474,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "koi_model_scroll_area", None),
             getattr(self, "koi_model_result", None),
             getattr(self, "koi_scene_result", None),
+            getattr(self, "remote_cloud_log_text", None),
             getattr(self, "checkin_log_text", None),
             getattr(self, "checkin_zod_cookie", None),
             getattr(self, "checkin_mguawu_cookie", None),
@@ -1512,6 +1530,9 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "koi_kks_root_line", None),
             getattr(self, "koi_repo_line", None),
             getattr(self, "koi_zipmod_index_line", None),
+            getattr(self, "remote_cloud_source_name", None),
+            getattr(self, "remote_cloud_source_url", None),
+            getattr(self, "remote_cloud_search_line", None),
             getattr(self, "resource_browser_cache_line", None),
         ]
         for widget in value_widgets:
@@ -1759,6 +1780,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "koi_mod_result", None),
             getattr(self, "koi_model_result", None),
             getattr(self, "koi_scene_result", None),
+            getattr(self, "remote_cloud_log_text", None),
             getattr(self, "checkin_log_text", None),
             getattr(self, "koi_coordinate_report", None),
             getattr(self, "koi_editor_report", None),
@@ -2264,9 +2286,10 @@ class AutoUnpackerApp(QMainWindow):
                 except Exception as exc:
                     self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
                 try:
-                    from ui.pages.settings_page import refresh_koi_path_settings, refresh_theme_settings
+                    from ui.pages.settings_page import refresh_cloud_mirror_settings, refresh_koi_path_settings, refresh_theme_settings
                     refresh_theme_settings(self)
                     refresh_koi_path_settings(self)
+                    refresh_cloud_mirror_settings(self)
                 except Exception:
                     pass
                 self.apply_value_text_colors()
@@ -2310,9 +2333,10 @@ class AutoUnpackerApp(QMainWindow):
                 self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
             self.save_config()
             try:
-                from ui.pages.settings_page import refresh_koi_path_settings, refresh_theme_settings
+                from ui.pages.settings_page import refresh_cloud_mirror_settings, refresh_koi_path_settings, refresh_theme_settings
                 refresh_theme_settings(self)
                 refresh_koi_path_settings(self)
+                refresh_cloud_mirror_settings(self)
             except Exception:
                 pass
             self.apply_value_text_colors()
@@ -2501,7 +2525,7 @@ class AutoUnpackerApp(QMainWindow):
         nav_names = (
             "btn_nav_unpack", "btn_nav_pack", "btn_nav_koi_manage", "btn_nav_koi_editor",
             "btn_nav_koi_share", "btn_nav_koi_zipmod", "btn_nav_koi_model",
-            "btn_nav_koi_scene", "btn_nav_checkin", "btn_nav_log", "btn_nav_settings", "btn_nav_about",
+            "btn_nav_koi_scene", "btn_nav_remote_cloud", "btn_nav_checkin", "btn_nav_log", "btn_nav_settings", "btn_nav_about",
         )
         for name in nav_names:
             button = getattr(self, name, None)

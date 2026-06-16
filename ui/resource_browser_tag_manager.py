@@ -405,7 +405,7 @@ class ResourceBrowserTagManagerMixin:
     def _tag_manager_ungrouped_tags(self, tags: list[str], grouped_tags: set[str]) -> list[str]:
         return [
             tag for tag in tags
-            if tag not in grouped_tags
+            if tag not in grouped_tags and not self._tag_is_hidden_auto_noise(tag)
         ]
 
     def _remember_tag_manager_tree_expanded(self, index: QModelIndex, expanded: bool) -> None:

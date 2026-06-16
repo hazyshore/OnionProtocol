@@ -18,6 +18,7 @@
     <file alias="icons/pack.svg">../icons/pack.svg</file>
     <file alias="icons/package-closed.svg">../icons/package-closed.svg</file>
     <file alias="icons/package-open.svg">../icons/package-open.svg</file>
+    <file alias="icons/plus.svg">../icons/plus.svg</file>
     <file alias="icons/rightLeft.svg">../icons/rightLeft.svg</file>
     <file alias="icons/settings.svg">../icons/settings.svg</file>
     <file alias="icons/tag.svg">../icons/tag.svg</file>

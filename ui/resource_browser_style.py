@@ -332,6 +332,11 @@ class ResourceBrowserStyleMixin:
                 color: {theme_color(theme, "button_hover_text")};
                 border-color: {theme_color(theme, "button_border_hover")};
             }}
+            QPushButton#ResourceBrowserActionButton:checked {{
+                background-color: {theme_color(theme, "button_bg_pressed")};
+                color: {theme_color(theme, "button_pressed_text")};
+                border-color: {theme_color(theme, "field_border_focus")};
+            }}
             QPushButton:pressed,
             QPushButton#ResourceBrowserActionButton:pressed,
             QPushButton#ResourceBrowserSortButton:pressed,
@@ -1021,6 +1026,10 @@ class ResourceBrowserStyleMixin:
             QPushButton#ResourceBrowserActionButton:hover,
             QPushButton#ResourceBrowserSortButton:hover {
                 background-color: #40445a;
+            }
+            QPushButton#ResourceBrowserActionButton:checked {
+                background-color: #4b526b;
+                color: #ffffff;
             }
             QPushButton#ResourceBrowserActionButton:disabled,
             QPushButton#ResourceBrowserSortButton:disabled {

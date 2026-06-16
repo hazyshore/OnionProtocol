@@ -704,7 +704,7 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         if isinstance(icon, QIcon) and not icon.isNull():
             icon_rect = QRect(x, rect.top() + (rect.height() - icon_size) // 2 + 2, icon_size, icon_size)
             if kind == "folder":
-                icon_rect.translate(0, 4)
+                icon_rect.translate(0, 2)
             if kind == "folder":
                 expanded = bool(option.widget and option.widget.isExpanded(index))
                 folder_state_icon = self.folder_open_icon if expanded else self.folder_close_icon

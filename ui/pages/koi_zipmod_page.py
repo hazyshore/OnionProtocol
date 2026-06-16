@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QProgressDialog,
+    QComboBox,
     QSizePolicy,
     QStackedWidget,
     QTableWidget,
@@ -54,12 +55,16 @@ from core.koi_loader.dependency_reader import (
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast, parse_card_mod_requirements_fast_batch
 from core.koi_loader.models import DependencyCheckResult, DependencyResolution, ZipmodScanResult
 from core.koi_loader.zipmod_cache import lookup_zipmod_hit
+from core.koi_loader.cloud_mirror import download_cloud_mirror_entry, normalize_cloud_config, resolve_cloud_mirror_guids
 
 
 ZIPMOD_PREVIEW_LIMIT = 500
 ZIPMOD_PREVIEW_PATH_ROLE = int(Qt.ItemDataRole.UserRole.value) + 1
 ZIPMOD_PREVIEW_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 2
+MOD_USAGE_CARD_PATH_ROLE = int(Qt.ItemDataRole.UserRole.value) + 3
+MOD_USAGE_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 4
 ZIPMOD_PREVIEW_HEADER_HEIGHT_SCALE = 0.4
+MOD_USAGE_COLUMNS = ["卡片", "游戏", "GUID", "本地状态", "云端状态", "Mod 名称", "来源", "详情", "路径"]
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 _MOD_CHECK_CARD_DEP_CACHE_LIMIT = 2048
 _MOD_CHECK_CARD_DEP_CACHE_LOCK = threading.Lock()
@@ -403,6 +408,8 @@ def clear_mod_check_queue(self) -> None:
         self.koi_zipmod_mod_check_queue_metadata.clear()
     if hasattr(self, "koi_zipmod_mod_check_reports"):
         self.koi_zipmod_mod_check_reports.clear()
+    self.koi_zipmod_mod_usage_rows = []
+    refresh_mod_usage_table(self)
     update_mod_check_queue_status(self)
     output = getattr(self, "koi_zipmod_result", None)
     if output is not None:
@@ -496,6 +503,250 @@ def _cleanup_mod_check_queue_thread(self, thread: QThread) -> None:
         self.koi_zipmod_mod_check_progress = None
 
 
+def _queue_report_local_status(report, req) -> tuple[str, str, str]:
+    guid = _mod_check_queue_req_guid(req)
+    resolution = report.resolution_for(guid) if report is not None and hasattr(report, "resolution_for") else None
+    status = str(getattr(resolution, "status", "") or "").strip().lower()
+    if status == "installed":
+        label = "已安装"
+    elif status == "available":
+        label = "仓库可补"
+    else:
+        label = "仓库未找到"
+    mod_name = str(getattr(resolution, "mod_name", "") or "")
+    path = str(getattr(resolution, "path", "") or getattr(resolution, "relative_path", "") or "")
+    return label, mod_name, path
+
+
+def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str, object]) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for path in paths:
+        report = reports.get(_path_match_key(path))
+        if report is None:
+            continue
+        card_path = str(getattr(report, "card_path", "") or path)
+        card_name = Path(card_path).name
+        game = str(getattr(report, "game", "") or _queue_card_game(self, path) or "").upper()
+        for req in getattr(report, "required", []) or []:
+            guid = _mod_check_queue_req_guid(req)
+            if not guid:
+                continue
+            local_status, mod_name, mod_path = _queue_report_local_status(report, req)
+            rows.append({
+                "card": card_name,
+                "card_path": card_path,
+                "game": game,
+                "guid": guid,
+                "local_status": local_status,
+                "cloud_status": "未检查" if local_status == "仓库未找到" else "",
+                "cloud_name": "",
+                "mod_name": mod_name,
+                "source": str(getattr(req, "source", "") or ""),
+                "detail": _mod_check_queue_req_detail(req),
+                "path": mod_path,
+            })
+    return rows
+
+
+def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
+    item = QTableWidgetItem(str(value or ""))
+    item.setData(MOD_USAGE_CARD_PATH_ROLE, row.get("card_path", ""))
+    item.setData(MOD_USAGE_GUID_ROLE, row.get("guid", ""))
+    tip_parts = [
+        f"卡片：{row.get('card_path', '')}",
+        f"GUID：{row.get('guid', '')}",
+    ]
+    if row.get("detail"):
+        tip_parts.append(f"详情：{row.get('detail')}")
+    if row.get("path"):
+        tip_parts.append(f"路径：{row.get('path')}")
+    item.setToolTip("\n".join(part for part in tip_parts if part))
+    local_status = row.get("local_status", "")
+    cloud_status = row.get("cloud_status", "")
+    if cloud_status == "云端可补":
+        item.setForeground(Qt.GlobalColor.darkCyan)
+    elif local_status == "仓库未找到":
+        item.setForeground(Qt.GlobalColor.red)
+    elif local_status == "仓库可补":
+        item.setForeground(Qt.GlobalColor.darkYellow)
+    elif local_status in {"已安装", "已下载", "已下载到仓库"}:
+        item.setForeground(Qt.GlobalColor.darkGreen)
+    return item
+
+
+def _mod_usage_filter_accepts(row: dict[str, str], mode: str) -> bool:
+    if mode == "all":
+        return True
+    if mode == "installed":
+        return row.get("local_status") == "已安装"
+    if mode == "missing":
+        return row.get("local_status") in {"仓库可补", "仓库未找到"}
+    if mode == "available":
+        return row.get("local_status") == "仓库可补"
+    if mode == "not_found":
+        return row.get("local_status") == "仓库未找到"
+    if mode == "cloud_available":
+        return row.get("cloud_status") == "云端可补"
+    if mode == "cloud_checked":
+        return bool(row.get("cloud_status")) and row.get("cloud_status") != "未检查"
+    return True
+
+
+def refresh_mod_usage_table(self) -> None:
+    table = getattr(self, "koi_zipmod_mod_usage_table", None)
+    if table is None:
+        return
+    rows = list(getattr(self, "koi_zipmod_mod_usage_rows", []) or [])
+    combo = getattr(self, "koi_zipmod_mod_usage_filter", None)
+    mode = str((combo.currentData() if combo is not None else "all") or "all")
+    filtered = [row for row in rows if _mod_usage_filter_accepts(row, mode)]
+    table.setSortingEnabled(False)
+    table.setRowCount(len(filtered))
+    for index, row in enumerate(filtered):
+        display_mod_name = row.get("cloud_name") if row.get("cloud_status") == "云端可补" and not row.get("mod_name") else row.get("mod_name")
+        values = [
+            row.get("card", ""),
+            row.get("game", ""),
+            row.get("guid", ""),
+            row.get("local_status", ""),
+            row.get("cloud_status", ""),
+            display_mod_name or "",
+            row.get("source", ""),
+            row.get("detail", ""),
+            row.get("path", ""),
+        ]
+        for column, value in enumerate(values):
+            table.setItem(index, column, _mod_usage_item(value, row))
+    table.setSortingEnabled(True)
+    label = getattr(self, "koi_zipmod_mod_usage_summary", None)
+    if label is not None:
+        total = len(rows)
+        cloud_available = sum(1 for row in rows if row.get("cloud_status") == "云端可补")
+        label.setText(f"表格：{len(filtered)} / {total} 行" + (f"｜云端可补 {cloud_available}" if cloud_available else ""))
+
+
+def toggle_zipmod_result_view(self) -> None:
+    stack = getattr(self, "koi_zipmod_result_stack", None)
+    if stack is None:
+        return
+    target = 0 if stack.currentIndex() == 1 else 1
+    stack.setCurrentIndex(target)
+    button = getattr(self, "koi_zipmod_result_view_button", None)
+    if button is not None:
+        button.setText("查看表格" if target == 0 else "查看文本")
+
+
+def check_mod_usage_cloud_status(self) -> None:
+    rows = list(getattr(self, "koi_zipmod_mod_usage_rows", []) or [])
+    guids = sorted({row.get("guid", "") for row in rows if row.get("local_status") == "仓库未找到" and row.get("guid")})
+    if not guids:
+        QMessageBox.information(self, "提示", "当前表格没有需要查询云端的仓库未找到 GUID。")
+        return
+    cfg = getattr(self, "koi_paths", {}) or {}
+    config = normalize_cloud_config(cfg.get("cloud_mirror", {}) if isinstance(cfg.get("cloud_mirror", {}), dict) else {})
+    if not config.is_ready:
+        QMessageBox.information(self, "云端补全未启用", "请先到软件设置里启用云端 Mod 补全并填写 Endpoint。")
+        return
+    result = resolve_cloud_mirror_guids(guids, config)
+    by_guid = result.by_guid()
+    for row in rows:
+        if row.get("local_status") != "仓库未找到":
+            continue
+        guid = str(row.get("guid", "") or "").strip().lower()
+        entry = by_guid.get(guid)
+        if entry and entry.available:
+            row["cloud_status"] = "云端可补"
+            row["cloud_name"] = entry.name or ""
+            row["_cloud_entry"] = entry
+            if entry.name and not row.get("mod_name"):
+                row["mod_name"] = entry.name
+        else:
+            row["cloud_status"] = "云端未找到"
+            row["_cloud_entry"] = None
+    self.koi_zipmod_mod_usage_rows = rows
+    refresh_mod_usage_table(self)
+    message = f"云端状态检查完成：云端可补 {len(result.available)} / {len(guids)}。"
+    if result.errors:
+        message += "\n\n异常：\n" + "\n".join(result.errors[:6])
+    if hasattr(self, "log"):
+        self.log("[Mod 仓库] " + message.replace("\n", "\n  "))
+    QMessageBox.information(self, "云端状态", message)
+
+
+def _cloud_download_destination_for_usage_row(self, row: dict[str, str]) -> Path:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    repo = str(cfg.get("mod_repository", "") or "").strip()
+    if repo:
+        return Path(repo)
+    game = str(row.get("game", "") or "KK").strip().lower()
+    mods = str(cfg.get(f"{game}_mods", "") or "").strip()
+    if mods:
+        return Path(mods)
+    card_path = str(row.get("card_path", "") or "").strip()
+    return Path(card_path).parent if card_path else Path.cwd()
+
+
+def download_mod_usage_cloud_available(self) -> None:
+    rows = list(getattr(self, "koi_zipmod_mod_usage_rows", []) or [])
+    available_rows = [row for row in rows if row.get("cloud_status") == "云端可补" and row.get("_cloud_entry") is not None]
+    if not available_rows:
+        QMessageBox.information(self, "提示", "没有云端可补的 Mod。请先点击“检查云端状态”。")
+        return
+    config = normalize_cloud_config((getattr(self, "koi_paths", {}) or {}).get("cloud_mirror", {}))
+    if not config.is_ready:
+        QMessageBox.information(self, "云端补全未启用", "请先到软件设置里启用云端 Mod 补全并填写 Endpoint。")
+        return
+    by_guid: dict[str, dict[str, object]] = {}
+    for row in available_rows:
+        guid = str(row.get("guid", "") or "").strip().lower()
+        if guid and guid not in by_guid:
+            by_guid[guid] = {"row": row, "entry": row.get("_cloud_entry")}
+    destination_counts: dict[str, int] = {}
+    for item in by_guid.values():
+        destination = _cloud_download_destination_for_usage_row(self, item["row"])
+        destination_counts[str(destination)] = destination_counts.get(str(destination), 0) + 1
+    lines = [f"将下载 {len(by_guid)} 个云端可补 Mod。", ""]
+    for destination, count in destination_counts.items():
+        lines.append(f"- {count} 个 -> {destination}")
+    lines.extend(["", "下载后会校验 SHA256 和 manifest GUID。是否继续？"])
+    if QMessageBox.question(
+        self,
+        "确认云端补全下载",
+        "\n".join(lines),
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    ) != QMessageBox.StandardButton.Yes:
+        return
+
+    ok = 0
+    errors: list[str] = []
+    downloaded: dict[str, str] = {}
+    for guid, item in by_guid.items():
+        row = item["row"]
+        entry = item["entry"]
+        destination = _cloud_download_destination_for_usage_row(self, row)
+        result = download_cloud_mirror_entry(entry, config, destination)
+        if result.ok:
+            ok += 1
+            downloaded[guid] = result.path
+        else:
+            errors.append(f"{guid} | {getattr(entry, 'name', '') or '-'} | {result.error}")
+    for row in rows:
+        guid = str(row.get("guid", "") or "").strip().lower()
+        if guid in downloaded:
+            row["local_status"] = "已下载到仓库" if str((getattr(self, "koi_paths", {}) or {}).get("mod_repository", "") or "").strip() else "已下载"
+            row["cloud_status"] = "已下载"
+            row["path"] = downloaded[guid]
+    self.koi_zipmod_mod_usage_rows = rows
+    refresh_mod_usage_table(self)
+    message = f"云端补全下载完成：成功 {ok} 个，失败 {len(errors)} 个。"
+    if errors:
+        message += "\n\n" + "\n".join(errors[:8])
+    if hasattr(self, "log"):
+        self.log("[Mod 仓库] " + message.replace("\n", "\n  "))
+    QMessageBox.information(self, "云端补全", message)
+
+
 def _apply_mod_check_queue_result(self, payload) -> None:
     data = dict(payload or {}) if isinstance(payload, dict) else {}
     reports = dict(data.get("reports") or {})
@@ -519,6 +770,9 @@ def _apply_mod_check_queue_result(self, payload) -> None:
     output = getattr(self, "koi_zipmod_result", None)
     if output is not None:
         output.setPlainText("\n".join([*summary, "", *lines]))
+    paths = mod_check_queue_paths(self)
+    self.koi_zipmod_mod_usage_rows = _build_mod_usage_rows_from_reports(self, paths, reports)
+    refresh_mod_usage_table(self)
     logger = getattr(self, "log", None)
     if callable(logger):
         for text in list(data.get("report_logs") or []):
@@ -2382,12 +2636,75 @@ def setup_koi_zipmod_page(window):
     group_result, result_layout = self.create_card("扫描结果", "KoiShareQueuePanel")
     _apply_zipmod_card_layout(result_layout)
     group_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    result_header = QHBoxLayout()
+    result_header.setContentsMargins(0, 0, 0, 0)
+    result_header.setSpacing(8)
+    self.koi_zipmod_mod_usage_summary = QLabel("表格：0 行")
+    self.koi_zipmod_mod_usage_summary.setObjectName("ToolHintLabel")
+    result_header.addWidget(self.koi_zipmod_mod_usage_summary)
+    result_header.addStretch(1)
+    self.koi_zipmod_mod_usage_filter = QComboBox()
+    self.koi_zipmod_mod_usage_filter.setObjectName("ValueComboBox")
+    self.koi_zipmod_mod_usage_filter.addItem("全部", "all")
+    self.koi_zipmod_mod_usage_filter.addItem("只看缺失", "missing")
+    self.koi_zipmod_mod_usage_filter.addItem("仓库可补", "available")
+    self.koi_zipmod_mod_usage_filter.addItem("仓库未找到", "not_found")
+    self.koi_zipmod_mod_usage_filter.addItem("云端可补", "cloud_available")
+    self.koi_zipmod_mod_usage_filter.addItem("云端已检查", "cloud_checked")
+    self.koi_zipmod_mod_usage_filter.addItem("已安装", "installed")
+    self.koi_zipmod_mod_usage_filter.currentIndexChanged.connect(lambda _index: refresh_mod_usage_table(self))
+    self.koi_zipmod_mod_usage_filter.setFixedHeight(30)
+    result_header.addWidget(self.koi_zipmod_mod_usage_filter)
+    self.koi_zipmod_cloud_status_button = QPushButton("检查云端状态")
+    self.koi_zipmod_cloud_status_button.setFixedHeight(30)
+    self.koi_zipmod_cloud_status_button.clicked.connect(lambda: check_mod_usage_cloud_status(self))
+    result_header.addWidget(self.koi_zipmod_cloud_status_button)
+    self.koi_zipmod_cloud_download_button = QPushButton("下载云端可补")
+    self.koi_zipmod_cloud_download_button.setFixedHeight(30)
+    self.koi_zipmod_cloud_download_button.clicked.connect(lambda: download_mod_usage_cloud_available(self))
+    result_header.addWidget(self.koi_zipmod_cloud_download_button)
+    self.koi_zipmod_result_view_button = QPushButton("查看表格")
+    self.koi_zipmod_result_view_button.setFixedHeight(30)
+    self.koi_zipmod_result_view_button.clicked.connect(lambda: toggle_zipmod_result_view(self))
+    result_header.addWidget(self.koi_zipmod_result_view_button)
+    result_layout.addLayout(result_header)
+
+    self.koi_zipmod_result_stack = QStackedWidget()
+    self.koi_zipmod_result_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.koi_zipmod_result = QTextEdit()
     self.koi_zipmod_result.setReadOnly(True)
     self.koi_zipmod_result.setMinimumHeight(180)
     self.koi_zipmod_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.koi_zipmod_result.setPlaceholderText("扫描结果会显示在这里。")
-    result_layout.addWidget(self.koi_zipmod_result)
+    self.koi_zipmod_result_stack.addWidget(self.koi_zipmod_result)
+
+    self.koi_zipmod_mod_usage_table = QTableWidget(0, len(MOD_USAGE_COLUMNS))
+    self.koi_zipmod_mod_usage_table.setObjectName("ModUsageTable")
+    self.koi_zipmod_mod_usage_table.setHorizontalHeaderLabels(MOD_USAGE_COLUMNS)
+    self.koi_zipmod_mod_usage_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    self.koi_zipmod_mod_usage_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    self.koi_zipmod_mod_usage_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    self.koi_zipmod_mod_usage_table.setAlternatingRowColors(True)
+    self.koi_zipmod_mod_usage_table.setSortingEnabled(True)
+    self.koi_zipmod_mod_usage_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    self.koi_zipmod_mod_usage_table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    usage_header = self.koi_zipmod_mod_usage_table.horizontalHeader()
+    usage_header.setStretchLastSection(False)
+    usage_header.setMinimumSectionSize(70)
+    for column in range(len(MOD_USAGE_COLUMNS)):
+        usage_header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+    self.koi_zipmod_mod_usage_table.setColumnWidth(0, 220)
+    self.koi_zipmod_mod_usage_table.setColumnWidth(1, 70)
+    self.koi_zipmod_mod_usage_table.setColumnWidth(2, 230)
+    self.koi_zipmod_mod_usage_table.setColumnWidth(3, 100)
+    self.koi_zipmod_mod_usage_table.setColumnWidth(4, 110)
+    self.koi_zipmod_mod_usage_table.setColumnWidth(5, 220)
+    self.koi_zipmod_mod_usage_table.setColumnWidth(6, 100)
+    self.koi_zipmod_mod_usage_table.setColumnWidth(7, 240)
+    self.koi_zipmod_mod_usage_table.setColumnWidth(8, 420)
+    self.koi_zipmod_mod_usage_rows = []
+    self.koi_zipmod_result_stack.addWidget(self.koi_zipmod_mod_usage_table)
+    result_layout.addWidget(self.koi_zipmod_result_stack, 1)
     layout.addWidget(group_result, 1)
 
 

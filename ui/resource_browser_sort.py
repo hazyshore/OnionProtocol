@@ -33,8 +33,8 @@ class ResourceSortButton(QPushButton):
             color = QColor("#f8f8f2")
         if not self.isEnabled():
             color = QColor("#6f7488")
-        painter.setPen(QPen(color, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        rect = self.rect().adjusted(8, 5, -8, -5)
+        painter.setPen(QPen(color, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        rect = self.rect().adjusted(11, 7, -11, -7)
         if key == "time":
             self._paint_time_icon(painter, rect, descending, color)
         elif key == "size":
@@ -46,46 +46,46 @@ class ResourceSortButton(QPushButton):
     def _paint_arrow(self, painter: QPainter, x: float, top: float, bottom: float, descending: bool) -> None:
         if descending:
             painter.drawLine(int(x), int(top), int(x), int(bottom))
-            painter.drawLine(int(x), int(bottom), int(x - 4), int(bottom - 4))
-            painter.drawLine(int(x), int(bottom), int(x + 4), int(bottom - 4))
+            painter.drawLine(int(x), int(bottom), int(x - 3), int(bottom - 3))
+            painter.drawLine(int(x), int(bottom), int(x + 3), int(bottom - 3))
         else:
             painter.drawLine(int(x), int(bottom), int(x), int(top))
-            painter.drawLine(int(x), int(top), int(x - 4), int(top + 4))
-            painter.drawLine(int(x), int(top), int(x + 4), int(top + 4))
+            painter.drawLine(int(x), int(top), int(x - 3), int(top + 3))
+            painter.drawLine(int(x), int(top), int(x + 3), int(top + 3))
 
     def _paint_name_icon(self, painter: QPainter, rect, descending: bool, color: QColor) -> None:
         top_text, bottom_text = ("Z", "A") if descending else ("A", "Z")
         font = QFont(self.font())
         font.setBold(True)
-        font.setPointSize(8)
+        font.setPointSize(7)
         painter.setFont(font)
         painter.setPen(color)
         text_rect = QRectF(rect.left(), rect.top() - 1, 12, rect.height() + 2)
         painter.drawText(QRectF(text_rect.left(), text_rect.top(), text_rect.width(), text_rect.height() / 2), Qt.AlignmentFlag.AlignCenter, top_text)
         painter.drawText(QRectF(text_rect.left(), text_rect.center().y() - 1, text_rect.width(), text_rect.height() / 2), Qt.AlignmentFlag.AlignCenter, bottom_text)
-        painter.setPen(QPen(color, 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setPen(QPen(color, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         self._paint_arrow(painter, rect.right() - 3, rect.top() + 1, rect.bottom() - 1, not descending)
 
     def _paint_time_icon(self, painter: QPainter, rect, descending: bool, color: QColor) -> None:
-        clock = QRectF(rect.left(), rect.top() + 2, 15, 15)
-        painter.setPen(QPen(color, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        clock = QRectF(rect.left(), rect.top() + 1, 13, 13)
+        painter.setPen(QPen(color, 1.45, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         painter.drawEllipse(clock)
         center = clock.center()
-        painter.drawLine(center, QPointF(center.x(), center.y() - 5))
-        painter.drawLine(center, QPointF(center.x() + 4, center.y() + 2))
+        painter.drawLine(center, QPointF(center.x(), center.y() - 4))
+        painter.drawLine(center, QPointF(center.x() + 3, center.y() + 1.5))
         self._paint_arrow(painter, rect.right() - 3, rect.top() + 1, rect.bottom() - 1, descending)
 
     def _paint_size_icon(self, painter: QPainter, rect, descending: bool, color: QColor) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
-        widths = [14, 10, 6] if descending else [6, 10, 14]
+        widths = [12, 8.5, 5] if descending else [5, 8.5, 12]
         left = rect.left()
         top = rect.top() + 2
         for index, width in enumerate(widths):
-            y = top + index * 6
-            painter.drawRoundedRect(QRectF(left, y, width, 3.2), 1.5, 1.5)
+            y = top + index * 5
+            painter.drawRoundedRect(QRectF(left, y, width, 2.7), 1.3, 1.3)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(color, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setPen(QPen(color, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         self._paint_arrow(painter, rect.right() - 3, rect.top() + 1, rect.bottom() - 1, descending)
 
 

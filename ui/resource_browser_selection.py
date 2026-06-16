@@ -8,6 +8,19 @@ from ui.resource_browser_models import ResourceBrowserEntry
 
 class ResourceBrowserSelectionMixin:
 
+    def _toggle_multi_select_mode(self, checked: bool | None = None) -> None:
+        self._multi_select_mode = bool(checked) if checked is not None else not bool(getattr(self, "_multi_select_mode", False))
+        self._update_multi_select_button()
+
+    def _update_multi_select_button(self) -> None:
+        button = getattr(self, "resource_btn_multi_select", None)
+        if button is None:
+            return
+        enabled = bool(getattr(self, "_multi_select_mode", False))
+        button.setChecked(enabled)
+        button.setText("\u9000\u51fa\u591a\u9009" if enabled else "\u591a\u9009")
+        button.setToolTip("\u5df2\u5f00\u542f\uff1a\u5355\u51fb\u5361\u7247\u53ef\u52a0\u5165\u6216\u53d6\u6d88\u9009\u4e2d" if enabled else "\u5f00\u542f\u540e\uff0c\u5355\u51fb\u5361\u7247\u53ef\u8fdb\u884c\u591a\u9009")
+
     def _select_by_path(self, path: str) -> None:
         key = _path_key(path)
         for entry in self.entries:
@@ -102,6 +115,7 @@ class ResourceBrowserSelectionMixin:
         key = _path_key(entry.path)
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        multi_select_click = bool(getattr(self, "_multi_select_mode", False)) and not ctrl and not shift
 
         if shift:
             keys = self._visual_order_keys()
@@ -117,7 +131,7 @@ class ResourceBrowserSelectionMixin:
                 if ctrl:
                     selected |= self.selected_entry_keys
             self._set_selected_keys(selected, current_entry=entry)
-        elif ctrl:
+        elif ctrl or multi_select_click:
             selected = set(self.selected_entry_keys)
             if key in selected:
                 selected.remove(key)

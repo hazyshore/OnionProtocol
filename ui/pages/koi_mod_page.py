@@ -14,6 +14,11 @@ from PySide6.QtWidgets import (
 )
 
 from core.koi_tools import analyze_card_mod_dependencies, copy_files_preserve_names
+from core.koi_loader.cloud_mirror import (
+    download_cloud_mirror_entry,
+    normalize_cloud_config,
+    resolve_cloud_mirror_guids,
+)
 from core.koi_loader.zipmod_cache import lookup_zipmod_info
 from core.koi_loader.dependency_analysis import dependency_resolution_note, dependency_source_label
 
@@ -31,7 +36,7 @@ def setup_koi_mod_page(window):
     layout.setSpacing(10)
 
     group_input, input_layout = self.create_card("选择待检查卡片")
-    hint = QLabel("第三阶段使用结构化依赖分析：优先解析 KKEx / Universal Auto Resolver，失败时再退回轻量 GUID 扫描。仍只做本地检查，不做云端下载。")
+    hint = QLabel("第三阶段使用结构化依赖分析：优先解析 KKEx / Universal Auto Resolver，失败时再退回轻量 GUID 扫描；本地仓库找不到时可按 GUID 查询私有云端补全源。")
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     input_layout.addWidget(hint)
@@ -69,11 +74,17 @@ def setup_koi_mod_page(window):
     row_actions = QHBoxLayout()
     btn_copy = QPushButton("复制可补齐 Mod")
     btn_copy.clicked.connect(lambda: copy_available_missing_mods(self))
+    btn_cloud_check = QPushButton("检查云端补全")
+    btn_cloud_check.clicked.connect(lambda: check_cloud_missing_mods(self))
+    btn_cloud_download = QPushButton("下载云端可补")
+    btn_cloud_download.clicked.connect(lambda: download_cloud_available_mods(self))
     btn_export = QPushButton("导出报告")
     btn_export.clicked.connect(lambda: export_mod_report(self))
     btn_open_mods = QPushButton("打开 Mods 目录")
     btn_open_mods.clicked.connect(lambda: open_current_mods_dir(self))
     row_actions.addWidget(btn_copy)
+    row_actions.addWidget(btn_cloud_check)
+    row_actions.addWidget(btn_cloud_download)
     row_actions.addWidget(btn_export)
     row_actions.addWidget(btn_open_mods)
     row_actions.addStretch(1)
@@ -191,8 +202,88 @@ def run_mod_check(self):
 
     self.koi_mod_result.setPlainText("\n".join(lines))
     self.koi_mod_last_result = report
+    self.koi_mod_cloud_result = None
     if hasattr(self, "log"):
         self.log(f"[Mod 缺失检查] 所需 {len(report.required)}，缺失 {len(report.missing)}，仓库可补齐 {len(report.available)}。")
+
+
+def _cloud_config_from_window(self):
+    cfg = getattr(self, "koi_paths", {}) or {}
+    return normalize_cloud_config(cfg.get("cloud_mirror", {}) if isinstance(cfg.get("cloud_mirror", {}), dict) else {})
+
+
+def check_cloud_missing_mods(self):
+    report = getattr(self, "koi_mod_last_result", None)
+    if not report:
+        QMessageBox.information(self, "提示", "请先运行一次缺失检查。")
+        return
+    if not report.not_found:
+        QMessageBox.information(self, "提示", "当前没有仓库未找到的 Mod。")
+        return
+    config = _cloud_config_from_window(self)
+    if not config.is_ready:
+        QMessageBox.information(self, "云端补全未启用", "请先到软件设置里启用云端 Mod 补全并填写 Endpoint。")
+        return
+    result = resolve_cloud_mirror_guids([req.guid for req in report.not_found], config)
+    self.koi_mod_cloud_result = result
+    lines = [self.koi_mod_result.toPlainText().rstrip(), "", "云端补全："]
+    if result.errors:
+        lines.append(f"- 查询异常：{'; '.join(result.errors[:4])}")
+    lines.append(f"- 云端可补：{len(result.available)} / {len(report.not_found)}")
+    by_guid = result.by_guid()
+    for req in report.not_found:
+        entry = by_guid.get(str(req.guid or "").strip().lower())
+        if entry and entry.available:
+            size_text = f" | {entry.size} bytes" if entry.size else ""
+            version_text = f" | v{entry.version}" if entry.version else ""
+            lines.append(f"  - {req.guid} | {entry.name or '-'}{version_text}{size_text}")
+    self.koi_mod_result.setPlainText("\n".join(line for line in lines if line is not None))
+    if hasattr(self, "log"):
+        self.log(f"[云端补全] 查询完成：云端可补 {len(result.available)} / {len(report.not_found)}。")
+
+
+def _cloud_download_destination(self, report) -> Path:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    repo = str(cfg.get("mod_repository", "") or "").strip()
+    if repo:
+        return Path(repo)
+    return Path(report.game_mods_path)
+
+
+def download_cloud_available_mods(self):
+    report = getattr(self, "koi_mod_last_result", None)
+    result = getattr(self, "koi_mod_cloud_result", None)
+    if not report:
+        QMessageBox.information(self, "提示", "请先运行一次缺失检查。")
+        return
+    if result is None:
+        check_cloud_missing_mods(self)
+        result = getattr(self, "koi_mod_cloud_result", None)
+    if result is None or not result.available:
+        QMessageBox.information(self, "提示", "没有云端可补的 Mod。")
+        return
+    config = _cloud_config_from_window(self)
+    destination = _cloud_download_destination(self, report)
+    if QMessageBox.question(
+        self,
+        "确认云端下载",
+        f"将下载 {len(result.available)} 个云端可补 Mod 到：\n{destination}\n\n下载后会校验 SHA256 和 manifest GUID。是否继续？",
+    ) != QMessageBox.StandardButton.Yes:
+        return
+    ok = 0
+    errors: list[str] = []
+    for entry in result.available:
+        item = download_cloud_mirror_entry(entry, config, destination)
+        if item.ok:
+            ok += 1
+        else:
+            errors.append(f"{entry.guid} | {entry.name or '-'} | {item.error}")
+    message = f"云端补全下载完成：成功 {ok} 个，失败 {len(errors)} 个。"
+    if errors:
+        message += "\n\n" + "\n".join(errors[:8])
+    QMessageBox.information(self, "云端补全", message)
+    if hasattr(self, "log"):
+        self.log("[云端补全] " + message.replace("\n", "\n  "))
 
 
 def copy_available_missing_mods(self):

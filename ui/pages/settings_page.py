@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QMessageBox, QComboBox
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QMessageBox, QComboBox, QCheckBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_tools import (
@@ -64,6 +64,20 @@ def setup_settings_page(window):
     self.koi_zipmod_index_line = _path_row(self, index_layout, "Mod 索引目录", lambda: choose_zipmod_index_dir(self), lambda: open_zipmod_index_dir(self))
     layout.addWidget(group_index)
 
+    group_cloud, cloud_layout = self.create_card("云端 Mod 补全", "KoiSharePanel")
+    _apply_settings_card_layout(cloud_layout)
+    cloud_hint = QLabel("只在本地缺失 Mod 时按 GUID 查询云端补全源；不拉取全量列表，不做公开搜索。Endpoint 应指向 Cloudflare Worker 等私有补档 API。")
+    cloud_hint.setObjectName("ToolHintLabel")
+    cloud_hint.setWordWrap(True)
+    cloud_layout.addWidget(cloud_hint)
+    self.cloud_mirror_enabled_check = QCheckBox("启用云端补全")
+    self.cloud_mirror_enabled_check.stateChanged.connect(lambda _state: save_cloud_mirror_settings(self))
+    cloud_layout.addWidget(self.cloud_mirror_enabled_check)
+    self.cloud_mirror_endpoint_line = _editable_row(self, cloud_layout, "Endpoint", "https://your-worker.example.com", lambda: save_cloud_mirror_settings(self))
+    self.cloud_mirror_token_line = _editable_row(self, cloud_layout, "Token", "可选：私有访问令牌", lambda: save_cloud_mirror_settings(self))
+    self.cloud_mirror_token_line.setEchoMode(QLineEdit.EchoMode.Password)
+    layout.addWidget(group_cloud)
+
     group_resource_cache, resource_cache_layout = self.create_card("资源浏览器缓存", "KoiSharePanel")
     _apply_settings_card_layout(resource_cache_layout)
     resource_cache_hint = QLabel("可把资源浏览器的索引库和缩略图缓存放到固态盘。留空时继续使用所选文件夹下的 .onion_resource_cache。")
@@ -122,6 +136,7 @@ def setup_settings_page(window):
     layout.addStretch(1)
     refresh_theme_settings(self)
     refresh_koi_path_settings(self)
+    refresh_cloud_mirror_settings(self)
 
 
 def _apply_settings_card_layout(card_layout):
@@ -154,6 +169,54 @@ def _path_row(self, parent_layout, label_text, choose_callback, open_callback):
     row.addWidget(btn_open)
     parent_layout.addLayout(row)
     return line
+
+
+def _editable_row(self, parent_layout, label_text, placeholder, changed_callback):
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    label = QLabel(label_text)
+    label.setObjectName("FormLabel")
+    label.setMinimumWidth(96)
+    line = QLineEdit()
+    line.setObjectName("PathLineEdit")
+    line.setPlaceholderText(placeholder)
+    line.editingFinished.connect(changed_callback)
+    row.addWidget(label)
+    row.addWidget(line, 1)
+    parent_layout.addLayout(row)
+    return line
+
+
+def refresh_cloud_mirror_settings(self):
+    cfg = getattr(self, "koi_paths", {}) or {}
+    cloud = cfg.get("cloud_mirror", {}) if isinstance(cfg.get("cloud_mirror", {}), dict) else {}
+    if hasattr(self, "cloud_mirror_enabled_check"):
+        self.cloud_mirror_enabled_check.blockSignals(True)
+        self.cloud_mirror_enabled_check.setChecked(bool(cloud.get("enabled", False)))
+        self.cloud_mirror_enabled_check.blockSignals(False)
+    if hasattr(self, "cloud_mirror_endpoint_line"):
+        self.cloud_mirror_endpoint_line.blockSignals(True)
+        self.cloud_mirror_endpoint_line.setText(str(cloud.get("endpoint", "") or ""))
+        self.cloud_mirror_endpoint_line.blockSignals(False)
+    if hasattr(self, "cloud_mirror_token_line"):
+        self.cloud_mirror_token_line.blockSignals(True)
+        self.cloud_mirror_token_line.setText(str(cloud.get("token", "") or ""))
+        self.cloud_mirror_token_line.blockSignals(False)
+
+
+def save_cloud_mirror_settings(self):
+    self.koi_paths = getattr(self, "koi_paths", {}) or {}
+    cloud = dict(self.koi_paths.get("cloud_mirror", {}) or {})
+    if hasattr(self, "cloud_mirror_enabled_check"):
+        cloud["enabled"] = bool(self.cloud_mirror_enabled_check.isChecked())
+    if hasattr(self, "cloud_mirror_endpoint_line"):
+        cloud["endpoint"] = self.cloud_mirror_endpoint_line.text().strip()
+    if hasattr(self, "cloud_mirror_token_line"):
+        cloud["token"] = self.cloud_mirror_token_line.text().strip()
+    self.koi_paths["cloud_mirror"] = cloud
+    if hasattr(self, "save_config"):
+        self.save_config()
 
 
 def refresh_theme_settings(self):
