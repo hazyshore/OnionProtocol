@@ -264,6 +264,9 @@ class ResourceBrowserSidebarMixin:
         return Path(self.folder) if not folder_key and self.folder else Path(folder_key)
 
     def _folder_tree_roots(self) -> list[tuple[str, Path]]:
+        sync_roots = getattr(self, "_sync_index_root_order", None)
+        if callable(sync_roots):
+            sync_roots()
         roots: list[tuple[str, Path]] = []
         index_roots = [
             str(root or "").strip()

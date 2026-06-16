@@ -343,7 +343,7 @@ class ResourceBrowserCardFileOpsMixin:
         index_count = int(manifest.get("index_count", 0) or 0)
         if index_count <= 0:
             return True, True, f"manifest index_count invalid: {index_count}"
-        return True, True, "signature check deferred"
+        return True, False, "manifest is clean"
 
     def _repair_stale_cached_folder_index(
         self,
@@ -559,7 +559,18 @@ class ResourceBrowserCardFileOpsMixin:
                 previous_filter = self._current_filter_data()
             except Exception:
                 previous_filter = ("folder", target_key)
-            self._schedule_stale_cached_folder_index_repair(folder, recursive=recursive, previous_filter=previous_filter)
+            if total <= 1200:
+                self._schedule_stale_cached_folder_index_repair(folder, recursive=recursive, previous_filter=previous_filter)
+            else:
+                self._log_cached_index_debug(
+                    f"stale cache repair skipped for large root: folder={folder} total={total} reason={stale_reason}"
+                )
+                self._show_stale_index_sync_status(
+                    "\u7d22\u5f15\u6709\u53d8\u66f4\uff0c\u53ef\u624b\u52a8\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939",
+                    state="normal",
+                    priority=55,
+                    visible_ms=2600,
+                )
         if hasattr(self, "log"):
             self.log(f"[\u8d44\u6e90\u6d4f\u89c8\u5668] \u5df2\u4f7f\u7528\u672a\u53d8\u66f4\u7684\u7f13\u5b58\u7d22\u5f15\uff1a{folder}")
         return True

@@ -107,6 +107,7 @@ class ResourceBrowserWindow(
         self._index_cache_conn = None
         self._index_mode = False
         self._index_roots: list[str] = []
+        self._index_root_order: list[str] = []
         self._index_total_count = 0
         self._index_loaded_count = 0
         self._index_loading_more = False

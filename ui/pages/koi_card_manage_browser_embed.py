@@ -175,6 +175,17 @@ def _refresh_manage_embedded_resource_browser(self, selected_path: str = "") -> 
 
     report = getattr(self, "koi_manage_last_report", None)
     folder = _manage_folder_text(self)
+    previous_roots: list[str] = []
+    previous_order: list[str] = []
+    old_browser = getattr(self, "koi_manage_embedded_resource_browser", None)
+    if old_browser is not None:
+        roots_getter = getattr(old_browser, "_index_query_roots", None)
+        if callable(roots_getter):
+            try:
+                previous_roots = [str(root) for root in list(roots_getter() or []) if str(root or "").strip()]
+            except Exception:
+                previous_roots = []
+        previous_order = [str(key) for key in list(getattr(old_browser, "_index_root_order", []) or []) if str(key or "")]
 
     _remove_manage_embedded_resource_browser(self)
     placeholder = getattr(self, "koi_manage_resource_browser_placeholder", None)
@@ -190,6 +201,12 @@ def _refresh_manage_embedded_resource_browser(self, selected_path: str = "") -> 
         embedded=True,
     )
     browser.setObjectName("KoiManageEmbeddedResourceBrowser")
+    if previous_roots:
+        browser._index_roots = list(previous_roots)
+        browser._index_root_order = list(previous_order)
+        add_root = getattr(browser, "_add_index_root", None)
+        if callable(add_root):
+            add_root(folder)
     self.koi_manage_embedded_resource_browser = browser
     layout.addWidget(browser, 1)
 

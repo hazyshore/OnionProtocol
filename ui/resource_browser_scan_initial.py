@@ -211,7 +211,7 @@ class ResourceBrowserInitialLoadMixin:
                 if callable(clear_status):
                     QTimer.singleShot(1200, lambda: clear_status(source="browser"))
         self._index_mode = True
-        self._index_roots = [str(Path(self.folder).resolve(strict=False))]
+        self._add_index_root(Path(self.folder).resolve(strict=False))
         self.report = None
         self._index_total_count = int(total)
         self._load_index_sidebars()

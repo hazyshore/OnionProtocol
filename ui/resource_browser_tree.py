@@ -33,6 +33,7 @@ class ResourceFolderTreeView(QTreeView):
     folderDropRequested = Signal(list, str, bool)
     folderMoveRequested = Signal(str, str)
     folderCopyRequested = Signal(str, str)
+    folderRootOrderRequested = Signal(str, str, bool)
     folderExternalDropRequested = Signal(str)
     folderExternalItemsDropRequested = Signal(list, str, bool)
     _FOLDER_MIME = "application/x-onion-resource-folder-key"
@@ -82,6 +83,8 @@ class ResourceFolderTreeView(QTreeView):
         self._folder_drag_allowed_provider = None
         self._folder_add_hovered = False
         self._drop_target_key = ""
+        self._root_order_drop_key = ""
+        self._root_order_drop_before = True
         self._drag_start_pos = None
         self._drag_start_folder_key = ""
 
@@ -146,6 +149,64 @@ class ResourceFolderTreeView(QTreeView):
             return False
         target_key = self._folder_key_from_index(index)
         return target_key != source_key
+
+    def _find_folder_index_by_key(self, folder_key: str, parent: QModelIndex = QModelIndex()) -> QModelIndex:
+        model = self.model()
+        if model is None:
+            return QModelIndex()
+        for row in range(model.rowCount(parent)):
+            index = model.index(row, 0, parent)
+            if self._is_folder_index(index) and self._folder_key_from_index(index) == str(folder_key or ""):
+                return index
+            child = self._find_folder_index_by_key(folder_key, index)
+            if child.isValid():
+                return child
+        return QModelIndex()
+
+    def _is_root_folder_index(self, index: QModelIndex) -> bool:
+        return bool(index.isValid() and self._is_folder_index(index) and not index.parent().isValid())
+
+    def _is_root_folder_key(self, folder_key: str) -> bool:
+        index = self._find_folder_index_by_key(str(folder_key or ""))
+        return self._is_root_folder_index(index)
+
+    def _root_drop_before_after(self, index: QModelIndex, pos) -> bool | None:
+        if not self._is_root_folder_index(index):
+            return None
+        rect = self.visualRect(index)
+        if not rect.isValid():
+            return None
+        edge = max(6, rect.height() // 3)
+        if pos.y() <= rect.top() + edge:
+            return True
+        if pos.y() >= rect.bottom() - edge:
+            return False
+        return None
+
+    def _can_reorder_root_on_index(self, source_key: str, index: QModelIndex, pos) -> bool:
+        if not source_key or not self._is_root_folder_key(source_key):
+            return False
+        if not self._is_root_folder_index(index):
+            return False
+        target_key = self._folder_key_from_index(index)
+        if target_key == source_key:
+            return False
+        return self._root_drop_before_after(index, pos) is not None
+
+    def _set_folder_drop_target(self, index: QModelIndex) -> None:
+        self._drop_target_key = _tree_index_key(index)
+        self._root_order_drop_key = ""
+
+    def _set_root_order_drop_target(self, index: QModelIndex, before: bool) -> None:
+        self._drop_target_key = ""
+        self._root_order_drop_key = _tree_index_key(index)
+        self._root_order_drop_before = bool(before)
+
+    def _clear_drop_feedback(self) -> bool:
+        changed = bool(self._drop_target_key or self._root_order_drop_key)
+        self._drop_target_key = ""
+        self._root_order_drop_key = ""
+        return changed
 
     def _dropped_folder_paths(self, event) -> list[str]:
         return [path for path in self._dropped_local_paths(event) if Path(path).is_dir()]
@@ -287,7 +348,7 @@ class ResourceFolderTreeView(QTreeView):
 
     def leaveEvent(self, event) -> None:
         self._folder_add_hovered = False
-        self._drop_target_key = ""
+        self._clear_drop_feedback()
         self.unsetCursor()
         QToolTip.hideText()
         self._fade_scrollbar_to(0.0)
@@ -419,7 +480,7 @@ class ResourceFolderTreeView(QTreeView):
         if self._dropped_folder_paths(event):
             event.acceptProposedAction()
             return
-        self._drop_target_key = ""
+        self._clear_drop_feedback()
         self.viewport().update()
         event.ignore()
 
@@ -428,14 +489,25 @@ class ResourceFolderTreeView(QTreeView):
             source_key = self._folder_key_from_mime(event)
             pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
             index = self.indexAt(pos)
+            if source_key is not None and self._can_reorder_root_on_index(str(source_key), index, pos):
+                before = self._root_drop_before_after(index, pos)
+                self._set_root_order_drop_target(index, bool(before))
+                event.setDropAction(Qt.DropAction.MoveAction)
+                event.accept()
+                self.viewport().update()
+                return
+            if source_key is not None and self._is_root_folder_key(str(source_key)):
+                if self._clear_drop_feedback():
+                    self.viewport().update()
+                event.ignore()
+                return
             if source_key is not None and self._can_drop_folder_on_index(str(source_key), index):
-                self._drop_target_key = _tree_index_key(index)
+                self._set_folder_drop_target(index)
                 event.setDropAction(self._folder_drop_action(event))
                 event.accept()
                 self.viewport().update()
                 return
-            if self._drop_target_key:
-                self._drop_target_key = ""
+            if self._clear_drop_feedback():
                 self.viewport().update()
             event.ignore()
             return
@@ -445,42 +517,38 @@ class ResourceFolderTreeView(QTreeView):
                 pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
                 index = self.indexAt(pos)
                 if self._is_folder_index(index):
-                    self._drop_target_key = _tree_index_key(index)
+                    self._set_folder_drop_target(index)
                     event.setDropAction(self._external_drop_action(event))
                     event.accept()
                     self.viewport().update()
                     return
                 if self._dropped_folder_paths(event):
-                    if self._drop_target_key:
-                        self._drop_target_key = ""
+                    if self._clear_drop_feedback():
                         self.viewport().update()
                     event.acceptProposedAction()
                     return
-                if self._drop_target_key:
-                    self._drop_target_key = ""
+                if self._clear_drop_feedback():
                     self.viewport().update()
                 event.ignore()
                 return
-            if self._drop_target_key:
-                self._drop_target_key = ""
+            if self._clear_drop_feedback():
                 self.viewport().update()
             event.ignore()
             return
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         index = self.indexAt(pos)
         if self._is_folder_index(index):
-            self._drop_target_key = _tree_index_key(index)
+            self._set_folder_drop_target(index)
             event.setDropAction(self._card_drop_action(event))
             event.accept()
             self.viewport().update()
             return
-        if self._drop_target_key:
-            self._drop_target_key = ""
+        if self._clear_drop_feedback():
             self.viewport().update()
         event.ignore()
 
     def dragLeaveEvent(self, event) -> None:
-        self._drop_target_key = ""
+        self._clear_drop_feedback()
         self.viewport().update()
         super().dragLeaveEvent(event)
 
@@ -490,8 +558,21 @@ class ResourceFolderTreeView(QTreeView):
             pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
             index = self.indexAt(pos)
             target_key = self._folder_key_from_index(index)
+            before = self._root_drop_before_after(index, pos)
+            if source_key is not None and before is not None and self._can_reorder_root_on_index(str(source_key), index, pos):
+                self._clear_drop_feedback()
+                self.viewport().update()
+                self.folderRootOrderRequested.emit(str(source_key), target_key, bool(before))
+                event.setDropAction(Qt.DropAction.MoveAction)
+                event.accept()
+                return
+            if source_key is not None and self._is_root_folder_key(str(source_key)):
+                self._clear_drop_feedback()
+                self.viewport().update()
+                event.ignore()
+                return
             drop_action = self._choose_drop_action(event, self._folder_drop_action(event))
-            self._drop_target_key = ""
+            self._clear_drop_feedback()
             self.viewport().update()
             if drop_action == Qt.DropAction.IgnoreAction:
                 event.ignore()
@@ -513,7 +594,7 @@ class ResourceFolderTreeView(QTreeView):
             folder_key = self._folder_key_from_index(index)
             if paths and self._is_folder_index(index):
                 drop_action = self._choose_drop_action(event, self._external_drop_action(event))
-                self._drop_target_key = ""
+                self._clear_drop_feedback()
                 self.viewport().update()
                 if drop_action == Qt.DropAction.IgnoreAction:
                     event.ignore()
@@ -524,12 +605,12 @@ class ResourceFolderTreeView(QTreeView):
                 return
             folders = [path for path in paths if Path(path).is_dir()]
             if folders:
-                self._drop_target_key = ""
+                self._clear_drop_feedback()
                 self.viewport().update()
                 self.folderExternalDropRequested.emit(folders[0])
                 event.acceptProposedAction()
                 return
-            self._drop_target_key = ""
+            self._clear_drop_feedback()
             self.viewport().update()
             event.ignore()
             return
@@ -539,7 +620,7 @@ class ResourceFolderTreeView(QTreeView):
         paths = []
         if event.mimeData() is not None:
             paths = [url.toLocalFile() for url in event.mimeData().urls() if url.toLocalFile()]
-        self._drop_target_key = ""
+        self._clear_drop_feedback()
         self.viewport().update()
         if self._is_folder_index(index) and paths:
             drop_action = self._choose_drop_action(event, self._card_drop_action(event))
@@ -625,22 +706,27 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
 
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        drop_target = bool(option.widget and getattr(option.widget, "_drop_target_key", "") == _tree_index_key(index))
+        root_order_target = bool(option.widget and getattr(option.widget, "_root_order_drop_key", "") == _tree_index_key(index))
+        drop_target = bool(
+            option.widget
+            and not root_order_target
+            and getattr(option.widget, "_drop_target_key", "") == _tree_index_key(index)
+        )
         favorite = bool(index.data(_TREE_FAVORITE_ROLE))
         custom_bg = QColor(str(index.data(_TREE_BG_COLOR_ROLE) or ""))
         if drop_target:
             painter.setPen(QPen(self._theme_color(option, "rb_drop_border", "#8ab4ff"), 1.4))
             painter.setBrush(self._theme_color(option, "rb_drop_bg", "#314259"))
             painter.drawRoundedRect(rect, 7, 7)
-        elif selected:
+        elif selected and not root_order_target:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(self._theme_color(option, "rb_selected_bg", "#37383f"))
             painter.drawRoundedRect(rect, 7, 7)
-        elif hovered:
+        elif hovered and not root_order_target:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(self._theme_color(option, "rb_hover_bg", "#2b2c31"))
             painter.drawRoundedRect(rect, 7, 7)
-        if custom_bg.isValid() and not drop_target:
+        if custom_bg.isValid() and not drop_target and not root_order_target:
             bg = QColor(custom_bg)
             center_alpha = 132 if selected else (104 if hovered else 76)
             bg.setAlpha(center_alpha)
@@ -663,6 +749,13 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
                 painter.setPen(QPen(self._theme_color(option, "rb_custom_selected_outline", "#f4f8ff"), 1.0))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 7, 7)
+        if root_order_target:
+            line_color = self._theme_color(option, "rb_drop_border", "#ff79c6")
+            line_y = rect.top() + 1 if bool(getattr(option.widget, "_root_order_drop_before", True)) else rect.bottom() - 1
+            line_rect = QRectF(rect.left() + 12, line_y - 1.5, max(8, rect.width() - 24), 3.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(line_color)
+            painter.drawRoundedRect(line_rect, 1.5, 1.5)
 
         depth = _tree_index_depth(index)
         base_x = rect.left() + 6
@@ -743,7 +836,7 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         text_rect = QRect(x, rect.top(), max(8, count_rect.left() - x - 6), rect.height())
 
         custom_text = QColor(str(index.data(_TREE_TEXT_COLOR_ROLE) or ""))
-        if selected or drop_target:
+        if (selected and not root_order_target) or drop_target:
             text_color = self._theme_color(option, "rb_selected_text", "#f4f8ff")
         elif custom_text.isValid():
             text_color = custom_text
@@ -760,7 +853,7 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         if count_text:
             painter.setPen(
                 self._theme_color(option, "rb_selected_count", "#d9e6ff")
-                if (selected or drop_target)
+                if ((selected and not root_order_target) or drop_target)
                 else self._theme_color(option, "rb_count", "#a0a2aa")
             )
             painter.drawText(count_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count_text)

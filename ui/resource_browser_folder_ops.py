@@ -70,7 +70,40 @@ class ResourceBrowserFolderOpsMixin:
     def _root_key(self, folder: str | Path) -> str:
         return _path_key(Path(folder).resolve(strict=False)) if str(folder or "").strip() else ""
 
+    def _normalize_index_root_text(self, folder: str | Path) -> str:
+        text = str(folder or "").strip()
+        if not text:
+            return ""
+        try:
+            return str(Path(text).resolve(strict=False))
+        except Exception:
+            return text
+
+    def _sync_index_root_order(self) -> None:
+        roots = [
+            str(root or "").strip()
+            for root in list(getattr(self, "_index_roots", []) or [])
+            if str(root or "").strip()
+        ]
+        by_key = {self._root_key(root): root for root in roots if self._root_key(root)}
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for key in list(getattr(self, "_index_root_order", []) or []):
+            key = str(key or "")
+            root = by_key.get(key)
+            if root and key not in seen:
+                ordered.append(root)
+                seen.add(key)
+        for root in roots:
+            key = self._root_key(root)
+            if key and key not in seen:
+                ordered.append(root)
+                seen.add(key)
+        self._index_roots = ordered
+        self._index_root_order = [self._root_key(root) for root in ordered if self._root_key(root)]
+
     def _index_query_roots(self) -> list[str]:
+        self._sync_index_root_order()
         roots: list[str] = []
         seen: set[str] = set()
         for raw in [*getattr(self, "_index_roots", []), self.folder]:
@@ -84,13 +117,9 @@ class ResourceBrowserFolderOpsMixin:
         return roots
 
     def _add_index_root(self, folder: str | Path) -> None:
-        text = str(folder or "").strip()
+        text = self._normalize_index_root_text(folder)
         if not text:
             return
-        try:
-            text = str(Path(text).resolve(strict=False))
-        except Exception:
-            pass
         key = self._root_key(text)
         roots = [
             str(root or "").strip()
@@ -100,10 +129,12 @@ class ResourceBrowserFolderOpsMixin:
         if key and all(self._root_key(root) != key for root in roots):
             roots.append(text)
         self._index_roots = roots
+        self._sync_index_root_order()
 
     def _replace_index_root(self, old_folder: str | Path, new_folder: str | Path) -> None:
         old_key = self._root_key(old_folder)
-        new_text = str(Path(new_folder).resolve(strict=False))
+        new_text = self._normalize_index_root_text(new_folder)
+        new_key = self._root_key(new_text)
         roots: list[str] = []
         replaced = False
         for root in list(getattr(self, "_index_roots", []) or []):
@@ -118,6 +149,7 @@ class ResourceBrowserFolderOpsMixin:
         if not replaced:
             roots.append(new_text)
         self._index_roots = []
+        self._index_root_order = [new_key if key == old_key else key for key in list(getattr(self, "_index_root_order", []) or [])]
         for root in roots:
             self._add_index_root(root)
 
@@ -128,8 +160,37 @@ class ResourceBrowserFolderOpsMixin:
             for root in list(getattr(self, "_index_roots", []) or [])
             if self._root_key(root) != remove_key
         ]
+        self._index_root_order = [
+            key for key in list(getattr(self, "_index_root_order", []) or [])
+            if str(key or "") != remove_key
+        ]
         if self.folder and self._root_key(self.folder) == remove_key:
             self.folder = self._index_roots[0] if self._index_roots else ""
+        self._sync_index_root_order()
+
+    def _reorder_index_root_from_tree(self, source_key: str, target_key: str, before: bool) -> None:
+        source_key = str(source_key or "")
+        target_key = str(target_key or "")
+        if not source_key or not target_key or source_key == target_key:
+            return
+        self._sync_index_root_order()
+        order = [key for key in list(getattr(self, "_index_root_order", []) or []) if str(key or "")]
+        if source_key not in order or target_key not in order:
+            return
+        order = [key for key in order if key != source_key]
+        try:
+            target_index = order.index(target_key)
+        except ValueError:
+            return
+        insert_at = target_index if before else target_index + 1
+        order.insert(insert_at, source_key)
+        self._index_root_order = order
+        self._sync_index_root_order()
+        current_filter = self._current_tree_filter_data()
+        self._populate_categories()
+        if isinstance(current_filter, tuple) and len(current_filter) == 2:
+            self._set_current_filter((str(current_filter[0]), current_filter[1]))
+        self._store_persistent_browser_snapshot()
 
     def _is_folder_tree_root_key(self, folder_key: str) -> bool:
         key = str(folder_key or "")
