@@ -27,6 +27,31 @@ from .zipmod_cache import (
     organize_zipmods_by_author_from_global_index,
     scan_zipmods_result_cached,
 )
+from .zipmod_remote import (
+    SideloaderDirectoryEntry,
+    ZipmodRemoteLink,
+    ZipmodRemoteScrapeResult,
+    ZipmodRemoteSource,
+    list_zipmod_remote_sources,
+    parse_sideloader_autoindex,
+    parse_size_text,
+    query_zipmod_remote_links,
+    scrape_sideloader_source,
+    upsert_zipmod_remote_links,
+    upsert_zipmod_remote_source,
+)
+from .cloud_mirror import (
+    CloudMirrorConfig,
+    CloudMirrorDownloadResult,
+    CloudMirrorEntry,
+    CloudMirrorError,
+    CloudMirrorResolveResult,
+    cloud_config_to_dict,
+    download_cloud_mirror_entry,
+    normalize_cloud_config,
+    request_cloud_mirror_download_url,
+    resolve_cloud_mirror_guids,
+)
 
 from .card_conversion import apply_character_card_game_conversion, convert_character_card_game
 from .character_data import KoiCharacterData, KoiCharacterEditInfo, SaveCharacterResult, load_character_edit_info, save_low_risk_character_fields

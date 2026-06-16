@@ -1,0 +1,172 @@
+import hashlib
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from core.koi_loader.cloud_mirror import (
+    CloudMirrorConfig,
+    CloudMirrorEntry,
+    download_cloud_mirror_entry,
+    resolve_cloud_mirror_guids,
+)
+
+
+def _write_zipmod(path: Path, guid: str, name: str = "Cloud Test Mod") -> None:
+    manifest = f"""<?xml version="1.0" encoding="utf-8"?>
+<manifest schema-ver="1">
+  <guid>{guid}</guid>
+  <name>{name}</name>
+  <version>1.0</version>
+  <author>tester</author>
+</manifest>
+""".encode("utf-8")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.xml", manifest)
+        zf.writestr("abdata/test.unity3d", b"dummy")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class _Response:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+        self._offset = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            size = len(self._data) - self._offset
+        chunk = self._data[self._offset:self._offset + size]
+        self._offset += len(chunk)
+        return chunk
+
+
+class CloudMirrorTests(unittest.TestCase):
+    def test_resolve_dedupes_invalid_guids_and_chunks_requests(self):
+        calls = []
+
+        def post_json(url, payload):
+            calls.append((url, payload))
+            return {
+                "results": [
+                    {
+                        "guid": guid,
+                        "status": "available",
+                        "name": f"{guid}.zipmod",
+                        "ticket": f"ticket:{guid}",
+                    }
+                    for guid in payload["guids"]
+                ]
+            }
+
+        config = CloudMirrorConfig(endpoint="https://worker.example/api", enabled=True, max_guids_per_request=2)
+        result = resolve_cloud_mirror_guids(
+            ["com.test.one", "COM.TEST.ONE", "bad/guid", "com.test.two", "com.test.three"],
+            config,
+            post_json=post_json,
+        )
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][0], "https://worker.example/api/resolve")
+        self.assertEqual(calls[0][1]["guids"], ["com.test.one", "com.test.two"])
+        self.assertEqual(calls[1][1]["guids"], ["com.test.three"])
+        self.assertEqual([entry.guid for entry in result.available], ["com.test.one", "com.test.two", "com.test.three"])
+        self.assertEqual(result.errors, [])
+
+    def test_resolve_disabled_config_returns_error_without_network(self):
+        result = resolve_cloud_mirror_guids(["com.test.one"], CloudMirrorConfig(endpoint="", enabled=False))
+
+        self.assertEqual(result.available, [])
+        self.assertEqual(result.errors, ["云端补全未启用或 endpoint 未配置。"])
+
+    def test_download_verifies_sha256_and_manifest_guid(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            source = tmp / "source.zipmod"
+            _write_zipmod(source, "com.test.mod")
+            entry = CloudMirrorEntry(
+                guid="com.test.mod",
+                status="available",
+                name="Test Mod.zipmod",
+                sha256=_sha256(source),
+                download_url="https://download.example/mod.zipmod",
+            )
+
+            def urlopen(request, timeout=30):
+                return _Response(source.read_bytes())
+
+            result = download_cloud_mirror_entry(
+                entry,
+                CloudMirrorConfig(enabled=True, timeout=5),
+                tmp / "mods",
+                urlopen=urlopen,
+            )
+
+            self.assertTrue(result.ok, result.error)
+            self.assertTrue(Path(result.path).is_file())
+            self.assertEqual(result.sha256, entry.sha256)
+
+    def test_download_sends_token_only_to_endpoint_host(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            source = tmp / "source.zipmod"
+            _write_zipmod(source, "com.test.mod")
+            entry = CloudMirrorEntry(
+                guid="com.test.mod",
+                status="available",
+                name="Test Mod.zipmod",
+                download_url="https://worker.example/download/ticket/abc",
+            )
+            seen_headers = {}
+
+            def urlopen(request, timeout=30):
+                seen_headers.update(dict(request.header_items()))
+                return _Response(source.read_bytes())
+
+            result = download_cloud_mirror_entry(
+                entry,
+                CloudMirrorConfig(endpoint="https://worker.example", token="secret", enabled=True, timeout=5),
+                tmp / "mods",
+                urlopen=urlopen,
+            )
+
+            self.assertTrue(result.ok, result.error)
+            self.assertEqual(seen_headers.get("Authorization"), "Bearer secret")
+
+    def test_download_rejects_manifest_guid_mismatch(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            source = tmp / "source.zipmod"
+            _write_zipmod(source, "com.test.actual")
+            entry = CloudMirrorEntry(
+                guid="com.test.expected",
+                status="available",
+                name="Mismatch.zipmod",
+                download_url="https://download.example/mod.zipmod",
+            )
+
+            def urlopen(request, timeout=30):
+                return _Response(source.read_bytes())
+
+            result = download_cloud_mirror_entry(
+                entry,
+                CloudMirrorConfig(enabled=True, timeout=5),
+                tmp / "mods",
+                urlopen=urlopen,
+            )
+
+            self.assertFalse(result.ok)
+            self.assertIn("manifest GUID 不匹配", result.error)
+            self.assertEqual(list((tmp / "mods").glob("*.zipmod")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

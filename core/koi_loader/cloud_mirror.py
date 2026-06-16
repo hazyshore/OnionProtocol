@@ -1,0 +1,333 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable
+
+from .zipmod_reader import read_zipmod_manifest
+
+
+MAX_RESOLVE_GUIDS = 80
+MAX_GUID_LENGTH = 200
+
+
+class CloudMirrorError(RuntimeError):
+    pass
+
+
+@dataclass
+class CloudMirrorConfig:
+    endpoint: str = ""
+    token: str = ""
+    enabled: bool = False
+    timeout: float = 30.0
+    max_guids_per_request: int = MAX_RESOLVE_GUIDS
+
+    @property
+    def is_ready(self) -> bool:
+        return bool(self.enabled and self.endpoint.strip())
+
+
+@dataclass
+class CloudMirrorEntry:
+    guid: str
+    status: str = "not_found"
+    name: str = ""
+    version: str = ""
+    author: str = ""
+    size: int = 0
+    sha256: str = ""
+    ticket: str = ""
+    download_url: str = ""
+    primary_guid: str = ""
+    migration_guids: list[str] = field(default_factory=list)
+    expires_at: float = 0.0
+
+    @property
+    def available(self) -> bool:
+        return self.status == "available" and bool(self.ticket or self.download_url)
+
+
+@dataclass
+class CloudMirrorResolveResult:
+    entries: list[CloudMirrorEntry] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def available(self) -> list[CloudMirrorEntry]:
+        return [item for item in self.entries if item.available]
+
+    def by_guid(self) -> dict[str, CloudMirrorEntry]:
+        return {normalize_guid(item.guid): item for item in self.entries if normalize_guid(item.guid)}
+
+
+@dataclass
+class CloudMirrorDownloadResult:
+    entry: CloudMirrorEntry
+    path: str = ""
+    ok: bool = False
+    error: str = ""
+    sha256: str = ""
+
+
+def normalize_guid(value: object) -> str:
+    return str(value or "").strip().lower()
+
+
+def valid_guid(value: object) -> bool:
+    text = normalize_guid(value)
+    if len(text) < 3 or len(text) > MAX_GUID_LENGTH:
+        return False
+    return not any(ord(ch) < 32 or ord(ch) == 127 or ch in "/\\" for ch in text)
+
+
+def normalize_cloud_config(raw: dict | None) -> CloudMirrorConfig:
+    data = raw if isinstance(raw, dict) else {}
+    return CloudMirrorConfig(
+        endpoint=str(data.get("endpoint") or "").strip(),
+        token=str(data.get("token") or "").strip(),
+        enabled=bool(data.get("enabled", False)),
+        timeout=float(data.get("timeout") or 30.0),
+        max_guids_per_request=max(1, min(MAX_RESOLVE_GUIDS, int(data.get("max_guids_per_request") or MAX_RESOLVE_GUIDS))),
+    )
+
+
+def cloud_config_to_dict(config: CloudMirrorConfig) -> dict[str, object]:
+    return {
+        "endpoint": config.endpoint,
+        "token": config.token,
+        "enabled": bool(config.enabled),
+        "timeout": float(config.timeout),
+        "max_guids_per_request": int(config.max_guids_per_request),
+    }
+
+
+def _join_endpoint(endpoint: str, route: str) -> str:
+    base = str(endpoint or "").strip()
+    if not base:
+        raise CloudMirrorError("云端补全 endpoint 未配置。")
+    return urllib.parse.urljoin(base.rstrip("/") + "/", route.lstrip("/"))
+
+
+def _headers(token: str = "") -> dict[str, str]:
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": "OnionProtocol CloudMirror/1.0",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _download_headers(url: str, config: CloudMirrorConfig) -> dict[str, str]:
+    headers = {"User-Agent": "OnionProtocol CloudMirror/1.0"}
+    if not config.token:
+        return headers
+    try:
+        download_host = urllib.parse.urlparse(url).netloc.lower()
+        endpoint_host = urllib.parse.urlparse(config.endpoint).netloc.lower()
+    except Exception:
+        return headers
+    if download_host and endpoint_host and download_host == endpoint_host:
+        headers["Authorization"] = f"Bearer {config.token}"
+    return headers
+
+
+def _post_json(url: str, payload: dict, *, token: str = "", timeout: float = 30.0) -> dict:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(url, data=body, headers=_headers(token), method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        raise CloudMirrorError(f"云端请求失败：HTTP {exc.code} {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise CloudMirrorError(f"云端连接失败：{exc}") from exc
+    try:
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception as exc:
+        raise CloudMirrorError("云端返回不是有效 JSON。") from exc
+    if not isinstance(data, dict):
+        raise CloudMirrorError("云端返回格式错误。")
+    return data
+
+
+def _entry_from_dict(data: dict) -> CloudMirrorEntry:
+    migrations = data.get("migration_guids") or data.get("aliases") or []
+    if not isinstance(migrations, list):
+        migrations = []
+    return CloudMirrorEntry(
+        guid=normalize_guid(data.get("guid")),
+        status=str(data.get("status") or "not_found").strip().lower(),
+        name=str(data.get("name") or ""),
+        version=str(data.get("version") or ""),
+        author=str(data.get("author") or ""),
+        size=int(data.get("size") or 0),
+        sha256=str(data.get("sha256") or "").strip().lower(),
+        ticket=str(data.get("ticket") or ""),
+        download_url=str(data.get("download_url") or data.get("url") or ""),
+        primary_guid=normalize_guid(data.get("primary_guid") or data.get("guid")),
+        migration_guids=[normalize_guid(item) for item in migrations if normalize_guid(item)],
+        expires_at=float(data.get("expires_at") or 0.0),
+    )
+
+
+def resolve_cloud_mirror_guids(
+    guids: Iterable[str],
+    config: CloudMirrorConfig,
+    *,
+    post_json: Callable[[str, dict], dict] | None = None,
+) -> CloudMirrorResolveResult:
+    unique: list[str] = []
+    seen: set[str] = set()
+    for raw in guids:
+        guid = normalize_guid(raw)
+        if not guid or guid in seen:
+            continue
+        if not valid_guid(guid):
+            continue
+        seen.add(guid)
+        unique.append(guid)
+    result = CloudMirrorResolveResult()
+    if not unique:
+        return result
+    if not config.is_ready:
+        result.errors.append("云端补全未启用或 endpoint 未配置。")
+        return result
+
+    limit = max(1, min(MAX_RESOLVE_GUIDS, int(config.max_guids_per_request or MAX_RESOLVE_GUIDS)))
+    sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, timeout=config.timeout))
+    url = _join_endpoint(config.endpoint, "/resolve")
+    for start in range(0, len(unique), limit):
+        chunk = unique[start:start + limit]
+        try:
+            data = sender(url, {"guids": chunk})
+        except Exception as exc:
+            result.errors.append(str(exc))
+            continue
+        raw_entries = data.get("results") or data.get("entries") or []
+        if not isinstance(raw_entries, list):
+            result.errors.append("云端返回缺少 results 列表。")
+            continue
+        result.entries.extend(_entry_from_dict(item) for item in raw_entries if isinstance(item, dict))
+    return result
+
+
+def request_cloud_mirror_download_url(
+    entry: CloudMirrorEntry,
+    config: CloudMirrorConfig,
+    *,
+    post_json: Callable[[str, dict], dict] | None = None,
+) -> str:
+    if entry.download_url:
+        return entry.download_url
+    if not entry.ticket:
+        raise CloudMirrorError("云端条目没有下载票据。")
+    sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, timeout=config.timeout))
+    data = sender(_join_endpoint(config.endpoint, "/download"), {"ticket": entry.ticket, "guid": entry.guid})
+    url = str(data.get("download_url") or data.get("url") or "").strip()
+    if not url:
+        raise CloudMirrorError("云端没有返回下载 URL。")
+    return url
+
+
+def _safe_filename(name: str, guid: str) -> str:
+    filename = Path(str(name or "")).name.strip()
+    if not filename:
+        filename = f"{guid or 'cloud-mod'}.zipmod"
+    invalid = '<>:"/\\|?*'
+    filename = "".join("_" if ch in invalid or ord(ch) < 32 else ch for ch in filename).strip(" .")
+    if not filename.lower().endswith((".zipmod", ".zip")):
+        filename += ".zipmod"
+    return filename or f"{guid or 'cloud-mod'}.zipmod"
+
+
+def _unique_destination(directory: Path, filename: str) -> Path:
+    target = directory / filename
+    if not target.exists():
+        return target
+    stem = target.stem
+    suffix = target.suffix
+    for index in range(1, 10000):
+        candidate = directory / f"{stem} ({index}){suffix}"
+        if not candidate.exists():
+            return candidate
+    raise FileExistsError(f"无法生成不重名文件名：{target}")
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _validate_downloaded_zipmod(path: Path, entry: CloudMirrorEntry) -> tuple[bool, str]:
+    manifest = read_zipmod_manifest(path)
+    if not manifest:
+        return False, "下载文件不是有效 zipmod，或缺少 manifest.xml。"
+    manifest_guid = normalize_guid(manifest.get("guid"))
+    accepted = {normalize_guid(entry.guid), normalize_guid(entry.primary_guid)}
+    accepted.update(normalize_guid(item) for item in entry.migration_guids)
+    accepted.discard("")
+    if accepted and manifest_guid not in accepted:
+        return False, f"manifest GUID 不匹配：{manifest_guid or '-'}，期望 {', '.join(sorted(accepted))}"
+    return True, ""
+
+
+def download_cloud_mirror_entry(
+    entry: CloudMirrorEntry,
+    config: CloudMirrorConfig,
+    destination_dir: str | Path,
+    *,
+    post_json: Callable[[str, dict], dict] | None = None,
+    urlopen: Callable | None = None,
+) -> CloudMirrorDownloadResult:
+    result = CloudMirrorDownloadResult(entry=entry)
+    if not entry.available:
+        result.error = "云端条目不可下载。"
+        return result
+    target_dir = Path(destination_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    filename = _safe_filename(entry.name, entry.guid)
+    target = _unique_destination(target_dir, filename)
+    temp = target.with_name(target.name + ".download")
+    opener = urlopen or urllib.request.urlopen
+    try:
+        url = request_cloud_mirror_download_url(entry, config, post_json=post_json)
+        request = urllib.request.Request(url, headers=_download_headers(url, config))
+        with opener(request, timeout=config.timeout) as response, temp.open("wb") as output:
+            while True:
+                block = response.read(1024 * 1024)
+                if not block:
+                    break
+                output.write(block)
+        digest = _sha256_file(temp)
+        result.sha256 = digest
+        if entry.sha256 and digest.lower() != entry.sha256.lower():
+            temp.unlink(missing_ok=True)
+            result.error = "SHA256 校验失败。"
+            return result
+        ok, message = _validate_downloaded_zipmod(temp, entry)
+        if not ok:
+            temp.unlink(missing_ok=True)
+            result.error = message
+            return result
+        temp.replace(target)
+        result.path = str(target)
+        result.ok = True
+        return result
+    except Exception as exc:
+        temp.unlink(missing_ok=True)
+        result.error = str(exc)
+        return result
