@@ -14,6 +14,9 @@ from core.koi_tools import (
 )
 
 
+_SCENE_EXTRACT_DIR_KEY = "koi_scene_extract_dir"
+
+
 class _SceneCardDropFilter(QObject):
     def __init__(self, owner):
         super().__init__(owner)
@@ -219,6 +222,32 @@ def _scene_path(self) -> str:
     return str(getattr(self, "koi_scene_path", "") or "")
 
 
+def _fallback_scene_extract_dir(scene_path: str) -> str:
+    path = Path(scene_path)
+    return str(path.with_name(f"{path.stem}_scene_characters"))
+
+
+def _default_scene_extract_dir(self, scene_path: str) -> str:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    remembered = str(cfg.get(_SCENE_EXTRACT_DIR_KEY, "") or "").strip()
+    if remembered and Path(remembered).is_dir():
+        return remembered
+    return _fallback_scene_extract_dir(scene_path)
+
+
+def _remember_scene_extract_dir(self, output_dir: str) -> None:
+    if not output_dir:
+        return
+    cfg = getattr(self, "koi_paths", {}) or {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    self.koi_paths = cfg
+    cfg[_SCENE_EXTRACT_DIR_KEY] = str(Path(output_dir))
+    save_config = getattr(self, "save_config", None)
+    if callable(save_config):
+        save_config()
+
+
 def analyze_scene_card(self):
     path = _scene_path(self)
     if not path:
@@ -261,10 +290,11 @@ def extract_scene_embedded_characters(self):
     if not path:
         QMessageBox.information(self, "提示", "请先选择场景卡。")
         return
-    default_dir = str(Path(path).with_name(f"{Path(path).stem}_scene_characters"))
+    default_dir = _default_scene_extract_dir(self, path)
     output_dir = QFileDialog.getExistingDirectory(self, "选择角色卡提取目录", default_dir)
     if not output_dir:
         return
+    _remember_scene_extract_dir(self, output_dir)
     try:
         files = extract_scene_characters(path, output_dir)
         if not files:

@@ -8,6 +8,23 @@ from ui.resource_browser_models import ResourceBrowserEntry
 
 class ResourceBrowserSelectionMixin:
 
+    def _toggle_folder_filter_recursive(self, checked: bool | None = None) -> None:
+        self._folder_filter_recursive = bool(checked) if checked is not None else not bool(getattr(self, "_folder_filter_recursive", False))
+        self._update_folder_filter_recursive_button()
+        self._apply_filters()
+
+    def _update_folder_filter_recursive_button(self) -> None:
+        button = getattr(self, "resource_btn_folder_recursive", None)
+        if button is None:
+            return
+        enabled = bool(getattr(self, "_folder_filter_recursive", False))
+        button.setChecked(enabled)
+        button.setToolTip(
+            "已开启：选择父文件夹时会显示所有子文件夹里的卡片"
+            if enabled
+            else "已关闭：选择文件夹时只显示当前文件夹直属卡片"
+        )
+
     def _toggle_multi_select_mode(self, checked: bool | None = None) -> None:
         self._multi_select_mode = bool(checked) if checked is not None else not bool(getattr(self, "_multi_select_mode", False))
         self._update_multi_select_button()

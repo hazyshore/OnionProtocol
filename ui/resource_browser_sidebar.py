@@ -377,6 +377,13 @@ class ResourceBrowserSidebarMixin:
     def _entry_in_folder(self, entry: ResourceBrowserEntry, folder_key: str) -> bool:
         if not folder_key:
             return True
+        if bool(getattr(self, "_folder_filter_recursive", False)):
+            try:
+                folder = self._folder_path_from_key(folder_key).resolve(strict=False)
+                parent = Path(entry.path).parent.resolve(strict=False)
+                return parent == folder or folder in parent.parents
+            except Exception:
+                pass
         parent_key = _path_key(Path(entry.path).parent)
         return parent_key == folder_key
 

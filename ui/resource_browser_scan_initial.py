@@ -184,13 +184,25 @@ class ResourceBrowserInitialLoadMixin:
     def _try_start_index_mode(self) -> bool:
         if not self.folder or self._index_cache_conn is None:
             return False
+        owner = getattr(self, "owner_window", None)
+        recursive_check = getattr(owner, "koi_manage_recursive_check", None)
+        recursive = bool(recursive_check.isChecked()) if recursive_check is not None else True
+        stale_cache = False
+        stale_reason = ""
+        open_state = getattr(self, "_cached_folder_index_open_state", None)
+        if callable(open_state):
+            usable_cache, stale_cache, stale_reason = open_state(self.folder, recursive=recursive)
+            if not usable_cache:
+                log_cached = getattr(self, "_log_cached_index_debug", None)
+                if callable(log_cached):
+                    log_cached(f"initial cached index unusable: {stale_reason} folder={self.folder}")
+                return False
         try:
             total = rb_cache.count_resource_index(self._index_cache_conn, root=self.folder)
         except Exception:
             return False
         if total <= 0:
             return False
-        owner = getattr(self, "owner_window", None)
         start_task = getattr(owner, "start_card_browser_title_task", None)
         finish_task = getattr(owner, "finish_card_browser_title_task", None)
         if callable(start_task) and callable(finish_task):
@@ -222,6 +234,18 @@ class ResourceBrowserInitialLoadMixin:
             self._select_by_path(self._pending_selected_path)
         elif self.filtered_entries:
             self._select_entry(self.filtered_entries[0])
+        try:
+            previous_filter = self._current_filter_data()
+        except Exception:
+            previous_filter = ("category", "all")
+        schedule_diff = getattr(self, "_schedule_cached_folder_index_diff", None)
+        if callable(schedule_diff):
+            schedule_diff(
+                self.folder,
+                recursive=recursive,
+                previous_filter=previous_filter,
+                reason=stale_reason if stale_cache else "initial-cache-hit",
+            )
         return True
 
 

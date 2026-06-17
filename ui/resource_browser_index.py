@@ -101,6 +101,7 @@ class ResourceBrowserIndexMixin:
                 query["not_found_only"] = True
         elif filter_kind == "folder":
             query["folder"] = self._folder_path_from_key(str(filter_value or ""))
+            query["folder_recursive"] = bool(getattr(self, "_folder_filter_recursive", False))
         elif filter_kind == "tag":
             query["tag"] = str(filter_value or "")
         elif filter_kind == "tag_group":

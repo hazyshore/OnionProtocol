@@ -160,15 +160,20 @@ class ResourceBrowserLayoutMixin:
         self.resource_btn_multi_select = self._make_action_toolbar_button("\u591a\u9009", self._toggle_multi_select_mode)
         self.resource_btn_multi_select.setCheckable(True)
         self.resource_btn_multi_select.setFixedWidth(86)
+        self.resource_btn_folder_recursive = self._make_action_toolbar_button("\u542b\u5b50\u6587\u4ef6\u5939", self._toggle_folder_filter_recursive)
+        self.resource_btn_folder_recursive.setCheckable(True)
+        self.resource_btn_folder_recursive.setFixedWidth(112)
         for button in (
             self.resource_btn_clear,
             self.resource_btn_refresh,
             self.resource_btn_import,
             self.resource_btn_editor_queue,
             self.resource_btn_multi_select,
+            self.resource_btn_folder_recursive,
         ):
             action_layout.addWidget(button)
         self._update_multi_select_button()
+        self._update_folder_filter_recursive_button()
         action_layout.addStretch(1)
         self.resource_btn_sort = self._make_sort_button()
         action_layout.addWidget(self.resource_btn_sort)

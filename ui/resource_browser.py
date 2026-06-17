@@ -100,6 +100,7 @@ class ResourceBrowserWindow(
         self.thumb_width = 168
         self._sort_key = "name"
         self._sort_descending = False
+        self._folder_filter_recursive = False
         self._thumb_cache: dict[str, QPixmap] = {}
         self._palette_cache: dict[str, list[QColor]] = {}
         self._resource_cache_context = None

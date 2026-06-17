@@ -551,26 +551,16 @@ class ResourceBrowserCardFileOpsMixin:
         self._apply_filters()
         self._schedule_personality_backfill()
         self._update_folder_watcher()
-        if stale_cache:
-            self._log_cached_index_debug(
-                f"stale cache reused, diff scheduled: folder={folder} total={total} recursive={recursive} reason={stale_reason}"
-            )
-            try:
-                previous_filter = self._current_filter_data()
-            except Exception:
-                previous_filter = ("folder", target_key)
-            if total <= 1200:
-                self._schedule_stale_cached_folder_index_repair(folder, recursive=recursive, previous_filter=previous_filter)
-            else:
-                self._log_cached_index_debug(
-                    f"stale cache repair skipped for large root: folder={folder} total={total} reason={stale_reason}"
-                )
-                self._show_stale_index_sync_status(
-                    "\u7d22\u5f15\u6709\u53d8\u66f4\uff0c\u53ef\u624b\u52a8\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939",
-                    state="normal",
-                    priority=55,
-                    visible_ms=2600,
-                )
+        try:
+            previous_filter = self._current_filter_data()
+        except Exception:
+            previous_filter = ("folder", target_key)
+        self._schedule_cached_folder_index_diff(
+            folder,
+            recursive=recursive,
+            previous_filter=previous_filter,
+            reason=stale_reason if stale_cache else "cache-hit",
+        )
         if hasattr(self, "log"):
             self.log(f"[\u8d44\u6e90\u6d4f\u89c8\u5668] \u5df2\u4f7f\u7528\u672a\u53d8\u66f4\u7684\u7f13\u5b58\u7d22\u5f15\uff1a{folder}")
         return True
@@ -609,5 +599,25 @@ class ResourceBrowserCardFileOpsMixin:
 
         timer.timeout.connect(start_repair)
         timer.start(1200)
+
+    def _schedule_cached_folder_index_diff(
+        self,
+        folder: str,
+        *,
+        recursive: bool,
+        previous_filter: tuple[str, object] | None = None,
+        reason: str = "",
+    ) -> None:
+        if not folder:
+            return
+        self._log_cached_index_debug(
+            "cached index diff scheduled: "
+            f"folder={folder} recursive={recursive} reason={reason or 'verify'}"
+        )
+        self._schedule_stale_cached_folder_index_repair(
+            folder,
+            recursive=recursive,
+            previous_filter=previous_filter,
+        )
 
 

@@ -695,6 +695,8 @@ def refresh_koi_path_settings(self):
         lines.append(f"资源浏览器缓存目录：{path_status(resource_cache_dir)} | {resource_cache_dir}")
     else:
         lines.append("资源浏览器缓存目录：默认 | 所选文件夹下 .onion_resource_cache")
+    scene_extract_dir = str(cfg.get("koi_scene_extract_dir", "") or "").strip()
+    lines.append(f"场景内嵌角色提取目录：{path_status(scene_extract_dir)} | {scene_extract_dir or '未设置'}")
     if hasattr(self, "koi_paths_status_label"):
         self.koi_paths_status_label.setText("\n".join(lines))
     try:

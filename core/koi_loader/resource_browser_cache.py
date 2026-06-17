@@ -1843,6 +1843,7 @@ def _resource_index_where(
     tag: str = "",
     tags_any: list[str] | tuple[str, ...] | None = None,
     folder: str | Path | None = None,
+    folder_recursive: bool = False,
     missing_only: bool = False,
     available_only: bool = False,
     not_found_only: bool = False,
@@ -1865,8 +1866,12 @@ def _resource_index_where(
         args.append(str(file_type).strip().lower())
     if folder:
         folder_key = _normalized_path_text(folder)
-        clauses.append("e.folder_key=?")
-        args.append(folder_key)
+        if folder_recursive:
+            clauses.append("(e.folder_key=? OR e.folder_key LIKE ?)")
+            args.extend([folder_key, folder_key + "/%"])
+        else:
+            clauses.append("e.folder_key=?")
+            args.append(folder_key)
     if tag:
         clauses.append(
             """
@@ -1946,6 +1951,7 @@ def count_resource_index(
     tag: str = "",
     tags_any: list[str] | tuple[str, ...] | None = None,
     folder: str | Path | None = None,
+    folder_recursive: bool = False,
     missing_only: bool = False,
     available_only: bool = False,
     not_found_only: bool = False,
@@ -1960,6 +1966,7 @@ def count_resource_index(
         tag=tag,
         tags_any=tags_any,
         folder=folder,
+        folder_recursive=folder_recursive,
         missing_only=missing_only,
         available_only=available_only,
         not_found_only=not_found_only,
@@ -1994,6 +2001,7 @@ def query_resource_index(
     tag: str = "",
     tags_any: list[str] | tuple[str, ...] | None = None,
     folder: str | Path | None = None,
+    folder_recursive: bool = False,
     missing_only: bool = False,
     available_only: bool = False,
     not_found_only: bool = False,
@@ -2012,6 +2020,7 @@ def query_resource_index(
         tag=tag,
         tags_any=tags_any,
         folder=folder,
+        folder_recursive=folder_recursive,
         missing_only=missing_only,
         available_only=available_only,
         not_found_only=not_found_only,
@@ -2604,6 +2613,7 @@ def query_resource_index_page(
     tag: str = "",
     tags_any: list[str] | tuple[str, ...] | None = None,
     folder: str | Path | None = None,
+    folder_recursive: bool = False,
     missing_only: bool = False,
     available_only: bool = False,
     not_found_only: bool = False,
@@ -2628,6 +2638,7 @@ def query_resource_index_page(
             tag=tag,
             tags_any=tags_any,
             folder=folder,
+            folder_recursive=folder_recursive,
             missing_only=missing_only,
             available_only=available_only,
             not_found_only=not_found_only,
@@ -2643,6 +2654,7 @@ def query_resource_index_page(
         tag=tag,
         tags_any=tags_any,
         folder=folder,
+        folder_recursive=folder_recursive,
         missing_only=missing_only,
         available_only=available_only,
         not_found_only=not_found_only,
