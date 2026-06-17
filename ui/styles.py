@@ -1697,6 +1697,74 @@ def _base_dark_stylesheet():
                 color: #d7e1f2;
                 border-bottom-color: #44475a;
             }
+            QWidget#KoiEditorPage QSlider::groove:horizontal,
+            QWidget#KoiEditorPage QSlider::add-page:horizontal,
+            QSlider#KoiEditorRoundedSlider::groove:horizontal,
+            QSlider#KoiEditorRoundedSlider::add-page:horizontal {
+                background: #343746;
+                height: 6px;
+                border-radius: 3px;
+            }
+            QWidget#KoiEditorPage QSlider::sub-page:horizontal,
+            QSlider#KoiEditorRoundedSlider::sub-page:horizontal {
+                background: #bd93f9;
+                height: 6px;
+                border-radius: 3px;
+            }
+            QWidget#KoiEditorPage QSlider::handle:horizontal,
+            QSlider#KoiEditorRoundedSlider::handle:horizontal {
+                background: #d9b9ff;
+                border: 1px solid #282a36;
+                width: 16px;
+                height: 16px;
+                margin: -6px 0px;
+                border-radius: 8px;
+            }
+            QWidget#KoiEditorPage QSlider::handle:horizontal:hover,
+            QSlider#KoiEditorRoundedSlider::handle:horizontal:hover {
+                background: #ff79c6;
+            }
+            QScrollBar#OnionOverlayScrollBar:vertical {
+                background: transparent;
+                border: none;
+                width: 8px;
+                margin: 0px;
+            }
+            QScrollBar#OnionOverlayScrollBar::handle:vertical {
+                background: rgba(160, 164, 178, 150);
+                min-height: 36px;
+                border-radius: 4px;
+            }
+            QScrollBar#OnionOverlayScrollBar::handle:vertical:hover {
+                background: rgba(196, 200, 214, 195);
+                border-radius: 4px;
+            }
+            QScrollBar#OnionOverlayScrollBar:horizontal {
+                background: transparent;
+                border: none;
+                height: 8px;
+                margin: 0px;
+            }
+            QScrollBar#OnionOverlayScrollBar::handle:horizontal {
+                background: rgba(160, 164, 178, 150);
+                min-width: 36px;
+                border-radius: 4px;
+            }
+            QScrollBar#OnionOverlayScrollBar::handle:horizontal:hover {
+                background: rgba(196, 200, 214, 195);
+                border-radius: 4px;
+            }
+            QScrollBar#OnionOverlayScrollBar::add-line,
+            QScrollBar#OnionOverlayScrollBar::sub-line {
+                width: 0px;
+                height: 0px;
+                border: none;
+                background: transparent;
+            }
+            QScrollBar#OnionOverlayScrollBar::add-page,
+            QScrollBar#OnionOverlayScrollBar::sub-page {
+                background: transparent;
+            }
 
             QLabel#FormLabel {
                 color: #f8f8f2;

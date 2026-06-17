@@ -59,6 +59,8 @@ from core.koi_tools import (
     convert_character_card_game,
     diff_to_text,
     find_card_backups,
+    inspect_character_card_game_conversion,
+    build_plugin_compatibility_report,
     restore_backup_to_target,
     export_character_inspection_json,
     load_character_edit_info,
@@ -67,6 +69,7 @@ from core.koi_tools import (
     save_low_risk_character_fields,
 )
 from ui.pages.koi_card_manage_preview import _fit_manage_preview_pixmap
+from ui.floating_scrollbars import FloatingScrollBars
 
 
 def _path_line(placeholder: str = "") -> QLineEdit:
@@ -486,6 +489,7 @@ class KoiPreviewCropDialog(QDialog):
         slider_label = QLabel("裁剪范围")
         slider_label.setObjectName("FormLabel")
         self.scale_slider = QSlider(Qt.Orientation.Horizontal)
+        self.scale_slider.setObjectName("KoiEditorRoundedSlider")
         self.scale_slider.setRange(25, 100)
         self.scale_slider.setValue(100)
         self.scale_slider.valueChanged.connect(self.crop_widget.set_crop_scale)
@@ -569,6 +573,20 @@ def _append_editor_report_text(self, text: str):
     tabs = getattr(self, "koi_editor_tabs", None)
     if tabs is not None:
         tabs.setCurrentWidget(self.koi_editor_report)
+
+
+def _conversion_confirm_text(report, target_label: str) -> str:
+    lines = [
+        f"将把当前角色卡转换为 {target_label}。",
+        "",
+        "会先自动备份原文件。",
+        "大部分内容会保留。",
+        "",
+        "继续吗？",
+    ]
+    if getattr(report, "warnings", None):
+        lines.insert(3, "部分插件效果可能不同。")
+    return "\n".join(lines)
 
 
 def _set_editor_summary(self, info=None, *, message: str = ""):
@@ -801,7 +819,7 @@ def setup_koi_editor_page(window):
     action_buttons = [
         _editor_action_button("另存为新卡", lambda: save_edit_card_as(self)),
         _editor_action_button("覆盖原卡并备份", lambda: overwrite_edit_card(self)),
-        _editor_action_button("转换KK/KKS", lambda: convert_edit_card_game(self), "实验性兼容转换：覆盖原卡前会先备份，只修改卡片 KK/KKS 标记和 Parameter 版本。"),
+        _editor_action_button("转换KK/KKS", lambda: convert_edit_card_game(self), "转换前会显示处理说明；覆盖原卡前会先备份。"),
     ]
     for button in action_buttons:
         button.setObjectName("KoiEditorHeaderActionButton")
@@ -1065,6 +1083,12 @@ def setup_koi_editor_page(window):
     btn_export_json.clicked.connect(lambda: export_inspection_json_file(self))
     for button in (btn_diff, btn_blocks, btn_json, btn_export_json):
         report_header.addWidget(button)
+    btn_plugin = QPushButton("插件兼容")
+    btn_plugin.setObjectName("KoiEditorHeaderActionButton")
+    btn_plugin.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    btn_plugin.setToolTip("查看 KKEx 插件键的兼容性提示")
+    btn_plugin.clicked.connect(lambda: show_plugin_compatibility_report(self))
+    report_header.addWidget(btn_plugin)
     report_layout.addLayout(report_header)
     self.koi_editor_tabs = QTabWidget()
     self.koi_editor_tabs.setObjectName("KoiEditorTabs")
@@ -1085,7 +1109,12 @@ def setup_koi_editor_page(window):
     self.koi_editor_face_view.setReadOnly(True)
     self.koi_editor_face_view.setPlaceholderText("读取角色卡后显示捏脸与脸部纹理线索。")
     for tab in (self.koi_editor_report, self.koi_editor_detail_view, self.koi_editor_json_view, self.koi_editor_face_view):
+        tab.setObjectName("KoiEditorTextView")
         tab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    self.koi_editor_report_scrollbars = FloatingScrollBars(self.koi_editor_report)
+    self.koi_editor_detail_scrollbars = FloatingScrollBars(self.koi_editor_detail_view)
+    self.koi_editor_json_scrollbars = FloatingScrollBars(self.koi_editor_json_view)
+    self.koi_editor_face_scrollbars = FloatingScrollBars(self.koi_editor_face_view)
     self.koi_editor_tabs.addTab(self.koi_editor_report, "报告")
     self.koi_editor_tabs.addTab(self.koi_editor_detail_view, "卡片详情")
     self.koi_editor_tabs.addTab(self.koi_editor_json_view, "解析 JSON")
@@ -1516,23 +1545,20 @@ def convert_edit_card_game(self):
         QMessageBox.information(self, "无需转换", f"当前角色卡已经识别为 {target_label}。")
         return
 
-    message = [
-        f"当前类型：{info.game_label}",
-        f"目标类型：{target_label}",
-        "",
-        "此操作会覆盖当前角色卡，但会先创建备份。",
-        "转换内容：",
-        "- 修改 KK/KKS 角色卡 Header 标记",
-        "- 修改 Parameter 版本号 0.0.5 / 0.0.6",
-        "",
-        "注意：这是兼容转换，不会重建 KKS 独有素材、性格、服装或 Mod 数据；转换后仍可能因为游戏不支持对应内容而显示异常。",
-        "",
-        "确认继续吗？",
-    ]
+    try:
+        report = inspect_character_card_game_conversion(source, target_game)
+    except Exception as exc:
+        QMessageBox.warning(self, "转换检查失败", str(exc))
+        return
+    report_text = report.to_text()
+    _set_editor_report_text(self, report_text)
+    if not report.can_convert:
+        QMessageBox.warning(self, "无法转换", report_text)
+        return
     reply = QMessageBox.question(
         self,
         "确认转换角色卡类型",
-        "\n".join(message),
+        _conversion_confirm_text(report, target_label),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
@@ -1550,7 +1576,7 @@ def convert_edit_card_game(self):
             f"验证：{'通过' if result.verified else '未验证'}",
         ]
         if result.message:
-            lines.extend(["", "改动：", result.message])
+            lines.extend(["", result.message])
         _set_editor_report_text(self, "\n".join(lines))
         if hasattr(self, "log"):
             self.log(f"[角色卡编辑] 已转换角色卡类型为 {target_label}：{Path(source).name}")
@@ -1558,6 +1584,25 @@ def convert_edit_card_game(self):
     except Exception as exc:
         _set_editor_report_text(self, f"转换失败：{exc}")
         QMessageBox.warning(self, "转换失败", str(exc))
+
+
+def show_plugin_compatibility_report(self):
+    source = _ensure_source_for_inspection(self)
+    if not source:
+        return
+    try:
+        card = KoiCharacterData.load(source)
+        info = getattr(self, "koi_last_edit_info", None)
+        current_game = str(getattr(info, "game_key", "") or "").lower() if info is not None else ""
+        target_game = "kk" if current_game == "kks" else "kks"
+        report = build_plugin_compatibility_report(card, target_game)
+        text = report.to_text()
+        _set_editor_text_tab(self, "koi_editor_detail_view", text)
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已查看插件兼容：{Path(source).name}")
+    except Exception as exc:
+        _set_editor_text_tab(self, "koi_editor_detail_view", f"插件兼容检查失败：{exc}")
+        QMessageBox.warning(self, "检查失败", str(exc))
 
 
 def clear_edit_fields(self):

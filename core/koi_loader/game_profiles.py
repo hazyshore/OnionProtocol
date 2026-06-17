@@ -143,7 +143,13 @@ def detect_profile_from_header(header: str | bytes | None, default: str = "kk") 
         raw = header.encode("utf-8", errors="ignore")
     else:
         raw = header or b""
+    matches: list[tuple[int, int, KoiGameProfile]] = []
     for profile in PROFILES.values():
-        if any(marker in raw for marker in profile.card_markers):
-            return profile
+        for marker in profile.card_markers:
+            pos = raw.find(marker)
+            if pos >= 0:
+                matches.append((pos, -len(marker), profile))
+    if matches:
+        _pos, _neg_len, profile = min(matches)
+        return profile
     return get_game_profile(default)

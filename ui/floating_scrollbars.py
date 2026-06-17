@@ -5,6 +5,49 @@ from PySide6.QtWidgets import QAbstractScrollArea, QGraphicsOpacityEffect, QScro
 
 
 OVERLAY_SCROLLBAR_OBJECT_NAME = "OnionOverlayScrollBar"
+OVERLAY_SCROLLBAR_STYLE = """
+    QScrollBar:vertical {
+        background: transparent;
+        border: none;
+        width: 8px;
+        margin: 0px;
+    }
+    QScrollBar::handle:vertical {
+        background: rgba(160, 164, 178, 150);
+        border-radius: 4px;
+        min-height: 36px;
+    }
+    QScrollBar::handle:vertical:hover {
+        background: rgba(196, 200, 214, 195);
+        border-radius: 4px;
+    }
+    QScrollBar:horizontal {
+        background: transparent;
+        border: none;
+        height: 8px;
+        margin: 0px;
+    }
+    QScrollBar::handle:horizontal {
+        background: rgba(160, 164, 178, 150);
+        border-radius: 4px;
+        min-width: 36px;
+    }
+    QScrollBar::handle:horizontal:hover {
+        background: rgba(196, 200, 214, 195);
+        border-radius: 4px;
+    }
+    QScrollBar::add-line,
+    QScrollBar::sub-line {
+        width: 0px;
+        height: 0px;
+        border: none;
+        background: transparent;
+    }
+    QScrollBar::add-page,
+    QScrollBar::sub-page {
+        background: transparent;
+    }
+"""
 
 
 class FloatingScrollBars(QObject):
@@ -26,6 +69,7 @@ class FloatingScrollBars(QObject):
         self.horizontal = QScrollBar(Qt.Orientation.Horizontal, area)
         for bar in (self.vertical, self.horizontal):
             bar.setObjectName(OVERLAY_SCROLLBAR_OBJECT_NAME)
+            bar.setStyleSheet(OVERLAY_SCROLLBAR_STYLE)
             bar.setProperty("_onion_scrollbar_fade_installed", True)
             bar.hide()
 
@@ -33,10 +77,12 @@ class FloatingScrollBars(QObject):
         self._horizontal_effect = self._make_effect(self.horizontal)
         self._vertical_fade = self._make_animation(self._vertical_effect)
         self._horizontal_fade = self._make_animation(self._horizontal_effect)
+        self._vertical_fade.finished.connect(lambda: self._hide_if_faded(self.vertical))
+        self._horizontal_fade.finished.connect(lambda: self._hide_if_faded(self.horizontal))
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.setInterval(900)
-        self._hide_timer.timeout.connect(lambda: self._fade_to(0.0))
+        self._hide_timer.timeout.connect(self._fade_out_if_idle)
 
         self.source_vertical.valueChanged.connect(lambda value: self._sync_value(self.vertical, value))
         self.source_horizontal.valueChanged.connect(lambda value: self._sync_value(self.horizontal, value))
@@ -57,9 +103,12 @@ class FloatingScrollBars(QObject):
         if event_type in {QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Polish}:
             self.reposition()
             self._sync_ranges()
-        elif event_type in {QEvent.Type.Enter, QEvent.Type.MouseMove, QEvent.Type.Wheel}:
+        elif event_type in {QEvent.Type.Enter, QEvent.Type.MouseMove}:
             self._fade_to(1.0)
-            self._hide_timer.start()
+        elif event_type == QEvent.Type.Wheel:
+            self._fade_to(1.0)
+            if not self._area_under_mouse():
+                self._hide_timer.start()
         elif event_type == QEvent.Type.Leave:
             QTimer.singleShot(40, self._fade_out_if_idle)
         return False
@@ -123,8 +172,10 @@ class FloatingScrollBars(QObject):
                 overlay.setValue(value)
             finally:
                 self._updating = False
-        self._fade_to(1.0)
-        self._hide_timer.start()
+        if self._area_under_mouse():
+            self._fade_to(1.0)
+        else:
+            self._fade_to(0.0)
 
     def _set_source_value(self, source: QScrollBar, value: int) -> None:
         if self._updating:
@@ -155,6 +206,11 @@ class FloatingScrollBars(QObject):
     def _fade_out_if_idle(self) -> None:
         if not self._area_under_mouse():
             self._fade_to(0.0)
+
+    def _hide_if_faded(self, bar: QScrollBar) -> None:
+        effect = bar.graphicsEffect()
+        if isinstance(effect, QGraphicsOpacityEffect) and effect.opacity() <= 0.01:
+            bar.hide()
 
     def _area_under_mouse(self) -> bool:
         return (
