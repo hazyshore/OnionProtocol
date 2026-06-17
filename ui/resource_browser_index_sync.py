@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -10,6 +11,95 @@ from ui.resource_browser_index_personality import apply_fast_character_personali
 
 
 Detector = Callable[[Path], dict | None]
+ProgressCallback = Callable[[dict[str, object]], None]
+CancelCallback = Callable[[], bool]
+
+
+class ResourceIndexSyncCancelled(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class ResourceIndexSyncRequest:
+    root: str
+    folder: str
+    recursive: bool
+    reason: str = ""
+    root_recursive: bool | None = None
+    priority: int = 50
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        root: str | Path,
+        folder: str | Path | None = None,
+        recursive: bool,
+        reason: str = "",
+        root_recursive: bool | None = None,
+        priority: int = 50,
+    ) -> "ResourceIndexSyncRequest":
+        root_path = Path(root).resolve(strict=False)
+        folder_path = Path(folder).resolve(strict=False) if folder is not None else root_path
+        return cls(
+            root=str(root_path),
+            folder=str(folder_path),
+            recursive=bool(recursive),
+            reason=str(reason or ""),
+            root_recursive=root_recursive,
+            priority=int(priority),
+        )
+
+    @property
+    def root_key(self) -> str:
+        return rb_cache._folder_key(self.root)
+
+    @property
+    def folder_key(self) -> str:
+        return rb_cache._folder_key(self.folder)
+
+    @property
+    def is_root_scope(self) -> bool:
+        return self.root_key == self.folder_key
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "root": self.root,
+            "folder": self.folder,
+            "recursive": self.recursive,
+            "reason": self.reason,
+            "root_recursive": self.root_recursive,
+            "priority": self.priority,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> "ResourceIndexSyncRequest":
+        return cls.create(
+            root=str(data.get("root") or data.get("folder") or ""),
+            folder=str(data.get("folder") or data.get("root") or ""),
+            recursive=bool(data.get("recursive")),
+            reason=str(data.get("reason") or ""),
+            root_recursive=data.get("root_recursive") if isinstance(data.get("root_recursive"), bool) else None,
+            priority=int(data.get("priority") or 50),
+        )
+
+
+@dataclass(frozen=True)
+class ResourceIndexSyncMetrics:
+    disk_snapshot_ms: float = 0.0
+    index_snapshot_ms: float = 0.0
+    diff_ms: float = 0.0
+    apply_ms: float = 0.0
+    total_ms: float = 0.0
+
+    def to_dict(self) -> dict[str, float]:
+        return {
+            "disk_snapshot_ms": round(float(self.disk_snapshot_ms), 3),
+            "index_snapshot_ms": round(float(self.index_snapshot_ms), 3),
+            "diff_ms": round(float(self.diff_ms), 3),
+            "apply_ms": round(float(self.apply_ms), 3),
+            "total_ms": round(float(self.total_ms), 3),
+        }
 
 
 @dataclass(frozen=True)
@@ -44,6 +134,7 @@ class ResourceIndexSyncResult:
     folder: str
     root: str
     recursive: bool
+    reason: str
     added: int
     modified: int
     deleted: int
@@ -51,6 +142,8 @@ class ResourceIndexSyncResult:
     skipped: int
     total: int
     manifest_written: bool
+    cancelled: bool = False
+    metrics: ResourceIndexSyncMetrics = ResourceIndexSyncMetrics()
 
     @property
     def changed(self) -> int:
@@ -61,6 +154,7 @@ class ResourceIndexSyncResult:
             "folder": self.folder,
             "root": self.root,
             "recursive": self.recursive,
+            "reason": self.reason,
             "changed": self.changed,
             "added": self.added,
             "modified": self.modified,
@@ -70,12 +164,49 @@ class ResourceIndexSyncResult:
             "skipped": self.skipped,
             "total": self.total,
             "manifest_written": self.manifest_written,
+            "cancelled": self.cancelled,
+            "metrics": self.metrics.to_dict(),
             "error": "",
         }
 
 
 def is_resource_cache_path(path: Path) -> bool:
     return any(part.lower() == rb_cache.LOCAL_RESOURCE_CACHE_DIR for part in path.parts)
+
+
+def _emit_progress(
+    callback: ProgressCallback | None,
+    *,
+    stage: str,
+    current: int = 0,
+    total: int = 0,
+    text: str = "",
+) -> None:
+    if callback is None:
+        return
+    try:
+        callback({
+            "stage": str(stage or ""),
+            "current": int(current or 0),
+            "total": int(total or 0),
+            "text": str(text or ""),
+        })
+    except Exception:
+        pass
+
+
+def _is_cancelled(callback: CancelCallback | None) -> bool:
+    if callback is None:
+        return False
+    try:
+        return bool(callback())
+    except Exception:
+        return False
+
+
+def _raise_if_cancelled(callback: CancelCallback | None) -> None:
+    if _is_cancelled(callback):
+        raise ResourceIndexSyncCancelled()
 
 
 def default_card_item_for_index(path: Path) -> dict | None:
@@ -139,13 +270,24 @@ def default_card_item_for_index(path: Path) -> dict | None:
     return data
 
 
-def scan_disk_png_snapshot(folder: str | Path, *, recursive: bool) -> dict[str, DiskFileState]:
+def scan_disk_png_snapshot(
+    folder: str | Path,
+    *,
+    recursive: bool,
+    progress_callback: ProgressCallback | None = None,
+    should_cancel: CancelCallback | None = None,
+) -> dict[str, DiskFileState]:
     root = Path(folder)
     if not root.is_dir():
         return {}
     iterator = root.rglob("*.png") if recursive else root.glob("*.png")
     out: dict[str, DiskFileState] = {}
-    for path in iterator:
+    _emit_progress(progress_callback, stage="disk", text=str(root))
+    for index, path in enumerate(iterator, 1):
+        if index == 1 or index % 250 == 0:
+            _emit_progress(progress_callback, stage="disk", current=index, total=0, text=str(path))
+        if index % 250 == 0:
+            _raise_if_cancelled(should_cancel)
         if not path.is_file() or is_resource_cache_path(path):
             continue
         try:
@@ -162,6 +304,7 @@ def scan_disk_png_snapshot(folder: str | Path, *, recursive: bool) -> dict[str, 
             file_size=int(stat.st_size),
             mtime_ns=int(stat.st_mtime_ns),
         )
+    _emit_progress(progress_callback, stage="disk", current=len(out), total=len(out), text=str(root))
     return out
 
 
@@ -171,10 +314,14 @@ def load_index_snapshot(
     root: str | Path,
     folder: str | Path | None = None,
     recursive: bool,
+    progress_callback: ProgressCallback | None = None,
+    should_cancel: CancelCallback | None = None,
 ) -> dict[str, IndexFileState]:
+    _raise_if_cancelled(should_cancel)
     root_key = rb_cache._folder_key(root)
     if not root_key:
         return {}
+    _emit_progress(progress_callback, stage="index", text=str(root))
     clauses = ["root_key=?"]
     args: list[str] = [root_key]
     if folder is not None:
@@ -195,7 +342,7 @@ def load_index_snapshot(
         """,
         tuple(args),
     ).fetchall()
-    return {
+    out = {
         str(path_key or ""): IndexFileState(
             path_key=str(path_key or ""),
             path=str(path or ""),
@@ -205,6 +352,8 @@ def load_index_snapshot(
         for path_key, path, file_size, mtime_ns in rows
         if str(path_key or "")
     }
+    _emit_progress(progress_callback, stage="index", current=len(out), total=len(out), text=str(root))
+    return out
 
 
 def calculate_index_diff(
@@ -255,7 +404,12 @@ def apply_index_diff(
     detector: Detector = default_card_item_for_index,
     batch_size: int = 200,
     root_recursive: bool | None = None,
+    progress_callback: ProgressCallback | None = None,
+    should_cancel: CancelCallback | None = None,
+    reason: str = "",
+    metrics: ResourceIndexSyncMetrics = ResourceIndexSyncMetrics(),
 ) -> ResourceIndexSyncResult:
+    _raise_if_cancelled(should_cancel)
     root_path = Path(root).resolve(strict=False)
     folder_path = Path(folder).resolve(strict=False)
     full_root_sync = rb_cache._folder_key(root_path) == rb_cache._folder_key(folder_path)
@@ -266,17 +420,33 @@ def apply_index_diff(
     delete_paths = [state.path for state in diff.deleted] + [
         str(state.path) for state in diff.modified
     ]
-    if delete_paths:
-        rb_cache.delete_resource_index_paths(conn, delete_paths)
+    _emit_progress(progress_callback, stage="apply", current=0, total=diff.changed_count, text=str(folder_path))
 
     upserted = 0
     skipped = 0
-    batch: list[dict] = []
-    for state in [*diff.added, *diff.modified]:
+    items_to_write: list[dict] = []
+    changed_states = [*diff.added, *diff.modified]
+    for index, state in enumerate(changed_states, 1):
+        if index == 1 or index % 25 == 0:
+            _emit_progress(
+                progress_callback,
+                stage="parse",
+                current=index,
+                total=len(changed_states),
+                text=str(state.path),
+            )
+            _raise_if_cancelled(should_cancel)
         item = detector(state.path)
         if item is None:
             skipped += 1
             continue
+        items_to_write.append(item)
+    _raise_if_cancelled(should_cancel)
+    if delete_paths:
+        rb_cache.delete_resource_index_paths(conn, delete_paths)
+
+    batch: list[dict] = []
+    for item in items_to_write:
         batch.append(item)
         if len(batch) >= max(1, int(batch_size or 200)):
             upserted += _flush_index_items(conn, root=root_path, root_recursive=index_root_recursive, items=batch)
@@ -305,6 +475,7 @@ def apply_index_diff(
         folder=str(folder_path),
         root=str(root_path),
         recursive=bool(recursive),
+        reason=str(reason or ""),
         added=len(diff.added),
         modified=len(diff.modified),
         deleted=len(diff.deleted),
@@ -312,6 +483,7 @@ def apply_index_diff(
         skipped=skipped,
         total=total,
         manifest_written=manifest_written,
+        metrics=metrics,
     )
 
 
@@ -324,12 +496,164 @@ def sync_resource_index_scope(
     root_recursive: bool | None = None,
     detector: Detector = default_card_item_for_index,
     batch_size: int = 200,
+    progress_callback: ProgressCallback | None = None,
+    should_cancel: CancelCallback | None = None,
 ) -> ResourceIndexSyncResult:
-    root_path = Path(root).resolve(strict=False)
-    folder_path = Path(folder).resolve(strict=False) if folder is not None else root_path
-    indexed = load_index_snapshot(conn, root=root_path, folder=folder_path, recursive=recursive)
-    disk = scan_disk_png_snapshot(folder_path, recursive=recursive)
-    diff = calculate_index_diff(indexed, disk)
+    request = ResourceIndexSyncRequest.create(
+        root=root,
+        folder=folder,
+        recursive=recursive,
+        root_recursive=root_recursive,
+    )
+    return sync_resource_index_request(
+        conn,
+        request,
+        detector=detector,
+        batch_size=batch_size,
+        progress_callback=progress_callback,
+        should_cancel=should_cancel,
+    )
+
+
+def sync_resource_index_request(
+    conn,
+    request: ResourceIndexSyncRequest,
+    *,
+    detector: Detector = default_card_item_for_index,
+    batch_size: int = 200,
+    progress_callback: ProgressCallback | None = None,
+    should_cancel: CancelCallback | None = None,
+) -> ResourceIndexSyncResult:
+    started = time.perf_counter()
+    root_path = Path(request.root).resolve(strict=False)
+    folder_path = Path(request.folder).resolve(strict=False)
+    try:
+        _emit_progress(progress_callback, stage="start", current=0, total=0, text=str(folder_path))
+
+        index_started = time.perf_counter()
+        indexed = load_index_snapshot(
+            conn,
+            root=root_path,
+            folder=folder_path,
+            recursive=request.recursive,
+            progress_callback=progress_callback,
+            should_cancel=should_cancel,
+        )
+        index_ms = (time.perf_counter() - index_started) * 1000.0
+
+        disk_started = time.perf_counter()
+        disk = scan_disk_png_snapshot(
+            folder_path,
+            recursive=request.recursive,
+            progress_callback=progress_callback,
+            should_cancel=should_cancel,
+        )
+        disk_ms = (time.perf_counter() - disk_started) * 1000.0
+
+        diff_started = time.perf_counter()
+        diff = calculate_index_diff(indexed, disk)
+        diff_ms = (time.perf_counter() - diff_started) * 1000.0
+        _emit_progress(
+            progress_callback,
+            stage="diff",
+            current=diff.changed_count,
+            total=diff.changed_count,
+            text=f"+{len(diff.added)} ~{len(diff.modified)} -{len(diff.deleted)}",
+        )
+
+        apply_started = time.perf_counter()
+        metrics = ResourceIndexSyncMetrics(
+            disk_snapshot_ms=disk_ms,
+            index_snapshot_ms=index_ms,
+            diff_ms=diff_ms,
+            apply_ms=0.0,
+            total_ms=0.0,
+        )
+        result = apply_index_diff(
+            conn,
+            root=root_path,
+            folder=folder_path,
+            recursive=request.recursive,
+            diff=diff,
+            detector=detector,
+            batch_size=batch_size,
+            root_recursive=request.root_recursive,
+            progress_callback=progress_callback,
+            should_cancel=should_cancel,
+            reason=request.reason,
+            metrics=metrics,
+        )
+        apply_ms = (time.perf_counter() - apply_started) * 1000.0
+        total_ms = (time.perf_counter() - started) * 1000.0
+        result = ResourceIndexSyncResult(
+            folder=result.folder,
+            root=result.root,
+            recursive=result.recursive,
+            reason=result.reason,
+            added=result.added,
+            modified=result.modified,
+            deleted=result.deleted,
+            upserted=result.upserted,
+            skipped=result.skipped,
+            total=result.total,
+            manifest_written=result.manifest_written,
+            cancelled=False,
+            metrics=ResourceIndexSyncMetrics(
+                disk_snapshot_ms=disk_ms,
+                index_snapshot_ms=index_ms,
+                diff_ms=diff_ms,
+                apply_ms=apply_ms,
+                total_ms=total_ms,
+            ),
+        )
+        _emit_progress(progress_callback, stage="done", current=result.changed, total=result.changed, text=str(folder_path))
+        return result
+    except ResourceIndexSyncCancelled:
+        total_ms = (time.perf_counter() - started) * 1000.0
+        _emit_progress(progress_callback, stage="cancelled", current=0, total=0, text=str(folder_path))
+        return ResourceIndexSyncResult(
+            folder=str(folder_path),
+            root=str(root_path),
+            recursive=request.recursive,
+            reason=request.reason,
+            added=0,
+            modified=0,
+            deleted=0,
+            upserted=0,
+            skipped=0,
+            total=0,
+            manifest_written=False,
+            cancelled=True,
+            metrics=ResourceIndexSyncMetrics(total_ms=total_ms),
+        )
+
+
+def coalesce_resource_index_sync_requests(
+    requests: list[ResourceIndexSyncRequest] | tuple[ResourceIndexSyncRequest, ...],
+) -> list[ResourceIndexSyncRequest]:
+    by_root: dict[str, list[ResourceIndexSyncRequest]] = {}
+    for request in requests:
+        if request.root_key:
+            by_root.setdefault(request.root_key, []).append(request)
+    out: list[ResourceIndexSyncRequest] = []
+    for group in by_root.values():
+        group = sorted(group, key=lambda item: item.priority, reverse=True)
+        root_requests = [item for item in group if item.is_root_scope]
+        if root_requests or len(group) > 1:
+            base = root_requests[0] if root_requests else group[0]
+            out.append(
+                ResourceIndexSyncRequest.create(
+                    root=base.root,
+                    folder=base.root,
+                    recursive=True if len(group) > 1 else base.recursive,
+                    root_recursive=base.root_recursive if base.root_recursive is not None else True,
+                    reason=base.reason or "coalesced",
+                    priority=base.priority,
+                )
+            )
+        else:
+            out.append(group[0])
+    return sorted(out, key=lambda item: item.priority, reverse=True)
     return apply_index_diff(
         conn,
         root=root_path,

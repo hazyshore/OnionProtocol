@@ -6,7 +6,9 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_index_sync import (
     DiskFileState,
     IndexFileState,
+    ResourceIndexSyncRequest,
     calculate_index_diff,
+    coalesce_resource_index_sync_requests,
     sync_resource_index_scope,
 )
 
@@ -88,6 +90,7 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                 self.assertEqual(result.upserted, 2)
                 self.assertEqual(result.skipped, 1)
                 self.assertEqual(result.total, 2)
+                self.assertGreaterEqual(result.metrics.total_ms, 0.0)
                 self.assertEqual(sorted(seen), ["new.png", "old.png", "ordinary.png"])
                 self.assertIsNotNone(rb_cache.get_resource_index_item(conn, old_card))
                 self.assertIsNotNone(rb_cache.get_resource_index_item(conn, new_card))
@@ -131,6 +134,54 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                 ).fetchone()
                 self.assertEqual(result.added, 1)
                 self.assertEqual(int(row[0]), 1)
+            finally:
+                conn.close()
+
+    def test_coalesces_multiple_scopes_to_root_request(self):
+        root = Path("C:/cards")
+        requests = [
+            ResourceIndexSyncRequest.create(root=root, folder=root / "a", recursive=False, reason="watcher"),
+            ResourceIndexSyncRequest.create(root=root, folder=root / "b", recursive=False, reason="watcher"),
+        ]
+
+        merged = coalesce_resource_index_sync_requests(requests)
+
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0].folder_key, merged[0].root_key)
+        self.assertTrue(merged[0].recursive)
+
+    def test_cancel_during_parse_does_not_delete_existing_index(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            root.mkdir()
+            card = root / "card.png"
+            card.write_bytes(b"old")
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=root, recursive=True, items=[_item(card)])
+                card.write_bytes(b"changed")
+
+                cancelled = {"value": False}
+
+                def progress(payload):
+                    if payload.get("stage") == "parse":
+                        cancelled["value"] = True
+
+                result = sync_resource_index_scope(
+                    conn,
+                    root=root,
+                    folder=root,
+                    recursive=True,
+                    detector=lambda path: _item(path),
+                    progress_callback=progress,
+                    should_cancel=lambda: cancelled["value"],
+                )
+
+                self.assertTrue(result.cancelled)
+                self.assertIsNotNone(rb_cache.get_resource_index_item(conn, card))
             finally:
                 conn.close()
 

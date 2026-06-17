@@ -285,6 +285,16 @@ class ResourceBrowserScanStreamMixin:
         cancel_maintenance = getattr(self, "_cancel_maintenance_task", None)
         if callable(cancel_maintenance) and cancel_maintenance():
             return
+        stale_worker = getattr(self, "_stale_index_repair_worker", None)
+        if stale_worker is not None and hasattr(stale_worker, "request_cancel"):
+            try:
+                stale_worker.request_cancel()
+                self._pending_cached_index_diff_requests = []
+                self.scan_progress_bar.setFormat("\u6b63\u5728\u53d6\u6d88\u7d22\u5f15\u540c\u6b65...")
+                self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88")
+                return
+            except RuntimeError:
+                pass
         initial_worker = getattr(self, "_initial_load_worker", None)
         if initial_worker is not None and hasattr(initial_worker, "request_cancel"):
             try:
