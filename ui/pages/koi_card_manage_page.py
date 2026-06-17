@@ -71,6 +71,7 @@ from ui.pages.koi_card_manage_actions import (
     open_manage_resource_browser,
     open_selected_card_folder,
     open_selected_card_in_editor,
+    send_selected_cards_to_editor_queue,
     import_selected_cards_to_game,
     rename_selected_cards_by_card_name,
     send_selected_cards_to_share_center,

@@ -16,6 +16,7 @@ from core.koi_tools import (
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.pages.koi_card_browser_action_context import (
     selected_card_path as _selected_manage_card_path,
+    selected_card_paths as _selected_manage_card_paths,
     selected_item as _selected_manage_item,
 )
 from ui.pages.koi_card_manage_browser_embed import _refresh_manage_embedded_resource_browser
@@ -123,6 +124,37 @@ def open_selected_card_in_editor(self):
     if hasattr(self, "koi_editor_path_line"):
         self.koi_editor_path_line.setText(path)
         load_edit_card(self)
+
+
+def send_selected_cards_to_editor_queue(self):
+    paths = _selected_manage_card_paths(self)
+    if not paths:
+        QMessageBox.information(self, "提示", "请先选择要发送到角色卡编辑队列的角色卡。")
+        return
+    try:
+        from ui.pages.koi_editor_page import add_cards_to_editor_queue
+    except Exception as exc:
+        QMessageBox.warning(self, "发送失败", f"角色卡编辑队列不可用：{exc}")
+        return
+    accepted, rejected = add_cards_to_editor_queue(self, paths, source_label="卡片浏览器")
+    if accepted and hasattr(self, "switch_page"):
+        self.switch_page(3)
+    if accepted:
+        message = f"已加入角色卡编辑队列：{len(accepted)} 张。"
+        if rejected:
+            message += f"\n\n未加入：{len(rejected)} 项，详情已写入角色卡编辑报告区。"
+            report = getattr(self, "koi_editor_report", None)
+            if report is not None:
+                try:
+                    report.append("\n未加入：\n" + "\n".join(rejected[:20]))
+                except Exception:
+                    pass
+        QMessageBox.information(self, "已发送", message)
+        return
+    message = "所选项目没有可加入角色卡编辑队列的角色卡。"
+    if rejected:
+        message += "\n\n" + "\n".join(rejected[:12])
+    QMessageBox.information(self, "未发送", message)
 
 
 def open_manage_resource_browser(self):

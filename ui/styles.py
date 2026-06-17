@@ -1849,6 +1849,34 @@ def _base_dark_stylesheet():
                 color: #B4D2FF;
                 border: 1px solid #343746;
             }
+            QTableWidget#KoiEditorQueueTable {
+                background-color: #1f2029;
+                alternate-background-color: #232531;
+                color: #d7e1f2;
+                border: 1px solid #343746;
+                border-radius: 8px;
+                gridline-color: #343746;
+                selection-background-color: #343746;
+                selection-color: #ffffff;
+                font-size: 10px;
+            }
+            QTableWidget#KoiEditorQueueTable::item {
+                padding: 4px 7px;
+                border: none;
+            }
+            QTableWidget#KoiEditorQueueTable::item:selected {
+                background-color: #343746;
+                color: #ffffff;
+            }
+            QTableWidget#KoiEditorQueueTable QHeaderView::section {
+                background-color: #282a36;
+                color: #d9b9ff;
+                border: none;
+                border-bottom: 1px solid #343746;
+                padding: 2px 7px;
+                font-size: 10px;
+                font-weight: 800;
+            }
             QGroupBox#LogCard {
                 margin-top: 0px;
             }

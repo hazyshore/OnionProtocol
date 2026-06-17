@@ -31,49 +31,112 @@ class ResourceBrowserActionsMixin:
 
     def _update_action_toolbar_state(self) -> None:
         count = len(self._selected_action_paths())
+        selected_entries = self._selected_action_entries()
+        all_character_selection = bool(selected_entries) and all(
+            str(getattr(entry, "file_type", "") or "").strip().lower() == "character"
+            for entry in selected_entries
+        )
         for button in (
             getattr(self, "resource_btn_clear", None),
             getattr(self, "resource_btn_import", None),
         ):
             if button is not None:
                 button.setEnabled(count > 0)
+        toolbar_editor_queue_button = getattr(self, "resource_btn_editor_queue", None)
+        if toolbar_editor_queue_button is not None:
+            toolbar_editor_queue_button.setEnabled(all_character_selection)
         single = count == 1 and self.selected_entry is not None
         file_type = str(getattr(self.selected_entry, "file_type", "") or "").strip().lower() if single else ""
         is_scene = file_type == "scene"
+        is_character = file_type == "character"
         share_button = getattr(self, "detail_btn_share", None)
         scene_button = getattr(self, "detail_btn_scene", None)
         mod_queue_button = getattr(self, "detail_btn_mod_queue", None)
+        editor_queue_button = getattr(self, "detail_btn_editor_queue", None)
         selection_panel = getattr(self, "detail_selection_actions", None)
-        selection_grid = getattr(self, "detail_selection_action_grid", None)
+        selection_layout = getattr(self, "detail_selection_action_layout", None)
         if selection_panel is not None:
             selection_panel.setVisible(count > 0)
-        if selection_grid is not None and share_button is not None and scene_button is not None and mod_queue_button is not None:
-            selection_grid.removeWidget(scene_button)
-            selection_grid.removeWidget(share_button)
-            selection_grid.removeWidget(mod_queue_button)
-            if is_scene:
-                selection_grid.addWidget(scene_button, 0, 0)
-                selection_grid.addWidget(share_button, 0, 1)
-                selection_grid.addWidget(mod_queue_button, 1, 1)
-            else:
-                selection_grid.addWidget(share_button, 0, 0)
-                selection_grid.addWidget(mod_queue_button, 0, 1)
         if share_button is not None:
             share_button.setVisible(count > 0)
             share_button.setEnabled(count > 0)
+        if editor_queue_button is not None:
+            editor_queue_button.setVisible(all_character_selection)
+            editor_queue_button.setEnabled(all_character_selection)
         if mod_queue_button is not None:
             mod_queue_button.setVisible(count > 0)
             mod_queue_button.setEnabled(count > 0)
         single_panel = getattr(self, "detail_single_actions", None)
         if single_panel is not None:
             single_panel.setVisible(single and not is_scene)
-        for button_name in ("detail_btn_json", "detail_btn_csv", "detail_btn_info", "detail_btn_edit"):
+        for button_name in ("detail_btn_json", "detail_btn_csv", "detail_btn_info"):
             button = getattr(self, button_name, None)
             if button is not None:
                 button.setVisible(single and not is_scene)
+        edit_button = getattr(self, "detail_btn_edit", None)
+        if edit_button is not None:
+            edit_button.setVisible(single and is_character)
+            edit_button.setEnabled(single and is_character)
         if scene_button is not None:
             scene_button.setVisible(single and is_scene)
             scene_button.setEnabled(single and is_scene)
+        if selection_layout is not None:
+            if is_scene:
+                self._arrange_detail_action_buttons(selection_layout, [scene_button, share_button, mod_queue_button])
+            elif single and not is_character:
+                self._arrange_detail_action_buttons(selection_layout, [mod_queue_button, share_button, editor_queue_button])
+            else:
+                self._arrange_detail_action_buttons(selection_layout, [share_button, editor_queue_button, mod_queue_button])
+        single_layout = getattr(self, "detail_single_action_layout", None)
+        if single_layout is not None:
+            self._arrange_detail_action_buttons(
+                single_layout,
+                [
+                    getattr(self, "detail_btn_json", None),
+                    getattr(self, "detail_btn_csv", None),
+                    getattr(self, "detail_btn_info", None),
+                    edit_button,
+                ],
+            )
+        single_grid = getattr(self, "detail_single_action_grid", None)
+        if single_grid is not None:
+            self._arrange_single_detail_action_buttons(
+                single_grid,
+                [
+                    getattr(self, "detail_btn_json", None),
+                    getattr(self, "detail_btn_csv", None),
+                    getattr(self, "detail_btn_info", None),
+                    edit_button,
+                ],
+            )
+
+    def _arrange_detail_action_buttons(self, layout, buttons: list[object]) -> None:
+        for button in buttons:
+            if button is None:
+                continue
+            layout.removeWidget(button)
+        for button in buttons:
+            if button is not None:
+                layout.addWidget(button)
+        layout.invalidate()
+
+    def _arrange_single_detail_action_buttons(self, grid, buttons: list[object]) -> None:
+        visible_buttons = [
+            button for button in buttons
+            if button is not None and button.isVisible()
+        ]
+        for button in buttons:
+            if button is not None:
+                grid.removeWidget(button)
+        for index, button in enumerate(visible_buttons):
+            row = index // 2
+            column = index % 2
+            is_last_wide = column == 0 and index == len(visible_buttons) - 1 and len(visible_buttons) > 1
+            if is_last_wide:
+                grid.addWidget(button, row, 0, 1, 2)
+            else:
+                grid.addWidget(button, row, column)
+        grid.invalidate()
 
     def _clear_resource_selection(self) -> None:
         self.selected_entry = None
@@ -260,3 +323,6 @@ class ResourceBrowserActionsMixin:
 
     def _run_send_selected_to_share_center(self) -> None:
         self._run_owner_card_action("send_selected_cards_to_share_center")
+
+    def _run_send_selected_to_editor_queue(self) -> None:
+        self._run_owner_card_action("send_selected_cards_to_editor_queue")

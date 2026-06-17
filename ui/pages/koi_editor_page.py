@@ -3,6 +3,8 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QImageReader, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
+    QAbstractItemView,
     QDialog,
     QDialogButtonBox,
     QCheckBox,
@@ -19,6 +21,10 @@ from PySide6.QtWidgets import (
     QSlider,
     QTabWidget,
     QAbstractSpinBox,
+    QHeaderView,
+    QProgressDialog,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
     QFrame,
     QVBoxLayout,
@@ -41,6 +47,8 @@ _REPORT_MIN_HEIGHT = 44
 _LEFT_EDITOR_MIN_WIDTH = 640
 _LEFT_EDITOR_MAX_WIDTH = 780
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+_EDITOR_QUEUE_COLUMNS = ("角色卡", "类型", "状态")
+_CHARACTER_CARD_TYPES = {"kk_character", "kk_character_sp", "kk_character_steam", "kks_character"}
 
 
 from core.koi_loader.personality import coerce_personality_id, game_label, personality_display, personality_options
@@ -62,6 +70,7 @@ from core.koi_tools import (
     inspect_character_card_game_conversion,
     build_plugin_compatibility_report,
     restore_backup_to_target,
+    detect_card,
     export_character_inspection_json,
     load_character_edit_info,
     parse_character_card_ids,
@@ -235,6 +244,153 @@ def _editor_action_button(text: str, callback, tooltip: str = "") -> QPushButton
     return button
 
 
+def _editor_queue_key(path: str | Path) -> str:
+    try:
+        return str(Path(path).resolve(strict=False)).casefold()
+    except Exception:
+        return str(path or "").replace("\\", "/").casefold()
+
+
+def _editor_queue_type_label(game: str) -> str:
+    value = str(game or "").strip().lower()
+    if value == "kks":
+        return "KKS"
+    if value == "kk":
+        return "KK"
+    return "-"
+
+
+def _editor_queue_item(text: object, *, path: str = "") -> QTableWidgetItem:
+    item = QTableWidgetItem(str(text or ""))
+    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+    if path:
+        item.setData(Qt.ItemDataRole.UserRole, str(path))
+    return item
+
+
+def _selected_editor_queue_row(self) -> int:
+    table = getattr(self, "koi_editor_queue_table", None)
+    if table is None:
+        return -1
+    rows = table.selectionModel().selectedRows() if table.selectionModel() is not None else []
+    if rows:
+        return rows[-1].row()
+    return table.currentRow()
+
+
+def _selected_editor_queue_path(self) -> str:
+    table = getattr(self, "koi_editor_queue_table", None)
+    row = _selected_editor_queue_row(self)
+    if table is None or row < 0:
+        return ""
+    item = table.item(row, 0)
+    return str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
+
+
+def _editor_queue_paths(self) -> list[str]:
+    table = getattr(self, "koi_editor_queue_table", None)
+    if table is None:
+        return []
+    paths: list[str] = []
+    for row in range(table.rowCount()):
+        item = table.item(row, 0)
+        path = str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
+        if path:
+            paths.append(path)
+    return paths
+
+
+def _set_editor_queue_status(self, path: str, status: str) -> None:
+    table = getattr(self, "koi_editor_queue_table", None)
+    if table is None:
+        return
+    key = _editor_queue_key(path)
+    for row in range(table.rowCount()):
+        item = table.item(row, 0)
+        row_path = str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
+        if _editor_queue_key(row_path) == key:
+            table.setItem(row, 2, _editor_queue_item(status, path=row_path))
+            return
+
+
+def _update_editor_queue_buttons(self) -> None:
+    table = getattr(self, "koi_editor_queue_table", None)
+    count = table.rowCount() if table is not None else 0
+    selected = bool(_selected_editor_queue_path(self))
+    for name in ("koi_editor_queue_clear_button", "koi_editor_queue_to_kk_button", "koi_editor_queue_to_kks_button"):
+        button = getattr(self, name, None)
+        if button is not None:
+            button.setEnabled(count > 0)
+    for name in ("koi_editor_queue_load_button", "koi_editor_queue_remove_button"):
+        button = getattr(self, name, None)
+        if button is not None:
+            button.setEnabled(selected)
+
+
+def _add_editor_queue_row(self, path: str, *, name: str, game: str, status: str = "待处理") -> None:
+    table = getattr(self, "koi_editor_queue_table", None)
+    if table is None:
+        return
+    row = table.rowCount()
+    table.insertRow(row)
+    table.setItem(row, 0, _editor_queue_item(name or Path(path).stem, path=path))
+    table.setItem(row, 1, _editor_queue_item(_editor_queue_type_label(game), path=path))
+    table.setItem(row, 2, _editor_queue_item(status, path=path))
+    table.resizeRowToContents(row)
+
+
+def add_cards_to_editor_queue(self, paths: list[str], *, source_label: str = "", card_metadata: dict | None = None) -> tuple[list[str], list[str]]:
+    table = getattr(self, "koi_editor_queue_table", None)
+    if table is None:
+        return [], ["角色卡编辑队列尚未初始化。"]
+
+    existing = {_editor_queue_key(path) for path in _editor_queue_paths(self)}
+    accepted: list[str] = []
+    rejected: list[str] = []
+    for raw in paths or []:
+        path = str(raw or "").strip()
+        if not path:
+            continue
+        p = Path(path)
+        key = _editor_queue_key(p)
+        if key in existing:
+            rejected.append(f"{p.name}：已在队列中")
+            continue
+        if not p.is_file() or p.suffix.lower() != ".png":
+            rejected.append(f"{p.name}：不是 PNG 角色卡")
+            continue
+        try:
+            info = detect_card(
+                p,
+                use_optional_kkloader=False,
+                compute_sha256=False,
+                extract_dependencies=False,
+            )
+            if info.card_type not in _CHARACTER_CARD_TYPES:
+                rejected.append(f"{p.name}：不是角色卡")
+                continue
+            game = "kks" if info.card_type == "kks_character" else "kk"
+            name = str(getattr(info, "character_name", "") or "").strip()
+            if not name:
+                edit_info = load_character_edit_info(p)
+                name = edit_info.display_name
+                game = str(edit_info.game_key or game)
+        except Exception as exc:
+            rejected.append(f"{p.name}：读取失败：{exc}")
+            continue
+        _add_editor_queue_row(self, str(p), name=name or p.stem, game=game)
+        existing.add(key)
+        accepted.append(str(p))
+
+    _update_editor_queue_buttons(self)
+    if accepted:
+        prefix = f"来自{source_label}的角色卡" if source_label else "角色卡"
+        _set_editor_report_text(self, f"{prefix}已加入编辑队列：{len(accepted)} 张。")
+        if hasattr(self, "log"):
+            self.log(f"[角色卡编辑] 已加入编辑队列：{len(accepted)} 张")
+    return accepted, rejected
+
+
 def _mark_no_auto_scale_tree(widget: QWidget):
     """让指定区域不参与全局窗口缩放，避免上方固定区域被压扁或撑开。"""
     def mark_layout(layout):
@@ -271,6 +427,20 @@ def _dropped_image_path(event) -> str:
         if path and Path(path).suffix.lower() in _IMAGE_SUFFIXES:
             return path
     return ""
+
+
+def _dropped_image_paths(event) -> list[str]:
+    mime = event.mimeData()
+    if mime is None or not mime.hasUrls():
+        return []
+    out: list[str] = []
+    for url in mime.urls():
+        if not url.isLocalFile():
+            continue
+        path = url.toLocalFile()
+        if path and Path(path).suffix.lower() in _IMAGE_SUFFIXES:
+            out.append(path)
+    return out
 
 
 def _is_character_card_path(path: str) -> bool:
@@ -526,17 +696,23 @@ class _KoiEditorDropFilter(QObject):
     def eventFilter(self, watched, event):
         event_type = event.type()
         if event_type in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
-            if _dropped_image_path(event):
+            if _dropped_image_paths(event):
                 event.acceptProposedAction()
                 return True
         elif event_type == QEvent.Type.Drop:
-            path = _dropped_image_path(event)
-            if path:
-                if _is_character_card_path(path):
-                    self.window.koi_editor_path_line.setText(path)
+            paths = _dropped_image_paths(event)
+            if paths:
+                if len(paths) == 1 and _is_character_card_path(paths[0]):
+                    self.window.koi_editor_path_line.setText(paths[0])
                     load_edit_card(self.window)
+                elif len(paths) == 1:
+                    set_new_preview_image(self.window, paths[0], show_message=True)
+                elif any(Path(path).suffix.lower() == ".png" for path in paths):
+                    accepted, rejected = add_cards_to_editor_queue(self.window, paths, source_label="拖放")
+                    if rejected and not accepted:
+                        QMessageBox.information(self.window, "提示", "\n".join(rejected[:12]))
                 else:
-                    set_new_preview_image(self.window, path, show_message=True)
+                    set_new_preview_image(self.window, paths[0], show_message=True)
                 event.acceptProposedAction()
                 return True
         return False
@@ -1038,7 +1214,69 @@ def setup_koi_editor_page(window):
     _set_check_dict(self.koi_edit_denial_checks, {})
     _set_check_dict(self.koi_edit_skin_effect_checks, {})
 
-    fields_layout.addStretch(1)
+    queue_header = QHBoxLayout()
+    queue_header.setContentsMargins(0, 4, 0, 0)
+    queue_header.setSpacing(8)
+    queue_title = QLabel("编辑队列")
+    queue_title.setObjectName("CardTitle")
+    queue_header.addWidget(queue_title)
+    queue_header.addStretch(1)
+    self.koi_editor_queue_load_button = QPushButton("载入编辑")
+    self.koi_editor_queue_load_button.setObjectName("KoiEditorHeaderActionButton")
+    self.koi_editor_queue_load_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    self.koi_editor_queue_load_button.clicked.connect(lambda: load_selected_editor_queue_card(self))
+    self.koi_editor_queue_remove_button = QPushButton("移除")
+    self.koi_editor_queue_remove_button.setObjectName("KoiEditorHeaderActionButton")
+    self.koi_editor_queue_remove_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    self.koi_editor_queue_remove_button.clicked.connect(lambda: remove_selected_editor_queue_card(self))
+    self.koi_editor_queue_clear_button = QPushButton("清空")
+    self.koi_editor_queue_clear_button.setObjectName("KoiEditorHeaderActionButton")
+    self.koi_editor_queue_clear_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    self.koi_editor_queue_clear_button.clicked.connect(lambda: clear_editor_queue(self))
+    self.koi_editor_queue_to_kk_button = QPushButton("批量转KK")
+    self.koi_editor_queue_to_kk_button.setObjectName("KoiEditorHeaderActionButton")
+    self.koi_editor_queue_to_kk_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    self.koi_editor_queue_to_kk_button.clicked.connect(lambda: batch_convert_editor_queue(self, "kk"))
+    self.koi_editor_queue_to_kks_button = QPushButton("批量转KKS")
+    self.koi_editor_queue_to_kks_button.setObjectName("KoiEditorHeaderActionButton")
+    self.koi_editor_queue_to_kks_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    self.koi_editor_queue_to_kks_button.clicked.connect(lambda: batch_convert_editor_queue(self, "kks"))
+    for button in (
+        self.koi_editor_queue_load_button,
+        self.koi_editor_queue_remove_button,
+        self.koi_editor_queue_clear_button,
+        self.koi_editor_queue_to_kk_button,
+        self.koi_editor_queue_to_kks_button,
+    ):
+        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        queue_header.addWidget(button)
+    fields_layout.addLayout(queue_header)
+
+    self.koi_editor_queue_table = QTableWidget(0, len(_EDITOR_QUEUE_COLUMNS))
+    self.koi_editor_queue_table.setObjectName("KoiEditorQueueTable")
+    self.koi_editor_queue_table.setHorizontalHeaderLabels(_EDITOR_QUEUE_COLUMNS)
+    self.koi_editor_queue_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    self.koi_editor_queue_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    self.koi_editor_queue_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    self.koi_editor_queue_table.setAlternatingRowColors(True)
+    self.koi_editor_queue_table.setWordWrap(False)
+    self.koi_editor_queue_table.verticalHeader().setVisible(False)
+    self.koi_editor_queue_table.verticalHeader().setDefaultSectionSize(28)
+    self.koi_editor_queue_table.setMinimumHeight(128)
+    self.koi_editor_queue_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    queue_header_view = self.koi_editor_queue_table.horizontalHeader()
+    queue_header_view.setFixedHeight(22)
+    queue_header_view.setStretchLastSection(False)
+    queue_header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+    queue_header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+    queue_header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+    self.koi_editor_queue_table.setColumnWidth(1, 58)
+    self.koi_editor_queue_table.setColumnWidth(2, 168)
+    self.koi_editor_queue_table.itemSelectionChanged.connect(lambda: _update_editor_queue_buttons(self))
+    self.koi_editor_queue_table.itemDoubleClicked.connect(lambda *_: load_selected_editor_queue_card(self))
+    self.koi_editor_queue_scrollbars = FloatingScrollBars(self.koi_editor_queue_table)
+    fields_layout.addWidget(self.koi_editor_queue_table, 1)
+    _update_editor_queue_buttons(self)
 
     def refresh_fullname():
         text = " ".join(part for part in (self.koi_edit_lastname.text().strip(), self.koi_edit_firstname.text().strip()) if part).strip()
@@ -1139,6 +1377,127 @@ def choose_edit_card(self):
     if path:
         self.koi_editor_path_line.setText(path)
         load_edit_card(self)
+
+
+def load_selected_editor_queue_card(self):
+    path = _selected_editor_queue_path(self)
+    if not path:
+        QMessageBox.information(self, "提示", "请先在编辑队列中选择一张角色卡。")
+        return
+    if not Path(path).is_file():
+        QMessageBox.warning(self, "读取失败", "选中的角色卡文件不存在。")
+        _set_editor_queue_status(self, path, "文件不存在")
+        return
+    self.koi_editor_path_line.setText(path)
+    load_edit_card(self)
+
+
+def remove_selected_editor_queue_card(self):
+    table = getattr(self, "koi_editor_queue_table", None)
+    row = _selected_editor_queue_row(self)
+    if table is None or row < 0:
+        return
+    table.removeRow(row)
+    _update_editor_queue_buttons(self)
+
+
+def clear_editor_queue(self):
+    table = getattr(self, "koi_editor_queue_table", None)
+    if table is None:
+        return
+    table.setRowCount(0)
+    _update_editor_queue_buttons(self)
+    _set_editor_report_text(self, "编辑队列已清空。")
+
+
+def _refresh_editor_queue_type(self, path: str) -> None:
+    table = getattr(self, "koi_editor_queue_table", None)
+    if table is None:
+        return
+    try:
+        info = load_character_edit_info(path)
+        game = str(info.game_key or "")
+        name = str(info.display_name or Path(path).stem)
+    except Exception:
+        return
+    key = _editor_queue_key(path)
+    for row in range(table.rowCount()):
+        item = table.item(row, 0)
+        row_path = str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
+        if _editor_queue_key(row_path) == key:
+            table.setItem(row, 0, _editor_queue_item(name, path=row_path))
+            table.setItem(row, 1, _editor_queue_item(_editor_queue_type_label(game), path=row_path))
+            return
+
+
+def batch_convert_editor_queue(self, target_game: str):
+    target = str(target_game or "").strip().lower()
+    if target not in {"kk", "kks"}:
+        QMessageBox.warning(self, "无法转换", f"不支持的目标类型：{target_game}")
+        return
+    paths = _editor_queue_paths(self)
+    if not paths:
+        QMessageBox.information(self, "提示", "编辑队列为空。")
+        return
+
+    target_label = "KKS" if target == "kks" else "KK"
+    reply = QMessageBox.question(
+        self,
+        f"批量转{target_label}",
+        f"将把编辑队列中的角色卡批量转换为 {target_label}。\n\n转换前会逐张自动备份原文件。\n\n继续吗？",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply != QMessageBox.StandardButton.Yes:
+        return
+
+    progress = QProgressDialog(f"正在批量转{target_label}...", "取消", 0, len(paths), self)
+    progress.setWindowTitle(f"批量转{target_label}")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+    progress.show()
+
+    done = skipped = failed = 0
+    lines = [f"批量转{target_label}结果："]
+    for index, path in enumerate(paths, start=1):
+        if progress.wasCanceled():
+            break
+        progress.setValue(index - 1)
+        progress.setLabelText(f"正在处理：{index}/{len(paths)}\n{Path(path).name}")
+        QApplication.processEvents()
+        try:
+            info = load_character_edit_info(path)
+            if str(info.game_key or "").strip().lower() == target:
+                skipped += 1
+                _set_editor_queue_status(self, path, f"已是{target_label}")
+                continue
+            result = convert_character_card_game(path, target)
+            done += 1
+            _set_editor_queue_status(self, path, "完成")
+            _refresh_editor_queue_type(self, path)
+            lines.append(f"- {Path(path).name}：完成，备份：{result.backup_path or '无'}")
+        except Exception as exc:
+            failed += 1
+            _set_editor_queue_status(self, path, "失败")
+            lines.append(f"- {Path(path).name}：失败：{exc}")
+    progress.setValue(len(paths))
+    progress.close()
+
+    current = _current_source_path(self)
+    if current and _editor_queue_key(current) in {_editor_queue_key(path) for path in paths} and Path(current).is_file():
+        try:
+            load_edit_card(self)
+        except Exception:
+            pass
+
+    summary = f"完成 {done} 张，跳过 {skipped} 张，失败 {failed} 张。"
+    lines.insert(1, summary)
+    _set_editor_report_text(self, "\n".join(lines))
+    if hasattr(self, "log"):
+        self.log(f"[角色卡编辑] 批量转{target_label}：{summary}")
+    QMessageBox.information(self, f"批量转{target_label}", summary)
 
 
 def _current_source_path(self) -> str:

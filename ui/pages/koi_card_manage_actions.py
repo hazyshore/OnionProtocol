@@ -38,6 +38,7 @@ from ui.pages.koi_card_manage_action_export_open import (
     open_manage_resource_browser,
     open_selected_card_folder,
     open_selected_card_in_editor,
+    send_selected_cards_to_editor_queue,
 )
 
 __all__ = [
@@ -70,4 +71,5 @@ __all__ = [
     "open_manage_resource_browser",
     "open_selected_card_folder",
     "open_selected_card_in_editor",
+    "send_selected_cards_to_editor_queue",
 ]

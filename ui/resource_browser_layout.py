@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QSplitter,
     QStyle,
@@ -155,6 +156,7 @@ class ResourceBrowserLayoutMixin:
         self.resource_btn_clear = self._make_action_toolbar_button("\u6e05\u7a7a\u9009\u62e9", self._clear_resource_selection)
         self.resource_btn_refresh = self._make_action_toolbar_button("\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939", self._refresh_current_folder)
         self.resource_btn_import = self._make_action_toolbar_button("\u5bfc\u5165\u5230\u6e38\u620f", self._run_import_selected_to_game)
+        self.resource_btn_editor_queue = self._make_action_toolbar_button("\u7f16\u8f91\u961f\u5217", self._run_send_selected_to_editor_queue)
         self.resource_btn_multi_select = self._make_action_toolbar_button("\u591a\u9009", self._toggle_multi_select_mode)
         self.resource_btn_multi_select.setCheckable(True)
         self.resource_btn_multi_select.setFixedWidth(86)
@@ -162,6 +164,7 @@ class ResourceBrowserLayoutMixin:
             self.resource_btn_clear,
             self.resource_btn_refresh,
             self.resource_btn_import,
+            self.resource_btn_editor_queue,
             self.resource_btn_multi_select,
         ):
             action_layout.addWidget(button)
@@ -315,10 +318,15 @@ class ResourceBrowserLayoutMixin:
 
         self.detail_single_actions = QWidget()
         self.detail_single_actions.setObjectName("ResourceBrowserSingleActions")
-        single_action_grid = QGridLayout(self.detail_single_actions)
-        single_action_grid.setContentsMargins(0, 0, 0, 0)
-        single_action_grid.setHorizontalSpacing(6)
-        single_action_grid.setVerticalSpacing(8)
+        self.detail_single_actions.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.detail_single_actions.setMinimumWidth(0)
+        single_action_layout = QGridLayout(self.detail_single_actions)
+        single_action_layout.setContentsMargins(0, 0, 0, 0)
+        single_action_layout.setHorizontalSpacing(5)
+        single_action_layout.setVerticalSpacing(8)
+        single_action_layout.setColumnStretch(0, 1)
+        single_action_layout.setColumnStretch(1, 1)
+        self.detail_single_action_grid = single_action_layout
         self.detail_btn_json = self._make_detail_action_button(
             "\u5bfc\u51fa JSON",
             lambda: self._run_owner_single_card_action("export_manage_batch_report", "json"),
@@ -335,21 +343,28 @@ class ResourceBrowserLayoutMixin:
             "\u89d2\u8272\u5361\u7f16\u8f91",
             lambda: self._run_owner_single_card_action("open_selected_card_in_editor"),
         )
-        single_action_grid.addWidget(self.detail_btn_json, 0, 0)
-        single_action_grid.addWidget(self.detail_btn_csv, 0, 1)
-        single_action_grid.addWidget(self.detail_btn_info, 1, 0)
-        single_action_grid.addWidget(self.detail_btn_edit, 1, 1)
-        single_action_grid.setColumnStretch(0, 1)
-        single_action_grid.setColumnStretch(1, 1)
+        single_action_layout.addWidget(self.detail_btn_json, 0, 0)
+        single_action_layout.addWidget(self.detail_btn_csv, 0, 1)
+        single_action_layout.addWidget(self.detail_btn_info, 1, 0)
+        single_action_layout.addWidget(self.detail_btn_edit, 1, 1)
         self.detail_single_actions.hide()
         detail_layout.addWidget(self.detail_single_actions)
         self.detail_selection_actions = QWidget()
         self.detail_selection_actions.setObjectName("ResourceBrowserSelectionActions")
-        selection_action_grid = QGridLayout(self.detail_selection_actions)
-        selection_action_grid.setContentsMargins(0, 0, 0, 0)
-        selection_action_grid.setHorizontalSpacing(6)
-        selection_action_grid.setVerticalSpacing(8)
-        self.detail_selection_action_grid = selection_action_grid
+        self.detail_selection_actions.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.detail_selection_actions.setMinimumWidth(0)
+        selection_action_layout = ResourceFlowLayout(
+            self.detail_selection_actions,
+            horizontal_spacing=5,
+            vertical_spacing=8,
+            preferred_item_width=84,
+            fill_rows=True,
+            max_columns=2,
+            expand_last_single=True,
+        )
+        selection_action_layout.setContentsMargins(0, 0, 0, 0)
+        self.detail_selection_action_layout = selection_action_layout
+        self.detail_selection_action_grid = selection_action_layout
         self.detail_btn_scene = self._make_detail_action_button(
             "\u53d1\u9001\u5230\u573a\u666f\u5361\u5de5\u5177",
             lambda: self._run_owner_single_card_action("send_selected_scene_to_scene_tool"),
@@ -358,17 +373,24 @@ class ResourceBrowserLayoutMixin:
             "\u53d1\u9001\u81f3\u5206\u4eab\u961f\u5217",
             self._run_send_selected_to_share_center,
         )
+        self.detail_btn_editor_queue = self._make_detail_action_button(
+            "\u53d1\u9001\u5230\u7f16\u8f91\u961f\u5217",
+            self._run_send_selected_to_editor_queue,
+        )
         self.detail_btn_mod_queue = self._make_detail_action_button(
             "\u53d1\u9001\u5230 Mod \u68c0\u67e5\u961f\u5217",
             self._run_send_selected_to_mod_check_queue,
         )
-        selection_action_grid.addWidget(self.detail_btn_scene, 0, 0)
-        selection_action_grid.addWidget(self.detail_btn_share, 0, 1)
-        selection_action_grid.addWidget(self.detail_btn_mod_queue, 1, 1)
-        selection_action_grid.setColumnStretch(0, 1)
-        selection_action_grid.setColumnStretch(1, 1)
+        for button in (
+            self.detail_btn_scene,
+            self.detail_btn_share,
+            self.detail_btn_editor_queue,
+            self.detail_btn_mod_queue,
+        ):
+            selection_action_layout.addWidget(button)
         self.detail_btn_scene.hide()
         self.detail_btn_share.hide()
+        self.detail_btn_editor_queue.hide()
         self.detail_btn_mod_queue.hide()
         self.detail_selection_actions.hide()
         detail_layout.addWidget(self.detail_selection_actions)
@@ -388,6 +410,7 @@ class ResourceBrowserLayoutMixin:
         button = QPushButton(text)
         button.setObjectName("ResourceBrowserDetailActionButton")
         button.setFixedHeight(30)
+        button.setMinimumWidth(84)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.clicked.connect(callback)
         return button
