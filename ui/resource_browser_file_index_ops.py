@@ -6,7 +6,7 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_loader.card_detector import detect_card
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_index_personality import apply_fast_character_personality
-from ui.resource_browser_loading import _resource_browser_entry_from_item
+from ui.resource_browser_index_sync import sync_resource_index_scope
 from ui.resource_browser_models import ResourceBrowserEntry
 
 
@@ -161,29 +161,6 @@ class ResourceBrowserFileIndexOpsMixin:
                 repaired += 1
         return repaired
 
-    def _indexed_paths_in_folder(self, folder: str | Path) -> dict[str, tuple[str, int, int]]:
-        if self._index_cache_conn is None:
-            return {}
-        folder_key = _path_key(Path(folder).resolve(strict=False))
-        if not folder_key:
-            return {}
-        try:
-            rows = self._index_cache_conn.execute(
-                """
-                SELECT path_key, path, file_size, mtime_ns
-                FROM resource_index_entries
-                WHERE folder_key=?
-                """,
-                (folder_key,),
-            ).fetchall()
-        except Exception:
-            return {}
-        return {
-            str(path_key or ""): (str(path or ""), int(file_size or 0), int(mtime_ns or 0))
-            for path_key, path, file_size, mtime_ns in rows
-            if str(path_key or "")
-        }
-
     def _mark_resource_index_roots_dirty(self, roots: set[str] | list[str] | tuple[str, ...], *, reason: str = "incremental") -> None:
         for root in roots:
             if not root:
@@ -199,67 +176,17 @@ class ResourceBrowserFileIndexOpsMixin:
         target = Path(folder)
         if not target.is_dir():
             return 0
-
-        folders = [target]
-        if recursive:
-            try:
-                folders.extend(
-                    path
-                    for path in target.rglob("*")
-                    if path.is_dir() and not any(part.lower() == rb_cache.LOCAL_RESOURCE_CACHE_DIR for part in path.parts)
-                )
-            except Exception:
-                pass
-        indexed: dict[str, tuple[str, int, int]] = {}
-        for folder_path in folders:
-            indexed.update(self._indexed_paths_in_folder(folder_path))
-        iterator = target.rglob("*.png") if recursive else target.glob("*.png")
-        disk_files = [
-            path
-            for path in iterator
-            if path.is_file() and not any(part.lower() == rb_cache.LOCAL_RESOURCE_CACHE_DIR for part in path.parts)
-        ]
-        disk_keys = {_path_key(path.resolve(strict=False)) for path in disk_files}
-        stale_paths = [
-            path
-            for key, (path, _size, _mtime) in indexed.items()
-            if key and key not in disk_keys
-        ]
-        changed = 0
-        if stale_paths:
-            try:
-                changed += rb_cache.delete_resource_index_paths(self._index_cache_conn, stale_paths)
-            except Exception:
-                pass
-
-        for path in disk_files:
-            key = _path_key(path.resolve(strict=False))
-            cached = indexed.get(key)
-            try:
-                stat = path.stat()
-                size = int(stat.st_size)
-                mtime_ns = int(stat.st_mtime_ns)
-            except Exception:
-                size = 0
-                mtime_ns = 0
-            if cached is not None and int(cached[1]) == size and int(cached[2]) == mtime_ns:
-                continue
-            if self._upsert_index_file(path):
-                changed += 1
-
-        touched_roots: set[str] = set()
-        for raw in [*stale_paths, *(str(path) for path in disk_files)]:
-            root, _recursive = self._root_for_path(raw)
-            if root:
-                touched_roots.add(root)
-        for root in touched_roots:
-            try:
-                rb_cache.refresh_resource_index_root_count(self._index_cache_conn, root=root)
-            except Exception:
-                pass
-        if changed > 0:
-            self._mark_resource_index_roots_dirty(touched_roots, reason="folder-diff")
-        return changed
+        root, _root_recursive = self._root_for_path(target)
+        try:
+            result = sync_resource_index_scope(
+                self._index_cache_conn,
+                root=root,
+                folder=target,
+                recursive=bool(recursive),
+            )
+            return int(result.changed or 0)
+        except Exception:
+            return 0
 
     def _refresh_index_view_after_diff(self, previous_filter: tuple[str, object] | None = None) -> None:
         try:

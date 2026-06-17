@@ -350,6 +350,7 @@ class ResourceBrowserCardFileOpsMixin:
         folder: str,
         *,
         recursive: bool,
+        root: str | Path | None = None,
         previous_filter: tuple[str, object] | None = None,
     ) -> None:
         if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
@@ -358,16 +359,27 @@ class ResourceBrowserCardFileOpsMixin:
             return
         thread = getattr(self, "_stale_index_repair_thread", None)
         if thread is not None and thread.isRunning():
-            self._log_cached_index_debug(f"stale cache repair skipped: worker already running, folder={folder}")
+            self._pending_cached_index_diff = {
+                "folder": str(folder),
+                "root": str(root or ""),
+                "recursive": bool(recursive),
+                "previous_filter": previous_filter,
+            }
+            self._log_cached_index_debug(
+                f"stale cache repair queued: worker already running, folder={folder} root={root or folder}"
+            )
             return
         target = Path(folder)
         if not target.is_dir():
             return
-        self._log_cached_index_debug(f"stale cache repair start: folder={folder} recursive={recursive}")
+        root_path = Path(root).resolve(strict=False) if root else target.resolve(strict=False)
+        self._log_cached_index_debug(
+            f"stale cache repair start: folder={folder} root={root_path} recursive={recursive}"
+        )
         self._show_stale_index_sync_status("\u6b63\u5728\u540c\u6b65\u7d22\u5f15", state="cache", priority=65, visible_ms=0)
 
         thread = QThread(self)
-        worker = StaleResourceIndexRepairWorker(folder=str(target), recursive=bool(recursive))
+        worker = StaleResourceIndexRepairWorker(folder=str(target), root=str(root_path), recursive=bool(recursive))
         worker.moveToThread(thread)
         bridge = _ResourceBrowserStaleIndexRepairUiBridge(self, thread)
         self._stale_index_repair_thread = thread
@@ -391,6 +403,18 @@ class ResourceBrowserCardFileOpsMixin:
                 self._stale_index_repair_filter = None
         except RuntimeError:
             return
+        pending = getattr(self, "_pending_cached_index_diff", None)
+        if isinstance(pending, dict) and qt_is_valid(self) and not getattr(self, "_resource_browser_closing", False):
+            self._pending_cached_index_diff = None
+            QTimer.singleShot(
+                0,
+                lambda request=dict(pending): self._repair_stale_cached_folder_index(
+                    str(request.get("folder") or ""),
+                    root=str(request.get("root") or "") or None,
+                    recursive=bool(request.get("recursive")),
+                    previous_filter=request.get("previous_filter"),
+                ),
+            )
         if getattr(self, "_stale_index_close_pending", False) and qt_is_valid(self):
             self._stale_index_close_pending = False
             QTimer.singleShot(0, self.close)
@@ -570,6 +594,7 @@ class ResourceBrowserCardFileOpsMixin:
         folder: str,
         *,
         recursive: bool,
+        root: str | Path | None = None,
         previous_filter: tuple[str, object] | None = None,
     ) -> None:
         if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
@@ -579,6 +604,7 @@ class ResourceBrowserCardFileOpsMixin:
 
         def start_repair(
             value: str = str(folder),
+            root_value: str = str(root or ""),
             rec: bool = bool(recursive),
             current_filter: tuple[str, object] | None = previous_filter,
             current_timer: QTimer = timer,
@@ -593,6 +619,7 @@ class ResourceBrowserCardFileOpsMixin:
                 return
             self._repair_stale_cached_folder_index(
                 value,
+                root=root_value or None,
                 recursive=rec,
                 previous_filter=current_filter,
             )
@@ -605,6 +632,7 @@ class ResourceBrowserCardFileOpsMixin:
         folder: str,
         *,
         recursive: bool,
+        root: str | Path | None = None,
         previous_filter: tuple[str, object] | None = None,
         reason: str = "",
     ) -> None:
@@ -612,10 +640,11 @@ class ResourceBrowserCardFileOpsMixin:
             return
         self._log_cached_index_debug(
             "cached index diff scheduled: "
-            f"folder={folder} recursive={recursive} reason={reason or 'verify'}"
+            f"folder={folder} root={root or folder} recursive={recursive} reason={reason or 'verify'}"
         )
         self._schedule_stale_cached_folder_index_repair(
             folder,
+            root=root,
             recursive=recursive,
             previous_filter=previous_filter,
         )

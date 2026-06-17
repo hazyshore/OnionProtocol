@@ -330,20 +330,22 @@ class ResourceBrowserScanStreamMixin:
                 current_filter = self._current_filter_data()
             except Exception:
                 current_filter = ("category", "all")
-            changed = 0
-            refresher = getattr(self, "_refresh_folder_index_from_disk", None)
-            if callable(refresher):
-                changed = int(refresher(current_folder, recursive=False) or 0)
+            root, _root_recursive = self._root_for_path(current_folder)
+            schedule_diff = getattr(self, "_schedule_cached_folder_index_diff", None)
+            if callable(schedule_diff):
+                schedule_diff(
+                    str(current_folder),
+                    root=root,
+                    recursive=False,
+                    previous_filter=current_filter,
+                    reason="manual-refresh" if not automatic else "auto-refresh",
+                )
             if automatic:
                 self._log_watcher_debug(
-                    f"自动刷新走当前文件夹增量：folder={current_folder} changed={changed} filter={current_filter}"
+                    f"自动刷新已排队后台增量：folder={current_folder} root={root} filter={current_filter}"
                 )
-            refresh_view = getattr(self, "_refresh_index_view_after_diff", None)
-            if callable(refresh_view):
-                refresh_view(current_filter)
             if not automatic:
-                text = "\u5df2\u540c\u6b65\u5f53\u524d\u6587\u4ef6\u5939" if changed else "\u5f53\u524d\u6587\u4ef6\u5939\u65e0\u53d8\u5316"
-                self._set_browser_title_status(text, "normal", source="browser", priority=45, min_visible_ms=1200)
+                self._set_browser_title_status("\u6b63\u5728\u540c\u6b65\u5f53\u524d\u6587\u4ef6\u5939", "cache", source="browser", priority=45, min_visible_ms=800)
             return
         scan_root = self._scan_root_for_folder(current_folder)
         if scan_root is None or not scan_root.is_dir():
@@ -505,35 +507,48 @@ class ResourceBrowserScanStreamMixin:
         )
         if getattr(self, "_index_mode", False) and dirty_paths:
             changed = 0
-            refresher = getattr(self, "_refresh_folder_index_from_disk", None)
-            if callable(refresher):
-                recursive_allowed = len(dirty_paths) <= 4
-                for folder in dirty_paths:
-                    if folder.is_dir():
-                        one_changed = int(refresher(folder, recursive=recursive_allowed) or 0)
+            existing_dirs = [folder for folder in dirty_paths if folder.is_dir()]
+            missing_paths = [folder for folder in dirty_paths if not folder.is_dir()]
+            for folder in missing_paths:
+                if getattr(self, "_index_cache_conn", None) is not None:
+                    try:
+                        one_changed = int(rb_cache.delete_resource_index_folder(self._index_cache_conn, folder) or 0)
                         changed += one_changed
-                        self._log_watcher_debug(
-                            f"增量 diff：folder={folder} recursive={recursive_allowed} changed={one_changed}"
-                        )
-                    elif getattr(self, "_index_cache_conn", None) is not None:
-                        try:
-                            one_changed = int(rb_cache.delete_resource_index_folder(self._index_cache_conn, folder) or 0)
-                            changed += one_changed
-                            root, _recursive = self._root_for_path(folder)
-                            if root:
-                                self._mark_resource_index_roots_dirty({root}, reason="folder-delete-watch")
-                            self._log_watcher_debug(f"增量删除目录索引：folder={folder} changed={one_changed}")
-                        except Exception:
-                            self._log_watcher_debug(f"增量删除目录索引异常：folder={folder}")
-                            pass
-            if changed > 0:
+                        root, _recursive = self._root_for_path(folder)
+                        if root:
+                            self._mark_resource_index_roots_dirty({root}, reason="folder-delete-watch")
+                        self._log_watcher_debug(f"增量删除目录索引：folder={folder} changed={one_changed}")
+                    except Exception:
+                        self._log_watcher_debug(f"增量删除目录索引异常：folder={folder}")
+                        pass
+            if existing_dirs:
+                recursive_allowed = len(existing_dirs) <= 4
+                target_folder = existing_dirs[0]
+                if len(existing_dirs) > 1:
+                    root_path = self._scan_root_for_folder(target_folder) or target_folder
+                    target_folder = root_path
+                    recursive_allowed = True
+                root, _root_recursive = self._root_for_path(target_folder)
+                schedule_diff = getattr(self, "_schedule_cached_folder_index_diff", None)
+                if callable(schedule_diff):
+                    schedule_diff(
+                        str(target_folder),
+                        root=root,
+                        recursive=recursive_allowed,
+                        previous_filter=None,
+                        reason="watcher",
+                    )
+                self._log_watcher_debug(
+                    f"增量 diff 已排队：folder={target_folder} root={root} recursive={recursive_allowed}"
+                )
+            if changed > 0 and not existing_dirs:
                 refresh_view = getattr(self, "_refresh_index_view_after_diff", None)
                 if callable(refresh_view):
                     refresh_view()
-                self._log_watcher_debug(f"增量完成并刷新视图：changed={changed}")
+                self._log_watcher_debug(f"增量删除完成并刷新视图：changed={changed}")
             else:
                 self._update_folder_watcher()
-                self._log_watcher_debug("增量完成：无变化，仅更新 watcher。")
+                self._log_watcher_debug("增量已交给后台 diff 或无变化，仅更新 watcher。")
             if pending:
                 self._folder_watch_timer.start(250)
                 self._log_watcher_debug(f"仍有 pending，继续排队：left={len(pending)}")

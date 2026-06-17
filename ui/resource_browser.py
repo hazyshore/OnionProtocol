@@ -151,6 +151,7 @@ class ResourceBrowserWindow(
         self._stale_index_repair_worker = None
         self._stale_index_repair_bridge = None
         self._stale_index_repair_filter = None
+        self._pending_cached_index_diff = None
         self._stale_index_close_pending = False
         self._resource_browser_closing = False
         self._stream_ui_update_timer = QTimer(self)
