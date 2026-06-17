@@ -13,10 +13,10 @@ from PySide6.QtWidgets import (
     QSpinBox, QApplication,
     QGraphicsDropShadowEffect,
 )
-from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPropertyAnimation, QEasingCurve, QEvent
+from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPropertyAnimation, QEasingCurve, QEvent, QRectF
 from PySide6.QtGui import (
     QIcon, QDesktopServices, QAction, QPixmap, QPainter, QColor, QPalette, QBrush, QCursor,
-    QTextCharFormat, QTextCursor,
+    QTextCharFormat, QTextCursor, QPainterPath, QPen,
 )
 
 from app.card_browser_title_toolbar import CARD_BROWSER_PAGE_INDEX, CardBrowserTitleToolbarController
@@ -71,6 +71,61 @@ try:
     from PySide6.QtSvg import QSvgRenderer
 except Exception:
     QSvgRenderer = None
+
+
+class WindowShellFrame(QFrame):
+    """Outer frameless-window surface with matched rounded clipping and border."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("WindowShell")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+        self._background = QColor("#1e1f29")
+        self._border = QColor("#2f3142")
+        self._corner_radius = 16.0
+        self._border_width = 1.0
+
+    def set_chrome_colors(self, background: str, border: str) -> None:
+        bg = QColor(background)
+        bd = QColor(border)
+        if bg.isValid():
+            self._background = bg
+        if bd.isValid():
+            self._border = bd
+        self.update()
+
+    def set_chrome_shape(self, radius: float, border_width: float = 1.0) -> None:
+        self._corner_radius = max(0.0, float(radius))
+        self._border_width = max(0.0, float(border_width))
+        self.update()
+
+    def chrome_content_margin(self) -> int:
+        return int(round(self._border_width))
+
+    def chrome_content_radius(self) -> float:
+        return max(0.0, self._corner_radius - self._border_width)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        rect = self.rect()
+        if rect.width() <= 0 or rect.height() <= 0:
+            return
+
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            radius = min(self._corner_radius, rect.width() / 2, rect.height() / 2)
+            inset = self._border_width / 2.0
+            draw_rect = QRectF(rect).adjusted(inset, inset, -inset, -inset)
+            path = QPainterPath()
+            path.addRoundedRect(draw_rect, radius, radius)
+            painter.fillPath(path, self._background)
+            if self._border_width > 0:
+                painter.setPen(QPen(self._border, self._border_width))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+        finally:
+            painter.end()
 
 try:
     from tkinterdnd2 import TkinterDnD, DND_FILES
@@ -171,7 +226,7 @@ class AutoUnpackerApp(QMainWindow):
         self.theme_ref = self.load_startup_theme_ref()
         self.current_theme = load_theme(self.theme_ref, self.app_dir)
         self.current_theme = self._register_theme_fonts(self.current_theme)
-        self.theme_ref = self.current_theme.ref if self.current_theme.path else DEFAULT_THEME_ID
+        self.theme_ref = self.current_theme.ref or DEFAULT_THEME_ID
         self.user_mode = self.load_startup_user_mode()
         self._hide_model_preview_page = should_hide_model_preview_page(self.user_mode)
         self.koi_paths = self.load_startup_koi_paths()
@@ -230,6 +285,61 @@ class AutoUnpackerApp(QMainWindow):
                 background: {theme_color(theme, "tab_pane_bg")};
                 top: -1px;
             }}
+            QTabWidget#KoiEditorTabs::pane,
+            QTabWidget#KoiShareTabs::pane,
+            QTabWidget#KoiManageTabs::pane {{
+                border: none;
+                border-radius: 0px;
+                background: transparent;
+                top: {sp(4)}px;
+            }}
+            QTabWidget#KoiEditorTabs,
+            QTabWidget#KoiShareTabs,
+            QTabWidget#KoiManageTabs,
+            QTabWidget#KoiEditorTabs > QWidget,
+            QTabWidget#KoiShareTabs > QWidget,
+            QTabWidget#KoiManageTabs > QWidget,
+            QTabWidget#KoiEditorTabs QWidget#qt_tabwidget_stackedwidget,
+            QTabWidget#KoiShareTabs QWidget#qt_tabwidget_stackedwidget,
+            QTabWidget#KoiManageTabs QWidget#qt_tabwidget_stackedwidget,
+            QTabWidget#KoiEditorTabs QStackedWidget,
+            QTabWidget#KoiShareTabs QStackedWidget,
+            QTabWidget#KoiManageTabs QStackedWidget {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+            }}
+            QTabWidget#KoiEditorTabs QTabBar,
+            QTabWidget#KoiShareTabs QTabBar,
+            QTabWidget#KoiManageTabs QTabBar {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+            }}
+            QTabWidget#KoiEditorTabs QTabBar::tab,
+            QTabWidget#KoiShareTabs QTabBar::tab,
+            QTabWidget#KoiManageTabs QTabBar::tab {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+                border-bottom: {sp(2)}px solid transparent;
+                border-radius: 0px;
+                color: {theme_color(theme, "text_muted")};
+            }}
+            QTabWidget#KoiEditorTabs QTabBar::tab:hover,
+            QTabWidget#KoiShareTabs QTabBar::tab:hover {{
+                background: transparent;
+                background-color: transparent;
+                border-bottom-color: {theme_color(theme, "panel_border_hover")};
+                color: {theme_color(theme, "text_value")};
+            }}
+            QTabWidget#KoiEditorTabs QTabBar::tab:selected,
+            QTabWidget#KoiShareTabs QTabBar::tab:selected {{
+                background: transparent;
+                background-color: transparent;
+                border-bottom-color: {theme_color(theme, "accent")};
+                color: {theme_color(theme, "accent")};
+            }}
             QTabBar {{
                 background: transparent;
             }}
@@ -267,6 +377,62 @@ class AutoUnpackerApp(QMainWindow):
                 margin: 0px;
                 padding: 0px;
                 background: transparent;
+            }}
+            QTabWidget#KoiEditorTabs::pane,
+            QTabWidget#KoiShareTabs::pane,
+            QTabWidget#KoiManageTabs::pane {{
+                border: none;
+                border-radius: 0px;
+                background: transparent;
+                background-color: transparent;
+                top: {sp(4)}px;
+            }}
+            QTabWidget#KoiEditorTabs,
+            QTabWidget#KoiShareTabs,
+            QTabWidget#KoiManageTabs,
+            QTabWidget#KoiEditorTabs > QWidget,
+            QTabWidget#KoiShareTabs > QWidget,
+            QTabWidget#KoiManageTabs > QWidget,
+            QTabWidget#KoiEditorTabs QWidget#qt_tabwidget_stackedwidget,
+            QTabWidget#KoiShareTabs QWidget#qt_tabwidget_stackedwidget,
+            QTabWidget#KoiManageTabs QWidget#qt_tabwidget_stackedwidget,
+            QTabWidget#KoiEditorTabs QStackedWidget,
+            QTabWidget#KoiShareTabs QStackedWidget,
+            QTabWidget#KoiManageTabs QStackedWidget {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+            }}
+            QTabWidget#KoiEditorTabs QTabBar,
+            QTabWidget#KoiShareTabs QTabBar,
+            QTabWidget#KoiManageTabs QTabBar {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+            }}
+            QTabWidget#KoiEditorTabs QTabBar::tab,
+            QTabWidget#KoiShareTabs QTabBar::tab,
+            QTabWidget#KoiManageTabs QTabBar::tab {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+                border-bottom: {sp(2)}px solid transparent;
+                border-radius: 0px;
+                color: {theme_color(theme, "text_muted")};
+            }}
+            QTabWidget#KoiEditorTabs QTabBar::tab:hover,
+            QTabWidget#KoiShareTabs QTabBar::tab:hover {{
+                background: transparent;
+                background-color: transparent;
+                border-bottom-color: {theme_color(theme, "panel_border_hover")};
+                color: {theme_color(theme, "text_value")};
+            }}
+            QTabWidget#KoiEditorTabs QTabBar::tab:selected,
+            QTabWidget#KoiShareTabs QTabBar::tab:selected {{
+                background: transparent;
+                background-color: transparent;
+                border-bottom-color: {theme_color(theme, "accent")};
+                color: {theme_color(theme, "accent")};
             }}
         """
         self.tabs.setStyleSheet(tab_style)
@@ -429,6 +595,7 @@ class AutoUnpackerApp(QMainWindow):
 
         self._scale_layout(getattr(self, "shell_layout", None), (0, 0, 0, 0), 0)
         self._scale_layout(getattr(self, "body_layout", None), (0, 0, 0, 0), 0)
+        self.sync_window_shell_chrome()
         self._scale_layout(getattr(self, "sidebar_layout", None), (9, 14, 9, 14), 8)
         self._scale_layout(getattr(self, "right_layout", None), (18, 16, 18, 16), 12)
         self._scale_layout(getattr(self, "page_header_layout", None), (4, 0, 4, 0), 12)
@@ -532,6 +699,7 @@ class AutoUnpackerApp(QMainWindow):
             if layout is not None:
                 layout.activate()
         self.refresh_queue_placeholder_layouts()
+        self.sync_window_shell_chrome()
         self.sync_wallpaper_layer_geometry()
         for widget_name in ("window_shell", "app_body", "right_panel", "sidebar"):
             widget = getattr(self, widget_name, None)
@@ -574,6 +742,7 @@ class AutoUnpackerApp(QMainWindow):
         margin = self._maximized_window_margin if is_maximized else self._normal_window_margin
         if hasattr(self, "root_layout"):
             self.root_layout.setContentsMargins(margin, margin, margin, margin)
+        self.sync_window_shell_chrome()
         for widget_name in ("window_shell", "top_bar", "app_body", "sidebar", "right_panel"):
             self._set_polished_property(getattr(self, widget_name, None), "isMaximized", is_maximized)
         if hasattr(self, "top_bar"):
@@ -1183,8 +1352,7 @@ class AutoUnpackerApp(QMainWindow):
         self.root_layout.setSpacing(0)
         root_layout = self.root_layout
 
-        self.window_shell = QFrame()
-        self.window_shell.setObjectName("WindowShell")
+        self.window_shell = WindowShellFrame()
         root_layout.addWidget(self.window_shell, 1)
 
         # 壁纸层：WindowShell 最底层子 widget，不入布局，靠 Resize 同步几何并 lower() 沉底。
@@ -1993,6 +2161,16 @@ class AutoUnpackerApp(QMainWindow):
             self.current_theme = load_theme(DEFAULT_THEME_ID, self.app_dir)
             self.theme_ref = self.current_theme.ref
         self.setStyleSheet(get_stylesheet(self.current_theme, getattr(self, "_ui_scale", 1.0)))
+        self.sync_window_shell_chrome()
+        title_bar = getattr(self, "top_bar", None)
+        logo_frame = getattr(title_bar, "logo_frame", None)
+        if logo_frame is not None:
+            palette = logo_frame.palette()
+            palette.setColor(QPalette.ColorRole.Window, QColor(theme_color(self.current_theme, "titlebar_logo_bg")))
+            palette.setColor(QPalette.ColorRole.WindowText, QColor(theme_color(self.current_theme, "titlebar_logo_border")))
+            logo_frame.setPalette(palette)
+            logo_frame.setProperty("themeBorderColor", theme_color(self.current_theme, "titlebar_logo_border"))
+            logo_frame.update()
         self.apply_theme_font_family()
         self.apply_wallpaper_theme()
         self.apply_card_panel_shape_theme()
@@ -2026,11 +2204,32 @@ class AutoUnpackerApp(QMainWindow):
         shell = getattr(self, "window_shell", None)
         if layer is None or shell is None:
             return
-        layer.setGeometry(shell.rect())
-        radius = 0.0 if self.isMaximized() else 16.0 * float(getattr(self, "_ui_scale", 1.0) or 1.0)
+        margin = shell.chrome_content_margin() if hasattr(shell, "chrome_content_margin") else 0
+        layer.setGeometry(shell.rect().adjusted(margin, margin, -margin, -margin))
+        radius = shell.chrome_content_radius() if hasattr(shell, "chrome_content_radius") else (
+            0.0 if self.isMaximized() else 16.0 * float(getattr(self, "_ui_scale", 1.0) or 1.0)
+        )
         if hasattr(layer, "set_corner_radius"):
             layer.set_corner_radius(radius)
         layer.lower()
+
+    def sync_window_shell_chrome(self):
+        shell = getattr(self, "window_shell", None)
+        if shell is None or not hasattr(shell, "set_chrome_shape"):
+            return
+        scale = float(getattr(self, "_ui_scale", 1.0) or 1.0)
+        radius = 0.0 if self.isMaximized() else 16.0 * scale
+        border_width = 0.0 if self.isMaximized() else max(1.0, round(scale))
+        theme = getattr(self, "current_theme", None)
+        shell.set_chrome_shape(radius, border_width)
+        shell.set_chrome_colors(
+            theme_color(theme, "app_bg"),
+            theme_color(theme, "window_border"),
+        )
+        layout = getattr(self, "shell_layout", None)
+        if layout is not None:
+            margin = int(round(border_width))
+            layout.setContentsMargins(margin, margin, margin, margin)
 
     def apply_theme_font_family(self):
         """把主题字体 family 应用到现有控件；只换字体族，不改变字号和字重。"""
@@ -2083,7 +2282,7 @@ class AutoUnpackerApp(QMainWindow):
         loaded = load_theme(theme_ref, self.app_dir)
         loaded = self._register_theme_fonts(loaded)
         self.current_theme = loaded
-        self.theme_ref = loaded.ref if loaded.path else DEFAULT_THEME_ID
+        self.theme_ref = loaded.ref or DEFAULT_THEME_ID
         self.apply_dark_theme()
         self.apply_value_text_colors()
         if loaded.errors and hasattr(self, "log"):

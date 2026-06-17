@@ -18,6 +18,8 @@ from core.koi_tools import (
 from core.koi_loader.cloud_mirror import get_cloud_member_status, normalize_cloud_config
 from ui.themes import (
     DEFAULT_THEME_ID,
+    LEGACY_DEFAULT_THEME_ID,
+    SOLID_DARK_PURPLE_THEME_ID,
     ThemeOption,
     ensure_user_theme_dir,
     list_theme_options,
@@ -522,7 +524,7 @@ def _refresh_theme_status(self):
         return
     theme = getattr(self, "current_theme", None)
     if theme is None:
-        label.setText("当前：默认深色")
+        label.setText("当前：Mahiro - 默认主题")
         return
     parts = [f"当前：{theme.name}"]
     if getattr(theme, "description", ""):
@@ -544,6 +546,8 @@ def _theme_option_label(option: ThemeOption) -> str:
 def _same_theme_ref(first: str, second: str) -> bool:
     first = str(first or DEFAULT_THEME_ID)
     second = str(second or DEFAULT_THEME_ID)
+    first = _canonical_theme_ref(first)
+    second = _canonical_theme_ref(second)
     if first == second:
         return True
     try:
@@ -554,6 +558,21 @@ def _same_theme_ref(first: str, second: str) -> bool:
     except Exception:
         pass
     return first.lower() == second.lower()
+
+
+def _canonical_theme_ref(ref: str) -> str:
+    text = str(ref or DEFAULT_THEME_ID).strip()
+    if text == LEGACY_DEFAULT_THEME_ID:
+        return SOLID_DARK_PURPLE_THEME_ID
+    try:
+        name = Path(text).name
+        if name == "mahiro_rust_pastel.json":
+            return DEFAULT_THEME_ID
+        if name == "default_dark.json":
+            return SOLID_DARK_PURPLE_THEME_ID
+    except Exception:
+        pass
+    return text
 
 
 def choose_game_root(self, game_key: str):

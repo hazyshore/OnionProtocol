@@ -9,6 +9,7 @@ from ui.themes import (
     DEFAULT_THEME_COLORS,
     DEFAULT_THEME_FONTS,
     DEFAULT_THEME_ID,
+    SOLID_DARK_PURPLE_THEME_ID,
     list_theme_options,
     load_theme,
     theme_effect_color,
@@ -26,6 +27,30 @@ class ThemeLoaderTests(unittest.TestCase):
             theme = load_theme(str(Path(tmp) / "missing.json"), tmp)
         self.assertEqual(theme.ref, DEFAULT_THEME_ID)
         self.assertTrue(theme.errors)
+        self.assertEqual(theme.theme_id, "mahiro_rust_pastel")
+        self.assertEqual(theme.colors["panel_bg"], "#ffffff")
+
+    def test_default_builtin_theme_is_mahiro(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(DEFAULT_THEME_ID, root)
+        self.assertEqual(theme.ref, DEFAULT_THEME_ID)
+        self.assertEqual(theme.theme_id, "mahiro_rust_pastel")
+        self.assertEqual(theme.name, "Mahiro - 默认主题")
+        self.assertEqual(theme.description, "")
+        self.assertFalse(theme.errors)
+        self.assertEqual(theme.colors["app_bg"], "#fffafd")
+        self.assertEqual(theme.colors["titlebar_logo_border"], "#f48cac")
+
+        options = list_theme_options(root)
+        default_option = next(option for option in options if option.ref == DEFAULT_THEME_ID)
+        self.assertEqual(default_option.description, "")
+
+    def test_solid_dark_purple_builtin_keeps_legacy_default_palette(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(SOLID_DARK_PURPLE_THEME_ID, root)
+        self.assertEqual(theme.ref, SOLID_DARK_PURPLE_THEME_ID)
+        self.assertEqual(theme.theme_id, "solid_dark_purple")
+        self.assertEqual(theme.name, "纯色系列 / 暗紫")
         self.assertEqual(theme.colors["panel_bg"], DEFAULT_THEME_COLORS["panel_bg"])
 
     def test_custom_theme_overrides_known_color_tokens(self):
@@ -721,7 +746,7 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertEqual(theme_effect_color(theme, "card_title_glow"), "#000000")
 
     def test_bundled_dark_theme_keeps_default_checkbox_indicator(self):
-        theme = load_theme(DEFAULT_THEME_ID, Path(__file__).resolve().parents[1])
+        theme = load_theme(SOLID_DARK_PURPLE_THEME_ID, Path(__file__).resolve().parents[1])
         stylesheet = get_stylesheet(theme, 1.0)
         self.assertNotIn("cyberpunk-checkbox.svg", stylesheet)
         self.assertNotIn("QStackedWidget#ContentStack QPushButton", stylesheet)
@@ -809,6 +834,7 @@ class ThemePackageTests(unittest.TestCase):
         theme = load_theme(root / "themes" / "default_dark.json", root)
         self.assertIsNone(theme.background)
         self.assertEqual(theme.font_files, ())
+        self.assertEqual(theme.ref, SOLID_DARK_PURPLE_THEME_ID)
         # colors 保持纯 hex（未被透明转换污染）。
         self.assertTrue(theme.colors["panel_bg"].startswith("#"))
         self.assertNotIn("rgba", theme.colors["panel_bg"])

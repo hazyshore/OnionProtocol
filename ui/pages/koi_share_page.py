@@ -33,6 +33,7 @@ from PySide6.QtCore import QUrl
 from core.koi_tools import detect_card
 from core.koi_loader.g_pack_baseline import is_builtin_guid_baseline_path
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
+from ui.tab_utils import make_tool_tabs_transparent
 from ui.pages.koi_share_options import (
     _checkbox_checked,
     _detect_card_info,
@@ -743,9 +744,7 @@ def setup_koi_share_page(window):
 
     self.koi_share_tabs = QTabWidget()
     self.koi_share_tabs.setObjectName("KoiShareTabs")
-    self.koi_share_tabs.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-    self.koi_share_tabs.setDocumentMode(True)
-    self.koi_share_tabs.tabBar().setExpanding(False)
+    make_tool_tabs_transparent(self.koi_share_tabs)
     package_tab = QWidget()
     import_tab = QWidget()
     organize_tab = QWidget()

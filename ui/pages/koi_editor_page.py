@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.tab_utils import make_tool_tabs_transparent
+
 
 _COMPACT_FIELD_HEIGHT = 26
 _COMPACT_ROW_HEIGHT = 26
@@ -1165,7 +1167,7 @@ def setup_koi_editor_page(window):
 
     profile_tabs = QTabWidget()
     profile_tabs.setObjectName("KoiEditorTabs")
-    profile_tabs.setDocumentMode(True)
+    make_tool_tabs_transparent(profile_tabs)
     profile_tabs.setFixedHeight(296)
     profile_tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
@@ -1330,7 +1332,7 @@ def setup_koi_editor_page(window):
     report_layout.addLayout(report_header)
     self.koi_editor_tabs = QTabWidget()
     self.koi_editor_tabs.setObjectName("KoiEditorTabs")
-    self.koi_editor_tabs.setDocumentMode(True)
+    make_tool_tabs_transparent(self.koi_editor_tabs)
     self.koi_editor_tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.koi_editor_report = QTextEdit()
     self.koi_editor_report.setReadOnly(True)

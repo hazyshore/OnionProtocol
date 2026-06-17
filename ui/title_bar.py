@@ -4,8 +4,41 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLayout
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize
-from PySide6.QtGui import QPixmap, QIcon, QFont
+from PySide6.QtGui import QPixmap, QIcon, QFont, QColor, QPainter, QPen
 from app.icon_resources import icon_dir_available, icon_exists, icon_file_path
+
+
+class TitleLogoFrame(QFrame):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("TitleLogoFrame")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        palette = self.palette()
+        palette.setColor(self.backgroundRole(), QColor("#343241"))
+        palette.setColor(self.foregroundRole(), QColor("#4a4264"))
+        self.setPalette(palette)
+
+    def paintEvent(self, event):
+        background = self.palette().color(self.backgroundRole())
+        border = QColor(str(self.property("themeBorderColor") or ""))
+        if not border.isValid():
+            border = self.palette().color(self.foregroundRole())
+        if not background.isValid():
+            background = QColor("#343241")
+        if not border.isValid():
+            border = QColor("#4a4264")
+
+        inset = 1.0
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(QPen(border, 2.0))
+            painter.setBrush(background)
+            painter.drawEllipse(rect)
+        finally:
+            painter.end()
+
 
 class DraculaTitleBar(QFrame):
     """PyDracula 风格伪标题栏。
@@ -46,8 +79,7 @@ class DraculaTitleBar(QFrame):
         brand_layout.setContentsMargins(4, 0, 0, 0)
         brand_layout.setSpacing(0)
 
-        self.logo_frame = QFrame(self.brand_box)
-        self.logo_frame.setObjectName("TitleLogoFrame")
+        self.logo_frame = TitleLogoFrame(self.brand_box)
         self.logo_frame.setFixedSize(44, 44)
         logo_layout = QVBoxLayout(self.logo_frame)
         logo_layout.setContentsMargins(5, 5, 5, 5)
@@ -151,6 +183,9 @@ class DraculaTitleBar(QFrame):
     def _scaled(self, value):
         return max(1, int(round(value * getattr(self, "_ui_scale", 1.0))))
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
     def apply_scale(self, scale=1.0):
         """Apply proportional UI scaling to fixed title-bar geometry."""
         try:
@@ -166,6 +201,8 @@ class DraculaTitleBar(QFrame):
         self.brand_box.setMinimumWidth(self._brand_expanded_width if self._title_expanded else self._brand_collapsed_width)
         self.brand_box.setMaximumWidth(self._brand_expanded_width if self._title_expanded else self._brand_collapsed_width)
         self.logo_frame.setFixedSize(self._scaled(44), self._scaled(44))
+        self.logo_frame.style().unpolish(self.logo_frame)
+        self.logo_frame.style().polish(self.logo_frame)
         if getattr(self, "_icon_path", "") and icon_exists(self._icon_path):
             self.icon_label.setPixmap(QPixmap(self._icon_path).scaled(self._scaled(28), self._scaled(28), Qt.KeepAspectRatio, Qt.SmoothTransformation))
         self._lock_brand_text_position()

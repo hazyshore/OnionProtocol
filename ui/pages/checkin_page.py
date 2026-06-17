@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import forum_checkin
+from ui.tab_utils import make_tool_tabs_transparent
 
 
 ZOD_MOOD_OPTIONS = (
@@ -194,6 +195,7 @@ def setup_checkin_page(window):
     group_config.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.checkin_tabs = QTabWidget()
     self.checkin_tabs.setObjectName("KoiShareTabs")
+    make_tool_tabs_transparent(self.checkin_tabs)
     self.checkin_tabs.addTab(_scroll_page(_build_zod_config_page(self)), "ZODGame")
     self.checkin_tabs.addTab(_scroll_page(_build_mguawu_config_page(self)), "麻瓜屋")
     config_layout.addWidget(self.checkin_tabs, 1)

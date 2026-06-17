@@ -399,9 +399,9 @@ def _base_dark_stylesheet():
                 font-size: 11px;
             }
             QFrame#WindowShell {
-                background-color: #1e1f29;
-                border: 1px solid #2f3142;
-                border-radius: 16px;
+                background: transparent;
+                border: none;
+                border-radius: 0px;
             }
             QFrame#WindowShell[isMaximized="true"] {
                 border: none;
@@ -518,9 +518,8 @@ def _base_dark_stylesheet():
                 border-top-left-radius: 0px;
             }
             QFrame#TitleLogoFrame {
-                background-color: #343241;
-                border: 2px solid #4a4264;
-                border-radius: 22px;
+                background-color: transparent;
+                border: none;
             }
             QLabel#TitleIcon {
                 background: transparent;
@@ -1812,42 +1811,43 @@ def _base_dark_stylesheet():
                 background-color: #6272a4;
             }
             QTabWidget#KoiEditorTabs::pane {
-                background-color: #1f2029;
-                border: 1px solid #343746;
-                border-radius: 8px;
-                top: -1px;
+                background: transparent;
+                border: none;
+                border-radius: 0px;
+                top: 4px;
             }
             QTabWidget#KoiEditorTabs::tab-bar {
                 alignment: left;
-                background-color: #282a36;
+                background: transparent;
             }
             QTabWidget#KoiEditorTabs QTabBar {
-                background-color: #282a36;
-                border: 1px solid #343746;
-                border-bottom: none;
+                background: transparent;
+                border: none;
             }
             QTabWidget#KoiEditorTabs QTabBar::tab {
-                background-color: #282a36;
-                color: #B4D2FF;
-                border: 1px solid #343746;
-                border-bottom: none;
+                background: transparent;
+                color: #9aa4b2;
+                border: none;
+                border-bottom: 2px solid transparent;
+                border-radius: 0px;
                 padding: 5px 18px;
                 min-height: 22px;
                 font-size: 11px;
             }
             QTabWidget#KoiEditorTabs QTabBar::tab:selected {
-                background-color: #1f2029;
+                background: transparent;
                 color: #f8f8f2;
-                border-color: #bd93f9;
+                border-bottom-color: #ff79c6;
             }
             QTabWidget#KoiEditorTabs QTabBar::tab:hover {
-                background-color: #343746;
-                color: #ffffff;
+                background: transparent;
+                color: #d7e1f2;
+                border-bottom-color: #44475a;
             }
             QTabWidget#KoiEditorTabs QTabBar QToolButton {
-                background-color: #282a36;
+                background: transparent;
                 color: #B4D2FF;
-                border: 1px solid #343746;
+                border: none;
             }
             QTableWidget#KoiEditorQueueTable {
                 background-color: #1f2029;
@@ -1884,6 +1884,7 @@ def _base_dark_stylesheet():
             QTableWidget#KoiCardTable,
             QTableWidget {
                 background-color: #1f2029;
+                background-clip: border;
                 alternate-background-color: #232531;
                 color: #B4D2FF;
                 border: 1px solid #343746;
@@ -1892,6 +1893,12 @@ def _base_dark_stylesheet():
                 selection-background-color: #343746;
                 selection-color: #ffffff;
                 font-size: 10px;
+            }
+            QTableWidget::viewport,
+            QTableView::viewport,
+            QTreeWidget::viewport {
+                background-color: #1f2029;
+                border-radius: 8px;
             }
             QTableWidget::item {
                 padding: 4px 6px;
@@ -1910,6 +1917,16 @@ def _base_dark_stylesheet():
                 padding: 5px 7px;
                 font-size: 10px;
                 font-weight: 800;
+            }
+            QHeaderView {
+                background: transparent;
+            }
+            QHeaderView::section:first,
+            QTableCornerButton::section {
+                border-top-left-radius: 8px;
+            }
+            QHeaderView::section:last {
+                border-top-right-radius: 8px;
             }
             QTableCornerButton::section {
                 background-color: #282a36;
@@ -2078,10 +2095,10 @@ def _base_dark_stylesheet():
 
 
             QTabWidget#KoiManageTabs::pane {
-                border: 1px solid #2f3548;
-                border-radius: 14px;
-                background: #151823;
-                top: -1px;
+                border: none;
+                border-radius: 0px;
+                background: transparent;
+                top: 4px;
             }
             QTabWidget#KoiManageTabs,
             QTabWidget#KoiManageTabs > QWidget,
@@ -2545,8 +2562,9 @@ def _scale_dark_stylesheet(stylesheet: str, ui_scale: float = 1.0, text_factor: 
 def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None) -> str:
     return f"""
             QFrame#WindowShell {{
-                background-color: {theme_color(theme, "app_bg")};
-                border-color: {theme_color(theme, "window_border")};
+                background: transparent;
+                border: none;
+                border-radius: 0px;
             }}
             QFrame#AppBody {{
                 background-color: {theme_color(theme, "body_bg")};
@@ -2575,8 +2593,8 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 border-bottom-color: {theme_color(theme, "titlebar_border")};
             }}
             QFrame#TitleLogoFrame {{
-                background-color: {theme_color(theme, "titlebar_logo_bg")};
-                border-color: {theme_color(theme, "titlebar_logo_border")};
+                background-color: transparent;
+                border: none;
             }}
             QLabel#TitleIcon,
             QLabel#BrandSubtitleLabel {{
@@ -2591,6 +2609,67 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             }}
             QLabel#TitlePageTitleLabel {{
                 color: {theme_color(theme, "page_title_text")};
+            }}
+            QTabWidget#KoiEditorTabs,
+            QTabWidget#KoiShareTabs,
+            QTabWidget#KoiManageTabs,
+            QTabWidget#KoiEditorTabs > QWidget,
+            QTabWidget#KoiShareTabs > QWidget,
+            QTabWidget#KoiManageTabs > QWidget,
+            QTabWidget#KoiEditorTabs QWidget#qt_tabwidget_stackedwidget,
+            QTabWidget#KoiShareTabs QWidget#qt_tabwidget_stackedwidget,
+            QTabWidget#KoiManageTabs QWidget#qt_tabwidget_stackedwidget,
+            QTabWidget#KoiEditorTabs QStackedWidget,
+            QTabWidget#KoiShareTabs QStackedWidget,
+            QTabWidget#KoiManageTabs QStackedWidget,
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs,
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs > QWidget,
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QWidget#qt_tabwidget_stackedwidget,
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QStackedWidget {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+            }}
+            QTabWidget#KoiEditorTabs::pane,
+            QTabWidget#KoiShareTabs::pane,
+            QTabWidget#KoiManageTabs::pane,
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs::pane {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+                border-radius: 0px;
+            }}
+            QTabWidget#KoiEditorTabs QTabBar,
+            QTabWidget#KoiShareTabs QTabBar,
+            QTabWidget#KoiManageTabs QTabBar,
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+            }}
+            QTabWidget#KoiEditorTabs QTabBar::tab,
+            QTabWidget#KoiShareTabs QTabBar::tab,
+            QTabWidget#KoiManageTabs QTabBar::tab,
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar::tab {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+                border-bottom: 2px solid transparent;
+                border-radius: 0px;
+            }}
+            QTabWidget#KoiEditorTabs QTabBar::tab:hover,
+            QTabWidget#KoiShareTabs QTabBar::tab:hover,
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar::tab:hover {{
+                background: transparent;
+                background-color: transparent;
+                border-bottom-color: {theme_color(theme, "panel_border_hover")};
+            }}
+            QTabWidget#KoiEditorTabs QTabBar::tab:selected,
+            QTabWidget#KoiShareTabs QTabBar::tab:selected,
+            QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar::tab:selected {{
+                background: transparent;
+                background-color: transparent;
+                border-bottom-color: {theme_color(theme, "accent")};
             }}
             QLabel#TitlePageSubtitleLabel {{
                 color: {theme_color(theme, "titlebar_muted")};
@@ -3325,14 +3404,23 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 border-top-color: {theme_color(theme, "accent")};
             }}
             QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar::tab {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+                border-bottom: 2px solid transparent;
+                border-radius: 0px;
                 color: {theme_color(theme, "text_muted")};
                 border-bottom-color: transparent;
             }}
             QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar::tab:hover {{
+                background: transparent;
+                background-color: transparent;
                 color: {theme_color(theme, "text_value")};
                 border-bottom-color: {theme_color(theme, "panel_border_hover")};
             }}
             QWidget#KoiEditorPage QTabWidget#KoiEditorTabs QTabBar::tab:selected {{
+                background: transparent;
+                background-color: transparent;
                 color: {theme_color(theme, "accent")};
                 border-bottom-color: {theme_color(theme, "accent")};
             }}
@@ -3466,6 +3554,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QWidget#KoiZipmodPage QTableWidget,
             QTreeWidget#KoiReconcileDiffTree {{
                 background-color: {theme_color(theme, "table_bg")};
+                background-clip: border;
                 alternate-background-color: {theme_color(theme, "table_bg_alt")};
                 color: {theme_color(theme, "table_text")};
                 border: 1px solid {theme_color(theme, "table_border")};
@@ -3473,6 +3562,13 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 gridline-color: {theme_color(theme, "table_grid")};
                 selection-background-color: {theme_color(theme, "table_selection_bg")};
                 selection-color: {theme_color(theme, "table_selection_text")};
+            }}
+            QTableWidget::viewport,
+            QTableView::viewport,
+            QTreeWidget::viewport,
+            QTreeWidget#KoiReconcileDiffTree::viewport {{
+                background-color: {theme_color(theme, "table_bg")};
+                border-radius: {theme_shape(theme, "radius_md")}px;
             }}
             QTableWidget::item,
             QTableView::item,
@@ -3497,6 +3593,22 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 border: none;
                 border-right: 1px solid {theme_color(theme, "table_header_border")};
                 border-bottom: 1px solid {theme_color(theme, "table_header_border")};
+            }}
+            QHeaderView,
+            QWidget#KoiZipmodPage QHeaderView,
+            QTreeWidget#KoiReconcileDiffTree QHeaderView {{
+                background: transparent;
+            }}
+            QHeaderView::section:first,
+            QWidget#KoiZipmodPage QHeaderView::section:first,
+            QTreeWidget#KoiReconcileDiffTree QHeaderView::section:first,
+            QTableCornerButton::section {{
+                border-top-left-radius: {theme_shape(theme, "radius_md")}px;
+            }}
+            QHeaderView::section:last,
+            QWidget#KoiZipmodPage QHeaderView::section:last,
+            QTreeWidget#KoiReconcileDiffTree QHeaderView::section:last {{
+                border-top-right-radius: {theme_shape(theme, "radius_md")}px;
             }}
             QTableCornerButton::section {{
                 background-color: {theme_color(theme, "table_corner_bg")};

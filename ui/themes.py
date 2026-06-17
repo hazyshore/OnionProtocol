@@ -4,13 +4,47 @@ import os
 import re
 import shutil
 import zipfile
-from dataclasses import dataclass
+import base64
+import zlib
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 
 CONFIG_THEME_KEY = "theme"
-DEFAULT_THEME_ID = "builtin:default_dark"
+DEFAULT_THEME_ID = "builtin:mahiro_rust_pastel"
+LEGACY_DEFAULT_THEME_ID = "builtin:default_dark"
+SOLID_DARK_PURPLE_THEME_ID = "builtin:solid_dark_purple"
+BUILTIN_THEME_FILE_NAMES = frozenset({"mahiro_rust_pastel.json", "default_dark.json"})
+MAHIRO_DEFAULT_THEME_JSON_Z85 = (
+    "eNrNWkuP5LYR/isD7WEvE0Otfs/VF18W9jUIAoGiyG5h1WJbj5kdD/p/+BzknHMA/50c4n9hvl8iqZ61E3gvs131sVisKlaRRb1lAzyjCyifUT80pMueises"
+    "qbOn7ALOTU/KfhrG8gqGEbXZY9aBC6K8T5z38JeHX3/5+b//+ud//v3Lr//4mbJrNMC+uY5cUEYJYBrPpKf//76jtIcfejISSJgkPV+2+ianvy9oBNnTW3bt"
+    "0XODXsTwEZyG7OlvWducziMT1zV0/sdM63Ntus/0T9VOKPv7jTFaNI6ICapOORXyAWMMcM0wpxX/vcYHjPnvgv1GCO/472HqMYBIDcI2cSWJFZckiWL4gQpk"
+    "SNygtnZgnFKCduTULVWD4epmAFWL6rI68fFHVOM9E9rUqAI9x27wkWNH9GXk+hSbdbGpJYUrs95s9rutpHBNdnh/OK4kZc0oB3jcAKCsxAUfIICSUJ4J1wzB"
+    "HT7WijgQLPTdVzu4VVRmVrm2Fd4pg1PC/lBtcC4JZY3QlVG3++OuxoqqRIIcUmMpqhJZH1GFAQ+t51dnrc8Noc7kCwGHGh9YkDQdJ+x2EENGqEhfo57bqN6j"
+    "lRDPadxK1RFihDSN2+mIYY7Y2AG1CMpQ/QBrtBUeV9SS2ZGxVnVRbZgpKlCfkPQbtUQuLMGJCguLDdyz1VTTOArJGNMYyTWJmp2GvmDQte8Mg0b+MCARQwe4"
+    "qQ+GpcTvwXq1LTxZmrvdFMW6Yj7rmwvoXzVDh7NinKUdqW4Ib4XxjWI6phlV2EOoVVcU7jPMOGrDnWaruXWgKmJJ8w38LARqX9Olk6mHKDzdjKulxwWUkExi"
+    "kToanwELPK0YpVc87sF4nlOHCULqDz4JBocdc9QL6Lum4/6v9vvjiu9n0J3E8mtIl7rRJL0bqmNx2DJnnlrC8tqHnP/jwP6zCbN9ka9Z/PJk5/vuxiLzArqx"
+    "gSy5getVBOKbzHjf0HR344Fev844qxtfpgreOadDrcdS2ZDxf5wQ37BplEqAmskJN5mQbAZPa4pRDmNPulOCjyDpqKVefchKQy6TiBiHXWh23Vx85lozeVDY"
+    "bBMlNy84NEQTGQLQOOlctsyuhqv3iDG9ypcWSCZKVw4jWhhRThwxNzsKNUdQbjr3OaNE1jTMuX5sbouPCZyGiP40NGlJJ/2QDMyXpqvJSxlTZvW1wSvrph+Y"
+    "guoAUmYYm7ENibHi20DuEhQPeoUYpor/PxY6GhgM77Wrkyo3gR3iYgLqh1dpVxjP8qp+xwf4q3fCPTLH3Kzq9BAaJKulp5o+raSGzLZzyOj+NDPt1A7RI2BL"
+    "BhQ0mNmLQbCvjykAcfkzdaJzhA1l1ajEmHdpFjdVbLKWnMhdDhTAqAt4duDgdOBZOFmLNY79/uNqoeSnEoUNiadfcYdwJ9J1VTH9oqAvHgYUikp1tzEonuWX"
+    "Snzp3mCMkw3ZUi6V7m3IogmW65B9dvfWoOi30AF/DjPVv6VLP5O2RuGEzpOwXngUIYIm4kXFVOfFsBslKhVRNmQmzDK7xJnLjAFJmo+abSpNncmL7lFVfdwJ"
+    "OdFhB45KVpVwoebG5IMl5za7QvlAtYh09fKZt9mt7V1jwlbSpc5BhTeGKlcSet+W9MHReFXXxIjp7OtlAE4dM4ygH4OZegZFXR060HpAYcagWGWK4IiAdFMN"
+    "3AHKkbNJTGWNjHjHJIkaFgIu3Bu8MfdFQWzQvdHAegfRkGDMoKXIiRnr7sDQAy7NPeGh4Z4rRAtJDJCIQBZWOVZjcNO2CaNLVPSEzxscFflyB2LZ+hpK708N"
+    "BCPpY4UkhEyV3wA+dExwTmTxMdHA1kNk3ycgPgy7X2LskpICB28bfAC5VKS8kut0TRyFbFTczRykO1KJQ4mHXD6ZiAHkirpFJTkoeS62hYVvYS4S9D27ysd3"
+    "kg1bvEHa4MCC3Piz508FN+s2hg4TutFpgUxD0oEpb8yRYbFuQ1SPEok8MIdzvdXd0XTGDzRRHR1sXggf1jw0qoFWrzpYcDUqtjZbaXa/motTty6NCIhSGN3h"
+    "rajzB3YaCO+rWSc4PdjfGOFec1qGajUnhHBIWgqZxrbpULwD8vvaqF5z8Y/roFLnhQLq3g6rwcx09C7vS51YLmnWUnOE9OhK+jGRsUFf39NJ4DjergyJKjxR"
+    "sWaDkRJDYNJfyhZUqI3r/P9tQLOfYWnLXWrDLYtQYTdvLlY54ySLOy+OBmIeaDRXkpaa5PZTjMWWRB5doOJ9n1SLmEISVZGxF09YXEayw8wOjGklOD/YFTKA"
+    "eDYR45dVOPXe2dwHnBGoUb9gEYNL94wdianKL5B3tYJ86PKxS4yApO/SC6sb0JJTwksSEGokakdJTNRTFj+RwJUqKYcOsCdtO3//cNZkQGfQ1V6SVfa/sZzV"
+    "jfwtCINL07Jnu08NHcoSx8NfwXeoYQ/5pCOl5n9LuoG0YHh8+PgtGCCgKj98ooiPlOCN/ch2OeJt6I7mRkDvads817QLqpuJ1qqdRRvQpakIe5vcW1RetfY7"
+    "QxCQgwWRpeSY5+z19Qyu/LuSnqo3DeUXusT1o/o10DkP+teFCloV+mdLbbra6Z9fqM5Frn9e+WWz2Oi3tpemHs90hEvQBb7w6Cr9r1VPGU6jitCh+YnqnOvW"
+    "T4glfDzn0DUjjGn8c1/Oqtlbhjp+dc2eMGgHJB8BnfdtsUK6lM1tXuzeLWDWvX+XhOJmfeXwNQJ2UoA6SX+VCP5WermSDnXGruzvML7yHcVLMJ1Ixjb7jCn9"
+    "FBHnL79TRrMtc1MgmVDtZeV/y2LXc3urhMLNOGQW8Mw66iHzbouYFvJShzfVdHVWdkp1n+/r84bn4kcyFsmqbx2ZzOpef+V07vO86jLNJ/R6g9EuVCKW7nZ4"
+    "Pne4KBalyLcyHV9BXdMDG/sgcWwgc/nOEM+kb36iQxh5tb75jUA7bk5sYpYZ47Gj3yaibeil1ndiF0Tiyenen5K94/dP7ro9GmbWtyH/Ww3+HIFXLAbeMX93"
+    "4DXddRrZ1LHg0se4hQdaf+nu7Th51LWeJwPGi8eg/fKbiGD52JqqQUsBcJeDDsFKoD+IjZvY+srHt6LdhUjHUMRGTqMweTVhPbBoqjffM4YmsFtUsRXYjbmF"
+    "b2R8TTxfeB9sphSKL32uFnOW/LqLzk9Pqe3gOi20uSOxZ2IrUZGdz49SnkmaK5Ug3Rt54nOhxO6xPtdJZeD0Jzbx73z0DAtZPprL75tIhQ/99xtNWkVE"
+)
 THEME_FILE_EXTENSION = ".json"
 THEME_PACKAGE_EXTENSION = ".optheme"
 THEME_FOLDER_MANIFEST = "theme.json"
@@ -955,7 +989,11 @@ def _folder_manifest(directory: Path) -> Path | None:
 def resolve_theme_package(theme_ref: str, app_dir: str | Path) -> ThemePackage | None:
     """把 .json / 文件夹 / .optheme 三种形式统一为 (pkg_root, manifest)。"""
     raw = str(theme_ref or "").strip()
-    if not raw or raw == DEFAULT_THEME_ID:
+    if not raw:
+        return None
+    if raw == DEFAULT_THEME_ID:
+        return None
+    if raw == LEGACY_DEFAULT_THEME_ID or raw == SOLID_DARK_PURPLE_THEME_ID:
         return None
     candidates: list[Path] = []
     path = Path(raw)
@@ -1000,25 +1038,51 @@ def resolve_theme_package(theme_ref: str, app_dir: str | Path) -> ThemePackage |
 
 
 def default_theme() -> LoadedTheme:
+    try:
+        raw = zlib.decompress(base64.b64decode(MAHIRO_DEFAULT_THEME_JSON_Z85)).decode("utf-8")
+        data = json.loads(raw)
+    except Exception as exc:
+        fallback = solid_dark_purple_theme()
+        return replace(
+            fallback,
+            ref=DEFAULT_THEME_ID,
+            theme_id="mahiro_rust_pastel",
+            name="Mahiro - 默认主题",
+            description="",
+            errors=tuple((*fallback.errors, f"读取内置默认主题失败：{exc}")),
+        )
+    return _load_theme_data(
+        data,
+        pkg_root=Path(__file__).resolve().parents[1],
+        pkg_ref=DEFAULT_THEME_ID,
+        path=None,
+    )
+
+
+def solid_dark_purple_theme(ref: str = SOLID_DARK_PURPLE_THEME_ID, errors: tuple[str, ...] = ()) -> LoadedTheme:
     return LoadedTheme(
-        ref=DEFAULT_THEME_ID,
-        theme_id="default_dark",
+        ref=ref,
+        theme_id="solid_dark_purple",
         schema_version=CURRENT_THEME_SCHEMA_VERSION,
-        name="默认深色",
-        description="默认深色界面主题。",
-        meta={},
+        name="纯色系列 / 暗紫",
+        description="原默认深色界面主题，作为纯色系列暗紫保留。",
+        meta={"tags": ["dark", "purple", "color-series", "builtin"]},
         colors=dict(DEFAULT_THEME_COLORS),
         fonts=dict(DEFAULT_THEME_FONTS),
         shape=dict(DEFAULT_THEME_SHAPE),
         effects=_default_effects_for_colors(DEFAULT_THEME_COLORS),
         components={},
-        errors=(),
+        errors=errors,
     )
 
 
 def list_theme_options(app_dir: str | Path) -> list[ThemeOption]:
-    options = [ThemeOption(ref=DEFAULT_THEME_ID, name="默认深色", description="默认深色界面主题。")]
-    seen: set[str] = {DEFAULT_THEME_ID.lower()}
+    default = default_theme()
+    options = [
+        ThemeOption(ref=DEFAULT_THEME_ID, name=default.name, description=default.description, error="；".join(default.errors)),
+        ThemeOption(ref=SOLID_DARK_PURPLE_THEME_ID, name="纯色系列 / 暗紫", description="原默认深色界面主题，作为纯色系列暗紫保留。"),
+    ]
+    seen: set[str] = {DEFAULT_THEME_ID.lower(), SOLID_DARK_PURPLE_THEME_ID.lower(), LEGACY_DEFAULT_THEME_ID.lower()}
 
     def _add(ref: str, manifest: Path | None, source: Path) -> None:
         key = ref.lower()
@@ -1043,6 +1107,8 @@ def list_theme_options(app_dir: str | Path) -> list[ThemeOption]:
                     continue
                 suffix = entry.suffix.lower()
                 if suffix == THEME_FILE_EXTENSION:
+                    if entry.name in BUILTIN_THEME_FILE_NAMES:
+                        continue
                     _add(str(entry.resolve()), entry.resolve(), entry)
                 elif suffix == THEME_PACKAGE_EXTENSION:
                     manifest = _optheme_manifest_for_listing(entry)
@@ -1068,22 +1134,12 @@ def load_theme(theme_ref: Any, app_dir: str | Path) -> LoadedTheme:
     ref = _normalize_theme_ref(theme_ref)
     if not ref or ref == DEFAULT_THEME_ID:
         return default_theme()
+    if ref == SOLID_DARK_PURPLE_THEME_ID or ref == LEGACY_DEFAULT_THEME_ID:
+        return solid_dark_purple_theme(ref=ref)
     package = resolve_theme_package(ref, app_dir)
     if package is None or not package.manifest.is_file():
-        return LoadedTheme(
-            ref=DEFAULT_THEME_ID,
-            theme_id="default_dark",
-            schema_version=CURRENT_THEME_SCHEMA_VERSION,
-            name="默认深色",
-            description="默认深色界面主题。",
-            meta={},
-            colors=dict(DEFAULT_THEME_COLORS),
-            fonts=dict(DEFAULT_THEME_FONTS),
-            shape=dict(DEFAULT_THEME_SHAPE),
-            effects=_default_effects_for_colors(DEFAULT_THEME_COLORS),
-            components={},
-            errors=(f"找不到主题文件：{ref}",),
-        )
+        fallback = default_theme()
+        return replace(fallback, errors=tuple((*fallback.errors, f"找不到主题文件：{ref}")))
     return _load_theme_package(package)
 
 
@@ -1222,47 +1278,32 @@ def _load_theme_package(package: ThemePackage) -> LoadedTheme:
     path = package.manifest
     pkg_root = package.pkg_root
     pkg_ref = package.ref
-    errors: list[str] = []
     try:
         with path.open("r", encoding="utf-8") as handle:
             data = json.load(handle)
     except Exception as exc:
-        return LoadedTheme(
-            ref=DEFAULT_THEME_ID,
-            theme_id="default_dark",
-            schema_version=CURRENT_THEME_SCHEMA_VERSION,
-            name="默认深色",
-            description="默认深色界面主题。",
-            meta={},
-            colors=dict(DEFAULT_THEME_COLORS),
-            fonts=dict(DEFAULT_THEME_FONTS),
-            shape=dict(DEFAULT_THEME_SHAPE),
-            effects=_default_effects_for_colors(DEFAULT_THEME_COLORS),
-            components={},
-            path=path,
-            errors=(f"读取主题失败：{exc}",),
-        )
+        fallback = default_theme()
+        return replace(fallback, path=path, errors=tuple((*fallback.errors, f"读取主题失败：{exc}")))
     if not isinstance(data, dict):
-        return LoadedTheme(
-            ref=DEFAULT_THEME_ID,
-            theme_id="default_dark",
-            schema_version=CURRENT_THEME_SCHEMA_VERSION,
-            name="默认深色",
-            description="默认深色界面主题。",
-            meta={},
-            colors=dict(DEFAULT_THEME_COLORS),
-            fonts=dict(DEFAULT_THEME_FONTS),
-            shape=dict(DEFAULT_THEME_SHAPE),
-            effects=_default_effects_for_colors(DEFAULT_THEME_COLORS),
-            components={},
-            path=path,
-            errors=("主题文件顶层必须是 JSON 对象。",),
-        )
+        fallback = default_theme()
+        return replace(fallback, path=path, errors=tuple((*fallback.errors, "主题文件顶层必须是 JSON 对象。")))
+    return _load_theme_data(data, pkg_root=pkg_root, pkg_ref=pkg_ref, path=path)
+
+
+def _load_theme_data(
+    data: dict[str, Any],
+    *,
+    pkg_root: Path,
+    pkg_ref: str,
+    path: Path | None,
+) -> LoadedTheme:
+    errors: list[str] = []
     schema_version = _parse_int(data.get("schema_version") or 1) or 1
     if not MIN_THEME_SCHEMA_VERSION <= schema_version <= CURRENT_THEME_SCHEMA_VERSION:
         errors.append(f"不支持的主题 schema_version：{schema_version}，将按 {CURRENT_THEME_SCHEMA_VERSION} 解析。")
         schema_version = CURRENT_THEME_SCHEMA_VERSION
-    theme_id = _clean_identifier(data.get("id") or path.stem) or path.stem
+    fallback_stem = path.stem if path is not None else "builtin_theme"
+    theme_id = _clean_identifier(data.get("id") or fallback_stem) or fallback_stem
     meta = _clean_theme_meta(data.get("meta", {}), errors)
     colors = dict(DEFAULT_THEME_COLORS)
     explicit_color_tokens: set[str] = set()
@@ -1338,7 +1379,7 @@ def _load_theme_package(package: ThemePackage) -> LoadedTheme:
     colors["page_title_glow"] = str(effects["page_title_glow"]["color"])
     colors["nav_glow_hover"] = str(effects["nav_hover_glow"]["color"])
     colors["nav_glow_checked"] = str(effects["nav_checked_glow"]["color"])
-    name = str(data.get("name") or meta.get("name") or path.stem).strip() or path.stem
+    name = str(data.get("name") or meta.get("name") or fallback_stem).strip() or fallback_stem
     description = _clean_theme_description(
         data.get("description")
         or data.get("desc")
@@ -1360,7 +1401,7 @@ def _load_theme_package(package: ThemePackage) -> LoadedTheme:
         shape=shape,
         effects=effects,
         components=components,
-        path=path.resolve(),
+        path=path.resolve() if path is not None else None,
         errors=tuple(errors),
         background=background,
         font_files=font_files,
@@ -1963,8 +2004,23 @@ def _parse_int(value: Any) -> int | None:
 
 def _normalize_theme_ref(value: Any) -> str:
     if isinstance(value, dict):
-        return str(value.get("path") or value.get("ref") or value.get("id") or DEFAULT_THEME_ID).strip()
-    return str(value or DEFAULT_THEME_ID).strip()
+        raw = str(value.get("path") or value.get("ref") or value.get("id") or DEFAULT_THEME_ID).strip()
+    else:
+        raw = str(value or DEFAULT_THEME_ID).strip()
+    if not raw:
+        return DEFAULT_THEME_ID
+    if raw == LEGACY_DEFAULT_THEME_ID:
+        return SOLID_DARK_PURPLE_THEME_ID
+    try:
+        path = Path(raw)
+        name = path.name
+        if name == "mahiro_rust_pastel.json":
+            return DEFAULT_THEME_ID
+        if name == "default_dark.json":
+            return SOLID_DARK_PURPLE_THEME_ID
+    except Exception:
+        pass
+    return raw
 
 
 def _is_hex_color(value: str) -> bool:
