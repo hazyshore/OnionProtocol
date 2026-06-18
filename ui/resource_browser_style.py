@@ -63,6 +63,11 @@ class ResourceBrowserStyleMixin:
             "rb_card_title_text": theme_color(theme, "text_strong"),
             "rb_card_selected_title_bg": theme_color(theme, "resource_browser_selected_bg"),
             "rb_card_selected_title_text": theme_color(theme, "resource_browser_selected_text"),
+            "rb_card_thumb_bg": theme_color(theme, "page_bg"),
+            "rb_card_thumb_border": theme_color(theme, "resource_browser_thumb_border"),
+            "rb_card_thumb_hover_border": theme_color(theme, "resource_browser_thumb_hover_border"),
+            "rb_card_thumb_selected_border": theme_color(theme, "resource_browser_thumb_selected_border"),
+            "rb_card_selected_outline": theme_color(theme, "resource_browser_thumb_selected_border"),
             "rb_stack_frame_bg": theme_color(theme, "panel_bg"),
             "rb_stack_frame_border": theme_color(theme, "panel_border"),
             "rb_stack_accent": theme_color(theme, "accent"),
@@ -96,6 +101,9 @@ class ResourceBrowserStyleMixin:
     def _theme_override_stylesheet(self, theme, browser_bg: str) -> str:
         theme = self._theme_for_resource_browser_styles(theme)
         page_bg = browser_bg if self._embedded else theme_color(theme, "app_bg")
+        thumb_border = theme_color(theme, "resource_browser_thumb_border")
+        thumb_hover_border = theme_color(theme, "resource_browser_thumb_hover_border")
+        thumb_selected_border = theme_color(theme, "resource_browser_thumb_selected_border")
         return f"""
             QWidget#ResourceBrowserRoot {{
                 background-color: {page_bg};
@@ -358,17 +366,22 @@ class ResourceBrowserStyleMixin:
                 background-color: {theme_color(theme, "queue_bg_deep")};
             }}
             QFrame#ResourceBrowserCard:hover QLabel#ResourceBrowserThumb {{
-                border: 2px solid {theme_color(theme, "panel_border_hover")};
+                border: 2px solid {thumb_hover_border};
             }}
             QLabel#ResourceBrowserThumb,
             QLabel#ResourceBrowserDetailPreview {{
                 background-color: {theme_color(theme, "page_bg")};
                 color: {theme_color(theme, "accent")};
+            }}
+            QLabel#ResourceBrowserThumb {{
+                border: 2px solid {thumb_border};
+            }}
+            QLabel#ResourceBrowserDetailPreview {{
                 border: 1px solid {theme_color(theme, "panel_border")};
             }}
             QLabel#ResourceBrowserThumb[selected="true"] {{
                 background-color: {theme_color(theme, "resource_browser_selected_bg")};
-                border: 2px solid {theme_color(theme, "resource_browser_selected_outline")};
+                border: 2px solid {thumb_selected_border};
             }}
             QLabel#ResourceBrowserDetailPreview {{
                 border-radius: {theme_shape(theme, "radius_md")}px;

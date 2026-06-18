@@ -1227,6 +1227,12 @@ def _base_dark_stylesheet():
             QWidget#AboutPage QLabel#AboutAppIcon {
                 color: #d9b9ff;
             }
+            QWidget#AboutPage QLabel#AboutSponsorLogo {
+                color: #d9b9ff;
+                background: transparent;
+                border: none;
+                padding: 0px;
+            }
             QWidget#LogPage QLineEdit {
                 background-color: #1b1d29;
                 border: 1px solid #33384c;
@@ -2574,6 +2580,10 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QStackedWidget#ContentStack {{
                 background-color: {theme_color(theme, "page_bg")};
             }}
+            QFrame#UnpackPackSeparator {{
+                background-color: {theme_color(theme, "panel_border")};
+                border: none;
+            }}
             QScrollArea#KoiModelScrollArea,
             QScrollArea#KoiModelScrollArea > QWidget,
             QWidget#KoiModelScrollContent,
@@ -3870,6 +3880,12 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             }}
             QWidget#AboutPage QLabel#AboutAppIcon {{
                 color: {theme_color(theme, "accent")};
+            }}
+            QWidget#AboutPage QLabel#AboutSponsorLogo {{
+                color: {theme_color(theme, "accent")};
+                background: transparent;
+                border: none;
+                padding: 0px;
             }}
             QWidget#AboutPage QFrame#AboutDivider {{
                 color: {theme_color(theme, "panel_border_hover")};

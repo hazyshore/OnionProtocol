@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDrag, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QDrag, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QSizePolicy, QVBoxLayout
 
 from ui.resource_browser_image_utils import _load_preview_pixmap, _resource_thumb_size
@@ -20,6 +20,14 @@ def _ancestor_color(widget, name: str, fallback: str) -> QColor:
             current = current.parentWidget()
         except RuntimeError:
             break
+    return QColor(fallback)
+
+
+def _ancestor_color_any(widget, names: tuple[str, ...], fallback: str) -> QColor:
+    for name in names:
+        color = _ancestor_color(widget, name, "")
+        if color.isValid():
+            return color
     return QColor(fallback)
 
 
@@ -68,26 +76,81 @@ class ResourceTitleLabel(QLabel):
         painter.end()
 
 class ResourcePreviewLabel(QLabel):
+    _THUMB_RADIUS = 8
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._selected = False
+        self._display_pixmap = QPixmap()
+
+    def setPixmap(self, pixmap: QPixmap) -> None:
+        if pixmap.isNull():
+            self._display_pixmap = QPixmap()
+            super().setPixmap(QPixmap())
+            self.update()
+            return
+        self._display_pixmap = pixmap
+        super().setText("")
+        super().setPixmap(pixmap)
+        self.update()
+
+    def setText(self, text: str) -> None:
+        if str(text or ""):
+            self._display_pixmap = QPixmap()
+            super().setPixmap(QPixmap())
+        super().setText(text)
 
     def set_selected(self, selected: bool) -> None:
         self._selected = bool(selected)
         self.setProperty("selected", self._selected)
         self.update()
 
+    def enterEvent(self, event) -> None:
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.update()
+        super().leaveEvent(event)
+
     def paintEvent(self, event) -> None:
-        super().paintEvent(event)
-        if not self._selected:
-            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(_ancestor_color(self, "rb_stack_accent", "#6ecbff"), 2)
-        painter.setPen(pen)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        border_width = 2
+        inset = border_width / 2.0
+        rect = QRectF(inset, inset, self.width() - border_width, self.height() - border_width)
+        radius = max(1.0, min(float(self._THUMB_RADIUS), rect.width() / 2.0, rect.height() / 2.0))
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_ancestor_color_any(self, ("rb_card_thumb_bg", "rb_preview_bg"), "#15161d"))
+        painter.drawPath(path)
+
+        pixmap = self._display_pixmap
+        if isinstance(pixmap, QPixmap) and not pixmap.isNull():
+            painter.save()
+            painter.setClipPath(path)
+            painter.drawPixmap(self.rect(), pixmap, pixmap.rect())
+            painter.restore()
+        else:
+            painter.setPen(_ancestor_color(self, "rb_stack_accent", "#ff79c6"))
+            painter.drawText(self.rect(), self.alignment(), self.text())
+
+        if self._selected:
+            border_color = _ancestor_color_any(
+                self,
+                ("rb_card_thumb_selected_border", "rb_card_selected_outline"),
+                "#6ecbff",
+            )
+        elif self.underMouse():
+            border_color = _ancestor_color(self, "rb_card_thumb_hover_border", "#3f506c")
+        else:
+            border_color = _ancestor_color(self, "rb_card_thumb_border", "#44475a")
+        painter.setPen(QPen(border_color, border_width))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        rect = QRectF(1, 1, self.width() - 2, self.height() - 2)
-        painter.drawRoundedRect(rect, 8, 8)
+        painter.drawPath(path)
         painter.end()
 
 class ResourceStackPreviewLabel(QLabel):

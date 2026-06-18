@@ -150,6 +150,7 @@
     "resource_browser_selected_text": "#fcee0a",
     "resource_browser_selected_count": "#00f0ff",
     "resource_browser_selected_outline": "#0d1320",
+    "resource_browser_thumb_selected_border": "#ff003c",
     "text": "#e8f8ff",
     "text_strong": "#ffffff",
     "text_soft": "#b7eaff",

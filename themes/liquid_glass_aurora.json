@@ -189,6 +189,8 @@
     "resource_browser_selected_text": "{palette.mint}",
     "resource_browser_selected_count": "{palette.cyan}",
     "resource_browser_selected_outline": "{palette.cyan}",
+    "resource_browser_thumb_hover_border": "{palette.cyan}",
+    "resource_browser_thumb_selected_border": "{palette.pink}",
     "text": "{palette.text}",
     "text_strong": "#ffffff",
     "text_soft": "{palette.text_soft}",

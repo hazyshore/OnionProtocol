@@ -1033,7 +1033,16 @@ resource_browser_selected_bg
 resource_browser_selected_text
 resource_browser_selected_count
 resource_browser_selected_outline
+resource_browser_thumb_border
+resource_browser_thumb_hover_border
+resource_browser_thumb_selected_border
 ```
+
+缩略图边框建议：
+
+- `resource_browser_thumb_border` 不要和 `resource_browser_thumb_selected_border` 使用同一个颜色。
+- `resource_browser_thumb_border` 不要和页面背景、卡片背景、选中底色相同。
+- `resource_browser_thumb_selected_border` 要和背景、选中底色保持明显区分。
 
 ## 可用形状 token
 

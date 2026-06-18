@@ -200,6 +200,9 @@ DEFAULT_THEME_COLORS: dict[str, str] = {
     "resource_browser_selected_text": "#ffffff",
     "resource_browser_selected_count": "#B4D2FF",
     "resource_browser_selected_outline": "#242633",
+    "resource_browser_thumb_border": "#44475a",
+    "resource_browser_thumb_hover_border": "#6272a4",
+    "resource_browser_thumb_selected_border": "#bd93f9",
     "text": "#f8f8f2",
     "text_strong": "#ffffff",
     "text_soft": "#dfe4ff",
@@ -1051,12 +1054,17 @@ def default_theme() -> LoadedTheme:
             description="",
             errors=tuple((*fallback.errors, f"读取内置默认主题失败：{exc}")),
         )
-    return _load_theme_data(
+    theme = _load_theme_data(
         data,
         pkg_root=Path(__file__).resolve().parents[1],
         pkg_ref=DEFAULT_THEME_ID,
         path=None,
     )
+    colors = dict(theme.colors)
+    colors["resource_browser_thumb_border"] = "#5796df"
+    colors["resource_browser_thumb_hover_border"] = "#78b4f0"
+    colors["resource_browser_thumb_selected_border"] = "#f48cac"
+    return replace(theme, colors=colors)
 
 
 def solid_dark_purple_theme(ref: str = SOLID_DARK_PURPLE_THEME_ID, errors: tuple[str, ...] = ()) -> LoadedTheme:
@@ -1654,6 +1662,9 @@ def _apply_contextual_theme_color_defaults(colors: dict[str, str], explicit_toke
         "checkin_feature_enabled_border": "success",
         "checkin_ready_text": "danger",
         "checkin_ready_ok_text": "success_text",
+        "resource_browser_thumb_border": "panel_border",
+        "resource_browser_thumb_hover_border": "panel_border_hover",
+        "resource_browser_thumb_selected_border": "panel_border_hover",
     }
     for token, source in derived_tokens.items():
         if token in explicit_tokens:

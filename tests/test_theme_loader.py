@@ -40,6 +40,27 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertFalse(theme.errors)
         self.assertEqual(theme.colors["app_bg"], "#fffafd")
         self.assertEqual(theme.colors["titlebar_logo_border"], "#f48cac")
+        self.assertEqual(theme.colors["resource_browser_thumb_border"], "#5796df")
+        self.assertEqual(theme.colors["resource_browser_thumb_hover_border"], "#78b4f0")
+        self.assertEqual(theme.colors["resource_browser_thumb_selected_border"], "#f48cac")
+
+        resource_browser_stylesheet = _ResourceBrowserStyleProbe()._theme_override_stylesheet(theme, theme.colors["app_bg"])
+        thumb_index = resource_browser_stylesheet.rfind("QLabel#ResourceBrowserThumb {")
+        self.assertNotEqual(thumb_index, -1)
+        thumb_rule = resource_browser_stylesheet[thumb_index:resource_browser_stylesheet.find("}", thumb_index)]
+        self.assertIn("border: 2px solid #5796df;", thumb_rule)
+        thumb_hover_index = resource_browser_stylesheet.rfind("QFrame#ResourceBrowserCard:hover QLabel#ResourceBrowserThumb")
+        self.assertNotEqual(thumb_hover_index, -1)
+        thumb_hover_rule = resource_browser_stylesheet[
+            thumb_hover_index:resource_browser_stylesheet.find("}", thumb_hover_index)
+        ]
+        self.assertIn("border: 2px solid #78b4f0;", thumb_hover_rule)
+        thumb_selected_index = resource_browser_stylesheet.rfind('QLabel#ResourceBrowserThumb[selected="true"]')
+        self.assertNotEqual(thumb_selected_index, -1)
+        thumb_selected_rule = resource_browser_stylesheet[
+            thumb_selected_index:resource_browser_stylesheet.find("}", thumb_selected_index)
+        ]
+        self.assertIn("border: 2px solid #f48cac;", thumb_selected_rule)
 
         options = list_theme_options(root)
         default_option = next(option for option in options if option.ref == DEFAULT_THEME_ID)
@@ -65,6 +86,9 @@ class ThemeLoaderTests(unittest.TestCase):
                     "colors": {
                         "panel_bg": "#123456",
                         "accent": "#abcdef",
+                        "resource_browser_thumb_border": "#010203",
+                        "resource_browser_thumb_hover_border": "#112233",
+                        "resource_browser_thumb_selected_border": "#445566",
                     },
                     "fonts": {
                         "family": "Arial",
@@ -110,6 +134,9 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertEqual(theme.description, "A compact custom theme.")
         self.assertEqual(theme.colors["panel_bg"], "#654321")
         self.assertEqual(theme.colors["accent"], "#abcdef")
+        self.assertEqual(theme.colors["resource_browser_thumb_border"], "#010203")
+        self.assertEqual(theme.colors["resource_browser_thumb_hover_border"], "#112233")
+        self.assertEqual(theme.colors["resource_browser_thumb_selected_border"], "#445566")
         self.assertEqual(theme.colors["button_bg"], "#102030")
         self.assertEqual(theme.colors["button_text"], "#ddeeff")
         self.assertEqual(theme.colors["primary_button_bg_start"], "#0055ff")
@@ -240,6 +267,31 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertEqual(theme_effect_color(theme, "page_title_glow"), "#44aaff")
         self.assertEqual(theme_effect_radius(theme, "page_title_glow"), 10)
 
+    def test_resource_browser_thumb_tokens_derive_from_theme_borders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            theme_dir = Path(tmp) / "themes"
+            theme_dir.mkdir()
+            path = theme_dir / "legacy-thumb.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Legacy Thumb",
+                    "colors": {
+                        "panel_border": "#111111",
+                        "panel_border_hover": "#222222",
+                        "resource_browser_selected_outline": "#333333",
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+            resource_browser_stylesheet = _ResourceBrowserStyleProbe()._theme_override_stylesheet(theme, "#000000")
+        self.assertEqual(theme.colors["resource_browser_thumb_border"], "#111111")
+        self.assertEqual(theme.colors["resource_browser_thumb_hover_border"], "#222222")
+        self.assertEqual(theme.colors["resource_browser_thumb_selected_border"], "#222222")
+        self.assertIn("border: 1px solid #111111;", resource_browser_stylesheet)
+        self.assertIn("border: 2px solid #222222;", resource_browser_stylesheet)
+        self.assertIn("border: 2px solid #222222;", resource_browser_stylesheet)
+
     def test_stylesheet_uses_theme_colors(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "custom.json"
@@ -248,6 +300,7 @@ class ThemeLoaderTests(unittest.TestCase):
                     "name": "Custom",
                     "colors": {
                         "panel_bg": "#123456",
+                        "panel_border": "#654987",
                         "field_hover_bg": "#ddeeff",
                         "checkbox_checked_bg": "#2244ff",
                         "primary_button_bg_start": "#0055ff",
@@ -292,6 +345,10 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertIn("font-size: 14px", stylesheet)
         self.assertIn("font-weight: 850", stylesheet)
         self.assertIn("border-radius: 10px", stylesheet)
+        separator_index = stylesheet.rfind("QFrame#UnpackPackSeparator")
+        self.assertNotEqual(separator_index, -1)
+        separator_rule = stylesheet[separator_index:stylesheet.find("}", separator_index)]
+        self.assertIn("background-color: #654987;", separator_rule)
 
     def test_themed_dialog_titlebar_uses_shared_title_tokens(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -605,7 +662,7 @@ class ThemeLoaderTests(unittest.TestCase):
             thumb_selected_index:resource_browser_stylesheet.find("}", thumb_selected_index)
         ]
         self.assertIn("background-color: #b8af98;", thumb_selected_rule)
-        self.assertIn("border: 2px solid #5f584b;", thumb_selected_rule)
+        self.assertIn("border: 2px solid #2f2a22;", thumb_selected_rule)
 
     def test_bundled_death_stranding_theme_loads_bridges_terminal_palette(self):
         root = Path(__file__).resolve().parents[1]
@@ -750,6 +807,46 @@ class ThemeLoaderTests(unittest.TestCase):
         stylesheet = get_stylesheet(theme, 1.0)
         self.assertNotIn("cyberpunk-checkbox.svg", stylesheet)
         self.assertNotIn("QStackedWidget#ContentStack QPushButton", stylesheet)
+
+    def test_bundled_thumb_borders_stay_distinct_from_backgrounds(self):
+        root = Path(__file__).resolve().parents[1]
+        refs = [DEFAULT_THEME_ID, SOLID_DARK_PURPLE_THEME_ID, *sorted((root / "themes").glob("*.json"))]
+
+        def rgb(value: str):
+            text = str(value or "").strip()
+            if not text.startswith("#") or len(text) != 7:
+                return None
+            return tuple(int(text[index:index + 2], 16) for index in (1, 3, 5))
+
+        def distance(first: str, second: str) -> float:
+            first_rgb = rgb(first)
+            second_rgb = rgb(second)
+            if first_rgb is None or second_rgb is None:
+                return 999.0
+            return sum((a - b) ** 2 for a, b in zip(first_rgb, second_rgb)) ** 0.5
+
+        for ref in refs:
+            theme = load_theme(ref, root)
+            normal = theme.colors["resource_browser_thumb_border"]
+            hover = theme.colors["resource_browser_thumb_hover_border"]
+            selected = theme.colors["resource_browser_thumb_selected_border"]
+            tags = theme.meta.get("tags", []) if isinstance(theme.meta, dict) else []
+            backgrounds = {
+                "app_bg": theme.colors["app_bg"],
+                "page_bg": theme.colors["page_bg"],
+                "panel_bg": theme.colors["panel_bg"],
+                "resource_browser_selected_bg": theme.colors["resource_browser_selected_bg"],
+            }
+            with self.subTest(theme=theme.theme_id, relation="normal-vs-selected"):
+                self.assertGreaterEqual(distance(normal, selected), 35.0)
+            if "color-series" in tags:
+                with self.subTest(theme=theme.theme_id, relation="hover-vs-selected"):
+                    self.assertGreaterEqual(distance(hover, selected), 35.0)
+            for token, background in backgrounds.items():
+                with self.subTest(theme=theme.theme_id, border="normal", background=token):
+                    self.assertGreaterEqual(distance(normal, background), 8.0)
+                with self.subTest(theme=theme.theme_id, border="selected", background=token):
+                    self.assertGreaterEqual(distance(selected, background), 12.0)
 
 
 class ThemePackageTests(unittest.TestCase):

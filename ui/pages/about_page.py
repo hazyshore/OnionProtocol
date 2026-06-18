@@ -1,9 +1,9 @@
 from html import escape
 from importlib import metadata
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from app.icon_resources import icon_exists, icon_file_path
 from ui.themes import theme_color
@@ -30,6 +30,8 @@ SPECIAL_THANKS = [
     },
 ]
 
+SPONSOR_URL = "https://www.ifdian.net/a/hazyshore"
+
 
 def _package_status(name: str) -> str:
     try:
@@ -53,13 +55,35 @@ def _credit_name_html(item: dict[str, str], link_color: str | None = None) -> st
 def _about_more_html(link_color: str | None = None) -> str:
     return (
         "内测版本 禁止外传分享<br>"
-        "Release: 2026/6/14<br>"
+        "Release: 2026/6/18<br>"
         f"©2026 {_credit_name_html(DEVELOPER_CREDITS[0], link_color)}"
     )
 
 
 def _is_cyberpunk_theme(theme) -> bool:
     return str(getattr(theme, "name", "") or "").strip().casefold() == "cyberpunk 2077"
+
+
+def _hex_luminance(color: str) -> float:
+    text = str(color or "").strip().lstrip("#")
+    if len(text) not in {6, 8}:
+        return 0.0
+    try:
+        r = int(text[0:2], 16) / 255.0
+        g = int(text[2:4], 16) / 255.0
+        b = int(text[4:6], 16) / 255.0
+    except ValueError:
+        return 0.0
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _theme_is_light(theme) -> bool:
+    return _hex_luminance(theme_color(theme, "panel_bg")) > 0.58
+
+
+def _afd_logo_path(theme, icons_dir: str = "") -> str:
+    file_name = "afd-logo-light.png" if _theme_is_light(theme) else "afd-logo-dark.png"
+    return icon_file_path(file_name, icons_dir)
 
 
 def refresh_about_theme_local_styles(window) -> None:
@@ -73,6 +97,22 @@ def refresh_about_theme_local_styles(window) -> None:
     developer_name = getattr(window, "about_developer_name_label", None)
     if developer_name is not None:
         developer_name.setText(_credit_name_html(DEVELOPER_CREDITS[0], link_color))
+
+    sponsor_logo = getattr(window, "about_sponsor_logo_label", None)
+    if sponsor_logo is not None:
+        logo_path = _afd_logo_path(theme, getattr(window, "icons_dir", ""))
+        if icon_exists(logo_path):
+            pixmap = QPixmap(logo_path).scaled(
+                330,
+                88,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            sponsor_logo.setPixmap(pixmap)
+            sponsor_logo.setText("")
+        else:
+            sponsor_logo.setPixmap(QPixmap())
+            sponsor_logo.setText("爱发电")
 
 
 def _disable_theme_text_glow(label: QLabel) -> QLabel:
@@ -140,6 +180,10 @@ def _add_credit_section(layout, title: str, items: list[dict[str, str]]):
         row_layout.addWidget(name_label)
         row_layout.addWidget(role_label, 1)
         layout.addWidget(row)
+
+
+def _open_sponsor_page() -> None:
+    QDesktopServices.openUrl(QUrl(SPONSOR_URL))
 
 
 def setup_about_page(window):
@@ -229,7 +273,7 @@ def setup_about_page(window):
     else:
         about_icon.setText("OP")
 
-    about_title = QLabel("洋葱协议(Onion Protocol) V2.0.7 Alpha")
+    about_title = QLabel("洋葱协议(Onion Protocol) V2.0.8 Alpha")
     about_title.setObjectName("SettingsTitle")
     about_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -254,6 +298,63 @@ def setup_about_page(window):
     about_layout.addWidget(about_desc)
     about_layout.addWidget(about_more)
     layout.addWidget(group_about)
+
+    group_sponsor, sponsor_layout = self.create_card("支持项目", "KoiSharePanel")
+    _apply_about_card_layout(sponsor_layout)
+    sponsor_layout.setContentsMargins(18, 10, 18, 10)
+    sponsor_layout.setSpacing(4)
+    sponsor_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+    sponsor_body = QFrame()
+    sponsor_body.setObjectName("ToolStatusRow")
+    sponsor_body_layout = QHBoxLayout(sponsor_body)
+    sponsor_body_layout.setContentsMargins(0, 0, 0, 0)
+    sponsor_body_layout.setSpacing(16)
+
+    sponsor_logo = QLabel("爱发电")
+    sponsor_logo.setObjectName("AboutSponsorLogo")
+    sponsor_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    sponsor_logo.setMinimumWidth(380)
+    sponsor_logo.setFixedHeight(94)
+    self.about_sponsor_logo_label = sponsor_logo
+
+    sponsor_text_panel = QFrame()
+    sponsor_text_panel.setObjectName("ToolStatusRow")
+    sponsor_text_layout = QVBoxLayout(sponsor_text_panel)
+    sponsor_text_layout.setContentsMargins(0, 0, 0, 0)
+    sponsor_text_layout.setSpacing(4)
+
+    sponsor_title = QLabel("在爱发电支持 OnionProtocol")
+    sponsor_title.setObjectName("SettingsTitle")
+    sponsor_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
+
+    sponsor_desc = QLabel(
+        "你的赞助会用于云端 Mod 补全服务器、下载流量、索引维护与后续会员功能开发。"
+        "订阅后可在领取页获取会员 Key，用于解锁更高下载额度和未来会员功能。"
+    )
+    sponsor_desc.setObjectName("ToolDetailLabel")
+    sponsor_desc.setProperty("aboutToolDetail", True)
+    _disable_theme_text_glow(sponsor_desc)
+    sponsor_desc.setWordWrap(True)
+
+    sponsor_button = QPushButton("前往赞助主页")
+    sponsor_button.setObjectName("PrimaryActionButton")
+    sponsor_button.setFixedHeight(30)
+    sponsor_button.clicked.connect(_open_sponsor_page)
+
+    sponsor_detail_row = QHBoxLayout()
+    sponsor_detail_row.setContentsMargins(0, 0, 0, 0)
+    sponsor_detail_row.setSpacing(12)
+    sponsor_detail_row.addWidget(sponsor_desc, 1)
+    sponsor_detail_row.addWidget(sponsor_button)
+
+    sponsor_text_layout.addWidget(sponsor_title)
+    sponsor_text_layout.addLayout(sponsor_detail_row)
+
+    sponsor_body_layout.addWidget(sponsor_logo)
+    sponsor_body_layout.addWidget(sponsor_text_panel, 1)
+    sponsor_layout.addWidget(sponsor_body)
+    layout.addWidget(group_sponsor)
 
     group_credits, credits_layout = self.create_card("开发者与特别感谢", "KoiSharePanel")
     _apply_about_card_layout(credits_layout)

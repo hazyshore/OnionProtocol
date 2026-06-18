@@ -1,6 +1,8 @@
 <RCC>
   <qresource prefix="/">
     <file alias="icon.ico">../icon.ico</file>
+    <file alias="icons/afd-logo-dark.png">../icons/afd-logo-dark.png</file>
+    <file alias="icons/afd-logo-light.png">../icons/afd-logo-light.png</file>
     <file alias="icons/CardEdit.svg">../icons/CardEdit.svg</file>
     <file alias="icons/CardScene.svg">../icons/CardScene.svg</file>
     <file alias="icons/CardShare.svg">../icons/CardShare.svg</file>

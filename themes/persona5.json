@@ -165,6 +165,7 @@
     "resource_browser_selected_text": "{palette.white}",
     "resource_browser_selected_count": "{palette.cyan}",
     "resource_browser_selected_outline": "{palette.ink2}",
+    "resource_browser_thumb_selected_border": "{palette.cyan}",
     "text_soft": "{palette.gray0}",
     "text_nav": "{palette.paper}",
     "path_text": "{palette.paper}",
