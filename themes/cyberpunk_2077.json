@@ -219,6 +219,7 @@
     "radius_md": 4,
     "radius_lg": 6,
     "radius_xl": 8,
+    "window_radius": 0,
     "radius_pill": 12,
     "border_width": 1,
     "border_width_strong": 2,

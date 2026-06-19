@@ -86,7 +86,7 @@ def normalize_guid(value: object) -> str:
 
 def valid_guid(value: object) -> bool:
     text = normalize_guid(value)
-    if len(text) < 3 or len(text) > MAX_GUID_LENGTH:
+    if len(text) < 1 or len(text) > MAX_GUID_LENGTH:
         return False
     return not any(ord(ch) < 32 or ord(ch) == 127 or ch in "/\\" for ch in text)
 

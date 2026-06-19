@@ -144,6 +144,8 @@
     "resource_browser_selected_count": "#154c79",
     "resource_browser_selected_outline": "#ffffff",
     "resource_browser_thumb_border": "#8798b3",
+    "resource_browser_thumb_hover_border": "#3b82f6",
+    "resource_browser_thumb_selected_border": "#2563eb",
     "text": "#1f2937",
     "text_strong": "#111827",
     "text_soft": "#334155",

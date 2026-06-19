@@ -406,6 +406,7 @@ DEFAULT_THEME_SHAPE: dict[str, int] = {
     "radius_md": 8,
     "radius_lg": 14,
     "radius_xl": 16,
+    "window_radius": 16,
     "radius_pill": 22,
     "border_width": 1,
     "border_width_strong": 2,
@@ -1786,7 +1787,7 @@ def _apply_theme_components(
                     if not 0 <= parsed <= 48:
                         errors.append(f"components.{component}.{field} 超出允许范围 0-48：{parsed}")
                         continue
-                elif token.startswith("radius_"):
+                elif token.startswith("radius_") or token == "window_radius":
                     if not 0 <= parsed <= 36:
                         errors.append(f"components.{component}.{field} 超出允许范围 0-36：{parsed}")
                         continue
@@ -1993,7 +1994,7 @@ def _merge_theme_shape(target: dict[str, int], raw_shape: dict, errors: list[str
             if not 0 <= parsed <= 48:
                 errors.append(f"{token} 超出允许范围 0-48：{parsed}")
                 continue
-        elif token.startswith("radius_"):
+        elif token.startswith("radius_") or token == "window_radius":
             if not 0 <= parsed <= 36:
                 errors.append(f"{token} 超出允许范围 0-36：{parsed}")
                 continue

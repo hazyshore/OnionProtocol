@@ -74,3 +74,6 @@ decrypted_files/
 HANDOFF_SUMMARY.md
 .claude/
 haremdb-main/haremdb-main/
+build_upload_gui_pyinstaller/
+dist_upload_gui/
+

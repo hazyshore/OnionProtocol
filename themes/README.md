@@ -309,6 +309,7 @@ schema 2 支持引用已有颜色：
   "radius_md": 8,
   "radius_lg": 14,
   "radius_xl": 16,
+  "window_radius": 16,
   "radius_pill": 22,
   "border_width": 1,
   "border_width_strong": 2,
@@ -324,6 +325,7 @@ schema 2 支持引用已有颜色：
 - `radius_sm`：输入框、小控件圆角。
 - `radius_md`：按钮、普通卡片圆角。
 - `radius_lg`：大区域圆角。
+- `window_radius`：主程序窗口外四角圆角；硬边主题可写 `0`。
 - `border_width`：普通边框宽度。
 - `panel_cut_corner_size`：卡片缺角大小。
 - `button_cut_corner_size`：按钮缺角大小。
@@ -1041,6 +1043,7 @@ resource_browser_thumb_selected_border
 缩略图边框建议：
 
 - `resource_browser_thumb_border` 不要和 `resource_browser_thumb_selected_border` 使用同一个颜色。
+- `resource_browser_thumb_hover_border` 和 `resource_browser_thumb_selected_border` 应保持区分，避免 hover 与选中状态看起来一样。
 - `resource_browser_thumb_border` 不要和页面背景、卡片背景、选中底色相同。
 - `resource_browser_thumb_selected_border` 要和背景、选中底色保持明显区分。
 
@@ -1052,6 +1055,7 @@ radius_sm
 radius_md
 radius_lg
 radius_xl
+window_radius
 radius_pill
 border_width
 border_width_strong

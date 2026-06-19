@@ -5,8 +5,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .zipmod_cache import guid_lookup_candidate_details
-
 
 BUILTIN_GUID_BASELINE_MARKER = "__builtin_g_pack_baseline__"
 
@@ -73,6 +71,35 @@ class GuidBaseline:
 
 def normalize_guid(value: object) -> str:
     return str(value or "").strip().lower()
+
+
+def guid_lookup_candidate_details(raw_guid: str) -> list[tuple[str, str]]:
+    text = normalize_guid(raw_guid)
+    if not text:
+        return []
+
+    candidates: list[tuple[str, str]] = []
+
+    def add(value: str, method: str) -> None:
+        value = normalize_guid(value)
+        if not value:
+            return
+        if any(old == value for old, _ in candidates):
+            return
+        candidates.append((value, method))
+
+    add(text, "exact")
+
+    stripped_known = text.lstrip("!&").strip()
+    if stripped_known != text:
+        add(stripped_known, "strip_known_marker")
+
+    if len(stripped_known) > 1 and stripped_known != text:
+        add(stripped_known[1:], "trim_first_after_marker")
+    if len(text) > 1:
+        add(text[1:], "trim_first")
+
+    return candidates
 
 
 def _baseline_alias_method(method: str) -> str:

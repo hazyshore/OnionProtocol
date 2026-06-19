@@ -2218,9 +2218,9 @@ class AutoUnpackerApp(QMainWindow):
         if shell is None or not hasattr(shell, "set_chrome_shape"):
             return
         scale = float(getattr(self, "_ui_scale", 1.0) or 1.0)
-        radius = 0.0 if self.isMaximized() else 16.0 * scale
-        border_width = 0.0 if self.isMaximized() else max(1.0, round(scale))
         theme = getattr(self, "current_theme", None)
+        radius = 0.0 if self.isMaximized() else float(theme_shape(theme, "window_radius")) * scale
+        border_width = 0.0 if self.isMaximized() else max(1.0, round(scale))
         shell.set_chrome_shape(radius, border_width)
         shell.set_chrome_colors(
             theme_color(theme, "app_bg"),

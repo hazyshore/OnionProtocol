@@ -97,6 +97,7 @@ class ThemeLoaderTests(unittest.TestCase):
                     },
                     "shape": {
                         "radius_md": 10,
+                        "window_radius": 4,
                         "border_width": 2,
                     },
                     "effects": {
@@ -149,6 +150,7 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertEqual(theme.fonts["size_title"], 17)
         self.assertEqual(theme.fonts["weight_title"], 850)
         self.assertEqual(theme.shape["radius_md"], 10)
+        self.assertEqual(theme.shape["window_radius"], 4)
         self.assertEqual(theme.shape["border_width"], 2)
         self.assertEqual(theme.shape["panel_cut_corner_size"], 18)
         self.assertEqual(theme_effect_color(theme, "card_title_glow"), "#445566")
@@ -256,6 +258,7 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertEqual(theme.colors["button_bg_pressed"], "#304050")
         self.assertEqual(theme.colors["button_pressed_text"], "#ffffff")
         self.assertEqual(theme.shape["radius_md"], 0)
+        self.assertEqual(theme.shape["window_radius"], 16)
         self.assertEqual(theme.shape["border_width"], 2)
         self.assertEqual(theme.components["card"]["style"], "liquid_glass")
         self.assertEqual(theme.components["card"]["glass"]["tint_color"], "#101820")
@@ -480,6 +483,7 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertEqual(theme.colors["nav_glow_hover"], "#00f0ff")
         self.assertEqual(theme.colors["nav_glow_checked"], "#fcee0a")
         self.assertEqual(theme.fonts, DEFAULT_THEME_FONTS)
+        self.assertEqual(theme.shape["window_radius"], 0)
         self.assertEqual(theme.shape["panel_cut_corner_size"], 22)
         self.assertEqual(theme.shape["button_cut_corner_size"], 0)
         self.assertEqual(theme.shape["field_cut_corner_size"], 0)
@@ -810,7 +814,12 @@ class ThemeLoaderTests(unittest.TestCase):
 
     def test_bundled_thumb_borders_stay_distinct_from_backgrounds(self):
         root = Path(__file__).resolve().parents[1]
-        refs = [DEFAULT_THEME_ID, SOLID_DARK_PURPLE_THEME_ID, *sorted((root / "themes").glob("*.json"))]
+        refs = [
+            DEFAULT_THEME_ID,
+            SOLID_DARK_PURPLE_THEME_ID,
+            *sorted((root / "themes").glob("*.json")),
+            *sorted((root / "themes").glob("*/theme.json")),
+        ]
 
         def rgb(value: str):
             text = str(value or "").strip()
@@ -839,9 +848,8 @@ class ThemeLoaderTests(unittest.TestCase):
             }
             with self.subTest(theme=theme.theme_id, relation="normal-vs-selected"):
                 self.assertGreaterEqual(distance(normal, selected), 35.0)
-            if "color-series" in tags:
-                with self.subTest(theme=theme.theme_id, relation="hover-vs-selected"):
-                    self.assertGreaterEqual(distance(hover, selected), 35.0)
+            with self.subTest(theme=theme.theme_id, relation="hover-vs-selected"):
+                self.assertGreaterEqual(distance(hover, selected), 35.0)
             for token, background in backgrounds.items():
                 with self.subTest(theme=theme.theme_id, border="normal", background=token):
                     self.assertGreaterEqual(distance(normal, background), 8.0)
