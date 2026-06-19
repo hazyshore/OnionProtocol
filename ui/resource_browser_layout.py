@@ -380,11 +380,11 @@ class ResourceBrowserLayoutMixin:
             self._run_send_selected_to_share_center,
         )
         self.detail_btn_editor_queue = self._make_detail_action_button(
-            "\u53d1\u9001\u5230\u7f16\u8f91\u961f\u5217",
+            "\u53d1\u9001\u81f3\u7f16\u8f91\u961f\u5217",
             self._run_send_selected_to_editor_queue,
         )
         self.detail_btn_mod_queue = self._make_detail_action_button(
-            "\u53d1\u9001\u5230 Mod \u68c0\u67e5\u961f\u5217",
+            "\u53d1\u9001\u81f3\u68c0\u67e5\u961f\u5217",
             self._run_send_selected_to_mod_check_queue,
         )
         for button in (
