@@ -168,7 +168,7 @@ class FloatingScrollBars(QObject):
         area: QAbstractScrollArea,
         *,
         thickness: int = 8,
-        margin: int = 2,
+        margin: int = 0,
         vertical: bool = True,
         horizontal: bool = True,
     ):
