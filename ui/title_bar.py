@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLay
 from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize
 from PySide6.QtGui import QPixmap, QIcon, QFont, QColor, QPainter, QPen
 from app.icon_resources import icon_dir_available, icon_exists, icon_file_path
+from app.version import APP_VERSION_SHORT
 
 
 class TitleLogoFrame(QFrame):
@@ -105,7 +106,7 @@ class DraculaTitleBar(QFrame):
         brand_text_layout.setSpacing(0)
         self.brand_title = QLabel("Onion Protocol")
         self.brand_title.setObjectName("BrandTitleLabel")
-        self.brand_subtitle = QLabel("洋葱协议 / 2.0.8")
+        self.brand_subtitle = QLabel(f"洋葱协议 / {APP_VERSION_SHORT}")
         self.brand_subtitle.setObjectName("BrandSubtitleLabel")
         brand_text_layout.addWidget(self.brand_title)
         brand_text_layout.addWidget(self.brand_subtitle)

@@ -26,9 +26,20 @@ from app.constants import (
     WINRAR_MIN_RECOMMENDED_VERSION, WINRAR_LATEST_REFERENCE_VERSION,
     SEVENZIP_MIN_RECOMMENDED_VERSION, SEVENZIP_LATEST_REFERENCE_VERSION,
 )
+from app.version import APP_DISPLAY_NAME, APP_VERSION_DISPLAY, release_channel_label
 from core.utils import *
 from core import forum_checkin
 from core.tool_versions import detect_tool_version, format_tool_version_log, build_environment_warnings
+from core.update_checker import (
+    UPDATE_CHECK_CONFIG_KEY,
+    UPDATE_STATUS_AVAILABLE,
+    UPDATE_STATUS_DISABLED,
+    UPDATE_STATUS_ERROR,
+    UPDATE_STATUS_UNCONFIGURED,
+    UPDATE_STATUS_UP_TO_DATE,
+    normalize_update_check_config,
+    update_notes_text,
+)
 from ui.dialogs import MissingToolDialog
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
@@ -54,7 +65,7 @@ from ui.themes import (
 )
 from ui.pages.log_page import setup_log_page
 from ui.pages.settings_page import setup_settings_page
-from ui.pages.about_page import refresh_about_theme_local_styles, setup_about_page
+from ui.pages.about_page import refresh_about_theme_local_styles, refresh_about_update_status, setup_about_page
 from ui.pages.koi_card_manage_page import setup_koi_card_manage_page
 from ui.pages.koi_editor_page import setup_koi_editor_page
 from ui.pages.koi_share_page import setup_koi_share_page
@@ -67,6 +78,7 @@ from ui.pages.unpack_page import setup_unpack_page
 from ui.pages.pack_page import setup_pack_page
 from workers.unpack_worker import UnpackWorker
 from workers.pack_worker import PackWorker
+from workers.update_check_worker import UpdateCheckWorker
 from app.icon_resources import app_icon_path, icon_dir_available, icon_exists, icon_file_path
 
 try:
@@ -176,7 +188,7 @@ def _hex_color_luma(value: str) -> float:
 class AutoUnpackerApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("洋葱协议(Onion Protocol) V1.0")
+        self.setWindowTitle(f"{APP_DISPLAY_NAME} V{APP_VERSION_DISPLAY}")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.resize(*DEFAULT_WINDOW_SIZE)
         self.setMinimumSize(*MINIMUM_WINDOW_SIZE)
@@ -234,6 +246,9 @@ class AutoUnpackerApp(QMainWindow):
         self._hide_model_preview_page = should_hide_model_preview_page(self.user_mode)
         self.koi_paths = self.load_startup_koi_paths()
         self.tool_paths = self.load_startup_tool_paths()
+        self.update_check_config = normalize_update_check_config({})
+        self.update_check_result = None
+        self._update_check_worker = None
         self.refresh_compression_tool_paths()
 
         self.setup_menubar()
@@ -250,6 +265,7 @@ class AutoUnpackerApp(QMainWindow):
         self.apply_value_text_colors()
         self.ensure_output_dirs()
         self.check_environment_startup()
+        QTimer.singleShot(6000, lambda: self.start_update_check(silent=True))
 
     # === 标签栏样式：静态样式，避免动态 padding 触发布局反馈循环 ===
     def apply_tab_style(self):
@@ -1642,6 +1658,133 @@ class AutoUnpackerApp(QMainWindow):
         if getattr(self, "tool_environment_warnings", None):
             self.log("[环境] ⚠️ 检测到压缩工具版本风险，若修复、分卷或加密包处理异常，建议先更新压缩工具后重试。")
 
+    def start_update_check(self, silent=True):
+        """Start a non-blocking app update check."""
+        worker = getattr(self, "_update_check_worker", None)
+        if worker is not None and worker.isRunning():
+            if not silent:
+                self.log("[更新] 正在检查更新，请稍候。")
+                refresh_about_update_status(self, checking=True)
+            return
+
+        config = normalize_update_check_config(getattr(self, "update_check_config", {}))
+        self.update_check_config = config
+        if silent and not config.get("enabled", True):
+            return
+
+        refresh_about_update_status(self, checking=True)
+        worker = UpdateCheckWorker(config, silent=silent, parent=self)
+        self._update_check_worker = worker
+        worker.finished_result.connect(self.on_update_check_finished)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def on_update_check_finished(self, result, silent):
+        self.update_check_result = result
+        self._update_check_worker = None
+        refresh_about_update_status(self)
+
+        if result.status == UPDATE_STATUS_AVAILABLE and result.manifest:
+            manifest = result.manifest
+            skipped = (
+                str((getattr(self, "update_check_config", {}) or {}).get("skipped_version") or "").strip()
+                == manifest.version
+                and not manifest.mandatory
+            )
+            if not skipped or not silent:
+                self.log(f"[更新] 发现新版本：{manifest.shown_version}，当前版本：{APP_VERSION_DISPLAY}。")
+            if not silent:
+                self.show_update_check_message(result)
+            return
+
+        if result.status == UPDATE_STATUS_UP_TO_DATE:
+            if not silent:
+                self.show_update_check_message(result)
+            return
+
+        if result.status in {UPDATE_STATUS_ERROR, UPDATE_STATUS_UNCONFIGURED, UPDATE_STATUS_DISABLED}:
+            if not silent:
+                self.show_update_check_message(result)
+            elif result.status == UPDATE_STATUS_ERROR:
+                self.log(f"[更新] 检查更新失败：{result.error or '未知错误'}")
+
+    def show_update_check_message(self, result):
+        if result.status == UPDATE_STATUS_AVAILABLE and result.manifest:
+            manifest = result.manifest
+            lines = [
+                f"发现新版本：{manifest.shown_version}",
+                f"当前版本：{APP_VERSION_DISPLAY}",
+            ]
+            if manifest.release_date:
+                lines.append(f"发布日期：{manifest.release_date}")
+            if manifest.mandatory:
+                lines.append("这是必要更新，建议尽快安装。")
+            notes = update_notes_text(manifest, limit=6)
+            if notes:
+                lines.append("")
+                lines.append(notes)
+            if manifest.action_url:
+                lines.append("")
+                lines.append("是否打开下载页面？")
+                reply = QMessageBox.question(
+                    self,
+                    "发现新版本",
+                    "\n".join(lines),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if reply == QMessageBox.StandardButton.Yes:
+                    self.open_update_download_page()
+            else:
+                QMessageBox.information(self, "发现新版本", "\n".join(lines) + "\n\n此版本清单没有提供下载地址。")
+            return
+
+        if result.status == UPDATE_STATUS_UP_TO_DATE:
+            QMessageBox.information(
+                self,
+                "检查更新",
+                f"当前已是最新版本。\n当前版本：{APP_VERSION_DISPLAY}\n通道：{release_channel_label(result.channel)}",
+            )
+            return
+
+        if result.status == UPDATE_STATUS_DISABLED:
+            QMessageBox.information(self, "检查更新", "配置中已关闭更新检查。")
+            return
+
+        if result.status == UPDATE_STATUS_UNCONFIGURED:
+            QMessageBox.information(
+                self,
+                "检查更新",
+                "还没有配置更新清单地址。\n\n请在 OnionProtocol_config.json 中设置 update_check.manifest_url。",
+            )
+            return
+
+        QMessageBox.warning(self, "检查更新失败", result.error or "暂时无法检查更新。")
+
+    def open_update_download_page(self):
+        result = getattr(self, "update_check_result", None)
+        manifest = getattr(result, "manifest", None)
+        url = manifest.action_url if manifest else ""
+        if not url:
+            QMessageBox.information(self, "打开下载", "当前没有可打开的下载地址。")
+            return
+        QDesktopServices.openUrl(QUrl(url))
+
+    def skip_current_update_version(self):
+        result = getattr(self, "update_check_result", None)
+        manifest = getattr(result, "manifest", None)
+        if not manifest:
+            return
+        if manifest.mandatory:
+            QMessageBox.information(self, "忽略更新", "必要更新不能忽略。")
+            return
+        config = normalize_update_check_config(getattr(self, "update_check_config", {}))
+        config["skipped_version"] = manifest.version
+        self.update_check_config = config
+        self.save_config()
+        refresh_about_update_status(self)
+        self.log(f"[更新] 已忽略版本：{manifest.shown_version}")
+
     def setup_log_tab(self):
         setup_log_page(self)
 
@@ -2527,6 +2670,9 @@ class AutoUnpackerApp(QMainWindow):
                     self.out_pack_line.setText(out_pack)
                 self.koi_paths = config.get("koi_paths", {}) if isinstance(config.get("koi_paths", {}), dict) else {}
                 self.tool_paths = config.get(TOOL_PATHS_CONFIG_KEY, {}) if isinstance(config.get(TOOL_PATHS_CONFIG_KEY, {}), dict) else {}
+                self.update_check_config = normalize_update_check_config(config.get(UPDATE_CHECK_CONFIG_KEY))
+                if UPDATE_CHECK_CONFIG_KEY not in config:
+                    self._config_save_requested_while_suspended = True
                 self.refresh_compression_tool_paths()
                 if forum_checkin.CHECKIN_CONFIG_KEY in config:
                     self.checkin_config = forum_checkin.normalize_checkin_config(config.get(forum_checkin.CHECKIN_CONFIG_KEY))
@@ -2580,6 +2726,7 @@ class AutoUnpackerApp(QMainWindow):
         else:
             self.koi_paths = getattr(self, "koi_paths", {}) or {}
             self.tool_paths = getattr(self, "tool_paths", {}) or {}
+            self.update_check_config = normalize_update_check_config(getattr(self, "update_check_config", {}))
             self.checkin_config = forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {}))
             try:
                 from ui.pages.checkin_page import load_checkin_configs, refresh_checkin_last_run
@@ -2644,6 +2791,7 @@ class AutoUnpackerApp(QMainWindow):
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
             "koi_paths": getattr(self, "koi_paths", {}) or {},
             TOOL_PATHS_CONFIG_KEY: getattr(self, "tool_paths", {}) or {},
+            UPDATE_CHECK_CONFIG_KEY: normalize_update_check_config(getattr(self, "update_check_config", {})),
             forum_checkin.CHECKIN_CONFIG_KEY: forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {})),
         }
         try:

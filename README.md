@@ -104,6 +104,10 @@ OnionProtocol_config.json
 | `keep_temp` | 是否保留临时目录 |
 | `clear_unpack_queue_done` | 解包成功或部分成功后是否自动清空队列 |
 | `tool_paths.winrar` / `tool_paths.sevenzip` | 手动指定 WinRAR.exe / 7z.exe 路径，留空自动检测 |
+| `update_check.enabled` | 是否启用软件更新检查 |
+| `update_check.channel` | 更新通道，例如 `alpha` 或 `stable` |
+| `update_check.manifest_url` | 远程版本清单 JSON 地址，留空则使用程序内置默认源 |
+| `update_check.skipped_version` | 用户已忽略的远程版本号 |
 | `pack_pwd` | 伪装 / Onion 包密码 |
 | `pack_onion_encrypt` | 是否启用 Onion 专属加密伪装 |
 | `pack_vol` | 分卷大小，例如 `4G` |
@@ -121,6 +125,25 @@ OnionProtocol_config.json
 | `koi_paths.mod_repository` | Mod 仓库目录 |
 | `koi_paths.resource_browser_cache_dir` | 卡片 / 资源浏览器缓存目录 |
 | `checkin` | 签到站点、Cookie、水帖和通知配置 |
+
+### 软件更新检查
+
+软件运行时当前版本统一维护在 `app/version.py`。软件启动后会延迟静默检查一次，也可以在“关于 → 软件更新”中手动检查。
+
+把远程版本清单 JSON 放到官网、GitHub Release、Cloudflare R2 或任意可公开访问的 HTTPS 地址，然后在 `OnionProtocol_config.json` 中配置：
+
+```json
+{
+  "update_check": {
+    "enabled": true,
+    "channel": "alpha",
+    "manifest_url": "",
+    "skipped_version": ""
+  }
+}
+```
+
+内置默认源指向 `https://raw.githubusercontent.com/hazyshore/OnionProtocol/main/updates/latest-alpha.json` 和 `latest-stable.json`；如果 `manifest_url` 填了自定义地址，则优先使用自定义地址。远程清单可参考 `docs/update_manifest.example.json`。支持单通道清单，也支持一个 JSON 内按 `channels.alpha` / `channels.stable` 分通道发布。
 
 ## 页面说明
 
