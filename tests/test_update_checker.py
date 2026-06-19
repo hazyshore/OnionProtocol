@@ -124,6 +124,18 @@ class UpdateCheckerTests(unittest.TestCase):
         self.assertIn("raw.githubusercontent.com", seen_urls[1])
         self.assertEqual(result.checked_url, seen_urls[1])
 
+    def test_old_github_builtin_config_migrates_to_oss_primary(self):
+        config = normalize_update_check_config(
+            {
+                "enabled": True,
+                "channel": "alpha",
+                "manifest_url": "https://raw.githubusercontent.com/hazyshore/OnionProtocol/main/updates/latest-alpha.json",
+            }
+        )
+
+        self.assertIn("oss-cn-beijing", config["manifest_url"])
+        self.assertTrue(config["use_builtin_fallbacks"])
+
     def test_custom_source_does_not_use_builtin_fallback(self):
         seen_urls = []
 

@@ -84,8 +84,10 @@ def normalize_update_check_config(value: Any) -> dict[str, Any]:
         config["channel"] = channel or APP_RELEASE_CHANNEL
         default_url = UPDATE_MANIFEST_URLS.get(config["channel"], "")
         raw_manifest_url = str(value.get("manifest_url") or "").strip()
-        is_custom_url = bool(raw_manifest_url and raw_manifest_url != default_url)
-        config["manifest_url"] = raw_manifest_url or default_url or ""
+        builtin_urls = _builtin_manifest_urls(config["channel"])
+        is_builtin_url = bool(raw_manifest_url and raw_manifest_url in builtin_urls)
+        is_custom_url = bool(raw_manifest_url and not is_builtin_url)
+        config["manifest_url"] = (raw_manifest_url if is_custom_url else default_url) or ""
         config["use_builtin_fallbacks"] = bool(
             not is_custom_url and _parse_bool(value.get("use_builtin_fallbacks"), config["use_builtin_fallbacks"])
         )
@@ -353,6 +355,19 @@ def _candidate_manifest_urls(config: dict[str, Any]) -> list[str]:
             text = str(url or "").strip()
             if text and text not in urls:
                 urls.append(text)
+    return urls
+
+
+def _builtin_manifest_urls(channel: str) -> set[str]:
+    value = str(channel or APP_RELEASE_CHANNEL).strip().lower()
+    urls = set()
+    primary = str(UPDATE_MANIFEST_URLS.get(value, "") or "").strip()
+    if primary:
+        urls.add(primary)
+    for fallback in UPDATE_FALLBACK_MANIFEST_URLS.get(value, []):
+        text = str(fallback or "").strip()
+        if text:
+            urls.add(text)
     return urls
 
 
