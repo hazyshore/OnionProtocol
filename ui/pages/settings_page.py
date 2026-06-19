@@ -536,9 +536,6 @@ def _refresh_theme_status(self):
 
 
 def _theme_option_label(option: ThemeOption) -> str:
-    description = str(getattr(option, "description", "") or "").strip()
-    if description:
-        return f"{option.name} - {description}"
     return option.name
 
 

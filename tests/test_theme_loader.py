@@ -71,7 +71,8 @@ class ThemeLoaderTests(unittest.TestCase):
         theme = load_theme(SOLID_DARK_PURPLE_THEME_ID, root)
         self.assertEqual(theme.ref, SOLID_DARK_PURPLE_THEME_ID)
         self.assertEqual(theme.theme_id, "solid_dark_purple")
-        self.assertEqual(theme.name, "纯色系列 / 暗紫")
+        self.assertEqual(theme.name, "暗蓝灰")
+        self.assertEqual(theme.description, "原默认深色主题")
         self.assertEqual(theme.colors["panel_bg"], DEFAULT_THEME_COLORS["panel_bg"])
 
     def test_custom_theme_overrides_known_color_tokens(self):

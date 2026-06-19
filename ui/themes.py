@@ -1081,9 +1081,9 @@ def solid_dark_purple_theme(ref: str = SOLID_DARK_PURPLE_THEME_ID, errors: tuple
         ref=ref,
         theme_id="solid_dark_purple",
         schema_version=CURRENT_THEME_SCHEMA_VERSION,
-        name="纯色系列 / 暗紫",
-        description="原默认深色界面主题，作为纯色系列暗紫保留。",
-        meta={"tags": ["dark", "purple", "color-series", "builtin"]},
+        name="暗蓝灰",
+        description="原默认深色主题",
+        meta={"tags": ["dark", "charcoal-navy", "color-series", "builtin"]},
         colors=dict(DEFAULT_THEME_COLORS),
         fonts=dict(DEFAULT_THEME_FONTS),
         shape=dict(DEFAULT_THEME_SHAPE),
@@ -1097,7 +1097,7 @@ def list_theme_options(app_dir: str | Path) -> list[ThemeOption]:
     default = default_theme()
     options = [
         ThemeOption(ref=DEFAULT_THEME_ID, name=default.name, description=default.description, error="；".join(default.errors)),
-        ThemeOption(ref=SOLID_DARK_PURPLE_THEME_ID, name="纯色系列 / 暗紫", description="原默认深色界面主题，作为纯色系列暗紫保留。"),
+        ThemeOption(ref=SOLID_DARK_PURPLE_THEME_ID, name="暗蓝灰", description="原默认深色主题"),
     ]
     seen: set[str] = {DEFAULT_THEME_ID.lower(), SOLID_DARK_PURPLE_THEME_ID.lower(), LEGACY_DEFAULT_THEME_ID.lower()}
 
