@@ -843,7 +843,11 @@ def _base_dark_stylesheet():
             QScrollArea#SettingsScrollArea,
             QScrollArea#SettingsScrollArea > QWidget,
             QScrollArea#SettingsScrollArea > QWidget > QWidget,
-            QWidget#SettingsScrollContent {
+            QWidget#SettingsScrollContent,
+            QScrollArea#AboutScrollArea,
+            QScrollArea#AboutScrollArea > QWidget,
+            QScrollArea#AboutScrollArea > QWidget > QWidget,
+            QWidget#AboutScrollContent {
                 background-color: #1e1f29;
                 border: none;
             }
@@ -2808,7 +2812,11 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QScrollArea#SettingsScrollArea,
             QScrollArea#SettingsScrollArea > QWidget,
             QScrollArea#SettingsScrollArea > QWidget > QWidget,
-            QWidget#SettingsScrollContent {{
+            QWidget#SettingsScrollContent,
+            QScrollArea#AboutScrollArea,
+            QScrollArea#AboutScrollArea > QWidget,
+            QScrollArea#AboutScrollArea > QWidget > QWidget,
+            QWidget#AboutScrollContent {{
                 background-color: {theme_color(theme, "page_bg")};
                 border: none;
             }}

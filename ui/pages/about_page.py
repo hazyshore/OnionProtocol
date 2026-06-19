@@ -3,7 +3,7 @@ from importlib import metadata
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from app.icon_resources import icon_exists, icon_file_path
 from app.version import APP_RELEASE_DATE, APP_RELEASE_CHANNEL, APP_VERSION_DISPLAY, app_title_with_version, release_channel_label
@@ -284,9 +284,27 @@ def refresh_about_update_status(window, *, checking: bool = False) -> None:
 def setup_about_page(window):
     self = window
     self.tab_about.setObjectName("AboutPage")
-    layout = QVBoxLayout(self.tab_about)
-    layout.setContentsMargins(0, 0, 0, 0)
+    page_layout = QVBoxLayout(self.tab_about)
+    page_layout.setContentsMargins(0, 0, 0, 0)
+    page_layout.setSpacing(0)
+
+    self.about_scroll_area = QScrollArea()
+    self.about_scroll_area.setObjectName("AboutScrollArea")
+    self.about_scroll_area.setWidgetResizable(True)
+    self.about_scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+    self.about_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    self.about_scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    self.about_scroll_area.viewport().setObjectName("AboutScrollViewport")
+    self.about_scroll_area.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+    about_content = QWidget()
+    about_content.setObjectName("AboutScrollContent")
+    about_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    layout = QVBoxLayout(about_content)
+    layout.setContentsMargins(0, 0, 14, 0)
     layout.setSpacing(8)
+    self.about_scroll_area.setWidget(about_content)
+    page_layout.addWidget(self.about_scroll_area)
 
     group_tools, tools_layout = self.create_card("压缩工具状态", "KoiSharePanel")
     _apply_about_card_layout(tools_layout)
@@ -349,50 +367,6 @@ def setup_about_page(window):
     hint.setWordWrap(True)
     tools_layout.addWidget(hint)
     layout.addWidget(group_tools)
-
-    group_about, about_layout = self.create_card("关于", "KoiSharePanel")
-    _apply_about_card_layout(about_layout)
-    about_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-
-    about_icon = QLabel()
-    about_icon.setObjectName("AboutAppIcon")
-    about_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    about_icon.setFixedHeight(56)
-    if icon_exists(self.icon_path):
-        icon_pixmap = QPixmap(self.icon_path).scaled(
-            52, 52,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        about_icon.setPixmap(icon_pixmap)
-    else:
-        about_icon.setText("OP")
-
-    about_title = QLabel(app_title_with_version())
-    about_title.setObjectName("SettingsTitle")
-    about_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-    about_desc = QLabel("内部测试版解压缩/恋活集成工具箱")
-    about_desc.setObjectName("SettingsText")
-    about_desc.setProperty("aboutInfoText", True)
-    about_desc.setWordWrap(True)
-    about_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-    about_more = QLabel(_about_more_html())
-    about_more.setObjectName("SettingsText")
-    about_more.setProperty("aboutInfoText", True)
-    about_more.setTextFormat(Qt.TextFormat.RichText)
-    about_more.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
-    about_more.setOpenExternalLinks(True)
-    about_more.setWordWrap(True)
-    about_more.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    self.about_more_label = about_more
-
-    about_layout.addWidget(about_icon)
-    about_layout.addWidget(about_title)
-    about_layout.addWidget(about_desc)
-    about_layout.addWidget(about_more)
-    layout.addWidget(group_about)
 
     group_update, update_layout = self.create_card("软件更新", "KoiSharePanel")
     _apply_about_card_layout(update_layout)
@@ -582,6 +556,50 @@ def setup_about_page(window):
     credits_body_layout.addWidget(thanks_panel, 4)
     credits_layout.addWidget(credits_body)
     layout.addWidget(group_credits)
+
+    group_about, about_layout = self.create_card("关于", "KoiSharePanel")
+    _apply_about_card_layout(about_layout)
+    about_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+    about_icon = QLabel()
+    about_icon.setObjectName("AboutAppIcon")
+    about_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    about_icon.setFixedHeight(56)
+    if icon_exists(self.icon_path):
+        icon_pixmap = QPixmap(self.icon_path).scaled(
+            52, 52,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        about_icon.setPixmap(icon_pixmap)
+    else:
+        about_icon.setText("OP")
+
+    about_title = QLabel(app_title_with_version())
+    about_title.setObjectName("SettingsTitle")
+    about_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    about_desc = QLabel("内部测试版解压缩/恋活集成工具箱")
+    about_desc.setObjectName("SettingsText")
+    about_desc.setProperty("aboutInfoText", True)
+    about_desc.setWordWrap(True)
+    about_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    about_more = QLabel(_about_more_html())
+    about_more.setObjectName("SettingsText")
+    about_more.setProperty("aboutInfoText", True)
+    about_more.setTextFormat(Qt.TextFormat.RichText)
+    about_more.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+    about_more.setOpenExternalLinks(True)
+    about_more.setWordWrap(True)
+    about_more.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    self.about_more_label = about_more
+
+    about_layout.addWidget(about_icon)
+    about_layout.addWidget(about_title)
+    about_layout.addWidget(about_desc)
+    about_layout.addWidget(about_more)
+    layout.addWidget(group_about)
 
     layout.addStretch(1)
     refresh_about_theme_local_styles(self)
