@@ -480,7 +480,7 @@ class MissingToolDialog(QDialog):
         label.setStyleSheet("font-size: 14px; font-weight: bold; color: #f38ba8;")
         layout.addWidget(label)
         
-        path_warning = QLabel("⚠️ 注意：安装时请不要更改 WinRAR 与 7-Zip 的安装位置，保持默认！")
+        path_warning = QLabel("⚠️ 可在“软件设置 → 压缩工具路径”中手动指定 WinRAR.exe 与 7z.exe；未指定时会自动检测常见位置。")
         path_warning.setWordWrap(True)
         path_warning.setStyleSheet("font-size: 13px; font-weight: bold; color: #f9e2af;") 
         layout.addWidget(path_warning)

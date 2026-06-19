@@ -137,6 +137,7 @@ except ImportError:
 
 CONFIG_FILENAME = "OnionProtocol_config.json"
 USER_MODE_CONFIG_KEY = "user_mode"
+TOOL_PATHS_CONFIG_KEY = "tool_paths"
 DEFAULT_USER_MODE = "user"
 DEVELOPER_USER_MODE = "Developer"
 DEFAULT_WINDOW_SIZE = (1340, 840)
@@ -232,23 +233,8 @@ class AutoUnpackerApp(QMainWindow):
         self.user_mode = self.load_startup_user_mode()
         self._hide_model_preview_page = should_hide_model_preview_page(self.user_mode)
         self.koi_paths = self.load_startup_koi_paths()
-        self.winrar_path = self.find_exe(["WinRAR.exe"], [r"C:\Program Files\WinRAR", r"C:\Program Files (x86)\WinRAR", r"D:\Program Files\WinRAR"])
-        self.sz_path = self.find_exe(["7z.exe"], [r"C:\Program Files\7-Zip", r"C:\Program Files (x86)\7-Zip", r"D:\Program Files\7-Zip"])
-        self.winrar_version_info = detect_tool_version(
-            "WinRAR",
-            self.winrar_path,
-            WINRAR_MIN_RECOMMENDED_VERSION,
-            WINRAR_LATEST_REFERENCE_VERSION,
-            command_probe=False,
-        )
-        self.sz_version_info = detect_tool_version(
-            "7-Zip",
-            self.sz_path,
-            SEVENZIP_MIN_RECOMMENDED_VERSION,
-            SEVENZIP_LATEST_REFERENCE_VERSION,
-            command_probe=True,
-        )
-        self.tool_environment_warnings = build_environment_warnings(self.winrar_version_info, self.sz_version_info)
+        self.tool_paths = self.load_startup_tool_paths()
+        self.refresh_compression_tool_paths()
 
         self.setup_menubar()
         self.setup_ui()
@@ -807,21 +793,75 @@ class AutoUnpackerApp(QMainWindow):
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(ctypes.c_int(dark_mode)), 4)
             except: pass
 
-    def find_exe(self, exe_names, common_paths):
-        # 1) 先查系统 PATH。
+    def _valid_configured_exe(self, path_text, exe_names):
+        path_text = str(path_text or "").strip().strip('"')
+        if not path_text:
+            return ""
+        path = Path(path_text).expanduser()
+        if path.is_dir():
+            for exe in exe_names:
+                candidate = path / exe
+                if candidate.is_file():
+                    return str(candidate)
+            return ""
+        if path.is_file() and path.name.lower() in {name.lower() for name in exe_names}:
+            return str(path)
+        return ""
+
+    def find_portable_exe_near_app(self, exe_names):
+        """查找随应用放置的便携版压缩工具。"""
+        app_dir = Path(getattr(self, "app_dir", get_app_dir()))
+        folder_names = []
+        if any(name.lower() == "winrar.exe" for name in exe_names):
+            folder_names.extend(["WinRAR", "winrar"])
+        if any(name.lower() == "7z.exe" for name in exe_names):
+            folder_names.extend(["7-Zip", "7zip", "7z"])
+
+        candidate_dirs = [app_dir, app_dir / "tools", app_dir / "bin"]
+        for parent in (app_dir, app_dir / "tools", app_dir / "bin"):
+            for folder_name in folder_names:
+                candidate_dirs.append(parent / folder_name)
+
+        seen = set()
+        for directory in candidate_dirs:
+            try:
+                key = str(directory.resolve(strict=False)).lower()
+            except Exception:
+                key = str(directory).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            for exe in exe_names:
+                candidate = directory / exe
+                if candidate.is_file():
+                    return str(candidate)
+        return ""
+
+    def find_exe(self, exe_names, common_paths, configured_path=""):
+        # 1) 配置文件中的手动路径优先。
+        configured = self._valid_configured_exe(configured_path, exe_names)
+        if configured:
+            return configured
+
+        # 2) 再查系统 PATH。
         for exe in exe_names:
             found = shutil.which(exe)
             if found:
                 return found
 
-        # 2) 再按传入的常规路径查找。这里保留 C 盘优先顺序。
+        # 3) 支持随应用目录放置的便携版工具。
+        portable = self.find_portable_exe_near_app(exe_names)
+        if portable:
+            return portable
+
+        # 4) 再按传入的常规路径查找。这里保留 C 盘优先顺序。
         for p in common_paths:
             for exe in exe_names:
                 full_path = os.path.join(p, exe)
                 if os.path.exists(full_path):
                     return full_path
 
-        # 3) C 盘常规路径找不到后，再对 D/E/F 做轻量扫描。
+        # 5) C 盘常规路径找不到后，再对 D/E/F 做轻量扫描。
         return self.find_exe_on_extra_drives(exe_names, common_paths)
 
     def find_exe_on_extra_drives(self, exe_names, common_paths):
@@ -884,6 +924,33 @@ class AutoUnpackerApp(QMainWindow):
                 if full_path.exists():
                     return str(full_path)
         return ""
+
+    def refresh_compression_tool_paths(self):
+        self.winrar_path = self.find_exe(
+            ["WinRAR.exe"],
+            [r"C:\Program Files\WinRAR", r"C:\Program Files (x86)\WinRAR", r"D:\Program Files\WinRAR"],
+            configured_path=(getattr(self, "tool_paths", {}) or {}).get("winrar", ""),
+        )
+        self.sz_path = self.find_exe(
+            ["7z.exe"],
+            [r"C:\Program Files\7-Zip", r"C:\Program Files (x86)\7-Zip", r"D:\Program Files\7-Zip"],
+            configured_path=(getattr(self, "tool_paths", {}) or {}).get("sevenzip", ""),
+        )
+        self.winrar_version_info = detect_tool_version(
+            "WinRAR",
+            self.winrar_path,
+            WINRAR_MIN_RECOMMENDED_VERSION,
+            WINRAR_LATEST_REFERENCE_VERSION,
+            command_probe=False,
+        )
+        self.sz_version_info = detect_tool_version(
+            "7-Zip",
+            self.sz_path,
+            SEVENZIP_MIN_RECOMMENDED_VERSION,
+            SEVENZIP_LATEST_REFERENCE_VERSION,
+            command_probe=True,
+        )
+        self.tool_environment_warnings = build_environment_warnings(self.winrar_version_info, self.sz_version_info)
 
     def setup_menubar(self):
         """保留帮助菜单逻辑，但在 PyDracula 风格布局中隐藏原生菜单栏。"""
@@ -2362,6 +2429,18 @@ class AutoUnpackerApp(QMainWindow):
         except Exception:
             return {}
 
+    def load_startup_tool_paths(self):
+        source_config_file = self.existing_config_file()
+        if not source_config_file:
+            return {}
+        try:
+            with source_config_file.open('r', encoding='utf-8') as f:
+                config = json.load(f)
+            tool_paths = config.get(TOOL_PATHS_CONFIG_KEY, {})
+            return tool_paths if isinstance(tool_paths, dict) else {}
+        except Exception:
+            return {}
+
     def load_startup_user_mode(self):
         source_config_file = self.existing_config_file()
         if not source_config_file:
@@ -2447,6 +2526,8 @@ class AutoUnpackerApp(QMainWindow):
                         out_pack = str(self.default_pack_dir)
                     self.out_pack_line.setText(out_pack)
                 self.koi_paths = config.get("koi_paths", {}) if isinstance(config.get("koi_paths", {}), dict) else {}
+                self.tool_paths = config.get(TOOL_PATHS_CONFIG_KEY, {}) if isinstance(config.get(TOOL_PATHS_CONFIG_KEY, {}), dict) else {}
+                self.refresh_compression_tool_paths()
                 if forum_checkin.CHECKIN_CONFIG_KEY in config:
                     self.checkin_config = forum_checkin.normalize_checkin_config(config.get(forum_checkin.CHECKIN_CONFIG_KEY))
                 else:
@@ -2481,9 +2562,10 @@ class AutoUnpackerApp(QMainWindow):
                 except Exception as exc:
                     self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
                 try:
-                    from ui.pages.settings_page import refresh_cloud_mirror_settings, refresh_koi_path_settings, refresh_theme_settings
+                    from ui.pages.settings_page import refresh_cloud_mirror_settings, refresh_koi_path_settings, refresh_theme_settings, refresh_tool_path_settings
                     refresh_theme_settings(self)
                     refresh_koi_path_settings(self)
+                    refresh_tool_path_settings(self)
                     refresh_cloud_mirror_settings(self)
                 except Exception:
                     pass
@@ -2497,6 +2579,7 @@ class AutoUnpackerApp(QMainWindow):
                 self.log(f"⚠️ 读取配置文件失败: {e}")
         else:
             self.koi_paths = getattr(self, "koi_paths", {}) or {}
+            self.tool_paths = getattr(self, "tool_paths", {}) or {}
             self.checkin_config = forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {}))
             try:
                 from ui.pages.checkin_page import load_checkin_configs, refresh_checkin_last_run
@@ -2528,9 +2611,10 @@ class AutoUnpackerApp(QMainWindow):
                 self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
             self.save_config()
             try:
-                from ui.pages.settings_page import refresh_cloud_mirror_settings, refresh_koi_path_settings, refresh_theme_settings
+                from ui.pages.settings_page import refresh_cloud_mirror_settings, refresh_koi_path_settings, refresh_theme_settings, refresh_tool_path_settings
                 refresh_theme_settings(self)
                 refresh_koi_path_settings(self)
+                refresh_tool_path_settings(self)
                 refresh_cloud_mirror_settings(self)
             except Exception:
                 pass
@@ -2559,6 +2643,7 @@ class AutoUnpackerApp(QMainWindow):
             "pack_dict_size": self.pack_dict_size.currentText(), "pack_rr": self.pack_rr.currentText(), "pack_layers": self.pack_layers.currentText(), 
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
             "koi_paths": getattr(self, "koi_paths", {}) or {},
+            TOOL_PATHS_CONFIG_KEY: getattr(self, "tool_paths", {}) or {},
             forum_checkin.CHECKIN_CONFIG_KEY: forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {})),
         }
         try:

@@ -97,6 +97,35 @@ def setup_settings_page(window):
     koi_layout.addWidget(self.koi_paths_status_label)
     layout.addWidget(group_koi)
 
+    group_tools, tool_layout = self.create_card("压缩工具路径", "KoiSharePanel")
+    _apply_settings_card_layout(tool_layout)
+    tool_hint = QLabel("可手动指定 WinRAR.exe 与 7z.exe。留空时会继续使用 PATH、应用目录旁便携工具和常见安装目录自动检测。")
+    tool_hint.setObjectName("ToolHintLabel")
+    tool_hint.setWordWrap(True)
+    tool_layout.addWidget(tool_hint)
+    self.winrar_tool_line = _tool_path_row(
+        self,
+        tool_layout,
+        "WinRAR",
+        lambda: choose_tool_exe(self, "winrar", "WinRAR", "WinRAR.exe"),
+        lambda: clear_tool_path(self, "winrar", "WinRAR"),
+        lambda: open_tool_path(self, "winrar", "WinRAR"),
+    )
+    self.sevenzip_tool_line = _tool_path_row(
+        self,
+        tool_layout,
+        "7-Zip",
+        lambda: choose_tool_exe(self, "sevenzip", "7-Zip", "7z.exe"),
+        lambda: clear_tool_path(self, "sevenzip", "7-Zip"),
+        lambda: open_tool_path(self, "sevenzip", "7-Zip"),
+    )
+    self.tool_paths_status_label = QLabel("未加载压缩工具路径。")
+    self.tool_paths_status_label.setObjectName("ToolDetailLabel")
+    self.tool_paths_status_label.setProperty("_theme_no_text_glow", True)
+    self.tool_paths_status_label.setWordWrap(True)
+    tool_layout.addWidget(self.tool_paths_status_label)
+    layout.addWidget(group_tools)
+
     group_index, index_layout = self.create_card("Mod 索引缓存", "KoiSharePanel")
     _apply_settings_card_layout(index_layout)
     index_hint = QLabel("Mod 仓库、卡片浏览器、分享包和场景卡工具会共用这里的全局 GUID 索引缓存。更换目录后，需要在 Mod 仓库菜单重新建立一次全局索引。")
@@ -224,6 +253,7 @@ def setup_settings_page(window):
     layout.addStretch(1)
     refresh_theme_settings(self)
     refresh_koi_path_settings(self)
+    refresh_tool_path_settings(self)
     refresh_cloud_mirror_settings(self)
 
 
@@ -254,6 +284,37 @@ def _path_row(self, parent_layout, label_text, choose_callback, open_callback):
     row.addWidget(label)
     row.addWidget(line, 1)
     row.addWidget(btn_choose)
+    row.addWidget(btn_open)
+    parent_layout.addLayout(row)
+    return line
+
+
+def _tool_path_row(self, parent_layout, label_text, choose_callback, clear_callback, open_callback):
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    label = QLabel(label_text)
+    label.setObjectName("FormLabel")
+    label.setMinimumWidth(96)
+    line = QLineEdit()
+    line.setObjectName("PathLineEdit")
+    line.setReadOnly(True)
+    line.setPlaceholderText("自动检测")
+    btn_choose = QPushButton("选择")
+    btn_choose.setObjectName("SettingsPathButton")
+    btn_choose.clicked.connect(choose_callback)
+    btn_clear = QPushButton("自动")
+    btn_clear.setObjectName("SettingsPathButton")
+    btn_clear.clicked.connect(clear_callback)
+    btn_open = QPushButton("打开")
+    btn_open.setObjectName("SettingsPathButton")
+    btn_open.clicked.connect(open_callback)
+    for button in (btn_choose, btn_clear, btn_open):
+        button.setFixedHeight(30)
+    row.addWidget(label)
+    row.addWidget(line, 1)
+    row.addWidget(btn_choose)
+    row.addWidget(btn_clear)
     row.addWidget(btn_open)
     parent_layout.addLayout(row)
     return line
@@ -661,6 +722,113 @@ def open_resource_browser_cache_dir(self):
     if not path:
         path = str(rb_cache.default_cache_root())
     self.open_path_in_explorer(path, "资源浏览器缓存目录")
+
+
+def _tool_path_config(self) -> dict:
+    tool_paths = getattr(self, "tool_paths", {}) or {}
+    if not isinstance(tool_paths, dict):
+        tool_paths = {}
+        self.tool_paths = tool_paths
+    return tool_paths
+
+
+def _detected_tool_path(self, key: str) -> str:
+    return str(getattr(self, "winrar_path" if key == "winrar" else "sz_path", "") or "")
+
+
+def _configured_tool_path_is_valid(self, key: str, exe_name: str) -> bool:
+    configured = str(_tool_path_config(self).get(key, "") or "").strip()
+    if not configured:
+        return False
+    checker = getattr(self, "_valid_configured_exe", None)
+    if callable(checker):
+        return bool(checker(configured, [exe_name]))
+    path = Path(configured)
+    return path.is_file() and path.name.lower() == exe_name.lower()
+
+
+def _tool_line_text(self, key: str) -> str:
+    configured = str(_tool_path_config(self).get(key, "") or "").strip()
+    if configured:
+        return configured
+    return _detected_tool_path(self, key)
+
+
+def choose_tool_exe(self, key: str, label: str, exe_name: str):
+    current = _tool_line_text(self, key)
+    start = str(Path(current).parent) if current else ""
+    path, _ = QFileDialog.getOpenFileName(self, f"选择 {label}", start, f"{exe_name} ({exe_name});;所有文件 (*.*)")
+    if not path:
+        return
+    selected = Path(path)
+    if selected.name.lower() != exe_name.lower() or not selected.is_file():
+        QMessageBox.warning(self, "工具路径无效", f"请选择有效的 {exe_name} 文件。")
+        if hasattr(self, "log"):
+            self.log(f"[压缩工具] {label} 路径无效：{path}")
+        return
+    _tool_path_config(self)[key] = str(selected)
+    if hasattr(self, "refresh_compression_tool_paths"):
+        self.refresh_compression_tool_paths()
+    self.save_config()
+    refresh_tool_path_settings(self)
+    if hasattr(self, "log"):
+        self.log(f"[压缩工具] 已设置 {label} 路径：{selected}")
+
+
+def clear_tool_path(self, key: str, label: str):
+    tool_paths = _tool_path_config(self)
+    if key in tool_paths:
+        tool_paths.pop(key, None)
+    if hasattr(self, "refresh_compression_tool_paths"):
+        self.refresh_compression_tool_paths()
+    self.save_config()
+    refresh_tool_path_settings(self)
+    if hasattr(self, "log"):
+        detected = _detected_tool_path(self, key)
+        self.log(f"[压缩工具] {label} 已切回自动检测" + (f"：{detected}" if detected else "。"))
+
+
+def open_tool_path(self, key: str, label: str):
+    path_text = _tool_line_text(self, key)
+    if not path_text:
+        return self.open_path_in_explorer("", label)
+    path = Path(path_text)
+    target = path.parent if path.is_file() else path
+    return self.open_path_in_explorer(str(target), f"{label} 所在目录")
+
+
+def refresh_tool_path_settings(self):
+    for key, line_name in (("winrar", "winrar_tool_line"), ("sevenzip", "sevenzip_tool_line")):
+        line = getattr(self, line_name, None)
+        if line is not None:
+            line.setText(_tool_line_text(self, key))
+
+    tools = (
+        ("winrar", "WinRAR", "WinRAR.exe"),
+        ("sevenzip", "7-Zip", "7z.exe"),
+    )
+    lines = []
+    for key, label, exe_name in tools:
+        configured = str(_tool_path_config(self).get(key, "") or "").strip()
+        detected = _detected_tool_path(self, key)
+        if configured:
+            if _configured_tool_path_is_valid(self, key, exe_name):
+                mode = "手动"
+                status = "可用" if Path(detected).is_file() else "未检测到"
+                path_text = configured
+            else:
+                mode = "手动"
+                status = "路径失效，已尝试自动检测" if detected else "路径失效"
+                path_text = f"{configured}" + (f" -> {detected}" if detected else "")
+        else:
+            mode = "自动"
+            status = "已检测到" if detected else "未检测到"
+            path_text = detected or "未设置"
+        lines.append(f"{label}：{status}（{mode}） | {path_text}")
+
+    label = getattr(self, "tool_paths_status_label", None)
+    if label is not None:
+        label.setText("\n".join(lines))
 
 
 def refresh_koi_path_settings(self):

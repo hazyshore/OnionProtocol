@@ -42,7 +42,7 @@
 - WinRAR：解包、恢复记录、防损记录相关能力需要
 - 7-Zip：伪装打包和基础压缩流程需要
 
-程序会自动扫描常见安装目录，包括：
+程序会优先使用“软件设置 → 压缩工具路径”中手动指定的 `WinRAR.exe` / `7z.exe`。未指定时会自动扫描 PATH、应用目录旁的便携工具目录，以及常见安装目录，包括：
 
 ```text
 C:\Program Files\WinRAR
@@ -103,6 +103,7 @@ OnionProtocol_config.json
 | `delete_source` | 解包完成后是否删除源文件 |
 | `keep_temp` | 是否保留临时目录 |
 | `clear_unpack_queue_done` | 解包成功或部分成功后是否自动清空队列 |
+| `tool_paths.winrar` / `tool_paths.sevenzip` | 手动指定 WinRAR.exe / 7z.exe 路径，留空自动检测 |
 | `pack_pwd` | 伪装 / Onion 包密码 |
 | `pack_onion_encrypt` | 是否启用 Onion 专属加密伪装 |
 | `pack_vol` | 分卷大小，例如 `4G` |
