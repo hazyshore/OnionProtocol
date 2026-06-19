@@ -1518,6 +1518,7 @@ def _base_dark_stylesheet():
                 selection-background-color: #343044;
                 selection-color: #ffffff;
                 font-size: 10px;
+                padding-bottom: 6px;
             }
             QWidget#KoiZipmodPage QTableWidget::viewport {
                 background-color: transparent;
@@ -1950,6 +1951,7 @@ def _base_dark_stylesheet():
                 selection-background-color: #343746;
                 selection-color: #ffffff;
                 font-size: 10px;
+                padding-bottom: 6px;
             }
             QTableWidget#KoiEditorQueueTable::item {
                 padding: 4px 7px;
@@ -3799,6 +3801,9 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 gridline-color: {theme_color(theme, "table_grid")};
                 selection-background-color: {theme_color(theme, "table_selection_bg")};
                 selection-color: {theme_color(theme, "table_selection_text")};
+            }}
+            QWidget#KoiZipmodPage QTableWidget {{
+                padding-bottom: 6px;
             }}
             QTabWidget#KoiShareTabs QTableWidget#KoiCardTable,
             QTabWidget#KoiShareTabs QTableWidget#KoiReconcileTotalTable,

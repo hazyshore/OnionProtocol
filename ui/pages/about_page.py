@@ -40,6 +40,12 @@ SPECIAL_THANKS = [
 ]
 
 SPONSOR_URL = "https://www.ifdian.net/a/hazyshore"
+QQ_GROUP_URL = (
+    "https://qm.qq.com/cgi-bin/qm/qr?"
+    "k=x-iEtyPVG9ZurhrBGRsPsY3NGagLTEEY"
+    "&jump_from=webapi"
+    "&authKey=FFu7js6ied9oGk6yvocEsm68GqASzopUDFukfOOIMHmFP4BrjRGibsxr+lHxkS9R"
+)
 
 
 def _package_status(name: str) -> str:
@@ -62,10 +68,14 @@ def _credit_name_html(item: dict[str, str], link_color: str | None = None) -> st
 
 
 def _about_more_html(link_color: str | None = None) -> str:
+    link_style = "text-decoration: none;"
+    if link_color:
+        link_style += f" color: {escape(str(link_color), quote=True)};"
     return (
         "内测版本 禁止外传分享<br>"
         f"Release: {APP_RELEASE_DATE}<br>"
-        f"©2026 {_credit_name_html(DEVELOPER_CREDITS[0], link_color)}"
+        f"©2026 {_credit_name_html(DEVELOPER_CREDITS[0], link_color)}<br>"
+        f'<a style="{link_style}" href="{escape(QQ_GROUP_URL, quote=True)}">加入QQ群</a>'
     )
 
 
