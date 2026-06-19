@@ -2425,6 +2425,7 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     total_title.setObjectName("ToolDetailLabel")
     total_layout.addWidget(total_title)
     self.koi_reconcile_total_table = QTableWidget(0, len(RECONCILE_TOTAL_COLUMNS))
+    self.koi_reconcile_total_table.setObjectName("KoiReconcileTotalTable")
     _setup_reconcile_table(self.koi_reconcile_total_table, RECONCILE_TOTAL_COLUMNS)
     self.koi_reconcile_total_table.setColumnWidth(0, 88)
     self.koi_reconcile_total_table.setColumnWidth(1, 190)

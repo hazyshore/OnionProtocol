@@ -1515,6 +1515,10 @@ def _base_dark_stylesheet():
                 selection-color: #ffffff;
                 font-size: 10px;
             }
+            QWidget#KoiZipmodPage QTableWidget::viewport {
+                background-color: transparent;
+                border-radius: 0px;
+            }
             QWidget#KoiZipmodPage QHeaderView::section {
                 background-color: #242633;
                 color: #edf2ff;
@@ -1976,6 +1980,11 @@ def _base_dark_stylesheet():
                 selection-background-color: #343746;
                 selection-color: #ffffff;
                 font-size: 10px;
+            }
+            QTabWidget#KoiShareTabs QTableWidget#KoiCardTable,
+            QTabWidget#KoiShareTabs QTableWidget#KoiReconcileTotalTable,
+            QTabWidget#KoiShareTabs QTreeWidget#KoiReconcileDiffTree {
+                padding-bottom: 6px;
             }
             QTableWidget::viewport,
             QTableView::viewport,
@@ -3783,12 +3792,21 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 selection-background-color: {theme_color(theme, "table_selection_bg")};
                 selection-color: {theme_color(theme, "table_selection_text")};
             }}
+            QTabWidget#KoiShareTabs QTableWidget#KoiCardTable,
+            QTabWidget#KoiShareTabs QTableWidget#KoiReconcileTotalTable,
+            QTabWidget#KoiShareTabs QTreeWidget#KoiReconcileDiffTree {{
+                padding-bottom: 6px;
+            }}
             QTableWidget::viewport,
             QTableView::viewport,
             QTreeWidget::viewport,
             QTreeWidget#KoiReconcileDiffTree::viewport {{
                 background-color: {theme_color(theme, "table_bg")};
                 border-radius: {theme_shape(theme, "radius_md")}px;
+            }}
+            QWidget#KoiZipmodPage QTableWidget::viewport {{
+                background-color: transparent;
+                border-radius: 0px;
             }}
             QTableWidget::item,
             QTableView::item,
