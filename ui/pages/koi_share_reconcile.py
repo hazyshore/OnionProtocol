@@ -2197,6 +2197,7 @@ def setup_share_import_tab(
     layout.setSpacing(8)
 
     group, group_layout = self.create_card("分享包预览", "KoiSharePanel")
+    group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     group_layout.setContentsMargins(18, 14, 18, 14)
     group_layout.setSpacing(7)
     hint = QLabel("先选择或拖入 OnionProtocol 分享包，也可以选择仅分类文件夹，确认里面的卡片与 Mod 内容，再选择导入到自选文件夹或游戏目录。")
@@ -2219,6 +2220,7 @@ def setup_share_import_tab(
     group_layout.addLayout(package_row)
 
     self.koi_share_import_card_preview = preview_widget_factory(tab)
+    self.koi_share_import_card_preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     group_layout.addWidget(self.koi_share_import_card_preview, 1)
 
     info_group, info_layout = self.create_card("分享包信息", "KoiSharePanel")

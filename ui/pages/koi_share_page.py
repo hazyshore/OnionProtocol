@@ -2824,7 +2824,10 @@ def create_share_import_preview_widget(parent=None):
     preview.preview_items_removable = False
     preview.setAcceptDrops(False)
     preview.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-    preview.setMinimumHeight(250)
+    preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    preview.setMinimumHeight(220)
+    preview.setMaximumHeight(320)
+    preview.setViewportMargins(0, 0, 0, 6)
     preview.set_placeholder_text("选择或拖入 zip 分享包后，包内卡片会显示在这里。")
     return preview
 
