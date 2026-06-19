@@ -403,6 +403,77 @@ class ThemeLoaderTests(unittest.TestCase):
         title_rule = stylesheet[title_index:stylesheet.find("}", title_index)]
         self.assertIn("color: #ddeeff;", title_rule)
 
+    def test_non_card_browser_sliders_use_theme_tokens_with_fixed_fade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "slider_theme.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Slider Theme",
+                    "colors": {
+                        "slider_track": "#102030",
+                        "slider_fill": "#405060",
+                        "slider_handle": "#708090",
+                        "slider_handle_hover": "#a0b0c0",
+                        "slider_handle_border": "#d0e0f0",
+                    },
+                    "shape": {
+                        "radius_slider_track": 2,
+                        "radius_slider_handle": 5,
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+            stylesheet = get_stylesheet(theme)
+            resource_browser_stylesheet = _ResourceBrowserStyleProbe()._theme_override_stylesheet(theme, "#000000")
+
+        self.assertEqual(theme.colors["slider_track"], "#102030")
+        self.assertEqual(theme.colors["slider_fill"], "#405060")
+        self.assertEqual(theme.colors["slider_handle"], "#708090")
+        self.assertEqual(theme.shape["radius_slider_track"], 2)
+        self.assertEqual(theme.shape["radius_slider_handle"], 5)
+        self.assertIn("QSlider#KoiEditorRoundedSlider::groove:horizontal", stylesheet)
+        self.assertIn("background: rgba(16, 32, 48, 0.165);", stylesheet)
+        self.assertIn("background: rgba(64, 80, 96, 0.420);", stylesheet)
+        self.assertIn("background: rgba(112, 128, 144, 0.824);", stylesheet)
+        self.assertIn("background: rgba(160, 176, 192, 0.920);", stylesheet)
+        self.assertIn("border: 1px solid rgba(208, 224, 240, 0.780);", stylesheet)
+        self.assertIn("QSlider#ResourceBrowserThumbSlider::groove:horizontal", resource_browser_stylesheet)
+        self.assertIn("background: rgba(16, 32, 48, 0.165);", resource_browser_stylesheet)
+        self.assertIn("background: rgba(64, 80, 96, 0.420);", resource_browser_stylesheet)
+        self.assertIn("background: rgba(112, 128, 144, 0.824);", resource_browser_stylesheet)
+        self.assertIn("background: rgba(160, 176, 192, 0.920);", resource_browser_stylesheet)
+        self.assertIn("border: 1px solid rgba(208, 224, 240, 0.780);", resource_browser_stylesheet)
+        card_slider_index = stylesheet.rfind("QSlider#CardBrowserTitleThumbSlider::groove:horizontal")
+        self.assertNotEqual(card_slider_index, -1)
+        card_slider_rule = stylesheet[card_slider_index:stylesheet.find("}", card_slider_index)]
+        self.assertIn("rgba(71, 85, 105, 42)", card_slider_rule)
+        self.assertNotIn("rgba(16, 32, 48, 0.165)", card_slider_rule)
+
+    def test_slider_tokens_derive_from_theme_context_when_omitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "old_theme.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Old Theme",
+                    "colors": {
+                        "panel_border": "#112233",
+                        "accent": "#445566",
+                        "text_strong": "#778899",
+                        "accent_hover": "#aabbcc",
+                        "panel_bg": "#ddeeff",
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+
+        self.assertEqual(theme.colors["slider_track"], "#112233")
+        self.assertEqual(theme.colors["slider_fill"], "#445566")
+        self.assertEqual(theme.colors["slider_handle"], "#778899")
+        self.assertEqual(theme.colors["slider_handle_hover"], "#aabbcc")
+        self.assertEqual(theme.colors["slider_handle_border"], "#ddeeff")
+
     def test_invalid_font_and_shape_values_report_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "broken.json"
@@ -1024,6 +1095,77 @@ class ThemePackageTests(unittest.TestCase):
         checkin_page_rule = stylesheet[checkin_page_index:stylesheet.find("}", checkin_page_index)]
         self.assertIn("background-color: transparent;", checkin_page_rule)
         self.assertIn("rgba(17, 59, 87, 0.460)", stylesheet)
+
+    def test_scrollbar_shape_is_tokenized_in_theme_stylesheet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scrollbar_theme.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Scrollbar Theme",
+                    "colors": {
+                        "scrollbar_bg": "#102030",
+                        "scrollbar_handle": "#405060",
+                        "accent": "#708090",
+                        "accent_hover": "#90a0b0",
+                    },
+                    "shape": {
+                        "radius_scrollbar": 5,
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+            stylesheet = get_stylesheet(theme, 1.0)
+
+        self.assertEqual(theme.shape["radius_scrollbar"], 5)
+        vertical_index = stylesheet.rfind("QScrollBar:vertical")
+        self.assertNotEqual(vertical_index, -1)
+        vertical_rule = stylesheet[vertical_index:stylesheet.find("}", vertical_index)]
+        self.assertIn("background: #102030;", vertical_rule)
+        self.assertIn("border-radius: 5px;", vertical_rule)
+        handle_index = stylesheet.rfind("QScrollBar::handle:vertical {")
+        self.assertNotEqual(handle_index, -1)
+        handle_rule = stylesheet[handle_index:stylesheet.find("}", handle_index)]
+        self.assertIn("background: #405060;", handle_rule)
+        self.assertIn("border-radius: 5px;", handle_rule)
+        self.assertIn("margin: 1px 1px;", handle_rule)
+        hover_index = stylesheet.rfind("QScrollBar::handle:vertical:hover")
+        self.assertNotEqual(hover_index, -1)
+        hover_rule = stylesheet[hover_index:stylesheet.find("}", hover_index)]
+        self.assertIn("background: #90a0b0;", hover_rule)
+        self.assertIn("border-radius: 5px;", hover_rule)
+        self.assertIn("margin: 1px 1px;", hover_rule)
+        overlay_index = stylesheet.rfind("QScrollBar#OnionOverlayScrollBar:vertical")
+        self.assertNotEqual(overlay_index, -1)
+        overlay_rule = stylesheet[overlay_index:stylesheet.find("}", overlay_index)]
+        self.assertIn("qproperty-handleColor: #405060;", overlay_rule)
+        self.assertIn("qproperty-handleHoverColor: #90a0b0;", overlay_rule)
+        self.assertIn("qproperty-handleRadius: 5;", overlay_rule)
+        resource_overlay_index = stylesheet.rfind("QScrollBar#ResourceBrowserFloatingScrollBar:vertical")
+        self.assertNotEqual(resource_overlay_index, -1)
+        resource_overlay_rule = stylesheet[resource_overlay_index:stylesheet.find("}", resource_overlay_index)]
+        self.assertIn("qproperty-handleColor: #405060;", resource_overlay_rule)
+        self.assertIn("qproperty-handleHoverColor: #90a0b0;", resource_overlay_rule)
+        self.assertIn("qproperty-handleRadius: 5;", resource_overlay_rule)
+
+    def test_default_theme_overlay_scrollbars_use_mahiro_blue(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(DEFAULT_THEME_ID, root)
+        stylesheet = get_stylesheet(theme, 1.0)
+        resource_browser_stylesheet = _ResourceBrowserStyleProbe()._theme_override_stylesheet(theme, theme.colors["app_bg"])
+
+        self.assertEqual(theme.colors["scrollbar_handle"], "#b9cfee")
+        self.assertEqual(theme.colors["accent_hover"], "#5796df")
+        overlay_index = stylesheet.rfind("QScrollBar#OnionOverlayScrollBar:vertical")
+        overlay_rule = stylesheet[overlay_index:stylesheet.find("}", overlay_index)]
+        self.assertIn("qproperty-handleColor: #b9cfee;", overlay_rule)
+        self.assertIn("qproperty-handleHoverColor: #5796df;", overlay_rule)
+        resource_overlay_index = resource_browser_stylesheet.rfind("QScrollBar#ResourceBrowserFloatingScrollBar:vertical")
+        resource_overlay_rule = resource_browser_stylesheet[
+            resource_overlay_index:resource_browser_stylesheet.find("}", resource_overlay_index)
+        ]
+        self.assertIn("qproperty-handleColor: #b9cfee;", resource_overlay_rule)
+        self.assertIn("qproperty-handleHoverColor: #5796df;", resource_overlay_rule)
 
     def test_resource_browser_uses_background_transparency_colors(self):
         root = Path(__file__).resolve().parents[1]

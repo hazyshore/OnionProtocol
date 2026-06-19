@@ -11,6 +11,24 @@ from ui.themes import (
     theme_font,
     theme_shape,
 )
+from ui.floating_scrollbars import RoundedOverlayScrollBar
+
+
+def _rgba(color: str, alpha: float) -> str:
+    text = str(color or "").strip()
+    if text.startswith("#"):
+        raw = text[1:]
+        if len(raw) == 3:
+            raw = "".join(ch * 2 for ch in raw)
+        if len(raw) == 6:
+            try:
+                r = int(raw[0:2], 16)
+                g = int(raw[2:4], 16)
+                b = int(raw[4:6], 16)
+            except ValueError:
+                return text
+            return f"rgba({r}, {g}, {b}, {max(0.0, min(1.0, alpha)):.3f})"
+    return text
 
 
 class ResourceBrowserStyleMixin:
@@ -288,16 +306,48 @@ class ResourceBrowserStyleMixin:
                 background-color: {theme_color(theme, "button_bg")};
                 color: {theme_color(theme, "button_text")};
             }}
-            QSlider::groove:horizontal,
-            QSlider::add-page:horizontal {{
-                background: {theme_color(theme, "progress_bg")};
+            QSlider#ResourceBrowserThumbSlider::groove:horizontal,
+            QSlider#ResourceBrowserThumbSlider::add-page:horizontal {{
+                background: {_rgba(theme_color(theme, "slider_track"), 0.165)};
+                height: 3px;
+                border-radius: {theme_shape(theme, "radius_slider_track")}px;
             }}
-            QSlider::sub-page:horizontal {{
-                background: {theme_color(theme, "progress_fill")};
+            QSlider#ResourceBrowserThumbSlider::sub-page:horizontal {{
+                background: {_rgba(theme_color(theme, "slider_fill"), 0.420)};
+                height: 3px;
+                border-radius: {theme_shape(theme, "radius_slider_track")}px;
             }}
-            QSlider::handle:horizontal {{
-                background: {theme_color(theme, "accent")};
-                border: 1px solid {theme_color(theme, "panel_bg")};
+            QSlider#ResourceBrowserThumbSlider::handle:horizontal {{
+                background: {_rgba(theme_color(theme, "slider_handle"), 0.824)};
+                border: 1px solid {_rgba(theme_color(theme, "slider_handle_border"), 0.780)};
+                width: 12px;
+                height: 12px;
+                margin: -5px 0px;
+                border-radius: {theme_shape(theme, "radius_slider_handle")}px;
+            }}
+            QSlider#ResourceBrowserThumbSlider::handle:horizontal:hover {{
+                background: {_rgba(theme_color(theme, "slider_handle_hover"), 0.920)};
+            }}
+            QScrollBar#ResourceBrowserFloatingScrollBar:vertical {{
+                background: transparent;
+                border: none;
+                width: 8px;
+                margin: 0px;
+                qproperty-handleColor: {theme_color(theme, "scrollbar_handle")};
+                qproperty-handleHoverColor: {theme_color(theme, "accent_hover")};
+                qproperty-handleRadius: {theme_shape(theme, "radius_scrollbar")};
+                qproperty-minimumHandleLength: 36;
+            }}
+            QScrollBar#ResourceBrowserFloatingScrollBar::add-line,
+            QScrollBar#ResourceBrowserFloatingScrollBar::sub-line {{
+                width: 0px;
+                height: 0px;
+                border: none;
+                background: transparent;
+            }}
+            QScrollBar#ResourceBrowserFloatingScrollBar::add-page,
+            QScrollBar#ResourceBrowserFloatingScrollBar::sub-page {{
+                background: transparent;
             }}
             QFrame#ResourceBrowserScanProgress {{
                 background-color: {theme_color(theme, "panel_bg")};
@@ -933,28 +983,31 @@ class ResourceBrowserStyleMixin:
                 background: #30333c;
                 margin: 5px 4px;
             }
-            QSlider::groove:horizontal {
-                background: #454956;
+            QSlider#ResourceBrowserThumbSlider::groove:horizontal {
+                background: rgba(69, 73, 86, 0.165);
                 height: 3px;
                 border-radius: 1px;
             }
-            QSlider::sub-page:horizontal {
-                background: #5d9cec;
+            QSlider#ResourceBrowserThumbSlider::sub-page:horizontal {
+                background: rgba(93, 156, 236, 0.420);
                 height: 3px;
                 border-radius: 1px;
             }
-            QSlider::add-page:horizontal {
-                background: #454956;
+            QSlider#ResourceBrowserThumbSlider::add-page:horizontal {
+                background: rgba(69, 73, 86, 0.165);
                 height: 3px;
                 border-radius: 1px;
             }
-            QSlider::handle:horizontal {
-                background: #f4f6fb;
-                border: none;
+            QSlider#ResourceBrowserThumbSlider::handle:horizontal {
+                background: rgba(244, 246, 251, 0.824);
+                border: 1px solid rgba(40, 42, 54, 0.780);
                 width: 12px;
                 height: 12px;
                 margin: -5px 0px;
                 border-radius: 6px;
+            }
+            QSlider#ResourceBrowserThumbSlider::handle:horizontal:hover {
+                background: rgba(255, 255, 255, 0.920);
             }
             QLabel#ResourceBrowserHint,
             QLabel#ResourceBrowserCardSub,
@@ -1141,3 +1194,11 @@ class ResourceBrowserStyleMixin:
         self.setStyleSheet(f"{base_style}\n{self._theme_override_stylesheet(theme, browser_bg)}")
         self._apply_tree_theme_properties(theme)
         self._apply_widget_theme_properties(theme)
+        self._apply_scrollbar_theme_properties(theme)
+
+    def _apply_scrollbar_theme_properties(self, theme) -> None:
+        handle_color = theme_color(theme, "scrollbar_handle")
+        hover_color = theme_color(theme, "accent_hover")
+        radius = theme_shape(theme, "radius_scrollbar")
+        for bar in self.findChildren(RoundedOverlayScrollBar):
+            bar.apply_theme_tokens(handle_color, hover_color, radius)

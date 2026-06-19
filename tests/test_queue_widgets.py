@@ -6,11 +6,13 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
+from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QScrollBar, QWidget
 
 from ui.dialogs import ThemedMessageBox, ThemedProgressDialog
+from ui.floating_scrollbars import OVERLAY_SCROLLBAR_OBJECT_NAME, RoundedOverlayScrollBar
 from ui.queue_widgets import DropListWidget
+from ui.scrollbar_fade import install_scrollbar_fade_for_widgets
 
 
 def _app():
@@ -73,10 +75,10 @@ class DropListWidgetTests(unittest.TestCase):
         _app()
         dialog = ThemedMessageBox(icon=QMessageBox.Icon.Information, title="提示", text="hello")
 
-        self.assertEqual(dialog.title_bar.close_button.minimumWidth(), 34)
-        self.assertEqual(dialog.title_bar.close_button.maximumWidth(), 34)
-        self.assertEqual(dialog.title_bar.close_button.minimumHeight(), 34)
-        self.assertEqual(dialog.title_bar.close_button.maximumHeight(), 34)
+        self.assertEqual(dialog.title_bar.close_button.minimumWidth(), 18)
+        self.assertEqual(dialog.title_bar.close_button.maximumWidth(), 18)
+        self.assertEqual(dialog.title_bar.close_button.minimumHeight(), 18)
+        self.assertEqual(dialog.title_bar.close_button.maximumHeight(), 18)
 
     def test_themed_message_icon_uses_larger_aligned_box(self):
         _app()
@@ -100,6 +102,66 @@ class DropListWidgetTests(unittest.TestCase):
         self.assertNotIn("\n", dialog.label.text())
         self.assertEqual(dialog.labelText(), text)
         self.assertEqual(dialog.label.toolTip(), text)
+
+    def test_scrollbar_fade_installs_themeable_overlay_scrollbars(self):
+        _app()
+        area = QScrollArea()
+        area.setWidget(QWidget())
+
+        install_scrollbar_fade_for_widgets(area)
+
+        overlays = area.findChildren(QScrollBar, OVERLAY_SCROLLBAR_OBJECT_NAME)
+        self.assertEqual(len(overlays), 2)
+        self.assertTrue(bool(area.property("_onion_overlay_scrollbars_installed")))
+        self.assertTrue(all(isinstance(bar, RoundedOverlayScrollBar) for bar in overlays))
+        self.assertTrue(all(bar.styleSheet() == "" for bar in overlays))
+        self.assertFalse(bool(area.verticalScrollBar().property("_onion_scrollbar_fade_installed")))
+
+    def test_rounded_overlay_scrollbar_paints_transparent_corners(self):
+        _app()
+        bar = RoundedOverlayScrollBar(Qt.Orientation.Vertical)
+        bar.resize(8, 120)
+        bar.setRange(0, 100)
+        bar.setPageStep(25)
+        bar.setValue(30)
+        bar.setHandleColor(QColor("#405060"))
+        bar.setHandleRadius(4)
+        bar.show()
+        QApplication.processEvents()
+
+        image = QImage(bar.size(), QImage.Format.Format_ARGB32)
+        image.fill(QColor(0, 0, 0, 0))
+        bar.render(image)
+        painted = [
+            (x, y)
+            for y in range(image.height())
+            for x in range(image.width())
+            if image.pixelColor(x, y).alpha() > 0
+        ]
+        self.assertTrue(painted)
+        xs = [point[0] for point in painted]
+        ys = [point[1] for point in painted]
+        top = min(ys)
+        bottom = max(ys)
+        left = min(xs)
+        right = max(xs)
+
+        self.assertEqual(image.pixelColor(left, top).alpha(), 0)
+        self.assertEqual(image.pixelColor(right, top).alpha(), 0)
+        self.assertEqual(image.pixelColor(left, bottom).alpha(), 0)
+        self.assertEqual(image.pixelColor(right, bottom).alpha(), 0)
+        self.assertGreater(image.pixelColor(bar.width() // 2, top).alpha(), 0)
+        self.assertGreater(image.pixelColor(bar.width() // 2, bottom).alpha(), 0)
+
+    def test_rounded_overlay_scrollbar_applies_theme_tokens_directly(self):
+        _app()
+        bar = RoundedOverlayScrollBar(Qt.Orientation.Vertical)
+
+        bar.apply_theme_tokens("#b9cfee", "#5796df", 8)
+
+        self.assertEqual(bar.getHandleColor().name(), "#b9cfee")
+        self.assertEqual(bar.getHandleHoverColor().name(), "#5796df")
+        self.assertEqual(bar.getHandleRadius(), 8)
 
 
 if __name__ == "__main__":

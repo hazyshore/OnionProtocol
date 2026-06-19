@@ -57,7 +57,8 @@ class ThemedDialogTitleBar(QFrame):
         self.close_button = QPushButton("×", self)
         self.close_button.setObjectName("TitleBarCloseButton")
         self.close_button.setToolTip("关闭")
-        self.close_button.setFixedSize(34, 34)
+        self.close_button.setFixedSize(18, 18)
+        self.close_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.close_button.clicked.connect(self._close_callback)
         layout.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignVCenter)
 

@@ -58,6 +58,59 @@ def _component_int(theme: LoadedTheme | dict[str, str] | None, component: str, k
         return int(fallback)
 
 
+def _rgba(color: str, alpha: float) -> str:
+    text = str(color or "").strip()
+    if text.startswith("#"):
+        raw = text[1:]
+        if len(raw) == 3:
+            raw = "".join(ch * 2 for ch in raw)
+        if len(raw) == 6:
+            try:
+                r = int(raw[0:2], 16)
+                g = int(raw[2:4], 16)
+                b = int(raw[4:6], 16)
+            except ValueError:
+                return text
+            return f"rgba({r}, {g}, {b}, {max(0.0, min(1.0, alpha)):.3f})"
+    return text
+
+
+def _single_slider_stylesheet(
+    selector: str,
+    theme: LoadedTheme | dict[str, str] | None,
+    *,
+    track_height: int,
+    handle_size: int,
+) -> str:
+    track_radius = theme_shape(theme, "radius_slider_track")
+    handle_radius = theme_shape(theme, "radius_slider_handle")
+    handle_margin = -max(0, (handle_size - track_height) // 2)
+    return f"""
+            {selector}::groove:horizontal,
+            {selector}::add-page:horizontal {{
+                background: {_rgba(theme_color(theme, "slider_track"), 0.165)};
+                height: {track_height}px;
+                border-radius: {track_radius}px;
+            }}
+            {selector}::sub-page:horizontal {{
+                background: {_rgba(theme_color(theme, "slider_fill"), 0.420)};
+                height: {track_height}px;
+                border-radius: {track_radius}px;
+            }}
+            {selector}::handle:horizontal {{
+                background: {_rgba(theme_color(theme, "slider_handle"), 0.824)};
+                border: 1px solid {_rgba(theme_color(theme, "slider_handle_border"), 0.780)};
+                width: {handle_size}px;
+                height: {handle_size}px;
+                margin: {handle_margin}px 0px;
+                border-radius: {handle_radius}px;
+            }}
+            {selector}::handle:horizontal:hover {{
+                background: {_rgba(theme_color(theme, "slider_handle_hover"), 0.920)};
+            }}
+        """
+
+
 def _cyberpunk_checkbox_stylesheet(theme: LoadedTheme | dict[str, str] | None) -> str:
     if not _is_cyberpunk_theme(theme):
         return ""
@@ -480,14 +533,14 @@ def _base_dark_stylesheet():
             QDialog QPushButton#TitleBarCloseButton {
                 background-color: transparent;
                 border: none;
-                border-radius: 6px;
+                border-radius: 4px;
                 color: #d7dce9;
-                font-size: 16px;
+                font-size: 12px;
                 font-weight: 800;
-                min-width: 34px;
-                max-width: 34px;
-                min-height: 34px;
-                max-height: 34px;
+                min-width: 18px;
+                max-width: 18px;
+                min-height: 18px;
+                max-height: 18px;
                 padding: 0px;
             }
             QDialog QPushButton#TitleBarCloseButton:hover {
@@ -1702,38 +1755,47 @@ def _base_dark_stylesheet():
                 color: #d7e1f2;
                 border-bottom-color: #44475a;
             }
-            QWidget#KoiEditorPage QSlider::groove:horizontal,
-            QWidget#KoiEditorPage QSlider::add-page:horizontal,
             QSlider#KoiEditorRoundedSlider::groove:horizontal,
             QSlider#KoiEditorRoundedSlider::add-page:horizontal {
-                background: #343746;
+                background: rgba(69, 73, 86, 0.165);
                 height: 6px;
                 border-radius: 3px;
             }
-            QWidget#KoiEditorPage QSlider::sub-page:horizontal,
             QSlider#KoiEditorRoundedSlider::sub-page:horizontal {
-                background: #bd93f9;
+                background: rgba(189, 147, 249, 0.420);
                 height: 6px;
                 border-radius: 3px;
             }
-            QWidget#KoiEditorPage QSlider::handle:horizontal,
             QSlider#KoiEditorRoundedSlider::handle:horizontal {
-                background: #d9b9ff;
-                border: 1px solid #282a36;
+                background: rgba(217, 185, 255, 0.824);
+                border: 1px solid rgba(40, 42, 54, 0.780);
                 width: 16px;
                 height: 16px;
                 margin: -6px 0px;
                 border-radius: 8px;
             }
-            QWidget#KoiEditorPage QSlider::handle:horizontal:hover,
             QSlider#KoiEditorRoundedSlider::handle:horizontal:hover {
-                background: #ff79c6;
+                background: rgba(255, 121, 198, 0.920);
             }
             QScrollBar#OnionOverlayScrollBar:vertical {
                 background: transparent;
                 border: none;
                 width: 8px;
                 margin: 0px;
+                qproperty-handleColor: rgba(160, 164, 178, 150);
+                qproperty-handleHoverColor: rgba(196, 200, 214, 195);
+                qproperty-handleRadius: 4;
+                qproperty-minimumHandleLength: 36;
+            }
+            QScrollBar#ResourceBrowserFloatingScrollBar:vertical {
+                background: transparent;
+                border: none;
+                width: 8px;
+                margin: 0px;
+                qproperty-handleColor: rgba(160, 164, 178, 150);
+                qproperty-handleHoverColor: rgba(196, 200, 214, 195);
+                qproperty-handleRadius: 4;
+                qproperty-minimumHandleLength: 36;
             }
             QScrollBar#OnionOverlayScrollBar::handle:vertical {
                 background: rgba(160, 164, 178, 150);
@@ -1749,6 +1811,10 @@ def _base_dark_stylesheet():
                 border: none;
                 height: 8px;
                 margin: 0px;
+                qproperty-handleColor: rgba(160, 164, 178, 150);
+                qproperty-handleHoverColor: rgba(196, 200, 214, 195);
+                qproperty-handleRadius: 4;
+                qproperty-minimumHandleLength: 36;
             }
             QScrollBar#OnionOverlayScrollBar::handle:horizontal {
                 background: rgba(160, 164, 178, 150);
@@ -1768,6 +1834,17 @@ def _base_dark_stylesheet():
             }
             QScrollBar#OnionOverlayScrollBar::add-page,
             QScrollBar#OnionOverlayScrollBar::sub-page {
+                background: transparent;
+            }
+            QScrollBar#ResourceBrowserFloatingScrollBar::add-line,
+            QScrollBar#ResourceBrowserFloatingScrollBar::sub-line {
+                width: 0px;
+                height: 0px;
+                border: none;
+                background: transparent;
+            }
+            QScrollBar#ResourceBrowserFloatingScrollBar::add-page,
+            QScrollBar#ResourceBrowserFloatingScrollBar::sub-page {
                 background: transparent;
             }
 
@@ -2294,10 +2371,12 @@ def _base_dark_stylesheet():
                 background: #44475a;
                 min-height: 36px;
                 border-radius: 4px;
+                margin: 1px 1px;
             }
             QScrollBar::handle:vertical:hover {
                 background: #bd93f9;
                 border-radius: 4px;
+                margin: 1px 1px;
             }
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
                 height: 0px;
@@ -2319,10 +2398,12 @@ def _base_dark_stylesheet():
                 background: #44475a;
                 min-width: 36px;
                 border-radius: 4px;
+                margin: 1px 1px;
             }
             QScrollBar::handle:horizontal:hover {
                 background: #bd93f9;
                 border-radius: 4px;
+                margin: 1px 1px;
             }
             QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
                 width: 0px;
@@ -2584,6 +2665,134 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 background-color: {theme_color(theme, "panel_border")};
                 border: none;
             }}
+            QScrollBar:vertical {{
+                background: {theme_color(theme, "scrollbar_bg")};
+                border: none;
+                width: 8px;
+                margin: 0px;
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+            }}
+            QScrollBar::handle:vertical {{
+                background: {theme_color(theme, "scrollbar_handle")};
+                min-height: 36px;
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+                margin: 1px 1px;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background: {theme_color(theme, "accent_hover")};
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+                margin: 1px 1px;
+            }}
+            QScrollBar::add-line:vertical,
+            QScrollBar::sub-line:vertical {{
+                height: 0px;
+                width: 0px;
+                border: none;
+                background: transparent;
+            }}
+            QScrollBar::add-page:vertical,
+            QScrollBar::sub-page:vertical {{
+                background: transparent;
+            }}
+            QScrollBar:horizontal {{
+                background: {theme_color(theme, "scrollbar_bg")};
+                border: none;
+                height: 8px;
+                margin: 0px;
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+            }}
+            QScrollBar::handle:horizontal {{
+                background: {theme_color(theme, "scrollbar_handle")};
+                min-width: 36px;
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+                margin: 1px 1px;
+            }}
+            QScrollBar::handle:horizontal:hover {{
+                background: {theme_color(theme, "accent_hover")};
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+                margin: 1px 1px;
+            }}
+            QScrollBar::add-line:horizontal,
+            QScrollBar::sub-line:horizontal {{
+                width: 0px;
+                height: 0px;
+                border: none;
+                background: transparent;
+            }}
+            QScrollBar::add-page:horizontal,
+            QScrollBar::sub-page:horizontal {{
+                background: transparent;
+            }}
+            QScrollBar#OnionOverlayScrollBar:vertical {{
+                background: transparent;
+                border: none;
+                width: 8px;
+                margin: 0px;
+                qproperty-handleColor: {theme_color(theme, "scrollbar_handle")};
+                qproperty-handleHoverColor: {theme_color(theme, "accent_hover")};
+                qproperty-handleRadius: {theme_shape(theme, "radius_scrollbar")};
+                qproperty-minimumHandleLength: 36;
+            }}
+            QScrollBar#ResourceBrowserFloatingScrollBar:vertical {{
+                background: transparent;
+                border: none;
+                width: 8px;
+                margin: 0px;
+                qproperty-handleColor: {theme_color(theme, "scrollbar_handle")};
+                qproperty-handleHoverColor: {theme_color(theme, "accent_hover")};
+                qproperty-handleRadius: {theme_shape(theme, "radius_scrollbar")};
+                qproperty-minimumHandleLength: 36;
+            }}
+            QScrollBar#OnionOverlayScrollBar::handle:vertical {{
+                background: {theme_color(theme, "scrollbar_handle")};
+                min-height: 36px;
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+            }}
+            QScrollBar#OnionOverlayScrollBar::handle:vertical:hover {{
+                background: {theme_color(theme, "accent_hover")};
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+            }}
+            QScrollBar#OnionOverlayScrollBar:horizontal {{
+                background: transparent;
+                border: none;
+                height: 8px;
+                margin: 0px;
+                qproperty-handleColor: {theme_color(theme, "scrollbar_handle")};
+                qproperty-handleHoverColor: {theme_color(theme, "accent_hover")};
+                qproperty-handleRadius: {theme_shape(theme, "radius_scrollbar")};
+                qproperty-minimumHandleLength: 36;
+            }}
+            QScrollBar#OnionOverlayScrollBar::handle:horizontal {{
+                background: {theme_color(theme, "scrollbar_handle")};
+                min-width: 36px;
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+            }}
+            QScrollBar#OnionOverlayScrollBar::handle:horizontal:hover {{
+                background: {theme_color(theme, "accent_hover")};
+                border-radius: {theme_shape(theme, "radius_scrollbar")}px;
+            }}
+            QScrollBar#OnionOverlayScrollBar::add-line,
+            QScrollBar#OnionOverlayScrollBar::sub-line {{
+                width: 0px;
+                height: 0px;
+                border: none;
+                background: transparent;
+            }}
+            QScrollBar#OnionOverlayScrollBar::add-page,
+            QScrollBar#OnionOverlayScrollBar::sub-page {{
+                background: transparent;
+            }}
+            QScrollBar#ResourceBrowserFloatingScrollBar::add-line,
+            QScrollBar#ResourceBrowserFloatingScrollBar::sub-line {{
+                width: 0px;
+                height: 0px;
+                border: none;
+                background: transparent;
+            }}
+            QScrollBar#ResourceBrowserFloatingScrollBar::add-page,
+            QScrollBar#ResourceBrowserFloatingScrollBar::sub-page {{
+                background: transparent;
+            }}
             QScrollArea#KoiModelScrollArea,
             QScrollArea#KoiModelScrollArea > QWidget,
             QWidget#KoiModelScrollContent,
@@ -2747,6 +2956,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 margin: -6px 0px;
                 border-radius: 7px;
             }}
+            {_single_slider_stylesheet("QSlider#KoiEditorRoundedSlider", theme, track_height=6, handle_size=16)}
             QLineEdit#CardBrowserTitleSearch {{
                 background-color: {theme_color(theme, "field_bg")};
                 color: {theme_color(theme, "text_value")};
@@ -2826,14 +3036,14 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QDialog QPushButton#TitleBarCloseButton {{
                 background-color: transparent;
                 border: none;
-                border-radius: {theme_shape(theme, "radius_sm")}px;
+                border-radius: {min(4, theme_shape(theme, "radius_sm"))}px;
                 color: {theme_color(theme, "titlebar_button")};
-                font-size: {theme_font(theme, "size_window_button")}px;
+                font-size: {theme_font(theme, "size_control")}px;
                 font-weight: {theme_font(theme, "weight_bold")};
-                min-width: 34px;
-                max-width: 34px;
-                min-height: 34px;
-                max-height: 34px;
+                min-width: 18px;
+                max-width: 18px;
+                min-height: 18px;
+                max-height: 18px;
                 padding: 0px;
             }}
             QDialog QPushButton#TitleBarCloseButton:hover {{
@@ -3748,6 +3958,29 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 background-color: {theme_color(theme, "button_bg_pressed")};
                 color: {theme_color(theme, "button_pressed_text")};
                 border-color: {theme_color(theme, "field_border_focus")};
+            }}
+            QDialog QPushButton#TitleBarCloseButton {{
+                background-color: transparent;
+                color: {theme_color(theme, "titlebar_button")};
+                border: none;
+                border-radius: {min(4, theme_shape(theme, "radius_sm"))}px;
+                min-width: 18px;
+                max-width: 18px;
+                min-height: 18px;
+                max-height: 18px;
+                padding: 0px;
+                font-size: {theme_font(theme, "size_control")}px;
+                font-weight: {theme_font(theme, "weight_bold")};
+            }}
+            QDialog QPushButton#TitleBarCloseButton:hover {{
+                background-color: {theme_color(theme, "titlebar_close_hover_bg")};
+                color: {theme_color(theme, "titlebar_close_hover_text")};
+                border: none;
+            }}
+            QDialog QPushButton#TitleBarCloseButton:pressed {{
+                background-color: {theme_color(theme, "titlebar_close_pressed_bg")};
+                color: {theme_color(theme, "titlebar_close_pressed_text")};
+                border: none;
             }}
             QPushButton#PrimaryActionButton,
             QWidget#KoiScenePage QPushButton#PrimaryActionButton,

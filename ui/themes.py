@@ -164,6 +164,11 @@ DEFAULT_THEME_COLORS: dict[str, str] = {
     "progress_bg": "#171923",
     "progress_fill": "#50fa7b",
     "progress_text": "#f8f8f2",
+    "slider_track": "#454956",
+    "slider_fill": "#5d9cec",
+    "slider_handle": "#f4f6fb",
+    "slider_handle_hover": "#ffffff",
+    "slider_handle_border": "#282a36",
     "checkbox_text": "#f8f8f2",
     "checkbox_disabled_text": "#717a96",
     "checkbox_indicator_bg": "#1f2029",
@@ -408,6 +413,9 @@ DEFAULT_THEME_SHAPE: dict[str, int] = {
     "radius_xl": 16,
     "window_radius": 16,
     "radius_pill": 22,
+    "radius_slider_track": 1,
+    "radius_slider_handle": 6,
+    "radius_scrollbar": 8,
     "border_width": 1,
     "border_width_strong": 2,
     "border_width_accent": 3,
@@ -1666,6 +1674,11 @@ def _apply_contextual_theme_color_defaults(colors: dict[str, str], explicit_toke
         "resource_browser_thumb_border": "panel_border",
         "resource_browser_thumb_hover_border": "panel_border_hover",
         "resource_browser_thumb_selected_border": "panel_border_hover",
+        "slider_track": "panel_border",
+        "slider_fill": "accent",
+        "slider_handle": "text_strong",
+        "slider_handle_hover": "accent_hover",
+        "slider_handle_border": "panel_bg",
     }
     for token, source in derived_tokens.items():
         if token in explicit_tokens:

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEasingCurve, QModelIndex, QMimeData, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import QApplication, QAbstractItemView, QGraphicsOpacityEffect, QMenu, QScrollBar, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView
+from PySide6.QtWidgets import QApplication, QAbstractItemView, QGraphicsOpacityEffect, QMenu, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView
 
 from ui.resource_browser_models import (
     _TREE_BG_COLOR_ROLE,
@@ -14,7 +14,7 @@ from ui.resource_browser_models import (
     _TREE_KIND_ROLE,
     _TREE_TEXT_COLOR_ROLE,
 )
-from ui.resource_browser_scroll import _FLOATING_SCROLLBAR_STYLE
+from ui.floating_scrollbars import RoundedOverlayScrollBar
 from ui.resource_browser_widget_helpers import (
     _paint_arrow_triangle,
     _paint_folder_outline,
@@ -57,9 +57,8 @@ class ResourceFolderTreeView(QTreeView):
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDropIndicatorShown(False)
         self.setIndentation(0)
-        self._floating_scrollbar = QScrollBar(Qt.Orientation.Vertical, self)
+        self._floating_scrollbar = RoundedOverlayScrollBar(Qt.Orientation.Vertical, self)
         self._floating_scrollbar.setObjectName("ResourceBrowserFloatingScrollBar")
-        self._floating_scrollbar.setStyleSheet(_FLOATING_SCROLLBAR_STYLE)
         self._floating_scrollbar.setRange(0, 0)
         self._floating_scrollbar.hide()
         self._scrollbar_effect = QGraphicsOpacityEffect(self._floating_scrollbar)

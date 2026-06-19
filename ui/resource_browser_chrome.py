@@ -46,6 +46,7 @@ class ResourceBrowserTitleBar(QFrame):
         thumb_minus.setToolTip("缩小缩略图")
         layout.addWidget(thumb_minus)
         self.thumb_slider = QSlider(Qt.Orientation.Horizontal)
+        self.thumb_slider.setObjectName("ResourceBrowserThumbSlider")
         self.thumb_slider.setRange(84, 208)
         self.thumb_slider.setValue(window.thumb_width)
         self.thumb_slider.setFixedWidth(150)

@@ -934,6 +934,11 @@ primary_button_progress_end
 progress_bg
 progress_fill
 progress_text
+slider_track
+slider_fill
+slider_handle
+slider_handle_hover
+slider_handle_border
 checkbox_text
 checkbox_disabled_text
 checkbox_indicator_bg
@@ -1057,6 +1062,9 @@ radius_lg
 radius_xl
 window_radius
 radius_pill
+radius_slider_track
+radius_slider_handle
+radius_scrollbar
 border_width
 border_width_strong
 border_width_accent

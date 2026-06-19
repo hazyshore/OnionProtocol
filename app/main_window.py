@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QComboBox, QLabel, QFrame, QButtonGroup, QStackedWidget, QListView, QListWidget, QSizePolicy,
     QSpinBox, QApplication,
     QGraphicsDropShadowEffect,
+    QAbstractScrollArea,
 )
 from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPropertyAnimation, QEasingCurve, QEvent, QRectF
 from PySide6.QtGui import (
@@ -35,6 +36,7 @@ from ui.title_bar import DraculaTitleBar
 from ui.wallpaper import WallpaperLayer
 from ui.cards import create_card as build_card, add_form_label as build_form_label
 from ui.cut_corner_overlay import set_cut_corner_overlay
+from ui.floating_scrollbars import RoundedOverlayScrollBar
 from ui.scrollbar_fade import install_scrollbar_fade_for_widgets
 from ui.styles import get_stylesheet
 from ui.themes import (
@@ -1614,6 +1616,7 @@ class AutoUnpackerApp(QMainWindow):
 
     def install_explicit_scrollbar_fade(self):
         widgets = [
+            *self.findChildren(QAbstractScrollArea),
             getattr(self, "pw_text", None),
             getattr(self, "list_widget_unpack", None),
             getattr(self, "list_widget_pack", None),
@@ -1632,6 +1635,20 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "log_text", None),
         ]
         install_scrollbar_fade_for_widgets(*widgets)
+        self.apply_overlay_scrollbar_theme()
+        QTimer.singleShot(0, self._install_deferred_scrollbar_fade)
+
+    def _install_deferred_scrollbar_fade(self):
+        install_scrollbar_fade_for_widgets(*self.findChildren(QAbstractScrollArea))
+        self.apply_overlay_scrollbar_theme()
+
+    def apply_overlay_scrollbar_theme(self):
+        theme = getattr(self, "current_theme", None)
+        handle_color = theme_color(theme, "scrollbar_handle")
+        hover_color = theme_color(theme, "accent_hover")
+        radius = theme_shape(theme, "radius_scrollbar")
+        for bar in self.findChildren(RoundedOverlayScrollBar):
+            bar.apply_theme_tokens(handle_color, hover_color, radius)
 
     def apply_value_text_colors(self):
         """统一修正用户输入值、路径值和下拉选项文字颜色。"""
@@ -2179,6 +2196,7 @@ class AutoUnpackerApp(QMainWindow):
         self.apply_primary_action_button_theme()
         self.apply_card_text_glow_theme()
         self.apply_report_text_colors()
+        self.apply_overlay_scrollbar_theme()
         self.refresh_titlebar_icons()
         self.set_dark_titlebar()
         self.apply_tab_style()

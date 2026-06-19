@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QTimer
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QAbstractScrollArea, QGraphicsOpacityEffect, QScrollBar, QWidget
 
-from ui.floating_scrollbars import OVERLAY_SCROLLBAR_OBJECT_NAME
+from ui.floating_scrollbars import (
+    FloatingScrollBars,
+    OVERLAY_SCROLLBAR_INSTALLED_PROPERTY,
+    OVERLAY_SCROLLBAR_OBJECT_NAME,
+)
 
 
 _FLOATING_SCROLLBAR_NAME = "ResourceBrowserFloatingScrollBar"
@@ -34,6 +38,7 @@ class ScrollBarFadeController(QObject):
         self._enabled = True
         self._states: dict[QScrollBar, _ScrollBarFadeState] = {}
         self._bar_areas: dict[QScrollBar, QAbstractScrollArea] = {}
+        self._overlays: dict[QAbstractScrollArea, FloatingScrollBars] = {}
         app.aboutToQuit.connect(self.dispose)
 
     def scan_existing_widgets(self) -> None:
@@ -84,10 +89,35 @@ class ScrollBarFadeController(QObject):
                 self._register_bar(bar)
 
     def _register_area(self, area: QAbstractScrollArea) -> None:
+        if self._install_overlay_scrollbars(area):
+            return
         self._install_filter(area)
         self._install_filter(area.viewport())
         self._register_bar(area.verticalScrollBar(), area)
         self._register_bar(area.horizontalScrollBar(), area)
+
+    def _install_overlay_scrollbars(self, area: QAbstractScrollArea) -> bool:
+        if area is None or QApplication.closingDown():
+            return False
+        if bool(area.property(OVERLAY_SCROLLBAR_INSTALLED_PROPERTY)):
+            return True
+        if area.findChild(QScrollBar, _FLOATING_SCROLLBAR_NAME) is not None:
+            return True
+
+        vertical_policy = area.verticalScrollBarPolicy()
+        horizontal_policy = area.horizontalScrollBarPolicy()
+        use_vertical = vertical_policy != Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        use_horizontal = horizontal_policy != Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        if not use_vertical and not use_horizontal:
+            return False
+
+        try:
+            overlay = FloatingScrollBars(area, vertical=use_vertical, horizontal=use_horizontal)
+        except Exception:
+            return False
+        self._overlays[area] = overlay
+        area.destroyed.connect(lambda _obj=None, current=area: self._overlays.pop(current, None))
+        return True
 
     def _register_bar(self, bar: QScrollBar | None, area: QAbstractScrollArea | None = None) -> None:
         if not self._enabled or QApplication.closingDown():
@@ -103,6 +133,8 @@ class ScrollBarFadeController(QObject):
 
         if area is None:
             area = self._area_for_bar(bar)
+        if area is not None and bool(area.property(OVERLAY_SCROLLBAR_INSTALLED_PROPERTY)):
+            return
         if area is not None:
             self._bar_areas[bar] = area
 
@@ -212,6 +244,7 @@ class ScrollBarFadeController(QObject):
             state.hide_timer.stop()
         self._states.clear()
         self._bar_areas.clear()
+        self._overlays.clear()
 
 
 def install_global_scrollbar_fade(app: QApplication | None = None) -> ScrollBarFadeController | None:

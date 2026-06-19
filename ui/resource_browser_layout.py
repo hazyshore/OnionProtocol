@@ -123,6 +123,7 @@ class ResourceBrowserLayoutMixin:
         thumb_minus.setObjectName("ResourceBrowserThumbMark")
         toolbar.addWidget(thumb_minus)
         self.thumb_slider = QSlider(Qt.Orientation.Horizontal)
+        self.thumb_slider.setObjectName("ResourceBrowserThumbSlider")
         self.thumb_slider.setRange(84, 208)
         self.thumb_slider.setValue(self.thumb_width)
         self.thumb_slider.setFixedWidth(150)

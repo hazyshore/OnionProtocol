@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, QTimer
+from PySide6.QtCore import Property, QEasingCurve, QEvent, QObject, QPropertyAnimation, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractScrollArea, QGraphicsOpacityEffect, QScrollBar
 
 
 OVERLAY_SCROLLBAR_OBJECT_NAME = "OnionOverlayScrollBar"
+OVERLAY_SCROLLBAR_INSTALLED_PROPERTY = "_onion_overlay_scrollbars_installed"
 OVERLAY_SCROLLBAR_STYLE = """
     QScrollBar:vertical {
         background: transparent;
@@ -50,26 +52,146 @@ OVERLAY_SCROLLBAR_STYLE = """
 """
 
 
+class RoundedOverlayScrollBar(QScrollBar):
+    """QScrollBar with a custom-painted rounded handle.
+
+    Qt's stylesheet border-radius is unreliable for scrollbar handles on some
+    Windows styles, so overlay scrollbars paint the thumb directly while keeping
+    QScrollBar's range, value, wheel, and drag behavior.
+    """
+
+    def __init__(self, orientation: Qt.Orientation, parent=None):
+        super().__init__(orientation, parent)
+        self._handle_color = QColor(160, 164, 178, 150)
+        self._handle_hover_color = QColor(196, 200, 214, 195)
+        self._handle_radius = 4
+        self._minimum_handle_length = 36
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setAutoFillBackground(False)
+        self.setMouseTracking(True)
+
+    def getHandleColor(self) -> QColor:  # noqa: N802 - Qt property accessor
+        return QColor(self._handle_color)
+
+    def setHandleColor(self, color: QColor) -> None:  # noqa: N802 - Qt property accessor
+        value = QColor(color)
+        if value.isValid():
+            self._handle_color = value
+            self.update()
+
+    def getHandleHoverColor(self) -> QColor:  # noqa: N802 - Qt property accessor
+        return QColor(self._handle_hover_color)
+
+    def setHandleHoverColor(self, color: QColor) -> None:  # noqa: N802 - Qt property accessor
+        value = QColor(color)
+        if value.isValid():
+            self._handle_hover_color = value
+            self.update()
+
+    def getHandleRadius(self) -> int:  # noqa: N802 - Qt property accessor
+        return int(self._handle_radius)
+
+    def setHandleRadius(self, radius: int) -> None:  # noqa: N802 - Qt property accessor
+        self._handle_radius = max(0, int(radius))
+        self.update()
+
+    def getMinimumHandleLength(self) -> int:  # noqa: N802 - Qt property accessor
+        return int(self._minimum_handle_length)
+
+    def setMinimumHandleLength(self, length: int) -> None:  # noqa: N802 - Qt property accessor
+        self._minimum_handle_length = max(1, int(length))
+        self.update()
+
+    def apply_theme_tokens(self, handle_color: str, hover_color: str, radius: int | None = None) -> None:
+        self.setHandleColor(QColor(str(handle_color or "")))
+        self.setHandleHoverColor(QColor(str(hover_color or "")))
+        if radius is not None:
+            self.setHandleRadius(int(radius))
+
+    handleColor = Property(QColor, getHandleColor, setHandleColor)
+    handleHoverColor = Property(QColor, getHandleHoverColor, setHandleHoverColor)
+    handleRadius = Property(int, getHandleRadius, setHandleRadius)
+    minimumHandleLength = Property(int, getMinimumHandleLength, setMinimumHandleLength)
+
+    def enterEvent(self, event) -> None:
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        if self.maximum() <= self.minimum():
+            return
+
+        rect = self._handle_rect()
+        if rect.isEmpty():
+            return
+
+        color = self._handle_hover_color if self.underMouse() else self._handle_color
+        radius = min(float(self._handle_radius), rect.width() / 2.0, rect.height() / 2.0)
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawRoundedRect(rect, radius, radius)
+        finally:
+            painter.end()
+
+    def _handle_rect(self) -> QRectF:
+        track_length = self.height() if self.orientation() == Qt.Orientation.Vertical else self.width()
+        cross_length = self.width() if self.orientation() == Qt.Orientation.Vertical else self.height()
+        if track_length <= 0 or cross_length <= 0:
+            return QRectF()
+
+        scroll_span = max(1, self.maximum() - self.minimum())
+        total_span = scroll_span + max(1, self.pageStep())
+        handle_length = int(round(track_length * max(1, self.pageStep()) / total_span))
+        handle_length = max(self._minimum_handle_length, handle_length)
+        handle_length = min(track_length, handle_length)
+        available = max(0, track_length - handle_length)
+        offset = int(round((self.value() - self.minimum()) * available / scroll_span))
+
+        if self.orientation() == Qt.Orientation.Vertical:
+            return QRectF(0.0, float(offset), float(cross_length), float(handle_length))
+        return QRectF(float(offset), 0.0, float(handle_length), float(cross_length))
+
+
 class FloatingScrollBars(QObject):
     """Overlay scrollbars on top of a scroll area without reserving gutter space."""
 
-    def __init__(self, area: QAbstractScrollArea, *, thickness: int = 8, margin: int = 4):
+    def __init__(
+        self,
+        area: QAbstractScrollArea,
+        *,
+        thickness: int = 8,
+        margin: int = 2,
+        vertical: bool = True,
+        horizontal: bool = True,
+    ):
         super().__init__(area)
         self.area = area
         self.thickness = int(thickness)
         self.margin = int(margin)
+        self._vertical_enabled = bool(vertical)
+        self._horizontal_enabled = bool(horizontal)
         self._updating = False
 
         self.source_vertical = area.verticalScrollBar()
         self.source_horizontal = area.horizontalScrollBar()
-        area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setProperty(OVERLAY_SCROLLBAR_INSTALLED_PROPERTY, True)
+        if self._vertical_enabled:
+            area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        if self._horizontal_enabled:
+            area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        self.vertical = QScrollBar(Qt.Orientation.Vertical, area)
-        self.horizontal = QScrollBar(Qt.Orientation.Horizontal, area)
+        self.vertical = RoundedOverlayScrollBar(Qt.Orientation.Vertical, area)
+        self.horizontal = RoundedOverlayScrollBar(Qt.Orientation.Horizontal, area)
         for bar in (self.vertical, self.horizontal):
             bar.setObjectName(OVERLAY_SCROLLBAR_OBJECT_NAME)
-            bar.setStyleSheet(OVERLAY_SCROLLBAR_STYLE)
             bar.setProperty("_onion_scrollbar_fade_installed", True)
             bar.hide()
 
@@ -147,11 +269,14 @@ class FloatingScrollBars(QObject):
         return animation
 
     def _sync_ranges(self) -> None:
-        self._sync_bar(self.vertical, self.source_vertical)
-        self._sync_bar(self.horizontal, self.source_horizontal)
+        self._sync_bar(self.vertical, self.source_vertical, self._vertical_enabled)
+        self._sync_bar(self.horizontal, self.source_horizontal, self._horizontal_enabled)
         self.reposition()
 
-    def _sync_bar(self, overlay: QScrollBar, source: QScrollBar) -> None:
+    def _sync_bar(self, overlay: QScrollBar, source: QScrollBar, enabled: bool) -> None:
+        if not enabled:
+            overlay.hide()
+            return
         self._updating = True
         try:
             overlay.setRange(source.minimum(), source.maximum())
@@ -193,7 +318,11 @@ class FloatingScrollBars(QObject):
         animation: QPropertyAnimation,
         opacity: float,
     ) -> None:
-        if bar.maximum() <= bar.minimum():
+        if (
+            bar.maximum() <= bar.minimum()
+            or (bar is self.vertical and not self._vertical_enabled)
+            or (bar is self.horizontal and not self._horizontal_enabled)
+        ):
             opacity = 0.0
         if opacity > 0:
             bar.show()

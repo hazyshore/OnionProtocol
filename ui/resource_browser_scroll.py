@@ -1,44 +1,16 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QScrollArea, QScrollBar
+from PySide6.QtWidgets import QGraphicsOpacityEffect, QScrollArea
 
-_FLOATING_SCROLLBAR_STYLE = """
-    QScrollBar:vertical {
-        background: transparent;
-        border: none;
-        width: 8px;
-        margin: 0px;
-    }
-    QScrollBar::handle:vertical {
-        background: rgba(160, 164, 178, 150);
-        border-radius: 4px;
-        min-height: 36px;
-    }
-    QScrollBar::handle:vertical:hover {
-        background: rgba(196, 200, 214, 195);
-        border-radius: 4px;
-    }
-    QScrollBar::add-line:vertical,
-    QScrollBar::sub-line:vertical {
-        height: 0px;
-        width: 0px;
-        border: none;
-        background: transparent;
-    }
-    QScrollBar::add-page:vertical,
-    QScrollBar::sub-page:vertical {
-        background: transparent;
-    }
-"""
+from ui.floating_scrollbars import RoundedOverlayScrollBar
 
 class ResourceFloatingScrollArea(QScrollArea):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._floating_scrollbar = QScrollBar(Qt.Orientation.Vertical, self)
+        self._floating_scrollbar = RoundedOverlayScrollBar(Qt.Orientation.Vertical, self)
         self._floating_scrollbar.setObjectName("ResourceBrowserFloatingScrollBar")
-        self._floating_scrollbar.setStyleSheet(_FLOATING_SCROLLBAR_STYLE)
         self._floating_scrollbar.setRange(0, 0)
         self._floating_scrollbar.hide()
         self._scrollbar_effect = QGraphicsOpacityEffect(self._floating_scrollbar)

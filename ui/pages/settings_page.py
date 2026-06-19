@@ -67,7 +67,6 @@ def setup_settings_page(window):
     self.settings_scroll_area.setFrameShape(QFrame.Shape.NoFrame)
     self.settings_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     self.settings_scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-    self.settings_scroll_area.setStyleSheet("QScrollArea#SettingsScrollArea { background: transparent; border: none; } QScrollArea#SettingsScrollArea > QWidget { background: transparent; }")
     self.settings_scroll_area.viewport().setObjectName("SettingsScrollViewport")
     self.settings_scroll_area.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
