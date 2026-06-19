@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib import error, request
 
-from app.version import APP_NAME, APP_RELEASE_CHANNEL, APP_VERSION, UPDATE_MANIFEST_URLS
+from app.version import APP_NAME, APP_RELEASE_CHANNEL, APP_VERSION, UPDATE_FALLBACK_MANIFEST_URLS, UPDATE_MANIFEST_URLS
 
 
 UPDATE_CHECK_CONFIG_KEY = "update_check"
@@ -59,6 +59,7 @@ class UpdateCheckResult:
     checked_url: str = ""
     checked_at: str = ""
     error: str = ""
+    attempted_urls: list[str] = field(default_factory=list)
 
     @property
     def has_update(self) -> bool:
@@ -71,6 +72,7 @@ def default_update_check_config() -> dict[str, Any]:
         "channel": APP_RELEASE_CHANNEL,
         "manifest_url": UPDATE_MANIFEST_URLS.get(APP_RELEASE_CHANNEL, ""),
         "skipped_version": "",
+        "use_builtin_fallbacks": True,
     }
 
 
@@ -81,7 +83,12 @@ def normalize_update_check_config(value: Any) -> dict[str, Any]:
         channel = str(value.get("channel") or config["channel"] or APP_RELEASE_CHANNEL).strip().lower()
         config["channel"] = channel or APP_RELEASE_CHANNEL
         default_url = UPDATE_MANIFEST_URLS.get(config["channel"], "")
-        config["manifest_url"] = str(value.get("manifest_url") or default_url or "").strip()
+        raw_manifest_url = str(value.get("manifest_url") or "").strip()
+        is_custom_url = bool(raw_manifest_url and raw_manifest_url != default_url)
+        config["manifest_url"] = raw_manifest_url or default_url or ""
+        config["use_builtin_fallbacks"] = bool(
+            not is_custom_url and _parse_bool(value.get("use_builtin_fallbacks"), config["use_builtin_fallbacks"])
+        )
         config["skipped_version"] = str(value.get("skipped_version") or "").strip()
     return config
 
@@ -177,6 +184,7 @@ def check_for_updates(
     normalized = normalize_update_check_config(config)
     channel = normalized["channel"]
     manifest_url = normalized["manifest_url"]
+    manifest_urls = _candidate_manifest_urls(normalized)
     checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     if not normalized["enabled"]:
@@ -186,27 +194,41 @@ def check_for_updates(
             channel=channel,
             checked_url=manifest_url,
             checked_at=checked_at,
+            attempted_urls=manifest_urls,
         )
 
-    if not manifest_url:
+    if not manifest_urls:
         return UpdateCheckResult(
             status=UPDATE_STATUS_UNCONFIGURED,
             current_version=current_version,
             channel=channel,
             checked_url="",
             checked_at=checked_at,
+            attempted_urls=[],
             error="未配置更新清单地址",
         )
 
+    errors = []
+    manifest = None
+    checked_url = ""
     try:
-        manifest = fetch_update_manifest(manifest_url, channel=channel, timeout=timeout, urlopen=urlopen)
-    except (ValueError, json.JSONDecodeError, error.URLError, OSError) as exc:
+        for candidate_url in manifest_urls:
+            try:
+                manifest = fetch_update_manifest(candidate_url, channel=channel, timeout=timeout, urlopen=urlopen)
+                checked_url = candidate_url
+                break
+            except (ValueError, json.JSONDecodeError, error.URLError, OSError) as exc:
+                errors.append(f"{candidate_url}: {exc}")
+        if manifest is None:
+            raise ValueError("；".join(errors) if errors else "未能读取更新清单")
+    except ValueError as exc:
         return UpdateCheckResult(
             status=UPDATE_STATUS_ERROR,
             current_version=current_version,
             channel=channel,
             checked_url=manifest_url,
             checked_at=checked_at,
+            attempted_urls=manifest_urls,
             error=str(exc),
         )
 
@@ -216,8 +238,9 @@ def check_for_updates(
         current_version=current_version,
         channel=channel,
         manifest=manifest,
-        checked_url=manifest_url,
+        checked_url=checked_url or manifest_url,
         checked_at=checked_at,
+        attempted_urls=manifest_urls,
     )
 
 
@@ -317,6 +340,20 @@ def _normalize_notes(value: Any) -> list[str]:
     if isinstance(value, str):
         return [line.strip("- \t") for line in value.splitlines() if line.strip("- \t")]
     return []
+
+
+def _candidate_manifest_urls(config: dict[str, Any]) -> list[str]:
+    channel = str(config.get("channel") or APP_RELEASE_CHANNEL).strip().lower()
+    urls = []
+    primary = str(config.get("manifest_url") or "").strip()
+    if primary:
+        urls.append(primary)
+    if config.get("use_builtin_fallbacks", True):
+        for url in UPDATE_FALLBACK_MANIFEST_URLS.get(channel, []):
+            text = str(url or "").strip()
+            if text and text not in urls:
+                urls.append(text)
+    return urls
 
 
 def _parse_bool(value: Any, default: bool) -> bool:

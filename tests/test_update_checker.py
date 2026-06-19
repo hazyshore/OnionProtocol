@@ -3,6 +3,7 @@ import unittest
 
 from core.update_checker import (
     UPDATE_STATUS_AVAILABLE,
+    UPDATE_STATUS_ERROR,
     UPDATE_STATUS_UNCONFIGURED,
     UPDATE_STATUS_UP_TO_DATE,
     check_for_updates,
@@ -101,6 +102,47 @@ class UpdateCheckerTests(unittest.TestCase):
 
         self.assertEqual(result.status, UPDATE_STATUS_AVAILABLE)
         self.assertEqual(result.manifest.version, "2.0.9-alpha")
+
+    def test_builtin_source_falls_back_to_github_when_primary_fails(self):
+        seen_urls = []
+
+        def fake_urlopen(request, timeout=8):
+            seen_urls.append(request.full_url)
+            if "oss-cn-beijing" in request.full_url:
+                raise OSError("primary unavailable")
+            return _FakeResponse({"version": "2.0.9-alpha"})
+
+        result = check_for_updates(
+            {"enabled": True, "channel": "alpha"},
+            current_version="2.0.8-alpha",
+            urlopen=fake_urlopen,
+        )
+
+        self.assertEqual(result.status, UPDATE_STATUS_AVAILABLE)
+        self.assertEqual(len(seen_urls), 2)
+        self.assertIn("oss-cn-beijing", seen_urls[0])
+        self.assertIn("raw.githubusercontent.com", seen_urls[1])
+        self.assertEqual(result.checked_url, seen_urls[1])
+
+    def test_custom_source_does_not_use_builtin_fallback(self):
+        seen_urls = []
+
+        def fake_urlopen(request, timeout=8):
+            seen_urls.append(request.full_url)
+            raise OSError("custom unavailable")
+
+        result = check_for_updates(
+            {
+                "enabled": True,
+                "channel": "alpha",
+                "manifest_url": "https://example.com/latest-alpha.json",
+            },
+            current_version="2.0.8-alpha",
+            urlopen=fake_urlopen,
+        )
+
+        self.assertEqual(result.status, UPDATE_STATUS_ERROR)
+        self.assertEqual(seen_urls, ["https://example.com/latest-alpha.json"])
 
     def test_check_reports_up_to_date(self):
         def fake_urlopen(_request, timeout=8):

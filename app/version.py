@@ -8,8 +8,17 @@ APP_RELEASE_DATE = "2026/6/18"
 APP_RELEASE_CHANNEL = "alpha"
 
 UPDATE_MANIFEST_URLS = {
-    "alpha": "https://raw.githubusercontent.com/hazyshore/OnionProtocol/main/updates/latest-alpha.json",
-    "stable": "https://raw.githubusercontent.com/hazyshore/OnionProtocol/main/updates/latest-stable.json",
+    "alpha": "https://onionprotocol-update.oss-cn-beijing.aliyuncs.com/updates/latest-alpha.json",
+    "stable": "https://onionprotocol-update.oss-cn-beijing.aliyuncs.com/updates/latest-stable.json",
+}
+
+UPDATE_FALLBACK_MANIFEST_URLS = {
+    "alpha": [
+        "https://raw.githubusercontent.com/hazyshore/OnionProtocol/main/updates/latest-alpha.json",
+    ],
+    "stable": [
+        "https://raw.githubusercontent.com/hazyshore/OnionProtocol/main/updates/latest-stable.json",
+    ],
 }
 
 

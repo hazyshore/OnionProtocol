@@ -143,7 +143,7 @@ OnionProtocol_config.json
 }
 ```
 
-内置默认源指向 `https://raw.githubusercontent.com/hazyshore/OnionProtocol/main/updates/latest-alpha.json` 和 `latest-stable.json`；如果 `manifest_url` 填了自定义地址，则优先使用自定义地址。远程清单可参考 `docs/update_manifest.example.json`。支持单通道清单，也支持一个 JSON 内按 `channels.alpha` / `channels.stable` 分通道发布。
+内置默认源优先使用阿里云 OSS：`https://onionprotocol-update.oss-cn-beijing.aliyuncs.com/updates/latest-alpha.json` 和 `latest-stable.json`；如果 OSS 读取失败，会自动尝试 GitHub raw 备用源。如果 `manifest_url` 填了自定义地址，则优先使用自定义地址且不自动切换内置备用源。远程清单可参考 `docs/update_manifest.example.json`。支持单通道清单，也支持一个 JSON 内按 `channels.alpha` / `channels.stable` 分通道发布。
 
 ## 页面说明
 

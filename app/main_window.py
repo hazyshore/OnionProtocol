@@ -265,7 +265,7 @@ class AutoUnpackerApp(QMainWindow):
         self.apply_value_text_colors()
         self.ensure_output_dirs()
         self.check_environment_startup()
-        QTimer.singleShot(6000, lambda: self.start_update_check(silent=True))
+        QTimer.singleShot(2000, lambda: self.start_update_check(silent=True))
 
     # === 标签栏样式：静态样式，避免动态 padding 触发布局反馈循环 ===
     def apply_tab_style(self):
