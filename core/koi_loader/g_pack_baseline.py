@@ -125,11 +125,16 @@ def builtin_guid_baseline_label() -> str:
             BUILTIN_G_PACK_BASELINE_NAME,
             BUILTIN_G_PACK_BASELINE_VERSION,
         )
+        from .hf_pack_baseline_embedded import (
+            BUILTIN_HF_PACK_BASELINE_NAME,
+            BUILTIN_HF_PACK_BASELINE_VERSION,
+        )
 
-        version = f" {BUILTIN_G_PACK_BASELINE_VERSION}" if BUILTIN_G_PACK_BASELINE_VERSION else ""
-        return f"内置 {BUILTIN_G_PACK_BASELINE_NAME}{version}"
+        g_version = f" {BUILTIN_G_PACK_BASELINE_VERSION}" if BUILTIN_G_PACK_BASELINE_VERSION else ""
+        hf_version = f" {BUILTIN_HF_PACK_BASELINE_VERSION}" if BUILTIN_HF_PACK_BASELINE_VERSION else ""
+        return f"内置 {BUILTIN_G_PACK_BASELINE_NAME}{g_version} + {BUILTIN_HF_PACK_BASELINE_NAME}{hf_version}"
     except Exception:
-        return "内置 G大整合基准"
+        return "内置公共整合包基准"
 
 
 def is_builtin_guid_baseline_path(path: object) -> bool:
@@ -139,13 +144,13 @@ def is_builtin_guid_baseline_path(path: object) -> bool:
 
 def _guid_baseline_from_data(data: Any, source_path: str) -> GuidBaseline:
     if isinstance(data, list):
-        data = {"schema": "onion.g_pack_baseline.v1", "name": "G大整合", "guids": data}
+        data = {"schema": "onion.g_pack_baseline.v1", "name": "公共整合包", "guids": data}
     if not isinstance(data, dict):
-        raise ValueError("G大整合 JSON 格式不正确：根节点必须是对象或 GUID 数组。")
+        raise ValueError("整合包排除 JSON 格式不正确：根节点必须是对象或 GUID 数组。")
 
     baseline = GuidBaseline(
         path=str(source_path),
-        name=str(data.get("name") or "G大整合"),
+        name=str(data.get("name") or "公共整合包"),
         version=str(data.get("version") or ""),
         schema=str(data.get("schema") or ""),
     )
@@ -186,15 +191,38 @@ def _guid_baseline_from_data(data: Any, source_path: str) -> GuidBaseline:
     return baseline
 
 
+def _merge_guid_baselines(baselines: list[GuidBaseline], source_path: str) -> GuidBaseline:
+    merged = GuidBaseline(
+        path=str(source_path),
+        name="公共整合包",
+        version=" + ".join(f"{baseline.name}{(' ' + baseline.version) if baseline.version else ''}" for baseline in baselines),
+        schema="onion.guid_baseline.merged.v1",
+    )
+    for baseline in baselines:
+        for guid, entry in baseline.primary.items():
+            merged.primary.setdefault(guid, dict(entry))
+        for guid, entry in baseline.aliases.items():
+            merged.aliases.setdefault(guid, dict(entry))
+    return merged
+
+
+def _load_builtin_guid_baselines() -> list[GuidBaseline]:
+    from .g_pack_baseline_embedded import load_builtin_g_pack_baseline_text
+    from .hf_pack_baseline_embedded import load_builtin_hf_pack_baseline_text
+
+    sources = [
+        ("内置 G大整合", json.loads(load_builtin_g_pack_baseline_text())),
+        ("内置 HF包", json.loads(load_builtin_hf_pack_baseline_text())),
+    ]
+    return [_guid_baseline_from_data(data, label) for label, data in sources]
+
+
 def load_guid_baseline(path: str | Path) -> GuidBaseline:
     if is_builtin_guid_baseline_path(path):
-        from .g_pack_baseline_embedded import load_builtin_g_pack_baseline_text
-
-        data = json.loads(load_builtin_g_pack_baseline_text())
-        return _guid_baseline_from_data(data, builtin_guid_baseline_label())
+        return _merge_guid_baselines(_load_builtin_guid_baselines(), builtin_guid_baseline_label())
 
     baseline_path = Path(path)
     if not baseline_path.is_file():
-        raise FileNotFoundError(f"G大整合 JSON 不存在：{baseline_path}")
+        raise FileNotFoundError(f"整合包排除 JSON 不存在：{baseline_path}")
     data = json.loads(baseline_path.read_text(encoding="utf-8"))
     return _guid_baseline_from_data(data, str(baseline_path))
