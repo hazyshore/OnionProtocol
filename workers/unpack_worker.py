@@ -993,6 +993,52 @@ class UnpackWorker(QThread):
             self.log(f"  [警告] 文件探测失败，已跳过：{filepath.name} | {e}")
         return False
 
+    def archive_signature_extension(self, filepath):
+        try:
+            with open(filepath, "rb") as handle:
+                head = handle.read(8)
+        except Exception as e:
+            self.log(f"  [警告] 文件头识别失败，已跳过：{Path(filepath).name} | {e}")
+            return ""
+        if head.startswith(b"PK\x03\x04"):
+            return ".zip"
+        if head.startswith(b"Rar!\x1a\x07"):
+            return ".rar"
+        if head.startswith(b"7z\xbc\xaf\x27\x1c"):
+            return ".7z"
+        return ""
+
+    def extensionless_archive_probe_extension(self, filepath):
+        path = Path(filepath)
+        if path.suffix:
+            return ""
+        return self.archive_signature_extension(path)
+
+    def try_extract_extensionless_archive(self, file_path, out_dir, probe_extension):
+        """Extract an inner archive that lost its file extension."""
+        file_path = Path(file_path)
+        direct_failure_state = self.snapshot_failure_state()
+        success, password = self.try_extract_with_passwords(file_path, out_dir)
+        if success:
+            return True, password
+        self.restore_failure_state(direct_failure_state)
+
+        probe_path = unique_path(file_path.with_name(f"{file_path.name}_as_archive{probe_extension}"))
+        try:
+            os.link(file_path, probe_path)
+            self.log(f"    [无后缀] 已创建带后缀探测入口：{probe_path.name}")
+        except Exception as e:
+            self.log(f"    [无后缀] 无法创建带后缀探测入口，已跳过扩展名回退：{file_path.name} | {e}")
+            return False, None
+
+        try:
+            return self.try_extract_with_passwords(probe_path, out_dir)
+        finally:
+            try:
+                probe_path.unlink(missing_ok=True)
+            except Exception as e:
+                self.log(f"    [警告] 清理无后缀探测入口失败：{probe_path.name} | {e}")
+
     def consolidate_split_groups(self, root_dir):
         """Move scattered split volumes next to their single detected first volume.
 
@@ -1166,6 +1212,37 @@ class UnpackWorker(QThread):
                     else:
                         scanned_shells.add(filepath_str)
                         self.log(f"    [未提取] 候选压缩壳无法提取或密码不匹配：{file_path.name}")
+
+            for file_path in sorted(temp_dir.rglob("*")):
+                if not file_path.is_file():
+                    continue
+                filepath_str = str(file_path)
+                if filepath_str in scanned_shells:
+                    continue
+                probe_extension = self.extensionless_archive_probe_extension(file_path)
+                if not probe_extension:
+                    continue
+
+                self.log(
+                    f"    发现无后缀压缩壳：{file_path.name}"
+                    f"（识别为 {probe_extension.lstrip('.').upper()}）"
+                )
+                failure_state = self.snapshot_failure_state()
+                success, _ = self.try_extract_extensionless_archive(file_path, temp_dir, probe_extension)
+                if not success:
+                    self.restore_failure_state(failure_state)
+                if success:
+                    archive_hits += 1
+                    round_hits += 1
+                    self.log(f"    [成功] 无后缀压缩壳已提取：{file_path.name}")
+                    try:
+                        file_path.unlink(missing_ok=True)
+                    except Exception as e:
+                        self.log(f"    [警告] 删除无后缀压缩壳失败：{file_path.name} | {e}")
+                    has_more_layers = True
+                else:
+                    scanned_shells.add(filepath_str)
+                    self.log(f"    [未提取] 无后缀压缩壳无法提取或密码不匹配：{file_path.name}")
 
             for file_path in sorted(temp_dir.rglob("*")):
                 if not file_path.is_file():

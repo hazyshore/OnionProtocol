@@ -154,6 +154,30 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertTrue((final_dir / "example_mod.zip").exists())
             self.assertEqual(worker.summarize_failure_reasons(), [])
 
+    def test_extensionless_inner_zip_is_extracted_during_inner_scan(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            temp_dir.mkdir()
+            final_dir.mkdir()
+            inner_archive = temp_dir / "grafko"
+            inner_archive.write_bytes(b"PK\x03\x04extensionless zip payload")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            def extract_extensionless(file_path, out_dir):
+                if Path(file_path).name == "grafko":
+                    (Path(out_dir) / "expanded.txt").write_text("ok", encoding="utf-8")
+                    return True, "pw"
+                return False, None
+
+            worker.try_extract_with_passwords = extract_extensionless
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertTrue((final_dir / "expanded.txt").exists())
+            self.assertFalse((final_dir / "grafko").exists())
+            self.assertEqual(worker.summarize_failure_reasons(), [])
+
     def test_scattered_split_volumes_are_consolidated_next_to_single_first_volume(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_path = Path(raw_tmp)
