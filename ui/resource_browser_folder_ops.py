@@ -376,6 +376,51 @@ class ResourceBrowserFolderOpsMixin:
             QTimer.singleShot(0, lambda value=value: self._restore_grid_scroll_value(value))
             QTimer.singleShot(80, lambda value=value: self._restore_grid_scroll_value(value))
 
+    def _refresh_after_preserved_delete_operation(self, context: dict) -> None:
+        filter_data = context.get("filter_data")
+        if not isinstance(filter_data, tuple) or len(filter_data) != 2:
+            filter_data = ("category", "all")
+        scroll_value = context.get("scroll_value")
+        target_loaded_count = max(0, int(context.get("index_loaded_count") or 0))
+
+        self._suspend_folder_watcher()
+        if getattr(self, "_index_mode", False):
+            self._load_index_sidebars()
+            self._populate_categories()
+            if not self._set_current_filter((str(filter_data[0]), filter_data[1])):
+                self._set_current_filter(("category", "all"))
+            if self._load_index_page(append=False):
+                while self._index_loaded_count < min(target_loaded_count, self._index_total_count):
+                    previous_count = self._index_loaded_count
+                    if not self._load_index_page(append=True) or self._index_loaded_count <= previous_count:
+                        break
+                self._sync_selection_to_filtered()
+                self.count_label.setText(f"\u663e\u793a {self._index_loaded_count} / {self._index_total_count} \u9879")
+                self._rebuild_grid()
+            else:
+                self._apply_filters()
+        else:
+            self._clear_report_index_cache()
+            self._rebuild_fast_indexes()
+            self._merge_manual_folder_paths()
+            self._populate_categories()
+            self._set_current_filter((str(filter_data[0]), filter_data[1]))
+            self._apply_filters()
+
+        self._sync_selection_to_filtered()
+        if self.selected_entry is None:
+            self._show_empty_detail()
+        else:
+            self._show_current_selection_detail()
+        self._update_folder_watcher()
+        if scroll_value is not None:
+            try:
+                value = int(scroll_value)
+            except Exception:
+                value = 0
+            QTimer.singleShot(0, lambda value=value: self._restore_grid_scroll_value(value))
+            QTimer.singleShot(80, lambda value=value: self._restore_grid_scroll_value(value))
+
     def _merge_manual_folder_paths(self) -> None:
         for raw in list(getattr(self, "_manual_folder_paths", set()) or set()):
             path = Path(raw)
@@ -1409,6 +1454,9 @@ class ResourceBrowserFolderOpsMixin:
         title: str,
         select_folder: str | Path | None = None,
         queue_if_busy: bool = True,
+        preserve_view: bool = False,
+        preserve_filter: tuple[str, object] | None = None,
+        preserve_scroll: int | None = None,
     ) -> None:
         if self._operation_is_running():
             if queue_if_busy:
@@ -1416,6 +1464,9 @@ class ResourceBrowserFolderOpsMixin:
                     "paths": list(paths or []),
                     "title": title,
                     "select_folder": select_folder,
+                    "preserve_view": preserve_view,
+                    "preserve_filter": preserve_filter,
+                    "preserve_scroll": preserve_scroll,
                 })
             else:
                 QTimer.singleShot(250, self._start_next_queued_operation)
@@ -1460,6 +1511,10 @@ class ResourceBrowserFolderOpsMixin:
             "select_folder": Path(select_folder) if select_folder else None,
             "title": title,
             "count": len(source_paths),
+            "preserve_view": bool(preserve_view),
+            "filter_data": preserve_filter if preserve_filter is not None else self._current_tree_filter_data(),
+            "scroll_value": preserve_scroll if preserve_scroll is not None else int(self.scroll.verticalScrollBar().value()),
+            "index_loaded_count": int(getattr(self, "_index_loaded_count", 0) or 0),
         }
 
         thread.started.connect(worker.run)
@@ -1512,7 +1567,10 @@ class ResourceBrowserFolderOpsMixin:
 
         if deleted_paths:
             ResourceBrowserOperationSync(self).sync_deleted_paths(deleted_paths, folders=deleted_folders)
-            self._refresh_after_folder_tree_operation(select_folder=select_folder)
+            if bool(context.get("preserve_view")):
+                self._refresh_after_preserved_delete_operation(context)
+            else:
+                self._refresh_after_folder_tree_operation(select_folder=select_folder)
         if canceled:
             self._show_folder_operation_status("\u5220\u9664\u5df2\u53d6\u6d88")
         elif deleted_paths:
