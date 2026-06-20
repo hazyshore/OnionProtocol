@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, PACK_DICTIONARY_OPTIONS
 from core.utils import (
@@ -43,6 +44,20 @@ class PackDictionarySizeTests(unittest.TestCase):
 
         self.assertEqual(normal_worker.pack_layers, 3)
         self.assertEqual(onion_worker.pack_layers, 1)
+
+    def test_disguise_output_name_defaults_to_folder_name(self):
+        worker = PackWorker("7z.exe", "WinRAR.exe", [], "", "", "", "4G", "32 MB", "无 (使用 7-Zip)", "1层", False)
+
+        name = worker.final_disguise_name(Path(r"D:\payload\角色包"), Path(r"D:\media\cover.jpg"), 2)
+
+        self.assertEqual(name, "角色包_part2.jpg")
+
+    def test_disguise_output_name_can_use_media_name(self):
+        worker = PackWorker("7z.exe", "WinRAR.exe", [], "", "", "", "4G", "32 MB", "无 (使用 7-Zip)", "1层", False, use_media_name=True)
+
+        name = worker.final_disguise_name(Path(r"D:\payload\角色包"), Path(r"D:\media\cover.jpg"), 2)
+
+        self.assertEqual(name, "cover_part2.jpg")
 
 
 if __name__ == "__main__":

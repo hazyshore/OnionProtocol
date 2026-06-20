@@ -26,7 +26,7 @@ class PackWorker(QThread):
     progress_msg = Signal(int, str)
     finished_job = Signal()
 
-    def __init__(self, sz_path, winrar_path, folder_queue, output_dir, media_pool_dir, password, volume_size, dictionary_size, recovery_record, pack_layers, onion_encrypt=False, tool_environment_warnings=None):
+    def __init__(self, sz_path, winrar_path, folder_queue, output_dir, media_pool_dir, password, volume_size, dictionary_size, recovery_record, pack_layers, onion_encrypt=False, tool_environment_warnings=None, use_media_name=False):
         super().__init__()
         self.sz_path = sz_path
         self.winrar_path = winrar_path
@@ -40,6 +40,7 @@ class PackWorker(QThread):
         self.onion_encrypt = bool(onion_encrypt)
         self.pack_layers = 1 if self.onion_encrypt else parse_pack_layers(pack_layers)
         self.tool_environment_warnings = list(tool_environment_warnings or [])
+        self.use_media_name = bool(use_media_name)
         self.failure_reason_notes = []
         self.result_status = "failed"
         self.result_message = "伪装失败：任务未完成"
@@ -189,6 +190,11 @@ class PackWorker(QThread):
             self.mark_failure_reason(f"Onion 加密封装失败：{Path(source).name} | {e}")
             raise
 
+    def final_disguise_name(self, folder_path, media_path, part_index):
+        base_name = Path(media_path).stem if self.use_media_name else Path(folder_path).name
+        base_name = str(base_name or "disguised").strip(" .") or "disguised"
+        return f"{base_name}_part{int(part_index)}{Path(media_path).suffix}"
+
     def run(self):
         processed_folders = 0
         skipped_folders = 0
@@ -218,6 +224,7 @@ class PackWorker(QThread):
             self.log(f"压缩字典大小：{self.dictionary_size}")
             self.log(f"伪装层数：{self.pack_layers} 层")
             self.log(f"恢复记录：{self.recovery_record}")
+            self.log(f"输出命名：{'使用伪装媒体文件名' if self.use_media_name else '使用待伪装文件夹名'}")
 
             valid_exts = ['.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3']
             if not media_dir.is_dir():
@@ -352,7 +359,7 @@ class PackWorker(QThread):
 
                         media = random.choice(media_files)
                         if layer == self.pack_layers:
-                            final_name = f"{folder_path.name}_part{idx}{media.suffix}"
+                            final_name = self.final_disguise_name(folder_path, media, idx)
                             final_target = final_out_dir / final_name
                         else:
                             final_name = f"shell_L{layer}_{idx}{media.suffix}"

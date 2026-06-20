@@ -2662,6 +2662,8 @@ class AutoUnpackerApp(QMainWindow):
                 if "pack_dict_size" in config: self.pack_dict_size.setCurrentText(normalize_pack_dictionary_size(config["pack_dict_size"]))
                 if "pack_rr" in config: self.pack_rr.setCurrentText(config["pack_rr"])
                 if "pack_layers" in config: self.pack_layers.setCurrentText(config["pack_layers"])
+                if "pack_use_media_name" in config:
+                    self.cb_pack_use_media_name.setChecked(bool(config["pack_use_media_name"]))
                 if "media_pool" in config: self.media_line.setText(config["media_pool"])
                 if "out_pack" in config:
                     out_pack = config["out_pack"]
@@ -2788,6 +2790,7 @@ class AutoUnpackerApp(QMainWindow):
             "clear_unpack_queue_done": self.cb_clear_unpack_queue_done.isChecked(),
             "pack_pwd": self.pack_pwd.text(), "pack_onion_encrypt": self.cb_onion_encrypt.isChecked(), "pack_vol": self.pack_vol.currentText(), 
             "pack_dict_size": self.pack_dict_size.currentText(), "pack_rr": self.pack_rr.currentText(), "pack_layers": self.pack_layers.currentText(), 
+            "pack_use_media_name": self.cb_pack_use_media_name.isChecked(),
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
             "koi_paths": getattr(self, "koi_paths", {}) or {},
             TOOL_PATHS_CONFIG_KEY: getattr(self, "tool_paths", {}) or {},
@@ -2890,7 +2893,7 @@ class AutoUnpackerApp(QMainWindow):
             self.pw_text.textChanged.connect(self.reset_unpack_button_feedback)
         if hasattr(self, "list_widget_unpack"):
             self.list_widget_unpack.queueChanged.connect(self.reset_unpack_button_feedback)
-        for widget_name in ("cb_onion_encrypt", "pack_pwd", "pack_vol", "pack_dict_size", "pack_rr", "pack_layers", "media_line", "out_pack_line"):
+        for widget_name in ("cb_onion_encrypt", "cb_pack_use_media_name", "pack_pwd", "pack_vol", "pack_dict_size", "pack_rr", "pack_layers", "media_line", "out_pack_line"):
             widget = getattr(self, widget_name, None)
             if widget is None:
                 continue
@@ -2941,7 +2944,7 @@ class AutoUnpackerApp(QMainWindow):
         widget_names = (
             "pw_text", "out_line", "btn_unpack_choose_dir", "btn_unpack_open_dir",
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
-            "btn_start_unpack", "cb_onion_encrypt", "pack_pwd", "pack_rr", "pack_vol", "pack_dict_size",
+            "btn_start_unpack", "cb_onion_encrypt", "cb_pack_use_media_name", "pack_pwd", "pack_rr", "pack_vol", "pack_dict_size",
             "pack_layers", "media_line", "btn_pack_choose_media", "btn_pack_open_media",
             "list_widget_pack", "btn_clear_pack_queue", "out_pack_line",
             "btn_pack_choose_out", "btn_pack_open_out", "btn_start_pack",
@@ -3183,6 +3186,7 @@ class AutoUnpackerApp(QMainWindow):
             self.pack_layers.currentText(),
             self.cb_onion_encrypt.isChecked(),
             self.tool_environment_warnings,
+            self.cb_pack_use_media_name.isChecked(),
         )
         self.pack_worker.log_msg.connect(self.log)
         self.pack_worker.progress_msg.connect(lambda value, message: self.set_task_progress("pack", value, message))

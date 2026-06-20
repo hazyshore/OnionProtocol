@@ -62,6 +62,15 @@ def setup_pack_page(window):
     self.pack_layers.setCurrentText("1层 (标准)")
     h_row2.addWidget(self.pack_layers)
     lp.addLayout(h_row2)
+
+    h_row3 = QHBoxLayout()
+    h_row3.setContentsMargins(0, 0, 0, 0)
+    h_row3.setSpacing(10)
+    self.cb_pack_use_media_name = QCheckBox("使用伪装媒体名字")
+    self.cb_pack_use_media_name.setToolTip("开启后输出文件名使用随机选中的媒体素材名，例如 素材名_part1.jpg；关闭时使用待伪装文件夹名。")
+    h_row3.addWidget(self.cb_pack_use_media_name)
+    h_row3.addStretch(1)
+    lp.addLayout(h_row3)
     self.cb_onion_encrypt.toggled.connect(lambda checked: self.pack_layers.setEnabled(not checked))
     layout.addWidget(group_params)
 

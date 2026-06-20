@@ -114,6 +114,7 @@ OnionProtocol_config.json
 | `pack_dict_size` | 7-Zip 字典大小 |
 | `pack_rr` | WinRAR 恢复记录比例 |
 | `pack_layers` | 普通伪装打包层数 |
+| `pack_use_media_name` | 伪装输出是否使用媒体素材名命名 |
 | `media_pool` | 伪装素材池目录 |
 | `out_pack` | 默认打包输出目录 |
 | `koi_paths.kk_root` / `koi_paths.kks_root` | KK / KKS 游戏根目录 |
