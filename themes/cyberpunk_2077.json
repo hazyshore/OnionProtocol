@@ -55,6 +55,8 @@
     "titlebar_border": "#fcee0a",
     "titlebar_text": "#f6f7ff",
     "titlebar_subtitle": "#fcee0a",
+    "update_alert_on": "#00f0ff",
+    "update_alert_off": "#fcee0a",
     "titlebar_muted": "#7de7ff",
     "titlebar_button": "#7de7ff",
     "titlebar_button_hover_bg": "#101827",

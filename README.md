@@ -6,7 +6,7 @@
 
 面向压缩包自动解包、伪装打包、Onion 专属加密包，以及 Koikatsu / Koikatsu Sunshine（KK/KKS）卡片、场景、zipmod、资源索引与分享整理的一体化本地工具。
 
-![Version](https://img.shields.io/badge/version-2.0.8%20Alpha-6f9cff)
+![Version](https://img.shields.io/badge/version-2.0.9%20Alpha-6f9cff)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-2f80ed)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 ![UI](https://img.shields.io/badge/UI-PySide6-41cd52)

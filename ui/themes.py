@@ -1,3 +1,4 @@
+import colorsys
 import hashlib
 import json
 import os
@@ -93,6 +94,8 @@ DEFAULT_THEME_COLORS: dict[str, str] = {
     "titlebar_border": "#191a21",
     "titlebar_text": "#f8f8f2",
     "titlebar_subtitle": "#bd93f9",
+    "update_alert_on": "#50fa7b",
+    "update_alert_off": "#bd93f9",
     "titlebar_muted": "#8b91a8",
     "titlebar_button": "#d7dce9",
     "titlebar_button_border": "#21252b",
@@ -1648,6 +1651,130 @@ def _semantic_color_tokens(semantic: dict[str, str]) -> set[str]:
     return tokens
 
 
+UPDATE_ALERT_CANDIDATE_TOKENS = (
+    "accent_alt_2",
+    "accent_alt",
+    "accent_soft",
+    "warning",
+    "success",
+    "danger",
+    "text_value",
+    "path_text",
+    "primary_button_border_hover",
+    "field_border_focus",
+    "nav_text_hover",
+    "panel_border_hover",
+    "titlebar_button",
+)
+
+UPDATE_ALERT_BACKGROUND_TOKENS = (
+    "app_bg",
+    "body_bg",
+    "page_bg",
+    "titlebar_bg",
+    "panel_bg",
+    "queue_panel_bg",
+    "sidebar_bg",
+    "field_bg",
+    "field_bg_alt",
+)
+
+
+def _derive_update_alert_colors(colors: dict[str, str], explicit_tokens: set[str]) -> None:
+    if "update_alert_off" not in explicit_tokens:
+        colors["update_alert_off"] = colors.get("titlebar_subtitle", DEFAULT_THEME_COLORS["titlebar_subtitle"])
+    if "update_alert_on" in explicit_tokens:
+        return
+    colors["update_alert_on"] = _pick_update_alert_on_color(colors, colors["update_alert_off"])
+
+
+def _pick_update_alert_on_color(colors: dict[str, str], base_color: str) -> str:
+    base_rgb = _hex_to_rgb(base_color)
+    primary_rgb = _hex_to_rgb(colors.get("accent", ""))
+    titlebar_bg_rgb = _hex_to_rgb(colors.get("titlebar_bg", ""))
+    background_rgbs = [
+        rgb
+        for token in UPDATE_ALERT_BACKGROUND_TOKENS
+        for rgb in [_hex_to_rgb(colors.get(token, ""))]
+        if rgb is not None
+    ]
+    best_color = colors.get("warning", DEFAULT_THEME_COLORS["update_alert_on"])
+    best_score = -1.0
+    seen: set[str] = set()
+    for token in UPDATE_ALERT_CANDIDATE_TOKENS:
+        color = colors.get(token)
+        rgb = _hex_to_rgb(color)
+        if rgb is None:
+            continue
+        normalized = _normalize_hex(str(color))
+        if normalized.lower() in seen:
+            continue
+        seen.add(normalized.lower())
+        if base_rgb is not None and _rgb_distance(rgb, base_rgb) < 0.20:
+            continue
+        if background_rgbs and min(_rgb_distance(rgb, bg) for bg in background_rgbs) < 0.10:
+            continue
+        if titlebar_bg_rgb is not None and _contrast_ratio(rgb, titlebar_bg_rgb) < 1.45:
+            continue
+        score = 0.0
+        if primary_rgb is not None:
+            score += _hue_distance(rgb, primary_rgb) * 2.1
+        if base_rgb is not None:
+            score += _rgb_distance(rgb, base_rgb)
+        if titlebar_bg_rgb is not None:
+            score += min(_contrast_ratio(rgb, titlebar_bg_rgb), 7.0) * 0.10
+        score += _color_saturation(rgb) * 0.35
+        if score > best_score:
+            best_score = score
+            best_color = normalized
+    return best_color
+
+
+def _hex_to_rgb(value: str | None) -> tuple[int, int, int] | None:
+    text = str(value or "").strip()
+    if not _is_hex_color(text):
+        return None
+    raw = _normalize_hex(text).lstrip("#")
+    try:
+        return int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+    except ValueError:
+        return None
+
+
+def _rgb_distance(first: tuple[int, int, int], second: tuple[int, int, int]) -> float:
+    return sum((a - b) ** 2 for a, b in zip(first, second)) ** 0.5 / 441.6729559300637
+
+
+def _rgb_to_hls(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
+    red, green, blue = (channel / 255.0 for channel in rgb)
+    return colorsys.rgb_to_hls(red, green, blue)
+
+
+def _hue_distance(first: tuple[int, int, int], second: tuple[int, int, int]) -> float:
+    first_hue = _rgb_to_hls(first)[0]
+    second_hue = _rgb_to_hls(second)[0]
+    distance = abs(first_hue - second_hue)
+    return min(distance, 1.0 - distance) * 2.0
+
+
+def _color_saturation(rgb: tuple[int, int, int]) -> float:
+    return _rgb_to_hls(rgb)[2]
+
+
+def _relative_luminance(rgb: tuple[int, int, int]) -> float:
+    values = []
+    for channel in rgb:
+        value = channel / 255.0
+        values.append(value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2]
+
+
+def _contrast_ratio(first: tuple[int, int, int], second: tuple[int, int, int]) -> float:
+    light = max(_relative_luminance(first), _relative_luminance(second))
+    dark = min(_relative_luminance(first), _relative_luminance(second))
+    return (light + 0.05) / (dark + 0.05)
+
+
 def _apply_contextual_theme_color_defaults(colors: dict[str, str], explicit_tokens: set[str]) -> None:
     """让新增页面 token 跟随当前主题，而不是继承默认深色的局部配色。"""
     derived_tokens = {
@@ -1684,6 +1811,7 @@ def _apply_contextual_theme_color_defaults(colors: dict[str, str], explicit_toke
         if token in explicit_tokens:
             continue
         colors[token] = colors.get(source, DEFAULT_THEME_COLORS.get(source, DEFAULT_THEME_COLORS[token]))
+    _derive_update_alert_colors(colors, explicit_tokens)
 
 
 def _normalize_schema2_components(value: Any, errors: list[str]) -> Any:

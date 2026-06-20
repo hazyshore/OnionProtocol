@@ -1683,6 +1683,7 @@ class AutoUnpackerApp(QMainWindow):
         self.update_check_result = result
         self._update_check_worker = None
         refresh_about_update_status(self)
+        self.refresh_version_update_alert()
 
         if result.status == UPDATE_STATUS_AVAILABLE and result.manifest:
             manifest = result.manifest
@@ -1707,6 +1708,21 @@ class AutoUnpackerApp(QMainWindow):
                 self.show_update_check_message(result)
             elif result.status == UPDATE_STATUS_ERROR:
                 self.log(f"[更新] 检查更新失败：{result.error or '未知错误'}")
+
+    def refresh_version_update_alert(self):
+        result = getattr(self, "update_check_result", None)
+        manifest = getattr(result, "manifest", None)
+        config = getattr(self, "update_check_config", {}) or {}
+        skipped = (
+            manifest is not None
+            and str(config.get("skipped_version") or "").strip() == manifest.version
+            and not manifest.mandatory
+        )
+        active = bool(result is not None and result.status == UPDATE_STATUS_AVAILABLE and manifest and not skipped)
+        tooltip = f"发现新版 {manifest.shown_version}，请到关于页查看软件更新。" if active else ""
+        top_bar = getattr(self, "top_bar", None)
+        if top_bar is not None and hasattr(top_bar, "set_version_update_alert"):
+            top_bar.set_version_update_alert(active, tooltip)
 
     def show_update_check_message(self, result):
         if result.status == UPDATE_STATUS_AVAILABLE and result.manifest:
@@ -1783,6 +1799,7 @@ class AutoUnpackerApp(QMainWindow):
         self.update_check_config = config
         self.save_config()
         refresh_about_update_status(self)
+        self.refresh_version_update_alert()
         self.log(f"[更新] 已忽略版本：{manifest.shown_version}")
 
     def setup_log_tab(self):

@@ -604,6 +604,14 @@ def _base_dark_stylesheet():
                 font-size: 11px;
                 font-weight: 600;
             }
+            QLabel#BrandSubtitleLabel[updateAlert="true"][updateAlertPhase="on"] {
+                color: #f1fa8c;
+                font-weight: 900;
+            }
+            QLabel#BrandSubtitleLabel[updateAlert="true"][updateAlertPhase="off"] {
+                color: #bd93f9;
+                font-weight: 760;
+            }
             QLabel#WindowTitleLabel {
                 color: #f8f8f2;
                 font-size: 13px;
@@ -2837,6 +2845,14 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QLabel#TitleIcon,
             QLabel#BrandSubtitleLabel {{
                 color: {theme_color(theme, "titlebar_subtitle")};
+            }}
+            QLabel#BrandSubtitleLabel[updateAlert="true"][updateAlertPhase="on"] {{
+                color: {theme_color(theme, "update_alert_on")};
+                font-weight: 900;
+            }}
+            QLabel#BrandSubtitleLabel[updateAlert="true"][updateAlertPhase="off"] {{
+                color: {theme_color(theme, "update_alert_off")};
+                font-weight: 760;
             }}
             QLabel#BrandTitleLabel,
             QLabel#WindowTitleLabel,

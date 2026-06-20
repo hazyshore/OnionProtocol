@@ -296,6 +296,60 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertIn("border: 2px solid #222222;", resource_browser_stylesheet)
         self.assertIn("border: 2px solid #222222;", resource_browser_stylesheet)
 
+    def test_update_alert_color_picks_distant_non_background_theme_color(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "update-alert.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Update Alert",
+                    "colors": {
+                        "app_bg": "#101010",
+                        "body_bg": "#101010",
+                        "page_bg": "#101010",
+                        "panel_bg": "#101010",
+                        "titlebar_bg": "#101010",
+                        "titlebar_subtitle": "#ff6688",
+                        "accent": "#ff6688",
+                        "accent_alt_2": "#101010",
+                        "accent_alt": "#101010",
+                        "accent_soft": "#ff6688",
+                        "warning": "#ff77aa",
+                        "success": "#20c06b",
+                        "danger": "#ff6688",
+                        "text_value": "#101010",
+                        "path_text": "#101010",
+                        "primary_button_border_hover": "#101010",
+                        "field_border_focus": "#ff6688",
+                        "nav_text_hover": "#ff6688",
+                        "panel_border_hover": "#101010",
+                        "titlebar_button": "#ff6688",
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+        self.assertEqual(theme.colors["update_alert_off"], "#ff6688")
+        self.assertEqual(theme.colors["update_alert_on"], "#20c06b")
+
+    def test_update_alert_explicit_theme_tokens_are_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "update-alert-explicit.json"
+            path.write_text(
+                json.dumps({
+                    "name": "Update Alert Explicit",
+                    "colors": {
+                        "titlebar_subtitle": "#ff6688",
+                        "warning": "#20c06b",
+                        "update_alert_on": "#123456",
+                        "update_alert_off": "#654321",
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(path, tmp)
+        self.assertEqual(theme.colors["update_alert_on"], "#123456")
+        self.assertEqual(theme.colors["update_alert_off"], "#654321")
+
     def test_stylesheet_uses_theme_colors(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "custom.json"

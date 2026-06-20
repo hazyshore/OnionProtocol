@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLayout
-from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize
+from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, QTimer
 from PySide6.QtGui import QPixmap, QIcon, QFont, QColor, QPainter, QPen
 from app.icon_resources import icon_dir_available, icon_exists, icon_file_path
 from app.version import APP_VERSION_SHORT
@@ -108,6 +108,8 @@ class DraculaTitleBar(QFrame):
         self.brand_title.setObjectName("BrandTitleLabel")
         self.brand_subtitle = QLabel(f"洋葱协议 / {APP_VERSION_SHORT}")
         self.brand_subtitle.setObjectName("BrandSubtitleLabel")
+        self.brand_subtitle.setProperty("updateAlert", False)
+        self.brand_subtitle.setProperty("updateAlertPhase", "off")
         brand_text_layout.addWidget(self.brand_title)
         brand_text_layout.addWidget(self.brand_subtitle)
         self.brand_text.raise_()
@@ -179,6 +181,10 @@ class DraculaTitleBar(QFrame):
         self._brand_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._brand_animation.valueChanged.connect(lambda value: self.brand_box.setMaximumWidth(int(value)))
         self._brand_animation.finished.connect(self.finish_title_animation)
+        self._version_update_alert_phase = False
+        self._version_update_alert_timer = QTimer(self)
+        self._version_update_alert_timer.setInterval(620)
+        self._version_update_alert_timer.timeout.connect(self._toggle_version_update_alert)
 
 
     def _scaled(self, value):
@@ -246,6 +252,35 @@ class DraculaTitleBar(QFrame):
             self.title_label.setVisible(False)
             return
         self.title_label.setVisible(bool(visible))
+
+    def set_version_update_alert(self, active=False, tooltip=""):
+        active = bool(active)
+        if not hasattr(self, "brand_subtitle"):
+            return
+        self.brand_subtitle.setToolTip(str(tooltip or ""))
+        if active:
+            self._version_update_alert_phase = True
+            self._set_brand_subtitle_alert_phase(True, True)
+            if not self._version_update_alert_timer.isActive():
+                self._version_update_alert_timer.start()
+            return
+        self._version_update_alert_timer.stop()
+        self._version_update_alert_phase = False
+        self._set_brand_subtitle_alert_phase(False, False)
+
+    def _toggle_version_update_alert(self):
+        self._version_update_alert_phase = not bool(getattr(self, "_version_update_alert_phase", False))
+        self._set_brand_subtitle_alert_phase(True, self._version_update_alert_phase)
+
+    def _set_brand_subtitle_alert_phase(self, active, phase_on):
+        label = getattr(self, "brand_subtitle", None)
+        if label is None:
+            return
+        label.setProperty("updateAlert", bool(active))
+        label.setProperty("updateAlertPhase", "on" if phase_on else "off")
+        label.style().unpolish(label)
+        label.style().polish(label)
+        label.update()
 
     def finish_title_animation(self):
         brand_width = self._brand_expanded_width if self._title_expanded else self._brand_collapsed_width
