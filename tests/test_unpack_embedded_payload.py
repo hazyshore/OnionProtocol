@@ -154,6 +154,45 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertTrue((final_dir / "example_mod.zip").exists())
             self.assertEqual(worker.summarize_failure_reasons(), [])
 
+    def test_top_level_zipmod_is_skipped_by_unpack_task_preparation(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            mod_zip = tmp_path / "example_mod.zipmod"
+            with zipfile.ZipFile(mod_zip, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("manifest.xml", "<manifest><guid>com.example.mod</guid></manifest>")
+                archive.writestr("abdata/list/characustom/example.csv", "id,name\n")
+            worker = UnpackWorker("WinRAR.exe", [str(mod_zip)], str(tmp_path / "out"), ["pw"], False, False, "7z.exe")
+
+            tasks, skipped = worker.prepare_file_tasks()
+
+            self.assertEqual(tasks, [])
+            self.assertEqual(skipped, 1)
+            self.assertEqual(worker.summarize_failure_reasons(), [])
+
+    def test_extensionless_inner_zipmod_is_preserved_during_inner_scan(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            temp_dir.mkdir()
+            final_dir.mkdir()
+            mod_zip = temp_dir / "mod_without_suffix"
+            with zipfile.ZipFile(mod_zip, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("manifest.xml", "<manifest><guid>com.example.mod</guid></manifest>")
+                archive.writestr("abdata/list/characustom/example.csv", "id,name\n")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            def fail_if_called(file_path, out_dir):
+                self.fail(f"Extensionless zipmod should be preserved, not extracted: {file_path}")
+
+            worker.try_extract_with_passwords = fail_if_called
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertTrue((final_dir / "mod_without_suffix").exists())
+            self.assertFalse((final_dir / "manifest.xml").exists())
+            self.assertFalse((final_dir / "abdata").exists())
+            self.assertEqual(worker.summarize_failure_reasons(), [])
+
     def test_extensionless_inner_zip_is_extracted_during_inner_scan(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_path = Path(raw_tmp)
@@ -177,6 +216,84 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertTrue((final_dir / "expanded.txt").exists())
             self.assertFalse((final_dir / "grafko").exists())
             self.assertEqual(worker.summarize_failure_reasons(), [])
+
+    def test_extensionless_inner_zip_failure_is_reported(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            temp_dir.mkdir()
+            final_dir.mkdir()
+            inner_archive = temp_dir / "202410"
+            inner_archive.write_bytes(b"PK\x03\x04broken encrypted zip payload")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            def fail_extract(file_path, out_dir):
+                return False, None
+
+            worker.try_extract_with_passwords = fail_extract
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertTrue((final_dir / "202410").exists())
+            self.assertIn("无后缀内层压缩包未能提取：202410", worker.summarize_failure_reasons())
+
+    def test_extensionless_inner_zip_extracts_when_root_folder_matches_archive_name(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            temp_dir.mkdir()
+            final_dir.mkdir()
+            inner_archive = temp_dir / "202410"
+            inner_archive.write_bytes(b"PK\x03\x04encrypted zip payload")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["bad", "good"], False, False, "7z.exe")
+
+            def fail_winrar(file_path, out_dir):
+                return False, None
+
+            def fake_7z(file_path, out_dir, password=None):
+                if password != "good":
+                    return False
+                target = Path(out_dir) / "202410" / "card.png"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"ok")
+                return True
+
+            worker.try_extract_with_passwords = fail_winrar
+            worker.run_7z_extract = fake_7z
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertTrue((final_dir / "202410" / "card.png").exists())
+            self.assertFalse((final_dir / "202410_提取保留_1").exists())
+            self.assertFalse((final_dir / "202410").is_file())
+            self.assertEqual(worker.summarize_failure_reasons(), [])
+
+    def test_winrar_warning_with_wrong_password_does_not_stop_password_loop(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            source = tmp_path / "payload.zip"
+            source.write_bytes(b"PK\x03\x04encrypted payload")
+            out_dir = tmp_path / "out"
+            out_dir.mkdir()
+            worker = UnpackWorker("WinRAR.exe", [], str(out_dir), ["bad", "good"], False, False, "7z.exe")
+            attempted = []
+
+            def fake_run(cmd_list, timeout=None):
+                password_arg = next((item for item in cmd_list if str(item).startswith("-p")), "")
+                attempted.append(password_arg)
+                if password_arg == "-pbad":
+                    (out_dir / "payload").mkdir(exist_ok=True)
+                    return 1, "ERROR: Wrong password : payload/file.png"
+                (out_dir / "payload" / "file.png").write_bytes(b"ok")
+                return 0, ""
+
+            worker.run_command_capture = fake_run
+
+            success, password = worker.try_extract_with_passwords(source, out_dir)
+
+            self.assertTrue(success)
+            self.assertEqual(password, "good")
+            self.assertEqual(attempted, ["-pbad", "-pgood"])
 
     def test_scattered_split_volumes_are_consolidated_next_to_single_first_volume(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

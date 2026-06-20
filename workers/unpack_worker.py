@@ -191,8 +191,8 @@ class UnpackWorker(QThread):
             return "解包失败：无有效输出"
         return "解包失败：请查看日志"
 
-    def run_command(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
-        """执行外部命令并返回返回码。
+    def run_command_capture(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
+        """执行外部命令并返回返回码和合并输出。
 
         说明：解包时如果用户没有提供密码本，命令不会附加 -p-，WinRAR 在遇到加密压缩包时
         可以自行弹出密码输入窗口。这里仍然使用 WinRAR.exe 本身，CREATE_NO_WINDOW 只隐藏控制台，
@@ -212,17 +212,47 @@ class UnpackWorker(QThread):
                 output = compact_output(result.stderr or result.stdout)
                 if output:
                     self.log(f"  [命令] 返回码 {result.returncode}：{output}")
-            return result.returncode
+            return result.returncode, (result.stderr or "") + "\n" + (result.stdout or "")
         except subprocess.TimeoutExpired:
             tool_name = Path(cmd_list[0]).name if cmd_list else "外部命令"
             self.log(f"  [错误] 外部命令超时，已终止当前步骤：{tool_name}")
             self.mark_failure_reason(f"外部命令超时：{tool_name}")
-            return -9
+            return -9, "命令超时"
         except Exception as e:
             tool_name = Path(cmd_list[0]).name if cmd_list else "外部命令"
             self.log(f"  [错误] 外部命令执行异常：{e}")
             self.mark_failure_reason(f"外部命令执行异常：{tool_name} | {e}")
-            return -1
+            return -1, str(e)
+
+    def run_command(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
+        code, _output = self.run_command_capture(cmd_list, timeout=timeout)
+        return code
+
+    def command_output_has_password_error(self, output):
+        text = str(output or "")
+        password_error_keywords = (
+            "Wrong password",
+            "password is incorrect",
+            "incorrect password",
+            "CRC failed",
+            "checksum error",
+            "Data Error",
+            "Cannot decrypt",
+            "密码错误",
+            "密码不正确",
+            "不正确",
+            "CRC",
+            "校验失败",
+            "解密失败",
+        )
+        return any(keyword.lower() in text.lower() for keyword in password_error_keywords)
+
+    def extraction_delta_has_files(self, delta):
+        """Password validation needs real file output; directory entries alone are not enough."""
+        try:
+            return int(delta.get("file_count", 0) or 0) > 0
+        except Exception:
+            return False
 
     def try_extract_with_passwords(self, file_path, out_dir):
         base_cmd = [self.winrar_path, "x", "-y", "-kb"]
@@ -274,10 +304,19 @@ class UnpackWorker(QThread):
             cmd = list(base_cmd)
             cmd.append(f"-p{pwd}")
             cmd.extend([str(file_path), str(out_dir) + os.sep])
-            code = self.run_command(cmd)
-            if code in success_codes:
+            before_inventory = collect_output_inventory(Path(out_dir))
+            code, output = self.run_command_capture(cmd)
+            after_inventory = collect_output_inventory(Path(out_dir))
+            delta = compare_output_inventory(before_inventory, after_inventory)
+            if code in success_codes and self.extraction_delta_has_files(delta) and not self.command_output_has_password_error(output):
                 self.log(f"  [密码] 密码候选 #{index} 验证通过：{file_name}。")
                 return True, pwd
+            if code in success_codes and self.command_output_has_password_error(output):
+                self.log(f"  [密码] 密码候选 #{index} 产生了目录项但文件解密失败：{file_name}（返回码 {code}）。")
+                continue
+            if code in success_codes and not self.extraction_delta_has_files(delta):
+                self.log(f"  [密码] 密码候选 #{index} 未生成有效输出：{file_name}（返回码 {code}）。")
+                continue
             if code in password_related_codes:
                 self.log(f"  [密码] 密码候选 #{index} 不正确或 CRC 校验失败：{file_name}（返回码 {code}）。")
             else:
@@ -467,6 +506,10 @@ class UnpackWorker(QThread):
                 skipped += 1
                 self.log(f"[跳过] 源文件不存在：{file_path}")
                 self.mark_failure_reason(f"源文件不存在或不可访问：{file_path}")
+                continue
+            if self.is_koi_zipmod_archive(file_path):
+                skipped += 1
+                self.log(f"[跳过] 检测到 KK/KKS Mod 包，解包任务不会拆开 zipmod：{file_path.name}")
                 continue
 
             info = self.split_volume_info(file_path)
@@ -1014,30 +1057,86 @@ class UnpackWorker(QThread):
             return ""
         return self.archive_signature_extension(path)
 
+    def extensionless_extract_staging_dir(self, file_path, out_dir):
+        file_path = Path(file_path)
+        out_dir = Path(out_dir)
+        safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", file_path.name).strip(" .") or "archive"
+        base = out_dir / f"__extensionless_extract_{safe_name}"
+        return unique_path(base)
+
+    def move_staged_extraction_results(self, staging_dir, out_dir):
+        staging_dir = Path(staging_dir)
+        out_dir = Path(out_dir)
+        moved_count = 0
+        for item in sorted(staging_dir.iterdir(), key=lambda path: path.name.lower()):
+            dest = unique_path(out_dir / item.name)
+            shutil.move(str(item), str(dest))
+            moved_count += 1
+            self.log(f"    [无后缀] 暂存输出已归并：{dest.name}")
+        return moved_count
+
+    def finish_successful_extensionless_extraction(self, file_path, staging_dir, out_dir):
+        file_path = Path(file_path)
+        try:
+            file_path.unlink(missing_ok=True)
+        except Exception as e:
+            self.log(f"    [警告] 删除无后缀压缩壳失败：{file_path.name} | {e}")
+        self.move_staged_extraction_results(staging_dir, out_dir)
+
     def try_extract_extensionless_archive(self, file_path, out_dir, probe_extension):
         """Extract an inner archive that lost its file extension."""
         file_path = Path(file_path)
+        out_dir = Path(out_dir)
+        staging_dir = self.extensionless_extract_staging_dir(file_path, out_dir)
+        staging_dir.mkdir(parents=True, exist_ok=True)
         direct_failure_state = self.snapshot_failure_state()
-        success, password = self.try_extract_with_passwords(file_path, out_dir)
-        if success:
-            return True, password
-        self.restore_failure_state(direct_failure_state)
-
-        probe_path = unique_path(file_path.with_name(f"{file_path.name}_as_archive{probe_extension}"))
         try:
-            os.link(file_path, probe_path)
-            self.log(f"    [无后缀] 已创建带后缀探测入口：{probe_path.name}")
-        except Exception as e:
-            self.log(f"    [无后缀] 无法创建带后缀探测入口，已跳过扩展名回退：{file_path.name} | {e}")
-            return False, None
+            success, password = self.try_extract_with_passwords(file_path, staging_dir)
+            if success:
+                self.finish_successful_extensionless_extraction(file_path, staging_dir, out_dir)
+                return True, password
+            self.restore_failure_state(direct_failure_state)
 
-        try:
-            return self.try_extract_with_passwords(probe_path, out_dir)
+            probe_path = unique_path(file_path.with_name(f"{file_path.name}_as_archive{probe_extension}"))
+            try:
+                os.link(file_path, probe_path)
+                self.log(f"    [无后缀] 已创建带后缀探测入口：{probe_path.name}")
+            except Exception as e:
+                self.log(f"    [无后缀] 无法创建带后缀探测入口，已跳过扩展名回退：{file_path.name} | {e}")
+                return False, None
+
+            try:
+                probe_failure_state = self.snapshot_failure_state()
+                success, password = self.try_extract_with_passwords(probe_path, staging_dir)
+                if success:
+                    self.finish_successful_extensionless_extraction(file_path, staging_dir, out_dir)
+                    return True, password
+                self.restore_failure_state(probe_failure_state)
+
+                if self.sz_path and probe_extension.lower() in {".zip", ".7z"}:
+                    if self.passwords:
+                        for index, pwd in enumerate(self.passwords, 1):
+                            if self.run_7z_extract(probe_path, staging_dir, password=pwd):
+                                self.finish_successful_extensionless_extraction(file_path, staging_dir, out_dir)
+                                self.log(f"    [无后缀] 7-Zip 密码候选 #{index} 验证通过：{file_path.name}。")
+                                return True, pwd
+                            self.log(f"    [无后缀] 7-Zip 密码候选 #{index} 未能提取：{file_path.name}。")
+                    elif self.run_7z_extract(probe_path, staging_dir):
+                        self.finish_successful_extensionless_extraction(file_path, staging_dir, out_dir)
+                        self.log(f"    [无后缀] 7-Zip 已提取：{file_path.name}。")
+                        return True, None
+
+                return False, None
+            finally:
+                try:
+                    probe_path.unlink(missing_ok=True)
+                except Exception as e:
+                    self.log(f"    [警告] 清理无后缀探测入口失败：{probe_path.name} | {e}")
         finally:
             try:
-                probe_path.unlink(missing_ok=True)
+                shutil.rmtree(staging_dir, ignore_errors=True)
             except Exception as e:
-                self.log(f"    [警告] 清理无后缀探测入口失败：{probe_path.name} | {e}")
+                self.log(f"    [警告] 清理无后缀暂存目录失败：{staging_dir.name} | {e}")
 
     def consolidate_split_groups(self, root_dir):
         """Move scattered split volumes next to their single detected first volume.
@@ -1093,7 +1192,8 @@ class UnpackWorker(QThread):
         if read_zipmod_manifest is None:
             return False
         path = Path(file_path)
-        if path.suffix.lower() not in {".zip", ".zipmod"}:
+        suffix = path.suffix.lower()
+        if suffix not in {".zip", ".zipmod"} and self.archive_signature_extension(path) != ".zip":
             return False
         try:
             return bool(read_zipmod_manifest(path))
@@ -1222,6 +1322,10 @@ class UnpackWorker(QThread):
                 probe_extension = self.extensionless_archive_probe_extension(file_path)
                 if not probe_extension:
                     continue
+                if probe_extension == ".zip" and self.is_koi_zipmod_archive(file_path):
+                    scanned_shells.add(filepath_str)
+                    self.log(f"    [跳过] 检测到无后缀 KK/KKS Mod 包，作为成品保留：{file_path.name}")
+                    continue
 
                 self.log(
                     f"    发现无后缀压缩壳：{file_path.name}"
@@ -1236,12 +1340,14 @@ class UnpackWorker(QThread):
                     round_hits += 1
                     self.log(f"    [成功] 无后缀压缩壳已提取：{file_path.name}")
                     try:
-                        file_path.unlink(missing_ok=True)
+                        if file_path.is_file():
+                            file_path.unlink(missing_ok=True)
                     except Exception as e:
                         self.log(f"    [警告] 删除无后缀压缩壳失败：{file_path.name} | {e}")
                     has_more_layers = True
                 else:
                     scanned_shells.add(filepath_str)
+                    self.mark_failure_reason(f"无后缀内层压缩包未能提取：{file_path.name}")
                     self.log(f"    [未提取] 无后缀压缩壳无法提取或密码不匹配：{file_path.name}")
 
             for file_path in sorted(temp_dir.rglob("*")):
@@ -1309,6 +1415,7 @@ class UnpackWorker(QThread):
                 self.log(f"  输出：{dest.name}")
             except Exception as e:
                 self.log(f"  [警告] 移动结果失败：{item.name} -> {dest} | {e}")
+                self.mark_failure_reason(f"整理输出失败：{item.name} | {e}")
         self.log(f"[统计] 深度扫描：普通压缩壳 {archive_hits} 个，媒体伪装壳 {hidden_media_hits} 个，整理输出项目 {moved_count} 个。")
 
     def run(self):
