@@ -1,4 +1,5 @@
 import io
+import os
 import tempfile
 import unittest
 import zipfile
@@ -193,6 +194,36 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertFalse((final_dir / "abdata").exists())
             self.assertEqual(worker.summarize_failure_reasons(), [])
 
+    def test_extensionless_collection_with_nested_zipmod_manifest_is_extracted(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            temp_dir.mkdir()
+            final_dir.mkdir()
+            collection = temp_dir / "Polarisakura"
+            with zipfile.ZipFile(collection, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("Polarisakura/card.png", b"card")
+                archive.writestr(
+                    "Polarisakura/maid/[polarisakura]hair/manifest.xml",
+                    "<manifest><guid>more_hair_polaris</guid></manifest>",
+                )
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            self.assertFalse(worker.is_koi_zipmod_archive(collection))
+
+            def extract_collection(file_path, out_dir):
+                target = Path(out_dir) / "Polarisakura" / "card.png"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"card")
+                return True, "pw"
+
+            worker.try_extract_with_passwords = extract_collection
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertTrue((final_dir / "Polarisakura" / "card.png").exists())
+            self.assertEqual(worker.summarize_failure_reasons(), [])
+
     def test_extensionless_inner_zip_is_extracted_during_inner_scan(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_path = Path(raw_tmp)
@@ -294,6 +325,26 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertTrue(success)
             self.assertEqual(password, "good")
             self.assertEqual(attempted, ["-pbad", "-pgood"])
+
+    def test_move_output_item_cleans_readonly_directories_after_copy(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            source = tmp_path / "source"
+            readonly_dir = source / "_TEX"
+            readonly_dir.mkdir(parents=True)
+            (readonly_dir / "texture.png").write_bytes(b"ok")
+            os.chmod(readonly_dir, 0o555)
+            dest = tmp_path / "dest"
+            worker = UnpackWorker("WinRAR.exe", [], str(tmp_path / "out"), [], False, False, "7z.exe")
+
+            try:
+                worker.move_output_item(source, dest)
+            finally:
+                if readonly_dir.exists():
+                    os.chmod(readonly_dir, 0o700)
+
+            self.assertFalse(source.exists())
+            self.assertTrue((dest / "_TEX" / "texture.png").exists())
 
     def test_scattered_split_volumes_are_consolidated_next_to_single_first_volume(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

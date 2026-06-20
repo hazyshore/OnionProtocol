@@ -12,7 +12,7 @@ from PySide6.QtCore import QThread, Signal
 from app.constants import CREATE_NO_WINDOW, SYSTEM_ENCODING, COMMAND_TIMEOUT_SECONDS
 from core.utils import (
     compact_output, unique_path, format_bytes, safe_file_size,
-    collect_output_inventory, compare_output_inventory,
+    collect_output_inventory, compare_output_inventory, folder_size,
     create_task_temp_dir, cleanup_task_temp_dir, paths_overlap
 )
 from core.onion_container import (
@@ -1083,6 +1083,38 @@ class UnpackWorker(QThread):
             self.log(f"    [警告] 删除无后缀压缩壳失败：{file_path.name} | {e}")
         self.move_staged_extraction_results(staging_dir, out_dir)
 
+    def remove_tree_allow_readonly(self, path):
+        path = Path(path)
+
+        def onerror(func, raw_path, _exc_info):
+            try:
+                os.chmod(raw_path, 0o700)
+                func(raw_path)
+            except Exception:
+                raise
+
+        shutil.rmtree(path, onerror=onerror)
+
+    def output_copy_complete(self, source, dest):
+        source = Path(source)
+        dest = Path(dest)
+        if source.is_dir():
+            return dest.is_dir() and folder_size(source) == folder_size(dest)
+        if source.is_file():
+            return dest.is_file() and safe_file_size(source) == safe_file_size(dest)
+        return dest.exists()
+
+    def move_output_item(self, source, dest):
+        source = Path(source)
+        dest = Path(dest)
+        if source.is_dir():
+            shutil.copytree(source, dest, copy_function=shutil.copy2)
+            if not self.output_copy_complete(source, dest):
+                raise RuntimeError(f"复制校验失败：{source.name}")
+            self.remove_tree_allow_readonly(source)
+            return
+        shutil.move(str(source), str(dest))
+
     def try_extract_extensionless_archive(self, file_path, out_dir, probe_extension):
         """Extract an inner archive that lost its file extension."""
         file_path = Path(file_path)
@@ -1196,9 +1228,13 @@ class UnpackWorker(QThread):
         if suffix not in {".zip", ".zipmod"} and self.archive_signature_extension(path) != ".zip":
             return False
         try:
-            return bool(read_zipmod_manifest(path))
+            manifest = read_zipmod_manifest(path)
         except Exception:
             return False
+        if not manifest:
+            return False
+        manifest_path = str(manifest.get("manifest_path") or "").replace("\\", "/").strip("/")
+        return bool(manifest_path) and "/" not in manifest_path
 
     def process_inner_layer(self, temp_dir, final_dir):
         self.report_progress(82, "正在扫描内层压缩结构")
@@ -1410,7 +1446,7 @@ class UnpackWorker(QThread):
         for item in temp_dir.iterdir():
             dest = unique_path(final_dir / item.name)
             try:
-                shutil.move(str(item), str(dest))
+                self.move_output_item(item, dest)
                 moved_count += 1
                 self.log(f"  输出：{dest.name}")
             except Exception as e:
