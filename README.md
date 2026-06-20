@@ -261,6 +261,148 @@ pyside6-rcc app\resources.qrc -o app\resources_rc.py
 
 ## 打包
 
+### 当前推荐路线
+
+当前发布包推荐使用 Nuitka standalone + Inno Setup：
+
+```text
+.\tools\NuitkaStudio
+.\project.npf
+.\.venv\Scripts\python.exe
+```
+
+常用输出位置：
+
+```text
+.\dist\v2-nuitka\main.dist\OnionProtocol.exe
+.\installer\OnionProtocol_Setup.exe
+```
+
+重新打包前建议先清理旧输出：
+
+```powershell
+$outRoot = '.\dist\v2-nuitka'
+@('main.dist', 'main.build', 'main.onefile-build') |
+  ForEach-Object { Join-Path $outRoot $_ } |
+  ForEach-Object {
+    if (Test-Path -LiteralPath $_) {
+      Remove-Item -LiteralPath $_ -Recurse -Force
+    }
+  }
+```
+
+### Nuitka 注意事项
+
+`.\project.npf` 是当前主要打包配置。换机器或重建环境时，需要重点检查 `project.customCommand` 里是否仍包含以下内容：
+
+| 类型 | 必须包含 / 注意 |
+| --- | --- |
+| Qt | `--enable-plugin=pyside6` |
+| 图标与资源 | `--include-data-dir=./icons=icons`、`--include-data-dir=./themes=themes`、`--include-data-file=./icon.ico=icon.ico` |
+| Onion 加密 | `--include-package=cryptography`、`--include-package=cffi`、`--include-package=pycparser` |
+| 签到助手 | `--include-package=requests`、`--include-package=bs4`、`--include-package=lxml`、`--include-package=soupsieve`、`--include-package=certifi`、`--include-package-data=certifi`、`--include-package=charset_normalizer`、`--include-package=idna`、`--include-package=urllib3`、`--include-package=typing_extensions` |
+| UnityPy | 不要编译进 Nuitka；使用 `--nofollow-import-to=UnityPy`，并把 `UnityPy` 作为 `vendor/UnityPy` 原始目录带入 |
+| UnityPy vendor 依赖 | 同步带入 `fsspec`、`attrs` / `attr`、`lz4`、`PIL`、`texture2ddecoder`、`etcpak`、`astc_encoder`、`fmod_toolkit`、`brotli` |
+| 控制台 | GUI 发布包使用 `--windows-console-mode=disable` |
+
+UnityPy 当前采用 vendor 插件目录方案：`main.py` 启动时会把应用目录下的 `vendor` 插入 `sys.path`。这样源码运行和打包运行共用同一套 import 写法，不需要为了打包频繁改业务代码。
+
+打包后需要确认以下文件 / 目录存在：
+
+```text
+main.dist\OnionProtocol.exe
+main.dist\icon.ico
+main.dist\icons
+main.dist\themes
+main.dist\certifi\cacert.pem
+main.dist\lxml\etree.pyd
+main.dist\charset_normalizer\md.pyd
+main.dist\cryptography\hazmat\bindings\_rust.pyd
+main.dist\_cffi_backend.pyd
+main.dist\msgpack
+main.dist\PIL
+main.dist\vendor\UnityPy
+main.dist\vendor\fsspec
+main.dist\vendor\attrs
+main.dist\vendor\attr
+main.dist\vendor\lz4
+main.dist\vendor\PIL
+main.dist\vendor\texture2ddecoder
+main.dist\vendor\etcpak
+main.dist\vendor\astc_encoder
+main.dist\vendor\fmod_toolkit
+```
+
+`OnionProtocol_config.json` 是本机用户配置，不能打进安装包。打包 exe 烟测可能会在 `main.dist` 里生成该文件，生成安装包前务必删除：
+
+```powershell
+Remove-Item '.\dist\v2-nuitka\main.dist\OnionProtocol_config.json' -Force -ErrorAction SilentlyContinue
+```
+
+### 打包后烟测
+
+建议用无界面模式做一次启动烟测：
+
+```powershell
+$env:QT_QPA_PLATFORM='offscreen'
+$env:ONION_HEADLESS_DIALOG_GUARD='1'
+$exe='.\dist\v2-nuitka\main.dist\OnionProtocol.exe'
+$p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -WindowStyle Hidden
+Start-Sleep -Seconds 10
+$p.Refresh()
+if ($p.HasExited) {
+  "Exited early: code=$($p.ExitCode)"
+} else {
+  "Still running after 10s: pid=$($p.Id)"
+  Stop-Process -Id $p.Id -Force
+}
+```
+
+如果 10 秒内没有提前退出，通常说明启动链路、Qt 插件和核心依赖没有明显漏包。更深层的功能仍需按页面手动抽测，例如签到助手、Onion 加密包、zipmod 深读、主题切换和模型 / 资源预览。
+
+### 依赖排查清单
+
+新增功能后，重新打包前建议检查三件事：
+
+1. 扫描源码新增 import，确认是否出现新的第三方库。
+2. 确认依赖已安装到 `.\.venv`，不是只装在开发虚拟环境里。
+3. 确认 Nuitka 配置显式包含动态导入、插件类依赖和数据文件。
+
+目前主程序必打包或已处理的第三方依赖包括：
+
+```text
+PySide6
+shiboken6
+msgpack
+PIL / Pillow
+cryptography
+cffi
+pycparser
+requests
+beautifulsoup4 / bs4
+lxml
+soupsieve
+certifi
+charset-normalizer
+idna
+urllib3
+typing_extensions
+UnityPy vendor 及其 vendor 依赖
+```
+
+以下依赖属于可选降级项，缺少时不应导致主程序启动失败：
+
+```text
+tkinterdnd2
+kkloader
+numpy
+pyvista
+pyvistaqt
+vtk
+```
+
+更新检查功能位于 `app/version.py`、`core/update_checker.py`、`workers/update_check_worker.py`，当前只依赖标准库和 PySide6，不需要额外打包第三方库。
+
 ### PyInstaller
 
 ```powershell
@@ -279,6 +421,13 @@ installer/OnionProtocol.iss
 ```
 
 脚本中可能包含开发机路径。换机器打包前，请检查输出目录、图标路径和待打包程序目录是否与本机一致。
+
+生成安装包前再次确认：
+
+- `installer/OnionProtocol.iss` 的 `MyDistDir` 指向当前 Nuitka `main.dist`。
+- `SetupIconFile` 指向当前 `icon.ico`。
+- `[Files]` 仍保留 `Excludes: "OnionProtocol_config.json"`。
+- `themes`、`icons`、`icon.ico` 已存在于 `main.dist`。
 
 ## 日志与排错
 
