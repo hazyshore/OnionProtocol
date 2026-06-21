@@ -100,15 +100,10 @@ class ResourceBrowserCardFileOpsMixin:
         if ret != QMessageBox.StandardButton.Yes:
             return
         paths = [entry.path for entry in entries if Path(entry.path).exists()]
-        filter_data = self._current_tree_filter_data()
-        folder_view = str(filter_data[0]) == "folder"
-        select_folder = Path(paths[0]).parent if folder_view and paths else None
-        policy = OperationViewPolicy.select_folder(select_folder) if folder_view else OperationViewPolicy.preserve()
         self._start_delete_operation(
             paths,
             title="\u5220\u9664\u5361\u7247",
-            select_folder=select_folder,
-            view_policy=policy,
+            view_policy=OperationViewPolicy.preserve(),
         )
 
     def _rename_single_card_entry(self, entry: ResourceBrowserEntry) -> None:

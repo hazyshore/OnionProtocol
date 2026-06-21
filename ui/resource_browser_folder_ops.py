@@ -22,6 +22,11 @@ from ui.resource_browser_models import _TREE_FILTER_ROLE
 from ui.resource_browser_operation_dialogs import ConflictPolicyDialog, OperationMonitorDialog
 from ui.resource_browser_operation_sync import ResourceBrowserOperationSync
 from ui.resource_browser_operation_models import ResourceOperationSyncConfig
+from ui.resource_browser_operation_view import (
+    ResourceOperationViewTransaction,
+    affected_keys_for_paths,
+    key_is_affected,
+)
 from ui.resource_browser_pending_delete import (
     PendingDeleteScope,
     merge_pending_delete_scope,
@@ -358,6 +363,84 @@ class ResourceBrowserFolderOpsMixin:
             index_roots=tuple(roots),
         )
 
+    def _stable_operation_anchor_for_paths(self, paths: list[str | Path]) -> object:
+        affected_keys, affected_folder_keys = affected_keys_for_paths(paths)
+        fallback = self._capture_grid_scroll_anchor()
+        if not affected_keys and not affected_folder_keys:
+            return fallback
+        row_height = int(getattr(self, "_grid_row_height", 0) or 0)
+        if row_height <= 0:
+            return fallback
+        try:
+            scroll_y = int(self.scroll.verticalScrollBar().value())
+        except RuntimeError:
+            scroll_y = int(getattr(fallback, "scroll_value", 0) or 0)
+        start_row = max(0, scroll_y // row_height)
+        offset = max(0, scroll_y - start_row * row_height)
+        if getattr(self, "_index_mode", False):
+            columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+            total_rows = max(0, int(getattr(self, "_grid_rows", []) and len(self._grid_rows) or 0))
+            for row_index in range(start_row, min(total_rows, start_row + 80)):
+                keys = self._index_window_key_range(row_index * columns, columns)
+                for key in keys:
+                    if not key_is_affected(key, affected_keys, affected_folder_keys):
+                        return type(fallback)(
+                            key=key,
+                            row_index=row_index,
+                            offset_px=offset if row_index == start_row else 0,
+                            scroll_value=scroll_y,
+                        )
+            return fallback
+
+        rows = list(getattr(self, "_grid_rows", []) or [])
+        for row_index in range(start_row, min(len(rows), start_row + 80)):
+            row, _spacing = rows[row_index]
+            for entry, _thumb_size in row:
+                key = _path_key(entry.path)
+                if key and not key_is_affected(key, affected_keys, affected_folder_keys):
+                    return type(fallback)(
+                        key=key,
+                        row_index=row_index,
+                        offset_px=offset if row_index == start_row else 0,
+                        scroll_value=scroll_y,
+                    )
+        return fallback
+
+    def _capture_operation_view_transaction(
+        self,
+        operation_type: str,
+        paths: list[str | Path],
+        *,
+        view_policy: OperationViewPolicy | None = None,
+        view_state: ResourceBrowserViewState | None = None,
+    ) -> ResourceOperationViewTransaction:
+        state = view_state if isinstance(view_state, ResourceBrowserViewState) else self._capture_operation_view_state()
+        policy = view_policy if isinstance(view_policy, OperationViewPolicy) else OperationViewPolicy.preserve()
+        affected_keys, affected_folder_keys = affected_keys_for_paths(paths)
+        return ResourceOperationViewTransaction(
+            operation_type=str(operation_type or ""),
+            view_state=state,
+            view_policy=policy,
+            anchor=self._stable_operation_anchor_for_paths(paths),
+            affected_keys=affected_keys,
+            affected_folder_keys=affected_folder_keys,
+        )
+
+    def _operation_transaction_from_context(self, context: dict) -> ResourceOperationViewTransaction | None:
+        transaction = context.get("view_transaction")
+        return transaction if isinstance(transaction, ResourceOperationViewTransaction) else None
+
+    def _apply_filters_preserving_anchor(self, anchor) -> None:
+        if anchor is None:
+            self._apply_filters()
+            return
+        self._filter_restore_anchor = anchor
+        try:
+            self._apply_filters()
+        finally:
+            if getattr(self, "_filter_restore_anchor", None) is anchor:
+                self._filter_restore_anchor = None
+
     def _pending_delete_scope_value(self) -> PendingDeleteScope:
         scope = getattr(self, "_pending_delete_scope", None)
         return scope if isinstance(scope, PendingDeleteScope) else PendingDeleteScope()
@@ -368,12 +451,12 @@ class ResourceBrowserFolderOpsMixin:
     def _set_pending_delete_scope(self, scope: PendingDeleteScope) -> None:
         self._pending_delete_scope = scope
 
-    def _begin_optimistic_delete(self, paths: list[str | Path]) -> PendingDeleteScope:
+    def _begin_optimistic_delete(self, paths: list[str | Path], *, anchor=None) -> PendingDeleteScope:
         scope = pending_delete_scope_for_paths(paths)
         if scope.empty:
             return scope
         self._set_pending_delete_scope(merge_pending_delete_scope(self._pending_delete_scope_value(), scope))
-        self._refresh_optimistic_delete_view()
+        self._refresh_optimistic_delete_view(anchor=anchor)
         return scope
 
     def _end_optimistic_delete(self, paths: list[str | Path]) -> None:
@@ -382,7 +465,7 @@ class ResourceBrowserFolderOpsMixin:
             return
         self._set_pending_delete_scope(subtract_pending_delete_scope(self._pending_delete_scope_value(), scope))
 
-    def _refresh_optimistic_delete_view(self) -> None:
+    def _refresh_optimistic_delete_view(self, *, anchor=None) -> None:
         pending = self._pending_delete_scope_value()
         if pending.empty:
             return
@@ -402,7 +485,7 @@ class ResourceBrowserFolderOpsMixin:
             self.selected_folder_path = None
             self.selected_folder_key = None
 
-        anchor = self._capture_grid_scroll_anchor()
+        anchor = anchor or self._capture_grid_scroll_anchor()
         if getattr(self, "_index_mode", False):
             self._rebuild_grid_preserving_anchor(anchor)
             if not self.selected_entry_keys:
@@ -446,10 +529,14 @@ class ResourceBrowserFolderOpsMixin:
         state: ResourceBrowserViewState,
         mutation: OperationMutation,
         policy: OperationViewPolicy,
+        *,
+        anchor=None,
     ) -> None:
         filter_data = state.filter_data
         restore_scroll_value = int(state.scroll_value) if policy.mode == "preserve" else 0
-        restore_anchor = self._capture_grid_scroll_anchor() if policy.mode == "preserve" else None
+        restore_anchor = anchor if policy.mode == "preserve" else None
+        if restore_anchor is None and policy.mode == "preserve":
+            restore_anchor = self._capture_grid_scroll_anchor()
         if policy.mode == "category_all":
             filter_data = ("category", "all")
         elif policy.mode == "select_folder" and policy.folder:
@@ -497,7 +584,7 @@ class ResourceBrowserFolderOpsMixin:
             self._populate_categories()
             if not self._set_current_filter((str(filter_data[0]), filter_data[1])):
                 self._set_current_filter(("category", "all"))
-            self._apply_filters()
+            self._apply_filters_preserving_anchor(restore_anchor)
 
         selected_keys, current_key = selection_after_mutation(
             state,
@@ -532,6 +619,70 @@ class ResourceBrowserFolderOpsMixin:
         else:
             QTimer.singleShot(0, lambda value=restore_scroll_value: self._restore_grid_scroll_value(value))
             QTimer.singleShot(80, lambda value=restore_scroll_value: self._restore_grid_scroll_value(value))
+
+    def _refresh_operation_counts_after_light_apply(self) -> None:
+        try:
+            if getattr(self, "_index_mode", False):
+                total = max(0, int(getattr(self, "_index_total_count", 0) or 0))
+                self.count_label.setText(f"显示 {total} / {total} 项")
+                return
+            visible = len(getattr(self, "filtered_entries", []) or [])
+            total = len(getattr(self, "entries", []) or [])
+            self.count_label.setText(f"显示 {visible} / {total} 项")
+        except RuntimeError:
+            pass
+
+    def _confirm_delete_operation_view(
+        self,
+        transaction: ResourceOperationViewTransaction | None,
+        deleted_paths: list[str],
+        deleted_folders: list[str],
+        *,
+        has_failed: bool = False,
+        removed_count_hint: int = 0,
+    ) -> None:
+        deleted_keys, deleted_folder_keys = affected_keys_for_paths(
+            deleted_paths,
+            folder_paths=deleted_folders,
+        )
+        window = getattr(self, "_resource_index_window", None)
+        if getattr(self, "_index_mode", False) and window is not None:
+            remove_keys = set(deleted_keys)
+            if deleted_folder_keys:
+                keys = self._index_window_keys()
+                remove_keys.update(
+                    key for key in keys
+                    if key_is_affected(key, set(), deleted_folder_keys)
+                )
+            removed = 0
+            remover = getattr(window, "remove_keys", None)
+            if callable(remover):
+                removed = int(remover(remove_keys, removed_count_hint=removed_count_hint) or 0)
+            if removed <= 0:
+                removed = max(len(remove_keys), max(0, int(removed_count_hint or 0)))
+            self._index_total_count = max(0, int(getattr(self, "_index_total_count", 0) or 0) - removed)
+            self._index_loaded_count = max(0, int(getattr(self, "_index_loaded_count", 0) or 0) - removed)
+
+        self._sync_selection_to_filtered()
+        if self.selected_entry is None:
+            if self.selected_entry_keys:
+                self.selected_entry = self._entry_by_key(next(iter(self.selected_entry_keys), ""))
+            if self.selected_entry is None:
+                self._show_empty_detail()
+            else:
+                self._show_current_selection_detail()
+        self._refresh_operation_counts_after_light_apply()
+        anchor = getattr(transaction, "anchor", None) if transaction is not None else None
+        if has_failed:
+            if getattr(self, "_index_mode", False):
+                if anchor is not None:
+                    self._rebuild_grid_preserving_anchor(anchor)
+                else:
+                    self._rebuild_grid()
+            else:
+                self._apply_filters_preserving_anchor(anchor)
+        elif anchor is not None:
+            self._schedule_grid_anchor_restore(anchor)
 
     def _merge_manual_folder_paths(self) -> None:
         for raw in list(getattr(self, "_manual_folder_paths", set()) or set()):
@@ -1407,8 +1558,15 @@ class ResourceBrowserFolderOpsMixin:
             "sources": [str(path) for path in source_paths],
             "conflict_policy_by_source": dict(conflict_policy_by_source),
             "view_state": view_state if isinstance(view_state, ResourceBrowserViewState) else self._capture_operation_view_state(),
-            "view_policy": view_policy if isinstance(view_policy, OperationViewPolicy) else OperationViewPolicy.select_folder(target),
+            "view_policy": view_policy if isinstance(view_policy, OperationViewPolicy) else OperationViewPolicy.preserve(),
         }
+        transaction = self._capture_operation_view_transaction(
+            "move" if str(mode).lower() == "move" else "copy",
+            source_paths,
+            view_policy=self._file_operation_context["view_policy"],
+            view_state=self._file_operation_context["view_state"],
+        )
+        self._file_operation_context["view_transaction"] = transaction
 
         thread.started.connect(worker.run)
         progress.canceled.connect(worker.cancel)
@@ -1469,8 +1627,14 @@ class ResourceBrowserFolderOpsMixin:
             state = self._view_state_from_context(context)
             policy = context.get("view_policy")
             if not isinstance(policy, OperationViewPolicy):
-                policy = OperationViewPolicy.select_folder(target_folder)
-            self._restore_view_after_operation(state, mutation, policy)
+                policy = OperationViewPolicy.preserve()
+            transaction = self._operation_transaction_from_context(context)
+            self._restore_view_after_operation(
+                state,
+                mutation,
+                policy,
+                anchor=getattr(transaction, "anchor", None) if transaction is not None else None,
+            )
             if clear_clipboard and mode == "move":
                 QApplication.clipboard().clear()
         try:
@@ -1559,8 +1723,6 @@ class ResourceBrowserFolderOpsMixin:
         view_policy: OperationViewPolicy | None = None,
         view_state: ResourceBrowserViewState | None = None,
     ) -> None:
-        if view_policy is None:
-            view_policy = OperationViewPolicy.select_folder(select_folder)
         if view_state is None:
             view_state = self._capture_operation_view_state()
         if self._operation_is_running():
@@ -1577,6 +1739,9 @@ class ResourceBrowserFolderOpsMixin:
             return
 
         source_paths = [Path(path) for path in list(paths or []) if Path(path).exists()]
+        if view_policy is None:
+            has_folder_source = any(path.is_dir() for path in source_paths)
+            view_policy = OperationViewPolicy.select_folder(select_folder) if has_folder_source and select_folder else OperationViewPolicy.preserve()
         protected_roots = [path for path in source_paths if path.is_dir() and self._folder_source_is_protected_root(path)]
         if protected_roots:
             protected_keys = {resolved_path_key(path) for path in protected_roots}
@@ -1594,7 +1759,13 @@ class ResourceBrowserFolderOpsMixin:
         self._suspend_folder_watcher(30.0)
         for source in source_paths:
             self._remove_folder_watch_paths(source)
-        pending_scope = self._begin_optimistic_delete(source_paths)
+        transaction = self._capture_operation_view_transaction(
+            "delete",
+            source_paths,
+            view_policy=view_policy,
+            view_state=view_state,
+        )
+        pending_scope = self._begin_optimistic_delete(source_paths, anchor=transaction.anchor)
 
         progress = QProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
         progress.setWindowTitle(title)
@@ -1620,6 +1791,7 @@ class ResourceBrowserFolderOpsMixin:
             "view_policy": view_policy,
             "pending_delete_paths": [str(path) for path in source_paths],
             "pending_delete_scope": pending_scope,
+            "view_transaction": transaction,
         }
 
         thread.started.connect(worker.run)
@@ -1675,23 +1847,29 @@ class ResourceBrowserFolderOpsMixin:
             for item in completed
             if bool(item.get("is_dir")) and str(item.get("source") or "").strip()
         ]
+        storage = data.get("storage")
+        removed_count_hint = max(0, int(getattr(storage, "changed_index", 0) or 0))
 
         if deleted_paths:
             ResourceBrowserOperationSync(self, sync_storage=False).sync_deleted_paths(deleted_paths, folders=deleted_folders)
-            mutation = data.get("mutation")
-            if not isinstance(mutation, OperationMutation):
-                mutation = OperationMutation.from_deleted(deleted_paths, deleted_folders)
-            state = self._view_state_from_context(context)
-            policy = context.get("view_policy")
-            if not isinstance(policy, OperationViewPolicy):
-                policy = OperationViewPolicy.select_folder(select_folder)
-            self._restore_view_after_operation(state, mutation, policy)
+            transaction = self._operation_transaction_from_context(context)
+            self._confirm_delete_operation_view(
+                transaction,
+                deleted_paths,
+                deleted_folders,
+                has_failed=bool(failed),
+                removed_count_hint=removed_count_hint,
+            )
         elif pending_delete_paths:
-            anchor = self._capture_grid_scroll_anchor()
+            transaction = self._operation_transaction_from_context(context)
+            anchor = getattr(transaction, "anchor", None) if transaction is not None else self._capture_grid_scroll_anchor()
             if getattr(self, "_index_mode", False):
-                self._rebuild_grid_preserving_anchor(anchor)
+                if anchor is not None:
+                    self._rebuild_grid_preserving_anchor(anchor)
+                else:
+                    self._rebuild_grid()
             else:
-                self._apply_filters()
+                self._apply_filters_preserving_anchor(anchor)
         if canceled:
             self._show_folder_operation_status("\u5220\u9664\u5df2\u53d6\u6d88")
         elif deleted_paths:
@@ -1803,15 +1981,24 @@ class ResourceBrowserFolderOpsMixin:
         bridge = _ResourceOperationUiBridge(self, "rename", thread, progress)
         self._rename_operation_bridge = bridge
         fallback_target = Path(rename_operations[0].get("target")) if isinstance(rename_operations[0], dict) and rename_operations[0].get("target") is not None else None
+        default_rename_policy = OperationViewPolicy.preserve()
+        if view_policy is None and any(path.is_dir() for path in source_paths) and (select_folder or fallback_target is not None):
+            default_rename_policy = OperationViewPolicy.select_folder(
+                Path(select_folder) if select_folder else fallback_target
+            )
         self._rename_operation_context = {
             "select_folder": Path(select_folder) if select_folder else (fallback_target.parent if fallback_target else None),
             "title": title,
             "count": len(rename_operations),
             "view_state": view_state,
-            "view_policy": view_policy if isinstance(view_policy, OperationViewPolicy) else OperationViewPolicy.select_folder(
-                Path(select_folder) if select_folder else (fallback_target.parent if fallback_target else None)
-            ),
+            "view_policy": view_policy if isinstance(view_policy, OperationViewPolicy) else default_rename_policy,
         }
+        self._rename_operation_context["view_transaction"] = self._capture_operation_view_transaction(
+            "rename",
+            source_paths,
+            view_policy=self._rename_operation_context["view_policy"],
+            view_state=view_state,
+        )
 
         thread.started.connect(worker.run)
         progress.canceled.connect(worker.cancel)
@@ -1865,8 +2052,14 @@ class ResourceBrowserFolderOpsMixin:
             state = self._view_state_from_context(context)
             policy = context.get("view_policy")
             if not isinstance(policy, OperationViewPolicy):
-                policy = OperationViewPolicy.select_folder(select_folder)
-            self._restore_view_after_operation(state, mutation, policy)
+                policy = OperationViewPolicy.preserve()
+            transaction = self._operation_transaction_from_context(context)
+            self._restore_view_after_operation(
+                state,
+                mutation,
+                policy,
+                anchor=getattr(transaction, "anchor", None) if transaction is not None else None,
+            )
             self._show_folder_operation_status("\u5df2\u91cd\u547d\u540d")
         elif canceled:
             self._show_folder_operation_status("\u91cd\u547d\u540d\u5df2\u53d6\u6d88")

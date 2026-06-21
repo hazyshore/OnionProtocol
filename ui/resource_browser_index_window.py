@@ -37,6 +37,51 @@ class ResourceIndexWindow:
         self.key_cache = None
         self.pruned_stale_paths = []
 
+    def remove_keys(
+        self,
+        keys: set[str] | frozenset[str] | list[str] | tuple[str, ...],
+        *,
+        removed_count_hint: int = 0,
+    ) -> int:
+        remove = {_path_key(key) for key in list(keys or []) if str(key or "").strip()}
+        if not remove:
+            removed = max(0, int(removed_count_hint or 0))
+            if removed <= 0:
+                return 0
+            self.entries_by_index.clear()
+            self.index_by_key.clear()
+            self.total_count = max(0, int(self.total_count or 0) - removed)
+            return removed
+        removed = 0
+        if self.key_cache is not None:
+            before = len(self.key_cache)
+            self.key_cache = [key for key in self.key_cache if _path_key(key) not in remove]
+            removed = max(removed, before - len(self.key_cache))
+        else:
+            for entry in self.entries_by_index.values():
+                if _path_key(entry.path) in remove:
+                    removed += 1
+        if removed <= 0:
+            removed = len(remove)
+        removed = max(removed, max(0, int(removed_count_hint or 0)))
+        self.entries_by_index.clear()
+        self.index_by_key.clear()
+        self.total_count = max(0, int(self.total_count or 0) - removed)
+        return removed
+
+    def remap_key(self, old_key: str, new_key: str, entry: ResourceBrowserEntry | None = None) -> None:
+        old_clean = _path_key(old_key)
+        new_clean = _path_key(new_key)
+        if not old_clean or not new_clean or old_clean == new_clean:
+            return
+        index = self.index_by_key.pop(old_clean, None)
+        if index is not None:
+            self.index_by_key[new_clean] = index
+            if entry is not None:
+                self.entries_by_index[index] = entry
+        if self.key_cache is not None:
+            self.key_cache = [new_clean if _path_key(key) == old_clean else key for key in self.key_cache]
+
     def refresh(self) -> int:
         self.clear_cache()
         return self.count()

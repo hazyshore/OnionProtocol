@@ -57,6 +57,74 @@ class ResourceBrowserIndexWindowTests(unittest.TestCase):
                 self.assertLessEqual(len(window.entries_by_index), 50)
                 self.assertEqual(len(window.keys()), 80)
                 self.assertEqual(window.index_for_key(_path_key((root / "card_0060.png").resolve(strict=False))), 60)
+
+                removed_key = _path_key((root / "card_0012.png").resolve(strict=False))
+                self.assertEqual(window.remove_keys({removed_key}), 1)
+                self.assertEqual(window.total_count, 79)
+                self.assertNotIn(removed_key, window.keys())
+                self.assertEqual(window.entries_by_index, {})
+                self.assertEqual(window.index_by_key, {})
+            finally:
+                conn.close()
+
+    def test_window_remaps_cached_keys_without_refetching(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            db_path = tmp_path / "cache.sqlite3"
+            root = tmp_path / "cards"
+            root.mkdir(parents=True)
+            source = root / "old.png"
+            target = root / "new.png"
+            source.write_bytes(b"card")
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=root, recursive=True, items=[{
+                    "path": str(source),
+                    "file_name": source.name,
+                    "game": "kk",
+                    "file_type": "character",
+                    "label": "character",
+                }])
+
+                def make_entry(raw):
+                    return _resource_browser_entry_from_item(_resource_browser_dict_item(raw), None)
+
+                window = ResourceIndexWindow(
+                    conn,
+                    {"root": root, "sort_key": "name", "sort_descending": False},
+                    make_entry,
+                    cache_limit=30,
+                )
+
+                self.assertEqual(window.refresh(), 1)
+                entry = window.get_range(0, 1)[0]
+                source_key = _path_key(source.resolve(strict=False))
+                target_key = _path_key(target.resolve(strict=False))
+                window.keys()
+
+                entry.path = str(target)
+                window.remap_key(source_key, target_key, entry=entry)
+
+                self.assertEqual(window.index_for_key(target_key), 0)
+                self.assertIsNone(window.index_for_key(source_key))
+                self.assertEqual(window.key_cache, [target_key])
+                self.assertEqual(window.entries_by_index[0].path, str(target))
+            finally:
+                conn.close()
+
+    def test_window_remove_keys_uses_storage_count_hint(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            conn = rb_cache.connect(Path(raw_tmp) / "cache.sqlite3", allow_fallback=False)
+            try:
+                window = ResourceIndexWindow(conn, {}, lambda _raw: None, total_count=10)
+
+                removed = window.remove_keys(set(), removed_count_hint=4)
+
+                self.assertEqual(removed, 4)
+                self.assertEqual(window.total_count, 6)
+                self.assertEqual(window.entries_by_index, {})
+                self.assertEqual(window.index_by_key, {})
             finally:
                 conn.close()
 

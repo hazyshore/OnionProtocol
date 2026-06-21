@@ -471,8 +471,13 @@ class ResourceBrowserSidebarMixin:
                 self._sync_selection_to_filtered()
                 index_count = max(0, int(getattr(self, "_index_total_count", 0) or 0))
                 self.count_label.setText(f"\u663e\u793a {index_count} / {index_count} \u9879")
-                self._reset_grid_scroll_on_rebuild = True
-                self._rebuild_grid()
+                restore_anchor = getattr(self, "_filter_restore_anchor", None)
+                if restore_anchor is not None:
+                    self._filter_restore_anchor = None
+                    self._rebuild_grid_preserving_anchor(restore_anchor)
+                else:
+                    self._reset_grid_scroll_on_rebuild = True
+                    self._rebuild_grid()
                 if filter_kind == "folder":
                     self._show_folder_detail(str(filter_value or ""), [])
                 elif self.selected_entry is None:
@@ -539,8 +544,13 @@ class ResourceBrowserSidebarMixin:
             if not (hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path))
         ])
         self.count_label.setText(f"\u663e\u793a {len(out)} / {total_entries} \u9879")
-        self._reset_grid_scroll_on_rebuild = True
-        self._rebuild_grid()
+        restore_anchor = getattr(self, "_filter_restore_anchor", None)
+        if restore_anchor is not None:
+            self._filter_restore_anchor = None
+            self._rebuild_grid_preserving_anchor(restore_anchor)
+        else:
+            self._reset_grid_scroll_on_rebuild = True
+            self._rebuild_grid()
         if filter_kind == "folder":
             self._show_folder_detail(str(filter_value or ""), out)
         elif self.selected_entry is None:
