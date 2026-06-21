@@ -363,6 +363,8 @@ class ResourceBrowserGridMixin:
                 row, spacing = self._grid_rows[index]
                 row_widget, row_layout = self._new_grid_row(spacing=spacing, row_height=self._grid_row_height)
                 for entry, thumb_size in row:
+                    if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path):
+                        continue
                     card = ResourceCard(entry, thumb_size, self.grid_host)
                     card.clicked.connect(self._handle_card_clicked)
                     card.contextRequested.connect(self._show_card_context_menu)
@@ -447,6 +449,8 @@ class ResourceBrowserGridMixin:
                         break
                     entry = entries_by_offset.get(entry_index)
                     if entry is None:
+                        continue
+                    if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path):
                         continue
                     self._grid_row_by_key[_path_key(entry.path)] = row_index
                     card = ResourceCard(entry, thumb_size, self.grid_host)

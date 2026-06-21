@@ -488,6 +488,8 @@ class ResourceBrowserSidebarMixin:
         search = self.search_line.text().strip().lower() if hasattr(self, "search_line") else ""
         out: list[ResourceBrowserEntry] = []
         for entry in self.entries:
+            if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path):
+                continue
             if filter_kind == "category":
                 if not self._entry_in_category(entry, str(filter_value)):
                     continue
@@ -532,7 +534,11 @@ class ResourceBrowserSidebarMixin:
             out = sorter(out)
         self.filtered_entries = out
         self._sync_selection_to_filtered()
-        self.count_label.setText(f"\u663e\u793a {len(out)} / {len(self.entries)} \u9879")
+        total_entries = len([
+            entry for entry in self.entries
+            if not (hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path))
+        ])
+        self.count_label.setText(f"\u663e\u793a {len(out)} / {total_entries} \u9879")
         self._reset_grid_scroll_on_rebuild = True
         self._rebuild_grid()
         if filter_kind == "folder":

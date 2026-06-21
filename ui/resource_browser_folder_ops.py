@@ -22,6 +22,13 @@ from ui.resource_browser_models import _TREE_FILTER_ROLE
 from ui.resource_browser_operation_dialogs import ConflictPolicyDialog, OperationMonitorDialog
 from ui.resource_browser_operation_sync import ResourceBrowserOperationSync
 from ui.resource_browser_operation_models import ResourceOperationSyncConfig
+from ui.resource_browser_pending_delete import (
+    PendingDeleteScope,
+    merge_pending_delete_scope,
+    path_is_pending_delete,
+    pending_delete_scope_for_paths,
+    subtract_pending_delete_scope,
+)
 from ui.resource_browser_path_utils import (
     path_is_inside,
     resolved_path_key,
@@ -350,6 +357,74 @@ class ResourceBrowserFolderOpsMixin:
             cache_base=str(getattr(self, "_resource_cache_base", "") or ""),
             index_roots=tuple(roots),
         )
+
+    def _pending_delete_scope_value(self) -> PendingDeleteScope:
+        scope = getattr(self, "_pending_delete_scope", None)
+        return scope if isinstance(scope, PendingDeleteScope) else PendingDeleteScope()
+
+    def _path_is_pending_delete(self, path: str | Path) -> bool:
+        return path_is_pending_delete(path, self._pending_delete_scope_value())
+
+    def _set_pending_delete_scope(self, scope: PendingDeleteScope) -> None:
+        self._pending_delete_scope = scope
+
+    def _begin_optimistic_delete(self, paths: list[str | Path]) -> PendingDeleteScope:
+        scope = pending_delete_scope_for_paths(paths)
+        if scope.empty:
+            return scope
+        self._set_pending_delete_scope(merge_pending_delete_scope(self._pending_delete_scope_value(), scope))
+        self._refresh_optimistic_delete_view()
+        return scope
+
+    def _end_optimistic_delete(self, paths: list[str | Path]) -> None:
+        scope = pending_delete_scope_for_paths(paths)
+        if scope.empty:
+            return
+        self._set_pending_delete_scope(subtract_pending_delete_scope(self._pending_delete_scope_value(), scope))
+
+    def _refresh_optimistic_delete_view(self) -> None:
+        pending = self._pending_delete_scope_value()
+        if pending.empty:
+            return
+        self.selected_entry_keys = {
+            key for key in getattr(self, "selected_entry_keys", set())
+            if not path_is_pending_delete(key, pending)
+        }
+        self.selected_entry_order = [
+            key for key in getattr(self, "selected_entry_order", [])
+            if not path_is_pending_delete(key, pending)
+        ]
+        if self.selection_anchor_key and path_is_pending_delete(self.selection_anchor_key, pending):
+            self.selection_anchor_key = next(iter(self.selected_entry_keys), "")
+        if self.selected_entry is not None and self._path_is_pending_delete(getattr(self.selected_entry, "path", "")):
+            self.selected_entry = None
+        if self.selected_folder_path is not None and self._path_is_pending_delete(self.selected_folder_path):
+            self.selected_folder_path = None
+            self.selected_folder_key = None
+
+        anchor = self._capture_grid_scroll_anchor()
+        if getattr(self, "_index_mode", False):
+            self._rebuild_grid_preserving_anchor(anchor)
+            if not self.selected_entry_keys:
+                self._show_empty_detail()
+            return
+
+        self.filtered_entries = [
+            entry for entry in list(getattr(self, "filtered_entries", []) or [])
+            if not self._path_is_pending_delete(getattr(entry, "path", ""))
+        ]
+        self._sync_selection_to_filtered()
+        total = sum(
+            1 for entry in list(getattr(self, "entries", []) or [])
+            if not self._path_is_pending_delete(getattr(entry, "path", ""))
+        )
+        try:
+            self.count_label.setText(f"显示 {len(self.filtered_entries)} / {total} 项")
+        except RuntimeError:
+            pass
+        self._rebuild_grid_preserving_anchor(anchor)
+        if self.selected_entry is None:
+            self._show_empty_detail()
 
     def _view_state_from_context(self, context: dict) -> ResourceBrowserViewState:
         state = context.get("view_state")
@@ -1519,6 +1594,7 @@ class ResourceBrowserFolderOpsMixin:
         self._suspend_folder_watcher(30.0)
         for source in source_paths:
             self._remove_folder_watch_paths(source)
+        pending_scope = self._begin_optimistic_delete(source_paths)
 
         progress = QProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
         progress.setWindowTitle(title)
@@ -1542,6 +1618,8 @@ class ResourceBrowserFolderOpsMixin:
             "count": len(source_paths),
             "view_state": view_state,
             "view_policy": view_policy,
+            "pending_delete_paths": [str(path) for path in source_paths],
+            "pending_delete_scope": pending_scope,
         }
 
         thread.started.connect(worker.run)
@@ -1579,6 +1657,12 @@ class ResourceBrowserFolderOpsMixin:
 
         context = getattr(self, "_delete_operation_context", {}) or {}
         select_folder = context.get("select_folder")
+        pending_delete_paths = [
+            str(path) for path in list(context.get("pending_delete_paths") or [])
+            if str(path or "").strip()
+        ]
+        if pending_delete_paths:
+            self._end_optimistic_delete(pending_delete_paths)
         data = dict(result or {}) if isinstance(result, dict) else {}
         completed = [item for item in list(data.get("completed") or []) if isinstance(item, dict)]
         skipped = list(data.get("skipped") or [])
@@ -1602,6 +1686,12 @@ class ResourceBrowserFolderOpsMixin:
             if not isinstance(policy, OperationViewPolicy):
                 policy = OperationViewPolicy.select_folder(select_folder)
             self._restore_view_after_operation(state, mutation, policy)
+        elif pending_delete_paths:
+            anchor = self._capture_grid_scroll_anchor()
+            if getattr(self, "_index_mode", False):
+                self._rebuild_grid_preserving_anchor(anchor)
+            else:
+                self._apply_filters()
         if canceled:
             self._show_folder_operation_status("\u5220\u9664\u5df2\u53d6\u6d88")
         elif deleted_paths:

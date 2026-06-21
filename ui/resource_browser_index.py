@@ -192,13 +192,26 @@ class ResourceBrowserIndexMixin:
             stale = list(window.pruned_stale_paths)
             window.pruned_stale_paths = []
             self._prune_index_stale_paths(stale)
+        if hasattr(self, "_path_is_pending_delete"):
+            entries = [
+                (index, entry)
+                for index, entry in entries
+                if not self._path_is_pending_delete(entry.path)
+            ]
         return entries
 
     def _index_window_cached_indexed_entries(self, start: int, count: int) -> list[tuple[int, ResourceBrowserEntry]]:
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
             return []
-        return window.cached_indexed_range(start, count)
+        entries = window.cached_indexed_range(start, count)
+        if hasattr(self, "_path_is_pending_delete"):
+            entries = [
+                (index, entry)
+                for index, entry in entries
+                if not self._path_is_pending_delete(entry.path)
+            ]
+        return entries
 
     def _index_window_prefetch(self, start: int, count: int) -> None:
         window = getattr(self, "_resource_index_window", None)
@@ -214,15 +227,23 @@ class ResourceBrowserIndexMixin:
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
             return []
-        return window.keys()
+        keys = window.keys()
+        if hasattr(self, "_path_is_pending_delete"):
+            keys = [key for key in keys if not self._path_is_pending_delete(key)]
+        return keys
 
     def _index_window_key_range(self, start: int, count: int) -> list[str]:
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
             return []
-        return window.key_range(start, count)
+        keys = window.key_range(start, count)
+        if hasattr(self, "_path_is_pending_delete"):
+            keys = [key for key in keys if not self._path_is_pending_delete(key)]
+        return keys
 
     def _index_window_entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
+        if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(key):
+            return None
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
             return None
@@ -235,6 +256,8 @@ class ResourceBrowserIndexMixin:
         return window.get_entries_by_keys(keys)
 
     def _index_window_index_for_key(self, key: str) -> int | None:
+        if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(key):
+            return None
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
             return None
