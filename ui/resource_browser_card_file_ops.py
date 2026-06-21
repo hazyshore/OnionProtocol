@@ -13,6 +13,7 @@ from ui.resource_browser_operation_dialogs import BatchRenameOptionsDialog, Bulk
 from ui.qt_lifecycle import qt_is_valid
 from ui.resource_browser_index_sync import ResourceIndexSyncRequest, coalesce_resource_index_sync_requests
 from ui.resource_browser_stale_index_worker import StaleResourceIndexRepairWorker
+from ui.resource_browser_view_state import OperationViewPolicy
 
 
 class _ResourceBrowserStaleIndexRepairUiBridge(QObject):
@@ -100,14 +101,14 @@ class ResourceBrowserCardFileOpsMixin:
             return
         paths = [entry.path for entry in entries if Path(entry.path).exists()]
         filter_data = self._current_tree_filter_data()
-        preserve_view = str(filter_data[0]) != "folder"
-        select_folder = None if preserve_view else (Path(paths[0]).parent if paths else None)
+        folder_view = str(filter_data[0]) == "folder"
+        select_folder = Path(paths[0]).parent if folder_view and paths else None
+        policy = OperationViewPolicy.select_folder(select_folder) if folder_view else OperationViewPolicy.preserve()
         self._start_delete_operation(
             paths,
             title="\u5220\u9664\u5361\u7247",
             select_folder=select_folder,
-            preserve_view=preserve_view,
-            preserve_filter=filter_data,
+            view_policy=policy,
         )
 
     def _rename_single_card_entry(self, entry: ResourceBrowserEntry) -> None:
@@ -132,7 +133,7 @@ class ResourceBrowserCardFileOpsMixin:
             title="\u91cd\u547d\u540d\u5361\u7247",
             is_dir=False,
             select_folder=target.parent,
-            preserve_view=True,
+            view_policy=OperationViewPolicy.preserve(),
         )
 
     def _bulk_rename_card_entries(self, entries: list[ResourceBrowserEntry]) -> None:
@@ -180,7 +181,7 @@ class ResourceBrowserCardFileOpsMixin:
                 {"source": source, "target": target, "is_dir": False}
                 for source, target in targets
             ],
-            preserve_view=True,
+            view_policy=OperationViewPolicy.preserve(),
         )
 
     def _bulk_rename_name_for_source(self, source: Path, index: int, options: dict) -> str:

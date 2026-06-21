@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from hashlib import sha1
 from pathlib import Path
 
+from .card_item_filter import item_should_show_in_card_browser
+
 
 LOCAL_RESOURCE_CACHE_DIR = ".onion_resource_cache"
 RESOURCE_BROWSER_SNAPSHOT_VERSION = 2
@@ -1319,8 +1321,6 @@ def _clean_index_personality(value: object) -> str:
 def _resource_index_auto_tags(item: object) -> list[str]:
     tags: list[str] = []
     game = _clean_index_text(_item_value(item, "game", "")).lower()
-    if game in {"kk", "kks"}:
-        tags.append(game.upper())
     file_type = _clean_index_text(_item_value(item, "file_type", "")).lower()
     type_tag = {
         "character": "角色卡",
@@ -1328,6 +1328,8 @@ def _resource_index_auto_tags(item: object) -> list[str]:
         "scene": "场景卡",
     }.get(file_type, "")
     if type_tag:
+        if game in {"kk", "kks"}:
+            tags.append(game.upper())
         tags.append(type_tag)
     if file_type == "character":
         personality = _clean_index_personality(
@@ -1566,6 +1568,8 @@ def put_resource_index_items(
     rows = []
     tag_rows = []
     for item in list(items or []):
+        if not item_should_show_in_card_browser(item):
+            continue
         path_text = _clean_index_text(_item_value(item, "path", ""))
         if not path_text:
             continue

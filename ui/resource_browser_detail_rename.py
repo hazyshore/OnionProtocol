@@ -8,6 +8,7 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_detail_helpers import _safe_detail_filename, _safe_detail_folder_name
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_view_state import OperationViewPolicy
 
 
 class ResourceBrowserDetailRenameMixin:
@@ -74,7 +75,7 @@ class ResourceBrowserDetailRenameMixin:
             title="重命名文件",
             is_dir=False,
             select_folder=target.parent,
-            preserve_view=True,
+            view_policy=OperationViewPolicy.preserve(),
         )
 
     def _rename_folder_from_detail(self, raw_name: str) -> None:

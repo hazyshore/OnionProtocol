@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtGui import QPixmap
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from core.koi_loader.card_item_filter import item_should_show_in_card_browser
 from ui.pages.koi_card_manage_table import _type_label_for_item
 from ui.resource_browser_auto_tags import build_resource_auto_tags
 from ui.resource_browser_image_utils import _entry_title, _path_key
@@ -46,6 +47,8 @@ class ResourceBrowserSnapshotMixin:
             if item is None:
                 return False
             if _resource_browser_item_is_ordinary_png(item):
+                return False
+            if not item_should_show_in_card_browser(item):
                 return False
             cached = None
             try:
@@ -158,7 +161,7 @@ class ResourceBrowserSnapshotMixin:
                 except Exception:
                     cached = None
             file_type = str(getattr(item, "file_type", "") or "")
-            if file_type not in {"character", "coordinate", "scene", "png", "unknown"}:
+            if not item_should_show_in_card_browser(item):
                 continue
             game = str(getattr(item, "game", "") or "").strip().lower()
             label = _type_label_for_item(item)
@@ -203,6 +206,7 @@ class ResourceBrowserSnapshotMixin:
                 entry for entry in entries
                 if self._entry_file_exists(entry)
                 and not _resource_browser_item_is_ordinary_png(getattr(entry, "item", None))
+                and item_should_show_in_card_browser(getattr(entry, "item", None))
             ]
             if len(kept) != len(entries):
                 self._store_report_entries(report, kept)

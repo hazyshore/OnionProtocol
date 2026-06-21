@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from core.koi_loader.card_item_filter import item_should_show_in_card_browser
 from core.koi_loader.card_detector import detect_card
 from ui.resource_browser_index_personality import apply_fast_character_personality
 
@@ -221,6 +222,8 @@ def default_card_item_for_index(path: Path) -> dict | None:
         )
     except Exception:
         return None
+    if not bool(card.is_card):
+        return None
     file_type = {
         "kk_character": "character",
         "kk_character_sp": "character",
@@ -236,10 +239,6 @@ def default_card_item_for_index(path: Path) -> dict | None:
         file_type = "error"
         status = "不是 PNG"
         error = str(card.note or "")
-    elif not bool(card.is_card):
-        status = "普通 PNG" if str(card.card_label or "") == "普通 PNG" else "未知附加数据"
-    if file_type == "png" and status == "普通 PNG":
-        return None
     data = {
         "path": str(path.resolve(strict=False)),
         "file_name": path.name,
@@ -266,6 +265,8 @@ def default_card_item_for_index(path: Path) -> dict | None:
         "status": status,
         "error": error,
     }
+    if not item_should_show_in_card_browser(data):
+        return None
     apply_fast_character_personality(data, path)
     return data
 

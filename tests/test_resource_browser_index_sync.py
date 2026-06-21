@@ -9,6 +9,7 @@ from ui.resource_browser_index_sync import (
     ResourceIndexSyncRequest,
     calculate_index_diff,
     coalesce_resource_index_sync_requests,
+    default_card_item_for_index,
     sync_resource_index_scope,
 )
 
@@ -21,6 +22,15 @@ def _item(path: Path, *, label: str = "scene") -> dict:
         "file_type": label,
         "label": label,
     }
+
+
+def _minimal_png(extra: bytes = b"") -> bytes:
+    png = bytes.fromhex(
+        "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+        "1f15c4890000000d49444154789c6360000002000100"
+        "05000100620901d50000000049454e44ae426082"
+    )
+    return png + extra
 
 
 class ResourceBrowserIndexSyncTests(unittest.TestCase):
@@ -96,6 +106,39 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                 self.assertIsNotNone(rb_cache.get_resource_index_item(conn, new_card))
                 self.assertIsNone(rb_cache.get_resource_index_item(conn, deleted_card))
                 self.assertIsNone(rb_cache.get_resource_index_item(conn, ordinary_png))
+            finally:
+                conn.close()
+
+    def test_default_detector_skips_png_with_unknown_trailing_data(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = Path(raw_tmp) / "1opacity.png"
+            path.write_bytes(_minimal_png(b"\x00\x0c\x08\x00not-a-koikatsu-card"))
+
+            self.assertIsNone(default_card_item_for_index(path))
+
+    def test_sync_default_detector_does_not_index_unknown_trailing_png(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            root.mkdir()
+            texture = root / "1opacity.png"
+            texture.write_bytes(_minimal_png(b"\x00\x0c\x08\x00not-a-koikatsu-card"))
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                result = sync_resource_index_scope(
+                    conn,
+                    root=root,
+                    folder=root,
+                    recursive=True,
+                )
+
+                self.assertEqual(result.added, 1)
+                self.assertEqual(result.upserted, 0)
+                self.assertEqual(result.skipped, 1)
+                self.assertEqual(result.total, 0)
+                self.assertIsNone(rb_cache.get_resource_index_item(conn, texture))
             finally:
                 conn.close()
 

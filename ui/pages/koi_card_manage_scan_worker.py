@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from core.koi_loader.card_item_filter import item_should_show_in_card_browser
 from core.koi_tools import BatchKoiItem, build_batch_koi_report
 from ui.pages.koi_card_manage_scan_filters import _manage_item_is_ordinary_png
 from ui.resource_browser_image_utils import MAX_PREVIEW_FALLBACK_BYTES, MAX_PREVIEW_SOURCE_PIXELS
@@ -321,6 +322,8 @@ class _BatchScanWorker(QObject):
         self._cancelled = True
 
     def _item_should_index(self, item: BatchKoiItem) -> bool:
+        if not item_should_show_in_card_browser(item):
+            return False
         if self.filter_ordinary_png and _manage_item_is_ordinary_png(item):
             return False
         if self.card_type_filter in {"character", "coordinate", "scene"}:

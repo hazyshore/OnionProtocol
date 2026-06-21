@@ -3,10 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from core.koi_loader import resource_browser_cache as rb_cache
-from core.koi_loader.card_detector import detect_card
 from ui.resource_browser_image_utils import _path_key
-from ui.resource_browser_index_personality import apply_fast_character_personality
-from ui.resource_browser_index_sync import sync_resource_index_scope
+from ui.resource_browser_index_sync import default_card_item_for_index, sync_resource_index_scope
 from ui.resource_browser_models import ResourceBrowserEntry
 
 
@@ -62,63 +60,11 @@ class ResourceBrowserFileIndexOpsMixin:
     def _file_index_item_dict(self, path: Path, fallback_entry: ResourceBrowserEntry | None = None) -> dict | None:
         if not path.is_file():
             return None
-        try:
-            card = detect_card(
-                path,
-                use_optional_kkloader=False,
-                compute_sha256=False,
-                extract_dependencies=False,
-            )
-        except Exception:
-            return self._entry_item_dict(fallback_entry, path) if fallback_entry is not None else None
-        file_type = {
-            "kk_character": "character",
-            "kk_character_sp": "character",
-            "kk_character_steam": "character",
-            "kks_character": "character",
-            "clothes": "coordinate",
-            "scene": "scene",
-        }.get(str(card.card_type or ""), "png")
-        game = "kks" if str(card.card_type or "") == "kks_character" else str(getattr(fallback_entry, "game", "") or "kk").lower()
-        status = "\u5df2\u8bc6\u522b"
-        error = ""
-        if not bool(card.is_png):
-            file_type = "error"
-            status = "\u4e0d\u662f PNG"
-            error = str(card.note or "")
-        elif not bool(card.is_card):
-            status = "\u666e\u901a PNG" if str(card.card_label or "") == "\u666e\u901a PNG" else "\u672a\u77e5\u9644\u52a0\u6570\u636e"
-        if file_type == "png" and status == "\u666e\u901a PNG":
+        data = default_card_item_for_index(path)
+        if data is None:
             return None
-        data = {
-            "path": str(path.resolve(strict=False)),
-            "file_name": path.name,
-            "game": game,
-            "game_mods_path": "",
-            "file_type": file_type,
-            "label": str(card.card_label or "\u672a\u77e5"),
-            "marker": str(card.marker or ""),
-            "is_card": bool(card.is_card),
-            "is_png": bool(card.is_png),
-            "file_size": int(card.file_size or 0),
-            "png_size": int(card.png_size or 0),
-            "extra_size": int(card.extra_size or 0),
-            "sha256": str(card.sha256 or ""),
-            "name": str(card.character_name or ""),
-            "nickname": str(card.nickname or ""),
-            "personality": str(getattr(card, "personality", "") or ""),
-            "personality_id": getattr(card, "personality_id", None),
-            "personality_name": str(getattr(card, "personality_name", "") or ""),
-            "version": str(card.version or ""),
-            "product_no": str(card.product_no or ""),
-            "has_kkex": bool(card.has_kkex),
-            "has_about": bool(card.has_about),
-            "status": status,
-            "error": error,
-        }
         if fallback_entry is not None and fallback_entry.tags:
             data["tags"] = list(fallback_entry.tags)
-        apply_fast_character_personality(data, path)
         return data
 
     def _upsert_index_file(self, path: Path, fallback_entry: ResourceBrowserEntry | None = None) -> bool:

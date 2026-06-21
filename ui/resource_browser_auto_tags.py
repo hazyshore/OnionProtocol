@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from core.koi_loader.card_item_filter import CARD_RESOURCE_FILE_TYPES
 from core.koi_loader.personality import personality_name as resolve_personality_name
 
 
@@ -28,10 +29,11 @@ def build_resource_auto_tags(item: object, *, game: str = "", file_type: str = "
     tags: list[str] = []
 
     game_key = str(game or getattr(item, "game", "") or "").strip().lower()
+    type_key = str(file_type or getattr(item, "file_type", "") or "").strip().lower()
+    if type_key not in CARD_RESOURCE_FILE_TYPES:
+        return []
     if game_key in {"kk", "kks"}:
         tags.append(game_key.upper())
-
-    type_key = str(file_type or getattr(item, "file_type", "") or "").strip().lower()
     type_tag = _TYPE_TAGS.get(type_key)
     if type_tag:
         tags.append(type_tag)

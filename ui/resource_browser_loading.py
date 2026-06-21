@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from PySide6.QtCore import QObject, Signal, Slot
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from core.koi_loader.card_item_filter import item_is_ordinary_png, item_should_show_in_card_browser
 from ui.pages.koi_card_manage_table import _type_label_for_item
 from ui.resource_browser_auto_tags import build_resource_auto_tags
 from ui.resource_browser_image_utils import _entry_title, _path_key
@@ -28,13 +29,7 @@ def _report_folder_cache_key(folder: str) -> str:
 
 
 def _resource_browser_item_is_ordinary_png(item: object) -> bool:
-    if item is None:
-        return False
-    return (
-        bool(getattr(item, "is_png", False))
-        and not bool(getattr(item, "is_card", False))
-        and str(getattr(item, "status", "") or getattr(item, "label", "") or "").strip() == "\u666e\u901a PNG"
-    )
+    return item_is_ordinary_png(item)
 
 
 def _resource_browser_dict_item(raw: dict) -> object:
@@ -49,7 +44,7 @@ def _resource_browser_entry_from_item(item: object, conn=None) -> ResourceBrowse
     if _resource_browser_item_is_ordinary_png(item):
         return None
     file_type = str(getattr(item, "file_type", "") or "")
-    if file_type not in {"character", "coordinate", "scene", "png", "unknown"}:
+    if not item_should_show_in_card_browser(item):
         return None
     cached = None
     if conn is not None:
