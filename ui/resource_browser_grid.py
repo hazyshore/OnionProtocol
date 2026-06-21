@@ -17,7 +17,7 @@ from ui.resource_browser_image_utils import (
     _load_preview_pixmap,
     _path_key,
 )
-from ui.resource_browser_density import index_grid_thumb_metrics
+from ui.resource_browser_density import index_grid_landscape_thumb_size, index_grid_thumb_metrics
 from ui.resource_browser_loading import _resource_browser_dict_item, _resource_browser_entry_from_item
 from ui.resource_browser_models import ResourceBrowserEntry
 from ui.resource_browser_virtual_grid import GridScrollAnchor, scroll_value_for_anchor
@@ -164,6 +164,19 @@ class ResourceBrowserGridMixin:
             return QSize(size)
         base = max(72, int(self.thumb_width))
         return QSize(base, int(base * 1.42))
+
+    def _entry_uses_landscape_thumb(self, entry: ResourceBrowserEntry) -> bool:
+        file_type = str(getattr(entry, "file_type", "") or "").strip().lower()
+        if file_type == "scene":
+            return True
+        return self._entry_aspect(entry) >= 1.35
+
+    def _index_grid_thumb_size_for_entry(self, entry: ResourceBrowserEntry) -> QSize:
+        size = self._index_grid_thumb_size()
+        if not self._entry_uses_landscape_thumb(entry):
+            return size
+        width, height = index_grid_landscape_thumb_size(size.width(), self._entry_aspect(entry))
+        return QSize(width, height)
 
     def _index_grid_metrics(self) -> tuple[int, int, int]:
         available = max(1, int(getattr(self, "_grid_available_width", 0) or 0))
@@ -425,7 +438,7 @@ class ResourceBrowserGridMixin:
         else:
             indexed_entries = self._index_window_indexed_entries(first_index, max(0, last_index - first_index))
         entries_by_offset = {index: entry for index, entry in indexed_entries}
-        thumb_size = self._index_grid_thumb_size()
+        default_thumb_size = self._index_grid_thumb_size()
 
         self._rendering_visible_grid = True
         blocker = QSignalBlocker(bar)
@@ -453,6 +466,7 @@ class ResourceBrowserGridMixin:
                     if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path):
                         continue
                     self._grid_row_by_key[_path_key(entry.path)] = row_index
+                    thumb_size = self._index_grid_thumb_size_for_entry(entry) if entry is not None else default_thumb_size
                     card = ResourceCard(entry, thumb_size, self.grid_host)
                     card.clicked.connect(self._handle_card_clicked)
                     card.contextRequested.connect(self._show_card_context_menu)

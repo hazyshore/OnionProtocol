@@ -2,6 +2,7 @@ import unittest
 
 from ui.resource_browser_density import (
     DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY_VALUE,
+    index_grid_landscape_thumb_size,
     index_grid_thumb_metrics,
     resource_browser_thumb_density_for_value,
     resource_browser_thumb_slider_range,
@@ -44,6 +45,12 @@ class ResourceBrowserDensityTests(unittest.TestCase):
 
         self.assertEqual(columns, 4)
         self.assertGreaterEqual(thumb_width, 96)
+
+    def test_landscape_thumb_uses_wide_ratio(self):
+        width, height = index_grid_landscape_thumb_size(192, 16 / 9)
+
+        self.assertEqual(width, 192)
+        self.assertEqual(height, 108)
 
 
 if __name__ == "__main__":

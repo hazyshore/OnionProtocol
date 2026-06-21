@@ -29,6 +29,13 @@ from ui.resource_browser_models import ResourceBrowserEntry
 
 
 class ResourceBrowserDetailViewMixin:
+    def _set_detail_preview_size_for_entry(self, entry: ResourceBrowserEntry | None = None) -> None:
+        file_type = str(getattr(entry, "file_type", "") or "").strip().lower() if entry is not None else ""
+        if file_type == "scene":
+            self.detail_preview.setFixedSize(216, 122)
+            return
+        self.detail_preview.setFixedSize(216, 302)
+
     def _detail_info_theme_html(self, rows: list[tuple[str, str]]) -> str:
         theme_getter = getattr(self, "_theme", None)
         theme = theme_getter() if callable(theme_getter) else default_theme()
@@ -42,6 +49,7 @@ class ResourceBrowserDetailViewMixin:
     def _show_empty_detail(self) -> None:
         self._close_detail_tag_picker()
         self._set_detail_mode(folder=False)
+        self._set_detail_preview_size_for_entry(None)
         self.selected_folder_path = None
         self.selected_folder_key = None
         self.detail_preview.setPixmap(QPixmap())
@@ -189,6 +197,7 @@ class ResourceBrowserDetailViewMixin:
 
     def _show_entry_detail(self, entry: ResourceBrowserEntry) -> None:
         self._set_detail_mode(folder=False)
+        self._set_detail_preview_size_for_entry(entry)
         self.selected_entry = entry
         self.selected_folder_path = None
         self.selected_folder_key = None

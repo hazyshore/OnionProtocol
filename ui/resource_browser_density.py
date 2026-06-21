@@ -25,6 +25,7 @@ DEFAULT_RESOURCE_BROWSER_THUMB_WIDTH = DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY.fa
 MIN_INDEX_THUMB_WIDTH = 96
 MAX_INDEX_THUMB_WIDTH = 220
 INDEX_THUMB_HEIGHT_RATIO = 1.42
+INDEX_SCENE_THUMB_ASPECT = 16 / 9
 
 
 def resource_browser_thumb_density_for_value(value: int) -> ResourceBrowserThumbDensity:
@@ -63,6 +64,12 @@ def index_grid_thumb_metrics(
 
     thumb_width = min(max(MIN_INDEX_THUMB_WIDTH, available - chrome_width), MAX_INDEX_THUMB_WIDTH)
     return 1, int(thumb_width), int(thumb_width * INDEX_THUMB_HEIGHT_RATIO)
+
+
+def index_grid_landscape_thumb_size(width: int, aspect: float = INDEX_SCENE_THUMB_ASPECT) -> tuple[int, int]:
+    width = max(MIN_INDEX_THUMB_WIDTH, int(width))
+    aspect = max(1.0, float(aspect or INDEX_SCENE_THUMB_ASPECT))
+    return width, max(72, int(round(width / aspect)))
 
 
 def resource_browser_thumb_density_tooltip(value: int) -> str:
