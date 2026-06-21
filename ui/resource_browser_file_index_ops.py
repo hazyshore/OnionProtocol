@@ -139,11 +139,27 @@ class ResourceBrowserFileIndexOpsMixin:
             current_filter = previous_filter or self._current_filter_data()
         except Exception:
             current_filter = ("category", "all")
+        anchor = None
+        capture_anchor = getattr(self, "_capture_grid_scroll_anchor", None)
+        if callable(capture_anchor):
+            try:
+                anchor = capture_anchor()
+            except Exception:
+                anchor = None
         self._load_index_sidebars()
         self._populate_categories()
         if isinstance(current_filter, tuple) and len(current_filter) == 2:
-            self._set_current_filter((str(current_filter[0]), str(current_filter[1] or "")))
-        self._apply_filters()
+            self._set_current_filter((str(current_filter[0]), current_filter[1]))
+        if getattr(self, "_index_mode", False) and getattr(self, "_index_cache_conn", None) is not None:
+            if self._load_index_entries(reset_selection=False):
+                self.count_label.setText(f"显示 {self._index_loaded_count} / {self._index_total_count} 项")
+                rebuild = getattr(self, "_rebuild_grid_preserving_anchor", None)
+                if callable(rebuild):
+                    rebuild(anchor)
+                else:
+                    self._rebuild_grid()
+        else:
+            self._apply_filters()
         self._update_folder_watcher()
 
     def _update_entry_after_path_change(self, entry: ResourceBrowserEntry, old_path: Path, new_path: Path) -> None:

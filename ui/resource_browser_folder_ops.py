@@ -358,8 +358,8 @@ class ResourceBrowserFolderOpsMixin:
         policy: OperationViewPolicy,
     ) -> None:
         filter_data = state.filter_data
-        target_loaded_count = max(0, int(state.index_loaded_count or 0))
         restore_scroll_value = int(state.scroll_value) if policy.mode == "preserve" else 0
+        restore_anchor = self._capture_grid_scroll_anchor() if policy.mode == "preserve" else None
         if policy.mode == "category_all":
             filter_data = ("category", "all")
         elif policy.mode == "select_folder" and policy.folder:
@@ -392,13 +392,12 @@ class ResourceBrowserFolderOpsMixin:
             self._populate_categories()
             if not self._set_current_filter((str(filter_data[0]), filter_data[1])):
                 self._set_current_filter(("category", "all"))
-            if self._load_index_page(append=False):
-                while self._index_loaded_count < min(target_loaded_count, self._index_total_count):
-                    previous_count = self._index_loaded_count
-                    if not self._load_index_page(append=True) or self._index_loaded_count <= previous_count:
-                        break
+            if self._load_index_entries(reset_selection=False):
                 self.count_label.setText(f"\u663e\u793a {self._index_loaded_count} / {self._index_total_count} \u9879")
-                self._rebuild_grid()
+                if restore_anchor is not None:
+                    self._rebuild_grid_preserving_anchor(restore_anchor)
+                else:
+                    self._rebuild_grid()
             else:
                 self._apply_filters()
         else:
@@ -430,8 +429,11 @@ class ResourceBrowserFolderOpsMixin:
             self._show_empty_detail()
 
         self._update_folder_watcher()
-        QTimer.singleShot(0, lambda value=restore_scroll_value: self._restore_grid_scroll_value(value))
-        QTimer.singleShot(80, lambda value=restore_scroll_value: self._restore_grid_scroll_value(value))
+        if restore_anchor is not None:
+            self._schedule_grid_anchor_restore(restore_anchor)
+        else:
+            QTimer.singleShot(0, lambda value=restore_scroll_value: self._restore_grid_scroll_value(value))
+            QTimer.singleShot(80, lambda value=restore_scroll_value: self._restore_grid_scroll_value(value))
 
     def _merge_manual_folder_paths(self) -> None:
         for raw in list(getattr(self, "_manual_folder_paths", set()) or set()):

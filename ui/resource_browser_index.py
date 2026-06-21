@@ -2,11 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
-
 from core.koi_loader import resource_browser_cache as rb_cache
-from ui.resource_browser_image_utils import _path_key
-from ui.resource_browser_loading import _INDEX_PAGE_SIZE, _resource_browser_dict_item, _resource_browser_entry_from_item
+from ui.resource_browser_loading import _resource_browser_dict_item, _resource_browser_entry_from_item
 from ui.resource_browser_models import ResourceBrowserEntry, _TREE_FILTER_ROLE
 
 
@@ -65,7 +62,7 @@ class ResourceBrowserIndexMixin:
         filter_data = current.data(_TREE_FILTER_ROLE) if current.isValid() else ("category", "all")
         if not isinstance(filter_data, tuple) or len(filter_data) != 2:
             filter_data = ("category", "all")
-        return str(filter_data[0]), str(filter_data[1] or "")
+        return str(filter_data[0]), filter_data[1]
 
     def _index_query_for_current_filter(self) -> dict[str, object] | None:
         if not self._index_mode:
@@ -78,8 +75,6 @@ class ResourceBrowserIndexMixin:
             return None
         query: dict[str, object] = {
             "search": self.search_line.text().strip() if hasattr(self, "search_line") else "",
-            "limit": _INDEX_PAGE_SIZE,
-            "offset": 0,
             "sort_key": str(getattr(self, "_sort_key", "name") or "name"),
             "sort_descending": bool(getattr(self, "_sort_descending", False)),
         }
@@ -114,20 +109,7 @@ class ResourceBrowserIndexMixin:
             query["manual_untagged"] = True
         return query
 
-    def _load_index_page(self, *, append: bool = False) -> bool:
-        if not self._index_mode or self._index_cache_conn is None:
-            return False
-        query = self._index_query_for_current_filter()
-        if query is None:
-            return False
-        if append:
-            query["offset"] = self._index_loaded_count
-        self._index_current_query = dict(query)
-        try:
-            page = rb_cache.query_resource_index_page(self._index_cache_conn, **query)
-        except Exception:
-            return False
-        raw_items = list(page.get("items") or [])
+    def _index_entries_from_raw_items(self, raw_items: list[object]) -> tuple[list[ResourceBrowserEntry], list[str]]:
         entries: list[ResourceBrowserEntry] = []
         stale_paths: list[str] = []
         for raw in raw_items:
@@ -140,6 +122,20 @@ class ResourceBrowserIndexMixin:
                 path = str(raw.get("path", "") or "")
                 if path:
                     stale_paths.append(path)
+        return entries, stale_paths
+
+    def _load_index_entries(self, *, reset_selection: bool = True) -> bool:
+        if not self._index_mode or self._index_cache_conn is None:
+            return False
+        query = self._index_query_for_current_filter()
+        if query is None:
+            return False
+        self._index_current_query = dict(query)
+        try:
+            raw_items = rb_cache.query_resource_index_items(self._index_cache_conn, **query)
+        except Exception:
+            return False
+        entries, stale_paths = self._index_entries_from_raw_items(list(raw_items or []))
         if stale_paths:
             try:
                 rb_cache.delete_resource_index_paths(self._index_cache_conn, stale_paths)
@@ -149,84 +145,21 @@ class ResourceBrowserIndexMixin:
                         rb_cache.refresh_resource_index_root_count(self._index_cache_conn, root=root)
                     except Exception:
                         pass
-                page = rb_cache.query_resource_index_page(self._index_cache_conn, **query)
-                raw_items = list(page.get("items") or [])
-                entries = []
-                for raw in raw_items:
-                    if not isinstance(raw, dict):
-                        continue
-                    entry = _resource_browser_entry_from_item(_resource_browser_dict_item(raw), self._resource_cache_conn)
-                    if entry is not None:
-                        entries.append(entry)
+                raw_items = rb_cache.query_resource_index_items(self._index_cache_conn, **query)
+                entries, _stale_paths = self._index_entries_from_raw_items(list(raw_items or []))
             except Exception:
                 pass
-        self._index_total_count = int(page.get("total", 0) or 0)
-        if append:
-            known = {_path_key(entry.path) for entry in self.filtered_entries}
-            entries = [entry for entry in entries if _path_key(entry.path) not in known]
-            self.filtered_entries.extend(entries)
-            self.entries = list(self.filtered_entries)
-        else:
-            self.filtered_entries = entries
-            self.entries = list(entries)
+        self.filtered_entries = entries
+        self.entries = list(entries)
+        self._apply_tag_metadata_to_entries()
+        self._index_total_count = len(self.filtered_entries)
+        self._index_loaded_count = len(self.filtered_entries)
+        if reset_selection:
             self.selected_entry_keys.clear()
             self.selected_entry_order = []
             self.selection_anchor_key = ""
             self.selected_entry = None
-        self._apply_tag_metadata_to_entries()
-        self._index_loaded_count = len(self.filtered_entries)
         return True
 
     def _load_all_index_entries_for_selection(self) -> bool:
-        if not self._index_mode or self._index_cache_conn is None:
-            return False
-        if self._index_loaded_count >= self._index_total_count:
-            return False
-        if self._index_loading_more:
-            return False
-        self._index_loading_more = True
-        loaded_any = False
-        try:
-            try:
-                previous_value = int(self.scroll.verticalScrollBar().value())
-            except RuntimeError:
-                previous_value = 0
-            while self._index_loaded_count < self._index_total_count:
-                previous_count = self._index_loaded_count
-                if not self._load_index_page(append=True):
-                    break
-                if self._index_loaded_count <= previous_count:
-                    break
-                loaded_any = True
-            if loaded_any:
-                self.count_label.setText(f"\u663e\u793a {self._index_loaded_count} / {self._index_total_count} \u9879")
-                self._rebuild_grid()
-                if previous_value > 0:
-                    QTimer.singleShot(0, lambda value=previous_value: self._restore_grid_scroll_value(value))
-                    QTimer.singleShot(80, lambda value=previous_value: self._restore_grid_scroll_value(value))
-        finally:
-            self._index_loading_more = False
-        return loaded_any
-
-    def _maybe_load_more_index_entries(self) -> None:
-        if not self._index_mode or self._index_loading_more:
-            return
-        if self._index_loaded_count >= self._index_total_count:
-            return
-        bar = self.scroll.verticalScrollBar()
-        if bar.maximum() <= 0:
-            return
-        if bar.value() < max(0, bar.maximum() - self._grid_row_height * 8):
-            return
-        self._index_loading_more = True
-        try:
-            if self._load_index_page(append=True):
-                previous_value = int(bar.value())
-                self.count_label.setText(f"\u663e\u793a {self._index_loaded_count} / {self._index_total_count} \u9879")
-                self._rebuild_grid()
-                if previous_value > 0:
-                    QTimer.singleShot(0, lambda value=previous_value: self._restore_grid_scroll_value(value))
-        finally:
-            self._index_loading_more = False
-
-
+        return False

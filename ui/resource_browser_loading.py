@@ -16,7 +16,6 @@ from ui.resource_browser_models import ResourceBrowserEntry
 _REPORT_ENTRIES_CACHE = "_resource_browser_entries_cache"
 _REPORT_INDEX_CACHE = "_resource_browser_index_cache"
 _REPORT_INDEX_CACHE_VERSION = 2
-_INDEX_PAGE_SIZE = 1200
 
 
 def _report_folder_cache_key(folder: str) -> str:

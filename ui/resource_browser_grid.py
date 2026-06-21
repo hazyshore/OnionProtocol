@@ -19,6 +19,7 @@ from ui.resource_browser_image_utils import (
 )
 from ui.resource_browser_loading import _resource_browser_dict_item, _resource_browser_entry_from_item
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_virtual_grid import GridScrollAnchor, scroll_value_for_anchor
 from ui.resource_browser_widgets import ResourceCard
 
 
@@ -196,8 +197,6 @@ class ResourceBrowserGridMixin:
             return
         if getattr(self, "_rendering_visible_grid", False):
             return
-        if getattr(self, "_index_mode", False):
-            self._maybe_load_more_index_entries()
         self._visible_grid_timer.start()
 
     def _restore_grid_scroll_value(self, value: int) -> None:
@@ -334,6 +333,67 @@ class ResourceBrowserGridMixin:
                     tmp.unlink()
             except Exception:
                 pass
+
+    def _capture_grid_scroll_anchor(self) -> GridScrollAnchor:
+        try:
+            bar = self.scroll.verticalScrollBar()
+            scroll_y = int(bar.value())
+        except RuntimeError:
+            return GridScrollAnchor()
+        row_height = int(getattr(self, "_grid_row_height", 0) or 0)
+        if row_height <= 0:
+            return GridScrollAnchor(scroll_value=scroll_y)
+        rows = list(getattr(self, "_grid_rows", []) or [])
+        if not rows:
+            return GridScrollAnchor(scroll_value=scroll_y)
+        row_index = min(max(0, scroll_y // row_height), max(0, len(rows) - 1))
+        key = ""
+        for index in range(row_index, min(len(rows), row_index + 3)):
+            row, _spacing = rows[index]
+            if row:
+                key = _path_key(row[0][0].path)
+                row_index = index
+                break
+        if not key:
+            for index in range(max(0, row_index - 3), row_index):
+                row, _spacing = rows[index]
+                if row:
+                    key = _path_key(row[0][0].path)
+                    row_index = index
+                    break
+        return GridScrollAnchor(
+            key=key,
+            row_index=row_index,
+            offset_px=scroll_y - row_index * row_height,
+            scroll_value=scroll_y,
+        )
+
+    def _restore_grid_scroll_anchor(self, anchor: GridScrollAnchor | None) -> None:
+        try:
+            bar = self.scroll.verticalScrollBar()
+        except RuntimeError:
+            return
+        value = scroll_value_for_anchor(
+            anchor,
+            getattr(self, "_grid_row_by_key", {}) or {},
+            int(getattr(self, "_grid_row_height", 0) or 0),
+            int(bar.maximum()),
+        )
+        if value <= 0 and (anchor is None or int(getattr(anchor, "scroll_value", 0) or 0) <= 0):
+            return
+        self._restore_grid_scroll_value(value)
+
+    def _schedule_grid_anchor_restore(self, anchor: GridScrollAnchor | None) -> None:
+        if anchor is None:
+            return
+        for delay in (0, 35, 120):
+            QTimer.singleShot(delay, lambda value=anchor: self._restore_grid_scroll_anchor(value))
+
+    def _rebuild_grid_preserving_anchor(self, anchor: GridScrollAnchor | None = None) -> None:
+        if anchor is None:
+            anchor = self._capture_grid_scroll_anchor()
+        self._rebuild_grid()
+        self._schedule_grid_anchor_restore(anchor)
 
     def _fit_thumbnail_to_canvas(self, pix: QPixmap, size: QSize) -> QPixmap:
         if pix.isNull() or not size.isValid():

@@ -463,7 +463,7 @@ class ResourceBrowserSidebarMixin:
         else:
             self.library_label.setText(Path(self.folder).name if self.folder else "\u5f53\u524d\u626b\u63cf\u7ed3\u679c")
         if getattr(self, "_index_mode", False) and not getattr(self, "_stream_scan_active", False):
-            if self._load_index_page(append=False):
+            if self._load_index_entries(reset_selection=True):
                 if getattr(self, "_index_pruned_stale_paths", False):
                     self._index_pruned_stale_paths = False
                     self._load_index_sidebars()

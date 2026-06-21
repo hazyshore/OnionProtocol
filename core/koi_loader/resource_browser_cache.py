@@ -2015,6 +2015,51 @@ def query_resource_index(
     sort_key: str = "name",
     sort_descending: bool = False,
 ) -> list[dict]:
+    limit_value = max(1, min(5000, int(limit or 500)))
+    offset_value = max(0, int(offset or 0))
+    return query_resource_index_items(
+        conn,
+        roots=roots,
+        root=root,
+        search=search,
+        game=game,
+        file_type=file_type,
+        tag=tag,
+        tags_any=tags_any,
+        folder=folder,
+        folder_recursive=folder_recursive,
+        missing_only=missing_only,
+        available_only=available_only,
+        not_found_only=not_found_only,
+        manual_untagged=manual_untagged,
+        limit=limit_value,
+        offset=offset_value,
+        sort_key=sort_key,
+        sort_descending=sort_descending,
+    )
+
+
+def query_resource_index_items(
+    conn,
+    *,
+    roots: list[str | Path] | None = None,
+    root: str | Path | None = None,
+    search: str = "",
+    game: str = "",
+    file_type: str = "",
+    tag: str = "",
+    tags_any: list[str] | tuple[str, ...] | None = None,
+    folder: str | Path | None = None,
+    folder_recursive: bool = False,
+    missing_only: bool = False,
+    available_only: bool = False,
+    not_found_only: bool = False,
+    manual_untagged: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+    sort_key: str = "name",
+    sort_descending: bool = False,
+) -> list[dict]:
     where, args = _resource_index_where(
         roots=roots,
         root=root,
@@ -2031,21 +2076,34 @@ def query_resource_index(
         manual_untagged=manual_untagged,
     )
     order_by = _resource_index_order_by(sort_key, sort_descending)
+    limit_sql = ""
+    query_args: tuple[object, ...] = tuple(args)
+    if limit is not None:
+        limit_sql = "LIMIT ? OFFSET ?"
+        query_args = (*args, max(1, int(limit or 1)), max(0, int(offset or 0)))
     rows = conn.execute(
         f"""
-        SELECT e.item_json
+        SELECT e.item_json, GROUP_CONCAT(u.tag, char(31))
         FROM resource_index_entries e
+        LEFT JOIN resource_user_tags u ON u.path_key=e.path_key
         {where}
+        GROUP BY e.path_key
         ORDER BY {order_by}
-        LIMIT ? OFFSET ?
+        {limit_sql}
         """,
-        (*args, max(1, min(5000, int(limit or 500))), max(0, int(offset or 0))),
+        query_args,
     ).fetchall()
     out: list[dict] = []
-    for (item_json,) in rows:
+    for item_json, tag_blob in rows:
         try:
             item = json.loads(item_json or "{}")
             if isinstance(item, dict):
+                tags = [
+                    str(tag or "").strip()
+                    for tag in str(tag_blob or "").split("\x1f")
+                    if str(tag or "").strip()
+                ]
+                item["tags"] = tags
                 out.append(item)
         except Exception:
             continue
