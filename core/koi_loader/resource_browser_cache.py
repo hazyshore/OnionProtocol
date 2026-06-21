@@ -2110,6 +2110,61 @@ def query_resource_index_items(
     return out
 
 
+def query_resource_index_keys(
+    conn,
+    *,
+    roots: list[str | Path] | None = None,
+    root: str | Path | None = None,
+    search: str = "",
+    game: str = "",
+    file_type: str = "",
+    tag: str = "",
+    tags_any: list[str] | tuple[str, ...] | None = None,
+    folder: str | Path | None = None,
+    folder_recursive: bool = False,
+    missing_only: bool = False,
+    available_only: bool = False,
+    not_found_only: bool = False,
+    manual_untagged: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+    sort_key: str = "name",
+    sort_descending: bool = False,
+) -> list[str]:
+    where, args = _resource_index_where(
+        roots=roots,
+        root=root,
+        search=search,
+        game=game,
+        file_type=file_type,
+        tag=tag,
+        tags_any=tags_any,
+        folder=folder,
+        folder_recursive=folder_recursive,
+        missing_only=missing_only,
+        available_only=available_only,
+        not_found_only=not_found_only,
+        manual_untagged=manual_untagged,
+    )
+    order_by = _resource_index_order_by(sort_key, sort_descending)
+    limit_sql = ""
+    query_args: tuple[object, ...] = tuple(args)
+    if limit is not None:
+        limit_sql = "LIMIT ? OFFSET ?"
+        query_args = (*args, max(1, int(limit or 1)), max(0, int(offset or 0)))
+    rows = conn.execute(
+        f"""
+        SELECT e.path_key
+        FROM resource_index_entries e
+        {where}
+        ORDER BY {order_by}
+        {limit_sql}
+        """,
+        query_args,
+    ).fetchall()
+    return [str(path_key or "") for (path_key,) in rows if str(path_key or "")]
+
+
 def get_resource_index_item(conn, path: str | Path) -> dict | None:
     path_key = _normalized_path_text(path)
     if not path_key:

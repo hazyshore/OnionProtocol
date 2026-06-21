@@ -56,6 +56,9 @@ class ResourceBrowserDetailViewMixin:
             self._update_action_toolbar_state()
 
     def _show_current_selection_detail(self) -> None:
+        if getattr(self, "_index_mode", False) and len(getattr(self, "selected_entry_keys", set()) or set()) > 200:
+            self._show_large_index_selection_detail(len(self.selected_entry_keys))
+            return
         entries = self._selected_entries()
         if len(entries) > 1:
             self._show_multi_selection_detail(entries)
@@ -63,6 +66,26 @@ class ResourceBrowserDetailViewMixin:
             self._show_entry_detail(self.selected_entry)
         else:
             self._show_empty_detail()
+
+    def _show_large_index_selection_detail(self, count: int) -> None:
+        self._set_detail_mode(folder=False)
+        self.btn_open.setVisible(False)
+        self.selected_folder_path = None
+        self.selected_folder_key = None
+        self.detail_preview.clear_stack()
+        self.detail_preview.setPixmap(QPixmap())
+        self.detail_preview.setText("已多选")
+        self.detail_palette.set_colors([])
+        self._set_detail_name_text(f"已选择 {int(count)} 项", editable=False)
+        self._set_detail_tag_panel_visible(False)
+        self.detail_text.setVisible(False)
+        self.detail_multi_panel.setVisible(True)
+        self._populate_multi_detail_rows([
+            ("选择数量", str(int(count))),
+        ])
+        self.detail_text.setText("")
+        if hasattr(self, "_update_action_toolbar_state"):
+            self._update_action_toolbar_state()
 
     def _show_multi_selection_detail(self, entries: list[ResourceBrowserEntry]) -> None:
         self._set_detail_mode(folder=False)
@@ -138,19 +161,23 @@ class ResourceBrowserDetailViewMixin:
         if not title and self.folder:
             title = Path(self.folder).name or "\u6587\u4ef6\u5939"
         total_size = 0
-        for entry in entries:
-            try:
-                total_size += Path(entry.path).stat().st_size
-            except Exception:
-                pass
+        if not getattr(self, "_index_mode", False):
+            for entry in entries:
+                try:
+                    total_size += Path(entry.path).stat().st_size
+                except Exception:
+                    pass
         is_root = bool(getattr(self, "_is_folder_tree_root_key", lambda _key: not bool(_key))(folder_key))
         self._set_detail_name_text(title, editable=bool(folder_key) and not is_root, folder=True)
         self.detail_palette.set_colors([])
-        self.detail_text.setText(self._detail_info_theme_html([
-            ("\u6587\u4ef6\u6570", str(len(entries))),
-            ("\u5360\u7528\u7a7a\u95f4", _format_bytes(total_size)),
-            ("\u6dfb\u52a0\u65e5\u671f", _format_mtime(folder_path)),
-        ]))
+        entry_count = max(0, int(getattr(self, "_index_total_count", 0) or 0)) if getattr(self, "_index_mode", False) else len(entries)
+        rows = [
+            ("\u6587\u4ef6\u6570", str(entry_count)),
+        ]
+        if not getattr(self, "_index_mode", False):
+            rows.append(("\u5360\u7528\u7a7a\u95f4", _format_bytes(total_size)))
+        rows.append(("\u6dfb\u52a0\u65e5\u671f", _format_mtime(folder_path)))
+        self.detail_text.setText(self._detail_info_theme_html(rows))
         if hasattr(self, "_update_action_toolbar_state"):
             self._update_action_toolbar_state()
 

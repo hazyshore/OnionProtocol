@@ -17,6 +17,8 @@ class ResourceBrowserFileIndexOpsMixin:
         for raw in paths:
             key = _path_key(raw)
             entry = by_key.get(key)
+            if entry is None and getattr(self, "_index_mode", False):
+                entry = self._index_window_entry_by_key(key)
             if entry is not None and key not in seen:
                 out.append(entry)
                 seen.add(key)

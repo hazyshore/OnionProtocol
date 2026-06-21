@@ -30,8 +30,17 @@ class ResourceBrowserActionsMixin:
         return paths
 
     def _update_action_toolbar_state(self) -> None:
-        count = len(self._selected_action_paths())
-        selected_entries = self._selected_action_entries()
+        if getattr(self, "_index_mode", False):
+            count = len(getattr(self, "selected_entry_keys", set()) or set())
+            if count <= 0 and self.selected_entry is not None:
+                count = 1
+            selected_entries = self._selected_action_entries() if count <= 200 else []
+        else:
+            selected_entries = self._selected_action_entries()
+            count = len([
+                entry for entry in selected_entries
+                if str(getattr(entry, "path", "") or "").strip()
+            ])
         all_character_selection = bool(selected_entries) and all(
             str(getattr(entry, "file_type", "") or "").strip().lower() == "character"
             for entry in selected_entries
@@ -249,7 +258,7 @@ class ResourceBrowserActionsMixin:
             self._populate_categories()
             self._apply_filters()
             if selected_keys:
-                current_entry = next((entry for entry in self.entries if _path_key(entry.path) in selected_keys), None)
+                current_entry = self._entry_by_key(next(iter(selected_keys), ""))
                 self._set_selected_keys(selected_keys, current_entry=current_entry)
                 self._show_current_selection_detail()
             return

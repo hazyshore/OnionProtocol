@@ -21,6 +21,11 @@ from PySide6.QtWidgets import (
 )
 
 from ui.resource_browser_chrome import ResourceBrowserTitleBar
+from ui.resource_browser_density import (
+    DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY_VALUE,
+    resource_browser_thumb_density_tooltip,
+    resource_browser_thumb_slider_range,
+)
 from ui.resource_browser_widgets import (
     ResourceColorPalette,
     ResourceFloatingScrollArea,
@@ -124,8 +129,12 @@ class ResourceBrowserLayoutMixin:
         toolbar.addWidget(thumb_minus)
         self.thumb_slider = QSlider(Qt.Orientation.Horizontal)
         self.thumb_slider.setObjectName("ResourceBrowserThumbSlider")
-        self.thumb_slider.setRange(84, 208)
-        self.thumb_slider.setValue(self.thumb_width)
+        slider_min, slider_max = resource_browser_thumb_slider_range()
+        self.thumb_slider.setRange(slider_min, slider_max)
+        self.thumb_slider.setSingleStep(1)
+        self.thumb_slider.setPageStep(1)
+        self.thumb_slider.setValue(int(getattr(self, "_thumb_density_value", DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY_VALUE)))
+        self.thumb_slider.setToolTip(resource_browser_thumb_density_tooltip(self.thumb_slider.value()))
         self.thumb_slider.setFixedWidth(150)
         self.thumb_slider.valueChanged.connect(self._on_thumb_size_changed)
         toolbar.addWidget(self.thumb_slider)
@@ -195,7 +204,7 @@ class ResourceBrowserLayoutMixin:
         self.grid.setContentsMargins(0, 4, 0, 0)
         self.grid.setSpacing(0)
         self.scroll.setWidget(self.grid_host)
-        self.scroll.verticalScrollBar().valueChanged.connect(lambda *_: self._schedule_visible_grid_update())
+        self.scroll.verticalScrollBar().valueChanged.connect(self._on_grid_scroll_value_changed)
         middle_content_layout.addWidget(self.scroll, 1)
 
         self.scan_progress_frame = QFrame()

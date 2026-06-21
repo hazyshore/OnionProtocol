@@ -4,6 +4,7 @@ from pathlib import Path
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_loading import _resource_browser_dict_item, _resource_browser_entry_from_item
+from ui.resource_browser_index_window import ResourceIndexWindow
 from ui.resource_browser_models import ResourceBrowserEntry, _TREE_FILTER_ROLE
 
 
@@ -124,6 +125,34 @@ class ResourceBrowserIndexMixin:
                     stale_paths.append(path)
         return entries, stale_paths
 
+    def _entry_from_index_raw_item(self, raw: object) -> ResourceBrowserEntry | None:
+        if not isinstance(raw, dict):
+            return None
+        return _resource_browser_entry_from_item(_resource_browser_dict_item(raw), self._resource_cache_conn)
+
+    def _prune_index_stale_paths(self, stale_paths: list[str]) -> None:
+        stale = [str(path) for path in list(stale_paths or []) if str(path or "").strip()]
+        if not stale or self._index_cache_conn is None:
+            return
+        try:
+            rb_cache.delete_resource_index_paths(self._index_cache_conn, stale)
+            self._index_pruned_stale_paths = True
+            for root in self._index_query_roots():
+                try:
+                    rb_cache.refresh_resource_index_root_count(self._index_cache_conn, root=root)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _make_index_window(self, query: dict[str, object]) -> ResourceIndexWindow:
+        return ResourceIndexWindow(
+            self._index_cache_conn,
+            dict(query),
+            self._entry_from_index_raw_item,
+            cache_limit=max(240, int(getattr(self, "_index_window_cache_limit", 900) or 900)),
+        )
+
     def _load_index_entries(self, *, reset_selection: bool = True) -> bool:
         if not self._index_mode or self._index_cache_conn is None:
             return False
@@ -131,29 +160,16 @@ class ResourceBrowserIndexMixin:
         if query is None:
             return False
         self._index_current_query = dict(query)
+        window = self._make_index_window(query)
         try:
-            raw_items = rb_cache.query_resource_index_items(self._index_cache_conn, **query)
+            total = window.refresh()
         except Exception:
             return False
-        entries, stale_paths = self._index_entries_from_raw_items(list(raw_items or []))
-        if stale_paths:
-            try:
-                rb_cache.delete_resource_index_paths(self._index_cache_conn, stale_paths)
-                self._index_pruned_stale_paths = True
-                for root in self._index_query_roots():
-                    try:
-                        rb_cache.refresh_resource_index_root_count(self._index_cache_conn, root=root)
-                    except Exception:
-                        pass
-                raw_items = rb_cache.query_resource_index_items(self._index_cache_conn, **query)
-                entries, _stale_paths = self._index_entries_from_raw_items(list(raw_items or []))
-            except Exception:
-                pass
-        self.filtered_entries = entries
-        self.entries = list(entries)
-        self._apply_tag_metadata_to_entries()
-        self._index_total_count = len(self.filtered_entries)
-        self._index_loaded_count = len(self.filtered_entries)
+        self._resource_index_window = window
+        self.entries = []
+        self.filtered_entries = []
+        self._index_total_count = int(total or 0)
+        self._index_loaded_count = int(total or 0)
         if reset_selection:
             self.selected_entry_keys.clear()
             self.selected_entry_order = []
@@ -163,3 +179,63 @@ class ResourceBrowserIndexMixin:
 
     def _load_all_index_entries_for_selection(self) -> bool:
         return False
+
+    def _index_window_entries(self, start: int, count: int) -> list[ResourceBrowserEntry]:
+        return [entry for _index, entry in self._index_window_indexed_entries(start, count)]
+
+    def _index_window_indexed_entries(self, start: int, count: int) -> list[tuple[int, ResourceBrowserEntry]]:
+        window = getattr(self, "_resource_index_window", None)
+        if not isinstance(window, ResourceIndexWindow):
+            return []
+        entries = window.get_indexed_range(start, count)
+        if window.pruned_stale_paths:
+            stale = list(window.pruned_stale_paths)
+            window.pruned_stale_paths = []
+            self._prune_index_stale_paths(stale)
+        return entries
+
+    def _index_window_cached_indexed_entries(self, start: int, count: int) -> list[tuple[int, ResourceBrowserEntry]]:
+        window = getattr(self, "_resource_index_window", None)
+        if not isinstance(window, ResourceIndexWindow):
+            return []
+        return window.cached_indexed_range(start, count)
+
+    def _index_window_prefetch(self, start: int, count: int) -> None:
+        window = getattr(self, "_resource_index_window", None)
+        if not isinstance(window, ResourceIndexWindow):
+            return
+        window.prefetch_range(start, count)
+        if window.pruned_stale_paths:
+            stale = list(window.pruned_stale_paths)
+            window.pruned_stale_paths = []
+            self._prune_index_stale_paths(stale)
+
+    def _index_window_keys(self) -> list[str]:
+        window = getattr(self, "_resource_index_window", None)
+        if not isinstance(window, ResourceIndexWindow):
+            return []
+        return window.keys()
+
+    def _index_window_key_range(self, start: int, count: int) -> list[str]:
+        window = getattr(self, "_resource_index_window", None)
+        if not isinstance(window, ResourceIndexWindow):
+            return []
+        return window.key_range(start, count)
+
+    def _index_window_entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
+        window = getattr(self, "_resource_index_window", None)
+        if not isinstance(window, ResourceIndexWindow):
+            return None
+        return window.get_entry_by_key(key)
+
+    def _index_window_entries_by_keys(self, keys: list[str] | tuple[str, ...] | set[str]) -> list[ResourceBrowserEntry]:
+        window = getattr(self, "_resource_index_window", None)
+        if not isinstance(window, ResourceIndexWindow):
+            return []
+        return window.get_entries_by_keys(keys)
+
+    def _index_window_index_for_key(self, key: str) -> int | None:
+        window = getattr(self, "_resource_index_window", None)
+        if not isinstance(window, ResourceIndexWindow):
+            return None
+        return window.index_for_key(key)

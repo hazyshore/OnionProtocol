@@ -5,6 +5,12 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider
 
+from ui.resource_browser_density import (
+    DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY_VALUE,
+    resource_browser_thumb_density_tooltip,
+    resource_browser_thumb_slider_range,
+)
+
 
 class ResourceBrowserTitleBar(QFrame):
     def __init__(self, window: "ResourceBrowserWindow"):
@@ -47,8 +53,12 @@ class ResourceBrowserTitleBar(QFrame):
         layout.addWidget(thumb_minus)
         self.thumb_slider = QSlider(Qt.Orientation.Horizontal)
         self.thumb_slider.setObjectName("ResourceBrowserThumbSlider")
-        self.thumb_slider.setRange(84, 208)
-        self.thumb_slider.setValue(window.thumb_width)
+        slider_min, slider_max = resource_browser_thumb_slider_range()
+        self.thumb_slider.setRange(slider_min, slider_max)
+        self.thumb_slider.setSingleStep(1)
+        self.thumb_slider.setPageStep(1)
+        self.thumb_slider.setValue(int(getattr(window, "_thumb_density_value", DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY_VALUE)))
+        self.thumb_slider.setToolTip(resource_browser_thumb_density_tooltip(self.thumb_slider.value()))
         self.thumb_slider.setFixedWidth(150)
         layout.addWidget(self.thumb_slider)
         thumb_plus = QPushButton("+")
@@ -56,8 +66,8 @@ class ResourceBrowserTitleBar(QFrame):
         thumb_plus.setFixedSize(24, 24)
         thumb_plus.setToolTip("放大缩略图")
         layout.addWidget(thumb_plus)
-        thumb_minus.clicked.connect(lambda: self.thumb_slider.setValue(max(self.thumb_slider.minimum(), self.thumb_slider.value() - 12)))
-        thumb_plus.clicked.connect(lambda: self.thumb_slider.setValue(min(self.thumb_slider.maximum(), self.thumb_slider.value() + 12)))
+        thumb_minus.clicked.connect(lambda: self.thumb_slider.setValue(max(self.thumb_slider.minimum(), self.thumb_slider.value() - 1)))
+        thumb_plus.clicked.connect(lambda: self.thumb_slider.setValue(min(self.thumb_slider.maximum(), self.thumb_slider.value() + 1)))
 
         self.search_line = QLineEdit()
         self.search_line.setObjectName("ResourceBrowserSearch")

@@ -17,6 +17,7 @@ from ui.resource_browser_image_utils import (
     _load_preview_pixmap,
     _path_key,
 )
+from ui.resource_browser_density import index_grid_thumb_metrics
 from ui.resource_browser_loading import _resource_browser_dict_item, _resource_browser_entry_from_item
 from ui.resource_browser_models import ResourceBrowserEntry
 from ui.resource_browser_virtual_grid import GridScrollAnchor, scroll_value_for_anchor
@@ -91,6 +92,9 @@ class ResourceBrowserGridMixin:
         self._grid_entry_index = 0
         self._grid_row_layout = None
         self._grid_row_width = 0
+        self._index_grid_columns = 1
+        self._index_grid_card_width = 0
+        self._index_grid_thumb_size_cache = QSize()
         while self.grid.count():
             item = self.grid.takeAt(0)
             widget = item.widget()
@@ -113,6 +117,9 @@ class ResourceBrowserGridMixin:
             self._reset_grid_scroll_if_requested()
             self._clear_grid()
             self._grid_available_width = max(320, self.scroll.viewport().width() - 8)
+            if self._index_virtual_grid_enabled():
+                self._rebuild_index_virtual_grid()
+                return
             self._grid_entries = list(self.filtered_entries)
             self._grid_rows = self._build_justified_rows(self._grid_entries)
             for row_index, (row, _spacing) in enumerate(self._grid_rows):
@@ -147,6 +154,49 @@ class ResourceBrowserGridMixin:
 
     def _thumb_width_for_height(self, aspect: float, height: int) -> int:
         return max(48, min(680, int(round(max(1, int(height)) * aspect))))
+
+    def _index_virtual_grid_enabled(self) -> bool:
+        return bool(getattr(self, "_index_mode", False)) and getattr(self, "_resource_index_window", None) is not None
+
+    def _index_grid_thumb_size(self) -> QSize:
+        size = getattr(self, "_index_grid_thumb_size_cache", QSize())
+        if isinstance(size, QSize) and size.isValid() and size.width() > 0 and size.height() > 0:
+            return QSize(size)
+        base = max(72, int(self.thumb_width))
+        return QSize(base, int(base * 1.42))
+
+    def _index_grid_metrics(self) -> tuple[int, int, int]:
+        available = max(1, int(getattr(self, "_grid_available_width", 0) or 0))
+        target_columns = max(1, int(getattr(self, "_index_grid_target_columns", 5) or 5))
+        columns, thumb_width, thumb_height = index_grid_thumb_metrics(
+            available_width=available,
+            target_columns=target_columns,
+            spacing=self._grid_spacing,
+            chrome_width=ResourceCard.chrome_width(),
+        )
+        thumb = QSize(thumb_width, thumb_height)
+        self._index_grid_thumb_size_cache = thumb
+        card_width = int(thumb.width()) + ResourceCard.chrome_width()
+        row_height = ResourceCard.card_height_for_thumb(thumb.height()) + self._grid_row_gap
+        return int(columns), int(card_width), int(row_height)
+
+    def _rebuild_index_virtual_grid(self) -> None:
+        columns, card_width, row_height = self._index_grid_metrics()
+        self._index_grid_columns = columns
+        self._index_grid_card_width = card_width
+        self._grid_row_height = row_height
+        total = max(0, int(getattr(self, "_index_total_count", 0) or 0))
+        row_count = (total + columns - 1) // columns if total > 0 else 0
+        self._grid_rows = [([], self._grid_spacing)] * row_count
+        self._grid_row_by_key = {}
+        self._grid_top_spacer = QWidget(self.grid_host)
+        self._grid_top_spacer.setFixedHeight(0)
+        self._grid_bottom_spacer = QWidget(self.grid_host)
+        self._grid_bottom_spacer.setFixedHeight(row_count * row_height)
+        self.grid.addWidget(self._grid_top_spacer)
+        self.grid.addWidget(self._grid_bottom_spacer)
+        self._render_visible_grid(force=True)
+        self._schedule_index_grid_prefetch()
 
     def _make_justified_row(
         self,
@@ -192,12 +242,55 @@ class ResourceBrowserGridMixin:
             rows.append(self._make_justified_row(row, justify=index < len(raw_rows) - 1))
         return rows
 
+    def _on_grid_scroll_value_changed(self, *_args) -> None:
+        self._grid_scroll_active = True
+        if hasattr(self, "_thumb_timer"):
+            self._thumb_timer.stop()
+        if hasattr(self, "_grid_scroll_idle_timer"):
+            self._grid_scroll_idle_timer.start()
+        self._schedule_visible_grid_update()
+
     def _schedule_visible_grid_update(self) -> None:
         if not self._grid_rows:
             return
         if getattr(self, "_rendering_visible_grid", False):
             return
         self._visible_grid_timer.start()
+
+    def _finish_grid_scroll_interaction(self) -> None:
+        self._grid_scroll_active = False
+        self._render_visible_grid(force=True)
+        self._schedule_index_grid_prefetch()
+
+    def _schedule_index_grid_prefetch(self) -> None:
+        if not self._index_virtual_grid_enabled():
+            return
+        if getattr(self, "_grid_scroll_active", False):
+            return
+        timer = getattr(self, "_index_prefetch_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _prefetch_index_grid_window(self) -> None:
+        if not self._index_virtual_grid_enabled() or getattr(self, "_grid_scroll_active", False):
+            return
+        total = max(0, int(getattr(self, "_index_total_count", 0) or 0))
+        columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+        row_count = (total + columns - 1) // columns if total > 0 else 0
+        if row_count <= 0:
+            return
+        visible_start = max(0, int(getattr(self, "_grid_visible_start", 0) or 0))
+        visible_end = max(visible_start + 1, int(getattr(self, "_grid_visible_end", visible_start + 1) or visible_start + 1))
+        visible_rows = max(1, visible_end - visible_start)
+        prefetch_rows = max(12, visible_rows * 3)
+        start_row = max(0, visible_start - prefetch_rows)
+        end_row = min(row_count, visible_end + prefetch_rows)
+        first_index = start_row * columns
+        count = max(0, min(total, end_row * columns) - first_index)
+        if count <= 0:
+            return
+        self._index_window_prefetch(first_index, count)
+        self._render_visible_grid(force=True)
 
     def _restore_grid_scroll_value(self, value: int) -> None:
         try:
@@ -221,6 +314,9 @@ class ResourceBrowserGridMixin:
 
     def _render_visible_grid(self, *, force: bool = False) -> None:
         if getattr(self, "_rendering_visible_grid", False):
+            return
+        if self._index_virtual_grid_enabled():
+            self._render_visible_index_grid(force=force)
             return
         if not self._grid_rows or self._grid_row_height <= 0:
             self._clear_visible_grid()
@@ -246,6 +342,7 @@ class ResourceBrowserGridMixin:
             (scroll_y + viewport_height) // self._grid_row_height + thumb_buffer_rows + 2,
         )
         thumb_center = (thumb_start + thumb_end) / 2.0
+        allow_thumbnail_queue = not bool(getattr(self, "_grid_scroll_active", False))
         if not force and start == self._grid_visible_start and end == self._grid_visible_end:
             return
 
@@ -272,8 +369,94 @@ class ResourceBrowserGridMixin:
                     card.drag_paths_provider = self._card_drag_paths
                     card.set_selected(_path_key(entry.path) in self.selected_entry_keys)
                     self.cards.append(card)
-                    if not self._apply_cached_thumbnail(card) and thumb_start <= index < thumb_end:
+                    if not self._apply_cached_thumbnail(card) and allow_thumbnail_queue and thumb_start <= index < thumb_end:
                         appended_cards.append((index, card))
+                    row_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignTop)
+                row_layout.addStretch(1)
+                self.grid.insertWidget(insert_at, row_widget)
+                self._grid_row_widgets.append(row_widget)
+                insert_at += 1
+
+            appended_cards.sort(key=lambda item: abs(item[0] - thumb_center))
+            self._queue_thumbnail_cards([card for _row, card in appended_cards])
+            if appended_cards and not self._thumb_timer.isActive():
+                self._thumb_timer.start()
+        finally:
+            del blocker
+            self._rendering_visible_grid = False
+        if scroll_y > 0:
+            QTimer.singleShot(0, lambda value=scroll_y: self._restore_grid_scroll_value(value))
+
+    def _render_visible_index_grid(self, *, force: bool = False) -> None:
+        if getattr(self, "_rendering_visible_grid", False):
+            return
+        total = max(0, int(getattr(self, "_index_total_count", 0) or 0))
+        columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+        row_height = int(getattr(self, "_grid_row_height", 0) or 0)
+        if total <= 0 or row_height <= 0:
+            self._clear_visible_grid()
+            if self._grid_top_spacer is not None:
+                self._grid_top_spacer.setFixedHeight(0)
+            if self._grid_bottom_spacer is not None:
+                self._grid_bottom_spacer.setFixedHeight(0)
+            return
+
+        row_count = (total + columns - 1) // columns
+        bar = self.scroll.verticalScrollBar()
+        scroll_y = int(bar.value())
+        viewport_height = max(1, self.scroll.viewport().height())
+        buffer_rows = 8
+        thumb_buffer_rows = 3
+        start = max(0, scroll_y // row_height - buffer_rows)
+        end = min(row_count, (scroll_y + viewport_height) // row_height + buffer_rows + 2)
+        thumb_start = max(0, scroll_y // row_height - thumb_buffer_rows)
+        thumb_end = min(row_count, (scroll_y + viewport_height) // row_height + thumb_buffer_rows + 2)
+        thumb_center = (thumb_start + thumb_end) / 2.0
+        allow_thumbnail_queue = not bool(getattr(self, "_grid_scroll_active", False))
+        if not force and start == self._grid_visible_start and end == self._grid_visible_end:
+            return
+
+        first_index = start * columns
+        last_index = min(total, end * columns)
+        if getattr(self, "_grid_scroll_active", False):
+            indexed_entries = self._index_window_cached_indexed_entries(first_index, max(0, last_index - first_index))
+        else:
+            indexed_entries = self._index_window_indexed_entries(first_index, max(0, last_index - first_index))
+        entries_by_offset = {index: entry for index, entry in indexed_entries}
+        thumb_size = self._index_grid_thumb_size()
+
+        self._rendering_visible_grid = True
+        blocker = QSignalBlocker(bar)
+        try:
+            self._grid_visible_start = start
+            self._grid_visible_end = end
+            self._clear_visible_grid()
+            self._grid_row_by_key = {}
+            if self._grid_top_spacer is not None:
+                self._grid_top_spacer.setFixedHeight(start * row_height)
+            if self._grid_bottom_spacer is not None:
+                self._grid_bottom_spacer.setFixedHeight(max(0, (row_count - end) * row_height))
+
+            appended_cards: list[tuple[int, ResourceCard]] = []
+            insert_at = max(1, self.grid.count() - 1)
+            for row_index in range(start, end):
+                row_widget, row_layout = self._new_grid_row(spacing=self._grid_spacing, row_height=row_height)
+                for column in range(columns):
+                    entry_index = row_index * columns + column
+                    if entry_index >= total:
+                        break
+                    entry = entries_by_offset.get(entry_index)
+                    if entry is None:
+                        continue
+                    self._grid_row_by_key[_path_key(entry.path)] = row_index
+                    card = ResourceCard(entry, thumb_size, self.grid_host)
+                    card.clicked.connect(self._handle_card_clicked)
+                    card.contextRequested.connect(self._show_card_context_menu)
+                    card.drag_paths_provider = self._card_drag_paths
+                    card.set_selected(_path_key(entry.path) in self.selected_entry_keys)
+                    self.cards.append(card)
+                    if not self._apply_cached_thumbnail(card) and allow_thumbnail_queue and thumb_start <= row_index < thumb_end:
+                        appended_cards.append((row_index, card))
                     row_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignTop)
                 row_layout.addStretch(1)
                 self.grid.insertWidget(insert_at, row_widget)
@@ -347,6 +530,16 @@ class ResourceBrowserGridMixin:
         if not rows:
             return GridScrollAnchor(scroll_value=scroll_y)
         row_index = min(max(0, scroll_y // row_height), max(0, len(rows) - 1))
+        if self._index_virtual_grid_enabled():
+            columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+            keys = self._index_window_key_range(row_index * columns, columns)
+            key = keys[0] if keys else ""
+            return GridScrollAnchor(
+                key=key,
+                row_index=row_index,
+                offset_px=scroll_y - row_index * row_height,
+                scroll_value=scroll_y,
+            )
         key = ""
         for index in range(row_index, min(len(rows), row_index + 3)):
             row, _spacing = rows[index]
@@ -379,6 +572,12 @@ class ResourceBrowserGridMixin:
             int(getattr(self, "_grid_row_height", 0) or 0),
             int(bar.maximum()),
         )
+        if self._index_virtual_grid_enabled() and anchor is not None and str(getattr(anchor, "key", "") or ""):
+            index = self._index_window_index_for_key(str(anchor.key))
+            columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+            row_height = int(getattr(self, "_grid_row_height", 0) or 0)
+            if index is not None and row_height > 0:
+                value = min(max(0, int(index // columns) * row_height + int(anchor.offset_px)), int(bar.maximum()))
         if value <= 0 and (anchor is None or int(getattr(anchor, "scroll_value", 0) or 0) <= 0):
             return
         self._restore_grid_scroll_value(value)

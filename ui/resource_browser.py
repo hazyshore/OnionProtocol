@@ -28,6 +28,12 @@ from ui.resource_browser_layout import ResourceBrowserLayoutMixin
 from ui.resource_browser_loading import _ResourceBrowserInitialLoadWorker
 from ui.resource_browser_maintenance import ResourceBrowserMaintenanceMixin
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_density import (
+    DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY_VALUE,
+    DEFAULT_RESOURCE_BROWSER_THUMB_WIDTH,
+    resource_browser_thumb_density_for_value,
+    resource_browser_thumb_density_tooltip,
+)
 from ui.resource_browser_scan import ResourceBrowserScanMixin
 from ui.resource_browser_selection import ResourceBrowserSelectionMixin
 from ui.resource_browser_sidebar import ResourceBrowserSidebarMixin
@@ -97,7 +103,8 @@ class ResourceBrowserWindow(
         self.entries: list[ResourceBrowserEntry] = []
         self.filtered_entries: list[ResourceBrowserEntry] = []
         self.cards: list[ResourceCard] = []
-        self.thumb_width = 168
+        self._thumb_density_value = DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY_VALUE
+        self.thumb_width = DEFAULT_RESOURCE_BROWSER_THUMB_WIDTH
         self._sort_key = "name"
         self._sort_descending = False
         self._folder_filter_recursive = False
@@ -206,6 +213,14 @@ class ResourceBrowserWindow(
         self._grid_available_width = 0
         self._grid_spacing = 12
         self._grid_row_gap = 18
+        self._index_grid_columns = 1
+        self._index_grid_target_columns = resource_browser_thumb_density_for_value(
+            self._thumb_density_value
+        ).target_columns
+        self._index_grid_card_width = 0
+        self._index_grid_thumb_size_cache = QSize()
+        self._resource_index_window = None
+        self._index_window_cache_limit = 900
         self._rendering_visible_grid = False
         self._rebuild_timer = QTimer(self)
         self._rebuild_timer.setSingleShot(True)
@@ -214,6 +229,15 @@ class ResourceBrowserWindow(
         self._visible_grid_timer.setSingleShot(True)
         self._visible_grid_timer.setInterval(35)
         self._visible_grid_timer.timeout.connect(self._render_visible_grid)
+        self._grid_scroll_active = False
+        self._grid_scroll_idle_timer = QTimer(self)
+        self._grid_scroll_idle_timer.setSingleShot(True)
+        self._grid_scroll_idle_timer.setInterval(90)
+        self._grid_scroll_idle_timer.timeout.connect(self._finish_grid_scroll_interaction)
+        self._index_prefetch_timer = QTimer(self)
+        self._index_prefetch_timer.setSingleShot(True)
+        self._index_prefetch_timer.setInterval(120)
+        self._index_prefetch_timer.timeout.connect(self._prefetch_index_grid_window)
         self._grid_timer = QTimer(self)
         self._grid_timer.setInterval(0)
         self._grid_timer.timeout.connect(self._append_grid_batch)
@@ -250,7 +274,7 @@ class ResourceBrowserWindow(
             self.show()
         self.raise_()
         self.activateWindow()
-        if selected_path and self.entries:
+        if selected_path:
             self._select_by_path(selected_path)
 
     def _request_userdata_scan(self, game: str) -> None:
@@ -412,12 +436,25 @@ class ResourceBrowserWindow(
                 self._clear_layout(child_layout)
 
     def _on_thumb_size_changed(self, value: int) -> None:
-        self.thumb_width = int(value)
+        density = resource_browser_thumb_density_for_value(int(value))
+        self._thumb_density_value = density.value
+        self._index_grid_target_columns = density.target_columns
+        self.thumb_width = int(density.fallback_thumb_width)
+        self._update_thumb_density_tooltip()
         self._rebuild_timer.start(80)
         owner = getattr(self, "owner_window", None)
         sync = getattr(owner, "_sync_card_browser_title_toolbar", None)
         if callable(sync):
             sync()
+
+    def _update_thumb_density_tooltip(self) -> None:
+        slider = getattr(self, "thumb_slider", None)
+        if slider is None:
+            return
+        try:
+            slider.setToolTip(resource_browser_thumb_density_tooltip(getattr(self, "_thumb_density_value", 0)))
+        except RuntimeError:
+            pass
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

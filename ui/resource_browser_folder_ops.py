@@ -414,16 +414,24 @@ class ResourceBrowserFolderOpsMixin:
             mutation,
             select_new_items=policy.select_new_items,
         )
-        visible_by_key = {_path_key(entry.path): entry for entry in self.filtered_entries}
-        selected_keys.intersection_update(visible_by_key.keys())
-        current_entry = visible_by_key.get(current_key)
+        if getattr(self, "_index_mode", False):
+            visible_keys = set(self._index_window_keys())
+            selected_keys.intersection_update(visible_keys)
+            current_entry = self._index_window_entry_by_key(current_key)
+        else:
+            visible_by_key = {_path_key(entry.path): entry for entry in self.filtered_entries}
+            selected_keys.intersection_update(visible_by_key.keys())
+            current_entry = visible_by_key.get(current_key)
         if current_entry is None and selected_keys:
-            current_entry = visible_by_key.get(next(iter(selected_keys)))
+            current_entry = self._entry_by_key(next(iter(selected_keys)))
         if selected_keys:
             self._set_selected_keys(selected_keys, current_entry=current_entry)
             self._show_current_selection_detail()
         elif str(filter_data[0]) == "folder" and not selected_keys:
-            self._show_folder_detail(str(filter_data[1] or ""), self.filtered_entries)
+            if getattr(self, "_index_mode", False):
+                self._show_folder_detail(str(filter_data[1] or ""), [])
+            else:
+                self._show_folder_detail(str(filter_data[1] or ""), self.filtered_entries)
         else:
             self._set_selected_keys(set())
             self._show_empty_detail()

@@ -469,11 +469,12 @@ class ResourceBrowserSidebarMixin:
                     self._load_index_sidebars()
                     self._populate_categories()
                 self._sync_selection_to_filtered()
-                self.count_label.setText(f"\u663e\u793a {len(self.filtered_entries)} / {getattr(self, '_index_total_count', len(self.filtered_entries))} \u9879")
+                index_count = max(0, int(getattr(self, "_index_total_count", 0) or 0))
+                self.count_label.setText(f"\u663e\u793a {index_count} / {index_count} \u9879")
                 self._reset_grid_scroll_on_rebuild = True
                 self._rebuild_grid()
                 if filter_kind == "folder":
-                    self._show_folder_detail(str(filter_value or ""), self.filtered_entries)
+                    self._show_folder_detail(str(filter_value or ""), [])
                 elif self.selected_entry is None:
                     self._show_empty_detail()
                 owner = getattr(self, "owner_window", None)
