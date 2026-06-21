@@ -6,6 +6,12 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Slot
 
 from ui.resource_browser_path_utils import rename_path_on_disk, resolved_path_key
+from ui.resource_browser_operation_backend import (
+    merge_storage_results,
+    sync_completed_file_operation_storage,
+)
+from ui.resource_browser_operation_models import ResourceOperationSyncConfig
+from ui.resource_browser_view_state import OperationMutation
 
 
 @dataclass(frozen=True)
@@ -27,6 +33,7 @@ class RenameOperationWorker(QObject):
         target: str | Path | None = None,
         is_dir: bool = False,
         operations: list[dict] | None = None,
+        sync_config: ResourceOperationSyncConfig | None = None,
     ) -> None:
         super().__init__()
         self.tasks = self._build_tasks(
@@ -35,6 +42,7 @@ class RenameOperationWorker(QObject):
             is_dir=is_dir,
             operations=operations,
         )
+        self.sync_config = sync_config
         self._canceled = False
 
     def _build_tasks(
@@ -85,7 +93,10 @@ class RenameOperationWorker(QObject):
             "errors": [],
             "failed": [],
             "canceled": False,
+            "mutation": OperationMutation(),
+            "storage": merge_storage_results([]),
         }
+        storage_results = []
         total = max(1, len(self.tasks))
         self.ready.emit(total)
         done = 0
@@ -129,6 +140,17 @@ class RenameOperationWorker(QObject):
                     "target": str(task.target),
                     "is_dir": task.is_dir,
                 })
+                if self.sync_config is not None:
+                    self.progress.emit(done, total, f"同步索引：{task.target.name}")
+                    storage_results.append(
+                        sync_completed_file_operation_storage(
+                            self.sync_config,
+                            task.source,
+                            task.target,
+                            is_dir=task.is_dir,
+                            mode="move",
+                        )
+                    )
                 done += 1
                 self.progress.emit(done, total, task.target.name)
             except Exception as exc:
@@ -142,4 +164,8 @@ class RenameOperationWorker(QObject):
                 self.progress.emit(done, total, task.source.name)
         if self._canceled:
             result["canceled"] = True
+        completed = [item for item in result["completed"] if isinstance(item, dict)]
+        result["mutation"] = OperationMutation.from_completed_rename_items(completed)
+        result["storage"] = merge_storage_results(storage_results)
+        result["errors"].extend(result["storage"].errors)
         self.finished.emit(result)

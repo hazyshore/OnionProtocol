@@ -110,6 +110,7 @@ class ResourceBrowserWindow(
         self._folder_filter_recursive = False
         self._thumb_cache: dict[str, QPixmap] = {}
         self._palette_cache: dict[str, list[QColor]] = {}
+        self._resource_cache_base = ""
         self._resource_cache_context = None
         self._index_cache_context = None
         self._index_cache_conn = None
@@ -168,6 +169,7 @@ class ResourceBrowserWindow(
         owner_paths = getattr(owner_window, "koi_paths", {}) if owner_window is not None else {}
         if isinstance(owner_paths, dict):
             cache_base = str(owner_paths.get("resource_browser_cache_dir", "") or "").strip()
+        self._resource_cache_base = cache_base
         rb_cache.configure_resource_browser_cache_dir(cache_base or None)
         try:
             self._resource_cache_context = rb_cache.connect_for_folder(self.folder, cache_base=cache_base or None)

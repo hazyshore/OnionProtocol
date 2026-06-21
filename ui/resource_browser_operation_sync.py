@@ -10,8 +10,9 @@ from ui.resource_browser_path_utils import resolved_path_key
 
 
 class ResourceBrowserOperationSync:
-    def __init__(self, browser) -> None:
+    def __init__(self, browser, *, sync_storage: bool = True) -> None:
         self.browser = browser
+        self.sync_storage = bool(sync_storage)
 
     def sync_completed_file_operation(self, source: Path, target: Path, *, is_dir: bool, mode: str) -> None:
         if is_dir:
@@ -28,13 +29,15 @@ class ResourceBrowserOperationSync:
         self._store_browser_state()
 
     def _index_pasted_file(self, path: Path, fallback_entry=None) -> bool:
+        if not self.sync_storage:
+            return False
         try:
             return bool(self.browser._upsert_index_file(path, fallback_entry=fallback_entry))
         except Exception:
             return False
 
     def _index_pasted_folder_files(self, folder: Path) -> None:
-        if self.browser._index_cache_conn is None or not folder.is_dir():
+        if not self.sync_storage or self.browser._index_cache_conn is None or not folder.is_dir():
             return
         for path in folder.rglob("*.png"):
             if path.is_file():
@@ -57,6 +60,8 @@ class ResourceBrowserOperationSync:
         return source_root == target_root
 
     def _mark_roots_dirty_for_paths(self, paths: list[str | Path], *, reason: str) -> None:
+        if not self.sync_storage:
+            return
         marker = getattr(self.browser, "_mark_resource_index_roots_dirty", None)
         if not callable(marker):
             return
@@ -267,7 +272,7 @@ class ResourceBrowserOperationSync:
                 pass
 
     def _copy_user_tags_between_paths(self, source: Path, target: Path) -> None:
-        if self.browser._index_cache_conn is None:
+        if not self.sync_storage or self.browser._index_cache_conn is None:
             return
         try:
             tags = rb_cache.get_resource_user_tags(self.browser._index_cache_conn, source)
@@ -277,7 +282,7 @@ class ResourceBrowserOperationSync:
             pass
 
     def _copy_user_tags_between_folders(self, source: Path, target: Path) -> None:
-        if self.browser._index_cache_conn is None:
+        if not self.sync_storage or self.browser._index_cache_conn is None:
             return
         try:
             source_root = source.resolve(strict=False)
@@ -335,7 +340,7 @@ class ResourceBrowserOperationSync:
             and is_deleted(getattr(self.browser.selected_entry, "path", ""))
         ):
             self.browser.selected_entry = None
-            if self.browser._index_cache_conn is not None:
+            if self.sync_storage and self.browser._index_cache_conn is not None:
                 try:
                     rb_cache.delete_resource_index_paths(self.browser._index_cache_conn, deleted_paths)
                     rb_cache.delete_resource_user_tags_for_paths(self.browser._index_cache_conn, deleted_paths)
@@ -346,7 +351,7 @@ class ResourceBrowserOperationSync:
     def _sync_deleted_folders(self, folders: list[Path]) -> None:
         for folder in folders:
             folder_key = self.browser._folder_selection_key_for_path(folder)
-            if self.browser._index_cache_conn is not None:
+            if self.sync_storage and self.browser._index_cache_conn is not None:
                 try:
                     rb_cache.delete_resource_index_folder(self.browser._index_cache_conn, folder)
                     rb_cache.delete_resource_user_tags_for_folder(self.browser._index_cache_conn, folder)
@@ -367,7 +372,7 @@ class ResourceBrowserOperationSync:
     def _sync_folder(self, source: Path, target: Path, *, mode: str) -> None:
         if mode == "move":
             same_root = self._same_tree_root(source, target)
-            if self.browser._index_cache_conn is not None:
+            if self.sync_storage and self.browser._index_cache_conn is not None:
                 try:
                     rb_cache.rename_resource_user_tag_folder(self.browser._index_cache_conn, source, target)
                     if same_root:
@@ -378,7 +383,7 @@ class ResourceBrowserOperationSync:
                     self._mark_roots_dirty_for_paths([source, target], reason="folder-move")
                 except Exception:
                     pass
-            if self.browser._resource_cache_conn is not None:
+            if self.sync_storage and self.browser._resource_cache_conn is not None:
                 try:
                     rb_cache.rename_cached_resource_folder(self.browser._resource_cache_conn, source, target, folder=self.browser.folder)
                 except Exception:
@@ -402,17 +407,18 @@ class ResourceBrowserOperationSync:
             entries = self.browser._paths_to_entries([source])
             if entries:
                 entry = entries[0]
-                self.browser._sync_moved_entry_to_index(entry, source, target)
+                if self.sync_storage:
+                    self.browser._sync_moved_entry_to_index(entry, source, target)
                 self.browser._update_entry_after_path_change(entry, source, target)
                 self._store_browser_state()
                 return
 
-            if self.browser._resource_cache_conn is not None:
+            if self.sync_storage and self.browser._resource_cache_conn is not None:
                 try:
                     rb_cache.rename_cached_resource_path(self.browser._resource_cache_conn, source, target, folder=self.browser.folder)
                 except Exception:
                     pass
-            if self.browser._index_cache_conn is not None:
+            if self.sync_storage and self.browser._index_cache_conn is not None:
                 try:
                     self._copy_user_tags_between_paths(source, target)
                     rb_cache.delete_resource_index_paths(self.browser._index_cache_conn, [source])

@@ -9,6 +9,9 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Slot
 
 from ui.resource_browser_path_utils import resolved_path_key
+from ui.resource_browser_operation_backend import sync_deleted_paths_storage
+from ui.resource_browser_operation_models import ResourceOperationStorageResult, ResourceOperationSyncConfig
+from ui.resource_browser_view_state import OperationMutation
 
 
 class _SHFILEOPSTRUCTW(ctypes.Structure):
@@ -64,10 +67,17 @@ class DeleteOperationWorker(QObject):
     progress = Signal(int, int, str)
     finished = Signal(object)
 
-    def __init__(self, *, paths: list[str | Path], recycle: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        paths: list[str | Path],
+        recycle: bool = True,
+        sync_config: ResourceOperationSyncConfig | None = None,
+    ) -> None:
         super().__init__()
         self.paths = [Path(path) for path in paths]
         self.recycle = bool(recycle)
+        self.sync_config = sync_config
         self._canceled = False
 
     @Slot()
@@ -82,6 +92,8 @@ class DeleteOperationWorker(QObject):
             "errors": [],
             "failed": [],
             "canceled": False,
+            "mutation": OperationMutation(),
+            "storage": ResourceOperationStorageResult(),
         }
         seen: set[str] = set()
         paths: list[Path] = []
@@ -123,4 +135,16 @@ class DeleteOperationWorker(QObject):
             self.progress.emit(done, total, path.name)
         if self._canceled:
             result["canceled"] = True
+        completed = [item for item in result["completed"] if isinstance(item, dict)]
+        deleted_paths = [str(item.get("source") or "") for item in completed if str(item.get("source") or "").strip()]
+        deleted_folders = [
+            str(item.get("source") or "")
+            for item in completed
+            if bool(item.get("is_dir")) and str(item.get("source") or "").strip()
+        ]
+        result["mutation"] = OperationMutation.from_deleted(deleted_paths, deleted_folders)
+        if self.sync_config is not None and deleted_paths:
+            self.progress.emit(done, total, "同步索引")
+            result["storage"] = sync_deleted_paths_storage(self.sync_config, deleted_paths, folders=deleted_folders)
+            result["errors"].extend(result["storage"].errors)
         self.finished.emit(result)

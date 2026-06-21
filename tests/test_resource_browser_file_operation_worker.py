@@ -8,6 +8,8 @@ from ui.resource_browser_file_operation_worker import (
     CONFLICT_SKIP,
     FileOperationWorker,
 )
+from ui.resource_browser_path_utils import path_key
+from ui.resource_browser_view_state import OperationMutation
 
 
 def _worker(sources, target, mode="copy", policy=CONFLICT_AUTO_RENAME):
@@ -102,6 +104,30 @@ class FileOperationWorkerTaskTests(unittest.TestCase):
             self.assertEqual(tasks[0].target, target_dir / "card.png")
             self.assertEqual(result["skipped"], [])
             self.assertEqual(result["errors"], [])
+
+    def test_run_returns_operation_mutation_without_storage_sync(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            source_dir = tmp_path / "source"
+            target_dir = tmp_path / "target"
+            source_dir.mkdir()
+            target_dir.mkdir()
+            source = source_dir / "card.png"
+            source.write_text("card", encoding="utf-8")
+            worker = _worker([source], target_dir, mode="move")
+            results = []
+            worker.finished.connect(results.append)
+
+            worker.run()
+
+            self.assertEqual(len(results), 1)
+            result = results[0]
+            self.assertEqual(result["errors"], [])
+            mutation = result["mutation"]
+            self.assertIsInstance(mutation, OperationMutation)
+            self.assertEqual(mutation.remap_key(path_key(source)), path_key(target_dir / "card.png"))
+            self.assertFalse(source.exists())
+            self.assertTrue((target_dir / "card.png").exists())
 
 
 if __name__ == "__main__":

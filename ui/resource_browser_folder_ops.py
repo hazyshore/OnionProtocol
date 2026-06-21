@@ -21,6 +21,7 @@ from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import _TREE_FILTER_ROLE
 from ui.resource_browser_operation_dialogs import ConflictPolicyDialog, OperationMonitorDialog
 from ui.resource_browser_operation_sync import ResourceBrowserOperationSync
+from ui.resource_browser_operation_models import ResourceOperationSyncConfig
 from ui.resource_browser_path_utils import (
     path_is_inside,
     resolved_path_key,
@@ -334,6 +335,20 @@ class ResourceBrowserFolderOpsMixin:
             selected_keys=tuple(str(key) for key in getattr(self, "selected_entry_keys", set()) if str(key or "")),
             current_key=_path_key(getattr(getattr(self, "selected_entry", None), "path", "")),
             selected_folder_key=str(getattr(self, "selected_folder_key", "") or ""),
+        )
+
+    def _operation_sync_config(self) -> ResourceOperationSyncConfig:
+        roots: list[str] = []
+        try:
+            roots = [str(root) for root in self._index_query_roots() if str(root or "").strip()]
+        except Exception:
+            roots = []
+        if not roots and str(getattr(self, "folder", "") or "").strip():
+            roots = [str(getattr(self, "folder", "") or "")]
+        return ResourceOperationSyncConfig(
+            folder=str(getattr(self, "folder", "") or ""),
+            cache_base=str(getattr(self, "_resource_cache_base", "") or ""),
+            index_roots=tuple(roots),
         )
 
     def _view_state_from_context(self, context: dict) -> ResourceBrowserViewState:
@@ -1300,6 +1315,7 @@ class ResourceBrowserFolderOpsMixin:
             mode=mode,
             conflict_policy=conflict_policy,
             conflict_policy_by_source=conflict_policy_by_source,
+            sync_config=self._operation_sync_config(),
         )
         worker.moveToThread(thread)
         self._file_operation_thread = thread
@@ -1346,29 +1362,6 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
-    def _show_file_operation_finalizing_progress(self, progress: QProgressDialog, text: str) -> None:
-        try:
-            progress.setWindowTitle("\u6b63\u5728\u540c\u6b65")
-            progress.setCancelButton(None)
-            progress.setRange(0, 1)
-            progress.setValue(0)
-            progress.setLabelText(str(text or "\u6b63\u5728\u66f4\u65b0\u5361\u7247\u6d4f\u89c8\u5668..."))
-            progress.show()
-            progress.raise_()
-            QApplication.processEvents()
-        except RuntimeError:
-            pass
-
-    def _file_operation_sync_status_text(self, item: dict, mode: str) -> str:
-        source = Path(str(item.get("source") or ""))
-        target = Path(str(item.get("target") or ""))
-        action = "\u79fb\u52a8" if mode == "move" else "\u590d\u5236"
-        kind = "\u6587\u4ef6\u5939" if bool(item.get("is_dir")) else "\u6587\u4ef6"
-        name = source.name or target.name or kind
-        if target.name and target.name != name:
-            return f"\u6b63\u5728\u540c\u6b65{action}\u540e\u7684{kind}\uff1a{name} -> {target.name}"
-        return f"\u6b63\u5728\u540c\u6b65{action}\u540e\u7684{kind}\uff1a{name}"
-
     def _finish_file_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
         context = getattr(self, "_file_operation_context", {}) or {}
         target_folder = Path(context.get("target_folder") or "")
@@ -1382,7 +1375,7 @@ class ResourceBrowserFolderOpsMixin:
         canceled = bool(data.get("canceled"))
         title = "\u79fb\u52a8" if mode == "move" else "\u590d\u5236"
 
-        operation_sync = ResourceBrowserOperationSync(self)
+        operation_sync = ResourceBrowserOperationSync(self, sync_storage=False)
         for item in completed:
             if not isinstance(item, dict):
                 continue
@@ -1391,13 +1384,13 @@ class ResourceBrowserFolderOpsMixin:
             is_dir = bool(item.get("is_dir"))
             if not str(source) or not str(target):
                 continue
-            self._show_file_operation_finalizing_progress(progress, self._file_operation_sync_status_text(item, mode))
             operation_sync.sync_completed_file_operation(source, target, is_dir=is_dir, mode=mode)
 
         if completed:
-            self._show_file_operation_finalizing_progress(progress, "\u6b63\u5728\u5237\u65b0\u5361\u7247\u6d4f\u89c8\u5668...")
             completed_items = [item for item in completed if isinstance(item, dict)]
-            mutation = OperationMutation.from_completed_file_items(completed_items, mode=mode)
+            mutation = data.get("mutation")
+            if not isinstance(mutation, OperationMutation):
+                mutation = OperationMutation.from_completed_file_items(completed_items, mode=mode)
             state = self._view_state_from_context(context)
             policy = context.get("view_policy")
             if not isinstance(policy, OperationViewPolicy):
@@ -1536,7 +1529,7 @@ class ResourceBrowserFolderOpsMixin:
         configure_total_progress_dialog(progress)
 
         thread = QThread(self)
-        worker = DeleteOperationWorker(paths=source_paths, recycle=True)
+        worker = DeleteOperationWorker(paths=source_paths, recycle=True, sync_config=self._operation_sync_config())
         worker.moveToThread(thread)
         self._delete_operation_thread = thread
         self._delete_operation_worker = worker
@@ -1600,8 +1593,10 @@ class ResourceBrowserFolderOpsMixin:
         ]
 
         if deleted_paths:
-            ResourceBrowserOperationSync(self).sync_deleted_paths(deleted_paths, folders=deleted_folders)
-            mutation = OperationMutation.from_deleted(deleted_paths, deleted_folders)
+            ResourceBrowserOperationSync(self, sync_storage=False).sync_deleted_paths(deleted_paths, folders=deleted_folders)
+            mutation = data.get("mutation")
+            if not isinstance(mutation, OperationMutation):
+                mutation = OperationMutation.from_deleted(deleted_paths, deleted_folders)
             state = self._view_state_from_context(context)
             policy = context.get("view_policy")
             if not isinstance(policy, OperationViewPolicy):
@@ -1710,7 +1705,7 @@ class ResourceBrowserFolderOpsMixin:
         configure_total_progress_dialog(progress)
 
         thread = QThread(self)
-        worker = RenameOperationWorker(operations=rename_operations)
+        worker = RenameOperationWorker(operations=rename_operations, sync_config=self._operation_sync_config())
         worker.moveToThread(thread)
         self._rename_operation_thread = thread
         self._rename_operation_worker = worker
@@ -1755,19 +1750,6 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
-    def _show_rename_operation_finalizing_progress(self, progress: QProgressDialog, text: str) -> None:
-        try:
-            progress.setWindowTitle("\u6b63\u5728\u540c\u6b65")
-            progress.setCancelButton(None)
-            progress.setRange(0, 1)
-            progress.setValue(0)
-            progress.setLabelText(str(text or "\u6b63\u5728\u66f4\u65b0\u5361\u7247\u6d4f\u89c8\u5668..."))
-            progress.show()
-            progress.raise_()
-            QApplication.processEvents()
-        except RuntimeError:
-            pass
-
     def _finish_rename_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
         context = getattr(self, "_rename_operation_context", {}) or {}
         select_folder = context.get("select_folder")
@@ -1779,17 +1761,17 @@ class ResourceBrowserFolderOpsMixin:
         failed = [item for item in list(data.get("failed") or []) if isinstance(item, dict)]
         canceled = bool(data.get("canceled"))
 
-        operation_sync = ResourceBrowserOperationSync(self)
+        operation_sync = ResourceBrowserOperationSync(self, sync_storage=False)
         for item in completed:
             source = Path(str(item.get("source") or ""))
             target = Path(str(item.get("target") or ""))
             if str(source) and str(target):
-                self._show_rename_operation_finalizing_progress(progress, f"\u6b63\u5728\u540c\u6b65\uff1a{source.name} -> {target.name}")
                 operation_sync.sync_completed_file_operation(source, target, is_dir=bool(item.get("is_dir")), mode="move")
 
         if completed:
-            self._show_rename_operation_finalizing_progress(progress, "\u6b63\u5728\u5237\u65b0\u5361\u7247\u6d4f\u89c8\u5668...")
-            mutation = OperationMutation.from_completed_rename_items(completed)
+            mutation = data.get("mutation")
+            if not isinstance(mutation, OperationMutation):
+                mutation = OperationMutation.from_completed_rename_items(completed)
             state = self._view_state_from_context(context)
             policy = context.get("view_policy")
             if not isinstance(policy, OperationViewPolicy):

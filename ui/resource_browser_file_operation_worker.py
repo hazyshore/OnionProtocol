@@ -8,6 +8,12 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Slot
 
 from ui.resource_browser_path_utils import path_is_inside, resolved_path_key, unique_destination
+from ui.resource_browser_operation_backend import (
+    merge_storage_results,
+    sync_completed_file_operation_storage,
+)
+from ui.resource_browser_operation_models import ResourceOperationSyncConfig
+from ui.resource_browser_view_state import OperationMutation
 
 
 CONFLICT_AUTO_RENAME = "auto_rename"
@@ -73,6 +79,7 @@ class FileOperationWorker(QObject):
         mode: str,
         conflict_policy: str = CONFLICT_AUTO_RENAME,
         conflict_policy_by_source: dict[str, str] | None = None,
+        sync_config: ResourceOperationSyncConfig | None = None,
     ) -> None:
         super().__init__()
         self.sources = [Path(path) for path in sources]
@@ -84,6 +91,7 @@ class FileOperationWorker(QObject):
             for key, value in dict(conflict_policy_by_source or {}).items()
             if str(key or "").strip()
         }
+        self.sync_config = sync_config
         self._canceled = False
 
     @Slot()
@@ -100,7 +108,10 @@ class FileOperationWorker(QObject):
             "errors": [],
             "failed": [],
             "canceled": False,
+            "mutation": OperationMutation(),
+            "storage": merge_storage_results([]),
         }
+        storage_results = []
         done = 0
         try:
             tasks = self._build_tasks(result)
@@ -115,14 +126,24 @@ class FileOperationWorker(QObject):
                         done = self._run_dir_task(task, done, total)
                     else:
                         done = self._run_file_task(task, done, total)
-                    result["completed"].append(
-                        {
-                            "source": str(task.source),
-                            "target": str(task.target),
-                            "is_dir": task.is_dir,
-                            "mode": self.mode,
-                        }
-                    )
+                    completed_item = {
+                        "source": str(task.source),
+                        "target": str(task.target),
+                        "is_dir": task.is_dir,
+                        "mode": self.mode,
+                    }
+                    result["completed"].append(completed_item)
+                    if self.sync_config is not None:
+                        self.progress.emit(done, total, f"同步索引：{task.target.name}")
+                        storage_results.append(
+                            sync_completed_file_operation_storage(
+                                self.sync_config,
+                                task.source,
+                                task.target,
+                                is_dir=task.is_dir,
+                                mode=self.mode,
+                            )
+                        )
                 except Exception as exc:
                     result["errors"].append(f"{task.source.name}: {exc}")
                     result["failed"].append({
@@ -135,6 +156,10 @@ class FileOperationWorker(QObject):
                 result["canceled"] = True
         except Exception as exc:
             result["errors"].append(str(exc))
+        completed_items = [item for item in result["completed"] if isinstance(item, dict)]
+        result["mutation"] = OperationMutation.from_completed_file_items(completed_items, mode=self.mode)
+        result["storage"] = merge_storage_results(storage_results)
+        result["errors"].extend(result["storage"].errors)
         self.finished.emit(result)
 
     def _build_tasks(self, result: dict) -> list[FileOperationTask]:
