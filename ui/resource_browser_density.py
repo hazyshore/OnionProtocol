@@ -74,4 +74,4 @@ def index_grid_landscape_thumb_size(width: int, aspect: float = INDEX_SCENE_THUM
 
 def resource_browser_thumb_density_tooltip(value: int) -> str:
     density = resource_browser_thumb_density_for_value(value)
-    return f"缩略图：{density.label}（目标 {density.target_columns} 列）"
+    return f"缩略图：{density.label}（行高 {density.fallback_thumb_width}px）"

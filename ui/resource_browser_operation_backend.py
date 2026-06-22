@@ -31,16 +31,6 @@ def _configure_cache_base(config: ResourceOperationSyncConfig) -> None:
         return None
 
 
-def _mark_dirty(roots: set[str], *, reason: str) -> None:
-    for root in roots:
-        if not str(root or "").strip():
-            continue
-        try:
-            rb_cache.mark_resource_index_manifest_dirty(root, reason=reason)
-        except Exception:
-            pass
-
-
 def _copy_user_tags(conn, source: Path, target: Path) -> None:
     try:
         tags = rb_cache.get_resource_user_tags(conn, source)
@@ -166,7 +156,9 @@ def sync_completed_file_operation_storage(
             root, _recursive = config.root_for_path(path)
             if root:
                 dirty_roots.add(root)
-        _mark_dirty(dirty_roots, reason=f"{'folder' if is_dir else 'file'}-{mode}")
+        # Manifest re-stamp is deferred to the UI-side debounced refresh (keyed
+        # on the returned dirty_roots) so a batch of ops walks each tree once,
+        # not once per operation.
     finally:
         for ctx in (index_ctx, folder_ctx):
             if ctx is None:
@@ -208,7 +200,8 @@ def sync_deleted_paths_storage(
             root, _recursive = config.root_for_path(path)
             if root:
                 dirty_roots.add(root)
-        _mark_dirty(dirty_roots, reason="delete")
+        # Manifest re-stamp is deferred to the UI-side debounced refresh (keyed
+        # on the returned dirty_roots) so a batch of deletes walks each tree once.
     finally:
         if index_ctx is not None:
             try:

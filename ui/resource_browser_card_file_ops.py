@@ -664,12 +664,18 @@ class ResourceBrowserCardFileOpsMixin:
             previous_filter = self._current_filter_data()
         except Exception:
             previous_filter = ("folder", target_key)
-        self._schedule_cached_folder_index_diff(
-            folder,
-            recursive=recursive,
-            previous_filter=previous_filter,
-            reason=stale_reason if stale_cache else "cache-hit",
-        )
+        # Only run the parse-heavy full diff when the cache is genuinely stale
+        # (manifest dirty or signature mismatch \u2014 i.e. external changes). A clean
+        # hit was already validated by the stat-only signature walk inside
+        # _cached_folder_index_open_state, so scheduling a diff here would be the
+        # wasteful "empty truck" re-scan.
+        if stale_cache:
+            self._schedule_cached_folder_index_diff(
+                folder,
+                recursive=recursive,
+                previous_filter=previous_filter,
+                reason=stale_reason or "stale-cache",
+            )
         if hasattr(self, "log"):
             self.log(f"[\u8d44\u6e90\u6d4f\u89c8\u5668] \u5df2\u4f7f\u7528\u672a\u53d8\u66f4\u7684\u7f13\u5b58\u7d22\u5f15\uff1a{folder}")
         return True

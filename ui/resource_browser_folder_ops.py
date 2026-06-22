@@ -1607,6 +1607,7 @@ class ResourceBrowserFolderOpsMixin:
         failed = [item for item in list(data.get("failed") or []) if isinstance(item, dict)]
         canceled = bool(data.get("canceled"))
         title = "\u79fb\u52a8" if mode == "move" else "\u590d\u5236"
+        self._enqueue_manifest_refresh_from_storage(data.get("storage"))
 
         operation_sync = ResourceBrowserOperationSync(self, sync_storage=False)
         for item in completed:
@@ -1821,6 +1822,20 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
+    def _enqueue_manifest_refresh_from_storage(self, storage: object) -> None:
+        """Defer the stat-only manifest re-stamp to the UI-side debounce.
+
+        The operation worker already did the precise index mutations and returned
+        the affected roots; we coalesce a single tree-walk signature refresh per
+        edit-burst instead of one per operation.
+        """
+        roots = [str(root) for root in list(getattr(storage, "dirty_roots", ()) or ()) if str(root or "").strip()]
+        if not roots:
+            return
+        schedule = getattr(self, "_schedule_resource_index_manifest_refresh", None)
+        if callable(schedule):
+            schedule(roots)
+
     def _finish_delete_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
         try:
             progress.close()
@@ -1849,6 +1864,7 @@ class ResourceBrowserFolderOpsMixin:
         ]
         storage = data.get("storage")
         removed_count_hint = max(0, int(getattr(storage, "changed_index", 0) or 0))
+        self._enqueue_manifest_refresh_from_storage(storage)
 
         if deleted_paths:
             ResourceBrowserOperationSync(self, sync_storage=False).sync_deleted_paths(deleted_paths, folders=deleted_folders)
@@ -2037,6 +2053,7 @@ class ResourceBrowserFolderOpsMixin:
         errors = list(data.get("errors") or [])
         failed = [item for item in list(data.get("failed") or []) if isinstance(item, dict)]
         canceled = bool(data.get("canceled"))
+        self._enqueue_manifest_refresh_from_storage(data.get("storage"))
 
         operation_sync = ResourceBrowserOperationSync(self, sync_storage=False)
         for item in completed:

@@ -137,7 +137,9 @@ def sync_item_to_index(owner, item: BatchKoiItem, *, previous_path: str | Path |
         except Exception:
             pass
         try:
-            rb_cache.mark_resource_index_manifest_dirty(root, reason="item-sync")
+            # Precise single-item sync already updated the index row; re-stamp the
+            # manifest signature so the next open is a clean hit (no full diff).
+            rb_cache.refresh_resource_index_manifest(root, recursive=recursive, conn=context.conn)
         except Exception:
             pass
     except Exception:

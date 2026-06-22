@@ -2,10 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import QThread, QTimer
+
 from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_index_sync import default_card_item_for_index, sync_resource_index_scope
+from ui.resource_browser_manifest_refresh_worker import ResourceIndexManifestRefreshWorker
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.qt_lifecycle import qt_is_valid
 
 
 class ResourceBrowserFileIndexOpsMixin:
@@ -110,13 +114,71 @@ class ResourceBrowserFileIndexOpsMixin:
         return repaired
 
     def _mark_resource_index_roots_dirty(self, roots: set[str] | list[str] | tuple[str, ...], *, reason: str = "incremental") -> None:
+        """Precise in-app ops already updated the index rows correctly.
+
+        Rather than marking the manifest dirty (which forces a parse-heavy full
+        diff on next open), enqueue a debounced background signature refresh so
+        the next open is a genuine clean hit with no re-scan.
+        """
+        self._schedule_resource_index_manifest_refresh(roots)
+
+    def _schedule_resource_index_manifest_refresh(self, roots: set[str] | list[str] | tuple[str, ...]) -> None:
+        pending = getattr(self, "_pending_manifest_signature_roots", None)
+        if pending is None:
+            pending = set()
+            self._pending_manifest_signature_roots = pending
+        added = False
         for root in roots:
-            if not root:
-                continue
-            try:
-                rb_cache.mark_resource_index_manifest_dirty(root, reason=reason)
-            except Exception:
-                pass
+            text = str(root or "").strip()
+            if text:
+                pending.add(text)
+                added = True
+        if not added:
+            return
+        timer = getattr(self, "_manifest_refresh_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(1800)
+            timer.timeout.connect(self._start_pending_manifest_refresh)
+            self._manifest_refresh_timer = timer
+        timer.start()
+
+    def _start_pending_manifest_refresh(self) -> None:
+        if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
+            return
+        thread = getattr(self, "_manifest_refresh_thread", None)
+        if thread is not None and thread.isRunning():
+            # a refresh is in flight; re-arm so newly-pending roots are picked up
+            timer = getattr(self, "_manifest_refresh_timer", None)
+            if timer is not None and getattr(self, "_pending_manifest_signature_roots", None):
+                timer.start()
+            return
+        pending = set(getattr(self, "_pending_manifest_signature_roots", set()) or set())
+        if not pending:
+            return
+        self._pending_manifest_signature_roots = set()
+
+        worker = ResourceIndexManifestRefreshWorker(sorted(pending))
+        thread = QThread(self)
+        worker.moveToThread(thread)
+        self._manifest_refresh_thread = thread
+        self._manifest_refresh_worker = worker
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._finish_manifest_refresh)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _finish_manifest_refresh(self, _result: object) -> None:
+        self._manifest_refresh_thread = None
+        self._manifest_refresh_worker = None
+        # if more roots accumulated while we ran, schedule another pass
+        if getattr(self, "_pending_manifest_signature_roots", None) and qt_is_valid(self):
+            timer = getattr(self, "_manifest_refresh_timer", None)
+            if timer is not None:
+                timer.start()
 
     def _refresh_folder_index_from_disk(self, folder: str | Path, *, recursive: bool = False) -> int:
         if self._index_cache_conn is None:

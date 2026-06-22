@@ -581,16 +581,53 @@ def put_file_record(
     conn.commit()
 
 
-def _thumbnail_key(path: str | Path, file_size: int, mtime_ns: int, width: int, height: int) -> str:
-    raw = f"{Path(path).resolve(strict=False)}|{file_size}|{mtime_ns}|{width}x{height}"
+def content_signature_parts(
+    path: str | Path,
+    *,
+    png_size: int | None = None,
+    extra_size: int | None = None,
+) -> tuple[int, int]:
+    """Lightweight content identity for thumbnail caching.
+
+    Returns ``(file_size, content_sig)`` where ``content_sig`` is derived from
+    the card's PNG/extra split (already parsed for free during index sync) and
+    is INDEPENDENT of mtime, so moving/copying a card or a file manager touching
+    its mtime does not invalidate the thumbnail.
+
+    When png_size/extra_size are unknown, ``content_sig`` degrades to 0 and the
+    cache is keyed/validated by ``file_size`` alone — still strictly better than
+    the old (file_size, mtime_ns) key because mtime jitter no longer invalidates.
+    """
+    try:
+        file_size, _mtime_ns = file_signature(path)
+    except Exception:
+        file_size = 0
+    if png_size is None and extra_size is None:
+        return int(file_size or 0), 0
+    png = int(png_size or 0)
+    extra = int(extra_size or 0)
+    # pack the two offsets into one positive integer that fits SQLite's i64
+    content_sig = (png & 0x7FFFFFFF) | ((extra & 0x7FFFFFFF) << 31)
+    return int(file_size or 0), int(content_sig)
+
+
+def _thumbnail_key(path: str | Path, file_size: int, content_sig: int, width: int, height: int) -> str:
+    raw = f"{Path(path).resolve(strict=False)}|{file_size}|{content_sig}|{width}x{height}"
     return sha1(raw.encode("utf-8", errors="ignore")).hexdigest()
 
 
-def get_thumbnail_path(conn, path: str | Path, width: int, height: int) -> str:
+def get_thumbnail_path(
+    conn,
+    path: str | Path,
+    width: int,
+    height: int,
+    *,
+    png_size: int | None = None,
+    extra_size: int | None = None,
+) -> str:
     file_path = str(Path(path).resolve(strict=False))
-    try:
-        file_size, mtime_ns = file_signature(file_path)
-    except Exception:
+    file_size, content_sig = content_signature_parts(file_path, png_size=png_size, extra_size=extra_size)
+    if file_size <= 0:
         return ""
     row = conn.execute(
         """
@@ -602,20 +639,25 @@ def get_thumbnail_path(conn, path: str | Path, width: int, height: int) -> str:
     ).fetchone()
     if not row:
         return ""
-    cached_size, cached_mtime, thumb_path = row
-    if int(cached_size) != file_size or int(cached_mtime) != mtime_ns:
+    cached_size, cached_sig, thumb_path = row
+    if int(cached_size) != file_size or int(cached_sig) != content_sig:
         return ""
     if not thumb_path or not Path(str(thumb_path)).is_file():
         return ""
     return str(thumb_path)
 
 
-def new_thumbnail_path(path: str | Path, width: int, height: int, thumbnail_dir: str | Path | None = None) -> str:
-    try:
-        file_size, mtime_ns = file_signature(path)
-    except Exception:
-        file_size, mtime_ns = 0, 0
-    name = _thumbnail_key(path, file_size, mtime_ns, int(width), int(height)) + ".png"
+def new_thumbnail_path(
+    path: str | Path,
+    width: int,
+    height: int,
+    thumbnail_dir: str | Path | None = None,
+    *,
+    png_size: int | None = None,
+    extra_size: int | None = None,
+) -> str:
+    file_size, content_sig = content_signature_parts(path, png_size=png_size, extra_size=extra_size)
+    name = _thumbnail_key(path, file_size, content_sig, int(width), int(height)) + ".png"
     root = Path(thumbnail_dir) if thumbnail_dir else default_thumbnail_dir()
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -624,19 +666,28 @@ def new_thumbnail_path(path: str | Path, width: int, height: int, thumbnail_dir:
     return str(root / name)
 
 
-def put_thumbnail_path(conn, path: str | Path, width: int, height: int, thumbnail_path: str | Path) -> None:
+def put_thumbnail_path(
+    conn,
+    path: str | Path,
+    width: int,
+    height: int,
+    thumbnail_path: str | Path,
+    *,
+    png_size: int | None = None,
+    extra_size: int | None = None,
+) -> None:
     file_path = str(Path(path).resolve(strict=False))
-    try:
-        file_size, mtime_ns = file_signature(file_path)
-    except Exception:
+    file_size, content_sig = content_signature_parts(file_path, png_size=png_size, extra_size=extra_size)
+    if file_size <= 0:
         return
+    # NOTE: the mtime_ns column now stores the mtime-independent content_sig.
     conn.execute(
         """
         INSERT OR REPLACE INTO resource_thumbnail_cache
         (path, file_size, mtime_ns, thumb_width, thumb_height, thumbnail_path, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (file_path, file_size, mtime_ns, int(width), int(height), str(thumbnail_path), time.time()),
+        (file_path, file_size, content_sig, int(width), int(height), str(thumbnail_path), time.time()),
     )
     conn.commit()
 
@@ -669,7 +720,7 @@ def cleanup_thumbnail_cache(
     stale_records: list[tuple[str, int, int]] = []
     referenced_files: set[str] = set()
     removed_files = 0
-    for path_text, file_size, mtime_ns, width, height, thumb_path in rows:
+    for path_text, file_size, _content_sig, width, height, thumb_path in rows:
         thumb_file = Path(str(thumb_path or ""))
         remove_record = False
         if keep_height_values and int(height or 0) not in keep_height_values:
@@ -677,9 +728,14 @@ def cleanup_thumbnail_cache(
         elif not thumb_file.is_file():
             remove_record = True
         else:
+            # The mtime_ns column now holds a mtime-independent content_sig, so we
+            # no longer compare mtime here (it would wipe every record). A source
+            # file that vanished or changed size is the cheap staleness signal;
+            # genuine content reuse is handled by the per-entry content_sig at
+            # lookup time.
             try:
-                current_size, current_mtime = file_signature(path_text)
-                if int(current_size) != int(file_size or 0) or int(current_mtime) != int(mtime_ns or 0):
+                current_size, _current_mtime = file_signature(path_text)
+                if int(current_size) != int(file_size or 0):
                     remove_record = True
             except Exception:
                 remove_record = True
@@ -750,13 +806,16 @@ def rename_cached_resource_path(conn, old_path: str | Path, new_path: str | Path
         )
 
         conn.execute("DELETE FROM resource_thumbnail_cache WHERE path=?", (new_file,))
+        # mtime_ns column holds the mtime-independent content_sig; a move does not
+        # change the card content, so preserve file_size/content_sig and only
+        # repoint the path. This is what keeps the thumbnail valid after a move.
         conn.execute(
             """
             UPDATE resource_thumbnail_cache
-            SET path=?, file_size=?, mtime_ns=?, updated_at=?
+            SET path=?, updated_at=?
             WHERE path=?
             """,
-            (new_file, int(file_size), int(mtime_ns), time.time(), old_file),
+            (new_file, time.time(), old_file),
         )
 
         folder_key = _folder_key(folder)
@@ -2110,6 +2169,67 @@ def query_resource_index_items(
     return out
 
 
+def query_resource_index_layout_items(
+    conn,
+    *,
+    roots: list[str | Path] | None = None,
+    root: str | Path | None = None,
+    search: str = "",
+    game: str = "",
+    file_type: str = "",
+    tag: str = "",
+    tags_any: list[str] | tuple[str, ...] | None = None,
+    folder: str | Path | None = None,
+    folder_recursive: bool = False,
+    missing_only: bool = False,
+    available_only: bool = False,
+    not_found_only: bool = False,
+    manual_untagged: bool = False,
+    sort_key: str = "name",
+    sort_descending: bool = False,
+) -> list[dict[str, str]]:
+    where, args = _resource_index_where(
+        roots=roots,
+        root=root,
+        search=search,
+        game=game,
+        file_type=file_type,
+        tag=tag,
+        tags_any=tags_any,
+        folder=folder,
+        folder_recursive=folder_recursive,
+        missing_only=missing_only,
+        available_only=available_only,
+        not_found_only=not_found_only,
+        manual_untagged=manual_untagged,
+    )
+    order_by = _resource_index_order_by(sort_key, sort_descending)
+    rows = conn.execute(
+        f"""
+        SELECT e.path_key, e.path, e.file_type,
+               e.width, e.height, fc.width, fc.height, fc.image_size
+        FROM resource_index_entries e
+        LEFT JOIN resource_file_cache fc ON fc.path = e.path
+        {where}
+        ORDER BY {order_by}
+        """,
+        tuple(args),
+    ).fetchall()
+    out: list[dict[str, str]] = []
+    for path_key, path, file_type, e_width, e_height, fc_width, fc_height, image_size in rows:
+        width = int(fc_width or 0) or int(e_width or 0)
+        height = int(fc_height or 0) or int(e_height or 0)
+        out.append({
+            "path_key": _normalized_path_text(path_key),
+            "path": str(path or ""),
+            "file_type": str(file_type or "").strip().lower(),
+            "width": width,
+            "height": height,
+            "image_size": str(image_size or ""),
+        })
+    return out
+
+
 def query_resource_index_keys(
     conn,
     *,
@@ -3085,6 +3205,50 @@ def resource_index_manifest_is_fresh(folder: str | Path, *, recursive: bool = Tr
     if int(manifest.get("index_count", 0) or 0) <= 0:
         return False
     return str(manifest.get("signature", "") or "") == resource_index_signature(folder, recursive=bool(recursive))
+
+
+def refresh_resource_index_manifest(folder: str | Path, *, recursive: bool | None = None, conn=None) -> bool:
+    """Recompute the on-disk signature + index count and write a clean manifest.
+
+    Used after precise in-app file operations: the index rows were already
+    updated precisely, so we only need to re-stamp the manifest so the next
+    folder-open is a genuine clean hit (signature matches disk) instead of
+    triggering a parse-heavy full diff.  Stat-only tree walk, no card parsing.
+
+    When ``recursive`` is None it is taken from the existing manifest (default
+    True), so callers that only know the root path do not need to track it.
+    Returns True on success.
+    """
+    if not folder:
+        return False
+    if recursive is None:
+        try:
+            existing = get_resource_index_manifest(folder)
+        except Exception:
+            existing = {}
+        recursive = bool(existing.get("recursive", True)) if existing else True
+    try:
+        signature = resource_index_signature(folder, recursive=bool(recursive))
+    except Exception:
+        return False
+    if not signature:
+        return False
+    index_count = 0
+    if conn is not None:
+        try:
+            index_count = int(count_resource_index(conn, root=folder) or 0)
+        except Exception:
+            index_count = 0
+    try:
+        write_resource_index_manifest(
+            folder,
+            recursive=bool(recursive),
+            signature=signature,
+            index_count=index_count,
+        )
+        return True
+    except Exception:
+        return False
 
 
 def get_thumbnail_prewarm_manifest(folder: str | Path, *, cache_base: str | Path | None = None) -> dict:

@@ -17,7 +17,6 @@ from ui.resource_browser_image_utils import (
     _load_preview_pixmap,
     _path_key,
 )
-from ui.resource_browser_density import index_grid_landscape_thumb_size, index_grid_thumb_metrics
 from ui.resource_browser_loading import _resource_browser_dict_item, _resource_browser_entry_from_item
 from ui.resource_browser_models import ResourceBrowserEntry
 from ui.resource_browser_virtual_grid import GridScrollAnchor, scroll_value_for_anchor
@@ -83,6 +82,8 @@ class ResourceBrowserGridMixin:
         self._grid_entries = []
         self._grid_rows = []
         self._grid_row_widgets = []
+        self._grid_row_cache = {}
+        self._grid_row_signatures = {}
         self._grid_row_by_key = {}
         self._grid_top_spacer = None
         self._grid_bottom_spacer = None
@@ -147,8 +148,18 @@ class ResourceBrowserGridMixin:
         height = max(1, int(size.height()))
         return max(0.18, min(4.8, width / height))
 
-    def _thumb_width_from_aspect(self, aspect: float) -> int:
-        target_height = max(72, int(self.thumb_width))
+    @staticmethod
+    def _aspect_from_dims(width: int, height: int, file_type: str = "") -> float:
+        width = int(width or 0)
+        height = int(height or 0)
+        if width > 0 and height > 0:
+            return max(0.18, min(4.8, width / height))
+        if str(file_type or "").strip().lower() == "scene":
+            return 16 / 9
+        return 1 / 1.42
+
+    def _thumb_width_from_aspect(self, aspect: float, target_height: int | None = None) -> int:
+        target_height = max(72, int(self.thumb_width if target_height is None else target_height))
         max_item_width = max(120, int(self._grid_available_width * 0.52))
         return max(48, min(max_item_width, int(round(target_height * aspect))))
 
@@ -158,102 +169,195 @@ class ResourceBrowserGridMixin:
     def _index_virtual_grid_enabled(self) -> bool:
         return bool(getattr(self, "_index_mode", False)) and getattr(self, "_resource_index_window", None) is not None
 
-    def _index_grid_thumb_size(self) -> QSize:
-        size = getattr(self, "_index_grid_thumb_size_cache", QSize())
-        if isinstance(size, QSize) and size.isValid() and size.width() > 0 and size.height() > 0:
-            return QSize(size)
-        base = max(72, int(self.thumb_width))
-        return QSize(base, int(base * 1.42))
+    def _index_layout_items_filtered(self, total: int) -> list[dict[str, object]]:
+        """Layout tuples for the index, with pending-delete items dropped.
 
-    def _entry_uses_landscape_thumb(self, entry: ResourceBrowserEntry) -> bool:
-        file_type = str(getattr(entry, "file_type", "") or "").strip().lower()
-        if file_type == "scene":
-            return True
-        return self._entry_aspect(entry) >= 1.35
+        Each surviving item keeps its ORIGINAL offset index (the position in the
+        unfiltered ORDER BY result), because ``ResourceIndexWindow._fetch_range``
+        loads entries by that offset.  We OMIT pending-delete items, never
+        renumber them.
+        """
+        query = dict(getattr(self, "_index_current_query", {}) or {})
+        if not query or getattr(self, "_index_cache_conn", None) is None:
+            return []
+        try:
+            raw_items = rb_cache.query_resource_index_layout_items(self._index_cache_conn, **query)
+        except Exception:
+            raw_items = []
+        out: list[dict[str, object]] = []
+        has_pending = hasattr(self, "_path_is_pending_delete")
+        for index, raw in enumerate(raw_items):
+            path = str(raw.get("path") or raw.get("path_key") or "")
+            if has_pending and self._path_is_pending_delete(path):
+                continue
+            out.append({
+                "index": index,
+                "key": _path_key(path),
+                "file_type": str(raw.get("file_type", "") or "").strip().lower(),
+                "width": int(raw.get("width", 0) or 0),
+                "height": int(raw.get("height", 0) or 0),
+            })
+        return out
 
-    def _index_grid_thumb_size_for_entry(self, entry: ResourceBrowserEntry) -> QSize:
-        size = self._index_grid_thumb_size()
-        if not self._entry_uses_landscape_thumb(entry):
-            return size
-        width, height = index_grid_landscape_thumb_size(size.width(), self._entry_aspect(entry))
-        return QSize(width, height)
+    def _build_index_justified_rows(self, total: int) -> list[tuple[list[tuple[int, QSize, str, str]], int]]:
+        layout_items = self._index_layout_items_filtered(int(total or 0))
+        if not layout_items:
+            return []
+        items = [
+            (
+                self._aspect_from_dims(
+                    int(raw.get("width", 0) or 0),
+                    int(raw.get("height", 0) or 0),
+                    str(raw.get("file_type", "") or ""),
+                ),
+                str(raw.get("key", "") or ""),
+                int(raw.get("index", 0) or 0),
+                str(raw.get("file_type", "") or ""),
+            )
+            for raw in layout_items
+        ]
+        return self._pack_justified_rows(items, target_height=self._index_target_row_height())
 
-    def _index_grid_metrics(self) -> tuple[int, int, int]:
-        available = max(1, int(getattr(self, "_grid_available_width", 0) or 0))
-        target_columns = max(1, int(getattr(self, "_index_grid_target_columns", 5) or 5))
-        columns, thumb_width, thumb_height = index_grid_thumb_metrics(
-            available_width=available,
-            target_columns=target_columns,
-            spacing=self._grid_spacing,
-            chrome_width=ResourceCard.chrome_width(),
-        )
-        thumb = QSize(thumb_width, thumb_height)
-        self._index_grid_thumb_size_cache = thumb
-        card_width = int(thumb.width()) + ResourceCard.chrome_width()
-        row_height = ResourceCard.card_height_for_thumb(thumb.height()) + self._grid_row_gap
-        return int(columns), int(card_width), int(row_height)
+    def _index_target_row_height(self) -> int:
+        return max(72, int(self.thumb_width))
+
+    def _index_grid_rows_range_indices(self, start: int, end: int) -> tuple[int, int]:
+        rows = list(getattr(self, "_grid_rows", []) or [])
+        indexes: list[int] = []
+        for row, _spacing in rows[max(0, start):max(0, end)]:
+            indexes.extend(int(ref) for ref, _size, _key, _ft in row)
+        if not indexes:
+            return 0, 0
+        first = min(indexes)
+        last = max(indexes) + 1
+        return first, max(0, last - first)
+
+    def _index_grid_keys_for_row(self, row_index: int) -> list[str]:
+        rows = list(getattr(self, "_grid_rows", []) or [])
+        if 0 <= int(row_index) < len(rows):
+            row, _spacing = rows[int(row_index)]
+            keys = [str(key or "") for _ref, _size, key, _ft in row if str(key or "")]
+            if keys:
+                return keys
+        columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+        return self._index_window_key_range(max(0, int(row_index)) * columns, columns)
+
+    def _index_grid_visible_keys(self) -> list[str]:
+        rows = list(getattr(self, "_grid_rows", []) or [])
+        if not rows:
+            return []
+        keys: list[str] = []
+        start = max(0, int(getattr(self, "_grid_visible_start", 0) or 0))
+        end = max(start, int(getattr(self, "_grid_visible_end", start) or start))
+        for row_index in range(start, min(len(rows), end)):
+            keys.extend(self._index_grid_keys_for_row(row_index))
+        return keys
+
+    def _index_grid_row_for_key(self, key: str) -> int | None:
+        target = _path_key(key)
+        if not target:
+            return None
+        row_index = dict(getattr(self, "_grid_row_by_key", {}) or {}).get(target)
+        if row_index is not None:
+            return int(row_index)
+        rows = list(getattr(self, "_grid_rows", []) or [])
+        for row_index, (row, _spacing) in enumerate(rows):
+            for _ref, _size, row_key, _ft in row:
+                if _path_key(row_key) == target:
+                    return row_index
+        return None
+
+    def _index_grid_scroll_value_for_key(self, key: str) -> int | None:
+        row = self._index_grid_row_for_key(key)
+        if row is None:
+            return None
+        return max(0, int(row) * max(1, int(getattr(self, "_grid_row_height", 0) or 0)))
 
     def _rebuild_index_virtual_grid(self) -> None:
-        columns, card_width, row_height = self._index_grid_metrics()
-        self._index_grid_columns = columns
-        self._index_grid_card_width = card_width
-        self._grid_row_height = row_height
+        target_height = self._index_target_row_height()
+        self._grid_row_height = ResourceCard.card_height_for_thumb(target_height) + self._grid_row_gap
         total = max(0, int(getattr(self, "_index_total_count", 0) or 0))
-        row_count = (total + columns - 1) // columns if total > 0 else 0
-        self._grid_rows = [([], self._grid_spacing)] * row_count
+        self._grid_rows = self._build_index_justified_rows(total)
+        # coarse column estimate kept only for legacy key-range fallbacks
+        card_width = max(1, target_height + ResourceCard.chrome_width())
+        self._index_grid_card_width = card_width
+        self._index_grid_columns = max(1, (max(1, int(getattr(self, "_grid_available_width", 0) or 0)) + self._grid_spacing) // (card_width + self._grid_spacing))
         self._grid_row_by_key = {}
+        for row_index, (row, _spacing) in enumerate(self._grid_rows):
+            for _ref, _size, key, _ft in row:
+                if key:
+                    self._grid_row_by_key[key] = row_index
         self._grid_top_spacer = QWidget(self.grid_host)
         self._grid_top_spacer.setFixedHeight(0)
         self._grid_bottom_spacer = QWidget(self.grid_host)
-        self._grid_bottom_spacer.setFixedHeight(row_count * row_height)
+        self._grid_bottom_spacer.setFixedHeight(len(self._grid_rows) * self._grid_row_height)
         self.grid.addWidget(self._grid_top_spacer)
         self.grid.addWidget(self._grid_bottom_spacer)
         self._render_visible_grid(force=True)
         self._schedule_index_grid_prefetch()
 
-    def _make_justified_row(
+    def _pack_justified_rows(
         self,
-        items: list[tuple[ResourceBrowserEntry, int]],
+        items: list[tuple[float, str, object, str]],
         *,
-        justify: bool,
-    ) -> tuple[list[tuple[ResourceBrowserEntry, QSize]], int]:
-        target_height = max(72, int(self.thumb_width))
-        widths = [width for _entry, width in items]
-        spacing = self._grid_spacing
-        if justify and len(widths) > 1:
-            used_width = sum(widths) + ResourceCard.chrome_width() * len(widths)
-            spacing = max(self._grid_spacing, (self._grid_available_width - used_width) // (len(widths) - 1))
-        return (
-            [
-                (entry, QSize(width, target_height))
-                for entry, width in items
-            ],
-            spacing,
-        )
+        target_height: int | None = None,
+        available_width: int | None = None,
+    ) -> list[tuple[list[tuple[object, QSize, str, str]], int]]:
+        """Pure justified-row packing shared by the in-memory and index paths.
 
-    def _build_justified_rows(self, entries: list[ResourceBrowserEntry]) -> list[tuple[list[tuple[ResourceBrowserEntry, QSize]], int]]:
-        if not entries:
+        Each item is ``(aspect, key, ref, file_type)`` where ``ref`` is the entry
+        (in-memory path) or the window index (index path).  Output rows are
+        ``([(ref, QSize, key, file_type), ...], spacing)`` with the last item of
+        every non-final row justified to both edges via expanded spacing.
+        """
+        if not items:
             return []
-        raw_rows: list[list[tuple[ResourceBrowserEntry, int]]] = []
-        row: list[tuple[ResourceBrowserEntry, int]] = []
+        target_height = max(72, int(self.thumb_width if target_height is None else target_height))
+        available = max(1, int(self._grid_available_width if available_width is None else available_width))
+
+        raw_rows: list[list[tuple[object, int, str, str]]] = []
+        row: list[tuple[object, int, str, str]] = []
         used_width = 0
-        for entry in entries:
-            width = self._thumb_width_from_aspect(self._entry_aspect(entry))
+        for aspect, key, ref, file_type in items:
+            width = self._thumb_width_from_aspect(aspect, target_height)
             card_width = width + ResourceCard.chrome_width()
             next_width = card_width if not row else used_width + self._grid_spacing + card_width
-            if row and next_width > self._grid_available_width:
+            if row and next_width > available:
                 raw_rows.append(row)
                 row = []
                 used_width = 0
-            row.append((entry, width))
+            row.append((ref, width, key, file_type))
             used_width = card_width if used_width <= 0 else used_width + self._grid_spacing + card_width
         if row:
             raw_rows.append(row)
 
-        rows: list[tuple[list[tuple[ResourceBrowserEntry, QSize]], int]] = []
-        for index, row in enumerate(raw_rows):
-            rows.append(self._make_justified_row(row, justify=index < len(raw_rows) - 1))
+        rows: list[tuple[list[tuple[object, QSize, str, str]], int]] = []
+        last_index = len(raw_rows) - 1
+        for index, raw_row in enumerate(raw_rows):
+            widths = [width for _ref, width, _key, _ft in raw_row]
+            spacing = self._grid_spacing
+            if index < last_index and len(widths) > 1:
+                used = sum(widths) + ResourceCard.chrome_width() * len(widths)
+                spacing = max(self._grid_spacing, (available - used) // (len(widths) - 1))
+            rows.append((
+                [
+                    (ref, QSize(width, target_height), key, file_type)
+                    for ref, width, key, file_type in raw_row
+                ],
+                spacing,
+            ))
         return rows
+
+    def _build_justified_rows(self, entries: list[ResourceBrowserEntry]) -> list[tuple[list[tuple[ResourceBrowserEntry, QSize]], int]]:
+        items = [
+            (self._entry_aspect(entry), _path_key(entry.path), entry, str(getattr(entry, "file_type", "") or ""))
+            for entry in entries
+        ]
+        packed = self._pack_justified_rows(items)
+        return [
+            ([(ref, size) for ref, size, _key, _ft in row], spacing)
+            for row, spacing in packed
+        ]
 
     def _on_grid_scroll_value_changed(self, *_args) -> None:
         self._grid_scroll_active = True
@@ -287,9 +391,7 @@ class ResourceBrowserGridMixin:
     def _prefetch_index_grid_window(self) -> None:
         if not self._index_virtual_grid_enabled() or getattr(self, "_grid_scroll_active", False):
             return
-        total = max(0, int(getattr(self, "_index_total_count", 0) or 0))
-        columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
-        row_count = (total + columns - 1) // columns if total > 0 else 0
+        row_count = len(list(getattr(self, "_grid_rows", []) or []))
         if row_count <= 0:
             return
         visible_start = max(0, int(getattr(self, "_grid_visible_start", 0) or 0))
@@ -298,8 +400,7 @@ class ResourceBrowserGridMixin:
         prefetch_rows = max(12, visible_rows * 3)
         start_row = max(0, visible_start - prefetch_rows)
         end_row = min(row_count, visible_end + prefetch_rows)
-        first_index = start_row * columns
-        count = max(0, min(total, end_row * columns) - first_index)
+        first_index, count = self._index_grid_rows_range_indices(start_row, end_row)
         if count <= 0:
             return
         self._index_window_prefetch(first_index, count)
@@ -319,11 +420,99 @@ class ResourceBrowserGridMixin:
             self._thumb_timer.stop()
         self._thumb_queue = deque()
         self._thumb_queued_keys = set()
-        for widget in self._grid_row_widgets:
+        for widget in list((getattr(self, "_grid_row_cache", {}) or {}).values()):
+            self.grid.removeWidget(widget)
+            self._dispose_grid_widget(widget)
+        for widget in list(getattr(self, "_grid_row_widgets", []) or []):
             self.grid.removeWidget(widget)
             self._dispose_grid_widget(widget)
         self._grid_row_widgets = []
+        self._grid_row_cache = {}
+        self._grid_row_signatures = {}
         self.cards.clear()
+
+    def _row_cards(self, row_widget: QWidget) -> list[ResourceCard]:
+        layout = row_widget.layout()
+        if layout is None:
+            return []
+        cards: list[ResourceCard] = []
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            widget = item.widget() if item is not None else None
+            if isinstance(widget, ResourceCard):
+                cards.append(widget)
+        return cards
+
+    def _recycle_visible_rows(
+        self,
+        start: int,
+        end: int,
+        *,
+        force: bool,
+        row_signature,
+        build_row,
+    ) -> list[tuple[int, ResourceCard]]:
+        """Reuse row widgets that stay visible; only build/dispose at the edges.
+
+        ``row_signature(row_index)`` returns a hashable identity for a row's
+        content (keys + selection); a cached row whose signature is unchanged is
+        kept as-is.  ``build_row(row_index)`` returns ``(row_widget, appended)``
+        where ``appended`` is the list of cards that still need a thumbnail.
+        Returns the combined appended-card list across freshly built rows.
+        """
+        cache: dict[int, QWidget] = getattr(self, "_grid_row_cache", {}) or {}
+        signatures: dict[int, object] = getattr(self, "_grid_row_signatures", {}) or {}
+        new_range = range(start, end)
+
+        # dispose rows leaving the buffer, or whose content changed
+        for row_index in list(cache.keys()):
+            keep = row_index in new_range and not force
+            if keep:
+                try:
+                    keep = signatures.get(row_index) == row_signature(row_index)
+                except Exception:
+                    keep = False
+            if not keep:
+                widget = cache.pop(row_index, None)
+                signatures.pop(row_index, None)
+                if widget is not None:
+                    self.grid.removeWidget(widget)
+                    self._dispose_grid_widget(widget)
+
+        appended_cards: list[tuple[int, ResourceCard]] = []
+        # bottom spacer is the last item; rows live between top spacer and it
+        for row_index in new_range:
+            if row_index in cache:
+                continue
+            row_widget, appended = build_row(row_index)
+            if row_widget is None:
+                continue
+            cache[row_index] = row_widget
+            try:
+                signatures[row_index] = row_signature(row_index)
+            except Exception:
+                signatures[row_index] = None
+            insert_at = max(1, self.grid.count() - 1)
+            # place in ascending row order relative to already-cached rows
+            ordered = sorted(k for k in cache if k < row_index and cache[k] is not row_widget)
+            if ordered:
+                anchor = cache[ordered[-1]]
+                pos = self.grid.indexOf(anchor)
+                if pos >= 0:
+                    insert_at = pos + 1
+            self.grid.insertWidget(insert_at, row_widget)
+            appended_cards.extend((row_index, card) for card in appended)
+
+        # rebuild flat card list and ordered widget list from the cache
+        self.cards.clear()
+        self._grid_row_widgets = []
+        for row_index in sorted(cache.keys()):
+            widget = cache[row_index]
+            self._grid_row_widgets.append(widget)
+            self.cards.extend(self._row_cards(widget))
+        self._grid_row_cache = cache
+        self._grid_row_signatures = signatures
+        return appended_cards
 
     def _render_visible_grid(self, *, force: bool = False) -> None:
         if getattr(self, "_rendering_visible_grid", False):
@@ -359,39 +548,47 @@ class ResourceBrowserGridMixin:
         if not force and start == self._grid_visible_start and end == self._grid_visible_end:
             return
 
+        def row_signature(row_index: int) -> object:
+            row, spacing = self._grid_rows[row_index]
+            return (
+                spacing,
+                tuple(
+                    (_path_key(entry.path), _path_key(entry.path) in self.selected_entry_keys)
+                    for entry, _thumb_size in row
+                ),
+            )
+
+        def build_row(row_index: int):
+            row, spacing = self._grid_rows[row_index]
+            row_widget, row_layout = self._new_grid_row(spacing=spacing, row_height=self._grid_row_height)
+            appended: list[ResourceCard] = []
+            for entry, thumb_size in row:
+                if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path):
+                    continue
+                card = ResourceCard(entry, thumb_size, self.grid_host)
+                card.clicked.connect(self._handle_card_clicked)
+                card.contextRequested.connect(self._show_card_context_menu)
+                card.drag_paths_provider = self._card_drag_paths
+                card.set_selected(_path_key(entry.path) in self.selected_entry_keys)
+                if not self._apply_cached_thumbnail(card) and allow_thumbnail_queue and thumb_start <= row_index < thumb_end:
+                    appended.append(card)
+                row_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignTop)
+            row_layout.addStretch(1)
+            return row_widget, appended
+
         self._rendering_visible_grid = True
         blocker = QSignalBlocker(bar)
         try:
             self._grid_visible_start = start
             self._grid_visible_end = end
-            self._clear_visible_grid()
             if self._grid_top_spacer is not None:
                 self._grid_top_spacer.setFixedHeight(start * self._grid_row_height)
             if self._grid_bottom_spacer is not None:
                 self._grid_bottom_spacer.setFixedHeight(max(0, (len(self._grid_rows) - end) * self._grid_row_height))
 
-            appended_cards: list[tuple[int, ResourceCard]] = []
-            insert_at = max(1, self.grid.count() - 1)
-            for index in range(start, end):
-                row, spacing = self._grid_rows[index]
-                row_widget, row_layout = self._new_grid_row(spacing=spacing, row_height=self._grid_row_height)
-                for entry, thumb_size in row:
-                    if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path):
-                        continue
-                    card = ResourceCard(entry, thumb_size, self.grid_host)
-                    card.clicked.connect(self._handle_card_clicked)
-                    card.contextRequested.connect(self._show_card_context_menu)
-                    card.drag_paths_provider = self._card_drag_paths
-                    card.set_selected(_path_key(entry.path) in self.selected_entry_keys)
-                    self.cards.append(card)
-                    if not self._apply_cached_thumbnail(card) and allow_thumbnail_queue and thumb_start <= index < thumb_end:
-                        appended_cards.append((index, card))
-                    row_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignTop)
-                row_layout.addStretch(1)
-                self.grid.insertWidget(insert_at, row_widget)
-                self._grid_row_widgets.append(row_widget)
-                insert_at += 1
-
+            appended_cards = self._recycle_visible_rows(
+                start, end, force=force, row_signature=row_signature, build_row=build_row,
+            )
             appended_cards.sort(key=lambda item: abs(item[0] - thumb_center))
             self._queue_thumbnail_cards([card for _row, card in appended_cards])
             if appended_cards and not self._thumb_timer.isActive():
@@ -405,10 +602,9 @@ class ResourceBrowserGridMixin:
     def _render_visible_index_grid(self, *, force: bool = False) -> None:
         if getattr(self, "_rendering_visible_grid", False):
             return
-        total = max(0, int(getattr(self, "_index_total_count", 0) or 0))
-        columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+        rows = list(getattr(self, "_grid_rows", []) or [])
         row_height = int(getattr(self, "_grid_row_height", 0) or 0)
-        if total <= 0 or row_height <= 0:
+        if not rows or row_height <= 0:
             self._clear_visible_grid()
             if self._grid_top_spacer is not None:
                 self._grid_top_spacer.setFixedHeight(0)
@@ -416,7 +612,7 @@ class ResourceBrowserGridMixin:
                 self._grid_bottom_spacer.setFixedHeight(0)
             return
 
-        row_count = (total + columns - 1) // columns
+        row_count = len(rows)
         bar = self.scroll.verticalScrollBar()
         scroll_y = int(bar.value())
         viewport_height = max(1, self.scroll.viewport().height())
@@ -431,56 +627,60 @@ class ResourceBrowserGridMixin:
         if not force and start == self._grid_visible_start and end == self._grid_visible_end:
             return
 
-        first_index = start * columns
-        last_index = min(total, end * columns)
+        first_index, count = self._index_grid_rows_range_indices(start, end)
         if getattr(self, "_grid_scroll_active", False):
-            indexed_entries = self._index_window_cached_indexed_entries(first_index, max(0, last_index - first_index))
+            indexed_entries = self._index_window_cached_indexed_entries(first_index, count)
         else:
-            indexed_entries = self._index_window_indexed_entries(first_index, max(0, last_index - first_index))
+            indexed_entries = self._index_window_indexed_entries(first_index, count)
         entries_by_offset = {index: entry for index, entry in indexed_entries}
-        default_thumb_size = self._index_grid_thumb_size()
+
+        def row_signature(row_index: int) -> object:
+            row, spacing = rows[row_index]
+            parts = []
+            for entry_index, _thumb_size, _key, _ft in row:
+                entry = entries_by_offset.get(int(entry_index))
+                if entry is None:
+                    parts.append(("", False))
+                else:
+                    ekey = _path_key(entry.path)
+                    parts.append((ekey, ekey in self.selected_entry_keys))
+            return (spacing, tuple(parts))
+
+        def build_row(row_index: int):
+            row, spacing = rows[row_index]
+            row_widget, row_layout = self._new_grid_row(spacing=spacing, row_height=row_height)
+            appended: list[ResourceCard] = []
+            for entry_index, thumb_size, _key, _ft in row:
+                entry = entries_by_offset.get(int(entry_index))
+                if entry is None:
+                    continue
+                if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path):
+                    continue
+                self._grid_row_by_key[_path_key(entry.path)] = row_index
+                card = ResourceCard(entry, thumb_size, self.grid_host)
+                card.clicked.connect(self._handle_card_clicked)
+                card.contextRequested.connect(self._show_card_context_menu)
+                card.drag_paths_provider = self._card_drag_paths
+                card.set_selected(_path_key(entry.path) in self.selected_entry_keys)
+                if not self._apply_cached_thumbnail(card) and allow_thumbnail_queue and thumb_start <= row_index < thumb_end:
+                    appended.append(card)
+                row_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignTop)
+            row_layout.addStretch(1)
+            return row_widget, appended
 
         self._rendering_visible_grid = True
         blocker = QSignalBlocker(bar)
         try:
             self._grid_visible_start = start
             self._grid_visible_end = end
-            self._clear_visible_grid()
-            self._grid_row_by_key = {}
             if self._grid_top_spacer is not None:
                 self._grid_top_spacer.setFixedHeight(start * row_height)
             if self._grid_bottom_spacer is not None:
                 self._grid_bottom_spacer.setFixedHeight(max(0, (row_count - end) * row_height))
 
-            appended_cards: list[tuple[int, ResourceCard]] = []
-            insert_at = max(1, self.grid.count() - 1)
-            for row_index in range(start, end):
-                row_widget, row_layout = self._new_grid_row(spacing=self._grid_spacing, row_height=row_height)
-                for column in range(columns):
-                    entry_index = row_index * columns + column
-                    if entry_index >= total:
-                        break
-                    entry = entries_by_offset.get(entry_index)
-                    if entry is None:
-                        continue
-                    if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path):
-                        continue
-                    self._grid_row_by_key[_path_key(entry.path)] = row_index
-                    thumb_size = self._index_grid_thumb_size_for_entry(entry) if entry is not None else default_thumb_size
-                    card = ResourceCard(entry, thumb_size, self.grid_host)
-                    card.clicked.connect(self._handle_card_clicked)
-                    card.contextRequested.connect(self._show_card_context_menu)
-                    card.drag_paths_provider = self._card_drag_paths
-                    card.set_selected(_path_key(entry.path) in self.selected_entry_keys)
-                    self.cards.append(card)
-                    if not self._apply_cached_thumbnail(card) and allow_thumbnail_queue and thumb_start <= row_index < thumb_end:
-                        appended_cards.append((row_index, card))
-                    row_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignTop)
-                row_layout.addStretch(1)
-                self.grid.insertWidget(insert_at, row_widget)
-                self._grid_row_widgets.append(row_widget)
-                insert_at += 1
-
+            appended_cards = self._recycle_visible_rows(
+                start, end, force=force, row_signature=row_signature, build_row=build_row,
+            )
             appended_cards.sort(key=lambda item: abs(item[0] - thumb_center))
             self._queue_thumbnail_cards([card for _row, card in appended_cards])
             if appended_cards and not self._thumb_timer.isActive():
@@ -499,13 +699,46 @@ class ResourceBrowserGridMixin:
         return self._thumbnail_cache_key_for_entry(card.entry, size)
 
     def _thumbnail_cache_key_for_entry(self, entry: ResourceBrowserEntry, size: QSize) -> str:
-        signature = self._thumbnail_file_signature(entry.path)
+        signature = self._entry_content_signature(entry)
         return f"{_path_key(entry.path)}|{signature}|{size.width()}x{size.height()}|bg:{self._preview_background_color().lower()}"
+
+    @staticmethod
+    def _entry_content_dims(entry: ResourceBrowserEntry) -> tuple[int | None, int | None]:
+        """Read (png_size, extra_size) off the entry's parsed item, no disk I/O."""
+        item = getattr(entry, "item", None)
+        if item is None:
+            return None, None
+        if isinstance(item, dict):
+            png = item.get("png_size")
+            extra = item.get("extra_size")
+        else:
+            png = getattr(item, "png_size", None)
+            extra = getattr(item, "extra_size", None)
+        png_val = int(png) if isinstance(png, (int, float)) and int(png) > 0 else None
+        extra_val = int(extra) if isinstance(extra, (int, float)) and int(extra) >= 0 else None
+        return png_val, extra_val
+
+    def _entry_content_signature(self, entry: ResourceBrowserEntry) -> str:
+        """Mtime-independent signature, preferring already-parsed entry fields.
+
+        Avoids a per-card stat during scroll: when png_size/extra_size are on the
+        entry we use them directly; otherwise we fall back to a single file_size
+        stat (still mtime-independent — far fewer invalidations than the old
+        file_size:mtime_ns key).
+        """
+        png_size, extra_size = self._entry_content_dims(entry)
+        if png_size is not None or extra_size is not None:
+            return f"c:{int(png_size or 0)}:{int(extra_size or 0)}"
+        try:
+            file_size, _mtime_ns = rb_cache.file_signature(entry.path)
+            return f"s:{int(file_size)}"
+        except Exception:
+            return "missing"
 
     def _thumbnail_file_signature(self, path: str | Path) -> str:
         try:
-            file_size, mtime_ns = rb_cache.file_signature(path)
-            return f"{int(file_size)}:{int(mtime_ns)}"
+            file_size, _mtime_ns = rb_cache.file_signature(path)
+            return f"s:{int(file_size)}"
         except Exception:
             return "missing"
 
@@ -549,8 +782,7 @@ class ResourceBrowserGridMixin:
             return GridScrollAnchor(scroll_value=scroll_y)
         row_index = min(max(0, scroll_y // row_height), max(0, len(rows) - 1))
         if self._index_virtual_grid_enabled():
-            columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
-            keys = self._index_window_key_range(row_index * columns, columns)
+            keys = self._index_grid_keys_for_row(row_index)
             key = keys[0] if keys else ""
             return GridScrollAnchor(
                 key=key,
@@ -591,11 +823,14 @@ class ResourceBrowserGridMixin:
             int(bar.maximum()),
         )
         if self._index_virtual_grid_enabled() and anchor is not None and str(getattr(anchor, "key", "") or ""):
-            index = self._index_window_index_for_key(str(anchor.key))
-            columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
-            row_height = int(getattr(self, "_grid_row_height", 0) or 0)
-            if index is not None and row_height > 0:
-                value = min(max(0, int(index // columns) * row_height + int(anchor.offset_px)), int(bar.maximum()))
+            scroll_value = self._index_grid_scroll_value_for_key(str(anchor.key))
+            if scroll_value is None:
+                index = self._index_window_index_for_key(str(anchor.key))
+                columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+                row_height = int(getattr(self, "_grid_row_height", 0) or 0)
+                scroll_value = int(index // columns) * row_height if index is not None and row_height > 0 else None
+            if scroll_value is not None:
+                value = min(max(0, int(scroll_value) + int(anchor.offset_px)), int(bar.maximum()))
         if value <= 0 and (anchor is None or int(getattr(anchor, "scroll_value", 0) or 0) <= 0):
             return
         self._restore_grid_scroll_value(value)
@@ -637,6 +872,7 @@ class ResourceBrowserGridMixin:
             return QPixmap()
         if self._preview_background_color().lower() != "#1f2029":
             return QPixmap()
+        png_size, extra_size = self._entry_content_dims(entry)
         lookup_size = QSize(size)
         try:
             persistent_thumb = rb_cache.get_thumbnail_path(
@@ -644,6 +880,8 @@ class ResourceBrowserGridMixin:
                 entry.path,
                 lookup_size.width(),
                 lookup_size.height(),
+                png_size=png_size,
+                extra_size=extra_size,
             )
         except Exception:
             persistent_thumb = ""
@@ -659,6 +897,8 @@ class ResourceBrowserGridMixin:
                         entry.path,
                         standard_size.width(),
                         standard_size.height(),
+                        png_size=png_size,
+                        extra_size=extra_size,
                     )
                     lookup_size = standard_size if persistent_thumb else lookup_size
                 except Exception:
@@ -691,12 +931,15 @@ class ResourceBrowserGridMixin:
         )
         if size != standard_size:
             return
+        png_size, extra_size = self._entry_content_dims(entry)
         try:
             thumb_path = rb_cache.new_thumbnail_path(
                 entry.path,
                 size.width(),
                 size.height(),
                 self._resource_thumbnail_dir,
+                png_size=png_size,
+                extra_size=extra_size,
             )
             if self._save_thumbnail_atomic(pix, thumb_path):
                 rb_cache.put_thumbnail_path(
@@ -705,6 +948,8 @@ class ResourceBrowserGridMixin:
                     size.width(),
                     size.height(),
                     thumb_path,
+                    png_size=png_size,
+                    extra_size=extra_size,
                 )
         except Exception:
             pass

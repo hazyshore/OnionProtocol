@@ -99,13 +99,23 @@ def _thumbnail_target_size(path: str | Path) -> tuple[QSize, tuple[int, int]]:
     return QSize(target_width, target_height), (width, height)
 
 
-def _write_thumbnail_cache(conn, path: str | Path, thumbnail_dir: str | Path | None = None) -> ThumbnailWriteStatus:
+def _write_thumbnail_cache(
+    conn,
+    path: str | Path,
+    thumbnail_dir: str | Path | None = None,
+    *,
+    png_size: int | None = None,
+    extra_size: int | None = None,
+) -> ThumbnailWriteStatus:
     file_path = Path(path)
     if not file_path.is_file():
         return "skipped"
     try:
         target, original_size = _thumbnail_target_size(file_path)
-        cached_path = rb_cache.get_thumbnail_path(conn, file_path, target.width(), target.height())
+        cached_path = rb_cache.get_thumbnail_path(
+            conn, file_path, target.width(), target.height(),
+            png_size=png_size, extra_size=extra_size,
+        )
         if cached_path:
             if not QImageReader(str(cached_path)).read().isNull():
                 return "exists"
@@ -147,10 +157,16 @@ def _write_thumbnail_cache(conn, path: str | Path, thumbnail_dir: str | Path | N
             painter.drawImage(x, y, scaled)
         finally:
             painter.end()
-        thumb_path = rb_cache.new_thumbnail_path(file_path, target.width(), target.height(), thumbnail_dir)
+        thumb_path = rb_cache.new_thumbnail_path(
+            file_path, target.width(), target.height(), thumbnail_dir,
+            png_size=png_size, extra_size=extra_size,
+        )
         if not _save_image_atomic(out, thumb_path):
             return "failed"
-        rb_cache.put_thumbnail_path(conn, file_path, target.width(), target.height(), thumb_path)
+        rb_cache.put_thumbnail_path(
+            conn, file_path, target.width(), target.height(), thumb_path,
+            png_size=png_size, extra_size=extra_size,
+        )
         rb_cache.put_file_record(
             conn,
             file_path,
@@ -219,7 +235,14 @@ def _prewarm_thumbnail_cache_background(
                 path = str(raw.get("path", "") or "") if isinstance(raw, dict) else ""
                 if not path:
                     continue
-                write_status = _write_thumbnail_cache(cache_ctx.conn, path, cache_ctx.thumbnail_dir)
+                raw_png = raw.get("png_size") if isinstance(raw, dict) else None
+                raw_extra = raw.get("extra_size") if isinstance(raw, dict) else None
+                png_size = int(raw_png) if isinstance(raw_png, (int, float)) and int(raw_png) > 0 else None
+                extra_size = int(raw_extra) if isinstance(raw_extra, (int, float)) and int(raw_extra) >= 0 else None
+                write_status = _write_thumbnail_cache(
+                    cache_ctx.conn, path, cache_ctx.thumbnail_dir,
+                    png_size=png_size, extra_size=extra_size,
+                )
                 if write_status == "generated":
                     generated += 1
                     _emit_thumbnail_status(

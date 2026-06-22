@@ -53,12 +53,24 @@ class ResourceBrowserSelectionMixin:
                 return
 
     def _scroll_to_entry(self, entry: ResourceBrowserEntry) -> None:
+        if getattr(self, "_index_mode", False):
+            scroll_for_key = getattr(self, "_index_grid_scroll_value_for_key", None)
+            if callable(scroll_for_key):
+                value = scroll_for_key(_path_key(entry.path))
+                if value is not None:
+                    self.scroll.verticalScrollBar().setValue(max(0, int(value)))
+                    self._render_visible_grid(force=True)
+                    return
         row_index = self._grid_row_by_key.get(_path_key(entry.path))
         if row_index is None and getattr(self, "_index_mode", False):
-            index = self._index_window_index_for_key(_path_key(entry.path))
-            columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
-            if index is not None:
-                row_index = int(index) // columns
+            row_for_key = getattr(self, "_index_grid_row_for_key", None)
+            if callable(row_for_key):
+                row_index = row_for_key(_path_key(entry.path))
+            if row_index is None:
+                index = self._index_window_index_for_key(_path_key(entry.path))
+                columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+                if index is not None:
+                    row_index = int(index) // columns
         if row_index is None or self._grid_row_height <= 0:
             return
         self.scroll.verticalScrollBar().setValue(max(0, row_index * self._grid_row_height))
@@ -79,6 +91,11 @@ class ResourceBrowserSelectionMixin:
 
     def _visual_order_keys(self) -> list[str]:
         if getattr(self, "_index_mode", False):
+            visible_keys = getattr(self, "_index_grid_visible_keys", None)
+            if callable(visible_keys):
+                keys = visible_keys()
+                if keys:
+                    return keys
             columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
             start = max(0, int(getattr(self, "_grid_visible_start", 0) or 0) * columns)
             count = max(0, int(getattr(self, "_grid_visible_end", 0) or 0) * columns - start)
