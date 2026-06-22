@@ -3230,13 +3230,14 @@ def _update_zipmod_author_organize_button_state(self):
         return
     if _zipmod_repository_busy(self):
         button.setEnabled(False)
+        button.setToolTip("当前 Mod 仓库任务执行中，完成后才能按作者名整理。")
         _update_zipmod_move_unused_button_state(self)
         return
     available = _global_zipmod_index_available(self)
     button.setEnabled(available)
     _update_zipmod_move_unused_button_state(self)
     if available:
-        button.setToolTip("按 manifest 作者名把 KK/KKS Mods 与 Mod 仓库中的 zipmod 整理到 ForCharactersLoading。")
+        button.setToolTip("按作者名整理mod，重复mod会移动到回收站。")
     else:
         button.setToolTip("需要先建立全局索引后才能按作者整理。")
 
@@ -3519,7 +3520,7 @@ def organize_zipmods_by_author_ui(self):
         "Mod 仓库会保留 KK / KKS 分区，分别整理到 KK/ForCharactersLoading 或 KKS/ForCharactersLoading。\n"
         "无作者名会移动到 ForCharactersLoading/Unknown。\n"
         "如果目标位置已有同名同大小文件，源文件会移入回收站。\n"
-        "AdditionalPoses、BasisAndShaders、KK_-ExclusivesAndUncensors、KK_-ExtraMaps 文件夹会跳过。\n\n"
+        "AdditionalPoses、BasisAndShaders、KK_-ExclusivesAndUncensors、KK_-ExtraMaps 与 Sideloader Modpack 系列顶层目录会跳过。\n\n"
         "继续吗？",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
