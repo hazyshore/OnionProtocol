@@ -656,7 +656,8 @@ class ResourceBrowserGridMixin:
         )
         start = window.start
         end = window.end
-        allow_thumbnail_queue = not bool(getattr(self, "_grid_scroll_active", False))
+        scroll_active = bool(getattr(self, "_grid_scroll_active", False))
+        allow_thumbnail_queue = not scroll_active
         if not force and not refresh and start == self._grid_visible_start and end == self._grid_visible_end:
             return
 
@@ -682,7 +683,11 @@ class ResourceBrowserGridMixin:
                 card.contextRequested.connect(self._show_card_context_menu)
                 card.drag_paths_provider = self._card_drag_paths
                 card.set_selected(_path_key(entry.path) in self.selected_entry_keys)
-                if not self._apply_cached_thumbnail(card) and allow_thumbnail_queue and window.thumb_start <= row_index < window.thumb_end:
+                if (
+                    not self._apply_cached_thumbnail(card, memory_only=scroll_active)
+                    and allow_thumbnail_queue
+                    and window.thumb_start <= row_index < window.thumb_end
+                ):
                     appended.append(card)
                 row_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignTop)
             row_layout.addStretch(1)
@@ -737,7 +742,8 @@ class ResourceBrowserGridMixin:
         )
         start = window.start
         end = window.end
-        allow_thumbnail_queue = not bool(getattr(self, "_grid_scroll_active", False))
+        scroll_active = bool(getattr(self, "_grid_scroll_active", False))
+        allow_thumbnail_queue = not scroll_active
         if not force and not refresh and start == self._grid_visible_start and end == self._grid_visible_end:
             return
 
@@ -780,7 +786,11 @@ class ResourceBrowserGridMixin:
                 card.contextRequested.connect(self._show_card_context_menu)
                 card.drag_paths_provider = self._card_drag_paths
                 card.set_selected(_path_key(entry.path) in self.selected_entry_keys)
-                if not self._apply_cached_thumbnail(card) and allow_thumbnail_queue and window.thumb_start <= row_index < window.thumb_end:
+                if (
+                    not self._apply_cached_thumbnail(card, memory_only=scroll_active)
+                    and allow_thumbnail_queue
+                    and window.thumb_start <= row_index < window.thumb_end
+                ):
                     appended.append(card)
                 row_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignTop)
             row_layout.addStretch(1)
@@ -1125,12 +1135,14 @@ class ResourceBrowserGridMixin:
         except Exception:
             pass
 
-    def _apply_cached_thumbnail(self, card: ResourceCard) -> bool:
+    def _apply_cached_thumbnail(self, card: ResourceCard, *, memory_only: bool = False) -> bool:
         key = self._thumbnail_cache_key(card)
         pix = self._thumb_cache.get(key)
         if isinstance(pix, QPixmap) and pix.isNull():
             self._thumb_cache.pop(key, None)
             pix = None
+        if memory_only and not isinstance(pix, QPixmap):
+            return False
         if not isinstance(pix, QPixmap):
             pix = self._load_persistent_thumbnail(card)
             if not pix.isNull():

@@ -238,7 +238,7 @@ class ResourceBrowserWindow(
         self._grid_scroll_active = False
         self._grid_scroll_idle_timer = QTimer(self)
         self._grid_scroll_idle_timer.setSingleShot(True)
-        self._grid_scroll_idle_timer.setInterval(90)
+        self._grid_scroll_idle_timer.setInterval(180)
         self._grid_scroll_idle_timer.timeout.connect(self._finish_grid_scroll_interaction)
         self._index_prefetch_timer = QTimer(self)
         self._index_prefetch_timer.setSingleShot(True)

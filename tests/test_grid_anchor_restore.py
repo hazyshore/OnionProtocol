@@ -3,6 +3,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 
 from ui.resource_browser_grid import ResourceBrowserGridMixin
@@ -56,6 +57,20 @@ class _ThumbQueueHarness(_Harness):
 
     def _queue_thumbnail_cards(self, cards):
         self.queued.extend(cards)
+
+
+class _ThumbnailCacheHarness(_Harness):
+    def __init__(self):
+        super().__init__()
+        self._thumb_cache = {}
+        self.persistent_calls = 0
+
+    def _thumbnail_cache_key(self, card):
+        return "thumb-key"
+
+    def _load_persistent_thumbnail(self, card):
+        self.persistent_calls += 1
+        return QPixmap(2, 2)
 
 
 class AnchorRestorePriorityTests(unittest.TestCase):
@@ -180,6 +195,35 @@ class ThumbnailQueueTests(unittest.TestCase):
         h._queue_visible_missing_thumbnail_cards()
 
         self.assertEqual(h.queued, [card])
+
+
+class ThumbnailCacheTests(unittest.TestCase):
+    def _card(self, h):
+        entry = ResourceBrowserEntry(
+            path="D:/cards/a.png",
+            title="a.png",
+            subtitle="KK角色卡",
+            game="kk",
+            file_type="character",
+            item={},
+        )
+        return ResourceCard(entry, 120, h.grid_host)
+
+    def test_memory_only_thumbnail_cache_does_not_read_persistent_cache(self):
+        h = _ThumbnailCacheHarness()
+
+        applied = h._apply_cached_thumbnail(self._card(h), memory_only=True)
+
+        self.assertFalse(applied)
+        self.assertEqual(h.persistent_calls, 0)
+
+    def test_normal_thumbnail_cache_can_read_persistent_cache(self):
+        h = _ThumbnailCacheHarness()
+
+        applied = h._apply_cached_thumbnail(self._card(h), memory_only=False)
+
+        self.assertTrue(applied)
+        self.assertEqual(h.persistent_calls, 1)
 
 
 class AbsoluteRowVirtualizationTests(unittest.TestCase):
