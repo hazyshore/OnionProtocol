@@ -42,9 +42,9 @@ SPECIAL_THANKS = [
 SPONSOR_URL = "https://www.ifdian.net/a/hazyshore"
 QQ_GROUP_URL = (
     "https://qm.qq.com/cgi-bin/qm/qr?"
-    "k=x-iEtyPVG9ZurhrBGRsPsY3NGagLTEEY"
+    "k=KPzBbAVoMOy1HMuLOANEadpnD1evW9J5"
     "&jump_from=webapi"
-    "&authKey=FFu7js6ied9oGk6yvocEsm68GqASzopUDFukfOOIMHmFP4BrjRGibsxr+lHxkS9R"
+    "&authKey=ptXjvx4SvmUipcx615O7gLBNPYdutoatFzDg4Aa/anyUYup7kp03os63OY8QqX1x"
 )
 
 
@@ -75,7 +75,7 @@ def _about_more_html(link_color: str | None = None) -> str:
         "内测版本 禁止外传分享<br>"
         f"Release: {APP_RELEASE_DATE}<br>"
         f"©2026 {_credit_name_html(DEVELOPER_CREDITS[0], link_color)}<br>"
-        f'<a style="{link_style}" href="{escape(QQ_GROUP_URL, quote=True)}">加入QQ群</a>'
+        f'<a style="{link_style}" target="_blank" href="{escape(QQ_GROUP_URL, quote=True)}">加入QQ群</a>'
     )
 
 
