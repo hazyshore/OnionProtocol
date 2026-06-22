@@ -3,6 +3,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QSize
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 
@@ -28,6 +29,15 @@ class _Harness(ResourceBrowserGridMixin, QWidget):
         self._grid_spacing = 12
         self.cards = []
         self.restored = []
+
+    def _handle_card_clicked(self, *_args):
+        return None
+
+    def _show_card_context_menu(self, *_args):
+        return None
+
+    def _card_drag_paths(self, entry):
+        return [entry.path]
 
     def _index_virtual_grid_enabled(self):
         return False
@@ -226,7 +236,47 @@ class ThumbnailCacheTests(unittest.TestCase):
         self.assertEqual(h.persistent_calls, 1)
 
 
+class ResourceCardReuseTests(unittest.TestCase):
+    def test_rebind_updates_entry_text_and_thumb_geometry(self):
+        h = _Harness()
+        first = ResourceBrowserEntry(
+            path="D:/cards/a.png",
+            title="a.png",
+            subtitle="KK角色卡",
+            game="kk",
+            file_type="character",
+            item={},
+        )
+        second = ResourceBrowserEntry(
+            path="D:/cards/b.png",
+            title="b.png",
+            subtitle="场景卡",
+            game="kks",
+            file_type="scene",
+            item={},
+        )
+        card = ResourceCard(first, QSize(80, 100), h.grid_host)
+
+        card.rebind(second, QSize(160, 90))
+
+        self.assertIs(card.entry, second)
+        self.assertEqual(card.title_label.text(), "b.png")
+        self.assertEqual(card.subtitle_label.text(), "场景卡")
+        self.assertEqual(card.preview.size(), QSize(160, 90))
+        self.assertEqual(card.width(), 160 + ResourceCard.chrome_width())
+
+
 class AbsoluteRowVirtualizationTests(unittest.TestCase):
+    def _entry(self, name):
+        return ResourceBrowserEntry(
+            path=f"D:/cards/{name}.png",
+            title=f"{name}.png",
+            subtitle="KK角色卡",
+            game="kk",
+            file_type="character",
+            item={},
+        )
+
     def test_recycled_rows_are_positioned_without_layout_insertion(self):
         h = _Harness()
 
@@ -250,6 +300,67 @@ class AbsoluteRowVirtualizationTests(unittest.TestCase):
         self.assertEqual(sorted(h._grid_row_cache.keys()), [3, 4])
         self.assertEqual(h._grid_row_cache[3].geometry().y(), 300)
         self.assertEqual(h._grid_row_cache[4].geometry().y(), 400)
+
+    def test_rows_and_cards_leaving_window_are_reused(self):
+        h = _Harness()
+
+        def row_signature(row_index):
+            return row_index
+
+        def build_row(row_index):
+            row, layout = h._new_grid_row(row_height=100)
+            card = h._acquire_resource_card(self._entry(f"card-{row_index}"), QSize(80, 100))
+            layout.addWidget(card)
+            return row, []
+
+        h._recycle_visible_rows(
+            0,
+            1,
+            force=False,
+            row_height=100,
+            row_signature=row_signature,
+            build_row=build_row,
+        )
+        first_row = h._grid_row_cache[0]
+        first_card = h._row_cards(first_row)[0]
+
+        h._recycle_visible_rows(
+            1,
+            2,
+            force=False,
+            row_height=100,
+            row_signature=row_signature,
+            build_row=build_row,
+        )
+
+        self.assertIs(h._grid_row_cache[1], first_row)
+        self.assertIs(h._row_cards(h._grid_row_cache[1])[0], first_card)
+        self.assertEqual(first_card.entry.title, "card-1.png")
+
+    def test_clear_visible_grid_disposes_cached_absolute_rows(self):
+        h = _Harness()
+
+        def row_signature(row_index):
+            return row_index
+
+        def build_row(row_index):
+            row, _layout = h._new_grid_row(row_height=100)
+            return row, []
+
+        h._recycle_visible_rows(
+            0,
+            1,
+            force=False,
+            row_height=100,
+            row_signature=row_signature,
+            build_row=build_row,
+        )
+        row = h._grid_row_cache[0]
+
+        h._clear_visible_grid()
+
+        self.assertIsNone(row.parent())
+        self.assertEqual(h._grid_row_cache, {})
 
 
 if __name__ == "__main__":

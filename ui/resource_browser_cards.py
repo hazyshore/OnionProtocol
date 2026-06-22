@@ -396,11 +396,39 @@ class ResourceCard(QFrame):
         sub.setWordWrap(False)
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sub.setToolTip(subtitle)
+        self.subtitle_label = sub
         layout.addWidget(sub)
 
+        self._apply_thumb_geometry(thumb_size)
+
+    def _apply_thumb_geometry(self, thumb_size: QSize) -> None:
+        thumb_size = QSize(max(1, int(thumb_size.width())), max(1, int(thumb_size.height())))
+        self.preview.setFixedSize(thumb_size)
+        self.title_label.setFixedWidth(thumb_size.width())
+        self.size_label.setFixedWidth(thumb_size.width())
+        self.subtitle_label.setFixedWidth(thumb_size.width())
         card_width = thumb_size.width() + self._MARGIN_LEFT + self._MARGIN_RIGHT
         card_height = self.card_height_for_thumb(thumb_size.height())
         self.setFixedSize(card_width, card_height)
+
+    def rebind(self, entry: ResourceBrowserEntry, thumb_width: int | QSize) -> None:
+        self.entry = entry
+        self._drag_start_pos = None
+        self._deferred_click_modifiers = None
+        self._drag_started = False
+        if isinstance(thumb_width, QSize):
+            thumb_size = thumb_width
+        else:
+            thumb_size = _resource_thumb_size(entry, thumb_width)
+        self._apply_thumb_geometry(thumb_size)
+        self.preview.setText("读取中...")
+        self.title_label.setText(entry.title)
+        self.title_label.setToolTip(entry.title)
+        self.size_label.setText(entry.image_size or " ")
+        subtitle = self._subtitle_text(entry)
+        self.subtitle_label.setText(subtitle)
+        self.subtitle_label.setToolTip(subtitle)
+        self.set_selected(False)
 
     def _subtitle_text(self, entry: ResourceBrowserEntry) -> str:
         base = str(entry.subtitle or "").strip()
@@ -533,20 +561,31 @@ class ResourcePlaceholderCard(QFrame):
         preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview.setFixedSize(thumb_size)
         preview.setText("加载中...")
+        self.preview = preview
         layout.addWidget(preview)
 
         title = ResourceTitleLabel("")
         title.setObjectName("ResourceBrowserCardTitle")
         title.setFixedWidth(thumb_size.width())
         title.setFixedHeight(ResourceCard._TITLE_HEIGHT)
+        self.title_label = title
         layout.addWidget(title)
 
         sub = QLabel("")
         sub.setObjectName("ResourceBrowserCardSub")
         sub.setFixedWidth(thumb_size.width())
         sub.setFixedHeight(ResourceCard._SUBTITLE_HEIGHT)
+        self.subtitle_label = sub
         layout.addWidget(sub)
 
+        self.rebind(thumb_size)
+
+    def rebind(self, thumb_size: QSize) -> None:
+        thumb_size = QSize(max(1, int(thumb_size.width())), max(1, int(thumb_size.height())))
+        self.preview.setFixedSize(thumb_size)
+        self.preview.setText("加载中...")
+        self.title_label.setFixedWidth(thumb_size.width())
+        self.subtitle_label.setFixedWidth(thumb_size.width())
         self.setFixedSize(
             thumb_size.width() + ResourceCard.chrome_width(),
             ResourceCard.card_height_for_thumb(thumb_size.height()),

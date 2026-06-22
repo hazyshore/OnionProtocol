@@ -23,6 +23,7 @@ from ui.resource_browser_actions import ResourceBrowserActionsMixin
 from ui.resource_browser_detail import ResourceBrowserDetailMixin
 from ui.resource_browser_file_ops import ResourceBrowserFileOpsMixin
 from ui.resource_browser_grid import ResourceBrowserGridMixin
+from ui.resource_browser_grid_metrics import GridMetricRecorder
 from ui.resource_browser_index import ResourceBrowserIndexMixin
 from ui.resource_browser_layout import ResourceBrowserLayoutMixin
 from ui.resource_browser_loading import _ResourceBrowserInitialLoadWorker
@@ -42,6 +43,7 @@ from ui.resource_browser_sort import ResourceBrowserSortMixin
 from ui.resource_browser_style import ResourceBrowserStyleMixin
 from ui.resource_browser_tags import ResourceBrowserTagMixin
 from ui.resource_browser_widgets import ResourceCard
+from ui.resource_browser_scroll_coordinator import GridScrollCoordinator
 
 
 class ResourceBrowserWindow(
@@ -205,8 +207,9 @@ class ResourceBrowserWindow(
         self._grid_rows: list[tuple[list[tuple[ResourceBrowserEntry, QSize]], int]] = []
         self._grid_row_widgets: list[QWidget] = []
         self._grid_row_by_key: dict[str, int] = {}
-        self._grid_top_spacer: QWidget | None = None
-        self._grid_bottom_spacer: QWidget | None = None
+        self._grid_row_pool: list[QWidget] = []
+        self._grid_card_pool: list[ResourceCard] = []
+        self._grid_placeholder_pool: list[QWidget] = []
         self._grid_row_height = 0
         self._grid_visible_start = -1
         self._grid_visible_end = -1
@@ -225,9 +228,11 @@ class ResourceBrowserWindow(
         self._resource_index_window = None
         self._index_window_cache_limit = 900
         self._rendering_visible_grid = False
+        self._grid_metrics = GridMetricRecorder()
         self._grid_scroll_generation = 0
         self._grid_last_scroll_value = 0
         self._grid_scroll_direction = 0
+        self._grid_scroll_coordinator = GridScrollCoordinator()
         self._rebuild_timer = QTimer(self)
         self._rebuild_timer.setSingleShot(True)
         self._rebuild_timer.timeout.connect(self._rebuild_grid)
