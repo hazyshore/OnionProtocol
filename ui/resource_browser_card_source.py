@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_grid_layout import CardLayoutItem
+from ui.resource_browser_image_utils import _entry_image_size, _path_key
+from ui.resource_browser_index_window import ResourceIndexWindow
+from ui.resource_browser_models import ResourceBrowserEntry
+
+
+PendingFilter = Callable[[str], bool]
+
+
+@dataclass
+class MemoryCardSource:
+    entries: list[ResourceBrowserEntry]
+    pending_filter: PendingFilter | None = None
+
+    def count(self) -> int:
+        return len(self.entries)
+
+    def layout_items(self) -> list[CardLayoutItem]:
+        items: list[CardLayoutItem] = []
+        pending = self.pending_filter
+        for index, entry in enumerate(list(self.entries or [])):
+            if pending is not None and pending(entry.path):
+                continue
+            size = _entry_image_size(entry)
+            key = _path_key(entry.path)
+            items.append(
+                CardLayoutItem(
+                    index=index,
+                    key=key,
+                    file_type=str(getattr(entry, "file_type", "") or "").strip().lower(),
+                    width=int(size.width()),
+                    height=int(size.height()),
+                    ref=entry,
+                )
+            )
+        return items
+
+    def indexed_entries(self, start: int, count: int, *, cached: bool = False) -> list[tuple[int, ResourceBrowserEntry]]:
+        del cached
+        start = max(0, int(start))
+        end = min(len(self.entries), start + max(0, int(count)))
+        pending = self.pending_filter
+        out: list[tuple[int, ResourceBrowserEntry]] = []
+        for index in range(start, end):
+            entry = self.entries[index]
+            if pending is None or not pending(entry.path):
+                out.append((index, entry))
+        return out
+
+    def entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
+        target = _path_key(key)
+        if not target:
+            return None
+        pending = self.pending_filter
+        for entry in self.entries:
+            if _path_key(entry.path) == target and (pending is None or not pending(entry.path)):
+                return entry
+        return None
+
+
+@dataclass
+class IndexCardSource:
+    conn: Any
+    query: dict[str, object]
+    window: ResourceIndexWindow
+    pending_filter: PendingFilter | None = None
+
+    def count(self) -> int:
+        return max(0, int(getattr(self.window, "total_count", 0) or 0))
+
+    def layout_items(self) -> list[CardLayoutItem]:
+        if not self.query or self.conn is None:
+            return []
+        try:
+            raw_items = rb_cache.query_resource_index_layout_items(self.conn, **self.query)
+        except Exception:
+            raw_items = []
+        pending = self.pending_filter
+        out: list[CardLayoutItem] = []
+        for index, raw in enumerate(list(raw_items or [])):
+            path = str(raw.get("path") or raw.get("path_key") or "") if isinstance(raw, dict) else ""
+            key = _path_key(path)
+            if pending is not None and pending(path or key):
+                continue
+            out.append(
+                CardLayoutItem(
+                    index=index,
+                    key=key,
+                    file_type=str(raw.get("file_type", "") or "").strip().lower() if isinstance(raw, dict) else "",
+                    width=int(raw.get("width", 0) or 0) if isinstance(raw, dict) else 0,
+                    height=int(raw.get("height", 0) or 0) if isinstance(raw, dict) else 0,
+                    ref=index,
+                )
+            )
+        return out
+
+    def indexed_entries(self, start: int, count: int, *, cached: bool = False) -> list[tuple[int, ResourceBrowserEntry]]:
+        entries = (
+            self.window.cached_indexed_range(start, count)
+            if cached
+            else self.window.get_indexed_range(start, count)
+        )
+        pending = self.pending_filter
+        if pending is not None:
+            entries = [(index, entry) for index, entry in entries if not pending(entry.path)]
+        return entries
+
+    def prefetch(self, start: int, count: int) -> None:
+        self.window.prefetch_range(start, count)
+
+    def key_range(self, start: int, count: int) -> list[str]:
+        keys = self.window.key_range(start, count)
+        pending = self.pending_filter
+        if pending is not None:
+            keys = [key for key in keys if not pending(key)]
+        return keys
+
+    def keys(self) -> list[str]:
+        keys = self.window.keys()
+        pending = self.pending_filter
+        if pending is not None:
+            keys = [key for key in keys if not pending(key)]
+        return keys
+
+    def entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
+        if self.pending_filter is not None and self.pending_filter(key):
+            return None
+        return self.window.get_entry_by_key(key)

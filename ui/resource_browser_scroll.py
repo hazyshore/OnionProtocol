@@ -9,6 +9,7 @@ class ResourceFloatingScrollArea(QScrollArea):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._syncing_floating_scrollbar = False
         self._floating_scrollbar = RoundedOverlayScrollBar(Qt.Orientation.Vertical, self)
         self._floating_scrollbar.setObjectName("ResourceBrowserFloatingScrollBar")
         self._floating_scrollbar.setRange(0, 0)
@@ -22,23 +23,36 @@ class ResourceFloatingScrollArea(QScrollArea):
         self._scrollbar_fade.finished.connect(self._finish_scrollbar_fade)
         self.verticalScrollBar().valueChanged.connect(self._sync_floating_scrollbar_value)
         self.verticalScrollBar().rangeChanged.connect(self._sync_floating_scrollbar_range)
-        self._floating_scrollbar.valueChanged.connect(self.verticalScrollBar().setValue)
+        self._floating_scrollbar.valueChanged.connect(self._set_source_scrollbar_value)
 
     def _sync_floating_scrollbar_value(self, value: int) -> None:
         if self._floating_scrollbar.value() != value:
-            self._floating_scrollbar.setValue(value)
+            self._syncing_floating_scrollbar = True
+            try:
+                self._floating_scrollbar.setValue(value)
+            finally:
+                self._syncing_floating_scrollbar = False
 
     def _sync_floating_scrollbar_range(self, minimum: int, maximum: int) -> None:
         source = self.verticalScrollBar()
-        self._floating_scrollbar.setRange(minimum, maximum)
-        self._floating_scrollbar.setPageStep(source.pageStep())
-        self._floating_scrollbar.setSingleStep(source.singleStep())
-        self._sync_floating_scrollbar_value(source.value())
+        self._syncing_floating_scrollbar = True
+        try:
+            self._floating_scrollbar.setRange(minimum, maximum)
+            self._floating_scrollbar.setPageStep(source.pageStep())
+            self._floating_scrollbar.setSingleStep(source.singleStep())
+            self._floating_scrollbar.setValue(source.value())
+        finally:
+            self._syncing_floating_scrollbar = False
         if maximum <= minimum:
             self._scrollbar_effect.setOpacity(0.0)
             self._floating_scrollbar.hide()
         elif self.underMouse():
             self._fade_scrollbar_to(1.0)
+
+    def _set_source_scrollbar_value(self, value: int) -> None:
+        if self._syncing_floating_scrollbar:
+            return
+        self.verticalScrollBar().setValue(int(value))
 
     def _fade_scrollbar_to(self, opacity: float) -> None:
         if self.verticalScrollBar().maximum() <= self.verticalScrollBar().minimum():

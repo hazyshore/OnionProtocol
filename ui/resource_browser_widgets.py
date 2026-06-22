@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ui.resource_browser_cards import (
     ResourceCard,
+    ResourcePlaceholderCard,
     ResourcePreviewLabel,
     ResourceStackPreviewLabel,
     ResourceTitleLabel,
@@ -23,6 +24,7 @@ from ui.resource_browser_widget_helpers import (
 
 __all__ = [
     "ResourceCard",
+    "ResourcePlaceholderCard",
     "ResourceColorPalette",
     "ResourceFloatingScrollArea",
     "ResourceFlowLayout",

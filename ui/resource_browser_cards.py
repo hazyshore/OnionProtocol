@@ -510,3 +510,44 @@ class ResourceCard(QFrame):
         self.style().polish(self)
         self.preview.style().unpolish(self.preview)
         self.preview.style().polish(self.preview)
+
+
+class ResourcePlaceholderCard(QFrame):
+    def __init__(self, thumb_size: QSize, parent=None):
+        super().__init__(parent)
+        thumb_size = QSize(max(1, int(thumb_size.width())), max(1, int(thumb_size.height())))
+        self.setObjectName("ResourceBrowserCard")
+        self.setProperty("placeholder", True)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(
+            ResourceCard._MARGIN_LEFT,
+            ResourceCard._MARGIN_TOP,
+            ResourceCard._MARGIN_RIGHT,
+            ResourceCard._MARGIN_BOTTOM,
+        )
+        layout.setSpacing(ResourceCard._SPACING)
+
+        preview = ResourcePreviewLabel()
+        preview.setObjectName("ResourceBrowserThumb")
+        preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        preview.setFixedSize(thumb_size)
+        preview.setText("加载中...")
+        layout.addWidget(preview)
+
+        title = ResourceTitleLabel("")
+        title.setObjectName("ResourceBrowserCardTitle")
+        title.setFixedWidth(thumb_size.width())
+        title.setFixedHeight(ResourceCard._TITLE_HEIGHT)
+        layout.addWidget(title)
+
+        sub = QLabel("")
+        sub.setObjectName("ResourceBrowserCardSub")
+        sub.setFixedWidth(thumb_size.width())
+        sub.setFixedHeight(ResourceCard._SUBTITLE_HEIGHT)
+        layout.addWidget(sub)
+
+        self.setFixedSize(
+            thumb_size.width() + ResourceCard.chrome_width(),
+            ResourceCard.card_height_for_thumb(thumb_size.height()),
+        )

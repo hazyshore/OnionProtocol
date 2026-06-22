@@ -6,7 +6,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 
 from ui.resource_browser_grid import ResourceBrowserGridMixin
+from ui.resource_browser_models import ResourceBrowserEntry
 from ui.resource_browser_virtual_grid import GridScrollAnchor
+from ui.resource_browser_widgets import ResourceCard
 
 _app = QApplication.instance() or QApplication([])
 
@@ -18,8 +20,12 @@ class _Harness(ResourceBrowserGridMixin, QWidget):
         self.grid_host = QWidget()
         self.scroll.setWidget(self.grid_host)
         self.grid = QVBoxLayout(self.grid_host)
+        self.grid.setContentsMargins(0, 0, 0, 0)
         self._grid_row_height = 200
         self._grid_row_by_key = {}
+        self._grid_available_width = 600
+        self._grid_spacing = 12
+        self.cards = []
         self.restored = []
 
     def _index_virtual_grid_enabled(self):
@@ -27,6 +33,29 @@ class _Harness(ResourceBrowserGridMixin, QWidget):
 
     def _restore_grid_scroll_value(self, value):
         self.restored.append(int(value))
+
+
+class _FinishHarness(_Harness):
+    def __init__(self):
+        super().__init__()
+        self.render_calls = []
+        self.prefetch_calls = 0
+
+    def _render_visible_grid(self, *, force=False, refresh=False):
+        self.render_calls.append((bool(force), bool(refresh)))
+
+    def _schedule_index_grid_prefetch(self):
+        self.prefetch_calls += 1
+
+
+class _ThumbQueueHarness(_Harness):
+    def __init__(self):
+        super().__init__()
+        self.queued = []
+        self._thumb_queue = []
+
+    def _queue_thumbnail_cards(self, cards):
+        self.queued.extend(cards)
 
 
 class AnchorRestorePriorityTests(unittest.TestCase):
@@ -74,6 +103,14 @@ class ScrollStabilizeTests(unittest.TestCase):
         self.h = _Harness()
         self.h.scroll.verticalScrollBar().setRange(0, 5000)
 
+    def test_scroll_event_tracks_direction(self):
+        self.h._grid_rows = []
+
+        self.h._on_grid_scroll_value_changed(1200)
+        self.h._on_grid_scroll_value_changed(900)
+
+        self.assertEqual(self.h._grid_scroll_direction, -1)
+
     def test_stale_stabilize_does_not_pull_back_after_new_scroll(self):
         self.h._grid_scroll_generation = 2
         self.h.scroll.verticalScrollBar().setValue(1080)
@@ -86,17 +123,89 @@ class ScrollStabilizeTests(unittest.TestCase):
         self.h._grid_scroll_generation = 3
         self.h.scroll.verticalScrollBar().setValue(960)
 
-        self.h._stabilize_grid_scroll_value(1000, generation=3)
+        self.h._stabilize_grid_scroll_value(1000, generation=3, direction=1)
 
         self.assertEqual(self.h.restored, [1000])
+
+    def test_upward_scroll_does_not_apply_layout_clamp_repair(self):
+        self.h._grid_scroll_generation = 3
+        self.h.scroll.verticalScrollBar().setValue(960)
+
+        self.h._stabilize_grid_scroll_value(1000, generation=3, direction=-1)
+
+        self.assertEqual(self.h.restored, [])
 
     def test_current_generation_does_not_pull_later_value_back(self):
         self.h._grid_scroll_generation = 4
         self.h.scroll.verticalScrollBar().setValue(1080)
 
-        self.h._stabilize_grid_scroll_value(1000, generation=4)
+        self.h._stabilize_grid_scroll_value(1000, generation=4, direction=1)
 
         self.assertEqual(self.h.restored, [])
+
+    def test_layout_preserve_restores_current_render_value(self):
+        self.h.scroll.verticalScrollBar().setRange(0, 5000)
+        self.h.scroll.verticalScrollBar().setValue(900)
+
+        self.h._preserve_grid_scroll_value_after_layout(self.h.scroll.verticalScrollBar(), 1200)
+
+        self.assertEqual(self.h.scroll.verticalScrollBar().value(), 1200)
+        self.assertEqual(self.h._grid_last_scroll_value, 1200)
+
+
+class ScrollFinishTests(unittest.TestCase):
+    def test_scroll_finish_refreshes_without_forcing_full_rebuild(self):
+        h = _FinishHarness()
+
+        h._finish_grid_scroll_interaction()
+
+        self.assertEqual(h.render_calls, [(False, True)])
+        self.assertEqual(h.prefetch_calls, 1)
+
+
+class ThumbnailQueueTests(unittest.TestCase):
+    def test_visible_reading_cards_are_requeued_after_scroll_idle(self):
+        h = _ThumbQueueHarness()
+        entry = ResourceBrowserEntry(
+            path="D:/cards/a.png",
+            title="a.png",
+            subtitle="KK角色卡",
+            game="kk",
+            file_type="character",
+            item={},
+        )
+        card = ResourceCard(entry, 120, h.grid_host)
+        h.cards = [card]
+
+        h._queue_visible_missing_thumbnail_cards()
+
+        self.assertEqual(h.queued, [card])
+
+
+class AbsoluteRowVirtualizationTests(unittest.TestCase):
+    def test_recycled_rows_are_positioned_without_layout_insertion(self):
+        h = _Harness()
+
+        def row_signature(row_index):
+            return row_index
+
+        def build_row(row_index):
+            row, _layout = h._new_grid_row(row_height=100)
+            return row, []
+
+        h._recycle_visible_rows(
+            3,
+            5,
+            force=False,
+            row_height=100,
+            row_signature=row_signature,
+            build_row=build_row,
+        )
+
+        self.assertEqual(h.grid.count(), 0)
+        self.assertEqual(sorted(h._grid_row_cache.keys()), [3, 4])
+        self.assertEqual(h._grid_row_cache[3].geometry().y(), 300)
+        self.assertEqual(h._grid_row_cache[4].geometry().y(), 400)
 
 
 if __name__ == "__main__":

@@ -226,6 +226,8 @@ class ResourceBrowserWindow(
         self._index_window_cache_limit = 900
         self._rendering_visible_grid = False
         self._grid_scroll_generation = 0
+        self._grid_last_scroll_value = 0
+        self._grid_scroll_direction = 0
         self._rebuild_timer = QTimer(self)
         self._rebuild_timer.setSingleShot(True)
         self._rebuild_timer.timeout.connect(self._rebuild_grid)
