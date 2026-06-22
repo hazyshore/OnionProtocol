@@ -5,6 +5,8 @@ import os
 import shutil
 import sqlite3
 import time
+import ctypes
+import ctypes.wintypes
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, Optional
@@ -166,6 +168,7 @@ class ZipmodGlobalIndexBuildResult:
 class ZipmodAuthorOrganizeResult:
     scanned: int = 0
     moved: int = 0
+    recycled_duplicates: int = 0
     skipped_existing: int = 0
     skipped_excluded: int = 0
     skipped_missing: int = 0
@@ -276,6 +279,19 @@ class ZipmodCacheClearResult:
     @property
     def total_count(self) -> int:
         return int(self.manifest_cache_count) + int(self.global_index_count) + int(self.global_source_count)
+
+
+class _SHFILEOPSTRUCTW(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", ctypes.wintypes.HWND),
+        ("wFunc", ctypes.wintypes.UINT),
+        ("pFrom", ctypes.wintypes.LPCWSTR),
+        ("pTo", ctypes.wintypes.LPCWSTR),
+        ("fFlags", ctypes.wintypes.USHORT),
+        ("fAnyOperationsAborted", ctypes.wintypes.BOOL),
+        ("hNameMappings", ctypes.c_void_p),
+        ("lpszProgressTitle", ctypes.wintypes.LPCWSTR),
+    ]
 
 
 def _fallback_cache_root() -> Path:
@@ -1575,6 +1591,10 @@ AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = {
     "basisandshaders",
     "kk_-exclusivesanduncensors",
     "kk_-extramaps",
+    "sideloader modpack",
+    "sideloader modpack - animations",
+    "sideloader modpack - kk_materialeditor",
+    "sideloader modpack - maps",
 }
 _WINDOWS_RESERVED_NAMES = {
     "con",
@@ -1611,6 +1631,70 @@ def _unique_move_destination(path: Path) -> Path:
         if not candidate.exists():
             return candidate
     raise FileExistsError(f"无法生成不重名的目标文件名：{path}")
+
+
+def _path_file_size(path: Path) -> int:
+    try:
+        return int(Path(path).stat().st_size)
+    except Exception:
+        return -1
+
+
+def _same_name_same_size_file(left: Path, right: Path) -> bool:
+    try:
+        return (
+            left.is_file()
+            and right.is_file()
+            and left.name.lower() == right.name.lower()
+            and _path_file_size(left) == _path_file_size(right)
+        )
+    except Exception:
+        return False
+
+
+def _move_file_to_recycle_bin(path: str | Path) -> bool:
+    if os.name != "nt":
+        return False
+    target = Path(path)
+    if not target.exists():
+        return True
+    op = _SHFILEOPSTRUCTW()
+    op.hwnd = 0
+    op.wFunc = 3  # FO_DELETE
+    op.pFrom = str(target) + "\0\0"
+    op.pTo = None
+    op.fFlags = 0x0040 | 0x0010 | 0x0400  # FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI
+    op.fAnyOperationsAborted = False
+    op.hNameMappings = None
+    op.lpszProgressTitle = None
+    result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    return result == 0 and not bool(op.fAnyOperationsAborted)
+
+
+def _recycle_duplicate_file(path: Path) -> None:
+    target = Path(path)
+    if not target.exists():
+        return
+    if not _move_file_to_recycle_bin(target):
+        raise OSError("无法移入回收站")
+    if target.exists():
+        raise OSError("系统报告已移入回收站，但文件仍存在")
+
+
+def _remove_global_index_path(conn, source_key: str, path: Path, root: Path) -> int:
+    path_text = str(path)
+    deleted = int(
+        conn.execute(
+            "DELETE FROM zipmod_global_index WHERE source_key=? AND path=?",
+            (source_key, path_text),
+        ).rowcount
+        or 0
+    )
+    conn.execute(
+        "DELETE FROM zipmod_cache WHERE root=? AND path=?",
+        (_path_key(root), _path_key(path)),
+    )
+    return deleted
 
 
 def _relative_path_text(path: Path, root: Path) -> str:
@@ -1846,6 +1930,7 @@ def organize_zipmods_by_author_from_global_index(
         destination_roots: set[str] = set()
         index_updates: list[tuple] = []
         updated_source_keys: set[str] = set()
+        deleted_source_keys: set[str] = set()
         updated_at = time.time()
         progress = _make_progress_emitter(progress_callback)
         for index, row in enumerate(rows, 1):
@@ -1882,6 +1967,19 @@ def organize_zipmods_by_author_from_global_index(
                 destination_roots.add(str(destination_root))
                 continue
 
+            if destination.exists() and _same_name_same_size_file(source_path, destination):
+                try:
+                    _recycle_duplicate_file(source_path)
+                    removed_rows = _remove_global_index_path(conn, source_key, source_path, root)
+                    if indexed_row or removed_rows:
+                        deleted_source_keys.add(source_key)
+                    result.recycled_duplicates += 1
+                    destination_roots.add(str(destination_root))
+                    continue
+                except Exception as exc:
+                    result.errors.append(f"回收重复文件失败：{source_path} | {exc}")
+                    continue
+
             try:
                 destination_dir.mkdir(parents=True, exist_ok=True)
                 destination = _unique_move_destination(destination)
@@ -1896,6 +1994,8 @@ def organize_zipmods_by_author_from_global_index(
             except Exception as exc:
                 result.errors.append(f"{source_path} -> {destination} | {exc}")
         _apply_global_index_path_updates(conn, index_updates, updated_source_keys, updated_at)
+        for source_key in sorted(deleted_source_keys):
+            _refresh_global_source_valid_count(conn, source_key, updated_at)
         conn.commit()
         result.destination_roots = sorted(destination_roots)
         return result

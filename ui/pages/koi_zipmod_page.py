@@ -3518,6 +3518,7 @@ def organize_zipmods_by_author_ui(self):
         "目标：各自 Mods 目录下的 ForCharactersLoading/作者名 文件夹。\n"
         "Mod 仓库会保留 KK / KKS 分区，分别整理到 KK/ForCharactersLoading 或 KKS/ForCharactersLoading。\n"
         "无作者名会移动到 ForCharactersLoading/Unknown。\n"
+        "如果目标位置已有同名同大小文件，源文件会移入回收站。\n"
         "AdditionalPoses、BasisAndShaders、KK_-ExclusivesAndUncensors、KK_-ExtraMaps 文件夹会跳过。\n\n"
         "继续吗？",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -4091,6 +4092,7 @@ def render_zipmod_author_organize_result(self, result):
         "=" * 48,
         f"索引文件：{getattr(result, 'scanned', 0)}",
         f"已移动：{getattr(result, 'moved', 0)}",
+        f"同名同大小已移入回收站：{getattr(result, 'recycled_duplicates', 0)}",
         f"已在目标位置：{getattr(result, 'skipped_existing', 0)}",
         f"跳过指定文件夹：{getattr(result, 'skipped_excluded', 0)}",
         f"路径失效或文件不存在：{getattr(result, 'skipped_missing', 0)}",
@@ -4129,6 +4131,7 @@ def render_zipmod_author_organize_result(self, result):
     if hasattr(self, "log"):
         self.log(
             f"[Mod 仓库] 按作者整理完成：移动 {getattr(result, 'moved', 0)}，"
+            f"回收重复 {getattr(result, 'recycled_duplicates', 0)}，"
             f"跳过 {getattr(result, 'skipped_total', 0)}，异常 {len(errors)}。"
         )
 
