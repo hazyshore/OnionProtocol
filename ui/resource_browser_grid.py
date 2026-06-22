@@ -55,16 +55,32 @@ class ResourceBrowserGridMixin:
             pass
 
     def _set_grid_updates_enabled(self, enabled: bool) -> None:
+        # Nesting-safe: disabling increments a depth counter; updates are only
+        # re-enabled when the outermost scope ends. This lets an outer caller
+        # (e.g. rebuild + scroll restore) keep painting suppressed across an
+        # inner _rebuild_grid that re-enables on its own.
+        depth = int(getattr(self, "_grid_updates_disabled_depth", 0) or 0)
+        if not enabled:
+            self._grid_updates_disabled_depth = depth + 1
+            if depth > 0:
+                return
+            apply_enabled = False
+        else:
+            depth = max(0, depth - 1)
+            self._grid_updates_disabled_depth = depth
+            if depth > 0:
+                return
+            apply_enabled = True
         for widget in (getattr(self, "scroll", None), getattr(self, "grid_host", None)):
             if widget is None:
                 continue
             try:
-                widget.setUpdatesEnabled(enabled)
+                widget.setUpdatesEnabled(apply_enabled)
             except RuntimeError:
                 pass
         try:
             viewport = self.scroll.viewport()
-            viewport.setUpdatesEnabled(enabled)
+            viewport.setUpdatesEnabled(apply_enabled)
         except RuntimeError:
             pass
 
@@ -96,6 +112,10 @@ class ResourceBrowserGridMixin:
         self._index_grid_columns = 1
         self._index_grid_card_width = 0
         self._index_grid_thumb_size_cache = QSize()
+        try:
+            self.grid_host.setMinimumHeight(0)
+        except RuntimeError:
+            pass
         while self.grid.count():
             item = self.grid.takeAt(0)
             widget = item.widget()
@@ -131,6 +151,7 @@ class ResourceBrowserGridMixin:
             self._grid_top_spacer.setFixedHeight(0)
             self._grid_bottom_spacer = QWidget(self.grid_host)
             self._grid_bottom_spacer.setFixedHeight(len(self._grid_rows) * self._grid_row_height)
+            self._set_grid_virtual_height(len(self._grid_rows), self._grid_row_height)
             self.grid.addWidget(self._grid_top_spacer)
             self.grid.addWidget(self._grid_bottom_spacer)
             self._render_visible_grid(force=True)
@@ -291,6 +312,7 @@ class ResourceBrowserGridMixin:
         self._grid_top_spacer.setFixedHeight(0)
         self._grid_bottom_spacer = QWidget(self.grid_host)
         self._grid_bottom_spacer.setFixedHeight(len(self._grid_rows) * self._grid_row_height)
+        self._set_grid_virtual_height(len(self._grid_rows), self._grid_row_height)
         self.grid.addWidget(self._grid_top_spacer)
         self.grid.addWidget(self._grid_bottom_spacer)
         self._render_visible_grid(force=True)
@@ -360,6 +382,7 @@ class ResourceBrowserGridMixin:
         ]
 
     def _on_grid_scroll_value_changed(self, *_args) -> None:
+        self._grid_scroll_generation = int(getattr(self, "_grid_scroll_generation", 0) or 0) + 1
         self._grid_scroll_active = True
         if hasattr(self, "_thumb_timer"):
             self._thumb_timer.stop()
@@ -414,6 +437,40 @@ class ResourceBrowserGridMixin:
                 bar.setValue(target)
         except RuntimeError:
             pass
+
+    def _set_grid_virtual_height(self, row_count: int, row_height: int) -> None:
+        height = max(0, int(row_count or 0) * max(0, int(row_height or 0)))
+        try:
+            margins = self.grid.contentsMargins()
+            height += int(margins.top()) + int(margins.bottom())
+        except RuntimeError:
+            pass
+        try:
+            self.grid_host.setMinimumHeight(height)
+        except RuntimeError:
+            pass
+
+    def _stabilize_grid_scroll_value(self, value: int, generation: int) -> None:
+        try:
+            bar = self.scroll.verticalScrollBar()
+            current = int(bar.value())
+            target = min(max(0, int(value)), int(bar.maximum()))
+        except RuntimeError:
+            return
+        if int(getattr(self, "_grid_scroll_generation", 0) or 0) != int(generation):
+            return
+        if target > 0 and current < target:
+            self._restore_grid_scroll_value(target)
+
+    def _schedule_grid_scroll_stabilize(self, value: int, generation: int) -> None:
+        if int(value or 0) <= 0:
+            return
+        QTimer.singleShot(
+            0,
+            lambda scroll_value=int(value), scroll_generation=int(generation): (
+                self._stabilize_grid_scroll_value(scroll_value, scroll_generation)
+            ),
+        )
 
     def _clear_visible_grid(self) -> None:
         if hasattr(self, "_thumb_timer"):
@@ -530,6 +587,7 @@ class ResourceBrowserGridMixin:
 
         bar = self.scroll.verticalScrollBar()
         scroll_y = int(bar.value())
+        scroll_generation = int(getattr(self, "_grid_scroll_generation", 0) or 0)
         viewport_height = max(1, self.scroll.viewport().height())
         buffer_rows = 8
         thumb_buffer_rows = 3
@@ -596,8 +654,7 @@ class ResourceBrowserGridMixin:
         finally:
             del blocker
             self._rendering_visible_grid = False
-        if scroll_y > 0:
-            QTimer.singleShot(0, lambda value=scroll_y: self._restore_grid_scroll_value(value))
+        self._schedule_grid_scroll_stabilize(scroll_y, scroll_generation)
 
     def _render_visible_index_grid(self, *, force: bool = False) -> None:
         if getattr(self, "_rendering_visible_grid", False):
@@ -615,6 +672,7 @@ class ResourceBrowserGridMixin:
         row_count = len(rows)
         bar = self.scroll.verticalScrollBar()
         scroll_y = int(bar.value())
+        scroll_generation = int(getattr(self, "_grid_scroll_generation", 0) or 0)
         viewport_height = max(1, self.scroll.viewport().height())
         buffer_rows = 8
         thumb_buffer_rows = 3
@@ -688,8 +746,7 @@ class ResourceBrowserGridMixin:
         finally:
             del blocker
             self._rendering_visible_grid = False
-        if scroll_y > 0:
-            QTimer.singleShot(0, lambda value=scroll_y: self._restore_grid_scroll_value(value))
+        self._schedule_grid_scroll_stabilize(scroll_y, scroll_generation)
 
     def _append_grid_batch(self) -> None:
         self._render_visible_grid(force=True)
@@ -816,35 +873,71 @@ class ResourceBrowserGridMixin:
             bar = self.scroll.verticalScrollBar()
         except RuntimeError:
             return
-        value = scroll_value_for_anchor(
-            anchor,
-            getattr(self, "_grid_row_by_key", {}) or {},
-            int(getattr(self, "_grid_row_height", 0) or 0),
-            int(bar.maximum()),
-        )
-        if self._index_virtual_grid_enabled() and anchor is not None and str(getattr(anchor, "key", "") or ""):
-            scroll_value = self._index_grid_scroll_value_for_key(str(anchor.key))
-            if scroll_value is None:
-                index = self._index_window_index_for_key(str(anchor.key))
-                columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
-                row_height = int(getattr(self, "_grid_row_height", 0) or 0)
-                scroll_value = int(index // columns) * row_height if index is not None and row_height > 0 else None
-            if scroll_value is not None:
-                value = min(max(0, int(scroll_value) + int(anchor.offset_px)), int(bar.maximum()))
-        if value <= 0 and (anchor is None or int(getattr(anchor, "scroll_value", 0) or 0) <= 0):
+        if anchor is None:
+            return
+        maximum = max(0, int(bar.maximum()))
+        raw_scroll = max(0, int(getattr(anchor, "scroll_value", 0) or 0))
+
+        # Primary: keep the pre-operation viewport height. This is the stable
+        # quantity — independent of how the anchor key's row index shifted when
+        # the index window was rebuilt. Only fall back to the key's new row when
+        # the old height no longer exists (content shrank past it).
+        if raw_scroll <= maximum:
+            value = raw_scroll
+        else:
+            value = maximum
+            key = str(getattr(anchor, "key", "") or "")
+            if key:
+                # index path: key->row-top WITHOUT offset, so add offset + clamp
+                row_top = None
+                if self._index_virtual_grid_enabled():
+                    row_top = self._index_grid_scroll_value_for_key(key)
+                    if row_top is None:
+                        index = self._index_window_index_for_key(key)
+                        columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+                        row_height = int(getattr(self, "_grid_row_height", 0) or 0)
+                        row_top = int(index // columns) * row_height if index is not None and row_height > 0 else None
+                if row_top is not None:
+                    value = min(max(0, int(row_top) + int(anchor.offset_px)), maximum)
+                else:
+                    # non-index fallback: this helper already folds in offset + clamp
+                    value = scroll_value_for_anchor(
+                        anchor,
+                        getattr(self, "_grid_row_by_key", {}) or {},
+                        int(getattr(self, "_grid_row_height", 0) or 0),
+                        maximum,
+                    )
+        if value <= 0 and raw_scroll <= 0:
             return
         self._restore_grid_scroll_value(value)
 
     def _schedule_grid_anchor_restore(self, anchor: GridScrollAnchor | None) -> None:
         if anchor is None:
             return
-        for delay in (0, 35, 120):
-            QTimer.singleShot(delay, lambda value=anchor: self._restore_grid_scroll_anchor(value))
+        # Single deferred correction pass. The synchronous restore inside
+        # _rebuild_grid_preserving_anchor already places the scrollbar before the
+        # first paint; this catches any late maximum settle. Multiple retries
+        # previously fought each other and landed on a stale maximum.
+        QTimer.singleShot(0, lambda value=anchor: self._restore_grid_scroll_anchor(value))
 
     def _rebuild_grid_preserving_anchor(self, anchor: GridScrollAnchor | None = None) -> None:
         if anchor is None:
             anchor = self._capture_grid_scroll_anchor()
-        self._rebuild_grid()
+        # Wrap rebuild + first scroll restore in one updates-disabled window so
+        # the intermediate (scrolled-to-top / empty) frame never paints — this
+        # removes the visible "flash to top then jump back".
+        self._set_grid_updates_enabled(False)
+        try:
+            self._rebuild_grid()
+            self._restore_grid_scroll_anchor(anchor)
+        finally:
+            self._set_grid_updates_enabled(True)
+            try:
+                self.grid_host.update()
+                self.scroll.viewport().update()
+            except RuntimeError:
+                pass
+        # one deferred correction in case the scrollbar maximum settles late
         self._schedule_grid_anchor_restore(anchor)
 
     def _fit_thumbnail_to_canvas(self, pix: QPixmap, size: QSize) -> QPixmap:

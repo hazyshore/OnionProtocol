@@ -614,11 +614,12 @@ class ResourceBrowserFolderOpsMixin:
             self._show_empty_detail()
 
         self._update_folder_watcher()
-        if restore_anchor is not None:
-            self._schedule_grid_anchor_restore(restore_anchor)
-        else:
+        # When an anchor exists, _rebuild_grid_preserving_anchor (called above)
+        # already restored synchronously + scheduled one deferred correction, so
+        # we must NOT schedule another competing restore here. Only the
+        # no-anchor fallback needs an explicit scroll restore.
+        if restore_anchor is None:
             QTimer.singleShot(0, lambda value=restore_scroll_value: self._restore_grid_scroll_value(value))
-            QTimer.singleShot(80, lambda value=restore_scroll_value: self._restore_grid_scroll_value(value))
 
     def _refresh_operation_counts_after_light_apply(self) -> None:
         try:
