@@ -12,6 +12,30 @@ from ui.resource_browser_index_sync import (
     default_card_item_for_index,
     sync_resource_index_scope,
 )
+from ui.resource_browser_folder_ops import ResourceBrowserFolderOpsMixin
+from ui.resource_browser_index import ResourceBrowserIndexMixin
+
+
+class _RootHarness(ResourceBrowserFolderOpsMixin):
+    def __init__(self):
+        self._index_roots = []
+        self._index_root_order = []
+        self._index_offline_roots = set()
+        self._index_mode = True
+        self.folder = ""
+
+
+class _IndexSidebarHarness(ResourceBrowserIndexMixin, ResourceBrowserFolderOpsMixin):
+    def __init__(self, conn):
+        self._index_cache_conn = conn
+        self._index_roots = []
+        self._index_root_order = []
+        self._index_offline_roots = set()
+        self._index_mode = True
+        self.folder = ""
+        self._category_counts = {"all": 99}
+        self._folder_paths_by_key = {"old": Path("D:/old")}
+        self._folder_counts_by_key = {"old": 99}
 
 
 def _item(path: Path, *, label: str = "scene") -> dict:
@@ -34,6 +58,99 @@ def _minimal_png(extra: bytes = b"") -> bytes:
 
 
 class ResourceBrowserIndexSyncTests(unittest.TestCase):
+    def test_index_query_roots_hides_offline_roots_without_removing_them(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            online = tmp / "online"
+            offline = tmp / "offline"
+            online.mkdir()
+            offline.mkdir()
+            h = _RootHarness()
+            h._index_roots = [str(online), str(offline)]
+            offline.rmdir()
+
+            roots = h._index_query_roots()
+
+            self.assertEqual([h._root_key(root) for root in roots], [h._root_key(online)])
+            self.assertEqual(h._index_roots, [str(online), str(offline)])
+            self.assertIn(h._root_key(offline), h._index_offline_roots)
+
+    def test_load_index_sidebars_clears_old_data_when_all_roots_are_offline(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "offline"
+            root.mkdir()
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                h = _IndexSidebarHarness(conn)
+                h._index_roots = [str(root)]
+                root.rmdir()
+
+                h._load_index_sidebars()
+
+                self.assertEqual(h._category_counts["all"], 0)
+                self.assertEqual(h._folder_paths_by_key, {})
+                self.assertEqual(h._folder_counts_by_key, {})
+            finally:
+                conn.close()
+
+    def test_prune_missing_resource_index_folders_deletes_removed_child_folder(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            child = root / "deleted-folder"
+            child.mkdir(parents=True)
+            child_card = child / "card.png"
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(
+                    conn,
+                    root=root,
+                    recursive=True,
+                    items=[_item(child_card)],
+                )
+                child.rmdir()
+
+                result = rb_cache.prune_missing_resource_index_folders(conn, root=root)
+
+                self.assertTrue(result["root_exists"])
+                self.assertEqual(result["deleted"], 1)
+                self.assertIsNone(rb_cache.get_resource_index_item(conn, child_card))
+                folder_paths, folder_counts = rb_cache.resource_index_folder_counts(conn, root=root)
+                self.assertNotIn(rb_cache._folder_key(child), folder_paths)
+                self.assertEqual(folder_counts.get(rb_cache._folder_key(child), 0), 0)
+            finally:
+                conn.close()
+
+    def test_prune_missing_resource_index_folders_keeps_offline_root_index(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "offline-root"
+            root.mkdir()
+            card = root / "card.png"
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(
+                    conn,
+                    root=root,
+                    recursive=True,
+                    items=[_item(card)],
+                )
+                root.rmdir()
+
+                result = rb_cache.prune_missing_resource_index_folders(conn, root=root)
+
+                self.assertFalse(result["root_exists"])
+                self.assertEqual(result["deleted"], 0)
+                self.assertIsNotNone(rb_cache.get_resource_index_item(conn, card))
+            finally:
+                conn.close()
+
     def test_calculate_index_diff_splits_added_modified_deleted(self):
         indexed = {
             "a": IndexFileState("a", "a.png", 10, 1),

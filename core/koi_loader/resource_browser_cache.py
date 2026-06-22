@@ -1876,6 +1876,60 @@ def resource_index_folder_counts(conn, *, root: str | Path) -> tuple[dict[str, s
     return folder_paths, folder_counts
 
 
+def list_resource_index_folders(conn, *, root: str | Path) -> list[str]:
+    root_path = Path(root).resolve(strict=False)
+    root_key = _folder_key(root_path)
+    rows = conn.execute(
+        """
+        SELECT DISTINCT folder_key
+        FROM resource_index_entries
+        WHERE root_key=?
+        ORDER BY folder_key COLLATE NOCASE
+        """,
+        (root_key,),
+    ).fetchall()
+    folders: list[str] = []
+    for row in rows:
+        key = str(row[0] or "").replace("\\", "/").rstrip("/")
+        if not key or key == root_key:
+            continue
+        folders.append(key)
+    return folders
+
+
+def prune_missing_resource_index_folders(conn, *, root: str | Path) -> dict[str, object]:
+    """Remove indexed child-folder entries when the root still exists.
+
+    If the root itself is missing, keep its index intact. That protects
+    removable drives and network shares from being wiped just because they are
+    temporarily offline.
+    """
+
+    root_path = Path(root).resolve(strict=False)
+    if not root_path.is_dir():
+        return {
+            "root": str(root_path),
+            "root_exists": False,
+            "missing_folders": [],
+            "deleted": 0,
+        }
+    missing: list[str] = []
+    for folder in list_resource_index_folders(conn, root=root_path):
+        if not Path(folder).is_dir():
+            missing.append(folder)
+    deleted = 0
+    for folder in sorted(set(missing), key=lambda value: (value.count("/"), len(value))):
+        deleted += delete_resource_index_folder(conn, folder)
+    if deleted:
+        refresh_resource_index_root_count(conn, root=root_path)
+    return {
+        "root": str(root_path),
+        "root_exists": True,
+        "missing_folders": missing,
+        "deleted": int(deleted),
+    }
+
+
 def list_resource_index_roots(conn) -> list[dict]:
     rows = conn.execute(
         """

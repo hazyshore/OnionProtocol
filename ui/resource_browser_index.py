@@ -9,12 +9,88 @@ from ui.resource_browser_models import ResourceBrowserEntry, _TREE_FILTER_ROLE
 
 
 class ResourceBrowserIndexMixin:
+    def _index_root_recursive_map(self) -> dict[str, bool]:
+        if self._index_cache_conn is None:
+            return {}
+        try:
+            rows = rb_cache.list_resource_index_roots(self._index_cache_conn)
+        except Exception:
+            return {}
+        return {
+            str(item.get("root_key") or ""): bool(item.get("recursive", True))
+            for item in list(rows or [])
+            if str(item.get("root_key") or "")
+        }
+
+    def _prune_missing_index_folders_for_roots(self, roots: list[str]) -> int:
+        if self._index_cache_conn is None:
+            return 0
+        deleted = 0
+        for root in list(roots or []):
+            root_text = str(root or "").strip()
+            if not root_text:
+                continue
+            try:
+                result = rb_cache.prune_missing_resource_index_folders(self._index_cache_conn, root=root_text)
+            except Exception:
+                continue
+            deleted += int(dict(result or {}).get("deleted") or 0)
+        if deleted > 0:
+            self._index_pruned_stale_paths = True
+        return deleted
+
+    def _schedule_startup_index_diffs_for_roots(self, roots: list[str]) -> None:
+        scheduler = getattr(self, "_schedule_cached_folder_index_diff", None)
+        if not callable(scheduler):
+            return
+        scheduled = getattr(self, "_startup_index_diff_scheduled_roots", None)
+        if not isinstance(scheduled, set):
+            scheduled = set()
+            self._startup_index_diff_scheduled_roots = scheduled
+        recursive_by_key = self._index_root_recursive_map()
+        try:
+            previous_filter = self._current_filter_data()
+        except Exception:
+            previous_filter = None
+        for root in list(roots or []):
+            root_text = str(root or "").strip()
+            if not root_text:
+                continue
+            root_path = Path(root_text).resolve(strict=False)
+            if not root_path.is_dir():
+                continue
+            root_key = rb_cache._folder_key(root_path)
+            if root_key in scheduled:
+                continue
+            scheduled.add(root_key)
+            scheduler(
+                str(root_path),
+                recursive=bool(recursive_by_key.get(root_key, True)),
+                previous_filter=previous_filter,
+                reason="startup-verify",
+            )
+
     def _load_index_sidebars(self) -> None:
         if self._index_cache_conn is None:
             return
         roots = self._index_query_roots()
         if not roots:
+            self._category_counts = {
+                "all": 0,
+                "kk": 0,
+                "kks": 0,
+                "character": 0,
+                "coordinate": 0,
+                "scene": 0,
+                "missing": 0,
+                "available": 0,
+                "not_found": 0,
+            }
+            self._folder_paths_by_key = {}
+            self._folder_counts_by_key = {}
             return
+        self._prune_missing_index_folders_for_roots(roots)
+        self._schedule_startup_index_diffs_for_roots(roots)
         try:
             self._category_counts = {
                 "all": rb_cache.count_resource_index(self._index_cache_conn, roots=roots),

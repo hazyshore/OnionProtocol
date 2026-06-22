@@ -125,14 +125,19 @@ class ResourceBrowserFolderOpsMixin:
         self._sync_index_root_order()
         roots: list[str] = []
         seen: set[str] = set()
+        offline: set[str] = set()
         for raw in [*getattr(self, "_index_roots", []), self.folder]:
             text = str(raw or "").strip()
             if not text:
                 continue
             key = self._root_key(text)
+            if key and getattr(self, "_index_mode", False) and not Path(text).is_dir():
+                offline.add(key)
+                continue
             if key and key not in seen:
                 seen.add(key)
                 roots.append(text)
+        self._index_offline_roots = offline
         return roots
 
     def _add_index_root(self, folder: str | Path) -> None:

@@ -120,6 +120,7 @@ class ResourceBrowserWindow(
         self._index_mode = False
         self._index_roots: list[str] = []
         self._index_root_order: list[str] = []
+        self._index_offline_roots: set[str] = set()
         self._index_total_count = 0
         self._index_loaded_count = 0
         self._index_current_query: dict[str, object] = {}
@@ -227,6 +228,7 @@ class ResourceBrowserWindow(
         self._index_grid_thumb_size_cache = QSize()
         self._resource_index_window = None
         self._index_window_cache_limit = 900
+        self._startup_index_diff_scheduled_roots: set[str] = set()
         self._rendering_visible_grid = False
         self._grid_metrics = GridMetricRecorder()
         self._grid_scroll_generation = 0
