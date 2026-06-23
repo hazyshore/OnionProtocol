@@ -126,6 +126,7 @@ class ResourceBrowserWindow(
         self._index_total_count = 0
         self._index_loaded_count = 0
         self._index_current_query: dict[str, object] = {}
+        self._index_category_counts_dirty = False
         self._index_pruned_stale_paths = False
         self._stream_scan_active = False
         self._stream_scan_root = ""

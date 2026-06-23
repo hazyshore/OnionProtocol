@@ -668,6 +668,8 @@ class ResourceBrowserFolderOpsMixin:
                 removed = max(len(remove_keys), max(0, int(removed_count_hint or 0)))
             self._index_total_count = max(0, int(getattr(self, "_index_total_count", 0) or 0) - removed)
             self._index_loaded_count = max(0, int(getattr(self, "_index_loaded_count", 0) or 0) - removed)
+            if removed > 0:
+                self._index_category_counts_dirty = True
 
         self._sync_selection_to_filtered()
         if self.selected_entry is None:

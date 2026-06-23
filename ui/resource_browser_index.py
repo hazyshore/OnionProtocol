@@ -111,6 +111,7 @@ class ResourceBrowserIndexMixin:
             }
             self._folder_paths_by_key = {}
             self._folder_counts_by_key = {}
+            self._index_category_counts_dirty = False
             return
         self._prune_missing_index_folders_for_roots(roots)
         self._schedule_startup_index_diffs_for_roots(roots)
@@ -128,6 +129,7 @@ class ResourceBrowserIndexMixin:
             }
         except Exception:
             self._category_counts = {"all": self._index_total_count}
+        self._index_category_counts_dirty = False
         try:
             if len(roots) <= 1:
                 folder_paths, folder_counts = rb_cache.resource_index_folder_counts(self._index_cache_conn, root=roots[0])
@@ -252,6 +254,28 @@ class ResourceBrowserIndexMixin:
             cache_limit=max(240, int(getattr(self, "_index_window_cache_limit", 900) or 900)),
         )
 
+    def _index_count_hint_for_current_filter(self, query: dict[str, object]) -> int | None:
+        if bool(getattr(self, "_index_category_counts_dirty", False)):
+            return None
+        if str(query.get("search") or "").strip():
+            return None
+        try:
+            filter_kind, filter_value = self._current_filter_data()
+        except Exception:
+            return None
+        if filter_kind != "category":
+            return None
+        key = str(filter_value or "all").strip()
+        if key not in {"all", "kk", "kks", "character", "coordinate", "scene", "missing", "available", "not_found"}:
+            return None
+        counts = getattr(self, "_category_counts", {}) or {}
+        if key not in counts:
+            return None
+        try:
+            return max(0, int(counts.get(key) or 0))
+        except Exception:
+            return None
+
     def _load_index_entries(self, *, reset_selection: bool = True) -> bool:
         if not self._index_mode or self._index_cache_conn is None:
             return False
@@ -261,7 +285,7 @@ class ResourceBrowserIndexMixin:
         self._index_current_query = dict(query)
         window = self._make_index_window(query)
         try:
-            total = window.refresh()
+            total = window.refresh(total_hint=self._index_count_hint_for_current_filter(query))
         except Exception:
             return False
         self._resource_index_window = window

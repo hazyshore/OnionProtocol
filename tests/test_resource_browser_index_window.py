@@ -128,6 +128,20 @@ class ResourceBrowserIndexWindowTests(unittest.TestCase):
             finally:
                 conn.close()
 
+    def test_window_refresh_can_use_total_hint_without_count_query(self):
+        window = ResourceIndexWindow(None, {}, lambda _raw: None, total_count=10)
+        window.entries_by_index[3] = object()
+        window.index_by_key["k"] = 3
+        window.key_cache = ["k"]
+
+        total = window.refresh(total_hint=42)
+
+        self.assertEqual(total, 42)
+        self.assertEqual(window.total_count, 42)
+        self.assertEqual(window.entries_by_index, {})
+        self.assertEqual(window.index_by_key, {})
+        self.assertIsNone(window.key_cache)
+
 
 if __name__ == "__main__":
     unittest.main()

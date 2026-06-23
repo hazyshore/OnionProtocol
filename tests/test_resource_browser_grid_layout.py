@@ -6,6 +6,7 @@ from ui.resource_browser_grid_layout import (
     CardGridLayoutEngine,
     CardLayoutItem,
     aspect_from_dims,
+    build_uniform_index_rows,
     row_plans_to_legacy_index,
 )
 
@@ -51,6 +52,24 @@ class CardGridLayoutEngineTests(unittest.TestCase):
 
         self.assertEqual(legacy[0][0][0][0], 9)
         self.assertEqual(legacy[0][0][0][2], "k")
+
+    def test_uniform_index_rows_keep_offset_order_without_keys(self):
+        rows = build_uniform_index_rows(
+            total=8,
+            columns=3,
+            thumb_size=QSize(100, 144),
+            spacing=12,
+            available_width=360,
+            chrome_width=4,
+            file_type="character",
+        )
+
+        self.assertEqual(len(rows), 3)
+        self.assertEqual([cell.index for cell in rows[0].cells], [0, 1, 2])
+        self.assertEqual([cell.index for cell in rows[1].cells], [3, 4, 5])
+        self.assertEqual([cell.index for cell in rows[2].cells], [6, 7])
+        self.assertEqual([cell.key for cell in rows[0].cells], ["", "", ""])
+        self.assertEqual(rows[0].cells[0].thumb_size, QSize(100, 144))
 
 
 if __name__ == "__main__":

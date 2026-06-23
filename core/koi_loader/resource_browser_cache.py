@@ -168,6 +168,14 @@ CREATE INDEX IF NOT EXISTS idx_resource_index_root_name_path
 ON resource_index_entries(root_key, file_name COLLATE NOCASE, path COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_resource_index_folder_name_path
 ON resource_index_entries(folder_key, file_name COLLATE NOCASE, path COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_resource_index_root_type_name_path
+ON resource_index_entries(root_key, file_type, file_name COLLATE NOCASE, path COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_resource_index_root_game_name_path
+ON resource_index_entries(root_key, game, file_name COLLATE NOCASE, path COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_resource_index_root_type_mtime_name_path
+ON resource_index_entries(root_key, file_type, mtime_ns, file_name COLLATE NOCASE, path COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_resource_index_root_type_size_name_path
+ON resource_index_entries(root_key, file_type, file_size, file_name COLLATE NOCASE, path COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_resource_index_tags_tag_path ON resource_index_entry_tags(tag, path_key);
 CREATE INDEX IF NOT EXISTS idx_resource_user_tags_tag_path ON resource_user_tags(tag, path_key);
 """
@@ -386,6 +394,14 @@ def _ensure_resource_index_schema(conn) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_resource_user_tags_tag ON resource_user_tags(tag);
             CREATE INDEX IF NOT EXISTS idx_resource_user_tags_path ON resource_user_tags(path_key);
+            CREATE INDEX IF NOT EXISTS idx_resource_index_root_type_name_path
+            ON resource_index_entries(root_key, file_type, file_name COLLATE NOCASE, path COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_resource_index_root_game_name_path
+            ON resource_index_entries(root_key, game, file_name COLLATE NOCASE, path COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_resource_index_root_type_mtime_name_path
+            ON resource_index_entries(root_key, file_type, mtime_ns, file_name COLLATE NOCASE, path COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_resource_index_root_type_size_name_path
+            ON resource_index_entries(root_key, file_type, file_size, file_name COLLATE NOCASE, path COLLATE NOCASE);
             """
         )
         _migrate_legacy_manual_tags(conn)

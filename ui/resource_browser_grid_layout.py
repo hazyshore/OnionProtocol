@@ -142,6 +142,53 @@ def row_plans_to_legacy_index(rows: Iterable[CardRowPlan]) -> list[tuple[list[tu
     ]
 
 
+def build_uniform_index_rows(
+    *,
+    total: int,
+    columns: int,
+    thumb_size: QSize,
+    spacing: int,
+    available_width: int,
+    chrome_width: int,
+    file_type: str = "",
+) -> list[CardRowPlan]:
+    total = max(0, int(total or 0))
+    columns = max(1, int(columns or 1))
+    spacing = max(0, int(spacing or 0))
+    available_width = max(1, int(available_width or 1))
+    chrome_width = max(0, int(chrome_width or 0))
+    thumb = QSize(max(1, int(thumb_size.width())), max(1, int(thumb_size.height())))
+    if total <= 0:
+        return []
+
+    rows: list[CardRowPlan] = []
+    row_count = (total + columns - 1) // columns
+    for row_index in range(row_count):
+        start = row_index * columns
+        end = min(total, start + columns)
+        count = max(0, end - start)
+        row_spacing = spacing
+        if row_index < row_count - 1 and count > 1:
+            used = count * (thumb.width() + chrome_width)
+            row_spacing = max(spacing, (available_width - used) // (count - 1))
+        rows.append(
+            CardRowPlan(
+                cells=tuple(
+                    CardCellPlan(
+                        index=offset,
+                        key="",
+                        file_type=str(file_type or ""),
+                        thumb_size=thumb,
+                        ref=offset,
+                    )
+                    for offset in range(start, end)
+                ),
+                spacing=row_spacing,
+            )
+        )
+    return rows
+
+
 def row_plans_to_legacy_memory(rows: Iterable[CardRowPlan]) -> list[tuple[list[tuple[Any, QSize]], int]]:
     return [
         (

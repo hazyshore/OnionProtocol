@@ -16,6 +16,7 @@ from ui.resource_browser_grid_layout import (
     CardGridLayoutEngine,
     CardLayoutItem,
     aspect_from_dims,
+    build_uniform_index_rows,
     row_plans_to_legacy_index,
     row_plans_to_legacy_memory,
     thumb_width_for_aspect,
@@ -38,6 +39,9 @@ from ui.resource_browser_thumbnail_pipeline import (
 )
 from ui.resource_browser_virtual_grid import GridScrollAnchor, scroll_value_for_anchor, visible_grid_window
 from ui.resource_browser_widgets import ResourceCard, ResourcePlaceholderCard
+
+
+_INDEX_PRECISE_LAYOUT_LIMIT = 5000
 
 
 class ResourceBrowserGridMixin:
@@ -172,6 +176,7 @@ class ResourceBrowserGridMixin:
         self._index_grid_columns = 1
         self._index_grid_card_width = 0
         self._index_grid_thumb_size_cache = QSize()
+        self._index_grid_layout_mode = ""
         try:
             self.grid_host.setMinimumHeight(0)
         except RuntimeError:
@@ -393,6 +398,51 @@ class ResourceBrowserGridMixin:
     def _index_target_row_height(self) -> int:
         return max(72, int(self.thumb_width))
 
+    def _index_precise_layout_limit_value(self) -> int:
+        return max(0, int(getattr(self, "_index_precise_layout_limit", _INDEX_PRECISE_LAYOUT_LIMIT) or 0))
+
+    def _index_should_use_coarse_layout(self, total: int) -> bool:
+        return int(total or 0) > self._index_precise_layout_limit_value()
+
+    def _index_coarse_file_type(self) -> str:
+        query = dict(getattr(self, "_index_current_query", {}) or {})
+        file_type = str(query.get("file_type") or "").strip().lower()
+        return file_type if file_type in {"character", "coordinate", "scene"} else ""
+
+    def _index_coarse_thumb_size(self, target_height: int) -> QSize:
+        file_type = self._index_coarse_file_type()
+        width = thumb_width_for_aspect(
+            aspect_from_dims(0, 0, file_type),
+            target_height,
+            available_width=max(1, int(getattr(self, "_grid_available_width", 0) or 0)),
+        )
+        return QSize(max(1, int(width)), max(72, int(target_height)))
+
+    def _index_columns_for_thumb(self, thumb_size: QSize) -> int:
+        card_width = max(1, int(thumb_size.width()) + ResourceCard.chrome_width())
+        available = max(1, int(getattr(self, "_grid_available_width", 0) or 0))
+        spacing = max(0, int(getattr(self, "_grid_spacing", 0) or 0))
+        return max(1, (available + spacing) // (card_width + spacing))
+
+    def _build_index_coarse_rows(
+        self,
+        total: int,
+        target_height: int,
+    ) -> tuple[list[tuple[list[tuple[int, QSize, str, str]], int]], int, int]:
+        thumb_size = self._index_coarse_thumb_size(target_height)
+        columns = self._index_columns_for_thumb(thumb_size)
+        card_width = max(1, int(thumb_size.width()) + ResourceCard.chrome_width())
+        rows = build_uniform_index_rows(
+            total=max(0, int(total or 0)),
+            columns=columns,
+            thumb_size=thumb_size,
+            spacing=max(0, int(getattr(self, "_grid_spacing", 0) or 0)),
+            available_width=max(1, int(getattr(self, "_grid_available_width", 0) or 0)),
+            chrome_width=ResourceCard.chrome_width(),
+            file_type=self._index_coarse_file_type(),
+        )
+        return row_plans_to_legacy_index(rows), columns, card_width
+
     def _index_grid_rows_range_indices(self, start: int, end: int) -> tuple[int, int]:
         rows = list(getattr(self, "_grid_rows", []) or [])
         indexes: list[int] = []
@@ -449,11 +499,21 @@ class ResourceBrowserGridMixin:
         target_height = self._index_target_row_height()
         self._grid_row_height = ResourceCard.card_height_for_thumb(target_height) + self._grid_row_gap
         total = max(0, int(getattr(self, "_index_total_count", 0) or 0))
-        self._grid_rows = self._build_index_justified_rows(total)
-        # coarse column estimate kept only for legacy key-range fallbacks
-        card_width = max(1, target_height + ResourceCard.chrome_width())
-        self._index_grid_card_width = card_width
-        self._index_grid_columns = max(1, (max(1, int(getattr(self, "_grid_available_width", 0) or 0)) + self._grid_spacing) // (card_width + self._grid_spacing))
+        with self._metrics().measure("build-index-grid", total=total) as metric:
+            if self._index_should_use_coarse_layout(total):
+                self._index_grid_layout_mode = "coarse"
+                self._grid_rows, columns, card_width = self._build_index_coarse_rows(total, target_height)
+            else:
+                self._index_grid_layout_mode = "precise"
+                self._grid_rows = self._build_index_justified_rows(total)
+                # coarse column estimate kept only for legacy key-range fallbacks
+                card_width = max(1, target_height + ResourceCard.chrome_width())
+                columns = max(1, (max(1, int(getattr(self, "_grid_available_width", 0) or 0)) + self._grid_spacing) // (card_width + self._grid_spacing))
+            self._index_grid_card_width = card_width
+            self._index_grid_columns = columns
+            metric["mode"] = self._index_grid_layout_mode
+            metric["rows"] = len(self._grid_rows)
+            metric["columns"] = int(self._index_grid_columns)
         self._grid_row_by_key = {}
         for row_index, (row, _spacing) in enumerate(self._grid_rows):
             for _ref, _size, key, _ft in row:

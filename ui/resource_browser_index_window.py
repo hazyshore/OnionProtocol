@@ -82,8 +82,11 @@ class ResourceIndexWindow:
         if self.key_cache is not None:
             self.key_cache = [new_clean if _path_key(key) == old_clean else key for key in self.key_cache]
 
-    def refresh(self) -> int:
+    def refresh(self, total_hint: int | None = None) -> int:
         self.clear_cache()
+        if total_hint is not None:
+            self.total_count = max(0, int(total_hint or 0))
+            return self.total_count
         return self.count()
 
     def get_range(self, start: int, count: int) -> list[ResourceBrowserEntry]:
