@@ -62,6 +62,9 @@ class ResourceBrowserIndexMixin:
             root_key = rb_cache._folder_key(root_path)
             if root_key in scheduled:
                 continue
+            if self._resource_index_root_manifest_is_clean(root_path, recursive=bool(recursive_by_key.get(root_key, True))):
+                scheduled.add(root_key)
+                continue
             scheduled.add(root_key)
             scheduler(
                 str(root_path),
@@ -69,6 +72,26 @@ class ResourceBrowserIndexMixin:
                 previous_filter=previous_filter,
                 reason="startup-verify",
             )
+
+    def _resource_index_root_manifest_is_clean(self, root: str | Path, *, recursive: bool) -> bool:
+        try:
+            manifest = rb_cache.get_resource_index_manifest(root)
+        except Exception:
+            return False
+        if not manifest:
+            return False
+        if bool(manifest.get("dirty", False)):
+            return False
+        try:
+            if int(manifest.get("version", 0) or 0) != rb_cache.RESOURCE_INDEX_VERSION:
+                return False
+            if bool(manifest.get("recursive", True)) != bool(recursive):
+                return False
+            if int(manifest.get("index_count", 0) or 0) <= 0:
+                return False
+            return bool(str(manifest.get("signature", "") or ""))
+        except Exception:
+            return False
 
     def _load_index_sidebars(self) -> None:
         if self._index_cache_conn is None:

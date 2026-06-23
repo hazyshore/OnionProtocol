@@ -45,6 +45,10 @@ class _IndexSidebarHarness(ResourceBrowserIndexMixin, ResourceBrowserFolderOpsMi
         self._category_counts = {"all": 99}
         self._folder_paths_by_key = {"old": Path("D:/old")}
         self._folder_counts_by_key = {"old": 99}
+        self.scheduled_diffs = []
+
+    def _schedule_cached_folder_index_diff(self, folder: str, **kwargs) -> None:
+        self.scheduled_diffs.append((folder, kwargs))
 
 
 class _CachedOpenStateHarness(ResourceBrowserCardFileOpsMixin):
@@ -504,7 +508,7 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                 self.assertTrue(result.usable_cache)
                 self.assertFalse(result.stale_cache)
                 self.assertFalse(result.should_scan)
-                self.assertTrue(result.verify_cache)
+                self.assertFalse(result.verify_cache)
                 self.assertEqual(result.index_count, 1)
                 self.assertEqual(result.reusable_items, {})
             finally:
@@ -512,6 +516,29 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                     conn.close()
                 except Exception:
                     pass
+
+    def test_load_index_sidebars_does_not_startup_verify_clean_manifest(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            root.mkdir()
+            card = root / "card.png"
+            card.write_bytes(_minimal_png())
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=root, recursive=True, items=[_item(card)])
+                signature = rb_cache.resource_index_signature(root, recursive=True)
+                rb_cache.write_resource_index_manifest(root, recursive=True, signature=signature, index_count=1)
+                h = _IndexSidebarHarness(conn)
+                h._index_roots = [str(root)]
+
+                h._load_index_sidebars()
+
+                self.assertEqual(h.scheduled_diffs, [])
+            finally:
+                conn.close()
 
     def test_full_root_sync_writes_manifest_without_second_disk_signature_walk(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

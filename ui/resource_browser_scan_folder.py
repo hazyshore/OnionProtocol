@@ -215,7 +215,7 @@ class ResourceBrowserScanFolderMixin:
             if self._activate_cached_folder_index(
                 folder,
                 recursive=recursive,
-                stale_cache=bool(result.stale_cache or result.verify_cache),
+                stale_cache=bool(result.stale_cache),
                 stale_reason=str(result.stale_reason or "background-verify"),
                 total=int(result.index_count or 0),
             ):

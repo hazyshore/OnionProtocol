@@ -139,7 +139,7 @@ def prepare_add_folder_preflight(
     scan_options["recursive"] = bool(recursive)
     scan_options["streaming_index"] = True
     should_scan = not (usable_cache and index_count > 0)
-    verify_cache = bool(usable_cache and index_count > 0)
+    verify_cache = False
     reusable_items: dict[str, BatchKoiItem] = {}
     if should_scan:
         try:
