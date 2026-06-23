@@ -355,6 +355,13 @@ class ResourceBrowserCardFileOpsMixin:
         index_count = int(manifest.get("index_count", 0) or 0)
         if index_count <= 0:
             return True, True, f"manifest index_count invalid: {index_count}"
+        try:
+            current_signature = rb_cache.resource_index_signature(folder, recursive=bool(recursive))
+        except Exception as exc:
+            return True, True, f"manifest signature failed: {exc}"
+        manifest_signature = str(manifest.get("signature", "") or "")
+        if manifest_signature != str(current_signature or ""):
+            return True, True, "manifest signature mismatch"
         return True, False, "manifest is clean"
 
     def _repair_stale_cached_folder_index(

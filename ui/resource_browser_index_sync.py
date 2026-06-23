@@ -120,6 +120,13 @@ class DiskFileState:
 
 
 @dataclass(frozen=True)
+class SkippedFileState:
+    path_key: str
+    file_size: int
+    mtime_ns: int
+
+
+@dataclass(frozen=True)
 class ResourceIndexDiff:
     added: tuple[DiskFileState, ...]
     modified: tuple[DiskFileState, ...]
@@ -357,10 +364,36 @@ def load_index_snapshot(
     return out
 
 
+def load_skipped_png_snapshot(
+    conn,
+    *,
+    root: str | Path,
+    folder: str | Path | None = None,
+    recursive: bool,
+) -> dict[str, SkippedFileState]:
+    rows = rb_cache.resource_index_skipped_png_snapshot(
+        conn,
+        root=root,
+        folder=folder,
+        recursive=recursive,
+    )
+    return {
+        str(path_key or ""): SkippedFileState(
+            path_key=str(path_key or ""),
+            file_size=int(values[0] or 0),
+            mtime_ns=int(values[1] or 0),
+        )
+        for path_key, values in rows.items()
+        if str(path_key or "")
+    }
+
+
 def calculate_index_diff(
     indexed: dict[str, IndexFileState],
     disk: dict[str, DiskFileState],
+    skipped: dict[str, SkippedFileState] | None = None,
 ) -> ResourceIndexDiff:
+    skipped = skipped or {}
     added: list[DiskFileState] = []
     modified: list[DiskFileState] = []
     deleted: list[IndexFileState] = []
@@ -370,6 +403,13 @@ def calculate_index_diff(
     for key, state in disk.items():
         cached = indexed.get(key)
         if cached is None:
+            skipped_state = skipped.get(key)
+            if (
+                skipped_state is not None
+                and skipped_state.file_size == state.file_size
+                and skipped_state.mtime_ns == state.mtime_ns
+            ):
+                continue
             added.append(state)
         elif cached.file_size != state.file_size or cached.mtime_ns != state.mtime_ns:
             modified.append(state)
@@ -426,6 +466,7 @@ def apply_index_diff(
     upserted = 0
     skipped = 0
     items_to_write: list[dict] = []
+    skipped_states: list[DiskFileState] = []
     changed_states = [*diff.added, *diff.modified]
     for index, state in enumerate(changed_states, 1):
         if index == 1 or index % 25 == 0:
@@ -440,6 +481,7 @@ def apply_index_diff(
         item = detector(state.path)
         if item is None:
             skipped += 1
+            skipped_states.append(state)
             continue
         items_to_write.append(item)
     _raise_if_cancelled(should_cancel)
@@ -453,6 +495,13 @@ def apply_index_diff(
             upserted += _flush_index_items(conn, root=root_path, root_recursive=index_root_recursive, items=batch)
             batch = []
     upserted += _flush_index_items(conn, root=root_path, root_recursive=index_root_recursive, items=batch)
+    if skipped_states:
+        rb_cache.put_resource_index_skipped_png(
+            conn,
+            root=root_path,
+            states=skipped_states,
+            reason="not-card",
+        )
 
     total = rb_cache.refresh_resource_index_root_count(conn, root=root_path)
     manifest_written = False
@@ -551,8 +600,15 @@ def sync_resource_index_request(
         )
         disk_ms = (time.perf_counter() - disk_started) * 1000.0
 
+        skipped = load_skipped_png_snapshot(
+            conn,
+            root=root_path,
+            folder=folder_path,
+            recursive=request.recursive,
+        )
+
         diff_started = time.perf_counter()
-        diff = calculate_index_diff(indexed, disk)
+        diff = calculate_index_diff(indexed, disk, skipped)
         diff_ms = (time.perf_counter() - diff_started) * 1000.0
         _emit_progress(
             progress_callback,

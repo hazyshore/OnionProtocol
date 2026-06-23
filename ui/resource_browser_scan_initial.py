@@ -239,7 +239,7 @@ class ResourceBrowserInitialLoadMixin:
         except Exception:
             previous_filter = ("category", "all")
         schedule_diff = getattr(self, "_schedule_cached_folder_index_diff", None)
-        if callable(schedule_diff):
+        if stale_cache and callable(schedule_diff):
             schedule_diff(
                 self.folder,
                 recursive=recursive,

@@ -133,6 +133,18 @@ CREATE TABLE IF NOT EXISTS resource_index_entry_tags (
     PRIMARY KEY(path_key, tag, source)
 );
 
+CREATE TABLE IF NOT EXISTS resource_index_skipped_png (
+    path_key TEXT PRIMARY KEY,
+    root_key TEXT NOT NULL,
+    root_path TEXT NOT NULL,
+    folder_key TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    mtime_ns INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS resource_user_tags (
     path_key TEXT NOT NULL,
     path TEXT NOT NULL DEFAULT '',
@@ -148,6 +160,8 @@ CREATE INDEX IF NOT EXISTS idx_resource_index_folder ON resource_index_entries(f
 CREATE INDEX IF NOT EXISTS idx_resource_index_updated ON resource_index_entries(updated_at);
 CREATE INDEX IF NOT EXISTS idx_resource_index_tags_tag ON resource_index_entry_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_resource_index_tags_path ON resource_index_entry_tags(path_key);
+CREATE INDEX IF NOT EXISTS idx_resource_index_skipped_root ON resource_index_skipped_png(root_key);
+CREATE INDEX IF NOT EXISTS idx_resource_index_skipped_folder ON resource_index_skipped_png(folder_key);
 CREATE INDEX IF NOT EXISTS idx_resource_user_tags_tag ON resource_user_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_resource_user_tags_path ON resource_user_tags(path_key);
 CREATE INDEX IF NOT EXISTS idx_resource_index_root_name_path
@@ -350,6 +364,19 @@ def _ensure_resource_index_schema(conn) -> None:
     try:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS resource_index_skipped_png (
+                path_key TEXT PRIMARY KEY,
+                root_key TEXT NOT NULL,
+                root_path TEXT NOT NULL,
+                folder_key TEXT NOT NULL DEFAULT '',
+                path TEXT NOT NULL,
+                file_size INTEGER NOT NULL DEFAULT 0,
+                mtime_ns INTEGER NOT NULL DEFAULT 0,
+                reason TEXT NOT NULL DEFAULT '',
+                updated_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_resource_index_skipped_root ON resource_index_skipped_png(root_key);
+            CREATE INDEX IF NOT EXISTS idx_resource_index_skipped_folder ON resource_index_skipped_png(folder_key);
             CREATE TABLE IF NOT EXISTS resource_user_tags (
                 path_key TEXT NOT NULL,
                 path TEXT NOT NULL DEFAULT '',
@@ -1732,6 +1759,10 @@ def put_resource_index_items(
     if live_keys:
         placeholders = ",".join("?" for _ in live_keys)
         conn.execute(
+            f"DELETE FROM resource_index_skipped_png WHERE path_key IN ({placeholders})",
+            tuple(sorted(live_keys)),
+        )
+        conn.execute(
             f"DELETE FROM resource_index_entry_tags WHERE path_key IN ({placeholders})",
             tuple(sorted(live_keys)),
         )
@@ -1769,6 +1800,87 @@ def put_resource_index_items(
         conn.execute("DROP TABLE IF EXISTS _resource_index_live")
     conn.commit()
     return len(rows)
+
+
+def put_resource_index_skipped_png(
+    conn,
+    *,
+    root: str | Path,
+    states: list[object],
+    reason: str = "not-card",
+) -> int:
+    root_path = str(Path(root).resolve(strict=False)) if root else ""
+    root_key = _folder_key(root_path)
+    if not root_key:
+        return 0
+    now = time.time()
+    rows = []
+    for state in list(states or []):
+        path = Path(getattr(state, "path", "") or "")
+        path_text = str(path.resolve(strict=False)) if str(path or "").strip() else ""
+        path_key = _normalized_path_text(path_text)
+        if not path_key:
+            continue
+        rows.append((
+            path_key,
+            root_key,
+            root_path,
+            _normalized_path_text(Path(path_text).parent),
+            path_text,
+            int(getattr(state, "file_size", 0) or 0),
+            int(getattr(state, "mtime_ns", 0) or 0),
+            str(reason or "not-card"),
+            now,
+        ))
+    if not rows:
+        return 0
+    conn.executemany(
+        """
+        INSERT OR REPLACE INTO resource_index_skipped_png
+        (path_key, root_key, root_path, folder_key, path, file_size, mtime_ns, reason, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        rows,
+    )
+    conn.commit()
+    return len(rows)
+
+
+def resource_index_skipped_png_snapshot(
+    conn,
+    *,
+    root: str | Path,
+    folder: str | Path | None = None,
+    recursive: bool = True,
+) -> dict[str, tuple[int, int]]:
+    root_key = _folder_key(root)
+    if not root_key:
+        return {}
+    clauses = ["root_key=?"]
+    args: list[object] = [root_key]
+    if folder is not None:
+        folder_key = _folder_key(folder)
+        if folder_key:
+            if recursive:
+                clauses.append("(folder_key=? OR folder_key LIKE ?)")
+                args.extend([folder_key, folder_key + "/%"])
+            else:
+                clauses.append("folder_key=?")
+                args.append(folder_key)
+    where = " AND ".join(clauses)
+    rows = conn.execute(
+        f"""
+        SELECT path_key, file_size, mtime_ns
+        FROM resource_index_skipped_png
+        WHERE {where}
+        """,
+        tuple(args),
+    ).fetchall()
+    return {
+        str(path_key or ""): (int(file_size or 0), int(mtime_ns or 0))
+        for path_key, file_size, mtime_ns in rows
+        if str(path_key or "")
+    }
 
 
 def resource_index_stats(conn, *, root: str | Path | None = None) -> dict[str, int]:
@@ -2690,6 +2802,10 @@ def delete_resource_index_paths(conn, paths: list[str | Path]) -> int:
         return 0
     placeholders = ",".join("?" for _ in keys)
     conn.execute(
+        f"DELETE FROM resource_index_skipped_png WHERE path_key IN ({placeholders})",
+        tuple(keys),
+    )
+    conn.execute(
         f"DELETE FROM resource_index_entry_tags WHERE path_key IN ({placeholders})",
         tuple(keys),
     )
@@ -2714,6 +2830,13 @@ def delete_resource_index_folder(conn, folder: str | Path) -> int:
         (folder_key, folder_key + "/%"),
     ).fetchall()
     root_keys = [str(row[0] or "") for row in rows if str(row[0] or "")]
+    conn.execute(
+        """
+        DELETE FROM resource_index_skipped_png
+        WHERE path_key=? OR path_key LIKE ?
+        """,
+        (folder_key, folder_key + "/%"),
+    )
     conn.execute(
         """
         DELETE FROM resource_index_entry_tags
@@ -3117,9 +3240,11 @@ def reset_resource_index(conn, *, root: str | Path | None = None) -> None:
         root_key = _folder_key(root)
         conn.execute("DELETE FROM resource_index_entries WHERE root_key=?", (root_key,))
         conn.execute("DELETE FROM resource_index_roots WHERE root_key=?", (root_key,))
+        conn.execute("DELETE FROM resource_index_skipped_png WHERE root_key=?", (root_key,))
     else:
         conn.execute("DELETE FROM resource_index_entries")
         conn.execute("DELETE FROM resource_index_roots")
+        conn.execute("DELETE FROM resource_index_skipped_png")
     conn.execute(
         """
         DELETE FROM resource_index_entry_tags

@@ -7,11 +7,13 @@ from ui.resource_browser_index_sync import (
     DiskFileState,
     IndexFileState,
     ResourceIndexSyncRequest,
+    SkippedFileState,
     calculate_index_diff,
     coalesce_resource_index_sync_requests,
     default_card_item_for_index,
     sync_resource_index_scope,
 )
+from ui.resource_browser_card_file_ops import ResourceBrowserCardFileOpsMixin
 from ui.resource_browser_folder_ops import ResourceBrowserFolderOpsMixin
 from ui.resource_browser_index import ResourceBrowserIndexMixin
 
@@ -36,6 +38,10 @@ class _IndexSidebarHarness(ResourceBrowserIndexMixin, ResourceBrowserFolderOpsMi
         self._category_counts = {"all": 99}
         self._folder_paths_by_key = {"old": Path("D:/old")}
         self._folder_counts_by_key = {"old": 99}
+
+
+class _CachedOpenStateHarness(ResourceBrowserCardFileOpsMixin):
+    pass
 
 
 def _item(path: Path, *, label: str = "scene") -> dict:
@@ -169,6 +175,20 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
         self.assertEqual([state.path_key for state in diff.modified], ["b"])
         self.assertEqual([state.path_key for state in diff.deleted], ["deleted"])
 
+    def test_calculate_index_diff_ignores_unchanged_skipped_png(self):
+        disk = {
+            "plain": DiskFileState("plain", Path("plain.png"), 40, 4),
+            "changed": DiskFileState("changed", Path("changed.png"), 41, 5),
+        }
+        skipped = {
+            "plain": SkippedFileState("plain", 40, 4),
+            "changed": SkippedFileState("changed", 40, 4),
+        }
+
+        diff = calculate_index_diff({}, disk, skipped)
+
+        self.assertEqual([state.path_key for state in diff.added], ["changed"])
+
     def test_sync_resource_index_scope_updates_only_changed_files(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
@@ -223,6 +243,78 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                 self.assertIsNotNone(rb_cache.get_resource_index_item(conn, new_card))
                 self.assertIsNone(rb_cache.get_resource_index_item(conn, deleted_card))
                 self.assertIsNone(rb_cache.get_resource_index_item(conn, ordinary_png))
+                skipped = rb_cache.resource_index_skipped_png_snapshot(conn, root=root, folder=root, recursive=True)
+                self.assertIn(rb_cache._folder_key(ordinary_png), skipped)
+                self.assertTrue(rb_cache.resource_index_manifest_is_fresh(root, recursive=True))
+            finally:
+                conn.close()
+
+    def test_sync_resource_index_scope_remembers_skipped_png(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            root.mkdir()
+            ordinary_png = root / "ordinary.png"
+            ordinary_png.write_bytes(b"plain png")
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                seen: list[str] = []
+
+                def detector(path: Path) -> dict | None:
+                    seen.append(path.name)
+                    return None
+
+                first = sync_resource_index_scope(
+                    conn,
+                    root=root,
+                    folder=root,
+                    recursive=True,
+                    detector=detector,
+                )
+                second = sync_resource_index_scope(
+                    conn,
+                    root=root,
+                    folder=root,
+                    recursive=True,
+                    detector=detector,
+                )
+
+                self.assertEqual(first.added, 1)
+                self.assertEqual(first.skipped, 1)
+                self.assertEqual(second.added, 0)
+                self.assertEqual(second.skipped, 0)
+                self.assertEqual(seen, ["ordinary.png"])
+            finally:
+                conn.close()
+
+    def test_cached_folder_open_state_uses_manifest_signature(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            root.mkdir()
+            card = root / "card.png"
+            card.write_bytes(b"card")
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=root, recursive=True, items=[_item(card)])
+                signature = rb_cache.resource_index_signature(root, recursive=True)
+                rb_cache.write_resource_index_manifest(root, recursive=True, signature=signature, index_count=1)
+
+                self.assertEqual(
+                    _CachedOpenStateHarness()._cached_folder_index_open_state(str(root), recursive=True),
+                    (True, False, "manifest is clean"),
+                )
+
+                card.write_bytes(b"changed")
+                usable, stale, reason = _CachedOpenStateHarness()._cached_folder_index_open_state(str(root), recursive=True)
+
+                self.assertTrue(usable)
+                self.assertTrue(stale)
+                self.assertIn("signature", reason)
             finally:
                 conn.close()
 
