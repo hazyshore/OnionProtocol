@@ -15,6 +15,13 @@ class MovedFolderCandidate:
     compared_count: int
     matched_count: int
     score: float
+    loose_matched_count: int = 0
+    loose_score: float = 0.0
+    confidence: str = "confirm"
+
+    @property
+    def requires_confirmation(self) -> bool:
+        return self.confidence != "auto"
 
 
 def _rel_key(path: Path) -> str:
@@ -55,22 +62,25 @@ def _indexed_root_signatures(conn, root: str | Path, *, limit: int = 800) -> dic
 def _match_score(
     indexed: dict[str, tuple[int, int]],
     disk: dict[str, tuple[int, int]],
-) -> tuple[int, int, float]:
+) -> tuple[int, int, int, float, float]:
     if not indexed or not disk:
-        return 0, 0, 0.0
+        return 0, 0, 0, 0.0, 0.0
     compared = min(len(indexed), len(disk))
     matched = 0
+    loose_matched = 0
     for rel, old_sig in indexed.items():
         new_sig = disk.get(rel)
         if new_sig is None:
             continue
         old_size, old_mtime = old_sig
         new_size, new_mtime = new_sig
+        if int(old_size) == int(new_size):
+            loose_matched += 1
         if int(old_size) == int(new_size) and int(old_mtime) == int(new_mtime):
             matched += 1
     if compared <= 0:
-        return matched, compared, 0.0
-    return matched, compared, matched / compared
+        return matched, loose_matched, compared, 0.0, 0.0
+    return matched, loose_matched, compared, matched / compared, loose_matched / compared
 
 
 def find_moved_folder_candidate(
@@ -80,6 +90,8 @@ def find_moved_folder_candidate(
     recursive: bool = True,
     limit: int = 800,
     min_score: float = 0.8,
+    min_loose_score: float = 0.92,
+    auto_score: float = 0.98,
 ) -> MovedFolderCandidate | None:
     new_path = Path(new_root).resolve(strict=False)
     if not new_path.is_dir():
@@ -103,11 +115,12 @@ def find_moved_folder_candidate(
         indexed = _indexed_root_signatures(conn, old_root, limit=limit)
         if not indexed:
             continue
-        matched, compared, score = _match_score(indexed, disk)
-        if score < float(min_score):
+        matched, loose_matched, compared, score, loose_score = _match_score(indexed, disk)
+        if score < float(min_score) and loose_score < float(min_loose_score):
             continue
-        if matched < 3 and (matched != len(indexed) or matched != len(disk)):
+        if loose_matched < 3 and (loose_matched != len(indexed) or loose_matched != len(disk)):
             continue
+        confidence = "auto" if score >= float(auto_score) and matched >= 3 else "confirm"
         candidate = MovedFolderCandidate(
             old_root=old_root,
             new_root=str(new_path),
@@ -116,9 +129,12 @@ def find_moved_folder_candidate(
             compared_count=compared,
             matched_count=matched,
             score=score,
+            loose_matched_count=loose_matched,
+            loose_score=loose_score,
+            confidence=confidence,
         )
-        if best is None or candidate.score > best.score or (
-            candidate.score == best.score and candidate.matched_count > best.matched_count
-        ):
+        candidate_rank = (candidate.score, candidate.loose_score, candidate.loose_matched_count)
+        best_rank = (-1.0, -1.0, -1) if best is None else (best.score, best.loose_score, best.loose_matched_count)
+        if candidate_rank > best_rank:
             best = candidate
     return best

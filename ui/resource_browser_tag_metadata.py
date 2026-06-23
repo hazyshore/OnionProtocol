@@ -31,6 +31,12 @@ class ResourceBrowserTagMetadataMixin:
         root.mkdir(parents=True, exist_ok=True)
         return root / "resource_tag_settings.json"
 
+    def _tag_metadata_source_key(self, path: Path) -> str:
+        try:
+            return str(path.resolve(strict=False)).replace("\\", "/").rstrip("/").lower()
+        except Exception:
+            return str(path or "").replace("\\", "/").rstrip("/").lower()
+
     def _read_tag_metadata_payload(self, path: Path) -> dict:
         try:
             if not path.is_file():
@@ -81,13 +87,24 @@ class ResourceBrowserTagMetadataMixin:
             })
         return groups
 
-    def _load_global_tag_settings(self, local_raw: dict) -> None:
+    def _load_global_tag_settings(self, local_raw: dict, *, local_path: Path | None = None) -> None:
         global_path = self._global_tag_metadata_path()
         global_raw = self._read_tag_metadata_payload(global_path)
         favorites = self._clean_favorite_tags(global_raw.get("favorite_tags"))
         groups = self._clean_tag_groups(global_raw.get("tag_groups"))
-        local_favorites = self._clean_favorite_tags(local_raw.get("favorite_tags") if isinstance(local_raw, dict) else [])
-        local_groups = self._clean_tag_groups(local_raw.get("tag_groups") if isinstance(local_raw, dict) else [])
+        migrated_sources = {
+            str(value).strip()
+            for value in list(global_raw.get("migrated_local_sources") or [])
+            if str(value).strip()
+        }
+        self._migrated_local_tag_setting_sources = migrated_sources
+        local_source_key = self._tag_metadata_source_key(local_path) if local_path is not None else ""
+        local_already_migrated = bool(local_source_key and local_source_key in migrated_sources)
+        local_favorites = set()
+        local_groups: list[dict[str, object]] = []
+        if not local_already_migrated:
+            local_favorites = self._clean_favorite_tags(local_raw.get("favorite_tags") if isinstance(local_raw, dict) else [])
+            local_groups = self._clean_tag_groups(local_raw.get("tag_groups") if isinstance(local_raw, dict) else [])
         changed = False
         if local_favorites - favorites:
             favorites.update(local_favorites)
@@ -121,7 +138,11 @@ class ResourceBrowserTagMetadataMixin:
                     changed = True
         self._favorite_tags = favorites
         self._tag_groups = groups
-        if changed or local_favorites or local_groups:
+        if (local_favorites or local_groups) and local_source_key:
+            migrated_sources.add(local_source_key)
+            self._migrated_local_tag_setting_sources = migrated_sources
+            changed = True
+        if changed:
             self._save_global_tag_settings()
 
     def _save_global_tag_settings(self) -> None:
@@ -137,6 +158,11 @@ class ResourceBrowserTagMetadataMixin:
                             if str(tag).strip()
                         ),
                         "tag_groups": self._normalized_tag_groups(),
+                        "migrated_local_sources": sorted(
+                            str(value).strip()
+                            for value in getattr(self, "_migrated_local_tag_setting_sources", set())
+                            if str(value).strip()
+                        ),
                     },
                     ensure_ascii=False,
                     indent=2,
@@ -149,13 +175,14 @@ class ResourceBrowserTagMetadataMixin:
     def _load_tag_metadata(self) -> dict[str, list[str]]:
         self._favorite_tags: set[str] = set()
         self._tag_groups: list[dict[str, object]] = []
+        self._migrated_local_tag_setting_sources: set[str] = set()
         self._resource_folder_marks: dict[str, dict[str, object]] = {}
         self._resource_favorite_folders: list[str] = []
         try:
             path = self._tag_metadata_path()
             raw = self._read_tag_metadata_payload(path)
             if isinstance(raw, dict):
-                self._load_global_tag_settings(raw)
+                self._load_global_tag_settings(raw, local_path=path)
                 folder_marks: dict[str, dict[str, object]] = {}
                 favorite_folders: list[str] = []
                 for key, value in dict(raw.get("folder_marks") or {}).items():
@@ -270,6 +297,74 @@ class ResourceBrowserTagMetadataMixin:
         self._resource_folder_marks = marks
         self._resource_favorite_folders = favorites[:50]
         return marks
+
+    def _path_after_folder_move(self, path: str | Path, old_folder: str | Path, new_folder: str | Path) -> Path:
+        old_dir = Path(old_folder).resolve(strict=False)
+        new_dir = Path(new_folder).resolve(strict=False)
+        source = Path(path).resolve(strict=False)
+        try:
+            rel = source.relative_to(old_dir)
+        except Exception:
+            old_key = _path_key(old_dir)
+            source_key = _path_key(source)
+            rel_text = source_key[len(old_key):].lstrip("/") if old_key and source_key.startswith(old_key) else ""
+            rel = Path(*rel_text.split("/")) if rel_text else Path()
+        return (new_dir / rel).resolve(strict=False)
+
+    def _migrate_folder_metadata_after_move(self, old_folder: str | Path, new_folder: str | Path) -> dict[str, int]:
+        old_key = _path_key(Path(old_folder).resolve(strict=False))
+        new_key = _path_key(Path(new_folder).resolve(strict=False))
+        if not old_key or not new_key or old_key == new_key:
+            return {"marks": 0, "favorites": 0, "recent": 0}
+
+        migrated_marks = 0
+        next_marks: dict[str, dict[str, object]] = {}
+        for key, value in dict(getattr(self, "_resource_folder_marks", {}) or {}).items():
+            mark_key = str(key or "").strip()
+            mark = dict(value) if isinstance(value, dict) else {}
+            if mark_key == old_key or mark_key.startswith(old_key + "/"):
+                source = str(mark.get("path") or mark_key)
+                next_path = self._path_after_folder_move(source, old_folder, new_folder)
+                next_key = _path_key(next_path)
+                mark["path"] = str(next_path)
+                next_marks[next_key] = mark
+                migrated_marks += 1
+            else:
+                next_marks[mark_key] = mark
+        self._resource_folder_marks = next_marks
+
+        def migrate_path_list(values: list[object]) -> tuple[list[str], int]:
+            out: list[str] = []
+            seen: set[str] = set()
+            changed = 0
+            for raw in list(values or []):
+                text = str(raw or "").strip()
+                if not text:
+                    continue
+                key = _path_key(Path(text).resolve(strict=False))
+                if key == old_key or key.startswith(old_key + "/"):
+                    text = str(self._path_after_folder_move(text, old_folder, new_folder))
+                    key = _path_key(Path(text).resolve(strict=False))
+                    changed += 1
+                if key and key not in seen:
+                    out.append(text)
+                    seen.add(key)
+            return out, changed
+
+        self._resource_favorite_folders, migrated_favorites = migrate_path_list(
+            list(getattr(self, "_resource_favorite_folders", []) or [])
+        )
+        self._resource_recent_folders, migrated_recent = migrate_path_list(
+            list(getattr(self, "_resource_recent_folders", []) or [])
+        )
+        self._normalized_folder_marks()
+        if migrated_marks or migrated_favorites or migrated_recent:
+            self._save_tag_metadata()
+        return {
+            "marks": migrated_marks,
+            "favorites": migrated_favorites,
+            "recent": migrated_recent,
+        }
 
     def _normalized_tag_groups(self) -> list[dict[str, object]]:
         groups: list[dict[str, object]] = []

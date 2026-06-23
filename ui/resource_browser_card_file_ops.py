@@ -277,11 +277,13 @@ class ResourceBrowserCardFileOpsMixin:
 
     def _confirm_moved_folder_candidate(self, candidate: MovedFolderCandidate) -> bool:
         percent = int(round(float(candidate.score or 0.0) * 100))
+        loose_percent = int(round(float(candidate.loose_score or 0.0) * 100))
         text = (
             "\u68c0\u6d4b\u5230\u5f53\u524d\u6587\u4ef6\u5939\u53ef\u80fd\u662f\u65e7\u5361\u7247\u6587\u4ef6\u5939\u79fb\u52a8\u540e\u7684\u4f4d\u7f6e\u3002\n\n"
             f"\u65e7\u4f4d\u7f6e\uff1a\n{candidate.old_root}\n\n"
             f"\u65b0\u4f4d\u7f6e\uff1a\n{candidate.new_root}\n\n"
-            f"\u5339\u914d\uff1a{candidate.matched_count}/{candidate.compared_count}\uff08{percent}%\uff09\n\n"
+            f"\u7cbe\u786e\u5339\u914d\uff1a{candidate.matched_count}/{candidate.compared_count}\uff08{percent}%\uff09\n"
+            f"\u8def\u5f84+\u5927\u5c0f\u5339\u914d\uff1a{candidate.loose_matched_count}/{candidate.compared_count}\uff08{loose_percent}%\uff09\n\n"
             "\u662f\u5426\u5c06\u65e7\u4f4d\u7f6e\u7684\u7528\u6237\u6807\u7b7e\u548c\u7d22\u5f15\u8fc1\u79fb\u5230\u5f53\u524d\u6587\u4ef6\u5939\uff1f"
         )
         reply = QMessageBox.question(
@@ -292,6 +294,19 @@ class ResourceBrowserCardFileOpsMixin:
             QMessageBox.StandardButton.Yes,
         )
         return reply == QMessageBox.StandardButton.Yes
+
+    def _replace_owner_recent_folder_after_move(self, old_folder: str, new_folder: str) -> bool:
+        owner = getattr(self, "owner_window", None)
+        if owner is None:
+            return False
+        try:
+            from ui.pages.koi_card_manage_scan import _replace_manage_recent_folder
+        except Exception:
+            return False
+        try:
+            return bool(_replace_manage_recent_folder(owner, old_folder, new_folder))
+        except Exception:
+            return False
 
     def _migrate_external_moved_folder_if_confirmed(self, folder: str, *, recursive: bool) -> bool:
         conn = getattr(self, "_index_cache_conn", None)
@@ -319,11 +334,13 @@ class ResourceBrowserCardFileOpsMixin:
         decline_key = (rb_cache._folder_key(candidate.old_root), rb_cache._folder_key(candidate.new_root))
         if decline_key in declined:
             return False
-        if not self._confirm_moved_folder_candidate(candidate):
+        if candidate.requires_confirmation and not self._confirm_moved_folder_candidate(candidate):
             declined.add(decline_key)
             return False
         tag_changes = 0
         index_changes = 0
+        folder_meta_changes: dict[str, int] = {}
+        recent_changed = False
         try:
             tag_changes = rb_cache.rename_resource_user_tag_folder(conn, candidate.old_root, candidate.new_root)
         except Exception as exc:
@@ -332,7 +349,14 @@ class ResourceBrowserCardFileOpsMixin:
             index_changes = rb_cache.rename_resource_index_folder(conn, candidate.old_root, candidate.new_root)
         except Exception as exc:
             self._log_cached_index_debug(f"moved folder index migration failed: {exc}")
-        if tag_changes or index_changes:
+        migrator = getattr(self, "_migrate_folder_metadata_after_move", None)
+        if callable(migrator):
+            try:
+                folder_meta_changes = dict(migrator(candidate.old_root, candidate.new_root) or {})
+            except Exception as exc:
+                self._log_cached_index_debug(f"moved folder metadata migration failed: {exc}")
+        recent_changed = self._replace_owner_recent_folder_after_move(candidate.old_root, candidate.new_root)
+        if tag_changes or index_changes or any(int(value or 0) for value in folder_meta_changes.values()) or recent_changed:
             replacer = getattr(self, "_replace_index_root", None)
             if callable(replacer):
                 replacer(candidate.old_root, candidate.new_root)
@@ -343,7 +367,9 @@ class ResourceBrowserCardFileOpsMixin:
             if hasattr(self, "log"):
                 self.log(
                     "[\u8d44\u6e90\u6d4f\u89c8\u5668] "
-                    f"\u5df2\u8fc1\u79fb\u79fb\u52a8\u6587\u4ef6\u5939\u7684\u7d22\u5f15 {index_changes} \u9879\uff0c\u7528\u6237\u6807\u7b7e {tag_changes} \u9879\u3002"
+                    f"\u5df2\u8fc1\u79fb\u79fb\u52a8\u6587\u4ef6\u5939\u7684\u7d22\u5f15 {index_changes} \u9879\uff0c"
+                    f"\u7528\u6237\u6807\u7b7e {tag_changes} \u9879\uff0c"
+                    f"\u6587\u4ef6\u5939\u6807\u8bb0 {int(folder_meta_changes.get('marks') or 0)} \u9879\u3002"
                 )
             return True
         return False

@@ -65,7 +65,7 @@ def _normalize_manage_recent_folder(folder: str) -> str:
         return text
 
 
-def _load_manage_recent_folders() -> list[str]:
+def _load_manage_recent_folders(*, include_missing: bool = False) -> list[str]:
     try:
         path = _manage_recent_folders_path()
         if not path.is_file():
@@ -79,7 +79,7 @@ def _load_manage_recent_folders() -> list[str]:
     for value in list(values or []):
         folder = _normalize_manage_recent_folder(str(value or ""))
         key = _resource_browser_folder_key(folder)
-        if not folder or key in seen or not Path(folder).is_dir():
+        if not folder or key in seen or (not include_missing and not Path(folder).is_dir()):
             continue
         out.append(folder)
         seen.add(key)
@@ -427,6 +427,37 @@ def _forget_manage_recent_folder(self, folder: str) -> None:
         if _resource_browser_folder_key(current_text) != key:
             current = current_text
     _refresh_manage_recent_folder_combo(self, current)
+
+
+def _replace_manage_recent_folder(self, old_folder: str, new_folder: str) -> bool:
+    old_folder = _normalize_manage_recent_folder(old_folder)
+    new_folder = _normalize_manage_recent_folder(new_folder)
+    old_key = _resource_browser_folder_key(old_folder)
+    new_key = _resource_browser_folder_key(new_folder)
+    if not old_key or not new_key or old_key == new_key:
+        return False
+    changed = False
+    next_recent: list[str] = []
+    seen: set[str] = set()
+    for value in _load_manage_recent_folders(include_missing=True):
+        key = _resource_browser_folder_key(value)
+        folder = value
+        if key == old_key or key.startswith(old_key + "/"):
+            try:
+                rel = Path(value).resolve(strict=False).relative_to(Path(old_folder).resolve(strict=False))
+                folder = str((Path(new_folder).resolve(strict=False) / rel).resolve(strict=False))
+            except Exception:
+                suffix = key[len(old_key):].lstrip("/")
+                folder = str((Path(new_folder).resolve(strict=False) / Path(*suffix.split("/"))).resolve(strict=False)) if suffix else new_folder
+            key = _resource_browser_folder_key(folder)
+            changed = True
+        if key and key not in seen:
+            next_recent.append(folder)
+            seen.add(key)
+    if changed:
+        _save_manage_recent_folders(next_recent)
+        _refresh_manage_recent_folder_combo(self, new_folder)
+    return changed
 
 
 def _activate_recent_manage_folder(self, folder: str) -> None:

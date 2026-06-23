@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ui.resource_browser_card_file_ops import ResourceBrowserCardFileOpsMixin
+from ui.pages import koi_card_manage_scan as manage_scan
 
 
 class _BrowserProbe(ResourceBrowserCardFileOpsMixin):
@@ -36,6 +37,25 @@ class ResourceBrowserRecentFolderTests(unittest.TestCase):
             remember.assert_called_once_with(browser.owner_window, folder)
             self.assertEqual(browser.cached_checked, [folder])
             self.assertEqual(browser.scans_started, [])
+
+    def test_manage_recent_folder_can_be_replaced_after_external_move(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            recent_path = tmp / "recent.json"
+            old_root = tmp / "old"
+            new_root = tmp / "new"
+            old_child = old_root / "child"
+            new_child = new_root / "child"
+            old_child.mkdir(parents=True)
+            new_root.mkdir()
+
+            with patch("ui.pages.koi_card_manage_scan._manage_recent_folders_path", return_value=recent_path):
+                manage_scan._save_manage_recent_folders([str(old_child)])
+                old_root.rename(tmp / "old-missing")
+                changed = manage_scan._replace_manage_recent_folder(object(), str(old_root), str(new_root))
+
+                self.assertTrue(changed)
+                self.assertEqual(manage_scan._load_manage_recent_folders(include_missing=True), [str(new_child.resolve(strict=False))])
 
 
 if __name__ == "__main__":

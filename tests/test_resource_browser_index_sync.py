@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -102,6 +103,59 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                 self.assertEqual(rb_cache._folder_key(candidate.old_root), rb_cache._folder_key(old_root))
                 self.assertEqual(rb_cache._folder_key(candidate.new_root), rb_cache._folder_key(new_root))
                 self.assertEqual(candidate.matched_count, 1)
+                self.assertTrue(candidate.requires_confirmation)
+            finally:
+                conn.close()
+
+    def test_moved_folder_candidate_auto_confidence_needs_enough_exact_matches(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            old_root = tmp / "old-cards"
+            new_root = tmp / "new-cards"
+            old_root.mkdir()
+            cards = []
+            for index in range(3):
+                card = old_root / f"card-{index}.png"
+                card.write_bytes(_minimal_png(bytes([index])))
+                cards.append(card)
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=old_root, recursive=True, items=[_item(card) for card in cards])
+                old_root.rename(new_root)
+
+                candidate = find_moved_folder_candidate(conn, new_root=new_root, recursive=True)
+
+                self.assertIsNotNone(candidate)
+                self.assertEqual(candidate.matched_count, 3)
+                self.assertFalse(candidate.requires_confirmation)
+            finally:
+                conn.close()
+
+    def test_moved_folder_candidate_uses_loose_match_when_mtime_changes(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            old_root = tmp / "old-cards"
+            new_root = tmp / "new-cards"
+            old_root.mkdir()
+            card = old_root / "card.png"
+            card.write_bytes(_minimal_png())
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=old_root, recursive=True, items=[_item(card)])
+                old_root.rename(new_root)
+                moved_card = new_root / "card.png"
+                os.utime(moved_card, (1_700_000_000, 1_700_000_000))
+
+                candidate = find_moved_folder_candidate(conn, new_root=new_root, recursive=True)
+
+                self.assertIsNotNone(candidate)
+                self.assertEqual(candidate.matched_count, 0)
+                self.assertEqual(candidate.loose_matched_count, 1)
+                self.assertTrue(candidate.requires_confirmation)
             finally:
                 conn.close()
 
