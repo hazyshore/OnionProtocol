@@ -2980,7 +2980,7 @@ class AutoUnpackerApp(QMainWindow):
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
             "btn_start_unpack", "cb_onion_encrypt", "cb_pack_use_media_name", "pack_pwd", "pack_format", "pack_level",
             "pack_vol", "pack_dict_size", "pack_method", "pack_word_size", "pack_solid_block",
-            "pack_thread_count", "pack_layers", "media_line", "btn_pack_choose_media", "btn_pack_open_media",
+            "pack_thread_count", "pack_layers", "media_line",
             "list_widget_pack", "btn_clear_pack_queue", "out_pack_line", "btn_start_pack",
         )
         for name in widget_names:

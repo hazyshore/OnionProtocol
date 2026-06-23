@@ -126,9 +126,9 @@ def setup_settings_page(window):
     tool_layout.addWidget(self.tool_paths_status_label)
     layout.addWidget(group_tools)
 
-    group_output, output_layout = self.create_card("任务输出目录", "KoiSharePanel")
+    group_output, output_layout = self.create_card("任务目录设置", "KoiSharePanel")
     _apply_settings_card_layout(output_layout)
-    output_hint = QLabel("统一设置自动解包和伪装打包的输出位置。任务页会直接使用这里的目录。")
+    output_hint = QLabel("统一设置自动解包、伪装打包的输出位置，以及伪装任务使用的素材池。任务页会直接使用这里的目录。")
     output_hint.setObjectName("ToolHintLabel")
     output_hint.setWordWrap(True)
     output_layout.addWidget(output_hint)
@@ -148,6 +148,14 @@ def setup_settings_page(window):
         lambda: self.open_dir_from_line(self.out_pack_line, "伪装输出目录"),
     )
     self.out_pack_line.setText(str(self.default_pack_dir))
+    self.media_line = _path_row(
+        self,
+        output_layout,
+        "伪装素材池目录",
+        lambda: self.choose_dir(self.media_line, "伪装素材池目录"),
+        lambda: self.open_dir_from_line(self.media_line, "伪装素材池目录"),
+    )
+    self.media_line.setPlaceholderText("请选择包含素材的文件夹...")
     layout.addWidget(group_output)
 
     group_index, index_layout = self.create_card("Mod 索引缓存", "KoiSharePanel")
