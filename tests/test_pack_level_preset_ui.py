@@ -66,15 +66,15 @@ class PackLevelPresetUiTests(unittest.TestCase):
         self.assertEqual(self.window.pack_solid_block.currentText(), "8 GB")
         self.assertEqual(self.window.pack_thread_count.currentText(), "20")
 
-    def test_plain_copy_option_only_enabled_for_onion_mode(self):
+    def test_plain_copy_option_is_checkable_before_encryption_mode_is_selected(self):
         self.assertFalse(self.window.cb_onion_encrypt.isChecked())
-        self.assertFalse(self.window.cb_pack_export_plain_copy.isEnabled())
+        self.assertTrue(self.window.cb_pack_export_plain_copy.isEnabled())
 
         self.window.cb_onion_encrypt.setChecked(True)
         self.assertTrue(self.window.cb_pack_export_plain_copy.isEnabled())
 
         self.window.cb_onion_encrypt.setChecked(False)
-        self.assertFalse(self.window.cb_pack_export_plain_copy.isEnabled())
+        self.assertTrue(self.window.cb_pack_export_plain_copy.isEnabled())
 
 
 if __name__ == "__main__":

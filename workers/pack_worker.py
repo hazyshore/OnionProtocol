@@ -65,6 +65,7 @@ class PackWorker(QThread):
         self.tool_environment_warnings = list(tool_environment_warnings or [])
         self.use_media_name = bool(use_media_name)
         self.export_plain_copy = bool(export_plain_copy)
+        self.should_export_plain_copy = self.export_plain_copy and (self.onion_encrypt or bool(self.password))
         self.failure_reason_notes = []
         self.result_status = "failed"
         self.result_message = "伪装失败：任务未完成"
@@ -260,6 +261,47 @@ class PackWorker(QThread):
             except Exception:
                 pass
 
+    def build_plain_disguise_layers(self, source, final_out_dir, folder_temp, folder_path, media_files, part_index, part_count, progress_start, progress_end):
+        current_file = Path(source)
+        for layer in range(1, self.pack_layers + 1):
+            layer_base = progress_start + int((layer - 1) / max(1, self.pack_layers) * max(1, progress_end - progress_start))
+            layer_done = progress_start + int(layer / max(1, self.pack_layers) * max(1, progress_end - progress_start))
+            if layer > 1:
+                nested_target = Path(folder_temp) / f"plain_nested_L{layer}_{part_index}.7z"
+                if not self.run_command([self.sz_path, "a", "-t7z", "-mx0", str(nested_target), str(current_file)]):
+                    self.log(f"    [失败] 未加密版 L{layer} 内层壳构建失败。")
+                    self.mark_failure_reason(f"未加密版 L{layer} 内层壳构建失败：{Path(source).name}")
+                    return False
+                try:
+                    current_file.unlink(missing_ok=True)
+                except Exception as e:
+                    self.log(f"    [警告] 清理未加密版上层临时文件失败：{e}")
+                current_file = nested_target
+
+            media = random.choice(media_files)
+            if layer == self.pack_layers:
+                target_name = self.final_disguise_name(folder_path, media, part_index, "未加密")
+                target = unique_path(Path(final_out_dir) / target_name)
+            else:
+                target = Path(folder_temp) / f"plain_shell_L{layer}_{part_index}{media.suffix}"
+
+            if not self.write_plain_media_shell(
+                current_file,
+                media,
+                target,
+                layer_base,
+                layer_done,
+                f"{Path(source).name} [{part_index}/{part_count}]",
+                f"未加密版 L{layer}",
+            ):
+                return False
+            try:
+                current_file.unlink(missing_ok=True)
+            except Exception as e:
+                self.log(f"    [警告] 清理未加密版前置文件失败：{e}")
+            current_file = target
+        return True
+
     def run(self):
         processed_folders = 0
         skipped_folders = 0
@@ -295,8 +337,7 @@ class PackWorker(QThread):
             self.log(f"CPU 线程数：{self.thread_count}")
             self.log(f"伪装层数：{self.pack_layers} 层")
             self.log(f"输出命名：{'使用伪装媒体文件名' if self.use_media_name else '使用待伪装文件夹名'}")
-            if self.onion_encrypt:
-                self.log(f"未加密版输出：{'启用' if self.export_plain_copy else '关闭'}")
+            self.log(f"未加密版输出：{'启用' if self.should_export_plain_copy else '关闭'}")
 
             valid_exts = ['.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3']
             if not media_dir.is_dir():
@@ -365,12 +406,57 @@ class PackWorker(QThread):
                     continue
                 volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.7z.*")))
 
+                plain_volumes = []
+                if self.should_export_plain_copy and self.password and not self.onion_encrypt:
+                    plain_archive = folder_temp / f"{folder_path.name}_plain.7z"
+                    cmd_plain_7z = [
+                        self.sz_path,
+                        "a",
+                        "-t7z",
+                        *pack_7z_option_switches(
+                            self.compression_level,
+                            self.compression_method,
+                            self.dictionary_size,
+                            self.word_size,
+                            self.solid_block_size,
+                            self.thread_count,
+                        ),
+                        f"-v{self.volume_size}",
+                        str(plain_archive),
+                        str(folder_path),
+                    ]
+                    self.log("  [阶段] 生成未加密版核心压缩包。")
+                    if self.run_command(cmd_plain_7z):
+                        plain_volumes = sorted(list(folder_temp.glob(f"{folder_path.name}_plain.7z.*")))
+                        if plain_volumes:
+                            self.log(f"  [成功] 未加密版核心压缩包已生成，分卷数量：{len(plain_volumes)}。")
+                        else:
+                            self.log("  [警告] 未检测到未加密版核心压缩产物。")
+                            self.mark_failure_reason(f"未检测到未加密版核心压缩产物：{folder_path.name}")
+                    else:
+                        self.log("  [警告] 未加密版核心压缩包生成失败；加密版将继续输出。")
+
                 total_vols = len(volumes)
                 if total_vols == 0:
                     self.log("  [失败] 未检测到核心压缩产物，跳过该文件夹。")
                     self.mark_failure_reason(f"未检测到核心压缩产物：{folder_path.name}")
                     continue
                 self.log(f"  [成功] 核心压缩包已生成，分卷数量：{total_vols}。")
+
+                for plain_idx, plain_vol in enumerate(plain_volumes, 1):
+                    plain_base = folder_base + int((plain_idx - 1) / max(1, len(plain_volumes)) * max(1, folder_done - folder_base - 4)) + 4
+                    plain_done = folder_base + int(plain_idx / max(1, len(plain_volumes)) * max(1, folder_done - folder_base - 4)) + 4
+                    self.build_plain_disguise_layers(
+                        plain_vol,
+                        final_out_dir,
+                        folder_temp,
+                        folder_path,
+                        media_files,
+                        plain_idx,
+                        len(plain_volumes),
+                        plain_base,
+                        plain_done,
+                    )
 
                 for idx, vol in enumerate(volumes, 1):
                     current_file = vol
@@ -415,7 +501,7 @@ class PackWorker(QThread):
                         if self.onion_encrypt:
                             try:
                                 final_target = unique_path(final_target)
-                                if self.export_plain_copy:
+                                if self.should_export_plain_copy:
                                     plain_name = self.final_disguise_name(folder_path, media, idx, "未加密")
                                     plain_target = unique_path(final_out_dir / plain_name)
                                     plain_start = layer_base + max(1, (layer_done - layer_base) // 5)

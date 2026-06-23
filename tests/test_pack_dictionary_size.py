@@ -127,6 +127,11 @@ class PackDictionarySizeTests(unittest.TestCase):
         self.assertEqual(first_name, "cover_未加密.jpg")
         self.assertEqual(second_name, "cover_未加密_part2.jpg")
 
+    def test_plain_copy_can_be_enabled_for_plain_password_mode(self):
+        worker = PackWorker("7z.exe", [], "", "", "secret", "4G", "5 - 标准压缩", "32 MB", "LZMA2", "32", "8 GB", "20", "1层", False, export_plain_copy=True)
+
+        self.assertTrue(worker.should_export_plain_copy)
+
 
 if __name__ == "__main__":
     unittest.main()

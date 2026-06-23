@@ -3008,7 +3008,7 @@ class AutoUnpackerApp(QMainWindow):
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "pack_layers"):
             self.pack_layers.setEnabled(not self.cb_onion_encrypt.isChecked())
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "cb_pack_export_plain_copy"):
-            self.cb_pack_export_plain_copy.setEnabled(self.cb_onion_encrypt.isChecked())
+            self.cb_pack_export_plain_copy.setEnabled(True)
         if busy:
             if mode == "unpack" and hasattr(self, "btn_start_unpack"):
                 self.btn_start_unpack.setEnabled(False)
