@@ -168,12 +168,16 @@ class ThemedMessageBox(_ThemedDialogBase):
         text: str = "",
         buttons=QMessageBox.StandardButton.Ok,
         default_button=QMessageBox.StandardButton.NoButton,
+        highlight_default_button: bool = True,
     ) -> None:
         super().__init__(parent, title=title)
         self.setObjectName("ThemedMessageBox")
         self.setMinimumWidth(420)
         self._clicked_button = QMessageBox.StandardButton.NoButton
         self._default_button = default_button or QMessageBox.StandardButton.NoButton
+        self._highlight_default_button = bool(highlight_default_button)
+        self._standard_buttons = _ordered_message_buttons(buttons)
+        self._escape_button = self._resolve_escape_button(self._standard_buttons)
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -197,9 +201,9 @@ class ThemedMessageBox(_ThemedDialogBase):
         button_row.setSpacing(8)
         button_row.addStretch(1)
         self._buttons: dict[QPushButton, QMessageBox.StandardButton] = {}
-        for standard_button in _ordered_message_buttons(buttons):
+        for standard_button in self._standard_buttons:
             button = QPushButton(_message_button_text(standard_button), self)
-            if _is_primary_message_button(standard_button, default_button):
+            if self._highlight_default_button and _is_primary_message_button(standard_button, default_button):
                 button.setObjectName("PrimaryActionButton")
             button.clicked.connect(lambda _checked=False, value=standard_button: self._finish(value))
             self._buttons[button] = standard_button
@@ -213,9 +217,25 @@ class ThemedMessageBox(_ThemedDialogBase):
         self._clicked_button = button
         self.done(int(button.value))
 
+    @staticmethod
+    def _resolve_escape_button(buttons: list[QMessageBox.StandardButton]) -> QMessageBox.StandardButton:
+        if QMessageBox.StandardButton.Cancel in buttons:
+            return QMessageBox.StandardButton.Cancel
+        if QMessageBox.StandardButton.Close in buttons:
+            return QMessageBox.StandardButton.Close
+        if len(buttons) == 1:
+            return buttons[0]
+        if QMessageBox.StandardButton.No in buttons:
+            return QMessageBox.StandardButton.No
+        return QMessageBox.StandardButton.NoButton
+
     def reject(self) -> None:
-        self._clicked_button = self._default_button or QMessageBox.StandardButton.NoButton
-        super().reject()
+        button = self._escape_button or QMessageBox.StandardButton.NoButton
+        if button == QMessageBox.StandardButton.NoButton:
+            self._clicked_button = button
+            super().reject()
+            return
+        self._finish(button)
 
     def clicked_standard_button(self):
         return self._clicked_button

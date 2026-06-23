@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QThread, Qt, Slot
 from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from core.koi_tools import analyze_card_mod_dependencies, detect_card
-from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
+from ui.dialogs import ThemedMessageBox, configure_total_progress_dialog, fix_progress_dialog_width
 from ui.pages.koi_card_manage_action_common import (
     _find_batch_item_by_path,
     _manage_action_target_paths,
@@ -435,19 +435,28 @@ def _start_game_import_mod_check(
     thread.start()
 
 
-def _ask_import_mod_check(self, plan_count: int):
-    box = QMessageBox(self)
-    box.setWindowTitle("\u5bfc\u5165\u5230\u6e38\u620f")
-    box.setText("\u662f\u5426\u5728\u5bfc\u5165\u524d\u8fdb\u884c Mod \u7f3a\u5931\u68c0\u67e5\uff1f")
-    box.setInformativeText(
+def _make_import_mod_check_dialog(self, plan_count: int) -> ThemedMessageBox:
+    text = (
+        "\u662f\u5426\u5728\u5bfc\u5165\u524d\u8fdb\u884c Mod \u7f3a\u5931\u68c0\u67e5\uff1f\n\n"
         f"\u5c06\u5bfc\u5165 {int(plan_count)} \u4e2a\u9879\u76ee\u3002\n"
         "\u9009\u62e9\u201c\u662f\u201d\u4f1a\u4f7f\u7528 Mod \u4ed3\u5e93\u7684\u5361\u7247 Mod \u68c0\u67e5\u961f\u5217\u903b\u8f91\uff0c\u7f3a Mod \u7684\u5361\u7247\u4f1a\u8df3\u8fc7\u3002\n"
         "\u9009\u62e9\u201c\u5426\u201d\u5c06\u4e0d\u68c0\u67e5 Mod\uff0c\u76f4\u63a5\u590d\u5236\u5361\u7247\u3002"
     )
-    box.setIcon(QMessageBox.Icon.Question)
-    box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel)
-    box.setDefaultButton(QMessageBox.StandardButton.No)
-    return box.exec()
+    return ThemedMessageBox(
+        self,
+        icon=QMessageBox.Icon.Question,
+        title="\u5bfc\u5165\u5230\u6e38\u620f",
+        text=text,
+        buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+        default_button=QMessageBox.StandardButton.No,
+        highlight_default_button=False,
+    )
+
+
+def _ask_import_mod_check(self, plan_count: int):
+    box = _make_import_mod_check_dialog(self, plan_count)
+    box.exec()
+    return box.clicked_standard_button()
 
 
 def import_card_paths_to_game(self, paths: list[str] | tuple[str, ...]):
