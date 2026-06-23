@@ -56,7 +56,8 @@ from core.koi_loader.dependency_reader import (
 )
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast, parse_card_mod_requirements_fast_batch
 from core.koi_loader.models import DependencyCheckResult, DependencyResolution, ZipmodScanResult
-from core.koi_loader.zipmod_cache import lookup_zipmod_hit
+from core.koi_loader.zipmod_cache import AUTHOR_ORGANIZE_FOLDER, _author_folder_name, lookup_zipmod_hit
+from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from core.koi_loader.cloud_mirror import download_cloud_mirror_entry, normalize_cloud_config, resolve_cloud_mirror_guids
 from core.koi_loader.g_pack_baseline import BUILTIN_GUID_BASELINE_MARKER, load_guid_baseline
 
@@ -1051,11 +1052,24 @@ def _apply_mod_check_queue_result(self, payload) -> None:
     update_mod_check_queue_status(self)
 
 
-def _available_mod_paths_from_queue_report(report) -> list[Path]:
-    paths: list[Path] = []
+def _queue_report_zipmod_author(report, req, path: Path) -> str:
+    req_key = str(getattr(req, "guid", "") or "").strip().lower()
+    repo_index = getattr(report, "repo_index", {}) or {}
+    hit = lookup_zipmod_hit(repo_index, req_key) if req_key and repo_index else None
+    if hit is not None:
+        info = getattr(hit, "info", None)
+        author = str(getattr(info, "author", "") or "").strip()
+        if author:
+            return author
+    manifest = read_zipmod_manifest(path)
+    return str((manifest or {}).get("author") or "").strip()
+
+
+def _available_mod_sources_from_queue_report(report) -> list[tuple[Path, str]]:
+    sources: list[tuple[Path, str]] = []
     seen: set[str] = set()
     if report is None:
-        return paths
+        return sources
     for req in getattr(report, "available", []) or []:
         resolution = report.resolution_for(getattr(req, "guid", "")) if hasattr(report, "resolution_for") else None
         raw = str(getattr(resolution, "path", "") or "") if resolution is not None else ""
@@ -1065,8 +1079,23 @@ def _available_mod_paths_from_queue_report(report) -> list[Path]:
         key = _path_match_key(path)
         if path.is_file() and key not in seen:
             seen.add(key)
-            paths.append(path)
-    return paths
+            sources.append((path, _queue_report_zipmod_author(report, req, path)))
+    return sources
+
+
+def _available_mod_author_target(mods_dir: str | Path, author: str) -> Path:
+    return Path(mods_dir) / AUTHOR_ORGANIZE_FOLDER / _author_folder_name(author)
+
+
+def _format_copy_available_groups(groups: dict[str, dict], *, limit: int = 12) -> list[str]:
+    lines: list[str] = []
+    values = list(groups.values())
+    for group in values[:limit]:
+        lines.append(f"- {group['label']}: {len(group['sources'])} 个 -> {group['target']}")
+    remaining = len(values) - limit
+    if remaining > 0:
+        lines.append(f"- 其余 {remaining} 个作者目录已省略")
+    return lines
 
 
 def copy_available_mods_from_mod_check_queue(self) -> None:
@@ -1086,22 +1115,25 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
 
     groups: dict[str, dict] = {}
     skipped: list[str] = []
-    warnings: list[str] = []
+    missing_mods_games: set[str] = set()
     for path in paths:
         report = reports.get(_path_match_key(path))
-        available_paths = _available_mod_paths_from_queue_report(report)
-        if not available_paths:
+        available_sources = _available_mod_sources_from_queue_report(report)
+        if not available_sources:
             skipped.append(f"{Path(path).name}: 没有可补 Mod")
             continue
         game = str(getattr(report, "game", "") or _queue_card_game(self, path)).strip().lower()
         mods, _repo = _paths_for_game(self, game)
-        target = Path(mods) if mods else Path(path).parent
-        label = f"{game.upper()} 游戏 Mods" if mods else "卡片所在文件夹"
         if not mods:
-            warnings.append(f"{Path(path).name}: 未设置 {game.upper()} Mods，改为复制到卡片所在文件夹")
-        group_key = _path_match_key(target)
-        group = groups.setdefault(group_key, {"target": target, "label": label, "sources": [], "source_keys": set()})
-        for src in available_paths:
+            missing_mods_games.add(game.upper() if game in {"kk", "kks"} else (game or "未知游戏"))
+            skipped.append(f"{Path(path).name}: 未设置 {game.upper() if game else '对应游戏'} Mods 路径")
+            continue
+        for src, author in available_sources:
+            target = _available_mod_author_target(mods, author)
+            author_folder = target.name
+            label = f"{game.upper()} Mods/{AUTHOR_ORGANIZE_FOLDER}/{author_folder}"
+            group_key = _path_match_key(target)
+            group = groups.setdefault(group_key, {"target": target, "label": label, "sources": [], "source_keys": set()})
             src_key = _path_match_key(src)
             if src_key and src_key not in group["source_keys"]:
                 group["source_keys"].add(src_key)
@@ -1109,6 +1141,10 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
 
     if not groups:
         message = "队列里没有可复制的仓库可补 Mod。"
+        if missing_mods_games:
+            message = "游戏 Mods 路径未配置，无法复制可补 Mod。\n\n请先到设置里配置：\n" + "\n".join(
+                f"- {name} Mods" for name in sorted(missing_mods_games)
+            )
         if skipped:
             message += "\n\n" + "\n".join(skipped[:12])
         QMessageBox.information(self, "提示", message)
@@ -1118,12 +1154,21 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
     total_sources = 0
     for group in groups.values():
         total_sources += len(group["sources"])
-        lines.append(f"- {group['label']}: {len(group['sources'])} 个 -> {group['target']}")
-    if warnings:
-        lines.extend(["", "提示：", *[f"- {line}" for line in warnings[:8]]])
+    lines.extend(_format_copy_available_groups(groups))
+    if missing_mods_games:
+        lines.extend(["", "未复制：", *[f"- 未设置 {name} Mods 路径" for name in sorted(missing_mods_games)]])
     if skipped:
         lines.extend(["", f"无可补 / 跳过：{len(skipped)} 项", *[f"- {line}" for line in skipped[:8]]])
-    lines.extend(["", f"待复制 Mod：{total_sources} 个", "同名文件已存在时会跳过，不覆盖。", "", "是否继续？"])
+    lines.extend(
+        [
+            "",
+            f"待复制 Mod：{total_sources} 个",
+            f"目标规则：游戏 Mods/{AUTHOR_ORGANIZE_FOLDER}/作者名",
+            "同名文件已存在时会跳过，不覆盖。",
+            "",
+            "是否继续？",
+        ]
+    )
     if QMessageBox.question(
         self,
         "确认复制可补 Mod",
@@ -1143,6 +1188,8 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
         skipped_existing += len(group_skipped)
         errors.extend(group_errors)
         result_lines.append(f"- {group['label']}: 复制 {group_copied}，同名跳过 {len(group_skipped)} -> {group['target']}")
+    if missing_mods_games:
+        result_lines.extend(["", "未复制：", *[f"- 未设置 {name} Mods 路径" for name in sorted(missing_mods_games)]])
     if skipped:
         result_lines.extend(["", "无可补 / 跳过：", *[f"- {line}" for line in skipped[:12]]])
     if errors:
