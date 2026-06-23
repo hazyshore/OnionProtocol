@@ -141,7 +141,7 @@ class ResourceBrowserTagDetailMixin:
             remove_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             remove_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             remove_button.setFixedSize(20, 20)
-            remove_button.setIcon(self._tag_chip_remove_icon())
+            remove_button.setIcon(self._tag_chip_remove_icon(tag))
             remove_button.setIconSize(QSize(12, 12))
             remove_button.setCursor(Qt.CursorShape.PointingHandCursor)
             remove_button.setToolTip(f"取消标签：{tag}")
@@ -149,8 +149,14 @@ class ResourceBrowserTagDetailMixin:
             chip_layout.addWidget(remove_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return chip
 
-    def _tag_chip_remove_icon(self) -> QIcon:
-        cached = getattr(self, "_tag_chip_remove_icon_cache", None)
+    def _tag_chip_remove_icon(self, tag: str = "") -> QIcon:
+        red, green, blue, alpha = self._tag_chip_text_color(tag)
+        cache_key = (red, green, blue, alpha)
+        cache = getattr(self, "_tag_chip_remove_icon_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._tag_chip_remove_icon_cache = cache
+        cached = cache.get(cache_key)
         if isinstance(cached, QIcon) and not cached.isNull():
             return cached
         base = QIcon(_resource_icon_path("tag_x.svg")).pixmap(QSize(12, 12))
@@ -161,10 +167,10 @@ class ResourceBrowserTagDetailMixin:
         painter = QPainter(tinted)
         painter.drawPixmap(0, 0, base)
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-        painter.fillRect(tinted.rect(), QColor(242, 245, 247, 176))
+        painter.fillRect(tinted.rect(), QColor(red, green, blue, alpha))
         painter.end()
         icon = QIcon(tinted)
-        self._tag_chip_remove_icon_cache = icon
+        cache[cache_key] = icon
         return icon
 
     def _tag_chip_color(self, tag: str) -> tuple[int, int, int]:
@@ -175,18 +181,54 @@ class ResourceBrowserTagDetailMixin:
         red, green, blue = colorsys.hls_to_rgb(hue, lightness, saturation)
         return int(red * 255), int(green * 255), int(blue * 255)
 
+    def _tag_chip_text_color(self, tag: str) -> tuple[int, int, int, int]:
+        red, green, blue = self._tag_chip_color(tag)
+        hue, lightness, saturation = colorsys.rgb_to_hls(red / 255.0, green / 255.0, blue / 255.0)
+        if self._tag_chip_uses_dark_text():
+            text_lightness = max(0.18, min(0.32, lightness * 0.56))
+            text_saturation = min(0.82, saturation * 1.08)
+            alpha = 224
+        else:
+            text_lightness = max(0.76, min(0.88, 1.0 - (1.0 - lightness) * 0.42))
+            text_saturation = max(0.42, min(0.72, saturation * 0.86))
+            alpha = 218
+        text_red, text_green, text_blue = colorsys.hls_to_rgb(hue, text_lightness, text_saturation)
+        return int(text_red * 255), int(text_green * 255), int(text_blue * 255), alpha
+
+    def _tag_chip_uses_dark_text(self) -> bool:
+        color_text = ""
+        preview_bg = getattr(self, "_preview_background_color", None)
+        if callable(preview_bg):
+            try:
+                color_text = str(preview_bg() or "").strip()
+            except Exception:
+                color_text = ""
+        if not color_text:
+            for target in (getattr(self, "centralWidget", lambda: None)(), self):
+                if target is None:
+                    continue
+                try:
+                    color_text = str(target.property("rb_preview_bg") or "").strip()
+                except Exception:
+                    color_text = ""
+                if color_text:
+                    break
+        color = QColor(color_text)
+        return color.isValid() and color.lightnessF() >= 0.62
+
     def _tag_chip_stylesheet(self, tag: str) -> str:
         red, green, blue = self._tag_chip_color(tag)
+        text_red, text_green, text_blue, text_alpha = self._tag_chip_text_color(tag)
         return f"""
             QWidget#ResourceBrowserTagChip {{
                 background-color: rgba({red}, {green}, {blue}, 58);
-                color: #e8edf0;
+                color: rgba({text_red}, {text_green}, {text_blue}, {text_alpha});
                 border: 1px solid rgba({red}, {green}, {blue}, 138);
                 border-radius: 7px;
             }}
             QLabel#ResourceBrowserTagChipText {{
                 background-color: transparent;
-                color: rgba(242, 245, 247, 176);
+                color: rgba({text_red}, {text_green}, {text_blue}, {text_alpha});
                 font-weight: 800;
                 padding: 0px;
             }}
@@ -204,11 +246,11 @@ class ResourceBrowserTagDetailMixin:
                 margin: 0px;
             }}
             QToolButton#ResourceBrowserTagChipRemove:hover {{
-                background-color: rgba(255, 255, 255, 30);
+                background-color: rgba({text_red}, {text_green}, {text_blue}, 28);
                 border-radius: 3px;
             }}
             QToolButton#ResourceBrowserTagChipRemove:pressed {{
-                background-color: rgba(255, 255, 255, 48);
+                background-color: rgba({text_red}, {text_green}, {text_blue}, 44);
             }}
         """
 
