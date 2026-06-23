@@ -272,6 +272,7 @@ def add_cards_to_mod_check_queue(
     paths,
     source_label: str = "外部",
     card_metadata: dict[str, dict[str, object]] | None = None,
+    trusted_existing: bool = False,
 ) -> tuple[list[str], list[str]]:
     queue = getattr(self, "koi_zipmod_mod_check_queue", None)
     if queue is None:
@@ -292,10 +293,15 @@ def add_cards_to_mod_check_queue(
         if not key or key in seen_input:
             continue
         seen_input.add(key)
-        ok, reason = _mod_check_queue_card_is_valid(path)
-        if not ok:
-            rejected.append(f"{Path(path).name}: {reason}")
-            continue
+        if bool(trusted_existing):
+            if Path(path).suffix.lower() != ".png":
+                rejected.append(f"{Path(path).name}: 只支持 PNG 卡片")
+                continue
+        else:
+            ok, reason = _mod_check_queue_card_is_valid(path)
+            if not ok:
+                rejected.append(f"{Path(path).name}: {reason}")
+                continue
         metadata = {}
         if card_metadata:
             metadata = card_metadata.get(path) or card_metadata.get(path.lower()) or card_metadata.get(Path(path).name) or {}

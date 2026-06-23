@@ -142,6 +142,45 @@ class ResourceBrowserIndexWindowTests(unittest.TestCase):
         self.assertEqual(window.index_by_key, {})
         self.assertIsNone(window.key_cache)
 
+    def test_window_returns_path_metadata_in_selection_then_index_order(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            db_path = tmp_path / "cache.sqlite3"
+            root = tmp_path / "cards"
+            root.mkdir(parents=True)
+            items = []
+            for name in ("a.png", "b.png", "c.png"):
+                card = root / name
+                card.write_bytes(b"card")
+                items.append({
+                    "path": str(card),
+                    "file_name": card.name,
+                    "game": "kk",
+                    "file_type": "character",
+                    "label": "character",
+                })
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=root, recursive=True, items=items)
+                window = ResourceIndexWindow(
+                    conn,
+                    {"root": root, "sort_key": "name", "sort_descending": False},
+                    lambda _raw: None,
+                )
+                self.assertEqual(window.refresh(), 3)
+                a_key = _path_key((root / "a.png").resolve(strict=False))
+                b_key = _path_key((root / "b.png").resolve(strict=False))
+                c_key = _path_key((root / "c.png").resolve(strict=False))
+
+                rows = window.path_metadata_for_keys({a_key, b_key, c_key}, ordered_keys=[c_key])
+
+                self.assertEqual([Path(row["path"]).name for row in rows], ["c.png", "a.png", "b.png"])
+                self.assertTrue(all(row["file_type"] == "character" for row in rows))
+                self.assertTrue(all(row["game"] == "kk" for row in rows))
+            finally:
+                conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2498,6 +2498,105 @@ def query_resource_index_keys(
     return [str(path_key or "") for (path_key,) in rows if str(path_key or "")]
 
 
+def query_resource_index_path_metadata(
+    conn,
+    path_keys: list[str] | tuple[str, ...] | set[str] | frozenset[str],
+) -> dict[str, dict[str, str]]:
+    keys = []
+    seen: set[str] = set()
+    for value in list(path_keys or []):
+        key = _normalized_path_text(value)
+        if key and key not in seen:
+            seen.add(key)
+            keys.append(key)
+    if not keys:
+        return {}
+
+    out: dict[str, dict[str, str]] = {}
+    chunk_size = 800
+    for start in range(0, len(keys), chunk_size):
+        chunk = keys[start:start + chunk_size]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""
+            SELECT path_key, path, game, file_type
+            FROM resource_index_entries
+            WHERE path_key IN ({placeholders})
+            """,
+            tuple(chunk),
+        ).fetchall()
+        for path_key, path, game, file_type in rows:
+            key = str(path_key or "").replace("\\", "/").rstrip("/")
+            if not key:
+                continue
+            out[key] = {
+                "path_key": key,
+                "path": str(path or ""),
+                "game": str(game or "").strip().lower(),
+                "file_type": str(file_type or "").strip().lower(),
+            }
+    return out
+
+
+def query_resource_index_path_metadata_for_query(
+    conn,
+    *,
+    roots: list[str | Path] | None = None,
+    root: str | Path | None = None,
+    search: str = "",
+    game: str = "",
+    file_type: str = "",
+    tag: str = "",
+    tags_any: list[str] | tuple[str, ...] | None = None,
+    folder: str | Path | None = None,
+    folder_recursive: bool = False,
+    missing_only: bool = False,
+    available_only: bool = False,
+    not_found_only: bool = False,
+    manual_untagged: bool = False,
+    sort_key: str = "name",
+    sort_descending: bool = False,
+    ordered: bool = True,
+) -> list[dict[str, str]]:
+    where, args = _resource_index_where(
+        roots=roots,
+        root=root,
+        search=search,
+        game=game,
+        file_type=file_type,
+        tag=tag,
+        tags_any=tags_any,
+        folder=folder,
+        folder_recursive=folder_recursive,
+        missing_only=missing_only,
+        available_only=available_only,
+        not_found_only=not_found_only,
+        manual_untagged=manual_untagged,
+    )
+    order_sql = f"ORDER BY {_resource_index_order_by(sort_key, sort_descending)}" if bool(ordered) else ""
+    rows = conn.execute(
+        f"""
+        SELECT e.path_key, e.path, e.game, e.file_type
+        FROM resource_index_entries e
+        {where}
+        {order_sql}
+        """,
+        tuple(args),
+    ).fetchall()
+    out: list[dict[str, str]] = []
+    for path_key, path, game_value, file_type_value in rows:
+        key = str(path_key or "").replace("\\", "/").rstrip("/")
+        if not key:
+            continue
+        out.append({
+            "path_key": key,
+            "path": str(path or ""),
+            "game": str(game_value or "").strip().lower(),
+            "file_type": str(file_type_value or "").strip().lower(),
+        })
+    return out
+
+
 def get_resource_index_item(conn, path: str | Path) -> dict | None:
     path_key = _normalized_path_text(path)
     if not path_key:

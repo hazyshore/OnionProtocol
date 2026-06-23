@@ -161,6 +161,82 @@ class ResourceIndexWindow:
         )
         return [_path_key(key) for key in rows]
 
+    def path_metadata_for_keys(
+        self,
+        keys: list[str] | tuple[str, ...] | set[str] | frozenset[str],
+        *,
+        ordered_keys: list[str] | tuple[str, ...] | None = None,
+    ) -> list[dict[str, str]]:
+        selected = {_path_key(key) for key in list(keys or []) if str(key or "").strip()}
+        if not selected:
+            return []
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for key in list(ordered_keys or []):
+            clean = _path_key(key)
+            if clean in selected and clean not in seen:
+                ordered.append(clean)
+                seen.add(clean)
+        use_query_order = self.total_count > 0 and len(selected) >= int(self.total_count)
+        if use_query_order:
+            query = dict(self.query)
+            if self.key_cache is not None:
+                query_rows = rb_cache.query_resource_index_path_metadata_for_query(
+                    self.conn,
+                    **query,
+                    ordered=False,
+                )
+                metadata_by_key = {str(row.get("path_key") or ""): row for row in query_rows}
+                ordered_from_cache = [
+                    str(key or "")
+                    for key in self.key_cache
+                    if str(key or "") in selected
+                ]
+                final_order = [*ordered, *[key for key in ordered_from_cache if key not in seen]]
+                return [
+                    metadata_by_key[key]
+                    for key in final_order
+                    if key in metadata_by_key and str(metadata_by_key[key].get("path") or "").strip()
+                ]
+            query_rows = rb_cache.query_resource_index_path_metadata_for_query(self.conn, **query)
+            if not ordered and len(selected) >= len(query_rows):
+                return [row for row in query_rows if str(row.get("path") or "").strip()]
+            out: list[dict[str, str]] = []
+            selected_ordered = [
+                row
+                for row in query_rows
+                if str(row.get("path_key") or "") in selected
+            ]
+            by_key = {str(row.get("path_key") or ""): row for row in selected_ordered}
+            for key in ordered:
+                row = by_key.pop(key, None)
+                if row is not None and str(row.get("path") or "").strip():
+                    out.append(row)
+            out.extend(
+                row
+                for row in selected_ordered
+                if str(row.get("path_key") or "") in by_key and str(row.get("path") or "").strip()
+            )
+            return out
+
+        metadata = rb_cache.query_resource_index_path_metadata(self.conn, selected)
+        if len(seen) < len(selected):
+            for key in self.keys():
+                clean = _path_key(key)
+                if clean in selected and clean not in seen:
+                    ordered.append(clean)
+                    seen.add(clean)
+        if len(seen) < len(selected):
+            for key in selected:
+                if key not in seen:
+                    ordered.append(key)
+                    seen.add(key)
+        return [
+            metadata[key]
+            for key in ordered
+            if key in metadata and str(metadata[key].get("path") or "").strip()
+        ]
+
     def index_for_key(self, key: str) -> int | None:
         clean_key = str(key or "")
         if not clean_key:

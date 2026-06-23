@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QMessageBox
 
 from ui.resource_browser_image_utils import _path_key
+from ui.resource_browser_index_window import ResourceIndexWindow
 from ui.resource_browser_loading import _REPORT_ENTRIES_CACHE
 from ui.resource_browser_models import ResourceBrowserEntry
 
@@ -27,6 +28,63 @@ class ResourceBrowserActionsMixin:
                 seen.add(key)
                 paths.append(path)
         return paths
+
+    def _selected_index_path_metadata(self) -> tuple[list[str], dict[str, dict[str, object]]]:
+        window = getattr(self, "_resource_index_window", None)
+        if not getattr(self, "_index_mode", False) or not isinstance(window, ResourceIndexWindow):
+            return [], {}
+        selected = {_path_key(key) for key in getattr(self, "selected_entry_keys", set()) if str(key or "").strip()}
+        if not selected and self.selected_entry is not None:
+            selected = {_path_key(getattr(self.selected_entry, "path", ""))}
+        selected.discard("")
+        if not selected:
+            return [], {}
+        ordered = [
+            _path_key(key)
+            for key in list(getattr(self, "selected_entry_order", []) or [])
+            if _path_key(key) in selected
+        ]
+        rows = window.path_metadata_for_keys(selected, ordered_keys=ordered)
+        paths: list[str] = []
+        metadata_by_path: dict[str, dict[str, object]] = {}
+        seen_paths: set[str] = set()
+        for row in rows:
+            path = str(row.get("path") or "")
+            key = _path_key(path)
+            if not path or key in seen_paths:
+                continue
+            seen_paths.add(key)
+            paths.append(path)
+            metadata = {
+                "game": str(row.get("game") or "").strip().lower(),
+                "file_type": str(row.get("file_type") or "").strip().lower(),
+            }
+            path_text = str(Path(path))
+            metadata_by_path[path_text] = metadata
+            metadata_by_path[path_text.lower()] = metadata
+            metadata_by_path[Path(path_text).name] = metadata
+        return paths, metadata_by_path
+
+    def _selected_action_path_metadata(self) -> tuple[list[str], dict[str, dict[str, object]], bool]:
+        if getattr(self, "_index_mode", False):
+            paths, metadata = self._selected_index_path_metadata()
+            if paths:
+                return paths, metadata, True
+        entries = self._selected_action_entries()
+        if not entries:
+            return [], {}, False
+        paths = [entry.path for entry in entries]
+        card_metadata: dict[str, dict[str, object]] = {}
+        for entry in entries:
+            metadata = {
+                "game": str(getattr(entry, "game", "") or "").strip().lower(),
+                "file_type": str(getattr(entry, "file_type", "") or "").strip().lower(),
+            }
+            path = str(Path(entry.path))
+            card_metadata[path] = metadata
+            card_metadata[path.lower()] = metadata
+            card_metadata[Path(path).name] = metadata
+        return paths, card_metadata, False
 
     def _update_action_toolbar_state(self) -> None:
         if getattr(self, "_index_mode", False):
@@ -209,8 +267,8 @@ class ResourceBrowserActionsMixin:
         self._run_owner_card_action("import_selected_cards_to_game")
 
     def _run_send_selected_to_mod_check_queue(self) -> None:
-        entries = self._selected_action_entries()
-        if not entries:
+        paths, card_metadata, trusted_existing = self._selected_action_path_metadata()
+        if not paths:
             QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u9009\u62e9\u8981\u53d1\u9001\u5230 Mod \u68c0\u67e5\u961f\u5217\u7684\u5361\u7247\u3002")
             return
         owner = self.owner_window
@@ -223,23 +281,12 @@ class ResourceBrowserActionsMixin:
             QMessageBox.warning(self, "\u53d1\u9001\u5931\u8d25", f"Mod \u68c0\u67e5\u961f\u5217\u4e0d\u53ef\u7528\uff1a{exc}")
             return
 
-        paths = [entry.path for entry in entries]
-        card_metadata: dict[str, dict[str, object]] = {}
-        for entry in entries:
-            metadata = {
-                "game": str(getattr(entry, "game", "") or "").strip().lower(),
-                "file_type": str(getattr(entry, "file_type", "") or "").strip().lower(),
-            }
-            path = str(Path(entry.path))
-            card_metadata[path] = metadata
-            card_metadata[path.lower()] = metadata
-            card_metadata[Path(path).name] = metadata
-
         accepted, rejected = add_cards_to_mod_check_queue(
             owner,
             paths,
             source_label="\u5361\u7247\u6d4f\u89c8\u5668",
             card_metadata=card_metadata,
+            trusted_existing=trusted_existing,
         )
         if accepted and hasattr(owner, "switch_page"):
             owner.switch_page(6)
