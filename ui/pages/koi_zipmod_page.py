@@ -663,9 +663,9 @@ def _update_mod_usage_cloud_button_state(self) -> None:
         if busy:
             status_button.setToolTip("当前 Mod 仓库任务执行中")
         elif has_cloud_check_target:
-            status_button.setToolTip("检查缺失 Mod 在云端是否可补。")
+            status_button.setToolTip("检查“仓库未找到”的缺失 GUID 在云端是否可补；“仓库可补”请使用复制可补 Mod。")
         else:
-            status_button.setToolTip("当前表格没有需要检查云端的缺失 Mod。")
+            status_button.setToolTip("当前表格没有需要检查云端的“仓库未找到”缺失 GUID。")
 
     download_button = getattr(self, "koi_zipmod_cloud_download_button", None)
     if download_button is not None:
@@ -735,7 +735,7 @@ def check_mod_usage_cloud_status(self) -> None:
         and row.get("guid")
     })
     if not guids:
-        QMessageBox.information(self, "提示", "当前表格没有需要查询云端的仓库未找到 GUID。")
+        QMessageBox.information(self, "提示", "当前表格没有需要查询云端的“仓库未找到”GUID。\n\n“仓库可补”的 Mod 已经能从本地 Mod 仓库补齐，请使用“复制可补 Mod”。")
         return
     cfg = getattr(self, "koi_paths", {}) or {}
     config = normalize_cloud_config(cfg.get("cloud_mirror", {}) if isinstance(cfg.get("cloud_mirror", {}), dict) else {})
@@ -750,6 +750,23 @@ def check_mod_usage_cloud_status(self) -> None:
     worker.finishedResult.connect(lambda result: _finish_cloud_status_check(self, result))
     worker.finished.connect(worker.deleteLater)
     worker.start()
+
+
+def _mod_usage_cloud_scope_summary(rows: list[dict[str, str]], checked_guids: int) -> list[str]:
+    missing_rows = [row for row in rows if row.get("local_status") in {"仓库可补", "仓库未找到"}]
+    repo_available_rows = [row for row in rows if row.get("local_status") == "仓库可补"]
+    repo_not_found_rows = [row for row in rows if row.get("local_status") == "仓库未找到"]
+    excluded_rows = [row for row in repo_not_found_rows if row.get("cloud_status") == "已排除"]
+    lines = [
+        "",
+        f"本地缺失表格项：{len(missing_rows)} 项",
+        f"- 仓库可补：{len(repo_available_rows)} 项",
+        f"- 仓库未找到：{len(repo_not_found_rows)} 项",
+    ]
+    if excluded_rows:
+        lines.append(f"- 其中已排除云端检查：{len(excluded_rows)} 项")
+    lines.append(f"本次云端只检查“仓库未找到”的唯一 GUID：{checked_guids} 个")
+    return lines
 
 
 def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
@@ -778,9 +795,10 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
     _set_cloud_download_progress(self, 1, 1, "云端检查完成")
     _set_zipmod_repository_busy(self, False)
     self.koi_zipmod_cloud_status_worker = None
-    message = f"云端状态检查完成：云端可补 {available_count} / {total_guids}。"
+    message = f"云端状态检查完成：仓库未找到 GUID 中云端可补 {available_count} / {total_guids}。"
     if result.get("cancelled"):
-        message = f"云端状态检查已取消：云端可补 {available_count} / {total_guids}。"
+        message = f"云端状态检查已取消：仓库未找到 GUID 中云端可补 {available_count} / {total_guids}。"
+    message += "\n".join(_mod_usage_cloud_scope_summary(rows, total_guids))
     if errors:
         message += "\n\n异常：\n" + "\n".join(str(item) for item in errors[:6])
     if hasattr(self, "log"):
