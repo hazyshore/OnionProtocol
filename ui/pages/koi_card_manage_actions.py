@@ -17,7 +17,9 @@ from ui.pages.koi_card_manage_action_import_share import (
     _dependency_check_for_import,
     _infer_card_gender,
     _target_dir_for_game_import,
+    import_card_paths_to_game,
     import_selected_cards_to_game,
+    send_card_paths_to_share_center,
     send_selected_cards_to_share_center,
 )
 from ui.pages.koi_card_manage_action_mods import (
@@ -35,9 +37,12 @@ from ui.pages.koi_card_manage_action_export_open import (
     enrich_manage_batch_report_for_export,
     export_manage_batch_report,
     log_selected_card_detail,
+    log_card_path_detail,
     open_manage_resource_browser,
+    open_card_path_in_editor,
     open_selected_card_folder,
     open_selected_card_in_editor,
+    send_card_paths_to_editor_queue,
     send_selected_cards_to_editor_queue,
 )
 
@@ -54,7 +59,9 @@ __all__ = [
     "_dependency_check_for_import",
     "_infer_card_gender",
     "_target_dir_for_game_import",
+    "import_card_paths_to_game",
     "import_selected_cards_to_game",
+    "send_card_paths_to_share_center",
     "send_selected_cards_to_share_center",
     "_available_mod_copy_target_for_card",
     "_available_mod_paths_for_card",
@@ -68,8 +75,11 @@ __all__ = [
     "enrich_manage_batch_report_for_export",
     "export_manage_batch_report",
     "log_selected_card_detail",
+    "log_card_path_detail",
     "open_manage_resource_browser",
+    "open_card_path_in_editor",
     "open_selected_card_folder",
     "open_selected_card_in_editor",
+    "send_card_paths_to_editor_queue",
     "send_selected_cards_to_editor_queue",
 ]

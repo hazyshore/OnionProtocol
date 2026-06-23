@@ -342,14 +342,6 @@ class ResourceBrowserLayoutMixin:
         single_action_layout.setColumnStretch(0, 1)
         single_action_layout.setColumnStretch(1, 1)
         self.detail_single_action_grid = single_action_layout
-        self.detail_btn_json = self._make_detail_action_button(
-            "\u5bfc\u51fa JSON",
-            lambda: self._run_owner_single_card_action("export_manage_batch_report", "json"),
-        )
-        self.detail_btn_csv = self._make_detail_action_button(
-            "\u5bfc\u51fa CSV",
-            lambda: self._run_owner_single_card_action("export_manage_batch_report", "csv"),
-        )
         self.detail_btn_info = self._make_detail_action_button(
             "\u89d2\u8272\u5361\u8be6\u7ec6\u4fe1\u606f",
             lambda: self._run_owner_single_card_action("log_selected_card_detail"),
@@ -358,10 +350,8 @@ class ResourceBrowserLayoutMixin:
             "\u89d2\u8272\u5361\u7f16\u8f91",
             lambda: self._run_owner_single_card_action("open_selected_card_in_editor"),
         )
-        single_action_layout.addWidget(self.detail_btn_json, 0, 0)
-        single_action_layout.addWidget(self.detail_btn_csv, 0, 1)
-        single_action_layout.addWidget(self.detail_btn_info, 1, 0)
-        single_action_layout.addWidget(self.detail_btn_edit, 1, 1)
+        single_action_layout.addWidget(self.detail_btn_info, 0, 0)
+        single_action_layout.addWidget(self.detail_btn_edit, 0, 1)
         self.detail_single_actions.hide()
         detail_layout.addWidget(self.detail_single_actions)
         self.detail_selection_actions = QWidget()

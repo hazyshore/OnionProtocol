@@ -15,6 +15,7 @@ from core.koi_tools import (
 )
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.pages.koi_card_browser_action_context import (
+    find_item_by_path as _find_manage_item_by_path,
     selected_card_path as _selected_manage_card_path,
     selected_card_paths as _selected_manage_card_paths,
     selected_item as _selected_manage_item,
@@ -105,8 +106,8 @@ def open_selected_card_folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.parent)))
 
 
-def open_selected_card_in_editor(self):
-    path = _selected_manage_card_path(self)
+def open_card_path_in_editor(self, path: str | Path):
+    path = str(path or "").strip()
     if not path:
         QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5217\u8868\u4e2d\u9009\u62e9\u4e00\u5f20\u89d2\u8272\u5361\u3002")
         return
@@ -126,8 +127,12 @@ def open_selected_card_in_editor(self):
         load_edit_card(self)
 
 
-def send_selected_cards_to_editor_queue(self):
-    paths = _selected_manage_card_paths(self)
+def open_selected_card_in_editor(self):
+    open_card_path_in_editor(self, _selected_manage_card_path(self))
+
+
+def send_card_paths_to_editor_queue(self, paths: list[str] | tuple[str, ...]):
+    paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
         QMessageBox.information(self, "提示", "请先选择要发送到角色卡编辑队列的角色卡。")
         return
@@ -155,6 +160,10 @@ def send_selected_cards_to_editor_queue(self):
     if rejected:
         message += "\n\n" + "\n".join(rejected[:12])
     QMessageBox.information(self, "未发送", message)
+
+
+def send_selected_cards_to_editor_queue(self):
+    send_card_paths_to_editor_queue(self, _selected_manage_card_paths(self))
 
 
 def open_manage_resource_browser(self):
@@ -194,12 +203,12 @@ def open_manage_resource_browser(self):
     self.koi_manage_resource_browser_window = window
 
 
-def log_selected_card_detail(self):
-    path = _selected_manage_card_path(self)
+def log_card_path_detail(self, path: str | Path):
+    path = str(path or "").strip()
     if not path:
         QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5217\u8868\u4e2d\u9009\u62e9\u4e00\u5f20\u5361\u3002")
         return
-    item = _selected_manage_item(self)
+    item = _find_manage_item_by_path(self, path)
     try:
         info = detect_card(path)
         lines = [
@@ -239,3 +248,11 @@ def log_selected_card_detail(self):
         QMessageBox.information(self, "\u5b8c\u6210", "\u89d2\u8272\u5361\u8be6\u7ec6\u4fe1\u606f\u5df2\u5199\u5165\u8fd0\u884c\u65e5\u5fd7\u3002")
     except Exception as exc:
         QMessageBox.warning(self, "\u8bfb\u53d6\u5931\u8d25", str(exc))
+
+
+def log_selected_card_detail(self):
+    path = _selected_manage_card_path(self)
+    item = _selected_manage_item(self)
+    if item is not None:
+        path = str(getattr(item, "path", "") or path)
+    log_card_path_detail(self, path)

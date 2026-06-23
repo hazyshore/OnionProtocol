@@ -206,9 +206,6 @@ def populate_card_table(self, report):
         _update_manage_selection_summary(self)
 
 def _selected_card_path(self) -> str:
-    external = getattr(self, "_koi_manage_external_selected_paths", None)
-    if isinstance(external, (list, tuple)) and external:
-        return str(external[-1] or "").strip()
     table = getattr(self, "koi_manage_table", None)
     if table is None or table.currentRow() < 0:
         return ""
@@ -243,17 +240,6 @@ def _selected_table_card_paths(self) -> list[str]:
 
 
 def _mod_check_target_paths(self) -> list[str]:
-    external = getattr(self, "_koi_manage_external_selected_paths", None)
-    if isinstance(external, (list, tuple)):
-        paths: list[str] = []
-        seen: set[str] = set()
-        for raw in external:
-            path = str(raw or "").strip()
-            key = _path_match_key(path)
-            if path and key not in seen:
-                seen.add(key)
-                paths.append(path)
-        return paths
     return _selected_table_card_paths(self)
 
 

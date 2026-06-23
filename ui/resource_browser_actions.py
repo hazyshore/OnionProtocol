@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from ui.resource_browser_image_utils import _path_key
@@ -78,7 +77,7 @@ class ResourceBrowserActionsMixin:
         single_panel = getattr(self, "detail_single_actions", None)
         if single_panel is not None:
             single_panel.setVisible(single and not is_scene)
-        for button_name in ("detail_btn_json", "detail_btn_csv", "detail_btn_info"):
+        for button_name in ("detail_btn_info",):
             button = getattr(self, button_name, None)
             if button is not None:
                 button.setVisible(single and not is_scene)
@@ -101,8 +100,6 @@ class ResourceBrowserActionsMixin:
             self._arrange_detail_action_buttons(
                 single_layout,
                 [
-                    getattr(self, "detail_btn_json", None),
-                    getattr(self, "detail_btn_csv", None),
                     getattr(self, "detail_btn_info", None),
                     edit_button,
                 ],
@@ -112,8 +109,6 @@ class ResourceBrowserActionsMixin:
             self._arrange_single_detail_action_buttons(
                 single_grid,
                 [
-                    getattr(self, "detail_btn_json", None),
-                    getattr(self, "detail_btn_csv", None),
                     getattr(self, "detail_btn_info", None),
                     edit_button,
                 ],
@@ -155,66 +150,16 @@ class ResourceBrowserActionsMixin:
         self._update_visible_card_selection()
         self._show_empty_detail()
 
-    def _sync_owner_table_selection(self, paths: list[str]) -> None:
-        owner = self.owner_window
-        table = getattr(owner, "koi_manage_table", None)
-        if owner is None or table is None:
-            return
-        target_keys = {_path_key(path) for path in paths if path}
-        if not target_keys:
-            return
-        selection = table.selectionModel()
-        if selection is not None:
-            selection.clearSelection()
-        else:
-            table.clearSelection()
-        matched_rows: list[int] = []
-        for row in range(table.rowCount()):
-            item = table.item(row, 0)
-            path = str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
-            if _path_key(path) in target_keys:
-                matched_rows.append(row)
-        if selection is not None:
-            flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
-            for row in matched_rows:
-                selection.select(table.model().index(row, 0), flags)
-        elif matched_rows:
-            table.selectRow(matched_rows[0])
-        if matched_rows:
-            table.setCurrentCell(matched_rows[-1], 0)
-
     def _run_owner_card_action(self, callback_name: str) -> None:
         paths = self._selected_action_paths()
         if not paths:
             QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u9009\u62e9\u8d44\u6e90\u3002")
             return
-        owner = self.owner_window
-        if owner is None:
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", "\u672a\u627e\u5230\u5361\u7247\u6d4f\u89c8\u5668\u5165\u53e3\u3002\u8bf7\u4ece\u4e3b\u7a97\u53e3\u91cd\u65b0\u6253\u5f00\u8d44\u6e90\u6d4f\u89c8\u5668\u3002")
-            return
         try:
-            from ui.pages import koi_card_manage_page as manage_page
+            self._action_host.run_action(callback_name, paths)
         except Exception as exc:
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u5361\u7247\u6d4f\u89c8\u5668\u6a21\u5757\u4e0d\u53ef\u7528\uff1a{exc}")
+            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", str(exc))
             return
-        callback = getattr(manage_page, callback_name, None)
-        if callback is None:
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u672a\u627e\u5230\u64cd\u4f5c\uff1a{callback_name}")
-            return
-        sentinel = object()
-        previous = getattr(owner, "_koi_manage_external_selected_paths", sentinel)
-        owner._koi_manage_external_selected_paths = list(paths)
-        try:
-            self._sync_owner_table_selection(paths)
-            callback(owner)
-        finally:
-            if previous is sentinel:
-                try:
-                    delattr(owner, "_koi_manage_external_selected_paths")
-                except AttributeError:
-                    pass
-            else:
-                owner._koi_manage_external_selected_paths = previous
         self._refresh_after_owner_action(paths)
 
     def _run_owner_single_card_action(self, callback_name: str, *args) -> None:
@@ -222,33 +167,11 @@ class ResourceBrowserActionsMixin:
         if len(paths) != 1:
             QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u9009\u62e9\u5355\u4e2a\u8d44\u6e90\u3002")
             return
-        owner = self.owner_window
-        if owner is None:
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", "\u672a\u627e\u5230\u5361\u7247\u6d4f\u89c8\u5668\u5165\u53e3\u3002\u8bf7\u4ece\u4e3b\u7a97\u53e3\u91cd\u65b0\u6253\u5f00\u8d44\u6e90\u6d4f\u89c8\u5668\u3002")
-            return
         try:
-            from ui.pages import koi_card_manage_page as manage_page
+            self._action_host.run_action(callback_name, paths, *args)
         except Exception as exc:
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u5361\u7247\u6d4f\u89c8\u5668\u6a21\u5757\u4e0d\u53ef\u7528\uff1a{exc}")
+            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", str(exc))
             return
-        callback = getattr(manage_page, callback_name, None)
-        if callback is None:
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u672a\u627e\u5230\u64cd\u4f5c\uff1a{callback_name}")
-            return
-        sentinel = object()
-        previous = getattr(owner, "_koi_manage_external_selected_paths", sentinel)
-        owner._koi_manage_external_selected_paths = list(paths)
-        try:
-            self._sync_owner_table_selection(paths)
-            callback(owner, *args)
-        finally:
-            if previous is sentinel:
-                try:
-                    delattr(owner, "_koi_manage_external_selected_paths")
-                except AttributeError:
-                    pass
-            else:
-                owner._koi_manage_external_selected_paths = previous
 
     def _refresh_after_owner_action(self, previous_paths: list[str]) -> None:
         owner = self.owner_window

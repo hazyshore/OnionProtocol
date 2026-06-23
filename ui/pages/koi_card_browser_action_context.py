@@ -23,13 +23,6 @@ def _dedupe_paths(paths: list[str]) -> list[str]:
     return out
 
 
-def _external_selected_paths(owner) -> list[str]:
-    paths = getattr(owner, "_koi_manage_external_selected_paths", None)
-    if not isinstance(paths, (list, tuple)):
-        return []
-    return _dedupe_paths([str(path or "") for path in paths])
-
-
 def _embedded_browser_selected_paths(owner) -> list[str]:
     browser = getattr(owner, "koi_manage_embedded_resource_browser", None)
     if browser is None:
@@ -46,9 +39,6 @@ def _embedded_browser_selected_paths(owner) -> list[str]:
 
 
 def selected_card_paths(owner) -> list[str]:
-    external = _external_selected_paths(owner)
-    if external:
-        return external
     embedded = _embedded_browser_selected_paths(owner)
     if embedded:
         return embedded

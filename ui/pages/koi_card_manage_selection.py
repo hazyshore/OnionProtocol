@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QMessageBox
 from ui.pages.koi_card_manage_context import update_manage_organize_button_state
 from ui.pages.koi_card_manage_preview import update_manage_preview_from_selection
 from ui.pages.koi_card_browser_action_context import (
+    find_item_by_path,
     selected_card_path,
     selected_card_paths,
     selected_item,
@@ -82,9 +83,9 @@ def _set_combo_to_data(combo, value: str) -> None:
             return
 
 
-def send_selected_scene_to_scene_tool(self):
-    path = selected_card_path(self)
-    item = _selected_batch_item(self)
+def send_scene_path_to_scene_tool(self, path: str):
+    path = str(path or "").strip()
+    item = find_item_by_path(self, path) if path else None
     if not path or item is None or str(getattr(item, "file_type", "") or "").strip().lower() != "scene":
         QMessageBox.information(self, "提示", "请选择卡片浏览器中的单张场景卡。")
         update_manage_send_scene_button_state(self)
@@ -106,3 +107,7 @@ def send_selected_scene_to_scene_tool(self):
         self.switch_page(8)
     if hasattr(self, "log"):
         self.log(f"[卡片浏览器] 已发送场景卡到场景卡工具：{path}")
+
+
+def send_selected_scene_to_scene_tool(self):
+    send_scene_path_to_scene_tool(self, selected_card_path(self))

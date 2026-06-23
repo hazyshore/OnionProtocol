@@ -450,14 +450,14 @@ def _ask_import_mod_check(self, plan_count: int):
     return box.exec()
 
 
-def import_selected_cards_to_game(self):
+def import_card_paths_to_game(self, paths: list[str] | tuple[str, ...]):
     folder = _manage_folder_text(self)
     if folder and _is_configured_game_folder(self, folder):
         update_manage_organize_button_state(self)
         QMessageBox.information(self, "\u63d0\u793a", "\u5f53\u524d\u9009\u62e9\u7684\u662f\u5df2\u914d\u7f6e\u7684\u6e38\u620f\u76ee\u5f55\u6216\u5176\u5b50\u76ee\u5f55\uff0c\u4e0d\u9700\u8981\u518d\u5bfc\u5165\u5230\u6e38\u620f\u3002")
         return
 
-    paths = _manage_action_target_paths(self)
+    paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
         QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u5bfc\u5165\u6e38\u620f\u7684\u5361\u7247\u3002")
         return
@@ -485,8 +485,12 @@ def import_selected_cards_to_game(self):
     )
 
 
-def send_selected_cards_to_share_center(self):
-    paths = _manage_action_target_paths(self)
+def import_selected_cards_to_game(self):
+    import_card_paths_to_game(self, _manage_action_target_paths(self))
+
+
+def send_card_paths_to_share_center(self, paths: list[str] | tuple[str, ...]):
+    paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
         QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u52a0\u5165\u5206\u4eab\u5907\u4efd\u5bfc\u5165\u7684\u5361\u7247\u3002")
         return
@@ -525,3 +529,7 @@ def send_selected_cards_to_share_center(self):
     if rejected:
         message += "\n\n" + "\n".join(rejected[:12])
     QMessageBox.information(self, "\u672a\u53d1\u9001", message)
+
+
+def send_selected_cards_to_share_center(self):
+    send_card_paths_to_share_center(self, _manage_action_target_paths(self))

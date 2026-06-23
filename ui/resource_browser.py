@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_actions import ResourceBrowserActionsMixin
+from ui.resource_browser_action_host import ResourceBrowserActionHost
 from ui.resource_browser_detail import ResourceBrowserDetailMixin
 from ui.resource_browser_file_ops import ResourceBrowserFileOpsMixin
 from ui.resource_browser_grid import ResourceBrowserGridMixin
@@ -94,6 +95,7 @@ class ResourceBrowserWindow(
         self.report = report
         self.folder = folder
         self.owner_window = owner_window
+        self._action_host = ResourceBrowserActionHost(owner_window)
         self._pending_selected_path = selected_path
         self.selected_entry: ResourceBrowserEntry | None = None
         self.selected_entry_keys: set[str] = set()
@@ -291,33 +293,10 @@ class ResourceBrowserWindow(
             self._select_by_path(selected_path)
 
     def _request_userdata_scan(self, game: str) -> None:
-        owner = getattr(self, "owner_window", None)
-        callback = getattr(owner, "koi_manage_choose_userdata_folder", None)
-        if callable(callback):
-            callback(str(game or "").strip().lower())
+        self._action_host.request_userdata_scan(game)
 
     def _configured_userdata_folder(self, game: str) -> str:
-        owner = getattr(self, "owner_window", None)
-        cfg = getattr(owner, "koi_paths", {}) if owner is not None else {}
-        if not isinstance(cfg, dict):
-            return ""
-        game_key = str(game or "").strip().lower()
-        if not game_key:
-            return ""
-        root_raw = str(cfg.get(f"{game_key}_root", "") or "").strip()
-        if root_raw:
-            userdata = Path(root_raw) / "UserData"
-            if userdata.is_dir():
-                return str(userdata)
-        for key in ("female", "male", "coordinate", "scene"):
-            raw = str(cfg.get(f"{game_key}_{key}", "") or "").strip()
-            if not raw:
-                continue
-            path = Path(raw)
-            for candidate in (path, *path.parents):
-                if candidate.name.lower() == "userdata" and candidate.is_dir():
-                    return str(candidate)
-        return ""
+        return self._action_host.configured_userdata_folder(game)
 
     def _add_userdata_folder_action(self, menu: QMenu, game: str, label: str) -> None:
         userdata = self._configured_userdata_folder(game)
@@ -330,39 +309,10 @@ class ResourceBrowserWindow(
         action.setToolTip(f"未配置 {label} 路径，请先到软件设置里选择游戏根目录。")
 
     def _recent_folder_paths(self) -> list[str]:
-        owner = getattr(self, "owner_window", None)
-        combo = getattr(owner, "koi_manage_folder_line", None)
-        values: list[str] = []
-        if combo is not None:
-            for index in range(int(getattr(combo, "count", lambda: 0)())):
-                try:
-                    values.append(str(combo.itemText(index) or "").strip())
-                except Exception:
-                    pass
-
-        out: list[str] = []
-        seen: set[str] = set()
-        for value in values:
-            path = str(value or "").strip()
-            if not path:
-                continue
-            try:
-                key = str(Path(path).resolve(strict=False)).replace("\\", "/").rstrip("/").lower()
-            except Exception:
-                key = path.replace("\\", "/").rstrip("/").lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append(path)
-            if len(out) >= 10:
-                break
-        return out
+        return self._action_host.recent_folders(limit=10)
 
     def _forget_recent_folder_from_sidebar(self, folder: str) -> None:
-        owner = getattr(self, "owner_window", None)
-        callback = getattr(owner, "koi_manage_forget_recent_folder", None)
-        if callable(callback):
-            callback(str(folder or ""))
+        self._action_host.forget_recent_folder(folder)
         self.category_tree.viewport().update()
 
     def _recent_folder_tooltip_text(self) -> str:
