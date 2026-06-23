@@ -1,7 +1,7 @@
 import os
 import re
 from pathlib import Path
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit, QPushButton, QCheckBox, QLabel, QSizePolicy, QProgressBar
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QTextEdit, QPushButton, QCheckBox, QLabel, QSizePolicy, QProgressBar
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
 from app.icon_resources import icon_file_path
@@ -28,26 +28,6 @@ def setup_unpack_page(window):
     self.pw_text.setAcceptDrops(False)
     pw_layout.addWidget(self.pw_text)
     layout.addWidget(group_pw)
-
-    group_out, out_layout = self.create_card("解包输出目录", "KoiSharePanel")
-    _apply_unpack_card_layout(out_layout)
-    lo = QHBoxLayout()
-    lo.setContentsMargins(0, 0, 0, 0)
-    lo.setSpacing(10)
-    self.out_line = QLineEdit(str(self.default_unpack_dir))
-    self.out_line.setObjectName("PathLineEdit")
-    self.out_line.setReadOnly(True)
-    self.btn_unpack_choose_dir = QPushButton("更改目录")
-    self.btn_unpack_choose_dir.clicked.connect(lambda: self.choose_dir(self.out_line, "解包输出目录"))
-    self.btn_unpack_open_dir = QPushButton("打开目录")
-    self.btn_unpack_open_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_line, "解包输出目录"))
-    for button in (self.btn_unpack_choose_dir, self.btn_unpack_open_dir):
-        button.setFixedHeight(30)
-    lo.addWidget(self.out_line)
-    lo.addWidget(self.btn_unpack_choose_dir)
-    lo.addWidget(self.btn_unpack_open_dir)
-    out_layout.addLayout(lo)
-    layout.addWidget(group_out)
 
     group_queue, lq = self.create_card("", "KoiShareQueuePanel")
     _apply_unpack_card_layout(lq)

@@ -126,6 +126,30 @@ def setup_settings_page(window):
     tool_layout.addWidget(self.tool_paths_status_label)
     layout.addWidget(group_tools)
 
+    group_output, output_layout = self.create_card("任务输出目录", "KoiSharePanel")
+    _apply_settings_card_layout(output_layout)
+    output_hint = QLabel("统一设置自动解包和伪装打包的输出位置。任务页会直接使用这里的目录。")
+    output_hint.setObjectName("ToolHintLabel")
+    output_hint.setWordWrap(True)
+    output_layout.addWidget(output_hint)
+    self.out_line = _path_row(
+        self,
+        output_layout,
+        "解包输出目录",
+        lambda: self.choose_dir(self.out_line, "解包输出目录"),
+        lambda: self.open_dir_from_line(self.out_line, "解包输出目录"),
+    )
+    self.out_line.setText(str(self.default_unpack_dir))
+    self.out_pack_line = _path_row(
+        self,
+        output_layout,
+        "伪装输出目录",
+        lambda: self.choose_dir(self.out_pack_line, "伪装输出目录"),
+        lambda: self.open_dir_from_line(self.out_pack_line, "伪装输出目录"),
+    )
+    self.out_pack_line.setText(str(self.default_pack_dir))
+    layout.addWidget(group_output)
+
     group_index, index_layout = self.create_card("Mod 索引缓存", "KoiSharePanel")
     _apply_settings_card_layout(index_layout)
     index_hint = QLabel("Mod 仓库、卡片浏览器、分享包和场景卡工具会共用这里的全局 GUID 索引缓存。更换目录后，需要在 Mod 仓库菜单重新建立一次全局索引。")
@@ -210,9 +234,9 @@ def setup_settings_page(window):
     )
     layout.addWidget(group_resource_cache)
 
-    group_theme, theme_layout = self.create_card("界面主题", "KoiSharePanel")
+    group_theme, theme_layout = self.create_card("外观主题", "KoiSharePanel")
     _apply_settings_card_layout(theme_layout)
-    theme_hint = QLabel("可从 themes 文件夹读取 JSON / 文件夹 / .optheme 主题包，也可以直接加载外部主题文件。主题包可携带壁纸和字体。主题缺少的颜色会自动沿用默认深色。")
+    theme_hint = QLabel("管理软件外观主题。支持 themes 文件夹内的 JSON、主题文件夹和 .optheme 主题包；主题包可携带壁纸和字体。缺失的颜色会沿用默认外观。")
     theme_hint.setObjectName("ToolHintLabel")
     theme_hint.setWordWrap(True)
     theme_layout.addWidget(theme_hint)
@@ -220,19 +244,19 @@ def setup_settings_page(window):
     theme_row = QHBoxLayout()
     theme_row.setContentsMargins(0, 0, 0, 0)
     theme_row.setSpacing(8)
-    theme_label = QLabel("当前主题")
+    theme_label = QLabel("外观主题")
     theme_label.setObjectName("FormLabel")
     theme_label.setMinimumWidth(96)
     self.theme_combo = _NoClosedWheelComboBox()
     self.theme_combo.setObjectName("ValueComboBox")
     self.theme_combo.currentIndexChanged.connect(lambda _index: apply_selected_theme(self))
-    self.btn_refresh_themes = QPushButton("刷新")
+    self.btn_refresh_themes = QPushButton("刷新列表")
     self.btn_refresh_themes.setObjectName("SettingsPathButton")
     self.btn_refresh_themes.clicked.connect(lambda: refresh_theme_settings(self))
-    self.btn_open_theme_dir = QPushButton("打开主题文件夹")
+    self.btn_open_theme_dir = QPushButton("打开目录")
     self.btn_open_theme_dir.setObjectName("SettingsPathButton")
     self.btn_open_theme_dir.clicked.connect(lambda: open_theme_folder(self))
-    self.btn_load_theme_file = QPushButton("加载文件")
+    self.btn_load_theme_file = QPushButton("导入主题")
     self.btn_load_theme_file.setObjectName("SettingsPathButton")
     self.btn_load_theme_file.clicked.connect(lambda: choose_theme_file(self))
     for button in (self.btn_refresh_themes, self.btn_open_theme_dir, self.btn_load_theme_file):
@@ -520,11 +544,11 @@ def refresh_theme_settings(self):
         options = list_theme_options(getattr(self, "app_dir", Path.cwd()))
         if current_ref != DEFAULT_THEME_ID and not any(_same_theme_ref(current_ref, option.ref) for option in options):
             current_theme = load_theme(current_ref, getattr(self, "app_dir", Path.cwd()))
-            label = current_theme.name if not current_theme.errors else Path(current_ref).stem or "外部主题"
+            label = current_theme.name if not current_theme.errors else Path(current_ref).stem or "外部外观主题"
             options.append(
                 ThemeOption(
                     ref=current_ref,
-                    name=f"{label} (外部文件)",
+                    name=f"{label}（外部文件）",
                     description=getattr(current_theme, "description", ""),
                     path=Path(current_ref) if current_ref else None,
                 )
@@ -556,26 +580,26 @@ def apply_selected_theme(self):
     self.save_config()
     refresh_theme_settings(self)
     if hasattr(self, "log"):
-        self.log(f"[主题] 已切换到：{loaded.name}")
+        self.log(f"[外观主题] 已切换到：{loaded.name}")
 
 
 def open_theme_folder(self):
     directory = ensure_user_theme_dir()
     if hasattr(self, "open_path_in_explorer"):
-        return self.open_path_in_explorer(str(directory), "主题文件夹")
+        return self.open_path_in_explorer(str(directory), "外观主题目录")
 
 
 def choose_theme_file(self):
-    path, _ = QFileDialog.getOpenFileName(self, "加载主题文件", str(ensure_user_theme_dir()), "主题包 (*.json *.optheme);;主题 JSON (*.json);;主题包 (*.optheme);;所有文件 (*.*)")
+    path, _ = QFileDialog.getOpenFileName(self, "导入外观主题", str(ensure_user_theme_dir()), "外观主题 (*.json *.optheme);;主题 JSON (*.json);;主题包 (*.optheme);;所有文件 (*.*)")
     if not path:
         return
     loaded = self.apply_theme_reference(path)
     self.save_config()
     refresh_theme_settings(self)
     if loaded.errors:
-        QMessageBox.warning(self, "主题加载提示", "\n".join(loaded.errors[:8]))
+        QMessageBox.warning(self, "外观主题导入提示", "\n".join(loaded.errors[:8]))
     elif hasattr(self, "log"):
-        self.log(f"[主题] 已加载主题文件：{path}")
+        self.log(f"[外观主题] 已导入主题文件：{path}")
 
 
 def _refresh_theme_status(self):
@@ -584,15 +608,15 @@ def _refresh_theme_status(self):
         return
     theme = getattr(self, "current_theme", None)
     if theme is None:
-        label.setText("当前：Mahiro - 默认主题")
+        label.setText("当前外观：Mahiro - 默认主题")
         return
-    parts = [f"当前：{theme.name}"]
+    parts = [f"当前外观：{theme.name}"]
     if getattr(theme, "description", ""):
         parts.append(f"描述：{theme.description}")
     if getattr(theme, "path", None):
         parts.append(f"文件：{theme.path}")
     if getattr(theme, "errors", None):
-        parts.append("提示：" + "；".join(theme.errors[:4]))
+        parts.append("加载提示：" + "；".join(theme.errors[:4]))
     label.setText("\n".join(parts))
 
 

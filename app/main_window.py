@@ -2537,7 +2537,7 @@ class AutoUnpackerApp(QMainWindow):
         self.apply_value_text_colors()
         if loaded.errors and hasattr(self, "log"):
             for error in loaded.errors:
-                self.log(f"⚠️ 主题：{error}")
+                self.log(f"⚠️ 外观主题：{error}")
         return loaded
 
     def _register_theme_fonts(self, loaded):
@@ -2549,7 +2549,7 @@ class AutoUnpackerApp(QMainWindow):
             families = FontRegistry.instance().switch(ref, font_files)
         except Exception as exc:
             if hasattr(self, "log"):
-                self.log(f"⚠️ 主题字体注册失败：{exc}")
+                self.log(f"⚠️ 外观主题字体注册失败：{exc}")
             return loaded
         if not families:
             return loaded
@@ -2976,13 +2976,12 @@ class AutoUnpackerApp(QMainWindow):
 
     def set_task_ui_busy(self, busy, mode=""):
         widget_names = (
-            "pw_text", "out_line", "btn_unpack_choose_dir", "btn_unpack_open_dir",
+            "pw_text", "out_line",
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
             "btn_start_unpack", "cb_onion_encrypt", "cb_pack_use_media_name", "pack_pwd", "pack_format", "pack_level",
             "pack_vol", "pack_dict_size", "pack_method", "pack_word_size", "pack_solid_block",
             "pack_thread_count", "pack_layers", "media_line", "btn_pack_choose_media", "btn_pack_open_media",
-            "list_widget_pack", "btn_clear_pack_queue", "out_pack_line",
-            "btn_pack_choose_out", "btn_pack_open_out", "btn_start_pack",
+            "list_widget_pack", "btn_clear_pack_queue", "out_pack_line", "btn_start_pack",
         )
         for name in widget_names:
             widget = getattr(self, name, None)
