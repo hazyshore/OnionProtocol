@@ -5,7 +5,22 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, MAX_LOG_CHARS, PACK_DICTIONARY_OPTIONS
+from app.constants import (
+    DEFAULT_PACK_COMPRESSION_LEVEL,
+    DEFAULT_PACK_DICTIONARY_SIZE,
+    DEFAULT_PACK_METHOD,
+    DEFAULT_PACK_SOLID_BLOCK_SIZE,
+    DEFAULT_PACK_THREAD_COUNT,
+    DEFAULT_PACK_WORD_SIZE,
+    MAX_LOG_CHARS,
+    PACK_COMPRESSION_LEVEL_OPTIONS,
+    PACK_DICTIONARY_OPTIONS,
+    PACK_LEVEL_PRESETS,
+    PACK_METHOD_OPTIONS,
+    PACK_SOLID_BLOCK_OPTIONS,
+    PACK_THREAD_OPTIONS,
+    PACK_WORD_SIZE_OPTIONS,
+)
 
 def compact_output(text):
     """压缩外部命令输出，避免日志窗口被海啸淹没。"""
@@ -43,7 +58,7 @@ def parse_pack_layers(text):
 
 def normalize_pack_dictionary_size(text):
     """Normalize UI/config dictionary size text to one of the supported combo values."""
-    raw = str(text or "").strip()
+    raw = str(text or "").strip().lstrip("*").strip()
     if not raw:
         return DEFAULT_PACK_DICTIONARY_SIZE
     compact = re.sub(r"\s+", "", raw).upper()
@@ -51,30 +66,102 @@ def normalize_pack_dictionary_size(text):
     for option in PACK_DICTIONARY_OPTIONS:
         option_compact = re.sub(r"\s+", "", option).upper()
         aliases[option_compact] = option
+        aliases[option_compact.replace("KB", "K")] = option
         aliases[option_compact.replace("MB", "M")] = option
         aliases[option_compact.replace("GB", "G")] = option
     return aliases.get(compact, DEFAULT_PACK_DICTIONARY_SIZE)
 
-def pack_dictionary_tool_size(text):
-    normalized = normalize_pack_dictionary_size(text)
-    match = re.fullmatch(r"(\d+)\s*(MB|GB)", normalized, re.IGNORECASE)
+def normalize_pack_compression_level(text):
+    raw = str(text or "").strip()
+    if not raw:
+        return DEFAULT_PACK_COMPRESSION_LEVEL
+    match = re.search(r"\d+", raw)
     if not match:
-        return "32m"
+        return DEFAULT_PACK_COMPRESSION_LEVEL
+    value = max(0, min(9, int(match.group(0))))
+    for option in PACK_COMPRESSION_LEVEL_OPTIONS:
+        option_match = re.search(r"\d+", option)
+        if option_match and int(option_match.group(0)) == value:
+            return option
+    return DEFAULT_PACK_COMPRESSION_LEVEL
+
+def pack_compression_level_value(text):
+    normalized = normalize_pack_compression_level(text)
+    match = re.search(r"\d+", normalized)
+    return int(match.group(0)) if match else 5
+
+def normalize_pack_method(text):
+    raw = str(text or "").strip().lstrip("*").strip().upper()
+    for option in PACK_METHOD_OPTIONS:
+        if raw == option.upper():
+            return option
+    return DEFAULT_PACK_METHOD
+
+def normalize_pack_word_size(text):
+    raw = str(text or "").strip().lstrip("*").strip()
+    return raw if raw in PACK_WORD_SIZE_OPTIONS else DEFAULT_PACK_WORD_SIZE
+
+def normalize_pack_thread_count(text):
+    raw = str(text or "").strip()
+    return raw if raw in PACK_THREAD_OPTIONS else DEFAULT_PACK_THREAD_COUNT
+
+def normalize_pack_solid_block_size(text):
+    raw = str(text or "").strip().lstrip("*").strip()
+    if not raw:
+        return DEFAULT_PACK_SOLID_BLOCK_SIZE
+    if raw in PACK_SOLID_BLOCK_OPTIONS:
+        return raw
+    compact = re.sub(r"\s+", "", raw).upper()
+    aliases = {}
+    for option in PACK_SOLID_BLOCK_OPTIONS:
+        option_compact = re.sub(r"\s+", "", option).upper()
+        aliases[option_compact] = option
+        aliases[option_compact.replace("MB", "M")] = option
+        aliases[option_compact.replace("GB", "G")] = option
+    return aliases.get(compact, DEFAULT_PACK_SOLID_BLOCK_SIZE)
+
+def pack_tool_size(text, default="32m"):
+    normalized = str(text or "").strip()
+    match = re.fullmatch(r"(\d+)\s*(KB|MB|GB)", normalized, re.IGNORECASE)
+    if not match:
+        return default
     number, unit = match.groups()
-    suffix = "g" if unit.upper() == "GB" else "m"
+    suffix = {"KB": "k", "MB": "m", "GB": "g"}.get(unit.upper(), "m")
     return f"{number}{suffix}"
+
+def pack_dictionary_tool_size(text):
+    return pack_tool_size(normalize_pack_dictionary_size(text), default="32m")
 
 def pack_dictionary_7z_switch(text):
     return f"-md={pack_dictionary_tool_size(text)}"
 
-def pack_dictionary_winrar_switch(text):
-    return f"-md{pack_dictionary_tool_size(text)}"
+def pack_7z_compression_switch(text=None):
+    return f"-mx={pack_compression_level_value(text or DEFAULT_PACK_COMPRESSION_LEVEL)}"
 
-def pack_7z_compression_switch():
-    return "-mx=9"
+def pack_solid_block_7z_switch(text):
+    normalized = normalize_pack_solid_block_size(text)
+    if normalized == "非固实":
+        return "-ms=off"
+    if normalized == "固实":
+        return "-ms=on"
+    return f"-ms={pack_tool_size(normalized, default='8g')}"
 
-def pack_winrar_compression_switch():
-    return "-m5"
+def pack_level_preset(text):
+    level = pack_compression_level_value(text)
+    return dict(PACK_LEVEL_PRESETS.get(level, PACK_LEVEL_PRESETS[5]))
+
+def pack_7z_option_switches(level, method, dictionary_size, word_size, solid_block_size, thread_count=None):
+    level_value = pack_compression_level_value(level)
+    switches = [f"-mx={level_value}"]
+    if thread_count is not None:
+        switches.append(f"-mmt={normalize_pack_thread_count(thread_count)}")
+    if level_value == 0:
+        return switches
+    switches.append(f"-m0={normalize_pack_method(method).lower()}")
+    switches.append(pack_dictionary_7z_switch(dictionary_size))
+    switches.append(f"-mfb={normalize_pack_word_size(word_size)}")
+    switches.append(pack_solid_block_7z_switch(solid_block_size))
+    return switches
 
 def get_app_dir() -> Path:
     """返回软件所在目录：脚本模式为 main.py 所在目录，打包后为 exe 所在目录。"""

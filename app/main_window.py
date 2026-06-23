@@ -2058,9 +2058,14 @@ class AutoUnpackerApp(QMainWindow):
         """
 
         for combo in (
+            getattr(self, "pack_format", None),
+            getattr(self, "pack_level", None),
             getattr(self, "pack_vol", None),
-            getattr(self, "pack_rr", None),
             getattr(self, "pack_dict_size", None),
+            getattr(self, "pack_method", None),
+            getattr(self, "pack_word_size", None),
+            getattr(self, "pack_solid_block", None),
+            getattr(self, "pack_thread_count", None),
             getattr(self, "pack_layers", None),
         ):
             if combo is None:
@@ -2675,9 +2680,13 @@ class AutoUnpackerApp(QMainWindow):
                 if "pack_pwd" in config: self.pack_pwd.setText(config["pack_pwd"])
                 if "pack_onion_encrypt" in config:
                     self.cb_onion_encrypt.setChecked(bool(config["pack_onion_encrypt"]))
+                if "pack_level" in config: self.pack_level.setCurrentText(normalize_pack_compression_level(config["pack_level"]))
                 if "pack_vol" in config: self.pack_vol.setCurrentText(config["pack_vol"])
                 if "pack_dict_size" in config: self.pack_dict_size.setCurrentText(normalize_pack_dictionary_size(config["pack_dict_size"]))
-                if "pack_rr" in config: self.pack_rr.setCurrentText(config["pack_rr"])
+                if "pack_method" in config: self.pack_method.setCurrentText(normalize_pack_method(config["pack_method"]))
+                if "pack_word_size" in config: self.pack_word_size.setCurrentText(normalize_pack_word_size(config["pack_word_size"]))
+                if "pack_solid_block" in config: self.pack_solid_block.setCurrentText(normalize_pack_solid_block_size(config["pack_solid_block"]))
+                if "pack_thread_count" in config: self.pack_thread_count.setCurrentText(normalize_pack_thread_count(config["pack_thread_count"]))
                 if "pack_layers" in config: self.pack_layers.setCurrentText(config["pack_layers"])
                 if "pack_use_media_name" in config:
                     self.cb_pack_use_media_name.setChecked(bool(config["pack_use_media_name"]))
@@ -2805,8 +2814,12 @@ class AutoUnpackerApp(QMainWindow):
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False, 
             "keep_temp": self.cb_keep.isChecked(),
             "clear_unpack_queue_done": self.cb_clear_unpack_queue_done.isChecked(),
-            "pack_pwd": self.pack_pwd.text(), "pack_onion_encrypt": self.cb_onion_encrypt.isChecked(), "pack_vol": self.pack_vol.currentText(), 
-            "pack_dict_size": self.pack_dict_size.currentText(), "pack_rr": self.pack_rr.currentText(), "pack_layers": self.pack_layers.currentText(), 
+            "pack_pwd": self.pack_pwd.text(), "pack_onion_encrypt": self.cb_onion_encrypt.isChecked(),
+            "pack_level": self.pack_level.currentText(), "pack_vol": self.pack_vol.currentText(),
+            "pack_dict_size": self.pack_dict_size.currentText(), "pack_method": self.pack_method.currentText(),
+            "pack_word_size": self.pack_word_size.currentText(), "pack_solid_block": self.pack_solid_block.currentText(),
+            "pack_thread_count": self.pack_thread_count.currentText(),
+            "pack_layers": self.pack_layers.currentText(),
             "pack_use_media_name": self.cb_pack_use_media_name.isChecked(),
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
             "koi_paths": getattr(self, "koi_paths", {}) or {},
@@ -2910,7 +2923,11 @@ class AutoUnpackerApp(QMainWindow):
             self.pw_text.textChanged.connect(self.reset_unpack_button_feedback)
         if hasattr(self, "list_widget_unpack"):
             self.list_widget_unpack.queueChanged.connect(self.reset_unpack_button_feedback)
-        for widget_name in ("cb_onion_encrypt", "cb_pack_use_media_name", "pack_pwd", "pack_vol", "pack_dict_size", "pack_rr", "pack_layers", "media_line", "out_pack_line"):
+        for widget_name in (
+            "cb_onion_encrypt", "cb_pack_use_media_name", "pack_pwd", "pack_format", "pack_level",
+            "pack_vol", "pack_dict_size", "pack_method", "pack_word_size", "pack_solid_block",
+            "pack_thread_count", "pack_layers", "media_line", "out_pack_line",
+        ):
             widget = getattr(self, widget_name, None)
             if widget is None:
                 continue
@@ -2961,8 +2978,9 @@ class AutoUnpackerApp(QMainWindow):
         widget_names = (
             "pw_text", "out_line", "btn_unpack_choose_dir", "btn_unpack_open_dir",
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
-            "btn_start_unpack", "cb_onion_encrypt", "cb_pack_use_media_name", "pack_pwd", "pack_rr", "pack_vol", "pack_dict_size",
-            "pack_layers", "media_line", "btn_pack_choose_media", "btn_pack_open_media",
+            "btn_start_unpack", "cb_onion_encrypt", "cb_pack_use_media_name", "pack_pwd", "pack_format", "pack_level",
+            "pack_vol", "pack_dict_size", "pack_method", "pack_word_size", "pack_solid_block",
+            "pack_thread_count", "pack_layers", "media_line", "btn_pack_choose_media", "btn_pack_open_media",
             "list_widget_pack", "btn_clear_pack_queue", "out_pack_line",
             "btn_pack_choose_out", "btn_pack_open_out", "btn_start_pack",
         )
@@ -2979,6 +2997,12 @@ class AutoUnpackerApp(QMainWindow):
             button = getattr(self, name, None)
             if button is not None:
                 button.setEnabled(not busy)
+        if not busy and hasattr(self, "pack_level"):
+            compression_detail_enabled = pack_compression_level_value(self.pack_level.currentText()) > 0
+            for name in ("pack_method", "pack_dict_size", "pack_word_size", "pack_solid_block"):
+                widget = getattr(self, name, None)
+                if widget is not None:
+                    widget.setEnabled(compression_detail_enabled)
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "pack_layers"):
             self.pack_layers.setEnabled(not self.cb_onion_encrypt.isChecked())
         if busy:
@@ -3167,10 +3191,6 @@ class AutoUnpackerApp(QMainWindow):
             self.set_action_button_feedback(self.btn_start_pack, "未检测到 7-Zip", "blocked", QIcon(), 3000, "开始伪装", self.pack_start_icon)
             MissingToolDialog(self, "未检测到 7-Zip！").exec()
             return
-        if "无" not in self.pack_rr.currentText() and not self.winrar_path:
-            self.set_action_button_feedback(self.btn_start_pack, "未检测到 WinRAR", "blocked", QIcon(), 3000, "开始伪装", self.pack_start_icon)
-            MissingToolDialog(self, "防损记录需 WinRAR 支持！").exec()
-            return
         q = [str(p) for p in self.queue_paths(self.list_widget_pack, want_dir=True)]
         if not q:
             self.set_action_button_feedback(self.btn_start_pack, "请先添加待伪装文件夹", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
@@ -3192,14 +3212,17 @@ class AutoUnpackerApp(QMainWindow):
         self.anim_timer.start(500)
         self.pack_worker = PackWorker(
             self.sz_path,
-            self.winrar_path,
             q,
             self.out_pack_line.text(),
             self.media_line.text(),
             self.pack_pwd.text().strip(),
             self.pack_vol.currentText(),
+            self.pack_level.currentText(),
             self.pack_dict_size.currentText(),
-            self.pack_rr.currentText(),
+            self.pack_method.currentText(),
+            self.pack_word_size.currentText(),
+            self.pack_solid_block.currentText(),
+            self.pack_thread_count.currentText(),
             self.pack_layers.currentText(),
             self.cb_onion_encrypt.isChecked(),
             self.tool_environment_warnings,

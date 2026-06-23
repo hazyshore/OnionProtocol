@@ -1,9 +1,22 @@
-import os
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QComboBox, QLabel, QSizePolicy, QProgressBar, QCheckBox
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
-from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, PACK_DICTIONARY_OPTIONS
+from app.constants import (
+    DEFAULT_PACK_COMPRESSION_LEVEL,
+    DEFAULT_PACK_DICTIONARY_SIZE,
+    DEFAULT_PACK_METHOD,
+    DEFAULT_PACK_SOLID_BLOCK_SIZE,
+    DEFAULT_PACK_THREAD_COUNT,
+    DEFAULT_PACK_WORD_SIZE,
+    PACK_COMPRESSION_LEVEL_OPTIONS,
+    PACK_DICTIONARY_OPTIONS,
+    PACK_METHOD_OPTIONS,
+    PACK_SOLID_BLOCK_OPTIONS,
+    PACK_THREAD_OPTIONS,
+    PACK_WORD_SIZE_OPTIONS,
+)
 from app.icon_resources import icon_file_path
+from core.utils import pack_compression_level_value, pack_level_preset
 from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
@@ -30,17 +43,24 @@ def setup_pack_page(window):
     self.pack_pwd.setPlaceholderText("普通模式为压缩密码；专属加密模式为 Onion 密码")
     h_row1.addWidget(self.pack_pwd)
     h_row1.addSpacing(20)
-    self.add_form_label(h_row1, "防损恢复记录:")
-    self.pack_rr = QComboBox()
-    self.pack_rr.setObjectName("ValueComboBox")
-    self.pack_rr.addItems(["无 (使用 7-Zip)", "1%", "3%", "5% (默认)", "10%"])
-    self.pack_rr.setCurrentText("5% (默认)")
-    h_row1.addWidget(self.pack_rr)
+    self.add_form_label(h_row1, "压缩等级:")
+    self.pack_level = QComboBox()
+    self.pack_level.setObjectName("ValueComboBox")
+    self.pack_level.addItems(list(PACK_COMPRESSION_LEVEL_OPTIONS))
+    self.pack_level.setCurrentText(DEFAULT_PACK_COMPRESSION_LEVEL)
+    h_row1.addWidget(self.pack_level)
     lp.addLayout(h_row1)
 
     h_row2 = QHBoxLayout()
     h_row2.setContentsMargins(0, 0, 0, 0)
     h_row2.setSpacing(10)
+    self.add_form_label(h_row2, "压缩格式:")
+    self.pack_format = QComboBox()
+    self.pack_format.setObjectName("ValueComboBox")
+    self.pack_format.addItems(["7z"])
+    self.pack_format.setCurrentText("7z")
+    h_row2.addWidget(self.pack_format)
+    h_row2.addSpacing(20)
     self.add_form_label(h_row2, "单文件分卷大小:")
     self.pack_vol = QComboBox()
     self.pack_vol.setObjectName("ValueComboBox")
@@ -54,24 +74,58 @@ def setup_pack_page(window):
     self.pack_dict_size.addItems(list(PACK_DICTIONARY_OPTIONS))
     self.pack_dict_size.setCurrentText(DEFAULT_PACK_DICTIONARY_SIZE)
     h_row2.addWidget(self.pack_dict_size)
-    h_row2.addSpacing(20)
-    self.add_form_label(h_row2, "伪装层数:")
-    self.pack_layers = QComboBox()
-    self.pack_layers.setObjectName("ValueComboBox")
-    self.pack_layers.addItems(["1层 (标准)", "2层", "3层", "4层"])
-    self.pack_layers.setCurrentText("1层 (标准)")
-    h_row2.addWidget(self.pack_layers)
     lp.addLayout(h_row2)
 
     h_row3 = QHBoxLayout()
     h_row3.setContentsMargins(0, 0, 0, 0)
     h_row3.setSpacing(10)
+    self.add_form_label(h_row3, "压缩方法:")
+    self.pack_method = QComboBox()
+    self.pack_method.setObjectName("ValueComboBox")
+    self.pack_method.addItems(list(PACK_METHOD_OPTIONS))
+    self.pack_method.setCurrentText(DEFAULT_PACK_METHOD)
+    h_row3.addWidget(self.pack_method)
+    h_row3.addSpacing(20)
+    self.add_form_label(h_row3, "单词大小:")
+    self.pack_word_size = QComboBox()
+    self.pack_word_size.setObjectName("ValueComboBox")
+    self.pack_word_size.addItems(list(PACK_WORD_SIZE_OPTIONS))
+    self.pack_word_size.setCurrentText(DEFAULT_PACK_WORD_SIZE)
+    h_row3.addWidget(self.pack_word_size)
+    h_row3.addSpacing(20)
+    self.add_form_label(h_row3, "固实数据大小:")
+    self.pack_solid_block = QComboBox()
+    self.pack_solid_block.setObjectName("ValueComboBox")
+    self.pack_solid_block.addItems(list(PACK_SOLID_BLOCK_OPTIONS))
+    self.pack_solid_block.setCurrentText(DEFAULT_PACK_SOLID_BLOCK_SIZE)
+    h_row3.addWidget(self.pack_solid_block)
+    lp.addLayout(h_row3)
+
+    h_row4 = QHBoxLayout()
+    h_row4.setContentsMargins(0, 0, 0, 0)
+    h_row4.setSpacing(10)
+    self.add_form_label(h_row4, "CPU 线程数:")
+    self.pack_thread_count = QComboBox()
+    self.pack_thread_count.setObjectName("ValueComboBox")
+    self.pack_thread_count.addItems(list(PACK_THREAD_OPTIONS))
+    self.pack_thread_count.setCurrentText(DEFAULT_PACK_THREAD_COUNT)
+    h_row4.addWidget(self.pack_thread_count)
+    h_row4.addSpacing(20)
+    self.add_form_label(h_row4, "伪装层数:")
+    self.pack_layers = QComboBox()
+    self.pack_layers.setObjectName("ValueComboBox")
+    self.pack_layers.addItems(["1层 (标准)", "2层", "3层", "4层"])
+    self.pack_layers.setCurrentText("1层 (标准)")
+    h_row4.addWidget(self.pack_layers)
+    h_row4.addSpacing(20)
     self.cb_pack_use_media_name = QCheckBox("使用伪装媒体名字")
     self.cb_pack_use_media_name.setToolTip("开启后输出文件名使用随机选中的媒体素材名，例如 素材名_part1.jpg；关闭时使用待伪装文件夹名。")
-    h_row3.addWidget(self.cb_pack_use_media_name)
-    h_row3.addStretch(1)
-    lp.addLayout(h_row3)
+    h_row4.addWidget(self.cb_pack_use_media_name)
+    h_row4.addStretch(1)
+    lp.addLayout(h_row4)
     self.cb_onion_encrypt.toggled.connect(lambda checked: self.pack_layers.setEnabled(not checked))
+    self.pack_level.currentTextChanged.connect(lambda text: _apply_pack_level_preset(self, text))
+    _apply_pack_level_preset(self, self.pack_level.currentText())
     layout.addWidget(group_params)
 
     group_media, lm_outer = self.create_card("伪装素材池 (存放正常图片/视频的文件夹)", "KoiSharePanel")
@@ -157,3 +211,24 @@ def setup_pack_page(window):
 def _apply_pack_card_layout(card_layout):
     card_layout.setContentsMargins(18, 14, 18, 14)
     card_layout.setSpacing(8)
+
+
+def _set_combo_text(combo, value):
+    if combo is None or value is None:
+        return
+    if combo.findText(value) >= 0:
+        combo.setCurrentText(value)
+
+
+def _apply_pack_level_preset(window, level_text):
+    preset = pack_level_preset(level_text)
+    _set_combo_text(getattr(window, "pack_method", None), preset.get("method"))
+    _set_combo_text(getattr(window, "pack_dict_size", None), preset.get("dictionary"))
+    _set_combo_text(getattr(window, "pack_word_size", None), preset.get("word"))
+    _set_combo_text(getattr(window, "pack_solid_block", None), preset.get("solid"))
+    _set_combo_text(getattr(window, "pack_thread_count", None), preset.get("threads"))
+    enabled = pack_compression_level_value(level_text) > 0
+    for name in ("pack_method", "pack_dict_size", "pack_word_size", "pack_solid_block"):
+        widget = getattr(window, name, None)
+        if widget is not None:
+            widget.setEnabled(enabled)

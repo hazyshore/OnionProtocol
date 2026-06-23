@@ -1,5 +1,4 @@
 import hashlib
-import shutil
 import subprocess
 import random
 from pathlib import Path
@@ -10,8 +9,9 @@ from app.constants import CREATE_NO_WINDOW, SYSTEM_ENCODING, COMMAND_TIMEOUT_SEC
 from core.utils import (
     compact_output, unique_path, parse_pack_layers,
     format_bytes, folder_size, collect_output_inventory, compare_output_inventory,
-    normalize_pack_dictionary_size, pack_dictionary_7z_switch, pack_dictionary_winrar_switch,
-    pack_7z_compression_switch, pack_winrar_compression_switch,
+    normalize_pack_compression_level, normalize_pack_dictionary_size, normalize_pack_method,
+    normalize_pack_word_size, normalize_pack_solid_block_size, normalize_pack_thread_count,
+    pack_7z_option_switches,
     create_task_temp_dir, cleanup_task_temp_dir, paths_overlap,
 )
 from core.onion_container import (
@@ -26,17 +26,38 @@ class PackWorker(QThread):
     progress_msg = Signal(int, str)
     finished_job = Signal()
 
-    def __init__(self, sz_path, winrar_path, folder_queue, output_dir, media_pool_dir, password, volume_size, dictionary_size, recovery_record, pack_layers, onion_encrypt=False, tool_environment_warnings=None, use_media_name=False):
+    def __init__(
+        self,
+        sz_path,
+        folder_queue,
+        output_dir,
+        media_pool_dir,
+        password,
+        volume_size,
+        compression_level,
+        dictionary_size,
+        compression_method,
+        word_size,
+        solid_block_size,
+        thread_count,
+        pack_layers,
+        onion_encrypt=False,
+        tool_environment_warnings=None,
+        use_media_name=False,
+    ):
         super().__init__()
         self.sz_path = sz_path
-        self.winrar_path = winrar_path
         self.folder_queue = folder_queue
         self.output_dir = output_dir
         self.media_pool_dir = media_pool_dir
         self.password = password
         self.volume_size = volume_size
+        self.compression_level = normalize_pack_compression_level(compression_level)
         self.dictionary_size = normalize_pack_dictionary_size(dictionary_size)
-        self.recovery_record = recovery_record
+        self.compression_method = normalize_pack_method(compression_method)
+        self.word_size = normalize_pack_word_size(word_size)
+        self.solid_block_size = normalize_pack_solid_block_size(solid_block_size)
+        self.thread_count = normalize_pack_thread_count(thread_count)
         self.onion_encrypt = bool(onion_encrypt)
         self.pack_layers = 1 if self.onion_encrypt else parse_pack_layers(pack_layers)
         self.tool_environment_warnings = list(tool_environment_warnings or [])
@@ -221,9 +242,14 @@ class PackWorker(QThread):
             self.log(f"素材池目录：{media_dir}")
             self.log(f"临时目录：{temp_pack_dir}")
             self.log(f"分卷大小：{self.volume_size}")
+            self.log(f"压缩格式：7z")
+            self.log(f"压缩等级：{self.compression_level}")
+            self.log(f"压缩方法：{self.compression_method}")
             self.log(f"压缩字典大小：{self.dictionary_size}")
+            self.log(f"单词大小：{self.word_size}")
+            self.log(f"固实数据大小：{self.solid_block_size}")
+            self.log(f"CPU 线程数：{self.thread_count}")
             self.log(f"伪装层数：{self.pack_layers} 层")
-            self.log(f"恢复记录：{self.recovery_record}")
             self.log(f"输出命名：{'使用伪装媒体文件名' if self.use_media_name else '使用待伪装文件夹名'}")
 
             valid_exts = ['.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3']
@@ -238,9 +264,7 @@ class PackWorker(QThread):
                 return
             self.log(f"[准备] 可用媒体素材：{len(media_files)} 个。")
 
-            use_winrar = "无" not in self.recovery_record
-            rr_value = self.recovery_record.replace("% (默认)", "").replace("%", "") if use_winrar else "0"
-            self.log(f"压缩引擎：{'WinRAR' if use_winrar else '7-Zip'}")
+            self.log("压缩引擎：7-Zip")
             if self.onion_encrypt:
                 self.log(f"伪装模式：Onion 专属加密（{'密码加密' if self.password else '无用户密码'}）")
                 self.log("安全策略：底层临时压缩包不再加密；压缩结构由 Onion 层隐藏。")
@@ -272,42 +296,28 @@ class PackWorker(QThread):
 
                 self.log("  [阶段] 生成底层核心压缩包。")
                 self.report_progress(folder_base + 2, f"正在生成核心压缩包：{folder_path.name}")
-                if use_winrar:
-                    archive_base = folder_temp / f"{folder_path.name}.rar"
-                    cmd_pack = [
-                        self.winrar_path,
-                        "a",
-                        pack_winrar_compression_switch(),
-                        "-ep1",
-                        pack_dictionary_winrar_switch(self.dictionary_size),
-                    ]
-                    if self.password and not self.onion_encrypt:
-                        cmd_pack.extend([f"-hp{self.password}"])
-                    cmd_pack.extend([f"-v{self.volume_size}", f"-rr{rr_value}p", str(archive_base), str(folder_path)])
-                    if not self.run_command(cmd_pack):
-                        self.log("  [失败] 核心压缩包生成失败，跳过该文件夹。")
-                        self.mark_failure_reason(f"核心压缩包生成失败：{folder_path.name}")
-                        continue
-                    volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.part*.rar")))
-                    if not volumes:
-                        volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.rar")))
-                else:
-                    sz_archive = folder_temp / f"{folder_path.name}.7z"
-                    cmd_7z = [
-                        self.sz_path,
-                        "a",
-                        "-t7z",
-                        pack_7z_compression_switch(),
-                        pack_dictionary_7z_switch(self.dictionary_size),
-                    ]
-                    if self.password and not self.onion_encrypt:
-                        cmd_7z.extend([f"-p{self.password}", "-mhe=on"])
-                    cmd_7z.extend([f"-v{self.volume_size}", str(sz_archive), str(folder_path)])
-                    if not self.run_command(cmd_7z):
-                        self.log("  [失败] 核心压缩包生成失败，跳过该文件夹。")
-                        self.mark_failure_reason(f"核心压缩包生成失败：{folder_path.name}")
-                        continue
-                    volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.7z.*")))
+                sz_archive = folder_temp / f"{folder_path.name}.7z"
+                cmd_7z = [
+                    self.sz_path,
+                    "a",
+                    "-t7z",
+                    *pack_7z_option_switches(
+                        self.compression_level,
+                        self.compression_method,
+                        self.dictionary_size,
+                        self.word_size,
+                        self.solid_block_size,
+                        self.thread_count,
+                    ),
+                ]
+                if self.password and not self.onion_encrypt:
+                    cmd_7z.extend([f"-p{self.password}", "-mhe=on"])
+                cmd_7z.extend([f"-v{self.volume_size}", str(sz_archive), str(folder_path)])
+                if not self.run_command(cmd_7z):
+                    self.log("  [失败] 核心压缩包生成失败，跳过该文件夹。")
+                    self.mark_failure_reason(f"核心压缩包生成失败：{folder_path.name}")
+                    continue
+                volumes = sorted(list(folder_temp.glob(f"{folder_path.name}.7z.*")))
 
                 total_vols = len(volumes)
                 if total_vols == 0:
@@ -331,20 +341,11 @@ class PackWorker(QThread):
                         self.report_progress(layer_base, f"正在构建 L{layer}/{self.pack_layers}：{vol.name}")
                         if layer > 1:
                             nested_name = f"nested_L{layer}_{idx}"
-                            if use_winrar:
-                                nested_target = folder_temp / f"{nested_name}.rar"
-                                cmd_nest = [self.winrar_path, "a", "-m0", "-ep1"]
-                                if self.password and not self.onion_encrypt:
-                                    cmd_nest.append(f"-hp{self.password}")
-                                if rr_value != "0":
-                                    cmd_nest.append(f"-rr{rr_value}p")
-                                cmd_nest.extend([str(nested_target), str(current_file)])
-                            else:
-                                nested_target = folder_temp / f"{nested_name}.7z"
-                                cmd_nest = [self.sz_path, "a", "-t7z", "-mx0"]
-                                if self.password and not self.onion_encrypt:
-                                    cmd_nest.extend([f"-p{self.password}", "-mhe=on"])
-                                cmd_nest.extend([str(nested_target), str(current_file)])
+                            nested_target = folder_temp / f"{nested_name}.7z"
+                            cmd_nest = [self.sz_path, "a", "-t7z", "-mx0"]
+                            if self.password and not self.onion_encrypt:
+                                cmd_nest.extend([f"-p{self.password}", "-mhe=on"])
+                            cmd_nest.extend([str(nested_target), str(current_file)])
 
                             if not self.run_command(cmd_nest):
                                 self.log(f"    [失败] L{layer} 内层加密壳构建失败，跳过该分卷。")
@@ -369,7 +370,7 @@ class PackWorker(QThread):
                             try:
                                 final_target = unique_path(final_target)
                                 self.report_progress(layer_base + max(1, (layer_done - layer_base) // 3), f"正在 Onion 加密封装：{vol.name}")
-                                compression = "rar" if current_file.suffix.lower() == ".rar" else "7z"
+                                compression = "7z"
                                 self.seal_onion_media_with_progress(
                                     current_file,
                                     media,
