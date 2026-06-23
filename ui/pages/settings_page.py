@@ -725,7 +725,7 @@ def open_resource_browser_cache_dir(self):
 
 
 def _tool_path_config(self) -> dict:
-    tool_paths = getattr(self, "tool_paths", {}) or {}
+    tool_paths = getattr(self, "tool_paths", None)
     if not isinstance(tool_paths, dict):
         tool_paths = {}
         self.tool_paths = tool_paths
