@@ -131,14 +131,15 @@ class ResourceBrowserActionHost:
         if matched_rows:
             table.setCurrentCell(matched_rows[-1], 0)
 
-    def run_action(self, callback_name: str, paths: list[str] | tuple[str, ...], *args) -> None:
+    def run_action(self, callback_name: str, paths: list[str] | tuple[str, ...], *args) -> bool:
         owner = self.owner_window
         if owner is None:
             raise RuntimeError("未找到卡片浏览器入口。请从主窗口重新打开资源浏览器。")
         clean_paths = _dedupe_action_paths(paths)
         self.sync_owner_selection(clean_paths)
         callback = self._callback_for_name(callback_name)
-        callback(owner, clean_paths, *args)
+        result = callback(owner, clean_paths, *args)
+        return True if result is None else bool(result)
 
     def _callback_for_name(self, callback_name: str) -> Callable:
         name = str(callback_name or "").strip()

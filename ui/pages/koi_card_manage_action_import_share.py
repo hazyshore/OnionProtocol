@@ -170,7 +170,7 @@ def _confirm_and_copy_game_import_plan(
     skipped_target: list[str] | None = None,
     skipped_unsupported: list[str] | None = None,
     skipped_error: list[str] | None = None,
-) -> None:
+) -> bool:
     skipped_missing = list(skipped_missing or [])
     skipped_target = list(skipped_target or [])
     skipped_unsupported = list(skipped_unsupported or [])
@@ -183,7 +183,7 @@ def _confirm_and_copy_game_import_plan(
             skipped_unsupported=skipped_unsupported,
             skipped_error=skipped_error,
         )
-        return
+        return False
 
     preview = [
         f"\u5c06\u5bfc\u5165\u5230\u6e38\u620f\uff1a{len(plan)} \u4e2a",
@@ -213,7 +213,7 @@ def _confirm_and_copy_game_import_plan(
         QMessageBox.StandardButton.No,
     )
     if ret != QMessageBox.StandardButton.Yes:
-        return
+        return False
 
     copied = skipped_existing = 0
     copy_errors: list[str] = []
@@ -250,6 +250,7 @@ def _confirm_and_copy_game_import_plan(
     if copy_errors:
         message += f"\n\n\u590d\u5236\u5931\u8d25 {len(copy_errors)} \u4e2a\uff1a\n" + "\n".join(copy_errors[:8])
     QMessageBox.information(self, "\u5bfc\u5165\u5b8c\u6210", message)
+    return copied > 0
 
 
 def _game_import_mod_check_jobs(self, plan: list[tuple[Path, Path, str, str]]) -> list[dict[str, str]]:
@@ -459,17 +460,17 @@ def _ask_import_mod_check(self, plan_count: int):
     return box.clicked_standard_button()
 
 
-def import_card_paths_to_game(self, paths: list[str] | tuple[str, ...]):
+def import_card_paths_to_game(self, paths: list[str] | tuple[str, ...]) -> bool:
     folder = _manage_folder_text(self)
     if folder and _is_configured_game_folder(self, folder):
         update_manage_organize_button_state(self)
         QMessageBox.information(self, "\u63d0\u793a", "\u5f53\u524d\u9009\u62e9\u7684\u662f\u5df2\u914d\u7f6e\u7684\u6e38\u620f\u76ee\u5f55\u6216\u5176\u5b50\u76ee\u5f55\uff0c\u4e0d\u9700\u8981\u518d\u5bfc\u5165\u5230\u6e38\u620f\u3002")
-        return
+        return False
 
     paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
         QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u5bfc\u5165\u6e38\u620f\u7684\u5361\u7247\u3002")
-        return
+        return False
     plan, skipped_target, skipped_unsupported, skipped_error = _build_game_import_plan(self, paths)
     if not plan:
         _show_no_importable_cards_message(
@@ -478,14 +479,14 @@ def import_card_paths_to_game(self, paths: list[str] | tuple[str, ...]):
             skipped_unsupported=skipped_unsupported,
             skipped_error=skipped_error,
         )
-        return
+        return False
     check_choice = _ask_import_mod_check(self, len(plan))
     if check_choice == QMessageBox.StandardButton.Cancel:
-        return
+        return False
     if check_choice == QMessageBox.StandardButton.Yes:
         _start_game_import_mod_check(self, plan, skipped_target, skipped_unsupported, skipped_error)
-        return
-    _confirm_and_copy_game_import_plan(
+        return False
+    return _confirm_and_copy_game_import_plan(
         self,
         plan,
         skipped_target=skipped_target,
@@ -495,7 +496,7 @@ def import_card_paths_to_game(self, paths: list[str] | tuple[str, ...]):
 
 
 def import_selected_cards_to_game(self):
-    import_card_paths_to_game(self, _manage_action_target_paths(self))
+    return import_card_paths_to_game(self, _manage_action_target_paths(self))
 
 
 def send_card_paths_to_share_center(self, paths: list[str] | tuple[str, ...]):

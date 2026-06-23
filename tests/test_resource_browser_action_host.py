@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ui.resource_browser_actions import ResourceBrowserActionsMixin
 from ui.resource_browser_action_host import ResourceBrowserActionHost, _dedupe_action_paths
 
 
@@ -19,6 +20,28 @@ class _Combo:
 
 class _Owner:
     pass
+
+
+class _ActionHost:
+    def __init__(self, result):
+        self.result = result
+        self.calls = []
+
+    def run_action(self, callback_name, paths):
+        self.calls.append((callback_name, list(paths)))
+        return self.result
+
+
+class _ActionPage(ResourceBrowserActionsMixin):
+    def __init__(self, result):
+        self._action_host = _ActionHost(result)
+        self.refresh_calls = []
+
+    def _selected_action_paths(self):
+        return ["D:/Cards/A.png"]
+
+    def _refresh_after_owner_action(self, paths):
+        self.refresh_calls.append(list(paths))
 
 
 class ResourceBrowserActionHostTests(unittest.TestCase):
@@ -65,6 +88,23 @@ class ResourceBrowserActionHostTests(unittest.TestCase):
             host.run_action("import_selected_cards_to_game", ["D:/Cards/A.png", "d:/cards/a.png"])
 
         callback.assert_called_once_with(owner, ["D:/Cards/A.png"])
+
+    def test_run_action_returns_false_from_cancelled_callback(self):
+        owner = _Owner()
+        host = ResourceBrowserActionHost(owner)
+
+        with patch("ui.pages.koi_card_manage_action_import_share.import_card_paths_to_game", return_value=False):
+            result = host.run_action("import_selected_cards_to_game", ["D:/Cards/A.png"])
+
+        self.assertFalse(result)
+
+    def test_owner_card_action_skips_refresh_when_callback_returns_false(self):
+        page = _ActionPage(False)
+
+        page._run_owner_card_action("import_selected_cards_to_game")
+
+        self.assertEqual(page._action_host.calls, [("import_selected_cards_to_game", ["D:/Cards/A.png"])])
+        self.assertEqual(page.refresh_calls, [])
 
 
 if __name__ == "__main__":

@@ -156,11 +156,12 @@ class ResourceBrowserActionsMixin:
             QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u9009\u62e9\u8d44\u6e90\u3002")
             return
         try:
-            self._action_host.run_action(callback_name, paths)
+            should_refresh = self._action_host.run_action(callback_name, paths)
         except Exception as exc:
             QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", str(exc))
             return
-        self._refresh_after_owner_action(paths)
+        if should_refresh:
+            self._refresh_after_owner_action(paths)
 
     def _run_owner_single_card_action(self, callback_name: str, *args) -> None:
         paths = self._selected_action_paths()
