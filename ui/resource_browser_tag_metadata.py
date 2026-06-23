@@ -23,6 +23,129 @@ class ResourceBrowserTagMetadataMixin:
         root.mkdir(parents=True, exist_ok=True)
         return root / "resource_tags.json"
 
+    def _global_tag_metadata_path(self) -> Path:
+        override = getattr(self, "_tag_metadata_global_path_override", None)
+        if override:
+            return Path(override)
+        root = rb_cache.default_cache_root()
+        root.mkdir(parents=True, exist_ok=True)
+        return root / "resource_tag_settings.json"
+
+    def _read_tag_metadata_payload(self, path: Path) -> dict:
+        try:
+            if not path.is_file():
+                return {}
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    def _clean_favorite_tags(self, values: object) -> set[str]:
+        return {
+            str(value).strip()
+            for value in list(values or [])
+            if str(value).strip()
+        }
+
+    def _clean_tag_groups(self, values: object) -> list[dict[str, object]]:
+        groups: list[dict[str, object]] = []
+        for value in list(values or []):
+            if not isinstance(value, dict):
+                continue
+            name = str(value.get("name", "") or "").strip()
+            if not name:
+                continue
+            existing = next((group for group in groups if str(group.get("name", "")) == name), None)
+            tags: list[str] = []
+            for tag_value in list(value.get("tags") or []):
+                tag = str(tag_value or "").strip()
+                if tag and tag not in tags:
+                    tags.append(tag)
+            if existing is not None:
+                merged = [
+                    str(tag or "").strip()
+                    for tag in list(existing.get("tags") or [])
+                    if str(tag or "").strip()
+                ]
+                for tag in tags:
+                    if tag not in merged:
+                        merged.append(tag)
+                existing["tags"] = merged
+                if not str(existing.get("description", "") or "").strip():
+                    existing["description"] = str(value.get("description", "") or "").strip()
+                continue
+            groups.append({
+                "name": name,
+                "description": str(value.get("description", "") or "").strip(),
+                "tags": tags,
+            })
+        return groups
+
+    def _load_global_tag_settings(self, local_raw: dict) -> None:
+        global_path = self._global_tag_metadata_path()
+        global_raw = self._read_tag_metadata_payload(global_path)
+        favorites = self._clean_favorite_tags(global_raw.get("favorite_tags"))
+        groups = self._clean_tag_groups(global_raw.get("tag_groups"))
+        local_favorites = self._clean_favorite_tags(local_raw.get("favorite_tags") if isinstance(local_raw, dict) else [])
+        local_groups = self._clean_tag_groups(local_raw.get("tag_groups") if isinstance(local_raw, dict) else [])
+        changed = False
+        if local_favorites - favorites:
+            favorites.update(local_favorites)
+            changed = True
+        if local_groups:
+            by_name = {str(group.get("name", "")): group for group in groups}
+            for group in local_groups:
+                name = str(group.get("name", "") or "").strip()
+                if not name:
+                    continue
+                existing = by_name.get(name)
+                if existing is None:
+                    groups.append(group)
+                    by_name[name] = group
+                    changed = True
+                    continue
+                merged = [
+                    str(tag or "").strip()
+                    for tag in list(existing.get("tags") or [])
+                    if str(tag or "").strip()
+                ]
+                for tag in list(group.get("tags") or []):
+                    tag_text = str(tag or "").strip()
+                    if tag_text and tag_text not in merged:
+                        merged.append(tag_text)
+                        changed = True
+                if merged != list(existing.get("tags") or []):
+                    existing["tags"] = merged
+                if not str(existing.get("description", "") or "").strip() and str(group.get("description", "") or "").strip():
+                    existing["description"] = str(group.get("description", "") or "").strip()
+                    changed = True
+        self._favorite_tags = favorites
+        self._tag_groups = groups
+        if changed or local_favorites or local_groups:
+            self._save_global_tag_settings()
+
+    def _save_global_tag_settings(self) -> None:
+        try:
+            path = self._global_tag_metadata_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(
+                    {
+                        "favorite_tags": sorted(
+                            str(tag).strip()
+                            for tag in getattr(self, "_favorite_tags", set())
+                            if str(tag).strip()
+                        ),
+                        "tag_groups": self._normalized_tag_groups(),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
     def _load_tag_metadata(self) -> dict[str, list[str]]:
         self._favorite_tags: set[str] = set()
         self._tag_groups: list[dict[str, object]] = []
@@ -30,33 +153,9 @@ class ResourceBrowserTagMetadataMixin:
         self._resource_favorite_folders: list[str] = []
         try:
             path = self._tag_metadata_path()
-            if not path.is_file():
-                return {}
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = self._read_tag_metadata_payload(path)
             if isinstance(raw, dict):
-                self._favorite_tags = {
-                    str(value).strip()
-                    for value in list(raw.get("favorite_tags") or [])
-                    if str(value).strip()
-                }
-                groups: list[dict[str, object]] = []
-                for value in list(raw.get("tag_groups") or []):
-                    if not isinstance(value, dict):
-                        continue
-                    name = str(value.get("name", "") or "").strip()
-                    if not name or any(str(group.get("name", "")) == name for group in groups):
-                        continue
-                    tags: list[str] = []
-                    for tag_value in list(value.get("tags") or []):
-                        tag = str(tag_value or "").strip()
-                        if tag and tag not in tags:
-                            tags.append(tag)
-                    groups.append({
-                        "name": name,
-                        "description": str(value.get("description", "") or "").strip(),
-                        "tags": tags,
-                    })
-                self._tag_groups = groups
+                self._load_global_tag_settings(raw)
                 folder_marks: dict[str, dict[str, object]] = {}
                 favorite_folders: list[str] = []
                 for key, value in dict(raw.get("folder_marks") or {}).items():
@@ -122,6 +221,7 @@ class ResourceBrowserTagMetadataMixin:
             self._save_tag_metadata()
 
     def _save_tag_metadata(self) -> None:
+        self._save_global_tag_settings()
         try:
             path = self._tag_metadata_path()
             path.write_text(

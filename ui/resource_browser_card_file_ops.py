@@ -9,6 +9,7 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_detail_helpers import _safe_detail_filename
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_moved_folder import MovedFolderCandidate, find_moved_folder_candidate
 from ui.resource_browser_operation_dialogs import BatchRenameOptionsDialog, BulkRenamePreviewDialog
 from ui.qt_lifecycle import qt_is_valid
 from ui.resource_browser_index_sync import ResourceIndexSyncRequest, coalesce_resource_index_sync_requests
@@ -273,6 +274,79 @@ class ResourceBrowserCardFileOpsMixin:
             _remember_manage_recent_folder(owner, folder)
         except Exception:
             pass
+
+    def _confirm_moved_folder_candidate(self, candidate: MovedFolderCandidate) -> bool:
+        percent = int(round(float(candidate.score or 0.0) * 100))
+        text = (
+            "\u68c0\u6d4b\u5230\u5f53\u524d\u6587\u4ef6\u5939\u53ef\u80fd\u662f\u65e7\u5361\u7247\u6587\u4ef6\u5939\u79fb\u52a8\u540e\u7684\u4f4d\u7f6e\u3002\n\n"
+            f"\u65e7\u4f4d\u7f6e\uff1a\n{candidate.old_root}\n\n"
+            f"\u65b0\u4f4d\u7f6e\uff1a\n{candidate.new_root}\n\n"
+            f"\u5339\u914d\uff1a{candidate.matched_count}/{candidate.compared_count}\uff08{percent}%\uff09\n\n"
+            "\u662f\u5426\u5c06\u65e7\u4f4d\u7f6e\u7684\u7528\u6237\u6807\u7b7e\u548c\u7d22\u5f15\u8fc1\u79fb\u5230\u5f53\u524d\u6587\u4ef6\u5939\uff1f"
+        )
+        reply = QMessageBox.question(
+            self,
+            "\u68c0\u6d4b\u5230\u6587\u4ef6\u5939\u79fb\u52a8",
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        return reply == QMessageBox.StandardButton.Yes
+
+    def _migrate_external_moved_folder_if_confirmed(self, folder: str, *, recursive: bool) -> bool:
+        conn = getattr(self, "_index_cache_conn", None)
+        if conn is None:
+            return False
+        folder_text = str(folder or "").strip()
+        if not folder_text:
+            return False
+        try:
+            if rb_cache.count_resource_index(conn, root=folder_text) > 0:
+                return False
+        except Exception:
+            pass
+        try:
+            candidate = find_moved_folder_candidate(conn, new_root=folder_text, recursive=recursive)
+        except Exception as exc:
+            self._log_cached_index_debug(f"moved folder detection failed: {exc} folder={folder_text}")
+            return False
+        if candidate is None:
+            return False
+        declined = getattr(self, "_declined_moved_folder_candidates", None)
+        if not isinstance(declined, set):
+            declined = set()
+            self._declined_moved_folder_candidates = declined
+        decline_key = (rb_cache._folder_key(candidate.old_root), rb_cache._folder_key(candidate.new_root))
+        if decline_key in declined:
+            return False
+        if not self._confirm_moved_folder_candidate(candidate):
+            declined.add(decline_key)
+            return False
+        tag_changes = 0
+        index_changes = 0
+        try:
+            tag_changes = rb_cache.rename_resource_user_tag_folder(conn, candidate.old_root, candidate.new_root)
+        except Exception as exc:
+            self._log_cached_index_debug(f"moved folder tag migration failed: {exc}")
+        try:
+            index_changes = rb_cache.rename_resource_index_folder(conn, candidate.old_root, candidate.new_root)
+        except Exception as exc:
+            self._log_cached_index_debug(f"moved folder index migration failed: {exc}")
+        if tag_changes or index_changes:
+            replacer = getattr(self, "_replace_index_root", None)
+            if callable(replacer):
+                replacer(candidate.old_root, candidate.new_root)
+            try:
+                rb_cache.refresh_resource_index_manifest(candidate.new_root, recursive=bool(recursive), conn=conn)
+            except Exception:
+                pass
+            if hasattr(self, "log"):
+                self.log(
+                    "[\u8d44\u6e90\u6d4f\u89c8\u5668] "
+                    f"\u5df2\u8fc1\u79fb\u79fb\u52a8\u6587\u4ef6\u5939\u7684\u7d22\u5f15 {index_changes} \u9879\uff0c\u7528\u6237\u6807\u7b7e {tag_changes} \u9879\u3002"
+                )
+            return True
+        return False
 
     def _log_cached_index_debug(self, message: str) -> None:
         watcher_log = getattr(self, "_log_watcher_debug", None)
@@ -616,6 +690,10 @@ class ResourceBrowserCardFileOpsMixin:
         if self._folder_add_thread is not None and self._folder_add_thread.isRunning():
             QMessageBox.information(self, "\u6b63\u5728\u6dfb\u52a0", "\u5f53\u524d\u5df2\u6709\u6587\u4ef6\u5939\u6b63\u5728\u626b\u63cf\uff0c\u8bf7\u7a0d\u540e\u518d\u6dfb\u52a0\u3002")
             return
+        owner = getattr(self, "owner_window", None)
+        recursive_check = getattr(owner, "koi_manage_recursive_check", None)
+        recursive = bool(recursive_check.isChecked()) if recursive_check is not None else True
+        self._migrate_external_moved_folder_if_confirmed(folder, recursive=recursive)
         self._remember_manage_recent_folder_from_sidebar(folder)
         if self._try_activate_cached_folder_index(folder):
             sync = getattr(getattr(self, "owner_window", None), "_sync_card_browser_title_toolbar", None)

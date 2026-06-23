@@ -2062,6 +2062,37 @@ def list_resource_index_roots(conn) -> list[dict]:
     ]
 
 
+def resource_index_root_file_signatures(
+    conn,
+    *,
+    root: str | Path,
+    limit: int = 800,
+) -> list[dict[str, object]]:
+    root_key = _folder_key(root)
+    if not root_key:
+        return []
+    limit_value = max(1, min(5000, int(limit or 800)))
+    rows = conn.execute(
+        """
+        SELECT rel_path, file_size, mtime_ns
+        FROM resource_index_entries
+        WHERE root_key=?
+        ORDER BY rel_path COLLATE NOCASE
+        LIMIT ?
+        """,
+        (root_key, limit_value),
+    ).fetchall()
+    return [
+        {
+            "rel_path": str(rel_path or ""),
+            "file_size": int(file_size or 0),
+            "mtime_ns": int(mtime_ns or 0),
+        }
+        for rel_path, file_size, mtime_ns in rows
+        if str(rel_path or "").strip()
+    ]
+
+
 def _resource_index_where(
     *,
     roots: list[str | Path] | None = None,

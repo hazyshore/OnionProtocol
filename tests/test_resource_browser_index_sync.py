@@ -16,6 +16,7 @@ from ui.resource_browser_index_sync import (
 from ui.resource_browser_card_file_ops import ResourceBrowserCardFileOpsMixin
 from ui.resource_browser_folder_ops import ResourceBrowserFolderOpsMixin
 from ui.resource_browser_index import ResourceBrowserIndexMixin
+from ui.resource_browser_moved_folder import find_moved_folder_candidate
 
 
 class _RootHarness(ResourceBrowserFolderOpsMixin):
@@ -44,6 +45,22 @@ class _CachedOpenStateHarness(ResourceBrowserCardFileOpsMixin):
     pass
 
 
+class _MovedFolderHarness(ResourceBrowserCardFileOpsMixin, ResourceBrowserFolderOpsMixin):
+    def __init__(self, conn):
+        self._index_cache_conn = conn
+        self._index_roots = []
+        self._index_root_order = []
+        self.folder = ""
+        self.messages = []
+
+    def _confirm_moved_folder_candidate(self, candidate):
+        self.messages.append(candidate)
+        return True
+
+    def _log_cached_index_debug(self, message: str) -> None:
+        self.messages.append(str(message))
+
+
 def _item(path: Path, *, label: str = "scene") -> dict:
     return {
         "path": str(path),
@@ -64,6 +81,59 @@ def _minimal_png(extra: bytes = b"") -> bytes:
 
 
 class ResourceBrowserIndexSyncTests(unittest.TestCase):
+    def test_find_moved_folder_candidate_matches_offline_root_by_file_signature(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            old_root = tmp / "old-cards"
+            new_root = tmp / "new-cards"
+            old_root.mkdir()
+            card = old_root / "card.png"
+            card.write_bytes(_minimal_png())
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=old_root, recursive=True, items=[_item(card)])
+                old_root.rename(new_root)
+
+                candidate = find_moved_folder_candidate(conn, new_root=new_root, recursive=True)
+
+                self.assertIsNotNone(candidate)
+                self.assertEqual(rb_cache._folder_key(candidate.old_root), rb_cache._folder_key(old_root))
+                self.assertEqual(rb_cache._folder_key(candidate.new_root), rb_cache._folder_key(new_root))
+                self.assertEqual(candidate.matched_count, 1)
+            finally:
+                conn.close()
+
+    def test_confirmed_external_folder_move_migrates_user_tags(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            old_root = tmp / "old-cards"
+            new_root = tmp / "new-cards"
+            old_root.mkdir()
+            card = old_root / "card.png"
+            card.write_bytes(_minimal_png())
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=old_root, recursive=True, items=[_item(card)])
+                rb_cache.set_resource_user_tags(conn, card, ["收藏"])
+                old_root.rename(new_root)
+                moved_card = new_root / "card.png"
+
+                changed = _MovedFolderHarness(conn)._migrate_external_moved_folder_if_confirmed(
+                    str(new_root),
+                    recursive=True,
+                )
+
+                self.assertTrue(changed)
+                self.assertEqual(rb_cache.get_resource_user_tags(conn, moved_card), ["收藏"])
+                self.assertEqual(rb_cache.count_resource_index(conn, root=new_root), 1)
+                self.assertEqual(rb_cache.count_resource_index(conn, root=old_root), 0)
+            finally:
+                conn.close()
+
     def test_index_query_roots_hides_offline_roots_without_removing_them(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
