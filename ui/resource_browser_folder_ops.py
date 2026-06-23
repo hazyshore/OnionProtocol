@@ -652,6 +652,7 @@ class ResourceBrowserFolderOpsMixin:
             folder_paths=deleted_folders,
         )
         window = getattr(self, "_resource_index_window", None)
+        index_grid_needs_rebuild = False
         if getattr(self, "_index_mode", False) and window is not None:
             remove_keys = set(deleted_keys)
             if deleted_folder_keys:
@@ -670,6 +671,7 @@ class ResourceBrowserFolderOpsMixin:
             self._index_loaded_count = max(0, int(getattr(self, "_index_loaded_count", 0) or 0) - removed)
             if removed > 0:
                 self._index_category_counts_dirty = True
+                index_grid_needs_rebuild = True
 
         self._sync_selection_to_filtered()
         if self.selected_entry is None:
@@ -689,6 +691,11 @@ class ResourceBrowserFolderOpsMixin:
                     self._rebuild_grid()
             else:
                 self._apply_filters_preserving_anchor(anchor)
+        elif getattr(self, "_index_mode", False) and index_grid_needs_rebuild:
+            if anchor is not None:
+                self._rebuild_grid_preserving_anchor(anchor)
+            else:
+                self._rebuild_grid()
         elif anchor is not None:
             self._schedule_grid_anchor_restore(anchor)
 
