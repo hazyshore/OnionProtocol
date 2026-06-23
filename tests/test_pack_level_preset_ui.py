@@ -1,0 +1,71 @@
+import os
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QGroupBox, QLabel, QVBoxLayout, QWidget
+
+from ui.pages.pack_page import setup_pack_page
+
+
+def _app():
+    return QApplication.instance() or QApplication([])
+
+
+class _PackPageHarness:
+    def __init__(self):
+        self.tab_pack = QWidget()
+        self.icons_dir = ""
+
+    def create_card(self, title, object_name):
+        group = QGroupBox(title)
+        group.setObjectName(object_name)
+        layout = QVBoxLayout(group)
+        return group, layout
+
+    def add_form_label(self, layout, text):
+        layout.addWidget(QLabel(text))
+
+    def choose_dir(self, *_args):
+        pass
+
+    def open_dir_from_line(self, *_args):
+        pass
+
+    def clear_pack_queue(self):
+        pass
+
+    def start_packing(self):
+        pass
+
+
+class PackLevelPresetUiTests(unittest.TestCase):
+    def setUp(self):
+        _app()
+        self.window = _PackPageHarness()
+        setup_pack_page(self.window)
+
+    def test_changing_level_applies_preset_options(self):
+        self.window.pack_level.setCurrentText("9 - 极限压缩")
+
+        self.assertEqual(self.window.pack_dict_size.currentText(), "256 MB")
+        self.assertEqual(self.window.pack_word_size.currentText(), "64")
+        self.assertEqual(self.window.pack_solid_block.currentText(), "16 GB")
+        self.assertEqual(self.window.pack_thread_count.currentText(), "16")
+
+    def test_reselecting_current_level_reapplies_preset_options(self):
+        self.window.pack_dict_size.setCurrentText("3840 MB")
+        self.window.pack_word_size.setCurrentText("273")
+        self.window.pack_solid_block.setCurrentText("固实")
+        self.window.pack_thread_count.setCurrentText("64")
+
+        self.window.pack_level.activated.emit(self.window.pack_level.currentIndex())
+
+        self.assertEqual(self.window.pack_dict_size.currentText(), "32 MB")
+        self.assertEqual(self.window.pack_word_size.currentText(), "32")
+        self.assertEqual(self.window.pack_solid_block.currentText(), "8 GB")
+        self.assertEqual(self.window.pack_thread_count.currentText(), "20")
+
+
+if __name__ == "__main__":
+    unittest.main()

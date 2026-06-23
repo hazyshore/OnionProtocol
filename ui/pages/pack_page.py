@@ -125,6 +125,7 @@ def setup_pack_page(window):
     lp.addLayout(h_row4)
     self.cb_onion_encrypt.toggled.connect(lambda checked: self.pack_layers.setEnabled(not checked))
     self.pack_level.currentTextChanged.connect(lambda text: _apply_pack_level_preset(self, text))
+    self.pack_level.activated.connect(lambda _index: _apply_pack_level_preset(self, self.pack_level.currentText()))
     _apply_pack_level_preset(self, self.pack_level.currentText())
     layout.addWidget(group_params)
 
