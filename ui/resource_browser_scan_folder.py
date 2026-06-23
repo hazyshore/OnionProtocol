@@ -1,13 +1,79 @@
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QThread, QTimer, Qt, Slot
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_add_folder_preflight import AddFolderPreflightResult, AddFolderPreflightWorker
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_loading import _resource_browser_entry_from_item
+
+
+def _recommended_add_folder_scan_workers() -> int:
+    try:
+        cpu_count = int(os.cpu_count() or 2)
+    except Exception:
+        cpu_count = 2
+    return min(8, max(2, cpu_count // 2))
+
+
+class _ResourceBrowserAddFolderPreflightUiBridge(QObject):
+    """Deliver add-folder preflight worker signals on the browser GUI thread."""
+
+    def __init__(self, page, thread: QThread, *, title: str, initial_label: str):
+        super().__init__(page)
+        self.page = page
+        self.thread = thread
+        self.title = str(title or "\u6dfb\u52a0\u6587\u4ef6\u5939")
+        self.initial_label = str(initial_label or "\u51c6\u5907\u6dfb\u52a0\u6587\u4ef6\u5939...")
+        self.result = None
+        self.error = ""
+
+    @Slot(str, str)
+    def on_progress(self, _stage: str, text: str) -> None:
+        page = self.page
+        if page is None:
+            return
+        page._show_scan_progress(0, 1, str(text or self.initial_label))
+
+    @Slot(object)
+    def on_finished(self, result: object) -> None:
+        self.result = result
+        try:
+            self.thread.quit()
+        except RuntimeError:
+            pass
+
+    @Slot(str)
+    def on_failed(self, error: str) -> None:
+        self.error = str(error or "")
+        try:
+            self.thread.quit()
+        except RuntimeError:
+            pass
+
+    @Slot()
+    def on_thread_finished(self) -> None:
+        page = self.page
+        if page is not None:
+            QTimer.singleShot(
+                0,
+                lambda current_page=page,
+                current_result=self.result,
+                current_error=self.error,
+                current_title=self.title,
+                current_label=self.initial_label: current_page._finish_add_folder_preflight_thread(
+                    current_result,
+                    current_error,
+                    title=current_title,
+                    initial_label=current_label,
+                ),
+            )
+        self.deleteLater()
 
 
 class _ResourceBrowserAddFolderScanUiBridge(QObject):
@@ -36,7 +102,150 @@ class _ResourceBrowserAddFolderScanUiBridge(QObject):
 
 class ResourceBrowserScanFolderMixin:
 
-    def _start_add_folder_scan(self, folder: str, *, title: str = "\u6dfb\u52a0\u6587\u4ef6\u5939", initial_label: str = "\u51c6\u5907\u6dfb\u52a0\u6587\u4ef6\u5939...") -> None:
+    def _start_add_folder_preflight(
+        self,
+        folder: str,
+        *,
+        recursive: bool,
+        options: dict,
+        title: str = "\u6dfb\u52a0\u6587\u4ef6\u5939",
+        initial_label: str = "\u51c6\u5907\u6dfb\u52a0\u6587\u4ef6\u5939...",
+        detect_moved_folder: bool = True,
+    ) -> None:
+        thread = QThread(self)
+        worker = AddFolderPreflightWorker(
+            folder=folder,
+            recursive=bool(recursive),
+            options=dict(options or {}),
+            detect_moved_folder=bool(detect_moved_folder),
+            load_reusable_items=True,
+        )
+        worker.moveToThread(thread)
+        bridge = _ResourceBrowserAddFolderPreflightUiBridge(
+            self,
+            thread,
+            title=title,
+            initial_label=initial_label,
+        )
+        thread.started.connect(worker.run)
+        worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(bridge.on_finished, Qt.ConnectionType.QueuedConnection)
+        worker.failed.connect(bridge.on_failed, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater)
+        worker.failed.connect(worker.deleteLater)
+        thread.finished.connect(bridge.on_thread_finished, Qt.ConnectionType.QueuedConnection)
+        thread.finished.connect(thread.deleteLater)
+
+        self._folder_add_thread = thread
+        self._folder_add_worker = worker
+        self._folder_add_bridge = bridge
+        self._folder_add_pending_folder = str(folder or "")
+        self._folder_add_progress = None
+        self._folder_add_last_progress_ui_at = 0.0
+        self._show_scan_progress(0, 1, initial_label)
+        thread.start()
+
+    def _finish_add_folder_preflight_thread(
+        self,
+        result: object,
+        error: str,
+        *,
+        title: str,
+        initial_label: str,
+    ) -> None:
+        self._folder_add_thread = None
+        self._folder_add_worker = None
+        self._folder_add_bridge = None
+        if str(error or ""):
+            self._folder_add_pending_folder = ""
+            self._folder_add_pending_select_folder = ""
+            self._folder_add_refresh_mode = False
+            self._folder_add_auto_refresh = False
+            if str(error or "") == "cancelled":
+                self._hide_scan_progress()
+                return
+            self._show_scan_progress_error(f"{title}\u5931\u8d25\uff1a{str(error or '').strip()[:180]}")
+            return
+        if not isinstance(result, AddFolderPreflightResult):
+            self._folder_add_pending_folder = ""
+            self._folder_add_pending_select_folder = ""
+            self._folder_add_refresh_mode = False
+            self._folder_add_auto_refresh = False
+            self._show_scan_progress_error(f"{title}\u5931\u8d25\uff1a\u9884\u68c0\u7ed3\u679c\u65e0\u6548")
+            return
+        self._continue_add_folder_after_preflight(result, title=title, initial_label=initial_label)
+
+    def _continue_add_folder_after_preflight(
+        self,
+        result: AddFolderPreflightResult,
+        *,
+        title: str,
+        initial_label: str,
+    ) -> None:
+        folder = str(result.folder or "")
+        recursive = bool(result.recursive)
+        candidate = result.moved_candidate
+        migrated = False
+        if candidate is not None:
+            apply_candidate = getattr(self, "_apply_moved_folder_candidate", None)
+            if callable(apply_candidate):
+                try:
+                    migrated = bool(apply_candidate(candidate, recursive=recursive, refresh_manifest=False))
+                except Exception as exc:
+                    log_cached = getattr(self, "_log_cached_index_debug", None)
+                    if callable(log_cached):
+                        log_cached(f"moved folder preflight migration failed: {exc}")
+        if migrated:
+            if self._activate_cached_folder_index(
+                folder,
+                recursive=recursive,
+                stale_cache=True,
+                stale_reason="moved-folder",
+            ):
+                self._hide_scan_progress()
+                self._folder_add_pending_folder = ""
+                self._folder_add_pending_select_folder = ""
+                self._folder_add_refresh_mode = False
+                self._folder_add_auto_refresh = False
+                sync = getattr(getattr(self, "owner_window", None), "_sync_card_browser_title_toolbar", None)
+                if callable(sync):
+                    sync()
+                return
+        elif result.usable_cache and int(result.index_count or 0) > 0:
+            if self._activate_cached_folder_index(
+                folder,
+                recursive=recursive,
+                stale_cache=bool(result.stale_cache or result.verify_cache),
+                stale_reason=str(result.stale_reason or "background-verify"),
+                total=int(result.index_count or 0),
+            ):
+                self._hide_scan_progress()
+                self._folder_add_pending_folder = ""
+                self._folder_add_pending_select_folder = ""
+                self._folder_add_refresh_mode = False
+                self._folder_add_auto_refresh = False
+                sync = getattr(getattr(self, "owner_window", None), "_sync_card_browser_title_toolbar", None)
+                if callable(sync):
+                    sync()
+                return
+
+        self._start_add_folder_scan(
+            folder,
+            title=title,
+            initial_label=initial_label,
+            prepared_options=dict(result.options or {}),
+            reusable_items=dict(result.reusable_items or {}),
+        )
+
+    def _start_add_folder_scan(
+        self,
+        folder: str,
+        *,
+        title: str = "\u6dfb\u52a0\u6587\u4ef6\u5939",
+        initial_label: str = "\u51c6\u5907\u6dfb\u52a0\u6587\u4ef6\u5939...",
+        prepared_options: dict | None = None,
+        reusable_items: dict | None = None,
+    ) -> None:
         owner = getattr(self, "owner_window", None)
         if owner is None:
             self._folder_add_pending_select_folder = ""
@@ -60,25 +269,32 @@ class ResourceBrowserScanFolderMixin:
             QMessageBox.warning(self, f"{title}\u5931\u8d25", f"\u5361\u7247\u6d4f\u89c8\u5668\u626b\u63cf\u6a21\u5757\u4e0d\u53ef\u7528\uff1a{exc}")
             return
 
-        try:
-            _remember_manage_recent_folder(owner, folder)
-            options = _manage_scan_cache_options(owner, folder, False)
-            options["streaming_index"] = True
-            options_key, signature = _streaming_scan_cache_keys(options)
-            options["options_key"] = options_key
-            options["signature"] = signature
-            options["dependency_signature"] = _scan_dependency_signature(options)
-            reusable_items = _load_manage_incremental_reusable_items(options)
-        except Exception as exc:
-            self._folder_add_pending_select_folder = ""
-            self._folder_add_refresh_mode = False
-            self._folder_add_auto_refresh = False
-            QMessageBox.warning(self, f"{title}\u5931\u8d25", f"\u65e0\u6cd5\u51c6\u5907\u626b\u63cf\u53c2\u6570\uff1a{exc}")
-            return
+        if prepared_options is None:
+            try:
+                _remember_manage_recent_folder(owner, folder)
+                options = _manage_scan_cache_options(owner, folder, False)
+                options["streaming_index"] = True
+                options_key, signature = _streaming_scan_cache_keys(options)
+                options["options_key"] = options_key
+                options["signature"] = signature
+                options["dependency_signature"] = _scan_dependency_signature(options)
+                reusable_items = _load_manage_incremental_reusable_items(options)
+            except Exception as exc:
+                self._folder_add_pending_select_folder = ""
+                self._folder_add_refresh_mode = False
+                self._folder_add_auto_refresh = False
+                QMessageBox.warning(self, f"{title}\u5931\u8d25", f"\u65e0\u6cd5\u51c6\u5907\u626b\u63cf\u53c2\u6570\uff1a{exc}")
+                return
+        else:
+            options = dict(prepared_options or {})
+            reusable_items = dict(reusable_items or {})
 
         thread = QThread(self)
         recursive_check = getattr(owner, "koi_manage_recursive_check", None)
-        recursive = bool(recursive_check.isChecked()) if recursive_check is not None else True
+        if "recursive" in options:
+            recursive = bool(options.get("recursive"))
+        else:
+            recursive = bool(recursive_check.isChecked()) if recursive_check is not None else True
         select_folder = str(getattr(self, "_folder_add_pending_select_folder", "") or folder)
         watcher_log = getattr(self, "_log_watcher_debug", None)
         if callable(watcher_log):
@@ -103,7 +319,7 @@ class ResourceBrowserScanFolderMixin:
             reusable_items=reusable_items,
             filter_ordinary_png=bool(options.get("filter_ordinary_png", True)),
             card_type_filter=str(options.get("card_type_filter", "all") or "all"),
-            scan_workers=2,
+            scan_workers=_recommended_add_folder_scan_workers(),
         )
         worker.moveToThread(thread)
         bridge = _ResourceBrowserAddFolderScanUiBridge(self)
@@ -130,12 +346,18 @@ class ResourceBrowserScanFolderMixin:
         self._folder_add_worker = worker
         self._folder_add_bridge = bridge
         self._folder_add_progress = None
+        self._folder_add_last_progress_ui_at = 0.0
         thread.start()
 
     @Slot(int, int, str)
     def _on_add_folder_progress(self, current: int, total: int, path: str) -> None:
         total = max(int(total), 1)
         current = min(max(int(current), 0), total)
+        now = time.monotonic()
+        last = float(getattr(self, "_folder_add_last_progress_ui_at", 0.0) or 0.0)
+        if current not in {0, total} and now - last < 0.08:
+            return
+        self._folder_add_last_progress_ui_at = now
         name = Path(path).name if path and Path(str(path)).suffix else str(path or "\u6b63\u5728\u626b\u63cf...")
         self._show_scan_progress(current, total, name)
         progress = self._folder_add_progress
@@ -159,7 +381,9 @@ class ResourceBrowserScanFolderMixin:
         self.entries.append(entry)
         self._increment_stream_counts(entry)
         self._stream_scan_view_dirty = True
-        self._show_scan_progress(current, total, Path(str(getattr(item, "path", "") or "")).name or "\u6b63\u5728\u626b\u63cf...")
+        if hasattr(self, "_stream_ui_update_timer") and not self._stream_ui_update_timer.isActive():
+            self._stream_ui_update_timer.start()
+        self._on_add_folder_progress(current, total, Path(str(getattr(item, "path", "") or "")).name or "\u6b63\u5728\u626b\u63cf...")
 
     def _finish_add_folder_thread(self) -> None:
         thread = self._folder_add_thread

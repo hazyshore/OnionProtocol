@@ -2,8 +2,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_add_folder_preflight import prepare_add_folder_preflight
 from ui.resource_browser_index_sync import (
     DiskFileState,
     IndexFileState,
@@ -12,6 +15,8 @@ from ui.resource_browser_index_sync import (
     calculate_index_diff,
     coalesce_resource_index_sync_requests,
     default_card_item_for_index,
+    resource_index_signature_from_disk_snapshot,
+    scan_disk_png_snapshot,
     sync_resource_index_scope,
 )
 from ui.resource_browser_card_file_ops import ResourceBrowserCardFileOpsMixin
@@ -439,6 +444,102 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                 self.assertTrue(usable)
                 self.assertTrue(stale)
                 self.assertIn("signature", reason)
+            finally:
+                conn.close()
+
+    def test_disk_snapshot_signature_matches_resource_index_signature(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            root = tmp / "cards"
+            child = root / "child"
+            child.mkdir(parents=True)
+            (root / "a.png").write_bytes(_minimal_png(b"a"))
+            (child / "b.png").write_bytes(_minimal_png(b"b"))
+
+            disk = scan_disk_png_snapshot(root, recursive=True)
+            snapshot_signature = resource_index_signature_from_disk_snapshot(root, recursive=True, disk=disk)
+
+            self.assertEqual(snapshot_signature, rb_cache.resource_index_signature(root, recursive=True))
+
+    def test_add_folder_preflight_reuses_clean_cached_index_without_scan_prep(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            root.mkdir()
+            card = root / "card.png"
+            card.write_bytes(b"card")
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=root, recursive=True, items=[_item(card)])
+                signature = rb_cache.resource_index_signature(root, recursive=True)
+                rb_cache.write_resource_index_manifest(root, recursive=True, signature=signature, index_count=1)
+
+                options = {
+                    "folder": str(root),
+                    "recursive": True,
+                    "game": "kk",
+                    "mods": "",
+                    "repo": "",
+                    "check_dependencies": False,
+                    "mods_by_game": {},
+                    "filter_ordinary_png": True,
+                    "card_type_filter": "all",
+                }
+                with patch(
+                    "ui.resource_browser_add_folder_preflight.rb_cache.connect_resource_index",
+                    return_value=SimpleNamespace(conn=conn),
+                ), patch(
+                    "ui.resource_browser_add_folder_preflight.rb_cache.resource_index_signature",
+                    side_effect=AssertionError("preflight must not block on full signature"),
+                ):
+                    result = prepare_add_folder_preflight(
+                        folder=str(root),
+                        recursive=True,
+                        options=options,
+                        load_reusable_items=False,
+                    )
+
+                self.assertTrue(result.usable_cache)
+                self.assertFalse(result.stale_cache)
+                self.assertFalse(result.should_scan)
+                self.assertTrue(result.verify_cache)
+                self.assertEqual(result.index_count, 1)
+                self.assertEqual(result.reusable_items, {})
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def test_full_root_sync_writes_manifest_without_second_disk_signature_walk(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            root.mkdir()
+            card = root / "card.png"
+            card.write_bytes(_minimal_png())
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                with patch(
+                    "ui.resource_browser_index_sync.rb_cache.resource_index_signature",
+                    side_effect=AssertionError("must use existing disk snapshot"),
+                ):
+                    result = sync_resource_index_scope(
+                        conn,
+                        root=root,
+                        folder=root,
+                        recursive=True,
+                    )
+
+                self.assertEqual(result.added, 1)
+                self.assertTrue(result.manifest_written)
+                manifest = rb_cache.get_resource_index_manifest(root)
+                self.assertTrue(manifest)
+                self.assertFalse(bool(manifest.get("dirty")))
             finally:
                 conn.close()
 

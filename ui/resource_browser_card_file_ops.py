@@ -308,34 +308,37 @@ class ResourceBrowserCardFileOpsMixin:
         except Exception:
             return False
 
-    def _migrate_external_moved_folder_if_confirmed(self, folder: str, *, recursive: bool) -> bool:
-        conn = getattr(self, "_index_cache_conn", None)
-        if conn is None:
-            return False
-        folder_text = str(folder or "").strip()
-        if not folder_text:
-            return False
-        try:
-            if rb_cache.count_resource_index(conn, root=folder_text) > 0:
-                return False
-        except Exception:
-            pass
-        try:
-            candidate = find_moved_folder_candidate(conn, new_root=folder_text, recursive=recursive)
-        except Exception as exc:
-            self._log_cached_index_debug(f"moved folder detection failed: {exc} folder={folder_text}")
-            return False
-        if candidate is None:
-            return False
+    def _decline_moved_folder_candidate(self, candidate: MovedFolderCandidate) -> None:
         declined = getattr(self, "_declined_moved_folder_candidates", None)
         if not isinstance(declined, set):
             declined = set()
             self._declined_moved_folder_candidates = declined
         decline_key = (rb_cache._folder_key(candidate.old_root), rb_cache._folder_key(candidate.new_root))
-        if decline_key in declined:
+        declined.add(decline_key)
+
+    def _moved_folder_candidate_was_declined(self, candidate: MovedFolderCandidate) -> bool:
+        declined = getattr(self, "_declined_moved_folder_candidates", None)
+        if not isinstance(declined, set):
+            return False
+        decline_key = (rb_cache._folder_key(candidate.old_root), rb_cache._folder_key(candidate.new_root))
+        return decline_key in declined
+
+    def _apply_moved_folder_candidate(
+        self,
+        candidate: MovedFolderCandidate,
+        *,
+        recursive: bool,
+        refresh_manifest: bool = True,
+    ) -> bool:
+        conn = getattr(self, "_index_cache_conn", None)
+        if conn is None:
+            return False
+        if candidate is None:
+            return False
+        if self._moved_folder_candidate_was_declined(candidate):
             return False
         if candidate.requires_confirmation and not self._confirm_moved_folder_candidate(candidate):
-            declined.add(decline_key)
+            self._decline_moved_folder_candidate(candidate)
             return False
         tag_changes = 0
         index_changes = 0
@@ -360,10 +363,11 @@ class ResourceBrowserCardFileOpsMixin:
             replacer = getattr(self, "_replace_index_root", None)
             if callable(replacer):
                 replacer(candidate.old_root, candidate.new_root)
-            try:
-                rb_cache.refresh_resource_index_manifest(candidate.new_root, recursive=bool(recursive), conn=conn)
-            except Exception:
-                pass
+            if refresh_manifest:
+                try:
+                    rb_cache.refresh_resource_index_manifest(candidate.new_root, recursive=bool(recursive), conn=conn)
+                except Exception:
+                    pass
             if hasattr(self, "log"):
                 self.log(
                     "[\u8d44\u6e90\u6d4f\u89c8\u5668] "
@@ -373,6 +377,27 @@ class ResourceBrowserCardFileOpsMixin:
                 )
             return True
         return False
+
+    def _migrate_external_moved_folder_if_confirmed(self, folder: str, *, recursive: bool) -> bool:
+        conn = getattr(self, "_index_cache_conn", None)
+        if conn is None:
+            return False
+        folder_text = str(folder or "").strip()
+        if not folder_text:
+            return False
+        try:
+            if rb_cache.count_resource_index(conn, root=folder_text) > 0:
+                return False
+        except Exception:
+            pass
+        try:
+            candidate = find_moved_folder_candidate(conn, new_root=folder_text, recursive=recursive)
+        except Exception as exc:
+            self._log_cached_index_debug(f"moved folder detection failed: {exc} folder={folder_text}")
+            return False
+        if candidate is None:
+            return False
+        return self._apply_moved_folder_candidate(candidate, recursive=recursive)
 
     def _log_cached_index_debug(self, message: str) -> None:
         watcher_log = getattr(self, "_log_watcher_debug", None)
@@ -631,6 +656,7 @@ class ResourceBrowserCardFileOpsMixin:
             "disk": "\u6bd4\u5bf9\u6587\u4ef6",
             "diff": "\u8ba1\u7b97\u53d8\u66f4",
             "apply": "\u5199\u5165\u7d22\u5f15",
+            "manifest": "\u66f4\u65b0\u7d22\u5f15\u72b6\u6001",
             "parse": "\u89e3\u6790\u53d8\u66f4\u5361\u7247",
         }.get(stage, "\u540c\u6b65\u7d22\u5f15")
         current = int(data.get("current") or 0)
@@ -719,14 +745,24 @@ class ResourceBrowserCardFileOpsMixin:
         owner = getattr(self, "owner_window", None)
         recursive_check = getattr(owner, "koi_manage_recursive_check", None)
         recursive = bool(recursive_check.isChecked()) if recursive_check is not None else True
-        self._migrate_external_moved_folder_if_confirmed(folder, recursive=recursive)
         self._remember_manage_recent_folder_from_sidebar(folder)
-        if self._try_activate_cached_folder_index(folder):
-            sync = getattr(getattr(self, "owner_window", None), "_sync_card_browser_title_toolbar", None)
-            if callable(sync):
-                sync()
+        start_preflight = getattr(self, "_start_add_folder_preflight", None)
+        if not callable(start_preflight):
+            if self._try_activate_cached_folder_index(folder):
+                sync = getattr(getattr(self, "owner_window", None), "_sync_card_browser_title_toolbar", None)
+                if callable(sync):
+                    sync()
+                return
+            self._start_add_folder_scan(folder)
             return
-        self._start_add_folder_scan(folder)
+        try:
+            from ui.pages.koi_card_manage_scan import _manage_scan_cache_options
+            options = _manage_scan_cache_options(owner, folder, False)
+            options["streaming_index"] = True
+        except Exception as exc:
+            QMessageBox.warning(self, "\u6dfb\u52a0\u6587\u4ef6\u5939\u5931\u8d25", f"\u65e0\u6cd5\u51c6\u5907\u626b\u63cf\u53c2\u6570\uff1a{exc}")
+            return
+        start_preflight(folder, recursive=recursive, options=options)
 
     def _try_activate_cached_folder_index(self, folder: str) -> bool:
         if self._index_cache_conn is None:
@@ -741,22 +777,41 @@ class ResourceBrowserCardFileOpsMixin:
         if not usable_cache:
             self._log_cached_index_debug(f"cached index unusable: {stale_reason} folder={folder}")
             return False
+        return self._activate_cached_folder_index(
+            folder,
+            recursive=recursive,
+            stale_cache=stale_cache,
+            stale_reason=stale_reason,
+        )
+
+    def _activate_cached_folder_index(
+        self,
+        folder: str,
+        *,
+        recursive: bool,
+        stale_cache: bool = False,
+        stale_reason: str = "",
+        total: int | None = None,
+    ) -> bool:
+        if self._index_cache_conn is None:
+            self._log_cached_index_debug(f"缓存索引未命中：index_cache_conn 不可用，folder={folder}")
+            return False
         try:
-            total = rb_cache.count_resource_index(self._index_cache_conn, root=folder)
+            resolved_total = int(total) if total is not None else rb_cache.count_resource_index(self._index_cache_conn, root=folder)
         except Exception as exc:
             self._log_cached_index_debug(f"缓存索引未命中：检查异常 {exc} folder={folder}")
             return False
-        if total <= 0:
+        if resolved_total <= 0:
             self._log_cached_index_debug(f"缓存索引未命中：索引计数为 0，folder={folder}")
             return False
 
         self._log_cached_index_debug(
-            f"缓存索引命中：folder={folder} total={total} recursive={recursive}"
+            f"缓存索引命中：folder={folder} total={resolved_total} recursive={recursive}"
         )
         self._add_index_root(folder)
         self.report = None
         self._index_mode = True
-        self._index_total_count = int(total)
+        self._index_total_count = int(resolved_total)
         self._index_loaded_count = 0
         self._index_pruned_stale_paths = False
         self._load_index_sidebars()

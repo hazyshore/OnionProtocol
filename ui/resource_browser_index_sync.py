@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hashlib import sha1
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -316,6 +317,31 @@ def scan_disk_png_snapshot(
     return out
 
 
+def resource_index_signature_from_disk_snapshot(
+    folder: str | Path,
+    *,
+    recursive: bool,
+    disk: dict[str, DiskFileState],
+) -> str:
+    root_path = Path(folder).resolve(strict=False)
+    rows: list[str] = []
+    for state in dict(disk or {}).values():
+        try:
+            rel = str(Path(state.path).resolve(strict=False).relative_to(root_path)).replace("\\", "/").lower()
+        except Exception:
+            rel = str(Path(state.path).resolve(strict=False)).replace("\\", "/").lower()
+        rows.append(f"{rel}\t{int(state.file_size)}\t{int(state.mtime_ns)}")
+    rows.sort()
+    payload = "\n".join([
+        f"version={rb_cache.RESOURCE_INDEX_VERSION}",
+        f"folder={rb_cache._folder_key(folder)}",
+        f"recursive={bool(recursive)}",
+        "cards:",
+        *rows,
+    ])
+    return sha1(payload.encode("utf-8", errors="ignore")).hexdigest()
+
+
 def load_index_snapshot(
     conn,
     *,
@@ -505,20 +531,7 @@ def apply_index_diff(
 
     total = rb_cache.refresh_resource_index_root_count(conn, root=root_path)
     manifest_written = False
-    if full_root_sync:
-        try:
-            signature = rb_cache.resource_index_signature(root_path, recursive=index_root_recursive)
-            if signature:
-                rb_cache.write_resource_index_manifest(
-                    root_path,
-                    recursive=index_root_recursive,
-                    signature=signature,
-                    index_count=total,
-                )
-                manifest_written = True
-        except Exception:
-            pass
-    elif diff.changed_count > 0:
+    if diff.changed_count > 0:
         rb_cache.mark_resource_index_manifest_dirty(root_path, reason="folder-diff")
 
     return ResourceIndexSyncResult(
@@ -640,6 +653,26 @@ def sync_resource_index_request(
             reason=request.reason,
             metrics=metrics,
         )
+        manifest_written = bool(result.manifest_written)
+        if request.is_root_scope:
+            try:
+                root_recursive = bool(request.root_recursive) if request.root_recursive is not None else bool(request.recursive)
+                _emit_progress(progress_callback, stage="manifest", current=len(disk), total=len(disk), text=str(root_path))
+                signature = resource_index_signature_from_disk_snapshot(
+                    root_path,
+                    recursive=root_recursive,
+                    disk=disk,
+                )
+                if signature:
+                    rb_cache.write_resource_index_manifest(
+                        root_path,
+                        recursive=root_recursive,
+                        signature=signature,
+                        index_count=result.total,
+                    )
+                    manifest_written = True
+            except Exception:
+                manifest_written = bool(result.manifest_written)
         apply_ms = (time.perf_counter() - apply_started) * 1000.0
         total_ms = (time.perf_counter() - started) * 1000.0
         result = ResourceIndexSyncResult(
@@ -653,7 +686,7 @@ def sync_resource_index_request(
             upserted=result.upserted,
             skipped=result.skipped,
             total=result.total,
-            manifest_written=result.manifest_written,
+            manifest_written=manifest_written,
             cancelled=False,
             metrics=ResourceIndexSyncMetrics(
                 disk_snapshot_ms=disk_ms,
