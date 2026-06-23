@@ -57,7 +57,7 @@ class PackLevelPresetUiTests(unittest.TestCase):
         self.window.pack_dict_size.setCurrentText("3840 MB")
         self.window.pack_word_size.setCurrentText("273")
         self.window.pack_solid_block.setCurrentText("固实")
-        self.window.pack_thread_count.setCurrentText("64")
+        self.window.pack_thread_count.setCurrentText("40")
 
         self.window.pack_level.activated.emit(self.window.pack_level.currentIndex())
 
@@ -65,6 +65,25 @@ class PackLevelPresetUiTests(unittest.TestCase):
         self.assertEqual(self.window.pack_word_size.currentText(), "32")
         self.assertEqual(self.window.pack_solid_block.currentText(), "8 GB")
         self.assertEqual(self.window.pack_thread_count.currentText(), "20")
+
+    def test_thread_options_follow_selected_method(self):
+        self.window.pack_method.setCurrentText("PPMd")
+
+        self.assertEqual(self.window.pack_thread_count.count(), 1)
+        self.assertEqual(self.window.pack_thread_count.itemText(0), "1")
+        self.assertEqual(self.window.pack_thread_count.currentText(), "1")
+
+        self.window.pack_method.setCurrentText("LZMA")
+
+        self.assertEqual(
+            [self.window.pack_thread_count.itemText(index) for index in range(self.window.pack_thread_count.count())],
+            ["1", "2"],
+        )
+
+        self.window.pack_method.setCurrentText("BZip2")
+
+        expected_max = str(min(max(1, (os.cpu_count() or 1) * 2), 64))
+        self.assertEqual(self.window.pack_thread_count.itemText(self.window.pack_thread_count.count() - 1), expected_max)
 
     def test_plain_copy_option_is_checkable_before_encryption_mode_is_selected(self):
         self.assertFalse(self.window.cb_onion_encrypt.isChecked())

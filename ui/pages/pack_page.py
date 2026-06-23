@@ -12,11 +12,10 @@ from app.constants import (
     PACK_DICTIONARY_OPTIONS,
     PACK_METHOD_OPTIONS,
     PACK_SOLID_BLOCK_OPTIONS,
-    PACK_THREAD_OPTIONS,
     PACK_WORD_SIZE_OPTIONS,
 )
 from app.icon_resources import icon_file_path
-from core.utils import pack_compression_level_value, pack_level_preset
+from core.utils import normalize_pack_thread_count, pack_compression_level_value, pack_level_preset, pack_thread_options
 from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
@@ -95,7 +94,7 @@ def setup_pack_page(window):
 
     self.pack_thread_count = QComboBox()
     self.pack_thread_count.setObjectName("ValueComboBox")
-    self.pack_thread_count.addItems(list(PACK_THREAD_OPTIONS))
+    self.pack_thread_count.addItems(list(pack_thread_options(DEFAULT_PACK_METHOD)))
     self.pack_thread_count.setCurrentText(DEFAULT_PACK_THREAD_COUNT)
     _add_pack_combo_field(options_grid, "CPU 线程数", self.pack_thread_count, 82, 1, 3)
 
@@ -112,6 +111,7 @@ def setup_pack_page(window):
     lp.addLayout(options_grid)
     self.cb_onion_encrypt.toggled.connect(lambda _checked: _sync_pack_onion_options(self))
     _sync_pack_onion_options(self)
+    self.pack_method.currentTextChanged.connect(lambda _text: _sync_pack_thread_options(self))
     self.pack_level.currentTextChanged.connect(lambda text: _apply_pack_level_preset(self, text))
     self.pack_level.activated.connect(lambda _index: _apply_pack_level_preset(self, self.pack_level.currentText()))
     _apply_pack_level_preset(self, self.pack_level.currentText())
@@ -204,6 +204,7 @@ def _set_combo_text(combo, value):
 def _apply_pack_level_preset(window, level_text):
     preset = pack_level_preset(level_text)
     _set_combo_text(getattr(window, "pack_method", None), preset.get("method"))
+    _sync_pack_thread_options(window)
     _set_combo_text(getattr(window, "pack_dict_size", None), preset.get("dictionary"))
     _set_combo_text(getattr(window, "pack_word_size", None), preset.get("word"))
     _set_combo_text(getattr(window, "pack_solid_block", None), preset.get("solid"))
@@ -213,6 +214,21 @@ def _apply_pack_level_preset(window, level_text):
         widget = getattr(window, name, None)
         if widget is not None:
             widget.setEnabled(enabled)
+
+
+def _sync_pack_thread_options(window):
+    combo = getattr(window, "pack_thread_count", None)
+    method_combo = getattr(window, "pack_method", None)
+    if combo is None:
+        return
+    method = method_combo.currentText() if method_combo is not None else DEFAULT_PACK_METHOD
+    current = combo.currentText()
+    normalized = normalize_pack_thread_count(current, method)
+    combo.blockSignals(True)
+    combo.clear()
+    combo.addItems(list(pack_thread_options(method)))
+    combo.setCurrentText(normalized)
+    combo.blockSignals(False)
 
 
 def _sync_pack_onion_options(window):

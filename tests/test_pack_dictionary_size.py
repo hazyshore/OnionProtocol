@@ -17,6 +17,8 @@ from core.utils import (
     pack_dictionary_tool_size,
     pack_level_preset,
     pack_solid_block_7z_switch,
+    pack_thread_option_limit,
+    pack_thread_options,
 )
 from workers.pack_worker import PackWorker
 
@@ -111,11 +113,23 @@ class PackDictionarySizeTests(unittest.TestCase):
         self.assertEqual(normalize_pack_method("* PPMd"), "PPMd")
         self.assertEqual(normalize_pack_word_size("64"), "64")
         self.assertEqual(normalize_pack_word_size("* 273"), "273")
-        self.assertEqual(normalize_pack_thread_count("18"), "18")
         self.assertEqual(normalize_pack_solid_block_size("非固实"), "非固实")
         self.assertEqual(normalize_pack_solid_block_size("16G"), "16 GB")
         self.assertEqual(pack_solid_block_7z_switch("非固实"), "-ms=off")
         self.assertEqual(pack_solid_block_7z_switch("固实"), "-ms=on")
+
+    def test_thread_options_follow_7zip_method_and_hardware_limits(self):
+        self.assertEqual(pack_thread_option_limit("LZMA2", hardware_threads=20), 40)
+        self.assertEqual(pack_thread_options("LZMA2", hardware_threads=20)[-1], "40")
+        self.assertEqual(pack_thread_option_limit("LZMA", hardware_threads=20), 2)
+        self.assertEqual(pack_thread_options("LZMA", hardware_threads=20), ("1", "2"))
+        self.assertEqual(pack_thread_option_limit("PPMd", hardware_threads=20), 1)
+        self.assertEqual(pack_thread_options("PPMd", hardware_threads=20), ("1",))
+        self.assertEqual(pack_thread_option_limit("BZip2", hardware_threads=20), 40)
+        self.assertEqual(pack_thread_option_limit("BZip2", hardware_threads=64), 64)
+        self.assertEqual(normalize_pack_thread_count("40", "LZMA2", hardware_threads=20), "40")
+        self.assertEqual(normalize_pack_thread_count("41", "LZMA2", hardware_threads=20), "20")
+        self.assertEqual(normalize_pack_thread_count("16", "PPMd", hardware_threads=20), "1")
 
     def test_onion_mode_forces_single_layer_but_normal_mode_keeps_layers(self):
         normal_worker = PackWorker("7z.exe", [], "", "", "", "4G", "5 - 标准压缩", "32 MB", "LZMA2", "32", "8 GB", "20", "3层", False)
@@ -198,7 +212,7 @@ class PackDictionarySizeTests(unittest.TestCase):
                 "500M",
                 "9 - 极限压缩",
                 "256 MB",
-                "PPMd",
+                "LZMA2",
                 "64",
                 "非固实",
                 "16",
@@ -212,7 +226,7 @@ class PackDictionarySizeTests(unittest.TestCase):
             nested_cmd = next(cmd for cmd in worker.commands if any(str(item).startswith("-psecret") for item in cmd) and "-mx0" in cmd)
             self.assertIn("-mx=9", core_cmd)
             self.assertIn("-mmt=16", core_cmd)
-            self.assertIn("-m0=ppmd", core_cmd)
+            self.assertIn("-m0=lzma2", core_cmd)
             self.assertIn("-md=256m", core_cmd)
             self.assertIn("-mfb=64", core_cmd)
             self.assertIn("-ms=off", core_cmd)

@@ -17,8 +17,8 @@ from app.constants import (
     PACK_DICTIONARY_OPTIONS,
     PACK_LEVEL_PRESETS,
     PACK_METHOD_OPTIONS,
+    PACK_THREAD_METHOD_LIMITS,
     PACK_SOLID_BLOCK_OPTIONS,
-    PACK_THREAD_OPTIONS,
     PACK_WORD_SIZE_OPTIONS,
 )
 
@@ -101,9 +101,29 @@ def normalize_pack_word_size(text):
     raw = str(text or "").strip().lstrip("*").strip()
     return raw if raw in PACK_WORD_SIZE_OPTIONS else DEFAULT_PACK_WORD_SIZE
 
-def normalize_pack_thread_count(text):
+def pack_thread_option_limit(method=None, hardware_threads=None):
+    """Match 7-Zip GUI thread options: min(hardware threads * 2, method limit)."""
+    if hardware_threads is None:
+        hardware_threads = os.cpu_count() or 1
+    try:
+        hardware_threads = max(1, int(hardware_threads))
+    except (TypeError, ValueError):
+        hardware_threads = 1
+    method_name = normalize_pack_method(method or DEFAULT_PACK_METHOD)
+    method_limit = PACK_THREAD_METHOD_LIMITS.get(method_name, hardware_threads * 2)
+    return max(1, min(hardware_threads * 2, method_limit))
+
+def pack_thread_options(method=None, hardware_threads=None):
+    return tuple(str(value) for value in range(1, pack_thread_option_limit(method, hardware_threads) + 1))
+
+def default_pack_thread_count(method=None, hardware_threads=None):
+    options = pack_thread_options(method, hardware_threads)
+    return DEFAULT_PACK_THREAD_COUNT if DEFAULT_PACK_THREAD_COUNT in options else options[-1]
+
+def normalize_pack_thread_count(text, method=None, hardware_threads=None):
     raw = str(text or "").strip()
-    return raw if raw in PACK_THREAD_OPTIONS else DEFAULT_PACK_THREAD_COUNT
+    options = pack_thread_options(method, hardware_threads)
+    return raw if raw in options else default_pack_thread_count(method, hardware_threads)
 
 def normalize_pack_solid_block_size(text):
     raw = str(text or "").strip().lstrip("*").strip()
@@ -154,7 +174,7 @@ def pack_7z_option_switches(level, method, dictionary_size, word_size, solid_blo
     level_value = pack_compression_level_value(level)
     switches = [f"-mx={level_value}"]
     if thread_count is not None:
-        switches.append(f"-mmt={normalize_pack_thread_count(thread_count)}")
+        switches.append(f"-mmt={normalize_pack_thread_count(thread_count, method)}")
     if level_value == 0:
         return switches
     switches.append(f"-m0={normalize_pack_method(method).lower()}")

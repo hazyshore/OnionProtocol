@@ -58,6 +58,12 @@ PACK_COMPRESSION_LEVEL_OPTIONS = (
 DEFAULT_PACK_COMPRESSION_LEVEL = "5 - 标准压缩"
 PACK_METHOD_OPTIONS = ("LZMA2", "LZMA", "PPMd", "BZip2")
 DEFAULT_PACK_METHOD = "LZMA2"
+PACK_THREAD_METHOD_LIMITS = {
+    "LZMA2": 512,
+    "LZMA": 2,
+    "PPMd": 1,
+    "BZip2": 64,
+}
 PACK_WORD_SIZE_OPTIONS = ("8", "12", "16", "24", "32", "48", "64", "96", "128", "192", "256", "273")
 DEFAULT_PACK_WORD_SIZE = "32"
 PACK_SOLID_BLOCK_OPTIONS = (
@@ -82,7 +88,13 @@ PACK_SOLID_BLOCK_OPTIONS = (
     "固实",
 )
 DEFAULT_PACK_SOLID_BLOCK_SIZE = "8 GB"
-PACK_THREAD_OPTIONS = tuple(str(value) for value in range(1, 65))
+PACK_THREAD_OPTIONS = tuple(
+    str(value)
+    for value in range(
+        1,
+        min(max(1, (os.cpu_count() or 1) * 2), PACK_THREAD_METHOD_LIMITS[DEFAULT_PACK_METHOD]) + 1,
+    )
+)
 DEFAULT_PACK_THREAD_COUNT = "20"
 PACK_LEVEL_PRESETS = {
     0: {"method": "", "dictionary": "", "word": "", "solid": "", "threads": "20"},

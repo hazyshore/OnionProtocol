@@ -2697,7 +2697,7 @@ class AutoUnpackerApp(QMainWindow):
                 if "pack_method" in config: self.pack_method.setCurrentText(normalize_pack_method(config["pack_method"]))
                 if "pack_word_size" in config: self.pack_word_size.setCurrentText(normalize_pack_word_size(config["pack_word_size"]))
                 if "pack_solid_block" in config: self.pack_solid_block.setCurrentText(normalize_pack_solid_block_size(config["pack_solid_block"]))
-                if "pack_thread_count" in config: self.pack_thread_count.setCurrentText(normalize_pack_thread_count(config["pack_thread_count"]))
+                if "pack_thread_count" in config: self.pack_thread_count.setCurrentText(normalize_pack_thread_count(config["pack_thread_count"], self.pack_method.currentText()))
                 if "pack_layers" in config: self.pack_layers.setCurrentText(config["pack_layers"])
                 if "pack_use_media_name" in config:
                     self.cb_pack_use_media_name.setChecked(bool(config["pack_use_media_name"]))

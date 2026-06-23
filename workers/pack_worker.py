@@ -59,7 +59,7 @@ class PackWorker(QThread):
         self.compression_method = normalize_pack_method(compression_method)
         self.word_size = normalize_pack_word_size(word_size)
         self.solid_block_size = normalize_pack_solid_block_size(solid_block_size)
-        self.thread_count = normalize_pack_thread_count(thread_count)
+        self.thread_count = normalize_pack_thread_count(thread_count, self.compression_method)
         self.onion_encrypt = bool(onion_encrypt)
         self.pack_layers = 1 if self.onion_encrypt else parse_pack_layers(pack_layers)
         self.tool_environment_warnings = list(tool_environment_warnings or [])
