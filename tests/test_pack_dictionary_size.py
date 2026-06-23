@@ -1,4 +1,5 @@
 import unittest
+import tempfile
 from pathlib import Path
 
 from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, PACK_DICTIONARY_OPTIONS
@@ -18,6 +19,52 @@ from core.utils import (
     pack_solid_block_7z_switch,
 )
 from workers.pack_worker import PackWorker
+
+
+class RecordingPackWorker(PackWorker):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.commands = []
+        self.sealed_targets = []
+
+    def run_command(self, cmd_list, timeout=None):
+        self.commands.append(list(cmd_list))
+        target = self._command_target(cmd_list)
+        if target is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"fake-archive")
+        return True
+
+    def seal_onion_media_with_progress(
+        self,
+        source,
+        media,
+        target,
+        package_id,
+        part_index,
+        part_count,
+        progress_start,
+        progress_end,
+        label,
+        compression,
+    ):
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(Path(media).read_bytes() + b"onion" + Path(source).read_bytes())
+        self.sealed_targets.append(target)
+        return target
+
+    @staticmethod
+    def _command_target(cmd_list):
+        args = [str(item) for item in cmd_list]
+        if len(args) >= 4 and args[1] == "a" and args[2] in {"-t7z", "-tzip"}:
+            target = next((item for item in args[3:] if not item.startswith("-")), None)
+            if target is None:
+                return None
+            if any(item.startswith("-v") for item in args):
+                return Path(target + ".001")
+            return Path(target)
+        return None
 
 
 class PackDictionarySizeTests(unittest.TestCase):
@@ -131,6 +178,127 @@ class PackDictionarySizeTests(unittest.TestCase):
         worker = PackWorker("7z.exe", [], "", "", "secret", "4G", "5 - 标准压缩", "32 MB", "LZMA2", "32", "8 GB", "20", "1层", False, export_plain_copy=True)
 
         self.assertTrue(worker.should_export_plain_copy)
+
+    def test_pack_worker_applies_selected_7z_options_to_commands(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            media_dir = root / "media"
+            output_dir = root / "out"
+            payload.mkdir()
+            media_dir.mkdir()
+            (payload / "data.txt").write_text("hello", encoding="utf-8")
+            (media_dir / "cover.jpg").write_bytes(b"jpg")
+            worker = RecordingPackWorker(
+                "7z.exe",
+                [str(payload)],
+                str(output_dir),
+                str(media_dir),
+                "secret",
+                "500M",
+                "9 - 极限压缩",
+                "256 MB",
+                "PPMd",
+                "64",
+                "非固实",
+                "16",
+                "2层",
+                False,
+            )
+
+            worker.run()
+
+            core_cmd = worker.commands[0]
+            nested_cmd = next(cmd for cmd in worker.commands if any(str(item).startswith("-psecret") for item in cmd) and "-mx0" in cmd)
+            self.assertIn("-mx=9", core_cmd)
+            self.assertIn("-mmt=16", core_cmd)
+            self.assertIn("-m0=ppmd", core_cmd)
+            self.assertIn("-md=256m", core_cmd)
+            self.assertIn("-mfb=64", core_cmd)
+            self.assertIn("-ms=off", core_cmd)
+            self.assertIn("-v500M", core_cmd)
+            self.assertIn("-psecret", core_cmd)
+            self.assertIn("-mhe=on", core_cmd)
+            self.assertIn("-psecret", nested_cmd)
+            self.assertTrue(any(output_dir.iterdir()))
+
+    def test_plain_password_mode_outputs_extra_unencrypted_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            media_dir = root / "media"
+            output_dir = root / "out"
+            payload.mkdir()
+            media_dir.mkdir()
+            (payload / "data.txt").write_text("hello", encoding="utf-8")
+            (media_dir / "cover.jpg").write_bytes(b"jpg")
+            worker = RecordingPackWorker(
+                "7z.exe",
+                [str(payload)],
+                str(output_dir),
+                str(media_dir),
+                "secret",
+                "4G",
+                "5 - 标准压缩",
+                "32 MB",
+                "LZMA2",
+                "32",
+                "8 GB",
+                "20",
+                "1层",
+                False,
+                export_plain_copy=True,
+            )
+
+            worker.run()
+
+            output_names = sorted(path.name for path in output_dir.iterdir())
+            self.assertTrue(any("_未加密" in name for name in output_names))
+            self.assertTrue(any("_未加密" not in name for name in output_names))
+            encrypted_core = worker.commands[0]
+            plain_core = next(cmd for cmd in worker.commands if any(str(item).endswith("_plain.7z") for item in cmd))
+            self.assertIn("-psecret", encrypted_core)
+            self.assertNotIn("-psecret", plain_core)
+            self.assertNotIn("-mhe=on", plain_core)
+
+    def test_onion_mode_uses_onion_seal_and_plain_copy_option(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            media_dir = root / "media"
+            output_dir = root / "out"
+            payload.mkdir()
+            media_dir.mkdir()
+            (payload / "data.txt").write_text("hello", encoding="utf-8")
+            (media_dir / "cover_part1.jpg").write_bytes(b"jpg")
+            worker = RecordingPackWorker(
+                "7z.exe",
+                [str(payload)],
+                str(output_dir),
+                str(media_dir),
+                "onion-pass",
+                "4G",
+                "5 - 标准压缩",
+                "32 MB",
+                "LZMA2",
+                "32",
+                "8 GB",
+                "20",
+                "4层",
+                True,
+                use_media_name=True,
+                export_plain_copy=True,
+            )
+
+            worker.run()
+
+            core_cmd = worker.commands[0]
+            output_names = sorted(path.name for path in output_dir.iterdir())
+            self.assertEqual(worker.pack_layers, 1)
+            self.assertNotIn("-ponion-pass", core_cmd)
+            self.assertTrue(worker.sealed_targets)
+            self.assertIn("cover.jpg", output_names)
+            self.assertIn("cover_未加密.jpg", output_names)
 
 
 if __name__ == "__main__":

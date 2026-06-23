@@ -1963,6 +1963,9 @@ class AutoUnpackerApp(QMainWindow):
                 selection-background-color: {selected_bg_hex};
                 selection-color: {selection_text_hex};
             }}
+            QComboBox#ValueComboBox[compactPackCombo="true"] {{
+                padding: 5px 22px 5px 8px;
+            }}
             QComboBox:hover,
             QComboBox#ValueComboBox:hover {{
                 background-color: {qss_color("field_hover_bg")};
@@ -1992,6 +1995,9 @@ class AutoUnpackerApp(QMainWindow):
                 border-top-right-radius: {combo_radius}px;
                 border-bottom-right-radius: {combo_radius}px;
             }}
+            QComboBox#ValueComboBox[compactPackCombo="true"]::drop-down {{
+                width: 22px;
+            }}
             QComboBox::drop-down:hover,
             QComboBox#ValueComboBox::drop-down:hover {{
                 background-color: {qss_color("combo_arrow_hover_bg")};
@@ -2011,6 +2017,9 @@ class AutoUnpackerApp(QMainWindow):
                 border-right: 4px solid transparent;
                 border-top: 5px solid {theme_color(theme, "accent_soft")};
                 margin-right: 8px;
+            }}
+            QComboBox#ValueComboBox[compactPackCombo="true"]::down-arrow {{
+                margin-right: 6px;
             }}
             QComboBox:hover::down-arrow,
             QComboBox:focus::down-arrow,
