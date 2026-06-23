@@ -91,6 +91,42 @@ class PackDictionarySizeTests(unittest.TestCase):
 
         self.assertEqual(name, "cover_part2.jpg")
 
+    def test_disguise_output_name_cleans_media_part_suffix(self):
+        worker = PackWorker("7z.exe", [], "", "", "", "4G", "5 - 标准压缩", "32 MB", "LZMA2", "32", "8 GB", "20", "1层", False, use_media_name=True)
+
+        first_name = worker.final_disguise_name(
+            Path(r"D:\payload\角色包"),
+            Path(r"D:\media\Python教程_part1.mp4"),
+            1,
+        )
+        second_name = worker.final_disguise_name(
+            Path(r"D:\payload\角色包"),
+            Path(r"D:\media\Python教程_part1.mp4"),
+            2,
+        )
+
+        self.assertEqual(first_name, "Python教程.mp4")
+        self.assertEqual(second_name, "Python教程_part2.mp4")
+
+    def test_plain_copy_disguise_name_has_variant_label(self):
+        worker = PackWorker("7z.exe", [], "", "", "", "4G", "5 - 标准压缩", "32 MB", "LZMA2", "32", "8 GB", "20", "1层", True, use_media_name=True, export_plain_copy=True)
+
+        first_name = worker.final_disguise_name(
+            Path(r"D:\payload\角色包"),
+            Path(r"D:\media\cover_part1.jpg"),
+            1,
+            "未加密",
+        )
+        second_name = worker.final_disguise_name(
+            Path(r"D:\payload\角色包"),
+            Path(r"D:\media\cover_part1.jpg"),
+            2,
+            "未加密",
+        )
+
+        self.assertEqual(first_name, "cover_未加密.jpg")
+        self.assertEqual(second_name, "cover_未加密_part2.jpg")
+
 
 if __name__ == "__main__":
     unittest.main()

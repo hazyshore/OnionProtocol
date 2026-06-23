@@ -1,6 +1,7 @@
 import hashlib
 import subprocess
 import random
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -44,6 +45,7 @@ class PackWorker(QThread):
         onion_encrypt=False,
         tool_environment_warnings=None,
         use_media_name=False,
+        export_plain_copy=False,
     ):
         super().__init__()
         self.sz_path = sz_path
@@ -62,6 +64,7 @@ class PackWorker(QThread):
         self.pack_layers = 1 if self.onion_encrypt else parse_pack_layers(pack_layers)
         self.tool_environment_warnings = list(tool_environment_warnings or [])
         self.use_media_name = bool(use_media_name)
+        self.export_plain_copy = bool(export_plain_copy)
         self.failure_reason_notes = []
         self.result_status = "failed"
         self.result_message = "伪装失败：任务未完成"
@@ -211,10 +214,51 @@ class PackWorker(QThread):
             self.mark_failure_reason(f"Onion 加密封装失败：{Path(source).name} | {e}")
             raise
 
-    def final_disguise_name(self, folder_path, media_path, part_index):
+    def final_disguise_name(self, folder_path, media_path, part_index, variant_label=""):
+        part_index = int(part_index)
         base_name = Path(media_path).stem if self.use_media_name else Path(folder_path).name
+        if self.use_media_name:
+            base_name = re.sub(r"(?i)(?:[_\-\s]*part\s*\d+)+$", "", str(base_name or "")).strip(" _-")
         base_name = str(base_name or "disguised").strip(" .") or "disguised"
-        return f"{base_name}_part{int(part_index)}{Path(media_path).suffix}"
+        if variant_label:
+            base_name = f"{base_name}_{variant_label}"
+        part_suffix = "" if self.use_media_name and part_index == 1 else f"_part{part_index}"
+        return f"{base_name}{part_suffix}{Path(media_path).suffix}"
+
+    def write_plain_media_shell(self, source, media, target, progress_start, progress_end, label, context_label):
+        source = Path(source)
+        media = Path(media)
+        target = Path(target)
+        zip_target = source.parent / f"{target.stem}_wrap.zip"
+        self.report_progress(progress_start, f"正在包装未加密 ZIP：{label}")
+        if not self.run_command([self.sz_path, "a", "-tzip", "-mx0", str(zip_target), str(source)]):
+            self.log(f"    [失败] {context_label} 未加密 ZIP 包装失败。")
+            self.mark_failure_reason(f"{context_label} 未加密 ZIP 包装失败：{label}")
+            return False
+        try:
+            self.report_progress(progress_start + max(1, (progress_end - progress_start) // 2), f"正在输出未加密媒体壳：{label}")
+            if not self.binary_concat_with_progress(
+                media,
+                zip_target,
+                target,
+                progress_start + max(1, (progress_end - progress_start) // 2),
+                progress_end,
+                f"正在输出未加密媒体壳：{label}",
+            ):
+                self.log(f"    [失败] {context_label} 未加密媒体注入后体积校验异常。")
+                self.mark_failure_reason(f"{context_label} 未加密媒体注入体积校验异常：{label}")
+                return False
+            self.log(f"    [成功] {context_label} 未加密版输出：{target.name}")
+            return True
+        except Exception as e:
+            self.log(f"    [失败] {context_label} 未加密媒体注入异常：{e}")
+            self.mark_failure_reason(f"{context_label} 未加密媒体注入异常：{label} | {e}")
+            return False
+        finally:
+            try:
+                zip_target.unlink(missing_ok=True)
+            except Exception:
+                pass
 
     def run(self):
         processed_folders = 0
@@ -251,6 +295,8 @@ class PackWorker(QThread):
             self.log(f"CPU 线程数：{self.thread_count}")
             self.log(f"伪装层数：{self.pack_layers} 层")
             self.log(f"输出命名：{'使用伪装媒体文件名' if self.use_media_name else '使用待伪装文件夹名'}")
+            if self.onion_encrypt:
+                self.log(f"未加密版输出：{'启用' if self.export_plain_copy else '关闭'}")
 
             valid_exts = ['.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3']
             if not media_dir.is_dir():
@@ -369,6 +415,20 @@ class PackWorker(QThread):
                         if self.onion_encrypt:
                             try:
                                 final_target = unique_path(final_target)
+                                if self.export_plain_copy:
+                                    plain_name = self.final_disguise_name(folder_path, media, idx, "未加密")
+                                    plain_target = unique_path(final_out_dir / plain_name)
+                                    plain_start = layer_base + max(1, (layer_done - layer_base) // 5)
+                                    plain_end = layer_base + max(1, (layer_done - layer_base) // 3)
+                                    self.write_plain_media_shell(
+                                        current_file,
+                                        media,
+                                        plain_target,
+                                        plain_start,
+                                        plain_end,
+                                        vol.name,
+                                        f"L{layer}",
+                                    )
                                 self.report_progress(layer_base + max(1, (layer_done - layer_base) // 3), f"正在 Onion 加密封装：{vol.name}")
                                 compression = "7z"
                                 self.seal_onion_media_with_progress(

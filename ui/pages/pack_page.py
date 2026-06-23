@@ -37,6 +37,10 @@ def setup_pack_page(window):
     self.cb_onion_encrypt.setToolTip("启用后压缩包结构会被 Onion 层加密隐藏，压缩软件无法直接识别或修复。")
     h_row1.addWidget(self.cb_onion_encrypt)
     h_row1.addSpacing(20)
+    self.cb_pack_export_plain_copy = QCheckBox("同时输出未加密版")
+    self.cb_pack_export_plain_copy.setToolTip("启用 Onion 专属加密时，额外输出一份普通未加密伪装文件，文件名会带“未加密”标记。")
+    h_row1.addWidget(self.cb_pack_export_plain_copy)
+    h_row1.addSpacing(20)
     self.add_form_label(h_row1, "密码:")
     self.pack_pwd = QLineEdit()
     self.pack_pwd.setObjectName("ValueLineEdit")
@@ -119,11 +123,12 @@ def setup_pack_page(window):
     h_row4.addWidget(self.pack_layers)
     h_row4.addSpacing(20)
     self.cb_pack_use_media_name = QCheckBox("使用伪装媒体名字")
-    self.cb_pack_use_media_name.setToolTip("开启后输出文件名使用随机选中的媒体素材名，例如 素材名_part1.jpg；关闭时使用待伪装文件夹名。")
+    self.cb_pack_use_media_name.setToolTip("开启后输出文件名使用随机选中的媒体素材名；第 1 个分卷不追加 _part1，后续分卷仍用 _part2 区分。")
     h_row4.addWidget(self.cb_pack_use_media_name)
     h_row4.addStretch(1)
     lp.addLayout(h_row4)
-    self.cb_onion_encrypt.toggled.connect(lambda checked: self.pack_layers.setEnabled(not checked))
+    self.cb_onion_encrypt.toggled.connect(lambda _checked: _sync_pack_onion_options(self))
+    _sync_pack_onion_options(self)
     self.pack_level.currentTextChanged.connect(lambda text: _apply_pack_level_preset(self, text))
     self.pack_level.activated.connect(lambda _index: _apply_pack_level_preset(self, self.pack_level.currentText()))
     _apply_pack_level_preset(self, self.pack_level.currentText())
@@ -192,3 +197,13 @@ def _apply_pack_level_preset(window, level_text):
         widget = getattr(window, name, None)
         if widget is not None:
             widget.setEnabled(enabled)
+
+
+def _sync_pack_onion_options(window):
+    onion_enabled = bool(getattr(window, "cb_onion_encrypt", None) and window.cb_onion_encrypt.isChecked())
+    layers = getattr(window, "pack_layers", None)
+    if layers is not None:
+        layers.setEnabled(not onion_enabled)
+    plain_copy = getattr(window, "cb_pack_export_plain_copy", None)
+    if plain_copy is not None:
+        plain_copy.setEnabled(onion_enabled)
