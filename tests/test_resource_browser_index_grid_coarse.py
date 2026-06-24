@@ -1,11 +1,14 @@
 import os
 import unittest
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QSize
 from PySide6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 
 from ui.resource_browser_grid import ResourceBrowserGridMixin
+from ui.resource_browser_models import ResourceBrowserEntry
 
 _app = QApplication.instance() or QApplication([])
 
@@ -32,9 +35,39 @@ class _CoarseGridHarness(ResourceBrowserGridMixin, QWidget):
         self.cards = []
         self.render_calls = 0
         self.prefetch_calls = 0
+        self.cached_indexed_entries = []
+        self.fetched_ranges = []
 
     def _current_card_source(self):
         raise AssertionError("coarse index layout must not materialize layout items")
+
+    def _index_window_cached_indexed_entries(self, start, count):
+        start = int(start)
+        end = start + int(count)
+        return [
+            (index, entry)
+            for index, entry in self.cached_indexed_entries
+            if start <= int(index) < end
+        ]
+
+    def _index_window_indexed_entries(self, start, count):
+        self.fetched_ranges.append((int(start), int(count)))
+        start = int(start)
+        count = int(count)
+        return [
+            (
+                index,
+                ResourceBrowserEntry(
+                    path=f"D:/cards/card_{index:04d}.png",
+                    title=f"card_{index:04d}.png",
+                    subtitle="KK角色卡",
+                    game="kk",
+                    file_type="character",
+                    item={"path_key": f"k{index}"},
+                ),
+            )
+            for index in range(start, start + count)
+        ]
 
     def _render_visible_grid(self, *, force=False, refresh=False):
         self.render_calls += 1
@@ -44,6 +77,12 @@ class _CoarseGridHarness(ResourceBrowserGridMixin, QWidget):
 
 
 class CoarseIndexGridTests(unittest.TestCase):
+    def test_stream_scan_disables_index_virtual_grid_even_with_old_window(self):
+        harness = _CoarseGridHarness()
+        harness._stream_scan_active = True
+
+        self.assertFalse(harness._index_virtual_grid_enabled())
+
     def test_large_index_grid_uses_offset_only_rows(self):
         harness = _CoarseGridHarness()
 
@@ -59,6 +98,60 @@ class CoarseIndexGridTests(unittest.TestCase):
         self.assertGreater(harness._index_grid_rows_range_indices(0, 2)[1], len(first_row))
         self.assertEqual(harness.render_calls, 1)
         self.assertEqual(harness.prefetch_calls, 1)
+
+    def test_scroll_active_uses_cached_index_entries_without_fetching_missing_rows(self):
+        harness = _CoarseGridHarness()
+        harness._grid_rows = [
+            ([(index, QSize(100, 140), f"k{index}", "character")], 0)
+            for index in range(20)
+        ]
+        window = SimpleNamespace(start=0, end=20)
+
+        entries = harness._index_grid_entries_for_render(
+            rows=harness._grid_rows,
+            window=window,
+            row_height=100,
+            scroll_y=520,
+            viewport_height=240,
+            scroll_active=True,
+        )
+
+        self.assertEqual(harness.fetched_ranges, [])
+        self.assertEqual(entries, [])
+
+    def test_scroll_active_keeps_cached_index_entries_when_viewport_is_ready(self):
+        harness = _CoarseGridHarness()
+        harness._grid_rows = [
+            ([(index, QSize(100, 140), f"k{index}", "character")], 0)
+            for index in range(20)
+        ]
+        harness.cached_indexed_entries = [
+            (
+                index,
+                ResourceBrowserEntry(
+                    path=f"D:/cards/card_{index:04d}.png",
+                    title=f"card_{index:04d}.png",
+                    subtitle="KK角色卡",
+                    game="kk",
+                    file_type="character",
+                    item={},
+                ),
+            )
+            for index in range(5, 9)
+        ]
+        window = SimpleNamespace(start=0, end=20)
+
+        entries = harness._index_grid_entries_for_render(
+            rows=harness._grid_rows,
+            window=window,
+            row_height=100,
+            scroll_y=520,
+            viewport_height=240,
+            scroll_active=True,
+        )
+
+        self.assertEqual(harness.fetched_ranges, [])
+        self.assertEqual([index for index, _entry in entries], [5, 6, 7, 8])
 
 
 if __name__ == "__main__":

@@ -792,23 +792,36 @@ class ResourceBrowserCardFileOpsMixin:
         stale_cache: bool = False,
         stale_reason: str = "",
         total: int | None = None,
+        cache_root: str | Path | None = None,
     ) -> bool:
         if self._index_cache_conn is None:
             self._log_cached_index_debug(f"缓存索引未命中：index_cache_conn 不可用，folder={folder}")
             return False
+        index_root = str(cache_root or folder or "").strip()
+        select_folder = str(folder or "").strip()
         try:
-            resolved_total = int(total) if total is not None else rb_cache.count_resource_index(self._index_cache_conn, root=folder)
+            if total is not None:
+                resolved_total = int(total)
+            elif index_root and select_folder and self._root_key(index_root) != self._root_key(select_folder):
+                resolved_total = rb_cache.count_resource_index(
+                    self._index_cache_conn,
+                    root=index_root,
+                    folder=select_folder,
+                    folder_recursive=bool(recursive),
+                )
+            else:
+                resolved_total = rb_cache.count_resource_index(self._index_cache_conn, root=index_root)
         except Exception as exc:
-            self._log_cached_index_debug(f"缓存索引未命中：检查异常 {exc} folder={folder}")
+            self._log_cached_index_debug(f"缓存索引未命中：检查异常 {exc} folder={folder} root={index_root}")
             return False
         if resolved_total <= 0:
-            self._log_cached_index_debug(f"缓存索引未命中：索引计数为 0，folder={folder}")
+            self._log_cached_index_debug(f"缓存索引未命中：索引计数为 0，folder={folder} root={index_root}")
             return False
 
         self._log_cached_index_debug(
-            f"缓存索引命中：folder={folder} total={resolved_total} recursive={recursive}"
+            f"缓存索引命中：folder={folder} root={index_root} total={resolved_total} recursive={recursive}"
         )
-        self._add_index_root(folder)
+        self._add_index_root(index_root)
         self.report = None
         self._index_mode = True
         self._index_total_count = int(resolved_total)
@@ -817,8 +830,14 @@ class ResourceBrowserCardFileOpsMixin:
         self._load_index_sidebars()
         self._populate_categories()
         roots = self._index_query_roots()
-        if len(roots) > 1:
-            target_key = self._root_key(Path(folder).resolve(strict=False))
+        if select_folder and self._root_key(index_root) != self._root_key(select_folder):
+            target_key = _path_key(Path(select_folder).resolve(strict=False))
+            self._folder_filter_recursive = bool(recursive)
+            update_recursive_button = getattr(self, "_update_folder_filter_recursive_button", None)
+            if callable(update_recursive_button):
+                update_recursive_button()
+        elif len(roots) > 1:
+            target_key = self._root_key(Path(index_root).resolve(strict=False))
         else:
             target_key = ""
         if not self._set_current_filter(("folder", target_key)):
@@ -837,7 +856,8 @@ class ResourceBrowserCardFileOpsMixin:
         # wasteful "empty truck" re-scan.
         if stale_cache:
             self._schedule_cached_folder_index_diff(
-                folder,
+                select_folder or index_root,
+                root=index_root,
                 recursive=recursive,
                 previous_filter=previous_filter,
                 reason=stale_reason or "stale-cache",

@@ -4,7 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from ui.resource_browser_add_folder_preflight import AddFolderPreflightResult
 from ui.resource_browser_card_file_ops import ResourceBrowserCardFileOpsMixin
+from ui.resource_browser_scan_folder import ResourceBrowserScanFolderMixin
 from ui.pages import koi_card_manage_scan as manage_scan
 
 
@@ -60,6 +62,28 @@ class _PreflightBrowserProbe(ResourceBrowserCardFileOpsMixin):
         pass
 
 
+class _ContinuePreflightBrowserProbe(ResourceBrowserScanFolderMixin):
+    def __init__(self):
+        self.activated = []
+        self.scans_started = []
+        self.hidden_progress = 0
+        self._folder_add_pending_folder = "pending"
+        self._folder_add_pending_select_folder = "pending"
+        self._folder_add_refresh_mode = True
+        self._folder_add_auto_refresh = True
+        self.owner_window = SimpleNamespace(_sync_card_browser_title_toolbar=lambda: None)
+
+    def _activate_cached_folder_index(self, folder: str, **kwargs) -> bool:
+        self.activated.append((folder, kwargs))
+        return True
+
+    def _start_add_folder_scan(self, folder: str, **_kwargs) -> None:
+        self.scans_started.append(folder)
+
+    def _hide_scan_progress(self) -> None:
+        self.hidden_progress += 1
+
+
 class ResourceBrowserRecentFolderTests(unittest.TestCase):
     def test_sidebar_cached_folder_selection_is_remembered(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -88,6 +112,36 @@ class ResourceBrowserRecentFolderTests(unittest.TestCase):
             self.assertTrue(kwargs["recursive"])
             self.assertEqual(kwargs["options"]["folder"], folder)
             self.assertTrue(kwargs["options"]["streaming_index"])
+
+    def test_preflight_result_activates_parent_cache_root_without_full_scan(self):
+        browser = _ContinuePreflightBrowserProbe()
+        result = AddFolderPreflightResult(
+            folder=r"D:\cards\child",
+            recursive=True,
+            usable_cache=True,
+            stale_cache=False,
+            stale_reason="parent-index",
+            index_count=7,
+            cache_root=r"D:\cards",
+            moved_candidate=None,
+            options={},
+            reusable_items={},
+            should_scan=False,
+        )
+
+        browser._continue_add_folder_after_preflight(
+            result,
+            title="添加文件夹",
+            initial_label="准备添加文件夹...",
+        )
+
+        self.assertEqual(browser.scans_started, [])
+        self.assertEqual(len(browser.activated), 1)
+        folder, kwargs = browser.activated[0]
+        self.assertEqual(folder, r"D:\cards\child")
+        self.assertEqual(kwargs["cache_root"], r"D:\cards")
+        self.assertEqual(kwargs["total"], 7)
+        self.assertEqual(browser.hidden_progress, 1)
 
     def test_manage_recent_folder_can_be_replaced_after_external_move(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

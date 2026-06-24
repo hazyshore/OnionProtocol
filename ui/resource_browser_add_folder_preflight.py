@@ -23,6 +23,7 @@ class AddFolderPreflightResult:
     stale_cache: bool
     stale_reason: str
     index_count: int
+    cache_root: str
     moved_candidate: MovedFolderCandidate | None
     options: dict
     reusable_items: dict[str, BatchKoiItem]
@@ -83,6 +84,60 @@ def _cached_folder_manifest_state(
     return True, False, "manifest is clean"
 
 
+def _path_contains(parent: str | Path, child: str | Path) -> bool:
+    try:
+        parent_path = Path(parent).resolve(strict=False)
+        child_path = Path(child).resolve(strict=False)
+        return child_path == parent_path or parent_path in child_path.parents
+    except Exception:
+        return False
+
+
+def _find_covering_cached_index_root(conn, folder: str, *, recursive: bool) -> tuple[str, int, bool, str]:
+    folder_text = str(folder or "").strip()
+    if not folder_text:
+        return "", 0, False, ""
+    candidates: list[tuple[int, str, int, bool, str]] = []
+    for row in rb_cache.list_resource_index_roots(conn):
+        root = str(row.get("root_path") or "").strip()
+        if not root or not _path_contains(root, folder_text):
+            continue
+        root_recursive = bool(row.get("recursive", True))
+        if Path(root).resolve(strict=False) != Path(folder_text).resolve(strict=False) and not root_recursive:
+            continue
+        try:
+            count = int(
+                rb_cache.count_resource_index(
+                    conn,
+                    root=root,
+                    folder=folder_text,
+                    folder_recursive=bool(recursive),
+                )
+                or 0
+            )
+        except Exception:
+            count = 0
+        if count <= 0:
+            continue
+        usable, stale, reason = _cached_folder_manifest_state(
+            root,
+            recursive=root_recursive,
+            validate_signature=False,
+        )
+        if not usable:
+            continue
+        try:
+            distance = len(Path(folder_text).resolve(strict=False).relative_to(Path(root).resolve(strict=False)).parts)
+        except Exception:
+            distance = 9999
+        candidates.append((distance, root, count, stale, reason))
+    if not candidates:
+        return "", 0, False, ""
+    candidates.sort(key=lambda item: (item[0], -item[2], item[1].lower()))
+    _distance, root, count, stale, reason = candidates[0]
+    return root, count, stale, reason
+
+
 def prepare_add_folder_preflight(
     *,
     folder: str,
@@ -109,6 +164,7 @@ def prepare_add_folder_preflight(
         raise RuntimeError("cancelled")
 
     index_count = 0
+    cache_root = folder_text
     moved_candidate: MovedFolderCandidate | None = None
     ctx = None
     try:
@@ -117,6 +173,17 @@ def prepare_add_folder_preflight(
             index_count = int(rb_cache.count_resource_index(ctx.conn, root=folder_text) or 0)
         except Exception:
             index_count = 0
+        if index_count <= 0 and usable_cache and not _cancelled(should_cancel):
+            parent_root, parent_count, parent_stale, parent_reason = _find_covering_cached_index_root(
+                ctx.conn,
+                folder_text,
+                recursive=bool(recursive),
+            )
+            if parent_root and parent_count > 0:
+                cache_root = parent_root
+                index_count = int(parent_count)
+                stale_cache = bool(parent_stale)
+                stale_reason = f"parent-index: {parent_reason or 'covered folder'}"
         if (
             detect_moved_folder
             and index_count <= 0
@@ -166,6 +233,7 @@ def prepare_add_folder_preflight(
         stale_cache=bool(stale_cache),
         stale_reason=str(stale_reason or ""),
         index_count=int(index_count or 0),
+        cache_root=str(cache_root or folder_text),
         moved_candidate=moved_candidate,
         options=scan_options,
         reusable_items=reusable_items,

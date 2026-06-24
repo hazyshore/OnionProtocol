@@ -517,6 +517,54 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                 except Exception:
                     pass
 
+    def test_add_folder_preflight_reuses_covering_parent_index_for_child_folder(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            child = root / "child"
+            child.mkdir(parents=True)
+            card = child / "card.png"
+            card.write_bytes(b"card")
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=root, recursive=True, items=[_item(card)])
+                signature = rb_cache.resource_index_signature(root, recursive=True)
+                rb_cache.write_resource_index_manifest(root, recursive=True, signature=signature, index_count=1)
+
+                options = {
+                    "folder": str(child),
+                    "recursive": True,
+                    "game": "kk",
+                    "mods": "",
+                    "repo": "",
+                    "check_dependencies": False,
+                    "mods_by_game": {},
+                    "filter_ordinary_png": True,
+                    "card_type_filter": "all",
+                }
+                with patch(
+                    "ui.resource_browser_add_folder_preflight.rb_cache.connect_resource_index",
+                    return_value=SimpleNamespace(conn=conn),
+                ):
+                    result = prepare_add_folder_preflight(
+                        folder=str(child),
+                        recursive=True,
+                        options=options,
+                        load_reusable_items=False,
+                    )
+
+                self.assertTrue(result.usable_cache)
+                self.assertFalse(result.should_scan)
+                self.assertEqual(result.index_count, 1)
+                self.assertEqual(rb_cache._folder_key(result.cache_root), rb_cache._folder_key(root))
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
     def test_load_index_sidebars_does_not_startup_verify_clean_manifest(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)

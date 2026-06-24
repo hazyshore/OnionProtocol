@@ -335,6 +335,8 @@ class ResourceBrowserGridMixin:
         return thumb_width_for_height(aspect, height)
 
     def _index_virtual_grid_enabled(self) -> bool:
+        if bool(getattr(self, "_stream_scan_active", False)):
+            return False
         return bool(getattr(self, "_index_mode", False)) and getattr(self, "_resource_index_window", None) is not None
 
     def _grid_pending_filter(self):
@@ -494,6 +496,23 @@ class ResourceBrowserGridMixin:
         if row is None:
             return None
         return max(0, int(row) * max(1, int(getattr(self, "_grid_row_height", 0) or 0)))
+
+    def _index_grid_entries_for_render(
+        self,
+        *,
+        rows: list,
+        window,
+        row_height: int,
+        scroll_y: int,
+        viewport_height: int,
+        scroll_active: bool,
+    ) -> list[tuple[int, ResourceBrowserEntry]]:
+        first_index, count = self._index_grid_rows_range_indices(window.start, window.end)
+        if count <= 0:
+            return []
+        if not scroll_active:
+            return self._index_window_indexed_entries(first_index, count)
+        return self._index_window_cached_indexed_entries(first_index, count)
 
     def _rebuild_index_virtual_grid(self) -> None:
         target_height = self._index_target_row_height()
@@ -756,6 +775,8 @@ class ResourceBrowserGridMixin:
             viewport_height=viewport_height,
             row_height=row_height,
             row_count=len(rows),
+            buffer_rows=3 if bool(getattr(self, "_grid_scroll_active", False)) else 8,
+            thumb_buffer_rows=1 if bool(getattr(self, "_grid_scroll_active", False)) else 3,
         )
         return bar, scroll_y, window
 
@@ -952,11 +973,14 @@ class ResourceBrowserGridMixin:
         scroll_active = bool(getattr(self, "_grid_scroll_active", False))
         allow_thumbnail_queue = not scroll_active
 
-        first_index, count = self._index_grid_rows_range_indices(window.start, window.end)
-        if getattr(self, "_grid_scroll_active", False):
-            indexed_entries = self._index_window_cached_indexed_entries(first_index, count)
-        else:
-            indexed_entries = self._index_window_indexed_entries(first_index, count)
+        indexed_entries = self._index_grid_entries_for_render(
+            rows=rows,
+            window=window,
+            row_height=row_height,
+            scroll_y=scroll_y,
+            viewport_height=max(1, self.scroll.viewport().height()),
+            scroll_active=scroll_active,
+        )
         entries_by_offset = {index: entry for index, entry in indexed_entries}
 
         def row_signature(row_index: int) -> object:
@@ -988,10 +1012,11 @@ class ResourceBrowserGridMixin:
                 self._grid_row_by_key[_path_key(entry.path)] = row_index
                 card = self._acquire_resource_card(entry, thumb_size)
                 card.set_selected(_path_key(entry.path) in self.selected_entry_keys)
+                thumb_row = window.thumb_start <= row_index < window.thumb_end
                 if (
                     not self._apply_cached_thumbnail(card, memory_only=scroll_active)
                     and allow_thumbnail_queue
-                    and window.thumb_start <= row_index < window.thumb_end
+                    and thumb_row
                 ):
                     appended.append(card)
                 row_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignTop)

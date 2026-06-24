@@ -218,6 +218,7 @@ class ResourceBrowserScanFolderMixin:
                 stale_cache=bool(result.stale_cache),
                 stale_reason=str(result.stale_reason or "background-verify"),
                 total=int(result.index_count or 0),
+                cache_root=str(result.cache_root or folder),
             ):
                 self._hide_scan_progress()
                 self._folder_add_pending_folder = ""

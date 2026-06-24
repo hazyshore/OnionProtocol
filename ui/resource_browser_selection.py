@@ -153,10 +153,17 @@ class ResourceBrowserSelectionMixin:
         for card in self.cards:
             card.set_selected(_path_key(card.entry.path) in selected)
 
-    def _set_selected_keys(self, keys: set[str], *, current_entry: ResourceBrowserEntry | None = None) -> None:
-        previous_order = [key for key in self.selected_entry_order if key in keys]
+    def _set_selected_keys(
+        self,
+        keys: set[str],
+        *,
+        current_entry: ResourceBrowserEntry | None = None,
+        order_hint: list[str] | tuple[str, ...] | None = None,
+        preserve_existing_order: bool = True,
+    ) -> None:
+        previous_order = [key for key in self.selected_entry_order if key in keys] if preserve_existing_order else []
         previous_known = set(previous_order)
-        visual_order = self._visual_order_keys()
+        visual_order = list(order_hint) if order_hint is not None else self._visual_order_keys()
         for key in visual_order:
             if key in keys and key not in previous_known:
                 previous_order.append(key)
@@ -175,6 +182,33 @@ class ResourceBrowserSelectionMixin:
             self.selected_entry = entries[-1] if entries else None
         self._update_visible_card_selection()
 
+    def _range_selection_keys(self, anchor_key: str, current_key: str) -> list[str]:
+        if getattr(self, "_index_mode", False):
+            index_for_key = getattr(self, "_index_window_index_for_key", None)
+            key_range = getattr(self, "_index_window_key_range", None)
+            if callable(index_for_key) and callable(key_range):
+                anchor_index = index_for_key(anchor_key)
+                current_index = index_for_key(current_key)
+                if anchor_index is not None and current_index is not None:
+                    lo, hi = sorted((int(anchor_index), int(current_index)))
+                    keys = [
+                        _path_key(key)
+                        for key in key_range(lo, hi - lo + 1)
+                        if str(key or "").strip()
+                    ]
+                    if current_key in keys:
+                        return keys
+
+        keys = self._visual_order_keys()
+        anchor = anchor_key if anchor_key in keys else current_key
+        try:
+            start = keys.index(anchor)
+            end = keys.index(current_key)
+        except ValueError:
+            return [current_key]
+        lo, hi = sorted((start, end))
+        return keys[lo:hi + 1]
+
     def _handle_card_clicked(self, entry: ResourceBrowserEntry, modifiers) -> None:
         key = _path_key(entry.path)
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
@@ -182,19 +216,16 @@ class ResourceBrowserSelectionMixin:
         multi_select_click = bool(getattr(self, "_multi_select_mode", False)) and not ctrl and not shift
 
         if shift:
-            keys = self._visual_order_keys()
-            anchor = self.selection_anchor_key if self.selection_anchor_key in keys else key
-            try:
-                start = keys.index(anchor)
-                end = keys.index(key)
-            except ValueError:
-                selected = {key}
-            else:
-                lo, hi = sorted((start, end))
-                selected = set(keys[lo:hi + 1])
-                if ctrl:
-                    selected |= self.selected_entry_keys
-            self._set_selected_keys(selected, current_entry=entry)
+            range_keys = self._range_selection_keys(self.selection_anchor_key or key, key)
+            selected = set(range_keys)
+            if ctrl:
+                selected |= self.selected_entry_keys
+            self._set_selected_keys(
+                selected,
+                current_entry=entry,
+                order_hint=range_keys,
+                preserve_existing_order=ctrl,
+            )
         elif ctrl or multi_select_click:
             selected = set(self.selected_entry_keys)
             if key in selected:

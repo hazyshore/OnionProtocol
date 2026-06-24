@@ -148,6 +148,10 @@ class ResourceBrowserScanStreamMixin:
         self._stream_scan_view_dirty = False
         self.report = None
         self._index_mode = True
+        self._resource_index_window = None
+        self._index_current_query = {}
+        self._index_total_count = 0
+        self._index_loaded_count = 0
         self._add_index_root(root)
         self.entries = []
         self.filtered_entries = []

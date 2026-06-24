@@ -243,7 +243,7 @@ class ResourceBrowserWindow(
         self._rebuild_timer.timeout.connect(self._rebuild_grid)
         self._visible_grid_timer = QTimer(self)
         self._visible_grid_timer.setSingleShot(True)
-        self._visible_grid_timer.setInterval(35)
+        self._visible_grid_timer.setInterval(16)
         self._visible_grid_timer.timeout.connect(self._render_visible_grid)
         self._grid_scroll_active = False
         self._grid_scroll_idle_timer = QTimer(self)

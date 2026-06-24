@@ -49,12 +49,13 @@ from ui.resource_browser_view_state import (
 
 
 class _ResourceOperationUiBridge(QObject):
-    def __init__(self, browser, kind: str, thread: QThread, progress: QProgressDialog) -> None:
+    def __init__(self, browser, kind: str, thread: QThread, progress: QProgressDialog, worker: QObject | None = None) -> None:
         super().__init__(browser)
         self.browser = browser
         self.kind = str(kind or "")
         self.thread = thread
         self.progress = progress
+        self.worker = worker
 
     @Slot(int)
     def on_ready(self, total: int) -> None:
@@ -73,6 +74,26 @@ class _ResourceOperationUiBridge(QObject):
             self.browser._on_delete_operation_progress(self.progress, done, total, text)
         elif self.kind == "rename":
             self.browser._on_rename_operation_progress(self.progress, done, total, text)
+
+    @Slot()
+    def on_cancel_requested(self) -> None:
+        worker = self.worker
+        if worker is None:
+            return
+        try:
+            cancel = getattr(worker, "cancel", None)
+        except (RuntimeError, ReferenceError):
+            self.worker = None
+            return
+        if not callable(cancel):
+            return
+        try:
+            cancel()
+        except (RuntimeError, ReferenceError):
+            self.worker = None
+
+    def detach_worker(self) -> None:
+        self.worker = None
 
     @Slot(object)
     def on_finished(self, result: object) -> None:
@@ -1020,6 +1041,57 @@ class ResourceBrowserFolderOpsMixin:
         ]
         return any(thread is not None and thread.isRunning() for thread in threads)
 
+    def _disconnect_operation_progress_cancel(self, progress: QProgressDialog, bridge: QObject | None) -> None:
+        if progress is None or bridge is None:
+            return
+        try:
+            detach = getattr(bridge, "detach_worker", None)
+        except (RuntimeError, ReferenceError):
+            return
+        if callable(detach):
+            try:
+                detach()
+            except (RuntimeError, ReferenceError):
+                return
+        try:
+            cancel = getattr(bridge, "on_cancel_requested", None)
+        except (RuntimeError, ReferenceError):
+            return
+        if not callable(cancel):
+            return
+        try:
+            progress.canceled.disconnect(cancel)
+        except Exception:
+            pass
+
+    def _close_operation_progress(self, progress: QProgressDialog) -> None:
+        if progress is None:
+            return
+        try:
+            progress.hide()
+        except RuntimeError:
+            return
+        try:
+            progress.close()
+        except RuntimeError:
+            pass
+        try:
+            progress.deleteLater()
+        except RuntimeError:
+            pass
+
+    def _schedule_next_queued_operation_after_thread(self, thread: QThread | None) -> None:
+        def start_next() -> None:
+            QTimer.singleShot(0, self._start_next_queued_operation)
+
+        try:
+            if thread is not None and thread.isRunning():
+                thread.finished.connect(start_next)
+                return
+        except RuntimeError:
+            pass
+        start_next()
+
     def _queue_operation(self, kind: str, payload: dict) -> None:
         queue = list(getattr(self, "_resource_operation_queue", []) or [])
         queue.append({"kind": str(kind or ""), "payload": dict(payload or {})})
@@ -1562,7 +1634,7 @@ class ResourceBrowserFolderOpsMixin:
         self._file_operation_thread = thread
         self._file_operation_worker = worker
         self._file_operation_progress = progress
-        bridge = _ResourceOperationUiBridge(self, "file", thread, progress)
+        bridge = _ResourceOperationUiBridge(self, "file", thread, progress, worker)
         self._file_operation_bridge = bridge
         self._file_operation_context = {
             "target_folder": target,
@@ -1584,7 +1656,7 @@ class ResourceBrowserFolderOpsMixin:
         self._file_operation_context["view_transaction"] = transaction
 
         thread.started.connect(worker.run)
-        progress.canceled.connect(worker.cancel)
+        progress.canceled.connect(bridge.on_cancel_requested)
         worker.ready.connect(bridge.on_ready)
         worker.progress.connect(bridge.on_progress)
         worker.finished.connect(bridge.on_finished)
@@ -1653,10 +1725,8 @@ class ResourceBrowserFolderOpsMixin:
             )
             if clear_clipboard and mode == "move":
                 QApplication.clipboard().clear()
-        try:
-            progress.close()
-        except RuntimeError:
-            pass
+        self._disconnect_operation_progress_cancel(progress, getattr(self, "_file_operation_bridge", None))
+        self._close_operation_progress(progress)
         if canceled:
             self._show_folder_operation_status("\u5df2\u53d6\u6d88")
         elif completed:
@@ -1727,7 +1797,7 @@ class ResourceBrowserFolderOpsMixin:
             self._file_operation_progress = None
             self._file_operation_bridge = None
             self._file_operation_context = {}
-        QTimer.singleShot(0, self._start_next_queued_operation)
+        self._schedule_next_queued_operation_after_thread(thread)
 
     def _start_delete_operation(
         self,
@@ -1797,7 +1867,7 @@ class ResourceBrowserFolderOpsMixin:
         self._delete_operation_thread = thread
         self._delete_operation_worker = worker
         self._delete_operation_progress = progress
-        bridge = _ResourceOperationUiBridge(self, "delete", thread, progress)
+        bridge = _ResourceOperationUiBridge(self, "delete", thread, progress, worker)
         self._delete_operation_bridge = bridge
         self._delete_operation_context = {
             "select_folder": Path(select_folder) if select_folder else None,
@@ -1811,7 +1881,7 @@ class ResourceBrowserFolderOpsMixin:
         }
 
         thread.started.connect(worker.run)
-        progress.canceled.connect(worker.cancel)
+        progress.canceled.connect(bridge.on_cancel_requested)
         worker.ready.connect(bridge.on_ready)
         worker.progress.connect(bridge.on_progress)
         worker.finished.connect(bridge.on_finished)
@@ -1852,10 +1922,8 @@ class ResourceBrowserFolderOpsMixin:
             schedule(roots)
 
     def _finish_delete_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
-        try:
-            progress.close()
-        except RuntimeError:
-            pass
+        self._disconnect_operation_progress_cancel(progress, getattr(self, "_delete_operation_bridge", None))
+        self._close_operation_progress(progress)
 
         context = getattr(self, "_delete_operation_context", {}) or {}
         select_folder = context.get("select_folder")
@@ -1938,7 +2006,7 @@ class ResourceBrowserFolderOpsMixin:
             self._delete_operation_progress = None
             self._delete_operation_bridge = None
             self._delete_operation_context = {}
-        QTimer.singleShot(0, self._start_next_queued_operation)
+        self._schedule_next_queued_operation_after_thread(thread)
 
     def _start_rename_operation(
         self,
@@ -2009,7 +2077,7 @@ class ResourceBrowserFolderOpsMixin:
         self._rename_operation_thread = thread
         self._rename_operation_worker = worker
         self._rename_operation_progress = progress
-        bridge = _ResourceOperationUiBridge(self, "rename", thread, progress)
+        bridge = _ResourceOperationUiBridge(self, "rename", thread, progress, worker)
         self._rename_operation_bridge = bridge
         fallback_target = Path(rename_operations[0].get("target")) if isinstance(rename_operations[0], dict) and rename_operations[0].get("target") is not None else None
         default_rename_policy = OperationViewPolicy.preserve()
@@ -2032,7 +2100,7 @@ class ResourceBrowserFolderOpsMixin:
         )
 
         thread.started.connect(worker.run)
-        progress.canceled.connect(worker.cancel)
+        progress.canceled.connect(bridge.on_cancel_requested)
         worker.ready.connect(bridge.on_ready)
         worker.progress.connect(bridge.on_progress)
         worker.finished.connect(bridge.on_finished)
@@ -2097,10 +2165,8 @@ class ResourceBrowserFolderOpsMixin:
             self._show_folder_operation_status("\u91cd\u547d\u540d\u5df2\u53d6\u6d88")
         elif not errors:
             QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u91cd\u547d\u540d\u7684\u9879\u76ee\u3002")
-        try:
-            progress.close()
-        except RuntimeError:
-            pass
+        self._disconnect_operation_progress_cancel(progress, getattr(self, "_rename_operation_bridge", None))
+        self._close_operation_progress(progress)
         undo_operation = {}
         if completed:
             undo_operation = {
@@ -2156,7 +2222,7 @@ class ResourceBrowserFolderOpsMixin:
             self._rename_operation_progress = None
             self._rename_operation_bridge = None
             self._rename_operation_context = {}
-        QTimer.singleShot(0, self._start_next_queued_operation)
+        self._schedule_next_queued_operation_after_thread(thread)
 
     def _rename_folder_from_tree(self, folder: Path, folder_key: str) -> None:
         if not folder.exists():
