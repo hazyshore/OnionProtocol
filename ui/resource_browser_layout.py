@@ -26,6 +26,7 @@ from ui.resource_browser_density import (
     resource_browser_thumb_density_tooltip,
     resource_browser_thumb_slider_range,
 )
+from ui.resource_browser_painted_grid import ResourcePaintedGridHost
 from ui.resource_browser_widgets import (
     ResourceColorPalette,
     ResourceFloatingScrollArea,
@@ -198,7 +199,7 @@ class ResourceBrowserLayoutMixin:
         self.scroll = ResourceFloatingScrollArea()
         self.scroll.setObjectName("ResourceBrowserScroll")
         self.scroll.setWidgetResizable(True)
-        self.grid_host = QWidget()
+        self.grid_host = ResourcePaintedGridHost(self)
         self.grid_host.setObjectName("ResourceBrowserGridHost")
         self.grid = QVBoxLayout(self.grid_host)
         self.grid.setContentsMargins(0, 4, 0, 0)

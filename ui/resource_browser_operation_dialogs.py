@@ -4,7 +4,6 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -13,12 +12,10 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -28,104 +25,6 @@ from ui.resource_browser_file_operation_worker import (
     CONFLICT_OVERWRITE,
     CONFLICT_SKIP,
 )
-from ui.themes import theme_color
-
-
-_OPERATION_MONITOR_STYLE = """
-    QDialog#ResourceBrowserOperationMonitorDialog {
-        background-color: #1e1f29;
-        color: #f4f4f5;
-        font-family: 'Microsoft YaHei';
-    }
-    QTabWidget#ResourceBrowserOperationTabs::pane {
-        background-color: #1b1c24;
-        border: 1px solid #343746;
-        border-radius: 8px;
-        top: -1px;
-    }
-    QTabWidget#ResourceBrowserOperationTabs QTabBar {
-        background-color: transparent;
-    }
-    QTabWidget#ResourceBrowserOperationTabs QTabBar::tab {
-        background-color: #242633;
-        color: #aeb6c8;
-        border: 1px solid #343746;
-        border-bottom: none;
-        border-top-left-radius: 7px;
-        border-top-right-radius: 7px;
-        min-height: 24px;
-        padding: 6px 18px;
-        margin-right: 4px;
-        font-weight: 700;
-    }
-    QTabWidget#ResourceBrowserOperationTabs QTabBar::tab:selected {
-        background-color: #343b4d;
-        color: #f8fbff;
-        border-color: #5d9cec;
-    }
-    QTabWidget#ResourceBrowserOperationTabs QTabBar::tab:hover:!selected {
-        background-color: #2d3140;
-        color: #f4f4f5;
-    }
-    QPlainTextEdit#ResourceBrowserOperationTextPanel,
-    QTableWidget#ResourceBrowserOperationTable {
-        background-color: #191a22;
-        color: #edf1f7;
-        border: 1px solid #323642;
-        border-radius: 8px;
-        selection-background-color: #3a4052;
-        selection-color: #ffffff;
-    }
-    QPlainTextEdit#ResourceBrowserOperationTextPanel {
-        padding: 10px;
-        font-size: 13px;
-    }
-    QTableWidget#ResourceBrowserOperationTable {
-        gridline-color: #323642;
-        alternate-background-color: #20222c;
-        font-size: 12px;
-    }
-    QTableWidget#ResourceBrowserOperationTable::item {
-        padding: 6px 8px;
-        border: none;
-    }
-    QTableWidget#ResourceBrowserOperationTable::item:selected {
-        background-color: #343b4d;
-        color: #ffffff;
-    }
-    QTableWidget#ResourceBrowserOperationTable QHeaderView::section {
-        background-color: #242633;
-        color: #dbe4f0;
-        border: none;
-        border-right: 1px solid #343746;
-        border-bottom: 1px solid #343746;
-        padding: 7px 8px;
-        font-weight: 800;
-    }
-    QDialog#ResourceBrowserOperationMonitorDialog QTableCornerButton::section {
-        background-color: #242633;
-        border: none;
-        border-right: 1px solid #343746;
-        border-bottom: 1px solid #343746;
-    }
-"""
-
-
-def _operation_monitor_theme_override(parent) -> str:
-    theme = getattr(parent, "current_theme", None)
-    if theme is None:
-        theme = getattr(getattr(parent, "owner_window", None), "current_theme", None)
-    if theme is None:
-        return ""
-    return f"""
-    QPlainTextEdit#ResourceBrowserOperationTextPanel {{
-        color: {theme_color(theme, "report_text")};
-        selection-background-color: {theme_color(theme, "selection_bg")};
-        selection-color: {theme_color(theme, "selection_text")};
-    }}
-    """
-
-
 class BatchRenameOptionsDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -330,127 +229,3 @@ class ConflictPolicyDialog(QDialog):
             if isinstance(combo, QComboBox):
                 policies[str(source)] = str(combo.currentData() or CONFLICT_AUTO_RENAME)
         return policies
-
-
-class OperationMonitorDialog(QDialog):
-    def __init__(
-        self,
-        *,
-        current: list[str],
-        queued: list[str],
-        history: list[dict],
-        parent=None,
-    ) -> None:
-        super().__init__(parent)
-        self.setObjectName("ResourceBrowserOperationMonitorDialog")
-        self.setStyleSheet(f"{_OPERATION_MONITOR_STYLE}\n{_operation_monitor_theme_override(parent)}")
-        self.setWindowTitle("操作队列")
-        self.resize(760, 560)
-        self.action: str = ""
-        self.queue_index: int = -1
-        self.history_index: int = -1
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
-
-        tabs = QTabWidget(self)
-        tabs.setObjectName("ResourceBrowserOperationTabs")
-        tabs.addTab(self._text_panel(current, "当前没有正在执行的文件操作。"), "正在执行")
-        tabs.addTab(self._queue_panel(queued), f"等待队列（{len(queued)}）")
-        tabs.addTab(self._history_panel(history), "最近操作")
-        layout.addWidget(tabs, 1)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        buttons.button(QDialogButtonBox.StandardButton.Close).setText("关闭")
-
-        if current:
-            cancel_button = QPushButton("取消当前操作", self)
-            buttons.addButton(cancel_button, QDialogButtonBox.ButtonRole.DestructiveRole)
-            cancel_button.clicked.connect(lambda: self._set_action("cancel_current"))
-        if queued:
-            remove_button = QPushButton("移除选中等待项", self)
-            clear_button = QPushButton("清空等待队列", self)
-            buttons.addButton(remove_button, QDialogButtonBox.ButtonRole.ActionRole)
-            buttons.addButton(clear_button, QDialogButtonBox.ButtonRole.DestructiveRole)
-            remove_button.clicked.connect(lambda: self._set_action("remove_queued"))
-            clear_button.clicked.connect(lambda: self._set_action("clear_queue"))
-        if history:
-            undo_button = QPushButton("撤销选中记录", self)
-            retry_button = QPushButton("重试失败项", self)
-            copy_button = QPushButton("复制失败详情", self)
-            export_button = QPushButton("导出失败详情", self)
-            buttons.addButton(undo_button, QDialogButtonBox.ButtonRole.ActionRole)
-            buttons.addButton(retry_button, QDialogButtonBox.ButtonRole.ActionRole)
-            buttons.addButton(copy_button, QDialogButtonBox.ButtonRole.ActionRole)
-            buttons.addButton(export_button, QDialogButtonBox.ButtonRole.ActionRole)
-            undo_button.clicked.connect(lambda: self._set_action("undo_history"))
-            retry_button.clicked.connect(lambda: self._set_action("retry_history"))
-            copy_button.clicked.connect(lambda: self._set_action("copy_errors"))
-            export_button.clicked.connect(lambda: self._set_action("export_errors"))
-
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def _text_panel(self, lines: list[str], empty_text: str) -> QPlainTextEdit:
-        panel = QPlainTextEdit(self)
-        panel.setObjectName("ResourceBrowserOperationTextPanel")
-        panel.setReadOnly(True)
-        panel.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
-        panel.setPlainText("\n\n".join(lines) if lines else empty_text)
-        return panel
-
-    def _queue_panel(self, queued: list[str]) -> QTableWidget:
-        table = QTableWidget(len(queued), 1, self)
-        table.setObjectName("ResourceBrowserOperationTable")
-        self.queue_table = table
-        table.setHorizontalHeaderLabels(["等待操作"])
-        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        table.verticalHeader().setVisible(False)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        for row, text in enumerate(queued):
-            item = QTableWidgetItem(text)
-            item.setToolTip(text)
-            table.setItem(row, 0, item)
-        if queued:
-            table.selectRow(0)
-        return table
-
-    def _history_panel(self, history: list[dict]) -> QTableWidget:
-        table = QTableWidget(len(history), 3, self)
-        table.setObjectName("ResourceBrowserOperationTable")
-        self.history_table = table
-        table.setHorizontalHeaderLabels(["结果", "撤销", "详情"])
-        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        table.verticalHeader().setVisible(False)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        for row, item_data in enumerate(history):
-            status = str(item_data.get("summary") or "")
-            undo_label = str(item_data.get("undo_label") or "")
-            details = str(item_data.get("details") or status)
-            for column, value in enumerate([status, undo_label, details]):
-                cell = QTableWidgetItem(value)
-                cell.setToolTip(value)
-                table.setItem(row, column, cell)
-        if history:
-            table.selectRow(len(history) - 1)
-        return table
-
-    def _selected_row(self, table_name: str) -> int:
-        table = getattr(self, table_name, None)
-        if not isinstance(table, QTableWidget):
-            return -1
-        rows = table.selectionModel().selectedRows() if table.selectionModel() else []
-        return int(rows[0].row()) if rows else -1
-
-    def _set_action(self, action: str) -> None:
-        self.action = action
-        self.queue_index = self._selected_row("queue_table")
-        self.history_index = self._selected_row("history_table")
-        self.accept()

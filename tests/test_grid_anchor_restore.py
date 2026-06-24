@@ -277,6 +277,21 @@ class AbsoluteRowVirtualizationTests(unittest.TestCase):
             item={},
         )
 
+    def test_visible_grid_update_interval_throttles_active_scroll(self):
+        h = _Harness()
+        h._grid_row_height = 200
+
+        h._grid_scroll_active = False
+        h._grid_scroll_last_delta = 500
+        self.assertEqual(h._visible_grid_update_interval_ms(), 16)
+
+        h._grid_scroll_active = True
+        h._grid_scroll_last_delta = 50
+        self.assertEqual(h._visible_grid_update_interval_ms(), 24)
+
+        h._grid_scroll_last_delta = 120
+        self.assertEqual(h._visible_grid_update_interval_ms(), 40)
+
     def test_recycled_rows_are_positioned_without_layout_insertion(self):
         h = _Harness()
 

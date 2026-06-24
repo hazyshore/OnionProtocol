@@ -5,8 +5,8 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from core.koi_loader import resource_browser_cache as rb_cache
@@ -31,7 +31,9 @@ from ui.resource_browser_image_utils import (
 )
 from ui.resource_browser_loading import _resource_browser_dict_item, _resource_browser_entry_from_item
 from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_painted_grid import PaintedGridItem, ResourcePaintedGridHost
 from ui.resource_browser_scroll_coordinator import GridScrollCoordinator
+from ui.resource_browser_thumbnail_service import ResourceThumbnailService, ThumbnailDecodeRequest
 from ui.resource_browser_thumbnail_pipeline import (
     cached_thumb_pixmap,
     rebuild_thumbnail_queue,
@@ -157,6 +159,10 @@ class ResourceBrowserGridMixin:
             self._visible_grid_timer.stop()
         self._thumb_queue = deque()
         self._thumb_queued_keys = set()
+        self._painted_thumb_queue = deque()
+        self._painted_thumb_queued_keys = set()
+        self._painted_thumb_entry_by_key = {}
+        self._painted_thumb_session = int(getattr(self, "_painted_thumb_session", 0) or 0) + 1
         self._thumb_generation_total = 0
         self._thumb_generation_done = 0
         self._dispose_cached_grid_rows()
@@ -185,6 +191,8 @@ class ResourceBrowserGridMixin:
             item = self.grid.takeAt(0)
             widget = item.widget()
             self._dispose_grid_widget(widget)
+        if self._painted_grid_active():
+            self.grid_host.clear_items()
         self.cards.clear()
 
     def _grid_content_margins(self) -> tuple[int, int, int, int]:
@@ -593,7 +601,11 @@ class ResourceBrowserGridMixin:
             current_value = int(args[0]) if args else int(self.scroll.verticalScrollBar().value())
         except (RuntimeError, TypeError, ValueError):
             current_value = int(getattr(self, "_grid_last_scroll_value", 0) or 0)
-        self._scroll_coordinator().observe(current_value)
+        event = self._scroll_coordinator().observe(current_value)
+        self._grid_scroll_last_delta = abs(int(event.value) - int(event.previous_value))
+        if self._painted_grid_active():
+            self._painted_thumb_schedule_token = int(getattr(self, "_painted_thumb_schedule_token", 0) or 0) + 1
+            self._pause_painted_thumbnail_loading_for_scroll()
         self._sync_scroll_coordinator_attrs()
         if hasattr(self, "_thumb_timer"):
             self._thumb_timer.stop()
@@ -601,15 +613,36 @@ class ResourceBrowserGridMixin:
             self._grid_scroll_idle_timer.start()
         self._schedule_visible_grid_update()
 
+    def _visible_grid_update_interval_ms(self) -> int:
+        if not bool(getattr(self, "_grid_scroll_active", False)):
+            return 16
+        row_height = max(1, int(getattr(self, "_grid_row_height", 0) or 0))
+        delta = max(0, int(getattr(self, "_grid_scroll_last_delta", 0) or 0))
+        high_speed_threshold = max(96, row_height // 2)
+        return 40 if delta >= high_speed_threshold else 24
+
     def _schedule_visible_grid_update(self) -> None:
         if not self._grid_rows:
             return
         if getattr(self, "_rendering_visible_grid", False):
             return
-        self._visible_grid_timer.start()
+        timer = getattr(self, "_visible_grid_timer", None)
+        if timer is None:
+            self._render_visible_grid()
+            return
+        interval = self._visible_grid_update_interval_ms()
+        if int(timer.interval()) != int(interval):
+            timer.setInterval(int(interval))
+        timer.start()
 
     def _finish_grid_scroll_interaction(self) -> None:
+        timer = getattr(self, "_visible_grid_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+        if timer is not None and int(timer.interval()) != 16:
+            timer.setInterval(16)
         self._scroll_coordinator().finish()
+        self._grid_scroll_last_delta = 0
         self._sync_scroll_coordinator_attrs()
         self._render_visible_grid(refresh=True)
         self._queue_visible_missing_thumbnail_cards()
@@ -715,11 +748,17 @@ class ResourceBrowserGridMixin:
             self._thumb_timer.stop()
         self._thumb_queue = deque()
         self._thumb_queued_keys = set()
+        self._painted_thumb_queue = deque()
+        self._painted_thumb_queued_keys = set()
+        self._painted_thumb_entry_by_key = {}
+        self._painted_thumb_session = int(getattr(self, "_painted_thumb_session", 0) or 0) + 1
         self._dispose_cached_grid_rows()
         self._grid_row_widgets = []
         self._grid_row_cache = {}
         self._grid_row_signatures = {}
         self._dispose_grid_pools()
+        if self._painted_grid_active():
+            self.grid_host.clear_items()
         self.cards.clear()
 
     def _row_cards(self, row_widget: QWidget) -> list[ResourceCard]:
@@ -745,6 +784,9 @@ class ResourceBrowserGridMixin:
             return False
 
     def _queue_visible_missing_thumbnail_cards(self) -> None:
+        if self._painted_grid_active():
+            self._schedule_painted_visible_thumbnail_loading()
+            return
         cards = [
             card
             for card in list(getattr(self, "cards", []) or [])
@@ -763,6 +805,198 @@ class ResourceBrowserGridMixin:
         self._clear_visible_grid()
         self._grid_visible_start = -1
         self._grid_visible_end = -1
+
+    def _painted_grid_active(self) -> bool:
+        flag = str(os.environ.get("ONION_RESOURCE_BROWSER_PAINTED_GRID", "") or "").strip().lower()
+        if flag in {"0", "false", "no", "off"}:
+            return False
+        return bool(getattr(self, "_painted_grid_enabled", True)) and isinstance(getattr(self, "grid_host", None), ResourcePaintedGridHost)
+
+    def _painted_thumbnail_loading_enabled(self) -> bool:
+        flag = str(os.environ.get("ONION_RESOURCE_BROWSER_PAINTED_THUMB_LOAD", "") or "").strip().lower()
+        if flag in {"0", "false", "no", "off"}:
+            return False
+        return self._painted_grid_active()
+
+    def _pause_painted_thumbnail_loading_for_scroll(self) -> None:
+        timer = getattr(self, "_thumb_timer", None)
+        if timer is not None:
+            timer.stop()
+        queue = getattr(self, "_painted_thumb_queue", None)
+        if isinstance(queue, deque):
+            queue.clear()
+        queued = getattr(self, "_painted_thumb_queued_keys", None)
+        if isinstance(queued, set):
+            queued.clear()
+        entry_by_key = getattr(self, "_painted_thumb_entry_by_key", None)
+        if isinstance(entry_by_key, dict):
+            entry_by_key.clear()
+        service = getattr(self, "_thumbnail_service", None)
+        if isinstance(service, ResourceThumbnailService):
+            service.pause()
+        self._painted_thumb_session = int(getattr(self, "_painted_thumb_session", 0) or 0) + 1
+
+    def _thumbnail_service_instance(self) -> ResourceThumbnailService:
+        service = getattr(self, "_thumbnail_service", None)
+        if not isinstance(service, ResourceThumbnailService):
+            service = ResourceThumbnailService(self)
+            service.ready.connect(
+                self._on_painted_thumbnail_decode_result,
+                Qt.ConnectionType.QueuedConnection,
+            )
+            self._thumbnail_service = service
+        return service
+
+    def _shutdown_thumbnail_service(self) -> None:
+        service = getattr(self, "_thumbnail_service", None)
+        if isinstance(service, ResourceThumbnailService):
+            service.shutdown()
+        self._thumbnail_service = None
+
+    def _painted_item_rects(self, row_index: int, x: int, y: int, thumb_size: QSize) -> tuple[QRect, QRect, QRect, QRect]:
+        card_width = int(thumb_size.width()) + ResourceCard.chrome_width()
+        card_height = ResourceCard.card_height_for_thumb(int(thumb_size.height()))
+        margin_left = int(getattr(ResourceCard, "_MARGIN_LEFT", 8))
+        margin_top = int(getattr(ResourceCard, "_MARGIN_TOP", 8))
+        spacing = int(getattr(ResourceCard, "_SPACING", 4))
+        title_height = int(getattr(ResourceCard, "_TITLE_HEIGHT", 22))
+        subtitle_height = int(getattr(ResourceCard, "_SUBTITLE_HEIGHT", 20))
+        rect = QRect(int(x), int(y), card_width, card_height)
+        thumb_rect = QRect(rect.x() + margin_left, rect.y() + margin_top, int(thumb_size.width()), int(thumb_size.height()))
+        title_rect = QRect(thumb_rect.x(), thumb_rect.bottom() + 1 + spacing, thumb_rect.width(), title_height)
+        subtitle_rect = QRect(title_rect.x(), title_rect.bottom() + 1 + spacing, title_rect.width(), subtitle_height)
+        return rect, thumb_rect, title_rect, subtitle_rect
+
+    def _thumbnail_spec_for_entry(self, entry: ResourceBrowserEntry, size: QSize) -> str:
+        file_type = str(getattr(entry, "file_type", "") or "").strip().lower()
+        height = max(1, int(size.height()))
+        if height <= 128:
+            bucket = "small"
+        elif height <= 168:
+            bucket = "medium"
+        else:
+            bucket = "large"
+        if file_type == "scene":
+            family = "scene_wide"
+        elif file_type == "coordinate":
+            family = "coordinate"
+        else:
+            family = "character"
+        return f"{family}_{bucket}"
+
+    def _painted_items_from_memory_rows(self, rows: list, window) -> list[PaintedGridItem]:
+        left, top, _right, _bottom = self._grid_content_margins()
+        row_height = max(1, int(getattr(self, "_grid_row_height", 0) or 0))
+        selected_filter = getattr(self, "_path_is_pending_delete", None)
+        items: list[PaintedGridItem] = []
+        for row_index in range(max(0, int(window.start)), min(len(rows), int(window.end))):
+            row, spacing = rows[row_index]
+            x = int(left)
+            y = int(top) + row_index * row_height
+            for entry, thumb_size in row:
+                if callable(selected_filter) and selected_filter(entry.path):
+                    continue
+                rect, thumb_rect, title_rect, subtitle_rect = self._painted_item_rects(row_index, x, y, thumb_size)
+                key = _path_key(entry.path)
+                thumb_key = self._thumbnail_cache_key_for_entry(entry, thumb_size)
+                thumb_spec = self._thumbnail_spec_for_entry(entry, thumb_size)
+                items.append(PaintedGridItem(
+                    entry=entry,
+                    key=key,
+                    thumb_key=thumb_key,
+                    thumb_spec=thumb_spec,
+                    rect=rect,
+                    thumb_rect=thumb_rect,
+                    title_rect=title_rect,
+                    subtitle_rect=subtitle_rect,
+                    thumb_size_text=f"{thumb_size.width()}x{thumb_size.height()}",
+                ))
+                x += rect.width() + int(spacing)
+        return items
+
+    def _painted_items_from_index_rows(self, rows: list, window, entries_by_offset: dict[int, ResourceBrowserEntry]) -> list[PaintedGridItem]:
+        left, top, _right, _bottom = self._grid_content_margins()
+        row_height = max(1, int(getattr(self, "_grid_row_height", 0) or 0))
+        selected_filter = getattr(self, "_path_is_pending_delete", None)
+        items: list[PaintedGridItem] = []
+        for row_index in range(max(0, int(window.start)), min(len(rows), int(window.end))):
+            row, spacing = rows[row_index]
+            x = int(left)
+            y = int(top) + row_index * row_height
+            for entry_index, thumb_size, _planned_key, _ft in row:
+                entry = entries_by_offset.get(int(entry_index))
+                card_width = int(thumb_size.width()) + ResourceCard.chrome_width()
+                if entry is None:
+                    x += card_width + int(spacing)
+                    continue
+                if callable(selected_filter) and selected_filter(entry.path):
+                    continue
+                self._grid_row_by_key[_path_key(entry.path)] = row_index
+                rect, thumb_rect, title_rect, subtitle_rect = self._painted_item_rects(row_index, x, y, thumb_size)
+                key = _path_key(entry.path)
+                thumb_key = self._thumbnail_cache_key_for_entry(entry, thumb_size)
+                thumb_spec = self._thumbnail_spec_for_entry(entry, thumb_size)
+                items.append(PaintedGridItem(
+                    entry=entry,
+                    key=key,
+                    thumb_key=thumb_key,
+                    thumb_spec=thumb_spec,
+                    rect=rect,
+                    thumb_rect=thumb_rect,
+                    title_rect=title_rect,
+                    subtitle_rect=subtitle_rect,
+                    thumb_size_text=f"{thumb_size.width()}x{thumb_size.height()}",
+                ))
+                x += rect.width() + int(spacing)
+        return items
+
+    def _render_visible_painted_grid(self, *, force: bool = False, refresh: bool = False) -> None:
+        if not self._grid_rows or self._grid_row_height <= 0:
+            self._clear_empty_grid_window()
+            return
+        window_context = self._visible_row_window(self._grid_rows, self._grid_row_height)
+        if window_context is None:
+            self._clear_empty_grid_window()
+            return
+        _bar, _scroll_y, window = window_context
+        if not force and not refresh and window.start == self._grid_visible_start and window.end == self._grid_visible_end:
+            return
+        self._grid_visible_start = window.start
+        self._grid_visible_end = window.end
+        self.cards.clear()
+        self.grid_host.set_items(self._painted_items_from_memory_rows(self._grid_rows, window))
+        self._schedule_painted_visible_thumbnail_loading()
+        self._sync_grid_scrollbar_overlay()
+
+    def _render_visible_painted_index_grid(self, *, force: bool = False, refresh: bool = False) -> None:
+        rows = list(getattr(self, "_grid_rows", []) or [])
+        row_height = int(getattr(self, "_grid_row_height", 0) or 0)
+        if not rows or row_height <= 0:
+            self._clear_empty_grid_window()
+            return
+        window_context = self._visible_row_window(rows, row_height)
+        if window_context is None:
+            self._clear_empty_grid_window()
+            return
+        _bar, scroll_y, window = window_context
+        if not force and not refresh and window.start == self._grid_visible_start and window.end == self._grid_visible_end:
+            return
+        scroll_active = bool(getattr(self, "_grid_scroll_active", False))
+        indexed_entries = self._index_grid_entries_for_render(
+            rows=rows,
+            window=window,
+            row_height=row_height,
+            scroll_y=scroll_y,
+            viewport_height=max(1, self.scroll.viewport().height()),
+            scroll_active=scroll_active,
+        )
+        entries_by_offset = {index: entry for index, entry in indexed_entries}
+        self._grid_visible_start = window.start
+        self._grid_visible_end = window.end
+        self.cards.clear()
+        self.grid_host.set_items(self._painted_items_from_index_rows(rows, window, entries_by_offset))
+        self._schedule_painted_visible_thumbnail_loading()
+        self._sync_grid_scrollbar_overlay()
 
     def _visible_row_window(self, rows: list, row_height: int):
         if not rows or row_height <= 0:
@@ -901,6 +1135,12 @@ class ResourceBrowserGridMixin:
     def _render_visible_grid(self, *, force: bool = False, refresh: bool = False) -> None:
         if getattr(self, "_rendering_visible_grid", False):
             return
+        if self._painted_grid_active():
+            if self._index_virtual_grid_enabled():
+                self._render_visible_painted_index_grid(force=force, refresh=refresh)
+            else:
+                self._render_visible_painted_grid(force=force, refresh=refresh)
+            return
         if self._index_virtual_grid_enabled():
             self._render_visible_index_grid(force=force, refresh=refresh)
             return
@@ -918,6 +1158,11 @@ class ResourceBrowserGridMixin:
 
         def row_signature(row_index: int) -> object:
             row, spacing = self._grid_rows[row_index]
+            if scroll_active:
+                return (
+                    spacing,
+                    tuple(_path_key(entry.path) for entry, _thumb_size in row),
+                )
             return (
                 spacing,
                 tuple(
@@ -990,10 +1235,10 @@ class ResourceBrowserGridMixin:
                 entry = entries_by_offset.get(int(entry_index))
                 if entry is None:
                     key = _path_key(planned_key)
-                    parts.append((key, key in self.selected_entry_keys, False))
+                    parts.append((key, False) if scroll_active else (key, key in self.selected_entry_keys, False))
                 else:
                     ekey = _path_key(entry.path)
-                    parts.append((ekey, ekey in self.selected_entry_keys, True))
+                    parts.append((ekey, True) if scroll_active else (ekey, ekey in self.selected_entry_keys, True))
             return (spacing, tuple(parts))
 
         def build_row(row_index: int):
@@ -1087,6 +1332,12 @@ class ResourceBrowserGridMixin:
 
     def _remember_thumb_pixmap(self, key: str, pix: QPixmap) -> None:
         remember_thumb_pixmap(self._thumb_cache, key, pix)
+        miss_cache = getattr(self, "_persistent_thumb_miss_cache", None)
+        if isinstance(miss_cache, set):
+            miss_cache.discard(str(key or ""))
+        failed_keys = getattr(self, "_painted_thumb_failed_keys", None)
+        if isinstance(failed_keys, set):
+            failed_keys.discard(str(key or ""))
 
     def _save_thumbnail_atomic(self, pix: QPixmap, thumb_path: str | Path) -> bool:
         target = Path(thumb_path)
@@ -1239,12 +1490,20 @@ class ResourceBrowserGridMixin:
         return out
 
     def _load_persistent_thumbnail(self, card: ResourceCard) -> QPixmap:
-        return self._load_persistent_thumbnail_for_entry(card.entry, card.preview.size())
+        key = self._thumbnail_cache_key(card)
+        return self._load_persistent_thumbnail_for_entry(card.entry, card.preview.size(), key=key)
 
-    def _load_persistent_thumbnail_for_entry(self, entry: ResourceBrowserEntry, size: QSize) -> QPixmap:
+    def _load_persistent_thumbnail_for_entry(self, entry: ResourceBrowserEntry, size: QSize, *, key: str = "") -> QPixmap:
         if self._resource_cache_conn is None:
             return QPixmap()
         if self._preview_background_color().lower() != "#1f2029":
+            return QPixmap()
+        key = str(key or self._thumbnail_cache_key_for_entry(entry, size))
+        miss_cache = getattr(self, "_persistent_thumb_miss_cache", None)
+        if not isinstance(miss_cache, set):
+            miss_cache = set()
+            self._persistent_thumb_miss_cache = miss_cache
+        if key in miss_cache:
             return QPixmap()
         png_size, extra_size = self._entry_content_dims(entry)
         lookup_size = QSize(size)
@@ -1278,6 +1537,10 @@ class ResourceBrowserGridMixin:
                 except Exception:
                     persistent_thumb = ""
         if not persistent_thumb:
+            miss_cache.add(key)
+            if len(miss_cache) > 3000:
+                for old_key in list(miss_cache)[:500]:
+                    miss_cache.discard(old_key)
             return QPixmap()
         pix = QPixmap(persistent_thumb)
         if pix.isNull():
@@ -1290,11 +1553,19 @@ class ResourceBrowserGridMixin:
                 )
             except Exception:
                 pass
+            miss_cache.add(key)
         elif pix.size() != size:
             pix = self._fit_thumbnail_to_canvas(pix, size)
         return pix
 
-    def _store_generated_thumbnail(self, entry: ResourceBrowserEntry, size: QSize, pix: QPixmap) -> None:
+    def _store_generated_thumbnail(
+        self,
+        entry: ResourceBrowserEntry,
+        size: QSize,
+        pix: QPixmap,
+        *,
+        allow_nonstandard: bool = False,
+    ) -> None:
         if pix.isNull() or self._resource_cache_conn is None:
             return
         if self._preview_background_color().lower() != "#1f2029":
@@ -1303,7 +1574,7 @@ class ResourceBrowserGridMixin:
             self._thumb_width_for_height(self._entry_aspect(entry), _MANAGE_THUMB_BASE_HEIGHT),
             _MANAGE_THUMB_BASE_HEIGHT,
         )
-        if size != standard_size:
+        if not allow_nonstandard and size != standard_size:
             return
         png_size, extra_size = self._entry_content_dims(entry)
         try:
@@ -1360,6 +1631,268 @@ class ResourceBrowserGridMixin:
             return True
         return False
 
+    def _painted_thumbnail_for_entry(self, entry: ResourceBrowserEntry, size: QSize, *, key: str = "") -> QPixmap:
+        key = str(key or self._thumbnail_cache_key_for_entry(entry, size))
+        pix = cached_thumb_pixmap(self._thumb_cache, key)
+        if isinstance(pix, QPixmap) and not pix.isNull():
+            return pix
+        return QPixmap()
+
+    def _schedule_painted_visible_thumbnail_loading(self, delay_ms: int = 140) -> None:
+        if not self._painted_thumbnail_loading_enabled():
+            return
+        token = int(getattr(self, "_painted_thumb_schedule_token", 0) or 0) + 1
+        self._painted_thumb_schedule_token = token
+        generation = int(getattr(self, "_grid_scroll_generation", 0) or 0)
+        QTimer.singleShot(
+            max(0, int(delay_ms)),
+            lambda scheduled_token=token, scheduled_generation=generation: self._start_scheduled_painted_thumbnail_loading(
+                scheduled_token,
+                scheduled_generation,
+            ),
+        )
+
+    def _start_scheduled_painted_thumbnail_loading(self, token: int, generation: int) -> None:
+        if int(token or 0) != int(getattr(self, "_painted_thumb_schedule_token", 0) or 0):
+            return
+        if bool(getattr(self, "_grid_scroll_active", False)):
+            return
+        if int(generation or 0) != int(getattr(self, "_grid_scroll_generation", 0) or 0):
+            return
+        self._queue_painted_visible_missing_thumbnails()
+
+    def _queue_painted_thumbnail_entry(
+        self,
+        entry: ResourceBrowserEntry,
+        size: QSize,
+        key: str | None = None,
+        *,
+        priority: int = 0,
+    ) -> None:
+        if not self._painted_thumbnail_loading_enabled():
+            return
+        if bool(getattr(self, "_grid_scroll_active", False)):
+            return
+        queue = getattr(self, "_painted_thumb_queue", None)
+        queued = getattr(self, "_painted_thumb_queued_keys", None)
+        if not isinstance(queue, deque):
+            queue = deque()
+            self._painted_thumb_queue = queue
+        if not isinstance(queued, set):
+            queued = set()
+            self._painted_thumb_queued_keys = queued
+        key = str(key or self._thumbnail_cache_key_for_entry(entry, size))
+        service = self._thumbnail_service_instance()
+        if not key or key in queued or service.has_key(key):
+            return
+        entry_by_key = getattr(self, "_painted_thumb_entry_by_key", None)
+        if not isinstance(entry_by_key, dict):
+            entry_by_key = {}
+            self._painted_thumb_entry_by_key = entry_by_key
+        generation = int(getattr(self, "_grid_scroll_generation", 0) or 0)
+        session = int(getattr(self, "_painted_thumb_session", 0) or 0)
+        queue.append((entry, QSize(size), key, generation, session, int(priority or 0)))
+        entry_by_key[key] = entry
+        queued.add(key)
+        self._thumb_generation_total = int(getattr(self, "_thumb_generation_total", 0) or 0) + 1
+        timer = getattr(self, "_thumb_timer", None)
+        if timer is not None and not timer.isActive():
+            timer.start()
+
+    def _queue_painted_visible_missing_thumbnails(self) -> None:
+        if not self._painted_thumbnail_loading_enabled() or bool(getattr(self, "_grid_scroll_active", False)):
+            return
+        items = list(getattr(self.grid_host, "_items", []) or [])
+        try:
+            scroll_y = int(self.scroll.verticalScrollBar().value())
+            viewport_height = max(1, int(self.scroll.viewport().height()))
+            visible_rect = QRect(0, scroll_y, max(1, int(self.grid_host.width())), viewport_height)
+        except RuntimeError:
+            visible_rect = QRect()
+        direction = int(getattr(self, "_grid_scroll_direction", 0) or 0)
+
+        def item_priority(item) -> tuple[int, int]:
+            rect = getattr(item, "rect", QRect())
+            if visible_rect.isValid() and rect.intersects(visible_rect):
+                return 10, abs(rect.center().y() - visible_rect.center().y())
+            if direction >= 0 and visible_rect.isValid() and rect.top() >= visible_rect.bottom():
+                return 5, abs(rect.top() - visible_rect.bottom())
+            if direction < 0 and visible_rect.isValid() and rect.bottom() <= visible_rect.top():
+                return 5, abs(visible_rect.top() - rect.bottom())
+            return 0, abs(rect.center().y() - visible_rect.center().y()) if visible_rect.isValid() else 0
+
+        for item in sorted(items, key=lambda value: (-item_priority(value)[0], item_priority(value)[1])):
+            key = str(getattr(item, "thumb_key", "") or self._thumbnail_cache_key_for_entry(item.entry, item.thumb_rect.size()))
+            failed_keys = getattr(self, "_painted_thumb_failed_keys", None)
+            if isinstance(failed_keys, set) and key in failed_keys:
+                continue
+            pix = cached_thumb_pixmap(self._thumb_cache, key)
+            if not isinstance(pix, QPixmap) or pix.isNull():
+                priority, _distance = item_priority(item)
+                self._queue_painted_thumbnail_entry(item.entry, item.thumb_rect.size(), key, priority=priority)
+
+    def _start_painted_thumbnail_decode_jobs(self) -> None:
+        if not self._painted_thumbnail_loading_enabled():
+            return
+        if bool(getattr(self, "_resource_browser_closing", False)):
+            return
+        if bool(getattr(self, "_grid_scroll_active", False)):
+            return
+        queue = getattr(self, "_painted_thumb_queue", None)
+        queued = getattr(self, "_painted_thumb_queued_keys", None)
+        entry_by_key = getattr(self, "_painted_thumb_entry_by_key", None)
+        if not isinstance(queue, deque) or not queue:
+            return
+        if not isinstance(queued, set):
+            queued = set()
+            self._painted_thumb_queued_keys = queued
+        if not isinstance(entry_by_key, dict):
+            entry_by_key = {}
+            self._painted_thumb_entry_by_key = entry_by_key
+
+        service = self._thumbnail_service_instance()
+        processed = 0
+        max_sync_checks = 4
+        while queue and service.active_size() < service.worker_limit() and processed < max_sync_checks:
+            entry, size, key, generation, session, priority = queue.popleft()
+            processed += 1
+            queued.discard(key)
+            if int(session or 0) != int(getattr(self, "_painted_thumb_session", 0) or 0):
+                entry_by_key.pop(key, None)
+                continue
+            if int(generation or 0) != int(getattr(self, "_grid_scroll_generation", 0) or 0):
+                entry_by_key.pop(key, None)
+                continue
+            visible_rect = self.grid_host.rect_for_key(_path_key(entry.path)) if self._painted_grid_active() else None
+            if visible_rect is None:
+                entry_by_key.pop(key, None)
+                continue
+            pix = cached_thumb_pixmap(self._thumb_cache, key)
+            if not isinstance(pix, QPixmap) or pix.isNull():
+                pix = self._load_persistent_thumbnail_for_entry(entry, size, key=key)
+                if isinstance(pix, QPixmap) and not pix.isNull():
+                    self._remember_thumb_pixmap(key, pix)
+            if isinstance(pix, QPixmap) and not pix.isNull():
+                self.grid_host.update(visible_rect.adjusted(-2, -2, 2, 2))
+                entry_by_key.pop(key, None)
+                continue
+
+            requested = service.request(
+                ThumbnailDecodeRequest(
+                    path=str(entry.path),
+                    key=str(key),
+                    width=int(size.width()),
+                    height=int(size.height()),
+                    generation=int(generation),
+                    session=int(session),
+                    background_color=self._preview_background_color(),
+                    priority=int(priority or 0),
+                )
+            )
+            if not requested:
+                failed_keys = getattr(self, "_painted_thumb_failed_keys", None)
+                if not isinstance(failed_keys, set):
+                    failed_keys = set()
+                    self._painted_thumb_failed_keys = failed_keys
+                failed_keys.add(key)
+                entry_by_key.pop(key, None)
+                continue
+
+    def _pixmap_from_painted_thumbnail_result(self, result: object) -> QPixmap:
+        if not bool(getattr(result, "ok", False)):
+            return QPixmap()
+        width = int(getattr(result, "width", 0) or 0)
+        height = int(getattr(result, "height", 0) or 0)
+        data = getattr(result, "data", b"")
+        if width <= 0 or height <= 0 or not data:
+            return QPixmap()
+        image = QImage(
+            data,
+            width,
+            height,
+            int(getattr(result, "bytes_per_line", 0) or (width * 4)),
+            QImage.Format.Format_RGBA8888,
+        ).copy()
+        if image.isNull():
+            return QPixmap()
+        return QPixmap.fromImage(image)
+
+    def _on_painted_thumbnail_decode_result(self, result: object) -> None:
+        if not all(hasattr(result, name) for name in ("key", "generation", "session", "width", "height", "data")):
+            return
+        key = str(getattr(result, "key", "") or "")
+        if not key:
+            return
+        entry_by_key = getattr(self, "_painted_thumb_entry_by_key", None)
+        entry = entry_by_key.get(key) if isinstance(entry_by_key, dict) else None
+        if isinstance(entry_by_key, dict):
+            entry_by_key.pop(key, None)
+        self._thumb_generation_done = int(getattr(self, "_thumb_generation_done", 0) or 0) + 1
+        if int(getattr(result, "session", 0) or 0) != int(getattr(self, "_painted_thumb_session", 0) or 0):
+            self._start_painted_thumbnail_decode_jobs()
+            return
+        if int(getattr(result, "generation", 0) or 0) != int(getattr(self, "_grid_scroll_generation", 0) or 0):
+            self._start_painted_thumbnail_decode_jobs()
+            return
+        if entry is None:
+            self._start_painted_thumbnail_decode_jobs()
+            return
+        pix = self._pixmap_from_painted_thumbnail_result(result)
+        if isinstance(pix, QPixmap) and not pix.isNull():
+            image_width = int(getattr(result, "image_width", 0) or 0)
+            image_height = int(getattr(result, "image_height", 0) or 0)
+            if image_width > 0 and image_height > 0:
+                entry.image_width = image_width
+                entry.image_height = image_height
+                entry.image_size = f"{entry.image_width} x {entry.image_height}"
+            self._remember_thumb_pixmap(key, pix)
+            self._store_generated_thumbnail(
+                entry,
+                QSize(int(getattr(result, "width", 0) or 0), int(getattr(result, "height", 0) or 0)),
+                pix,
+                allow_nonstandard=True,
+            )
+            self._store_entry_image_record(entry)
+            rect = self.grid_host.rect_for_key(_path_key(entry.path)) if self._painted_grid_active() else None
+            if rect is not None:
+                self.grid_host.update(rect.adjusted(-2, -2, 2, 2))
+        else:
+            failed_keys = getattr(self, "_painted_thumb_failed_keys", None)
+            if not isinstance(failed_keys, set):
+                failed_keys = set()
+                self._painted_thumb_failed_keys = failed_keys
+            failed_keys.add(key)
+            if len(failed_keys) > 3000:
+                for old_key in list(failed_keys)[:500]:
+                    failed_keys.discard(old_key)
+        self._start_painted_thumbnail_decode_jobs()
+        queue = getattr(self, "_painted_thumb_queue", None)
+        service = self._thumbnail_service_instance()
+        if not queue and service.active_size() <= 0 and service.queue_size() <= 0:
+            self._clear_visible_thumbnail_status_if_done()
+
+    def _load_painted_thumbnail_batch(self) -> None:
+        if bool(getattr(self, "_grid_scroll_active", False)):
+            self._thumb_timer.stop()
+            return
+        queue = getattr(self, "_painted_thumb_queue", None)
+        if not isinstance(queue, deque):
+            self._thumb_timer.stop()
+            return
+        with self._metrics().measure("painted-thumbnail-batch", queued=len(queue)) as metric:
+            self._start_painted_thumbnail_decode_jobs()
+            service = self._thumbnail_service_instance()
+            metric["active"] = service.active_size()
+            metric["service_queue"] = service.queue_size()
+            metric["remaining"] = len(queue)
+        service = self._thumbnail_service_instance()
+        if queue and service.active_size() <= 0:
+            self._thumb_timer.start()
+        else:
+            self._thumb_timer.stop()
+            if not queue and service.active_size() <= 0 and service.queue_size() <= 0:
+                self._clear_visible_thumbnail_status_if_done()
+
     def _start_thumbnail_loading(self) -> None:
         self._thumb_timer.stop()
         self._thumb_queue = deque()
@@ -1383,6 +1916,9 @@ class ResourceBrowserGridMixin:
         return
 
     def _load_thumbnail_batch(self) -> None:
+        if self._painted_grid_active():
+            self._load_painted_thumbnail_batch()
+            return
         batch_size = 1
         loaded = 0
         with self._metrics().measure("thumbnail-batch", queued=len(self._thumb_queue)) as metric:

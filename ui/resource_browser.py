@@ -114,6 +114,8 @@ class ResourceBrowserWindow(
         self._folder_filter_recursive = False
         self._pending_delete_scope = None
         self._thumb_cache: dict[str, QPixmap] = {}
+        self._persistent_thumb_miss_cache: set[str] = set()
+        self._painted_thumb_failed_keys: set[str] = set()
         self._palette_cache: dict[str, list[QColor]] = {}
         self._resource_cache_base = ""
         self._resource_cache_context = None
@@ -548,6 +550,12 @@ class ResourceBrowserWindow(
                 watched = self._folder_watcher.directories()
                 if watched:
                     self._folder_watcher.removePaths(watched)
+        except Exception:
+            pass
+        try:
+            shutdown_painted_thumbs = getattr(self, "_shutdown_thumbnail_service", None)
+            if callable(shutdown_painted_thumbs):
+                shutdown_painted_thumbs()
         except Exception:
             pass
         try:

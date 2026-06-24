@@ -152,6 +152,9 @@ class ResourceBrowserSelectionMixin:
         selected = set(self.selected_entry_keys)
         for card in self.cards:
             card.set_selected(_path_key(card.entry.path) in selected)
+        host = getattr(self, "grid_host", None)
+        if callable(getattr(host, "update", None)):
+            host.update()
 
     def _set_selected_keys(
         self,

@@ -19,7 +19,7 @@ from ui.resource_browser_file_operation_worker import (
 )
 from ui.resource_browser_image_utils import _path_key
 from ui.resource_browser_models import _TREE_FILTER_ROLE
-from ui.resource_browser_operation_dialogs import ConflictPolicyDialog, OperationMonitorDialog
+from ui.resource_browser_operation_dialogs import ConflictPolicyDialog
 from ui.resource_browser_operation_sync import ResourceBrowserOperationSync
 from ui.resource_browser_operation_models import ResourceOperationSyncConfig
 from ui.resource_browser_operation_view import (
@@ -748,7 +748,6 @@ class ResourceBrowserFolderOpsMixin:
         copy_path_action = menu.addAction("\u590d\u5236\u8def\u5f84")
         refresh_action = menu.addAction("\u5237\u65b0\u6b64\u6587\u4ef6\u5939")
         history_action = menu.addAction("\u6700\u8fd1\u64cd\u4f5c")
-        queue_action = menu.addAction("\u64cd\u4f5c\u961f\u5217")
         favorite_key = resolved_path_key(folder)
         favorites = self._favorite_folder_paths()
         favorite_keys = {resolved_path_key(raw) for raw in favorites}
@@ -805,8 +804,6 @@ class ResourceBrowserFolderOpsMixin:
             self._refresh_after_folder_tree_operation(select_folder=folder, repair_missing=True)
         elif action == history_action:
             self._show_operation_history_dialog()
-        elif action == queue_action:
-            self._show_operation_monitor_dialog()
         elif action == favorite_action:
             self._choose_favorite_folder_text_color(folder)
         elif unfavorite_action is not None and action == unfavorite_action:
@@ -1233,30 +1230,6 @@ class ResourceBrowserFolderOpsMixin:
             for item in history[-20:]
             if isinstance(item, dict)
         ]
-
-    def _show_operation_monitor_dialog(self) -> None:
-        dialog = OperationMonitorDialog(
-            current=self._current_operation_labels(),
-            queued=self._queued_operation_labels(),
-            history=self._history_items_for_dialog(),
-            parent=self,
-        )
-        dialog.exec()
-        if dialog.action == "cancel_current":
-            self._cancel_current_operation()
-        elif dialog.action == "remove_queued":
-            self._remove_queued_operation(dialog.queue_index)
-        elif dialog.action == "clear_queue":
-            self._resource_operation_queue = []
-            self._show_folder_operation_status("\u5df2\u6e05\u7a7a\u7b49\u5f85\u961f\u5217")
-        elif dialog.action == "undo_history":
-            self._undo_history_operation(dialog.history_index)
-        elif dialog.action == "retry_history":
-            self._retry_history_operation(dialog.history_index)
-        elif dialog.action == "copy_errors":
-            self._copy_history_errors(dialog.history_index)
-        elif dialog.action == "export_errors":
-            self._export_history_errors(dialog.history_index)
 
     def _history_item_by_dialog_index(self, index: int) -> dict:
         items = self._history_items_for_dialog()

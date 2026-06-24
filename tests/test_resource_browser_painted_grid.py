@@ -1,0 +1,235 @@
+import os
+import unittest
+from collections import deque
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QRect, QSize, QTimer
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import QApplication
+
+from ui.resource_browser_grid import ResourceBrowserGridMixin
+from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_painted_grid import PaintedGridItem, ResourcePaintedGridHost
+from ui.resource_browser_painted_thumbnail_loader import PaintedThumbnailDecodeResult, decode_painted_thumbnail_rgba
+from ui.resource_browser_thumbnail_service import ResourceThumbnailService, ThumbnailDecodeRequest
+
+_app = QApplication.instance() or QApplication([])
+
+
+class _FakeBrowser:
+    def __init__(self):
+        self.selected_entry_keys = set()
+
+    def _painted_thumbnail_for_entry(self, entry, size, *, key=""):
+        pix = QPixmap(size)
+        pix.fill()
+        return pix
+
+    def _handle_card_clicked(self, entry, modifiers):
+        return None
+
+    def _show_card_context_menu(self, entry, global_pos):
+        return None
+
+
+class _GridHarness(ResourceBrowserGridMixin, ResourcePaintedGridHost):
+    def __init__(self):
+        ResourcePaintedGridHost.__init__(self, self)
+        self.grid_host = self
+        self._thumb_cache = {}
+        self._painted_thumb_entry_by_key = {}
+        self._painted_thumb_queue = deque()
+        self._painted_thumb_queued_keys = set()
+        self._painted_thumb_session = 5
+        self._grid_scroll_generation = 3
+        self._stored = []
+        self._store_entry_calls = 0
+        self._start_calls = 0
+
+    def _preview_background_color(self):
+        return "#1f2029"
+
+    def _store_generated_thumbnail(self, entry, size, pix, *, allow_nonstandard=False):
+        self._stored.append((entry.path, QSize(size), bool(allow_nonstandard), pix.size()))
+
+    def _store_entry_image_record(self, entry):
+        self._store_entry_calls += 1
+
+    def _start_painted_thumbnail_decode_jobs(self):
+        self._start_calls += 1
+
+
+class ResourcePaintedGridHostTests(unittest.TestCase):
+    def test_item_hit_testing_and_render(self):
+        browser = _FakeBrowser()
+        host = ResourcePaintedGridHost(browser)
+        host.resize(240, 220)
+        entry = ResourceBrowserEntry(
+            path="D:/cards/a.png",
+            title="a.png",
+            subtitle="KK角色卡",
+            game="kk",
+            file_type="character",
+            item={},
+        )
+        item = PaintedGridItem(
+            entry=entry,
+            key="d:/cards/a.png",
+            thumb_key="thumb-key",
+            thumb_spec="character_medium",
+            rect=QRect(10, 10, 120, 180),
+            thumb_rect=QRect(18, 18, 104, 130),
+            title_rect=QRect(18, 154, 104, 20),
+            subtitle_rect=QRect(18, 178, 104, 20),
+            thumb_size_text="104x130",
+        )
+
+        host.set_items([item])
+
+        self.assertIs(host.item_at(item.rect.center()), item)
+        self.assertIsNone(host.item_at(QRect(160, 10, 20, 20).center()))
+        pix = QPixmap(host.size())
+        host.render(pix)
+        self.assertFalse(pix.isNull())
+
+    def test_pillow_preview_decode_returns_target_rgba(self):
+        path = os.path.join(os.environ.get("TEMP", "."), "resource_browser_painted_loader_test.png")
+        image = QImage(90, 120, QImage.Format.Format_ARGB32)
+        image.fill(0xFFFFFFFF)
+        self.assertTrue(image.save(path))
+
+        try:
+            result = decode_painted_thumbnail_rgba(
+                path=path,
+                key="thumb-key",
+                width=45,
+                height=64,
+                generation=3,
+                session=5,
+                background_color="#1f2029",
+            )
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.key, "thumb-key")
+        self.assertEqual((result.width, result.height), (45, 64))
+        self.assertEqual((result.image_width, result.image_height), (90, 120))
+        self.assertEqual(len(result.data), 45 * 64 * 4)
+
+    def test_decode_result_updates_painted_cache(self):
+        harness = _GridHarness()
+        entry = ResourceBrowserEntry(
+            path="D:/cards/a.png",
+            title="a.png",
+            subtitle="KK角色卡",
+            game="kk",
+            file_type="character",
+            item={},
+        )
+        item = PaintedGridItem(
+            entry=entry,
+            key="d:/cards/a.png",
+            thumb_key="thumb-key",
+            thumb_spec="character_small",
+            rect=QRect(0, 0, 80, 120),
+            thumb_rect=QRect(0, 0, 40, 50),
+            title_rect=QRect(),
+            subtitle_rect=QRect(),
+            thumb_size_text="40x50",
+        )
+        harness.set_items([item])
+        harness._painted_thumb_entry_by_key["thumb-key"] = entry
+        result = PaintedThumbnailDecodeResult(
+            path=entry.path,
+            key="thumb-key",
+            width=40,
+            height=50,
+            generation=3,
+            session=5,
+            data=bytes([255, 255, 255, 255]) * 40 * 50,
+            image_width=80,
+            image_height=100,
+        )
+
+        harness._on_painted_thumbnail_decode_result(result)
+
+        self.assertIsInstance(harness._thumb_cache.get("thumb-key"), QPixmap)
+        self.assertEqual((entry.image_width, entry.image_height), (80, 100))
+        self.assertEqual(harness._store_entry_calls, 1)
+        self.assertEqual(harness._stored[0][1], QSize(40, 50))
+        self.assertTrue(harness._stored[0][2])
+
+    def test_scroll_pause_clears_pending_thumbnail_work(self):
+        harness = _GridHarness()
+        service = ResourceThumbnailService()
+        harness._thumbnail_service = service
+        harness._painted_thumb_queue.append(("entry", QSize(1, 1), "thumb-key", 1, 1, 0))
+        harness._painted_thumb_queued_keys.add("thumb-key")
+        harness._painted_thumb_entry_by_key["thumb-key"] = object()
+        service.request(ThumbnailDecodeRequest(
+            path="missing.png",
+            key="service-key",
+            width=1,
+            height=1,
+            generation=1,
+            session=1,
+            background_color="#1f2029",
+        ))
+        session = harness._painted_thumb_session
+
+        harness._pause_painted_thumbnail_loading_for_scroll()
+
+        self.assertEqual(len(harness._painted_thumb_queue), 0)
+        self.assertEqual(harness._painted_thumb_queued_keys, set())
+        self.assertEqual(harness._painted_thumb_entry_by_key, {})
+        self.assertEqual(service.queue_size(), 0)
+        self.assertEqual(service.active_size(), 0)
+        self.assertGreater(harness._painted_thumb_session, session)
+
+    def test_thumbnail_service_decodes_outside_ui_thread(self):
+        old_flag = os.environ.get("ONION_RESOURCE_BROWSER_RAW_THUMB_DECODE")
+        os.environ["ONION_RESOURCE_BROWSER_RAW_THUMB_DECODE"] = "1"
+        path = os.path.join(os.environ.get("TEMP", "."), "resource_browser_thumb_service_test.png")
+        image = QImage(96, 144, QImage.Format.Format_ARGB32)
+        image.fill(0xFFFFFFFF)
+        self.assertTrue(image.save(path))
+
+        service = ResourceThumbnailService()
+        results = []
+        service.ready.connect(lambda result: (results.append(result), _app.quit()))
+        try:
+            accepted = service.request(ThumbnailDecodeRequest(
+                path=path,
+                key="service-thumb-key",
+                width=48,
+                height=72,
+                generation=1,
+                session=2,
+                background_color="#1f2029",
+            ))
+            self.assertTrue(accepted)
+            QTimer.singleShot(5000, _app.quit)
+            _app.exec()
+        finally:
+            service.shutdown()
+            if old_flag is None:
+                os.environ.pop("ONION_RESOURCE_BROWSER_RAW_THUMB_DECODE", None)
+            else:
+                os.environ["ONION_RESOURCE_BROWSER_RAW_THUMB_DECODE"] = old_flag
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+        self.assertTrue(results)
+        self.assertTrue(results[0].ok)
+        self.assertEqual((results[0].width, results[0].height), (48, 72))
+
+
+if __name__ == "__main__":
+    unittest.main()
