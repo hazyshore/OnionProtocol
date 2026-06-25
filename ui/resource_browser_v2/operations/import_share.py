@@ -520,16 +520,16 @@ def import_selected_cards_to_game(self):
 
 
 # 这个函数块负责处理send卡片路径到分享center，保持旧动作入口统一走 v2 operations。
-def send_card_paths_to_share_center(self, paths: list[str] | tuple[str, ...]):
+def send_card_paths_to_share_center(self, paths: list[str] | tuple[str, ...]) -> bool:
     paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
         QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u52a0\u5165\u5206\u4eab\u5907\u4efd\u5bfc\u5165\u7684\u5361\u7247\u3002")
-        return
+        return False
     try:
         from ui.pages.koi_share_page import add_cards_to_share_queue
     except Exception as exc:
         QMessageBox.warning(self, "\u53d1\u9001\u5931\u8d25", f"\u5206\u4eab\u5907\u4efd\u5bfc\u5165\u5165\u53e3\u4e0d\u53ef\u7528\uff1a{exc}")
-        return
+        return False
 
     card_metadata: dict[str, dict[str, object]] = {}
     for path in paths:
@@ -554,14 +554,15 @@ def send_card_paths_to_share_center(self, paths: list[str] | tuple[str, ...]):
             QMessageBox.information(self, "\u5df2\u53d1\u9001", f"\u5df2\u52a0\u5165\u5206\u4eab\u5907\u4efd\u5bfc\u5165\uff1a{len(accepted)} \u5f20\u3002\n\n\u672a\u52a0\u5165\uff1a{len(rejected)} \u9879\uff0c\u8be6\u60c5\u5df2\u663e\u793a\u5728\u5206\u4eab\u5907\u4efd\u5bfc\u5165\u62a5\u544a\u533a\u3002")
         else:
             QMessageBox.information(self, "\u5df2\u53d1\u9001", f"\u5df2\u52a0\u5165\u5206\u4eab\u5907\u4efd\u5bfc\u5165\uff1a{len(accepted)} \u5f20\u3002")
-        return
+        return False
 
     message = "\u6240\u9009\u9879\u76ee\u6ca1\u6709\u53ef\u52a0\u5165\u5206\u4eab\u961f\u5217\u7684 PNG \u89d2\u8272\u5361\u3001\u670d\u88c5\u5361\u6216\u573a\u666f\u5361\u3002"
     if rejected:
         message += "\n\n" + "\n".join(rejected[:12])
     QMessageBox.information(self, "\u672a\u53d1\u9001", message)
+    return False
 
 
 # 这个函数块负责处理send已选卡片到分享center，保持旧动作入口统一走 v2 operations。
 def send_selected_cards_to_share_center(self):
-    send_card_paths_to_share_center(self, _manage_action_target_paths(self))
+    return send_card_paths_to_share_center(self, _manage_action_target_paths(self))

@@ -5,7 +5,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QSize, QRectF, QTimer, QEvent, QObject, QThread, Slot
+from PySide6.QtCore import Qt, Signal, QSize, QRectF, QTimer, QEvent, QObject, QThread, Slot, QSignalBlocker
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -96,6 +96,7 @@ _CHARACTER_CARD_TYPES = {
     "kks_character",
 }
 _SHARE_ALLOWED_CARD_TYPES = _CHARACTER_CARD_TYPES | {"clothes", "scene"}
+_SHARE_ALLOWED_QUEUE_FILE_TYPES = _SHARE_ALLOWED_CARD_TYPES | {"character", "coordinate"}
 _G_PACK_BASELINE_JSON_NAME = "G大整合_guid_mod.json"
 _SHARE_CARD_PREVIEW_SIZE = QSize(71, 100)
 _SHARE_CARD_ITEM_SIZE = QSize(90, 144)
@@ -113,6 +114,11 @@ def _share_path_key(path: str | Path) -> str:
         return str(Path(path).resolve(strict=False)).lower()
     except Exception:
         return str(path or "").strip().lower()
+
+
+def _metadata_marks_shareable_card(metadata: dict[str, object] | None) -> bool:
+    file_type = str((metadata or {}).get("file_type") or "").strip().lower()
+    return file_type in _SHARE_ALLOWED_QUEUE_FILE_TYPES
 
 
 def _share_delete_icon_path(self) -> str:
@@ -146,6 +152,21 @@ def _rounded_card_pixmap(path: str | Path, target: QSize) -> QPixmap:
             x = (target.width() - scaled.width()) // 2
             y = (target.height() - scaled.height()) // 2
             painter.drawPixmap(x, y, scaled)
+    finally:
+        painter.end()
+    return out
+
+
+def _share_card_placeholder_pixmap(target: QSize) -> QPixmap:
+    out = QPixmap(target)
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(0, 0, target.width(), target.height())
+        painter.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
+        painter.setBrush(QColor("#15161d"))
+        painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
     finally:
         painter.end()
     return out
@@ -245,12 +266,13 @@ class ShareCardDeleteHitArea(QPushButton):
 class ShareCardPreviewWidget(QWidget):
     removeClicked = Signal()
 
-    def __init__(self, path_text: str, parent=None, remove_icon_path: str = "", removable: bool = True):
+    def __init__(self, path_text: str, parent=None, remove_icon_path: str = "", removable: bool = True, defer_thumbnail: bool = False):
         super().__init__(parent)
         self.path_text = str(path_text)
         self.remove_icon_path = str(remove_icon_path or "")
         self.removable = bool(removable)
         self._hovered = False
+        self._thumbnail_loaded = False
         self.setObjectName("ShareCardPreviewItem")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setMouseTracking(True)
@@ -265,7 +287,10 @@ class ShareCardPreviewWidget(QWidget):
         self.preview.setObjectName("ShareCardPreviewThumb")
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setFixedSize(_SHARE_CARD_PREVIEW_SIZE)
-        self.preview.setPixmap(_rounded_card_pixmap(self.path_text, _SHARE_CARD_PREVIEW_SIZE))
+        if defer_thumbnail:
+            self.preview.setPixmap(_share_card_placeholder_pixmap(_SHARE_CARD_PREVIEW_SIZE))
+        else:
+            self.load_thumbnail()
         layout.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.title_label = QLabel(Path(self.path_text).name)
@@ -287,6 +312,12 @@ class ShareCardPreviewWidget(QWidget):
             self.remove_hit_area.clicked.connect(self.removeClicked.emit)
             self.remove_hit_area.hoverChanged.connect(self._set_hovered)
             self.remove_hit_area.hide()
+
+    def load_thumbnail(self) -> None:
+        if self._thumbnail_loaded:
+            return
+        self._thumbnail_loaded = True
+        self.preview.setPixmap(_rounded_card_pixmap(self.path_text, _SHARE_CARD_PREVIEW_SIZE))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -358,6 +389,11 @@ class ShareCardQueueWidget(DropListWidget):
         self._layout_refresh_timer.setSingleShot(True)
         self._layout_refresh_timer.setInterval(120)
         self._layout_refresh_timer.timeout.connect(self.refresh_deferred_layout)
+        self._pending_thumbnail_widgets: list[ShareCardPreviewWidget] = []
+        self._thumbnail_load_timer = QTimer(self)
+        self._thumbnail_load_timer.setSingleShot(True)
+        self._thumbnail_load_timer.setInterval(25)
+        self._thumbnail_load_timer.timeout.connect(self._load_deferred_thumbnails)
         self.apply_theme_styles()
         self.setMinimumHeight(96)
 
@@ -426,6 +462,38 @@ class ShareCardQueueWidget(DropListWidget):
         self.viewport().update()
         self.update()
 
+    def _queue_deferred_thumbnail(self, card: ShareCardPreviewWidget) -> None:
+        self._pending_thumbnail_widgets.append(card)
+        if not self._thumbnail_load_timer.isActive():
+            self._thumbnail_load_timer.start(25)
+
+    def _live_preview_widget_ids(self) -> set[int]:
+        live: set[int] = set()
+        for item in self._real_items():
+            widget = self.itemWidget(item)
+            if widget is not None:
+                live.add(id(widget))
+        return live
+
+    def _load_deferred_thumbnails(self) -> None:
+        live_ids = self._live_preview_widget_ids()
+        loaded = 0
+        remaining: list[ShareCardPreviewWidget] = []
+        for card in self._pending_thumbnail_widgets:
+            if id(card) not in live_ids:
+                continue
+            if loaded >= 2:
+                remaining.append(card)
+                continue
+            try:
+                card.load_thumbnail()
+                loaded += 1
+            except RuntimeError:
+                continue
+        self._pending_thumbnail_widgets = remaining
+        if self._pending_thumbnail_widgets:
+            self._thumbnail_load_timer.start(35)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._schedule_deferred_layout()
@@ -468,7 +536,7 @@ class ShareCardQueueWidget(DropListWidget):
             return []
         return [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile() and url.toLocalFile()]
 
-    def add_queue_path(self, file_path):
+    def add_queue_path(self, file_path, emit_changed: bool = True):
         file_path = str(Path(file_path))
         key = _share_path_key(file_path)
         existing = {_share_path_key(item.data(Qt.ItemDataRole.UserRole)) for item in self._real_items()}
@@ -488,14 +556,17 @@ class ShareCardQueueWidget(DropListWidget):
             self,
             remove_icon_path=self.remove_icon_path,
             removable=getattr(self, "preview_items_removable", True),
+            defer_thumbnail=True,
         )
         if getattr(self, "preview_items_removable", True):
             card.removeClicked.connect(lambda item=item: self.remove_queue_item(item))
         self.setItemWidget(item, card)
+        self._queue_deferred_thumbnail(card)
         if len(self._real_items()) == 1:
             self.setCurrentItem(item)
         self._schedule_deferred_layout(0)
-        self.queueChanged.emit()
+        if emit_changed:
+            self.queueChanged.emit()
         return True
 
     def remove_queue_item(self, item):
@@ -503,6 +574,8 @@ class ShareCardQueueWidget(DropListWidget):
         self._schedule_deferred_layout(0)
 
     def clear_queue(self):
+        self._pending_thumbnail_widgets = []
+        self._thumbnail_load_timer.stop()
         super().clear_queue()
         self._schedule_deferred_layout(0)
 
@@ -2457,39 +2530,58 @@ def add_cards_to_share_queue(self, paths, source_label: str = "外部", card_met
     seen_input: set[str] = set()
     existing = {str(Path(p)).lower() for p in share_queue_paths(self)}
 
-    for raw in paths or []:
-        if not raw:
-            continue
-        path = str(Path(str(raw)))
-        key = path.lower()
-        if key in seen_input:
-            continue
-        seen_input.add(key)
-        ok, reason = queue._validate_share_card(path) if hasattr(queue, "_validate_share_card") else (True, "")
-        if not ok:
-            rejected.append(f"{Path(path).name}：{reason}")
-            continue
-        metadata = {}
-        if card_metadata:
-            metadata = card_metadata.get(path) or card_metadata.get(str(Path(path)).lower()) or card_metadata.get(Path(path).name) or {}
-        if key in existing:
-            accepted.append(path)
-            already.append(path)
-            _remember_share_queue_metadata(self, path, metadata)
-            continue
-        if queue.add_queue_path(path):
-            accepted.append(path)
-            added.append(path)
-            existing.add(key)
-            _remember_share_queue_metadata(self, path, metadata)
-        else:
-            # add_queue_path 返回 False 基本就是重复；仍视为可用队列项。
-            accepted.append(path)
-            already.append(path)
-            existing.add(key)
-            _remember_share_queue_metadata(self, path, metadata)
+    old_updates = queue.updatesEnabled()
+    signal_blocker = QSignalBlocker(queue)
+    queue.setUpdatesEnabled(False)
+    try:
+        for raw in paths or []:
+            if not raw:
+                continue
+            path = str(Path(str(raw)))
+            key = path.lower()
+            if key in seen_input:
+                continue
+            seen_input.add(key)
+            metadata = {}
+            if card_metadata:
+                metadata = card_metadata.get(path) or card_metadata.get(str(Path(path)).lower()) or card_metadata.get(Path(path).name) or {}
+            path_obj = Path(path)
+            if _metadata_marks_shareable_card(metadata):
+                if not path_obj.is_file():
+                    rejected.append(f"{path_obj.name}：不是普通文件")
+                    continue
+                if path_obj.suffix.lower() != ".png":
+                    rejected.append(f"{path_obj.name}：不是 PNG 文件")
+                    continue
+                ok, reason = True, ""
+            else:
+                ok, reason = queue._validate_share_card(path) if hasattr(queue, "_validate_share_card") else (True, "")
+            if not ok:
+                rejected.append(f"{path_obj.name}：{reason}")
+                continue
+            if key in existing:
+                accepted.append(path)
+                already.append(path)
+                _remember_share_queue_metadata(self, path, metadata)
+                continue
+            if queue.add_queue_path(path, emit_changed=False):
+                accepted.append(path)
+                added.append(path)
+                existing.add(key)
+                _remember_share_queue_metadata(self, path, metadata)
+            else:
+                # add_queue_path 返回 False 基本就是重复；仍视为可用队列项。
+                accepted.append(path)
+                already.append(path)
+                existing.add(key)
+                _remember_share_queue_metadata(self, path, metadata)
 
-    queue.ensure_placeholder()
+        queue.ensure_placeholder()
+    finally:
+        queue.setUpdatesEnabled(old_updates)
+        del signal_blocker
+        queue.viewport().update()
+        queue.update()
     if accepted:
         _select_share_queue_path(self, accepted[0])
     update_share_queue_status(self)
