@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt, Signal, QSignalBlocker
 from PySide6.QtGui import QBrush, QColor, QImage, QImageReader, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -51,6 +51,7 @@ _LEFT_EDITOR_MAX_WIDTH = 780
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 _EDITOR_QUEUE_COLUMNS = ("角色卡", "类型", "状态")
 _CHARACTER_CARD_TYPES = {"kk_character", "kk_character_sp", "kk_character_steam", "kks_character"}
+_EDITOR_QUEUE_CHARACTER_FILE_TYPES = _CHARACTER_CARD_TYPES | {"character"}
 
 
 from core.koi_loader.personality import coerce_personality_id, game_label, personality_display, personality_options
@@ -262,6 +263,36 @@ def _editor_queue_type_label(game: str) -> str:
     return "-"
 
 
+def _editor_queue_metadata_for_path(card_metadata: dict | None, path: Path) -> dict[str, object]:
+    if not card_metadata:
+        return {}
+    path_text = str(path)
+    return (
+        card_metadata.get(path_text)
+        or card_metadata.get(path_text.lower())
+        or card_metadata.get(path.name)
+        or card_metadata.get(path.name.lower())
+        or {}
+    )
+
+
+def _editor_queue_metadata_is_character(metadata: dict[str, object] | None) -> bool:
+    file_type = str((metadata or {}).get("file_type") or "").strip().lower()
+    return file_type in _EDITOR_QUEUE_CHARACTER_FILE_TYPES
+
+
+def _editor_queue_game_from_metadata(metadata: dict[str, object] | None) -> str:
+    game = str((metadata or {}).get("game") or "").strip().lower()
+    if game in {"kk", "kks"}:
+        return game
+    file_type = str((metadata or {}).get("file_type") or "").strip().lower()
+    if file_type == "kks_character":
+        return "kks"
+    if file_type in {"kk_character", "kk_character_sp", "kk_character_steam", "character"}:
+        return "kk"
+    return ""
+
+
 def _editor_queue_item(text: object, *, path: str = "") -> QTableWidgetItem:
     item = QTableWidgetItem(str(text or ""))
     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -349,40 +380,54 @@ def add_cards_to_editor_queue(self, paths: list[str], *, source_label: str = "",
     existing = {_editor_queue_key(path) for path in _editor_queue_paths(self)}
     accepted: list[str] = []
     rejected: list[str] = []
-    for raw in paths or []:
-        path = str(raw or "").strip()
-        if not path:
-            continue
-        p = Path(path)
-        key = _editor_queue_key(p)
-        if key in existing:
-            rejected.append(f"{p.name}：已在队列中")
-            continue
-        if not p.is_file() or p.suffix.lower() != ".png":
-            rejected.append(f"{p.name}：不是 PNG 角色卡")
-            continue
-        try:
-            info = detect_card(
-                p,
-                use_optional_kkloader=False,
-                compute_sha256=False,
-                extract_dependencies=False,
-            )
-            if info.card_type not in _CHARACTER_CARD_TYPES:
-                rejected.append(f"{p.name}：不是角色卡")
+    old_updates = table.updatesEnabled()
+    signal_blocker = QSignalBlocker(table)
+    table.setUpdatesEnabled(False)
+    try:
+        for raw in paths or []:
+            path = str(raw or "").strip()
+            if not path:
                 continue
-            game = "kks" if info.card_type == "kks_character" else "kk"
-            name = str(getattr(info, "character_name", "") or "").strip()
-            if not name:
-                edit_info = load_character_edit_info(p)
-                name = edit_info.display_name
-                game = str(edit_info.game_key or game)
-        except Exception as exc:
-            rejected.append(f"{p.name}：读取失败：{exc}")
-            continue
-        _add_editor_queue_row(self, str(p), name=name or p.stem, game=game)
-        existing.add(key)
-        accepted.append(str(p))
+            p = Path(path)
+            key = _editor_queue_key(p)
+            if key in existing:
+                rejected.append(f"{p.name}：已在队列中")
+                continue
+            if not p.is_file() or p.suffix.lower() != ".png":
+                rejected.append(f"{p.name}：不是 PNG 角色卡")
+                continue
+            metadata = _editor_queue_metadata_for_path(card_metadata, p)
+            if _editor_queue_metadata_is_character(metadata):
+                game = _editor_queue_game_from_metadata(metadata) or "kk"
+                name = str(metadata.get("name") or "").strip() or p.stem
+            else:
+                try:
+                    info = detect_card(
+                        p,
+                        use_optional_kkloader=False,
+                        compute_sha256=False,
+                        extract_dependencies=False,
+                    )
+                    if info.card_type not in _CHARACTER_CARD_TYPES:
+                        rejected.append(f"{p.name}：不是角色卡")
+                        continue
+                    game = "kks" if info.card_type == "kks_character" else "kk"
+                    name = str(getattr(info, "character_name", "") or "").strip()
+                    if not name:
+                        edit_info = load_character_edit_info(p)
+                        name = edit_info.display_name
+                        game = str(edit_info.game_key or game)
+                except Exception as exc:
+                    rejected.append(f"{p.name}：读取失败：{exc}")
+                    continue
+            _add_editor_queue_row(self, str(p), name=name or p.stem, game=game)
+            existing.add(key)
+            accepted.append(str(p))
+    finally:
+        table.setUpdatesEnabled(old_updates)
+        del signal_blocker
+        table.viewport().update()
+        table.update()
 
     _update_editor_queue_buttons(self)
     if accepted:

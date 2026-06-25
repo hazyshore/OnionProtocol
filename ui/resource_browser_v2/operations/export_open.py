@@ -139,17 +139,32 @@ def open_selected_card_in_editor(self):
 
 
 # 这个函数块负责处理send卡片路径到编辑器队列，保持旧动作入口统一走 v2 operations。
-def send_card_paths_to_editor_queue(self, paths: list[str] | tuple[str, ...]):
+def send_card_paths_to_editor_queue(self, paths: list[str] | tuple[str, ...]) -> bool:
     paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
         QMessageBox.information(self, "提示", "请先选择要发送到角色卡编辑队列的角色卡。")
-        return
+        return False
     try:
         from ui.pages.koi_editor_page import add_cards_to_editor_queue
     except Exception as exc:
         QMessageBox.warning(self, "发送失败", f"角色卡编辑队列不可用：{exc}")
-        return
-    accepted, rejected = add_cards_to_editor_queue(self, paths, source_label="卡片浏览器")
+        return False
+    card_metadata: dict[str, dict[str, object]] = {}
+    for path in paths:
+        item = _find_manage_item_by_path(self, path)
+        if item is None:
+            continue
+        metadata = {
+            "game": str(getattr(item, "game", "") or "").strip().lower(),
+            "file_type": str(getattr(item, "file_type", "") or "").strip().lower(),
+            "name": str(getattr(item, "name", "") or "").strip(),
+        }
+        path_text = str(Path(path))
+        card_metadata[path_text] = metadata
+        card_metadata[path_text.lower()] = metadata
+        card_metadata[Path(path_text).name] = metadata
+
+    accepted, rejected = add_cards_to_editor_queue(self, paths, source_label="卡片浏览器", card_metadata=card_metadata)
     if accepted and hasattr(self, "switch_page"):
         self.switch_page(3)
     if accepted:
@@ -163,16 +178,17 @@ def send_card_paths_to_editor_queue(self, paths: list[str] | tuple[str, ...]):
                 except Exception:
                     pass
         QMessageBox.information(self, "已发送", message)
-        return
+        return False
     message = "所选项目没有可加入角色卡编辑队列的角色卡。"
     if rejected:
         message += "\n\n" + "\n".join(rejected[:12])
     QMessageBox.information(self, "未发送", message)
+    return False
 
 
 # 这个函数块负责处理send已选卡片到编辑器队列，保持旧动作入口统一走 v2 operations。
 def send_selected_cards_to_editor_queue(self):
-    send_card_paths_to_editor_queue(self, _selected_manage_card_paths(self))
+    return send_card_paths_to_editor_queue(self, _selected_manage_card_paths(self))
 
 
 # 这个函数块负责处理打开管理页资源浏览器，保持旧动作入口统一走 v2 operations。
