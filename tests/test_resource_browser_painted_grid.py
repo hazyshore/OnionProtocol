@@ -8,11 +8,11 @@ from PySide6.QtCore import QRect, QSize, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QApplication
 
-from ui.resource_browser_grid import ResourceBrowserGridMixin
-from ui.resource_browser_models import ResourceBrowserEntry
-from ui.resource_browser_painted_grid import PaintedGridItem, ResourcePaintedGridHost
-from ui.resource_browser_painted_thumbnail_loader import PaintedThumbnailDecodeResult, decode_painted_thumbnail_rgba
-from ui.resource_browser_thumbnail_service import ResourceThumbnailService, ThumbnailDecodeRequest
+from ui.resource_browser_v2.browser.grid import ResourceBrowserGridMixin
+from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
+from ui.resource_browser_v2.browser.painted_grid import PaintedGridItem, ResourcePaintedGridHost
+from ui.resource_browser_v2.browser.painted_thumbnail_loader import PaintedThumbnailDecodeResult, decode_painted_thumbnail_rgba
+from ui.resource_browser_v2.browser.thumbnail_service import ResourceThumbnailService, ThumbnailDecodeRequest
 
 _app = QApplication.instance() or QApplication([])
 

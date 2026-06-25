@@ -137,5 +137,3 @@ class Enhanced3DViewer(QWidget):
                 self.view.dispose()
             except Exception:
                 pass
-
-

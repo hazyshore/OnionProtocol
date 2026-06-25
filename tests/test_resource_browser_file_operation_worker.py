@@ -2,14 +2,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ui.resource_browser_file_operation_worker import (
+from ui.resource_browser_v2.browser.file_operation_worker import (
     CONFLICT_AUTO_RENAME,
     CONFLICT_OVERWRITE,
     CONFLICT_SKIP,
     FileOperationWorker,
 )
-from ui.resource_browser_path_utils import path_key
-from ui.resource_browser_view_state import OperationMutation
+from ui.resource_browser_v2.browser.path_utils import path_key
+from ui.resource_browser_v2.browser.view_state import OperationMutation
 
 
 def _worker(sources, target, mode="copy", policy=CONFLICT_AUTO_RENAME):

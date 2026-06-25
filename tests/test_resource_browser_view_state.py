@@ -1,5 +1,5 @@
-from ui.resource_browser_path_utils import path_key
-from ui.resource_browser_view_state import (
+from ui.resource_browser_v2.browser.path_utils import path_key
+from ui.resource_browser_v2.browser.view_state import (
     OperationMutation,
     OperationPathChange,
     OperationViewPolicy,

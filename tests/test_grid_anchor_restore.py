@@ -7,10 +7,10 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 
-from ui.resource_browser_grid import ResourceBrowserGridMixin
-from ui.resource_browser_models import ResourceBrowserEntry
-from ui.resource_browser_virtual_grid import GridScrollAnchor
-from ui.resource_browser_widgets import ResourceCard
+from ui.resource_browser_v2.browser.grid import ResourceBrowserGridMixin
+from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
+from ui.resource_browser_v2.browser.virtual_grid import GridScrollAnchor
+from ui.resource_browser_v2.browser.widgets import ResourceCard
 
 _app = QApplication.instance() or QApplication([])
 

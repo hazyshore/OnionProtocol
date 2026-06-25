@@ -6,7 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
-from ui.resource_browser_thumbnail_pipeline import (
+from ui.resource_browser_v2.browser.thumbnail_pipeline import (
     cached_thumb_pixmap,
     rebuild_thumbnail_queue,
     remember_thumb_pixmap,

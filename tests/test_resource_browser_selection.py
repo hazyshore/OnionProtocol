@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
 
-from ui.resource_browser_image_utils import _path_key
-from ui.resource_browser_selection import ResourceBrowserSelectionMixin
+from ui.resource_browser_v2.browser.image_utils import _path_key
+from ui.resource_browser_v2.browser.selection import ResourceBrowserSelectionMixin
 
 
 def _card_path(index: int) -> str:

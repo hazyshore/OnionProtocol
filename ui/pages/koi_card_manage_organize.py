@@ -230,5 +230,3 @@ def _organize_lookup_mod_info(guid: str, source_index: dict, dep_report, fill_mo
     if info is not None:
         return info, "repository", None
     return None, "missing", None
-
-

@@ -2,8 +2,8 @@ import unittest
 
 from PySide6.QtCore import QSize
 
-from ui.resource_browser_grid import ResourceBrowserGridMixin
-from ui.resource_browser_widgets import ResourceCard
+from ui.resource_browser_v2.browser.grid import ResourceBrowserGridMixin
+from ui.resource_browser_v2.browser.widgets import ResourceCard
 
 
 class _StubGrid:

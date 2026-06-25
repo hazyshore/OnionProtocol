@@ -2,7 +2,7 @@ import unittest
 
 from PySide6.QtCore import QSize
 
-from ui.resource_browser_grid_layout import (
+from ui.resource_browser_v2.browser.grid_layout import (
     CardGridLayoutEngine,
     CardLayoutItem,
     aspect_from_dims,

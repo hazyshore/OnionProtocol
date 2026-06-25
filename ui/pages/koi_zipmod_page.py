@@ -33,9 +33,9 @@ from PySide6.QtWidgets import (
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.floating_scrollbars import FloatingScrollBars
 from ui.queue_widgets import DropListWidget
-from ui.pages.koi_card_manage_context import _game_from_configured_path, _paths_for_game
-from ui.pages.koi_card_manage_dependency_report import dependency_report_to_text
-from ui.pages.koi_card_manage_file_ops import _copy_files_skip_existing, _path_match_key
+from ui.resource_browser_v2.shared import _game_from_configured_path, _paths_for_game
+from ui.resource_browser_v2.dependency_report import dependency_report_to_text
+from ui.resource_browser_v2.file_ops import _copy_files_skip_existing, _path_match_key
 
 from core.koi_tools import (
     build_global_zipmod_index,

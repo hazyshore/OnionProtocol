@@ -5,7 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
-from ui.resource_browser_scroll import ResourceFloatingScrollArea
+from ui.resource_browser_v2.browser.scroll import ResourceFloatingScrollArea
 
 _app = QApplication.instance() or QApplication([])
 

@@ -3,8 +3,8 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QLabel, QFrame, QSizePolicy, QVBoxLayout
 
-from ui.pages.koi_card_manage_context import _manage_folder_text
-from ui.pages.koi_card_manage_table import populate_card_table
+from ui.resource_browser_v2.shared import _manage_folder_text
+from ui.resource_browser_v2.indexing.table_bridge import populate_card_table
 from ui.qt_lifecycle import qt_is_valid
 from ui.resource_browser import ResourceBrowserWindow
 

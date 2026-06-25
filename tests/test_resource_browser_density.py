@@ -1,6 +1,6 @@
 import unittest
 
-from ui.resource_browser_density import (
+from ui.resource_browser_v2.browser.density import (
     DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY_VALUE,
     index_grid_landscape_thumb_size,
     index_grid_thumb_metrics,

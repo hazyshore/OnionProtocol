@@ -1,7 +1,7 @@
 import unittest
 
-from ui.resource_browser_card_source import MemoryCardSource
-from ui.resource_browser_models import ResourceBrowserEntry
+from ui.resource_browser_v2.browser.card_source import MemoryCardSource
+from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
 def _entry(path: str, *, file_type: str = "character", width: int = 100, height: int = 142):

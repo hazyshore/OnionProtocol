@@ -7,44 +7,23 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QHBoxLayout,
-    QHeaderView,
     QLineEdit,
     QMessageBox,
     QProgressDialog,
     QSizePolicy,
-    QTableWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from core.koi_tools import build_character_smart_preview, character_smart_preview_report_to_text, detect_card
-from ui.pages.koi_card_manage_preview import _load_manage_preview_now
-from ui.pages.koi_card_manage_context import (
+from ui.resource_browser_v2.shared import (
     _paths_for_game,
     _selected_game,
     update_manage_organize_button_state,
 )
-from ui.pages.koi_card_manage_table import (
-    _COLUMNS,
-    _FILE_COLUMN,
-    _PERSONALITY_COLUMN,
-    _DEPENDENCY_COLUMNS,
-    _STATUS_COLUMN,
-    _COMPACT_DEPENDENCY_COLUMN_WIDTH,
-    _FILE_COLUMN_WIDTH,
-    _NAME_COLUMN_WIDTH,
-    _NICKNAME_COLUMN_WIDTH,
-    _PERSONALITY_COLUMN_WIDTH,
-    _STATUS_COLUMN_WIDTH,
-    _DEFAULT_ROW_HEIGHT,
-)
-from ui.pages.koi_card_browser_action_context import selected_card_path as _selected_manage_card_path
+from ui.resource_browser_v2.shared import selected_card_path as _selected_manage_card_path
 from ui.pages.koi_card_manage_selection import (
-    clear_manage_table_selection,
-    on_manage_table_selection_changed,
-    send_selected_scene_to_scene_tool,
     update_manage_selection_state,
-    update_manage_send_scene_button_state,
 )
 from ui.pages.koi_card_manage_browser_embed import (
     setup_manage_resource_browser_host,
@@ -77,12 +56,8 @@ from ui.pages.koi_card_manage_actions import (
     send_selected_cards_to_share_center,
 )
 from ui.pages.koi_card_manage_organize_command import organize_current_manage_folder
-from ui.floating_scrollbars import FloatingScrollBars
 from ui.preview_dock_editor import get_or_create_preview_dock_editor_window
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
-
-
-_TYPE_COLUMN_WIDTH = 60
 
 
 class _ManageFolderComboBox(QComboBox):
@@ -313,41 +288,8 @@ def setup_koi_card_manage_page(window):
 
     self.koi_manage_preview_label = None
 
-    self.koi_manage_table = QTableWidget(0, len(_COLUMNS))
-    self.koi_manage_table.setObjectName("KoiCardTable")
-    self.koi_manage_table.setHorizontalHeaderLabels(_COLUMNS)
-    self.koi_manage_table.setAlternatingRowColors(True)
-    self.koi_manage_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-    self.koi_manage_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
-    self.koi_manage_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-    self.koi_manage_table.setSortingEnabled(True)
-    self.koi_manage_table.setWordWrap(False)
-    self.koi_manage_table.setTextElideMode(Qt.TextElideMode.ElideRight)
-    self.koi_manage_table.verticalHeader().setVisible(False)
-    self.koi_manage_table.verticalHeader().setDefaultSectionSize(_DEFAULT_ROW_HEIGHT)
-    self.koi_manage_table.verticalHeader().setMinimumSectionSize(_DEFAULT_ROW_HEIGHT)
-
-    header_view = self.koi_manage_table.horizontalHeader()
-    header_view.setStretchLastSection(False)
-    header_view.setSectionResizeMode(_FILE_COLUMN, QHeaderView.ResizeMode.Interactive)
-    self.koi_manage_table.setColumnWidth(_FILE_COLUMN, _FILE_COLUMN_WIDTH)
-    header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-    self.koi_manage_table.setColumnWidth(1, _TYPE_COLUMN_WIDTH)
-    header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-    self.koi_manage_table.setColumnWidth(2, _NAME_COLUMN_WIDTH)
-    header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-    self.koi_manage_table.setColumnWidth(3, _NICKNAME_COLUMN_WIDTH)
-    header_view.setSectionResizeMode(_PERSONALITY_COLUMN, QHeaderView.ResizeMode.Interactive)
-    self.koi_manage_table.setColumnWidth(_PERSONALITY_COLUMN, _PERSONALITY_COLUMN_WIDTH)
-    for i in _DEPENDENCY_COLUMNS:
-        header_view.setSectionResizeMode(i, QHeaderView.ResizeMode.Fixed)
-        self.koi_manage_table.setColumnWidth(i, _COMPACT_DEPENDENCY_COLUMN_WIDTH)
-    header_view.setSectionResizeMode(_STATUS_COLUMN, QHeaderView.ResizeMode.Interactive)
-    self.koi_manage_table.setColumnWidth(_STATUS_COLUMN, _STATUS_COLUMN_WIDTH)
-    self.koi_manage_table.itemSelectionChanged.connect(lambda: on_manage_table_selection_changed(self))
-    self.koi_manage_table_floating_scrollbars = FloatingScrollBars(self.koi_manage_table)
-    self.koi_manage_table.hide()
-    body.addWidget(self.koi_manage_table, 0)
+    self.koi_manage_table = None
+    self.koi_manage_table_floating_scrollbars = None
 
     setup_manage_resource_browser_host(self, body)
     preview_layout.addLayout(body, 1)
@@ -359,9 +301,7 @@ def setup_koi_card_manage_page(window):
     self._koi_manage_card_type_filter = "all"
     self.koi_manage_preview_cache = {}
     self.koi_manage_preview_pending_path = ""
-    self.koi_manage_preview_timer = QTimer(self)
-    self.koi_manage_preview_timer.setSingleShot(True)
-    self.koi_manage_preview_timer.timeout.connect(lambda: _load_manage_preview_now(self))
+    self.koi_manage_preview_timer = None
     update_manage_selection_state(self)
     _refresh_manage_embedded_resource_browser(self)
 
@@ -572,4 +512,3 @@ def apply_one_key_preview_report(self, report, card_path: str, game: str):
         f"已加入部件：{auto.loaded_component_count}\n未找到 GUID：{auto.missing_guid_count}\n"
         f"缓存目录：{auto.output_dir}\n\n建议：{report.recommended_next_action}",
     )
-

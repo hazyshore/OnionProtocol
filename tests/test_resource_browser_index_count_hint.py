@@ -1,6 +1,6 @@
 import unittest
 
-from ui.resource_browser_index import ResourceBrowserIndexMixin
+from ui.resource_browser_v2.browser.index import ResourceBrowserIndexMixin
 
 
 class _HintHarness(ResourceBrowserIndexMixin):

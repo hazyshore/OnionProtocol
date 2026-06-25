@@ -164,5 +164,3 @@ def _game_from_card(self, card: str | Path) -> str:
         return _game_from_configured_card_path(self, card) or "kk"
     label = str(getattr(info, "card_label", "") or card_type or "未知类型")
     raise ValueError(f"当前分享队列只支持角色卡、服装卡与场景卡：{label}")
-
-

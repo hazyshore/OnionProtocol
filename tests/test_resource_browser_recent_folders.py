@@ -4,9 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ui.resource_browser_add_folder_preflight import AddFolderPreflightResult
-from ui.resource_browser_card_file_ops import ResourceBrowserCardFileOpsMixin
-from ui.resource_browser_scan_folder import ResourceBrowserScanFolderMixin
+from ui.resource_browser_v2.browser.add_folder_preflight import AddFolderPreflightResult
+from ui.resource_browser_v2.browser.card_file_ops import ResourceBrowserCardFileOpsMixin
+from ui.resource_browser_v2.browser.scan_folder import ResourceBrowserScanFolderMixin
 from ui.pages import koi_card_manage_scan as manage_scan
 
 
@@ -90,7 +90,7 @@ class ResourceBrowserRecentFolderTests(unittest.TestCase):
             folder = str(Path(raw_tmp))
             browser = _BrowserProbe()
 
-            with patch("ui.pages.koi_card_manage_scan._remember_manage_recent_folder") as remember:
+            with patch("ui.resource_browser_v2.indexing.scan._remember_manage_recent_folder") as remember:
                 browser._perform_scan_folder_from_sidebar(folder)
 
             remember.assert_called_once_with(browser.owner_window, folder)
@@ -102,7 +102,7 @@ class ResourceBrowserRecentFolderTests(unittest.TestCase):
             folder = str(Path(raw_tmp))
             browser = _PreflightBrowserProbe()
 
-            with patch("ui.pages.koi_card_manage_scan._remember_manage_recent_folder") as remember:
+            with patch("ui.resource_browser_v2.indexing.scan._remember_manage_recent_folder") as remember:
                 browser._perform_scan_folder_from_sidebar(folder)
 
             remember.assert_called_once_with(browser.owner_window, folder)
@@ -154,7 +154,7 @@ class ResourceBrowserRecentFolderTests(unittest.TestCase):
             old_child.mkdir(parents=True)
             new_root.mkdir()
 
-            with patch("ui.pages.koi_card_manage_scan._manage_recent_folders_path", return_value=recent_path):
+            with patch("ui.resource_browser_v2.indexing.scan._manage_recent_folders_path", return_value=recent_path):
                 manage_scan._save_manage_recent_folders([str(old_child)])
                 old_root.rename(tmp / "old-missing")
                 changed = manage_scan._replace_manage_recent_folder(object(), str(old_root), str(new_root))

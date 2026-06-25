@@ -1,5 +1,5 @@
-from ui.resource_browser_path_utils import path_key
-from ui.resource_browser_pending_delete import (
+from ui.resource_browser_v2.browser.path_utils import path_key
+from ui.resource_browser_v2.browser.pending_delete import (
     merge_pending_delete_scope,
     path_is_pending_delete,
     pending_delete_scope_for_paths,

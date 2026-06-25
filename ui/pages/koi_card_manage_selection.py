@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QMessageBox
 
-from ui.pages.koi_card_manage_context import update_manage_organize_button_state
-from ui.pages.koi_card_manage_preview import update_manage_preview_from_selection
-from ui.pages.koi_card_browser_action_context import (
+from ui.resource_browser_v2.shared import update_manage_organize_button_state
+from ui.resource_browser_v2.shared import (
     find_item_by_path,
     selected_card_path,
     selected_card_paths,
@@ -13,15 +12,10 @@ from ui.pages.koi_card_browser_action_context import (
 
 
 def clear_manage_table_selection(self):
-    table = getattr(self, "koi_manage_table", None)
-    if table is None:
-        return
-    selection = table.selectionModel()
-    if selection is not None:
-        selection.clear()
-    else:
-        table.clearSelection()
-    update_manage_preview_from_selection(self)
+    browser = getattr(self, "koi_manage_embedded_resource_browser", None)
+    clear = getattr(browser, "_clear_resource_selection", None)
+    if callable(clear):
+        clear()
     update_manage_selection_state(self)
 
 
@@ -69,7 +63,6 @@ def update_manage_send_scene_button_state(self) -> None:
 
 
 def on_manage_table_selection_changed(self) -> None:
-    update_manage_preview_from_selection(self)
     update_manage_selection_state(self)
 
 

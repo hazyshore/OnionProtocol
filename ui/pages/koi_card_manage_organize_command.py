@@ -9,14 +9,15 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from core.koi_tools import analyze_card_mod_dependencies
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
-from ui.pages.koi_card_manage_context import (
+from ui.resource_browser_v2.shared import (
     _is_configured_game_folder,
     _manage_folder_text,
     _paths_for_game,
     _selected_game,
     update_manage_organize_button_state,
 )
-from ui.pages.koi_card_manage_file_ops import (
+from ui.resource_browser_v2.file_ops import (
+    _path_match_key,
     _copy_or_move_one_unique,
     _copy_one_unique,
     _sanitize_card_filename_part,
@@ -30,7 +31,6 @@ from ui.pages.koi_card_manage_organize import (
     _organize_report_item_counts,
     _write_text_report,
 )
-from ui.pages.koi_card_manage_table import _path_match_key
 
 
 def organize_current_manage_folder(self):

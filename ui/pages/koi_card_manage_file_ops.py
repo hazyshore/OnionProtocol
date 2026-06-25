@@ -174,5 +174,3 @@ def _copy_files_skip_existing(paths, target_dir):
         except Exception as exc:
             errors.append(f"{src.name}: {exc}")
     return copied, skipped, errors
-
-

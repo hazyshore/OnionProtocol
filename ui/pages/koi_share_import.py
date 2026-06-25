@@ -209,5 +209,3 @@ def _share_copy_skip_existing(source: Path, target_dir: Path) -> tuple[str, str]
         return "copied", str(dst)
     except Exception as exc:
         return "error", f"{source.name}：{exc}"
-
-

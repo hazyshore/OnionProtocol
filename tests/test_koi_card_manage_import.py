@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ui.dialogs import ThemedMessageBox
-from ui.pages.koi_card_manage_action_import_share import _infer_card_gender, _make_import_mod_check_dialog
+from ui.resource_browser_v2.operations.import_share import _infer_card_gender, _make_import_mod_check_dialog
 
 
 def _app():

@@ -88,5 +88,3 @@ def dependency_report_to_text(report) -> str:
         for warning in report.warnings:
             lines.append(f"- {warning}")
     return "\n".join(lines)
-
-

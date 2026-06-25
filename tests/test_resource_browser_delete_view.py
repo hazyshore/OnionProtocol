@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-from ui.resource_browser_folder_ops import ResourceBrowserFolderOpsMixin
-from ui.resource_browser_path_utils import path_key
+from ui.resource_browser_v2.browser.folder_ops import ResourceBrowserFolderOpsMixin
+from ui.resource_browser_v2.browser.path_utils import path_key
 
 
 class _CountLabel:

@@ -1,4 +1,4 @@
-from ui.resource_browser_virtual_grid import GridScrollAnchor, scroll_value_for_anchor, visible_grid_window
+from ui.resource_browser_v2.browser.virtual_grid import GridScrollAnchor, scroll_value_for_anchor, visible_grid_window
 
 
 def test_scroll_value_for_anchor_uses_new_row_index():

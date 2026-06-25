@@ -2,7 +2,7 @@ import unittest
 
 from PySide6.QtGui import QColor
 
-from ui.resource_browser_tag_detail import ResourceBrowserTagDetailMixin
+from ui.resource_browser_v2.browser.tag_detail import ResourceBrowserTagDetailMixin
 
 
 class _TagChipProbe(ResourceBrowserTagDetailMixin):

@@ -1,6 +1,6 @@
 import unittest
 
-from ui.resource_browser_scroll_coordinator import GridScrollCoordinator
+from ui.resource_browser_v2.browser.scroll_coordinator import GridScrollCoordinator
 
 
 class GridScrollCoordinatorTests(unittest.TestCase):

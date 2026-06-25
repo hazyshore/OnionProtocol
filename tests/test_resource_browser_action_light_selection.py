@@ -1,9 +1,9 @@
 import unittest
 from pathlib import Path
 
-from ui.resource_browser_actions import ResourceBrowserActionsMixin
-from ui.resource_browser_image_utils import _path_key
-from ui.resource_browser_index_window import ResourceIndexWindow
+from ui.resource_browser_v2.browser.actions import ResourceBrowserActionsMixin
+from ui.resource_browser_v2.browser.image_utils import _path_key
+from ui.resource_browser_v2.browser.index_window import ResourceIndexWindow
 
 
 class _LightSelectionHarness(ResourceBrowserActionsMixin):

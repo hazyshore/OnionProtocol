@@ -1,5 +1,5 @@
-from ui.resource_browser_operation_view import affected_keys_for_paths, key_is_affected
-from ui.resource_browser_path_utils import path_key
+from ui.resource_browser_v2.browser.operation_view import affected_keys_for_paths, key_is_affected
+from ui.resource_browser_v2.browser.path_utils import path_key
 
 
 def test_affected_keys_can_force_deleted_folder_paths():

@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ui.resource_browser_image_utils import _path_key
-from ui.resource_browser_tag_metadata import ResourceBrowserTagMetadataMixin
+from ui.resource_browser_v2.browser.image_utils import _path_key
+from ui.resource_browser_v2.browser.tag_metadata import ResourceBrowserTagMetadataMixin
 
 
 class _TagMetadataHarness(ResourceBrowserTagMetadataMixin):

@@ -1,0 +1,271 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from PySide6.QtCore import QMimeData, QRect, QRectF, Qt, QUrl
+from PySide6.QtGui import QColor, QDrag, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import QApplication, QWidget
+
+from ui.resource_browser_v2.browser.image_utils import _path_key
+from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
+
+
+def _widget_color(widget: QWidget, name: str, fallback: str) -> QColor:
+    current = widget
+    while current is not None:
+        try:
+            color = QColor(str(current.property(name) or ""))
+            if color.isValid():
+                return color
+            current = current.parentWidget()
+        except RuntimeError:
+            break
+    return QColor(fallback)
+
+
+@dataclass(frozen=True)
+class PaintedGridItem:
+    entry: ResourceBrowserEntry
+    key: str
+    thumb_key: str
+    thumb_spec: str
+    rect: QRect
+    thumb_rect: QRect
+    title_rect: QRect
+    subtitle_rect: QRect
+    thumb_size_text: str
+
+
+class ResourcePaintedGridHost(QWidget):
+    def __init__(self, browser, parent=None) -> None:
+        super().__init__(parent)
+        self.browser = browser
+        self._items: list[PaintedGridItem] = []
+        self._hover_key = ""
+        self._drag_start_pos = None
+        self._drag_entry: ResourceBrowserEntry | None = None
+        self._drag_started = False
+        self._deferred_click_modifiers = None
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+
+    def set_items(self, items: list[PaintedGridItem]) -> None:
+        self._items = list(items or [])
+        self.update()
+
+    def clear_items(self) -> None:
+        self._items = []
+        self._hover_key = ""
+        self.update()
+
+    def item_at(self, pos) -> PaintedGridItem | None:
+        for item in reversed(self._items):
+            if item.rect.contains(pos):
+                return item
+        return None
+
+    def rect_for_key(self, key: str) -> QRect | None:
+        item = self.item_for_key(key)
+        return QRect(item.rect) if item is not None else None
+
+    def item_for_key(self, key: str) -> PaintedGridItem | None:
+        target = _path_key(key)
+        for item in self._items:
+            if item.key == target:
+                return item
+        return None
+
+    def leaveEvent(self, event) -> None:
+        old_key = self._hover_key
+        self._hover_key = ""
+        self._drag_start_pos = None
+        self._drag_entry = None
+        self._drag_started = False
+        self._deferred_click_modifiers = None
+        rect = self.rect_for_key(old_key)
+        if rect is not None:
+            self.update(rect.adjusted(-3, -3, 3, 3))
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        item = self.item_at(event.position().toPoint() if hasattr(event, "position") else event.pos())
+        if item is None:
+            super().mousePressEvent(event)
+            return
+        self._drag_start_pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        self._drag_entry = item.entry
+        self._drag_started = False
+        modifiers = event.modifiers()
+        keep_multi_selection = (
+            item.key in set(getattr(self.browser, "selected_entry_keys", set()) or set())
+            and not (modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
+        )
+        if keep_multi_selection:
+            self._deferred_click_modifiers = modifiers
+            event.accept()
+            return
+        self._deferred_click_modifiers = None
+        self.browser._handle_card_clicked(item.entry, event.modifiers())
+        self.update()
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        item = self.item_at(pos)
+        key = item.key if item is not None else ""
+        if key != self._hover_key:
+            old_key = self._hover_key
+            self._hover_key = key
+            for changed_key in (old_key, key):
+                rect = self.rect_for_key(changed_key)
+                if rect is not None:
+                    self.update(rect.adjusted(-3, -3, 3, 3))
+        if (
+            self._drag_start_pos is not None
+            and self._drag_entry is not None
+            and event.buttons() & Qt.MouseButton.LeftButton
+            and (pos - self._drag_start_pos).manhattanLength() >= QApplication.startDragDistance()
+        ):
+            self._drag_started = True
+            self._deferred_click_modifiers = None
+            self._start_drag(self._drag_entry)
+            self._drag_start_pos = None
+            self._drag_entry = None
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._deferred_click_modifiers is not None and not self._drag_started:
+            modifiers = self._deferred_click_modifiers
+            entry = self._drag_entry
+            self._deferred_click_modifiers = None
+            self._drag_start_pos = None
+            self._drag_entry = None
+            self._drag_started = False
+            if entry is not None:
+                self.browser._handle_card_clicked(entry, modifiers)
+                self.update()
+                event.accept()
+                return
+        self._drag_start_pos = None
+        self._drag_entry = None
+        self._drag_started = False
+        self._deferred_click_modifiers = None
+        super().mouseReleaseEvent(event)
+
+    def _start_drag(self, entry: ResourceBrowserEntry) -> None:
+        paths_provider = getattr(self.browser, "_card_drag_paths", None)
+        paths: list[str] = []
+        if callable(paths_provider):
+            try:
+                paths = [str(value) for value in list(paths_provider(entry) or []) if str(value or "").strip()]
+            except Exception:
+                paths = []
+        if not paths:
+            paths = [entry.path]
+        files = [Path(path) for path in paths if Path(path).is_file()]
+        if not files:
+            return
+        mime = QMimeData()
+        resolved = [path.resolve(strict=False) for path in files]
+        mime.setUrls([QUrl.fromLocalFile(str(path)) for path in resolved])
+        mime.setData("application/x-onion-resource-card-paths", "\n".join(str(path) for path in resolved).encode("utf-8"))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        key = _path_key(entry.path)
+        item = self.item_for_key(key)
+        if item is not None:
+            pix = self.browser._painted_thumbnail_for_entry(entry, item.thumb_rect.size(), key=item.thumb_key)
+            if isinstance(pix, QPixmap) and not pix.isNull():
+                drag.setPixmap(pix.scaled(
+                    96,
+                    128,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                ))
+        drag.exec(Qt.DropAction.CopyAction | Qt.DropAction.MoveAction, Qt.DropAction.CopyAction)
+
+    def contextMenuEvent(self, event) -> None:
+        item = self.item_at(event.pos())
+        if item is None:
+            super().contextMenuEvent(event)
+            return
+        self.browser._show_card_context_menu(item.entry, event.globalPos())
+        event.accept()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            bg = _widget_color(self, "rb_preview_bg", "#f4f8ff")
+            painter.fillRect(event.rect(), bg)
+            clip = event.rect().adjusted(-8, -8, 8, 8)
+            selected = set(getattr(self.browser, "selected_entry_keys", set()) or set())
+            for item in self._items:
+                if not item.rect.intersects(clip):
+                    continue
+                self._paint_item(painter, item, item.key in selected, item.key == self._hover_key)
+        finally:
+            painter.end()
+
+    def _paint_item(self, painter: QPainter, item: PaintedGridItem, selected: bool, hovered: bool) -> None:
+        thumb_bg = _widget_color(self, "rb_card_thumb_bg", "#f4f8ff")
+        thumb_border = _widget_color(
+            self,
+            "rb_card_thumb_selected_border" if selected else ("rb_card_thumb_hover_border" if hovered else "rb_card_thumb_border"),
+            "#4d9cff" if selected else "#9eb3cf",
+        )
+        title_text = _widget_color(self, "rb_card_title_text", "#233047")
+        selected_title_bg = _widget_color(self, "rb_card_selected_title_bg", "#4d9cff")
+        selected_title_text = _widget_color(self, "rb_card_selected_title_text", "#ffffff")
+        accent = _widget_color(self, "rb_stack_accent", "#ff6fa8")
+
+        thumb_rect = QRectF(item.thumb_rect)
+        path = QPainterPath()
+        path.addRoundedRect(thumb_rect.adjusted(1, 1, -1, -1), 8, 8)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(thumb_bg)
+        painter.drawPath(path)
+
+        pix = self.browser._painted_thumbnail_for_entry(item.entry, item.thumb_rect.size(), key=item.thumb_key)
+        if isinstance(pix, QPixmap) and not pix.isNull():
+            painter.save()
+            painter.setClipPath(path)
+            painter.drawPixmap(item.thumb_rect, pix, pix.rect())
+            painter.restore()
+        else:
+            painter.setPen(accent)
+            painter.drawText(item.thumb_rect, Qt.AlignmentFlag.AlignCenter, "读取中...")
+
+        painter.setPen(QPen(thumb_border, 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+
+        metrics = QFontMetrics(self.font())
+        title = metrics.elidedText(item.entry.title, Qt.TextElideMode.ElideMiddle, max(4, item.title_rect.width() - 4))
+        title_rect = QRect(item.title_rect)
+        if selected and title.strip():
+            text_width = min(title_rect.width(), metrics.horizontalAdvance(title) + 6)
+            text_rect = QRect(
+                title_rect.x() + max(0, (title_rect.width() - text_width) // 2),
+                title_rect.y(),
+                text_width,
+                title_rect.height(),
+            )
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(selected_title_bg)
+            painter.drawRoundedRect(QRectF(text_rect.adjusted(0, 2, 0, -2)), 2, 2)
+            painter.setPen(selected_title_text)
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, title)
+        else:
+            painter.setPen(title_text)
+            painter.drawText(title_rect, Qt.AlignmentFlag.AlignCenter, title)
+
+        subtitle = metrics.elidedText(str(item.entry.subtitle or ""), Qt.TextElideMode.ElideRight, max(4, item.subtitle_rect.width() - 4))
+        painter.setPen(_widget_color(self, "rb_card_sub_text", "#7b8da8"))
+        painter.drawText(item.subtitle_rect, Qt.AlignmentFlag.AlignCenter, subtitle)

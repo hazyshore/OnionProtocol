@@ -6,8 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.koi_loader import resource_browser_cache as rb_cache
-from ui.resource_browser_add_folder_preflight import prepare_add_folder_preflight
-from ui.resource_browser_index_sync import (
+from ui.resource_browser_v2.browser.add_folder_preflight import prepare_add_folder_preflight
+from ui.resource_browser_v2.browser.index_sync import (
     DiskFileState,
     IndexFileState,
     ResourceIndexSyncRequest,
@@ -19,10 +19,10 @@ from ui.resource_browser_index_sync import (
     scan_disk_png_snapshot,
     sync_resource_index_scope,
 )
-from ui.resource_browser_card_file_ops import ResourceBrowserCardFileOpsMixin
-from ui.resource_browser_folder_ops import ResourceBrowserFolderOpsMixin
-from ui.resource_browser_index import ResourceBrowserIndexMixin
-from ui.resource_browser_moved_folder import find_moved_folder_candidate
+from ui.resource_browser_v2.browser.card_file_ops import ResourceBrowserCardFileOpsMixin
+from ui.resource_browser_v2.browser.folder_ops import ResourceBrowserFolderOpsMixin
+from ui.resource_browser_v2.browser.index import ResourceBrowserIndexMixin
+from ui.resource_browser_v2.browser.moved_folder import find_moved_folder_candidate
 
 
 class _RootHarness(ResourceBrowserFolderOpsMixin):
@@ -492,10 +492,10 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                     "card_type_filter": "all",
                 }
                 with patch(
-                    "ui.resource_browser_add_folder_preflight.rb_cache.connect_resource_index",
+                    "ui.resource_browser_v2.browser.add_folder_preflight.rb_cache.connect_resource_index",
                     return_value=SimpleNamespace(conn=conn),
                 ), patch(
-                    "ui.resource_browser_add_folder_preflight.rb_cache.resource_index_signature",
+                    "ui.resource_browser_v2.browser.add_folder_preflight.rb_cache.resource_index_signature",
                     side_effect=AssertionError("preflight must not block on full signature"),
                 ):
                     result = prepare_add_folder_preflight(
@@ -545,7 +545,7 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                     "card_type_filter": "all",
                 }
                 with patch(
-                    "ui.resource_browser_add_folder_preflight.rb_cache.connect_resource_index",
+                    "ui.resource_browser_v2.browser.add_folder_preflight.rb_cache.connect_resource_index",
                     return_value=SimpleNamespace(conn=conn),
                 ):
                     result = prepare_add_folder_preflight(
@@ -600,7 +600,7 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
             conn = rb_cache.connect(db_path, allow_fallback=False)
             try:
                 with patch(
-                    "ui.resource_browser_index_sync.rb_cache.resource_index_signature",
+                    "ui.resource_browser_v2.browser.index_sync.rb_cache.resource_index_signature",
                     side_effect=AssertionError("must use existing disk snapshot"),
                 ):
                     result = sync_resource_index_scope(

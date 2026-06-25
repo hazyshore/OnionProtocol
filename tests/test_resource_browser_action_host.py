@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ui.resource_browser_actions import ResourceBrowserActionsMixin
-from ui.resource_browser_action_host import ResourceBrowserActionHost, _dedupe_action_paths
+from ui.resource_browser_v2.browser.actions import ResourceBrowserActionsMixin
+from ui.resource_browser_v2.browser.action_host import ResourceBrowserActionHost, _dedupe_action_paths
 
 
 class _Combo:
@@ -84,7 +84,7 @@ class ResourceBrowserActionHostTests(unittest.TestCase):
         owner = _Owner()
         host = ResourceBrowserActionHost(owner)
 
-        with patch("ui.pages.koi_card_manage_action_import_share.import_card_paths_to_game") as callback:
+        with patch("ui.resource_browser_v2.operations.import_share.import_card_paths_to_game") as callback:
             host.run_action("import_selected_cards_to_game", ["D:/Cards/A.png", "d:/cards/a.png"])
 
         callback.assert_called_once_with(owner, ["D:/Cards/A.png"])
@@ -93,7 +93,7 @@ class ResourceBrowserActionHostTests(unittest.TestCase):
         owner = _Owner()
         host = ResourceBrowserActionHost(owner)
 
-        with patch("ui.pages.koi_card_manage_action_import_share.import_card_paths_to_game", return_value=False):
+        with patch("ui.resource_browser_v2.operations.import_share.import_card_paths_to_game", return_value=False):
             result = host.run_action("import_selected_cards_to_game", ["D:/Cards/A.png"])
 
         self.assertFalse(result)

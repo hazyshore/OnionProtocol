@@ -3,9 +3,9 @@ import unittest
 from pathlib import Path
 
 from core.koi_loader import resource_browser_cache as rb_cache
-from ui.resource_browser_image_utils import _path_key
-from ui.resource_browser_index_window import ResourceIndexWindow
-from ui.resource_browser_loading import _resource_browser_dict_item, _resource_browser_entry_from_item
+from ui.resource_browser_v2.browser.image_utils import _path_key
+from ui.resource_browser_v2.browser.index_window import ResourceIndexWindow
+from ui.resource_browser_v2.browser.loading import _resource_browser_dict_item, _resource_browser_entry_from_item
 
 
 class ResourceBrowserIndexWindowTests(unittest.TestCase):

@@ -1,8 +1,8 @@
 from pathlib import Path
 
-from ui.resource_browser_models import ResourceBrowserEntry
-from ui.resource_browser_operation_sync import ResourceBrowserOperationSync
-from ui.resource_browser_path_utils import path_key
+from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
+from ui.resource_browser_v2.browser.operation_sync import ResourceBrowserOperationSync
+from ui.resource_browser_v2.browser.path_utils import path_key
 
 
 class _FakeBrowser:

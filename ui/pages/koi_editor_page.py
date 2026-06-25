@@ -79,7 +79,7 @@ from core.koi_tools import (
     preview_low_risk_diff,
     save_low_risk_character_fields,
 )
-from ui.pages.koi_card_manage_preview import _fit_manage_preview_pixmap
+from ui.resource_browser_v2.image_utils import _fit_manage_preview_pixmap
 from ui.floating_scrollbars import FloatingScrollBars
 
 

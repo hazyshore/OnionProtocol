@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ui.resource_browser_style import ResourceBrowserStyleMixin
+from ui.resource_browser_v2.browser.style import ResourceBrowserStyleMixin
 from ui.styles import get_stylesheet
 from ui.themes import (
     DEFAULT_THEME_COLORS,

@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+
+from ui.resource_browser_v2.browser.image_utils import _path_key
+from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
+
+
+class ResourceBrowserSelectionMixin:
+
+    def _toggle_folder_filter_recursive(self, checked: bool | None = None) -> None:
+        self._folder_filter_recursive = bool(checked) if checked is not None else not bool(getattr(self, "_folder_filter_recursive", False))
+        self._update_folder_filter_recursive_button()
+        self._apply_filters()
+
+    def _update_folder_filter_recursive_button(self) -> None:
+        button = getattr(self, "resource_btn_folder_recursive", None)
+        if button is None:
+            return
+        enabled = bool(getattr(self, "_folder_filter_recursive", False))
+        button.setChecked(enabled)
+        button.setToolTip(
+            "已开启：选择父文件夹时会显示所有子文件夹里的卡片"
+            if enabled
+            else "已关闭：选择文件夹时只显示当前文件夹直属卡片"
+        )
+
+    def _toggle_multi_select_mode(self, checked: bool | None = None) -> None:
+        self._multi_select_mode = bool(checked) if checked is not None else not bool(getattr(self, "_multi_select_mode", False))
+        self._update_multi_select_button()
+
+    def _update_multi_select_button(self) -> None:
+        button = getattr(self, "resource_btn_multi_select", None)
+        if button is None:
+            return
+        enabled = bool(getattr(self, "_multi_select_mode", False))
+        button.setChecked(enabled)
+        button.setText("\u9000\u51fa\u591a\u9009" if enabled else "\u591a\u9009")
+        button.setToolTip("\u5df2\u5f00\u542f\uff1a\u5355\u51fb\u5361\u7247\u53ef\u52a0\u5165\u6216\u53d6\u6d88\u9009\u4e2d" if enabled else "\u5f00\u542f\u540e\uff0c\u5355\u51fb\u5361\u7247\u53ef\u8fdb\u884c\u591a\u9009")
+
+    def _select_by_path(self, path: str) -> None:
+        key = _path_key(path)
+        if getattr(self, "_index_mode", False):
+            entry = self._index_window_entry_by_key(key)
+            if entry is not None:
+                self._select_entry(entry)
+                self._scroll_to_entry(entry)
+                return
+        for entry in self.entries:
+            if _path_key(entry.path) == key:
+                self._select_entry(entry)
+                self._scroll_to_entry(entry)
+                return
+
+    def _scroll_to_entry(self, entry: ResourceBrowserEntry) -> None:
+        if getattr(self, "_index_mode", False):
+            scroll_for_key = getattr(self, "_index_grid_scroll_value_for_key", None)
+            if callable(scroll_for_key):
+                value = scroll_for_key(_path_key(entry.path))
+                if value is not None:
+                    self.scroll.verticalScrollBar().setValue(max(0, int(value)))
+                    self._render_visible_grid(force=True)
+                    return
+        row_index = self._grid_row_by_key.get(_path_key(entry.path))
+        if row_index is None and getattr(self, "_index_mode", False):
+            row_for_key = getattr(self, "_index_grid_row_for_key", None)
+            if callable(row_for_key):
+                row_index = row_for_key(_path_key(entry.path))
+            if row_index is None:
+                index = self._index_window_index_for_key(_path_key(entry.path))
+                columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+                if index is not None:
+                    row_index = int(index) // columns
+        if row_index is None or self._grid_row_height <= 0:
+            return
+        self.scroll.verticalScrollBar().setValue(max(0, row_index * self._grid_row_height))
+        self._render_visible_grid(force=True)
+
+    def _entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
+        if getattr(self, "_index_mode", False):
+            return self._index_window_entry_by_key(key)
+        for entry in self.entries:
+            if _path_key(entry.path) == key:
+                return entry
+        return None
+
+    def _filtered_keys(self) -> list[str]:
+        if getattr(self, "_index_mode", False):
+            return self._index_window_keys()
+        return [_path_key(entry.path) for entry in self.filtered_entries]
+
+    def _visual_order_keys(self) -> list[str]:
+        if getattr(self, "_index_mode", False):
+            visible_keys = getattr(self, "_index_grid_visible_keys", None)
+            if callable(visible_keys):
+                keys = visible_keys()
+                if keys:
+                    return keys
+            columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
+            start = max(0, int(getattr(self, "_grid_visible_start", 0) or 0) * columns)
+            count = max(0, int(getattr(self, "_grid_visible_end", 0) or 0) * columns - start)
+            keys = self._index_window_key_range(start, count)
+            return keys or self._filtered_keys()
+        keys: list[str] = []
+        for row, _spacing in self._grid_rows:
+            for entry, _thumb_size in row:
+                key = _path_key(entry.path)
+                if key:
+                    keys.append(key)
+        return keys or self._filtered_keys()
+
+    def _selected_entries(self) -> list[ResourceBrowserEntry]:
+        selected = set(self.selected_entry_keys)
+        if getattr(self, "_index_mode", False):
+            ordered = [key for key in self.selected_entry_order if key in selected]
+            missing = [key for key in selected if key not in set(ordered)]
+            return self._index_window_entries_by_keys([*ordered, *missing])
+        visible_by_key = {_path_key(entry.path): entry for entry in self.filtered_entries}
+        entries: list[ResourceBrowserEntry] = []
+        seen: set[str] = set()
+        for key in self.selected_entry_order:
+            entry = visible_by_key.get(key)
+            if key in selected and entry is not None:
+                entries.append(entry)
+                seen.add(key)
+        for entry in self.filtered_entries:
+            key = _path_key(entry.path)
+            if key in selected and key not in seen:
+                entries.append(entry)
+        return entries
+
+    def _sync_selection_to_filtered(self) -> None:
+        if getattr(self, "_index_mode", False) and not self.selected_entry_keys:
+            self.selected_entry_order = []
+            self.selection_anchor_key = ""
+            self.selected_entry = None
+            return
+        visible_keys = set(self._filtered_keys())
+        if visible_keys:
+            self.selected_entry_keys.intersection_update(visible_keys)
+            self.selected_entry_order = [key for key in self.selected_entry_order if key in visible_keys]
+        else:
+            self.selected_entry_keys.clear()
+            self.selected_entry_order = []
+        if self.selection_anchor_key not in self.selected_entry_keys:
+            self.selection_anchor_key = next(iter(self.selected_entry_keys), "")
+        if self.selected_entry is not None and _path_key(self.selected_entry.path) not in self.selected_entry_keys:
+            entries = self._selected_entries()
+            self.selected_entry = entries[-1] if entries else None
+
+    def _update_visible_card_selection(self) -> None:
+        selected = set(self.selected_entry_keys)
+        for card in self.cards:
+            card.set_selected(_path_key(card.entry.path) in selected)
+        host = getattr(self, "grid_host", None)
+        if callable(getattr(host, "update", None)):
+            host.update()
+
+    def _set_selected_keys(
+        self,
+        keys: set[str],
+        *,
+        current_entry: ResourceBrowserEntry | None = None,
+        order_hint: list[str] | tuple[str, ...] | None = None,
+        preserve_existing_order: bool = True,
+    ) -> None:
+        previous_order = [key for key in self.selected_entry_order if key in keys] if preserve_existing_order else []
+        previous_known = set(previous_order)
+        visual_order = list(order_hint) if order_hint is not None else self._visual_order_keys()
+        for key in visual_order:
+            if key in keys and key not in previous_known:
+                previous_order.append(key)
+                previous_known.add(key)
+        if current_entry is not None:
+            current_key = _path_key(current_entry.path)
+            if current_key in keys:
+                previous_order = [key for key in previous_order if key != current_key]
+                previous_order.append(current_key)
+        self.selected_entry_keys = set(keys)
+        self.selected_entry_order = previous_order
+        if current_entry is not None:
+            self.selected_entry = current_entry
+        elif self.selected_entry is not None and _path_key(self.selected_entry.path) not in self.selected_entry_keys:
+            entries = self._selected_entries()
+            self.selected_entry = entries[-1] if entries else None
+        self._update_visible_card_selection()
+
+    def _range_selection_keys(self, anchor_key: str, current_key: str) -> list[str]:
+        if getattr(self, "_index_mode", False):
+            index_for_key = getattr(self, "_index_window_index_for_key", None)
+            key_range = getattr(self, "_index_window_key_range", None)
+            if callable(index_for_key) and callable(key_range):
+                anchor_index = index_for_key(anchor_key)
+                current_index = index_for_key(current_key)
+                if anchor_index is not None and current_index is not None:
+                    lo, hi = sorted((int(anchor_index), int(current_index)))
+                    keys = [
+                        _path_key(key)
+                        for key in key_range(lo, hi - lo + 1)
+                        if str(key or "").strip()
+                    ]
+                    if current_key in keys:
+                        return keys
+
+        keys = self._visual_order_keys()
+        anchor = anchor_key if anchor_key in keys else current_key
+        try:
+            start = keys.index(anchor)
+            end = keys.index(current_key)
+        except ValueError:
+            return [current_key]
+        lo, hi = sorted((start, end))
+        return keys[lo:hi + 1]
+
+    def _handle_card_clicked(self, entry: ResourceBrowserEntry, modifiers) -> None:
+        key = _path_key(entry.path)
+        ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        multi_select_click = bool(getattr(self, "_multi_select_mode", False)) and not ctrl and not shift
+
+        if shift:
+            range_keys = self._range_selection_keys(self.selection_anchor_key or key, key)
+            selected = set(range_keys)
+            if ctrl:
+                selected |= self.selected_entry_keys
+            self._set_selected_keys(
+                selected,
+                current_entry=entry,
+                order_hint=range_keys,
+                preserve_existing_order=ctrl,
+            )
+        elif ctrl or multi_select_click:
+            selected = set(self.selected_entry_keys)
+            if key in selected:
+                selected.remove(key)
+                self.selected_entry_order = [item for item in self.selected_entry_order if item != key]
+            else:
+                selected.add(key)
+            self._set_selected_keys(selected, current_entry=entry if key in selected else None)
+            if key in selected:
+                self.selection_anchor_key = key
+        else:
+            self.selection_anchor_key = key
+            self._set_selected_keys({key}, current_entry=entry)
+
+        self._show_current_selection_detail()
+
+    def _select_all_filtered_entries(self) -> None:
+        load_all = getattr(self, "_load_all_index_entries_for_selection", None)
+        if callable(load_all):
+            load_all()
+        if getattr(self, "_index_mode", False):
+            keys = set(self._filtered_keys())
+            if not keys:
+                self._set_selected_keys(set())
+                self._show_empty_detail()
+                return
+            current = self.selected_entry if self.selected_entry is not None and _path_key(self.selected_entry.path) in keys else None
+            if current is None:
+                current_key = next(iter(keys), "")
+                current = self._entry_by_key(current_key)
+            if current is not None:
+                self.selection_anchor_key = _path_key(current.path)
+            self._set_selected_keys(keys, current_entry=current)
+            self._show_current_selection_detail()
+            return
+        if not self.filtered_entries:
+            self._set_selected_keys(set())
+            self._show_empty_detail()
+            return
+        keys = set(self._filtered_keys())
+        current = self.selected_entry if self.selected_entry is not None and _path_key(self.selected_entry.path) in keys else self.filtered_entries[0]
+        self.selection_anchor_key = _path_key(current.path)
+        self._set_selected_keys(keys, current_entry=current)
+        self._show_current_selection_detail()

@@ -236,5 +236,3 @@ def _game_card_root(self, game: str) -> str:
                 return str(parent)
             return str(p)
     return ""
-
-
