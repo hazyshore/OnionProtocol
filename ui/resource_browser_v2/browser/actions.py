@@ -115,9 +115,6 @@ class ResourceBrowserActionsMixin:
         ):
             if button is not None:
                 button.setEnabled(count > 0)
-        toolbar_editor_queue_button = getattr(self, "resource_btn_editor_queue", None)
-        if toolbar_editor_queue_button is not None:
-            toolbar_editor_queue_button.setEnabled(all_character_selection)
         single = count == 1 and self.selected_entry is not None
         file_type = str(getattr(self.selected_entry, "file_type", "") or "").strip().lower() if single else ""
         is_scene = file_type == "scene"

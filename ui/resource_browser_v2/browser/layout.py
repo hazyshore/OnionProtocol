@@ -170,7 +170,6 @@ class ResourceBrowserLayoutMixin:
         self.resource_btn_clear = self._make_action_toolbar_button("\u6e05\u7a7a\u9009\u62e9", self._clear_resource_selection)
         self.resource_btn_refresh = self._make_action_toolbar_button("\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939", self._refresh_current_folder)
         self.resource_btn_import = self._make_action_toolbar_button("\u5bfc\u5165\u5230\u6e38\u620f", self._run_import_selected_to_game)
-        self.resource_btn_editor_queue = self._make_action_toolbar_button("\u7f16\u8f91\u961f\u5217", self._run_send_selected_to_editor_queue)
         self.resource_btn_multi_select = self._make_action_toolbar_button("\u591a\u9009", self._toggle_multi_select_mode)
         self.resource_btn_multi_select.setCheckable(True)
         self.resource_btn_multi_select.setFixedWidth(86)
@@ -181,7 +180,6 @@ class ResourceBrowserLayoutMixin:
             self.resource_btn_clear,
             self.resource_btn_refresh,
             self.resource_btn_import,
-            self.resource_btn_editor_queue,
             self.resource_btn_multi_select,
             self.resource_btn_folder_recursive,
         ):
