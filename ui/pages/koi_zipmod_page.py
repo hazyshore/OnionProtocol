@@ -3308,7 +3308,7 @@ def _update_zipmod_author_organize_button_state(self):
     button.setEnabled(available)
     _update_zipmod_move_unused_button_state(self)
     if available:
-        button.setToolTip("按作者名整理mod，重复mod会移动到回收站。")
+        button.setToolTip("按作者名整理mod，同哈希重复文件会移动到回收站。")
     else:
         button.setToolTip("需要先建立全局索引后才能按作者整理。")
 
@@ -3590,7 +3590,7 @@ def organize_zipmods_by_author_ui(self):
         "目标：各自 Mods 目录下的 ForCharactersLoading/作者名 文件夹。\n"
         "Mod 仓库会保留 KK / KKS 分区，分别整理到 KK/ForCharactersLoading 或 KKS/ForCharactersLoading。\n"
         "无作者名会移动到 ForCharactersLoading/Unknown。\n"
-        "如果目标位置已有同名同大小文件，源文件会移入回收站。\n"
+        "如果目标作者目录中已有相同哈希的文件，源文件会移入回收站。\n"
         "AdditionalPoses、BasisAndShaders、KK_-ExclusivesAndUncensors、KK_-ExtraMaps 与 Sideloader Modpack 系列顶层目录会跳过。\n\n"
         "继续吗？",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -4159,16 +4159,19 @@ def render_global_zipmod_index_result(self, result):
 
 def render_zipmod_author_organize_result(self, result):
     _global_zipmod_status_rows(self, force=True)
-    lines = [
-        "按作者名整理Mod已完成",
-        "=" * 48,
+    summary_lines = [
         f"索引文件：{getattr(result, 'scanned', 0)}",
         f"已移动：{getattr(result, 'moved', 0)}",
-        f"同名同大小已移入回收站：{getattr(result, 'recycled_duplicates', 0)}",
+        f"重复文件已移入回收站：{getattr(result, 'recycled_duplicates', 0)}",
         f"已在目标位置：{getattr(result, 'skipped_existing', 0)}",
         f"跳过指定文件夹：{getattr(result, 'skipped_excluded', 0)}",
         f"路径失效或文件不存在：{getattr(result, 'skipped_missing', 0)}",
         f"不在来源目录内：{getattr(result, 'skipped_outside_root', 0)}",
+    ]
+    lines = [
+        "按作者名整理Mod已完成",
+        "=" * 48,
+        *summary_lines,
         "",
     ]
     roots = list(getattr(result, "destination_roots", []) or [])
@@ -4206,6 +4209,7 @@ def render_zipmod_author_organize_result(self, result):
             f"回收重复 {getattr(result, 'recycled_duplicates', 0)}，"
             f"跳过 {getattr(result, 'skipped_total', 0)}，异常 {len(errors)}。"
         )
+    QMessageBox.information(self, "按作者名整理Mod已完成", "\n".join(summary_lines))
 
 def render_zipmod_unused_move_result(self, result):
     _global_zipmod_status_rows(self, force=True)
