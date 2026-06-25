@@ -1652,6 +1652,41 @@ def _same_name_same_size_file(left: Path, right: Path) -> bool:
         return False
 
 
+def _same_sha256_file_in_dir(source: Path, directory: Path, source_sha256: str = "") -> Path | None:
+    if not directory.is_dir():
+        return None
+    source_size = _path_file_size(source)
+    if source_size < 0:
+        return None
+    candidates: list[Path] = []
+    try:
+        for path in iter_zipmod_files(directory):
+            candidate = Path(path)
+            if _path_key(candidate) == _path_key(source):
+                continue
+            if _path_file_size(candidate) == source_size:
+                candidates.append(candidate)
+    except Exception:
+        return None
+    if not candidates:
+        return None
+    digest = str(source_sha256 or "").strip().lower()
+    if not digest:
+        try:
+            digest = file_sha256(source).strip().lower()
+        except Exception:
+            return None
+    if not digest:
+        return None
+    for candidate in candidates:
+        try:
+            if file_sha256(candidate).strip().lower() == digest:
+                return candidate
+        except Exception:
+            continue
+    return None
+
+
 def _move_file_to_recycle_bin(path: str | Path) -> bool:
     if os.name != "nt":
         return False
@@ -1759,7 +1794,8 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
             COALESCE(s.source_root, i.source_root),
             i.path,
             i.author,
-            i.file_name
+            i.file_name,
+            i.sha256
         FROM zipmod_global_index i
         LEFT JOIN zipmod_global_sources s ON s.source_key = i.source_key
         WHERE i.source_key IN ({",".join("?" for _ in keys)})
@@ -1770,7 +1806,16 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
     result: list[dict[str, str]] = []
     seen: set[str] = set()
 
-    def add_row(source_key: str, source_label: str, source_root: str, path: str, author: str, file_name: str, indexed: bool) -> None:
+    def add_row(
+        source_key: str,
+        source_label: str,
+        source_root: str,
+        path: str,
+        author: str,
+        file_name: str,
+        indexed: bool,
+        sha256: str = "",
+    ) -> None:
         path = str(path or "").strip()
         if not path:
             return
@@ -1787,6 +1832,7 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
                 "author": str(author or ""),
                 "file_name": str(file_name or ""),
                 "indexed": "1" if indexed else "0",
+                "sha256": str(sha256 or ""),
             }
         )
 
@@ -1802,6 +1848,7 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
             str(row[4] or ""),
             str(row[5] or ""),
             True,
+            str(row[6] or ""),
         )
 
     for source_key, source in sources.items():
@@ -1962,6 +2009,24 @@ def organize_zipmods_by_author_from_global_index(
             destination_root = _author_organize_destination_root(root, rel, source_key)
             destination_dir = destination_root / author_folder
             destination = destination_dir / source_path.name
+            duplicate_by_hash = _same_sha256_file_in_dir(source_path, destination_dir, row.get("sha256", ""))
+            if duplicate_by_hash is not None:
+                source_is_destination = _path_key(source_path) == _path_key(destination)
+                keep_current = source_is_destination and str(source_path).casefold() <= str(duplicate_by_hash).casefold()
+                destination_roots.add(str(destination_root))
+                if keep_current:
+                    result.skipped_existing += 1
+                    continue
+                try:
+                    _recycle_duplicate_file(source_path)
+                    removed_rows = _remove_global_index_path(conn, source_key, source_path, root)
+                    if indexed_row or removed_rows:
+                        deleted_source_keys.add(source_key)
+                    result.recycled_duplicates += 1
+                    continue
+                except Exception as exc:
+                    result.errors.append(f"回收重复文件失败：{source_path} | 同 SHA256：{duplicate_by_hash} | {exc}")
+                    continue
             if _path_key(source_path) == _path_key(destination):
                 result.skipped_existing += 1
                 destination_roots.add(str(destination_root))

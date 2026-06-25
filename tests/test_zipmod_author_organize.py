@@ -102,6 +102,47 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             self.assertIsNotNone(scan)
             self.assertTrue(all(Path(info.path) != source for info in scan.index.values()))
 
+    def test_same_hash_different_name_duplicate_is_recycled(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "repo"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            source = root / "Loose" / "renamed.zipmod"
+            existing = root / "ForCharactersLoading" / "Test Author" / "original.zipmod"
+            _write_zipmod(source, "com.example.samehash")
+            existing.parent.mkdir(parents=True, exist_ok=True)
+            existing.write_bytes(source.read_bytes())
+
+            build_global_zipmod_index(
+                [
+                    {
+                        "source_key": "mod_repository",
+                        "source_label": "Mod 仓库",
+                        "game": "repository",
+                        "root": str(root),
+                    }
+                ],
+                cache_path=cache_path,
+            )
+
+            recycled = []
+
+            def recycle(path):
+                recycled.append(Path(path))
+                Path(path).unlink()
+
+            with patch("core.koi_loader.zipmod_cache._recycle_duplicate_file", side_effect=recycle):
+                result = organize_zipmods_by_author_from_global_index(
+                    source_keys=("mod_repository",),
+                    cache_path=cache_path,
+                )
+
+            self.assertEqual(recycled, [source])
+            self.assertFalse(source.exists())
+            self.assertTrue(existing.exists())
+            self.assertFalse((existing.parent / "renamed.zipmod").exists())
+            self.assertEqual(result.recycled_duplicates, 1)
+            self.assertEqual(result.moved, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
