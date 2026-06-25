@@ -1,8 +1,10 @@
+# 卡片浏览器密度配置：管理缩略图尺寸、列数和滑条取值映射。
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 
+# 这个类块封装资源浏览器缩略图密度，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class ResourceBrowserThumbDensity:
     value: int
@@ -28,6 +30,7 @@ INDEX_THUMB_HEIGHT_RATIO = 1.42
 INDEX_SCENE_THUMB_ASPECT = 16 / 9
 
 
+# 这个函数块负责处理资源浏览器缩略图密度用于value，服务浏览器网格、侧栏或详情的当前运行路径。
 def resource_browser_thumb_density_for_value(value: int) -> ResourceBrowserThumbDensity:
     value = int(value)
     for density in RESOURCE_BROWSER_THUMB_DENSITIES:
@@ -38,10 +41,12 @@ def resource_browser_thumb_density_for_value(value: int) -> ResourceBrowserThumb
     return RESOURCE_BROWSER_THUMB_DENSITIES[-1]
 
 
+# 这个函数块负责处理资源浏览器缩略图sliderrange，服务浏览器网格、侧栏或详情的当前运行路径。
 def resource_browser_thumb_slider_range() -> tuple[int, int]:
     return RESOURCE_BROWSER_THUMB_DENSITIES[0].value, RESOURCE_BROWSER_THUMB_DENSITIES[-1].value
 
 
+# 这个函数块负责处理索引网格缩略图指标，服务浏览器网格、侧栏或详情的当前运行路径。
 def index_grid_thumb_metrics(
     *,
     available_width: int,
@@ -66,12 +71,14 @@ def index_grid_thumb_metrics(
     return 1, int(thumb_width), int(thumb_width * INDEX_THUMB_HEIGHT_RATIO)
 
 
+# 这个函数块负责处理索引网格landscape缩略图尺寸，服务浏览器网格、侧栏或详情的当前运行路径。
 def index_grid_landscape_thumb_size(width: int, aspect: float = INDEX_SCENE_THUMB_ASPECT) -> tuple[int, int]:
     width = max(MIN_INDEX_THUMB_WIDTH, int(width))
     aspect = max(1.0, float(aspect or INDEX_SCENE_THUMB_ASPECT))
     return width, max(72, int(round(width / aspect)))
 
 
+# 这个函数块负责处理资源浏览器缩略图密度提示，服务浏览器网格、侧栏或详情的当前运行路径。
 def resource_browser_thumb_density_tooltip(value: int) -> str:
     density = resource_browser_thumb_density_for_value(value)
     return f"缩略图：{density.label}（行高 {density.fallback_thumb_width}px）"

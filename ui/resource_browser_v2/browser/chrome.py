@@ -1,3 +1,4 @@
+# 卡片浏览器标题栏控件：承接搜索框、缩略图滑条和外壳同步。
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,7 +13,9 @@ from ui.resource_browser_v2.browser.density import (
 )
 
 
+# 这个类块封装资源浏览器标题Bar，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserTitleBar(QFrame):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, window: "ResourceBrowserWindow"):
         super().__init__(window)
         self.window_ref = window
@@ -109,6 +112,7 @@ class ResourceBrowserTitleBar(QFrame):
             self.btn_max.hide()
             self.btn_close.hide()
 
+    # 这个函数块负责处理togglemax恢复，服务浏览器网格、侧栏或详情的当前运行路径。
     def toggle_max_restore(self) -> None:
         window = self.window_ref
         if window.isMaximized():
@@ -117,9 +121,11 @@ class ResourceBrowserTitleBar(QFrame):
             window.showMaximized()
         self.update_window_state()
 
+    # 这个函数块负责更新窗口状态状态，避免调用方直接改多个控件。
     def update_window_state(self) -> None:
         self.btn_max.setText("❐" if self.window_ref.isMaximized() else "□")
 
+    # 这个函数块负责处理mouseDoubleClick事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseDoubleClickEvent(self, event):
         if bool(getattr(self.window_ref, "_embedded", False)):
             super().mouseDoubleClickEvent(event)
@@ -130,6 +136,7 @@ class ResourceBrowserTitleBar(QFrame):
             return
         super().mouseDoubleClickEvent(event)
 
+    # 这个函数块负责处理mousePress事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mousePressEvent(self, event):
         if bool(getattr(self.window_ref, "_embedded", False)):
             super().mousePressEvent(event)
@@ -140,6 +147,7 @@ class ResourceBrowserTitleBar(QFrame):
             return
         super().mousePressEvent(event)
 
+    # 这个函数块负责处理mouse移动事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseMoveEvent(self, event):
         if bool(getattr(self.window_ref, "_embedded", False)):
             super().mouseMoveEvent(event)
@@ -150,6 +158,7 @@ class ResourceBrowserTitleBar(QFrame):
             return
         super().mouseMoveEvent(event)
 
+    # 这个函数块负责处理mouseRelease事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseReleaseEvent(self, event):
         self._drag_pos = None
         super().mouseReleaseEvent(event)

@@ -1,3 +1,4 @@
+# 卡片浏览器详情视图：构建资源详情面板的具体 Qt 控件。
 from __future__ import annotations
 
 from pathlib import Path
@@ -28,7 +29,9 @@ from ui.themes import default_theme, theme_color
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
+# 这个类块封装资源浏览器详情视图Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserDetailViewMixin:
+    # 这个函数块负责设置详情preview尺寸用于条目状态，确保相关控件和缓存同步变化。
     def _set_detail_preview_size_for_entry(self, entry: ResourceBrowserEntry | None = None) -> None:
         file_type = str(getattr(entry, "file_type", "") or "").strip().lower() if entry is not None else ""
         if file_type == "scene":
@@ -36,6 +39,7 @@ class ResourceBrowserDetailViewMixin:
             return
         self.detail_preview.setFixedSize(216, 302)
 
+    # 这个函数块负责处理详情infothemehtml，服务浏览器网格、侧栏或详情的当前运行路径。
     def _detail_info_theme_html(self, rows: list[tuple[str, str]]) -> str:
         theme_getter = getattr(self, "_theme", None)
         theme = theme_getter() if callable(theme_getter) else default_theme()
@@ -46,6 +50,7 @@ class ResourceBrowserDetailViewMixin:
             value_color=theme_color(theme, "text_value"),
         )
 
+    # 这个函数块负责处理show空结果详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_empty_detail(self) -> None:
         self._close_detail_tag_picker()
         self._set_detail_mode(folder=False)
@@ -63,6 +68,7 @@ class ResourceBrowserDetailViewMixin:
         if hasattr(self, "_update_action_toolbar_state"):
             self._update_action_toolbar_state()
 
+    # 这个函数块负责处理show当前选择详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_current_selection_detail(self) -> None:
         if getattr(self, "_index_mode", False) and len(getattr(self, "selected_entry_keys", set()) or set()) > 200:
             self._show_large_index_selection_detail(len(self.selected_entry_keys))
@@ -75,6 +81,7 @@ class ResourceBrowserDetailViewMixin:
         else:
             self._show_empty_detail()
 
+    # 这个函数块负责处理showlarge索引选择详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_large_index_selection_detail(self, count: int) -> None:
         self._set_detail_mode(folder=False)
         self.btn_open.setVisible(False)
@@ -95,6 +102,7 @@ class ResourceBrowserDetailViewMixin:
         if hasattr(self, "_update_action_toolbar_state"):
             self._update_action_toolbar_state()
 
+    # 这个函数块负责处理showmulti选择详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_multi_selection_detail(self, entries: list[ResourceBrowserEntry]) -> None:
         self._set_detail_mode(folder=False)
         self.btn_open.setVisible(False)
@@ -123,6 +131,7 @@ class ResourceBrowserDetailViewMixin:
         if hasattr(self, "_update_action_toolbar_state"):
             self._update_action_toolbar_state()
 
+    # 这个函数块负责处理populatemulti详情行，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_multi_detail_rows(self, rows: list[tuple[str, str]]) -> None:
         self._clear_layout(self.detail_multi_layout)
         title = QLabel("\u57fa\u672c\u4fe1\u606f")
@@ -140,6 +149,7 @@ class ResourceBrowserDetailViewMixin:
             val.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
             self.detail_multi_layout.addWidget(val, row, 1)
 
+    # 这个函数块负责设置详情mode状态，确保相关控件和缓存同步变化。
     def _set_detail_mode(self, *, folder: bool) -> None:
         self.detail_preview.setVisible(not folder)
         self.detail_palette.setVisible(not folder)
@@ -150,6 +160,7 @@ class ResourceBrowserDetailViewMixin:
         self.detail_multi_panel.setVisible(False)
         self.detail_text.setVisible(True)
 
+    # 这个函数块负责处理show文件夹详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_folder_detail(self, folder_key: str, entries: list[ResourceBrowserEntry]) -> None:
         self._close_detail_tag_picker()
         self.selected_entry = None
@@ -189,12 +200,14 @@ class ResourceBrowserDetailViewMixin:
         if hasattr(self, "_update_action_toolbar_state"):
             self._update_action_toolbar_state()
 
+    # 这个函数块负责选择条目目标，统一维护选择集合和视觉状态。
     def _select_entry(self, entry: ResourceBrowserEntry) -> None:
         key = _path_key(entry.path)
         self.selection_anchor_key = key
         self._set_selected_keys({key}, current_entry=entry)
         self._show_entry_detail(entry)
 
+    # 这个函数块负责处理show条目详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_entry_detail(self, entry: ResourceBrowserEntry) -> None:
         self._set_detail_mode(folder=False)
         self._set_detail_preview_size_for_entry(entry)
@@ -258,6 +271,7 @@ class ResourceBrowserDetailViewMixin:
         if hasattr(self, "_update_action_toolbar_state"):
             self._update_action_toolbar_state()
 
+    # 这个函数块负责处理打开已选文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _open_selected_folder(self) -> None:
         path = Path(self.selected_entry.path) if self.selected_entry is not None else self.selected_folder_path
         if path is None:
@@ -278,6 +292,7 @@ class ResourceBrowserDetailViewMixin:
         else:
             QMessageBox.warning(self, "打开文件夹失败", f"路径不存在：\n{path}")
 
+    # 这个函数块负责处理send已选到分享队列，服务浏览器网格、侧栏或详情的当前运行路径。
     def _send_selected_to_share_queue(self) -> None:
         entries = self._selected_entries()
         if not entries and self.selected_entry is not None:

@@ -1,3 +1,4 @@
+# 卡片浏览器缩略图服务：隔离缩略图解码 worker 和请求队列。
 from __future__ import annotations
 
 import os
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 from PySide6.QtCore import QObject, Signal
 
 
+# 这个类块封装缩略图Decode请求，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class ThumbnailDecodeRequest:
     path: str
@@ -22,9 +24,11 @@ class ThumbnailDecodeRequest:
     priority: int = 0
 
 
+# 这个类块封装资源缩略图Service，集中维护浏览器 UI 核心的状态和回调。
 class ResourceThumbnailService(QObject):
     ready = Signal(object)
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._queue: deque[ThumbnailDecodeRequest] = deque()
@@ -33,6 +37,7 @@ class ResourceThumbnailService(QObject):
         self._executor: ProcessPoolExecutor | None = None
         self._paused = False
 
+    # 这个函数块负责处理worker限制，服务浏览器网格、侧栏或详情的当前运行路径。
     def worker_limit(self) -> int:
         raw = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_THREADS", "") or "").strip()
         try:
@@ -41,20 +46,25 @@ class ResourceThumbnailService(QObject):
             value = 1
         return max(1, min(4, value))
 
+    # 这个函数块负责处理decodeenabled，服务浏览器网格、侧栏或详情的当前运行路径。
     def decode_enabled(self) -> bool:
         flag = str(os.environ.get("ONION_RESOURCE_BROWSER_RAW_THUMB_DECODE", "") or "").strip().lower()
         return flag not in {"0", "false", "no", "off"}
 
+    # 这个函数块负责加入尺寸队列，延后处理以避免阻塞滚动和渲染。
     def queue_size(self) -> int:
         return len(self._queue)
 
+    # 这个函数块负责处理active尺寸，服务浏览器网格、侧栏或详情的当前运行路径。
     def active_size(self) -> int:
         return len(self._active)
 
+    # 这个函数块负责判断键是否存在，避免调用方重复写空值检查。
     def has_key(self, key: str) -> bool:
         text = str(key or "")
         return text in self._queued_keys or text in self._active
 
+    # 这个函数块负责处理请求，服务浏览器网格、侧栏或详情的当前运行路径。
     def request(self, request: ThumbnailDecodeRequest) -> bool:
         if not self.decode_enabled():
             return False
@@ -71,6 +81,7 @@ class ResourceThumbnailService(QObject):
         self.start()
         return True
 
+    # 这个函数块负责处理pause，服务浏览器网格、侧栏或详情的当前运行路径。
     def pause(self) -> None:
         self._paused = True
         self._queue.clear()
@@ -80,6 +91,7 @@ class ResourceThumbnailService(QObject):
                 future.cancel()
         self._active.clear()
 
+    # 这个函数块负责处理关闭，服务浏览器网格、侧栏或详情的当前运行路径。
     def shutdown(self) -> None:
         self.pause()
         executor = self._executor
@@ -87,6 +99,7 @@ class ResourceThumbnailService(QObject):
             executor.shutdown(wait=False, cancel_futures=True)
         self._executor = None
 
+    # 这个函数块负责处理启动，服务浏览器网格、侧栏或详情的当前运行路径。
     def start(self) -> None:
         if self._paused:
             return
@@ -114,6 +127,7 @@ class ResourceThumbnailService(QObject):
                 )
             )
 
+    # 这个函数块负责处理executorinstance，服务浏览器网格、侧栏或详情的当前运行路径。
     def _executor_instance(self) -> ProcessPoolExecutor:
         if not isinstance(self._executor, ProcessPoolExecutor):
             self._executor = ProcessPoolExecutor(
@@ -122,6 +136,7 @@ class ResourceThumbnailService(QObject):
             )
         return self._executor
 
+    # 这个函数块负责处理resetexecutor，服务浏览器网格、侧栏或详情的当前运行路径。
     def _reset_executor(self) -> None:
         executor = self._executor
         self._executor = None
@@ -131,6 +146,7 @@ class ResourceThumbnailService(QObject):
             except Exception:
                 pass
 
+    # 这个函数块负责处理error结果，服务浏览器网格、侧栏或详情的当前运行路径。
     def _error_result(self, request: ThumbnailDecodeRequest, error: str) -> object:
         return SimpleNamespace(
             path=request.path,
@@ -147,6 +163,7 @@ class ResourceThumbnailService(QObject):
             ok=False,
         )
 
+    # 这个函数块负责处理futuredone事件或后台回调，把外部信号落到当前对象状态。
     def _on_future_done(self, future: Future, request: ThumbnailDecodeRequest) -> None:
         self._active.pop(request.key, None)
         try:
@@ -165,6 +182,7 @@ class ResourceThumbnailService(QObject):
         self.start()
 
 
+# 这个函数块负责处理decode绘制模式缩略图rgba，服务浏览器网格、侧栏或详情的当前运行路径。
 def _decode_painted_thumbnail_rgba(**kwargs):
     from ui.resource_browser_v2.browser.painted_thumbnail_loader import decode_painted_thumbnail_rgba
 

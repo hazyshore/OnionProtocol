@@ -1,3 +1,4 @@
+# 卡片浏览器操作后端：把文件操作结果写回索引和视图状态。
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,6 +9,7 @@ from ui.resource_browser_v2.browser.operation_models import ResourceOperationSto
 from ui.resource_browser_v2.browser.path_utils import resolved_path_key
 
 
+# 这个函数块负责处理connect索引，服务浏览器网格、侧栏或详情的当前运行路径。
 def _connect_index():
     try:
         return rb_cache.connect_resource_index()
@@ -15,11 +17,13 @@ def _connect_index():
         return None
 
 
+# 这个函数块负责处理connect文件夹缓存，服务浏览器网格、侧栏或详情的当前运行路径。
 def _connect_folder_cache(config: ResourceOperationSyncConfig):
     if not str(config.folder or "").strip():
         return None
 
 
+# 这个函数块负责处理configure缓存base，服务浏览器网格、侧栏或详情的当前运行路径。
 def _configure_cache_base(config: ResourceOperationSyncConfig) -> None:
     try:
         rb_cache.configure_resource_browser_cache_dir(config.cache_base or None)
@@ -31,6 +35,7 @@ def _configure_cache_base(config: ResourceOperationSyncConfig) -> None:
         return None
 
 
+# 这个函数块负责处理复制用户标签，服务浏览器网格、侧栏或详情的当前运行路径。
 def _copy_user_tags(conn, source: Path, target: Path) -> None:
     try:
         tags = rb_cache.get_resource_user_tags(conn, source)
@@ -40,6 +45,7 @@ def _copy_user_tags(conn, source: Path, target: Path) -> None:
         pass
 
 
+# 这个函数块负责处理复制用户标签用于文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
 def _copy_user_tags_for_folder(conn, source: Path, target: Path) -> None:
     try:
         source_root = source.resolve(strict=False)
@@ -52,6 +58,7 @@ def _copy_user_tags_for_folder(conn, source: Path, target: Path) -> None:
         pass
 
 
+# 这个函数块负责处理upsert索引文件，服务浏览器网格、侧栏或详情的当前运行路径。
 def _upsert_index_file(conn, config: ResourceOperationSyncConfig, path: Path) -> int:
     if not path.is_file():
         return 0
@@ -76,6 +83,7 @@ def _upsert_index_file(conn, config: ResourceOperationSyncConfig, path: Path) ->
     return changed
 
 
+# 这个函数块负责处理upsert索引文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
 def _upsert_index_folder(conn, config: ResourceOperationSyncConfig, folder: Path) -> int:
     if not folder.is_dir():
         return 0
@@ -85,6 +93,7 @@ def _upsert_index_folder(conn, config: ResourceOperationSyncConfig, folder: Path
     return changed
 
 
+# 这个函数块负责处理相同索引根目录，服务浏览器网格、侧栏或详情的当前运行路径。
 def _same_index_root(config: ResourceOperationSyncConfig, source: Path, target: Path) -> bool:
     source_root, _ = config.root_for_path(source)
     target_root, _ = config.root_for_path(target)
@@ -93,6 +102,7 @@ def _same_index_root(config: ResourceOperationSyncConfig, source: Path, target: 
     return resolved_path_key(source_root) == resolved_path_key(target_root)
 
 
+# 这个函数块负责同步completed文件操作storage状态，保持浏览器视图和索引缓存一致。
 def sync_completed_file_operation_storage(
     config: ResourceOperationSyncConfig,
     source: str | Path,
@@ -170,6 +180,7 @@ def sync_completed_file_operation_storage(
     return ResourceOperationStorageResult(changed_index=changed, dirty_roots=tuple(sorted(dirty_roots)), errors=tuple(errors))
 
 
+# 这个函数块负责同步deleted路径storage状态，保持浏览器视图和索引缓存一致。
 def sync_deleted_paths_storage(
     config: ResourceOperationSyncConfig,
     paths: list[str | Path],
@@ -211,6 +222,7 @@ def sync_deleted_paths_storage(
     return ResourceOperationStorageResult(changed_index=changed, dirty_roots=tuple(sorted(dirty_roots)), errors=tuple(errors))
 
 
+# 这个函数块负责处理mergestorage结果，服务浏览器网格、侧栏或详情的当前运行路径。
 def merge_storage_results(results: list[ResourceOperationStorageResult]) -> ResourceOperationStorageResult:
     dirty: set[str] = set()
     errors: list[str] = []

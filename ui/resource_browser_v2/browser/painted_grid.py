@@ -1,3 +1,4 @@
+# 卡片浏览器绘制网格：使用轻量绘制路径渲染大量卡片。
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
+# 这个函数块负责处理widget颜色，服务浏览器网格、侧栏或详情的当前运行路径。
 def _widget_color(widget: QWidget, name: str, fallback: str) -> QColor:
     current = widget
     while current is not None:
@@ -24,6 +26,7 @@ def _widget_color(widget: QWidget, name: str, fallback: str) -> QColor:
     return QColor(fallback)
 
 
+# 这个类块封装绘制模式网格条目，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class PaintedGridItem:
     entry: ResourceBrowserEntry
@@ -37,7 +40,9 @@ class PaintedGridItem:
     thumb_size_text: str
 
 
+# 这个类块封装资源绘制模式网格宿主，集中维护浏览器 UI 核心的状态和回调。
 class ResourcePaintedGridHost(QWidget):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, browser, parent=None) -> None:
         super().__init__(parent)
         self.browser = browser
@@ -50,25 +55,30 @@ class ResourcePaintedGridHost(QWidget):
         self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
 
+    # 这个函数块负责设置条目状态，确保相关控件和缓存同步变化。
     def set_items(self, items: list[PaintedGridItem]) -> None:
         self._items = list(items or [])
         self.update()
 
+    # 这个函数块负责清理条目状态，避免旧数据影响下一次渲染。
     def clear_items(self) -> None:
         self._items = []
         self._hover_key = ""
         self.update()
 
+    # 这个函数块负责处理条目at，服务浏览器网格、侧栏或详情的当前运行路径。
     def item_at(self, pos) -> PaintedGridItem | None:
         for item in reversed(self._items):
             if item.rect.contains(pos):
                 return item
         return None
 
+    # 这个函数块负责处理rect用于键，服务浏览器网格、侧栏或详情的当前运行路径。
     def rect_for_key(self, key: str) -> QRect | None:
         item = self.item_for_key(key)
         return QRect(item.rect) if item is not None else None
 
+    # 这个函数块负责处理条目用于键，服务浏览器网格、侧栏或详情的当前运行路径。
     def item_for_key(self, key: str) -> PaintedGridItem | None:
         target = _path_key(key)
         for item in self._items:
@@ -76,6 +86,7 @@ class ResourcePaintedGridHost(QWidget):
                 return item
         return None
 
+    # 这个函数块负责处理leave事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def leaveEvent(self, event) -> None:
         old_key = self._hover_key
         self._hover_key = ""
@@ -88,6 +99,7 @@ class ResourcePaintedGridHost(QWidget):
             self.update(rect.adjusted(-3, -3, 3, 3))
         super().leaveEvent(event)
 
+    # 这个函数块负责处理mousePress事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mousePressEvent(self, event) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
@@ -113,6 +125,7 @@ class ResourcePaintedGridHost(QWidget):
         self.update()
         event.accept()
 
+    # 这个函数块负责处理mouse移动事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseMoveEvent(self, event) -> None:
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         item = self.item_at(pos)
@@ -139,6 +152,7 @@ class ResourcePaintedGridHost(QWidget):
             return
         super().mouseMoveEvent(event)
 
+    # 这个函数块负责处理mouseRelease事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._deferred_click_modifiers is not None and not self._drag_started:
             modifiers = self._deferred_click_modifiers
@@ -158,6 +172,7 @@ class ResourcePaintedGridHost(QWidget):
         self._deferred_click_modifiers = None
         super().mouseReleaseEvent(event)
 
+    # 这个函数块负责启动drag流程，准备线程、信号或临时状态。
     def _start_drag(self, entry: ResourceBrowserEntry) -> None:
         paths_provider = getattr(self.browser, "_card_drag_paths", None)
         paths: list[str] = []
@@ -190,6 +205,7 @@ class ResourcePaintedGridHost(QWidget):
                 ))
         drag.exec(Qt.DropAction.CopyAction | Qt.DropAction.MoveAction, Qt.DropAction.CopyAction)
 
+    # 这个函数块负责处理context菜单事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def contextMenuEvent(self, event) -> None:
         item = self.item_at(event.pos())
         if item is None:
@@ -198,6 +214,7 @@ class ResourcePaintedGridHost(QWidget):
         self.browser._show_card_context_menu(item.entry, event.globalPos())
         event.accept()
 
+    # 这个函数块负责处理绘制事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -213,6 +230,7 @@ class ResourcePaintedGridHost(QWidget):
         finally:
             painter.end()
 
+    # 这个函数块负责绘制条目内容，保持绘制路径独立于数据查询。
     def _paint_item(self, painter: QPainter, item: PaintedGridItem, selected: bool, hovered: bool) -> None:
         thumb_bg = _widget_color(self, "rb_card_thumb_bg", "#f4f8ff")
         thumb_border = _widget_color(

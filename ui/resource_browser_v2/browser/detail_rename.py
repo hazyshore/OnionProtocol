@@ -1,3 +1,4 @@
+# 卡片浏览器详情重命名：处理详情面板中的名称编辑和提交。
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,14 +12,17 @@ from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 from ui.resource_browser_v2.browser.view_state import OperationViewPolicy
 
 
+# 这个类块封装资源浏览器详情重命名Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserDetailRenameMixin:
 
+    # 这个函数块负责处理详情filename文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def _detail_filename_text(self, entry: ResourceBrowserEntry) -> str:
         try:
             return Path(entry.path).stem or entry.title or "-"
         except Exception:
             return entry.title or "-"
 
+    # 这个函数块负责设置详情name文本状态，确保相关控件和缓存同步变化。
     def _set_detail_name_text(self, text: str, *, editable: bool, folder: bool = False) -> None:
         self._updating_detail_name_edit = True
         try:
@@ -34,6 +38,7 @@ class ResourceBrowserDetailRenameMixin:
         finally:
             self._updating_detail_name_edit = False
 
+    # 这个函数块负责处理commit详情nameedit，服务浏览器网格、侧栏或详情的当前运行路径。
     def _commit_detail_name_edit(self) -> None:
         if self._updating_detail_name_edit or self.detail_title.isReadOnly():
             return
@@ -45,6 +50,7 @@ class ResourceBrowserDetailRenameMixin:
             return
         self._rename_entry_from_detail(entry, self.detail_title.text())
 
+    # 这个函数块负责处理重命名条目来源详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rename_entry_from_detail(self, entry: ResourceBrowserEntry, raw_name: str) -> None:
         source = Path(entry.path)
         if not source.is_file():
@@ -78,6 +84,7 @@ class ResourceBrowserDetailRenameMixin:
             view_policy=OperationViewPolicy.preserve(),
         )
 
+    # 这个函数块负责处理重命名文件夹来源详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rename_folder_from_detail(self, raw_name: str) -> None:
         source = self.selected_folder_path
         folder_key = self.selected_folder_key
@@ -124,6 +131,7 @@ class ResourceBrowserDetailRenameMixin:
             select_folder=target,
         )
 
+    # 这个函数块负责处理移动memory缓存键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _move_memory_cache_key(self, cache: dict, old_key: str, new_key: str) -> None:
         for key in list(cache.keys()):
             if key == old_key:
@@ -131,6 +139,7 @@ class ResourceBrowserDetailRenameMixin:
             elif isinstance(key, str) and key.startswith(old_key + "|"):
                 cache[new_key + key[len(old_key):]] = cache.pop(key)
 
+    # 这个函数块负责处理移动memory缓存文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _move_memory_cache_folder(self, cache: dict, old_folder_key: str, new_folder_key: str) -> None:
         prefix = old_folder_key + "/"
         for key in list(cache.keys()):
@@ -141,6 +150,7 @@ class ResourceBrowserDetailRenameMixin:
             elif key.startswith(prefix):
                 cache[new_folder_key + key[len(old_folder_key):]] = cache.pop(key)
 
+    # 这个函数块负责处理renamedchild路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _renamed_child_path(self, path: str | Path, old_folder: Path, new_folder: Path) -> Path | None:
         current = Path(path)
         try:
@@ -154,6 +164,7 @@ class ResourceBrowserDetailRenameMixin:
             rel = Path(*rel_text.split("/")) if rel_text else Path()
         return new_folder / rel
 
+    # 这个函数块负责应用renamed文件夹结果，把后台数据转换为当前 UI 状态。
     def _apply_renamed_folder(self, old_path: Path, new_path: Path, old_folder_key: str) -> None:
         old_key = old_folder_key or _path_key(old_path)
         new_path = new_path.resolve(strict=False)
@@ -215,6 +226,7 @@ class ResourceBrowserDetailRenameMixin:
                 self._apply_filters()
         self._store_persistent_browser_snapshot()
 
+    # 这个函数块负责应用renamed条目结果，把后台数据转换为当前 UI 状态。
     def _apply_renamed_entry(self, entry: ResourceBrowserEntry, old_path: Path, new_path: Path) -> None:
         old_key = _path_key(old_path)
         new_path_text = str(new_path.resolve(strict=False))

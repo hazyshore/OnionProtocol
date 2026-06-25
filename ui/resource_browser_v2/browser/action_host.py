@@ -1,3 +1,4 @@
+# 卡片浏览器动作宿主：把右键菜单和快捷动作派发到 v2 operations。
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,6 +7,7 @@ from typing import Callable
 from ui.resource_browser_v2.browser.image_utils import _path_key
 
 
+# 这个函数块负责去重动作路径集合，保留用户原始顺序并避免重复操作。
 def _dedupe_action_paths(paths: list[str] | tuple[str, ...]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -18,6 +20,7 @@ def _dedupe_action_paths(paths: list[str] | tuple[str, ...]) -> list[str]:
     return out
 
 
+# 这个类块封装资源浏览器动作宿主，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserActionHost:
     """Adapter between the resource browser and its optional owning page.
 
@@ -26,13 +29,16 @@ class ResourceBrowserActionHost:
     those legacy integration points so the browser core can call stable methods.
     """
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, owner_window=None):
         self.owner_window = owner_window
 
+    # 这个函数块负责处理可用性，服务浏览器网格、侧栏或详情的当前运行路径。
     @property
     def available(self) -> bool:
         return self.owner_window is not None
 
+    # 这个函数块负责处理配置UserData文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def configured_userdata_folder(self, game: str) -> str:
         owner = self.owner_window
         cfg = getattr(owner, "koi_paths", {}) if owner is not None else {}
@@ -56,6 +62,7 @@ class ResourceBrowserActionHost:
                     return str(candidate)
         return ""
 
+    # 这个函数块负责请求UserData扫描动作，把 UI 入口转换为宿主或后台调用。
     def request_userdata_scan(self, game: str) -> bool:
         owner = self.owner_window
         callback = getattr(owner, "koi_manage_choose_userdata_folder", None)
@@ -64,6 +71,7 @@ class ResourceBrowserActionHost:
         callback(str(game or "").strip().lower())
         return True
 
+    # 这个函数块负责处理最近路径文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def recent_folders(self, limit: int = 10) -> list[str]:
         owner = self.owner_window
         combo = getattr(owner, "koi_manage_folder_line", None)
@@ -93,6 +101,7 @@ class ResourceBrowserActionHost:
                 break
         return out
 
+    # 这个函数块负责忘记最近路径文件夹状态，把用户移除动作同步到缓存。
     def forget_recent_folder(self, folder: str) -> bool:
         owner = self.owner_window
         callback = getattr(owner, "koi_manage_forget_recent_folder", None)
@@ -101,10 +110,12 @@ class ResourceBrowserActionHost:
         callback(str(folder or ""))
         return True
 
+    # 这个函数块负责同步owner选择状态，保持浏览器视图和索引缓存一致。
     def sync_owner_selection(self, paths: list[str] | tuple[str, ...]) -> None:
         del paths
         return
 
+    # 这个函数块负责执行动作动作，集中处理选择来源和刷新收尾。
     def run_action(self, callback_name: str, paths: list[str] | tuple[str, ...], *args) -> bool:
         owner = self.owner_window
         if owner is None:
@@ -115,6 +126,7 @@ class ResourceBrowserActionHost:
         result = callback(owner, clean_paths, *args)
         return True if result is None else bool(result)
 
+    # 这个函数块负责处理callback用于name，服务浏览器网格、侧栏或详情的当前运行路径。
     def _callback_for_name(self, callback_name: str) -> Callable:
         name = str(callback_name or "").strip()
         if name == "import_selected_cards_to_game":

@@ -1,3 +1,4 @@
+# 卡片浏览器图像工具：读取尺寸、生成标题并处理路径键。
 from __future__ import annotations
 
 from datetime import datetime
@@ -14,10 +15,12 @@ MAX_PREVIEW_SOURCE_PIXELS = 80_000_000
 MAX_PREVIEW_FALLBACK_BYTES = 16 * 1024 * 1024
 
 
+# 这个函数块负责处理路径键，服务浏览器网格、侧栏或详情的当前运行路径。
 def _path_key(path: str | Path) -> str:
     return path_key(path)
 
 
+# 这个函数块负责处理文件尺寸，服务浏览器网格、侧栏或详情的当前运行路径。
 def _file_size(path: str | Path) -> int:
     try:
         return int(Path(path).stat().st_size)
@@ -25,12 +28,14 @@ def _file_size(path: str | Path) -> int:
         return 0
 
 
+# 这个函数块负责处理safe图片尺寸，服务浏览器网格、侧栏或详情的当前运行路径。
 def _safe_image_size(size: QSize) -> bool:
     if not size.isValid() or size.width() <= 0 or size.height() <= 0:
         return True
     return int(size.width()) * int(size.height()) <= MAX_PREVIEW_SOURCE_PIXELS
 
 
+# 这个函数块负责读取small图片数据，隐藏底层格式差异。
 def _read_small_image(path: str | Path) -> QImage:
     if _file_size(path) > MAX_PREVIEW_FALLBACK_BYTES:
         return QImage()
@@ -40,6 +45,7 @@ def _read_small_image(path: str | Path) -> QImage:
         return QImage()
 
 
+# 这个函数块负责处理条目标题，服务浏览器网格、侧栏或详情的当前运行路径。
 def _entry_title(item) -> str:
     path = str(getattr(item, "path", "") or "")
     if path:
@@ -48,6 +54,7 @@ def _entry_title(item) -> str:
     return value or "-"
 
 
+# 这个函数块负责处理count角色Mod，服务浏览器网格、侧栏或详情的当前运行路径。
 def _count_role_mods(card_path: str | Path) -> int:
     path = Path(card_path)
     if not path.is_file():
@@ -62,6 +69,7 @@ def _count_role_mods(card_path: str | Path) -> int:
     return len(seen)
 
 
+# 这个函数块负责处理count角色coordinates，服务浏览器网格、侧栏或详情的当前运行路径。
 def _count_role_coordinates(card_path: str | Path) -> int:
     path = Path(card_path)
     if not path.is_file():
@@ -72,6 +80,7 @@ def _count_role_coordinates(card_path: str | Path) -> int:
     return sum(1 for p in coord_dir.glob("*.png") if p.is_file())
 
 
+# 这个函数块负责加载previewPixmap数据，优先复用缓存并隔离读取细节。
 def _load_preview_pixmap(path: str | Path, target: QSize, background_color: str | QColor | None = None) -> QPixmap:
     pix = QPixmap()
     try:
@@ -110,6 +119,7 @@ def _load_preview_pixmap(path: str | Path, target: QSize, background_color: str 
     return _fit_resource_pixmap(pix, target, background_color)
 
 
+# 这个函数块负责处理条目图片尺寸，服务浏览器网格、侧栏或详情的当前运行路径。
 def _entry_image_size(entry: ResourceBrowserEntry) -> QSize:
     if entry.image_width > 0 and entry.image_height > 0:
         return QSize(entry.image_width, entry.image_height)
@@ -133,6 +143,7 @@ def _entry_image_size(entry: ResourceBrowserEntry) -> QSize:
     return QSize(252, 352)
 
 
+# 这个函数块负责处理资源缩略图尺寸，服务浏览器网格、侧栏或详情的当前运行路径。
 def _resource_thumb_size(entry: ResourceBrowserEntry, base_width: int) -> QSize:
     size = _entry_image_size(entry)
     width = max(1, size.width())
@@ -143,6 +154,7 @@ def _resource_thumb_size(entry: ResourceBrowserEntry, base_width: int) -> QSize:
     max_width = max(min_side, int(base_width * 2.45))
     max_height = max(min_side, int(base_width * 1.45))
 
+    # 这个函数块负责处理clamp，服务浏览器网格、侧栏或详情的当前运行路径。
     def clamp(value: int, minimum: int, maximum: int) -> int:
         return max(minimum, min(maximum, int(value)))
 
@@ -155,6 +167,7 @@ def _resource_thumb_size(entry: ResourceBrowserEntry, base_width: int) -> QSize:
     return QSize(thumb_width, thumb_height)
 
 
+# 这个函数块负责处理fit资源Pixmap，服务浏览器网格、侧栏或详情的当前运行路径。
 def _fit_resource_pixmap(pix: QPixmap, target: QSize, background_color: str | QColor | None = None) -> QPixmap:
     if pix.isNull() or not target.isValid() or target.width() <= 0 or target.height() <= 0:
         return pix
@@ -180,6 +193,7 @@ def _fit_resource_pixmap(pix: QPixmap, target: QSize, background_color: str | QC
     return out
 
 
+# 这个函数块负责处理图片尺寸文本，服务浏览器网格、侧栏或详情的当前运行路径。
 def _image_size_text(path: str | Path) -> str:
     try:
         size = QImageReader(str(path)).size()
@@ -190,6 +204,7 @@ def _image_size_text(path: str | Path) -> str:
     return ""
 
 
+# 这个函数块负责处理formatbytes，服务浏览器网格、侧栏或详情的当前运行路径。
 def _format_bytes(size: int) -> str:
     value = float(max(0, size))
     for unit in ["B", "KB", "MB", "GB", "TB"]:
@@ -199,6 +214,7 @@ def _format_bytes(size: int) -> str:
     return f"{value:.2f} TB"
 
 
+# 这个函数块负责处理formatmtime，服务浏览器网格、侧栏或详情的当前运行路径。
 def _format_mtime(path: Path) -> str:
     try:
         return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y/%m/%d %H:%M")
@@ -206,6 +222,7 @@ def _format_mtime(path: Path) -> str:
         return "-"
 
 
+# 这个函数块负责处理formatctime，服务浏览器网格、侧栏或详情的当前运行路径。
 def _format_ctime(path: Path) -> str:
     try:
         return datetime.fromtimestamp(path.stat().st_ctime).strftime("%Y/%m/%d %H:%M")
@@ -213,15 +230,18 @@ def _format_ctime(path: Path) -> str:
         return "-"
 
 
+# 这个函数块负责处理颜色到hex，服务浏览器网格、侧栏或详情的当前运行路径。
 def _color_to_hex(color: QColor) -> str:
     return f"#{color.red():02X}{color.green():02X}{color.blue():02X}"
 
 
+# 这个函数块负责处理hex到颜色，服务浏览器网格、侧栏或详情的当前运行路径。
 def _hex_to_color(value: str) -> QColor:
     color = QColor(str(value or ""))
     return color if color.isValid() else QColor()
 
 
+# 这个函数块负责处理详情infohtml，服务浏览器网格、侧栏或详情的当前运行路径。
 def _detail_info_html(
     rows: list[tuple[str, str]],
     *,
@@ -245,6 +265,7 @@ def _detail_info_html(
     )
 
 
+# 这个函数块负责处理资源type文本，服务浏览器网格、侧栏或详情的当前运行路径。
 def _resource_type_text(entry: ResourceBrowserEntry) -> str:
     file_type = str(entry.file_type or "")
     if file_type in {"character", "coordinate", "scene"}:
@@ -261,6 +282,7 @@ def _resource_type_text(entry: ResourceBrowserEntry) -> str:
     return "\u666e\u901a\u56fe\u50cf"
 
 
+# 这个函数块负责处理extract图片调色板，服务浏览器网格、侧栏或详情的当前运行路径。
 def _extract_image_palette(path: str | Path, limit: int = 9) -> list[QColor]:
     try:
         reader = QImageReader(str(path))

@@ -1,3 +1,4 @@
+# 卡片浏览器 v2 共享 helper：提供选择、路径、标签和旧管理页兼容查询。
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,6 +18,7 @@ _TYPE_LABELS = {
 }
 
 
+# 这个函数块负责处理safe解析，供卡片浏览器 v2 调用链复用。
 def _safe_resolve(path: Path) -> Path:
     try:
         return path.resolve(strict=False)
@@ -24,6 +26,7 @@ def _safe_resolve(path: Path) -> Path:
         return path
 
 
+# 这个函数块负责处理路径contains，供卡片浏览器 v2 调用链复用。
 def _path_contains(parent: Path, child: Path) -> bool:
     try:
         parent_resolved = _safe_resolve(parent)
@@ -35,6 +38,7 @@ def _path_contains(parent: Path, child: Path) -> bool:
         return bool(parent_text) and (child_text == parent_text or child_text.startswith(parent_text + "/"))
 
 
+# 这个函数块负责处理游戏来源卡片marker，供卡片浏览器 v2 调用链复用。
 def _game_from_card_marker(path: str | Path) -> str:
     try:
         info = detect_card(
@@ -52,6 +56,7 @@ def _game_from_card_marker(path: str | Path) -> str:
     return ""
 
 
+# 这个函数块负责处理管理页文件夹文本，供卡片浏览器 v2 调用链复用。
 def _manage_folder_text(self) -> str:
     widget = getattr(self, "koi_manage_folder_line", None)
     if isinstance(widget, QComboBox):
@@ -64,6 +69,7 @@ def _manage_folder_text(self) -> str:
     return ""
 
 
+# 这个函数块负责设置管理页文件夹文本状态，确保相关控件和缓存同步变化。
 def _set_manage_folder_text(self, folder: str) -> None:
     text = str(folder or "")
     widget = getattr(self, "koi_manage_folder_line", None)
@@ -83,6 +89,7 @@ def _set_manage_folder_text(self, folder: str) -> None:
             pass
 
 
+# 这个函数块负责处理配置路径用于游戏，供卡片浏览器 v2 调用链复用。
 def _configured_paths_for_game(self, game: str) -> list[Path]:
     cfg = getattr(self, "koi_paths", {}) or {}
     keys = (
@@ -107,6 +114,7 @@ def _configured_paths_for_game(self, game: str) -> list[Path]:
     return paths
 
 
+# 这个函数块负责判断配置游戏文件夹条件，给调用方提供布尔决策。
 def _is_configured_game_folder(self, raw_path: str | Path) -> bool:
     if not raw_path:
         return False
@@ -127,6 +135,7 @@ def _is_configured_game_folder(self, raw_path: str | Path) -> bool:
     return False
 
 
+# 这个函数块负责更新管理页organize按钮状态状态，避免调用方直接改多个控件。
 def update_manage_organize_button_state(self) -> None:
     button = getattr(self, "koi_manage_organize_folder_button", None)
     folder = _manage_folder_text(self)
@@ -152,6 +161,7 @@ def update_manage_organize_button_state(self) -> None:
             import_button.setToolTip("将表格中选中的卡片导入到对应游戏目录")
 
 
+# 这个函数块负责处理游戏来源配置路径，供卡片浏览器 v2 调用链复用。
 def _game_from_configured_path(self, raw_path: str | Path) -> str:
     if not raw_path:
         return ""
@@ -163,6 +173,7 @@ def _game_from_configured_path(self, raw_path: str | Path) -> str:
     return ""
 
 
+# 这个函数块负责处理游戏来源文件夹卡片，供卡片浏览器 v2 调用链复用。
 def _game_from_folder_cards(folder: str | Path, recursive: bool) -> str:
     """Best-effort folder game guess without sorting the whole tree.
 
@@ -195,10 +206,12 @@ def _game_from_folder_cards(folder: str | Path, recursive: bool) -> str:
     return ""
 
 
+# 这个函数块负责设置auto游戏标签文本状态，确保相关控件和缓存同步变化。
 def _set_auto_game_label(self, game: str, source: str = "") -> None:
     """Keep game auto-detection as internal state only; do not show it in the UI."""
     return
 
+# 这个函数块负责处理已选游戏，供卡片浏览器 v2 调用链复用。
 def _selected_game(self, path: str = "", folder: str = "") -> str:
     game = ""
     source = ""
@@ -224,11 +237,13 @@ def _selected_game(self, path: str = "", folder: str = "") -> str:
     return game
 
 
+# 这个函数块负责处理路径用于游戏，供卡片浏览器 v2 调用链复用。
 def _paths_for_game(self, game: str) -> tuple[str, str]:
     cfg = getattr(self, "koi_paths", {}) or {}
     return str(cfg.get(f"{game}_mods", "") or ""), str(cfg.get("mod_repository", "") or "")
 
 
+# 这个函数块负责处理游戏卡片根目录，供卡片浏览器 v2 调用链复用。
 def _game_card_root(self, game: str) -> str:
     cfg = getattr(self, "koi_paths", {}) or {}
     female = cfg.get(f"{game}_female", "") or ""
@@ -243,10 +258,12 @@ def _game_card_root(self, game: str) -> str:
     return ""
 
 
+# 这个函数块负责处理路径match键，供卡片浏览器 v2 调用链复用。
 def _path_match_key(path: str | Path) -> str:
     return str(path or "").replace("\\", "/").rstrip("/").lower()
 
 
+# 这个函数块负责处理type标签文本用于条目，供卡片浏览器 v2 调用链复用。
 def _type_label_for_item(item) -> str:
     file_type = str(getattr(item, "file_type", "") or "")
     base = _TYPE_LABELS.get(file_type, file_type or "未知")
@@ -263,6 +280,7 @@ def _type_label_for_item(item) -> str:
     return base
 
 
+# 这个函数块负责去重路径集合，保留用户原始顺序并避免重复操作。
 def _dedupe_paths(paths: list[str] | tuple[str, ...]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -275,6 +293,7 @@ def _dedupe_paths(paths: list[str] | tuple[str, ...]) -> list[str]:
     return out
 
 
+# 这个函数块负责处理已选卡片路径，供卡片浏览器 v2 调用链复用。
 def selected_card_paths(owner) -> list[str]:
     browser = getattr(owner, "koi_manage_embedded_resource_browser", None)
     if browser is None:
@@ -290,11 +309,13 @@ def selected_card_paths(owner) -> list[str]:
     return []
 
 
+# 这个函数块负责处理已选卡片路径，供卡片浏览器 v2 调用链复用。
 def selected_card_path(owner) -> str:
     paths = selected_card_paths(owner)
     return paths[-1] if paths else ""
 
 
+# 这个函数块负责处理batch条目来源dict，供卡片浏览器 v2 调用链复用。
 def batch_item_from_dict(raw: dict | None):
     if not isinstance(raw, dict):
         return None
@@ -315,6 +336,7 @@ def batch_item_from_dict(raw: dict | None):
         return None
 
 
+# 这个函数块负责处理find条目按路径，供卡片浏览器 v2 调用链复用。
 def find_item_by_path(owner, path: str | Path):
     target = _path_match_key(path)
     if not target:
@@ -340,11 +362,13 @@ def find_item_by_path(owner, path: str | Path):
                 pass
 
 
+# 这个函数块负责处理已选条目，供卡片浏览器 v2 调用链复用。
 def selected_item(owner):
     path = selected_card_path(owner)
     return find_item_by_path(owner, path) if path else None
 
 
+# 这个函数块负责同步条目到索引状态，保持浏览器视图和索引缓存一致。
 def sync_item_to_index(owner, item, *, previous_path: str | Path | None = None) -> None:
     if item is None or not getattr(item, "path", ""):
         return
@@ -392,6 +416,7 @@ def sync_item_to_index(owner, item, *, previous_path: str | Path | None = None) 
                 pass
 
 
+# 这个函数块负责更新路径依赖counts状态，避免调用方直接改多个控件。
 def update_path_dependency_counts(owner, path: str | Path, report) -> None:
     item = find_item_by_path(owner, path)
     if item is None or report is None:
@@ -408,6 +433,7 @@ def update_path_dependency_counts(owner, path: str | Path, report) -> None:
         return
 
 
+# 这个函数块负责处理已选卡片元数据，供卡片浏览器 v2 调用链复用。
 def selected_card_metadata(owner, paths: list[str]) -> dict[str, dict[str, object]]:
     metadata: dict[str, dict[str, object]] = {}
     for path in paths:

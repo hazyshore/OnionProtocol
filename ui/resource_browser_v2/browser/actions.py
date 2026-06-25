@@ -1,3 +1,4 @@
+# 卡片浏览器动作 mixin：维护选择文件后的右键菜单和用户命令入口。
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,14 +11,17 @@ from ui.resource_browser_v2.browser.loading import _REPORT_ENTRIES_CACHE
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
+# 这个类块封装资源浏览器动作Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserActionsMixin:
 
+    # 这个函数块负责处理已选动作条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _selected_action_entries(self) -> list[ResourceBrowserEntry]:
         entries = self._selected_entries()
         if not entries and self.selected_entry is not None:
             entries = [self.selected_entry]
         return entries
 
+    # 这个函数块负责处理已选动作路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _selected_action_paths(self) -> list[str]:
         paths: list[str] = []
         seen: set[str] = set()
@@ -29,6 +33,7 @@ class ResourceBrowserActionsMixin:
                 paths.append(path)
         return paths
 
+    # 这个函数块负责处理已选索引路径元数据，服务浏览器网格、侧栏或详情的当前运行路径。
     def _selected_index_path_metadata(self) -> tuple[list[str], dict[str, dict[str, object]]]:
         window = getattr(self, "_resource_index_window", None)
         if not getattr(self, "_index_mode", False) or not isinstance(window, ResourceIndexWindow):
@@ -65,6 +70,7 @@ class ResourceBrowserActionsMixin:
             metadata_by_path[Path(path_text).name] = metadata
         return paths, metadata_by_path
 
+    # 这个函数块负责处理已选动作路径元数据，服务浏览器网格、侧栏或详情的当前运行路径。
     def _selected_action_path_metadata(self) -> tuple[list[str], dict[str, dict[str, object]], bool]:
         if getattr(self, "_index_mode", False):
             paths, metadata = self._selected_index_path_metadata()
@@ -86,6 +92,7 @@ class ResourceBrowserActionsMixin:
             card_metadata[Path(path).name] = metadata
         return paths, card_metadata, False
 
+    # 这个函数块负责更新动作工具栏状态状态，避免调用方直接改多个控件。
     def _update_action_toolbar_state(self) -> None:
         if getattr(self, "_index_mode", False):
             count = len(getattr(self, "selected_entry_keys", set()) or set())
@@ -172,6 +179,7 @@ class ResourceBrowserActionsMixin:
                 ],
             )
 
+    # 这个函数块负责处理arrange详情动作按钮，服务浏览器网格、侧栏或详情的当前运行路径。
     def _arrange_detail_action_buttons(self, layout, buttons: list[object]) -> None:
         for button in buttons:
             if button is None:
@@ -182,6 +190,7 @@ class ResourceBrowserActionsMixin:
                 layout.addWidget(button)
         layout.invalidate()
 
+    # 这个函数块负责处理arrangesingle详情动作按钮，服务浏览器网格、侧栏或详情的当前运行路径。
     def _arrange_single_detail_action_buttons(self, grid, buttons: list[object]) -> None:
         visible_buttons = [
             button for button in buttons
@@ -200,6 +209,7 @@ class ResourceBrowserActionsMixin:
                 grid.addWidget(button, row, column)
         grid.invalidate()
 
+    # 这个函数块负责清理资源选择状态，避免旧数据影响下一次渲染。
     def _clear_resource_selection(self) -> None:
         self.selected_entry = None
         self.selected_entry_keys.clear()
@@ -208,6 +218,7 @@ class ResourceBrowserActionsMixin:
         self._update_visible_card_selection()
         self._show_empty_detail()
 
+    # 这个函数块负责执行owner卡片动作动作，集中处理选择来源和刷新收尾。
     def _run_owner_card_action(self, callback_name: str) -> None:
         paths = self._selected_action_paths()
         if not paths:
@@ -221,6 +232,7 @@ class ResourceBrowserActionsMixin:
         if should_refresh:
             self._refresh_after_owner_action(paths)
 
+    # 这个函数块负责执行ownersingle卡片动作动作，集中处理选择来源和刷新收尾。
     def _run_owner_single_card_action(self, callback_name: str, *args) -> None:
         paths = self._selected_action_paths()
         if len(paths) != 1:
@@ -232,6 +244,7 @@ class ResourceBrowserActionsMixin:
             QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", str(exc))
             return
 
+    # 这个函数块负责刷新afterowner动作视图或缓存，保持当前筛选和选择语义。
     def _refresh_after_owner_action(self, previous_paths: list[str]) -> None:
         owner = self.owner_window
         if getattr(self, "_index_mode", False):
@@ -263,9 +276,11 @@ class ResourceBrowserActionsMixin:
         self._apply_filters()
         self._store_persistent_browser_snapshot()
 
+    # 这个函数块负责执行导入已选到游戏动作，集中处理选择来源和刷新收尾。
     def _run_import_selected_to_game(self) -> None:
         self._run_owner_card_action("import_selected_cards_to_game")
 
+    # 这个函数块负责执行send已选到Mod检查队列动作，集中处理选择来源和刷新收尾。
     def _run_send_selected_to_mod_check_queue(self) -> None:
         paths, card_metadata, trusted_existing = self._selected_action_path_metadata()
         if not paths:
@@ -301,8 +316,10 @@ class ResourceBrowserActionsMixin:
             message += "\n\n" + "\n".join(rejected[:12])
         QMessageBox.information(self, "\u672a\u53d1\u9001", message)
 
+    # 这个函数块负责执行send已选到分享center动作，集中处理选择来源和刷新收尾。
     def _run_send_selected_to_share_center(self) -> None:
         self._run_owner_card_action("send_selected_cards_to_share_center")
 
+    # 这个函数块负责执行send已选到编辑器队列动作，集中处理选择来源和刷新收尾。
     def _run_send_selected_to_editor_queue(self) -> None:
         self._run_owner_card_action("send_selected_cards_to_editor_queue")

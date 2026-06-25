@@ -1,3 +1,4 @@
+# 卡片浏览器排序：维护按名称、时间、类型等排序规则。
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,11 +18,14 @@ _SORT_LABELS = {
 }
 
 
+# 这个类块封装资源排序按钮，集中维护浏览器 UI 核心的状态和回调。
 class ResourceSortButton(QPushButton):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setText("")
 
+    # 这个函数块负责处理绘制事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         key = str(self.property("sort_key") or "name")
@@ -43,6 +47,7 @@ class ResourceSortButton(QPushButton):
             self._paint_name_icon(painter, rect, descending, color)
         painter.end()
 
+    # 这个函数块负责绘制arrow内容，保持绘制路径独立于数据查询。
     def _paint_arrow(self, painter: QPainter, x: float, top: float, bottom: float, descending: bool) -> None:
         if descending:
             painter.drawLine(int(x), int(top), int(x), int(bottom))
@@ -53,6 +58,7 @@ class ResourceSortButton(QPushButton):
             painter.drawLine(int(x), int(top), int(x - 3), int(top + 3))
             painter.drawLine(int(x), int(top), int(x + 3), int(top + 3))
 
+    # 这个函数块负责绘制nameicon内容，保持绘制路径独立于数据查询。
     def _paint_name_icon(self, painter: QPainter, rect, descending: bool, color: QColor) -> None:
         top_text, bottom_text = ("Z", "A") if descending else ("A", "Z")
         font = QFont(self.font())
@@ -66,6 +72,7 @@ class ResourceSortButton(QPushButton):
         painter.setPen(QPen(color, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         self._paint_arrow(painter, rect.right() - 3, rect.top() + 1, rect.bottom() - 1, not descending)
 
+    # 这个函数块负责绘制timeicon内容，保持绘制路径独立于数据查询。
     def _paint_time_icon(self, painter: QPainter, rect, descending: bool, color: QColor) -> None:
         clock = QRectF(rect.left(), rect.top() + 1, 13, 13)
         painter.setPen(QPen(color, 1.45, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
@@ -75,6 +82,7 @@ class ResourceSortButton(QPushButton):
         painter.drawLine(center, QPointF(center.x() + 3, center.y() + 1.5))
         self._paint_arrow(painter, rect.right() - 3, rect.top() + 1, rect.bottom() - 1, descending)
 
+    # 这个函数块负责绘制尺寸icon内容，保持绘制路径独立于数据查询。
     def _paint_size_icon(self, painter: QPainter, rect, descending: bool, color: QColor) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
@@ -89,7 +97,9 @@ class ResourceSortButton(QPushButton):
         self._paint_arrow(painter, rect.right() - 3, rect.top() + 1, rect.bottom() - 1, descending)
 
 
+# 这个类块封装资源浏览器排序Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserSortMixin:
+    # 这个函数块负责创建排序按钮对象，集中处理默认值和兼容参数。
     def _make_sort_button(self) -> QPushButton:
         button = ResourceSortButton()
         button.setObjectName("ResourceBrowserSortButton")
@@ -100,6 +110,7 @@ class ResourceBrowserSortMixin:
         self._update_sort_button()
         return button
 
+    # 这个函数块负责处理show排序菜单，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_sort_menu(self) -> None:
         button = getattr(self, "resource_btn_sort", None)
         menu = QMenu(self)
@@ -117,6 +128,7 @@ class ResourceBrowserSortMixin:
         else:
             menu.exec()
 
+    # 这个函数块负责设置排序mode状态，确保相关控件和缓存同步变化。
     def _set_sort_mode(self, mode: str) -> None:
         mode = str(mode or "name").strip().lower()
         if mode not in _SORT_LABELS:
@@ -130,11 +142,13 @@ class ResourceBrowserSortMixin:
         self._update_sort_button()
         self._apply_filters()
 
+    # 这个函数块负责处理toggle排序direction，服务浏览器网格、侧栏或详情的当前运行路径。
     def _toggle_sort_direction(self) -> None:
         self._sort_descending = not bool(getattr(self, "_sort_descending", False))
         self._update_sort_button()
         self._apply_filters()
 
+    # 这个函数块负责更新排序按钮状态，避免调用方直接改多个控件。
     def _update_sort_button(self) -> None:
         button = getattr(self, "resource_btn_sort", None)
         if button is None:
@@ -147,9 +161,11 @@ class ResourceBrowserSortMixin:
         button.setToolTip(f"排序：{label}（{self._sort_direction_text(key)}）")
         button.update()
 
+    # 这个函数块负责处理默认排序descending用于，服务浏览器网格、侧栏或详情的当前运行路径。
     def _default_sort_descending_for(self, key: str) -> bool:
         return str(key or "").strip().lower() in {"time", "size"}
 
+    # 这个函数块负责处理排序direction文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def _sort_direction_text(self, key: str = "", descending: bool | None = None) -> str:
         key = str(key or getattr(self, "_sort_key", "name") or "name")
         if descending is None:
@@ -165,6 +181,7 @@ class ResourceBrowserSortMixin:
             return "大到小" if descending else "小到大"
         return "Z 到 A" if descending else "A 到 Z"
 
+    # 这个函数块负责处理条目排序value，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_sort_value(self, entry: ResourceBrowserEntry):
         key = str(getattr(self, "_sort_key", "name") or "name")
         path = Path(str(getattr(entry, "path", "") or ""))
@@ -183,6 +200,7 @@ class ResourceBrowserSortMixin:
                 return 0
         return path.name.casefold()
 
+    # 这个函数块负责处理排序条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _sort_entries(self, entries: list[ResourceBrowserEntry]) -> list[ResourceBrowserEntry]:
         key = str(getattr(self, "_sort_key", "name") or "name")
         descending = bool(getattr(self, "_sort_descending", False))

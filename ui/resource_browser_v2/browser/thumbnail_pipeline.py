@@ -1,3 +1,4 @@
+# 卡片浏览器缩略图流水线：调度缩略图请求、缓存命中和逐步回填。
 from __future__ import annotations
 
 from collections import deque
@@ -10,6 +11,7 @@ from PySide6.QtGui import QPixmap
 TCard = TypeVar("TCard")
 
 
+# 这个函数块负责处理缓存缩略图Pixmap，服务浏览器网格、侧栏或详情的当前运行路径。
 def cached_thumb_pixmap(cache: dict[str, QPixmap], key: str) -> QPixmap | None:
     pix = cache.get(str(key or ""))
     if isinstance(pix, QPixmap) and pix.isNull():
@@ -18,6 +20,7 @@ def cached_thumb_pixmap(cache: dict[str, QPixmap], key: str) -> QPixmap | None:
     return pix if isinstance(pix, QPixmap) else None
 
 
+# 这个函数块负责记住缩略图Pixmap状态，供后续恢复和最近路径使用。
 def remember_thumb_pixmap(cache: dict[str, QPixmap], key: str, pix: QPixmap, *, limit: int = 700, prune_count: int = 100) -> None:
     if not key or pix.isNull():
         return
@@ -27,6 +30,7 @@ def remember_thumb_pixmap(cache: dict[str, QPixmap], key: str, pix: QPixmap, *, 
             cache.pop(old_key, None)
 
 
+# 这个函数块负责处理rebuild缩略图队列，服务浏览器网格、侧栏或详情的当前运行路径。
 def rebuild_thumbnail_queue(
     existing_queue: Iterable[TCard],
     cards: Iterable[TCard],

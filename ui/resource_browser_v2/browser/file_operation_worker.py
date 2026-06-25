@@ -1,3 +1,4 @@
+# 卡片浏览器文件操作 worker：在线程中执行复制、移动和批量变更。
 from __future__ import annotations
 
 import os
@@ -21,6 +22,7 @@ CONFLICT_SKIP = "skip"
 CONFLICT_OVERWRITE = "overwrite"
 
 
+# 这个函数块负责处理toplevelconflicts，服务浏览器网格、侧栏或详情的当前运行路径。
 def top_level_conflicts(sources: list[str | Path], target_folder: str | Path) -> list[Path]:
     target_root = Path(target_folder)
     conflicts: list[Path] = []
@@ -39,6 +41,7 @@ def top_level_conflicts(sources: list[str | Path], target_folder: str | Path) ->
     return conflicts
 
 
+# 这个函数块负责处理toplevelconflictpairs，服务浏览器网格、侧栏或详情的当前运行路径。
 def top_level_conflict_pairs(sources: list[str | Path], target_folder: str | Path) -> list[tuple[Path, Path]]:
     target_root = Path(target_folder)
     conflicts: list[tuple[Path, Path]] = []
@@ -57,6 +60,7 @@ def top_level_conflict_pairs(sources: list[str | Path], target_folder: str | Pat
     return conflicts
 
 
+# 这个类块封装文件操作Task，集中维护浏览器 UI 核心的状态和回调。
 @dataclass
 class FileOperationTask:
     source: Path
@@ -66,11 +70,13 @@ class FileOperationTask:
     conflict_policy: str
 
 
+# 这个类块封装文件操作worker，集中维护浏览器 UI 核心的状态和回调。
 class FileOperationWorker(QObject):
     ready = Signal(int)
     progress = Signal(int, int, str)
     finished = Signal(object)
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         *,
@@ -94,10 +100,12 @@ class FileOperationWorker(QObject):
         self.sync_config = sync_config
         self._canceled = False
 
+    # 这个函数块负责处理cancel，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot()
     def cancel(self) -> None:
         self._canceled = True
 
+    # 这个函数块负责处理run，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot()
     def run(self) -> None:
         result = {
@@ -162,6 +170,7 @@ class FileOperationWorker(QObject):
         result["errors"].extend(result["storage"].errors)
         self.finished.emit(result)
 
+    # 这个函数块负责构建tasks数据或控件，供后续渲染和操作复用。 这里不能直接修改 Qt UI。
     def _build_tasks(self, result: dict) -> list[FileOperationTask]:
         if not self.target_folder.is_dir():
             raise ValueError(f"Target folder does not exist: {self.target_folder}")
@@ -224,6 +233,7 @@ class FileOperationWorker(QObject):
             )
         return tasks
 
+    # 这个函数块负责处理countunits，服务浏览器网格、侧栏或详情的当前运行路径。
     def _count_units(self, source: Path) -> int:
         if source.is_file():
             return 1
@@ -237,6 +247,7 @@ class FileOperationWorker(QObject):
             return 1
         return max(1, count)
 
+    # 这个函数块负责处理prepareoverwrite目标，服务浏览器网格、侧栏或详情的当前运行路径。
     def _prepare_overwrite_target(self, target: Path, conflict_policy: str) -> None:
         if conflict_policy != CONFLICT_OVERWRITE or not target.exists():
             return
@@ -245,6 +256,7 @@ class FileOperationWorker(QObject):
         else:
             target.unlink()
 
+    # 这个函数块负责执行文件task动作，集中处理选择来源和刷新收尾。 这里不能直接修改 Qt UI。
     def _run_file_task(self, task: FileOperationTask, done: int, total: int) -> int:
         self._prepare_overwrite_target(task.target, task.conflict_policy)
         task.target.parent.mkdir(parents=True, exist_ok=True)
@@ -256,6 +268,7 @@ class FileOperationWorker(QObject):
         self.progress.emit(done, total, task.target.name)
         return done
 
+    # 这个函数块负责执行目录task动作，集中处理选择来源和刷新收尾。 这里不能直接修改 Qt UI。
     def _run_dir_task(self, task: FileOperationTask, done: int, total: int) -> int:
         self._prepare_overwrite_target(task.target, task.conflict_policy)
         if self.mode == "move":

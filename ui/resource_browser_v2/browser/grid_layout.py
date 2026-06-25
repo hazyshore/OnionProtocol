@@ -1,3 +1,4 @@
+# 卡片浏览器网格布局算法：计算卡片位置、可见范围和锚点。
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ DEFAULT_SCENE_ASPECT = 16 / 9
 DEFAULT_PORTRAIT_ASPECT = 1 / 1.42
 
 
+# 这个类块封装卡片布局条目，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class CardLayoutItem:
     index: int
@@ -20,6 +22,7 @@ class CardLayoutItem:
     ref: Any = None
 
 
+# 这个类块封装卡片Cell计划，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class CardCellPlan:
     index: int
@@ -29,12 +32,14 @@ class CardCellPlan:
     ref: Any = None
 
 
+# 这个类块封装卡片行计划，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class CardRowPlan:
     cells: tuple[CardCellPlan, ...]
     spacing: int
 
 
+# 这个函数块负责处理aspect来源dims，服务浏览器网格、侧栏或详情的当前运行路径。
 def aspect_from_dims(width: int, height: int, file_type: str = "") -> float:
     width = int(width or 0)
     height = int(height or 0)
@@ -45,6 +50,7 @@ def aspect_from_dims(width: int, height: int, file_type: str = "") -> float:
     return DEFAULT_PORTRAIT_ASPECT
 
 
+# 这个函数块负责处理缩略图宽度用于aspect，服务浏览器网格、侧栏或详情的当前运行路径。
 def thumb_width_for_aspect(
     aspect: float,
     target_height: int,
@@ -57,11 +63,14 @@ def thumb_width_for_aspect(
     return max(48, min(max_item_width, int(round(target_height * float(aspect or 1.0)))))
 
 
+# 这个函数块负责处理缩略图宽度用于高度，服务浏览器网格、侧栏或详情的当前运行路径。
 def thumb_width_for_height(aspect: float, height: int) -> int:
     return max(48, min(680, int(round(max(1, int(height)) * float(aspect or 1.0)))))
 
 
+# 这个类块封装卡片网格布局Engine，集中维护浏览器 UI 核心的状态和回调。
 class CardGridLayoutEngine:
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         *,
@@ -75,6 +84,7 @@ class CardGridLayoutEngine:
         self.spacing = max(0, int(spacing))
         self.chrome_width = max(0, int(chrome_width))
 
+    # 这个函数块负责构建justified行数据或控件，供后续渲染和操作复用。
     def build_justified_rows(self, items: Iterable[CardLayoutItem]) -> list[CardRowPlan]:
         prepared = [
             (
@@ -132,6 +142,7 @@ class CardGridLayoutEngine:
         return rows
 
 
+# 这个函数块负责处理行计划到legacy索引，服务浏览器网格、侧栏或详情的当前运行路径。
 def row_plans_to_legacy_index(rows: Iterable[CardRowPlan]) -> list[tuple[list[tuple[int, QSize, str, str]], int]]:
     return [
         (
@@ -142,6 +153,7 @@ def row_plans_to_legacy_index(rows: Iterable[CardRowPlan]) -> list[tuple[list[tu
     ]
 
 
+# 这个函数块负责构建uniform索引行数据或控件，供后续渲染和操作复用。
 def build_uniform_index_rows(
     *,
     total: int,
@@ -189,6 +201,7 @@ def build_uniform_index_rows(
     return rows
 
 
+# 这个函数块负责处理行计划到legacymemory，服务浏览器网格、侧栏或详情的当前运行路径。
 def row_plans_to_legacy_memory(rows: Iterable[CardRowPlan]) -> list[tuple[list[tuple[Any, QSize]], int]]:
     return [
         (

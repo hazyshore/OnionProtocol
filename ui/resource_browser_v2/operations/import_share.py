@@ -1,3 +1,4 @@
+# 卡片浏览器导入分享操作：处理导入游戏、分享中心和预览对话框。
 from __future__ import annotations
 
 import re
@@ -26,6 +27,7 @@ from ui.resource_browser_v2.file_ops import _copy_one_skip_existing
 from ui.resource_browser_v2.shared import _path_match_key, update_path_dependency_counts as update_row_dependency_counts_by_path
 
 
+# 这个函数块负责推断卡片性别结果，在索引信息不足时补齐动作所需字段。 这里的选择来源必须来自 v2 浏览器路径数据。
 def _infer_card_gender(self, path: str | Path, game: str = "", item=None) -> str:
     cfg = getattr(self, "koi_paths", {}) or {}
     game = str(game or getattr(item, "game", "") or "").lower()
@@ -55,6 +57,7 @@ def _infer_card_gender(self, path: str | Path, game: str = "", item=None) -> str
     return "female"
 
 
+# 这个函数块负责处理目标目录用于游戏导入，保持旧动作入口统一走 v2 operations。
 def _target_dir_for_game_import(self, path: str | Path):
     item, file_type, game, _name = _rename_card_metadata(self, path)
     game = (game or getattr(item, "game", "") or "").strip().lower()
@@ -82,6 +85,7 @@ def _target_dir_for_game_import(self, path: str | Path):
     return None, file_type, game, "\u53ea\u652f\u6301\u89d2\u8272\u5361\u3001\u670d\u88c5\u5361\u3001\u573a\u666f\u5361"
 
 
+# 这个函数块负责处理依赖检查用于导入，保持旧动作入口统一走 v2 operations。
 def _dependency_check_for_import(self, path: str | Path, game: str):
     mods, repo = _paths_for_game(self, game)
     try:
@@ -90,6 +94,7 @@ def _dependency_check_for_import(self, path: str | Path, game: str):
         return None, str(exc)
 
 
+# 这个函数块负责构建游戏导入计划数据或控件，供后续渲染和操作复用。 这里的选择来源必须来自 v2 浏览器路径数据。
 def _build_game_import_plan(self, paths: list[str]) -> tuple[list[tuple[Path, Path, str, str]], list[str], list[str], list[str]]:
     progress = QProgressDialog("\u6b63\u5728\u68c0\u67e5\u5bfc\u5165\u9879\u76ee...", "\u53d6\u6d88", 0, len(paths), self)
     progress.setWindowTitle("\u5bfc\u5165\u5230\u6e38\u620f")
@@ -135,6 +140,7 @@ def _build_game_import_plan(self, paths: list[str]) -> tuple[list[tuple[Path, Pa
     return plan, skipped_target, skipped_unsupported, skipped_error
 
 
+# 这个函数块负责处理shownoimportable卡片消息，保持旧动作入口统一走 v2 operations。
 def _show_no_importable_cards_message(
     self,
     *,
@@ -162,6 +168,7 @@ def _show_no_importable_cards_message(
     QMessageBox.information(self, "\u5bfc\u5165\u5230\u6e38\u620f", "\n".join(message))
 
 
+# 这个函数块负责处理确认and复制游戏导入计划，保持旧动作入口统一走 v2 operations。
 def _confirm_and_copy_game_import_plan(
     self,
     plan: list[tuple[Path, Path, str, str]],
@@ -253,6 +260,7 @@ def _confirm_and_copy_game_import_plan(
     return copied > 0
 
 
+# 这个函数块负责处理游戏导入Mod检查jobs，保持旧动作入口统一走 v2 operations。
 def _game_import_mod_check_jobs(self, plan: list[tuple[Path, Path, str, str]]) -> list[dict[str, str]]:
     cfg = getattr(self, "koi_paths", {}) or {}
     fallback_game = str(getattr(self, "koi_manage_current_game", "") or "kk").strip().lower() or "kk"
@@ -276,6 +284,7 @@ def _game_import_mod_check_jobs(self, plan: list[tuple[Path, Path, str, str]]) -
     return jobs
 
 
+# 这个函数块负责处理筛选游戏导入计划afterMod检查，保持旧动作入口统一走 v2 operations。
 def _filter_game_import_plan_after_mod_check(
     self,
     plan: list[tuple[Path, Path, str, str]],
@@ -304,7 +313,9 @@ def _filter_game_import_plan_after_mod_check(
     return out
 
 
+# 这个类块封装游戏导入Mod检查桥接，把旧管理页动作需要的状态和回调集中起来。
 class _GameImportModCheckBridge(QObject):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         page,
@@ -326,12 +337,14 @@ class _GameImportModCheckBridge(QObject):
         self.pending_result = None
         self.pending_error = ""
 
+    # 这个函数块负责处理进度事件或后台回调，把外部信号落到当前对象状态。 这里的选择来源必须来自 v2 浏览器路径数据。
     @Slot(int, int, str)
     def on_progress(self, current: int, total: int, message: str):
         self.progress.setRange(0, max(1, int(total or 1)))
         self.progress.setValue(max(0, int(current or 0)))
         self.progress.setLabelText(str(message or "\u6b63\u5728\u68c0\u67e5 Mod \u7f3a\u5931..."))
 
+    # 这个函数块负责处理完成事件或后台回调，把外部信号落到当前对象状态。 这里的选择来源必须来自 v2 浏览器路径数据。
     @Slot(object)
     def on_finished(self, payload):
         try:
@@ -340,6 +353,7 @@ class _GameImportModCheckBridge(QObject):
         finally:
             self.thread.quit()
 
+    # 这个函数块负责处理失败事件或后台回调，把外部信号落到当前对象状态。 这里的选择来源必须来自 v2 浏览器路径数据。
     @Slot(str)
     def on_failed(self, error: str):
         try:
@@ -348,6 +362,7 @@ class _GameImportModCheckBridge(QObject):
         finally:
             self.thread.quit()
 
+    # 这个函数块负责处理线程完成事件或后台回调，把外部信号落到当前对象状态。 这里的选择来源必须来自 v2 浏览器路径数据。
     @Slot()
     def on_thread_finished(self):
         page = self.page
@@ -385,6 +400,7 @@ class _GameImportModCheckBridge(QObject):
         self.deleteLater()
 
 
+# 这个函数块负责启动游戏导入Mod检查流程，准备线程、信号或临时状态。 这里的选择来源必须来自 v2 浏览器路径数据。
 def _start_game_import_mod_check(
     self,
     plan: list[tuple[Path, Path, str, str]],
@@ -436,6 +452,7 @@ def _start_game_import_mod_check(
     thread.start()
 
 
+# 这个函数块负责创建导入Mod检查对话框对象，集中处理默认值和兼容参数。 这里的选择来源必须来自 v2 浏览器路径数据。
 def _make_import_mod_check_dialog(self, plan_count: int) -> ThemedMessageBox:
     text = (
         "\u662f\u5426\u5728\u5bfc\u5165\u524d\u8fdb\u884c Mod \u7f3a\u5931\u68c0\u67e5\uff1f\n\n"
@@ -454,12 +471,14 @@ def _make_import_mod_check_dialog(self, plan_count: int) -> ThemedMessageBox:
     )
 
 
+# 这个函数块负责处理ask导入Mod检查，保持旧动作入口统一走 v2 operations。
 def _ask_import_mod_check(self, plan_count: int):
     box = _make_import_mod_check_dialog(self, plan_count)
     box.exec()
     return box.clicked_standard_button()
 
 
+# 这个函数块负责处理导入卡片路径到游戏，保持旧动作入口统一走 v2 operations。
 def import_card_paths_to_game(self, paths: list[str] | tuple[str, ...]) -> bool:
     folder = _manage_folder_text(self)
     if folder and _is_configured_game_folder(self, folder):
@@ -495,10 +514,12 @@ def import_card_paths_to_game(self, paths: list[str] | tuple[str, ...]) -> bool:
     )
 
 
+# 这个函数块负责处理导入已选卡片到游戏，保持旧动作入口统一走 v2 operations。
 def import_selected_cards_to_game(self):
     return import_card_paths_to_game(self, _manage_action_target_paths(self))
 
 
+# 这个函数块负责处理send卡片路径到分享center，保持旧动作入口统一走 v2 operations。
 def send_card_paths_to_share_center(self, paths: list[str] | tuple[str, ...]):
     paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
@@ -541,5 +562,6 @@ def send_card_paths_to_share_center(self, paths: list[str] | tuple[str, ...]):
     QMessageBox.information(self, "\u672a\u53d1\u9001", message)
 
 
+# 这个函数块负责处理send已选卡片到分享center，保持旧动作入口统一走 v2 operations。
 def send_selected_cards_to_share_center(self):
     send_card_paths_to_share_center(self, _manage_action_target_paths(self))

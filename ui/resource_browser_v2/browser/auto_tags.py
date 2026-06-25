@@ -1,3 +1,4 @@
+# 卡片浏览器自动标签：根据索引项生成类型、游戏和来源标签。
 from __future__ import annotations
 
 import re
@@ -13,6 +14,7 @@ _TYPE_TAGS = {
 }
 
 
+# 这个函数块负责处理cleanpersonality标签，服务浏览器网格、侧栏或详情的当前运行路径。
 def _clean_personality_tag(value: object) -> str:
     text = str(value or "").strip()
     if not text:
@@ -25,6 +27,7 @@ def _clean_personality_tag(value: object) -> str:
     return text
 
 
+# 这个函数块负责构建资源auto标签数据或控件，供后续渲染和操作复用。
 def build_resource_auto_tags(item: object, *, game: str = "", file_type: str = "") -> list[str]:
     tags: list[str] = []
 

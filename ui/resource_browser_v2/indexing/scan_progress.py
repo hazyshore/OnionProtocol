@@ -1,3 +1,4 @@
+# 卡片浏览器扫描进度：维护扫描进度条文本和取消状态。
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,6 +8,7 @@ from PySide6.QtWidgets import QMessageBox
 from ui.qt_lifecycle import qt_is_valid
 
 
+# 这个函数块负责处理当前管理页资源浏览器，保持旧扫描数据和 v2 索引服务一致。
 def _current_manage_resource_browser(page):
     browser = getattr(page, "koi_manage_embedded_resource_browser", None)
     try:
@@ -21,6 +23,7 @@ def _current_manage_resource_browser(page):
     return browser
 
 
+# 这个函数块负责设置管理页扫描进度状态，确保相关控件和缓存同步变化。 这里兼容旧卡片管理扫描入口。
 def _set_manage_scan_progress(page, current: int, total: int, path: str) -> None:
     total = max(int(total), 1)
     current = min(max(int(current), 0), total)
@@ -50,6 +53,7 @@ def _set_manage_scan_progress(page, current: int, total: int, path: str) -> None
             pass
 
 
+# 这个函数块负责处理hide管理页扫描进度，保持旧扫描数据和 v2 索引服务一致。
 def _hide_manage_scan_progress(page) -> None:
     clear_status = getattr(page, "clear_card_browser_title_status", None)
     if callable(clear_status):
@@ -62,6 +66,7 @@ def _hide_manage_scan_progress(page) -> None:
             pass
 
 
+# 这个函数块负责处理show管理页扫描消息，保持旧扫描数据和 v2 索引服务一致。
 def _show_manage_scan_message(parent, title: str, message: str, *, warning: bool = False) -> None:
     text = str(message or "").strip()
     placeholder = getattr(parent, "koi_manage_resource_browser_placeholder", None)

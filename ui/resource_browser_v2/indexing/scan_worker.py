@@ -1,3 +1,4 @@
+# 卡片浏览器扫描 worker：后台解析卡片、依赖和缩略图写入。
 from __future__ import annotations
 
 import os
@@ -32,6 +33,7 @@ ThumbnailStatusCallback = Callable[[str, str, int, int], None]
 ThumbnailWriteStatus = str
 
 
+# 这个函数块负责处理emit缩略图状态，保持旧扫描数据和 v2 索引服务一致。
 def _emit_thumbnail_status(
     callback: ThumbnailStatusCallback | None,
     text: str,
@@ -47,12 +49,14 @@ def _emit_thumbnail_status(
         pass
 
 
+# 这个函数块负责处理safe图片尺寸，保持旧扫描数据和 v2 索引服务一致。
 def _safe_image_size(size: QSize) -> bool:
     if not size.isValid() or size.width() <= 0 or size.height() <= 0:
         return True
     return int(size.width()) * int(size.height()) <= MAX_PREVIEW_SOURCE_PIXELS
 
 
+# 这个函数块负责读取small图片数据，隐藏底层格式差异。 这里兼容旧卡片管理扫描入口。
 def _read_small_image(path: str | Path) -> QImage:
     try:
         if int(Path(path).stat().st_size) > MAX_PREVIEW_FALLBACK_BYTES:
@@ -62,6 +66,7 @@ def _read_small_image(path: str | Path) -> QImage:
         return QImage()
 
 
+# 这个函数块负责保存图片atomic数据，统一落盘格式和异常边界。 这里兼容旧卡片管理扫描入口。
 def _save_image_atomic(image: QImage, thumb_path: str | Path) -> bool:
     target = Path(thumb_path)
     tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}")
@@ -81,6 +86,7 @@ def _save_image_atomic(image: QImage, thumb_path: str | Path) -> bool:
             pass
 
 
+# 这个函数块负责处理缩略图目标尺寸，保持旧扫描数据和 v2 索引服务一致。
 def _thumbnail_target_size(path: str | Path) -> tuple[QSize, tuple[int, int]]:
     reader = QImageReader(str(path))
     reader.setAutoTransform(True)
@@ -99,6 +105,7 @@ def _thumbnail_target_size(path: str | Path) -> tuple[QSize, tuple[int, int]]:
     return QSize(target_width, target_height), (width, height)
 
 
+# 这个函数块负责写入缩略图缓存数据，集中控制落盘时机。 这里兼容旧卡片管理扫描入口。
 def _write_thumbnail_cache(
     conn,
     path: str | Path,
@@ -180,6 +187,7 @@ def _write_thumbnail_cache(
         return "failed"
 
 
+# 这个函数块负责处理prewarm缩略图缓存background，保持旧扫描数据和 v2 索引服务一致。
 def _prewarm_thumbnail_cache_background(
     folder: str,
     index_count: int,
@@ -292,12 +300,14 @@ def _prewarm_thumbnail_cache_background(
                 _emit_thumbnail_status(status_callback, text, "normal", done, total)
 
 
+# 这个类块封装Batch扫描worker，承接旧卡片管理扫描与 v2 索引服务之间的状态。
 class _BatchScanWorker(QObject):
     progress = Signal(int, int, str)
     itemScanned = Signal(object, int, int)
     finished = Signal(object)
     failed = Signal(str)
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         folder: str,
@@ -337,13 +347,16 @@ class _BatchScanWorker(QObject):
         self._index_writer_ready = threading.Event()
         self._index_writer_error = ""
 
+    # 这个函数块负责处理cancel，保持旧扫描数据和 v2 索引服务一致。
     @Slot()
     def cancel(self):
         self._cancelled = True
 
+    # 这个函数块负责请求cancel动作，把 UI 入口转换为宿主或后台调用。 这里兼容旧卡片管理扫描入口。
     def request_cancel(self) -> None:
         self._cancelled = True
 
+    # 这个函数块负责处理条目should索引，保持旧扫描数据和 v2 索引服务一致。
     def _item_should_index(self, item: BatchKoiItem) -> bool:
         if not item_should_show_in_card_browser(item):
             return False
@@ -353,6 +366,7 @@ class _BatchScanWorker(QObject):
             return str(getattr(item, "file_type", "") or "") == self.card_type_filter
         return True
 
+    # 这个函数块负责写入索引batch数据，集中控制落盘时机。 这里兼容旧卡片管理扫描入口。
     def _write_index_batch(self, conn, batch: list[BatchKoiItem]) -> None:
         if not batch:
             return
@@ -364,6 +378,7 @@ class _BatchScanWorker(QObject):
             replace_root=False,
         )
 
+    # 这个函数块负责处理索引writerloop，保持旧扫描数据和 v2 索引服务一致。
     def _index_writer_loop(self) -> None:
         ctx = None
         buffer: list[BatchKoiItem] = []
@@ -396,6 +411,7 @@ class _BatchScanWorker(QObject):
                 except Exception:
                     pass
 
+    # 这个函数块负责启动索引writer流程，准备线程、信号或临时状态。 这里兼容旧卡片管理扫描入口。
     def _start_index_writer(self) -> None:
         self._index_count = 0
         self._index_writer_error = ""
@@ -411,6 +427,7 @@ class _BatchScanWorker(QObject):
         if self._index_writer_error:
             raise RuntimeError(self._index_writer_error)
 
+    # 这个函数块负责停止索引writer流程，确保后续刷新不会继续使用旧状态。 这里兼容旧卡片管理扫描入口。
     def _stop_index_writer(self) -> None:
         q = self._index_queue
         thread = self._index_writer_thread
@@ -432,12 +449,15 @@ class _BatchScanWorker(QObject):
         if self._index_writer_error:
             raise RuntimeError(self._index_writer_error)
 
+    # 这个函数块负责处理缩略图目标尺寸，保持旧扫描数据和 v2 索引服务一致。
     def _thumbnail_target_size(self, path: str | Path) -> tuple[QSize, tuple[int, int]]:
         return _thumbnail_target_size(path)
 
+    # 这个函数块负责写入缩略图缓存数据，集中控制落盘时机。 这里兼容旧卡片管理扫描入口。
     def _write_thumbnail_cache(self, conn, path: str | Path, thumbnail_dir: str | Path | None = None) -> ThumbnailWriteStatus:
         return _write_thumbnail_cache(conn, path, thumbnail_dir)
 
+    # 这个函数块负责处理prewarm缩略图缓存，保持旧扫描数据和 v2 索引服务一致。
     def _prewarm_thumbnail_cache(self) -> None:
         _prewarm_thumbnail_cache_background(
             self.folder,
@@ -448,6 +468,7 @@ class _BatchScanWorker(QObject):
             index_signature=self._index_signature,
         )
 
+    # 这个函数块负责启动缩略图prewarmbackground流程，准备线程、信号或临时状态。 这里兼容旧卡片管理扫描入口。
     def _start_thumbnail_prewarm_background(self) -> None:
         if self._index_count <= 0:
             return
@@ -477,6 +498,7 @@ class _BatchScanWorker(QObject):
         )
         self._thumbnail_prewarm_thread.start()
 
+    # 这个函数块负责处理已扫描条目事件或后台回调，把外部信号落到当前对象状态。 这里兼容旧卡片管理扫描入口。
     def _on_scanned_item(self, item: BatchKoiItem, _current: int, _total: int) -> None:
         if self._item_should_index(item):
             self.itemScanned.emit(item, int(_current), int(_total))
@@ -490,8 +512,10 @@ class _BatchScanWorker(QObject):
                 if self._index_writer_error:
                     return
 
+    # 这个函数块负责处理run，保持旧扫描数据和 v2 索引服务一致。
     @Slot()
     def run(self):
+        # 这个函数块负责处理callback，保持旧扫描数据和 v2 索引服务一致。
         def callback(current: int, total: int, path: str) -> bool:
             self.progress.emit(int(current), int(total), str(path))
             return not self._cancelled

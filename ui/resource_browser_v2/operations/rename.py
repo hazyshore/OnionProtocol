@@ -1,3 +1,4 @@
+# 卡片浏览器重命名操作：迁移旧管理页重命名和选中恢复逻辑。
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,6 +14,7 @@ from ui.resource_browser_v2.file_ops import _path_match_key, _rename_unique_targ
 from ui.resource_browser_v2.indexing.table_bridge import populate_card_table
 
 
+# 这个函数块负责处理invalidcharacter重命名name，保持旧动作入口统一走 v2 operations。
 def _invalid_character_rename_name(name: str, safe_name: str = "") -> bool:
     candidates = [str(name or "").strip(), str(safe_name or "").strip()]
     for raw in candidates:
@@ -25,10 +27,12 @@ def _invalid_character_rename_name(name: str, safe_name: str = "") -> bool:
     return False
 
 
+# 这个函数块负责处理重命名目标卡片路径，保持旧动作入口统一走 v2 operations。
 def _rename_target_card_paths(self) -> list[str]:
     return _selected_manage_card_paths(self)
 
 
+# 这个函数块负责处理重命名已选卡片按卡片name，保持旧动作入口统一走 v2 operations。
 def rename_selected_cards_by_card_name(self):
     paths = _rename_target_card_paths(self)
     if not paths:

@@ -1,3 +1,4 @@
+# 卡片浏览器标签元数据：读写用户标签和标签索引字段。
 from __future__ import annotations
 
 import json
@@ -8,8 +9,10 @@ from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
+# 这个类块封装资源浏览器标签元数据Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserTagMetadataMixin:
 
+    # 这个函数块负责处理标签元数据路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_metadata_path(self) -> Path:
         context = getattr(self, "_resource_cache_context", None)
         if context is not None:
@@ -23,6 +26,7 @@ class ResourceBrowserTagMetadataMixin:
         root.mkdir(parents=True, exist_ok=True)
         return root / "resource_tags.json"
 
+    # 这个函数块负责处理global标签元数据路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _global_tag_metadata_path(self) -> Path:
         override = getattr(self, "_tag_metadata_global_path_override", None)
         if override:
@@ -31,12 +35,14 @@ class ResourceBrowserTagMetadataMixin:
         root.mkdir(parents=True, exist_ok=True)
         return root / "resource_tag_settings.json"
 
+    # 这个函数块负责处理标签元数据数据源键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_metadata_source_key(self, path: Path) -> str:
         try:
             return str(path.resolve(strict=False)).replace("\\", "/").rstrip("/").lower()
         except Exception:
             return str(path or "").replace("\\", "/").rstrip("/").lower()
 
+    # 这个函数块负责读取标签元数据payload数据，隐藏底层格式差异。
     def _read_tag_metadata_payload(self, path: Path) -> dict:
         try:
             if not path.is_file():
@@ -46,6 +52,7 @@ class ResourceBrowserTagMetadataMixin:
         except Exception:
             return {}
 
+    # 这个函数块负责处理cleanfavorite标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _clean_favorite_tags(self, values: object) -> set[str]:
         return {
             str(value).strip()
@@ -53,6 +60,7 @@ class ResourceBrowserTagMetadataMixin:
             if str(value).strip()
         }
 
+    # 这个函数块负责处理clean标签groups，服务浏览器网格、侧栏或详情的当前运行路径。
     def _clean_tag_groups(self, values: object) -> list[dict[str, object]]:
         groups: list[dict[str, object]] = []
         for value in list(values or []):
@@ -87,6 +95,7 @@ class ResourceBrowserTagMetadataMixin:
             })
         return groups
 
+    # 这个函数块负责加载global标签settings数据，优先复用缓存并隔离读取细节。
     def _load_global_tag_settings(self, local_raw: dict, *, local_path: Path | None = None) -> None:
         global_path = self._global_tag_metadata_path()
         global_raw = self._read_tag_metadata_payload(global_path)
@@ -145,6 +154,7 @@ class ResourceBrowserTagMetadataMixin:
         if changed:
             self._save_global_tag_settings()
 
+    # 这个函数块负责保存global标签settings数据，统一落盘格式和异常边界。
     def _save_global_tag_settings(self) -> None:
         try:
             path = self._global_tag_metadata_path()
@@ -172,6 +182,7 @@ class ResourceBrowserTagMetadataMixin:
         except Exception:
             pass
 
+    # 这个函数块负责加载标签元数据数据，优先复用缓存并隔离读取细节。
     def _load_tag_metadata(self) -> dict[str, list[str]]:
         self._favorite_tags: set[str] = set()
         self._tag_groups: list[dict[str, object]] = []
@@ -223,6 +234,7 @@ class ResourceBrowserTagMetadataMixin:
         except Exception:
             return {}
 
+    # 这个函数块负责处理migrateloaded标签元数据到用户store，服务浏览器网格、侧栏或详情的当前运行路径。
     def _migrate_loaded_tag_metadata_to_user_store(self) -> None:
         if not getattr(self, "_tag_metadata", None):
             return
@@ -247,6 +259,7 @@ class ResourceBrowserTagMetadataMixin:
             self._tag_metadata = {}
             self._save_tag_metadata()
 
+    # 这个函数块负责保存标签元数据数据，统一落盘格式和异常边界。
     def _save_tag_metadata(self) -> None:
         self._save_global_tag_settings()
         try:
@@ -271,6 +284,7 @@ class ResourceBrowserTagMetadataMixin:
         except Exception:
             pass
 
+    # 这个函数块负责处理normalized文件夹marks，服务浏览器网格、侧栏或详情的当前运行路径。
     def _normalized_folder_marks(self) -> dict[str, dict[str, object]]:
         marks: dict[str, dict[str, object]] = {}
         favorites: list[str] = []
@@ -298,6 +312,7 @@ class ResourceBrowserTagMetadataMixin:
         self._resource_favorite_folders = favorites[:50]
         return marks
 
+    # 这个函数块负责处理路径after文件夹移动，服务浏览器网格、侧栏或详情的当前运行路径。
     def _path_after_folder_move(self, path: str | Path, old_folder: str | Path, new_folder: str | Path) -> Path:
         old_dir = Path(old_folder).resolve(strict=False)
         new_dir = Path(new_folder).resolve(strict=False)
@@ -311,6 +326,7 @@ class ResourceBrowserTagMetadataMixin:
             rel = Path(*rel_text.split("/")) if rel_text else Path()
         return (new_dir / rel).resolve(strict=False)
 
+    # 这个函数块负责处理migrate文件夹元数据after移动，服务浏览器网格、侧栏或详情的当前运行路径。
     def _migrate_folder_metadata_after_move(self, old_folder: str | Path, new_folder: str | Path) -> dict[str, int]:
         old_key = _path_key(Path(old_folder).resolve(strict=False))
         new_key = _path_key(Path(new_folder).resolve(strict=False))
@@ -333,6 +349,7 @@ class ResourceBrowserTagMetadataMixin:
                 next_marks[mark_key] = mark
         self._resource_folder_marks = next_marks
 
+        # 这个函数块负责处理migrate路径list，服务浏览器网格、侧栏或详情的当前运行路径。
         def migrate_path_list(values: list[object]) -> tuple[list[str], int]:
             out: list[str] = []
             seen: set[str] = set()
@@ -366,6 +383,7 @@ class ResourceBrowserTagMetadataMixin:
             "recent": migrated_recent,
         }
 
+    # 这个函数块负责处理normalized标签groups，服务浏览器网格、侧栏或详情的当前运行路径。
     def _normalized_tag_groups(self) -> list[dict[str, object]]:
         groups: list[dict[str, object]] = []
         seen: set[str] = set()
@@ -389,6 +407,7 @@ class ResourceBrowserTagMetadataMixin:
         self._tag_groups = groups
         return groups
 
+    # 这个函数块负责应用标签元数据到条目结果，把后台数据转换为当前 UI 状态。
     def _apply_tag_metadata_to_entries(self) -> None:
         conn = getattr(self, "_index_cache_conn", None)
         if conn is not None and self.entries:
@@ -405,6 +424,7 @@ class ResourceBrowserTagMetadataMixin:
         for entry in self.entries:
             entry.tags = list(self._tag_metadata.get(_path_key(entry.path), []))
 
+    # 这个函数块负责设置条目用户标签状态，确保相关控件和缓存同步变化。
     def _set_entry_user_tags(self, entry: ResourceBrowserEntry, tags: list[str]) -> list[str]:
         clean: list[str] = []
         for tag in tags:
@@ -428,6 +448,7 @@ class ResourceBrowserTagMetadataMixin:
             self._tag_metadata.pop(key, None)
         return clean
 
+    # 这个函数块负责处理条目auto标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_auto_tags(self, entry: ResourceBrowserEntry) -> list[str]:
         return [
             str(tag).strip()
@@ -435,6 +456,7 @@ class ResourceBrowserTagMetadataMixin:
             if str(tag).strip()
         ]
 
+    # 这个函数块负责处理条目manual标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_manual_tags(self, entry: ResourceBrowserEntry) -> list[str]:
         return [
             str(tag).strip()
@@ -442,6 +464,7 @@ class ResourceBrowserTagMetadataMixin:
             if str(tag).strip()
         ]
 
+    # 这个函数块负责处理条目all标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_all_tags(self, entry: ResourceBrowserEntry) -> list[str]:
         clean: list[str] = []
         for tag in self._entry_auto_tags(entry) + self._entry_manual_tags(entry):
@@ -449,6 +472,7 @@ class ResourceBrowserTagMetadataMixin:
                 clean.append(tag)
         return clean
 
+    # 这个函数块负责处理索引标签counts，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_tag_counts(self, *, file_type: str = "", source: str = "") -> dict[str, int]:
         if not getattr(self, "_index_mode", False) or getattr(self, "_index_cache_conn", None) is None:
             return {}
@@ -466,13 +490,16 @@ class ResourceBrowserTagMetadataMixin:
         except Exception:
             return {}
 
+    # 这个函数块负责处理标签isautomatic，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_is_automatic(self, entry: ResourceBrowserEntry, tag: str) -> bool:
         return str(tag or "").strip() in self._entry_auto_tags(entry)
 
+    # 这个函数块负责处理标签ishiddenautonoise，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_is_hidden_auto_noise(self, tag: str) -> bool:
         text = str(tag or "").strip()
         return bool(text and text.isdigit() and not self._tag_has_manual_usage(text))
 
+    # 这个函数块负责处理标签hasmanualusage，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_has_manual_usage(self, tag: str) -> bool:
         tag = str(tag or "").strip()
         if not tag:
@@ -490,6 +517,7 @@ class ResourceBrowserTagMetadataMixin:
                 return True
         return any(tag in self._entry_manual_tags(entry) for entry in self.entries)
 
+    # 这个函数块负责处理all标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _all_tags(self) -> list[str]:
         index_counts = self._index_tag_counts()
         if index_counts:
@@ -502,6 +530,7 @@ class ResourceBrowserTagMetadataMixin:
             tags.update(self._entry_all_tags(entry))
         return sorted((tag for tag in tags if not self._tag_is_hidden_auto_noise(tag)), key=lambda text: text.lower())
 
+    # 这个函数块负责处理标签counts，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_counts(self) -> dict[str, int]:
         index_counts = self._index_tag_counts()
         if index_counts:
@@ -521,6 +550,7 @@ class ResourceBrowserTagMetadataMixin:
                 counts.pop(tag, None)
         return counts
 
+    # 这个函数块负责设置条目标签状态，确保相关控件和缓存同步变化。
     def _set_entry_tags(self, entry: ResourceBrowserEntry, tags: list[str]) -> None:
         clean: list[str] = []
         for tag in tags:

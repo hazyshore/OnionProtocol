@@ -1,3 +1,4 @@
+# 卡片浏览器索引文件操作：把文件变更同步到缓存索引。
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,8 +13,10 @@ from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 from ui.qt_lifecycle import qt_is_valid
 
 
+# 这个类块封装资源浏览器文件索引OpsMixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserFileIndexOpsMixin:
 
+    # 这个函数块负责处理路径到条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _paths_to_entries(self, paths: list[str | Path]) -> list[ResourceBrowserEntry]:
         by_key = {_path_key(entry.path): entry for entry in [*self.entries, *self.filtered_entries]}
         out: list[ResourceBrowserEntry] = []
@@ -28,6 +31,7 @@ class ResourceBrowserFileIndexOpsMixin:
                 seen.add(key)
         return out
 
+    # 这个函数块负责处理根目录用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _root_for_path(self, path: str | Path) -> tuple[str, bool]:
         target = Path(path).resolve(strict=False)
         candidates = self._index_query_roots() or ([self.folder] if self.folder else [])
@@ -44,6 +48,7 @@ class ResourceBrowserFileIndexOpsMixin:
             return best, True
         return str(target.parent), True
 
+    # 这个函数块负责处理条目条目dict，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_item_dict(self, entry: ResourceBrowserEntry, path: Path) -> dict:
         item = getattr(entry, "item", None)
         if hasattr(item, "to_dict"):
@@ -63,6 +68,7 @@ class ResourceBrowserFileIndexOpsMixin:
             data["tags"] = list(entry.tags)
         return data
 
+    # 这个函数块负责处理文件索引条目dict，服务浏览器网格、侧栏或详情的当前运行路径。
     def _file_index_item_dict(self, path: Path, fallback_entry: ResourceBrowserEntry | None = None) -> dict | None:
         if not path.is_file():
             return None
@@ -73,6 +79,7 @@ class ResourceBrowserFileIndexOpsMixin:
             data["tags"] = list(fallback_entry.tags)
         return data
 
+    # 这个函数块负责处理upsert索引文件，服务浏览器网格、侧栏或详情的当前运行路径。
     def _upsert_index_file(self, path: Path, fallback_entry: ResourceBrowserEntry | None = None) -> bool:
         if self._index_cache_conn is None or not path.is_file():
             return False
@@ -94,6 +101,7 @@ class ResourceBrowserFileIndexOpsMixin:
         except Exception:
             return False
 
+    # 这个函数块负责处理repair文件夹索引来源disk，服务浏览器网格、侧栏或详情的当前运行路径。
     def _repair_folder_index_from_disk(self, folder: str | Path) -> int:
         if self._index_cache_conn is None:
             return 0
@@ -113,6 +121,7 @@ class ResourceBrowserFileIndexOpsMixin:
                 repaired += 1
         return repaired
 
+    # 这个函数块负责处理mark资源索引rootsdirty，服务浏览器网格、侧栏或详情的当前运行路径。
     def _mark_resource_index_roots_dirty(self, roots: set[str] | list[str] | tuple[str, ...], *, reason: str = "incremental") -> None:
         """Precise in-app ops already updated the index rows correctly.
 
@@ -122,6 +131,7 @@ class ResourceBrowserFileIndexOpsMixin:
         """
         self._schedule_resource_index_manifest_refresh(roots)
 
+    # 这个函数块负责安排资源索引manifest刷新延迟任务，合并短时间内的重复刷新。
     def _schedule_resource_index_manifest_refresh(self, roots: set[str] | list[str] | tuple[str, ...]) -> None:
         pending = getattr(self, "_pending_manifest_signature_roots", None)
         if pending is None:
@@ -144,6 +154,7 @@ class ResourceBrowserFileIndexOpsMixin:
             self._manifest_refresh_timer = timer
         timer.start()
 
+    # 这个函数块负责启动pendingmanifest刷新流程，准备线程、信号或临时状态。
     def _start_pending_manifest_refresh(self) -> None:
         if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
             return
@@ -171,6 +182,7 @@ class ResourceBrowserFileIndexOpsMixin:
         thread.finished.connect(thread.deleteLater)
         thread.start()
 
+    # 这个函数块负责收尾manifest刷新流程，释放临时状态并触发后续刷新。
     def _finish_manifest_refresh(self, _result: object) -> None:
         self._manifest_refresh_thread = None
         self._manifest_refresh_worker = None
@@ -180,6 +192,7 @@ class ResourceBrowserFileIndexOpsMixin:
             if timer is not None:
                 timer.start()
 
+    # 这个函数块负责刷新文件夹索引来源disk视图或缓存，保持当前筛选和选择语义。
     def _refresh_folder_index_from_disk(self, folder: str | Path, *, recursive: bool = False) -> int:
         if self._index_cache_conn is None:
             return 0
@@ -198,6 +211,7 @@ class ResourceBrowserFileIndexOpsMixin:
         except Exception:
             return 0
 
+    # 这个函数块负责刷新索引视图afterdiff视图或缓存，保持当前筛选和选择语义。
     def _refresh_index_view_after_diff(self, previous_filter: tuple[str, object] | None = None) -> None:
         try:
             current_filter = previous_filter or self._current_filter_data()
@@ -226,6 +240,7 @@ class ResourceBrowserFileIndexOpsMixin:
             self._apply_filters()
         self._update_folder_watcher()
 
+    # 这个函数块负责更新条目after路径change状态，避免调用方直接改多个控件。
     def _update_entry_after_path_change(self, entry: ResourceBrowserEntry, old_path: Path, new_path: Path) -> None:
         old_key = _path_key(old_path)
         new_key = _path_key(new_path)
@@ -257,6 +272,7 @@ class ResourceBrowserFileIndexOpsMixin:
         self._move_memory_cache_key(self._thumb_cache, old_key, new_key)
         self._move_memory_cache_key(self._palette_cache, old_key, new_key)
 
+    # 这个函数块负责同步moved条目到索引状态，保持浏览器视图和索引缓存一致。
     def _sync_moved_entry_to_index(self, entry: ResourceBrowserEntry, old_path: Path, new_path: Path) -> None:
         if self._index_cache_conn is None:
             return

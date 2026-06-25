@@ -1,3 +1,4 @@
+# 卡片浏览器 v2 主窗口：组合旧外壳兼容入口和新的浏览器核心 mixin。
 from __future__ import annotations
 
 import ctypes
@@ -47,6 +48,7 @@ from ui.resource_browser_v2.browser.widgets import ResourceCard
 from ui.resource_browser_v2.browser.scroll_coordinator import GridScrollCoordinator
 
 
+# 这个类块封装资源浏览器窗口，集中管理卡片浏览器 v2 的相关状态。
 class ResourceBrowserWindow(
     ResourceBrowserSelectionMixin,
     ResourceBrowserActionsMixin,
@@ -64,6 +66,7 @@ class ResourceBrowserWindow(
     ResourceBrowserDetailMixin,
     QMainWindow,
 ):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         *,
@@ -284,6 +287,7 @@ class ResourceBrowserWindow(
             self.detail_text.setText("\u6b63\u5728\u51c6\u5907\u6587\u4ef6\u5939\u6811\u548c\u7f29\u7565\u56fe...")
             QTimer.singleShot(30, self._start_initial_load)
 
+    # 这个函数块负责处理激活with选择，供卡片浏览器 v2 调用链复用。
     def activate_with_selection(self, selected_path: str = "") -> None:
         self._pending_selected_path = selected_path or ""
         if self.isMinimized():
@@ -295,12 +299,15 @@ class ResourceBrowserWindow(
         if selected_path:
             self._select_by_path(selected_path)
 
+    # 这个函数块负责请求UserData扫描动作，把 UI 入口转换为宿主或后台调用。
     def _request_userdata_scan(self, game: str) -> None:
         self._action_host.request_userdata_scan(game)
 
+    # 这个函数块负责处理配置UserData文件夹，供卡片浏览器 v2 调用链复用。
     def _configured_userdata_folder(self, game: str) -> str:
         return self._action_host.configured_userdata_folder(game)
 
+    # 这个函数块负责处理添加UserData文件夹动作，供卡片浏览器 v2 调用链复用。
     def _add_userdata_folder_action(self, menu: QMenu, game: str, label: str) -> None:
         userdata = self._configured_userdata_folder(game)
         action = menu.addAction(label)
@@ -311,16 +318,20 @@ class ResourceBrowserWindow(
         action.setEnabled(False)
         action.setToolTip(f"未配置 {label} 路径，请先到软件设置里选择游戏根目录。")
 
+    # 这个函数块负责处理最近路径文件夹路径，供卡片浏览器 v2 调用链复用。
     def _recent_folder_paths(self) -> list[str]:
         return self._action_host.recent_folders(limit=10)
 
+    # 这个函数块负责忘记最近路径文件夹来源侧栏状态，把用户移除动作同步到缓存。
     def _forget_recent_folder_from_sidebar(self, folder: str) -> None:
         self._action_host.forget_recent_folder(folder)
         self.category_tree.viewport().update()
 
+    # 这个函数块负责处理最近路径文件夹提示文本，供卡片浏览器 v2 调用链复用。
     def _recent_folder_tooltip_text(self) -> str:
         return "\u9009\u62e9\u6700\u8fd1\u6216\u65b0\u7684\u6587\u4ef6\u5939"
 
+    # 这个函数块负责请求添加文件夹来源侧栏动作，把 UI 入口转换为宿主或后台调用。
     def _request_add_folder_from_sidebar(self) -> None:
         recent = self._recent_folder_paths()
         menu = QMenu(self)
@@ -351,6 +362,7 @@ class ResourceBrowserWindow(
         browse_action.triggered.connect(self._choose_folder_from_sidebar)
         menu.exec(QCursor.pos())
 
+    # 这个函数块负责处理choose文件夹来源侧栏，供卡片浏览器 v2 调用链复用。
     def _choose_folder_from_sidebar(self) -> None:
         recent = self._recent_folder_paths()
         start = recent[0] if recent else (self.folder or str(Path.home()))
@@ -359,6 +371,7 @@ class ResourceBrowserWindow(
             return
         self._scan_folder_from_sidebar(folder)
 
+    # 这个函数块负责处理键Press事件，供卡片浏览器 v2 调用链复用。
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape and getattr(self, "tag_group_picker_popup", None) is not None:
             self._close_tag_group_tag_picker()
@@ -380,6 +393,7 @@ class ResourceBrowserWindow(
 
 
 
+    # 这个函数块负责清理布局状态，避免旧数据影响下一次渲染。
     def _clear_layout(self, layout) -> None:
         while layout.count():
             item = layout.takeAt(0)
@@ -401,6 +415,7 @@ class ResourceBrowserWindow(
             elif child_layout is not None:
                 self._clear_layout(child_layout)
 
+    # 这个函数块负责处理缩略图尺寸changed事件或后台回调，把外部信号落到当前对象状态。
     def _on_thumb_size_changed(self, value: int) -> None:
         density = resource_browser_thumb_density_for_value(int(value))
         self._thumb_density_value = density.value
@@ -413,6 +428,7 @@ class ResourceBrowserWindow(
         if callable(sync):
             sync()
 
+    # 这个函数块负责更新缩略图密度提示状态，避免调用方直接改多个控件。
     def _update_thumb_density_tooltip(self) -> None:
         slider = getattr(self, "thumb_slider", None)
         if slider is None:
@@ -422,6 +438,7 @@ class ResourceBrowserWindow(
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理resize事件，供卡片浏览器 v2 调用链复用。
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_window_mask()
@@ -430,12 +447,14 @@ class ResourceBrowserWindow(
         if getattr(self, "detail_tag_picker_popup", None) is not None:
             self._position_detail_tag_picker()
 
+    # 这个函数块负责处理change事件，供卡片浏览器 v2 调用链复用。
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == event.Type.WindowStateChange and hasattr(self, "title_bar"):
             self.title_bar.update_window_state()
             self._update_window_mask()
 
+    # 这个函数块负责更新窗口mask状态，避免调用方直接改多个控件。
     def _update_window_mask(self) -> None:
         if self._embedded:
             self.clearMask()
@@ -448,6 +467,7 @@ class ResourceBrowserWindow(
         path.addRoundedRect(QRectF(self.rect()), radius, radius)
         self.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
+    # 这个函数块负责处理native事件，供卡片浏览器 v2 调用链复用。
     def nativeEvent(self, event_type, message):
         if os.name == "nt":
             try:
@@ -480,6 +500,7 @@ class ResourceBrowserWindow(
                 pass
         return super().nativeEvent(event_type, message)
 
+    # 这个函数块负责处理关闭事件，供卡片浏览器 v2 调用链复用。
     def closeEvent(self, event):
         try:
             thread = self._initial_load_thread
@@ -573,6 +594,7 @@ class ResourceBrowserWindow(
         super().closeEvent(event)
 
 
+# 这个函数块负责处理打开资源浏览器窗口，供卡片浏览器 v2 调用链复用。
 def open_resource_browser_window(parent, *, report=None, folder: str = "", selected_path: str = "") -> ResourceBrowserWindow:
     window = ResourceBrowserWindow(report=report, folder=folder, selected_path=selected_path, parent=None, owner_window=parent)
     window.setWindowFlag(Qt.WindowType.Window, True)

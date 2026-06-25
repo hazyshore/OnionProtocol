@@ -1,3 +1,4 @@
+# 卡片浏览器文件夹操作：处理添加文件夹、打开目录和目录级刷新。
 from __future__ import annotations
 
 import subprocess
@@ -48,7 +49,9 @@ from ui.resource_browser_v2.browser.view_state import (
 )
 
 
+# 这个类块封装资源操作Ui桥接，集中维护浏览器 UI 核心的状态和回调。
 class _ResourceOperationUiBridge(QObject):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, browser, kind: str, thread: QThread, progress: QProgressDialog, worker: QObject | None = None) -> None:
         super().__init__(browser)
         self.browser = browser
@@ -57,6 +60,7 @@ class _ResourceOperationUiBridge(QObject):
         self.progress = progress
         self.worker = worker
 
+    # 这个函数块负责处理ready事件或后台回调，把外部信号落到当前对象状态。
     @Slot(int)
     def on_ready(self, total: int) -> None:
         if self.kind == "file":
@@ -66,6 +70,7 @@ class _ResourceOperationUiBridge(QObject):
         elif self.kind == "rename":
             self.browser._on_rename_operation_ready(self.progress, total)
 
+    # 这个函数块负责处理进度事件或后台回调，把外部信号落到当前对象状态。
     @Slot(int, int, str)
     def on_progress(self, done: int, total: int, text: str) -> None:
         if self.kind == "file":
@@ -75,6 +80,7 @@ class _ResourceOperationUiBridge(QObject):
         elif self.kind == "rename":
             self.browser._on_rename_operation_progress(self.progress, done, total, text)
 
+    # 这个函数块负责处理cancelrequested事件或后台回调，把外部信号落到当前对象状态。
     @Slot()
     def on_cancel_requested(self) -> None:
         worker = self.worker
@@ -92,9 +98,11 @@ class _ResourceOperationUiBridge(QObject):
         except (RuntimeError, ReferenceError):
             self.worker = None
 
+    # 这个函数块负责处理detachworker，服务浏览器网格、侧栏或详情的当前运行路径。
     def detach_worker(self) -> None:
         self.worker = None
 
+    # 这个函数块负责处理完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object)
     def on_finished(self, result: object) -> None:
         if self.kind == "file":
@@ -105,11 +113,14 @@ class _ResourceOperationUiBridge(QObject):
             self.browser._finish_rename_operation(result, self.thread, self.progress)
 
 
+# 这个类块封装资源浏览器文件夹OpsMixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserFolderOpsMixin:
 
+    # 这个函数块负责处理根目录键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _root_key(self, folder: str | Path) -> str:
         return _path_key(Path(folder).resolve(strict=False)) if str(folder or "").strip() else ""
 
+    # 这个函数块负责标准化索引根目录文本输入，统一路径、文本或缓存键的比较口径。
     def _normalize_index_root_text(self, folder: str | Path) -> str:
         text = str(folder or "").strip()
         if not text:
@@ -119,6 +130,7 @@ class ResourceBrowserFolderOpsMixin:
         except Exception:
             return text
 
+    # 这个函数块负责同步索引根目录order状态，保持浏览器视图和索引缓存一致。
     def _sync_index_root_order(self) -> None:
         roots = [
             str(root or "").strip()
@@ -142,6 +154,7 @@ class ResourceBrowserFolderOpsMixin:
         self._index_roots = ordered
         self._index_root_order = [self._root_key(root) for root in ordered if self._root_key(root)]
 
+    # 这个函数块负责处理索引queryroots，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_query_roots(self) -> list[str]:
         self._sync_index_root_order()
         roots: list[str] = []
@@ -161,6 +174,7 @@ class ResourceBrowserFolderOpsMixin:
         self._index_offline_roots = offline
         return roots
 
+    # 这个函数块负责处理添加索引根目录，服务浏览器网格、侧栏或详情的当前运行路径。
     def _add_index_root(self, folder: str | Path) -> None:
         text = self._normalize_index_root_text(folder)
         if not text:
@@ -176,6 +190,7 @@ class ResourceBrowserFolderOpsMixin:
         self._index_roots = roots
         self._sync_index_root_order()
 
+    # 这个函数块负责处理replace索引根目录，服务浏览器网格、侧栏或详情的当前运行路径。
     def _replace_index_root(self, old_folder: str | Path, new_folder: str | Path) -> None:
         old_key = self._root_key(old_folder)
         new_text = self._normalize_index_root_text(new_folder)
@@ -198,6 +213,7 @@ class ResourceBrowserFolderOpsMixin:
         for root in roots:
             self._add_index_root(root)
 
+    # 这个函数块负责处理移除索引根目录来源视图，服务浏览器网格、侧栏或详情的当前运行路径。
     def _remove_index_root_from_view(self, folder: str | Path) -> None:
         remove_key = self._root_key(folder)
         self._index_roots = [
@@ -213,6 +229,7 @@ class ResourceBrowserFolderOpsMixin:
             self.folder = self._index_roots[0] if self._index_roots else ""
         self._sync_index_root_order()
 
+    # 这个函数块负责处理reorder索引根目录来源树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _reorder_index_root_from_tree(self, source_key: str, target_key: str, before: bool) -> None:
         source_key = str(source_key or "")
         target_key = str(target_key or "")
@@ -237,11 +254,13 @@ class ResourceBrowserFolderOpsMixin:
             self._set_current_filter((str(current_filter[0]), current_filter[1]))
         self._store_persistent_browser_snapshot()
 
+    # 这个函数块负责判断文件夹树根目录键条件，给调用方提供布尔决策。
     def _is_folder_tree_root_key(self, folder_key: str) -> bool:
         key = str(folder_key or "")
         roots = self._folder_tree_roots() if hasattr(self, "_folder_tree_roots") else []
         return any(str(root_key or "") == key for root_key, _root_path in roots)
 
+    # 这个函数块负责判断文件夹树根目录路径条件，给调用方提供布尔决策。
     def _is_folder_tree_root_path(self, folder: str | Path) -> bool:
         try:
             target_key = resolved_path_key(folder)
@@ -254,12 +273,14 @@ class ResourceBrowserFolderOpsMixin:
             return False
         return False
 
+    # 这个函数块负责处理文件夹数据源isprotected根目录，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_source_is_protected_root(self, folder: str | Path, folder_key: str = "") -> bool:
         key = str(folder_key or "")
         if key and self._is_folder_tree_root_key(key):
             return True
         return self._is_folder_tree_root_path(folder)
 
+    # 这个函数块负责处理文件夹选择键用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_selection_key_for_path(self, folder: str | Path) -> str:
         try:
             target = Path(folder).resolve(strict=False)
@@ -270,6 +291,7 @@ class ResourceBrowserFolderOpsMixin:
         except Exception:
             return _path_key(folder)
 
+    # 这个函数块负责处理文件夹树根目录键用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_tree_root_key_for_path(self, folder: str | Path) -> str:
         try:
             target = Path(folder).resolve(strict=False)
@@ -289,6 +311,7 @@ class ResourceBrowserFolderOpsMixin:
         except Exception:
             return ""
 
+    # 这个函数块负责刷新after文件夹树操作视图或缓存，保持当前筛选和选择语义。
     def _refresh_after_folder_tree_operation(
         self,
         *,
@@ -342,6 +365,7 @@ class ResourceBrowserFolderOpsMixin:
         self._apply_filters()
         self._update_folder_watcher()
 
+    # 这个函数块负责处理当前树筛选数据，服务浏览器网格、侧栏或详情的当前运行路径。
     def _current_tree_filter_data(self) -> tuple[str, object]:
         try:
             current = self.category_tree.currentIndex()
@@ -352,6 +376,7 @@ class ResourceBrowserFolderOpsMixin:
             filter_data = ("category", "all")
         return str(filter_data[0]), filter_data[1]
 
+    # 这个函数块负责处理捕获操作视图状态，服务浏览器网格、侧栏或详情的当前运行路径。
     def _capture_operation_view_state(self) -> ResourceBrowserViewState:
         filter_data = self._current_tree_filter_data()
         try:
@@ -375,6 +400,7 @@ class ResourceBrowserFolderOpsMixin:
             selected_folder_key=str(getattr(self, "selected_folder_key", "") or ""),
         )
 
+    # 这个函数块负责处理操作同步配置，服务浏览器网格、侧栏或详情的当前运行路径。
     def _operation_sync_config(self) -> ResourceOperationSyncConfig:
         roots: list[str] = []
         try:
@@ -389,6 +415,7 @@ class ResourceBrowserFolderOpsMixin:
             index_roots=tuple(roots),
         )
 
+    # 这个函数块负责处理stable操作锚点用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _stable_operation_anchor_for_paths(self, paths: list[str | Path]) -> object:
         affected_keys, affected_folder_keys = affected_keys_for_paths(paths)
         fallback = self._capture_grid_scroll_anchor()
@@ -432,6 +459,7 @@ class ResourceBrowserFolderOpsMixin:
                     )
         return fallback
 
+    # 这个函数块负责处理捕获操作视图transaction，服务浏览器网格、侧栏或详情的当前运行路径。
     def _capture_operation_view_transaction(
         self,
         operation_type: str,
@@ -452,10 +480,12 @@ class ResourceBrowserFolderOpsMixin:
             affected_folder_keys=affected_folder_keys,
         )
 
+    # 这个函数块负责处理操作transaction来源context，服务浏览器网格、侧栏或详情的当前运行路径。
     def _operation_transaction_from_context(self, context: dict) -> ResourceOperationViewTransaction | None:
         transaction = context.get("view_transaction")
         return transaction if isinstance(transaction, ResourceOperationViewTransaction) else None
 
+    # 这个函数块负责应用筛选preserving锚点结果，把后台数据转换为当前 UI 状态。
     def _apply_filters_preserving_anchor(self, anchor) -> None:
         if anchor is None:
             self._apply_filters()
@@ -467,16 +497,20 @@ class ResourceBrowserFolderOpsMixin:
             if getattr(self, "_filter_restore_anchor", None) is anchor:
                 self._filter_restore_anchor = None
 
+    # 这个函数块负责处理pending删除scopevalue，服务浏览器网格、侧栏或详情的当前运行路径。
     def _pending_delete_scope_value(self) -> PendingDeleteScope:
         scope = getattr(self, "_pending_delete_scope", None)
         return scope if isinstance(scope, PendingDeleteScope) else PendingDeleteScope()
 
+    # 这个函数块负责处理路径ispending删除，服务浏览器网格、侧栏或详情的当前运行路径。
     def _path_is_pending_delete(self, path: str | Path) -> bool:
         return path_is_pending_delete(path, self._pending_delete_scope_value())
 
+    # 这个函数块负责设置pending删除scope状态，确保相关控件和缓存同步变化。
     def _set_pending_delete_scope(self, scope: PendingDeleteScope) -> None:
         self._pending_delete_scope = scope
 
+    # 这个函数块负责处理beginoptimistic删除，服务浏览器网格、侧栏或详情的当前运行路径。
     def _begin_optimistic_delete(self, paths: list[str | Path], *, anchor=None) -> PendingDeleteScope:
         scope = pending_delete_scope_for_paths(paths)
         if scope.empty:
@@ -485,12 +519,14 @@ class ResourceBrowserFolderOpsMixin:
         self._refresh_optimistic_delete_view(anchor=anchor)
         return scope
 
+    # 这个函数块负责处理endoptimistic删除，服务浏览器网格、侧栏或详情的当前运行路径。
     def _end_optimistic_delete(self, paths: list[str | Path]) -> None:
         scope = pending_delete_scope_for_paths(paths)
         if scope.empty:
             return
         self._set_pending_delete_scope(subtract_pending_delete_scope(self._pending_delete_scope_value(), scope))
 
+    # 这个函数块负责刷新optimistic删除视图视图或缓存，保持当前筛选和选择语义。
     def _refresh_optimistic_delete_view(self, *, anchor=None) -> None:
         pending = self._pending_delete_scope_value()
         if pending.empty:
@@ -535,6 +571,7 @@ class ResourceBrowserFolderOpsMixin:
         if self.selected_entry is None:
             self._show_empty_detail()
 
+    # 这个函数块负责处理视图状态来源context，服务浏览器网格、侧栏或详情的当前运行路径。
     def _view_state_from_context(self, context: dict) -> ResourceBrowserViewState:
         state = context.get("view_state")
         if isinstance(state, ResourceBrowserViewState):
@@ -550,6 +587,7 @@ class ResourceBrowserFolderOpsMixin:
             current_key=str(context.get("current_key") or ""),
         )
 
+    # 这个函数块负责处理恢复视图after操作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _restore_view_after_operation(
         self,
         state: ResourceBrowserViewState,
@@ -647,6 +685,7 @@ class ResourceBrowserFolderOpsMixin:
         if restore_anchor is None:
             QTimer.singleShot(0, lambda value=restore_scroll_value: self._restore_grid_scroll_value(value))
 
+    # 这个函数块负责刷新操作countsafterlight应用视图或缓存，保持当前筛选和选择语义。
     def _refresh_operation_counts_after_light_apply(self) -> None:
         try:
             if getattr(self, "_index_mode", False):
@@ -659,6 +698,7 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理确认删除操作视图，服务浏览器网格、侧栏或详情的当前运行路径。
     def _confirm_delete_operation_view(
         self,
         transaction: ResourceOperationViewTransaction | None,
@@ -720,6 +760,7 @@ class ResourceBrowserFolderOpsMixin:
         elif anchor is not None:
             self._schedule_grid_anchor_restore(anchor)
 
+    # 这个函数块负责处理mergemanual文件夹路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _merge_manual_folder_paths(self) -> None:
         for raw in list(getattr(self, "_manual_folder_paths", set()) or set()):
             path = Path(raw)
@@ -730,6 +771,7 @@ class ResourceBrowserFolderOpsMixin:
             self._folder_paths_by_key.setdefault(key, path.resolve(strict=False))
             self._folder_counts_by_key.setdefault(key, 0)
 
+    # 这个函数块负责处理show文件夹树context菜单，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_folder_tree_context_menu(self, pos) -> None:
         index = self.category_tree.indexAt(pos)
         if not index.isValid():
@@ -833,6 +875,7 @@ class ResourceBrowserFolderOpsMixin:
         elif remove_action is not None and action == remove_action:
             self._remove_root_folder_from_browser(folder)
 
+    # 这个函数块负责处理打开文件夹来源树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _open_folder_from_tree(self, folder: Path) -> None:
         if not folder.exists():
             QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
@@ -841,6 +884,7 @@ class ResourceBrowserFolderOpsMixin:
         if not _open_path_parent_in_explorer(folder):
             QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u65e0\u6cd5\u6253\u5f00\u6587\u4ef6\u5939\uff1a\n{folder}")
 
+    # 这个函数块负责处理复制文件夹路径到clipboard，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_folder_path_to_clipboard(self, folder: Path) -> None:
         try:
             text = str(folder.resolve(strict=False))
@@ -849,6 +893,7 @@ class ResourceBrowserFolderOpsMixin:
         QApplication.clipboard().setText(text)
         self._show_folder_operation_status("\u5df2\u590d\u5236\u8def\u5f84")
 
+    # 这个函数块负责处理show文件夹操作状态，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_folder_operation_status(self, text: str, visible_ms: int = 3000) -> None:
         status = getattr(self, "_set_browser_title_status", None)
         if callable(status):
@@ -875,6 +920,7 @@ class ResourceBrowserFolderOpsMixin:
             except Exception:
                 pass
 
+    # 这个函数块负责清理文件夹操作状态状态，避免旧数据影响下一次渲染。
     def _clear_folder_operation_status(self, token: str) -> None:
         if str(getattr(self, "_folder_operation_status_token", "") or "") != str(token or ""):
             return
@@ -895,6 +941,7 @@ class ResourceBrowserFolderOpsMixin:
                 pass
         self._folder_operation_status_token = ""
 
+    # 这个函数块负责记住最近路径文件夹状态，供后续恢复和最近路径使用。
     def _remember_recent_folder(self, folder: str | Path) -> None:
         path = Path(folder)
         key = resolved_path_key(path)
@@ -907,9 +954,11 @@ class ResourceBrowserFolderOpsMixin:
         recent.insert(0, str(path.resolve(strict=False)))
         self._resource_recent_folders = recent[:30]
 
+    # 这个函数块负责处理文件夹mark键用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_mark_key_for_path(self, folder: str | Path) -> str:
         return resolved_path_key(folder)
 
+    # 这个函数块负责处理文件夹mark用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_mark_for_path(self, folder: str | Path) -> dict[str, object]:
         key = self._folder_mark_key_for_path(folder)
         if not key:
@@ -918,6 +967,7 @@ class ResourceBrowserFolderOpsMixin:
         mark = marks.get(key)
         return dict(mark) if isinstance(mark, dict) else {}
 
+    # 这个函数块负责处理favorite文件夹路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _favorite_folder_paths(self) -> list[str]:
         out: list[str] = []
         seen: set[str] = set()
@@ -936,6 +986,7 @@ class ResourceBrowserFolderOpsMixin:
                 out.append(str(raw))
         return out[:50]
 
+    # 这个函数块负责更新文件夹mark状态，避免调用方直接改多个控件。
     def _update_folder_mark(
         self,
         folder: str | Path,
@@ -986,10 +1037,12 @@ class ResourceBrowserFolderOpsMixin:
             saver()
         self._populate_categories()
 
+    # 这个函数块负责设置文件夹favorite状态，确保相关控件和缓存同步变化。
     def _set_folder_favorite(self, folder: str | Path, favorite: bool) -> None:
         self._update_folder_mark(folder, favorite=bool(favorite))
         self._show_folder_operation_status("\u5df2\u6536\u85cf\u6587\u4ef6\u5939" if favorite else "\u5df2\u53d6\u6d88\u6536\u85cf")
 
+    # 这个函数块负责处理choosefavorite文件夹文本颜色，服务浏览器网格、侧栏或详情的当前运行路径。
     def _choose_favorite_folder_text_color(self, folder: str | Path) -> None:
         mark = self._folder_mark_for_path(folder)
         current = QColor(str(mark.get("text_color") or "#f6c85f"))
@@ -999,6 +1052,7 @@ class ResourceBrowserFolderOpsMixin:
         self._update_folder_mark(folder, favorite=True, text_color=color.name())
         self._show_folder_operation_status("\u5df2\u6536\u85cf\u5e76\u8bbe\u7f6e\u6587\u5b57\u989c\u8272")
 
+    # 这个函数块负责处理choose文件夹background颜色，服务浏览器网格、侧栏或详情的当前运行路径。
     def _choose_folder_background_color(self, folder: str | Path) -> None:
         mark = self._folder_mark_for_path(folder)
         current = QColor(str(mark.get("bg_color") or "#314259"))
@@ -1008,19 +1062,23 @@ class ResourceBrowserFolderOpsMixin:
         self._update_folder_mark(folder, bg_color=color.name())
         self._show_folder_operation_status("\u5df2\u8bbe\u7f6e\u6587\u4ef6\u5939\u80cc\u666f\u989c\u8272")
 
+    # 这个函数块负责处理choose文件夹background颜色来源键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _choose_folder_background_color_from_key(self, folder_key: str) -> None:
         folder = self._folder_path_from_key(str(folder_key or ""))
         if folder:
             self._choose_folder_background_color(folder)
 
+    # 这个函数块负责清理文件夹markcolors状态，避免旧数据影响下一次渲染。
     def _clear_folder_mark_colors(self, folder: str | Path) -> None:
         self._update_folder_mark(folder, clear_text=True, clear_bg=True)
         self._show_folder_operation_status("\u5df2\u6e05\u9664\u6587\u4ef6\u5939\u989c\u8272")
 
+    # 这个函数块负责处理togglefavorite文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _toggle_favorite_folder(self, folder: str | Path) -> None:
         favorite = bool(self._folder_mark_for_path(folder).get("favorite"))
         self._set_folder_favorite(folder, not favorite)
 
+    # 这个函数块负责处理jump到文件夹路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _jump_to_folder_path(self, folder: str | Path) -> None:
         path = Path(folder)
         if not path.is_dir():
@@ -1030,6 +1088,7 @@ class ResourceBrowserFolderOpsMixin:
         self._remember_recent_folder(path)
         self._refresh_after_folder_tree_operation(select_folder=path, repair_missing=False)
 
+    # 这个函数块负责处理操作isrunning，服务浏览器网格、侧栏或详情的当前运行路径。
     def _operation_is_running(self) -> bool:
         threads = [
             getattr(self, "_file_operation_thread", None),
@@ -1038,6 +1097,7 @@ class ResourceBrowserFolderOpsMixin:
         ]
         return any(thread is not None and thread.isRunning() for thread in threads)
 
+    # 这个函数块负责处理disconnect操作进度cancel，服务浏览器网格、侧栏或详情的当前运行路径。
     def _disconnect_operation_progress_cancel(self, progress: QProgressDialog, bridge: QObject | None) -> None:
         if progress is None or bridge is None:
             return
@@ -1061,6 +1121,7 @@ class ResourceBrowserFolderOpsMixin:
         except Exception:
             pass
 
+    # 这个函数块负责关闭操作进度相关 UI 或后台资源，避免残留引用。
     def _close_operation_progress(self, progress: QProgressDialog) -> None:
         if progress is None:
             return
@@ -1077,7 +1138,9 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责安排nextqueued操作after线程延迟任务，合并短时间内的重复刷新。
     def _schedule_next_queued_operation_after_thread(self, thread: QThread | None) -> None:
+        # 这个函数块负责启动next流程，准备线程、信号或临时状态。
         def start_next() -> None:
             QTimer.singleShot(0, self._start_next_queued_operation)
 
@@ -1089,12 +1152,14 @@ class ResourceBrowserFolderOpsMixin:
             pass
         start_next()
 
+    # 这个函数块负责加入操作队列，延后处理以避免阻塞滚动和渲染。
     def _queue_operation(self, kind: str, payload: dict) -> None:
         queue = list(getattr(self, "_resource_operation_queue", []) or [])
         queue.append({"kind": str(kind or ""), "payload": dict(payload or {})})
         self._resource_operation_queue = queue
         self._show_folder_operation_status(f"\u5df2\u52a0\u5165\u64cd\u4f5c\u961f\u5217\uff08{len(queue)}\uff09")
 
+    # 这个函数块负责启动nextqueued操作流程，准备线程、信号或临时状态。
     def _start_next_queued_operation(self) -> None:
         if self._operation_is_running():
             return
@@ -1114,10 +1179,12 @@ class ResourceBrowserFolderOpsMixin:
         else:
             QTimer.singleShot(0, self._start_next_queued_operation)
 
+    # 这个函数块负责处理continue队列afterskipped操作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _continue_queue_after_skipped_operation(self, queue_if_busy: bool) -> None:
         if not queue_if_busy:
             QTimer.singleShot(0, self._start_next_queued_operation)
 
+    # 这个函数块负责处理record操作history，服务浏览器网格、侧栏或详情的当前运行路径。
     def _record_operation_history(
         self,
         title: str,
@@ -1168,6 +1235,7 @@ class ResourceBrowserFolderOpsMixin:
             except Exception:
                 pass
 
+    # 这个函数块负责处理show操作history对话框，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_operation_history_dialog(self) -> None:
         history = list(getattr(self, "_resource_operation_history", []) or [])
         if not history:
@@ -1176,6 +1244,7 @@ class ResourceBrowserFolderOpsMixin:
         text = "\n\n".join(str(item.get("details") or item.get("summary") or "") for item in history[-12:])
         QMessageBox.information(self, "\u6700\u8fd1\u64cd\u4f5c", text)
 
+    # 这个函数块负责处理操作payload标签文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def _operation_payload_label(self, kind: str, payload: dict) -> str:
         title = str(payload.get("title") or "").strip()
         if not title:
@@ -1194,6 +1263,7 @@ class ResourceBrowserFolderOpsMixin:
             return f"{title}（{count} 项）"
         return title
 
+    # 这个函数块负责处理当前操作labels，服务浏览器网格、侧栏或详情的当前运行路径。
     def _current_operation_labels(self) -> list[str]:
         labels: list[str] = []
         file_thread = getattr(self, "_file_operation_thread", None)
@@ -1213,6 +1283,7 @@ class ResourceBrowserFolderOpsMixin:
             labels.append(f"{context.get('title') or '重命名'}（{int(context.get('count') or 0)} 项）")
         return labels
 
+    # 这个函数块负责处理queued操作labels，服务浏览器网格、侧栏或详情的当前运行路径。
     def _queued_operation_labels(self) -> list[str]:
         labels: list[str] = []
         for index, operation in enumerate(list(getattr(self, "_resource_operation_queue", []) or []), 1):
@@ -1223,6 +1294,7 @@ class ResourceBrowserFolderOpsMixin:
             labels.append(f"{index}. {self._operation_payload_label(kind, payload)}")
         return labels
 
+    # 这个函数块负责处理history条目用于对话框，服务浏览器网格、侧栏或详情的当前运行路径。
     def _history_items_for_dialog(self) -> list[dict]:
         history = list(getattr(self, "_resource_operation_history", []) or [])
         return [
@@ -1231,12 +1303,14 @@ class ResourceBrowserFolderOpsMixin:
             if isinstance(item, dict)
         ]
 
+    # 这个函数块负责处理history条目按对话框索引，服务浏览器网格、侧栏或详情的当前运行路径。
     def _history_item_by_dialog_index(self, index: int) -> dict:
         items = self._history_items_for_dialog()
         if index < 0 or index >= len(items):
             return {}
         return dict(items[index] or {})
 
+    # 这个函数块负责处理cancel当前操作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _cancel_current_operation(self) -> None:
         for attr in ("_file_operation_worker", "_delete_operation_worker", "_rename_operation_worker"):
             worker = getattr(self, attr, None)
@@ -1249,6 +1323,7 @@ class ResourceBrowserFolderOpsMixin:
                 except Exception:
                     pass
 
+    # 这个函数块负责处理移除queued操作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _remove_queued_operation(self, index: int) -> None:
         queue = list(getattr(self, "_resource_operation_queue", []) or [])
         if index < 0 or index >= len(queue):
@@ -1257,6 +1332,7 @@ class ResourceBrowserFolderOpsMixin:
         self._resource_operation_queue = queue
         self._show_folder_operation_status(f"\u5df2\u79fb\u9664\u7b49\u5f85\u9879\uff08\u5269\u4f59 {len(queue)}\uff09")
 
+    # 这个函数块负责执行操作payload动作，集中处理选择来源和刷新收尾。
     def _run_operation_payload(self, payload: dict) -> None:
         kind = str(payload.get("kind") or "")
         data = dict(payload.get("payload") or {})
@@ -1269,6 +1345,7 @@ class ResourceBrowserFolderOpsMixin:
         elif kind == "open_recycle_bin":
             self._open_recycle_bin()
 
+    # 这个函数块负责处理undohistory操作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _undo_history_operation(self, index: int) -> None:
         item = self._history_item_by_dialog_index(index)
         undo = dict(item.get("undo_operation") or {})
@@ -1277,6 +1354,7 @@ class ResourceBrowserFolderOpsMixin:
             return
         self._run_operation_payload(undo)
 
+    # 这个函数块负责处理retryhistory操作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _retry_history_operation(self, index: int) -> None:
         item = self._history_item_by_dialog_index(index)
         retry = dict(item.get("retry_operation") or {})
@@ -1285,6 +1363,7 @@ class ResourceBrowserFolderOpsMixin:
             return
         self._run_operation_payload(retry)
 
+    # 这个函数块负责处理复制historyerrors，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_history_errors(self, index: int) -> None:
         item = self._history_item_by_dialog_index(index)
         errors = [str(error) for error in list(item.get("errors") or []) if str(error).strip()]
@@ -1294,6 +1373,7 @@ class ResourceBrowserFolderOpsMixin:
         QApplication.clipboard().setText("\n".join(errors))
         self._show_folder_operation_status("\u5df2\u590d\u5236\u5931\u8d25\u8be6\u60c5")
 
+    # 这个函数块负责处理导出historyerrors，服务浏览器网格、侧栏或详情的当前运行路径。
     def _export_history_errors(self, index: int) -> None:
         item = self._history_item_by_dialog_index(index)
         errors = [str(error) for error in list(item.get("errors") or []) if str(error).strip()]
@@ -1309,12 +1389,14 @@ class ResourceBrowserFolderOpsMixin:
         except Exception as exc:
             QMessageBox.warning(self, "\u5bfc\u51fa\u5931\u8d25", f"\u65e0\u6cd5\u5199\u5165\u6587\u4ef6\uff1a\n{exc}")
 
+    # 这个函数块负责处理打开recyclebin，服务浏览器网格、侧栏或详情的当前运行路径。
     def _open_recycle_bin(self) -> None:
         try:
             subprocess.Popen(["explorer.exe", "shell:RecycleBinFolder"])
         except Exception as exc:
             QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u65e0\u6cd5\u6253\u5f00\u56de\u6536\u7ad9\uff1a\n{exc}")
 
+    # 这个函数块负责创建child文件夹来源树对象，并把初始化细节留在当前模块内。
     def _create_child_folder_from_tree(self, folder: Path) -> None:
         if not folder.exists():
             QMessageBox.warning(self, "\u521b\u5efa\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
@@ -1337,6 +1419,7 @@ class ResourceBrowserFolderOpsMixin:
         except Exception as exc:
             QMessageBox.warning(self, "\u521b\u5efa\u5931\u8d25", f"\u65e0\u6cd5\u521b\u5efa\u6587\u4ef6\u5939\uff1a\n{exc}")
 
+    # 这个函数块负责处理复制文件夹到clipboard，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_folder_to_clipboard(self, folder: Path, *, cut: bool) -> None:
         if not folder.exists():
             QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
@@ -1355,6 +1438,7 @@ class ResourceBrowserFolderOpsMixin:
         QApplication.clipboard().setMimeData(mime)
         self._show_folder_operation_status("\u5df2\u526a\u5207\u6587\u4ef6\u5939" if cut else "\u5df2\u590d\u5236\u6587\u4ef6\u5939")
 
+    # 这个函数块负责处理clipboard路径用于paste，服务浏览器网格、侧栏或详情的当前运行路径。
     def _clipboard_paths_for_paste(self) -> tuple[list[str], bool]:
         mime = QApplication.clipboard().mimeData()
         if mime is None:
@@ -1390,6 +1474,7 @@ class ResourceBrowserFolderOpsMixin:
                 cut = False
         return paths, cut
 
+    # 这个函数块负责处理移除文件夹watch路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _remove_folder_watch_paths(self, folder: Path) -> None:
         watcher = getattr(self, "_folder_watcher", None)
         if watcher is None:
@@ -1410,6 +1495,7 @@ class ResourceBrowserFolderOpsMixin:
         except Exception:
             pass
 
+    # 这个函数块负责处理移动文件夹到文件夹来源树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _move_folder_to_folder_from_tree(self, source_key: str, target_key: str) -> None:
         if not str(source_key or ""):
             return
@@ -1439,6 +1525,7 @@ class ResourceBrowserFolderOpsMixin:
             title="\u79fb\u52a8\u6587\u4ef6\u5939",
         )
 
+    # 这个函数块负责处理复制文件夹到文件夹来源树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_folder_to_folder_from_tree(self, source_key: str, target_key: str) -> None:
         if not str(source_key or ""):
             return
@@ -1465,6 +1552,7 @@ class ResourceBrowserFolderOpsMixin:
             title="\u590d\u5236\u6587\u4ef6\u5939",
         )
 
+    # 这个函数块负责处理pasteclipboard到文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _paste_clipboard_to_folder(self, target_folder: Path) -> None:
         if not target_folder.is_dir():
             QMessageBox.warning(self, "\u7c98\u8d34\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{target_folder}")
@@ -1478,6 +1566,7 @@ class ResourceBrowserFolderOpsMixin:
 
         self._paste_sources_to_folder(sources, target_folder, cut=cut, clear_clipboard=cut)
 
+    # 这个函数块负责处理pasteexternal路径到文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _paste_external_paths_to_folder(self, paths: list[str], folder_key: str, cut: bool = False) -> None:
         target_folder = self._folder_path_from_key(str(folder_key or ""))
         if not target_folder.is_dir():
@@ -1490,6 +1579,7 @@ class ResourceBrowserFolderOpsMixin:
             return
         self._paste_sources_to_folder(sources, target_folder, cut=bool(cut), clear_clipboard=False)
 
+    # 这个函数块负责处理pastesources到文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _paste_sources_to_folder(
         self,
         sources: list[Path],
@@ -1506,6 +1596,7 @@ class ResourceBrowserFolderOpsMixin:
             clear_clipboard_on_finish=clear_clipboard,
         )
 
+    # 这个函数块负责处理文件操作conflictpolicy，服务浏览器网格、侧栏或详情的当前运行路径。
     def _file_operation_conflict_policy(self, sources: list[Path], target_folder: Path) -> tuple[str, dict[str, str]]:
         conflict_pairs = top_level_conflict_pairs(sources, target_folder)
         if not conflict_pairs:
@@ -1530,6 +1621,7 @@ class ResourceBrowserFolderOpsMixin:
                 return "", {}
         return CONFLICT_AUTO_RENAME, policies
 
+    # 这个函数块负责启动文件操作到文件夹流程，准备线程、信号或临时状态。
     def _start_file_operation_to_folder(
         self,
         sources: list[str | Path],
@@ -1640,6 +1732,7 @@ class ResourceBrowserFolderOpsMixin:
         thread.start()
         progress.show()
 
+    # 这个函数块负责处理文件操作ready事件或后台回调，把外部信号落到当前对象状态。
     def _on_file_operation_ready(self, progress: QProgressDialog, total: int) -> None:
         try:
             progress.setRange(0, max(1, int(total or 1)))
@@ -1647,6 +1740,7 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理文件操作进度事件或后台回调，把外部信号落到当前对象状态。
     def _on_file_operation_progress(self, progress: QProgressDialog, done: int, total: int, text: str) -> None:
         try:
             progress.setRange(0, max(1, int(total or 1)))
@@ -1655,6 +1749,7 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责收尾文件操作流程，释放临时状态并触发后续刷新。
     def _finish_file_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
         context = getattr(self, "_file_operation_context", {}) or {}
         target_folder = Path(context.get("target_folder") or "")
@@ -1772,6 +1867,7 @@ class ResourceBrowserFolderOpsMixin:
             self._file_operation_context = {}
         self._schedule_next_queued_operation_after_thread(thread)
 
+    # 这个函数块负责启动删除操作流程，准备线程、信号或临时状态。
     def _start_delete_operation(
         self,
         paths: list[str | Path],
@@ -1865,6 +1961,7 @@ class ResourceBrowserFolderOpsMixin:
         thread.start()
         progress.show()
 
+    # 这个函数块负责处理删除操作ready事件或后台回调，把外部信号落到当前对象状态。
     def _on_delete_operation_ready(self, progress: QProgressDialog, total: int) -> None:
         try:
             progress.setRange(0, max(1, int(total or 1)))
@@ -1872,6 +1969,7 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理删除操作进度事件或后台回调，把外部信号落到当前对象状态。
     def _on_delete_operation_progress(self, progress: QProgressDialog, done: int, total: int, text: str) -> None:
         try:
             progress.setRange(0, max(1, int(total or 1)))
@@ -1880,6 +1978,7 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理enqueuemanifest刷新来源storage，服务浏览器网格、侧栏或详情的当前运行路径。
     def _enqueue_manifest_refresh_from_storage(self, storage: object) -> None:
         """Defer the stat-only manifest re-stamp to the UI-side debounce.
 
@@ -1894,6 +1993,7 @@ class ResourceBrowserFolderOpsMixin:
         if callable(schedule):
             schedule(roots)
 
+    # 这个函数块负责收尾删除操作流程，释放临时状态并触发后续刷新。
     def _finish_delete_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
         self._disconnect_operation_progress_cancel(progress, getattr(self, "_delete_operation_bridge", None))
         self._close_operation_progress(progress)
@@ -1981,6 +2081,7 @@ class ResourceBrowserFolderOpsMixin:
             self._delete_operation_context = {}
         self._schedule_next_queued_operation_after_thread(thread)
 
+    # 这个函数块负责启动重命名操作流程，准备线程、信号或临时状态。
     def _start_rename_operation(
         self,
         source: str | Path | None = None,
@@ -2084,6 +2185,7 @@ class ResourceBrowserFolderOpsMixin:
         thread.start()
         progress.show()
 
+    # 这个函数块负责处理重命名操作ready事件或后台回调，把外部信号落到当前对象状态。
     def _on_rename_operation_ready(self, progress: QProgressDialog, total: int) -> None:
         try:
             progress.setRange(0, max(1, int(total or 1)))
@@ -2091,6 +2193,7 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理重命名操作进度事件或后台回调，把外部信号落到当前对象状态。
     def _on_rename_operation_progress(self, progress: QProgressDialog, done: int, total: int, text: str) -> None:
         try:
             progress.setRange(0, max(1, int(total or 1)))
@@ -2099,6 +2202,7 @@ class ResourceBrowserFolderOpsMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责收尾重命名操作流程，释放临时状态并触发后续刷新。
     def _finish_rename_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
         context = getattr(self, "_rename_operation_context", {}) or {}
         select_folder = context.get("select_folder")
@@ -2197,6 +2301,7 @@ class ResourceBrowserFolderOpsMixin:
             self._rename_operation_context = {}
         self._schedule_next_queued_operation_after_thread(thread)
 
+    # 这个函数块负责处理重命名文件夹来源树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rename_folder_from_tree(self, folder: Path, folder_key: str) -> None:
         if not folder.exists():
             QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
@@ -2223,6 +2328,7 @@ class ResourceBrowserFolderOpsMixin:
             select_folder=target,
         )
 
+    # 这个函数块负责处理删除文件夹来源树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _delete_folder_from_tree(self, folder: Path, folder_key: str) -> None:
         if not folder.exists():
             QMessageBox.warning(self, "\u5220\u9664\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
@@ -2239,6 +2345,7 @@ class ResourceBrowserFolderOpsMixin:
             return
         self._start_delete_operation([folder], title="\u5220\u9664\u6587\u4ef6\u5939", select_folder=folder.parent)
 
+    # 这个函数块负责处理移除根目录文件夹来源浏览器，服务浏览器网格、侧栏或详情的当前运行路径。
     def _remove_root_folder_from_browser(self, folder: Path) -> None:
         ret = QMessageBox.question(
             self,

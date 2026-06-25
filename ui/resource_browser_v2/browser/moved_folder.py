@@ -1,3 +1,4 @@
+# 卡片浏览器移动目录检测：寻找可复用索引的目录迁移候选。
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,6 +7,7 @@ from pathlib import Path
 from core.koi_loader import resource_browser_cache as rb_cache
 
 
+# 这个类块封装Moved文件夹候选，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class MovedFolderCandidate:
     old_root: str
@@ -19,15 +21,18 @@ class MovedFolderCandidate:
     loose_score: float = 0.0
     confidence: str = "confirm"
 
+    # 这个函数块负责处理requiresconfirmation，服务浏览器网格、侧栏或详情的当前运行路径。
     @property
     def requires_confirmation(self) -> bool:
         return self.confidence != "auto"
 
 
+# 这个函数块负责处理rel键，服务浏览器网格、侧栏或详情的当前运行路径。
 def _rel_key(path: Path) -> str:
     return str(path).replace("\\", "/").strip().lower()
 
 
+# 这个函数块负责处理diskpngsignatures，服务浏览器网格、侧栏或详情的当前运行路径。
 def _disk_png_signatures(root: str | Path, *, recursive: bool, limit: int = 800) -> dict[str, tuple[int, int]]:
     root_path = Path(root).resolve(strict=False)
     if not root_path.is_dir():
@@ -48,6 +53,7 @@ def _disk_png_signatures(root: str | Path, *, recursive: bool, limit: int = 800)
     return out
 
 
+# 这个函数块负责处理indexed根目录signatures，服务浏览器网格、侧栏或详情的当前运行路径。
 def _indexed_root_signatures(conn, root: str | Path, *, limit: int = 800) -> dict[str, tuple[int, int]]:
     rows = rb_cache.resource_index_root_file_signatures(conn, root=root, limit=limit)
     out: dict[str, tuple[int, int]] = {}
@@ -59,6 +65,7 @@ def _indexed_root_signatures(conn, root: str | Path, *, limit: int = 800) -> dic
     return out
 
 
+# 这个函数块负责处理matchscore，服务浏览器网格、侧栏或详情的当前运行路径。
 def _match_score(
     indexed: dict[str, tuple[int, int]],
     disk: dict[str, tuple[int, int]],
@@ -83,6 +90,7 @@ def _match_score(
     return matched, loose_matched, compared, matched / compared, loose_matched / compared
 
 
+# 这个函数块负责处理findmoved文件夹候选，服务浏览器网格、侧栏或详情的当前运行路径。
 def find_moved_folder_candidate(
     conn,
     *,

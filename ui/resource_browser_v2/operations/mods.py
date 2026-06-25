@@ -1,3 +1,4 @@
+# 卡片浏览器 Mod 操作：处理依赖检查队列和复制可补 Mod。
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,6 +22,7 @@ from ui.resource_browser_v2.file_ops import _copy_files_skip_existing
 from ui.resource_browser_v2.shared import _path_match_key, selected_card_paths as _mod_check_target_paths, update_path_dependency_counts as update_row_dependency_counts_by_path
 
 
+# 这个函数块负责处理检查已选卡片Mod，保持旧动作入口统一走 v2 operations。
 def check_selected_card_mods(self):
     paths = _selected_manage_card_paths(self) or _mod_check_target_paths(self)
     if not paths:
@@ -105,6 +107,7 @@ def check_selected_card_mods(self):
         QMessageBox.warning(self, "\u68c0\u67e5\u5931\u8d25", "\n".join(errors[:12]))
 
 
+# 这个函数块负责处理配置卡片路径用于游戏，保持旧动作入口统一走 v2 operations。
 def _configured_card_paths_for_game(self, game: str) -> list[Path]:
     cfg = getattr(self, "koi_paths", {}) or {}
     roots: list[Path] = []
@@ -121,6 +124,7 @@ def _configured_card_paths_for_game(self, game: str) -> list[Path]:
     return roots
 
 
+# 这个函数块负责处理卡片isinside配置游戏文件夹，保持旧动作入口统一走 v2 operations。
 def _card_is_inside_configured_game_folder(self, card_path: str | Path, game: str) -> bool:
     if game not in {"kk", "kks"}:
         return False
@@ -131,6 +135,7 @@ def _card_is_inside_configured_game_folder(self, card_path: str | Path, game: st
     return False
 
 
+# 这个函数块负责处理游戏用于可用性Mod复制，保持旧动作入口统一走 v2 operations。
 def _game_for_available_mod_copy(self, card_path: str | Path, item=None, dep_report=None) -> str:
     game = str(getattr(item, "game", "") or "").strip().lower() if item else ""
     if not game and dep_report is not None:
@@ -140,6 +145,7 @@ def _game_for_available_mod_copy(self, card_path: str | Path, item=None, dep_rep
     return game if game in {"kk", "kks"} else ""
 
 
+# 这个函数块负责处理可用性Mod路径来源依赖报告，保持旧动作入口统一走 v2 operations。
 def _available_mod_paths_from_dependency_report(dep_report) -> list[Path]:
     paths: list[Path] = []
     seen: set[str] = set()
@@ -161,6 +167,7 @@ def _available_mod_paths_from_dependency_report(dep_report) -> list[Path]:
     return paths
 
 
+# 这个函数块负责处理可用性Mod路径用于卡片，保持旧动作入口统一走 v2 operations。
 def _available_mod_paths_for_card(self, card_path: str | Path) -> list[Path]:
     target_key = _path_match_key(card_path)
     selected_report = getattr(self, "koi_manage_selected_dependency_report", None)
@@ -181,6 +188,7 @@ def _available_mod_paths_for_card(self, card_path: str | Path) -> list[Path]:
     return paths
 
 
+# 这个函数块负责处理可用性Mod复制目标用于卡片，保持旧动作入口统一走 v2 operations。
 def _available_mod_copy_target_for_card(self, card_path: str | Path, game: str) -> tuple[Path, str, str]:
     card = Path(card_path)
     if game in {"kk", "kks"} and _card_is_inside_configured_game_folder(self, card, game):
@@ -191,6 +199,7 @@ def _available_mod_copy_target_for_card(self, card_path: str | Path, game: str) 
     return card.parent, "\u5361\u7247\u6240\u5728\u6587\u4ef6\u5939", ""
 
 
+# 这个函数块负责处理确认复制可用性group计划，保持旧动作入口统一走 v2 operations。
 def _confirm_copy_available_group_plan(self, groups: dict[str, dict], skipped: list[str], warnings: list[str]) -> bool:
     total_sources = 0
     conflict_count = 0
@@ -232,6 +241,7 @@ def _confirm_copy_available_group_plan(self, groups: dict[str, dict], skipped: l
     ) == QMessageBox.StandardButton.Yes
 
 
+# 这个函数块负责处理复制可用性Mod来源管理页，保持旧动作入口统一走 v2 operations。
 def copy_available_mods_from_manage(self):
     targets = _manage_action_target_paths(self)
     if not targets:

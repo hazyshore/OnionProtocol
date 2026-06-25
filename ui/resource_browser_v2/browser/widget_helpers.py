@@ -1,3 +1,4 @@
+# 卡片浏览器控件 helper：提供图标、绘制和小型 Qt 工具函数。
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,10 +9,12 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from app.icon_resources import icon_file_path
 from ui.resource_browser_v2.browser.models import _TREE_FILTER_ROLE
 
+# 这个函数块负责处理资源icon路径，服务浏览器网格、侧栏或详情的当前运行路径。
 def _resource_icon_path(name: str) -> str:
     return icon_file_path(name, Path(__file__).resolve().parents[1] / "icons")
 
 
+# 这个函数块负责处理树索引depth，服务浏览器网格、侧栏或详情的当前运行路径。
 def _tree_index_depth(index: QModelIndex) -> int:
     depth = 0
     parent = index.parent()
@@ -21,6 +24,7 @@ def _tree_index_depth(index: QModelIndex) -> int:
     return depth
 
 
+# 这个函数块负责处理树hasnextsibling，服务浏览器网格、侧栏或详情的当前运行路径。
 def _tree_has_next_sibling(index: QModelIndex) -> bool:
     if not index.isValid():
         return False
@@ -28,6 +32,7 @@ def _tree_has_next_sibling(index: QModelIndex) -> bool:
     return index.row() < model.rowCount(index.parent()) - 1
 
 
+# 这个函数块负责处理树ancestoratdepth，服务浏览器网格、侧栏或详情的当前运行路径。
 def _tree_ancestor_at_depth(index: QModelIndex, depth: int) -> QModelIndex:
     chain: list[QModelIndex] = []
     current = index
@@ -40,6 +45,7 @@ def _tree_ancestor_at_depth(index: QModelIndex, depth: int) -> QModelIndex:
     return QModelIndex()
 
 
+# 这个函数块负责处理树索引键，服务浏览器网格、侧栏或详情的当前运行路径。
 def _tree_index_key(index: QModelIndex) -> str:
     data = index.data(_TREE_FILTER_ROLE)
     if isinstance(data, tuple) and len(data) == 2:
@@ -47,6 +53,7 @@ def _tree_index_key(index: QModelIndex) -> str:
     return f"row:{index.internalId()}:{index.row()}"
 
 
+# 这个函数块负责绘制tintedicon内容，保持绘制路径独立于数据查询。
 def _paint_tinted_icon(painter: QPainter, icon: QIcon, rect: QRect, color: QColor) -> None:
     if icon.isNull() or rect.width() <= 0 or rect.height() <= 0:
         return
@@ -62,6 +69,7 @@ def _paint_tinted_icon(painter: QPainter, icon: QIcon, rect: QRect, color: QColo
     icon_painter.end()
     painter.drawPixmap(rect, tinted)
 
+# 这个函数块负责绘制arrowtriangle内容，保持绘制路径独立于数据查询。
 def _paint_arrow_triangle(painter: QPainter, rect: QRect, color: QColor, angle: float) -> None:
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -80,6 +88,7 @@ def _paint_arrow_triangle(painter: QPainter, rect: QRect, color: QColor, angle: 
     painter.restore()
 
 
+# 这个函数块负责绘制文件夹outline内容，保持绘制路径独立于数据查询。
 def _paint_folder_outline(painter: QPainter, rect: QRect, color: QColor) -> None:
     if rect.width() <= 0 or rect.height() <= 0:
         return

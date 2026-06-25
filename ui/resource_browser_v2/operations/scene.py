@@ -1,3 +1,4 @@
+# 卡片浏览器场景操作：处理场景卡片相关动作入口。
 from __future__ import annotations
 
 from PySide6.QtWidgets import QMessageBox
@@ -5,6 +6,7 @@ from PySide6.QtWidgets import QMessageBox
 from ui.resource_browser_v2.shared import find_item_by_path, selected_card_path, selected_card_paths
 
 
+# 这个函数块负责设置combo到数据状态，确保相关控件和缓存同步变化。 这里的选择来源必须来自 v2 浏览器路径数据。
 def _set_combo_to_data(combo, value: str) -> None:
     if combo is None:
         return
@@ -15,6 +17,7 @@ def _set_combo_to_data(combo, value: str) -> None:
             return
 
 
+# 这个函数块负责处理send场景路径到场景tool，保持旧动作入口统一走 v2 operations。
 def send_scene_path_to_scene_tool(owner, path: str) -> None:
     path = str(path or "").strip()
     item = find_item_by_path(owner, path) if path else None
@@ -40,10 +43,12 @@ def send_scene_path_to_scene_tool(owner, path: str) -> None:
         owner.log(f"[卡片浏览器] 已发送场景卡到场景卡工具：{path}")
 
 
+# 这个函数块负责处理send已选场景到场景tool，保持旧动作入口统一走 v2 operations。
 def send_selected_scene_to_scene_tool(owner) -> None:
     send_scene_path_to_scene_tool(owner, selected_card_path(owner))
 
 
+# 这个函数块负责处理已选场景可用性，保持旧动作入口统一走 v2 operations。
 def selected_scene_available(owner) -> bool:
     paths = selected_card_paths(owner)
     if len(paths) != 1:

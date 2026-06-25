@@ -1,3 +1,4 @@
+# 卡片浏览器控件导出：集中对外暴露卡片、树和滚动控件。
 from __future__ import annotations
 
 from ui.resource_browser_v2.browser.cards import (

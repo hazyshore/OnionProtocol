@@ -1,3 +1,4 @@
+# 卡片浏览器索引同步：把磁盘扫描结果增量写入 resource_browser_cache。
 from __future__ import annotations
 
 from hashlib import sha1
@@ -17,10 +18,12 @@ ProgressCallback = Callable[[dict[str, object]], None]
 CancelCallback = Callable[[], bool]
 
 
+# 这个类块封装资源索引同步Cancelled，集中维护浏览器 UI 核心的状态和回调。
 class ResourceIndexSyncCancelled(Exception):
     pass
 
 
+# 这个类块封装资源索引同步请求，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class ResourceIndexSyncRequest:
     root: str
@@ -30,6 +33,7 @@ class ResourceIndexSyncRequest:
     root_recursive: bool | None = None
     priority: int = 50
 
+    # 这个函数块负责处理创建，服务浏览器网格、侧栏或详情的当前运行路径。
     @classmethod
     def create(
         cls,
@@ -52,18 +56,22 @@ class ResourceIndexSyncRequest:
             priority=int(priority),
         )
 
+    # 这个函数块负责处理根目录键，服务浏览器网格、侧栏或详情的当前运行路径。
     @property
     def root_key(self) -> str:
         return rb_cache._folder_key(self.root)
 
+    # 这个函数块负责处理文件夹键，服务浏览器网格、侧栏或详情的当前运行路径。
     @property
     def folder_key(self) -> str:
         return rb_cache._folder_key(self.folder)
 
+    # 这个函数块负责判断根目录scope条件，给调用方提供布尔决策。
     @property
     def is_root_scope(self) -> bool:
         return self.root_key == self.folder_key
 
+    # 这个函数块负责处理到dict，服务浏览器网格、侧栏或详情的当前运行路径。
     def to_dict(self) -> dict[str, object]:
         return {
             "root": self.root,
@@ -74,6 +82,7 @@ class ResourceIndexSyncRequest:
             "priority": self.priority,
         }
 
+    # 这个函数块负责处理来源dict，服务浏览器网格、侧栏或详情的当前运行路径。
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> "ResourceIndexSyncRequest":
         return cls.create(
@@ -86,6 +95,7 @@ class ResourceIndexSyncRequest:
         )
 
 
+# 这个类块封装资源索引同步指标，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class ResourceIndexSyncMetrics:
     disk_snapshot_ms: float = 0.0
@@ -94,6 +104,7 @@ class ResourceIndexSyncMetrics:
     apply_ms: float = 0.0
     total_ms: float = 0.0
 
+    # 这个函数块负责处理到dict，服务浏览器网格、侧栏或详情的当前运行路径。
     def to_dict(self) -> dict[str, float]:
         return {
             "disk_snapshot_ms": round(float(self.disk_snapshot_ms), 3),
@@ -104,6 +115,7 @@ class ResourceIndexSyncMetrics:
         }
 
 
+# 这个类块封装索引文件状态，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class IndexFileState:
     path_key: str
@@ -112,6 +124,7 @@ class IndexFileState:
     mtime_ns: int
 
 
+# 这个类块封装Disk文件状态，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class DiskFileState:
     path_key: str
@@ -120,6 +133,7 @@ class DiskFileState:
     mtime_ns: int
 
 
+# 这个类块封装Skipped文件状态，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class SkippedFileState:
     path_key: str
@@ -127,17 +141,20 @@ class SkippedFileState:
     mtime_ns: int
 
 
+# 这个类块封装资源索引Diff，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class ResourceIndexDiff:
     added: tuple[DiskFileState, ...]
     modified: tuple[DiskFileState, ...]
     deleted: tuple[IndexFileState, ...]
 
+    # 这个函数块负责处理changedcount，服务浏览器网格、侧栏或详情的当前运行路径。
     @property
     def changed_count(self) -> int:
         return len(self.added) + len(self.modified) + len(self.deleted)
 
 
+# 这个类块封装资源索引同步结果，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class ResourceIndexSyncResult:
     folder: str
@@ -154,10 +171,12 @@ class ResourceIndexSyncResult:
     cancelled: bool = False
     metrics: ResourceIndexSyncMetrics = ResourceIndexSyncMetrics()
 
+    # 这个函数块负责处理changed，服务浏览器网格、侧栏或详情的当前运行路径。
     @property
     def changed(self) -> int:
         return self.added + self.modified + self.deleted
 
+    # 这个函数块负责处理到dict，服务浏览器网格、侧栏或详情的当前运行路径。
     def to_dict(self) -> dict[str, object]:
         return {
             "folder": self.folder,
@@ -179,10 +198,12 @@ class ResourceIndexSyncResult:
         }
 
 
+# 这个函数块负责判断资源缓存路径条件，给调用方提供布尔决策。
 def is_resource_cache_path(path: Path) -> bool:
     return any(part.lower() == rb_cache.LOCAL_RESOURCE_CACHE_DIR for part in path.parts)
 
 
+# 这个函数块负责处理emit进度，服务浏览器网格、侧栏或详情的当前运行路径。
 def _emit_progress(
     callback: ProgressCallback | None,
     *,
@@ -204,6 +225,7 @@ def _emit_progress(
         pass
 
 
+# 这个函数块负责判断cancelled条件，给调用方提供布尔决策。
 def _is_cancelled(callback: CancelCallback | None) -> bool:
     if callback is None:
         return False
@@ -213,11 +235,13 @@ def _is_cancelled(callback: CancelCallback | None) -> bool:
         return False
 
 
+# 这个函数块负责处理raiseifcancelled，服务浏览器网格、侧栏或详情的当前运行路径。
 def _raise_if_cancelled(callback: CancelCallback | None) -> None:
     if _is_cancelled(callback):
         raise ResourceIndexSyncCancelled()
 
 
+# 这个函数块负责处理默认卡片条目用于索引，服务浏览器网格、侧栏或详情的当前运行路径。
 def default_card_item_for_index(path: Path) -> dict | None:
     if not path.is_file():
         return None
@@ -279,6 +303,7 @@ def default_card_item_for_index(path: Path) -> dict | None:
     return data
 
 
+# 这个函数块负责处理扫描diskpngsnapshot，服务浏览器网格、侧栏或详情的当前运行路径。
 def scan_disk_png_snapshot(
     folder: str | Path,
     *,
@@ -317,6 +342,7 @@ def scan_disk_png_snapshot(
     return out
 
 
+# 这个函数块负责处理资源索引签名来源disksnapshot，服务浏览器网格、侧栏或详情的当前运行路径。
 def resource_index_signature_from_disk_snapshot(
     folder: str | Path,
     *,
@@ -342,6 +368,7 @@ def resource_index_signature_from_disk_snapshot(
     return sha1(payload.encode("utf-8", errors="ignore")).hexdigest()
 
 
+# 这个函数块负责加载索引snapshot数据，优先复用缓存并隔离读取细节。
 def load_index_snapshot(
     conn,
     *,
@@ -390,6 +417,7 @@ def load_index_snapshot(
     return out
 
 
+# 这个函数块负责加载skippedpngsnapshot数据，优先复用缓存并隔离读取细节。
 def load_skipped_png_snapshot(
     conn,
     *,
@@ -414,6 +442,7 @@ def load_skipped_png_snapshot(
     }
 
 
+# 这个函数块负责处理calculate索引diff，服务浏览器网格、侧栏或详情的当前运行路径。
 def calculate_index_diff(
     indexed: dict[str, IndexFileState],
     disk: dict[str, DiskFileState],
@@ -446,6 +475,7 @@ def calculate_index_diff(
     )
 
 
+# 这个函数块负责处理flush索引条目，服务浏览器网格、侧栏或详情的当前运行路径。
 def _flush_index_items(conn, *, root: Path, root_recursive: bool, items: list[dict]) -> int:
     if not items:
         return 0
@@ -461,6 +491,7 @@ def _flush_index_items(conn, *, root: Path, root_recursive: bool, items: list[di
     )
 
 
+# 这个函数块负责应用索引diff结果，把后台数据转换为当前 UI 状态。
 def apply_index_diff(
     conn,
     *,
@@ -550,6 +581,7 @@ def apply_index_diff(
     )
 
 
+# 这个函数块负责同步资源索引scope状态，保持浏览器视图和索引缓存一致。
 def sync_resource_index_scope(
     conn,
     *,
@@ -578,6 +610,7 @@ def sync_resource_index_scope(
     )
 
 
+# 这个函数块负责同步资源索引请求状态，保持浏览器视图和索引缓存一致。
 def sync_resource_index_request(
     conn,
     request: ResourceIndexSyncRequest,
@@ -718,6 +751,7 @@ def sync_resource_index_request(
         )
 
 
+# 这个函数块负责处理coalesce资源索引同步requests，服务浏览器网格、侧栏或详情的当前运行路径。
 def coalesce_resource_index_sync_requests(
     requests: list[ResourceIndexSyncRequest] | tuple[ResourceIndexSyncRequest, ...],
 ) -> list[ResourceIndexSyncRequest]:

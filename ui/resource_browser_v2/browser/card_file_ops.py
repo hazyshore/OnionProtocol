@@ -1,3 +1,4 @@
+# 卡片浏览器卡片文件操作：协调删除、重命名、移动和索引刷新。
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,14 +18,17 @@ from ui.resource_browser_v2.browser.stale_index_worker import StaleResourceIndex
 from ui.resource_browser_v2.browser.view_state import OperationViewPolicy
 
 
+# 这个类块封装资源浏览器过期索引RepairUI桥接，集中维护浏览器 UI 核心的状态和回调。
 class _ResourceBrowserStaleIndexRepairUiBridge(QObject):
     """Deliver stale-index repair results on the browser GUI thread."""
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, page, thread: QThread) -> None:
         super().__init__(page)
         self.page = page
         self.thread = thread
 
+    # 这个函数块负责处理完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object)
     def on_finished(self, result: object) -> None:
         page = self.page
@@ -32,6 +36,7 @@ class _ResourceBrowserStaleIndexRepairUiBridge(QObject):
             return
         page._finish_stale_cached_folder_index_repair(result)
 
+    # 这个函数块负责处理进度事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object)
     def on_progress(self, payload: object) -> None:
         page = self.page
@@ -39,6 +44,7 @@ class _ResourceBrowserStaleIndexRepairUiBridge(QObject):
             return
         page._on_cached_index_sync_progress(payload)
 
+    # 这个函数块负责处理线程完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot()
     def on_thread_finished(self) -> None:
         page = self.page
@@ -47,8 +53,10 @@ class _ResourceBrowserStaleIndexRepairUiBridge(QObject):
         self.deleteLater()
 
 
+# 这个类块封装资源浏览器卡片文件OpsMixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserCardFileOpsMixin:
 
+    # 这个函数块负责处理移动dropped卡片到文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot(list, str, bool)
     def _move_dropped_cards_to_folder(self, paths: list[str], folder_key: str, move: bool = True) -> None:
         QTimer.singleShot(
@@ -56,6 +64,7 @@ class ResourceBrowserCardFileOpsMixin:
             lambda moved_paths=list(paths or []), target_key=str(folder_key or ""), move_items=bool(move): self._perform_dropped_cards_to_folder(moved_paths, target_key, move_items),
         )
 
+    # 这个函数块负责处理performdropped卡片到文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _perform_dropped_cards_to_folder(self, paths: list[str], folder_key: str, move: bool) -> None:
         target_folder = self._folder_path_from_key(str(folder_key or ""))
         entries = self._paths_to_entries(paths)
@@ -70,12 +79,14 @@ class ResourceBrowserCardFileOpsMixin:
             title="\u79fb\u52a8\u5361\u7247" if move else "\u590d\u5236\u5361\u7247",
         )
 
+    # 这个函数块负责处理卡片drag路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _card_drag_paths(self, entry: ResourceBrowserEntry) -> list[str]:
         key = _path_key(entry.path)
         if key in self.selected_entry_keys and len(self.selected_entry_keys) > 1:
             return [entry.path for entry in self._selected_action_entries()]
         return [entry.path]
 
+    # 这个函数块负责处理复制卡片路径到clipboard，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_card_paths_to_clipboard(self, paths: list[str], *, cut: bool) -> None:
         files = [Path(path) for path in paths if Path(path).is_file()]
         if not files:
@@ -90,6 +101,7 @@ class ResourceBrowserCardFileOpsMixin:
         )
         QApplication.clipboard().setMimeData(mime)
 
+    # 这个函数块负责处理删除卡片条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _delete_card_entries(self, entries: list[ResourceBrowserEntry]) -> None:
         if not entries:
             return
@@ -107,6 +119,7 @@ class ResourceBrowserCardFileOpsMixin:
             view_policy=OperationViewPolicy.preserve(),
         )
 
+    # 这个函数块负责处理重命名single卡片条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rename_single_card_entry(self, entry: ResourceBrowserEntry) -> None:
         source = Path(entry.path)
         if not source.is_file():
@@ -132,6 +145,7 @@ class ResourceBrowserCardFileOpsMixin:
             view_policy=OperationViewPolicy.preserve(),
         )
 
+    # 这个函数块负责处理bulk重命名卡片条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _bulk_rename_card_entries(self, entries: list[ResourceBrowserEntry]) -> None:
         entries = [entry for entry in entries if Path(entry.path).is_file()]
         if len(entries) < 2:
@@ -180,6 +194,7 @@ class ResourceBrowserCardFileOpsMixin:
             view_policy=OperationViewPolicy.preserve(),
         )
 
+    # 这个函数块负责处理bulk重命名name用于数据源，服务浏览器网格、侧栏或详情的当前运行路径。
     def _bulk_rename_name_for_source(self, source: Path, index: int, options: dict) -> str:
         mode = str(options.get("mode") or "template")
         stem = source.stem
@@ -209,6 +224,7 @@ class ResourceBrowserCardFileOpsMixin:
             return stem.lower()
         return stem
 
+    # 这个函数块负责处理show卡片context菜单，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot(object, object)
     def _show_card_context_menu(self, entry: ResourceBrowserEntry, global_pos) -> None:
         key = _path_key(entry.path)
@@ -256,9 +272,11 @@ class ResourceBrowserCardFileOpsMixin:
         elif action == delete_action:
             self._delete_card_entries(entries)
 
+    # 这个函数块负责处理扫描文件夹来源侧栏，服务浏览器网格、侧栏或详情的当前运行路径。
     def _scan_folder_from_sidebar(self, folder: str) -> None:
         QTimer.singleShot(0, lambda value=str(folder or ""): self._perform_scan_folder_from_sidebar(value))
 
+    # 这个函数块负责记住管理页最近路径文件夹来源侧栏状态，供后续恢复和最近路径使用。
     def _remember_manage_recent_folder_from_sidebar(self, folder: str) -> None:
         owner = getattr(self, "owner_window", None)
         if owner is None:
@@ -272,6 +290,7 @@ class ResourceBrowserCardFileOpsMixin:
         except Exception:
             pass
 
+    # 这个函数块负责处理确认moved文件夹候选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _confirm_moved_folder_candidate(self, candidate: MovedFolderCandidate) -> bool:
         percent = int(round(float(candidate.score or 0.0) * 100))
         loose_percent = int(round(float(candidate.loose_score or 0.0) * 100))
@@ -292,6 +311,7 @@ class ResourceBrowserCardFileOpsMixin:
         )
         return reply == QMessageBox.StandardButton.Yes
 
+    # 这个函数块负责处理replaceowner最近路径文件夹after移动，服务浏览器网格、侧栏或详情的当前运行路径。
     def _replace_owner_recent_folder_after_move(self, old_folder: str, new_folder: str) -> bool:
         owner = getattr(self, "owner_window", None)
         if owner is None:
@@ -305,6 +325,7 @@ class ResourceBrowserCardFileOpsMixin:
         except Exception:
             return False
 
+    # 这个函数块负责处理declinemoved文件夹候选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _decline_moved_folder_candidate(self, candidate: MovedFolderCandidate) -> None:
         declined = getattr(self, "_declined_moved_folder_candidates", None)
         if not isinstance(declined, set):
@@ -313,6 +334,7 @@ class ResourceBrowserCardFileOpsMixin:
         decline_key = (rb_cache._folder_key(candidate.old_root), rb_cache._folder_key(candidate.new_root))
         declined.add(decline_key)
 
+    # 这个函数块负责处理moved文件夹候选wasdeclined，服务浏览器网格、侧栏或详情的当前运行路径。
     def _moved_folder_candidate_was_declined(self, candidate: MovedFolderCandidate) -> bool:
         declined = getattr(self, "_declined_moved_folder_candidates", None)
         if not isinstance(declined, set):
@@ -320,6 +342,7 @@ class ResourceBrowserCardFileOpsMixin:
         decline_key = (rb_cache._folder_key(candidate.old_root), rb_cache._folder_key(candidate.new_root))
         return decline_key in declined
 
+    # 这个函数块负责应用moved文件夹候选结果，把后台数据转换为当前 UI 状态。
     def _apply_moved_folder_candidate(
         self,
         candidate: MovedFolderCandidate,
@@ -375,6 +398,7 @@ class ResourceBrowserCardFileOpsMixin:
             return True
         return False
 
+    # 这个函数块负责处理migrateexternalmoved文件夹ifconfirmed，服务浏览器网格、侧栏或详情的当前运行路径。
     def _migrate_external_moved_folder_if_confirmed(self, folder: str, *, recursive: bool) -> bool:
         conn = getattr(self, "_index_cache_conn", None)
         if conn is None:
@@ -396,6 +420,7 @@ class ResourceBrowserCardFileOpsMixin:
             return False
         return self._apply_moved_folder_candidate(candidate, recursive=recursive)
 
+    # 这个函数块负责处理log缓存索引debug，服务浏览器网格、侧栏或详情的当前运行路径。
     def _log_cached_index_debug(self, message: str) -> None:
         watcher_log = getattr(self, "_log_watcher_debug", None)
         if callable(watcher_log):
@@ -410,6 +435,7 @@ class ResourceBrowserCardFileOpsMixin:
             except Exception:
                 pass
 
+    # 这个函数块负责处理缓存文件夹索引missreason，服务浏览器网格、侧栏或详情的当前运行路径。
     def _cached_folder_index_miss_reason(self, folder: str, *, recursive: bool) -> str:
         try:
             manifest_path = rb_cache.scan_manifest_path(folder)
@@ -445,6 +471,7 @@ class ResourceBrowserCardFileOpsMixin:
             )
         return f"manifest fresh 判断未知失败：path={manifest_path} index_count={index_count}"
 
+    # 这个函数块负责处理过期缓存文件夹索引is可用，服务浏览器网格、侧栏或详情的当前运行路径。
     def _stale_cached_folder_index_is_usable(self, folder: str, *, recursive: bool) -> bool:
         try:
             manifest = rb_cache.get_resource_index_manifest(folder)
@@ -459,6 +486,7 @@ class ResourceBrowserCardFileOpsMixin:
             return False
         return True
 
+    # 这个函数块负责处理缓存文件夹索引打开状态，服务浏览器网格、侧栏或详情的当前运行路径。
     def _cached_folder_index_open_state(self, folder: str, *, recursive: bool) -> tuple[bool, bool, str]:
         try:
             manifest = rb_cache.get_resource_index_manifest(folder)
@@ -486,6 +514,7 @@ class ResourceBrowserCardFileOpsMixin:
             return True, True, "manifest signature mismatch"
         return True, False, "manifest is clean"
 
+    # 这个函数块负责处理repair过期缓存文件夹索引，服务浏览器网格、侧栏或详情的当前运行路径。
     def _repair_stale_cached_folder_index(
         self,
         folder: str,
@@ -540,6 +569,7 @@ class ResourceBrowserCardFileOpsMixin:
         thread.finished.connect(thread.deleteLater)
         thread.start()
 
+    # 这个函数块负责清理过期缓存文件夹索引repairrefs状态，避免旧数据影响下一次渲染。
     def _clear_stale_cached_folder_index_repair_refs(self, thread: QThread) -> None:
         try:
             if getattr(self, "_stale_index_repair_thread", None) is thread:
@@ -554,6 +584,7 @@ class ResourceBrowserCardFileOpsMixin:
             self._stale_index_close_pending = False
             QTimer.singleShot(0, self.close)
 
+    # 这个函数块负责加入缓存索引同步请求队列，延后处理以避免阻塞滚动和渲染。
     def _queue_cached_index_sync_request(
         self,
         request: ResourceIndexSyncRequest,
@@ -583,6 +614,7 @@ class ResourceBrowserCardFileOpsMixin:
             for request_item in coalesced
         ]
 
+    # 这个函数块负责启动next缓存索引同步ifneeded流程，准备线程、信号或临时状态。
     def _start_next_cached_index_sync_if_needed(self) -> None:
         if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
             return
@@ -608,6 +640,7 @@ class ResourceBrowserCardFileOpsMixin:
             ),
         )
 
+    # 这个函数块负责收尾过期缓存文件夹索引repair流程，释放临时状态并触发后续刷新。
     def _finish_stale_cached_folder_index_repair(self, result: object) -> None:
         if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
             return
@@ -640,6 +673,7 @@ class ResourceBrowserCardFileOpsMixin:
             f"metrics={data.get('metrics') or {}}"
         )
 
+    # 这个函数块负责处理缓存索引同步进度事件或后台回调，把外部信号落到当前对象状态。
     def _on_cached_index_sync_progress(self, payload: object) -> None:
         if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
             return
@@ -661,6 +695,7 @@ class ResourceBrowserCardFileOpsMixin:
         suffix = f" {current}/{total}" if total > 0 else ""
         self._set_browser_title_status(f"{label}{suffix}", "cache", source="index-sync", priority=65)
 
+    # 这个函数块负责处理show过期索引同步状态，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_stale_index_sync_status(
         self,
         text: str,
@@ -697,12 +732,14 @@ class ResourceBrowserCardFileOpsMixin:
         if visible_ms > 0:
             self._schedule_stale_index_sync_status_clear(max(0, int(visible_ms)), str(token or ""))
 
+    # 这个函数块负责安排过期索引同步状态清理延迟任务，合并短时间内的重复刷新。
     def _schedule_stale_index_sync_status_clear(self, visible_ms: int, token: str) -> None:
         if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
             return
         timer = QTimer(self)
         timer.setSingleShot(True)
 
+        # 这个函数块负责清理状态状态，避免旧数据影响下一次渲染。
         def clear_status(expected_token: str = str(token or ""), current_timer: QTimer = timer) -> None:
             try:
                 current_timer.deleteLater()
@@ -715,6 +752,7 @@ class ResourceBrowserCardFileOpsMixin:
         timer.timeout.connect(clear_status)
         timer.start(max(0, int(visible_ms)))
 
+    # 这个函数块负责清理过期索引同步状态状态，避免旧数据影响下一次渲染。
     def _clear_stale_index_sync_status(self, expected_token: str = "") -> None:
         if not qt_is_valid(self) or getattr(self, "_resource_browser_closing", False):
             return
@@ -729,6 +767,7 @@ class ResourceBrowserCardFileOpsMixin:
                 pass
         self._stale_index_sync_status_token = ""
 
+    # 这个函数块负责处理perform扫描文件夹来源侧栏，服务浏览器网格、侧栏或详情的当前运行路径。
     def _perform_scan_folder_from_sidebar(self, folder: str) -> None:
         folder = str(folder or "").strip()
         if not folder:
@@ -761,6 +800,7 @@ class ResourceBrowserCardFileOpsMixin:
             return
         start_preflight(folder, recursive=recursive, options=options)
 
+    # 这个函数块负责尝试激活缓存文件夹索引流程，失败时允许上层回退到完整路径。
     def _try_activate_cached_folder_index(self, folder: str) -> bool:
         if self._index_cache_conn is None:
             self._log_cached_index_debug(f"缓存索引未命中：index_cache_conn 不可用，folder={folder}")
@@ -781,6 +821,7 @@ class ResourceBrowserCardFileOpsMixin:
             stale_reason=stale_reason,
         )
 
+    # 这个函数块负责处理激活缓存文件夹索引，服务浏览器网格、侧栏或详情的当前运行路径。
     def _activate_cached_folder_index(
         self,
         folder: str,
@@ -863,6 +904,7 @@ class ResourceBrowserCardFileOpsMixin:
             self.log(f"[\u8d44\u6e90\u6d4f\u89c8\u5668] \u5df2\u4f7f\u7528\u672a\u53d8\u66f4\u7684\u7f13\u5b58\u7d22\u5f15\uff1a{folder}")
         return True
 
+    # 这个函数块负责安排过期缓存文件夹索引repair延迟任务，合并短时间内的重复刷新。
     def _schedule_stale_cached_folder_index_repair(
         self,
         folder: str,
@@ -878,6 +920,7 @@ class ResourceBrowserCardFileOpsMixin:
         timer = QTimer(self)
         timer.setSingleShot(True)
 
+        # 这个函数块负责启动repair流程，准备线程、信号或临时状态。
         def start_repair(
             value: str = str(folder),
             root_value: str = str(root or ""),
@@ -907,6 +950,7 @@ class ResourceBrowserCardFileOpsMixin:
         timer.timeout.connect(start_repair)
         timer.start(1200)
 
+    # 这个函数块负责安排缓存文件夹索引diff延迟任务，合并短时间内的重复刷新。
     def _schedule_cached_folder_index_diff(
         self,
         folder: str,

@@ -1,3 +1,4 @@
+# 卡片浏览器操作对话框：提供移动、复制、删除和重命名确认 UI。
 from __future__ import annotations
 
 from pathlib import Path
@@ -25,7 +26,9 @@ from ui.resource_browser_v2.browser.file_operation_worker import (
     CONFLICT_OVERWRITE,
     CONFLICT_SKIP,
 )
+# 这个类块封装Batch重命名选项对话框，集中维护浏览器 UI 核心的状态和回调。
 class BatchRenameOptionsDialog(QDialog):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("批量重命名")
@@ -95,6 +98,7 @@ class BatchRenameOptionsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    # 这个函数块负责处理选项，服务浏览器网格、侧栏或详情的当前运行路径。
     def options(self) -> dict:
         return {
             "mode": self.mode_combo.currentData(),
@@ -110,7 +114,9 @@ class BatchRenameOptionsDialog(QDialog):
         }
 
 
+# 这个类块封装Bulk重命名Preview对话框，集中维护浏览器 UI 核心的状态和回调。
 class BulkRenamePreviewDialog(QDialog):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, rename_pairs: list[tuple[Path, Path]], parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("批量重命名预览")
@@ -155,6 +161,7 @@ class BulkRenamePreviewDialog(QDialog):
         layout.addWidget(buttons)
 
 
+# 这个类块封装ConflictPolicy对话框，集中维护浏览器 UI 核心的状态和回调。
 class ConflictPolicyDialog(QDialog):
     _POLICIES = [
         ("自动重命名", CONFLICT_AUTO_RENAME),
@@ -162,6 +169,7 @@ class ConflictPolicyDialog(QDialog):
         ("覆盖", CONFLICT_OVERWRITE),
     ]
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, conflict_pairs: list[tuple[Path, Path, Path]], parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("冲突处理")
@@ -214,6 +222,7 @@ class ConflictPolicyDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    # 这个函数块负责设置all状态，确保相关控件和缓存同步变化。
     def _set_all(self, policy: str) -> None:
         for row in range(self.table.rowCount()):
             combo = self.table.cellWidget(row, 3)
@@ -222,6 +231,7 @@ class ConflictPolicyDialog(QDialog):
                 if index >= 0:
                     combo.setCurrentIndex(index)
 
+    # 这个函数块负责处理已选policies，服务浏览器网格、侧栏或详情的当前运行路径。
     def selected_policies(self) -> dict[str, str]:
         policies: dict[str, str] = {}
         for row, (source, _target, _auto_target) in enumerate(self._conflict_pairs):

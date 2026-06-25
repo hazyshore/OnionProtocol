@@ -1,3 +1,4 @@
+# 卡片浏览器打开导出操作：处理打开文件夹、独立浏览器和导出入口。
 from __future__ import annotations
 
 from pathlib import Path
@@ -28,6 +29,7 @@ from ui.pages.koi_editor_page import load_edit_card
 from ui.resource_browser import open_resource_browser_window
 
 
+# 这个函数块负责处理enrich管理页batch报告用于导出，保持旧动作入口统一走 v2 operations。
 def enrich_manage_batch_report_for_export(self, report) -> bool:
     if report is None:
         return False
@@ -45,6 +47,7 @@ def enrich_manage_batch_report_for_export(self, report) -> bool:
     configure_total_progress_dialog(progress)
     progress.show()
 
+    # 这个函数块负责处理callback，保持旧动作入口统一走 v2 operations。
     def callback(current: int, total: int, path: str) -> bool:
         total = max(int(total), 1)
         current = min(max(int(current), 0), total)
@@ -69,6 +72,7 @@ def enrich_manage_batch_report_for_export(self, report) -> bool:
     return True
 
 
+# 这个函数块负责处理导出管理页batch报告，保持旧动作入口统一走 v2 operations。
 def export_manage_batch_report(self, kind: str):
     report = getattr(self, "koi_manage_last_report", None)
     if report is None:
@@ -96,6 +100,7 @@ def export_manage_batch_report(self, kind: str):
         QMessageBox.warning(self, "\u5bfc\u51fa\u5931\u8d25", str(exc))
 
 
+# 这个函数块负责处理打开已选卡片文件夹，保持旧动作入口统一走 v2 operations。
 def open_selected_card_folder(self):
     path = _selected_manage_card_path(self)
     if not path:
@@ -106,6 +111,7 @@ def open_selected_card_folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.parent)))
 
 
+# 这个函数块负责处理打开卡片路径in编辑器，保持旧动作入口统一走 v2 operations。
 def open_card_path_in_editor(self, path: str | Path):
     path = str(path or "").strip()
     if not path:
@@ -127,10 +133,12 @@ def open_card_path_in_editor(self, path: str | Path):
         load_edit_card(self)
 
 
+# 这个函数块负责处理打开已选卡片in编辑器，保持旧动作入口统一走 v2 operations。
 def open_selected_card_in_editor(self):
     open_card_path_in_editor(self, _selected_manage_card_path(self))
 
 
+# 这个函数块负责处理send卡片路径到编辑器队列，保持旧动作入口统一走 v2 operations。
 def send_card_paths_to_editor_queue(self, paths: list[str] | tuple[str, ...]):
     paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
@@ -162,10 +170,12 @@ def send_card_paths_to_editor_queue(self, paths: list[str] | tuple[str, ...]):
     QMessageBox.information(self, "未发送", message)
 
 
+# 这个函数块负责处理send已选卡片到编辑器队列，保持旧动作入口统一走 v2 operations。
 def send_selected_cards_to_editor_queue(self):
     send_card_paths_to_editor_queue(self, _selected_manage_card_paths(self))
 
 
+# 这个函数块负责处理打开管理页资源浏览器，保持旧动作入口统一走 v2 operations。
 def open_manage_resource_browser(self):
     folder = _manage_folder_text(self)
     selected = _selected_manage_card_path(self)
@@ -203,6 +213,7 @@ def open_manage_resource_browser(self):
     self.koi_manage_resource_browser_window = window
 
 
+# 这个函数块负责处理log卡片路径详情，保持旧动作入口统一走 v2 operations。
 def log_card_path_detail(self, path: str | Path):
     path = str(path or "").strip()
     if not path:
@@ -250,6 +261,7 @@ def log_card_path_detail(self, path: str | Path):
         QMessageBox.warning(self, "\u8bfb\u53d6\u5931\u8d25", str(exc))
 
 
+# 这个函数块负责处理log已选卡片详情，保持旧动作入口统一走 v2 operations。
 def log_selected_card_detail(self):
     path = _selected_manage_card_path(self)
     item = _selected_manage_item(self)

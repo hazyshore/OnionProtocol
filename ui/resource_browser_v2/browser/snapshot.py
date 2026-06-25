@@ -1,3 +1,4 @@
+# 卡片浏览器快照：把当前条目集合转换为侧栏和筛选可用的数据。
 from __future__ import annotations
 
 from collections import deque
@@ -20,7 +21,9 @@ from ui.resource_browser_v2.browser.loading import (
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
+# 这个类块封装资源浏览器SnapshotMixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserSnapshotMixin:
+    # 这个函数块负责加载persistent浏览器snapshot数据，优先复用缓存并隔离读取细节。
     def _load_persistent_browser_snapshot(self) -> bool:
         if self.report is None or self._resource_cache_conn is None:
             return False
@@ -98,6 +101,7 @@ class ResourceBrowserSnapshotMixin:
         self._store_report_index(_report_folder_cache_key(self.folder))
         return True
 
+    # 这个函数块负责保存persistent浏览器snapshot结果，便于索引或缩略图后续复用。
     def _store_persistent_browser_snapshot(self) -> None:
         if self.report is None or self._resource_cache_conn is None:
             return
@@ -139,6 +143,7 @@ class ResourceBrowserSnapshotMixin:
         except Exception:
             pass
 
+    # 这个函数块负责构建条目数据或控件，供后续渲染和操作复用。
     def _build_entries(self, report) -> list[ResourceBrowserEntry]:
         if report is None:
             return []
@@ -196,6 +201,7 @@ class ResourceBrowserSnapshotMixin:
         self._store_report_entries(report, entries)
         return entries
 
+    # 这个函数块负责处理缓存报告条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _cached_report_entries(self, report) -> list[ResourceBrowserEntry] | None:
         try:
             entries = getattr(report, _REPORT_ENTRIES_CACHE, None)
@@ -214,6 +220,7 @@ class ResourceBrowserSnapshotMixin:
             return kept
         return None
 
+    # 这个函数块负责处理条目文件exists，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_file_exists(self, entry: ResourceBrowserEntry) -> bool:
         path = str(getattr(entry, "path", "") or "")
         if not path:
@@ -223,6 +230,7 @@ class ResourceBrowserSnapshotMixin:
         except Exception:
             return False
 
+    # 这个函数块负责清理报告索引缓存状态，避免旧数据影响下一次渲染。
     def _clear_report_index_cache(self) -> None:
         if self.report is None:
             return
@@ -231,9 +239,11 @@ class ResourceBrowserSnapshotMixin:
         except Exception:
             pass
 
+    # 这个函数块负责处理检查缺失条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _check_missing_entries(self) -> None:
         self._prune_missing_entries(refresh_view=True)
 
+    # 这个函数块负责处理prune缺失条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _prune_missing_entries(self, *, refresh_view: bool) -> int:
         if self._pruning_missing_entries or not self.entries:
             return 0
@@ -288,12 +298,14 @@ class ResourceBrowserSnapshotMixin:
         finally:
             self._pruning_missing_entries = False
 
+    # 这个函数块负责保存报告条目结果，便于索引或缩略图后续复用。
     def _store_report_entries(self, report, entries: list[ResourceBrowserEntry]) -> None:
         try:
             setattr(report, _REPORT_ENTRIES_CACHE, entries)
         except Exception:
             pass
 
+    # 这个函数块负责处理rebuildfastindexes，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rebuild_fast_indexes(self) -> None:
         cache_key = _report_folder_cache_key(self.folder)
         cached_index = self._cached_report_index(cache_key)
@@ -364,6 +376,7 @@ class ResourceBrowserSnapshotMixin:
         self._folder_counts_by_key = folder_counts
         self._store_report_index(cache_key)
 
+    # 这个函数块负责处理缓存报告索引，服务浏览器网格、侧栏或详情的当前运行路径。
     def _cached_report_index(self, cache_key: str) -> dict | None:
         try:
             cache = getattr(self.report, _REPORT_INDEX_CACHE, None)
@@ -376,6 +389,7 @@ class ResourceBrowserSnapshotMixin:
             return None
         return cached if isinstance(cached, dict) else None
 
+    # 这个函数块负责保存报告索引结果，便于索引或缩略图后续复用。
     def _store_report_index(self, cache_key: str) -> None:
         if self.report is None:
             return

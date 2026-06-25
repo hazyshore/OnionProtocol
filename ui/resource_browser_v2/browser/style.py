@@ -1,3 +1,4 @@
+# 卡片浏览器样式 mixin：根据主题生成卡片、侧栏和滚动条样式。
 from __future__ import annotations
 
 from dataclasses import replace
@@ -14,6 +15,7 @@ from ui.themes import (
 from ui.floating_scrollbars import RoundedOverlayScrollBar
 
 
+# 这个函数块负责处理rgba，服务浏览器网格、侧栏或详情的当前运行路径。
 def _rgba(color: str, alpha: float) -> str:
     text = str(color or "").strip()
     if text.startswith("#"):
@@ -31,11 +33,14 @@ def _rgba(color: str, alpha: float) -> str:
     return text
 
 
+# 这个类块封装资源浏览器样式Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserStyleMixin:
+    # 这个函数块负责处理theme，服务浏览器网格、侧栏或详情的当前运行路径。
     def _theme(self):
         owner = getattr(self, "owner_window", None)
         return getattr(owner, "current_theme", None) or default_theme()
 
+    # 这个函数块负责处理theme用于资源浏览器styles，服务浏览器网格、侧栏或详情的当前运行路径。
     def _theme_for_resource_browser_styles(self, theme):
         if isinstance(theme, LoadedTheme) and background_is_active(theme):
             return replace(
@@ -44,6 +49,7 @@ class ResourceBrowserStyleMixin:
             )
         return theme
 
+    # 这个函数块负责应用树themeproperties结果，把后台数据转换为当前 UI 状态。
     def _apply_tree_theme_properties(self, theme) -> None:
         tree = getattr(self, "category_tree", None)
         if tree is None:
@@ -76,6 +82,7 @@ class ResourceBrowserStyleMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责应用widgetthemeproperties结果，把后台数据转换为当前 UI 状态。
     def _apply_widget_theme_properties(self, theme) -> None:
         properties = {
             "rb_card_title_text": theme_color(theme, "text_strong"),
@@ -101,6 +108,7 @@ class ResourceBrowserStyleMixin:
             for name, value in properties.items():
                 target.setProperty(name, value)
 
+    # 这个函数块负责处理previewbackground颜色，服务浏览器网格、侧栏或详情的当前运行路径。
     def _preview_background_color(self) -> str:
         root = self.centralWidget()
         for target in (root, self):
@@ -116,6 +124,7 @@ class ResourceBrowserStyleMixin:
         theme = theme_getter() if callable(theme_getter) else default_theme()
         return theme_color(theme, "panel_bg")
 
+    # 这个函数块负责处理themeoverridestylesheet，服务浏览器网格、侧栏或详情的当前运行路径。
     def _theme_override_stylesheet(self, theme, browser_bg: str) -> str:
         theme = self._theme_for_resource_browser_styles(theme)
         page_bg = browser_bg if self._embedded else theme_color(theme, "app_bg")
@@ -455,6 +464,7 @@ class ResourceBrowserStyleMixin:
             }}
         """
 
+    # 这个函数块负责应用样式结果，把后台数据转换为当前 UI 状态。
     def _apply_style(self) -> None:
         theme = self._theme_for_resource_browser_styles(self._theme())
         root_border = "none" if self._embedded else "1px solid #292c36"
@@ -1196,6 +1206,7 @@ class ResourceBrowserStyleMixin:
         self._apply_widget_theme_properties(theme)
         self._apply_scrollbar_theme_properties(theme)
 
+    # 这个函数块负责应用滚动条themeproperties结果，把后台数据转换为当前 UI 状态。
     def _apply_scrollbar_theme_properties(self, theme) -> None:
         handle_color = theme_color(theme, "scrollbar_handle")
         hover_color = theme_color(theme, "accent_hover")

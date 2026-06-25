@@ -1,3 +1,4 @@
+# 卡片浏览器索引 mixin：管理索引窗口、筛选、排序和当前数据集。
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,7 +9,9 @@ from ui.resource_browser_v2.browser.index_window import ResourceIndexWindow
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry, _TREE_FILTER_ROLE
 
 
+# 这个类块封装资源浏览器索引Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserIndexMixin:
+    # 这个函数块负责处理索引根目录recursivemap，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_root_recursive_map(self) -> dict[str, bool]:
         if self._index_cache_conn is None:
             return {}
@@ -22,6 +25,7 @@ class ResourceBrowserIndexMixin:
             if str(item.get("root_key") or "")
         }
 
+    # 这个函数块负责处理prune缺失索引文件夹用于roots，服务浏览器网格、侧栏或详情的当前运行路径。
     def _prune_missing_index_folders_for_roots(self, roots: list[str]) -> int:
         if self._index_cache_conn is None:
             return 0
@@ -39,6 +43,7 @@ class ResourceBrowserIndexMixin:
             self._index_pruned_stale_paths = True
         return deleted
 
+    # 这个函数块负责安排startup索引diffs用于roots延迟任务，合并短时间内的重复刷新。
     def _schedule_startup_index_diffs_for_roots(self, roots: list[str]) -> None:
         scheduler = getattr(self, "_schedule_cached_folder_index_diff", None)
         if not callable(scheduler):
@@ -73,6 +78,7 @@ class ResourceBrowserIndexMixin:
                 reason="startup-verify",
             )
 
+    # 这个函数块负责处理资源索引根目录manifestisclean，服务浏览器网格、侧栏或详情的当前运行路径。
     def _resource_index_root_manifest_is_clean(self, root: str | Path, *, recursive: bool) -> bool:
         try:
             manifest = rb_cache.get_resource_index_manifest(root)
@@ -93,6 +99,7 @@ class ResourceBrowserIndexMixin:
         except Exception:
             return False
 
+    # 这个函数块负责加载索引sidebars数据，优先复用缓存并隔离读取细节。
     def _load_index_sidebars(self) -> None:
         if self._index_cache_conn is None:
             return
@@ -156,6 +163,7 @@ class ResourceBrowserIndexMixin:
             self._folder_counts_by_key = {"": self._index_total_count}
         self._merge_manual_folder_paths()
 
+    # 这个函数块负责处理当前筛选数据，服务浏览器网格、侧栏或详情的当前运行路径。
     def _current_filter_data(self) -> tuple[str, object]:
         manual_filter = getattr(self, "_tag_entry_filter", None)
         if isinstance(manual_filter, tuple) and len(manual_filter) == 2:
@@ -166,6 +174,7 @@ class ResourceBrowserIndexMixin:
             filter_data = ("category", "all")
         return str(filter_data[0]), filter_data[1]
 
+    # 这个函数块负责处理索引query用于当前筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_query_for_current_filter(self) -> dict[str, object] | None:
         if not self._index_mode:
             return None
@@ -211,6 +220,7 @@ class ResourceBrowserIndexMixin:
             query["manual_untagged"] = True
         return query
 
+    # 这个函数块负责处理索引条目来源raw条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_entries_from_raw_items(self, raw_items: list[object]) -> tuple[list[ResourceBrowserEntry], list[str]]:
         entries: list[ResourceBrowserEntry] = []
         stale_paths: list[str] = []
@@ -226,11 +236,13 @@ class ResourceBrowserIndexMixin:
                     stale_paths.append(path)
         return entries, stale_paths
 
+    # 这个函数块负责处理条目来源索引raw条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_from_index_raw_item(self, raw: object) -> ResourceBrowserEntry | None:
         if not isinstance(raw, dict):
             return None
         return _resource_browser_entry_from_item(_resource_browser_dict_item(raw), self._resource_cache_conn)
 
+    # 这个函数块负责处理prune索引过期路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _prune_index_stale_paths(self, stale_paths: list[str]) -> None:
         stale = [str(path) for path in list(stale_paths or []) if str(path or "").strip()]
         if not stale or self._index_cache_conn is None:
@@ -246,6 +258,7 @@ class ResourceBrowserIndexMixin:
         except Exception:
             pass
 
+    # 这个函数块负责创建索引窗口对象，集中处理默认值和兼容参数。
     def _make_index_window(self, query: dict[str, object]) -> ResourceIndexWindow:
         return ResourceIndexWindow(
             self._index_cache_conn,
@@ -254,6 +267,7 @@ class ResourceBrowserIndexMixin:
             cache_limit=max(240, int(getattr(self, "_index_window_cache_limit", 900) or 900)),
         )
 
+    # 这个函数块负责处理索引counthint用于当前筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_count_hint_for_current_filter(self, query: dict[str, object]) -> int | None:
         if bool(getattr(self, "_index_category_counts_dirty", False)):
             return None
@@ -276,6 +290,7 @@ class ResourceBrowserIndexMixin:
         except Exception:
             return None
 
+    # 这个函数块负责加载索引条目数据，优先复用缓存并隔离读取细节。
     def _load_index_entries(self, *, reset_selection: bool = True) -> bool:
         if not self._index_mode or self._index_cache_conn is None:
             return False
@@ -300,12 +315,15 @@ class ResourceBrowserIndexMixin:
             self.selected_entry = None
         return True
 
+    # 这个函数块负责加载all索引条目用于选择数据，优先复用缓存并隔离读取细节。
     def _load_all_index_entries_for_selection(self) -> bool:
         return False
 
+    # 这个函数块负责处理索引窗口条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_window_entries(self, start: int, count: int) -> list[ResourceBrowserEntry]:
         return [entry for _index, entry in self._index_window_indexed_entries(start, count)]
 
+    # 这个函数块负责处理索引窗口indexed条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_window_indexed_entries(self, start: int, count: int) -> list[tuple[int, ResourceBrowserEntry]]:
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
@@ -323,6 +341,7 @@ class ResourceBrowserIndexMixin:
             ]
         return entries
 
+    # 这个函数块负责处理索引窗口缓存indexed条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_window_cached_indexed_entries(self, start: int, count: int) -> list[tuple[int, ResourceBrowserEntry]]:
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
@@ -336,6 +355,7 @@ class ResourceBrowserIndexMixin:
             ]
         return entries
 
+    # 这个函数块负责处理索引窗口prefetch，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_window_prefetch(self, start: int, count: int) -> None:
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
@@ -346,6 +366,7 @@ class ResourceBrowserIndexMixin:
             window.pruned_stale_paths = []
             self._prune_index_stale_paths(stale)
 
+    # 这个函数块负责处理索引窗口键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_window_keys(self) -> list[str]:
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
@@ -355,6 +376,7 @@ class ResourceBrowserIndexMixin:
             keys = [key for key in keys if not self._path_is_pending_delete(key)]
         return keys
 
+    # 这个函数块负责处理索引窗口键range，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_window_key_range(self, start: int, count: int) -> list[str]:
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
@@ -364,6 +386,7 @@ class ResourceBrowserIndexMixin:
             keys = [key for key in keys if not self._path_is_pending_delete(key)]
         return keys
 
+    # 这个函数块负责处理索引窗口条目按键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_window_entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
         if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(key):
             return None
@@ -372,12 +395,14 @@ class ResourceBrowserIndexMixin:
             return None
         return window.get_entry_by_key(key)
 
+    # 这个函数块负责处理索引窗口条目按键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_window_entries_by_keys(self, keys: list[str] | tuple[str, ...] | set[str]) -> list[ResourceBrowserEntry]:
         window = getattr(self, "_resource_index_window", None)
         if not isinstance(window, ResourceIndexWindow):
             return []
         return window.get_entries_by_keys(keys)
 
+    # 这个函数块负责处理索引窗口索引用于键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_window_index_for_key(self, key: str) -> int | None:
         if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(key):
             return None

@@ -1,3 +1,4 @@
+# 卡片浏览器删除 worker：在线程中执行删除并返回索引同步结果。
 from __future__ import annotations
 
 import ctypes
@@ -14,6 +15,7 @@ from ui.resource_browser_v2.browser.operation_models import ResourceOperationSto
 from ui.resource_browser_v2.browser.view_state import OperationMutation
 
 
+# 这个类块封装SHFILEOPSTRUCTW，集中维护浏览器 UI 核心的状态和回调。
 class _SHFILEOPSTRUCTW(ctypes.Structure):
     _fields_ = [
         ("hwnd", ctypes.wintypes.HWND),
@@ -27,6 +29,7 @@ class _SHFILEOPSTRUCTW(ctypes.Structure):
     ]
 
 
+# 这个函数块负责处理移动路径到recyclebin，服务浏览器网格、侧栏或详情的当前运行路径。
 def move_path_to_recycle_bin(path: str | Path) -> bool:
     if os.name != "nt":
         return False
@@ -46,6 +49,7 @@ def move_path_to_recycle_bin(path: str | Path) -> bool:
     return result == 0 and not bool(op.fAnyOperationsAborted)
 
 
+# 这个函数块负责处理删除路径，服务浏览器网格、侧栏或详情的当前运行路径。
 def delete_path(path: str | Path, *, recycle: bool = True) -> None:
     target = Path(path)
     if not target.exists():
@@ -62,11 +66,13 @@ def delete_path(path: str | Path, *, recycle: bool = True) -> None:
         raise OSError("delete operation finished, but the path still exists")
 
 
+# 这个类块封装删除操作worker，集中维护浏览器 UI 核心的状态和回调。
 class DeleteOperationWorker(QObject):
     ready = Signal(int)
     progress = Signal(int, int, str)
     finished = Signal(object)
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         *,
@@ -80,10 +86,12 @@ class DeleteOperationWorker(QObject):
         self.sync_config = sync_config
         self._canceled = False
 
+    # 这个函数块负责处理cancel，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot()
     def cancel(self) -> None:
         self._canceled = True
 
+    # 这个函数块负责处理run，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot()
     def run(self) -> None:
         result = {

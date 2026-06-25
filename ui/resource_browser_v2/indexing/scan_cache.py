@@ -1,3 +1,4 @@
+# 卡片浏览器扫描缓存：读取和复用卡片管理扫描报告缓存。
 from __future__ import annotations
 
 from dataclasses import fields
@@ -8,6 +9,7 @@ from core.koi_tools import BatchKoiItem, BatchKoiReport
 from ui.resource_browser_v2.indexing.scan_filters import _prune_missing_manage_report_items
 
 
+# 这个函数块负责处理batch报告来源dict，保持旧扫描数据和 v2 索引服务一致。
 def _batch_report_from_dict(data: dict) -> BatchKoiReport:
     item_fields = {field.name for field in fields(BatchKoiItem)}
     report_fields = {field.name for field in fields(BatchKoiReport)}
@@ -28,6 +30,7 @@ def _batch_report_from_dict(data: dict) -> BatchKoiReport:
     return report
 
 
+# 这个函数块负责处理扫描缓存键，保持旧扫描数据和 v2 索引服务一致。
 def _scan_cache_keys(options: dict) -> tuple[str, str]:
     if options.get("options_key") and options.get("signature"):
         return str(options["options_key"]), str(options["signature"])
@@ -55,6 +58,7 @@ def _scan_cache_keys(options: dict) -> tuple[str, str]:
     return options_key, signature
 
 
+# 这个函数块负责处理扫描依赖签名，保持旧扫描数据和 v2 索引服务一致。
 def _scan_dependency_signature(options: dict) -> str:
     if options.get("dependency_signature"):
         return str(options["dependency_signature"])
@@ -67,6 +71,7 @@ def _scan_dependency_signature(options: dict) -> str:
     )
 
 
+# 这个函数块负责处理streaming扫描缓存键，保持旧扫描数据和 v2 索引服务一致。
 def _streaming_scan_cache_keys(options: dict) -> tuple[str, str]:
     options_key = rb_cache.scan_options_key(
         folder=options["folder"],
@@ -83,6 +88,7 @@ def _streaming_scan_cache_keys(options: dict) -> tuple[str, str]:
     return options_key, f"streaming-index-v{rb_cache.RESOURCE_INDEX_VERSION}"
 
 
+# 这个函数块负责处理扫描条目缓存键，保持旧扫描数据和 v2 索引服务一致。
 def _scan_item_cache_key(folder: str, path: str | Path) -> str:
     file_path = Path(path)
     try:
@@ -92,6 +98,7 @@ def _scan_item_cache_key(folder: str, path: str | Path) -> str:
         return str(file_path.resolve(strict=False)).replace("\\", "/").rstrip("/").lower()
 
 
+# 这个函数块负责保存管理页资源索引结果，便于索引或缩略图后续复用。 这里兼容旧卡片管理扫描入口。
 def _store_manage_resource_index(options: dict, report: BatchKoiReport) -> int:
     ctx = None
     try:
@@ -112,6 +119,7 @@ def _store_manage_resource_index(options: dict, report: BatchKoiReport) -> int:
                 pass
 
 
+# 这个函数块负责处理管理页资源索引count，保持旧扫描数据和 v2 索引服务一致。
 def _manage_resource_index_count(options: dict) -> int:
     ctx = None
     try:
@@ -127,6 +135,7 @@ def _manage_resource_index_count(options: dict) -> int:
                 pass
 
 
+# 这个函数块负责处理管理页资源索引stats，保持旧扫描数据和 v2 索引服务一致。
 def _manage_resource_index_stats(options: dict) -> dict[str, int]:
     ctx = None
     try:
@@ -145,6 +154,7 @@ def _manage_resource_index_stats(options: dict) -> dict[str, int]:
                 pass
 
 
+# 这个函数块负责加载管理页资源索引reusable条目数据，优先复用缓存并隔离读取细节。 这里兼容旧卡片管理扫描入口。
 def _load_manage_resource_index_reusable_items(options: dict) -> dict[str, BatchKoiItem]:
     ctx = None
     try:
@@ -176,6 +186,7 @@ def _load_manage_resource_index_reusable_items(options: dict) -> dict[str, Batch
                 pass
 
 
+# 这个函数块负责加载管理页扫描条目缓存数据，优先复用缓存并隔离读取细节。 这里兼容旧卡片管理扫描入口。
 def _load_manage_scan_item_cache(options: dict) -> dict[str, BatchKoiItem]:
     ctx = None
     try:
@@ -220,6 +231,7 @@ def _load_manage_scan_item_cache(options: dict) -> dict[str, BatchKoiItem]:
                 pass
 
 
+# 这个函数块负责加载管理页incrementalreusable条目数据，优先复用缓存并隔离读取细节。 这里兼容旧卡片管理扫描入口。
 def _load_manage_incremental_reusable_items(options: dict) -> dict[str, BatchKoiItem]:
     reusable = _load_manage_scan_item_cache(options)
     if bool(options.get("check_dependencies")):
@@ -229,6 +241,7 @@ def _load_manage_incremental_reusable_items(options: dict) -> dict[str, BatchKoi
     return reusable
 
 
+# 这个函数块负责加载管理页扫描缓存数据，优先复用缓存并隔离读取细节。 这里兼容旧卡片管理扫描入口。
 def _load_manage_scan_cache(options: dict) -> BatchKoiReport | None:
     ctx = None
     try:
@@ -287,6 +300,7 @@ def _load_manage_scan_cache(options: dict) -> BatchKoiReport | None:
                 pass
 
 
+# 这个函数块负责保存管理页扫描缓存结果，便于索引或缩略图后续复用。 这里兼容旧卡片管理扫描入口。
 def _store_manage_scan_cache(options: dict, report: BatchKoiReport) -> None:
     ctx = None
     try:

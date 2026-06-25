@@ -1,9 +1,11 @@
+# 卡片浏览器 v2 图片 helper：复用卡片图像适配和缩略图输入处理。
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 
 
+# 这个函数块负责处理fit卡片previewPixmap，供卡片浏览器 v2 调用链复用。
 def fit_card_preview_pixmap(pix: QPixmap, target: QSize) -> QPixmap:
     if pix.isNull() or not target.isValid() or target.width() <= 0 or target.height() <= 0:
         return pix
@@ -17,6 +19,7 @@ def fit_card_preview_pixmap(pix: QPixmap, target: QSize) -> QPixmap:
     cropped = scaled.copy(x, y, target.width(), target.height())
     image = cropped.toImage()
 
+    # 这个函数块负责处理corner颜色，供卡片浏览器 v2 调用链复用。
     def corner_color(x_range: range, y_range: range) -> QColor:
         for yy in y_range:
             if yy < 0 or yy >= image.height():

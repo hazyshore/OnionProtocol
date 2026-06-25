@@ -1,3 +1,4 @@
+# 卡片浏览器侧栏 mixin：管理目录树、标签筛选和计数刷新。
 from __future__ import annotations
 
 from pathlib import Path
@@ -18,10 +19,13 @@ from ui.resource_browser_v2.browser.models import (
 )
 
 
+# 这个类块封装资源浏览器侧栏Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserSidebarMixin:
+    # 这个函数块负责处理populatecategories，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_categories(self) -> None:
         self._populate_categories_rebuilt()
 
+    # 这个函数块负责处理populatecategoriesrebuilt，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_categories_rebuilt(self) -> None:
         if not self._category_view_is_available():
             return
@@ -43,6 +47,7 @@ class ResourceBrowserSidebarMixin:
             self._category_rebuild_in_progress = False
             blockers.clear()
 
+    # 这个函数块负责处理category视图is可用性，服务浏览器网格、侧栏或详情的当前运行路径。
     def _category_view_is_available(self) -> bool:
         if bool(getattr(self, "_managed_embed_removing", False)):
             return False
@@ -51,6 +56,7 @@ class ResourceBrowserSidebarMixin:
         except RuntimeError:
             return False
 
+    # 这个函数块负责处理当前category筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _current_category_filter(self):
         try:
             current_index = self.category_tree.currentIndex() if hasattr(self, "category_tree") else QModelIndex()
@@ -58,6 +64,7 @@ class ResourceBrowserSidebarMixin:
         except RuntimeError:
             return None
 
+    # 这个函数块负责处理categoryexpanded筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _category_expanded_filters(self) -> set[tuple[str, str]]:
         expanded: set[tuple[str, str]] = set()
         try:
@@ -70,6 +77,7 @@ class ResourceBrowserSidebarMixin:
             return expanded
         return expanded
 
+    # 这个函数块负责处理collectcategoryexpanded筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _collect_category_expanded_filters(self, item: QStandardItem | None, tree, expanded: set[tuple[str, str]]) -> None:
         if item is None:
             return
@@ -80,6 +88,7 @@ class ResourceBrowserSidebarMixin:
         for row in range(item.rowCount()):
             self._collect_category_expanded_filters(item.child(row), tree, expanded)
 
+    # 这个函数块负责处理恢复categoryexpanded筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _restore_category_expanded_filters(self, expanded_filters: set[tuple[str, str]]) -> None:
         if not expanded_filters:
             return
@@ -94,6 +103,7 @@ class ResourceBrowserSidebarMixin:
         except RuntimeError:
             return
 
+    # 这个函数块负责处理preparecategorymodelreset，服务浏览器网格、侧栏或详情的当前运行路径。
     def _prepare_category_model_reset(self) -> list[QSignalBlocker] | None:
         blockers: list[QSignalBlocker] = []
         try:
@@ -109,6 +119,7 @@ class ResourceBrowserSidebarMixin:
             blockers.clear()
             return None
 
+    # 这个函数块负责处理replacecategorymodel，服务浏览器网格、侧栏或详情的当前运行路径。
     def _replace_category_model(self) -> QStandardItem:
         old_model = self.category_model
         self.category_model = QStandardItemModel(self)
@@ -120,6 +131,7 @@ class ResourceBrowserSidebarMixin:
             old_model.deleteLater()
         return self.category_model.invisibleRootItem()
 
+    # 这个函数块负责处理appendcategoryroots，服务浏览器网格、侧栏或详情的当前运行路径。
     def _append_category_roots(self, root_item: QStandardItem) -> None:
         categories = [
             ("all", "\u5168\u90e8"),
@@ -144,6 +156,7 @@ class ResourceBrowserSidebarMixin:
         )
         root_item.appendRow(folder_section)
 
+    # 这个函数块负责处理append文件夹roots，服务浏览器网格、侧栏或详情的当前运行路径。
     def _append_folder_roots(self, root_item: QStandardItem) -> None:
         folder_roots = self._folder_tree_roots()
         if not folder_roots:
@@ -160,6 +173,7 @@ class ResourceBrowserSidebarMixin:
             self._populate_folder_tree(folder_root, folder_key)
             self.category_tree.expand(folder_root.index())
 
+    # 这个函数块负责处理populate标签management树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_tag_management_tree(self, tag_item: QStandardItem) -> None:
         ensure_groups = getattr(self, "_ensure_builtin_tag_groups", None)
         if callable(ensure_groups):
@@ -198,11 +212,13 @@ class ResourceBrowserSidebarMixin:
                 continue
             tag_item.appendRow(self._make_tag_tree_item(tag, int(counts.get(tag, 0) or 0)))
 
+    # 这个函数块负责创建标签树条目对象，集中处理默认值和兼容参数。
     def _make_tag_tree_item(self, tag: str, count: int) -> QStandardItem:
         item = self._make_tree_item(str(tag or ""), int(count), ("tag", str(tag or "")))
         item.setData("tag", _TREE_KIND_ROLE)
         return item
 
+    # 这个函数块负责处理恢复category筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _restore_category_filter(self, current_filter) -> None:
         if isinstance(current_filter, tuple) and self._set_current_filter(current_filter):
             return
@@ -210,6 +226,7 @@ class ResourceBrowserSidebarMixin:
         if first.isValid():
             self.category_tree.setCurrentIndex(first)
 
+    # 这个函数块负责创建树条目对象，集中处理默认值和兼容参数。
     def _make_tree_item(
         self,
         label: str,
@@ -234,6 +251,7 @@ class ResourceBrowserSidebarMixin:
             self._apply_folder_mark_to_item(item, str(filter_data[1] or ""))
         return item
 
+    # 这个函数块负责应用文件夹mark到条目结果，把后台数据转换为当前 UI 状态。
     def _apply_folder_mark_to_item(self, item: QStandardItem, folder_key: str) -> None:
         try:
             folder = self._folder_path_from_key(folder_key)
@@ -244,9 +262,11 @@ class ResourceBrowserSidebarMixin:
         item.setData(str(mark.get("text_color") or ""), _TREE_TEXT_COLOR_ROLE)
         item.setData(str(mark.get("bg_color") or ""), _TREE_BG_COLOR_ROLE)
 
+    # 这个函数块负责处理文件夹筛选键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_filter_key(self, path: str | Path) -> str:
         return _path_key(path) if path else ""
 
+    # 这个函数块负责处理文件夹标签文本用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_label_for_path(self, path: Path) -> str:
         if self.folder:
             try:
@@ -258,11 +278,13 @@ class ResourceBrowserSidebarMixin:
                 pass
         return path.name or str(path)
 
+    # 这个函数块负责处理文件夹路径来源键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_path_from_key(self, folder_key: str) -> Path:
         if folder_key in self._folder_paths_by_key:
             return self._folder_paths_by_key[folder_key]
         return Path(self.folder) if not folder_key and self.folder else Path(folder_key)
 
+    # 这个函数块负责处理文件夹树roots，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_tree_roots(self) -> list[tuple[str, Path]]:
         sync_roots = getattr(self, "_sync_index_root_order", None)
         if callable(sync_roots):
@@ -288,6 +310,7 @@ class ResourceBrowserSidebarMixin:
             return [("", Path(self.folder))]
         return []
 
+    # 这个函数块负责处理文件夹parent键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_parent_key(self, path: Path) -> str:
         for root_key, root_path in self._folder_tree_roots():
             root = root_path.resolve(strict=False)
@@ -302,6 +325,7 @@ class ResourceBrowserSidebarMixin:
                 pass
         return self._folder_filter_key(path.parent)
 
+    # 这个函数块负责处理populate文件夹树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_folder_tree(self, root_item: QStandardItem, root_key: str = "") -> None:
         root_path = self._folder_path_from_key(root_key) if root_key else self._folder_path_from_key("")
         items_by_key: dict[str, QStandardItem] = {root_key: root_item}
@@ -330,6 +354,7 @@ class ResourceBrowserSidebarMixin:
             parent_item.appendRow(item)
             items_by_key[key] = item
 
+    # 这个函数块负责处理find树条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _find_tree_item(self, filter_data: tuple[str, str], parent: QStandardItem | None = None) -> QStandardItem | None:
         parent = parent or self.category_model.invisibleRootItem()
         for row in range(parent.rowCount()):
@@ -343,6 +368,7 @@ class ResourceBrowserSidebarMixin:
                 return child
         return None
 
+    # 这个函数块负责设置当前筛选状态，确保相关控件和缓存同步变化。
     def _set_current_filter(self, filter_data: tuple[str, str]) -> bool:
         if bool(getattr(self, "_managed_embed_removing", False)):
             return False
@@ -356,9 +382,11 @@ class ResourceBrowserSidebarMixin:
             return False
         return True
 
+    # 这个函数块负责处理count用于category，服务浏览器网格、侧栏或详情的当前运行路径。
     def _count_for_category(self, key: str) -> int:
         return self._category_counts.get(key, 0)
 
+    # 这个函数块负责处理条目incategory，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_in_category(self, entry: ResourceBrowserEntry, key: str) -> bool:
         if key == "all":
             return True
@@ -374,6 +402,7 @@ class ResourceBrowserSidebarMixin:
             return entry.not_found_count > 0
         return True
 
+    # 这个函数块负责处理条目in文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_in_folder(self, entry: ResourceBrowserEntry, folder_key: str) -> bool:
         if not folder_key:
             return True
@@ -387,6 +416,7 @@ class ResourceBrowserSidebarMixin:
         parent_key = _path_key(Path(entry.path).parent)
         return parent_key == folder_key
 
+    # 这个函数块负责应用筛选结果，把后台数据转换为当前 UI 状态。
     def _apply_filters(self) -> None:
         if bool(getattr(self, "_managed_embed_removing", False)) or bool(getattr(self, "_category_rebuild_in_progress", False)):
             return

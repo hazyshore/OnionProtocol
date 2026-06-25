@@ -1,3 +1,4 @@
+# 卡片浏览器卡片控件：定义单个资源卡片的缩略图、标题和选中呈现。
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,6 +11,7 @@ from ui.resource_browser_v2.browser.image_utils import _load_preview_pixmap, _re
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
+# 这个函数块负责处理ancestor颜色，服务浏览器网格、侧栏或详情的当前运行路径。
 def _ancestor_color(widget, name: str, fallback: str) -> QColor:
     current = widget
     while current is not None:
@@ -23,6 +25,7 @@ def _ancestor_color(widget, name: str, fallback: str) -> QColor:
     return QColor(fallback)
 
 
+# 这个函数块负责处理ancestor颜色any，服务浏览器网格、侧栏或详情的当前运行路径。
 def _ancestor_color_any(widget, names: tuple[str, ...], fallback: str) -> QColor:
     for name in names:
         color = _ancestor_color(widget, name, "")
@@ -31,7 +34,9 @@ def _ancestor_color_any(widget, names: tuple[str, ...], fallback: str) -> QColor
     return QColor(fallback)
 
 
+# 这个类块封装资源标题标签文本，集中维护浏览器 UI 核心的状态和回调。
 class ResourceTitleLabel(QLabel):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, text: str, parent=None):
         super().__init__(text, parent)
         self._selected = False
@@ -39,16 +44,19 @@ class ResourceTitleLabel(QLabel):
         self._cached_text = ""
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+    # 这个函数块负责设置已选状态，确保相关控件和缓存同步变化。
     def set_selected(self, selected: bool) -> None:
         self._selected = bool(selected)
         self.setProperty("selected", self._selected)
         self.update()
 
+    # 这个函数块负责处理set文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def setText(self, text: str) -> None:
         self._cached_width = -1
         self._cached_text = ""
         super().setText(text)
 
+    # 这个函数块负责处理绘制事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -75,14 +83,17 @@ class ResourceTitleLabel(QLabel):
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, text)
         painter.end()
 
+# 这个类块封装资源Preview标签文本，集中维护浏览器 UI 核心的状态和回调。
 class ResourcePreviewLabel(QLabel):
     _THUMB_RADIUS = 8
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None):
         super().__init__(parent)
         self._selected = False
         self._display_pixmap = QPixmap()
 
+    # 这个函数块负责处理setPixmap，服务浏览器网格、侧栏或详情的当前运行路径。
     def setPixmap(self, pixmap: QPixmap) -> None:
         if pixmap.isNull():
             self._display_pixmap = QPixmap()
@@ -94,25 +105,30 @@ class ResourcePreviewLabel(QLabel):
         super().setPixmap(pixmap)
         self.update()
 
+    # 这个函数块负责处理set文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def setText(self, text: str) -> None:
         if str(text or ""):
             self._display_pixmap = QPixmap()
             super().setPixmap(QPixmap())
         super().setText(text)
 
+    # 这个函数块负责设置已选状态，确保相关控件和缓存同步变化。
     def set_selected(self, selected: bool) -> None:
         self._selected = bool(selected)
         self.setProperty("selected", self._selected)
         self.update()
 
+    # 这个函数块负责处理enter事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def enterEvent(self, event) -> None:
         self.update()
         super().enterEvent(event)
 
+    # 这个函数块负责处理leave事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def leaveEvent(self, event) -> None:
         self.update()
         super().leaveEvent(event)
 
+    # 这个函数块负责处理绘制事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -153,7 +169,9 @@ class ResourcePreviewLabel(QLabel):
         painter.drawPath(path)
         painter.end()
 
+# 这个类块封装资源StackPreview标签文本，集中维护浏览器 UI 核心的状态和回调。
 class ResourceStackPreviewLabel(QLabel):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, text: str = "", parent=None):
         super().__init__(text, parent)
         self._stack_paths: list[str] = []
@@ -166,6 +184,7 @@ class ResourceStackPreviewLabel(QLabel):
         self._stack_timer.setInterval(16)
         self._stack_timer.timeout.connect(self._advance_stack_animation)
 
+    # 这个函数块负责清理stack状态，避免旧数据影响下一次渲染。
     def clear_stack(self) -> None:
         self._stack_timer.stop()
         self._stack_paths = []
@@ -176,14 +195,17 @@ class ResourceStackPreviewLabel(QLabel):
         self._incoming_stack_path = ""
         self.update()
 
+    # 这个函数块负责处理setPixmap，服务浏览器网格、侧栏或详情的当前运行路径。
     def setPixmap(self, pixmap: QPixmap) -> None:
         self.clear_stack()
         super().setPixmap(pixmap)
 
+    # 这个函数块负责处理set文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def setText(self, text: str) -> None:
         self.clear_stack()
         super().setText(text)
 
+    # 这个函数块负责设置stack条目状态，确保相关控件和缓存同步变化。
     def set_stack_entries(self, paths: list[str], total_count: int) -> None:
         previous_paths = list(self._stack_paths)
         previous_count = int(self._stack_count)
@@ -221,18 +243,21 @@ class ResourceStackPreviewLabel(QLabel):
             self._stack_timer.stop()
         self.update()
 
+    # 这个函数块负责处理advancestackanimation，服务浏览器网格、侧栏或详情的当前运行路径。
     def _advance_stack_animation(self) -> None:
         self._stack_progress = min(1.0, self._stack_progress + 0.09)
         if self._stack_progress >= 1.0:
             self._stack_timer.stop()
         self.update()
 
+    # 这个函数块负责处理stack目标尺寸，服务浏览器网格、侧栏或详情的当前运行路径。
     def _stack_target_size(self) -> QSize:
         return QSize(
             max(32, min(self.width() - 68, int(self.width() * 0.72))),
             max(32, min(self.height() - 92, int(self.height() * 0.62))),
         )
 
+    # 这个函数块负责处理stack卡片rect，服务浏览器网格、侧栏或详情的当前运行路径。
     def _stack_card_rect(self, pix: QPixmap, center_x: float, center_y: float) -> QRectF:
         available = self._stack_target_size()
         scaled = pix.scaled(
@@ -247,6 +272,7 @@ class ResourceStackPreviewLabel(QLabel):
             scaled.height(),
         )
 
+    # 这个函数块负责处理绘制事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def paintEvent(self, event) -> None:
         if not self._stack_pixmaps:
             super().paintEvent(event)
@@ -316,6 +342,7 @@ class ResourceStackPreviewLabel(QLabel):
         painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, badge)
         painter.end()
 
+# 这个类块封装资源卡片，集中维护浏览器 UI 核心的状态和回调。
 class ResourceCard(QFrame):
     clicked = Signal(object, object)
     contextRequested = Signal(object, object)
@@ -327,10 +354,12 @@ class ResourceCard(QFrame):
     _MARGIN_LEFT = 2
     _SPACING = 4
 
+    # 这个函数块负责处理chrome宽度，服务浏览器网格、侧栏或详情的当前运行路径。
     @classmethod
     def chrome_width(cls) -> int:
         return cls._MARGIN_LEFT + cls._MARGIN_RIGHT
 
+    # 这个函数块负责处理卡片高度用于缩略图，服务浏览器网格、侧栏或详情的当前运行路径。
     @classmethod
     def card_height_for_thumb(cls, thumb_height: int) -> int:
         return (
@@ -342,6 +371,7 @@ class ResourceCard(QFrame):
             + cls._SPACING * 2
         )
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, entry: ResourceBrowserEntry, thumb_width: int | QSize, parent=None):
         super().__init__(parent)
         self.entry = entry
@@ -401,6 +431,7 @@ class ResourceCard(QFrame):
 
         self._apply_thumb_geometry(thumb_size)
 
+    # 这个函数块负责应用缩略图geometry结果，把后台数据转换为当前 UI 状态。
     def _apply_thumb_geometry(self, thumb_size: QSize) -> None:
         thumb_size = QSize(max(1, int(thumb_size.width())), max(1, int(thumb_size.height())))
         self.preview.setFixedSize(thumb_size)
@@ -411,6 +442,7 @@ class ResourceCard(QFrame):
         card_height = self.card_height_for_thumb(thumb_size.height())
         self.setFixedSize(card_width, card_height)
 
+    # 这个函数块负责处理rebind，服务浏览器网格、侧栏或详情的当前运行路径。
     def rebind(self, entry: ResourceBrowserEntry, thumb_width: int | QSize) -> None:
         self.entry = entry
         self._drag_start_pos = None
@@ -430,6 +462,7 @@ class ResourceCard(QFrame):
         self.subtitle_label.setToolTip(subtitle)
         self.set_selected(False)
 
+    # 这个函数块负责处理subtitle文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def _subtitle_text(self, entry: ResourceBrowserEntry) -> str:
         base = str(entry.subtitle or "").strip()
         if str(entry.file_type or "").strip().lower() != "character":
@@ -447,6 +480,7 @@ class ResourceCard(QFrame):
             return base
         return f"{base} / {personality}" if base else personality
 
+    # 这个函数块负责设置缩略图状态，确保相关控件和缓存同步变化。
     def set_thumbnail(self, pix: QPixmap) -> None:
         if pix.isNull():
             self.preview.setPixmap(QPixmap())
@@ -455,6 +489,7 @@ class ResourceCard(QFrame):
         self.preview.setText("")
         self.preview.setPixmap(pix)
 
+    # 这个函数块负责处理mousePress事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_start_pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
@@ -476,6 +511,7 @@ class ResourceCard(QFrame):
             return
         super().mousePressEvent(event)
 
+    # 这个函数块负责处理mouse移动事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseMoveEvent(self, event) -> None:
         if not (event.buttons() & Qt.MouseButton.LeftButton) or self._drag_start_pos is None:
             super().mouseMoveEvent(event)
@@ -517,6 +553,7 @@ class ResourceCard(QFrame):
         self._drag_start_pos = None
         event.accept()
 
+    # 这个函数块负责处理mouseRelease事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._deferred_click_modifiers is not None and not self._drag_started:
             modifiers = self._deferred_click_modifiers
@@ -530,6 +567,7 @@ class ResourceCard(QFrame):
         self._drag_started = False
         super().mouseReleaseEvent(event)
 
+    # 这个函数块负责设置已选状态，确保相关控件和缓存同步变化。
     def set_selected(self, selected: bool) -> None:
         self.setProperty("selected", bool(selected))
         self.preview.set_selected(bool(selected))
@@ -540,7 +578,9 @@ class ResourceCard(QFrame):
         self.preview.style().polish(self.preview)
 
 
+# 这个类块封装资源Placeholder卡片，集中维护浏览器 UI 核心的状态和回调。
 class ResourcePlaceholderCard(QFrame):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, thumb_size: QSize, parent=None):
         super().__init__(parent)
         thumb_size = QSize(max(1, int(thumb_size.width())), max(1, int(thumb_size.height())))
@@ -580,6 +620,7 @@ class ResourcePlaceholderCard(QFrame):
 
         self.rebind(thumb_size)
 
+    # 这个函数块负责处理rebind，服务浏览器网格、侧栏或详情的当前运行路径。
     def rebind(self, thumb_size: QSize) -> None:
         thumb_size = QSize(max(1, int(thumb_size.width())), max(1, int(thumb_size.height())))
         self.preview.setFixedSize(thumb_size)

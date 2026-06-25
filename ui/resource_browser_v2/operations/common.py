@@ -1,3 +1,4 @@
+# 卡片浏览器操作通用逻辑：集中游戏识别、依赖更新和元数据写入。
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,10 +12,12 @@ from ui.resource_browser_v2.shared import (
     sync_item_to_index as _sync_manage_item_to_index,
 )
 
+# 这个函数块负责处理findbatch条目按路径，保持旧动作入口统一走 v2 operations。
 def _find_batch_item_by_path(self, path: str | Path):
     return _find_manage_item_by_path(self, path)
 
 
+# 这个函数块负责同步条目依赖报告状态，保持浏览器视图和索引缓存一致。 这里的选择来源必须来自 v2 浏览器路径数据。
 def _sync_item_dependency_report(self, report, path: str | Path | None = None) -> None:
     item = _find_batch_item_by_path(self, path or getattr(report, "card_path", ""))
     if item is None:
@@ -42,10 +45,12 @@ def _sync_item_dependency_report(self, report, path: str | Path | None = None) -
     _sync_manage_item_to_index(self, item)
 
 
+# 这个函数块负责同步已选条目依赖报告状态，保持浏览器视图和索引缓存一致。 这里的选择来源必须来自 v2 浏览器路径数据。
 def _sync_selected_item_dependency_report(self, report) -> None:
     _sync_item_dependency_report(self, report, getattr(report, "card_path", ""))
 
 
+# 这个函数块负责处理recalculate管理页依赖totals，保持旧动作入口统一走 v2 operations。
 def _recalculate_manage_dependency_totals(self) -> None:
     report = getattr(self, "koi_manage_last_report", None)
     if not report:
@@ -56,10 +61,12 @@ def _recalculate_manage_dependency_totals(self) -> None:
     report.total_not_found = sum(int(getattr(item, "not_found_count", 0) or 0) for item in report.items)
 
 
+# 这个函数块负责处理管理页动作目标路径，保持旧动作入口统一走 v2 operations。
 def _manage_action_target_paths(self) -> list[str]:
     return _selected_manage_card_paths(self)
 
 
+# 这个函数块负责处理重命名卡片元数据，保持旧动作入口统一走 v2 operations。
 def _rename_card_metadata(self, path: str | Path):
     item = _find_batch_item_by_path(self, path)
     file_type = str(getattr(item, "file_type", "") or "") if item else ""

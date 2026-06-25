@@ -1,3 +1,4 @@
+# 卡片浏览器布局 mixin：组装侧栏、网格、详情和窗口区域。
 from __future__ import annotations
 
 from pathlib import Path
@@ -38,8 +39,10 @@ from ui.resource_browser_v2.browser.widgets import (
 )
 
 
+# 这个类块封装资源浏览器布局Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserLayoutMixin:
 
+    # 这个函数块负责处理setupui，服务浏览器网格、侧栏或详情的当前运行路径。
     def _setup_ui(self) -> None:
         root = QWidget()
         root.setObjectName("ResourceBrowserRoot")
@@ -404,6 +407,7 @@ class ResourceBrowserLayoutMixin:
         detail_scroll.setWidget(detail)
         layout.addWidget(detail_scroll)
 
+    # 这个函数块负责创建动作工具栏按钮对象，集中处理默认值和兼容参数。
     def _make_action_toolbar_button(self, text: str, callback) -> QPushButton:
         button = QPushButton(text)
         button.setObjectName("ResourceBrowserActionButton")
@@ -412,6 +416,7 @@ class ResourceBrowserLayoutMixin:
         button.clicked.connect(callback)
         return button
 
+    # 这个函数块负责创建详情动作按钮对象，集中处理默认值和兼容参数。
     def _make_detail_action_button(self, text: str, callback) -> QPushButton:
         button = QPushButton(text)
         button.setObjectName("ResourceBrowserDetailActionButton")

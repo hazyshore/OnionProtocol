@@ -1,3 +1,4 @@
+# 卡片浏览器标签详情：展示标签命中的资源和相关统计。
 from __future__ import annotations
 
 import colorsys
@@ -21,8 +22,10 @@ from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 from ui.resource_browser_v2.browser.widgets import ResourceFloatingScrollArea, _resource_icon_path
 
 
+# 这个类块封装资源浏览器标签详情Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserTagDetailMixin:
 
+    # 这个函数块负责设置详情标签panel可见状态，确保相关控件和缓存同步变化。
     def _set_detail_tag_panel_visible(self, visible: bool) -> None:
         for widget in (
             self.detail_separator,
@@ -32,6 +35,7 @@ class ResourceBrowserTagDetailMixin:
         ):
             widget.setVisible(visible)
 
+    # 这个函数块负责处理详情目标条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _detail_target_entries(self) -> list[ResourceBrowserEntry]:
         entries = self._selected_entries() if hasattr(self, "_selected_entries") else []
         if len(entries) > 1:
@@ -39,6 +43,7 @@ class ResourceBrowserTagDetailMixin:
         entry = getattr(self, "selected_entry", None)
         return [entry] if entry is not None else []
 
+    # 这个函数块负责处理common详情标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _common_detail_tags(self, entries: list[ResourceBrowserEntry]) -> list[str]:
         if not entries:
             return []
@@ -59,6 +64,7 @@ class ResourceBrowserTagDetailMixin:
             if str(tag).strip() in common
         ]
 
+    # 这个函数块负责更新详情标签状态，避免调用方直接改多个控件。
     def _update_detail_tags(self, target: ResourceBrowserEntry | list[ResourceBrowserEntry] | None) -> None:
         if isinstance(target, list):
             entries = target
@@ -96,6 +102,7 @@ class ResourceBrowserTagDetailMixin:
 
         self.detail_tag_layout.addStretch(1)
 
+    # 这个函数块负责创建空结果详情标签行对象，集中处理默认值和兼容参数。
     def _make_empty_detail_tag_row(self) -> QWidget:
         row = QWidget()
         row.setObjectName("ResourceBrowserEmptyTagRow")
@@ -119,6 +126,7 @@ class ResourceBrowserTagDetailMixin:
         row_layout.addStretch(1)
         return row
 
+    # 这个函数块负责创建详情标签chip对象，集中处理默认值和兼容参数。
     def _make_detail_tag_chip(self, tag: str, *, automatic: bool = False) -> QWidget:
         chip = QWidget()
         chip.setObjectName("ResourceBrowserTagChip")
@@ -149,6 +157,7 @@ class ResourceBrowserTagDetailMixin:
             chip_layout.addWidget(remove_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return chip
 
+    # 这个函数块负责处理标签chip移除icon，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_chip_remove_icon(self, tag: str = "") -> QIcon:
         red, green, blue, alpha = self._tag_chip_text_color(tag)
         cache_key = (red, green, blue, alpha)
@@ -173,6 +182,7 @@ class ResourceBrowserTagDetailMixin:
         cache[cache_key] = icon
         return icon
 
+    # 这个函数块负责处理标签chip颜色，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_chip_color(self, tag: str) -> tuple[int, int, int]:
         digest = hashlib.sha1(str(tag or "").strip().encode("utf-8")).digest()
         hue = int.from_bytes(digest[:2], "big") / 65535.0
@@ -181,6 +191,7 @@ class ResourceBrowserTagDetailMixin:
         red, green, blue = colorsys.hls_to_rgb(hue, lightness, saturation)
         return int(red * 255), int(green * 255), int(blue * 255)
 
+    # 这个函数块负责处理标签chip文本颜色，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_chip_text_color(self, tag: str) -> tuple[int, int, int, int]:
         red, green, blue = self._tag_chip_color(tag)
         hue, lightness, saturation = colorsys.rgb_to_hls(red / 255.0, green / 255.0, blue / 255.0)
@@ -195,6 +206,7 @@ class ResourceBrowserTagDetailMixin:
         text_red, text_green, text_blue = colorsys.hls_to_rgb(hue, text_lightness, text_saturation)
         return int(text_red * 255), int(text_green * 255), int(text_blue * 255), alpha
 
+    # 这个函数块负责处理标签chipusesdark文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_chip_uses_dark_text(self) -> bool:
         color_text = ""
         preview_bg = getattr(self, "_preview_background_color", None)
@@ -216,6 +228,7 @@ class ResourceBrowserTagDetailMixin:
         color = QColor(color_text)
         return color.isValid() and color.lightnessF() >= 0.62
 
+    # 这个函数块负责处理标签chipstylesheet，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_chip_stylesheet(self, tag: str) -> str:
         red, green, blue = self._tag_chip_color(tag)
         text_red, text_green, text_blue, text_alpha = self._tag_chip_text_color(tag)
@@ -254,6 +267,7 @@ class ResourceBrowserTagDetailMixin:
             }}
         """
 
+    # 这个函数块负责处理show详情标签picker，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_detail_tag_picker(self) -> None:
         if not self._detail_target_entries():
             return
@@ -320,17 +334,20 @@ class ResourceBrowserTagDetailMixin:
         if self.detail_tag_picker_search is not None:
             self.detail_tag_picker_search.setFocus()
 
+    # 这个函数块负责忘记详情标签picker状态，把用户移除动作同步到缓存。
     def _forget_detail_tag_picker(self) -> None:
         self.detail_tag_picker_popup = None
         self.detail_tag_picker_search = None
         self.detail_tag_picker_list = None
 
+    # 这个函数块负责关闭详情标签picker相关 UI 或后台资源，避免残留引用。
     def _close_detail_tag_picker(self) -> None:
         popup = getattr(self, "detail_tag_picker_popup", None)
         if popup is not None:
             popup.close()
         self._forget_detail_tag_picker()
 
+    # 这个函数块负责处理position详情标签picker，服务浏览器网格、侧栏或详情的当前运行路径。
     def _position_detail_tag_picker(self) -> None:
         popup = getattr(self, "detail_tag_picker_popup", None)
         detail_panel = getattr(self, "detail_panel", None)
@@ -343,6 +360,7 @@ class ResourceBrowserTagDetailMixin:
         height = max(300, self.height() - y - 28)
         popup.setGeometry(x, y, width, height)
 
+    # 这个函数块负责刷新详情标签picker视图或缓存，保持当前筛选和选择语义。
     def _refresh_detail_tag_picker(self) -> None:
         layout = getattr(self, "detail_tag_picker_list", None)
         if layout is None:
@@ -403,6 +421,7 @@ class ResourceBrowserTagDetailMixin:
 
         layout.addStretch(1)
 
+    # 这个函数块负责处理添加详情标签pickersection，服务浏览器网格、侧栏或详情的当前运行路径。
     def _add_detail_tag_picker_section(self, text: str) -> None:
         layout = getattr(self, "detail_tag_picker_list", None)
         if layout is None:
@@ -411,6 +430,7 @@ class ResourceBrowserTagDetailMixin:
         label.setObjectName("ResourceBrowserTagPickerSection")
         layout.addWidget(label)
 
+    # 这个函数块负责处理添加详情标签picker空结果，服务浏览器网格、侧栏或详情的当前运行路径。
     def _add_detail_tag_picker_empty(self, text: str) -> None:
         layout = getattr(self, "detail_tag_picker_list", None)
         if layout is None:
@@ -419,6 +439,7 @@ class ResourceBrowserTagDetailMixin:
         label.setObjectName("ResourceBrowserTagPickerEmpty")
         layout.addWidget(label)
 
+    # 这个函数块负责创建详情标签picker行对象，集中处理默认值和兼容参数。
     def _make_detail_tag_picker_row(
         self,
         tag: str,
@@ -445,6 +466,7 @@ class ResourceBrowserTagDetailMixin:
             button.clicked.connect(lambda _checked=False, value=tag: self._toggle_detail_tag_from_picker(value))
         return button
 
+    # 这个函数块负责处理详情标签文本isvalid，服务浏览器网格、侧栏或详情的当前运行路径。
     def _detail_tag_text_is_valid(self, tag: str, *, warn: bool = True) -> bool:
         if not tag:
             return False
@@ -454,6 +476,7 @@ class ResourceBrowserTagDetailMixin:
             return False
         return True
 
+    # 这个函数块负责处理激活详情标签picker搜索，服务浏览器网格、侧栏或详情的当前运行路径。
     def _activate_detail_tag_picker_search(self) -> None:
         search = getattr(self, "detail_tag_picker_search", None)
         if search is None:
@@ -467,6 +490,7 @@ class ResourceBrowserTagDetailMixin:
         else:
             self._add_detail_tag_from_picker(tag)
 
+    # 这个函数块负责处理toggle详情标签来源picker，服务浏览器网格、侧栏或详情的当前运行路径。
     def _toggle_detail_tag_from_picker(self, tag: str) -> None:
         entries = self._detail_target_entries()
         if not entries:
@@ -477,6 +501,7 @@ class ResourceBrowserTagDetailMixin:
         enabled = not all(tag in self._entry_all_tags(entry) for entry in entries)
         self._apply_detail_tag_to_entries(entries, tag, enabled=enabled)
 
+    # 这个函数块负责处理添加详情标签来源picker，服务浏览器网格、侧栏或详情的当前运行路径。
     def _add_detail_tag_from_picker(self, tag: str) -> None:
         entries = self._detail_target_entries()
         if not entries:
@@ -488,6 +513,7 @@ class ResourceBrowserTagDetailMixin:
         if self.detail_tag_picker_search is not None:
             self.detail_tag_picker_search.setText(tag)
 
+    # 这个函数块负责应用详情标签到条目结果，把后台数据转换为当前 UI 状态。
     def _apply_detail_tag_to_entries(self, entries: list[ResourceBrowserEntry], tag: str, *, enabled: bool) -> None:
         changed = False
         for entry in entries:
@@ -511,6 +537,7 @@ class ResourceBrowserTagDetailMixin:
         self._show_current_selection_detail()
         self._refresh_detail_tag_picker()
 
+    # 这个函数块负责处理populatecategories用于标签picker，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_categories_for_tag_picker(self) -> None:
         selection_model = self.category_tree.selectionModel() if hasattr(self, "category_tree") else None
         blocker = QSignalBlocker(selection_model) if selection_model is not None else None
@@ -519,6 +546,7 @@ class ResourceBrowserTagDetailMixin:
         finally:
             del blocker
 
+    # 这个函数块负责处理移除详情标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _remove_detail_tag(self, tag: str) -> None:
         entries = self._detail_target_entries()
         if not entries:

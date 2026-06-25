@@ -1,3 +1,4 @@
+# 卡片浏览器加载流程：从报告或缓存构造初始条目集合。
 from __future__ import annotations
 
 from pathlib import Path
@@ -18,6 +19,7 @@ _REPORT_INDEX_CACHE = "_resource_browser_index_cache"
 _REPORT_INDEX_CACHE_VERSION = 2
 
 
+# 这个函数块负责处理报告文件夹缓存键，服务浏览器网格、侧栏或详情的当前运行路径。
 def _report_folder_cache_key(folder: str) -> str:
     if not folder:
         return ""
@@ -27,15 +29,18 @@ def _report_folder_cache_key(folder: str) -> str:
         return _path_key(folder)
 
 
+# 这个函数块负责处理资源浏览器条目isordinarypng，服务浏览器网格、侧栏或详情的当前运行路径。
 def _resource_browser_item_is_ordinary_png(item: object) -> bool:
     return item_is_ordinary_png(item)
 
 
+# 这个函数块负责处理资源浏览器dict条目，服务浏览器网格、侧栏或详情的当前运行路径。
 def _resource_browser_dict_item(raw: dict) -> object:
     data = dict(raw or {})
     return SimpleNamespace(**data)
 
 
+# 这个函数块负责处理资源浏览器条目来源条目，服务浏览器网格、侧栏或详情的当前运行路径。
 def _resource_browser_entry_from_item(item: object, conn=None) -> ResourceBrowserEntry | None:
     path = str(getattr(item, "path", "") or "")
     if not path or not Path(path).is_file():
@@ -82,6 +87,7 @@ def _resource_browser_entry_from_item(item: object, conn=None) -> ResourceBrowse
     )
 
 
+# 这个函数块负责处理资源浏览器加载snapshot，服务浏览器网格、侧栏或详情的当前运行路径。
 def _resource_browser_load_snapshot(report, folder: str, conn, signature: str, progress_callback=None) -> dict | None:
     if report is None or conn is None or not signature:
         return None
@@ -162,6 +168,7 @@ def _resource_browser_load_snapshot(report, folder: str, conn, signature: str, p
     }
 
 
+# 这个函数块负责处理资源浏览器构建条目，服务浏览器网格、侧栏或详情的当前运行路径。
 def _resource_browser_build_entries(report, conn, progress_callback=None) -> list[ResourceBrowserEntry] | None:
     if report is None:
         return []
@@ -180,6 +187,7 @@ def _resource_browser_build_entries(report, conn, progress_callback=None) -> lis
     return entries
 
 
+# 这个函数块负责处理资源浏览器构建fastindexes，服务浏览器网格、侧栏或详情的当前运行路径。
 def _resource_browser_build_fast_indexes(entries: list[ResourceBrowserEntry], folder: str, progress_callback=None) -> tuple[dict, dict[str, Path], dict[str, int]] | None:
     category_counts = {
         "all": len(entries),
@@ -243,25 +251,30 @@ def _resource_browser_build_fast_indexes(entries: list[ResourceBrowserEntry], fo
     return category_counts, folder_paths, folder_counts
 
 
+# 这个类块封装资源浏览器初始加载worker，集中维护浏览器 UI 核心的状态和回调。
 class _ResourceBrowserInitialLoadWorker(QObject):
     progress = Signal(int, int, str)
     finished = Signal(object)
     failed = Signal(str)
     cancelled = Signal()
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, *, report, folder: str):
         super().__init__()
         self.report = report
         self.folder = folder
         self._cancelled = False
 
+    # 这个函数块负责请求cancel动作，把 UI 入口转换为宿主或后台调用。
     def request_cancel(self) -> None:
         self._cancelled = True
 
+    # 这个函数块负责处理进度，服务浏览器网格、侧栏或详情的当前运行路径。
     def _progress(self, current: int, total: int, path: str) -> bool:
         self.progress.emit(int(current), int(total), str(path))
         return not self._cancelled
 
+    # 这个函数块负责处理run，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot()
     def run(self) -> None:
         ctx = None

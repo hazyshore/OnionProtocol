@@ -1,3 +1,4 @@
+# 卡片浏览器管理扫描：迁移旧卡片管理扫描、最近路径和缓存命中逻辑。
 from __future__ import annotations
 
 import json
@@ -49,12 +50,14 @@ _USERDATA_CARD_FILTERS = {
 _MANAGE_RECENT_FOLDERS_LIMIT = 10
 
 
+# 这个函数块负责处理管理页最近路径文件夹路径，保持旧扫描数据和 v2 索引服务一致。
 def _manage_recent_folders_path() -> Path:
     root = rb_cache.default_cache_root()
     root.mkdir(parents=True, exist_ok=True)
     return root / "card_manage_recent_folders.json"
 
 
+# 这个函数块负责标准化管理页最近路径文件夹输入，统一路径、文本或缓存键的比较口径。 这里兼容旧卡片管理扫描入口。
 def _normalize_manage_recent_folder(folder: str) -> str:
     text = str(folder or "").strip().strip('"')
     if not text:
@@ -65,6 +68,7 @@ def _normalize_manage_recent_folder(folder: str) -> str:
         return text
 
 
+# 这个函数块负责加载管理页最近路径文件夹数据，优先复用缓存并隔离读取细节。 这里兼容旧卡片管理扫描入口。
 def _load_manage_recent_folders(*, include_missing: bool = False) -> list[str]:
     try:
         path = _manage_recent_folders_path()
@@ -88,6 +92,7 @@ def _load_manage_recent_folders(*, include_missing: bool = False) -> list[str]:
     return out
 
 
+# 这个函数块负责保存管理页最近路径文件夹数据，统一落盘格式和异常边界。 这里兼容旧卡片管理扫描入口。
 def _save_manage_recent_folders(folders: list[str]) -> None:
     try:
         path = _manage_recent_folders_path()
@@ -110,6 +115,7 @@ def _save_manage_recent_folders(folders: list[str]) -> None:
         pass
 
 
+# 这个函数块负责处理资源浏览器文件夹键，保持旧扫描数据和 v2 索引服务一致。
 def _resource_browser_folder_key(folder: str) -> str:
     if not folder:
         return ""
@@ -119,6 +125,7 @@ def _resource_browser_folder_key(folder: str) -> str:
         return str(folder or "").replace("\\", "/").rstrip("/").lower()
 
 
+# 这个函数块负责处理管理页扫描缓存选项，保持旧扫描数据和 v2 索引服务一致。
 def _manage_scan_cache_options(self, folder: str, check_dependencies: bool) -> dict:
     game = _selected_game(self, folder=folder)
     mods, repo = _paths_for_game(self, game)
@@ -141,6 +148,7 @@ def _manage_scan_cache_options(self, folder: str, check_dependencies: bool) -> d
     }
 
 
+# 这个函数块负责记住管理页扫描选项状态，供后续恢复和最近路径使用。 这里兼容旧卡片管理扫描入口。
 def _remember_manage_scan_options(self, options: dict) -> None:
     try:
         if not options:
@@ -173,6 +181,7 @@ def _remember_manage_scan_options(self, options: dict) -> None:
         pass
 
 
+# 这个函数块负责处理相同管理页扫描选项，保持旧扫描数据和 v2 索引服务一致。
 def _same_manage_scan_options(left: dict | None, right: dict | None) -> bool:
     if not isinstance(left, dict) or not isinstance(right, dict):
         return False
@@ -198,6 +207,7 @@ def _same_manage_scan_options(left: dict | None, right: dict | None) -> bool:
     return True
 
 
+# 这个函数块负责处理管理页文件夹changetoken，保持旧扫描数据和 v2 索引服务一致。
 def _manage_folder_change_token(folder: str, recursive: bool) -> tuple[str, ...]:
     root = Path(folder)
     if not root.is_dir():
@@ -226,6 +236,7 @@ def _manage_folder_change_token(folder: str, recursive: bool) -> tuple[str, ...]
     return tuple(rows)
 
 
+# 这个函数块负责处理reuse当前管理页扫描if可行性，保持旧扫描数据和 v2 索引服务一致。
 def _reuse_current_manage_scan_if_possible(self, options: dict, check_dependencies: bool) -> bool:
     if not _same_manage_scan_options(getattr(self, "_koi_manage_last_scan_options", None), options):
         return False
@@ -252,6 +263,7 @@ def _reuse_current_manage_scan_if_possible(self, options: dict, check_dependenci
     return True
 
 
+# 这个函数块负责尝试应用管理页资源索引缓存流程，失败时允许上层回退到完整路径。 这里兼容旧卡片管理扫描入口。
 def _try_apply_manage_resource_index_cache(self, options: dict, check_dependencies: bool) -> bool:
     if bool(options.get("force_refresh")) or bool(check_dependencies):
         return False
@@ -302,6 +314,7 @@ def _try_apply_manage_resource_index_cache(self, options: dict, check_dependenci
     return True
 
 
+# 这个函数块负责应用缓存管理页扫描报告结果，把后台数据转换为当前 UI 状态。 这里兼容旧卡片管理扫描入口。
 def _apply_cached_manage_scan_report(self, report: BatchKoiReport, check_dependencies: bool, cache_options: dict | None = None) -> None:
     _apply_manage_report_filters(report, {
         "filter_ordinary_png": True,
@@ -320,6 +333,7 @@ def _apply_cached_manage_scan_report(self, report: BatchKoiReport, check_depende
     _notify_empty_manage_scan(self, report)
 
 
+# 这个函数块负责处理notify空结果管理页扫描，保持旧扫描数据和 v2 索引服务一致。
 def _notify_empty_manage_scan(parent, report: BatchKoiReport) -> None:
     userdata_mode = str(getattr(parent, "_koi_manage_card_type_filter", "all") or "all").strip().lower() != "all"
     raw_card_count = int(getattr(report, "_manage_raw_card_files", getattr(report, "_manage_userdata_card_files", getattr(report, "card_files", 0))) or 0)
@@ -360,6 +374,7 @@ def _notify_empty_manage_scan(parent, report: BatchKoiReport) -> None:
         _show_manage_scan_message(parent, "扫描完成", "扫描到了 PNG 文件，但没有找到可显示的卡片。\n\n普通 PNG 已过滤，不会显示在卡片浏览器里。")
 
 
+# 这个函数块负责应用completed管理页扫描报告结果，把后台数据转换为当前 UI 状态。 这里兼容旧卡片管理扫描入口。
 def _apply_completed_manage_scan_report(page, report, cache_options: dict) -> None:
     _prune_missing_manage_report_items(report)
     if cache_options:
@@ -375,6 +390,7 @@ def _apply_completed_manage_scan_report(page, report, cache_options: dict) -> No
     _notify_empty_manage_scan(page, report)
 
 
+# 这个函数块负责刷新管理页最近路径文件夹combo视图或缓存，保持当前筛选和选择语义。 这里兼容旧卡片管理扫描入口。
 def _refresh_manage_recent_folder_combo(self, current_text: str = "") -> None:
     combo = getattr(self, "koi_manage_folder_line", None)
     if not isinstance(combo, QComboBox):
@@ -397,6 +413,7 @@ def _refresh_manage_recent_folder_combo(self, current_text: str = "") -> None:
         del blocker
 
 
+# 这个函数块负责记住管理页最近路径文件夹状态，供后续恢复和最近路径使用。 这里兼容旧卡片管理扫描入口。
 def _remember_manage_recent_folder(self, folder: str) -> None:
     folder = _normalize_manage_recent_folder(folder)
     if not folder or not Path(folder).is_dir():
@@ -409,6 +426,7 @@ def _remember_manage_recent_folder(self, folder: str) -> None:
     _refresh_manage_recent_folder_combo(self, folder)
 
 
+# 这个函数块负责忘记管理页最近路径文件夹状态，把用户移除动作同步到缓存。 这里兼容旧卡片管理扫描入口。
 def _forget_manage_recent_folder(self, folder: str) -> None:
     folder = _normalize_manage_recent_folder(folder)
     key = _resource_browser_folder_key(folder)
@@ -429,6 +447,7 @@ def _forget_manage_recent_folder(self, folder: str) -> None:
     _refresh_manage_recent_folder_combo(self, current)
 
 
+# 这个函数块负责处理replace管理页最近路径文件夹，保持旧扫描数据和 v2 索引服务一致。
 def _replace_manage_recent_folder(self, old_folder: str, new_folder: str) -> bool:
     old_folder = _normalize_manage_recent_folder(old_folder)
     new_folder = _normalize_manage_recent_folder(new_folder)
@@ -460,6 +479,7 @@ def _replace_manage_recent_folder(self, old_folder: str, new_folder: str) -> boo
     return changed
 
 
+# 这个函数块负责处理激活最近路径管理页文件夹，保持旧扫描数据和 v2 索引服务一致。
 def _activate_recent_manage_folder(self, folder: str) -> None:
     folder = _normalize_manage_recent_folder(folder)
     if not folder:
@@ -472,6 +492,7 @@ def _activate_recent_manage_folder(self, folder: str) -> None:
     scan_manage_folder(self, check_dependencies=False)
 
 
+# 这个函数块负责处理扫描管理页dropped文件夹，保持旧扫描数据和 v2 索引服务一致。
 def _scan_manage_dropped_folder(self, folder: str) -> None:
     folder = _normalize_manage_recent_folder(folder)
     if not folder or not Path(folder).is_dir():
@@ -486,6 +507,7 @@ def _scan_manage_dropped_folder(self, folder: str) -> None:
     scan_manage_folder(self, check_dependencies=False, force_refresh=True)
 
 
+# 这个函数块负责处理choose管理页文件夹，保持旧扫描数据和 v2 索引服务一致。
 def choose_manage_folder(self):
     folder = QFileDialog.getExistingDirectory(self, "\u9009\u62e9\u5361\u7247\u6587\u4ef6\u5939", str(Path.home()))
     if not folder:
@@ -497,6 +519,7 @@ def choose_manage_folder(self):
     scan_manage_folder(self, check_dependencies=False)
 
 
+# 这个函数块负责处理游戏UserData根目录，保持旧扫描数据和 v2 索引服务一致。
 def _game_userdata_root(self, game: str) -> str:
     cfg = getattr(self, "koi_paths", {}) or {}
     game_root = Path(str(cfg.get(f"{game}_root", "") or ""))
@@ -516,6 +539,7 @@ def _game_userdata_root(self, game: str) -> str:
     return ""
 
 
+# 这个函数块负责处理choose游戏UserData文件夹，保持旧扫描数据和 v2 索引服务一致。
 def choose_game_userdata_folder(self, game: str):
     userdata = _game_userdata_root(self, game)
     if not userdata:
@@ -547,6 +571,7 @@ def choose_game_userdata_folder(self, game: str):
     scan_manage_folder(self, check_dependencies=False)
 
 
+# 这个函数块负责处理扫描管理页文件夹，保持旧扫描数据和 v2 索引服务一致。
 def scan_manage_folder(self, check_dependencies: bool, force_refresh: bool = False):
     folder = _manage_folder_text(self)
     if not folder:
@@ -622,6 +647,7 @@ def scan_manage_folder(self, check_dependencies: bool, force_refresh: bool = Fal
     self._koi_manage_check_dependencies = bool(check_dependencies)
 
 
+# 这个函数块负责处理log管理页batchsummary，保持旧扫描数据和 v2 索引服务一致。
 def log_manage_batch_summary(self, report, check_dependencies: bool):
     lines = [
         f"[\u5361\u7247\u6d4f\u89c8\u5668] \u626b\u63cf\u5b8c\u6210\uff1a{report.root}",

@@ -1,9 +1,11 @@
+# 卡片浏览器 v2 依赖报告：把缺失 Mod 和依赖检查结果格式化给 UI 操作使用。
 from __future__ import annotations
 
 from core.koi_loader.dependency_analysis import dependency_resolution_note, dependency_source_label
 from core.koi_loader.zipmod_cache import lookup_zipmod_info
 
 
+# 这个函数块负责处理formatreq，供卡片浏览器 v2 调用链复用。
 def _format_req(req) -> str:
     parts = [req.guid]
     if req.source:
@@ -26,6 +28,7 @@ def _format_req(req) -> str:
     return " | ".join(parts)
 
 
+# 这个函数块负责处理依赖报告到文本，供卡片浏览器 v2 调用链复用。
 def dependency_report_to_text(report) -> str:
     lines = [
         "Mod 缺失检查报告",

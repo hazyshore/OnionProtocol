@@ -1,3 +1,4 @@
+# 卡片浏览器初始扫描：启动时从缓存或报告恢复浏览器内容。
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,32 +10,40 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_v2.browser.loading import _ResourceBrowserInitialLoadWorker, _report_folder_cache_key
 
 
+# 这个类块封装资源浏览器初始加载Ui桥接，集中维护浏览器 UI 核心的状态和回调。
 class _ResourceBrowserInitialLoadUiBridge(QObject):
     """Deliver initial-load worker signals on the browser GUI thread."""
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, page):
         super().__init__(page)
         self.page = page
 
+    # 这个函数块负责处理进度事件或后台回调，把外部信号落到当前对象状态。
     @Slot(int, int, str)
     def on_progress(self, current: int, total: int, path: str) -> None:
         self.page._on_initial_load_progress(current, total, path)
 
+    # 这个函数块负责处理完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object)
     def on_finished(self, payload) -> None:
         self.page._on_initial_load_finished(payload)
 
+    # 这个函数块负责处理失败事件或后台回调，把外部信号落到当前对象状态。
     @Slot(str)
     def on_failed(self, error: str) -> None:
         self.page._on_initial_load_failed(error)
 
+    # 这个函数块负责处理cancelled事件或后台回调，把外部信号落到当前对象状态。
     @Slot()
     def on_cancelled(self) -> None:
         self.page._on_initial_load_cancelled()
 
 
+# 这个类块封装资源浏览器初始加载Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserInitialLoadMixin:
 
+    # 这个函数块负责启动初始加载流程，准备线程、信号或临时状态。
     def _start_initial_load(self) -> None:
         if self._initial_load_thread is not None and self._initial_load_thread.isRunning():
             return
@@ -68,6 +77,7 @@ class ResourceBrowserInitialLoadMixin:
         self._initial_load_progress = None
         thread.start()
 
+    # 这个函数块负责收尾初始加载流程，释放临时状态并触发后续刷新。
     def _finish_initial_load(self) -> None:
         loaded_snapshot = self._load_persistent_browser_snapshot()
         if not loaded_snapshot:
@@ -85,9 +95,11 @@ class ResourceBrowserInitialLoadMixin:
         elif self.filtered_entries:
             self._select_entry(self.filtered_entries[0])
 
+    # 这个函数块负责收尾初始加载线程流程，释放临时状态并触发后续刷新。
     def _finish_initial_load_thread(self) -> None:
         thread = self._initial_load_thread
 
+        # 这个函数块负责清理refs状态，避免旧数据影响下一次渲染。
         def clear_refs() -> None:
             try:
                 if getattr(self, "_initial_load_thread", None) is thread:
@@ -109,6 +121,7 @@ class ResourceBrowserInitialLoadMixin:
         else:
             clear_refs()
 
+    # 这个函数块负责关闭初始加载进度相关 UI 或后台资源，避免残留引用。
     def _close_initial_load_progress(self) -> None:
         progress = self._initial_load_progress
         self._initial_load_progress = None
@@ -119,6 +132,7 @@ class ResourceBrowserInitialLoadMixin:
                 pass
         self._hide_scan_progress()
 
+    # 这个函数块负责处理初始加载进度事件或后台回调，把外部信号落到当前对象状态。
     @Slot(int, int, str)
     def _on_initial_load_progress(self, current: int, total: int, path: str) -> None:
         total = max(int(total), 1)
@@ -131,6 +145,7 @@ class ResourceBrowserInitialLoadMixin:
             progress.setValue(current)
             progress.setLabelText(f"\u6b63\u5728\u6253\u5f00\u8d44\u6e90\u6d4f\u89c8\u5668\uff1a{current}/{total}\n{name}")
 
+    # 这个函数块负责处理初始加载完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object)
     def _on_initial_load_finished(self, payload) -> None:
         try:
@@ -160,6 +175,7 @@ class ResourceBrowserInitialLoadMixin:
             self._close_initial_load_progress()
             self._finish_initial_load_thread()
 
+    # 这个函数块负责处理初始加载失败事件或后台回调，把外部信号落到当前对象状态。
     @Slot(str)
     def _on_initial_load_failed(self, error: str) -> None:
         self._close_initial_load_progress()
@@ -173,6 +189,7 @@ class ResourceBrowserInitialLoadMixin:
         QMessageBox.warning(self, "\u8d44\u6e90\u6d4f\u89c8\u5668\u6253\u5f00\u5931\u8d25", error)
         self.close()
 
+    # 这个函数块负责处理初始加载cancelled事件或后台回调，把外部信号落到当前对象状态。
     @Slot()
     def _on_initial_load_cancelled(self) -> None:
         self._close_initial_load_progress()
@@ -181,6 +198,7 @@ class ResourceBrowserInitialLoadMixin:
             return
         self.close()
 
+    # 这个函数块负责尝试启动索引mode流程，失败时允许上层回退到完整路径。
     def _try_start_index_mode(self) -> bool:
         if not self.folder or self._index_cache_conn is None:
             return False

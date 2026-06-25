@@ -1,3 +1,4 @@
+# 卡片浏览器流式扫描：边扫描边把新条目推送到网格。
 from __future__ import annotations
 
 import time
@@ -11,6 +12,7 @@ from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
+# 这个函数块负责处理扫描进度display文本，服务浏览器网格、侧栏或详情的当前运行路径。
 def _scan_progress_display_text(text: str) -> str:
     value = str(text or "").strip()
     if not value:
@@ -24,12 +26,15 @@ def _scan_progress_display_text(text: str) -> str:
     return value
 
 
+# 这个函数块负责处理扫描进度barformat，服务浏览器网格、侧栏或详情的当前运行路径。
 def _scan_progress_bar_format(text: str) -> str:
     return _scan_progress_display_text(text).replace("%", "%%")
 
 
+# 这个类块封装资源浏览器扫描流式Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserScanStreamMixin:
 
+    # 这个函数块负责处理logwatcherdebug，服务浏览器网格、侧栏或详情的当前运行路径。
     def _log_watcher_debug(self, message: str) -> None:
         logger = getattr(getattr(self, "owner_window", None), "log", None)
         if not callable(logger):
@@ -40,6 +45,7 @@ class ResourceBrowserScanStreamMixin:
             except Exception:
                 pass
 
+    # 这个函数块负责设置浏览器标题状态状态，确保相关控件和缓存同步变化。
     def _set_browser_title_status(
         self,
         text: str,
@@ -67,6 +73,7 @@ class ResourceBrowserScanStreamMixin:
             )
         return ""
 
+    # 这个函数块负责清理浏览器标题状态状态，避免旧数据影响下一次渲染。
     def _clear_browser_title_status(self, source: str = "browser") -> None:
         owner = getattr(self, "owner_window", None)
         clear_status = getattr(owner, "clear_card_browser_title_status", None)
@@ -76,6 +83,7 @@ class ResourceBrowserScanStreamMixin:
         if callable(sync):
             sync()
 
+    # 这个函数块负责处理当前浏览器文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _current_browser_folder(self) -> Path | None:
         try:
             filter_kind, filter_value = self._current_filter_data()
@@ -98,6 +106,7 @@ class ResourceBrowserScanStreamMixin:
                 return path.parent
         return None
 
+    # 这个函数块负责处理扫描根目录用于文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _scan_root_for_folder(self, folder: str | Path) -> Path | None:
         target = Path(folder).resolve(strict=False)
         candidates = [Path(root).resolve(strict=False) for root in self._index_query_roots()]
@@ -115,6 +124,7 @@ class ResourceBrowserScanStreamMixin:
                 continue
         return best or (target if target.is_dir() else None)
 
+    # 这个函数块负责构建disk文件夹树数据或控件，供后续渲染和操作复用。
     def _build_disk_folder_tree(self, root: str | Path) -> None:
         root_path = Path(root).resolve(strict=False)
         paths: dict[str, Path] = {"": root_path}
@@ -138,6 +148,7 @@ class ResourceBrowserScanStreamMixin:
         self._folder_paths_by_key = paths
         self._folder_counts_by_key = counts
 
+    # 这个函数块负责处理begin流式扫描视图，服务浏览器网格、侧栏或详情的当前运行路径。
     def _begin_stream_scan_view(self, scan_root: str | Path, *, select_folder: str | Path | None = None) -> None:
         root = Path(scan_root).resolve(strict=False)
         self._stream_scan_active = True
@@ -180,6 +191,7 @@ class ResourceBrowserScanStreamMixin:
         self._apply_filters()
         self._show_scan_progress(0, 1, "\u6b63\u5728\u626b\u63cf\u56fe\u7247...")
 
+    # 这个函数块负责处理flush流式扫描ui，服务浏览器网格、侧栏或详情的当前运行路径。
     def _flush_stream_scan_ui(self) -> None:
         if not getattr(self, "_stream_scan_active", False):
             return
@@ -195,6 +207,7 @@ class ResourceBrowserScanStreamMixin:
             self._stream_scan_needs_first_selection = False
             self._select_entry(self.filtered_entries[0])
 
+    # 这个函数块负责刷新流式扫描侧栏passive视图或缓存，保持当前筛选和选择语义。
     def _refresh_stream_scan_sidebar_passive(self, current_filter: tuple[str, str] | None = None) -> None:
         self._stream_scan_view_dirty = False
         try:
@@ -205,6 +218,7 @@ class ResourceBrowserScanStreamMixin:
         if isinstance(filter_data, tuple) and len(filter_data) == 2:
             self._set_current_filter((str(filter_data[0]), str(filter_data[1] or "")))
 
+    # 这个函数块负责处理increment流式counts，服务浏览器网格、侧栏或详情的当前运行路径。
     def _increment_stream_counts(self, entry: ResourceBrowserEntry) -> None:
         self._category_counts["all"] = self._category_counts.get("all", 0) + 1
         if entry.game in {"kk", "kks"}:
@@ -243,6 +257,7 @@ class ResourceBrowserScanStreamMixin:
                     break
             current = parent
 
+    # 这个函数块负责处理show扫描进度，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_scan_progress(self, current: int, total: int, text: str = "") -> None:
         if bool(getattr(self, "_managed_embed_removing", False)):
             return
@@ -263,6 +278,7 @@ class ResourceBrowserScanStreamMixin:
         except RuntimeError:
             return
 
+    # 这个函数块负责处理hide扫描进度，服务浏览器网格、侧栏或详情的当前运行路径。
     def _hide_scan_progress(self) -> None:
         if not hasattr(self, "scan_progress_frame"):
             return
@@ -272,6 +288,7 @@ class ResourceBrowserScanStreamMixin:
         except RuntimeError:
             return
 
+    # 这个函数块负责处理show扫描进度error，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_scan_progress_error(self, text: str) -> None:
         if not hasattr(self, "scan_progress_frame"):
             return
@@ -285,6 +302,7 @@ class ResourceBrowserScanStreamMixin:
         except RuntimeError:
             return
 
+    # 这个函数块负责处理cancel流式扫描，服务浏览器网格、侧栏或详情的当前运行路径。
     def _cancel_stream_scan(self) -> None:
         cancel_maintenance = getattr(self, "_cancel_maintenance_task", None)
         if callable(cancel_maintenance) and cancel_maintenance():
@@ -324,6 +342,7 @@ class ResourceBrowserScanStreamMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责刷新当前文件夹视图或缓存，保持当前筛选和选择语义。
     def _refresh_current_folder(self, _checked: bool = False, *, automatic: bool = False) -> None:
         current_folder = self._current_browser_folder()
         if current_folder is None or not current_folder.is_dir():
@@ -384,6 +403,7 @@ class ResourceBrowserScanStreamMixin:
             initial_label="\u51c6\u5907\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939...",
         )
 
+    # 这个函数块负责处理rebuild当前文件夹索引，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rebuild_current_folder_index(self, _checked: bool = False) -> None:
         current_folder = self._current_browser_folder()
         if current_folder is None or not current_folder.is_dir():
@@ -411,6 +431,7 @@ class ResourceBrowserScanStreamMixin:
             initial_label="\u51c6\u5907\u91cd\u5efa\u5f53\u524d\u7d22\u5f15...",
         )
 
+    # 这个函数块负责处理watched文件夹candidates，服务浏览器网格、侧栏或详情的当前运行路径。
     def _watched_folder_candidates(self) -> list[str]:
         paths: list[Path] = []
         for root in self._index_query_roots():
@@ -453,6 +474,7 @@ class ResourceBrowserScanStreamMixin:
                 out.append(text)
         return out[:260]
 
+    # 这个函数块负责更新文件夹watcher状态，避免调用方直接改多个控件。
     def _update_folder_watcher(self) -> None:
         watcher = getattr(self, "_folder_watcher", None)
         if watcher is None:
@@ -469,6 +491,7 @@ class ResourceBrowserScanStreamMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理watched文件夹changed事件或后台回调，把外部信号落到当前对象状态。
     @Slot(str)
     def _on_watched_folder_changed(self, path: str) -> None:
         if time.monotonic() < float(getattr(self, "_folder_watch_suspended_until", 0.0) or 0.0):
@@ -487,6 +510,7 @@ class ResourceBrowserScanStreamMixin:
         )
         self._folder_watch_timer.start()
 
+    # 这个函数块负责刷新当前文件夹来源watcher视图或缓存，保持当前筛选和选择语义。
     def _refresh_current_folder_from_watcher(self) -> None:
         if time.monotonic() < float(getattr(self, "_folder_watch_suspended_until", 0.0) or 0.0):
             self._log_watcher_debug("刷新跳过：watcher 暂停仍未结束，清空 pending。")
@@ -582,6 +606,7 @@ class ResourceBrowserScanStreamMixin:
         )
         self._refresh_current_folder(automatic=True)
 
+    # 这个函数块负责处理suspend文件夹watcher，服务浏览器网格、侧栏或详情的当前运行路径。
     def _suspend_folder_watcher(self, seconds: float = 2.5) -> None:
         self._folder_watch_suspended_until = max(
             float(getattr(self, "_folder_watch_suspended_until", 0.0) or 0.0),

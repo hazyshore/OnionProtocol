@@ -1,3 +1,4 @@
+# 卡片浏览器路径工具：统一路径 key、解析和安全重命名规则。
 from __future__ import annotations
 
 import os
@@ -5,6 +6,7 @@ import uuid
 from pathlib import Path
 
 
+# 这个函数块负责处理路径键，服务浏览器网格、侧栏或详情的当前运行路径。
 def path_key(path: str | Path, *, resolve: bool = False) -> str:
     if not str(path or "").strip():
         return ""
@@ -16,10 +18,12 @@ def path_key(path: str | Path, *, resolve: bool = False) -> str:
     return os.path.normcase(text).replace("\\", "/").rstrip("/").lower()
 
 
+# 这个函数块负责处理resolved路径键，服务浏览器网格、侧栏或详情的当前运行路径。
 def resolved_path_key(path: str | Path) -> str:
     return path_key(path, resolve=True)
 
 
+# 这个函数块负责处理路径isinside，服务浏览器网格、侧栏或详情的当前运行路径。
 def path_is_inside(path: str | Path, folder: str | Path) -> bool:
     try:
         Path(path).resolve(strict=False).relative_to(Path(folder).resolve(strict=False))
@@ -28,6 +32,7 @@ def path_is_inside(path: str | Path, folder: str | Path) -> bool:
         return False
 
 
+# 这个函数块负责处理uniquedestination，服务浏览器网格、侧栏或详情的当前运行路径。
 def unique_destination(folder: str | Path, source: str | Path, reserved: set[str] | None = None) -> Path:
     target_folder = Path(folder)
     source_path = Path(source)
@@ -46,6 +51,7 @@ def unique_destination(folder: str | Path, source: str | Path, reserved: set[str
     return target
 
 
+# 这个函数块负责处理重命名路径ondisk，服务浏览器网格、侧栏或详情的当前运行路径。
 def rename_path_on_disk(source: str | Path, target: str | Path, *, temp_prefix: str = ".onion_rename") -> None:
     source_path = Path(source)
     target_path = Path(target)

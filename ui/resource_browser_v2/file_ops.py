@@ -1,3 +1,4 @@
+# 卡片浏览器 v2 文件 helper：提供复制、重命名和路径去重等无 UI 文件工具。
 from __future__ import annotations
 
 import re
@@ -13,10 +14,12 @@ _RESERVED_WINDOWS_NAMES = {
 }
 
 
+# 这个函数块负责处理路径match键，供卡片浏览器 v2 调用链复用。
 def _path_match_key(path: str | Path) -> str:
     return str(path or "").replace("\\", "/").rstrip("/").lower()
 
 
+# 这个函数块负责处理sanitize卡片filenamepart，供卡片浏览器 v2 调用链复用。
 def _sanitize_card_filename_part(value: str, fallback: str = "") -> str:
     text = str(value or "").strip()
     text = _INVALID_FILENAME_CHARS_RE.sub("_", text)
@@ -32,6 +35,7 @@ def _sanitize_card_filename_part(value: str, fallback: str = "") -> str:
     return text[:120].strip(" ._")
 
 
+# 这个函数块负责处理重命名unique目标，供卡片浏览器 v2 调用链复用。
 def _rename_unique_target(source: Path, desired: Path, reserved: set[str]) -> Path:
     source_key = _path_match_key(source)
     desired = desired.with_suffix(".png")
@@ -53,6 +57,7 @@ def _rename_unique_target(source: Path, desired: Path, reserved: set[str]) -> Pa
 
 
 
+# 这个函数块负责处理复制oneunique，供卡片浏览器 v2 调用链复用。
 def _copy_one_unique(source: str | Path, target_dir: str | Path, preferred_name: str | None = None) -> tuple[bool, str, str]:
     """Copy one file without overwriting. Return ok, final_path, error."""
     import shutil
@@ -84,6 +89,7 @@ def _copy_one_unique(source: str | Path, target_dir: str | Path, preferred_name:
         return False, "", f"{src.name}：{exc}"
 
 
+# 这个函数块负责处理复制or移动oneunique，供卡片浏览器 v2 调用链复用。
 def _copy_or_move_one_unique(
     source: str | Path,
     target_dir: str | Path,
@@ -123,6 +129,7 @@ def _copy_or_move_one_unique(
         return False, "", f"{src.name}：{action}失败：{exc}"
 
 
+# 这个函数块负责处理复制oneskipexisting，供卡片浏览器 v2 调用链复用。
 def _copy_one_skip_existing(source: str | Path, target_dir: str | Path) -> tuple[str, str, str]:
     """Copy one file to target_dir. Return status copied/skipped/error, final_path, error."""
     import shutil
@@ -147,6 +154,7 @@ def _copy_one_skip_existing(source: str | Path, target_dir: str | Path) -> tuple
 
 
 
+# 这个函数块负责处理复制文件skipexisting，供卡片浏览器 v2 调用链复用。
 def _copy_files_skip_existing(paths, target_dir):
     import shutil
     target = Path(target_dir)

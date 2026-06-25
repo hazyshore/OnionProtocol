@@ -1,3 +1,4 @@
+# 卡片浏览器绘制缩略图解码：为 painted grid 提供 RGBA 解码结果。
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath
 from ui.resource_browser_v2.browser.image_utils import MAX_PREVIEW_SOURCE_PIXELS
 
 
+# 这个类块封装绘制模式缩略图Decode结果，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class PaintedThumbnailDecodeResult:
     path: str
@@ -23,11 +25,13 @@ class PaintedThumbnailDecodeResult:
     image_height: int = 0
     error: str = ""
 
+    # 这个函数块负责处理ok，服务浏览器网格、侧栏或详情的当前运行路径。
     @property
     def ok(self) -> bool:
         return bool(self.data) and self.width > 0 and self.height > 0 and not self.error
 
 
+# 这个函数块负责处理parsebackground颜色，服务浏览器网格、侧栏或详情的当前运行路径。
 def _parse_background_color(value: str) -> tuple[int, int, int, int]:
     text = str(value or "").strip()
     if text.startswith("#"):
@@ -42,6 +46,7 @@ def _parse_background_color(value: str) -> tuple[int, int, int, int]:
     return 31, 32, 41, 255
 
 
+# 这个函数块负责处理decode绘制模式缩略图rgba，服务浏览器网格、侧栏或详情的当前运行路径。
 def decode_painted_thumbnail_rgba(
     *,
     path: str,

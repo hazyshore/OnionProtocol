@@ -1,3 +1,4 @@
+# 卡片浏览器视图状态：保存筛选、滚动锚点和操作后的局部变更。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -10,6 +11,7 @@ from ui.resource_browser_v2.browser.path_utils import path_key
 RestoreMode = Literal["preserve", "select_folder", "category_all"]
 
 
+# 这个类块封装资源浏览器视图状态，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class ResourceBrowserViewState:
     filter_data: tuple[str, object] = ("category", "all")
@@ -23,20 +25,24 @@ class ResourceBrowserViewState:
     selected_folder_key: str = ""
 
 
+# 这个类块封装操作路径Change，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class OperationPathChange:
     source: str
     target: str
 
+    # 这个函数块负责处理数据源键，服务浏览器网格、侧栏或详情的当前运行路径。
     @property
     def source_key(self) -> str:
         return path_key(self.source)
 
+    # 这个函数块负责处理目标键，服务浏览器网格、侧栏或详情的当前运行路径。
     @property
     def target_key(self) -> str:
         return path_key(self.target)
 
 
+# 这个类块封装操作Mutation，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class OperationMutation:
     deleted_paths: tuple[str, ...] = ()
@@ -45,6 +51,7 @@ class OperationMutation:
     copied_paths: tuple[OperationPathChange, ...] = ()
     renamed_paths: tuple[OperationPathChange, ...] = ()
 
+    # 这个函数块负责处理来源deleted，服务浏览器网格、侧栏或详情的当前运行路径。
     @classmethod
     def from_deleted(cls, paths: list[str], folders: list[str] | None = None) -> "OperationMutation":
         return cls(
@@ -52,6 +59,7 @@ class OperationMutation:
             deleted_folders=tuple(str(path) for path in list(folders or []) if str(path or "").strip()),
         )
 
+    # 这个函数块负责处理来源completed文件条目，服务浏览器网格、侧栏或详情的当前运行路径。
     @classmethod
     def from_completed_file_items(cls, items: list[dict], *, mode: str) -> "OperationMutation":
         changes = tuple(
@@ -65,6 +73,7 @@ class OperationMutation:
             return cls(moved_paths=changes)
         return cls(copied_paths=changes)
 
+    # 这个函数块负责处理来源completed重命名条目，服务浏览器网格、侧栏或详情的当前运行路径。
     @classmethod
     def from_completed_rename_items(cls, items: list[dict]) -> "OperationMutation":
         return cls(
@@ -77,6 +86,7 @@ class OperationMutation:
             )
         )
 
+    # 这个函数块负责处理remap键，服务浏览器网格、侧栏或详情的当前运行路径。
     def remap_key(self, key: str) -> str:
         value = str(key or "")
         if not value:
@@ -88,6 +98,7 @@ class OperationMutation:
                 return target_key
         return value
 
+    # 这个函数块负责处理deleted键，服务浏览器网格、侧栏或详情的当前运行路径。
     def deleted_keys(self) -> set[str]:
         keys: set[str] = set()
         for path in (*self.deleted_paths, *self.deleted_folders):
@@ -96,10 +107,12 @@ class OperationMutation:
                 keys.add(key)
         return keys
 
+    # 这个函数块负责处理copied键，服务浏览器网格、侧栏或详情的当前运行路径。
     def copied_keys(self) -> set[str]:
         return {change.target_key for change in self.copied_paths if change.target_key}
 
 
+# 这个类块封装操作视图Policy，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class OperationViewPolicy:
     mode: RestoreMode = "preserve"
@@ -108,10 +121,12 @@ class OperationViewPolicy:
     select_new_items: bool = False
     clear_selection_if_missing: bool = True
 
+    # 这个函数块负责处理preserve，服务浏览器网格、侧栏或详情的当前运行路径。
     @classmethod
     def preserve(cls) -> "OperationViewPolicy":
         return cls(mode="preserve")
 
+    # 这个函数块负责选择文件夹目标，统一维护选择集合和视觉状态。
     @classmethod
     def select_folder(
         cls,
@@ -127,11 +142,13 @@ class OperationViewPolicy:
             select_new_items=bool(select_new_items),
         )
 
+    # 这个函数块负责处理categoryall，服务浏览器网格、侧栏或详情的当前运行路径。
     @classmethod
     def category_all(cls) -> "OperationViewPolicy":
         return cls(mode="category_all")
 
 
+# 这个函数块负责处理选择aftermutation，服务浏览器网格、侧栏或详情的当前运行路径。
 def selection_after_mutation(
     state: ResourceBrowserViewState,
     mutation: OperationMutation,

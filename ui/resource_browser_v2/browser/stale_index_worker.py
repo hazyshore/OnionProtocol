@@ -1,3 +1,4 @@
+# 卡片浏览器过期索引 worker：后台检测目录缓存是否需要刷新。
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,10 +9,12 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_v2.browser.index_sync import ResourceIndexSyncRequest, sync_resource_index_request
 
 
+# 这个类块封装过期资源索引Repairworker，集中维护浏览器 UI 核心的状态和回调。
 class StaleResourceIndexRepairWorker(QObject):
     finished = Signal(object)
     progress = Signal(object)
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         *,
@@ -33,15 +36,19 @@ class StaleResourceIndexRepairWorker(QObject):
             )
         self._cancelled = False
 
+    # 这个函数块负责请求cancel动作，把 UI 入口转换为宿主或后台调用。 这里不能直接修改 Qt UI。
     def request_cancel(self) -> None:
         self._cancelled = True
 
+    # 这个函数块负责判断cancel是否需要执行，集中保留策略条件。 这里不能直接修改 Qt UI。
     def _should_cancel(self) -> bool:
         return bool(self._cancelled)
 
+    # 这个函数块负责处理emit进度，服务浏览器网格、侧栏或详情的当前运行路径。
     def _emit_progress(self, payload: dict[str, object]) -> None:
         self.progress.emit(payload)
 
+    # 这个函数块负责处理run，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot()
     def run(self) -> None:
         folder = Path(self.request.folder)

@@ -1,3 +1,4 @@
+# 卡片浏览器索引窗口：提供分页、过滤和排序后的索引读取视图。
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -12,6 +13,7 @@ from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 EntryFactory = Callable[[object], ResourceBrowserEntry | None]
 
 
+# 这个类块封装资源索引窗口，集中维护浏览器 UI 核心的状态和回调。
 @dataclass
 class ResourceIndexWindow:
     conn: object
@@ -24,6 +26,7 @@ class ResourceIndexWindow:
     key_cache: list[str] | None = None
     pruned_stale_paths: list[str] = field(default_factory=list)
 
+    # 这个函数块负责处理count，服务浏览器网格、侧栏或详情的当前运行路径。
     def count(self) -> int:
         query = dict(self.query)
         query.pop("sort_key", None)
@@ -31,12 +34,14 @@ class ResourceIndexWindow:
         self.total_count = rb_cache.count_resource_index(self.conn, **query)
         return self.total_count
 
+    # 这个函数块负责清理缓存状态，避免旧数据影响下一次渲染。
     def clear_cache(self) -> None:
         self.entries_by_index.clear()
         self.index_by_key.clear()
         self.key_cache = None
         self.pruned_stale_paths = []
 
+    # 这个函数块负责处理移除键，服务浏览器网格、侧栏或详情的当前运行路径。
     def remove_keys(
         self,
         keys: set[str] | frozenset[str] | list[str] | tuple[str, ...],
@@ -69,6 +74,7 @@ class ResourceIndexWindow:
         self.total_count = max(0, int(self.total_count or 0) - removed)
         return removed
 
+    # 这个函数块负责处理remap键，服务浏览器网格、侧栏或详情的当前运行路径。
     def remap_key(self, old_key: str, new_key: str, entry: ResourceBrowserEntry | None = None) -> None:
         old_clean = _path_key(old_key)
         new_clean = _path_key(new_key)
@@ -82,6 +88,7 @@ class ResourceIndexWindow:
         if self.key_cache is not None:
             self.key_cache = [new_clean if _path_key(key) == old_clean else key for key in self.key_cache]
 
+    # 这个函数块负责处理刷新，服务浏览器网格、侧栏或详情的当前运行路径。
     def refresh(self, total_hint: int | None = None) -> int:
         self.clear_cache()
         if total_hint is not None:
@@ -89,9 +96,11 @@ class ResourceIndexWindow:
             return self.total_count
         return self.count()
 
+    # 这个函数块负责取得range数据，隐藏兼容层和默认值处理。
     def get_range(self, start: int, count: int) -> list[ResourceBrowserEntry]:
         return [entry for _index, entry in self.get_indexed_range(start, count)]
 
+    # 这个函数块负责处理缓存indexedrange，服务浏览器网格、侧栏或详情的当前运行路径。
     def cached_indexed_range(self, start: int, count: int) -> list[tuple[int, ResourceBrowserEntry]]:
         if count <= 0 or self.total_count <= 0:
             return []
@@ -103,9 +112,11 @@ class ResourceIndexWindow:
             if index in self.entries_by_index
         ]
 
+    # 这个函数块负责处理prefetchrange，服务浏览器网格、侧栏或详情的当前运行路径。
     def prefetch_range(self, start: int, count: int) -> None:
         self.get_indexed_range(start, count)
 
+    # 这个函数块负责取得indexedrange数据，隐藏兼容层和默认值处理。
     def get_indexed_range(self, start: int, count: int) -> list[tuple[int, ResourceBrowserEntry]]:
         if count <= 0 or self.total_count <= 0:
             return []
@@ -122,6 +133,7 @@ class ResourceIndexWindow:
             if index in self.entries_by_index
         ]
 
+    # 这个函数块负责取得条目按键数据，隐藏兼容层和默认值处理。
     def get_entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
         clean_key = str(key or "")
         if not clean_key:
@@ -132,6 +144,7 @@ class ResourceIndexWindow:
         entries = self.get_range(index, 1)
         return entries[0] if entries else None
 
+    # 这个函数块负责取得条目按键数据，隐藏兼容层和默认值处理。
     def get_entries_by_keys(self, keys: list[str] | tuple[str, ...] | set[str]) -> list[ResourceBrowserEntry]:
         out: list[ResourceBrowserEntry] = []
         seen: set[str] = set()
@@ -145,11 +158,13 @@ class ResourceIndexWindow:
                 seen.add(clean_key)
         return out
 
+    # 这个函数块负责处理键，服务浏览器网格、侧栏或详情的当前运行路径。
     def keys(self) -> list[str]:
         if self.key_cache is None:
             self.key_cache = [_path_key(key) for key in rb_cache.query_resource_index_keys(self.conn, **self.query)]
         return list(self.key_cache)
 
+    # 这个函数块负责处理键range，服务浏览器网格、侧栏或详情的当前运行路径。
     def key_range(self, start: int, count: int) -> list[str]:
         if count <= 0 or self.total_count <= 0:
             return []
@@ -161,6 +176,7 @@ class ResourceIndexWindow:
         )
         return [_path_key(key) for key in rows]
 
+    # 这个函数块负责处理路径元数据用于键，服务浏览器网格、侧栏或详情的当前运行路径。
     def path_metadata_for_keys(
         self,
         keys: list[str] | tuple[str, ...] | set[str] | frozenset[str],
@@ -237,6 +253,7 @@ class ResourceIndexWindow:
             if key in metadata and str(metadata[key].get("path") or "").strip()
         ]
 
+    # 这个函数块负责处理索引用于键，服务浏览器网格、侧栏或详情的当前运行路径。
     def index_for_key(self, key: str) -> int | None:
         clean_key = str(key or "")
         if not clean_key:
@@ -250,6 +267,7 @@ class ResourceIndexWindow:
         self.index_by_key[clean_key] = index
         return index
 
+    # 这个函数块负责处理fetchrange，服务浏览器网格、侧栏或详情的当前运行路径。
     def _fetch_range(self, start: int, count: int) -> None:
         raw_items = rb_cache.query_resource_index_items(
             self.conn,
@@ -272,6 +290,7 @@ class ResourceIndexWindow:
                 self.index_by_key[key] = index
         self._trim_entry_cache()
 
+    # 这个函数块负责处理trim条目缓存，服务浏览器网格、侧栏或详情的当前运行路径。
     def _trim_entry_cache(self) -> None:
         limit = max(50, int(self.cache_limit or 900))
         while len(self.entries_by_index) > limit:

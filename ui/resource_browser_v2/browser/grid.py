@@ -1,3 +1,4 @@
+# 卡片浏览器网格 mixin：负责虚拟网格布局、滚动、命中测试和选择呈现。
 from __future__ import annotations
 
 import os
@@ -46,7 +47,9 @@ from ui.resource_browser_v2.browser.widgets import ResourceCard, ResourcePlaceho
 _INDEX_PRECISE_LAYOUT_LIMIT = 5000
 
 
+# 这个类块封装资源浏览器网格Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserGridMixin:
+    # 这个函数块负责处理滚动coordinator，服务浏览器网格、侧栏或详情的当前运行路径。
     def _scroll_coordinator(self) -> GridScrollCoordinator:
         coordinator = getattr(self, "_grid_scroll_coordinator", None)
         if not isinstance(coordinator, GridScrollCoordinator):
@@ -57,6 +60,7 @@ class ResourceBrowserGridMixin:
             self._grid_scroll_coordinator = coordinator
         return coordinator
 
+    # 这个函数块负责处理指标，服务浏览器网格、侧栏或详情的当前运行路径。
     def _metrics(self) -> GridMetricRecorder:
         metrics = getattr(self, "_grid_metrics", None)
         if not isinstance(metrics, GridMetricRecorder):
@@ -64,6 +68,7 @@ class ResourceBrowserGridMixin:
             self._grid_metrics = metrics
         return metrics
 
+    # 这个函数块负责同步滚动coordinatorattrs状态，保持浏览器视图和索引缓存一致。
     def _sync_scroll_coordinator_attrs(self) -> None:
         coordinator = self._scroll_coordinator()
         self._grid_last_scroll_value = int(coordinator.last_value)
@@ -71,6 +76,7 @@ class ResourceBrowserGridMixin:
         self._grid_scroll_direction = int(coordinator.direction)
         self._grid_scroll_active = bool(coordinator.active)
 
+    # 这个函数块负责释放网格widget对象，把 Qt 控件或缓存安全移出当前视图。
     def _dispose_grid_widget(self, widget: QWidget | None) -> None:
         if widget is None:
             return
@@ -87,6 +93,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责释放网格pools对象，把 Qt 控件或缓存安全移出当前视图。
     def _dispose_grid_pools(self) -> None:
         for attr in ("_grid_row_pool", "_grid_card_pool", "_grid_placeholder_pool"):
             pool = list(getattr(self, attr, []) or [])
@@ -94,6 +101,7 @@ class ResourceBrowserGridMixin:
             for widget in pool:
                 self._dispose_grid_widget(widget)
 
+    # 这个函数块负责释放缓存网格行对象，把 Qt 控件或缓存安全移出当前视图。
     def _dispose_cached_grid_rows(self) -> None:
         seen: set[int] = set()
         widgets = [
@@ -106,6 +114,7 @@ class ResourceBrowserGridMixin:
             seen.add(id(widget))
             self._dispose_grid_widget(widget)
 
+    # 这个函数块负责处理reset网格滚动ifrequested，服务浏览器网格、侧栏或详情的当前运行路径。
     def _reset_grid_scroll_if_requested(self) -> None:
         if not bool(getattr(self, "_reset_grid_scroll_on_rebuild", False)):
             return
@@ -120,6 +129,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责设置网格updatesenabled状态，确保相关控件和缓存同步变化。
     def _set_grid_updates_enabled(self, enabled: bool) -> None:
         # Nesting-safe: disabling increments a depth counter; updates are only
         # re-enabled when the outermost scope ends. This lets an outer caller
@@ -150,6 +160,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责清理网格状态，避免旧数据影响下一次渲染。
     def _clear_grid(self) -> None:
         if hasattr(self, "_thumb_timer"):
             self._thumb_timer.stop()
@@ -195,6 +206,7 @@ class ResourceBrowserGridMixin:
             self.grid_host.clear_items()
         self.cards.clear()
 
+    # 这个函数块负责处理网格contentmargins，服务浏览器网格、侧栏或详情的当前运行路径。
     def _grid_content_margins(self) -> tuple[int, int, int, int]:
         try:
             margins = self.grid.contentsMargins()
@@ -202,6 +214,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             return 0, 0, 0, 0
 
+    # 这个函数块负责处理position网格行widget，服务浏览器网格、侧栏或详情的当前运行路径。
     def _position_grid_row_widget(self, row_index: int, widget: QWidget, row_height: int) -> None:
         left, top, right, _bottom = self._grid_content_margins()
         width = max(1, int(getattr(self, "_grid_available_width", 0) or 0) - left - right)
@@ -213,6 +226,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责创建网格行新对象，保持调用方只关心结果。
     def _new_grid_row(self, *, spacing: int | None = None, row_height: int | None = None) -> tuple[QWidget, QHBoxLayout]:
         pool = getattr(self, "_grid_row_pool", None)
         widget = pool.pop() if isinstance(pool, list) and pool else QWidget(self.grid_host)
@@ -227,6 +241,7 @@ class ResourceBrowserGridMixin:
         layout.setSpacing(self._grid_spacing if spacing is None else spacing)
         return widget, layout
 
+    # 这个函数块负责处理release行布局widgets到pool，服务浏览器网格、侧栏或详情的当前运行路径。
     def _release_row_layout_widgets_to_pool(self, row_widget: QWidget) -> None:
         layout = row_widget.layout()
         if layout is None:
@@ -256,6 +271,7 @@ class ResourceBrowserGridMixin:
             else:
                 self._dispose_grid_widget(widget)
 
+    # 这个函数块负责处理release网格行widget，服务浏览器网格、侧栏或详情的当前运行路径。
     def _release_grid_row_widget(self, widget: QWidget | None) -> None:
         if widget is None:
             return
@@ -271,6 +287,7 @@ class ResourceBrowserGridMixin:
             self._grid_row_pool = pool
         pool.append(widget)
 
+    # 这个函数块负责处理acquire资源卡片，服务浏览器网格、侧栏或详情的当前运行路径。
     def _acquire_resource_card(self, entry: ResourceBrowserEntry, thumb_size: QSize) -> ResourceCard:
         pool = getattr(self, "_grid_card_pool", None)
         if isinstance(pool, list) and pool:
@@ -285,6 +302,7 @@ class ResourceBrowserGridMixin:
         card.show()
         return card
 
+    # 这个函数块负责处理acquireplaceholder卡片，服务浏览器网格、侧栏或详情的当前运行路径。
     def _acquire_placeholder_card(self, thumb_size: QSize) -> ResourcePlaceholderCard:
         pool = getattr(self, "_grid_placeholder_pool", None)
         if isinstance(pool, list) and pool:
@@ -296,6 +314,7 @@ class ResourceBrowserGridMixin:
         placeholder.show()
         return placeholder
 
+    # 这个函数块负责处理rebuild网格，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rebuild_grid(self) -> None:
         self._set_grid_updates_enabled(False)
         try:
@@ -321,16 +340,19 @@ class ResourceBrowserGridMixin:
             except RuntimeError:
                 pass
 
+    # 这个函数块负责处理条目aspect，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_aspect(self, entry: ResourceBrowserEntry) -> float:
         size = _entry_image_size(entry)
         width = max(1, int(size.width()))
         height = max(1, int(size.height()))
         return max(0.18, min(4.8, width / height))
 
+    # 这个函数块负责处理aspect来源dims，服务浏览器网格、侧栏或详情的当前运行路径。
     @staticmethod
     def _aspect_from_dims(width: int, height: int, file_type: str = "") -> float:
         return aspect_from_dims(width, height, file_type)
 
+    # 这个函数块负责处理缩略图宽度来源aspect，服务浏览器网格、侧栏或详情的当前运行路径。
     def _thumb_width_from_aspect(self, aspect: float, target_height: int | None = None) -> int:
         target_height = max(72, int(self.thumb_width if target_height is None else target_height))
         return thumb_width_for_aspect(
@@ -339,19 +361,23 @@ class ResourceBrowserGridMixin:
             available_width=int(getattr(self, "_grid_available_width", 0) or 0),
         )
 
+    # 这个函数块负责处理缩略图宽度用于高度，服务浏览器网格、侧栏或详情的当前运行路径。
     def _thumb_width_for_height(self, aspect: float, height: int) -> int:
         return thumb_width_for_height(aspect, height)
 
+    # 这个函数块负责处理索引虚拟网格enabled，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_virtual_grid_enabled(self) -> bool:
         if bool(getattr(self, "_stream_scan_active", False)):
             return False
         return bool(getattr(self, "_index_mode", False)) and getattr(self, "_resource_index_window", None) is not None
 
+    # 这个函数块负责处理网格pending筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def _grid_pending_filter(self):
         if hasattr(self, "_path_is_pending_delete"):
             return self._path_is_pending_delete
         return None
 
+    # 这个函数块负责处理当前卡片数据源，服务浏览器网格、侧栏或详情的当前运行路径。
     def _current_card_source(self):
         if self._index_virtual_grid_enabled():
             return IndexCardSource(
@@ -365,6 +391,7 @@ class ResourceBrowserGridMixin:
             pending_filter=self._grid_pending_filter(),
         )
 
+    # 这个函数块负责处理网格布局engine，服务浏览器网格、侧栏或详情的当前运行路径。
     def _grid_layout_engine(self, *, target_height: int | None = None) -> CardGridLayoutEngine:
         return CardGridLayoutEngine(
             available_width=max(1, int(getattr(self, "_grid_available_width", 0) or 0)),
@@ -373,6 +400,7 @@ class ResourceBrowserGridMixin:
             chrome_width=ResourceCard.chrome_width(),
         )
 
+    # 这个函数块负责处理索引布局条目filtered，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_layout_items_filtered(self, total: int) -> list[dict[str, object]]:
         """Layout tuples for the index, with pending-delete items dropped.
 
@@ -396,6 +424,7 @@ class ResourceBrowserGridMixin:
             for item in source.layout_items()
         ]
 
+    # 这个函数块负责构建索引justified行数据或控件，供后续渲染和操作复用。
     def _build_index_justified_rows(self, total: int) -> list[tuple[list[tuple[int, QSize, str, str]], int]]:
         del total
         if not self._index_virtual_grid_enabled():
@@ -405,20 +434,25 @@ class ResourceBrowserGridMixin:
         ).build_justified_rows(self._current_card_source().layout_items())
         return row_plans_to_legacy_index(rows)
 
+    # 这个函数块负责处理索引目标行高度，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_target_row_height(self) -> int:
         return max(72, int(self.thumb_width))
 
+    # 这个函数块负责处理索引精确布局限制value，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_precise_layout_limit_value(self) -> int:
         return max(0, int(getattr(self, "_index_precise_layout_limit", _INDEX_PRECISE_LAYOUT_LIMIT) or 0))
 
+    # 这个函数块负责处理索引shoulduse粗略布局，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_should_use_coarse_layout(self, total: int) -> bool:
         return int(total or 0) > self._index_precise_layout_limit_value()
 
+    # 这个函数块负责处理索引粗略文件type，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_coarse_file_type(self) -> str:
         query = dict(getattr(self, "_index_current_query", {}) or {})
         file_type = str(query.get("file_type") or "").strip().lower()
         return file_type if file_type in {"character", "coordinate", "scene"} else ""
 
+    # 这个函数块负责处理索引粗略缩略图尺寸，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_coarse_thumb_size(self, target_height: int) -> QSize:
         file_type = self._index_coarse_file_type()
         width = thumb_width_for_aspect(
@@ -428,12 +462,14 @@ class ResourceBrowserGridMixin:
         )
         return QSize(max(1, int(width)), max(72, int(target_height)))
 
+    # 这个函数块负责处理索引列用于缩略图，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_columns_for_thumb(self, thumb_size: QSize) -> int:
         card_width = max(1, int(thumb_size.width()) + ResourceCard.chrome_width())
         available = max(1, int(getattr(self, "_grid_available_width", 0) or 0))
         spacing = max(0, int(getattr(self, "_grid_spacing", 0) or 0))
         return max(1, (available + spacing) // (card_width + spacing))
 
+    # 这个函数块负责构建索引粗略行数据或控件，供后续渲染和操作复用。
     def _build_index_coarse_rows(
         self,
         total: int,
@@ -453,6 +489,7 @@ class ResourceBrowserGridMixin:
         )
         return row_plans_to_legacy_index(rows), columns, card_width
 
+    # 这个函数块负责处理索引网格行rangeindices，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_grid_rows_range_indices(self, start: int, end: int) -> tuple[int, int]:
         rows = list(getattr(self, "_grid_rows", []) or [])
         indexes: list[int] = []
@@ -464,6 +501,7 @@ class ResourceBrowserGridMixin:
         last = max(indexes) + 1
         return first, max(0, last - first)
 
+    # 这个函数块负责处理索引网格键用于行，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_grid_keys_for_row(self, row_index: int) -> list[str]:
         rows = list(getattr(self, "_grid_rows", []) or [])
         if 0 <= int(row_index) < len(rows):
@@ -474,6 +512,7 @@ class ResourceBrowserGridMixin:
         columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
         return self._index_window_key_range(max(0, int(row_index)) * columns, columns)
 
+    # 这个函数块负责处理索引网格可见键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_grid_visible_keys(self) -> list[str]:
         rows = list(getattr(self, "_grid_rows", []) or [])
         if not rows:
@@ -485,6 +524,7 @@ class ResourceBrowserGridMixin:
             keys.extend(self._index_grid_keys_for_row(row_index))
         return keys
 
+    # 这个函数块负责处理索引网格行用于键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_grid_row_for_key(self, key: str) -> int | None:
         target = _path_key(key)
         if not target:
@@ -499,12 +539,14 @@ class ResourceBrowserGridMixin:
                     return row_index
         return None
 
+    # 这个函数块负责处理索引网格滚动value用于键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_grid_scroll_value_for_key(self, key: str) -> int | None:
         row = self._index_grid_row_for_key(key)
         if row is None:
             return None
         return max(0, int(row) * max(1, int(getattr(self, "_grid_row_height", 0) or 0)))
 
+    # 这个函数块负责处理索引网格条目用于渲染，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_grid_entries_for_render(
         self,
         *,
@@ -522,6 +564,7 @@ class ResourceBrowserGridMixin:
             return self._index_window_indexed_entries(first_index, count)
         return self._index_window_cached_indexed_entries(first_index, count)
 
+    # 这个函数块负责处理rebuild索引虚拟网格，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rebuild_index_virtual_grid(self) -> None:
         target_height = self._index_target_row_height()
         self._grid_row_height = ResourceCard.card_height_for_thumb(target_height) + self._grid_row_gap
@@ -550,6 +593,7 @@ class ResourceBrowserGridMixin:
         self._render_visible_grid(force=True)
         self._schedule_index_grid_prefetch()
 
+    # 这个函数块负责处理packjustified行，服务浏览器网格、侧栏或详情的当前运行路径。
     def _pack_justified_rows(
         self,
         items: list[tuple[float, str, object, str]],
@@ -591,11 +635,13 @@ class ResourceBrowserGridMixin:
             for row in rows
         ]
 
+    # 这个函数块负责构建justified行数据或控件，供后续渲染和操作复用。
     def _build_justified_rows(self, entries: list[ResourceBrowserEntry]) -> list[tuple[list[tuple[ResourceBrowserEntry, QSize]], int]]:
         source = MemoryCardSource(list(entries or []), pending_filter=self._grid_pending_filter())
         rows = self._grid_layout_engine().build_justified_rows(source.layout_items())
         return row_plans_to_legacy_memory(rows)
 
+    # 这个函数块负责处理网格滚动valuechanged事件或后台回调，把外部信号落到当前对象状态。
     def _on_grid_scroll_value_changed(self, *args) -> None:
         try:
             current_value = int(args[0]) if args else int(self.scroll.verticalScrollBar().value())
@@ -613,6 +659,7 @@ class ResourceBrowserGridMixin:
             self._grid_scroll_idle_timer.start()
         self._schedule_visible_grid_update()
 
+    # 这个函数块负责处理可见网格更新intervalms，服务浏览器网格、侧栏或详情的当前运行路径。
     def _visible_grid_update_interval_ms(self) -> int:
         if not bool(getattr(self, "_grid_scroll_active", False)):
             return 16
@@ -621,6 +668,7 @@ class ResourceBrowserGridMixin:
         high_speed_threshold = max(96, row_height // 2)
         return 40 if delta >= high_speed_threshold else 24
 
+    # 这个函数块负责安排可见网格更新延迟任务，合并短时间内的重复刷新。
     def _schedule_visible_grid_update(self) -> None:
         if not self._grid_rows:
             return
@@ -635,6 +683,7 @@ class ResourceBrowserGridMixin:
             timer.setInterval(int(interval))
         timer.start()
 
+    # 这个函数块负责收尾网格滚动interaction流程，释放临时状态并触发后续刷新。
     def _finish_grid_scroll_interaction(self) -> None:
         timer = getattr(self, "_visible_grid_timer", None)
         if timer is not None and timer.isActive():
@@ -648,6 +697,7 @@ class ResourceBrowserGridMixin:
         self._queue_visible_missing_thumbnail_cards()
         self._schedule_index_grid_prefetch()
 
+    # 这个函数块负责安排索引网格prefetch延迟任务，合并短时间内的重复刷新。
     def _schedule_index_grid_prefetch(self) -> None:
         if not self._index_virtual_grid_enabled():
             return
@@ -657,6 +707,7 @@ class ResourceBrowserGridMixin:
         if timer is not None:
             timer.start()
 
+    # 这个函数块负责处理prefetch索引网格窗口，服务浏览器网格、侧栏或详情的当前运行路径。
     def _prefetch_index_grid_window(self) -> None:
         if not self._index_virtual_grid_enabled() or getattr(self, "_grid_scroll_active", False):
             return
@@ -676,6 +727,7 @@ class ResourceBrowserGridMixin:
         self._render_visible_grid(refresh=True)
         self._queue_visible_missing_thumbnail_cards()
 
+    # 这个函数块负责处理恢复网格滚动value，服务浏览器网格、侧栏或详情的当前运行路径。
     def _restore_grid_scroll_value(self, value: int) -> None:
         try:
             bar = self.scroll.verticalScrollBar()
@@ -685,6 +737,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责设置网格虚拟高度状态，确保相关控件和缓存同步变化。
     def _set_grid_virtual_height(self, row_count: int, row_height: int) -> None:
         height = max(0, int(row_count or 0) * max(0, int(row_height or 0)))
         try:
@@ -697,6 +750,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责同步网格滚动条浮层状态，保持浏览器视图和索引缓存一致。
     def _sync_grid_scrollbar_overlay(self) -> None:
         sync_range = getattr(getattr(self, "scroll", None), "_sync_floating_scrollbar_range", None)
         if not callable(sync_range):
@@ -707,6 +761,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理preserve网格滚动valueafter布局，服务浏览器网格、侧栏或详情的当前运行路径。
     def _preserve_grid_scroll_value_after_layout(self, bar, value: int) -> None:
         try:
             target = self._scroll_coordinator().preserve_after_layout(int(bar.maximum()), int(value))
@@ -716,6 +771,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理stabilize网格滚动value，服务浏览器网格、侧栏或详情的当前运行路径。
     def _stabilize_grid_scroll_value(self, value: int, generation: int, direction: int = 0) -> None:
         try:
             bar = self.scroll.verticalScrollBar()
@@ -733,6 +789,7 @@ class ResourceBrowserGridMixin:
         if target is not None:
             self._restore_grid_scroll_value(target)
 
+    # 这个函数块负责安排网格滚动stabilize延迟任务，合并短时间内的重复刷新。
     def _schedule_grid_scroll_stabilize(self, value: int, generation: int, direction: int = 0) -> None:
         if int(value or 0) <= 0:
             return
@@ -743,6 +800,7 @@ class ResourceBrowserGridMixin:
             ),
         )
 
+    # 这个函数块负责清理可见网格状态，避免旧数据影响下一次渲染。
     def _clear_visible_grid(self) -> None:
         if hasattr(self, "_thumb_timer"):
             self._thumb_timer.stop()
@@ -761,6 +819,7 @@ class ResourceBrowserGridMixin:
             self.grid_host.clear_items()
         self.cards.clear()
 
+    # 这个函数块负责处理行卡片，服务浏览器网格、侧栏或详情的当前运行路径。
     def _row_cards(self, row_widget: QWidget) -> list[ResourceCard]:
         layout = row_widget.layout()
         if layout is None:
@@ -773,6 +832,7 @@ class ResourceBrowserGridMixin:
                 cards.append(widget)
         return cards
 
+    # 这个函数块负责处理卡片needs缩略图队列，服务浏览器网格、侧栏或详情的当前运行路径。
     def _card_needs_thumbnail_queue(self, card: ResourceCard) -> bool:
         try:
             text = str(card.preview.text() or "").strip()
@@ -783,6 +843,7 @@ class ResourceBrowserGridMixin:
         except RuntimeError:
             return False
 
+    # 这个函数块负责加入可见缺失缩略图卡片队列，延后处理以避免阻塞滚动和渲染。
     def _queue_visible_missing_thumbnail_cards(self) -> None:
         if self._painted_grid_active():
             self._schedule_painted_visible_thumbnail_loading()
@@ -801,23 +862,27 @@ class ResourceBrowserGridMixin:
         if timer is not None and getattr(self, "_thumb_queue", None) and not timer.isActive():
             timer.start()
 
+    # 这个函数块负责清理空结果网格窗口状态，避免旧数据影响下一次渲染。
     def _clear_empty_grid_window(self) -> None:
         self._clear_visible_grid()
         self._grid_visible_start = -1
         self._grid_visible_end = -1
 
+    # 这个函数块负责处理绘制模式网格active，服务浏览器网格、侧栏或详情的当前运行路径。
     def _painted_grid_active(self) -> bool:
         flag = str(os.environ.get("ONION_RESOURCE_BROWSER_PAINTED_GRID", "") or "").strip().lower()
         if flag in {"0", "false", "no", "off"}:
             return False
         return bool(getattr(self, "_painted_grid_enabled", True)) and isinstance(getattr(self, "grid_host", None), ResourcePaintedGridHost)
 
+    # 这个函数块负责处理绘制模式缩略图加载enabled，服务浏览器网格、侧栏或详情的当前运行路径。
     def _painted_thumbnail_loading_enabled(self) -> bool:
         flag = str(os.environ.get("ONION_RESOURCE_BROWSER_PAINTED_THUMB_LOAD", "") or "").strip().lower()
         if flag in {"0", "false", "no", "off"}:
             return False
         return self._painted_grid_active()
 
+    # 这个函数块负责处理pause绘制模式缩略图加载用于滚动，服务浏览器网格、侧栏或详情的当前运行路径。
     def _pause_painted_thumbnail_loading_for_scroll(self) -> None:
         timer = getattr(self, "_thumb_timer", None)
         if timer is not None:
@@ -836,6 +901,7 @@ class ResourceBrowserGridMixin:
             service.pause()
         self._painted_thumb_session = int(getattr(self, "_painted_thumb_session", 0) or 0) + 1
 
+    # 这个函数块负责处理缩略图serviceinstance，服务浏览器网格、侧栏或详情的当前运行路径。
     def _thumbnail_service_instance(self) -> ResourceThumbnailService:
         service = getattr(self, "_thumbnail_service", None)
         if not isinstance(service, ResourceThumbnailService):
@@ -847,12 +913,14 @@ class ResourceBrowserGridMixin:
             self._thumbnail_service = service
         return service
 
+    # 这个函数块负责关闭缩略图service服务，释放线程或缓存资源。
     def _shutdown_thumbnail_service(self) -> None:
         service = getattr(self, "_thumbnail_service", None)
         if isinstance(service, ResourceThumbnailService):
             service.shutdown()
         self._thumbnail_service = None
 
+    # 这个函数块负责处理绘制模式条目rects，服务浏览器网格、侧栏或详情的当前运行路径。
     def _painted_item_rects(self, row_index: int, x: int, y: int, thumb_size: QSize) -> tuple[QRect, QRect, QRect, QRect]:
         card_width = int(thumb_size.width()) + ResourceCard.chrome_width()
         card_height = ResourceCard.card_height_for_thumb(int(thumb_size.height()))
@@ -867,6 +935,7 @@ class ResourceBrowserGridMixin:
         subtitle_rect = QRect(title_rect.x(), title_rect.bottom() + 1 + spacing, title_rect.width(), subtitle_height)
         return rect, thumb_rect, title_rect, subtitle_rect
 
+    # 这个函数块负责处理缩略图spec用于条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _thumbnail_spec_for_entry(self, entry: ResourceBrowserEntry, size: QSize) -> str:
         file_type = str(getattr(entry, "file_type", "") or "").strip().lower()
         height = max(1, int(size.height()))
@@ -884,6 +953,7 @@ class ResourceBrowserGridMixin:
             family = "character"
         return f"{family}_{bucket}"
 
+    # 这个函数块负责处理绘制模式条目来源memory行，服务浏览器网格、侧栏或详情的当前运行路径。
     def _painted_items_from_memory_rows(self, rows: list, window) -> list[PaintedGridItem]:
         left, top, _right, _bottom = self._grid_content_margins()
         row_height = max(1, int(getattr(self, "_grid_row_height", 0) or 0))
@@ -914,6 +984,7 @@ class ResourceBrowserGridMixin:
                 x += rect.width() + int(spacing)
         return items
 
+    # 这个函数块负责处理绘制模式条目来源索引行，服务浏览器网格、侧栏或详情的当前运行路径。
     def _painted_items_from_index_rows(self, rows: list, window, entries_by_offset: dict[int, ResourceBrowserEntry]) -> list[PaintedGridItem]:
         left, top, _right, _bottom = self._grid_content_margins()
         row_height = max(1, int(getattr(self, "_grid_row_height", 0) or 0))
@@ -950,6 +1021,7 @@ class ResourceBrowserGridMixin:
                 x += rect.width() + int(spacing)
         return items
 
+    # 这个函数块负责渲染可见绘制模式网格内容，只处理可见窗口和必要缓存。
     def _render_visible_painted_grid(self, *, force: bool = False, refresh: bool = False) -> None:
         if not self._grid_rows or self._grid_row_height <= 0:
             self._clear_empty_grid_window()
@@ -968,6 +1040,7 @@ class ResourceBrowserGridMixin:
         self._schedule_painted_visible_thumbnail_loading()
         self._sync_grid_scrollbar_overlay()
 
+    # 这个函数块负责渲染可见绘制模式索引网格内容，只处理可见窗口和必要缓存。
     def _render_visible_painted_index_grid(self, *, force: bool = False, refresh: bool = False) -> None:
         rows = list(getattr(self, "_grid_rows", []) or [])
         row_height = int(getattr(self, "_grid_row_height", 0) or 0)
@@ -998,6 +1071,7 @@ class ResourceBrowserGridMixin:
         self._schedule_painted_visible_thumbnail_loading()
         self._sync_grid_scrollbar_overlay()
 
+    # 这个函数块负责处理可见行窗口，服务浏览器网格、侧栏或详情的当前运行路径。
     def _visible_row_window(self, rows: list, row_height: int):
         if not rows or row_height <= 0:
             return None
@@ -1014,6 +1088,7 @@ class ResourceBrowserGridMixin:
         )
         return bar, scroll_y, window
 
+    # 这个函数块负责渲染行窗口内容，只处理可见窗口和必要缓存。
     def _render_row_window(
         self,
         *,
@@ -1058,6 +1133,7 @@ class ResourceBrowserGridMixin:
                 self._rendering_visible_grid = False
         self._sync_grid_scrollbar_overlay()
 
+    # 这个函数块负责处理recycle可见行，服务浏览器网格、侧栏或详情的当前运行路径。
     def _recycle_visible_rows(
         self,
         start: int,
@@ -1132,6 +1208,7 @@ class ResourceBrowserGridMixin:
         }
         return appended_cards
 
+    # 这个函数块负责渲染可见网格内容，只处理可见窗口和必要缓存。
     def _render_visible_grid(self, *, force: bool = False, refresh: bool = False) -> None:
         if getattr(self, "_rendering_visible_grid", False):
             return
@@ -1156,6 +1233,7 @@ class ResourceBrowserGridMixin:
         scroll_active = bool(getattr(self, "_grid_scroll_active", False))
         allow_thumbnail_queue = not scroll_active
 
+        # 这个函数块负责处理行签名，服务浏览器网格、侧栏或详情的当前运行路径。
         def row_signature(row_index: int) -> object:
             row, spacing = self._grid_rows[row_index]
             if scroll_active:
@@ -1171,6 +1249,7 @@ class ResourceBrowserGridMixin:
                 ),
             )
 
+        # 这个函数块负责构建行数据或控件，供后续渲染和操作复用。
         def build_row(row_index: int):
             row, spacing = self._grid_rows[row_index]
             row_widget, row_layout = self._new_grid_row(spacing=spacing, row_height=self._grid_row_height)
@@ -1201,6 +1280,7 @@ class ResourceBrowserGridMixin:
             build_row=build_row,
         )
 
+    # 这个函数块负责渲染可见索引网格内容，只处理可见窗口和必要缓存。
     def _render_visible_index_grid(self, *, force: bool = False, refresh: bool = False) -> None:
         if getattr(self, "_rendering_visible_grid", False):
             return
@@ -1228,6 +1308,7 @@ class ResourceBrowserGridMixin:
         )
         entries_by_offset = {index: entry for index, entry in indexed_entries}
 
+        # 这个函数块负责处理行签名，服务浏览器网格、侧栏或详情的当前运行路径。
         def row_signature(row_index: int) -> object:
             row, spacing = rows[row_index]
             parts = []
@@ -1241,6 +1322,7 @@ class ResourceBrowserGridMixin:
                     parts.append((ekey, True) if scroll_active else (ekey, ekey in self.selected_entry_keys, True))
             return (spacing, tuple(parts))
 
+        # 这个函数块负责构建行数据或控件，供后续渲染和操作复用。
         def build_row(row_index: int):
             row, spacing = rows[row_index]
             row_widget, row_layout = self._new_grid_row(spacing=spacing, row_height=row_height)
@@ -1279,17 +1361,21 @@ class ResourceBrowserGridMixin:
             build_row=build_row,
         )
 
+    # 这个函数块负责处理append网格batch，服务浏览器网格、侧栏或详情的当前运行路径。
     def _append_grid_batch(self) -> None:
         self._render_visible_grid(force=True)
 
+    # 这个函数块负责处理缩略图缓存键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _thumbnail_cache_key(self, card: ResourceCard) -> str:
         size = card.preview.size()
         return self._thumbnail_cache_key_for_entry(card.entry, size)
 
+    # 这个函数块负责处理缩略图缓存键用于条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _thumbnail_cache_key_for_entry(self, entry: ResourceBrowserEntry, size: QSize) -> str:
         signature = self._entry_content_signature(entry)
         return f"{_path_key(entry.path)}|{signature}|{size.width()}x{size.height()}|bg:{self._preview_background_color().lower()}"
 
+    # 这个函数块负责处理条目contentdims，服务浏览器网格、侧栏或详情的当前运行路径。
     @staticmethod
     def _entry_content_dims(entry: ResourceBrowserEntry) -> tuple[int | None, int | None]:
         """Read (png_size, extra_size) off the entry's parsed item, no disk I/O."""
@@ -1306,6 +1392,7 @@ class ResourceBrowserGridMixin:
         extra_val = int(extra) if isinstance(extra, (int, float)) and int(extra) >= 0 else None
         return png_val, extra_val
 
+    # 这个函数块负责处理条目content签名，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_content_signature(self, entry: ResourceBrowserEntry) -> str:
         """Mtime-independent signature, preferring already-parsed entry fields.
 
@@ -1323,6 +1410,7 @@ class ResourceBrowserGridMixin:
         except Exception:
             return "missing"
 
+    # 这个函数块负责处理缩略图文件签名，服务浏览器网格、侧栏或详情的当前运行路径。
     def _thumbnail_file_signature(self, path: str | Path) -> str:
         try:
             file_size, _mtime_ns = rb_cache.file_signature(path)
@@ -1330,6 +1418,7 @@ class ResourceBrowserGridMixin:
         except Exception:
             return "missing"
 
+    # 这个函数块负责记住缩略图Pixmap状态，供后续恢复和最近路径使用。
     def _remember_thumb_pixmap(self, key: str, pix: QPixmap) -> None:
         remember_thumb_pixmap(self._thumb_cache, key, pix)
         miss_cache = getattr(self, "_persistent_thumb_miss_cache", None)
@@ -1339,6 +1428,7 @@ class ResourceBrowserGridMixin:
         if isinstance(failed_keys, set):
             failed_keys.discard(str(key or ""))
 
+    # 这个函数块负责保存缩略图atomic数据，统一落盘格式和异常边界。
     def _save_thumbnail_atomic(self, pix: QPixmap, thumb_path: str | Path) -> bool:
         target = Path(thumb_path)
         tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}")
@@ -1357,6 +1447,7 @@ class ResourceBrowserGridMixin:
             except Exception:
                 pass
 
+    # 这个函数块负责处理捕获网格滚动锚点，服务浏览器网格、侧栏或详情的当前运行路径。
     def _capture_grid_scroll_anchor(self) -> GridScrollAnchor:
         try:
             bar = self.scroll.verticalScrollBar()
@@ -1400,6 +1491,7 @@ class ResourceBrowserGridMixin:
             scroll_value=scroll_y,
         )
 
+    # 这个函数块负责处理恢复网格滚动锚点，服务浏览器网格、侧栏或详情的当前运行路径。
     def _restore_grid_scroll_anchor(self, anchor: GridScrollAnchor | None) -> None:
         try:
             bar = self.scroll.verticalScrollBar()
@@ -1443,6 +1535,7 @@ class ResourceBrowserGridMixin:
             return
         self._restore_grid_scroll_value(value)
 
+    # 这个函数块负责安排网格锚点恢复延迟任务，合并短时间内的重复刷新。
     def _schedule_grid_anchor_restore(self, anchor: GridScrollAnchor | None) -> None:
         if anchor is None:
             return
@@ -1452,6 +1545,7 @@ class ResourceBrowserGridMixin:
         # previously fought each other and landed on a stale maximum.
         QTimer.singleShot(0, lambda value=anchor: self._restore_grid_scroll_anchor(value))
 
+    # 这个函数块负责处理rebuild网格preserving锚点，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rebuild_grid_preserving_anchor(self, anchor: GridScrollAnchor | None = None) -> None:
         if anchor is None:
             anchor = self._capture_grid_scroll_anchor()
@@ -1472,6 +1566,7 @@ class ResourceBrowserGridMixin:
         # one deferred correction in case the scrollbar maximum settles late
         self._schedule_grid_anchor_restore(anchor)
 
+    # 这个函数块负责处理fit缩略图到canvas，服务浏览器网格、侧栏或详情的当前运行路径。
     def _fit_thumbnail_to_canvas(self, pix: QPixmap, size: QSize) -> QPixmap:
         if pix.isNull() or not size.isValid():
             return pix
@@ -1489,10 +1584,12 @@ class ResourceBrowserGridMixin:
             painter.end()
         return out
 
+    # 这个函数块负责加载persistent缩略图数据，优先复用缓存并隔离读取细节。
     def _load_persistent_thumbnail(self, card: ResourceCard) -> QPixmap:
         key = self._thumbnail_cache_key(card)
         return self._load_persistent_thumbnail_for_entry(card.entry, card.preview.size(), key=key)
 
+    # 这个函数块负责加载persistent缩略图用于条目数据，优先复用缓存并隔离读取细节。
     def _load_persistent_thumbnail_for_entry(self, entry: ResourceBrowserEntry, size: QSize, *, key: str = "") -> QPixmap:
         if self._resource_cache_conn is None:
             return QPixmap()
@@ -1558,6 +1655,7 @@ class ResourceBrowserGridMixin:
             pix = self._fit_thumbnail_to_canvas(pix, size)
         return pix
 
+    # 这个函数块负责保存generated缩略图结果，便于索引或缩略图后续复用。
     def _store_generated_thumbnail(
         self,
         entry: ResourceBrowserEntry,
@@ -1599,6 +1697,7 @@ class ResourceBrowserGridMixin:
         except Exception:
             pass
 
+    # 这个函数块负责保存条目图片record结果，便于索引或缩略图后续复用。
     def _store_entry_image_record(self, entry: ResourceBrowserEntry) -> None:
         if self._resource_cache_conn is None or not (entry.image_width or entry.image_height):
             return
@@ -1615,6 +1714,7 @@ class ResourceBrowserGridMixin:
         except Exception:
             pass
 
+    # 这个函数块负责应用缓存缩略图结果，把后台数据转换为当前 UI 状态。
     def _apply_cached_thumbnail(self, card: ResourceCard, *, memory_only: bool = False) -> bool:
         key = self._thumbnail_cache_key(card)
         pix = cached_thumb_pixmap(self._thumb_cache, key)
@@ -1631,6 +1731,7 @@ class ResourceBrowserGridMixin:
             return True
         return False
 
+    # 这个函数块负责处理绘制模式缩略图用于条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _painted_thumbnail_for_entry(self, entry: ResourceBrowserEntry, size: QSize, *, key: str = "") -> QPixmap:
         key = str(key or self._thumbnail_cache_key_for_entry(entry, size))
         pix = cached_thumb_pixmap(self._thumb_cache, key)
@@ -1638,6 +1739,7 @@ class ResourceBrowserGridMixin:
             return pix
         return QPixmap()
 
+    # 这个函数块负责安排绘制模式可见缩略图加载延迟任务，合并短时间内的重复刷新。
     def _schedule_painted_visible_thumbnail_loading(self, delay_ms: int = 140) -> None:
         if not self._painted_thumbnail_loading_enabled():
             return
@@ -1652,6 +1754,7 @@ class ResourceBrowserGridMixin:
             ),
         )
 
+    # 这个函数块负责启动scheduled绘制模式缩略图加载流程，准备线程、信号或临时状态。
     def _start_scheduled_painted_thumbnail_loading(self, token: int, generation: int) -> None:
         if int(token or 0) != int(getattr(self, "_painted_thumb_schedule_token", 0) or 0):
             return
@@ -1661,6 +1764,7 @@ class ResourceBrowserGridMixin:
             return
         self._queue_painted_visible_missing_thumbnails()
 
+    # 这个函数块负责加入绘制模式缩略图条目队列，延后处理以避免阻塞滚动和渲染。
     def _queue_painted_thumbnail_entry(
         self,
         entry: ResourceBrowserEntry,
@@ -1699,6 +1803,7 @@ class ResourceBrowserGridMixin:
         if timer is not None and not timer.isActive():
             timer.start()
 
+    # 这个函数块负责加入绘制模式可见缺失缩略图队列，延后处理以避免阻塞滚动和渲染。
     def _queue_painted_visible_missing_thumbnails(self) -> None:
         if not self._painted_thumbnail_loading_enabled() or bool(getattr(self, "_grid_scroll_active", False)):
             return
@@ -1711,6 +1816,7 @@ class ResourceBrowserGridMixin:
             visible_rect = QRect()
         direction = int(getattr(self, "_grid_scroll_direction", 0) or 0)
 
+        # 这个函数块负责处理条目priority，服务浏览器网格、侧栏或详情的当前运行路径。
         def item_priority(item) -> tuple[int, int]:
             rect = getattr(item, "rect", QRect())
             if visible_rect.isValid() and rect.intersects(visible_rect):
@@ -1731,6 +1837,7 @@ class ResourceBrowserGridMixin:
                 priority, _distance = item_priority(item)
                 self._queue_painted_thumbnail_entry(item.entry, item.thumb_rect.size(), key, priority=priority)
 
+    # 这个函数块负责启动绘制模式缩略图decodejobs流程，准备线程、信号或临时状态。
     def _start_painted_thumbnail_decode_jobs(self) -> None:
         if not self._painted_thumbnail_loading_enabled():
             return
@@ -1798,6 +1905,7 @@ class ResourceBrowserGridMixin:
                 entry_by_key.pop(key, None)
                 continue
 
+    # 这个函数块负责处理Pixmap来源绘制模式缩略图结果，服务浏览器网格、侧栏或详情的当前运行路径。
     def _pixmap_from_painted_thumbnail_result(self, result: object) -> QPixmap:
         if not bool(getattr(result, "ok", False)):
             return QPixmap()
@@ -1817,6 +1925,7 @@ class ResourceBrowserGridMixin:
             return QPixmap()
         return QPixmap.fromImage(image)
 
+    # 这个函数块负责处理绘制模式缩略图decode结果事件或后台回调，把外部信号落到当前对象状态。
     def _on_painted_thumbnail_decode_result(self, result: object) -> None:
         if not all(hasattr(result, name) for name in ("key", "generation", "session", "width", "height", "data")):
             return
@@ -1871,6 +1980,7 @@ class ResourceBrowserGridMixin:
         if not queue and service.active_size() <= 0 and service.queue_size() <= 0:
             self._clear_visible_thumbnail_status_if_done()
 
+    # 这个函数块负责加载绘制模式缩略图batch数据，优先复用缓存并隔离读取细节。
     def _load_painted_thumbnail_batch(self) -> None:
         if bool(getattr(self, "_grid_scroll_active", False)):
             self._thumb_timer.stop()
@@ -1893,6 +2003,7 @@ class ResourceBrowserGridMixin:
             if not queue and service.active_size() <= 0 and service.queue_size() <= 0:
                 self._clear_visible_thumbnail_status_if_done()
 
+    # 这个函数块负责启动缩略图加载流程，准备线程、信号或临时状态。
     def _start_thumbnail_loading(self) -> None:
         self._thumb_timer.stop()
         self._thumb_queue = deque()
@@ -1902,6 +2013,7 @@ class ResourceBrowserGridMixin:
         self._queue_thumbnail_cards(self.cards)
         self._load_thumbnail_batch()
 
+    # 这个函数块负责加入缩略图卡片队列，延后处理以避免阻塞滚动和渲染。
     def _queue_thumbnail_cards(self, cards: list[ResourceCard]) -> None:
         self._thumb_queue, self._thumb_queued_keys, added = rebuild_thumbnail_queue(
             self._thumb_queue,
@@ -1912,9 +2024,11 @@ class ResourceBrowserGridMixin:
         )
         self._thumb_generation_total = int(getattr(self, "_thumb_generation_total", 0) or 0) + int(added)
 
+    # 这个函数块负责清理可见缩略图状态ifdone状态，避免旧数据影响下一次渲染。
     def _clear_visible_thumbnail_status_if_done(self) -> None:
         return
 
+    # 这个函数块负责加载缩略图batch数据，优先复用缓存并隔离读取细节。
     def _load_thumbnail_batch(self) -> None:
         if self._painted_grid_active():
             self._load_painted_thumbnail_batch()

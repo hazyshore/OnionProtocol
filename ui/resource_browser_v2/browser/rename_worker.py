@@ -1,3 +1,4 @@
+# 卡片浏览器重命名 worker：后台执行磁盘重命名并同步索引结果。
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from ui.resource_browser_v2.browser.operation_models import ResourceOperationSyn
 from ui.resource_browser_v2.browser.view_state import OperationMutation
 
 
+# 这个类块封装重命名操作Task，集中维护浏览器 UI 核心的状态和回调。
 @dataclass(frozen=True)
 class RenameOperationTask:
     source: Path
@@ -21,11 +23,13 @@ class RenameOperationTask:
     is_dir: bool
 
 
+# 这个类块封装重命名操作worker，集中维护浏览器 UI 核心的状态和回调。
 class RenameOperationWorker(QObject):
     ready = Signal(int)
     progress = Signal(int, int, str)
     finished = Signal(object)
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         *,
@@ -45,6 +49,7 @@ class RenameOperationWorker(QObject):
         self.sync_config = sync_config
         self._canceled = False
 
+    # 这个函数块负责构建tasks数据或控件，供后续渲染和操作复用。 这里不能直接修改 Qt UI。
     def _build_tasks(
         self,
         *,
@@ -81,10 +86,12 @@ class RenameOperationWorker(QObject):
             )
         return tasks
 
+    # 这个函数块负责处理cancel，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot()
     def cancel(self) -> None:
         self._canceled = True
 
+    # 这个函数块负责处理run，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot()
     def run(self) -> None:
         result = {

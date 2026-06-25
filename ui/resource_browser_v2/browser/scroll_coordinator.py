@@ -1,8 +1,10 @@
+# 卡片浏览器滚动协调器：同步网格、滚动条和虚拟内容高度。
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 
+# 这个类块封装网格滚动事件，集中维护浏览器 UI 核心的状态和回调。
 @dataclass
 class GridScrollEvent:
     value: int
@@ -11,6 +13,7 @@ class GridScrollEvent:
     generation: int
 
 
+# 这个类块封装网格滚动Coordinator，集中维护浏览器 UI 核心的状态和回调。
 class GridScrollCoordinator:
     """Small state machine for user-driven grid scroll updates.
 
@@ -19,12 +22,14 @@ class GridScrollCoordinator:
     generation while scrolling downward.
     """
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, *, last_value: int = 0, generation: int = 0) -> None:
         self.last_value = int(last_value or 0)
         self.generation = int(generation or 0)
         self.direction = 0
         self.active = False
 
+    # 这个函数块负责处理observe，服务浏览器网格、侧栏或详情的当前运行路径。
     def observe(self, value: int) -> GridScrollEvent:
         current = int(value or 0)
         previous = int(self.last_value)
@@ -45,14 +50,17 @@ class GridScrollCoordinator:
             generation=self.generation,
         )
 
+    # 这个函数块负责处理收尾，服务浏览器网格、侧栏或详情的当前运行路径。
     def finish(self) -> None:
         self.active = False
 
+    # 这个函数块负责处理preserveafter布局，服务浏览器网格、侧栏或详情的当前运行路径。
     def preserve_after_layout(self, current_maximum: int, value: int) -> int:
         target = min(max(0, int(value or 0)), max(0, int(current_maximum or 0)))
         self.last_value = target
         return target
 
+    # 这个函数块负责处理stabilize目标，服务浏览器网格、侧栏或详情的当前运行路径。
     def stabilize_target(
         self,
         *,

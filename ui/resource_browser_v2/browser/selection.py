@@ -1,3 +1,4 @@
+# 卡片浏览器选择 mixin：处理单选、Ctrl 多选、Shift 范围和全选。
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
@@ -6,13 +7,16 @@ from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
+# 这个类块封装资源浏览器选择Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserSelectionMixin:
 
+    # 这个函数块负责处理toggle文件夹筛选recursive，服务浏览器网格、侧栏或详情的当前运行路径。
     def _toggle_folder_filter_recursive(self, checked: bool | None = None) -> None:
         self._folder_filter_recursive = bool(checked) if checked is not None else not bool(getattr(self, "_folder_filter_recursive", False))
         self._update_folder_filter_recursive_button()
         self._apply_filters()
 
+    # 这个函数块负责更新文件夹筛选recursive按钮状态，避免调用方直接改多个控件。
     def _update_folder_filter_recursive_button(self) -> None:
         button = getattr(self, "resource_btn_folder_recursive", None)
         if button is None:
@@ -25,10 +29,12 @@ class ResourceBrowserSelectionMixin:
             else "已关闭：选择文件夹时只显示当前文件夹直属卡片"
         )
 
+    # 这个函数块负责处理togglemultiselectmode，服务浏览器网格、侧栏或详情的当前运行路径。
     def _toggle_multi_select_mode(self, checked: bool | None = None) -> None:
         self._multi_select_mode = bool(checked) if checked is not None else not bool(getattr(self, "_multi_select_mode", False))
         self._update_multi_select_button()
 
+    # 这个函数块负责更新multiselect按钮状态，避免调用方直接改多个控件。
     def _update_multi_select_button(self) -> None:
         button = getattr(self, "resource_btn_multi_select", None)
         if button is None:
@@ -38,6 +44,7 @@ class ResourceBrowserSelectionMixin:
         button.setText("\u9000\u51fa\u591a\u9009" if enabled else "\u591a\u9009")
         button.setToolTip("\u5df2\u5f00\u542f\uff1a\u5355\u51fb\u5361\u7247\u53ef\u52a0\u5165\u6216\u53d6\u6d88\u9009\u4e2d" if enabled else "\u5f00\u542f\u540e\uff0c\u5355\u51fb\u5361\u7247\u53ef\u8fdb\u884c\u591a\u9009")
 
+    # 这个函数块负责选择按路径目标，统一维护选择集合和视觉状态。
     def _select_by_path(self, path: str) -> None:
         key = _path_key(path)
         if getattr(self, "_index_mode", False):
@@ -52,6 +59,7 @@ class ResourceBrowserSelectionMixin:
                 self._scroll_to_entry(entry)
                 return
 
+    # 这个函数块负责处理滚动到条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _scroll_to_entry(self, entry: ResourceBrowserEntry) -> None:
         if getattr(self, "_index_mode", False):
             scroll_for_key = getattr(self, "_index_grid_scroll_value_for_key", None)
@@ -76,6 +84,7 @@ class ResourceBrowserSelectionMixin:
         self.scroll.verticalScrollBar().setValue(max(0, row_index * self._grid_row_height))
         self._render_visible_grid(force=True)
 
+    # 这个函数块负责处理条目按键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
         if getattr(self, "_index_mode", False):
             return self._index_window_entry_by_key(key)
@@ -84,11 +93,13 @@ class ResourceBrowserSelectionMixin:
                 return entry
         return None
 
+    # 这个函数块负责处理filtered键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _filtered_keys(self) -> list[str]:
         if getattr(self, "_index_mode", False):
             return self._index_window_keys()
         return [_path_key(entry.path) for entry in self.filtered_entries]
 
+    # 这个函数块负责处理visualorder键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _visual_order_keys(self) -> list[str]:
         if getattr(self, "_index_mode", False):
             visible_keys = getattr(self, "_index_grid_visible_keys", None)
@@ -109,6 +120,7 @@ class ResourceBrowserSelectionMixin:
                     keys.append(key)
         return keys or self._filtered_keys()
 
+    # 这个函数块负责处理已选条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _selected_entries(self) -> list[ResourceBrowserEntry]:
         selected = set(self.selected_entry_keys)
         if getattr(self, "_index_mode", False):
@@ -129,6 +141,7 @@ class ResourceBrowserSelectionMixin:
                 entries.append(entry)
         return entries
 
+    # 这个函数块负责同步选择到filtered状态，保持浏览器视图和索引缓存一致。
     def _sync_selection_to_filtered(self) -> None:
         if getattr(self, "_index_mode", False) and not self.selected_entry_keys:
             self.selected_entry_order = []
@@ -148,6 +161,7 @@ class ResourceBrowserSelectionMixin:
             entries = self._selected_entries()
             self.selected_entry = entries[-1] if entries else None
 
+    # 这个函数块负责更新可见卡片选择状态，避免调用方直接改多个控件。
     def _update_visible_card_selection(self) -> None:
         selected = set(self.selected_entry_keys)
         for card in self.cards:
@@ -156,6 +170,7 @@ class ResourceBrowserSelectionMixin:
         if callable(getattr(host, "update", None)):
             host.update()
 
+    # 这个函数块负责设置已选键状态，确保相关控件和缓存同步变化。
     def _set_selected_keys(
         self,
         keys: set[str],
@@ -185,6 +200,7 @@ class ResourceBrowserSelectionMixin:
             self.selected_entry = entries[-1] if entries else None
         self._update_visible_card_selection()
 
+    # 这个函数块负责处理range选择键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _range_selection_keys(self, anchor_key: str, current_key: str) -> list[str]:
         if getattr(self, "_index_mode", False):
             index_for_key = getattr(self, "_index_window_index_for_key", None)
@@ -212,6 +228,7 @@ class ResourceBrowserSelectionMixin:
         lo, hi = sorted((start, end))
         return keys[lo:hi + 1]
 
+    # 这个函数块负责处理handle卡片clicked，服务浏览器网格、侧栏或详情的当前运行路径。
     def _handle_card_clicked(self, entry: ResourceBrowserEntry, modifiers) -> None:
         key = _path_key(entry.path)
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
@@ -245,6 +262,7 @@ class ResourceBrowserSelectionMixin:
 
         self._show_current_selection_detail()
 
+    # 这个函数块负责选择allfiltered条目目标，统一维护选择集合和视觉状态。
     def _select_all_filtered_entries(self) -> None:
         load_all = getattr(self, "_load_all_index_entries_for_selection", None)
         if callable(load_all):

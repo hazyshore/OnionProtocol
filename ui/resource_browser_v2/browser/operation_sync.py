@@ -1,3 +1,4 @@
+# 卡片浏览器操作同步：把删除、重命名和移动结果应用到当前数据源。
 from __future__ import annotations
 
 import copy
@@ -9,17 +10,21 @@ from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.path_utils import resolved_path_key
 
 
+# 这个类块封装资源浏览器操作同步，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserOperationSync:
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, browser, *, sync_storage: bool = True) -> None:
         self.browser = browser
         self.sync_storage = bool(sync_storage)
 
+    # 这个函数块负责同步completed文件操作状态，保持浏览器视图和索引缓存一致。
     def sync_completed_file_operation(self, source: Path, target: Path, *, is_dir: bool, mode: str) -> None:
         if is_dir:
             self._sync_folder(source, target, mode=mode)
         else:
             self._sync_file(source, target, mode=mode)
 
+    # 这个函数块负责同步deleted路径状态，保持浏览器视图和索引缓存一致。
     def sync_deleted_paths(self, paths: list[str | Path], *, folders: list[str | Path] | None = None) -> None:
         deleted_paths = [str(Path(path)) for path in paths if str(path or "").strip()]
         if not deleted_paths:
@@ -28,6 +33,7 @@ class ResourceBrowserOperationSync:
         self._sync_deleted_folders([Path(path) for path in list(folders or []) if str(path or "").strip()])
         self._store_browser_state()
 
+    # 这个函数块负责处理索引pasted文件，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_pasted_file(self, path: Path, fallback_entry=None) -> bool:
         if not self.sync_storage:
             return False
@@ -36,6 +42,7 @@ class ResourceBrowserOperationSync:
         except Exception:
             return False
 
+    # 这个函数块负责处理索引pasted文件夹文件，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_pasted_folder_files(self, folder: Path) -> None:
         if not self.sync_storage or self.browser._index_cache_conn is None or not folder.is_dir():
             return
@@ -43,6 +50,7 @@ class ResourceBrowserOperationSync:
             if path.is_file():
                 self._index_pasted_file(path)
 
+    # 这个函数块负责处理根目录键用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _root_key_for_path(self, path: Path) -> str:
         root_getter = getattr(self.browser, "_folder_tree_root_key_for_path", None)
         if callable(root_getter):
@@ -52,6 +60,7 @@ class ResourceBrowserOperationSync:
                 return ""
         return ""
 
+    # 这个函数块负责处理相同树根目录，服务浏览器网格、侧栏或详情的当前运行路径。
     def _same_tree_root(self, source: Path, target: Path) -> bool:
         source_root = self._root_key_for_path(source)
         target_root = self._root_key_for_path(target)
@@ -59,6 +68,7 @@ class ResourceBrowserOperationSync:
             return True
         return source_root == target_root
 
+    # 这个函数块负责处理markrootsdirty用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _mark_roots_dirty_for_paths(self, paths: list[str | Path], *, reason: str) -> None:
         if not self.sync_storage:
             return
@@ -75,6 +85,7 @@ class ResourceBrowserOperationSync:
                 roots.add(root)
         marker(roots, reason=reason)
 
+    # 这个函数块负责处理child路径after文件夹操作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _child_path_after_folder_operation(self, path: str | Path, source: Path, target: Path) -> Path | None:
         current = Path(path)
         try:
@@ -88,6 +99,7 @@ class ResourceBrowserOperationSync:
             rel = Path(*rel_text.split("/")) if rel_text else Path()
         return target / rel
 
+    # 这个函数块负责处理移动缓存文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _move_cache_folder(self, cache: dict, source_key: str, target_key: str) -> None:
         mover = getattr(self.browser, "_move_memory_cache_folder", None)
         if callable(mover):
@@ -105,6 +117,7 @@ class ResourceBrowserOperationSync:
             elif key.startswith(prefix):
                 cache[target_key + key[len(source_key):]] = cache.pop(key)
 
+    # 这个函数块负责处理复制缓存文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_cache_folder(self, cache: dict, source_key: str, target_key: str) -> None:
         prefix = source_key + "/"
         additions = {}
@@ -117,6 +130,7 @@ class ResourceBrowserOperationSync:
                 additions[target_key + key[len(source_key):]] = value
         cache.update(additions)
 
+    # 这个函数块负责处理rewrite键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rewrite_key(self, key: str, source_key: str, target_key: str) -> str:
         if key == source_key:
             return target_key
@@ -124,6 +138,7 @@ class ResourceBrowserOperationSync:
             return target_key + key[len(source_key):]
         return key
 
+    # 这个函数块负责处理移动浏览器文件夹状态，服务浏览器网格、侧栏或详情的当前运行路径。
     def _move_browser_folder_state(self, source: Path, target: Path) -> None:
         source_key = _path_key(source)
         target_key = _path_key(target)
@@ -185,6 +200,7 @@ class ResourceBrowserOperationSync:
         if callable(save_tags):
             save_tags()
 
+    # 这个函数块负责处理clone条目用于路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _clone_entry_for_path(self, entry, source_path: Path, target_path: Path):
         item = copy.copy(getattr(entry, "item", None))
         target_text = str(target_path.resolve(strict=False))
@@ -207,6 +223,7 @@ class ResourceBrowserOperationSync:
         except Exception:
             return None
 
+    # 这个函数块负责处理append条目复制，服务浏览器网格、侧栏或详情的当前运行路径。
     def _append_entry_copy(self, source_path: Path, target_path: Path) -> None:
         entries = self.browser._paths_to_entries([source_path])
         if not entries:
@@ -218,6 +235,7 @@ class ResourceBrowserOperationSync:
         if _path_key(new_entry.path) not in existing:
             self.browser.entries.append(new_entry)
 
+    # 这个函数块负责处理append文件夹条目copies，服务浏览器网格、侧栏或详情的当前运行路径。
     def _append_folder_entry_copies(self, source: Path, target: Path) -> None:
         source_key = resolved_path_key(source)
         existing = {_path_key(getattr(entry, "path", "")) for entry in getattr(self.browser, "entries", [])}
@@ -239,6 +257,7 @@ class ResourceBrowserOperationSync:
         if additions:
             self.browser.entries.extend(additions)
 
+    # 这个函数块负责处理复制浏览器文件夹状态，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_browser_folder_state(self, source: Path, target: Path) -> None:
         source_key = _path_key(source)
         target_key = _path_key(target)
@@ -257,6 +276,7 @@ class ResourceBrowserOperationSync:
             if callable(save_tags):
                 save_tags()
 
+    # 这个函数块负责保存浏览器状态结果，便于索引或缩略图后续复用。
     def _store_browser_state(self) -> None:
         store_entries = getattr(self.browser, "_store_report_entries", None)
         if callable(store_entries):
@@ -271,6 +291,7 @@ class ResourceBrowserOperationSync:
             except Exception:
                 pass
 
+    # 这个函数块负责处理复制用户标签between路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_user_tags_between_paths(self, source: Path, target: Path) -> None:
         if not self.sync_storage or self.browser._index_cache_conn is None:
             return
@@ -281,6 +302,7 @@ class ResourceBrowserOperationSync:
         except Exception:
             pass
 
+    # 这个函数块负责处理复制用户标签between文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_user_tags_between_folders(self, source: Path, target: Path) -> None:
         if not self.sync_storage or self.browser._index_cache_conn is None:
             return
@@ -294,6 +316,7 @@ class ResourceBrowserOperationSync:
         except Exception:
             pass
 
+    # 这个函数块负责处理移动manual文件夹路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _move_manual_folder_paths(self, source: Path, target: Path) -> None:
         old_key = resolved_path_key(source)
         moved_paths: set[str] = set()
@@ -310,11 +333,13 @@ class ResourceBrowserOperationSync:
             moved_paths.add(str((target / rel).resolve(strict=False)))
         self.browser._manual_folder_paths = moved_paths
 
+    # 这个函数块负责同步deleted条目状态，保持浏览器视图和索引缓存一致。
     def _sync_deleted_entries(self, deleted_paths: list[str]) -> None:
         keys = {resolved_path_key(path) for path in deleted_paths}
         keys.discard("")
         if not keys:
             return
+        # 这个函数块负责判断deleted条件，给调用方提供布尔决策。
         def is_deleted(path: str | Path) -> bool:
             key = resolved_path_key(path)
             return any(key == deleted_key or key.startswith(deleted_key + "/") for deleted_key in keys)
@@ -348,6 +373,7 @@ class ResourceBrowserOperationSync:
                 except Exception:
                     pass
 
+    # 这个函数块负责同步deleted文件夹状态，保持浏览器视图和索引缓存一致。
     def _sync_deleted_folders(self, folders: list[Path]) -> None:
         for folder in folders:
             folder_key = self.browser._folder_selection_key_for_path(folder)
@@ -369,6 +395,7 @@ class ResourceBrowserOperationSync:
                 )
             }
 
+    # 这个函数块负责同步文件夹状态，保持浏览器视图和索引缓存一致。
     def _sync_folder(self, source: Path, target: Path, *, mode: str) -> None:
         if mode == "move":
             same_root = self._same_tree_root(source, target)
@@ -402,6 +429,7 @@ class ResourceBrowserOperationSync:
         self.browser._manual_folder_paths.add(str(target.resolve(strict=False)))
         self._store_browser_state()
 
+    # 这个函数块负责同步文件状态，保持浏览器视图和索引缓存一致。
     def _sync_file(self, source: Path, target: Path, *, mode: str) -> None:
         if mode == "move":
             entries = self.browser._paths_to_entries([source])

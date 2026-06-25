@@ -1,3 +1,4 @@
+# 卡片浏览器调色板：集中卡片、标签和选择状态颜色。
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
@@ -6,7 +7,9 @@ from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from ui.resource_browser_v2.browser.image_utils import _color_to_hex
 
+# 这个类块封装资源颜色调色板，集中维护浏览器 UI 核心的状态和回调。
 class ResourceColorPalette(QWidget):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None):
         super().__init__(parent)
         self._colors: list[QColor] = []
@@ -22,6 +25,7 @@ class ResourceColorPalette(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
 
+    # 这个函数块负责设置colors状态，确保相关控件和缓存同步变化。
     def set_colors(self, colors: list[QColor]) -> None:
         self._colors = colors[:9]
         self._hover_index = -1
@@ -29,9 +33,11 @@ class ResourceColorPalette(QWidget):
         self._hover_timer.stop()
         self.update()
 
+    # 这个函数块负责处理hex，服务浏览器网格、侧栏或详情的当前运行路径。
     def _hex(self, color: QColor) -> str:
         return _color_to_hex(color)
 
+    # 这个函数块负责处理索引at，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_at(self, pos: QPoint) -> int:
         if self._hit_rects:
             candidates: list[tuple[float, int]] = []
@@ -47,6 +53,7 @@ class ResourceColorPalette(QWidget):
                 return index
         return -1
 
+    # 这个函数块负责设置hover索引状态，确保相关控件和缓存同步变化。
     def _set_hover_index(self, index: int) -> None:
         if index == self._hover_index:
             return
@@ -54,6 +61,7 @@ class ResourceColorPalette(QWidget):
         if not self._hover_timer.isActive():
             self._hover_timer.start()
 
+    # 这个函数块负责处理advancehoveranimation，服务浏览器网格、侧栏或详情的当前运行路径。
     def _advance_hover_animation(self) -> None:
         if len(self._hover_progresses) != len(self._colors):
             self._hover_progresses = [0.0 for _color in self._colors]
@@ -76,12 +84,14 @@ class ResourceColorPalette(QWidget):
         else:
             self._hover_timer.stop()
 
+    # 这个函数块负责处理easedhover进度，服务浏览器网格、侧栏或详情的当前运行路径。
     def _eased_hover_progress(self, index: int) -> float:
         if index < 0 or index >= len(self._hover_progresses):
             return 0.0
         progress = max(0.0, min(1.0, self._hover_progresses[index]))
         return 1.0 - (1.0 - progress) ** 3
 
+    # 这个函数块负责处理绘制事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         self._color_rects = []
@@ -156,6 +166,7 @@ class ResourceColorPalette(QWidget):
             painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, text)
         painter.end()
 
+    # 这个函数块负责处理mousePress事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
@@ -169,6 +180,7 @@ class ResourceColorPalette(QWidget):
                 return
         super().mousePressEvent(event)
 
+    # 这个函数块负责处理mouse移动事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseMoveEvent(self, event) -> None:
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         index = self._index_at(pos)
@@ -179,6 +191,7 @@ class ResourceColorPalette(QWidget):
             self.setToolTip("")
         super().mouseMoveEvent(event)
 
+    # 这个函数块负责处理leave事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def leaveEvent(self, event) -> None:
         self.setToolTip("")
         self._set_hover_index(-1)

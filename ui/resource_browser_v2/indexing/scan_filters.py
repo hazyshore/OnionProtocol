@@ -1,3 +1,4 @@
+# 卡片浏览器扫描过滤：过滤普通 PNG、缺失路径和扫描取消结果。
 from __future__ import annotations
 
 from pathlib import Path
@@ -22,6 +23,7 @@ _CARD_TYPE_LABELS = {
 }
 
 
+# 这个函数块负责刷新管理页报告counts视图或缓存，保持当前筛选和选择语义。 这里兼容旧卡片管理扫描入口。
 def _refresh_manage_report_counts(report: BatchKoiReport) -> None:
     items = list(getattr(report, "items", []) or [])
     report.items = items
@@ -52,10 +54,12 @@ def _refresh_manage_report_counts(report: BatchKoiReport) -> None:
     report.total_not_found = sum(int(getattr(item, "not_found_count", 0) or 0) for item in items)
 
 
+# 这个函数块负责处理管理页条目isordinarypng，保持旧扫描数据和 v2 索引服务一致。
 def _manage_item_is_ordinary_png(item: BatchKoiItem) -> bool:
     return item_is_ordinary_png(item)
 
 
+# 这个函数块负责处理筛选管理页报告ordinarypng，保持旧扫描数据和 v2 索引服务一致。
 def _filter_manage_report_ordinary_png(report: BatchKoiReport) -> int:
     items = list(getattr(report, "items", []) or [])
     kept = [item for item in items if not _manage_item_is_ordinary_png(item)]
@@ -70,6 +74,7 @@ def _filter_manage_report_ordinary_png(report: BatchKoiReport) -> int:
     return removed
 
 
+# 这个函数块负责处理筛选管理页报告non卡片resources，保持旧扫描数据和 v2 索引服务一致。
 def _filter_manage_report_non_card_resources(report: BatchKoiReport) -> int:
     items = list(getattr(report, "items", []) or [])
     kept = [item for item in items if item_should_show_in_card_browser(item)]
@@ -84,10 +89,12 @@ def _filter_manage_report_non_card_resources(report: BatchKoiReport) -> int:
     return removed
 
 
+# 这个函数块负责处理UserData筛选mode标签文本，保持旧扫描数据和 v2 索引服务一致。
 def _userdata_filter_mode_label(mode: str) -> str:
     return _CARD_TYPE_LABELS.get(str(mode or "all").strip().lower(), "\u5361\u7247")
 
 
+# 这个函数块负责处理筛选管理页报告卡片type，保持旧扫描数据和 v2 索引服务一致。
 def _filter_manage_report_card_type(report: BatchKoiReport, mode: str) -> int:
     mode = str(mode or "all").strip().lower()
     if mode not in {"character", "coordinate", "scene"}:
@@ -106,6 +113,7 @@ def _filter_manage_report_card_type(report: BatchKoiReport, mode: str) -> int:
     return removed
 
 
+# 这个函数块负责应用管理页报告筛选结果，把后台数据转换为当前 UI 状态。 这里兼容旧卡片管理扫描入口。
 def _apply_manage_report_filters(report: BatchKoiReport, options: dict | None = None) -> None:
     if not options:
         return
@@ -122,11 +130,13 @@ def _apply_manage_report_filters(report: BatchKoiReport, options: dict | None = 
     _filter_manage_report_card_type(report, str(options.get("card_type_filter", "all") or "all"))
 
 
+# 这个函数块负责处理管理页报告wascancelled，保持旧扫描数据和 v2 索引服务一致。
 def _manage_report_was_cancelled(report: BatchKoiReport) -> bool:
     warnings = [str(item) for item in list(getattr(report, "warnings", []) or [])]
     return any(any(marker in warning for marker in _CANCELLED_MARKERS) for warning in warnings)
 
 
+# 这个函数块负责处理prune缺失管理页报告条目，保持旧扫描数据和 v2 索引服务一致。
 def _prune_missing_manage_report_items(report: BatchKoiReport) -> int:
     items = list(getattr(report, "items", []) or [])
     kept: list[BatchKoiItem] = []

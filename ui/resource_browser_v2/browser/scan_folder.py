@@ -1,3 +1,4 @@
+# 卡片浏览器文件夹扫描：处理添加目录、预检结果和扫描进度回调。
 from __future__ import annotations
 
 import os
@@ -13,6 +14,7 @@ from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.loading import _resource_browser_entry_from_item
 
 
+# 这个函数块负责计算推荐的添加文件夹扫描worker数量或配置，避免调用方散落性能策略。
 def _recommended_add_folder_scan_workers() -> int:
     try:
         cpu_count = int(os.cpu_count() or 2)
@@ -21,9 +23,11 @@ def _recommended_add_folder_scan_workers() -> int:
     return min(8, max(2, cpu_count // 2))
 
 
+# 这个类块封装资源浏览器添加文件夹预检UI桥接，集中维护浏览器 UI 核心的状态和回调。
 class _ResourceBrowserAddFolderPreflightUiBridge(QObject):
     """Deliver add-folder preflight worker signals on the browser GUI thread."""
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, page, thread: QThread, *, title: str, initial_label: str):
         super().__init__(page)
         self.page = page
@@ -33,6 +37,7 @@ class _ResourceBrowserAddFolderPreflightUiBridge(QObject):
         self.result = None
         self.error = ""
 
+    # 这个函数块负责处理进度事件或后台回调，把外部信号落到当前对象状态。
     @Slot(str, str)
     def on_progress(self, _stage: str, text: str) -> None:
         page = self.page
@@ -40,6 +45,7 @@ class _ResourceBrowserAddFolderPreflightUiBridge(QObject):
             return
         page._show_scan_progress(0, 1, str(text or self.initial_label))
 
+    # 这个函数块负责处理完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object)
     def on_finished(self, result: object) -> None:
         self.result = result
@@ -48,6 +54,7 @@ class _ResourceBrowserAddFolderPreflightUiBridge(QObject):
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理失败事件或后台回调，把外部信号落到当前对象状态。
     @Slot(str)
     def on_failed(self, error: str) -> None:
         self.error = str(error or "")
@@ -56,6 +63,7 @@ class _ResourceBrowserAddFolderPreflightUiBridge(QObject):
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理线程完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot()
     def on_thread_finished(self) -> None:
         page = self.page
@@ -76,32 +84,40 @@ class _ResourceBrowserAddFolderPreflightUiBridge(QObject):
         self.deleteLater()
 
 
+# 这个类块封装资源浏览器添加文件夹扫描UI桥接，集中维护浏览器 UI 核心的状态和回调。
 class _ResourceBrowserAddFolderScanUiBridge(QObject):
     """Deliver folder-scan worker signals on the browser GUI thread."""
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, page):
         super().__init__(page)
         self.page = page
 
+    # 这个函数块负责处理进度事件或后台回调，把外部信号落到当前对象状态。
     @Slot(int, int, str)
     def on_progress(self, current: int, total: int, path: str) -> None:
         self.page._on_add_folder_progress(current, total, path)
 
+    # 这个函数块负责处理条目已扫描事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object, int, int)
     def on_item_scanned(self, item, current: int, total: int) -> None:
         self.page._on_stream_scan_item(item, current, total)
 
+    # 这个函数块负责处理完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object)
     def on_finished(self, report) -> None:
         self.page._on_add_folder_report_finished(report)
 
+    # 这个函数块负责处理失败事件或后台回调，把外部信号落到当前对象状态。
     @Slot(str)
     def on_failed(self, error: str) -> None:
         self.page._on_add_folder_failed(error)
 
 
+# 这个类块封装资源浏览器扫描文件夹Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserScanFolderMixin:
 
+    # 这个函数块负责启动添加文件夹预检流程，准备线程、信号或临时状态。
     def _start_add_folder_preflight(
         self,
         folder: str,
@@ -145,6 +161,7 @@ class ResourceBrowserScanFolderMixin:
         self._show_scan_progress(0, 1, initial_label)
         thread.start()
 
+    # 这个函数块负责收尾添加文件夹预检线程流程，释放临时状态并触发后续刷新。
     def _finish_add_folder_preflight_thread(
         self,
         result: object,
@@ -175,6 +192,7 @@ class ResourceBrowserScanFolderMixin:
             return
         self._continue_add_folder_after_preflight(result, title=title, initial_label=initial_label)
 
+    # 这个函数块负责处理continue添加文件夹after预检，服务浏览器网格、侧栏或详情的当前运行路径。
     def _continue_add_folder_after_preflight(
         self,
         result: AddFolderPreflightResult,
@@ -238,6 +256,7 @@ class ResourceBrowserScanFolderMixin:
             reusable_items=dict(result.reusable_items or {}),
         )
 
+    # 这个函数块负责启动添加文件夹扫描流程，准备线程、信号或临时状态。
     def _start_add_folder_scan(
         self,
         folder: str,
@@ -325,6 +344,7 @@ class ResourceBrowserScanFolderMixin:
         worker.moveToThread(thread)
         bridge = _ResourceBrowserAddFolderScanUiBridge(self)
 
+        # 这个函数块负责请求cancel扫描动作，把 UI 入口转换为宿主或后台调用。
         def request_cancel_scan() -> None:
             try:
                 worker.request_cancel()
@@ -350,6 +370,7 @@ class ResourceBrowserScanFolderMixin:
         self._folder_add_last_progress_ui_at = 0.0
         thread.start()
 
+    # 这个函数块负责处理添加文件夹进度事件或后台回调，把外部信号落到当前对象状态。
     @Slot(int, int, str)
     def _on_add_folder_progress(self, current: int, total: int, path: str) -> None:
         total = max(int(total), 1)
@@ -368,6 +389,7 @@ class ResourceBrowserScanFolderMixin:
             progress.setValue(current)
             progress.setLabelText(f"{action}\uff1a{current}/{total}\n{name}")
 
+    # 这个函数块负责处理流式扫描条目事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object, int, int)
     def _on_stream_scan_item(self, item, current: int, total: int) -> None:
         if not getattr(self, "_stream_scan_active", False):
@@ -386,6 +408,7 @@ class ResourceBrowserScanFolderMixin:
             self._stream_ui_update_timer.start()
         self._on_add_folder_progress(current, total, Path(str(getattr(item, "path", "") or "")).name or "\u6b63\u5728\u626b\u63cf...")
 
+    # 这个函数块负责收尾添加文件夹线程流程，释放临时状态并触发后续刷新。
     def _finish_add_folder_thread(self) -> None:
         thread = self._folder_add_thread
         self._folder_add_pending_folder = ""
@@ -395,6 +418,7 @@ class ResourceBrowserScanFolderMixin:
         self._stream_scan_root = ""
         self._stream_scan_select_folder = ""
 
+        # 这个函数块负责清理refs状态，避免旧数据影响下一次渲染。
         def clear_refs() -> None:
             try:
                 if getattr(self, "_folder_add_thread", None) is thread:
@@ -416,6 +440,7 @@ class ResourceBrowserScanFolderMixin:
         else:
             clear_refs()
 
+    # 这个函数块负责关闭添加文件夹进度相关 UI 或后台资源，避免残留引用。
     def _close_add_folder_progress(self) -> None:
         progress = self._folder_add_progress
         self._folder_add_progress = None
@@ -425,11 +450,13 @@ class ResourceBrowserScanFolderMixin:
             except RuntimeError:
                 pass
 
+    # 这个函数块负责处理添加文件夹报告完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object)
     def _on_add_folder_report_finished(self, report) -> None:
         folder = str(getattr(self, "_folder_add_pending_folder", "") or "")
         QTimer.singleShot(0, lambda value=report, scan_folder=folder: self._finish_add_folder_scan(scan_folder, value))
 
+    # 这个函数块负责设置添加文件夹进度标签文本状态，确保相关控件和缓存同步变化。
     def _set_add_folder_progress_label(self, text: str) -> None:
         progress = self._folder_add_progress
         if progress is None:
@@ -439,16 +466,19 @@ class ResourceBrowserScanFolderMixin:
         except RuntimeError:
             pass
 
+    # 这个函数块负责处理添加文件夹报告wascancelled，服务浏览器网格、侧栏或详情的当前运行路径。
     def _add_folder_report_was_cancelled(self, report) -> bool:
         warnings = [str(item) for item in list(getattr(report, "warnings", []) or [])]
         legacy_cancel_marker = "\u9359\u6828\u79f7"
         return any("取消" in item or legacy_cancel_marker in item or "cancel" in item.lower() for item in warnings)
 
+    # 这个函数块负责停止流式扫描视图流程，确保后续刷新不会继续使用旧状态。
     def _stop_stream_scan_view(self) -> None:
         if hasattr(self, "_stream_ui_update_timer"):
             self._stream_ui_update_timer.stop()
         self._stream_scan_active = False
 
+    # 这个函数块负责处理激活索引mode用于文件夹扫描，服务浏览器网格、侧栏或详情的当前运行路径。
     def _activate_index_mode_for_folder_scan(self, folder: str) -> list[str]:
         if self.folder:
             self._add_index_root(self.folder)
@@ -462,6 +492,7 @@ class ResourceBrowserScanFolderMixin:
             self._index_total_count = rb_cache.count_resource_index(self._index_cache_conn, roots=roots)
         return roots
 
+    # 这个函数块负责刷新视图after文件夹扫描视图或缓存，保持当前筛选和选择语义。
     def _refresh_view_after_folder_scan(self, select_folder: str) -> None:
         self._load_index_sidebars()
         if select_folder:
@@ -477,6 +508,7 @@ class ResourceBrowserScanFolderMixin:
             return
         self._populate_categories()
 
+    # 这个函数块负责收尾添加文件夹扫描流程，释放临时状态并触发后续刷新。
     def _finish_add_folder_scan(self, folder: str, report) -> None:
         try:
             self._set_add_folder_progress_label("\u6b63\u5728\u5237\u65b0\u6587\u4ef6\u5939\u7d22\u5f15...")
@@ -499,6 +531,7 @@ class ResourceBrowserScanFolderMixin:
             self._close_add_folder_progress()
             self._finish_add_folder_thread()
 
+    # 这个函数块负责处理添加文件夹失败事件或后台回调，把外部信号落到当前对象状态。
     @Slot(str)
     def _on_add_folder_failed(self, error: str) -> None:
         automatic = bool(getattr(self, "_folder_add_auto_refresh", False))
@@ -512,6 +545,7 @@ class ResourceBrowserScanFolderMixin:
         finally:
             QTimer.singleShot(0, self._finish_add_folder_thread)
 
+    # 这个函数块负责处理文件夹来源drop事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_from_drop_event(self, event) -> str:
         if not self._embedded:
             return ""
@@ -524,6 +558,7 @@ class ResourceBrowserScanFolderMixin:
                 return path
         return ""
 
+    # 这个函数块负责处理installembeddeddroptargets，服务浏览器网格、侧栏或详情的当前运行路径。
     def _install_embedded_drop_targets(self) -> None:
         for widget in [self, *self.findChildren(QWidget)]:
             try:
@@ -533,6 +568,7 @@ class ResourceBrowserScanFolderMixin:
             except RuntimeError:
                 pass
 
+    # 这个函数块负责处理事件筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def eventFilter(self, source, event) -> bool:
         if self._embedded:
             event_type = event.type()
@@ -548,18 +584,21 @@ class ResourceBrowserScanFolderMixin:
                     return True
         return super().eventFilter(source, event)
 
+    # 这个函数块负责处理dragEnter事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def dragEnterEvent(self, event) -> None:
         if self._folder_from_drop_event(event):
             event.acceptProposedAction()
             return
         super().dragEnterEvent(event)
 
+    # 这个函数块负责处理drag移动事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def dragMoveEvent(self, event) -> None:
         if self._folder_from_drop_event(event):
             event.acceptProposedAction()
             return
         super().dragMoveEvent(event)
 
+    # 这个函数块负责处理drop事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def dropEvent(self, event) -> None:
         folder = self._folder_from_drop_event(event)
         if folder:

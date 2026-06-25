@@ -1,3 +1,4 @@
+# 卡片浏览器加文件夹预检：扫描前判断缓存、父索引和移动目录复用。
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ CancelCallback = Callable[[], bool]
 ProgressCallback = Callable[[str, str], None]
 
 
+# 这个类块封装添加文件夹预检结果，集中维护浏览器 UI 核心的状态和回调。
 @dataclass
 class AddFolderPreflightResult:
     folder: str
@@ -31,6 +33,7 @@ class AddFolderPreflightResult:
     verify_cache: bool = False
 
 
+# 这个函数块负责处理cancelled，服务浏览器网格、侧栏或详情的当前运行路径。
 def _cancelled(callback: CancelCallback | None) -> bool:
     if callback is None:
         return False
@@ -40,6 +43,7 @@ def _cancelled(callback: CancelCallback | None) -> bool:
         return False
 
 
+# 这个函数块负责处理emit进度，服务浏览器网格、侧栏或详情的当前运行路径。
 def _emit_progress(callback: ProgressCallback | None, stage: str, text: str) -> None:
     if callback is None:
         return
@@ -49,6 +53,7 @@ def _emit_progress(callback: ProgressCallback | None, stage: str, text: str) -> 
         pass
 
 
+# 这个函数块负责处理缓存文件夹manifest状态，服务浏览器网格、侧栏或详情的当前运行路径。
 def _cached_folder_manifest_state(
     folder: str,
     *,
@@ -84,6 +89,7 @@ def _cached_folder_manifest_state(
     return True, False, "manifest is clean"
 
 
+# 这个函数块负责处理路径contains，服务浏览器网格、侧栏或详情的当前运行路径。
 def _path_contains(parent: str | Path, child: str | Path) -> bool:
     try:
         parent_path = Path(parent).resolve(strict=False)
@@ -93,6 +99,7 @@ def _path_contains(parent: str | Path, child: str | Path) -> bool:
         return False
 
 
+# 这个函数块负责处理findcovering缓存索引根目录，服务浏览器网格、侧栏或详情的当前运行路径。
 def _find_covering_cached_index_root(conn, folder: str, *, recursive: bool) -> tuple[str, int, bool, str]:
     folder_text = str(folder or "").strip()
     if not folder_text:
@@ -138,6 +145,7 @@ def _find_covering_cached_index_root(conn, folder: str, *, recursive: bool) -> t
     return root, count, stale, reason
 
 
+# 这个函数块负责处理prepare添加文件夹预检，服务浏览器网格、侧栏或详情的当前运行路径。
 def prepare_add_folder_preflight(
     *,
     folder: str,
@@ -242,11 +250,13 @@ def prepare_add_folder_preflight(
     )
 
 
+# 这个类块封装添加文件夹预检worker，集中维护浏览器 UI 核心的状态和回调。
 class AddFolderPreflightWorker(QObject):
     progress = Signal(str, str)
     finished = Signal(object)
     failed = Signal(str)
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         *,
@@ -264,15 +274,19 @@ class AddFolderPreflightWorker(QObject):
         self.load_reusable_items = bool(load_reusable_items)
         self._cancelled = False
 
+    # 这个函数块负责请求cancel动作，把 UI 入口转换为宿主或后台调用。
     def request_cancel(self) -> None:
         self._cancelled = True
 
+    # 这个函数块负责判断cancel是否需要执行，集中保留策略条件。
     def _should_cancel(self) -> bool:
         return bool(self._cancelled)
 
+    # 这个函数块负责处理emit进度，服务浏览器网格、侧栏或详情的当前运行路径。
     def _emit_progress(self, stage: str, text: str) -> None:
         self.progress.emit(str(stage or ""), str(text or ""))
 
+    # 这个函数块负责处理run，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot()
     def run(self) -> None:
         try:

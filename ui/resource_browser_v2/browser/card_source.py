@@ -1,3 +1,4 @@
+# 卡片浏览器卡片数据源：从内存或索引窗口向虚拟网格提供条目。
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -14,14 +15,17 @@ from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 PendingFilter = Callable[[str], bool]
 
 
+# 这个类块封装Memory卡片数据源，集中维护浏览器 UI 核心的状态和回调。
 @dataclass
 class MemoryCardSource:
     entries: list[ResourceBrowserEntry]
     pending_filter: PendingFilter | None = None
 
+    # 这个函数块负责处理count，服务浏览器网格、侧栏或详情的当前运行路径。
     def count(self) -> int:
         return len(self.entries)
 
+    # 这个函数块负责处理布局条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def layout_items(self) -> list[CardLayoutItem]:
         items: list[CardLayoutItem] = []
         pending = self.pending_filter
@@ -42,6 +46,7 @@ class MemoryCardSource:
             )
         return items
 
+    # 这个函数块负责处理indexed条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def indexed_entries(self, start: int, count: int, *, cached: bool = False) -> list[tuple[int, ResourceBrowserEntry]]:
         del cached
         start = max(0, int(start))
@@ -54,6 +59,7 @@ class MemoryCardSource:
                 out.append((index, entry))
         return out
 
+    # 这个函数块负责处理条目按键，服务浏览器网格、侧栏或详情的当前运行路径。
     def entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
         target = _path_key(key)
         if not target:
@@ -65,6 +71,7 @@ class MemoryCardSource:
         return None
 
 
+# 这个类块封装索引卡片数据源，集中维护浏览器 UI 核心的状态和回调。
 @dataclass
 class IndexCardSource:
     conn: Any
@@ -72,9 +79,11 @@ class IndexCardSource:
     window: ResourceIndexWindow
     pending_filter: PendingFilter | None = None
 
+    # 这个函数块负责处理count，服务浏览器网格、侧栏或详情的当前运行路径。
     def count(self) -> int:
         return max(0, int(getattr(self.window, "total_count", 0) or 0))
 
+    # 这个函数块负责处理布局条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def layout_items(self) -> list[CardLayoutItem]:
         if not self.query or self.conn is None:
             return []
@@ -101,6 +110,7 @@ class IndexCardSource:
             )
         return out
 
+    # 这个函数块负责处理indexed条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def indexed_entries(self, start: int, count: int, *, cached: bool = False) -> list[tuple[int, ResourceBrowserEntry]]:
         entries = (
             self.window.cached_indexed_range(start, count)
@@ -112,9 +122,11 @@ class IndexCardSource:
             entries = [(index, entry) for index, entry in entries if not pending(entry.path)]
         return entries
 
+    # 这个函数块负责处理prefetch，服务浏览器网格、侧栏或详情的当前运行路径。
     def prefetch(self, start: int, count: int) -> None:
         self.window.prefetch_range(start, count)
 
+    # 这个函数块负责处理键range，服务浏览器网格、侧栏或详情的当前运行路径。
     def key_range(self, start: int, count: int) -> list[str]:
         keys = self.window.key_range(start, count)
         pending = self.pending_filter
@@ -122,6 +134,7 @@ class IndexCardSource:
             keys = [key for key in keys if not pending(key)]
         return keys
 
+    # 这个函数块负责处理键，服务浏览器网格、侧栏或详情的当前运行路径。
     def keys(self) -> list[str]:
         keys = self.window.keys()
         pending = self.pending_filter
@@ -129,6 +142,7 @@ class IndexCardSource:
             keys = [key for key in keys if not pending(key)]
         return keys
 
+    # 这个函数块负责处理条目按键，服务浏览器网格、侧栏或详情的当前运行路径。
     def entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
         if self.pending_filter is not None and self.pending_filter(key):
             return None

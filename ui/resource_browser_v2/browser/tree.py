@@ -1,3 +1,4 @@
+# 卡片浏览器树控件：定制目录树和标签树的绘制与交互。
 from __future__ import annotations
 
 from pathlib import Path
@@ -27,6 +28,7 @@ from ui.resource_browser_v2.browser.widget_helpers import (
 _FOLDER_ADD_ACTION_TEXT = "+ 添加文件夹或拖入文件夹"
 
 
+# 这个类块封装资源文件夹树视图，集中维护浏览器 UI 核心的状态和回调。
 class ResourceFolderTreeView(QTreeView):
     folderAddRequested = Signal()
     folderBackgroundColorRequested = Signal(str)
@@ -38,6 +40,7 @@ class ResourceFolderTreeView(QTreeView):
     folderExternalItemsDropRequested = Signal(list, str, bool)
     _FOLDER_MIME = "application/x-onion-resource-folder-key"
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setHeaderHidden(True)
@@ -87,12 +90,15 @@ class ResourceFolderTreeView(QTreeView):
         self._drag_start_pos = None
         self._drag_start_folder_key = ""
 
+    # 这个函数块负责设置文件夹添加提示provider状态，确保相关控件和缓存同步变化。
     def set_folder_add_tooltip_provider(self, provider) -> None:
         self._folder_add_tooltip_provider = provider
 
+    # 这个函数块负责设置文件夹dragallowedprovider状态，确保相关控件和缓存同步变化。
     def set_folder_drag_allowed_provider(self, provider) -> None:
         self._folder_drag_allowed_provider = provider
 
+    # 这个函数块负责处理文件夹dragallowed，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_drag_allowed(self, folder_key: str) -> bool:
         key = str(folder_key or "")
         if not key:
@@ -105,6 +111,7 @@ class ResourceFolderTreeView(QTreeView):
                 return False
         return True
 
+    # 这个函数块负责判断文件夹section索引条件，给调用方提供布尔决策。
     def _is_folder_section_index(self, index: QModelIndex) -> bool:
         if not index.isValid():
             return False
@@ -113,6 +120,7 @@ class ResourceFolderTreeView(QTreeView):
         data = index.data(_TREE_FILTER_ROLE)
         return isinstance(data, tuple) and len(data) == 2 and data == ("section", "folders")
 
+    # 这个函数块负责处理文件夹键来源索引，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_key_from_index(self, index: QModelIndex) -> str:
         if not index.isValid():
             return ""
@@ -121,6 +129,7 @@ class ResourceFolderTreeView(QTreeView):
             return ""
         return str(data[1] or "")
 
+    # 这个函数块负责处理文件夹键来源mime，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_key_from_mime(self, event) -> str | None:
         mime = event.mimeData() if event is not None else None
         if mime is None or not mime.hasFormat(self._FOLDER_MIME):
@@ -130,17 +139,21 @@ class ResourceFolderTreeView(QTreeView):
         except Exception:
             return ""
 
+    # 这个函数块负责判断文件夹索引条件，给调用方提供布尔决策。
     def _is_folder_index(self, index: QModelIndex) -> bool:
         data = index.data(_TREE_FILTER_ROLE) if index.isValid() else None
         return isinstance(data, tuple) and len(data) == 2 and data[0] == "folder"
 
+    # 这个函数块负责判断internal文件夹drag条件，给调用方提供布尔决策。
     def _is_internal_folder_drag(self, event) -> bool:
         return self._folder_key_from_mime(event) is not None
 
+    # 这个函数块负责判断internal卡片drag条件，给调用方提供布尔决策。
     def _is_internal_card_drag(self, event) -> bool:
         mime = event.mimeData() if event is not None else None
         return bool(mime is not None and mime.hasFormat("application/x-onion-resource-card-paths"))
 
+    # 这个函数块负责判断drop文件夹on索引能力是否可用，保护后续操作入口。
     def _can_drop_folder_on_index(self, source_key: str, index: QModelIndex) -> bool:
         if not source_key or not self._folder_drag_allowed(source_key):
             return False
@@ -149,6 +162,7 @@ class ResourceFolderTreeView(QTreeView):
         target_key = self._folder_key_from_index(index)
         return target_key != source_key
 
+    # 这个函数块负责处理find文件夹索引按键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _find_folder_index_by_key(self, folder_key: str, parent: QModelIndex = QModelIndex()) -> QModelIndex:
         model = self.model()
         if model is None:
@@ -162,13 +176,16 @@ class ResourceFolderTreeView(QTreeView):
                 return child
         return QModelIndex()
 
+    # 这个函数块负责判断根目录文件夹索引条件，给调用方提供布尔决策。
     def _is_root_folder_index(self, index: QModelIndex) -> bool:
         return bool(index.isValid() and self._is_folder_index(index) and not index.parent().isValid())
 
+    # 这个函数块负责判断根目录文件夹键条件，给调用方提供布尔决策。
     def _is_root_folder_key(self, folder_key: str) -> bool:
         index = self._find_folder_index_by_key(str(folder_key or ""))
         return self._is_root_folder_index(index)
 
+    # 这个函数块负责处理根目录dropbeforeafter，服务浏览器网格、侧栏或详情的当前运行路径。
     def _root_drop_before_after(self, index: QModelIndex, pos) -> bool | None:
         if not self._is_root_folder_index(index):
             return None
@@ -182,6 +199,7 @@ class ResourceFolderTreeView(QTreeView):
             return False
         return None
 
+    # 这个函数块负责判断reorder根目录on索引能力是否可用，保护后续操作入口。
     def _can_reorder_root_on_index(self, source_key: str, index: QModelIndex, pos) -> bool:
         if not source_key or not self._is_root_folder_key(source_key):
             return False
@@ -192,24 +210,29 @@ class ResourceFolderTreeView(QTreeView):
             return False
         return self._root_drop_before_after(index, pos) is not None
 
+    # 这个函数块负责设置文件夹drop目标状态，确保相关控件和缓存同步变化。
     def _set_folder_drop_target(self, index: QModelIndex) -> None:
         self._drop_target_key = _tree_index_key(index)
         self._root_order_drop_key = ""
 
+    # 这个函数块负责设置根目录orderdrop目标状态，确保相关控件和缓存同步变化。
     def _set_root_order_drop_target(self, index: QModelIndex, before: bool) -> None:
         self._drop_target_key = ""
         self._root_order_drop_key = _tree_index_key(index)
         self._root_order_drop_before = bool(before)
 
+    # 这个函数块负责清理dropfeedback状态，避免旧数据影响下一次渲染。
     def _clear_drop_feedback(self) -> bool:
         changed = bool(self._drop_target_key or self._root_order_drop_key)
         self._drop_target_key = ""
         self._root_order_drop_key = ""
         return changed
 
+    # 这个函数块负责处理dropped文件夹路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _dropped_folder_paths(self, event) -> list[str]:
         return [path for path in self._dropped_local_paths(event) if Path(path).is_dir()]
 
+    # 这个函数块负责处理droppedlocal路径，服务浏览器网格、侧栏或详情的当前运行路径。
     def _dropped_local_paths(self, event) -> list[str]:
         mime = event.mimeData() if event is not None else None
         if mime is None or not mime.hasUrls():
@@ -221,24 +244,28 @@ class ResourceFolderTreeView(QTreeView):
                 out.append(path)
         return out
 
+    # 这个函数块负责处理文件夹drop动作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_drop_action(self, event) -> Qt.DropAction:
         modifiers = event.keyboardModifiers() if event is not None and hasattr(event, "keyboardModifiers") else Qt.KeyboardModifier.NoModifier
         if modifiers & Qt.KeyboardModifier.ControlModifier:
             return Qt.DropAction.CopyAction
         return Qt.DropAction.MoveAction
 
+    # 这个函数块负责处理卡片drop动作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _card_drop_action(self, event) -> Qt.DropAction:
         modifiers = event.keyboardModifiers() if event is not None and hasattr(event, "keyboardModifiers") else Qt.KeyboardModifier.NoModifier
         if modifiers & Qt.KeyboardModifier.ControlModifier:
             return Qt.DropAction.CopyAction
         return Qt.DropAction.MoveAction
 
+    # 这个函数块负责处理externaldrop动作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _external_drop_action(self, event) -> Qt.DropAction:
         modifiers = event.keyboardModifiers() if event is not None and hasattr(event, "keyboardModifiers") else Qt.KeyboardModifier.NoModifier
         if modifiers & Qt.KeyboardModifier.ShiftModifier:
             return Qt.DropAction.MoveAction
         return Qt.DropAction.CopyAction
 
+    # 这个函数块负责处理choosedrop动作，服务浏览器网格、侧栏或详情的当前运行路径。
     def _choose_drop_action(self, event, default_action: Qt.DropAction) -> Qt.DropAction:
         modifiers = event.keyboardModifiers() if event is not None and hasattr(event, "keyboardModifiers") else Qt.KeyboardModifier.NoModifier
         if modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
@@ -263,6 +290,7 @@ class ResourceFolderTreeView(QTreeView):
             return Qt.DropAction.IgnoreAction
         return Qt.DropAction.IgnoreAction
 
+    # 这个函数块负责启动文件夹drag流程，准备线程、信号或临时状态。
     def _start_folder_drag(self, source_key: str) -> None:
         if not source_key or not self._folder_drag_allowed(source_key):
             return
@@ -272,6 +300,7 @@ class ResourceFolderTreeView(QTreeView):
         drag.setMimeData(mime)
         drag.exec(Qt.DropAction.CopyAction | Qt.DropAction.MoveAction, Qt.DropAction.MoveAction)
 
+    # 这个函数块负责处理启动Drag，服务浏览器网格、侧栏或详情的当前运行路径。
     def startDrag(self, supportedActions) -> None:
         index = self.currentIndex()
         if self._is_folder_index(index):
@@ -281,6 +310,7 @@ class ResourceFolderTreeView(QTreeView):
             return
         super().startDrag(supportedActions)
 
+    # 这个函数块负责处理文件夹添加rect，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_add_rect(self, index: QModelIndex) -> QRect:
         rect = self.visualRect(index).adjusted(0, 1, -2, -1)
         font = self.font()
@@ -299,6 +329,7 @@ class ResourceFolderTreeView(QTreeView):
         x = min(x, rect.right() - width - 8)
         return QRect(x, rect.top(), width, rect.height())
 
+    # 这个函数块负责处理文件夹添加提示文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def _folder_add_tooltip_text(self) -> str:
         provider = self._folder_add_tooltip_provider
         if callable(provider):
@@ -310,10 +341,12 @@ class ResourceFolderTreeView(QTreeView):
                 pass
         return "选择最近或最新的文件夹"
 
+    # 这个函数块负责同步floating滚动条value状态，保持浏览器视图和索引缓存一致。
     def _sync_floating_scrollbar_value(self, value: int) -> None:
         if self._floating_scrollbar.value() != value:
             self._floating_scrollbar.setValue(value)
 
+    # 这个函数块负责同步floating滚动条range状态，保持浏览器视图和索引缓存一致。
     def _sync_floating_scrollbar_range(self, minimum: int, maximum: int) -> None:
         source = self.verticalScrollBar()
         self._floating_scrollbar.setRange(minimum, maximum)
@@ -326,6 +359,7 @@ class ResourceFolderTreeView(QTreeView):
         elif self.underMouse():
             self._fade_scrollbar_to(1.0)
 
+    # 这个函数块负责处理fade滚动条到，服务浏览器网格、侧栏或详情的当前运行路径。
     def _fade_scrollbar_to(self, opacity: float) -> None:
         if self.verticalScrollBar().maximum() <= self.verticalScrollBar().minimum():
             opacity = 0.0
@@ -337,14 +371,17 @@ class ResourceFolderTreeView(QTreeView):
         self._scrollbar_fade.setEndValue(float(opacity))
         self._scrollbar_fade.start()
 
+    # 这个函数块负责收尾滚动条fade流程，释放临时状态并触发后续刷新。
     def _finish_scrollbar_fade(self) -> None:
         if self._scrollbar_effect.opacity() <= 0.01:
             self._floating_scrollbar.hide()
 
+    # 这个函数块负责处理enter事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def enterEvent(self, event) -> None:
         self._fade_scrollbar_to(1.0)
         super().enterEvent(event)
 
+    # 这个函数块负责处理leave事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def leaveEvent(self, event) -> None:
         self._folder_add_hovered = False
         self._clear_drop_feedback()
@@ -354,11 +391,13 @@ class ResourceFolderTreeView(QTreeView):
         self.viewport().update()
         super().leaveEvent(event)
 
+    # 这个函数块负责处理resize事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._floating_scrollbar.setGeometry(self.width() - 10, 4, 8, max(0, self.height() - 8))
         self._sync_floating_scrollbar_range(self.verticalScrollBar().minimum(), self.verticalScrollBar().maximum())
 
+    # 这个函数块负责处理brancharrowrect，服务浏览器网格、侧栏或详情的当前运行路径。
     def _branch_arrow_rect(self, index: QModelIndex) -> QRect:
         rect = self.visualRect(index)
         depth = _tree_index_depth(index)
@@ -368,12 +407,14 @@ class ResourceFolderTreeView(QTreeView):
         x = base_x + depth * step
         return QRect(x, rect.top() + (rect.height() - size) // 2, size, size)
 
+    # 这个函数块负责处理arrowangle，服务浏览器网格、侧栏或详情的当前运行路径。
     def arrow_angle(self, index: QModelIndex) -> float:
         key = _tree_index_key(index)
         if key in self._arrow_angles:
             return self._arrow_angles[key]
         return 0.0 if self.isExpanded(index) else -90.0
 
+    # 这个函数块负责启动arrowanimation流程，准备线程、信号或临时状态。
     def _start_arrow_animation(self, index: QModelIndex, target: float) -> None:
         if not index.isValid():
             return
@@ -385,6 +426,7 @@ class ResourceFolderTreeView(QTreeView):
             self._arrow_timer.start()
         self.viewport().update()
 
+    # 这个函数块负责处理advancearrowanimation，服务浏览器网格、侧栏或详情的当前运行路径。
     def _advance_arrow_animation(self) -> None:
         if not self._arrow_targets:
             self._arrow_timer.stop()
@@ -404,6 +446,7 @@ class ResourceFolderTreeView(QTreeView):
         if not self._arrow_targets:
             self._arrow_timer.stop()
 
+    # 这个函数块负责处理mousePress事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mousePressEvent(self, event) -> None:
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         index = self.indexAt(pos)
@@ -437,6 +480,7 @@ class ResourceFolderTreeView(QTreeView):
                 self._drag_start_folder_key = folder_key
         super().mousePressEvent(event)
 
+    # 这个函数块负责处理mouse移动事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseMoveEvent(self, event) -> None:
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         buttons = event.buttons() if hasattr(event, "buttons") else Qt.MouseButton.NoButton
@@ -467,6 +511,7 @@ class ResourceFolderTreeView(QTreeView):
         self._folder_add_hovered = hovered
         super().mouseMoveEvent(event)
 
+    # 这个函数块负责处理dragEnter事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def dragEnterEvent(self, event) -> None:
         if self._is_internal_folder_drag(event):
             event.setDropAction(self._folder_drop_action(event))
@@ -483,6 +528,7 @@ class ResourceFolderTreeView(QTreeView):
         self.viewport().update()
         event.ignore()
 
+    # 这个函数块负责处理drag移动事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def dragMoveEvent(self, event) -> None:
         if self._is_internal_folder_drag(event):
             source_key = self._folder_key_from_mime(event)
@@ -546,11 +592,13 @@ class ResourceFolderTreeView(QTreeView):
             self.viewport().update()
         event.ignore()
 
+    # 这个函数块负责处理dragLeave事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def dragLeaveEvent(self, event) -> None:
         self._clear_drop_feedback()
         self.viewport().update()
         super().dragLeaveEvent(event)
 
+    # 这个函数块负责处理drop事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def dropEvent(self, event) -> None:
         if self._is_internal_folder_drag(event):
             source_key = self._folder_key_from_mime(event)
@@ -632,7 +680,9 @@ class ResourceFolderTreeView(QTreeView):
             return
         super().dropEvent(event)
 
+# 这个类块封装资源文件夹树Delegate，集中维护浏览器 UI 核心的状态和回调。
 class ResourceFolderTreeDelegate(QStyledItemDelegate):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(
         self,
         parent=None,
@@ -652,6 +702,7 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
         self.tag_tree_icon = tag_tree_icon or QIcon()
         self.tag_icon = tag_icon or QIcon()
 
+    # 这个函数块负责处理theme颜色，服务浏览器网格、侧栏或详情的当前运行路径。
     def _theme_color(self, option: QStyleOptionViewItem, name: str, fallback: str) -> QColor:
         widget = getattr(option, "widget", None)
         if widget is not None:
@@ -661,6 +712,7 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
                 return color
         return QColor(fallback)
 
+    # 这个函数块负责处理绘制，服务浏览器网格、侧栏或详情的当前运行路径。
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -858,10 +910,12 @@ class ResourceFolderTreeDelegate(QStyledItemDelegate):
             painter.drawText(count_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count_text)
         painter.restore()
 
+    # 这个函数块负责处理尺寸Hint，服务浏览器网格、侧栏或详情的当前运行路径。
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         base = super().sizeHint(option, index)
         return QSize(base.width(), 23)
 
+    # 这个函数块负责绘制标签树icon内容，保持绘制路径独立于数据查询。
     def _paint_tag_tree_icon(self, painter: QPainter, rect: QRect, kind: str, color: QColor) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)

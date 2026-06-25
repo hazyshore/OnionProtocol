@@ -1,3 +1,4 @@
+# 卡片浏览器标签管理：管理标签树、选择状态和标签计数。
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPoint, QModelIndex, QRect, QRectF, Qt, Signal
@@ -60,7 +61,9 @@ _GBK_INITIAL_RANGES: tuple[tuple[int, str], ...] = (
 )
 
 
+# 这个类块封装标签Manager树视图，集中维护浏览器 UI 核心的状态和回调。
 class _TagManagerTreeView(QTreeView):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("ResourceBrowserTagManagerTree")
@@ -77,6 +80,7 @@ class _TagManagerTreeView(QTreeView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
+    # 这个函数块负责处理brancharrowrect，服务浏览器网格、侧栏或详情的当前运行路径。
     def _branch_arrow_rect(self, index: QModelIndex) -> QRect:
         rect = self.visualRect(index).adjusted(0, 2, -2, -2)
         depth = 0
@@ -87,6 +91,7 @@ class _TagManagerTreeView(QTreeView):
         x = rect.left() + 10 + depth * 18
         return QRect(x - 4, rect.center().y() - 8, 18, 16)
 
+    # 这个函数块负责处理mousePress事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mousePressEvent(self, event) -> None:
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         index = self.indexAt(pos)
@@ -105,12 +110,15 @@ class _TagManagerTreeView(QTreeView):
         super().mousePressEvent(event)
 
 
+# 这个类块封装标签Manager树Delegate，集中维护浏览器 UI 核心的状态和回调。
 class _TagManagerTreeDelegate(QStyledItemDelegate):
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None):
         super().__init__(parent)
         self.tag_tree_icon = QIcon(_resource_icon_path("tag-tree.svg"))
         self.tag_icon = QIcon(_resource_icon_path("tag.svg"))
 
+    # 这个函数块负责处理绘制，服务浏览器网格、侧栏或详情的当前运行路径。
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -160,11 +168,13 @@ class _TagManagerTreeDelegate(QStyledItemDelegate):
             painter.drawText(rect.adjusted(0, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count_text)
         painter.restore()
 
+    # 这个函数块负责处理尺寸Hint，服务浏览器网格、侧栏或详情的当前运行路径。
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex):
         size = super().sizeHint(option, index)
         size.setHeight(34)
         return size
 
+    # 这个函数块负责处理depth，服务浏览器网格、侧栏或详情的当前运行路径。
     def _depth(self, index: QModelIndex) -> int:
         depth = 0
         parent = index.parent()
@@ -173,6 +183,7 @@ class _TagManagerTreeDelegate(QStyledItemDelegate):
             parent = parent.parent()
         return depth
 
+    # 这个函数块负责绘制arrow内容，保持绘制路径独立于数据查询。
     def _paint_arrow(self, painter: QPainter, x: int, center_y: int, expanded: bool, color: QColor) -> None:
         painter.save()
         painter.setPen(Qt.PenStyle.NoPen)
@@ -184,6 +195,7 @@ class _TagManagerTreeDelegate(QStyledItemDelegate):
         painter.drawPolygon(points)
         painter.restore()
 
+    # 这个函数块负责绘制icon内容，保持绘制路径独立于数据查询。
     def _paint_icon(self, painter: QPainter, rect: QRectF, kind: str, color: QColor) -> None:
         target_icon = self.tag_icon if kind in {"tag", "favorite_tag", "ungrouped_tag"} else self.tag_tree_icon
         if isinstance(target_icon, QIcon) and not target_icon.isNull():
@@ -215,13 +227,16 @@ class _TagManagerTreeDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+# 这个类块封装标签Manager标签按钮，集中维护浏览器 UI 核心的状态和回调。
 class _TagManagerTagButton(QPushButton):
     doubleClicked = Signal(str)
 
+    # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, tag: str, text: str, parent=None):
         super().__init__(text, parent)
         self._tag = tag
 
+    # 这个函数块负责处理mouseDoubleClick事件，服务浏览器网格、侧栏或详情的当前运行路径。
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.doubleClicked.emit(self._tag)
@@ -230,12 +245,15 @@ class _TagManagerTagButton(QPushButton):
         super().mouseDoubleClickEvent(event)
 
 
+# 这个类块封装资源浏览器标签ManagerMixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserTagManagerMixin:
 
+    # 这个函数块负责设置标签management可见状态，确保相关控件和缓存同步变化。
     def _set_tag_management_visible(self, visible: bool) -> None:
         self.scroll.setVisible(not visible)
         self.tag_manager_panel.setVisible(visible)
 
+    # 这个函数块负责处理show标签management，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_tag_management(self) -> None:
         self._tag_entry_filter = None
         self._set_tag_management_visible(True)
@@ -285,6 +303,7 @@ class ResourceBrowserTagManagerMixin:
         host_layout.addWidget(list_panel, 1)
         self._show_tag_management_detail(tags, tagged_count, total_count)
 
+    # 这个函数块负责创建标签manager树header对象，集中处理默认值和兼容参数。
     def _make_tag_manager_tree_header(self, group_count: int) -> QWidget:
         header = QWidget()
         header.setObjectName("ResourceBrowserTagManagerSectionHeader")
@@ -304,6 +323,7 @@ class ResourceBrowserTagManagerMixin:
         layout.addWidget(add_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return header
 
+    # 这个函数块负责创建标签manager树对象，集中处理默认值和兼容参数。
     def _make_tag_manager_tree(
         self,
         tags: list[str],
@@ -357,6 +377,7 @@ class ResourceBrowserTagManagerMixin:
         self._restore_tag_manager_tree_state(tree)
         return tree
 
+    # 这个函数块负责应用标签manager树themeproperties结果，把后台数据转换为当前 UI 状态。
     def _apply_tag_manager_tree_theme_properties(self, tree: QTreeView) -> None:
         theme = self._theme() if hasattr(self, "_theme") else None
         if theme is not None:
@@ -376,6 +397,7 @@ class ResourceBrowserTagManagerMixin:
         for name, value in properties.items():
             tree.setProperty(name, value)
 
+    # 这个函数块负责处理标签manager树条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_manager_tree_item(
         self,
         label: str,
@@ -394,6 +416,7 @@ class ResourceBrowserTagManagerMixin:
         item.setData(self._tag_manager_tree_node_id(str(kind or ""), str(value or ""), str(group_name or "")), Qt.ItemDataRole.UserRole)
         return item
 
+    # 这个函数块负责处理标签manager树nodeid，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_manager_tree_node_id(self, kind: str, value: str, group_name: str = "") -> str:
         kind = str(kind or "")
         value = str(value or "")
@@ -402,12 +425,14 @@ class ResourceBrowserTagManagerMixin:
             return f"{kind}:{group_name}:{value}"
         return f"{kind}:{value}"
 
+    # 这个函数块负责处理标签managerungrouped标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_manager_ungrouped_tags(self, tags: list[str], grouped_tags: set[str]) -> list[str]:
         return [
             tag for tag in tags
             if tag not in grouped_tags and not self._tag_is_hidden_auto_noise(tag)
         ]
 
+    # 这个函数块负责记住标签manager树expanded状态，供后续恢复和最近路径使用。
     def _remember_tag_manager_tree_expanded(self, index: QModelIndex, expanded: bool) -> None:
         node_id = str(index.data(Qt.ItemDataRole.UserRole) or "")
         if not node_id:
@@ -419,6 +444,7 @@ class ResourceBrowserTagManagerMixin:
             values.discard(node_id)
         self._tag_manager_expanded_nodes = values
 
+    # 这个函数块负责处理恢复标签manager树状态，服务浏览器网格、侧栏或详情的当前运行路径。
     def _restore_tag_manager_tree_state(self, tree: QTreeView) -> None:
         expanded = set(getattr(self, "_tag_manager_expanded_nodes", set()) or set())
         model = tree.model()
@@ -442,7 +468,9 @@ class ResourceBrowserTagManagerMixin:
         if selected_index.isValid():
             tree.setCurrentIndex(selected_index)
 
+    # 这个函数块负责处理iter标签manager树indexes，服务浏览器网格、侧栏或详情的当前运行路径。
     def _iter_tag_manager_tree_indexes(self, model: QStandardItemModel):
+        # 这个函数块负责处理walk，服务浏览器网格、侧栏或详情的当前运行路径。
         def walk(parent: QModelIndex = QModelIndex()):
             for row in range(model.rowCount(parent)):
                 index = model.index(row, 0, parent)
@@ -450,6 +478,7 @@ class ResourceBrowserTagManagerMixin:
                 yield from walk(index)
         yield from walk()
 
+    # 这个函数块负责处理标签manager树clicked事件或后台回调，把外部信号落到当前对象状态。
     def _on_tag_manager_tree_clicked(self, index: QModelIndex) -> None:
         if not index.isValid():
             return
@@ -466,6 +495,7 @@ class ResourceBrowserTagManagerMixin:
         elif kind in {"tag", "favorite_tag", "ungrouped_tag"}:
             self._select_tag_for_management(value, refresh=False)
 
+    # 这个函数块负责处理show标签manager树context菜单，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_tag_manager_tree_context_menu(self, tree: QTreeView, pos: QPoint) -> None:
         index = tree.indexAt(pos)
         if not index.isValid():
@@ -479,6 +509,7 @@ class ResourceBrowserTagManagerMixin:
         elif kind in {"tag", "favorite_tag", "ungrouped_tag"}:
             self._show_tag_context_menu(value, global_pos, group)
 
+    # 这个函数块负责处理populate标签catalogpanel，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_tag_catalog_panel(self, list_layout: QVBoxLayout, tags: list[str], counts: dict[str, int]) -> None:
         search = QLineEdit()
         search.setObjectName("ResourceBrowserTagManagerSearch")
@@ -521,6 +552,7 @@ class ResourceBrowserTagManagerMixin:
         tag_scroll.setWidget(tag_list)
         list_layout.addWidget(tag_scroll, 1)
 
+    # 这个函数块负责处理populate标签grouppanel，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_tag_group_panel(self, list_layout: QVBoxLayout, counts: dict[str, int]) -> None:
         group = self._current_tag_group()
         if group is None:
@@ -580,6 +612,7 @@ class ResourceBrowserTagManagerMixin:
         tag_scroll.setWidget(tag_list)
         list_layout.addWidget(tag_scroll, 1)
 
+    # 这个函数块负责创建标签网格对象，集中处理默认值和兼容参数。
     def _make_tag_grid(self, tags: list[str], counts: dict[str, int], *, group_name: str = "") -> QWidget:
         group_host = QWidget()
         group_host.setObjectName("ResourceBrowserTagManagerGroupGrid")
@@ -606,12 +639,14 @@ class ResourceBrowserTagManagerMixin:
             )
         return group_host
 
+    # 这个函数块负责处理标签manager当前标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_manager_current_tag(self, tags: list[str]) -> str:
         current = str(getattr(self, "_tag_manager_selected_tag", "") or "")
         if current in tags:
             return current
         return tags[0] if tags else ""
 
+    # 这个函数块负责选择标签用于management目标，统一维护选择集合和视觉状态。
     def _select_tag_for_management(self, tag: str, *, refresh: bool = True) -> None:
         tag = str(tag or "").strip()
         if not tag:
@@ -621,20 +656,24 @@ class ResourceBrowserTagManagerMixin:
         if refresh:
             self._show_tag_management()
 
+    # 这个函数块负责处理标签managermode，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_manager_mode(self) -> str:
         mode = str(getattr(self, "_tag_manager_current_mode", "all") or "all")
         return mode if mode in {"all", "favorite", "group"} else "all"
 
+    # 这个函数块负责设置标签managermode状态，确保相关控件和缓存同步变化。
     def _set_tag_manager_mode(self, mode: str) -> None:
         self._tag_manager_current_mode = mode if mode in {"all", "favorite", "group"} else "all"
         if self._tag_manager_current_mode != "group":
             self._tag_manager_selected_group = ""
         self._show_tag_management()
 
+    # 这个函数块负责刷新标签management搜索视图或缓存，保持当前筛选和选择语义。
     def _refresh_tag_management_search(self, text: str) -> None:
         self._tag_manager_search_text = str(text or "")
         self._show_tag_management()
 
+    # 这个函数块负责处理标签managerfiltered标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_manager_filtered_tags(self, tags: list[str], query: str) -> list[str]:
         query = str(query or "").strip().lower()
         favorites = getattr(self, "_favorite_tags", set())
@@ -647,6 +686,7 @@ class ResourceBrowserTagManagerMixin:
         ]
         return sorted(out, key=lambda tag: (self._tag_group_label(tag), tag.lower()))
 
+    # 这个函数块负责处理标签group标签文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_group_label(self, tag: str) -> str:
         text = str(tag or "").strip()
         if not text:
@@ -670,6 +710,7 @@ class ResourceBrowserTagManagerMixin:
             previous = initial
         return previous
 
+    # 这个函数块负责同步标签management侧栏count状态，保持浏览器视图和索引缓存一致。
     def _sync_tag_management_sidebar_count(self, count: int) -> None:
         finder = getattr(self, "_find_tree_item", None)
         if not callable(finder):
@@ -681,6 +722,7 @@ class ResourceBrowserTagManagerMixin:
         except Exception:
             pass
 
+    # 这个函数块负责刷新侧栏标签树视图或缓存，保持当前筛选和选择语义。
     def _refresh_sidebar_tag_tree(self, group_name: str = "") -> None:
         populate = getattr(self, "_populate_categories", None)
         if callable(populate):
@@ -701,6 +743,7 @@ class ResourceBrowserTagManagerMixin:
         except Exception:
             pass
 
+    # 这个函数块负责处理标签management资源counts，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_management_resource_counts(self) -> tuple[int, int]:
         if getattr(self, "_index_mode", False) and getattr(self, "_index_cache_conn", None) is not None:
             roots_getter = getattr(self, "_index_query_roots", None)
@@ -715,6 +758,7 @@ class ResourceBrowserTagManagerMixin:
         tagged = sum(1 for entry in self.entries if self._entry_manual_tags(entry))
         return len(self.entries), tagged
 
+    # 这个函数块负责处理ensurebuiltin标签groups，服务浏览器网格、侧栏或详情的当前运行路径。
     def _ensure_builtin_tag_groups(self) -> None:
         personality_tags = self._personality_tags()
         if not personality_tags:
@@ -745,6 +789,7 @@ class ResourceBrowserTagManagerMixin:
             self._tag_groups = groups
             self._save_tag_metadata()
 
+    # 这个函数块负责处理personality标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _personality_tags(self) -> list[str]:
         excluded = {"KK", "KKS", "\u89d2\u8272\u5361", "\u670d\u88c5\u5361", "\u573a\u666f\u5361"}
         index_counts = self._index_tag_counts(file_type="character", source="auto")
@@ -764,15 +809,18 @@ class ResourceBrowserTagManagerMixin:
         counts = self._tag_counts()
         return sorted(tags, key=lambda tag: (-counts.get(tag, 0), tag.lower()))
 
+    # 这个函数块负责处理builtinauto标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _builtin_auto_tags(self) -> set[str]:
         return {"KK", "KKS", "\u89d2\u8272\u5361", "\u670d\u88c5\u5361", "\u573a\u666f\u5361", *self._personality_tags()}
 
+    # 这个函数块负责处理标签can删除，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_can_delete(self, tag: str) -> bool:
         tag = str(tag or "").strip()
         if not tag:
             return False
         return self._tag_has_manual_usage(tag)
 
+    # 这个函数块负责处理当前标签group，服务浏览器网格、侧栏或详情的当前运行路径。
     def _current_tag_group(self) -> dict[str, object] | None:
         selected = str(getattr(self, "_tag_manager_selected_group", "") or "").strip()
         groups = self._normalized_tag_groups()
@@ -785,12 +833,14 @@ class ResourceBrowserTagManagerMixin:
             return groups[0]
         return None
 
+    # 这个函数块负责处理find标签group，服务浏览器网格、侧栏或详情的当前运行路径。
     def _find_tag_group(self, name: str) -> dict[str, object] | None:
         index = self._tag_group_index(name)
         if index >= 0:
             return self._tag_groups[index]
         return None
 
+    # 这个函数块负责处理标签group索引，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_group_index(self, name: str) -> int:
         name = str(name or "").strip()
         if not name:
@@ -801,6 +851,7 @@ class ResourceBrowserTagManagerMixin:
                 return index
         return -1
 
+    # 这个函数块负责选择标签group目标，统一维护选择集合和视觉状态。
     def _select_tag_group(self, name: str) -> None:
         name = str(name or "").strip()
         if self._tag_group_index(name) < 0:
@@ -809,6 +860,7 @@ class ResourceBrowserTagManagerMixin:
         self._tag_manager_selected_group = name
         self._show_tag_management()
 
+    # 这个函数块负责创建标签group对象，并把初始化细节留在当前模块内。
     def _create_tag_group(self) -> None:
         name, ok = QInputDialog.getText(self, "\u6dfb\u52a0\u7fa4\u7ec4", "\u7fa4\u7ec4\u540d\uff1a")
         if not ok:
@@ -826,6 +878,7 @@ class ResourceBrowserTagManagerMixin:
         self._refresh_sidebar_tag_tree(name)
         self._select_tag_group(name)
 
+    # 这个函数块负责处理重命名标签group，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rename_tag_group(self, name: str) -> None:
         groups = self._normalized_tag_groups()
         index = self._tag_group_index(name)
@@ -851,6 +904,7 @@ class ResourceBrowserTagManagerMixin:
         self._refresh_sidebar_tag_tree(new_name)
         self._show_tag_management()
 
+    # 这个函数块负责处理删除标签group，服务浏览器网格、侧栏或详情的当前运行路径。
     def _delete_tag_group(self, name: str) -> None:
         group = self._find_tag_group(name)
         if group is None:
@@ -873,6 +927,7 @@ class ResourceBrowserTagManagerMixin:
         self._refresh_sidebar_tag_tree()
         self._show_tag_management()
 
+    # 这个函数块负责处理edit标签groupdescription，服务浏览器网格、侧栏或详情的当前运行路径。
     def _edit_tag_group_description(self, name: str) -> None:
         group = self._find_tag_group(name)
         if group is None:
@@ -889,6 +944,7 @@ class ResourceBrowserTagManagerMixin:
         self._save_tag_metadata()
         self._show_tag_management()
 
+    # 这个函数块负责处理show标签group标签picker，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_tag_group_tag_picker(self, name: str, anchor: QWidget) -> None:
         name = str(name or "").strip()
         if self._find_tag_group(name) is None:
@@ -943,18 +999,21 @@ class ResourceBrowserTagManagerMixin:
         if self.tag_group_picker_search is not None:
             self.tag_group_picker_search.setFocus()
 
+    # 这个函数块负责忘记标签group标签picker状态，把用户移除动作同步到缓存。
     def _forget_tag_group_tag_picker(self) -> None:
         self.tag_group_picker_popup = None
         self.tag_group_picker_search = None
         self.tag_group_picker_list = None
         self._tag_group_picker_group = ""
 
+    # 这个函数块负责关闭标签group标签picker相关 UI 或后台资源，避免残留引用。
     def _close_tag_group_tag_picker(self) -> None:
         popup = getattr(self, "tag_group_picker_popup", None)
         if popup is not None:
             popup.close()
         self._forget_tag_group_tag_picker()
 
+    # 这个函数块负责处理position标签group标签picker，服务浏览器网格、侧栏或详情的当前运行路径。
     def _position_tag_group_tag_picker(self, anchor: QWidget) -> None:
         popup = getattr(self, "tag_group_picker_popup", None)
         if popup is None:
@@ -970,6 +1029,7 @@ class ResourceBrowserTagManagerMixin:
             y = max(76, self.height() - height - 20)
         popup.setGeometry(x, y, width, height)
 
+    # 这个函数块负责刷新标签group标签picker视图或缓存，保持当前筛选和选择语义。
     def _refresh_tag_group_tag_picker(self) -> None:
         layout = getattr(self, "tag_group_picker_list", None)
         if layout is None:
@@ -1012,6 +1072,7 @@ class ResourceBrowserTagManagerMixin:
             layout.addWidget(empty)
         layout.addStretch(1)
 
+    # 这个函数块负责处理添加标签grouppickersection，服务浏览器网格、侧栏或详情的当前运行路径。
     def _add_tag_group_picker_section(self, text: str) -> None:
         layout = getattr(self, "tag_group_picker_list", None)
         if layout is None:
@@ -1020,6 +1081,7 @@ class ResourceBrowserTagManagerMixin:
         label.setObjectName("ResourceBrowserTagGroupPickerSection")
         layout.addWidget(label)
 
+    # 这个函数块负责创建标签grouppicker网格对象，集中处理默认值和兼容参数。
     def _make_tag_group_picker_grid(
         self,
         group_name: str,
@@ -1046,6 +1108,7 @@ class ResourceBrowserTagManagerMixin:
             )
         return host
 
+    # 这个函数块负责创建标签grouppicker行对象，集中处理默认值和兼容参数。
     def _make_tag_group_picker_row(self, group_name: str, tag: str, count: int, *, selected: bool) -> QPushButton:
         prefix = "\u2713 " if selected else "\u2022 "
         suffix = f" ({count})" if count > 0 else ""
@@ -1061,6 +1124,7 @@ class ResourceBrowserTagManagerMixin:
         )
         return button
 
+    # 这个函数块负责设置标签ingroup状态，确保相关控件和缓存同步变化。
     def _set_tag_in_group(self, group_name: str, tag: str, enabled: bool) -> None:
         groups = self._normalized_tag_groups()
         index = self._tag_group_index(group_name)
@@ -1089,6 +1153,7 @@ class ResourceBrowserTagManagerMixin:
             popup.show()
             popup.raise_()
 
+    # 这个函数块负责处理事件筛选，服务浏览器网格、侧栏或详情的当前运行路径。
     def eventFilter(self, watched, event) -> bool:
         if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
             popup = getattr(self, "tag_group_picker_popup", None)
@@ -1098,6 +1163,7 @@ class ResourceBrowserTagManagerMixin:
                 return True
         return super().eventFilter(watched, event)
 
+    # 这个函数块负责处理移除标签来源group，服务浏览器网格、侧栏或详情的当前运行路径。
     def _remove_tag_from_group(self, group_name: str, tag: str) -> None:
         group = self._find_tag_group(group_name)
         if group is None:
@@ -1111,6 +1177,7 @@ class ResourceBrowserTagManagerMixin:
         self._refresh_sidebar_tag_tree(group_name)
         self._show_tag_management()
 
+    # 这个函数块负责创建标签managernav行对象，集中处理默认值和兼容参数。
     def _make_tag_manager_nav_row(self, label: str, count: int, *, selected: bool, callback=None) -> QPushButton:
         button = QPushButton(f"{label}    {count}")
         button.setObjectName("ResourceBrowserTagManagerNavRow")
@@ -1121,6 +1188,7 @@ class ResourceBrowserTagManagerMixin:
             button.clicked.connect(callback)
         return button
 
+    # 这个函数块负责创建标签managergroupheader对象，集中处理默认值和兼容参数。
     def _make_tag_manager_group_header(self, count: int) -> QWidget:
         header = QWidget()
         header.setObjectName("ResourceBrowserTagManagerSectionHeader")
@@ -1140,6 +1208,7 @@ class ResourceBrowserTagManagerMixin:
         layout.addWidget(add_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return header
 
+    # 这个函数块负责创建标签managergroup行对象，集中处理默认值和兼容参数。
     def _make_tag_manager_group_row(self, name: str, count: int, *, selected: bool) -> QPushButton:
         button = QPushButton(f"{name}    {count}")
         button.setObjectName("ResourceBrowserTagManagerGroupRow")
@@ -1153,6 +1222,7 @@ class ResourceBrowserTagManagerMixin:
         )
         return button
 
+    # 这个函数块负责创建标签manager标签行对象，集中处理默认值和兼容参数。
     def _make_tag_manager_tag_row(
         self,
         tag: str,
@@ -1179,6 +1249,7 @@ class ResourceBrowserTagManagerMixin:
         )
         return button
 
+    # 这个函数块负责处理标签managerchipstylesheet，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_manager_chip_stylesheet(self, tag: str) -> str:
         red, green, blue = self._tag_chip_color(tag)
         return f"""
@@ -1207,6 +1278,7 @@ class ResourceBrowserTagManagerMixin:
             }}
         """
 
+    # 这个函数块负责处理show标签context菜单，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_tag_context_menu(self, tag: str, global_pos, group_name: str = "") -> None:
         tag = str(tag or "").strip()
         if not tag:
@@ -1236,6 +1308,7 @@ class ResourceBrowserTagManagerMixin:
         elif action == delete_action:
             self._delete_tag(tag)
 
+    # 这个函数块负责处理show标签groupcontext菜单，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_tag_group_context_menu(self, name: str, global_pos) -> None:
         name = str(name or "").strip()
         if not name:
@@ -1251,6 +1324,7 @@ class ResourceBrowserTagManagerMixin:
         elif action == delete_action:
             self._delete_tag_group(name)
 
+    # 这个函数块负责处理togglefavorite标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _toggle_favorite_tag(self, tag: str) -> None:
         favorites = getattr(self, "_favorite_tags", set())
         if tag in favorites:
@@ -1261,6 +1335,7 @@ class ResourceBrowserTagManagerMixin:
         self._save_tag_metadata()
         self._show_tag_management()
 
+    # 这个函数块负责处理重命名标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rename_tag(self, tag: str) -> None:
         new_tag, ok = QInputDialog.getText(self, "\u91cd\u547d\u540d\u6807\u7b7e", "\u65b0\u6807\u7b7e\u540d\uff1a", text=tag)
         if not ok:
@@ -1317,6 +1392,7 @@ class ResourceBrowserTagManagerMixin:
         if self.selected_entry is not None:
             self._update_detail_tags(self.selected_entry)
 
+    # 这个函数块负责处理删除标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _delete_tag(self, tag: str) -> None:
         reply = QMessageBox.question(
             self,
@@ -1372,6 +1448,7 @@ class ResourceBrowserTagManagerMixin:
         if self.selected_entry is not None:
             self._update_detail_tags(self.selected_entry)
 
+    # 这个函数块负责处理show标签management详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_tag_management_detail(self, tags: list[str], tagged_count: int, total_count: int | None = None) -> None:
         self._close_detail_tag_picker()
         self._set_detail_mode(folder=False)

@@ -1,3 +1,4 @@
+# 卡片浏览器详情 helper：提供详情页渲染所需的格式化和图像工具。
 from __future__ import annotations
 
 import ctypes
@@ -19,6 +20,7 @@ _WINDOWS_RESERVED_FILENAMES = {
 }
 
 
+# 这个函数块负责选择路径inexplorer目标，统一维护选择集合和视觉状态。
 def _select_path_in_explorer(path: Path) -> bool:
     if os.name != "nt":
         return False
@@ -62,6 +64,7 @@ def _select_path_in_explorer(path: Path) -> bool:
         return False
 
 
+# 这个函数块负责选择路径inexplorerfallback目标，统一维护选择集合和视觉状态。
 def _select_path_in_explorer_fallback(path: Path) -> bool:
     if os.name != "nt":
         return False
@@ -73,6 +76,7 @@ def _select_path_in_explorer_fallback(path: Path) -> bool:
         return False
 
 
+# 这个函数块负责处理打开路径parentinexplorer，服务浏览器网格、侧栏或详情的当前运行路径。
 def _open_path_parent_in_explorer(path: Path) -> bool:
     try:
         target = path.parent if path.is_file() else path
@@ -86,6 +90,7 @@ def _open_path_parent_in_explorer(path: Path) -> bool:
         return False
 
 
+# 这个函数块负责处理safe详情filename，服务浏览器网格、侧栏或详情的当前运行路径。
 def _safe_detail_filename(raw: str, current_suffix: str) -> tuple[str, str]:
     value = str(raw or "").strip().strip('"')
     if not value:
@@ -113,6 +118,7 @@ def _safe_detail_filename(raw: str, current_suffix: str) -> tuple[str, str]:
     return filename, ""
 
 
+# 这个函数块负责处理safe详情文件夹name，服务浏览器网格、侧栏或详情的当前运行路径。
 def _safe_detail_folder_name(raw: str) -> tuple[str, str]:
     value = str(raw or "").strip().strip('"')
     if not value:

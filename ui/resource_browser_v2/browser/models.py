@@ -1,3 +1,4 @@
+# 卡片浏览器模型定义：集中 ResourceBrowserEntry 和树节点角色常量。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -5,6 +6,7 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import Qt
 
 
+# 这个类块封装资源浏览器条目，集中维护浏览器 UI 核心的状态和回调。
 @dataclass
 class ResourceBrowserEntry:
     path: str
