@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer, QUrl, QSize, QPropertyAnimation, QEasingCurve, QEvent, QRectF
 from PySide6.QtGui import (
     QIcon, QDesktopServices, QAction, QPixmap, QPainter, QColor, QPalette, QBrush, QCursor,
-    QTextCharFormat, QTextCursor, QPainterPath, QPen,
+    QTextCharFormat, QTextCursor, QPainterPath, QPen, QRegion,
 )
 
 from app.card_browser_title_toolbar import CARD_BROWSER_PAGE_INDEX, CardBrowserTitleToolbarController
@@ -88,7 +88,7 @@ except Exception:
 
 
 class WindowShellFrame(QFrame):
-    """Outer frameless-window surface with matched rounded clipping and border."""
+    """Outer frameless-window surface with matched rounded background."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -134,10 +134,50 @@ class WindowShellFrame(QFrame):
             path = QPainterPath()
             path.addRoundedRect(draw_rect, radius, radius)
             painter.fillPath(path, self._background)
-            if self._border_width > 0:
-                painter.setPen(QPen(self._border, self._border_width))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(path)
+        finally:
+            painter.end()
+
+
+class WindowShellBorderOverlay(QWidget):
+    """Transparent overlay that keeps the themed window border above page content."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("WindowShellBorderOverlay")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self._border = QColor("#2f3142")
+        self._corner_radius = 16.0
+        self._border_width = 1.0
+
+    def set_chrome_colors(self, border: str) -> None:
+        color = QColor(border)
+        if color.isValid():
+            self._border = color
+        self.update()
+
+    def set_chrome_shape(self, radius: float, border_width: float = 1.0) -> None:
+        self._corner_radius = max(0.0, float(radius))
+        self._border_width = max(0.0, float(border_width))
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        rect = self.rect()
+        if self._border_width <= 0 or rect.width() <= 0 or rect.height() <= 0:
+            return
+
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            radius = min(self._corner_radius, rect.width() / 2, rect.height() / 2)
+            inset = self._border_width / 2.0
+            draw_rect = QRectF(rect).adjusted(inset, inset, -inset, -inset)
+            path = QPainterPath()
+            path.addRoundedRect(draw_rect, radius, radius)
+            painter.setPen(QPen(self._border, self._border_width))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
         finally:
             painter.end()
 
@@ -451,6 +491,7 @@ class AutoUnpackerApp(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.update_tab_width()
+        self.update_window_mask()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1109,6 +1150,7 @@ class AutoUnpackerApp(QMainWindow):
     def eventFilter(self, source, event):
         if source is getattr(self, "window_shell", None) and event.type() == QEvent.Type.Resize:
             self.sync_wallpaper_layer_geometry()
+            self.sync_window_border_overlay_geometry()
         if isinstance(source, QPushButton):
             if source.objectName() in {"SideMenuButton", "SideMenuUtilityButton"} and event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
                 QTimer.singleShot(0, self.refresh_sidebar_icons)
@@ -1444,6 +1486,10 @@ class AutoUnpackerApp(QMainWindow):
         self.wallpaper_layer = WallpaperLayer(self.window_shell)
         self.wallpaper_layer.setGeometry(self.window_shell.rect())
         self.wallpaper_layer.lower()
+
+        self.window_border_overlay = WindowShellBorderOverlay(self.window_shell)
+        self.window_border_overlay.setGeometry(self.window_shell.rect())
+        self.window_border_overlay.raise_()
         self.window_shell.installEventFilter(self)
 
         self.shell_layout = QVBoxLayout(self.window_shell)
@@ -2472,23 +2518,55 @@ class AutoUnpackerApp(QMainWindow):
             layer.set_corner_radius(radius)
         layer.lower()
 
+    def sync_window_border_overlay_geometry(self):
+        overlay = getattr(self, "window_border_overlay", None)
+        shell = getattr(self, "window_shell", None)
+        if overlay is None or shell is None:
+            return
+        overlay.setGeometry(shell.rect())
+        overlay.raise_()
+
+    def current_window_corner_radius(self) -> float:
+        theme = getattr(self, "current_theme", None)
+        scale = float(getattr(self, "_ui_scale", 1.0) or 1.0)
+        return 0.0 if self.isMaximized() else float(theme_shape(theme, "window_radius")) * scale
+
+    def update_window_mask(self) -> None:
+        if self.isMaximized():
+            self.clearMask()
+            return
+        radius = self.current_window_corner_radius()
+        rect = self.rect()
+        if radius <= 0 or rect.width() <= 0 or rect.height() <= 0:
+            self.clearMask()
+            return
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(rect), radius, radius)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
     def sync_window_shell_chrome(self):
         shell = getattr(self, "window_shell", None)
         if shell is None or not hasattr(shell, "set_chrome_shape"):
             return
         scale = float(getattr(self, "_ui_scale", 1.0) or 1.0)
         theme = getattr(self, "current_theme", None)
-        radius = 0.0 if self.isMaximized() else float(theme_shape(theme, "window_radius")) * scale
+        radius = self.current_window_corner_radius()
         border_width = 0.0 if self.isMaximized() else max(1.0, round(scale))
         shell.set_chrome_shape(radius, border_width)
         shell.set_chrome_colors(
             theme_color(theme, "app_bg"),
             theme_color(theme, "window_border"),
         )
+        overlay = getattr(self, "window_border_overlay", None)
+        if overlay is not None:
+            overlay.set_chrome_shape(radius, border_width)
+            overlay.set_chrome_colors(theme_color(theme, "window_border"))
+            self.sync_window_border_overlay_geometry()
         layout = getattr(self, "shell_layout", None)
         if layout is not None:
             margin = int(round(border_width))
             layout.setContentsMargins(margin, margin, margin, margin)
+        self.update_window_mask()
 
     def apply_theme_font_family(self):
         """把主题字体 family 应用到现有控件；只换字体族，不改变字号和字重。"""
