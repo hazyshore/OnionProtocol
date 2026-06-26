@@ -67,9 +67,6 @@ class ResourceBrowserIndexMixin:
             root_key = rb_cache._folder_key(root_path)
             if root_key in scheduled:
                 continue
-            if self._resource_index_root_manifest_is_clean(root_path, recursive=bool(recursive_by_key.get(root_key, True))):
-                scheduled.add(root_key)
-                continue
             scheduled.add(root_key)
             scheduler(
                 str(root_path),

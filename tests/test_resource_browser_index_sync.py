@@ -565,7 +565,7 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
                 except Exception:
                     pass
 
-    def test_load_index_sidebars_does_not_startup_verify_clean_manifest(self):
+    def test_load_index_sidebars_schedules_startup_verify_for_clean_manifest(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
             db_path = tmp / "cache.sqlite3"
@@ -584,7 +584,38 @@ class ResourceBrowserIndexSyncTests(unittest.TestCase):
 
                 h._load_index_sidebars()
 
-                self.assertEqual(h.scheduled_diffs, [])
+                self.assertEqual(len(h.scheduled_diffs), 1)
+                scheduled_folder, kwargs = h.scheduled_diffs[0]
+                self.assertEqual(rb_cache._folder_key(scheduled_folder), rb_cache._folder_key(root))
+                self.assertEqual(kwargs["reason"], "startup-verify")
+            finally:
+                conn.close()
+
+    def test_load_index_sidebars_schedules_startup_verify_after_external_add(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            db_path = tmp / "cache.sqlite3"
+            root = tmp / "cards"
+            root.mkdir()
+            card = root / "card.png"
+            added = root / "added.png"
+            card.write_bytes(_minimal_png())
+
+            conn = rb_cache.connect(db_path, allow_fallback=False)
+            try:
+                rb_cache.put_resource_index_items(conn, root=root, recursive=True, items=[_item(card)])
+                signature = rb_cache.resource_index_signature(root, recursive=True)
+                rb_cache.write_resource_index_manifest(root, recursive=True, signature=signature, index_count=1)
+                added.write_bytes(_minimal_png(b"new"))
+                h = _IndexSidebarHarness(conn)
+                h._index_roots = [str(root)]
+
+                h._load_index_sidebars()
+
+                self.assertEqual(len(h.scheduled_diffs), 1)
+                scheduled_folder, kwargs = h.scheduled_diffs[0]
+                self.assertEqual(rb_cache._folder_key(scheduled_folder), rb_cache._folder_key(root))
+                self.assertEqual(kwargs["reason"], "startup-verify")
             finally:
                 conn.close()
 
