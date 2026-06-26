@@ -99,7 +99,7 @@ class CoarseIndexGridTests(unittest.TestCase):
         self.assertEqual(harness.render_calls, 1)
         self.assertEqual(harness.prefetch_calls, 1)
 
-    def test_scroll_active_uses_cached_index_entries_without_fetching_missing_rows(self):
+    def test_scroll_active_fetches_missing_viewport_entries(self):
         harness = _CoarseGridHarness()
         harness._grid_rows = [
             ([(index, QSize(100, 140), f"k{index}", "character")], 0)
@@ -116,10 +116,44 @@ class CoarseIndexGridTests(unittest.TestCase):
             scroll_active=True,
         )
 
-        self.assertEqual(harness.fetched_ranges, [])
-        self.assertEqual(entries, [])
+        self.assertEqual(harness.fetched_ranges, [(5, 4)])
+        self.assertEqual([index for index, _entry in entries], [5, 6, 7, 8])
 
     def test_scroll_active_keeps_cached_index_entries_when_viewport_is_ready(self):
+        harness = _CoarseGridHarness()
+        harness._grid_rows = [
+            ([(index, QSize(100, 140), f"k{index}", "character")], 0)
+            for index in range(20)
+        ]
+        harness.cached_indexed_entries = [
+            (
+                index,
+                ResourceBrowserEntry(
+                    path=f"D:/cards/card_{index:04d}.png",
+                    title=f"card_{index:04d}.png",
+                    subtitle="KK角色卡",
+                    game="kk",
+                    file_type="character",
+                    item={},
+                ),
+            )
+            for index in range(5, 9)
+        ]
+        window = SimpleNamespace(start=0, end=20)
+
+        entries = harness._index_grid_entries_for_render(
+            rows=harness._grid_rows,
+            window=window,
+            row_height=100,
+            scroll_y=520,
+            viewport_height=240,
+            scroll_active=True,
+        )
+
+        self.assertEqual(harness.fetched_ranges, [])
+        self.assertEqual([index for index, _entry in entries], [5, 6, 7, 8])
+
+    def test_scroll_active_does_not_fetch_missing_buffer_when_viewport_is_cached(self):
         harness = _CoarseGridHarness()
         harness._grid_rows = [
             ([(index, QSize(100, 140), f"k{index}", "character")], 0)

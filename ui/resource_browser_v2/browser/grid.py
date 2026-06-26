@@ -562,7 +562,26 @@ class ResourceBrowserGridMixin:
             return []
         if not scroll_active:
             return self._index_window_indexed_entries(first_index, count)
-        return self._index_window_cached_indexed_entries(first_index, count)
+        cached = self._index_window_cached_indexed_entries(first_index, count)
+        required_start = max(0, int(scroll_y) // max(1, int(row_height)))
+        required_end = min(
+            len(rows),
+            (max(0, int(scroll_y)) + max(1, int(viewport_height))) // max(1, int(row_height)) + 2,
+        )
+        required_first, required_count = self._index_grid_rows_range_indices(required_start, required_end)
+        if required_count <= 0:
+            return cached
+        cached_indexes = {int(index) for index, _entry in cached}
+        required_indexes: set[int] = set()
+        for row, _spacing in rows[required_start:required_end]:
+            required_indexes.update(int(ref) for ref, _size, _key, _ft in row)
+        if required_indexes.issubset(cached_indexes):
+            return cached
+        # 当前视口不能留空；滚动缓冲区仍可只用缓存，避免一次性补太多条目。
+        fetched = self._index_window_indexed_entries(required_first, required_count)
+        merged: dict[int, ResourceBrowserEntry] = {int(index): entry for index, entry in cached}
+        merged.update({int(index): entry for index, entry in fetched})
+        return sorted(merged.items(), key=lambda item: item[0])
 
     # 这个函数块负责处理rebuild索引虚拟网格，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rebuild_index_virtual_grid(self) -> None:
