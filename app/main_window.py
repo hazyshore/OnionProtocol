@@ -76,7 +76,7 @@ from ui.pages.koi_model_page import setup_koi_model_page
 from ui.pages.koi_scene_page import setup_koi_scene_page
 from ui.pages.checkin_page import setup_checkin_page
 from ui.pages.unpack_page import setup_unpack_page
-from ui.pages.pack_page import setup_pack_page
+from ui.pages.pack_page import combo_actual_text, set_combo_disabled_display, setup_pack_page
 from workers.unpack_worker import UnpackWorker
 from workers.pack_worker import PackWorker
 from workers.update_check_worker import UpdateCheckWorker
@@ -2918,13 +2918,13 @@ class AutoUnpackerApp(QMainWindow):
             "unpack_image_key": self.unpack_image_key_line.text() if hasattr(self, "unpack_image_key_line") else "",
             "pack_pwd": self.pack_pwd.text(), "pack_onion_encrypt": self.cb_onion_encrypt.isChecked(),
             "pack_export_plain_copy": self.cb_pack_export_plain_copy.isChecked(),
-            "pack_key_mode": self.pack_key_mode.currentText() if hasattr(self, "pack_key_mode") else "密码",
+            "pack_key_mode": combo_actual_text(self.pack_key_mode) if hasattr(self, "pack_key_mode") else "密码",
             "pack_image_key": self.pack_image_key_line.text() if hasattr(self, "pack_image_key_line") else "",
             "pack_level": self.pack_level.currentText(), "pack_vol": self.pack_vol.currentText(),
-            "pack_dict_size": self.pack_dict_size.currentText(), "pack_method": self.pack_method.currentText(),
-            "pack_word_size": self.pack_word_size.currentText(), "pack_solid_block": self.pack_solid_block.currentText(),
+            "pack_dict_size": combo_actual_text(self.pack_dict_size), "pack_method": combo_actual_text(self.pack_method),
+            "pack_word_size": combo_actual_text(self.pack_word_size), "pack_solid_block": combo_actual_text(self.pack_solid_block),
             "pack_thread_count": self.pack_thread_count.currentText(),
-            "pack_layers": self.pack_layers.currentText(),
+            "pack_layers": combo_actual_text(self.pack_layers),
             "pack_use_media_name": self.cb_pack_use_media_name.isChecked(),
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
             "koi_paths": getattr(self, "koi_paths", {}) or {},
@@ -3109,10 +3109,9 @@ class AutoUnpackerApp(QMainWindow):
             compression_detail_enabled = pack_compression_level_value(self.pack_level.currentText()) > 0
             for name in ("pack_method", "pack_dict_size", "pack_word_size", "pack_solid_block"):
                 widget = getattr(self, name, None)
-                if widget is not None:
-                    widget.setEnabled(compression_detail_enabled)
+                set_combo_disabled_display(widget, not compression_detail_enabled)
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "pack_layers"):
-            self.pack_layers.setEnabled(not self.cb_onion_encrypt.isChecked())
+            set_combo_disabled_display(self.pack_layers, self.cb_onion_encrypt.isChecked())
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "cb_pack_export_plain_copy"):
             self.cb_pack_export_plain_copy.setEnabled(True)
         if not busy:
@@ -3216,9 +3215,9 @@ class AutoUnpackerApp(QMainWindow):
     def refresh_pack_key_mode_ui(self):
         onion_enabled = bool(getattr(self, "cb_onion_encrypt", None) and self.cb_onion_encrypt.isChecked())
         key_mode = getattr(self, "pack_key_mode", None)
-        mode_text = key_mode.currentText() if key_mode is not None else "密码"
-        if key_mode is not None:
-            key_mode.setEnabled(onion_enabled)
+        mode_text = combo_actual_text(key_mode) if key_mode is not None else "密码"
+        set_combo_disabled_display(key_mode, not onion_enabled)
+        set_combo_disabled_display(getattr(self, "pack_layers", None), onion_enabled)
         password = getattr(self, "pack_pwd", None)
         if password is not None:
             password_needed = (not onion_enabled) or mode_text in {"密码", "图片 + 密码"}
@@ -3413,7 +3412,7 @@ class AutoUnpackerApp(QMainWindow):
             self.set_action_button_feedback(self.btn_start_pack, "请选择素材池", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
             return
         pack_password = self.pack_pwd.text().strip()
-        pack_key_mode = self.pack_key_mode.currentText() if hasattr(self, "pack_key_mode") else "密码"
+        pack_key_mode = combo_actual_text(self.pack_key_mode) if hasattr(self, "pack_key_mode") else "密码"
         if self.cb_onion_encrypt.isChecked():
             if pack_key_mode in {"图片", "图片 + 密码"}:
                 if not getattr(self, "pack_image_key_line", None) or not self.pack_image_key_line.text().strip():
@@ -3454,7 +3453,7 @@ class AutoUnpackerApp(QMainWindow):
             self.pack_word_size.currentText(),
             self.pack_solid_block.currentText(),
             self.pack_thread_count.currentText(),
-            self.pack_layers.currentText(),
+            combo_actual_text(self.pack_layers),
             self.cb_onion_encrypt.isChecked(),
             self.tool_environment_warnings,
             self.cb_pack_use_media_name.isChecked(),

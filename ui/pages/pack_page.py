@@ -20,6 +20,9 @@ from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
 
+DISABLED_COMBO_DISPLAY_TEXT = "-"
+
+
 def setup_pack_page(window):
     self = window
     layout = QVBoxLayout(self.tab_pack)
@@ -247,6 +250,48 @@ def _set_combo_text(combo, value):
         combo.setCurrentText(value)
 
 
+def combo_actual_text(combo):
+    if combo is None:
+        return ""
+    current = combo.currentText()
+    if current != DISABLED_COMBO_DISPLAY_TEXT:
+        return current
+    stored = combo.property("disabledDisplayStoredText")
+    return str(stored or "")
+
+
+def set_combo_disabled_display(combo, disabled, placeholder=DISABLED_COMBO_DISPLAY_TEXT):
+    if combo is None:
+        return
+    placeholder = str(placeholder)
+    current = combo.currentText()
+    stored = combo.property("disabledDisplayStoredText")
+    actual = str(stored or "")
+    if current and current != placeholder:
+        actual = current
+
+    combo.blockSignals(True)
+    try:
+        if disabled:
+            if actual:
+                combo.setProperty("disabledDisplayStoredText", actual)
+            if combo.findText(placeholder) < 0:
+                combo.insertItem(0, placeholder)
+            combo.setCurrentText(placeholder)
+            combo.setEnabled(False)
+        else:
+            combo.setEnabled(True)
+            restore_text = str(combo.property("disabledDisplayStoredText") or actual or "")
+            if restore_text and combo.findText(restore_text) >= 0:
+                combo.setCurrentText(restore_text)
+            placeholder_index = combo.findText(placeholder)
+            if placeholder_index >= 0:
+                combo.removeItem(placeholder_index)
+            combo.setProperty("disabledDisplayStoredText", "")
+    finally:
+        combo.blockSignals(False)
+
+
 def _apply_pack_level_preset(window, level_text):
     preset = pack_level_preset(level_text)
     _set_combo_text(getattr(window, "pack_method", None), preset.get("method"))
@@ -258,8 +303,7 @@ def _apply_pack_level_preset(window, level_text):
     enabled = pack_compression_level_value(level_text) > 0
     for name in ("pack_method", "pack_dict_size", "pack_word_size", "pack_solid_block"):
         widget = getattr(window, name, None)
-        if widget is not None:
-            widget.setEnabled(enabled)
+        set_combo_disabled_display(widget, not enabled)
 
 
 def _sync_pack_thread_options(window):
@@ -267,7 +311,7 @@ def _sync_pack_thread_options(window):
     method_combo = getattr(window, "pack_method", None)
     if combo is None:
         return
-    method = method_combo.currentText() if method_combo is not None else DEFAULT_PACK_METHOD
+    method = combo_actual_text(method_combo) if method_combo is not None else DEFAULT_PACK_METHOD
     current = combo.currentText()
     normalized = normalize_pack_thread_count(current, method)
     combo.blockSignals(True)
@@ -280,12 +324,10 @@ def _sync_pack_thread_options(window):
 def _sync_pack_onion_options(window):
     onion_enabled = bool(getattr(window, "cb_onion_encrypt", None) and window.cb_onion_encrypt.isChecked())
     key_mode = getattr(window, "pack_key_mode", None)
-    mode_text = key_mode.currentText() if key_mode is not None else "密码"
+    mode_text = combo_actual_text(key_mode) if key_mode is not None else "密码"
     layers = getattr(window, "pack_layers", None)
-    if layers is not None:
-        layers.setEnabled(not onion_enabled)
-    if key_mode is not None:
-        key_mode.setEnabled(onion_enabled)
+    set_combo_disabled_display(layers, onion_enabled)
+    set_combo_disabled_display(key_mode, not onion_enabled)
     password = getattr(window, "pack_pwd", None)
     if password is not None:
         password_needed = (not onion_enabled) or mode_text in {"密码", "图片 + 密码"}
