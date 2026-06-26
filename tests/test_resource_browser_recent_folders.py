@@ -7,7 +7,7 @@ from unittest.mock import patch
 from ui.resource_browser_v2.browser.add_folder_preflight import AddFolderPreflightResult
 from ui.resource_browser_v2.browser.card_file_ops import ResourceBrowserCardFileOpsMixin
 from ui.resource_browser_v2.browser.scan_folder import ResourceBrowserScanFolderMixin
-from ui.pages import koi_card_manage_scan as manage_scan
+from ui.resource_browser_v2.indexing import scan as manage_scan
 
 
 class _RecursiveCheck:

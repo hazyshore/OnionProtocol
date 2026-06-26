@@ -1,3 +1,4 @@
+# 卡片浏览器 v2 嵌入宿主：承接旧管理页中的 embedded browser 容器和刷新逻辑。
 from __future__ import annotations
 
 from PySide6.QtCore import QTimer, Qt

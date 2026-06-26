@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox, QComboBox
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_tools import BatchKoiItem, BatchKoiReport
-from ui.pages.koi_card_manage_browser_embed import _refresh_manage_embedded_resource_browser
+from ui.resource_browser_v2.embed import _refresh_manage_embedded_resource_browser
 from ui.resource_browser_v2.indexing.scan_bridge import _BatchScanUiBridge
 from ui.resource_browser_v2.shared import (
     _manage_folder_text,

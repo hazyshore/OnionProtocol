@@ -1,3 +1,4 @@
+# 卡片浏览器整理 helper：提供当前文件夹整理所需的角色/服装关联和 Mod 查找工具。
 from __future__ import annotations
 
 from pathlib import Path

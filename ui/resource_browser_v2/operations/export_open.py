@@ -21,7 +21,7 @@ from ui.resource_browser_v2.shared import (
     selected_card_paths as _selected_manage_card_paths,
     selected_item as _selected_manage_item,
 )
-from ui.pages.koi_card_manage_browser_embed import _refresh_manage_embedded_resource_browser
+from ui.resource_browser_v2.embed import _refresh_manage_embedded_resource_browser
 from ui.resource_browser_v2.shared import _manage_folder_text
 from ui.resource_browser_v2.indexing.scan import _resource_browser_folder_key
 from ui.resource_browser_v2.shared import _type_label_for_item

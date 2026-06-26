@@ -22,10 +22,10 @@ from ui.resource_browser_v2.shared import (
     update_manage_organize_button_state,
 )
 from ui.resource_browser_v2.shared import selected_card_path as _selected_manage_card_path
-from ui.pages.koi_card_manage_selection import (
+from ui.resource_browser_v2.selection import (
     update_manage_selection_state,
 )
-from ui.pages.koi_card_manage_browser_embed import (
+from ui.resource_browser_v2.embed import (
     setup_manage_resource_browser_host,
     _remove_manage_embedded_resource_browser,
     _show_manage_resource_browser_placeholder,
@@ -33,7 +33,7 @@ from ui.pages.koi_card_manage_browser_embed import (
     _on_manage_visible_filter_changed,
     _refresh_manage_embedded_resource_browser,
 )
-from ui.pages.koi_card_manage_scan import (
+from ui.resource_browser_v2.indexing.scan import (
     _activate_recent_manage_folder,
     _forget_manage_recent_folder,
     _refresh_manage_recent_folder_combo,
@@ -42,7 +42,7 @@ from ui.pages.koi_card_manage_scan import (
     choose_manage_folder,
     scan_manage_folder,
 )
-from ui.pages.koi_card_manage_actions import (
+from ui.resource_browser_v2.operations.actions import (
     check_selected_card_mods,
     copy_available_mods_from_manage,
     export_manage_batch_report,
@@ -55,7 +55,7 @@ from ui.pages.koi_card_manage_actions import (
     rename_selected_cards_by_card_name,
     send_selected_cards_to_share_center,
 )
-from ui.pages.koi_card_manage_organize_command import organize_current_manage_folder
+from ui.resource_browser_v2.operations.organize import organize_current_manage_folder
 from ui.preview_dock_editor import get_or_create_preview_dock_editor_window
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 

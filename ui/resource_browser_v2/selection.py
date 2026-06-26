@@ -1,16 +1,16 @@
+# 卡片浏览器 v2 选择状态：刷新旧管理页按钮状态并桥接浏览器选择集合。
 from __future__ import annotations
 
-from PySide6.QtWidgets import QMessageBox
-
+from ui.resource_browser_v2.operations.scene import send_scene_path_to_scene_tool as _send_scene_path_to_scene_tool
 from ui.resource_browser_v2.shared import update_manage_organize_button_state
 from ui.resource_browser_v2.shared import (
-    find_item_by_path,
     selected_card_path,
     selected_card_paths,
     selected_item,
 )
 
 
+# 这个函数块负责清理管理页选择状态，实际选择来源只来自 embedded v2 浏览器。
 def clear_manage_table_selection(self):
     browser = getattr(self, "koi_manage_embedded_resource_browser", None)
     clear = getattr(browser, "_clear_resource_selection", None)
@@ -19,6 +19,7 @@ def clear_manage_table_selection(self):
     update_manage_selection_state(self)
 
 
+# 这个函数块负责更新管理页选择相关按钮状态，避免旧隐藏表格参与判断。
 def update_manage_selection_state(self) -> None:
     count = len(selected_card_paths(self))
     label = getattr(self, "koi_manage_selection_count_label", None)
@@ -41,10 +42,12 @@ def update_manage_selection_state(self) -> None:
     update_manage_send_scene_button_state(self)
 
 
+# 这个函数块负责取得当前选中条目，统一委托 v2 shared selection provider。
 def _selected_batch_item(self):
     return selected_item(self)
 
 
+# 这个函数块负责判断当前选中条目是否为场景卡，用于场景按钮显隐。
 def _selected_manage_item_is_scene(self) -> bool:
     item = _selected_batch_item(self)
     if item is None:
@@ -52,6 +55,7 @@ def _selected_manage_item_is_scene(self) -> bool:
     return str(getattr(item, "file_type", "") or "").strip().lower() == "scene"
 
 
+# 这个函数块负责刷新发送场景卡按钮状态，保持旧页面按钮行为不变。
 def update_manage_send_scene_button_state(self) -> None:
     button = getattr(self, "koi_manage_send_scene_button", None)
     if button is None:
@@ -62,45 +66,17 @@ def update_manage_send_scene_button_state(self) -> None:
     button.setToolTip("发送当前选中的场景卡到场景卡工具" if enabled else "请选择卡片浏览器中的单张场景卡")
 
 
+# 这个函数块保留旧选择变更入口，内部转到 v2 选择状态刷新。
 def on_manage_table_selection_changed(self) -> None:
     update_manage_selection_state(self)
 
 
-def _set_combo_to_data(combo, value: str) -> None:
-    if combo is None:
-        return
-    value = str(value or "").strip().lower()
-    for i in range(combo.count()):
-        if str(combo.itemData(i) or "").strip().lower() == value:
-            combo.setCurrentIndex(i)
-            return
-
-
+# 这个函数块负责桥接旧入口到 v2 场景操作，并在完成后刷新按钮状态。
 def send_scene_path_to_scene_tool(self, path: str):
-    path = str(path or "").strip()
-    item = find_item_by_path(self, path) if path else None
-    if not path or item is None or str(getattr(item, "file_type", "") or "").strip().lower() != "scene":
-        QMessageBox.information(self, "提示", "请选择卡片浏览器中的单张场景卡。")
-        update_manage_send_scene_button_state(self)
-        return
-
-    self.koi_scene_path = path
-    self.koi_scene_last_info = None
-    self.koi_scene_last_mod_report = None
-    if hasattr(self, "koi_scene_path_label"):
-        self.koi_scene_path_label.setText(path)
-    if hasattr(self, "koi_scene_result"):
-        self.koi_scene_result.setPlainText("已从卡片浏览器接收场景卡。\n\n点击“分析场景”可查看场景结构、内嵌角色和依赖线索。")
-
-    game = str(getattr(item, "game", "") or "").strip().lower()
-    if game in {"kk", "kks"}:
-        _set_combo_to_data(getattr(self, "koi_scene_game_combo", None), game)
-
-    if hasattr(self, "switch_page"):
-        self.switch_page(8)
-    if hasattr(self, "log"):
-        self.log(f"[卡片浏览器] 已发送场景卡到场景卡工具：{path}")
+    _send_scene_path_to_scene_tool(self, path)
+    update_manage_send_scene_button_state(self)
 
 
+# 这个函数块负责把当前 v2 选中路径发送到场景工具。
 def send_selected_scene_to_scene_tool(self):
     send_scene_path_to_scene_tool(self, selected_card_path(self))

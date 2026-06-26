@@ -1,3 +1,4 @@
+# 卡片浏览器整理操作：迁移旧管理页“整理当前文件夹”完整业务流程。
 from __future__ import annotations
 
 from datetime import datetime
@@ -22,7 +23,7 @@ from ui.resource_browser_v2.file_ops import (
     _copy_one_unique,
     _sanitize_card_filename_part,
 )
-from ui.pages.koi_card_manage_organize import (
+from ui.resource_browser_v2.operations.organize_helpers import (
     infer_coordinate_role_links,
     _load_manage_g_pack_baseline,
     _organize_fill_mods_enabled,

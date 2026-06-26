@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from ui.resource_browser_v2.browser.action_host import ResourceBrowserActionHost
 from ui.resource_browser_v2.shared import selected_card_paths
@@ -32,6 +33,18 @@ class ResourceBrowserV2MigrationTests(unittest.TestCase):
         owner.koi_manage_table = _Table()
 
         self.assertEqual(selected_card_paths(owner), ["D:/Cards/A.png", "D:/Cards/B.png"])
+
+    def test_v2_runtime_does_not_import_old_manage_forwarders(self):
+        root = Path(__file__).resolve().parents[1]
+        v2_root = root / "ui" / "resource_browser_v2"
+        forbidden = "ui.pages." + "koi_card_manage_"
+        offenders = []
+        for path in v2_root.rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            if forbidden in text:
+                offenders.append(str(path.relative_to(root)).replace("\\", "/"))
+
+        self.assertEqual(offenders, [])
 
 
 if __name__ == "__main__":

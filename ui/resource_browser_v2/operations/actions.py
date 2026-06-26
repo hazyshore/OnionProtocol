@@ -1,6 +1,7 @@
+# 卡片浏览器操作聚合：给管理页外壳提供 v2 actions 的稳定导入面。
 from __future__ import annotations
 
-from ui.pages.koi_card_manage_action_common import (
+from ui.resource_browser_v2.operations.common import (
     _find_batch_item_by_path,
     _manage_action_target_paths,
     _recalculate_manage_dependency_totals,
@@ -8,12 +9,12 @@ from ui.pages.koi_card_manage_action_common import (
     _sync_item_dependency_report,
     _sync_selected_item_dependency_report,
 )
-from ui.pages.koi_card_manage_action_rename import (
+from ui.resource_browser_v2.operations.rename import (
     _invalid_character_rename_name,
     _rename_target_card_paths,
     rename_selected_cards_by_card_name,
 )
-from ui.pages.koi_card_manage_action_import_share import (
+from ui.resource_browser_v2.operations.import_share import (
     _dependency_check_for_import,
     _infer_card_gender,
     _target_dir_for_game_import,
@@ -22,7 +23,7 @@ from ui.pages.koi_card_manage_action_import_share import (
     send_card_paths_to_share_center,
     send_selected_cards_to_share_center,
 )
-from ui.pages.koi_card_manage_action_mods import (
+from ui.resource_browser_v2.operations.mods import (
     _available_mod_copy_target_for_card,
     _available_mod_paths_for_card,
     _available_mod_paths_from_dependency_report,
@@ -33,7 +34,7 @@ from ui.pages.koi_card_manage_action_mods import (
     check_selected_card_mods,
     copy_available_mods_from_manage,
 )
-from ui.pages.koi_card_manage_action_export_open import (
+from ui.resource_browser_v2.operations.export_open import (
     enrich_manage_batch_report_for_export,
     export_manage_batch_report,
     log_selected_card_detail,
