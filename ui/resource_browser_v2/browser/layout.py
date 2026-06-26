@@ -277,7 +277,7 @@ class ResourceBrowserLayoutMixin:
         self.detail_preview.setObjectName("ResourceBrowserDetailPreview")
         self.detail_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.detail_preview.setFixedSize(216, 302)
-        preview_palette_layout.addWidget(self.detail_preview)
+        preview_palette_layout.addWidget(self.detail_preview, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.detail_palette = ResourceColorPalette()
         self.detail_palette.setObjectName("ResourceBrowserPalette")
