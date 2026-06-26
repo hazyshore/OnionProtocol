@@ -31,6 +31,29 @@ from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 # 这个类块封装资源浏览器详情视图Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserDetailViewMixin:
+    # 这个函数块负责合并连续点击产生的详情刷新请求，只让最后一次选择进入预览解码。
+    def _schedule_current_selection_detail(self) -> None:
+        token = int(getattr(self, "_detail_update_token", 0) or 0) + 1
+        self._detail_update_token = token
+        self._detail_update_pending_token = token
+        timer = getattr(self, "_detail_update_timer", None)
+        if timer is None or not callable(getattr(timer, "start", None)):
+            self._show_current_selection_detail()
+            return
+        try:
+            timer.start()
+        except RuntimeError:
+            return
+
+    # 这个函数块负责执行被合并后的详情刷新，并丢弃已经过期的点击请求。
+    def _flush_scheduled_selection_detail(self) -> None:
+        if getattr(self, "_resource_browser_closing", False):
+            return
+        token = int(getattr(self, "_detail_update_pending_token", 0) or 0)
+        if token != int(getattr(self, "_detail_update_token", 0) or 0):
+            return
+        self._show_current_selection_detail()
+
     # 这个函数块负责设置详情preview尺寸用于条目状态，确保相关控件和缓存同步变化。
     def _set_detail_preview_size_for_entry(self, entry: ResourceBrowserEntry | None = None) -> None:
         file_type = str(getattr(entry, "file_type", "") or "").strip().lower() if entry is not None else ""

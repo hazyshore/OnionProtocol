@@ -250,6 +250,12 @@ class ResourceBrowserWindow(
         self._visible_grid_timer.setSingleShot(True)
         self._visible_grid_timer.setInterval(16)
         self._visible_grid_timer.timeout.connect(self._render_visible_grid)
+        self._detail_update_token = 0
+        self._detail_update_pending_token = 0
+        self._detail_update_timer = QTimer(self)
+        self._detail_update_timer.setSingleShot(True)
+        self._detail_update_timer.setInterval(45)
+        self._detail_update_timer.timeout.connect(self._flush_scheduled_selection_detail)
         self._grid_scroll_active = False
         self._grid_scroll_idle_timer = QTimer(self)
         self._grid_scroll_idle_timer.setSingleShot(True)

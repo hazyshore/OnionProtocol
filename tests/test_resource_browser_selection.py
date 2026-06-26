@@ -43,6 +43,26 @@ class _SelectionHarness(ResourceBrowserSelectionMixin):
         self.detail_updates += 1
 
 
+class _FakeTimer:
+    def __init__(self):
+        self.starts = 0
+
+    def start(self):
+        self.starts += 1
+
+
+class _DebouncedSelectionHarness(_SelectionHarness):
+    def __init__(self, total: int = 40):
+        super().__init__(total)
+        from ui.resource_browser_v2.browser.detail_view import ResourceBrowserDetailViewMixin
+
+        self._detail_update_token = 0
+        self._detail_update_pending_token = 0
+        self._detail_update_timer = _FakeTimer()
+        self._schedule_current_selection_detail = ResourceBrowserDetailViewMixin._schedule_current_selection_detail.__get__(self)
+        self._flush_scheduled_selection_detail = ResourceBrowserDetailViewMixin._flush_scheduled_selection_detail.__get__(self)
+
+
 class ResourceBrowserSelectionTests(unittest.TestCase):
     def test_shift_range_selection_uses_index_order_when_anchor_is_offscreen(self):
         harness = _SelectionHarness()
@@ -74,6 +94,25 @@ class ResourceBrowserSelectionTests(unittest.TestCase):
 
         self.assertEqual(harness.selected_entry_keys, {existing, *harness.keys[10:15]})
         self.assertEqual(harness.selected_entry_order, [existing, *harness.keys[10:15]])
+
+    def test_rapid_clicks_coalesce_detail_refresh_until_timer_flushes(self):
+        harness = _DebouncedSelectionHarness()
+
+        first = SimpleNamespace(path=_card_path(1))
+        second = SimpleNamespace(path=_card_path(2))
+        third = SimpleNamespace(path=_card_path(3))
+        harness._handle_card_clicked(first, Qt.KeyboardModifier.NoModifier)
+        harness._handle_card_clicked(second, Qt.KeyboardModifier.NoModifier)
+        harness._handle_card_clicked(third, Qt.KeyboardModifier.NoModifier)
+
+        self.assertEqual(harness.detail_updates, 0)
+        self.assertEqual(harness._detail_update_timer.starts, 3)
+        self.assertIs(harness.selected_entry, third)
+
+        harness._flush_scheduled_selection_detail()
+
+        self.assertEqual(harness.detail_updates, 1)
+        self.assertEqual(harness.selected_entry_keys, {_path_key(third.path)})
 
 
 if __name__ == "__main__":

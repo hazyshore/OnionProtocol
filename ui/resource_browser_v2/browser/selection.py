@@ -260,7 +260,11 @@ class ResourceBrowserSelectionMixin:
             self.selection_anchor_key = key
             self._set_selected_keys({key}, current_entry=entry)
 
-        self._show_current_selection_detail()
+        schedule_detail = getattr(self, "_schedule_current_selection_detail", None)
+        if callable(schedule_detail):
+            schedule_detail()
+        else:
+            self._show_current_selection_detail()
 
     # 这个函数块负责选择allfiltered条目目标，统一维护选择集合和视觉状态。
     def _select_all_filtered_entries(self) -> None:
