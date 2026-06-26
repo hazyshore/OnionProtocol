@@ -19,6 +19,7 @@ from core.onion_container import (
     OnionContainerError,
     OnionCryptoUnavailable,
     OnionDecryptError,
+    OnionImageKeyRequired,
     OnionPasswordRequired,
     open_onion_package,
     read_footer,
@@ -34,7 +35,7 @@ class UnpackWorker(QThread):
     progress_msg = Signal(int, str)
     finished_job = Signal()
 
-    def __init__(self, winrar_path, file_queue, output_dir, passwords, delete_source, keep_temp, sz_path="", tool_environment_warnings=None):
+    def __init__(self, winrar_path, file_queue, output_dir, passwords, delete_source, keep_temp, sz_path="", tool_environment_warnings=None, image_key_path=""):
         super().__init__()
         self.winrar_path = winrar_path
         self.sz_path = sz_path or ""
@@ -44,6 +45,7 @@ class UnpackWorker(QThread):
         self.delete_source = delete_source
         self.keep_temp = keep_temp
         self.tool_environment_warnings = list(tool_environment_warnings or [])
+        self.image_key_path = str(image_key_path or "")
         self.password_failure_files = set()
         self.interactive_cancel_files = set()
         self.failure_reason_notes = []
@@ -89,6 +91,22 @@ class UnpackWorker(QThread):
             note = f"{name}：{detail}"
             if note not in self.failure_reason_notes:
                 self.failure_reason_notes.append(note)
+
+    def mark_image_key_failure(self, file_name, detail=""):
+        name = str(file_name or "未知文件")
+        note = f"{name}：{detail or '图片密钥缺失或未通过'}"
+        if note not in self.failure_reason_notes:
+            self.failure_reason_notes.append(note)
+
+    @staticmethod
+    def onion_key_mode_label(mode):
+        labels = {
+            "password": "密码",
+            "builtin": "无用户密码",
+            "image": "图片密钥",
+            "image+password": "图片密钥 + 密码",
+        }
+        return labels.get(str(mode or ""), str(mode or "未知"))
 
     def clear_transient_extraction_failure(self, file_name):
         """撤销同一文件后续已成功修复提取时留下的前置失败记录。"""
@@ -868,7 +886,10 @@ class UnpackWorker(QThread):
         part_index = footer.get("part_index", "?")
         part_count = footer.get("part_count", "?")
         key_mode = footer.get("kdf", "")
-        self.log(f"  [Onion] 检测到 Onion 专属包：{file_name}（包 {package_id}，分卷 {part_index}/{part_count}）。")
+        self.log(
+            f"  [Onion] 检测到 Onion 专属包：{file_name}"
+            f"（包 {package_id}，分卷 {part_index}/{part_count}，密钥模式：{self.onion_key_mode_label(key_mode)}）。"
+        )
 
         if key_mode == "password":
             if not self.passwords:
@@ -901,6 +922,87 @@ class UnpackWorker(QThread):
                     self.mark_failure_reason(f"Onion 包解密异常：{file_name} | {e}")
                     return False
             self.mark_password_failure(file_name, f"Onion 包已尝试 {len(self.passwords)} 个密码候选")
+            return False
+
+        if key_mode == "image":
+            if not self.image_key_path or not Path(self.image_key_path).is_file():
+                self.log("  [Onion] 该包需要图片密钥；请在解包密钥中选择打包时的原始图片文件。")
+                self.mark_image_key_failure(file_name, "Onion 包需要图片密钥")
+                return False
+            try:
+                restored, manifest = open_onion_package(file_path, out_dir, image_key_path=self.image_key_path)
+                self.record_onion_part(restored, footer, manifest)
+                self.log(f"  [Onion] 图片密钥验证通过，已还原临时分卷：{restored.name}。")
+                if footer.get("key_fingerprint"):
+                    self.log(f"  [Onion] 图片密钥指纹：{footer.get('key_fingerprint')}")
+                if manifest.get("payload_size") is not None:
+                    self.log(f"  [Onion] 还原大小：{format_bytes(manifest.get('payload_size'))}")
+                return True
+            except OnionImageKeyRequired:
+                self.mark_image_key_failure(file_name, "Onion 包需要图片密钥")
+                return False
+            except OnionDecryptError:
+                self.log(f"  [Onion] 图片密钥未通过或包体校验失败：{file_name}。")
+                self.mark_image_key_failure(file_name, "图片密钥未通过或包体校验失败")
+                return False
+            except OnionCryptoUnavailable as e:
+                self.log(f"  [Onion] {e}")
+                self.mark_failure_reason(str(e))
+                return False
+            except OnionContainerError as e:
+                self.log(f"  [Onion] 图片密钥解密失败：{file_name} | {e}")
+                self.mark_failure_reason(f"Onion 图片密钥解密失败：{file_name} | {e}")
+                return False
+            except Exception as e:
+                self.log(f"  [Onion] 图片密钥解密异常：{file_name} | {e}")
+                self.mark_failure_reason(f"Onion 图片密钥解密异常：{file_name} | {e}")
+                return False
+
+        if key_mode == "image+password":
+            if not self.image_key_path or not Path(self.image_key_path).is_file():
+                self.log("  [Onion] 该包需要图片密钥和 Onion 密码；请先选择打包时的原始图片文件。")
+                self.mark_image_key_failure(file_name, "Onion 包需要图片密钥")
+                return False
+            if not self.passwords:
+                self.log("  [Onion] 该包需要图片密钥和 Onion 密码；请在密码列表中填写密码。")
+                self.mark_password_failure(file_name, "Onion 包需要图片密钥和密码")
+                return False
+            for index, pwd in enumerate(self.passwords, 1):
+                try:
+                    restored, manifest = open_onion_package(
+                        file_path,
+                        out_dir,
+                        password=pwd,
+                        image_key_path=self.image_key_path,
+                    )
+                    self.record_onion_part(restored, footer, manifest)
+                    self.log(f"  [Onion] 图片密钥 + 密码候选 #{index} 验证通过，已还原临时分卷：{restored.name}。")
+                    if footer.get("key_fingerprint"):
+                        self.log(f"  [Onion] 图片密钥指纹：{footer.get('key_fingerprint')}")
+                    if manifest.get("payload_size") is not None:
+                        self.log(f"  [Onion] 还原大小：{format_bytes(manifest.get('payload_size'))}")
+                    return True
+                except OnionImageKeyRequired:
+                    self.mark_image_key_failure(file_name, "Onion 包需要图片密钥")
+                    return False
+                except OnionPasswordRequired:
+                    self.mark_password_failure(file_name, "Onion 包需要密码")
+                    return False
+                except OnionDecryptError:
+                    self.log(f"  [Onion] 图片密钥 + 密码候选 #{index} 未通过或包体校验失败：{file_name}。")
+                except OnionCryptoUnavailable as e:
+                    self.log(f"  [Onion] {e}")
+                    self.mark_failure_reason(str(e))
+                    return False
+                except OnionContainerError as e:
+                    self.log(f"  [Onion] 图片密钥 + 密码解密失败：{file_name} | {e}")
+                    self.mark_failure_reason(f"Onion 图片密钥 + 密码解密失败：{file_name} | {e}")
+                    return False
+                except Exception as e:
+                    self.log(f"  [Onion] 图片密钥 + 密码解密异常：{file_name} | {e}")
+                    self.mark_failure_reason(f"Onion 图片密钥 + 密码解密异常：{file_name} | {e}")
+                    return False
+            self.mark_password_failure(file_name, f"Onion 图片密钥 + 密码已尝试 {len(self.passwords)} 个密码候选")
             return False
 
         try:

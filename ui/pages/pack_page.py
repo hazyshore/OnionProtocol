@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QGridLayout, QLineEdit, QPushButton, QComboBox, QLabel, QSizePolicy, QProgressBar, QCheckBox, QWidget
-from PySide6.QtCore import QSize
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QIcon, QPixmap
 from app.constants import (
     DEFAULT_PACK_COMPRESSION_LEVEL,
     DEFAULT_PACK_DICTIONARY_SIZE,
@@ -38,6 +38,15 @@ def setup_pack_page(window):
     h_row1.addSpacing(20)
     self.cb_pack_export_plain_copy = QCheckBox("同时输出未加密版")
     self.cb_pack_export_plain_copy.setToolTip("启用 Onion 专属加密或填写普通压缩密码时，额外输出一份未加密伪装文件，文件名会带“未加密”标记。")
+    self.add_form_label(h_row1, "密钥方式:")
+    self.pack_key_mode = QComboBox()
+    self.pack_key_mode.setObjectName("ValueComboBox")
+    self.pack_key_mode.addItems(["密码", "图片", "图片 + 密码", "无密码"])
+    self.pack_key_mode.setCurrentText("密码")
+    self.pack_key_mode.setMinimumWidth(110)
+    self.pack_key_mode.setMaximumWidth(130)
+    self.pack_key_mode.setToolTip("仅在 Onion 专属加密开启时生效；普通模式仍使用压缩密码。")
+    h_row1.addWidget(self.pack_key_mode)
     self.add_form_label(h_row1, "密码:")
     self.pack_pwd = QLineEdit()
     self.pack_pwd.setObjectName("ValueLineEdit")
@@ -45,6 +54,42 @@ def setup_pack_page(window):
     self.pack_pwd.setMinimumWidth(160)
     h_row1.addWidget(self.pack_pwd, 1)
     lp.addLayout(h_row1)
+
+    self.pack_image_key_row = QWidget()
+    pack_image_key_layout = QHBoxLayout(self.pack_image_key_row)
+    pack_image_key_layout.setContentsMargins(0, 0, 0, 0)
+    pack_image_key_layout.setSpacing(8)
+    pack_image_key_label = QLabel("图片密钥")
+    pack_image_key_label.setObjectName("FormLabel")
+    pack_image_key_label.setMinimumWidth(64)
+    self.pack_image_key_preview = QLabel()
+    self.pack_image_key_preview.setObjectName("ImageKeyPreview")
+    self.pack_image_key_preview.setFixedSize(34, 34)
+    self.pack_image_key_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    self.pack_image_key_preview.setPixmap(QPixmap())
+    self.pack_image_key_line = QLineEdit()
+    self.pack_image_key_line.setObjectName("PathLineEdit")
+    self.pack_image_key_line.setReadOnly(True)
+    self.pack_image_key_line.setPlaceholderText("未选择图片密钥")
+    self.pack_image_key_line.setToolTip("必须使用同一个原始图片文件；重新保存、压缩或裁剪后的图片无法解密。")
+    self.pack_image_key_fingerprint = QLabel("SHA256: -")
+    self.pack_image_key_fingerprint.setObjectName("ToolDetailLabel")
+    self.pack_image_key_fingerprint.setMinimumWidth(96)
+    self.btn_pack_choose_image_key = QPushButton("选择")
+    self.btn_pack_choose_image_key.setObjectName("SettingsPathButton")
+    self.btn_pack_clear_image_key = QPushButton("清除")
+    self.btn_pack_clear_image_key.setObjectName("SettingsPathButton")
+    for button in (self.btn_pack_choose_image_key, self.btn_pack_clear_image_key):
+        button.setFixedHeight(28)
+    self.btn_pack_choose_image_key.clicked.connect(lambda: self.choose_image_key_file(self.pack_image_key_line, self.pack_image_key_preview, self.pack_image_key_fingerprint, "打包图片密钥"))
+    self.btn_pack_clear_image_key.clicked.connect(lambda: self.clear_image_key_file(self.pack_image_key_line, self.pack_image_key_preview, self.pack_image_key_fingerprint, "打包图片密钥"))
+    pack_image_key_layout.addWidget(pack_image_key_label)
+    pack_image_key_layout.addWidget(self.pack_image_key_preview)
+    pack_image_key_layout.addWidget(self.pack_image_key_line, 1)
+    pack_image_key_layout.addWidget(self.pack_image_key_fingerprint)
+    pack_image_key_layout.addWidget(self.btn_pack_choose_image_key)
+    pack_image_key_layout.addWidget(self.btn_pack_clear_image_key)
+    lp.addWidget(self.pack_image_key_row)
 
     options_grid = QGridLayout()
     options_grid.setContentsMargins(0, 0, 0, 0)
@@ -110,6 +155,7 @@ def setup_pack_page(window):
     _add_pack_check_field(options_grid, self.cb_pack_export_plain_copy, 2, 2)
     lp.addLayout(options_grid)
     self.cb_onion_encrypt.toggled.connect(lambda _checked: _sync_pack_onion_options(self))
+    self.pack_key_mode.currentTextChanged.connect(lambda _text: _sync_pack_onion_options(self))
     _sync_pack_onion_options(self)
     self.pack_method.currentTextChanged.connect(lambda _text: _sync_pack_thread_options(self))
     self.pack_level.currentTextChanged.connect(lambda text: _apply_pack_level_preset(self, text))
@@ -121,7 +167,7 @@ def setup_pack_page(window):
     _apply_pack_card_layout(lq)
     group_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     group_queue.setMinimumHeight(150)
-    self.list_widget_pack = DropListWidget(is_dir_only=True, placeholder_text="⬇️ 请将需要伪装的【文件夹】拖拽到此处...")
+    self.list_widget_pack = DropListWidget(is_dir_only=True, placeholder_text="")
     self.list_widget_pack.setObjectName("TaskQueue")
     self.list_widget_pack.set_remove_icon_path(icon_file_path("cancel.svg", self.icons_dir))
     self.list_widget_pack.set_compact_queue_items()
@@ -233,9 +279,32 @@ def _sync_pack_thread_options(window):
 
 def _sync_pack_onion_options(window):
     onion_enabled = bool(getattr(window, "cb_onion_encrypt", None) and window.cb_onion_encrypt.isChecked())
+    key_mode = getattr(window, "pack_key_mode", None)
+    mode_text = key_mode.currentText() if key_mode is not None else "密码"
     layers = getattr(window, "pack_layers", None)
     if layers is not None:
         layers.setEnabled(not onion_enabled)
+    if key_mode is not None:
+        key_mode.setEnabled(onion_enabled)
+    password = getattr(window, "pack_pwd", None)
+    if password is not None:
+        password_needed = (not onion_enabled) or mode_text in {"密码", "图片 + 密码"}
+        password.setEnabled(password_needed)
+        if onion_enabled:
+            if mode_text == "图片":
+                password.setPlaceholderText("图片密钥模式不使用文字密码")
+            elif mode_text == "图片 + 密码":
+                password.setPlaceholderText("图片密钥之外的附加 Onion 密码")
+            elif mode_text == "无密码":
+                password.setPlaceholderText("无用户密码，仅隐藏格式")
+            else:
+                password.setPlaceholderText("Onion 密码")
+        else:
+            password.setPlaceholderText("普通模式为压缩密码；专属加密模式为 Onion 密码")
+    image_row = getattr(window, "pack_image_key_row", None)
+    image_needed = onion_enabled and mode_text in {"图片", "图片 + 密码"}
+    if image_row is not None:
+        image_row.setVisible(image_needed)
     plain_copy = getattr(window, "cb_pack_export_plain_copy", None)
     if plain_copy is not None:
         plain_copy.setEnabled(True)

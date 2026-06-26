@@ -1,9 +1,9 @@
 import os
 import re
 from pathlib import Path
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QTextEdit, QPushButton, QCheckBox, QLabel, QSizePolicy, QProgressBar
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QTextEdit, QPushButton, QCheckBox, QLabel, QSizePolicy, QProgressBar, QLineEdit
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QPixmap
 from app.icon_resources import icon_file_path
 from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
@@ -20,13 +20,53 @@ def setup_unpack_page(window):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
-    group_pw, pw_layout = self.create_card("密码列表 / Onion 密码 (一行一个)", "KoiSharePanel")
+    group_pw, pw_layout = self.create_card("解包密钥", "KoiSharePanel")
     _apply_unpack_card_layout(pw_layout)
     self.pw_text = QTextEdit()
     self.pw_text.setObjectName("PasswordBook")
     self.pw_text.setFixedHeight(48)
     self.pw_text.setAcceptDrops(False)
     pw_layout.addWidget(self.pw_text)
+
+    image_key_header = QHBoxLayout()
+    image_key_header.setContentsMargins(0, 0, 0, 0)
+    image_key_header.setSpacing(8)
+    image_key_label = QLabel("图片密钥")
+    image_key_label.setObjectName("FormLabel")
+    self.unpack_image_key_fingerprint = QLabel("SHA256: -")
+    self.unpack_image_key_fingerprint.setObjectName("ToolDetailLabel")
+    self.unpack_image_key_fingerprint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    image_key_header.addWidget(image_key_label)
+    image_key_header.addStretch(1)
+    image_key_header.addWidget(self.unpack_image_key_fingerprint)
+    pw_layout.addLayout(image_key_header)
+
+    image_key_row = QHBoxLayout()
+    image_key_row.setContentsMargins(0, 0, 0, 0)
+    image_key_row.setSpacing(8)
+    self.unpack_image_key_preview = QLabel()
+    self.unpack_image_key_preview.setObjectName("ImageKeyPreview")
+    self.unpack_image_key_preview.setFixedSize(34, 34)
+    self.unpack_image_key_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    self.unpack_image_key_preview.setPixmap(QPixmap())
+    self.unpack_image_key_line = QLineEdit()
+    self.unpack_image_key_line.setObjectName("PathLineEdit")
+    self.unpack_image_key_line.setReadOnly(True)
+    self.unpack_image_key_line.setPlaceholderText("未选择图片密钥")
+    self.unpack_image_key_line.setToolTip("必须使用同一个原始图片文件；重新保存、压缩或裁剪后的图片无法解密。")
+    self.btn_unpack_choose_image_key = QPushButton("选择")
+    self.btn_unpack_choose_image_key.setObjectName("SettingsPathButton")
+    self.btn_unpack_clear_image_key = QPushButton("清除")
+    self.btn_unpack_clear_image_key.setObjectName("SettingsPathButton")
+    for button in (self.btn_unpack_choose_image_key, self.btn_unpack_clear_image_key):
+        button.setFixedHeight(28)
+    self.btn_unpack_choose_image_key.clicked.connect(lambda: self.choose_image_key_file(self.unpack_image_key_line, self.unpack_image_key_preview, self.unpack_image_key_fingerprint, "解包图片密钥"))
+    self.btn_unpack_clear_image_key.clicked.connect(lambda: self.clear_image_key_file(self.unpack_image_key_line, self.unpack_image_key_preview, self.unpack_image_key_fingerprint, "解包图片密钥"))
+    image_key_row.addWidget(self.unpack_image_key_preview)
+    image_key_row.addWidget(self.unpack_image_key_line, 1)
+    image_key_row.addWidget(self.btn_unpack_choose_image_key)
+    image_key_row.addWidget(self.btn_unpack_clear_image_key)
+    pw_layout.addLayout(image_key_row)
     layout.addWidget(group_pw)
 
     group_queue, lq = self.create_card("", "KoiShareQueuePanel")
@@ -46,7 +86,7 @@ def setup_unpack_page(window):
     queue_header.addWidget(self.unpack_queue_count_label)
     lq.addLayout(queue_header)
 
-    self.list_widget_unpack = DropListWidget(is_dir_only=False, placeholder_text="⬇️ 请将需要解包的文件或包含伪装包的文件夹拖拽到此处...")
+    self.list_widget_unpack = DropListWidget(is_dir_only=False, placeholder_text="")
     self.list_widget_unpack.setObjectName("TaskQueue")
     self.list_widget_unpack.set_remove_icon_path(icon_file_path("cancel.svg", self.icons_dir))
     self.list_widget_unpack.set_compact_queue_items()

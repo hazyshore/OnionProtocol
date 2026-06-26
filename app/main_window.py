@@ -4,6 +4,7 @@ import shutil
 import json
 import ctypes
 import ctypes.wintypes
+import hashlib
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -1953,7 +1954,9 @@ class AutoUnpackerApp(QMainWindow):
 
         value_widgets = [
             getattr(self, "pw_text", None),
+            getattr(self, "unpack_image_key_line", None),
             getattr(self, "pack_pwd", None),
+            getattr(self, "pack_image_key_line", None),
             getattr(self, "out_line", None),
             getattr(self, "media_line", None),
             getattr(self, "out_pack_line", None),
@@ -2764,11 +2767,19 @@ class AutoUnpackerApp(QMainWindow):
                 if "keep_temp" in config: self.cb_keep.setChecked(config["keep_temp"])
                 if "clear_unpack_queue_done" in config:
                     self.cb_clear_unpack_queue_done.setChecked(bool(config["clear_unpack_queue_done"]))
+                if "unpack_image_key" in config and hasattr(self, "unpack_image_key_line"):
+                    self.unpack_image_key_line.setText(str(config["unpack_image_key"] or ""))
+                    self.update_image_key_preview(self.unpack_image_key_line, self.unpack_image_key_preview, self.unpack_image_key_fingerprint)
                 if "pack_pwd" in config: self.pack_pwd.setText(config["pack_pwd"])
                 if "pack_onion_encrypt" in config:
                     self.cb_onion_encrypt.setChecked(bool(config["pack_onion_encrypt"]))
                 if "pack_export_plain_copy" in config:
                     self.cb_pack_export_plain_copy.setChecked(bool(config["pack_export_plain_copy"]))
+                if "pack_key_mode" in config and hasattr(self, "pack_key_mode"):
+                    self.pack_key_mode.setCurrentText(str(config["pack_key_mode"] or "密码"))
+                if "pack_image_key" in config and hasattr(self, "pack_image_key_line"):
+                    self.pack_image_key_line.setText(str(config["pack_image_key"] or ""))
+                    self.update_image_key_preview(self.pack_image_key_line, self.pack_image_key_preview, self.pack_image_key_fingerprint)
                 if "pack_level" in config: self.pack_level.setCurrentText(normalize_pack_compression_level(config["pack_level"]))
                 if "pack_vol" in config: self.pack_vol.setCurrentText(config["pack_vol"])
                 if "pack_dict_size" in config: self.pack_dict_size.setCurrentText(normalize_pack_dictionary_size(config["pack_dict_size"]))
@@ -2833,6 +2844,7 @@ class AutoUnpackerApp(QMainWindow):
                 except Exception:
                     pass
                 self.apply_value_text_colors()
+                self.refresh_pack_key_mode_ui()
                 self.log(f"💡 已加载配置文件：{source_config_file}")
                 if not is_same_path(source_config_file, self.config_file):
                     written_config_file = self.save_config()
@@ -2903,8 +2915,11 @@ class AutoUnpackerApp(QMainWindow):
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False, 
             "keep_temp": self.cb_keep.isChecked(),
             "clear_unpack_queue_done": self.cb_clear_unpack_queue_done.isChecked(),
+            "unpack_image_key": self.unpack_image_key_line.text() if hasattr(self, "unpack_image_key_line") else "",
             "pack_pwd": self.pack_pwd.text(), "pack_onion_encrypt": self.cb_onion_encrypt.isChecked(),
             "pack_export_plain_copy": self.cb_pack_export_plain_copy.isChecked(),
+            "pack_key_mode": self.pack_key_mode.currentText() if hasattr(self, "pack_key_mode") else "密码",
+            "pack_image_key": self.pack_image_key_line.text() if hasattr(self, "pack_image_key_line") else "",
             "pack_level": self.pack_level.currentText(), "pack_vol": self.pack_vol.currentText(),
             "pack_dict_size": self.pack_dict_size.currentText(), "pack_method": self.pack_method.currentText(),
             "pack_word_size": self.pack_word_size.currentText(), "pack_solid_block": self.pack_solid_block.currentText(),
@@ -3013,8 +3028,10 @@ class AutoUnpackerApp(QMainWindow):
             self.pw_text.textChanged.connect(self.reset_unpack_button_feedback)
         if hasattr(self, "list_widget_unpack"):
             self.list_widget_unpack.queueChanged.connect(self.reset_unpack_button_feedback)
+        if hasattr(self, "unpack_image_key_line"):
+            self.unpack_image_key_line.textChanged.connect(self.reset_unpack_button_feedback)
         for widget_name in (
-            "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "pack_pwd", "pack_format", "pack_level",
+            "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "pack_key_mode", "pack_pwd", "pack_image_key_line", "pack_format", "pack_level",
             "pack_vol", "pack_dict_size", "pack_method", "pack_word_size", "pack_solid_block",
             "pack_thread_count", "pack_layers", "media_line", "out_pack_line",
         ):
@@ -3067,8 +3084,10 @@ class AutoUnpackerApp(QMainWindow):
     def set_task_ui_busy(self, busy, mode=""):
         widget_names = (
             "pw_text", "out_line",
+            "unpack_image_key_line", "btn_unpack_choose_image_key", "btn_unpack_clear_image_key",
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
-            "btn_start_unpack", "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "pack_pwd", "pack_format", "pack_level",
+            "btn_start_unpack", "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "pack_key_mode", "pack_pwd",
+            "pack_image_key_line", "btn_pack_choose_image_key", "btn_pack_clear_image_key", "pack_format", "pack_level",
             "pack_vol", "pack_dict_size", "pack_method", "pack_word_size", "pack_solid_block",
             "pack_thread_count", "pack_layers", "media_line",
             "list_widget_pack", "btn_clear_pack_queue", "out_pack_line", "btn_start_pack",
@@ -3096,6 +3115,8 @@ class AutoUnpackerApp(QMainWindow):
             self.pack_layers.setEnabled(not self.cb_onion_encrypt.isChecked())
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "cb_pack_export_plain_copy"):
             self.cb_pack_export_plain_copy.setEnabled(True)
+        if not busy:
+            self.refresh_pack_key_mode_ui()
         if busy:
             if mode == "unpack" and hasattr(self, "btn_start_unpack"):
                 self.btn_start_unpack.setEnabled(False)
@@ -3116,6 +3137,106 @@ class AutoUnpackerApp(QMainWindow):
     def check_environment_startup(self):
         if not self.winrar_path and not self.sz_path: 
             MissingToolDialog(self, "致命错误：未检测到压缩软件！").exec()
+
+    def image_key_fingerprint(self, path_text):
+        path = Path(str(path_text or "").strip())
+        if not path.is_file():
+            return ""
+        digest = hashlib.sha256()
+        try:
+            with path.open("rb") as handle:
+                while True:
+                    chunk = handle.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+        except Exception:
+            return ""
+        return digest.hexdigest()
+
+    def update_image_key_preview(self, line_edit, preview_label=None, fingerprint_label=None):
+        path_text = line_edit.text().strip() if line_edit else ""
+        path = Path(path_text) if path_text else None
+        if preview_label is not None:
+            preview_label.setText("")
+            preview_label.setPixmap(QPixmap())
+            if path and path.is_file():
+                pixmap = QPixmap(str(path))
+                if not pixmap.isNull():
+                    preview_label.setPixmap(
+                        pixmap.scaled(
+                            preview_label.size(),
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation,
+                        )
+                    )
+                else:
+                    preview_label.setText("KEY")
+            else:
+                preview_label.setText("KEY")
+        if fingerprint_label is not None:
+            digest = self.image_key_fingerprint(path_text)
+            fingerprint_label.setText(f"SHA256: {digest[:8]}" if digest else "SHA256: -")
+            if path_text:
+                fingerprint_label.setToolTip(str(path_text))
+
+    def choose_image_key_file(self, line_edit, preview_label=None, fingerprint_label=None, label="图片密钥"):
+        old_path = line_edit.text().strip() if line_edit else ""
+        start_dir = str(Path(old_path).parent) if old_path else os.getcwd()
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            f"选择{label}",
+            start_dir,
+            "图片文件 (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;所有文件 (*.*)",
+        )
+        if not path or line_edit is None:
+            return
+        new_path = str(Path(path))
+        line_edit.setText(new_path)
+        self.update_image_key_preview(line_edit, preview_label, fingerprint_label)
+        self.apply_value_text_colors()
+        self.log(f"[设置] {label}已选择：{new_path}")
+        if "解包" in label:
+            self.reset_unpack_button_feedback()
+        else:
+            self.reset_pack_button_feedback()
+
+    def clear_image_key_file(self, line_edit, preview_label=None, fingerprint_label=None, label="图片密钥"):
+        if line_edit is None:
+            return
+        old_path = line_edit.text().strip()
+        line_edit.clear()
+        self.update_image_key_preview(line_edit, preview_label, fingerprint_label)
+        self.log(f"[设置] {label}已清除：{old_path or '未设置'}")
+        if "解包" in label:
+            self.reset_unpack_button_feedback()
+        else:
+            self.reset_pack_button_feedback()
+
+    def refresh_pack_key_mode_ui(self):
+        onion_enabled = bool(getattr(self, "cb_onion_encrypt", None) and self.cb_onion_encrypt.isChecked())
+        key_mode = getattr(self, "pack_key_mode", None)
+        mode_text = key_mode.currentText() if key_mode is not None else "密码"
+        if key_mode is not None:
+            key_mode.setEnabled(onion_enabled)
+        password = getattr(self, "pack_pwd", None)
+        if password is not None:
+            password_needed = (not onion_enabled) or mode_text in {"密码", "图片 + 密码"}
+            password.setEnabled(password_needed)
+            if onion_enabled:
+                if mode_text == "图片":
+                    password.setPlaceholderText("图片密钥模式不使用文字密码")
+                elif mode_text == "图片 + 密码":
+                    password.setPlaceholderText("图片密钥之外的附加 Onion 密码")
+                elif mode_text == "无密码":
+                    password.setPlaceholderText("无用户密码，仅隐藏格式")
+                else:
+                    password.setPlaceholderText("Onion 密码")
+            else:
+                password.setPlaceholderText("普通模式为压缩密码；专属加密模式为 Onion 密码")
+        image_row = getattr(self, "pack_image_key_row", None)
+        if image_row is not None:
+            image_row.setVisible(onion_enabled and mode_text in {"图片", "图片 + 密码"})
 
     def choose_dir(self, line_edit, label="目录"):
         old_path = line_edit.text().strip()
@@ -3231,6 +3352,7 @@ class AutoUnpackerApp(QMainWindow):
             self.set_action_button_feedback(self.btn_start_unpack, "请先添加文件", "blocked", QIcon(), 2500, "开始解包", self.unpack_start_icon)
             return
         pws = [p.strip() for p in self.pw_text.toPlainText().split('\n') if p.strip()]
+        unpack_image_key = self.unpack_image_key_line.text().strip() if hasattr(self, "unpack_image_key_line") else ""
         # 未输入密码时保持空列表，让 WinRAR 在遇到加密包时弹出密码输入窗口。
         self.ensure_output_dirs()
         self.set_task_progress("unpack", 0, "正在准备解包任务")
@@ -3253,6 +3375,7 @@ class AutoUnpackerApp(QMainWindow):
             self.cb_keep.isChecked(),
             self.sz_path,
             self.tool_environment_warnings,
+            unpack_image_key,
         )
         self.unpack_worker.log_msg.connect(self.log)
         self.unpack_worker.progress_msg.connect(lambda value, message: self.set_task_progress("unpack", value, message))
@@ -3289,6 +3412,23 @@ class AutoUnpackerApp(QMainWindow):
         if not self.media_line.text():
             self.set_action_button_feedback(self.btn_start_pack, "请选择素材池", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
             return
+        pack_password = self.pack_pwd.text().strip()
+        pack_key_mode = self.pack_key_mode.currentText() if hasattr(self, "pack_key_mode") else "密码"
+        if self.cb_onion_encrypt.isChecked():
+            if pack_key_mode in {"图片", "图片 + 密码"}:
+                if not getattr(self, "pack_image_key_line", None) or not self.pack_image_key_line.text().strip():
+                    self.set_action_button_feedback(self.btn_start_pack, "请选择图片密钥", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+                    return
+                if not Path(self.pack_image_key_line.text().strip()).is_file():
+                    self.set_action_button_feedback(self.btn_start_pack, "图片密钥不存在", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+                    return
+            if pack_key_mode == "图片 + 密码" and not pack_password:
+                self.set_action_button_feedback(self.btn_start_pack, "请填写附加密码", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+                return
+            if pack_key_mode == "图片":
+                pack_password = ""
+            if pack_key_mode == "无密码":
+                pack_password = ""
         self.ensure_output_dirs()
         self.set_task_progress("pack", 0, "正在准备伪装任务")
         self.set_task_progress("unpack", 0, "等待任务")
@@ -3306,7 +3446,7 @@ class AutoUnpackerApp(QMainWindow):
             q,
             self.out_pack_line.text(),
             self.media_line.text(),
-            self.pack_pwd.text().strip(),
+            pack_password,
             self.pack_vol.currentText(),
             self.pack_level.currentText(),
             self.pack_dict_size.currentText(),
@@ -3319,6 +3459,8 @@ class AutoUnpackerApp(QMainWindow):
             self.tool_environment_warnings,
             self.cb_pack_use_media_name.isChecked(),
             self.cb_pack_export_plain_copy.isChecked(),
+            pack_key_mode,
+            self.pack_image_key_line.text().strip() if hasattr(self, "pack_image_key_line") else "",
         )
         self.pack_worker.log_msg.connect(self.log)
         self.pack_worker.progress_msg.connect(lambda value, message: self.set_task_progress("pack", value, message))

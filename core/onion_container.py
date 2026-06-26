@@ -16,6 +16,8 @@ FORMAT_VERSION = 1
 DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024
 DEFAULT_SCRYPT_PARAMS = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
 BUILTIN_SECRET = b"OnionProtocol builtin package key v1; format privacy only"
+IMAGE_KEY_DOMAIN = b"OnionProtocol image key material v1\0"
+IMAGE_PASSWORD_KEY_DOMAIN = b"OnionProtocol image+password key material v1\0"
 
 
 class OnionContainerError(Exception):
@@ -28,6 +30,10 @@ class OnionCryptoUnavailable(OnionContainerError):
 
 class OnionPasswordRequired(OnionContainerError):
     """Raised when a password-protected Onion package is opened without a password."""
+
+
+class OnionImageKeyRequired(OnionContainerError):
+    """Raised when an image-key-protected Onion package is opened without an image key."""
 
 
 class OnionDecryptError(OnionContainerError):
@@ -72,26 +78,87 @@ def _aad_dict(footer: dict) -> dict:
             "part_count",
             "payload_offset",
             "ciphertext_size",
+            "key_fingerprint",
         )
         if key in footer
     }
 
 
-def _derive_key(password: str | None, salt: bytes, mode: str, params: dict) -> bytes:
+def _image_key_material(image_key_path: str | Path | None, chunk_size: int = DEFAULT_CHUNK_SIZE) -> tuple[bytes, str]:
+    if not image_key_path:
+        raise OnionImageKeyRequired("该 Onion 包需要图片密钥")
+    path = Path(image_key_path)
+    if not path.is_file():
+        raise OnionImageKeyRequired("图片密钥文件不存在")
+
+    raw_digest = hashlib.sha256()
+    secret_digest = hashlib.sha256(IMAGE_KEY_DOMAIN)
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(chunk_size)
+            if not chunk:
+                break
+            raw_digest.update(chunk)
+            secret_digest.update(chunk)
+    return secret_digest.digest(), raw_digest.hexdigest()
+
+
+def _normalize_key_mode(key_mode: str | None, password: str | None) -> str:
+    text = str(key_mode or "").strip().lower().replace(" ", "")
+    aliases = {
+        "": "password" if password else "builtin",
+        "密码": "password",
+        "password": "password",
+        "图片": "image",
+        "image": "image",
+        "图片+密码": "image+password",
+        "image+password": "image+password",
+        "imagepassword": "image+password",
+        "无密码": "builtin",
+        "builtin": "builtin",
+        "none": "builtin",
+    }
+    if text in aliases:
+        return aliases[text]
+    raise OnionDecryptError(f"不支持的 Onion 密钥模式：{key_mode}")
+
+
+def _derive_secret(password: str | None, mode: str, image_key_path: str | Path | None = None) -> tuple[bytes, str]:
     if mode == "password":
         if not password:
             raise OnionPasswordRequired("该 Onion 包需要密码")
-        secret = str(password).encode("utf-8")
+        return str(password).encode("utf-8"), ""
     elif mode == "builtin":
-        secret = BUILTIN_SECRET
+        return BUILTIN_SECRET, ""
+    elif mode == "image":
+        image_secret, fingerprint = _image_key_material(image_key_path)
+        return image_secret, fingerprint
+    elif mode == "image+password":
+        if not password:
+            raise OnionPasswordRequired("该 Onion 包需要密码")
+        image_secret, fingerprint = _image_key_material(image_key_path)
+        secret = hashlib.sha256(
+            IMAGE_PASSWORD_KEY_DOMAIN + image_secret + b"\0" + str(password).encode("utf-8")
+        ).digest()
+        return secret, fingerprint
     else:
         raise OnionDecryptError(f"不支持的 Onion 密钥模式：{mode}")
 
+
+def _derive_key(
+    password: str | None,
+    salt: bytes,
+    mode: str,
+    params: dict,
+    image_key_path: str | Path | None = None,
+) -> tuple[bytes, str]:
+    secret, fingerprint = _derive_secret(password, mode, image_key_path)
     n = int(params.get("n", DEFAULT_SCRYPT_PARAMS["n"]))
     r = int(params.get("r", DEFAULT_SCRYPT_PARAMS["r"]))
     p = int(params.get("p", DEFAULT_SCRYPT_PARAMS["p"]))
     dklen = int(params.get("dklen", DEFAULT_SCRYPT_PARAMS["dklen"]))
-    return hashlib.scrypt(secret, salt=salt, n=n, r=r, p=p, dklen=dklen, maxmem=128 * 1024 * 1024)
+    key = hashlib.scrypt(secret, salt=salt, n=n, r=r, p=p, dklen=dklen, maxmem=128 * 1024 * 1024)
+    return key, fingerprint
 
 
 def _sha256_file(path: Path, chunk_size: int = DEFAULT_CHUNK_SIZE) -> str:
@@ -156,6 +223,8 @@ def seal_file_to_media(
     target: str | Path,
     *,
     password: str | None = "",
+    key_mode: str | None = "",
+    image_key_path: str | Path | None = None,
     package_id: str = "",
     part_index: int = 1,
     part_count: int = 1,
@@ -192,8 +261,9 @@ def seal_file_to_media(
 
     salt = os.urandom(16)
     nonce = os.urandom(12)
-    mode = "password" if password else "builtin"
+    mode = _normalize_key_mode(key_mode, password)
     kdf_params = dict(DEFAULT_SCRYPT_PARAMS)
+    key, fingerprint = _derive_key(password, salt, mode, kdf_params, image_key_path)
     footer = {
         "format": FORMAT_NAME,
         "version": FORMAT_VERSION,
@@ -208,8 +278,9 @@ def seal_file_to_media(
         "payload_offset": media_size,
         "ciphertext_size": ciphertext_size,
     }
+    if fingerprint:
+        footer["key_fingerprint"] = fingerprint[:16]
     aad = _canonical_json(_aad_dict(footer))
-    key = _derive_key(password, salt, mode, kdf_params)
 
     cipher = Cipher(algorithms.AES(key), modes.GCM(nonce))
     encryptor = cipher.encryptor()
@@ -251,6 +322,7 @@ def open_onion_package(
     output_dir: str | Path,
     *,
     password: str | None = "",
+    image_key_path: str | Path | None = None,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
 ) -> tuple[Path, dict]:
     """Decrypt an Onion package and restore its compressed payload file."""
@@ -265,7 +337,7 @@ def open_onion_package(
     nonce = _b64d(footer.get("nonce", ""))
     tag = _b64d(footer.get("tag", ""))
     kdf_params = dict(footer.get("kdf_params") or DEFAULT_SCRYPT_PARAMS)
-    key = _derive_key(password, salt, str(footer.get("kdf", "")), kdf_params)
+    key, _fingerprint = _derive_key(password, salt, str(footer.get("kdf", "")), kdf_params, image_key_path)
     aad = _canonical_json(_aad_dict(footer))
 
     cipher = Cipher(algorithms.AES(key), modes.GCM(nonce, tag))

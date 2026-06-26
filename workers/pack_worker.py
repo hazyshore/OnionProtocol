@@ -46,6 +46,8 @@ class PackWorker(QThread):
         tool_environment_warnings=None,
         use_media_name=False,
         export_plain_copy=False,
+        onion_key_mode="password",
+        image_key_path="",
     ):
         super().__init__()
         self.sz_path = sz_path
@@ -66,6 +68,10 @@ class PackWorker(QThread):
         self.use_media_name = bool(use_media_name)
         self.export_plain_copy = bool(export_plain_copy)
         self.should_export_plain_copy = self.export_plain_copy and (self.onion_encrypt or bool(self.password))
+        self.onion_key_mode = self.normalize_onion_key_mode(onion_key_mode)
+        if self.onion_key_mode == "password" and not self.password:
+            self.onion_key_mode = "builtin"
+        self.image_key_path = str(image_key_path or "")
         self.failure_reason_notes = []
         self.result_status = "failed"
         self.result_message = "伪装失败：任务未完成"
@@ -73,6 +79,33 @@ class PackWorker(QThread):
 
     def log(self, message):
         self.log_msg.emit(message)
+
+    @staticmethod
+    def normalize_onion_key_mode(mode):
+        text = str(mode or "").strip().lower().replace(" ", "")
+        aliases = {
+            "": "password",
+            "密码": "password",
+            "password": "password",
+            "图片": "image",
+            "image": "image",
+            "图片+密码": "image+password",
+            "image+password": "image+password",
+            "imagepassword": "image+password",
+            "无密码": "builtin",
+            "builtin": "builtin",
+            "none": "builtin",
+        }
+        return aliases.get(text, "password")
+
+    def onion_key_mode_label(self):
+        labels = {
+            "password": "密码",
+            "image": "图片密钥",
+            "image+password": "图片密钥 + 密码",
+            "builtin": "无用户密码",
+        }
+        return labels.get(self.onion_key_mode, self.onion_key_mode)
 
     def report_progress(self, value, message):
         try:
@@ -201,6 +234,8 @@ class PackWorker(QThread):
                 media,
                 target,
                 password=self.password,
+                key_mode=self.onion_key_mode,
+                image_key_path=self.image_key_path,
                 package_id=package_id,
                 part_index=part_index,
                 part_count=part_count,
@@ -353,7 +388,18 @@ class PackWorker(QThread):
 
             self.log("压缩引擎：7-Zip")
             if self.onion_encrypt:
-                self.log(f"伪装模式：Onion 专属加密（{'密码加密' if self.password else '无用户密码'}）")
+                self.log(f"伪装模式：Onion 专属加密（{self.onion_key_mode_label()}）")
+                if self.onion_key_mode in {"image", "image+password"}:
+                    image_key = Path(self.image_key_path)
+                    if not image_key.is_file():
+                        self.log("[失败] 图片密钥文件不存在，任务无法继续。")
+                        self.mark_failure_reason(f"图片密钥文件不存在：{image_key}")
+                        return
+                    self.log(f"图片密钥：{image_key}")
+                if self.onion_key_mode == "image+password" and not self.password:
+                    self.log("[失败] 图片 + 密码模式需要填写 Onion 密码。")
+                    self.mark_failure_reason("图片 + 密码模式缺少 Onion 密码")
+                    return
                 self.log("安全策略：底层临时压缩包不再加密；压缩结构由 Onion 层隐藏。")
             else:
                 self.log("伪装模式：普通伪装（兼容旧版流程）")

@@ -973,6 +973,14 @@ def _base_dark_stylesheet():
                 background: transparent;
                 font-size: 10px;
             }
+            QLabel#ImageKeyPreview {
+                color: #8b91a8;
+                background: rgba(255, 255, 255, 0.04);
+                border: 1px solid #44475a;
+                border-radius: 6px;
+                font-size: 9px;
+                font-weight: 800;
+            }
             QLabel#ToolHintLabel {
                 color: #8b91a8;
                 background: transparent;
@@ -4134,6 +4142,14 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QGroupBox#KoiSharePanel QLabel#ToolDetailLabel,
             QGroupBox#KoiShareQueuePanel QLabel#ToolDetailLabel {{
                 color: {theme_color(theme, "card_body_text")};
+            }}
+            QLabel#ImageKeyPreview,
+            QGroupBox#KoiSharePanel QLabel#ImageKeyPreview,
+            QGroupBox#KoiShareQueuePanel QLabel#ImageKeyPreview {{
+                color: {theme_color(theme, "text_soft")};
+                background: {theme_color(theme, "field_bg_alt")};
+                border: 1px solid {theme_color(theme, "field_border")};
+                border-radius: {theme_shape(theme, "radius_sm")}px;
             }}
             QLabel#ToolHintLabel,
             QGroupBox#KoiSharePanel QLabel#ToolHintLabel,
