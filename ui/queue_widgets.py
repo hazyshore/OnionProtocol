@@ -200,6 +200,7 @@ class DropListWidget(QListWidget):
         self.accept_folder_drop = False
         self.folder_scan_recursive = True
         self.folder_scan_filter = None
+        self.drop_paths_handler = None
         if placeholder_text:
             self.ensure_placeholder()
 
@@ -224,6 +225,9 @@ class DropListWidget(QListWidget):
         self.accept_folder_drop = bool(enabled)
         self.folder_scan_recursive = bool(recursive)
         self.folder_scan_filter = file_filter
+
+    def set_drop_paths_handler(self, handler):
+        self.drop_paths_handler = handler if callable(handler) else None
 
     def set_placeholder_text(self, text):
         self.placeholder_text = str(text or "")
@@ -395,25 +399,40 @@ class DropListWidget(QListWidget):
             scanned = 0
             folder_count = 0
             last_folder = ""
+            pending_paths = []
             for url in event.mimeData().urls():
                 file_path = url.toLocalFile()
                 if os.path.isdir(file_path):
                     last_folder = file_path
                     if self.is_dir_only:
-                        if self.add_queue_path(file_path):
-                            added += 1
+                        if self.drop_paths_handler:
+                            pending_paths.append(file_path)
+                        else:
+                            if self.add_queue_path(file_path):
+                                added += 1
                     elif self.accept_folder_drop:
                         folder_count += 1
                         candidates = self.scan_folder_drop_candidates(file_path)
                         scanned += len(candidates)
-                        added += self.add_queue_paths(candidates)
+                        if self.drop_paths_handler:
+                            pending_paths.extend(candidates)
+                        else:
+                            added += self.add_queue_paths(candidates)
                     continue
                 if self.is_dir_only and not os.path.isdir(file_path):
                     continue
                 if not self.is_dir_only and not os.path.isfile(file_path):
                     continue
-                if self.add_queue_path(file_path):
+                if self.folder_scan_filter and not self.drop_paths_handler and not self.folder_scan_filter(file_path):
+                    continue
+                if self.drop_paths_handler:
+                    pending_paths.append(file_path)
+                elif self.add_queue_path(file_path):
                     added += 1
+            if self.drop_paths_handler and pending_paths:
+                before = self.real_count()
+                self.drop_paths_handler(pending_paths)
+                added += max(0, self.real_count() - before)
             self.ensure_placeholder()
             if folder_count:
                 self.folderScanFinished.emit(added, scanned, os.path.normpath(last_folder))

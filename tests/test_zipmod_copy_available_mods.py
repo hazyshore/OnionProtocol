@@ -42,6 +42,43 @@ class _Report:
         return self._resolution
 
 
+class _MultiReport:
+    def __init__(self, *, card_path: Path, game: str, sources: dict[str, Path], author: str = "Test Author"):
+        self.card_path = str(card_path)
+        self.game = game
+        self.available = [ModRequirement(guid) for guid in sources]
+        self._resolutions = {
+            guid: DependencyResolution(
+                guid=guid,
+                status="available",
+                source="repository",
+                path=str(source),
+            )
+            for guid, source in sources.items()
+        }
+        self.repo_index = {
+            guid: ZipmodInfo(
+                guid=guid,
+                name=f"Mod {guid}",
+                version="1.0",
+                author=author,
+                description="",
+                game=game,
+                schema_ver="1",
+                path=str(source),
+                relative_path=source.name,
+                file_name=source.name,
+                file_size=1,
+                enabled=True,
+                source_root=str(source.parent),
+            )
+            for guid, source in sources.items()
+        }
+
+    def resolution_for(self, guid):
+        return self._resolutions.get(str(guid or "").strip().lower())
+
+
 class _Harness:
     def __init__(self, report):
         self.koi_paths = {}
@@ -114,6 +151,52 @@ class ZipmodCopyAvailableModsTests(unittest.TestCase):
             message = str(info_mock.call_args.args[2])
             self.assertIn("游戏 Mods 路径未配置", message)
             self.assertIn("KK Mods", message)
+
+    def test_queue_copy_uses_selected_dependency_rows_when_present(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            card = tmp / "card.png"
+            source_one = tmp / "repo" / "one.zipmod"
+            source_two = tmp / "repo" / "two.zipmod"
+            mods = tmp / "Game" / "mods"
+            card.write_bytes(b"card")
+            source_one.parent.mkdir(parents=True)
+            source_one.write_bytes(b"one")
+            source_two.write_bytes(b"two")
+            report = _MultiReport(
+                card_path=card,
+                game="kk",
+                sources={
+                    "com.example.one": source_one,
+                    "com.example.two": source_two,
+                },
+            )
+            harness = _Harness(report)
+            copied = []
+
+            def fake_copy(sources, target):
+                copied.append((list(sources), Path(target)))
+                return len(list(sources)), [], []
+
+            selected_rows = [
+                {
+                    "card_path": str(card),
+                    "guid": "com.example.two",
+                    "local_status": "仓库可补",
+                }
+            ]
+
+            with (
+                patch.object(koi_zipmod_page, "mod_check_queue_paths", return_value=[str(card)]),
+                patch.object(koi_zipmod_page, "_mod_usage_rows_for_current_scope", return_value=(selected_rows, True)),
+                patch.object(koi_zipmod_page, "_paths_for_game", return_value=(str(mods), "")),
+                patch.object(koi_zipmod_page, "_copy_files_skip_existing", side_effect=fake_copy),
+                patch.object(koi_zipmod_page.QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+                patch.object(koi_zipmod_page.QMessageBox, "information"),
+            ):
+                koi_zipmod_page.copy_available_mods_from_mod_check_queue(harness)
+
+            self.assertEqual(copied, [([source_two], mods / "ForCharactersLoading" / "Test Author")])
 
 
 if __name__ == "__main__":

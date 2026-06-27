@@ -1,5 +1,7 @@
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ui.pages import koi_zipmod_page
@@ -83,6 +85,61 @@ class ModCheckQueueAddTests(unittest.TestCase):
         self.assertEqual(accepted, [])
         self.assertEqual(rejected, ["missing.png: 文件不存在"])
         self.assertEqual(calls, [path])
+
+    def test_untrusted_rejects_non_png_before_card_detection(self):
+        harness = _Harness()
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = str(Path(raw_tmp) / "readme.txt")
+            Path(path).write_text("not a card", encoding="utf-8")
+
+            with (
+                patch.object(
+                    koi_zipmod_page,
+                    "detect_card",
+                    side_effect=AssertionError("non-png files should be rejected before card detection"),
+                ),
+                patch.object(koi_zipmod_page, "update_mod_check_queue_status", lambda _self: None),
+                patch.object(koi_zipmod_page, "_log_zipmod_report", lambda *_args, **_kwargs: None),
+            ):
+                accepted, rejected = koi_zipmod_page.add_cards_to_mod_check_queue(harness, [path])
+
+        self.assertEqual(accepted, [])
+        self.assertEqual(rejected, ["readme.txt: 只支持 PNG 卡片"])
+        self.assertEqual(harness.koi_zipmod_mod_check_queue.added, [])
+
+    def test_untrusted_rejects_png_that_is_not_character_card(self):
+        harness = _Harness()
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = str(Path(raw_tmp) / "scene.png")
+            Path(path).write_bytes(b"\x89PNG\r\n\x1a\n")
+
+            with (
+                patch.object(koi_zipmod_page, "detect_card", return_value=SimpleNamespace(is_card=True, card_type="scene")),
+                patch.object(koi_zipmod_page, "update_mod_check_queue_status", lambda _self: None),
+                patch.object(koi_zipmod_page, "_log_zipmod_report", lambda *_args, **_kwargs: None),
+            ):
+                accepted, rejected = koi_zipmod_page.add_cards_to_mod_check_queue(harness, [path])
+
+        self.assertEqual(accepted, [])
+        self.assertEqual(rejected, ["scene.png: 不是角色卡"])
+        self.assertEqual(harness.koi_zipmod_mod_check_queue.added, [])
+
+    def test_untrusted_accepts_character_card_png(self):
+        harness = _Harness()
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = str(Path(raw_tmp) / "card.png")
+            Path(path).write_bytes(b"\x89PNG\r\n\x1a\n")
+
+            with (
+                patch.object(koi_zipmod_page, "detect_card", return_value=SimpleNamespace(is_card=True, card_type="kks_character")),
+                patch.object(koi_zipmod_page, "update_mod_check_queue_status", lambda _self: None),
+                patch.object(koi_zipmod_page, "_log_zipmod_report", lambda *_args, **_kwargs: None),
+            ):
+                accepted, rejected = koi_zipmod_page.add_cards_to_mod_check_queue(harness, [path])
+
+        self.assertEqual(accepted, [path])
+        self.assertEqual(rejected, [])
+        self.assertEqual(harness.koi_zipmod_mod_check_queue.added, [path])
 
 
 if __name__ == "__main__":
