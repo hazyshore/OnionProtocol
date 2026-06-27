@@ -76,5 +76,6 @@ HANDOFF_SUMMARY.md
 haremdb-main/haremdb-main/
 build_upload_gui_pyinstaller/
 dist_upload_gui/
-docs/上下文对话.md
 Mod仓库记忆.md
+docs/
+docs/上下文对话.md
