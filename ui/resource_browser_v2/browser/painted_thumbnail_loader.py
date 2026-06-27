@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath
 
 from ui.resource_browser_v2.browser.image_utils import MAX_PREVIEW_SOURCE_PIXELS
@@ -83,9 +83,6 @@ def decode_painted_thumbnail_rgba(
                     image_height=image_height,
                     error="image-too-large",
                 )
-            scaled_size = QSize(source_size)
-            scaled_size.scale(QSize(target_width, target_height), Qt.AspectRatioMode.KeepAspectRatio)
-            reader.setScaledSize(scaled_size)
         image = reader.read()
     except Exception as exc:
         return PaintedThumbnailDecodeResult(

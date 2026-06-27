@@ -202,6 +202,15 @@ class ScrollStabilizeTests(unittest.TestCase):
 
 
 class ScrollFinishTests(unittest.TestCase):
+    def test_scroll_resume_guard_defaults_to_fast_thumbnail_recovery(self):
+        old_value = os.environ.pop("ONION_RESOURCE_BROWSER_SCROLL_RESUME_GUARD_MS", None)
+        try:
+            h = _FinishHarness()
+            self.assertEqual(h._scroll_resume_guard_ms(), 300)
+        finally:
+            if old_value is not None:
+                os.environ["ONION_RESOURCE_BROWSER_SCROLL_RESUME_GUARD_MS"] = old_value
+
     def test_scroll_finish_refreshes_without_forcing_full_rebuild(self):
         h = _FinishHarness()
 

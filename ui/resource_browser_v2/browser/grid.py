@@ -670,11 +670,11 @@ class ResourceBrowserGridMixin:
 
     # 这个函数块负责读取滚动恢复保护时长，让后台补图/预取在用户重新滚动时主动让路。
     def _scroll_resume_guard_ms(self) -> int:
-        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_SCROLL_RESUME_GUARD_MS", "500") or "").strip()
+        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_SCROLL_RESUME_GUARD_MS", "300") or "").strip()
         try:
             value = int(raw)
         except ValueError:
-            value = 500
+            value = 300
         return max(0, min(3000, value))
 
     # 这个函数块负责标记滚动恢复保护窗口，后续后台任务会检查这个时间点。
@@ -969,20 +969,20 @@ class ResourceBrowserGridMixin:
 
     # 这个函数块负责控制测试版缩略图解码节流，用于隔离连续解码对滚动跟手感的影响。
     def _painted_thumbnail_decode_cooldown_ms(self) -> int:
-        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS", "45") or "").strip()
+        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS", "25") or "").strip()
         try:
             value = int(raw)
         except ValueError:
-            value = 45
+            value = 25
         return max(0, min(500, value))
 
-    # 这个函数块负责控制滚动停稳后多久才开始缩略图加载，避免刚停就解码导致再次滚动卡顿。
+    # 这个函数块负责控制后台恢复后多久开始缩略图加载，缩短可见图出现前的等待。
     def _painted_thumbnail_idle_delay_ms(self) -> int:
-        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS", "900") or "").strip()
+        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS", "180") or "").strip()
         try:
             value = int(raw)
         except ValueError:
-            value = 900
+            value = 180
         return max(0, min(5000, value))
 
     # 这个函数块负责处理pause绘制模式缩略图加载用于滚动，服务浏览器网格、侧栏或详情的当前运行路径。

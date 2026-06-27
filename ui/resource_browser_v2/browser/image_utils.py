@@ -80,7 +80,7 @@ def _count_role_coordinates(card_path: str | Path) -> int:
     return sum(1 for p in coord_dir.glob("*.png") if p.is_file())
 
 
-# 这个函数块负责加载previewPixmap数据，优先复用缓存并隔离读取细节。
+# 这个函数块负责加载previewPixmap数据，保持显示质量；性能由后台调度保证，不靠低质量缩放。
 def _load_preview_pixmap(path: str | Path, target: QSize, background_color: str | QColor | None = None) -> QPixmap:
     pix = QPixmap()
     try:
@@ -90,9 +90,6 @@ def _load_preview_pixmap(path: str | Path, target: QSize, background_color: str 
         if original_size.isValid():
             if not _safe_image_size(original_size):
                 return QPixmap()
-            scaled_size = QSize(original_size)
-            scaled_size.scale(target, Qt.AspectRatioMode.KeepAspectRatioByExpanding)
-            reader.setScaledSize(scaled_size)
         image = reader.read()
         if not image.isNull():
             pix = QPixmap.fromImage(image)
@@ -104,7 +101,7 @@ def _load_preview_pixmap(path: str | Path, target: QSize, background_color: str 
             pix = QPixmap.fromImage(image.scaled(
                 target,
                 Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.FastTransformation,
+                Qt.TransformationMode.SmoothTransformation,
             ))
     if pix.isNull() and _file_size(path) <= MAX_PREVIEW_FALLBACK_BYTES:
         fallback = QPixmap(str(path))
@@ -112,7 +109,7 @@ def _load_preview_pixmap(path: str | Path, target: QSize, background_color: str 
             pix = fallback.scaled(
                 target,
                 Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.FastTransformation,
+                Qt.TransformationMode.SmoothTransformation,
             )
     if pix.isNull():
         return pix

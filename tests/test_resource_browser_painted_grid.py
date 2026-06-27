@@ -107,7 +107,7 @@ class ResourcePaintedGridHostTests(unittest.TestCase):
         old_value = os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS", None)
         try:
             harness = _GridHarness()
-            self.assertEqual(harness._painted_thumbnail_decode_cooldown_ms(), 45)
+            self.assertEqual(harness._painted_thumbnail_decode_cooldown_ms(), 25)
         finally:
             if old_value is not None:
                 os.environ["ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS"] = old_value
@@ -131,7 +131,7 @@ class ResourcePaintedGridHostTests(unittest.TestCase):
         old_value = os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS", None)
         try:
             harness = _GridHarness()
-            self.assertEqual(harness._painted_thumbnail_idle_delay_ms(), 900)
+            self.assertEqual(harness._painted_thumbnail_idle_delay_ms(), 180)
         finally:
             if old_value is not None:
                 os.environ["ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS"] = old_value
