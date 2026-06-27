@@ -3,15 +3,17 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from queue import Empty, Queue
+from threading import Event, Thread
 
-from PySide6.QtCore import QByteArray, QMimeData, QObject, Qt, QThread, QTimer, QUrl, Slot
+from PySide6.QtCore import QByteArray, QMimeData, QObject, Qt, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QColorDialog, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox, QProgressDialog
 
 from core.koi_loader import resource_browser_cache as rb_cache
-from ui.dialogs import configure_total_progress_dialog
+from ui.dialogs import ThemedProgressDialog, configure_total_progress_dialog
 from ui.resource_browser_v2.browser.detail_helpers import _open_path_parent_in_explorer, _safe_detail_folder_name
-from ui.resource_browser_v2.browser.delete_worker import DeleteOperationWorker
+from ui.resource_browser_v2.browser.delete_worker import delete_path
 from ui.resource_browser_v2.browser.file_operation_worker import (
     CONFLICT_AUTO_RENAME,
     CONFLICT_OVERWRITE,
@@ -21,8 +23,9 @@ from ui.resource_browser_v2.browser.file_operation_worker import (
 from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.models import _TREE_FILTER_ROLE
 from ui.resource_browser_v2.browser.operation_dialogs import ConflictPolicyDialog
+from ui.resource_browser_v2.browser.operation_backend import sync_deleted_paths_storage
 from ui.resource_browser_v2.browser.operation_sync import ResourceBrowserOperationSync
-from ui.resource_browser_v2.browser.operation_models import ResourceOperationSyncConfig
+from ui.resource_browser_v2.browser.operation_models import ResourceOperationStorageResult, ResourceOperationSyncConfig
 from ui.resource_browser_v2.browser.operation_view import (
     ResourceOperationViewTransaction,
     affected_keys_for_paths,
@@ -51,6 +54,8 @@ from ui.resource_browser_v2.browser.view_state import (
 
 # 这个类块封装资源操作Ui桥接，集中维护浏览器 UI 核心的状态和回调。
 class _ResourceOperationUiBridge(QObject):
+    cancelRequested = Signal()
+
     # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, browser, kind: str, thread: QThread, progress: QProgressDialog, worker: QObject | None = None) -> None:
         super().__init__(browser)
@@ -87,14 +92,7 @@ class _ResourceOperationUiBridge(QObject):
         if worker is None:
             return
         try:
-            cancel = getattr(worker, "cancel", None)
-        except (RuntimeError, ReferenceError):
-            self.worker = None
-            return
-        if not callable(cancel):
-            return
-        try:
-            cancel()
+            self.cancelRequested.emit()
         except (RuntimeError, ReferenceError):
             self.worker = None
 
@@ -111,6 +109,100 @@ class _ResourceOperationUiBridge(QObject):
             self.browser._finish_delete_operation(result, self.thread, self.progress)
         elif self.kind == "rename":
             self.browser._finish_rename_operation(result, self.thread, self.progress)
+
+
+# 这个类块封装纯 Python 删除任务，后台线程不持有 Qt 对象，避免 QObject/QTimer 跨线程生命周期问题。
+class _PlainDeleteOperationHandle:
+    def __init__(
+        self,
+        *,
+        paths: list[str | Path],
+        recycle: bool,
+        sync_config: ResourceOperationSyncConfig | None,
+    ) -> None:
+        self._paths = [Path(path) for path in paths]
+        self._recycle = bool(recycle)
+        self._sync_config = sync_config
+        self._cancel_event = Event()
+        self._events: Queue[tuple] = Queue()
+        self._thread = Thread(target=self._run, name="ResourceBrowserDeleteOperation", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def isRunning(self) -> bool:
+        return self._thread.is_alive()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+
+    def drain_events(self) -> list[tuple]:
+        events: list[tuple] = []
+        while True:
+            try:
+                events.append(self._events.get_nowait())
+            except Empty:
+                break
+        return events
+
+    def _post(self, kind: str, *payload) -> None:
+        self._events.put((str(kind or ""), *payload))
+
+    def _run(self) -> None:
+        result = {
+            "completed": [],
+            "skipped": [],
+            "errors": [],
+            "failed": [],
+            "canceled": False,
+            "mutation": OperationMutation(),
+            "storage": ResourceOperationStorageResult(),
+        }
+        seen: set[str] = set()
+        paths: list[Path] = []
+        for path in self._paths:
+            key = resolved_path_key(path)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            paths.append(path)
+
+        total = max(1, len(paths))
+        self._post("ready", total)
+        done = 0
+        for path in paths:
+            if self._cancel_event.is_set():
+                result["canceled"] = True
+                break
+            if not path.exists():
+                result["skipped"].append(f"{path}: does not exist")
+                done += 1
+                self._post("progress", done, total, path.name)
+                continue
+            is_dir = path.is_dir()
+            try:
+                delete_path(path, recycle=self._recycle)
+                result["completed"].append({"source": str(path), "is_dir": is_dir})
+            except Exception as exc:
+                result["errors"].append(f"{path.name}: {exc}")
+                result["failed"].append({"source": str(path), "is_dir": is_dir})
+            done += 1
+            self._post("progress", done, total, path.name)
+        if self._cancel_event.is_set():
+            result["canceled"] = True
+        completed = [item for item in result["completed"] if isinstance(item, dict)]
+        deleted_paths = [str(item.get("source") or "") for item in completed if str(item.get("source") or "").strip()]
+        deleted_folders = [
+            str(item.get("source") or "")
+            for item in completed
+            if bool(item.get("is_dir")) and str(item.get("source") or "").strip()
+        ]
+        result["mutation"] = OperationMutation.from_deleted(deleted_paths, deleted_folders)
+        if self._sync_config is not None and deleted_paths:
+            self._post("progress", done, total, "同步索引")
+            result["storage"] = sync_deleted_paths_storage(self._sync_config, deleted_paths, folders=deleted_folders)
+            result["errors"].extend(result["storage"].errors)
+        self._post("finished", result)
 
 
 # 这个类块封装资源浏览器文件夹OpsMixin，集中维护浏览器 UI 核心的状态和回调。
@@ -1145,10 +1237,10 @@ class ResourceBrowserFolderOpsMixin:
             QTimer.singleShot(0, self._start_next_queued_operation)
 
         try:
-            if thread is not None and thread.isRunning():
-                thread.finished.connect(start_next)
+            if thread is not None and hasattr(thread, "finished") and thread.isRunning():
+                thread.finished.connect(start_next, Qt.ConnectionType.QueuedConnection)
                 return
-        except RuntimeError:
+        except Exception:
             pass
         start_next()
 
@@ -1679,7 +1771,8 @@ class ResourceBrowserFolderOpsMixin:
 
         progress = QProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
         progress.setWindowTitle(title)
-        progress.setMinimumDuration(300)
+        # 原生 QProgressDialog 的延迟显示会启 QBasicTimer；连续短操作收尾时容易触发跨线程 stop 警告。
+        progress.setMinimumDuration(0)
         progress.setAutoClose(False)
         progress.setAutoReset(False)
         progress.setWindowModality(Qt.WindowModality.ApplicationModal)
@@ -1721,14 +1814,15 @@ class ResourceBrowserFolderOpsMixin:
         self._file_operation_context["view_transaction"] = transaction
 
         thread.started.connect(worker.run)
-        progress.canceled.connect(bridge.on_cancel_requested)
-        worker.ready.connect(bridge.on_ready)
-        worker.progress.connect(bridge.on_progress)
-        worker.finished.connect(bridge.on_finished)
-        worker.finished.connect(thread.quit)
+        bridge.cancelRequested.connect(worker.cancel, Qt.ConnectionType.QueuedConnection)
+        progress.canceled.connect(bridge.on_cancel_requested, Qt.ConnectionType.QueuedConnection)
+        worker.ready.connect(bridge.on_ready, Qt.ConnectionType.QueuedConnection)
+        worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(bridge.on_finished, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(thread.quit, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(bridge.deleteLater)
-        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(bridge.deleteLater, Qt.ConnectionType.QueuedConnection)
+        thread.finished.connect(thread.deleteLater, Qt.ConnectionType.QueuedConnection)
         thread.start()
         progress.show()
 
@@ -1880,10 +1974,20 @@ class ResourceBrowserFolderOpsMixin:
     ) -> None:
         if view_state is None:
             view_state = self._capture_operation_view_state()
+        source_paths = [
+            Path(path)
+            for path in list(paths or [])
+            if Path(path).exists() and not self._path_is_pending_delete(path)
+        ]
+        if not source_paths:
+            if not self._operation_is_running():
+                QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u53ef\u5220\u9664\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
+                self._continue_queue_after_skipped_operation(queue_if_busy)
+            return
         if self._operation_is_running():
             if queue_if_busy:
                 self._queue_operation("delete", {
-                    "paths": list(paths or []),
+                    "paths": list(source_paths or []),
                     "title": title,
                     "select_folder": select_folder,
                     "view_policy": view_policy,
@@ -1893,7 +1997,6 @@ class ResourceBrowserFolderOpsMixin:
                 QTimer.singleShot(250, self._start_next_queued_operation)
             return
 
-        source_paths = [Path(path) for path in list(paths or []) if Path(path).exists()]
         if view_policy is None:
             has_folder_source = any(path.is_dir() for path in source_paths)
             view_policy = OperationViewPolicy.select_folder(select_folder) if has_folder_source and select_folder else OperationViewPolicy.preserve()
@@ -1921,23 +2024,29 @@ class ResourceBrowserFolderOpsMixin:
             view_state=view_state,
         )
         pending_scope = self._begin_optimistic_delete(source_paths, anchor=transaction.anchor)
+        discard_thumbs = getattr(self, "_discard_thumbnail_work_for_deleted_paths", None)
+        if callable(discard_thumbs):
+            folder_paths = [path for path in source_paths if path.is_dir()]
+            discard_thumbs([str(path) for path in source_paths], folder_paths=folder_paths)
 
-        progress = QProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
+        # 删除路径使用应用自绘进度框，避开原生 QProgressDialog 内部 QBasicTimer。
+        progress = ThemedProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
         progress.setWindowTitle(title)
-        progress.setMinimumDuration(300)
+        progress.setMinimumDuration(0)
         progress.setAutoClose(False)
         progress.setAutoReset(False)
         progress.setValue(0)
         configure_total_progress_dialog(progress)
 
-        thread = QThread(self)
-        worker = DeleteOperationWorker(paths=source_paths, recycle=True, sync_config=self._operation_sync_config())
-        worker.moveToThread(thread)
-        self._delete_operation_thread = thread
-        self._delete_operation_worker = worker
+        handle = _PlainDeleteOperationHandle(
+            paths=source_paths,
+            recycle=True,
+            sync_config=self._operation_sync_config(),
+        )
+        self._delete_operation_thread = handle
+        self._delete_operation_worker = handle
         self._delete_operation_progress = progress
-        bridge = _ResourceOperationUiBridge(self, "delete", thread, progress, worker)
-        self._delete_operation_bridge = bridge
+        self._delete_operation_bridge = None
         self._delete_operation_context = {
             "select_folder": Path(select_folder) if select_folder else None,
             "title": title,
@@ -1949,17 +2058,57 @@ class ResourceBrowserFolderOpsMixin:
             "view_transaction": transaction,
         }
 
-        thread.started.connect(worker.run)
-        progress.canceled.connect(bridge.on_cancel_requested)
-        worker.ready.connect(bridge.on_ready)
-        worker.progress.connect(bridge.on_progress)
-        worker.finished.connect(bridge.on_finished)
-        worker.finished.connect(thread.quit)
-        worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(bridge.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.start()
+        progress.canceled.connect(handle.cancel)
+        timer = QTimer(self)
+        timer.setInterval(30)
+        timer.timeout.connect(self._poll_plain_delete_operation)
+        self._delete_operation_poll_timer = timer
+        handle.start()
+        timer.start()
         progress.show()
+
+    # 这个函数块负责轮询纯 Python 删除线程事件，所有 Qt UI 更新都留在主线程执行。
+    def _poll_plain_delete_operation(self) -> None:
+        handle = getattr(self, "_delete_operation_thread", None)
+        progress = getattr(self, "_delete_operation_progress", None)
+        timer = getattr(self, "_delete_operation_poll_timer", None)
+        if handle is None or progress is None:
+            if timer is not None:
+                try:
+                    timer.stop()
+                    timer.deleteLater()
+                except RuntimeError:
+                    pass
+                self._delete_operation_poll_timer = None
+            return
+        finished_result = None
+        drain = getattr(handle, "drain_events", None)
+        events = drain() if callable(drain) else []
+        for event in events:
+            kind = str(event[0] or "") if event else ""
+            if kind == "ready" and len(event) >= 2:
+                self._on_delete_operation_ready(progress, int(event[1] or 0))
+            elif kind == "progress" and len(event) >= 4:
+                self._on_delete_operation_progress(progress, int(event[1] or 0), int(event[2] or 0), str(event[3] or ""))
+            elif kind == "finished" and len(event) >= 2:
+                finished_result = event[1]
+        if finished_result is None:
+            running = False
+            try:
+                running = bool(handle.isRunning())
+            except Exception:
+                running = False
+            if running:
+                return
+            return
+        if timer is not None:
+            try:
+                timer.stop()
+                timer.deleteLater()
+            except RuntimeError:
+                pass
+            self._delete_operation_poll_timer = None
+        self._finish_delete_operation(finished_result, handle, progress)
 
     # 这个函数块负责处理删除操作ready事件或后台回调，把外部信号落到当前对象状态。
     def _on_delete_operation_ready(self, progress: QProgressDialog, total: int) -> None:
@@ -1980,18 +2129,18 @@ class ResourceBrowserFolderOpsMixin:
 
     # 这个函数块负责处理enqueuemanifest刷新来源storage，服务浏览器网格、侧栏或详情的当前运行路径。
     def _enqueue_manifest_refresh_from_storage(self, storage: object) -> None:
-        """Defer the stat-only manifest re-stamp to the UI-side debounce.
+        """Mark affected manifests dirty without starting another Qt worker.
 
         The operation worker already did the precise index mutations and returned
-        the affected roots; we coalesce a single tree-walk signature refresh per
-        edit-burst instead of one per operation.
+        the affected roots; continuous delete must not immediately launch a
+        manifest refresh QThread after the file operation finishes.
         """
         roots = [str(root) for root in list(getattr(storage, "dirty_roots", ()) or ()) if str(root or "").strip()]
         if not roots:
             return
-        schedule = getattr(self, "_schedule_resource_index_manifest_refresh", None)
-        if callable(schedule):
-            schedule(roots)
+        marker = getattr(self, "_mark_resource_index_roots_dirty", None)
+        if callable(marker):
+            marker(roots, reason="operation")
 
     # 这个函数块负责收尾删除操作流程，释放临时状态并触发后续刷新。
     def _finish_delete_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
@@ -2023,6 +2172,9 @@ class ResourceBrowserFolderOpsMixin:
         self._enqueue_manifest_refresh_from_storage(storage)
 
         if deleted_paths:
+            discard_thumbs = getattr(self, "_discard_thumbnail_work_for_deleted_paths", None)
+            if callable(discard_thumbs):
+                discard_thumbs(deleted_paths, folder_paths=deleted_folders)
             ResourceBrowserOperationSync(self, sync_storage=False).sync_deleted_paths(deleted_paths, folders=deleted_folders)
             transaction = self._operation_transaction_from_context(context)
             self._confirm_delete_operation_view(
@@ -2139,7 +2291,8 @@ class ResourceBrowserFolderOpsMixin:
 
         progress = QProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
         progress.setWindowTitle(title)
-        progress.setMinimumDuration(300)
+        # 原生 QProgressDialog 的延迟显示会启 QBasicTimer；连续短操作收尾时容易触发跨线程 stop 警告。
+        progress.setMinimumDuration(0)
         progress.setAutoClose(False)
         progress.setAutoReset(False)
         progress.setValue(0)
@@ -2174,14 +2327,15 @@ class ResourceBrowserFolderOpsMixin:
         )
 
         thread.started.connect(worker.run)
-        progress.canceled.connect(bridge.on_cancel_requested)
-        worker.ready.connect(bridge.on_ready)
-        worker.progress.connect(bridge.on_progress)
-        worker.finished.connect(bridge.on_finished)
-        worker.finished.connect(thread.quit)
+        bridge.cancelRequested.connect(worker.cancel, Qt.ConnectionType.QueuedConnection)
+        progress.canceled.connect(bridge.on_cancel_requested, Qt.ConnectionType.QueuedConnection)
+        worker.ready.connect(bridge.on_ready, Qt.ConnectionType.QueuedConnection)
+        worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(bridge.on_finished, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(thread.quit, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(bridge.deleteLater)
-        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(bridge.deleteLater, Qt.ConnectionType.QueuedConnection)
+        thread.finished.connect(thread.deleteLater, Qt.ConnectionType.QueuedConnection)
         thread.start()
         progress.show()
 

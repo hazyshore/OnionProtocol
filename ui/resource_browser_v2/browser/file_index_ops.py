@@ -125,11 +125,18 @@ class ResourceBrowserFileIndexOpsMixin:
     def _mark_resource_index_roots_dirty(self, roots: set[str] | list[str] | tuple[str, ...], *, reason: str = "incremental") -> None:
         """Precise in-app ops already updated the index rows correctly.
 
-        Rather than marking the manifest dirty (which forces a parse-heavy full
-        diff on next open), enqueue a debounced background signature refresh so
-        the next open is a genuine clean hit with no re-scan.
+        Continuous file operations must not immediately spin up another Qt
+        worker. Mark manifests dirty and let the next explicit scan/open verify
+        them on its normal path.
         """
-        self._schedule_resource_index_manifest_refresh(roots)
+        for root in roots:
+            text = str(root or "").strip()
+            if not text:
+                continue
+            try:
+                rb_cache.mark_resource_index_manifest_dirty(text, reason=str(reason or "incremental"))
+            except Exception:
+                pass
 
     # 这个函数块负责安排资源索引manifest刷新延迟任务，合并短时间内的重复刷新。
     def _schedule_resource_index_manifest_refresh(self, roots: set[str] | list[str] | tuple[str, ...]) -> None:

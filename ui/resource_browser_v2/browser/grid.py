@@ -904,6 +904,102 @@ class ResourceBrowserGridMixin:
             self.grid_host.clear_items()
         self.cards.clear()
 
+    # 这个函数块负责丢弃删除路径相关缩略图任务，避免连续删除后异步回调写回旧视图。
+    def _discard_thumbnail_work_for_deleted_paths(
+        self,
+        paths: list[str | Path],
+        *,
+        folder_paths: list[str | Path] | tuple[str | Path, ...] | None = None,
+    ) -> None:
+        file_keys = {_path_key(path) for path in list(paths or []) if str(path or "").strip()}
+        folder_keys = {_path_key(path) for path in list(folder_paths or []) if str(path or "").strip()}
+        file_keys.discard("")
+        folder_keys.discard("")
+        if not file_keys and not folder_keys:
+            return
+        deleted_keys = getattr(self, "_recently_deleted_thumbnail_keys", None)
+        if not isinstance(deleted_keys, set):
+            deleted_keys = set()
+            self._recently_deleted_thumbnail_keys = deleted_keys
+        deleted_keys.update(file_keys)
+        deleted_keys.update(folder_keys)
+        if len(deleted_keys) > 5000:
+            for old_key in list(deleted_keys)[:1000]:
+                deleted_keys.discard(old_key)
+
+        # 取消正在排队/运行的缩略图 worker，防止删除后的迟到结果碰到已重建的网格。
+        timer = getattr(self, "_thumb_timer", None)
+        if timer is not None:
+            timer.stop()
+        service = getattr(self, "_thumbnail_service", None)
+        if isinstance(service, ResourceThumbnailService):
+            service.pause()
+        self._painted_thumb_session = int(getattr(self, "_painted_thumb_session", 0) or 0) + 1
+
+        def affected_key(key: str) -> bool:
+            value = _path_key(key)
+            if not value:
+                return False
+            if value in file_keys or value in folder_keys:
+                return True
+            return any(value.startswith(folder_key + "/") for folder_key in folder_keys if folder_key)
+
+        def affected_thumb_key(key: str) -> bool:
+            value = str(key or "")
+            if not value:
+                return False
+            for path_key in (*file_keys, *folder_keys):
+                if value == path_key or value.startswith(path_key + "|") or value.startswith(path_key + "/"):
+                    return True
+            return False
+
+        queue = getattr(self, "_thumb_queue", None)
+        if isinstance(queue, deque):
+            self._thumb_queue = deque(
+                card for card in queue
+                if not affected_key(getattr(getattr(card, "entry", None), "path", ""))
+            )
+            self._thumb_queued_keys = {
+                self._thumbnail_cache_key(card)
+                for card in self._thumb_queue
+                if getattr(card, "parent", lambda: None)() is not None
+            }
+
+        painted_queue = getattr(self, "_painted_thumb_queue", None)
+        if isinstance(painted_queue, deque):
+            self._painted_thumb_queue = deque(
+                item for item in painted_queue
+                if not affected_key(getattr(item[0], "path", "") if item else "")
+                and not affected_thumb_key(str(item[2] if len(item) > 2 else ""))
+            )
+            self._painted_thumb_queued_keys = {
+                str(item[2])
+                for item in self._painted_thumb_queue
+                if len(item) > 2 and str(item[2] or "")
+            }
+
+        entry_by_key = getattr(self, "_painted_thumb_entry_by_key", None)
+        if isinstance(entry_by_key, dict):
+            for key, entry in list(entry_by_key.items()):
+                if affected_key(getattr(entry, "path", "")) or affected_thumb_key(str(key)):
+                    entry_by_key.pop(key, None)
+
+        for attr in ("_thumb_cache", "_persistent_thumb_miss_cache", "_painted_thumb_failed_keys"):
+            cache = getattr(self, attr, None)
+            if isinstance(cache, dict):
+                for key in list(cache.keys()):
+                    if affected_thumb_key(str(key)):
+                        cache.pop(key, None)
+            elif isinstance(cache, set):
+                for key in list(cache):
+                    if affected_thumb_key(str(key)):
+                        cache.discard(key)
+        palette_cache = getattr(self, "_palette_cache", None)
+        if isinstance(palette_cache, dict):
+            for key in list(palette_cache.keys()):
+                if affected_key(str(key)):
+                    palette_cache.pop(key, None)
+
     # 这个函数块负责处理行卡片，服务浏览器网格、侧栏或详情的当前运行路径。
     def _row_cards(self, row_widget: QWidget) -> list[ResourceCard]:
         layout = row_widget.layout()
@@ -2091,6 +2187,17 @@ class ResourceBrowserGridMixin:
             self._schedule_next_painted_thumbnail_decode_job()
             return
         if entry is None:
+            self._schedule_next_painted_thumbnail_decode_job()
+            return
+        if hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path):
+            self._schedule_next_painted_thumbnail_decode_job()
+            return
+        deleted_keys = getattr(self, "_recently_deleted_thumbnail_keys", None)
+        entry_key = _path_key(entry.path)
+        if isinstance(deleted_keys, set) and (
+            entry_key in deleted_keys
+            or any(entry_key.startswith(folder_key + "/") for folder_key in deleted_keys if folder_key)
+        ):
             self._schedule_next_painted_thumbnail_decode_job()
             return
         pix = self._pixmap_from_painted_thumbnail_result(result)

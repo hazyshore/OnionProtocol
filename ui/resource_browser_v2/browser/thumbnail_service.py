@@ -9,7 +9,7 @@ from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 
 # 这个类块封装缩略图Decode请求，集中维护浏览器 UI 核心的状态和回调。
@@ -28,6 +28,7 @@ class ThumbnailDecodeRequest:
 # 这个类块封装资源缩略图Service，集中维护浏览器 UI 核心的状态和回调。
 class ResourceThumbnailService(QObject):
     ready = Signal(object)
+    _future_done = Signal(object, object)
 
     # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None) -> None:
@@ -37,6 +38,7 @@ class ResourceThumbnailService(QObject):
         self._active: dict[str, Future] = {}
         self._executor: ProcessPoolExecutor | None = None
         self._paused = False
+        self._future_done.connect(self._handle_future_done, Qt.ConnectionType.QueuedConnection)
 
     # 这个函数块负责处理worker限制，服务浏览器网格、侧栏或详情的当前运行路径。
     def worker_limit(self) -> int:
@@ -121,12 +123,7 @@ class ResourceThumbnailService(QObject):
                 background_color=request.background_color,
             )
             self._active[request.key] = future
-            future.add_done_callback(
-                lambda done_future, queued_request=request: self._on_future_done(
-                    done_future,
-                    queued_request,
-                )
-            )
+            future.add_done_callback(lambda done_future, queued_request=request: self._post_future_done(done_future, queued_request))
 
     # 这个函数块负责处理executorinstance，服务浏览器网格、侧栏或详情的当前运行路径。
     def _executor_instance(self) -> ProcessPoolExecutor:
@@ -165,8 +162,18 @@ class ResourceThumbnailService(QObject):
             ok=False,
         )
 
-    # 这个函数块负责处理futuredone事件或后台回调，把外部信号落到当前对象状态。
-    def _on_future_done(self, future: Future, request: ThumbnailDecodeRequest) -> None:
+    # 这个函数块负责从Future回调线程投递完成事件，不直接操作Qt对象状态。
+    def _post_future_done(self, future: Future, request: ThumbnailDecodeRequest) -> None:
+        try:
+            self._future_done.emit(future, request)
+        except RuntimeError:
+            pass
+
+    # 这个函数块负责处理futuredone事件；Future线程只投递信号，状态变更必须回到Qt所属线程。
+    @Slot(object, object)
+    def _handle_future_done(self, future: Future, request: ThumbnailDecodeRequest) -> None:
+        if self._active.get(request.key) is not future:
+            return
         self._active.pop(request.key, None)
         try:
             result = future.result()

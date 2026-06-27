@@ -1,6 +1,8 @@
 import os
 import unittest
 from collections import deque
+from concurrent.futures import Future
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -251,6 +253,69 @@ class ResourcePaintedGridHostTests(unittest.TestCase):
         self.assertEqual(harness._stored[0][1], QSize(40, 50))
         self.assertTrue(harness._stored[0][2])
 
+    def test_deleted_path_discards_pending_painted_thumbnail_work(self):
+        harness = _GridHarness()
+        entry = ResourceBrowserEntry(
+            path="D:/cards/delete-me.png",
+            title="delete-me.png",
+            subtitle="KK角色卡",
+            game="kk",
+            file_type="character",
+            item={},
+        )
+        harness._painted_thumb_queue.append((entry, QSize(40, 50), "d:/cards/delete-me.png|sig|40x50", 3, 5, 0))
+        harness._painted_thumb_queued_keys.add("d:/cards/delete-me.png|sig|40x50")
+        harness._painted_thumb_entry_by_key["d:/cards/delete-me.png|sig|40x50"] = entry
+        harness._thumb_cache["d:/cards/delete-me.png|sig|40x50"] = QPixmap(1, 1)
+        harness._painted_thumb_failed_keys = {"d:/cards/delete-me.png|sig|40x50"}
+
+        harness._discard_thumbnail_work_for_deleted_paths(["D:/cards/delete-me.png"])
+
+        self.assertEqual(len(harness._painted_thumb_queue), 0)
+        self.assertEqual(harness._painted_thumb_queued_keys, set())
+        self.assertEqual(harness._painted_thumb_entry_by_key, {})
+        self.assertNotIn("d:/cards/delete-me.png|sig|40x50", harness._thumb_cache)
+        self.assertEqual(harness._painted_thumb_failed_keys, set())
+
+    def test_deleted_path_ignores_late_painted_decode_result(self):
+        old_value = os.environ.get("ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS")
+        os.environ["ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS"] = "0"
+        try:
+            harness = _GridHarness()
+            entry = ResourceBrowserEntry(
+                path="D:/cards/delete-me.png",
+                title="delete-me.png",
+                subtitle="KK角色卡",
+                game="kk",
+                file_type="character",
+                item={},
+            )
+            harness._painted_thumb_entry_by_key["thumb-key"] = entry
+            harness._discard_thumbnail_work_for_deleted_paths(["D:/cards/delete-me.png"])
+            result = PaintedThumbnailDecodeResult(
+                path=entry.path,
+                key="thumb-key",
+                width=40,
+                height=50,
+                generation=3,
+                session=harness._painted_thumb_session,
+                data=bytes([255, 255, 255, 255]) * 40 * 50,
+                image_width=80,
+                image_height=100,
+            )
+
+            harness._painted_thumb_entry_by_key["thumb-key"] = entry
+            harness._on_painted_thumbnail_decode_result(result)
+
+            self.assertNotIn("thumb-key", harness._thumb_cache)
+            self.assertEqual(harness._store_entry_calls, 0)
+            self.assertEqual(harness._stored, [])
+        finally:
+            if old_value is None:
+                os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS", None)
+            else:
+                os.environ["ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS"] = old_value
+
     def test_scroll_pause_clears_pending_thumbnail_work(self):
         harness = _GridHarness()
         service = ResourceThumbnailService()
@@ -316,6 +381,26 @@ class ResourcePaintedGridHostTests(unittest.TestCase):
         self.assertTrue(results)
         self.assertTrue(results[0].ok)
         self.assertEqual((results[0].width, results[0].height), (48, 72))
+
+    def test_thumbnail_service_ignores_stale_future_done(self):
+        service = ResourceThumbnailService()
+        emitted = []
+        service.ready.connect(emitted.append)
+        request = ThumbnailDecodeRequest(
+            path="missing.png",
+            key="stale-key",
+            width=1,
+            height=1,
+            generation=1,
+            session=1,
+            background_color="#1f2029",
+        )
+        future = Future()
+        future.set_result(SimpleNamespace(ok=True))
+
+        service._handle_future_done(future, request)
+
+        self.assertEqual(emitted, [])
 
 
 if __name__ == "__main__":
