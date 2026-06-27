@@ -232,6 +232,16 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             self.assertEqual(parsed["game"], "kk")
             self.assertEqual(parsed["mods"], r"D:\KK\mods")
 
+    def test_preferred_mod_target_game_uses_only_configured_kks_mods(self):
+        harness = SimpleNamespace(
+            koi_manage_current_game="kk",
+            koi_paths={"kk_mods": "", "kks_mods": r"D:\KKS\mods"},
+            koi_zipmod_mod_check_queue_metadata={},
+        )
+
+        self.assertEqual(koi_zipmod_page._preferred_mod_target_game(harness), "kks")
+        self.assertEqual(koi_zipmod_page._queue_card_game(harness, r"D:\scene\scene.png"), "kks")
+
 
 if __name__ == "__main__":
     unittest.main()

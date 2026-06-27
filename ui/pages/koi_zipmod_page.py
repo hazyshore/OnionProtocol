@@ -446,8 +446,21 @@ def _queue_card_game(self, path: str | Path) -> str:
     game = _game_from_configured_path(self, path)
     if game in {"kk", "kks"}:
         return game
-    game = str(getattr(self, "koi_manage_current_game", "") or "kk").strip().lower()
-    return game if game in {"kk", "kks"} else "kk"
+    return _preferred_mod_target_game(self)
+
+
+def _preferred_mod_target_game(self) -> str:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    current = str(getattr(self, "koi_manage_current_game", "") or "kk").strip().lower()
+    kk_mods = str(cfg.get("kk_mods", "") or "").strip()
+    kks_mods = str(cfg.get("kks_mods", "") or "").strip()
+    if current in {"kk", "kks"} and str(cfg.get(f"{current}_mods", "") or "").strip():
+        return current
+    if kks_mods and not kk_mods:
+        return "kks"
+    if kk_mods and not kks_mods:
+        return "kk"
+    return current if current in {"kk", "kks"} else "kk"
 
 
 def check_mod_check_queue(self) -> None:
@@ -464,7 +477,7 @@ def check_mod_check_queue(self) -> None:
         return
 
     cfg = getattr(self, "koi_paths", {}) or {}
-    fallback_game = str(getattr(self, "koi_manage_current_game", "") or "kk").strip().lower() or "kk"
+    fallback_game = _preferred_mod_target_game(self)
     if fallback_game not in {"kk", "kks"}:
         fallback_game = "kk"
     repo = str(cfg.get("mod_repository", "") or "")

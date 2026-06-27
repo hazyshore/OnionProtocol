@@ -230,8 +230,22 @@ def _selected_game(self, path: str = "", folder: str = "") -> str:
     # 不再在主线程里递归翻文件夹来猜 KK/KKS。
     # 混合文件夹可能同时包含 KK/KKS 卡片，真正的游戏归属由后台扫描时逐卡识别。
     if not game:
-        game = str(getattr(self, "koi_manage_current_game", "kk") or "kk")
-        source = "默认 KK" if game == "kk" else "上次选择"
+        cfg = getattr(self, "koi_paths", {}) or {}
+        current = str(getattr(self, "koi_manage_current_game", "kk") or "kk").strip().lower()
+        kk_mods = str(cfg.get("kk_mods", "") or "").strip()
+        kks_mods = str(cfg.get("kks_mods", "") or "").strip()
+        if current in {"kk", "kks"} and str(cfg.get(f"{current}_mods", "") or "").strip():
+            game = current
+            source = "上次选择"
+        elif kks_mods and not kk_mods:
+            game = "kks"
+            source = "仅配置 KKS Mods"
+        elif kk_mods and not kks_mods:
+            game = "kk"
+            source = "仅配置 KK Mods"
+        else:
+            game = current if current in {"kk", "kks"} else "kk"
+            source = "默认 KK" if game == "kk" else "上次选择"
     self.koi_manage_current_game = game
     _set_auto_game_label(self, game, source)
     return game
