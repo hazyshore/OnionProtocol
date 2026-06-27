@@ -1,5 +1,6 @@
 import os
 import unittest
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -51,12 +52,34 @@ class _FinishHarness(_Harness):
         super().__init__()
         self.render_calls = []
         self.prefetch_calls = 0
+        self.queued_visible_missing_calls = 0
 
     def _render_visible_grid(self, *, force=False, refresh=False):
         self.render_calls.append((bool(force), bool(refresh)))
 
     def _schedule_index_grid_prefetch(self):
         self.prefetch_calls += 1
+
+    def _queue_visible_missing_thumbnail_cards(self):
+        self.queued_visible_missing_calls += 1
+
+
+class _FakeTimer:
+    def __init__(self):
+        self.started = []
+        self.stopped = 0
+        self._active = False
+
+    def start(self, *args):
+        self.started.append(tuple(args))
+        self._active = True
+
+    def stop(self):
+        self.stopped += 1
+        self._active = False
+
+    def isActive(self):
+        return self._active
 
 
 class _ThumbQueueHarness(_Harness):
@@ -186,6 +209,38 @@ class ScrollFinishTests(unittest.TestCase):
 
         self.assertEqual(h.render_calls, [(False, True)])
         self.assertEqual(h.prefetch_calls, 1)
+        self.assertEqual(h.queued_visible_missing_calls, 1)
+
+    def test_scroll_finish_defers_background_work_during_resume_guard(self):
+        h = _FinishHarness()
+        timer = _FakeTimer()
+        h._grid_background_resume_timer = timer
+        h._grid_background_block_until = time.monotonic() + 1.0
+
+        h._finish_grid_scroll_interaction()
+
+        self.assertEqual(h.render_calls, [(False, True)])
+        self.assertEqual(h.prefetch_calls, 0)
+        self.assertEqual(h.queued_visible_missing_calls, 0)
+        self.assertTrue(timer.started)
+
+    def test_scroll_event_stops_background_timers(self):
+        h = _FinishHarness()
+        h._grid_rows = [((), 0)]
+        thumb_timer = _FakeTimer()
+        index_timer = _FakeTimer()
+        resume_timer = _FakeTimer()
+        h._thumb_timer = thumb_timer
+        h._index_prefetch_timer = index_timer
+        h._grid_background_resume_timer = resume_timer
+        resume_timer.start(1000)
+
+        h._on_grid_scroll_value_changed(240)
+
+        self.assertEqual(thumb_timer.stopped, 1)
+        self.assertEqual(index_timer.stopped, 1)
+        self.assertEqual(resume_timer.stopped, 1)
+        self.assertTrue(float(getattr(h, "_grid_background_block_until", 0.0) or 0.0) > time.monotonic())
 
 
 class ThumbnailQueueTests(unittest.TestCase):

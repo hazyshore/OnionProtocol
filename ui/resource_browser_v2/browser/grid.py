@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from collections import deque
 from pathlib import Path
@@ -546,6 +547,11 @@ class ResourceBrowserGridMixin:
             return None
         return max(0, int(row) * max(1, int(getattr(self, "_grid_row_height", 0) or 0)))
 
+    # 这个函数块负责控制滚动中索引缺口是否同步补数据，默认关闭以避免单方向长滚时被 DB/文件探测卡住。
+    def _scroll_active_index_fetch_enabled(self) -> bool:
+        flag = str(os.environ.get("ONION_RESOURCE_BROWSER_SCROLL_SYNC_FETCH", "0") or "").strip().lower()
+        return flag not in {"0", "false", "no", "off"}
+
     # 这个函数块负责处理索引网格条目用于渲染，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_grid_entries_for_render(
         self,
@@ -563,6 +569,8 @@ class ResourceBrowserGridMixin:
         if not scroll_active:
             return self._index_window_indexed_entries(first_index, count)
         cached = self._index_window_cached_indexed_entries(first_index, count)
+        if not self._scroll_active_index_fetch_enabled():
+            return cached
         required_start = max(0, int(scroll_y) // max(1, int(row_height)))
         required_end = min(
             len(rows),
@@ -577,7 +585,7 @@ class ResourceBrowserGridMixin:
             required_indexes.update(int(ref) for ref, _size, _key, _ft in row)
         if required_indexes.issubset(cached_indexes):
             return cached
-        # 当前视口不能留空；滚动缓冲区仍可只用缓存，避免一次性补太多条目。
+        # 兼容开关打开时才允许滚动中同步补当前视口；默认运行路径不在滚动绘制里查库。
         fetched = self._index_window_indexed_entries(required_first, required_count)
         merged: dict[int, ResourceBrowserEntry] = {int(index): entry for index, entry in cached}
         merged.update({int(index): entry for index, entry in fetched})
@@ -660,6 +668,56 @@ class ResourceBrowserGridMixin:
         rows = self._grid_layout_engine().build_justified_rows(source.layout_items())
         return row_plans_to_legacy_memory(rows)
 
+    # 这个函数块负责读取滚动恢复保护时长，让后台补图/预取在用户重新滚动时主动让路。
+    def _scroll_resume_guard_ms(self) -> int:
+        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_SCROLL_RESUME_GUARD_MS", "500") or "").strip()
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 500
+        return max(0, min(3000, value))
+
+    # 这个函数块负责标记滚动恢复保护窗口，后续后台任务会检查这个时间点。
+    def _mark_scroll_resume_guard(self) -> None:
+        guard_ms = self._scroll_resume_guard_ms()
+        self._grid_background_block_until = time.monotonic() + (guard_ms / 1000.0 if guard_ms > 0 else 0.0)
+        timer = getattr(self, "_grid_background_resume_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+
+    # 这个函数块负责判断后台补图/索引预取是否仍应为滚动让路。
+    def _grid_background_deferred_for_scroll(self) -> bool:
+        if bool(getattr(self, "_grid_scroll_active", False)):
+            return True
+        until = float(getattr(self, "_grid_background_block_until", 0.0) or 0.0)
+        return until > time.monotonic()
+
+    # 这个函数块负责计算后台恢复剩余等待时间，避免停滚后立刻补任务撞上下次滚动。
+    def _grid_background_resume_delay_ms(self) -> int:
+        until = float(getattr(self, "_grid_background_block_until", 0.0) or 0.0)
+        delay = max(0, int((until - time.monotonic()) * 1000))
+        if bool(getattr(self, "_grid_scroll_active", False)):
+            return max(50, delay)
+        return delay
+
+    # 这个函数块负责安排滚动后的后台补图和索引预取，集中处理可取消的恢复时机。
+    def _schedule_post_scroll_background_work(self) -> None:
+        timer = getattr(self, "_grid_background_resume_timer", None)
+        if timer is None:
+            if self._grid_background_deferred_for_scroll():
+                return
+            self._run_post_scroll_background_work()
+            return
+        timer.start(max(1, self._grid_background_resume_delay_ms()))
+
+    # 这个函数块负责执行滚动后的后台补任务；若用户又滚动，则继续延期而不抢主线程。
+    def _run_post_scroll_background_work(self) -> None:
+        if self._grid_background_deferred_for_scroll():
+            self._schedule_post_scroll_background_work()
+            return
+        self._queue_visible_missing_thumbnail_cards()
+        self._schedule_index_grid_prefetch()
+
     # 这个函数块负责处理网格滚动valuechanged事件或后台回调，把外部信号落到当前对象状态。
     def _on_grid_scroll_value_changed(self, *args) -> None:
         try:
@@ -672,8 +730,11 @@ class ResourceBrowserGridMixin:
             self._painted_thumb_schedule_token = int(getattr(self, "_painted_thumb_schedule_token", 0) or 0) + 1
             self._pause_painted_thumbnail_loading_for_scroll()
         self._sync_scroll_coordinator_attrs()
+        self._mark_scroll_resume_guard()
         if hasattr(self, "_thumb_timer"):
             self._thumb_timer.stop()
+        if hasattr(self, "_index_prefetch_timer"):
+            self._index_prefetch_timer.stop()
         if hasattr(self, "_grid_scroll_idle_timer"):
             self._grid_scroll_idle_timer.start()
         self._schedule_visible_grid_update()
@@ -713,14 +774,16 @@ class ResourceBrowserGridMixin:
         self._grid_scroll_last_delta = 0
         self._sync_scroll_coordinator_attrs()
         self._render_visible_grid(refresh=True)
-        self._queue_visible_missing_thumbnail_cards()
-        self._schedule_index_grid_prefetch()
+        self._schedule_post_scroll_background_work()
 
     # 这个函数块负责安排索引网格prefetch延迟任务，合并短时间内的重复刷新。
     def _schedule_index_grid_prefetch(self) -> None:
         if not self._index_virtual_grid_enabled():
             return
         if getattr(self, "_grid_scroll_active", False):
+            return
+        if self._grid_background_deferred_for_scroll():
+            self._schedule_post_scroll_background_work()
             return
         timer = getattr(self, "_index_prefetch_timer", None)
         if timer is not None:
@@ -730,13 +793,16 @@ class ResourceBrowserGridMixin:
     def _prefetch_index_grid_window(self) -> None:
         if not self._index_virtual_grid_enabled() or getattr(self, "_grid_scroll_active", False):
             return
+        if self._grid_background_deferred_for_scroll():
+            self._schedule_post_scroll_background_work()
+            return
         row_count = len(list(getattr(self, "_grid_rows", []) or []))
         if row_count <= 0:
             return
         visible_start = max(0, int(getattr(self, "_grid_visible_start", 0) or 0))
         visible_end = max(visible_start + 1, int(getattr(self, "_grid_visible_end", visible_start + 1) or visible_start + 1))
         visible_rows = max(1, visible_end - visible_start)
-        prefetch_rows = max(12, visible_rows * 3)
+        prefetch_rows = max(24, visible_rows * 5)
         start_row = max(0, visible_start - prefetch_rows)
         end_row = min(row_count, visible_end + prefetch_rows)
         first_index, count = self._index_grid_rows_range_indices(start_row, end_row)
@@ -900,6 +966,24 @@ class ResourceBrowserGridMixin:
         if flag in {"0", "false", "no", "off"}:
             return False
         return self._painted_grid_active()
+
+    # 这个函数块负责控制测试版缩略图解码节流，用于隔离连续解码对滚动跟手感的影响。
+    def _painted_thumbnail_decode_cooldown_ms(self) -> int:
+        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS", "45") or "").strip()
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 45
+        return max(0, min(500, value))
+
+    # 这个函数块负责控制滚动停稳后多久才开始缩略图加载，避免刚停就解码导致再次滚动卡顿。
+    def _painted_thumbnail_idle_delay_ms(self) -> int:
+        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS", "900") or "").strip()
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 900
+        return max(0, min(5000, value))
 
     # 这个函数块负责处理pause绘制模式缩略图加载用于滚动，服务浏览器网格、侧栏或详情的当前运行路径。
     def _pause_painted_thumbnail_loading_for_scroll(self) -> None:
@@ -1437,6 +1521,16 @@ class ResourceBrowserGridMixin:
         except Exception:
             return "missing"
 
+    # 这个函数块负责控制测试版缩略图持久化开关，用于隔离落盘/SQLite 对滚动的影响。
+    def _thumbnail_persistence_enabled(self) -> bool:
+        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_PERSIST", "0") or "").strip().lower()
+        return raw in {"1", "true", "yes", "on"}
+
+    # 这个函数块负责控制测试版持久缩略图读取，用于隔离 UI 线程读缓存 PNG 的卡顿。
+    def _thumbnail_persistent_cache_read_enabled(self) -> bool:
+        raw = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_CACHE_READ", "0") or "").strip().lower()
+        return raw in {"1", "true", "yes", "on"}
+
     # 这个函数块负责记住缩略图Pixmap状态，供后续恢复和最近路径使用。
     def _remember_thumb_pixmap(self, key: str, pix: QPixmap) -> None:
         remember_thumb_pixmap(self._thumb_cache, key, pix)
@@ -1610,6 +1704,8 @@ class ResourceBrowserGridMixin:
 
     # 这个函数块负责加载persistent缩略图用于条目数据，优先复用缓存并隔离读取细节。
     def _load_persistent_thumbnail_for_entry(self, entry: ResourceBrowserEntry, size: QSize, *, key: str = "") -> QPixmap:
+        if not self._thumbnail_persistent_cache_read_enabled():
+            return QPixmap()
         if self._resource_cache_conn is None:
             return QPixmap()
         if self._preview_background_color().lower() != "#1f2029":
@@ -1683,6 +1779,8 @@ class ResourceBrowserGridMixin:
         *,
         allow_nonstandard: bool = False,
     ) -> None:
+        if not self._thumbnail_persistence_enabled():
+            return
         if pix.isNull() or self._resource_cache_conn is None:
             return
         if self._preview_background_color().lower() != "#1f2029":
@@ -1718,6 +1816,8 @@ class ResourceBrowserGridMixin:
 
     # 这个函数块负责保存条目图片record结果，便于索引或缩略图后续复用。
     def _store_entry_image_record(self, entry: ResourceBrowserEntry) -> None:
+        if not self._thumbnail_persistence_enabled():
+            return
         if self._resource_cache_conn is None or not (entry.image_width or entry.image_height):
             return
         try:
@@ -1759,14 +1859,15 @@ class ResourceBrowserGridMixin:
         return QPixmap()
 
     # 这个函数块负责安排绘制模式可见缩略图加载延迟任务，合并短时间内的重复刷新。
-    def _schedule_painted_visible_thumbnail_loading(self, delay_ms: int = 140) -> None:
+    def _schedule_painted_visible_thumbnail_loading(self, delay_ms: int | None = None) -> None:
         if not self._painted_thumbnail_loading_enabled():
             return
         token = int(getattr(self, "_painted_thumb_schedule_token", 0) or 0) + 1
         self._painted_thumb_schedule_token = token
         generation = int(getattr(self, "_grid_scroll_generation", 0) or 0)
+        delay = self._painted_thumbnail_idle_delay_ms() if delay_ms is None else int(delay_ms)
         QTimer.singleShot(
-            max(0, int(delay_ms)),
+            max(0, int(delay)),
             lambda scheduled_token=token, scheduled_generation=generation: self._start_scheduled_painted_thumbnail_loading(
                 scheduled_token,
                 scheduled_generation,
@@ -1778,6 +1879,9 @@ class ResourceBrowserGridMixin:
         if int(token or 0) != int(getattr(self, "_painted_thumb_schedule_token", 0) or 0):
             return
         if bool(getattr(self, "_grid_scroll_active", False)):
+            return
+        if self._grid_background_deferred_for_scroll():
+            self._schedule_painted_visible_thumbnail_loading(delay_ms=self._grid_background_resume_delay_ms())
             return
         if int(generation or 0) != int(getattr(self, "_grid_scroll_generation", 0) or 0):
             return
@@ -1794,7 +1898,7 @@ class ResourceBrowserGridMixin:
     ) -> None:
         if not self._painted_thumbnail_loading_enabled():
             return
-        if bool(getattr(self, "_grid_scroll_active", False)):
+        if self._grid_background_deferred_for_scroll():
             return
         queue = getattr(self, "_painted_thumb_queue", None)
         queued = getattr(self, "_painted_thumb_queued_keys", None)
@@ -1824,7 +1928,7 @@ class ResourceBrowserGridMixin:
 
     # 这个函数块负责加入绘制模式可见缺失缩略图队列，延后处理以避免阻塞滚动和渲染。
     def _queue_painted_visible_missing_thumbnails(self) -> None:
-        if not self._painted_thumbnail_loading_enabled() or bool(getattr(self, "_grid_scroll_active", False)):
+        if not self._painted_thumbnail_loading_enabled() or self._grid_background_deferred_for_scroll():
             return
         items = list(getattr(self.grid_host, "_items", []) or [])
         try:
@@ -1862,7 +1966,7 @@ class ResourceBrowserGridMixin:
             return
         if bool(getattr(self, "_resource_browser_closing", False)):
             return
-        if bool(getattr(self, "_grid_scroll_active", False)):
+        if self._grid_background_deferred_for_scroll():
             return
         queue = getattr(self, "_painted_thumb_queue", None)
         queued = getattr(self, "_painted_thumb_queued_keys", None)
@@ -1924,6 +2028,30 @@ class ResourceBrowserGridMixin:
                 entry_by_key.pop(key, None)
                 continue
 
+    # 这个函数块负责延迟启动下一张缩略图解码，避免连续解码结果把 UI 和磁盘压成一串长顿挫。
+    def _schedule_next_painted_thumbnail_decode_job(self) -> None:
+        cooldown_ms = self._painted_thumbnail_decode_cooldown_ms()
+        if cooldown_ms <= 0:
+            if self._grid_background_deferred_for_scroll():
+                self._schedule_painted_visible_thumbnail_loading(delay_ms=self._grid_background_resume_delay_ms())
+                return
+            self._start_painted_thumbnail_decode_jobs()
+            return
+        if bool(getattr(self, "_painted_thumb_decode_start_scheduled", False)):
+            return
+        self._painted_thumb_decode_start_scheduled = True
+        QTimer.singleShot(cooldown_ms, self._run_scheduled_painted_thumbnail_decode_job)
+
+    # 这个函数块负责执行被节流的缩略图解码续任务，并在窗口关闭时丢弃请求。
+    def _run_scheduled_painted_thumbnail_decode_job(self) -> None:
+        self._painted_thumb_decode_start_scheduled = False
+        if bool(getattr(self, "_resource_browser_closing", False)):
+            return
+        if self._grid_background_deferred_for_scroll():
+            self._schedule_painted_visible_thumbnail_loading(delay_ms=self._grid_background_resume_delay_ms())
+            return
+        self._start_painted_thumbnail_decode_jobs()
+
     # 这个函数块负责处理Pixmap来源绘制模式缩略图结果，服务浏览器网格、侧栏或详情的当前运行路径。
     def _pixmap_from_painted_thumbnail_result(self, result: object) -> QPixmap:
         if not bool(getattr(result, "ok", False)):
@@ -1957,13 +2085,13 @@ class ResourceBrowserGridMixin:
             entry_by_key.pop(key, None)
         self._thumb_generation_done = int(getattr(self, "_thumb_generation_done", 0) or 0) + 1
         if int(getattr(result, "session", 0) or 0) != int(getattr(self, "_painted_thumb_session", 0) or 0):
-            self._start_painted_thumbnail_decode_jobs()
+            self._schedule_next_painted_thumbnail_decode_job()
             return
         if int(getattr(result, "generation", 0) or 0) != int(getattr(self, "_grid_scroll_generation", 0) or 0):
-            self._start_painted_thumbnail_decode_jobs()
+            self._schedule_next_painted_thumbnail_decode_job()
             return
         if entry is None:
-            self._start_painted_thumbnail_decode_jobs()
+            self._schedule_next_painted_thumbnail_decode_job()
             return
         pix = self._pixmap_from_painted_thumbnail_result(result)
         if isinstance(pix, QPixmap) and not pix.isNull():
@@ -1993,7 +2121,7 @@ class ResourceBrowserGridMixin:
             if len(failed_keys) > 3000:
                 for old_key in list(failed_keys)[:500]:
                     failed_keys.discard(old_key)
-        self._start_painted_thumbnail_decode_jobs()
+        self._schedule_next_painted_thumbnail_decode_job()
         queue = getattr(self, "_painted_thumb_queue", None)
         service = self._thumbnail_service_instance()
         if not queue and service.active_size() <= 0 and service.queue_size() <= 0:
@@ -2001,7 +2129,7 @@ class ResourceBrowserGridMixin:
 
     # 这个函数块负责加载绘制模式缩略图batch数据，优先复用缓存并隔离读取细节。
     def _load_painted_thumbnail_batch(self) -> None:
-        if bool(getattr(self, "_grid_scroll_active", False)):
+        if self._grid_background_deferred_for_scroll():
             self._thumb_timer.stop()
             return
         queue = getattr(self, "_painted_thumb_queue", None)
@@ -2051,6 +2179,9 @@ class ResourceBrowserGridMixin:
     def _load_thumbnail_batch(self) -> None:
         if self._painted_grid_active():
             self._load_painted_thumbnail_batch()
+            return
+        if self._grid_background_deferred_for_scroll():
+            self._thumb_timer.stop()
             return
         batch_size = 1
         loaded = 0

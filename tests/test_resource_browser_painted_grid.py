@@ -61,6 +61,93 @@ class _GridHarness(ResourceBrowserGridMixin, ResourcePaintedGridHost):
 
 
 class ResourcePaintedGridHostTests(unittest.TestCase):
+    def test_thumbnail_persistence_is_disabled_by_default_for_perf_probe(self):
+        old_value = os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_PERSIST", None)
+        try:
+            harness = _GridHarness()
+            self.assertFalse(harness._thumbnail_persistence_enabled())
+        finally:
+            if old_value is not None:
+                os.environ["ONION_RESOURCE_BROWSER_THUMB_PERSIST"] = old_value
+
+    def test_thumbnail_persistence_can_be_reenabled_with_env_flag(self):
+        old_value = os.environ.get("ONION_RESOURCE_BROWSER_THUMB_PERSIST")
+        os.environ["ONION_RESOURCE_BROWSER_THUMB_PERSIST"] = "1"
+        try:
+            harness = _GridHarness()
+            self.assertTrue(harness._thumbnail_persistence_enabled())
+        finally:
+            if old_value is None:
+                os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_PERSIST", None)
+            else:
+                os.environ["ONION_RESOURCE_BROWSER_THUMB_PERSIST"] = old_value
+
+    def test_persistent_thumbnail_cache_read_is_disabled_by_default_for_perf_probe(self):
+        old_value = os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_CACHE_READ", None)
+        try:
+            harness = _GridHarness()
+            self.assertFalse(harness._thumbnail_persistent_cache_read_enabled())
+        finally:
+            if old_value is not None:
+                os.environ["ONION_RESOURCE_BROWSER_THUMB_CACHE_READ"] = old_value
+
+    def test_persistent_thumbnail_cache_read_can_be_reenabled_with_env_flag(self):
+        old_value = os.environ.get("ONION_RESOURCE_BROWSER_THUMB_CACHE_READ")
+        os.environ["ONION_RESOURCE_BROWSER_THUMB_CACHE_READ"] = "1"
+        try:
+            harness = _GridHarness()
+            self.assertTrue(harness._thumbnail_persistent_cache_read_enabled())
+        finally:
+            if old_value is None:
+                os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_CACHE_READ", None)
+            else:
+                os.environ["ONION_RESOURCE_BROWSER_THUMB_CACHE_READ"] = old_value
+
+    def test_thumbnail_decode_cooldown_defaults_to_probe_value(self):
+        old_value = os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS", None)
+        try:
+            harness = _GridHarness()
+            self.assertEqual(harness._painted_thumbnail_decode_cooldown_ms(), 45)
+        finally:
+            if old_value is not None:
+                os.environ["ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS"] = old_value
+
+    def test_thumbnail_decode_cooldown_can_be_disabled_for_comparison(self):
+        old_value = os.environ.get("ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS")
+        os.environ["ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS"] = "0"
+        try:
+            harness = _GridHarness()
+            harness._schedule_next_painted_thumbnail_decode_job()
+
+            self.assertEqual(harness._painted_thumbnail_decode_cooldown_ms(), 0)
+            self.assertEqual(harness._start_calls, 1)
+        finally:
+            if old_value is None:
+                os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS", None)
+            else:
+                os.environ["ONION_RESOURCE_BROWSER_THUMB_DECODE_COOLDOWN_MS"] = old_value
+
+    def test_thumbnail_idle_delay_defaults_to_scroll_safe_probe_value(self):
+        old_value = os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS", None)
+        try:
+            harness = _GridHarness()
+            self.assertEqual(harness._painted_thumbnail_idle_delay_ms(), 900)
+        finally:
+            if old_value is not None:
+                os.environ["ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS"] = old_value
+
+    def test_thumbnail_idle_delay_can_be_tuned_for_comparison(self):
+        old_value = os.environ.get("ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS")
+        os.environ["ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS"] = "140"
+        try:
+            harness = _GridHarness()
+            self.assertEqual(harness._painted_thumbnail_idle_delay_ms(), 140)
+        finally:
+            if old_value is None:
+                os.environ.pop("ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS", None)
+            else:
+                os.environ["ONION_RESOURCE_BROWSER_THUMB_IDLE_DELAY_MS"] = old_value
+
     def test_item_hit_testing_and_render(self):
         browser = _FakeBrowser()
         host = ResourcePaintedGridHost(browser)

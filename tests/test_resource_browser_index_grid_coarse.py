@@ -99,7 +99,7 @@ class CoarseIndexGridTests(unittest.TestCase):
         self.assertEqual(harness.render_calls, 1)
         self.assertEqual(harness.prefetch_calls, 1)
 
-    def test_scroll_active_fetches_missing_viewport_entries(self):
+    def test_scroll_active_uses_cached_entries_without_sync_fetch_by_default(self):
         harness = _CoarseGridHarness()
         harness._grid_rows = [
             ([(index, QSize(100, 140), f"k{index}", "character")], 0)
@@ -116,8 +116,36 @@ class CoarseIndexGridTests(unittest.TestCase):
             scroll_active=True,
         )
 
-        self.assertEqual(harness.fetched_ranges, [(5, 4)])
-        self.assertEqual([index for index, _entry in entries], [5, 6, 7, 8])
+        self.assertEqual(harness.fetched_ranges, [])
+        self.assertEqual(entries, [])
+
+    def test_scroll_active_sync_fetch_can_be_enabled_for_compatibility(self):
+        old_value = os.environ.get("ONION_RESOURCE_BROWSER_SCROLL_SYNC_FETCH")
+        os.environ["ONION_RESOURCE_BROWSER_SCROLL_SYNC_FETCH"] = "1"
+        try:
+            harness = _CoarseGridHarness()
+            harness._grid_rows = [
+                ([(index, QSize(100, 140), f"k{index}", "character")], 0)
+                for index in range(20)
+            ]
+            window = SimpleNamespace(start=0, end=20)
+
+            entries = harness._index_grid_entries_for_render(
+                rows=harness._grid_rows,
+                window=window,
+                row_height=100,
+                scroll_y=520,
+                viewport_height=240,
+                scroll_active=True,
+            )
+
+            self.assertEqual(harness.fetched_ranges, [(5, 4)])
+            self.assertEqual([index for index, _entry in entries], [5, 6, 7, 8])
+        finally:
+            if old_value is None:
+                os.environ.pop("ONION_RESOURCE_BROWSER_SCROLL_SYNC_FETCH", None)
+            else:
+                os.environ["ONION_RESOURCE_BROWSER_SCROLL_SYNC_FETCH"] = old_value
 
     def test_scroll_active_keeps_cached_index_entries_when_viewport_is_ready(self):
         harness = _CoarseGridHarness()
@@ -186,6 +214,34 @@ class CoarseIndexGridTests(unittest.TestCase):
 
         self.assertEqual(harness.fetched_ranges, [])
         self.assertEqual([index for index, _entry in entries], [5, 6, 7, 8])
+
+    def test_scroll_active_sync_fetch_can_still_be_disabled_explicitly(self):
+        old_value = os.environ.get("ONION_RESOURCE_BROWSER_SCROLL_SYNC_FETCH")
+        os.environ["ONION_RESOURCE_BROWSER_SCROLL_SYNC_FETCH"] = "0"
+        try:
+            harness = _CoarseGridHarness()
+            harness._grid_rows = [
+                ([(index, QSize(100, 140), f"k{index}", "character")], 0)
+                for index in range(20)
+            ]
+            window = SimpleNamespace(start=0, end=20)
+
+            entries = harness._index_grid_entries_for_render(
+                rows=harness._grid_rows,
+                window=window,
+                row_height=100,
+                scroll_y=520,
+                viewport_height=240,
+                scroll_active=True,
+            )
+
+            self.assertEqual(harness.fetched_ranges, [])
+            self.assertEqual(entries, [])
+        finally:
+            if old_value is None:
+                os.environ.pop("ONION_RESOURCE_BROWSER_SCROLL_SYNC_FETCH", None)
+            else:
+                os.environ["ONION_RESOURCE_BROWSER_SCROLL_SYNC_FETCH"] = old_value
 
 
 if __name__ == "__main__":

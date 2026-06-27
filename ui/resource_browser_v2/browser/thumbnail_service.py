@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections import deque
 from concurrent.futures import CancelledError, Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -133,6 +134,7 @@ class ResourceThumbnailService(QObject):
             self._executor = ProcessPoolExecutor(
                 max_workers=self.worker_limit(),
                 max_tasks_per_child=60,
+                initializer=_init_thumbnail_worker_process,
             )
         return self._executor
 
@@ -187,3 +189,25 @@ def _decode_painted_thumbnail_rgba(**kwargs):
     from ui.resource_browser_v2.browser.painted_thumbnail_loader import decode_painted_thumbnail_rgba
 
     return decode_painted_thumbnail_rgba(**kwargs)
+
+
+# 这个函数块负责初始化缩略图worker进程优先级，避免后台解码和主界面抢CPU。
+def _init_thumbnail_worker_process() -> None:
+    if not sys.platform.startswith("win"):
+        return
+    priority = str(os.environ.get("ONION_RESOURCE_BROWSER_THUMB_PROCESS_PRIORITY", "below_normal") or "").strip().lower()
+    classes = {
+        "idle": 0x00000040,
+        "below_normal": 0x00004000,
+        "normal": 0x00000020,
+    }
+    priority_class = classes.get(priority)
+    if priority_class is None or priority == "normal":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), priority_class)
+    except Exception:
+        pass

@@ -235,13 +235,20 @@ class ResourceBrowserWindow(
         self._index_grid_card_width = 0
         self._index_grid_thumb_size_cache = QSize()
         self._resource_index_window = None
-        self._index_window_cache_limit = 900
+        try:
+            self._index_window_cache_limit = max(
+                900,
+                min(12000, int(os.environ.get("ONION_RESOURCE_BROWSER_INDEX_WINDOW_CACHE", "7200") or 7200)),
+            )
+        except ValueError:
+            self._index_window_cache_limit = 7200
         self._startup_index_diff_scheduled_roots: set[str] = set()
         self._rendering_visible_grid = False
         self._grid_metrics = GridMetricRecorder()
         self._grid_scroll_generation = 0
         self._grid_last_scroll_value = 0
         self._grid_scroll_direction = 0
+        self._grid_background_block_until = 0.0
         self._grid_scroll_coordinator = GridScrollCoordinator()
         self._rebuild_timer = QTimer(self)
         self._rebuild_timer.setSingleShot(True)
@@ -261,6 +268,9 @@ class ResourceBrowserWindow(
         self._grid_scroll_idle_timer.setSingleShot(True)
         self._grid_scroll_idle_timer.setInterval(180)
         self._grid_scroll_idle_timer.timeout.connect(self._finish_grid_scroll_interaction)
+        self._grid_background_resume_timer = QTimer(self)
+        self._grid_background_resume_timer.setSingleShot(True)
+        self._grid_background_resume_timer.timeout.connect(self._run_post_scroll_background_work)
         self._index_prefetch_timer = QTimer(self)
         self._index_prefetch_timer.setSingleShot(True)
         self._index_prefetch_timer.setInterval(120)
