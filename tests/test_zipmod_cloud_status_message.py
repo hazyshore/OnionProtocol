@@ -100,6 +100,49 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         self.assertEqual(captured["guids"], ["selected-missing"])
         self.assertTrue(captured["started"])
 
+    def test_cloud_status_check_no_longer_skips_excluded_rows(self):
+        harness = _Harness()
+        selected_rows = [
+            {
+                "guid": "previously-excluded",
+                "local_status": "仓库未找到",
+                "cloud_status": "已排除",
+            },
+        ]
+        captured = {}
+
+        class _Signal:
+            def connect(self, *_args, **_kwargs):
+                return None
+
+        class _Worker:
+            def __init__(self, guids, _config):
+                captured["guids"] = list(guids)
+                self.progress = _Signal()
+                self.finishedResult = _Signal()
+                self.finished = _Signal()
+
+            def start(self):
+                captured["started"] = True
+
+            def deleteLater(self):
+                return None
+
+        config = SimpleNamespace(is_ready=True, max_guids_per_request=80)
+
+        with (
+            patch.object(koi_zipmod_page, "_zipmod_repository_busy", return_value=False),
+            patch.object(koi_zipmod_page, "_mod_usage_rows_for_current_scope", return_value=(selected_rows, True)),
+            patch.object(koi_zipmod_page, "normalize_cloud_config", return_value=config),
+            patch.object(koi_zipmod_page, "_set_cloud_download_progress", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page, "_set_zipmod_repository_busy", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page, "_CloudStatusCheckWorker", _Worker),
+        ):
+            koi_zipmod_page.check_mod_usage_cloud_status(harness)
+
+        self.assertEqual(captured["guids"], ["previously-excluded"])
+        self.assertTrue(captured["started"])
+
 
 if __name__ == "__main__":
     unittest.main()

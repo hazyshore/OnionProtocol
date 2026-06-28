@@ -60,7 +60,6 @@ from core.koi_loader.models import DependencyCheckResult, DependencyResolution, 
 from core.koi_loader.zipmod_cache import AUTHOR_ORGANIZE_FOLDER, _author_folder_name, lookup_zipmod_hit
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from core.koi_loader.cloud_mirror import download_cloud_mirror_entry, normalize_cloud_config, resolve_cloud_mirror_guids
-from core.koi_loader.g_pack_baseline import BUILTIN_GUID_BASELINE_MARKER, load_guid_baseline
 
 
 ZIPMOD_PREVIEW_LIMIT = 500
@@ -568,29 +567,9 @@ def _queue_report_local_status(report, req) -> tuple[str, str, str]:
     return label, mod_name, path
 
 
-def _g_pack_baseline_for_mod_usage(self):
-    cached = getattr(self, "koi_zipmod_g_pack_baseline", None)
-    loaded = bool(getattr(self, "koi_zipmod_g_pack_baseline_loaded", False))
-    if loaded:
-        return cached
-    try:
-        cached = load_guid_baseline(BUILTIN_GUID_BASELINE_MARKER)
-    except Exception as exc:
-        cached = None
-        logger = getattr(self, "log", None)
-        if callable(logger):
-            logger(f"[Mod 仓库] G大整合基准读取失败：{exc}")
-    self.koi_zipmod_g_pack_baseline = cached
-    self.koi_zipmod_g_pack_baseline_loaded = True
-    return cached
-
-
 def _initial_cloud_status_for_mod_usage(self, guid: str, local_status: str) -> str:
     if local_status != "仓库未找到":
         return ""
-    baseline = _g_pack_baseline_for_mod_usage(self)
-    if baseline is not None and baseline.lookup(guid):
-        return "已排除"
     return "未检查"
 
 
@@ -642,8 +621,6 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
     cloud_status = row.get("cloud_status", "")
     if cloud_status == "云端可补":
         item.setForeground(Qt.GlobalColor.darkCyan)
-    elif cloud_status == "已排除":
-        item.setForeground(Qt.GlobalColor.darkYellow)
     elif local_status == "仓库未找到":
         item.setForeground(Qt.GlobalColor.red)
     elif local_status == "仓库可补":
@@ -711,7 +688,6 @@ def _update_mod_usage_cloud_button_state(self) -> None:
     busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
     has_cloud_check_target = any(
         row.get("local_status") == "仓库未找到"
-        and row.get("cloud_status") != "已排除"
         and bool(str(row.get("guid", "") or "").strip())
         for row in scoped_rows
     )
@@ -807,7 +783,6 @@ def check_mod_usage_cloud_status(self) -> None:
         row.get("guid", "")
         for row in rows
         if row.get("local_status") == "仓库未找到"
-        and row.get("cloud_status") != "已排除"
         and row.get("guid")
     })
     if not guids:
@@ -834,15 +809,12 @@ def _mod_usage_cloud_scope_summary(rows: list[dict[str, str]], checked_guids: in
     missing_rows = [row for row in rows if row.get("local_status") in {"仓库可补", "仓库未找到"}]
     repo_available_rows = [row for row in rows if row.get("local_status") == "仓库可补"]
     repo_not_found_rows = [row for row in rows if row.get("local_status") == "仓库未找到"]
-    excluded_rows = [row for row in repo_not_found_rows if row.get("cloud_status") == "已排除"]
     lines = [
         "",
         f"本地缺失表格项：{len(missing_rows)} 项",
         f"- 仓库可补：{len(repo_available_rows)} 项",
         f"- 仓库未找到：{len(repo_not_found_rows)} 项",
     ]
-    if excluded_rows:
-        lines.append(f"- 其中已排除云端检查：{len(excluded_rows)} 项")
     lines.append(f"本次云端只检查“仓库未找到”的唯一 GUID：{checked_guids} 个")
     return lines
 
@@ -852,7 +824,7 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
     entries = list(result.get("entries") or [])
     by_guid = {str(getattr(item, "guid", "") or "").strip().lower(): item for item in entries}
     for row in rows:
-        if row.get("local_status") != "仓库未找到" or row.get("cloud_status") == "已排除":
+        if row.get("local_status") != "仓库未找到":
             continue
         guid = str(row.get("guid", "") or "").strip().lower()
         entry = by_guid.get(guid)
