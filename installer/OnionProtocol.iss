@@ -1,5 +1,5 @@
 #define MyAppName "OnionProtocol"
-#define MyAppVersion "2.1.1 Alpha"
+#define MyAppVersion "2.1.2 Alpha"
 #define MyAppPublisher "朦胧の彼岸"
 #define MyAppExeName "OnionProtocol.exe"
 #define MyDistDir "..\dist\v2-nuitka\main.dist"
