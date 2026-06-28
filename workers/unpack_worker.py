@@ -273,72 +273,90 @@ class UnpackWorker(QThread):
             return False
 
     def try_extract_with_passwords(self, file_path, out_dir):
-        base_cmd = [self.winrar_path, "x", "-y", "-kb"]
         file_name = Path(file_path).name
         success_codes = (0, 1)
         password_related_codes = {3, 11}
+        can_use_winrar = bool(self.winrar_path)
+        base_cmd = [self.winrar_path, "x", "-y", "-kb"] if can_use_winrar else []
 
         if not self.passwords:
             # 关键行为：不提供密码本时，不添加 -p-，让 WinRAR 在需要密码时弹出输入窗口。
-            self.log(f"  [密码] 未提供密码本；如 {file_name} 需要密码，将由 WinRAR 弹出密码输入窗口。")
-            before_inventory = collect_output_inventory(Path(out_dir))
-            cmd = base_cmd + [str(file_path), str(out_dir) + os.sep]
-            code = self.run_command(cmd)
-            after_inventory = collect_output_inventory(Path(out_dir))
-            delta = compare_output_inventory(before_inventory, after_inventory)
+            if can_use_winrar:
+                self.log(f"  [密码] 未提供密码本；如 {file_name} 需要密码，将由 WinRAR 弹出密码输入窗口。")
+                before_inventory = collect_output_inventory(Path(out_dir))
+                cmd = base_cmd + [str(file_path), str(out_dir) + os.sep]
+                code = self.run_command(cmd)
+                after_inventory = collect_output_inventory(Path(out_dir))
+                delta = compare_output_inventory(before_inventory, after_inventory)
 
-            if code in success_codes:
-                if delta.get("has_output"):
-                    self.log(f"  [验证] WinRAR 交互式流程已结束，并检测到新增输出：{file_name}。")
-                    return True, None
+                if code in success_codes:
+                    if delta.get("has_output"):
+                        self.log(f"  [验证] WinRAR 交互式流程已结束，并检测到新增输出：{file_name}。")
+                        return True, None
 
-                self.log(f"  [验证] WinRAR 交互式流程已结束，但未检测到新增输出：{file_name}。")
-                self.log("  [取消] 可能关闭了密码输入窗口、点击取消、未完成输入，或 WinRAR 交互式解包被中断。")
-                self.mark_interactive_password_cancel(
-                    file_name,
-                    "WinRAR 交互式密码输入未完成或被取消，未生成有效输出"
-                )
-                return False, None
-
-            if code in password_related_codes:
-                self.log(f"  [密码] WinRAR 未完成解密或密码不正确：{file_name}（返回码 {code}）。")
-                # 交互式密码窗口中，如果用户输入了错误密码，WinRAR 常见返回码为 3。
-                # 这类情况已经有明确密码错误信号，应归类为“密码错误”，不要归为“用户取消”。
-                if code == 3:
-                    self.mark_password_failure(
-                        file_name,
-                        "WinRAR 交互式密码输入不正确或加密数据校验失败（返回码 3）"
-                    )
-                else:
+                    self.log(f"  [验证] WinRAR 交互式流程已结束，但未检测到新增输出：{file_name}。")
+                    self.log("  [兜底] 尝试使用 7-Zip 再提取一次。")
+                    if self.try_extract_with_7z_verified(file_path, out_dir):
+                        return True, None
+                    self.log("  [取消] 可能关闭了密码输入窗口、点击取消、未完成输入，或 WinRAR 交互式解包被中断。")
                     self.mark_interactive_password_cancel(
                         file_name,
-                        f"WinRAR 返回码 {code}，可能是取消输入、未完成输入或加密流程被中断"
+                        "WinRAR 交互式密码输入未完成或被取消，未生成有效输出"
                     )
+                    return False, None
+
+                if code in password_related_codes:
+                    self.log(f"  [密码] WinRAR 未完成解密或密码不正确：{file_name}（返回码 {code}）。")
+                    # 交互式密码窗口中，如果用户输入了错误密码，WinRAR 常见返回码为 3。
+                    # 这类情况已经有明确密码错误信号，应归类为“密码错误”，不要归为“用户取消”。
+                    if code == 3:
+                        self.mark_password_failure(
+                            file_name,
+                            "WinRAR 交互式密码输入不正确或加密数据校验失败（返回码 3）"
+                        )
+                    else:
+                        self.mark_interactive_password_cancel(
+                            file_name,
+                            f"WinRAR 返回码 {code}，可能是取消输入、未完成输入或加密流程被中断"
+                        )
+                else:
+                    self.log(f"  [提取] WinRAR 未能提取：{file_name}（返回码 {code}）。")
             else:
-                self.log(f"  [提取] WinRAR 未能提取：{file_name}（返回码 {code}）。")
+                self.log(f"  [兜底] 未检测到 WinRAR，改用 7-Zip 尝试提取：{file_name}。")
+            if self.try_extract_with_7z_verified(file_path, out_dir):
+                return True, None
+            if not can_use_winrar and self.sz_path:
+                self.mark_failure_reason(f"7-Zip 未能提取：{file_name}")
             return False, None
 
         for index, pwd in enumerate(self.passwords, 1):
-            cmd = list(base_cmd)
-            cmd.append(f"-p{pwd}")
-            cmd.extend([str(file_path), str(out_dir) + os.sep])
-            before_inventory = collect_output_inventory(Path(out_dir))
-            code, output = self.run_command_capture(cmd)
-            after_inventory = collect_output_inventory(Path(out_dir))
-            delta = compare_output_inventory(before_inventory, after_inventory)
-            if code in success_codes and self.extraction_delta_has_files(delta) and not self.command_output_has_password_error(output):
-                self.log(f"  [密码] 密码候选 #{index} 验证通过：{file_name}。")
-                return True, pwd
-            if code in success_codes and self.command_output_has_password_error(output):
-                self.log(f"  [密码] 密码候选 #{index} 产生了目录项但文件解密失败：{file_name}（返回码 {code}）。")
-                continue
-            if code in success_codes and not self.extraction_delta_has_files(delta):
-                self.log(f"  [密码] 密码候选 #{index} 未生成有效输出：{file_name}（返回码 {code}）。")
-                continue
-            if code in password_related_codes:
-                self.log(f"  [密码] 密码候选 #{index} 不正确或 CRC 校验失败：{file_name}（返回码 {code}）。")
+            should_try_7z = bool(self.sz_path)
+            if can_use_winrar:
+                cmd = list(base_cmd)
+                cmd.append(f"-p{pwd}")
+                cmd.extend([str(file_path), str(out_dir) + os.sep])
+                before_inventory = collect_output_inventory(Path(out_dir))
+                code, output = self.run_command_capture(cmd)
+                after_inventory = collect_output_inventory(Path(out_dir))
+                delta = compare_output_inventory(before_inventory, after_inventory)
+                if code in success_codes and self.extraction_delta_has_files(delta) and not self.command_output_has_password_error(output):
+                    self.log(f"  [密码] 密码候选 #{index} 验证通过：{file_name}。")
+                    return True, pwd
+                if code in success_codes and self.command_output_has_password_error(output):
+                    self.log(f"  [密码] 密码候选 #{index} 产生了目录项但文件解密失败：{file_name}（返回码 {code}）。")
+                    should_try_7z = False
+                elif code in success_codes and not self.extraction_delta_has_files(delta):
+                    self.log(f"  [密码] 密码候选 #{index} 未生成有效输出：{file_name}（返回码 {code}）。")
+                elif code in password_related_codes:
+                    self.log(f"  [密码] 密码候选 #{index} 不正确或 CRC 校验失败：{file_name}（返回码 {code}）。")
+                    should_try_7z = False
+                else:
+                    self.log(f"  [密码] 密码候选 #{index} 未能提取：{file_name}（返回码 {code}）。")
             else:
-                self.log(f"  [密码] 密码候选 #{index} 未能提取：{file_name}（返回码 {code}）。")
+                self.log(f"  [密码] 未检测到 WinRAR，使用 7-Zip 验证密码候选 #{index}：{file_name}。")
+            if should_try_7z and self.try_extract_with_7z_verified(file_path, out_dir, password=pwd):
+                self.log(f"  [密码] 7-Zip 密码候选 #{index} 验证通过：{file_name}。")
+                return True, pwd
         self.log(f"  [密码] 所有密码候选均未通过：{file_name}。")
         self.mark_password_failure(file_name, f"已尝试 {len(self.passwords)} 个密码候选")
         return False, None
@@ -585,6 +603,30 @@ class UnpackWorker(QThread):
         cmd.append(str(file_path))
         code = self.run_command(cmd)
         return code in (0, 1)
+
+    def try_extract_with_7z_verified(self, file_path, out_dir, password=None):
+        """用 7-Zip 提取并校验是否真的产生了文件输出。"""
+        if not self.sz_path:
+            return False
+        file_name = Path(file_path).name
+        cmd = [self.sz_path, "x", "-y", f"-o{str(out_dir)}"]
+        if password:
+            cmd.append(f"-p{password}")
+        cmd.append(str(file_path))
+        before_inventory = collect_output_inventory(Path(out_dir))
+        code, output = self.run_command_capture(cmd)
+        after_inventory = collect_output_inventory(Path(out_dir))
+        delta = compare_output_inventory(before_inventory, after_inventory)
+        if code in (0, 1) and self.extraction_delta_has_files(delta) and not self.command_output_has_password_error(output):
+            self.log(f"  [兜底] 7-Zip 已成功提取：{file_name}。")
+            return True
+        if code in (0, 1) and self.command_output_has_password_error(output):
+            self.log(f"  [兜底] 7-Zip 解密失败或密码不正确：{file_name}。")
+        elif code in (0, 1):
+            self.log(f"  [兜底] 7-Zip 未生成有效输出：{file_name}。")
+        else:
+            self.log(f"  [兜底] 7-Zip 未能提取：{file_name}（返回码 {code}）。")
+        return False
 
     def try_extract_split_archive(self, file_path, out_dir, info):
         """对真实分卷压缩包执行直接提取，不走伪装壳复制 ZIP / 修复流程。"""

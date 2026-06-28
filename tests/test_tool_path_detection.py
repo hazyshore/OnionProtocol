@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.main_window import AutoUnpackerApp
+from core.tool_versions import ToolVersionInfo
 from ui.pages.settings_page import _tool_path_config
 
 
@@ -50,6 +51,30 @@ class ToolPathDetectionTests(unittest.TestCase):
             found = probe.find_portable_exe_near_app(["7z.exe"])
 
         self.assertEqual(found, str(expected))
+
+    def test_unhealthy_configured_tool_can_fall_back_to_auto_path(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            configured = tmp / "Broken7zip" / "7z.exe"
+            auto = tmp / "PATH" / "7z.exe"
+            configured.parent.mkdir()
+            auto.parent.mkdir()
+            configured.write_text("", encoding="utf-8")
+            auto.write_text("", encoding="utf-8")
+            probe = self._probe(tmp)
+            probe.tool_path_switch_warnings = []
+
+            def fake_detect(name, exe_path, *_args, **_kwargs):
+                if Path(exe_path) == configured:
+                    return ToolVersionInfo(name=name, path=str(exe_path), status="warn", detail="无法读取版本")
+                return ToolVersionInfo(name=name, path=str(exe_path), version="26.01", status="ok", detail="ok")
+
+            with patch("shutil.which", return_value=str(auto)), patch("app.main_window.detect_tool_version", side_effect=fake_detect):
+                found, info = probe.choose_healthy_tool_path("7-Zip", ["7z.exe"], [], str(configured), "25.00", "26.01", command_probe=True)
+
+        self.assertEqual(found, str(auto))
+        self.assertEqual(info.status, "ok")
+        self.assertTrue(probe.tool_path_switch_warnings)
 
     def test_empty_tool_path_config_updates_window_state(self):
         probe = type("Probe", (), {})()

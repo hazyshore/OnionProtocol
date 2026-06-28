@@ -326,6 +326,58 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertEqual(password, "good")
             self.assertEqual(attempted, ["-pbad", "-pgood"])
 
+    def test_7zip_fallback_extracts_when_winrar_command_fails(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            source = tmp_path / "payload.zip"
+            source.write_bytes(b"PK\x03\x04payload")
+            out_dir = tmp_path / "out"
+            out_dir.mkdir()
+            worker = UnpackWorker("WinRAR.exe", [], str(out_dir), ["pw"], False, False, "7z.exe")
+            seen_tools = []
+
+            def fake_run(cmd_list, timeout=None):
+                tool = Path(cmd_list[0]).name
+                seen_tools.append(tool)
+                if tool.lower() == "winrar.exe":
+                    return -1, "WinRAR 安装损坏"
+                (out_dir / "payload" / "file.txt").parent.mkdir(parents=True, exist_ok=True)
+                (out_dir / "payload" / "file.txt").write_text("ok", encoding="utf-8")
+                return 0, ""
+
+            worker.run_command_capture = fake_run
+
+            success, password = worker.try_extract_with_passwords(source, out_dir)
+
+            self.assertTrue(success)
+            self.assertEqual(password, "pw")
+            self.assertEqual(seen_tools, ["WinRAR.exe", "7z.exe"])
+            self.assertTrue((out_dir / "payload" / "file.txt").exists())
+
+    def test_7zip_only_mode_can_extract_with_password_candidate(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            source = tmp_path / "payload.7z"
+            source.write_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04payload")
+            out_dir = tmp_path / "out"
+            out_dir.mkdir()
+            worker = UnpackWorker("", [], str(out_dir), ["pw"], False, False, "7z.exe")
+            seen_tools = []
+
+            def fake_run(cmd_list, timeout=None):
+                seen_tools.append(Path(cmd_list[0]).name)
+                (out_dir / "payload" / "file.txt").parent.mkdir(parents=True, exist_ok=True)
+                (out_dir / "payload" / "file.txt").write_text("ok", encoding="utf-8")
+                return 0, ""
+
+            worker.run_command_capture = fake_run
+
+            success, password = worker.try_extract_with_passwords(source, out_dir)
+
+            self.assertTrue(success)
+            self.assertEqual(password, "pw")
+            self.assertEqual(seen_tools, ["7z.exe"])
+
     def test_move_output_item_cleans_readonly_directories_after_copy(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_path = Path(raw_tmp)

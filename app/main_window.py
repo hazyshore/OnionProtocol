@@ -922,6 +922,44 @@ class AutoUnpackerApp(QMainWindow):
         # 5) C 盘常规路径找不到后，再对 D/E/F 做轻量扫描。
         return self.find_exe_on_extra_drives(exe_names, common_paths)
 
+    def find_auto_exe(self, exe_names, common_paths):
+        return self.find_exe(exe_names, common_paths, configured_path="")
+
+    def choose_healthy_tool_path(
+        self,
+        name,
+        exe_names,
+        common_paths,
+        configured_path,
+        min_recommended,
+        latest_reference,
+        command_probe=False,
+    ):
+        configured = self._valid_configured_exe(configured_path, exe_names)
+        auto_path = self.find_auto_exe(exe_names, common_paths)
+        chosen = configured or auto_path
+        info = detect_tool_version(
+            name,
+            chosen,
+            min_recommended,
+            latest_reference,
+            command_probe=command_probe,
+        )
+        if configured and info.status == "warn" and auto_path and not is_same_path(configured, auto_path):
+            auto_info = detect_tool_version(
+                name,
+                auto_path,
+                min_recommended,
+                latest_reference,
+                command_probe=command_probe,
+            )
+            if auto_info.status == "ok":
+                self.tool_path_switch_warnings.append(
+                    f"{name} 手动路径探测异常，已临时改用自动检测路径：{auto_path}"
+                )
+                return auto_path, auto_info
+        return chosen, info
+
     def find_exe_on_extra_drives(self, exe_names, common_paths):
         """在 D/E/F 盘查找 WinRAR/7-Zip。
 
@@ -984,31 +1022,29 @@ class AutoUnpackerApp(QMainWindow):
         return ""
 
     def refresh_compression_tool_paths(self):
-        self.winrar_path = self.find_exe(
-            ["WinRAR.exe"],
-            [r"C:\Program Files\WinRAR", r"C:\Program Files (x86)\WinRAR", r"D:\Program Files\WinRAR"],
-            configured_path=(getattr(self, "tool_paths", {}) or {}).get("winrar", ""),
-        )
-        self.sz_path = self.find_exe(
-            ["7z.exe"],
-            [r"C:\Program Files\7-Zip", r"C:\Program Files (x86)\7-Zip", r"D:\Program Files\7-Zip"],
-            configured_path=(getattr(self, "tool_paths", {}) or {}).get("sevenzip", ""),
-        )
-        self.winrar_version_info = detect_tool_version(
+        self.tool_path_switch_warnings = []
+        winrar_common_paths = [r"C:\Program Files\WinRAR", r"C:\Program Files (x86)\WinRAR", r"D:\Program Files\WinRAR"]
+        sevenzip_common_paths = [r"C:\Program Files\7-Zip", r"C:\Program Files (x86)\7-Zip", r"D:\Program Files\7-Zip"]
+        self.winrar_path, self.winrar_version_info = self.choose_healthy_tool_path(
             "WinRAR",
-            self.winrar_path,
+            ["WinRAR.exe"],
+            winrar_common_paths,
+            (getattr(self, "tool_paths", {}) or {}).get("winrar", ""),
             WINRAR_MIN_RECOMMENDED_VERSION,
             WINRAR_LATEST_REFERENCE_VERSION,
             command_probe=False,
         )
-        self.sz_version_info = detect_tool_version(
+        self.sz_path, self.sz_version_info = self.choose_healthy_tool_path(
             "7-Zip",
-            self.sz_path,
+            ["7z.exe"],
+            sevenzip_common_paths,
+            (getattr(self, "tool_paths", {}) or {}).get("sevenzip", ""),
             SEVENZIP_MIN_RECOMMENDED_VERSION,
             SEVENZIP_LATEST_REFERENCE_VERSION,
             command_probe=True,
         )
         self.tool_environment_warnings = build_environment_warnings(self.winrar_version_info, self.sz_version_info)
+        self.tool_environment_warnings.extend(self.tool_path_switch_warnings)
 
     def setup_menubar(self):
         """保留帮助菜单逻辑，但在 PyDracula 风格布局中隐藏原生菜单栏。"""
@@ -3342,9 +3378,10 @@ class AutoUnpackerApp(QMainWindow):
     def start_unpacking(self):
         if hasattr(self, 'unpack_worker') and self.unpack_worker.isRunning():
             return
-        if not self.winrar_path:
-            self.set_action_button_feedback(self.btn_start_unpack, "未检测到 WinRAR", "blocked", QIcon(), 3000, "开始解包", self.unpack_start_icon)
-            MissingToolDialog(self, "未检测到 WinRAR.exe！").exec()
+        self.refresh_compression_tool_paths()
+        if not self.winrar_path and not self.sz_path:
+            self.set_action_button_feedback(self.btn_start_unpack, "未检测到压缩工具", "blocked", QIcon(), 3000, "开始解包", self.unpack_start_icon)
+            MissingToolDialog(self, "未检测到 WinRAR.exe 或 7z.exe！").exec()
             return
         q = [str(p) for p in self.queue_paths(self.list_widget_unpack, want_dir=False)]
         if not q:
@@ -3400,6 +3437,7 @@ class AutoUnpackerApp(QMainWindow):
     def start_packing(self):
         if hasattr(self, 'pack_worker') and self.pack_worker.isRunning():
             return
+        self.refresh_compression_tool_paths()
         if not self.sz_path:
             self.set_action_button_feedback(self.btn_start_pack, "未检测到 7-Zip", "blocked", QIcon(), 3000, "开始伪装", self.pack_start_icon)
             MissingToolDialog(self, "未检测到 7-Zip！").exec()
