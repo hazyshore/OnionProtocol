@@ -176,6 +176,7 @@ class ResourceStackPreviewLabel(QLabel):
         super().__init__(text, parent)
         self._stack_paths: list[str] = []
         self._stack_pixmaps: list[QPixmap] = []
+        self._stack_file_types: list[str] = []
         self._stack_count = 0
         self._previous_stack_count = 0
         self._stack_progress = 1.0
@@ -189,6 +190,7 @@ class ResourceStackPreviewLabel(QLabel):
         self._stack_timer.stop()
         self._stack_paths = []
         self._stack_pixmaps = []
+        self._stack_file_types = []
         self._stack_count = 0
         self._previous_stack_count = 0
         self._stack_progress = 1.0
@@ -206,24 +208,34 @@ class ResourceStackPreviewLabel(QLabel):
         super().setText(text)
 
     # 这个函数块负责设置stack条目状态，确保相关控件和缓存同步变化。
-    def set_stack_entries(self, paths: list[str], total_count: int) -> None:
+    def set_stack_entries(self, paths: list[str], total_count: int, file_types: list[str] | None = None) -> None:
         previous_paths = list(self._stack_paths)
         previous_count = int(self._stack_count)
-        paths = [str(path) for path in paths if path][-4:]
+        pairs = [
+            (str(path), str(file_type or "").strip().lower())
+            for path, file_type in zip(list(paths or []), list(file_types or []))
+            if str(path or "").strip()
+        ]
+        if not pairs:
+            pairs = [(str(path), "") for path in list(paths or []) if str(path or "").strip()]
+        pairs = pairs[-4:]
+        paths = [path for path, _file_type in pairs]
         if total_count <= 1 or not paths:
             self.clear_stack()
             return
         self._stack_count = int(total_count)
         self._previous_stack_count = previous_count
-        target = self._stack_target_size()
         loaded_paths: list[str] = []
         pixmaps: list[QPixmap] = []
+        loaded_types: list[str] = []
         background = _ancestor_color(self, "rb_preview_bg", "#1f2029")
-        for path in paths:
+        for path, file_type in pairs:
+            target = self._stack_target_size(file_type)
             pix = _load_preview_pixmap(path, target, background_color=background)
             if not pix.isNull():
                 loaded_paths.append(path)
                 pixmaps.append(pix)
+                loaded_types.append(file_type)
         if not pixmaps:
             self.clear_stack()
             return
@@ -233,6 +245,7 @@ class ResourceStackPreviewLabel(QLabel):
             self._incoming_stack_path = ""
         self._stack_paths = loaded_paths
         self._stack_pixmaps = pixmaps
+        self._stack_file_types = loaded_types
         super().setPixmap(QPixmap())
         super().setText("")
         if self._incoming_stack_path:
@@ -251,15 +264,18 @@ class ResourceStackPreviewLabel(QLabel):
         self.update()
 
     # 这个函数块负责处理stack目标尺寸，服务浏览器网格、侧栏或详情的当前运行路径。
-    def _stack_target_size(self) -> QSize:
-        return QSize(
-            max(32, min(self.width() - 68, int(self.width() * 0.72))),
-            max(32, min(self.height() - 92, int(self.height() * 0.62))),
-        )
+    def _stack_target_size(self, file_type: str = "") -> QSize:
+        kind = str(file_type or "").strip().lower()
+        if kind == "scene":
+            width = max(72, min(int(self.width() * 0.56), self.width() - 104))
+            return QSize(width, max(40, int(width * 9 / 16)))
+        height = max(104, min(int(self.height() * 0.66), self.height() - 104))
+        return QSize(max(72, int(height / 1.42)), height)
 
     # 这个函数块负责处理stack卡片rect，服务浏览器网格、侧栏或详情的当前运行路径。
-    def _stack_card_rect(self, pix: QPixmap, center_x: float, center_y: float) -> QRectF:
-        available = self._stack_target_size()
+    def _stack_card_rect(self, pix: QPixmap, center_x: float, center_y: float, file_type: str = "") -> QRectF:
+        # 多选叠卡外框用卡片标准比例，而不是用图像内容把场景卡撑得过宽。
+        available = self._stack_target_size(file_type)
         scaled = pix.scaled(
             available,
             Qt.AspectRatioMode.KeepAspectRatio,
@@ -286,16 +302,16 @@ class ResourceStackPreviewLabel(QLabel):
         center_x = self.width() / 2
         center_y = self.height() * 0.47
         offsets = [(-14, -9, -6), (-5, -3, 2), (5, 4, -2), (14, 9, 5)]
-        cards = list(zip(self._stack_paths, self._stack_pixmaps))
+        cards = list(zip(self._stack_paths, self._stack_pixmaps, self._stack_file_types))
         start = max(0, len(offsets) - len(cards))
-        incoming: tuple[str, QPixmap, tuple[int, int, int]] | None = None
-        for (path, pix), (dx, dy, angle) in zip(cards, offsets[start:]):
+        incoming: tuple[str, QPixmap, str, tuple[int, int, int]] | None = None
+        for (path, pix, file_type), (dx, dy, angle) in zip(cards, offsets[start:]):
             if path == self._incoming_stack_path:
-                incoming = (path, pix, (dx, dy, angle))
+                incoming = (path, pix, file_type, (dx, dy, angle))
                 continue
             x = center_x + dx
             y = center_y + dy
-            rect = self._stack_card_rect(pix, x, y)
+            rect = self._stack_card_rect(pix, x, y, file_type)
             painter.save()
             painter.translate(rect.center())
             painter.rotate(angle)
@@ -310,12 +326,12 @@ class ResourceStackPreviewLabel(QLabel):
             painter.restore()
 
         if incoming is not None:
-            _path, pix, (dx, dy, angle) = incoming
+            _path, pix, file_type, (dx, dy, angle) = incoming
             final_x = center_x + dx
             final_y = center_y + dy
             x = final_x + (self.width() * 0.56) * (1.0 - progress)
             y = final_y - 34 * (1.0 - progress)
-            rect = self._stack_card_rect(pix, x, y)
+            rect = self._stack_card_rect(pix, x, y, file_type)
             painter.save()
             painter.translate(rect.center())
             painter.rotate(angle + 20 * (1.0 - progress))

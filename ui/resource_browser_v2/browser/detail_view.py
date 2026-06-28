@@ -132,8 +132,9 @@ class ResourceBrowserDetailViewMixin:
         self.selected_folder_path = None
         self.selected_folder_key = None
         paths = [entry.path for entry in entries]
+        file_types = [str(getattr(entry, "file_type", "") or "") for entry in entries]
         if hasattr(self.detail_preview, "set_stack_entries"):
-            self.detail_preview.set_stack_entries(paths, len(entries))
+            self.detail_preview.set_stack_entries(paths, len(entries), file_types=file_types)
         self.detail_palette.set_colors([])
         total_size = 0
         for entry in entries:

@@ -2042,6 +2042,9 @@ def _base_dark_stylesheet():
             QHeaderView::section:last {
                 border-top-right-radius: 8px;
             }
+            QHeaderView::section:vertical:last {
+                border-top-right-radius: 0px;
+            }
             QTableCornerButton::section {
                 background-color: #282a36;
                 border: none;
@@ -3884,6 +3887,11 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QWidget#KoiZipmodPage QHeaderView::section:last,
             QTreeWidget#KoiReconcileDiffTree QHeaderView::section:last {{
                 border-top-right-radius: {theme_shape(theme, "radius_md")}px;
+            }}
+            QHeaderView::section:vertical:last,
+            QWidget#KoiZipmodPage QHeaderView::section:vertical:last,
+            QTreeWidget#KoiReconcileDiffTree QHeaderView::section:vertical:last {{
+                border-top-right-radius: 0px;
             }}
             QTableCornerButton::section {{
                 background-color: {theme_color(theme, "table_corner_bg")};
