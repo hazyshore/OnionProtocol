@@ -8,7 +8,7 @@ from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QRectF, QSize, Qt, QThread, QTimer
-from PySide6.QtGui import QColor, QCursor, QPainterPath, QPixmap, QRegion
+from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QFrame,
     QFileDialog,
@@ -46,6 +46,67 @@ from ui.resource_browser_v2.browser.style import ResourceBrowserStyleMixin
 from ui.resource_browser_v2.browser.tags import ResourceBrowserTagMixin
 from ui.resource_browser_v2.browser.widgets import ResourceCard
 from ui.resource_browser_v2.browser.scroll_coordinator import GridScrollCoordinator
+from ui.themes import theme_color
+
+
+class ResourceBrowserWindowEdgeOverlay(QWidget):
+    # 独立浏览器窗口的视觉圆角层：透明窗口负责留出边缘，绘制层负责抗锯齿。
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self._corner_radius = 12.0
+        self._edge_width = 2.0
+
+    def set_edge_shape(self, radius: float, edge_width: float = 2.0) -> None:
+        self._corner_radius = max(0.0, float(radius))
+        self._edge_width = max(0.0, float(edge_width))
+        self.update()
+
+    def _border_color(self) -> QColor:
+        parent = self.parent()
+        color = QColor("#2f3142")
+        theme_getter = getattr(parent, "_theme", None)
+        if callable(theme_getter):
+            try:
+                themed = QColor(theme_color(theme_getter(), "window_border"))
+                if themed.isValid():
+                    color = themed
+            except Exception:
+                pass
+        return color
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        rect = self.rect()
+        if self._corner_radius <= 0 or self._edge_width <= 0 or rect.width() <= 0 or rect.height() <= 0:
+            return
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            radius = min(self._corner_radius, rect.width() / 2, rect.height() / 2)
+            inset = self._edge_width / 2.0
+            draw_rect = QRectF(rect).adjusted(inset, inset, -inset, -inset)
+            path = QPainterPath()
+            path.addRoundedRect(draw_rect, radius, radius)
+            color = self._border_color()
+            cover = QColor(color)
+            if cover.alpha() > 190:
+                cover.setAlpha(190)
+            cover_pen = QPen(cover)
+            cover_pen.setWidthF(self._edge_width)
+            cover_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(cover_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
+
+            border_pen = QPen(color)
+            border_pen.setWidthF(1.0)
+            border_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(border_pen)
+            painter.drawPath(path)
+        finally:
+            painter.end()
 
 
 # 这个类块封装资源浏览器窗口，集中管理卡片浏览器 v2 的相关状态。
@@ -95,6 +156,7 @@ class ResourceBrowserWindow(
             self.resize(1320, 820)
         self._resize_border_width = 7
         self._corner_radius = 12
+        self._window_edge_overlay: ResourceBrowserWindowEdgeOverlay | None = None
         self.report = report
         self.folder = folder
         self.owner_window = owner_window
@@ -289,6 +351,8 @@ class ResourceBrowserWindow(
 
         self._setup_ui()
         self._apply_style()
+        self._update_window_mask()
+        self._sync_window_edge_overlay_geometry()
         if self._embedded:
             self._install_embedded_drop_targets()
         if self.report is None and self._embedded and not self.folder:
@@ -458,6 +522,7 @@ class ResourceBrowserWindow(
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_window_mask()
+        self._sync_window_edge_overlay_geometry()
         if hasattr(self, "_rebuild_timer"):
             self._rebuild_timer.start(120)
         if getattr(self, "detail_tag_picker_popup", None) is not None:
@@ -469,19 +534,40 @@ class ResourceBrowserWindow(
         if event.type() == event.Type.WindowStateChange and hasattr(self, "title_bar"):
             self.title_bar.update_window_state()
             self._update_window_mask()
+            self._sync_window_edge_overlay_geometry()
+
+    # 这个函数块负责同步独立窗口抗锯齿边缘层，避免整数窗口 mask 直接暴露锯齿。
+    def _sync_window_edge_overlay_geometry(self) -> None:
+        if self._embedded:
+            return
+        overlay = getattr(self, "_window_edge_overlay", None)
+        if overlay is None:
+            overlay = ResourceBrowserWindowEdgeOverlay(self)
+            self._window_edge_overlay = overlay
+        overlay.setGeometry(self.rect())
+        radius = 0.0 if self.isMaximized() else float(getattr(self, "_corner_radius", 12))
+        overlay.set_edge_shape(radius, 2.0)
+        overlay.raise_()
+        overlay.show()
 
     # 这个函数块负责更新窗口mask状态，避免调用方直接改多个控件。
     def _update_window_mask(self) -> None:
-        if self._embedded:
-            self.clearMask()
+        self.clearMask()
+        root = self.centralWidget()
+        if root is None:
             return
-        if self.isMaximized():
-            self.clearMask()
+        if self._embedded or self.isMaximized():
+            root.clearMask()
             return
+        # 顶层窗口保持透明抗锯齿；这里只裁掉贴边子控件，外层 overlay 负责视觉边缘。
         radius = float(getattr(self, "_corner_radius", 12))
+        rect = root.rect()
+        if radius <= 0 or rect.width() <= 0 or rect.height() <= 0:
+            root.clearMask()
+            return
         path = QPainterPath()
-        path.addRoundedRect(QRectF(self.rect()), radius, radius)
-        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+        path.addRoundedRect(QRectF(rect), radius, radius)
+        root.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
     # 这个函数块负责处理native事件，供卡片浏览器 v2 调用链复用。
     def nativeEvent(self, event_type, message):

@@ -8,6 +8,7 @@ from PySide6.QtCore import QMimeData, QRect, QRectF, Qt, QUrl
 from PySide6.QtGui import QColor, QDrag, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
+from ui.resource_browser_v2.browser.color_utils import resource_browser_qcolor
 from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
@@ -17,13 +18,13 @@ def _widget_color(widget: QWidget, name: str, fallback: str) -> QColor:
     current = widget
     while current is not None:
         try:
-            color = QColor(str(current.property(name) or ""))
+            color = resource_browser_qcolor(current.property(name))
             if color.isValid():
                 return color
             current = current.parentWidget()
         except RuntimeError:
             break
-    return QColor(fallback)
+    return resource_browser_qcolor(fallback)
 
 
 # 这个类块封装绘制模式网格条目，集中维护浏览器 UI 核心的状态和回调。
@@ -53,7 +54,8 @@ class ResourcePaintedGridHost(QWidget):
         self._drag_started = False
         self._deferred_click_modifiers = None
         self.setMouseTracking(True)
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
     # 这个函数块负责设置条目状态，确保相关控件和缓存同步变化。
     def set_items(self, items: list[PaintedGridItem]) -> None:
@@ -220,7 +222,8 @@ class ResourcePaintedGridHost(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         try:
             bg = _widget_color(self, "rb_preview_bg", "#f4f8ff")
-            painter.fillRect(event.rect(), bg)
+            if bg.alpha() > 0:
+                painter.fillRect(event.rect(), bg)
             clip = event.rect().adjusted(-8, -8, 8, 8)
             selected = set(getattr(self.browser, "selected_entry_keys", set()) or set())
             for item in self._items:

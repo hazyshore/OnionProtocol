@@ -7,6 +7,7 @@ from PySide6.QtCore import QMimeData, QRect, QRectF, QSize, Qt, QTimer, QUrl, Si
 from PySide6.QtGui import QColor, QDrag, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QSizePolicy, QVBoxLayout
 
+from ui.resource_browser_v2.browser.color_utils import resource_browser_qcolor
 from ui.resource_browser_v2.browser.image_utils import _load_preview_pixmap, _resource_thumb_size
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
@@ -16,13 +17,13 @@ def _ancestor_color(widget, name: str, fallback: str) -> QColor:
     current = widget
     while current is not None:
         try:
-            color = QColor(str(current.property(name) or ""))
+            color = resource_browser_qcolor(current.property(name))
             if color.isValid():
                 return color
             current = current.parentWidget()
         except RuntimeError:
             break
-    return QColor(fallback)
+    return resource_browser_qcolor(fallback)
 
 
 # 这个函数块负责处理ancestor颜色any，服务浏览器网格、侧栏或详情的当前运行路径。

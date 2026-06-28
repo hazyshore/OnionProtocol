@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from ui.resource_browser_v2.browser.grid import ResourceBrowserGridMixin
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
-from ui.resource_browser_v2.browser.painted_grid import PaintedGridItem, ResourcePaintedGridHost
+from ui.resource_browser_v2.browser.painted_grid import PaintedGridItem, ResourcePaintedGridHost, _widget_color
 from ui.resource_browser_v2.browser.painted_thumbnail_loader import PaintedThumbnailDecodeResult, decode_painted_thumbnail_rgba
 from ui.resource_browser_v2.browser.thumbnail_service import ResourceThumbnailService, ThumbnailDecodeRequest
 
@@ -181,6 +181,16 @@ class ResourcePaintedGridHostTests(unittest.TestCase):
         pix = QPixmap(host.size())
         host.render(pix)
         self.assertFalse(pix.isNull())
+
+    def test_rgba_preview_background_keeps_transparent_alpha(self):
+        browser = _FakeBrowser()
+        host = ResourcePaintedGridHost(browser)
+        host.setProperty("rb_preview_bg", "rgba(244, 248, 255, 0.000)")
+
+        color = _widget_color(host, "rb_preview_bg", "#f4f8ff")
+
+        self.assertTrue(color.isValid())
+        self.assertEqual(color.alpha(), 0)
 
     def test_pillow_preview_decode_returns_target_rgba(self):
         path = os.path.join(os.environ.get("TEMP", "."), "resource_browser_painted_loader_test.png")

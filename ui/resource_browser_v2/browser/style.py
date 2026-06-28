@@ -84,6 +84,7 @@ class ResourceBrowserStyleMixin:
 
     # 这个函数块负责应用widgetthemeproperties结果，把后台数据转换为当前 UI 状态。
     def _apply_widget_theme_properties(self, theme) -> None:
+        theme = self._theme_for_resource_browser_styles(theme)
         properties = {
             "rb_card_title_text": theme_color(theme, "text_strong"),
             "rb_card_selected_title_bg": theme_color(theme, "resource_browser_selected_bg"),

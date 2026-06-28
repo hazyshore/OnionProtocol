@@ -112,6 +112,7 @@ class WindowShellFrame(QFrame):
     def set_chrome_shape(self, radius: float, border_width: float = 1.0) -> None:
         self._corner_radius = max(0.0, float(radius))
         self._border_width = max(0.0, float(border_width))
+        self._update_content_clip()
         self.update()
 
     def chrome_content_margin(self) -> int:
@@ -119,6 +120,21 @@ class WindowShellFrame(QFrame):
 
     def chrome_content_radius(self) -> float:
         return max(0.0, self._corner_radius - self._border_width)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_content_clip()
+
+    def _update_content_clip(self) -> None:
+        # 顶层窗口不用整数 mask；这里仅裁掉贴边子控件，外层 overlay 再画抗锯齿边。
+        rect = self.rect()
+        radius = min(self._corner_radius, rect.width() / 2, rect.height() / 2)
+        if radius <= 0 or rect.width() <= 0 or rect.height() <= 0:
+            self.clearMask()
+            return
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(rect), radius, radius)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -172,11 +188,26 @@ class WindowShellBorderOverlay(QWidget):
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             radius = min(self._corner_radius, rect.width() / 2, rect.height() / 2)
-            inset = self._border_width / 2.0
+            # QRegion 窗口 mask 是整数裁剪，这层稍宽的抗锯齿描边负责遮住圆角台阶。
+            edge_width = max(float(self._border_width), 2.0)
+            inset = edge_width / 2.0
             draw_rect = QRectF(rect).adjusted(inset, inset, -inset, -inset)
             path = QPainterPath()
             path.addRoundedRect(draw_rect, radius, radius)
-            painter.setPen(QPen(self._border, self._border_width))
+            cover = QColor(self._border)
+            if cover.alpha() > 190:
+                cover.setAlpha(190)
+            cover_pen = QPen(cover)
+            cover_pen.setWidthF(edge_width)
+            cover_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(cover_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
+
+            border_pen = QPen(self._border)
+            border_pen.setWidthF(float(self._border_width))
+            border_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(border_pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)
         finally:
@@ -1361,6 +1392,7 @@ class AutoUnpackerApp(QMainWindow):
 
         self._sync_card_browser_title_toolbar()
         self.refresh_sidebar_icons()
+        self.sync_window_border_overlay_geometry()
 
     def create_card(self, title="", object_name=""):
         return build_card(title, object_name)
@@ -1524,8 +1556,8 @@ class AutoUnpackerApp(QMainWindow):
         self.wallpaper_layer.setGeometry(self.window_shell.rect())
         self.wallpaper_layer.lower()
 
-        self.window_border_overlay = WindowShellBorderOverlay(self.window_shell)
-        self.window_border_overlay.setGeometry(self.window_shell.rect())
+        self.window_border_overlay = WindowShellBorderOverlay(central_widget)
+        self.window_border_overlay.setGeometry(self.window_shell.geometry())
         self.window_border_overlay.raise_()
         self.window_shell.installEventFilter(self)
 
@@ -2562,7 +2594,10 @@ class AutoUnpackerApp(QMainWindow):
         shell = getattr(self, "window_shell", None)
         if overlay is None or shell is None:
             return
-        overlay.setGeometry(shell.rect())
+        if overlay.parent() is shell:
+            overlay.setGeometry(shell.rect())
+        else:
+            overlay.setGeometry(shell.geometry())
         overlay.raise_()
 
     def current_window_corner_radius(self) -> float:
@@ -2571,17 +2606,8 @@ class AutoUnpackerApp(QMainWindow):
         return 0.0 if self.isMaximized() else float(theme_shape(theme, "window_radius")) * scale
 
     def update_window_mask(self) -> None:
-        if self.isMaximized():
-            self.clearMask()
-            return
-        radius = self.current_window_corner_radius()
-        rect = self.rect()
-        if radius <= 0 or rect.width() <= 0 or rect.height() <= 0:
-            self.clearMask()
-            return
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(rect), radius, radius)
-        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+        # 透明无边框窗口可以用自绘圆角保留抗锯齿；QRegion mask 是整数裁剪，会制造台阶。
+        self.clearMask()
 
     def sync_window_shell_chrome(self):
         shell = getattr(self, "window_shell", None)
