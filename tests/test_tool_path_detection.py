@@ -52,6 +52,38 @@ class ToolPathDetectionTests(unittest.TestCase):
 
         self.assertEqual(found, str(expected))
 
+    def test_bundled_portable_tool_is_preferred_over_path(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            bundled = tmp / "tools" / "7-Zip" / "7z.exe"
+            path_tool = tmp / "PATH" / "7z.exe"
+            bundled.parent.mkdir(parents=True)
+            path_tool.parent.mkdir()
+            bundled.write_text("", encoding="utf-8")
+            path_tool.write_text("", encoding="utf-8")
+            probe = self._probe(tmp)
+
+            with patch("shutil.which", return_value=str(path_tool)):
+                found = probe.find_exe(["7z.exe"], [], configured_path="")
+
+        self.assertEqual(found, str(bundled))
+
+    def test_bundled_winrar_is_preferred_over_path(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            bundled = tmp / "tools" / "WinRAR" / "WinRAR.exe"
+            path_tool = tmp / "PATH" / "WinRAR.exe"
+            bundled.parent.mkdir(parents=True)
+            path_tool.parent.mkdir()
+            bundled.write_text("", encoding="utf-8")
+            path_tool.write_text("", encoding="utf-8")
+            probe = self._probe(tmp)
+
+            with patch("shutil.which", return_value=str(path_tool)):
+                found = probe.find_exe(["WinRAR.exe"], [], configured_path="")
+
+        self.assertEqual(found, str(bundled))
+
     def test_unhealthy_configured_tool_can_fall_back_to_auto_path(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)

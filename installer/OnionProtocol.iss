@@ -31,6 +31,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#MyDistDir}\*"; DestDir: "{app}"; Excludes: "OnionProtocol_config.json"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\third_party\7zip\*"; DestDir: "{app}\tools\7-Zip"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifexist "..\third_party\winrar\WinRAR.exe"
+Source: "..\third_party\winrar\*"; DestDir: "{app}\tools\WinRAR"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

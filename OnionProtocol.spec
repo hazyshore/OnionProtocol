@@ -1,11 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+
+datas = [('icon.ico', '.'), ('icons', 'icons'), ('third_party/7zip', 'tools/7-Zip')]
+if os.path.isdir('third_party/winrar'):
+    datas.append(('third_party/winrar', 'tools/WinRAR'))
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('icon.ico', '.'), ('icons', 'icons')],
+    datas=datas,
     hiddenimports=['msgpack', 'UnityPy', 'cryptography', 'requests', 'bs4', 'lxml'],
     hookspath=[],
     hooksconfig={},

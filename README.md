@@ -314,6 +314,10 @@ main.dist\OnionProtocol.exe
 main.dist\icon.ico
 main.dist\icons
 main.dist\themes
+main.dist\tools\7-Zip\7z.exe
+main.dist\tools\7-Zip\7z.dll
+main.dist\tools\7-Zip\License.txt
+main.dist\tools\WinRAR\WinRAR.exe   # 私用朋友版可选
 main.dist\certifi\cacert.pem
 main.dist\lxml\etree.pyd
 main.dist\charset_normalizer\md.pyd
@@ -338,6 +342,33 @@ main.dist\vendor\fmod_toolkit
 ```powershell
 Remove-Item '.\dist\v2-nuitka\main.dist\OnionProtocol_config.json' -Force -ErrorAction SilentlyContinue
 ```
+
+发布包会内置 7-Zip 命令行组件，程序会优先使用安装目录中的 `tools\7-Zip\7z.exe`，再回退到 PATH 和系统安装目录。Nuitka standalone 打包完成后执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\stage_bundled_7zip.ps1 `
+  -DistDir .\dist\v2-nuitka\main.dist
+```
+
+内置文件来自 `third_party\7zip`，至少需要包含 `7z.exe`、`7z.dll` 和 `License.txt`。7-Zip 允许二进制再分发，但安装包必须保留授权信息；公开发布包不要内置 WinRAR。
+
+如需制作仅限私用的朋友版，可把本机 WinRAR 最小运行集放入 `third_party\winrar`：
+
+```text
+third_party\winrar\WinRAR.exe
+third_party\winrar\License.txt
+third_party\winrar\readme.txt
+third_party\winrar\WhatsNew.txt
+```
+
+然后执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\stage_bundled_winrar.ps1 `
+  -DistDir .\dist\v2-nuitka\main.dist
+```
+
+程序会识别 `tools\WinRAR\WinRAR.exe`。WinRAR 是专有软件；公开发布包不要内置它，除非你确认有相应授权。
 
 ### 打包后烟测
 
@@ -428,6 +459,8 @@ installer/OnionProtocol.iss
 - `SetupIconFile` 指向当前 `icon.ico`。
 - `[Files]` 仍保留 `Excludes: "OnionProtocol_config.json"`。
 - `themes`、`icons`、`icon.ico` 已存在于 `main.dist`。
+- `third_party\7zip` 中的 7-Zip 文件会安装到 `{app}\tools\7-Zip`。
+- 如果本机存在 `third_party\winrar\WinRAR.exe`，Inno Setup 会额外安装到 `{app}\tools\WinRAR`。
 
 ## 日志与排错
 
@@ -446,7 +479,7 @@ installer/OnionProtocol.iss
 | 问题 | 处理方式 |
 | --- | --- |
 | 未检测到 WinRAR | 安装 WinRAR，或确认 `WinRAR.exe` 位于常见安装路径 |
-| 未检测到 7-Zip | 安装 7-Zip，或确认 `7z.exe` 位于常见安装路径 |
+| 未检测到 7-Zip | 发布包通常已内置 7-Zip；开发环境请确认 `third_party\7zip` 或系统 7-Zip 可用 |
 | Onion 加密包无法处理 | 安装 `cryptography` |
 | 卡片 / 场景深度解析失败 | 安装 `msgpack`，并确认文件不是损坏卡 |
 | zipmod / Unity 资源读取失败 | 安装 `UnityPy`，确认 zipmod 未损坏 |

@@ -901,16 +901,16 @@ class AutoUnpackerApp(QMainWindow):
         if configured:
             return configured
 
-        # 2) 再查系统 PATH。
+        # 2) 优先使用安装目录旁的内置/便携工具，避免系统 PATH 中的残留版本抢先。
+        portable = self.find_portable_exe_near_app(exe_names)
+        if portable:
+            return portable
+
+        # 3) 再查系统 PATH。
         for exe in exe_names:
             found = shutil.which(exe)
             if found:
                 return found
-
-        # 3) 支持随应用目录放置的便携版工具。
-        portable = self.find_portable_exe_near_app(exe_names)
-        if portable:
-            return portable
 
         # 4) 再按传入的常规路径查找。这里保留 C 盘优先顺序。
         for p in common_paths:
