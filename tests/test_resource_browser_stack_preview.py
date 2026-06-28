@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 from ui.resource_browser_v2.browser.cards import ResourceStackPreviewLabel
 
 _app = QApplication.instance() or QApplication([])
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class ResourceStackPreviewTests(unittest.TestCase):
@@ -37,6 +39,14 @@ class ResourceStackPreviewTests(unittest.TestCase):
         character = preview._stack_target_size("character")
 
         self.assertEqual(coordinate, character)
+
+    def test_stack_painting_does_not_add_outer_padding_frame(self):
+        source = (ROOT / "ui" / "resource_browser_v2" / "browser" / "cards.py").read_text(encoding="utf-8")
+        start = source.index("def paintEvent(self, event) -> None:", source.index("class ResourceStackPreviewLabel"))
+        end = source.index("badge = ", start)
+        body = source[start:end]
+
+        self.assertNotIn("local.adjusted(-4, -4, 4, 4)", body)
 
 
 if __name__ == "__main__":
