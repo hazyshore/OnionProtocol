@@ -10,16 +10,21 @@ from core.koi_loader.cloud_mirror import (
     download_cloud_mirror_entry,
     get_cloud_member_status,
     resolve_cloud_mirror_guids,
+    resolve_cloud_mirror_v2,
 )
 
 
-def _write_zipmod(path: Path, guid: str, name: str = "Cloud Test Mod") -> None:
+def _write_zipmod(path: Path, guid: str, name: str = "Cloud Test Mod", shaders: list[str] | None = None) -> None:
+    shader_xml = ""
+    if shaders:
+        shader_xml = "<MaterialEditor>" + "".join(f'<Shader Name="{shader}" />' for shader in shaders) + "</MaterialEditor>"
     manifest = f"""<?xml version="1.0" encoding="utf-8"?>
 <manifest schema-ver="1">
   <guid>{guid}</guid>
   <name>{name}</name>
   <version>1.0</version>
   <author>tester</author>
+  {shader_xml}
 </manifest>
 """.encode("utf-8")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -87,6 +92,45 @@ class CloudMirrorTests(unittest.TestCase):
 
         self.assertEqual(result.available, [])
         self.assertEqual(result.errors, ["云端补全未启用或 endpoint 未配置。"])
+
+    def test_resolve_v2_sends_requirements_and_shaders(self):
+        calls = []
+
+        def post_json(url, payload):
+            calls.append((url, payload))
+            return {
+                "results": [
+                    {
+                        "kind": "guid",
+                        "guid": "com.test.mod",
+                        "status": "available",
+                        "match_confidence": "unique_guid",
+                        "sha256": "a" * 64,
+                        "ticket": "ticket-guid",
+                    },
+                    {
+                        "kind": "shader",
+                        "shader_name": "xukmi/EyeWPlusTess",
+                        "status": "multi_candidate",
+                        "candidates": [{"sha256": "b" * 64}, {"sha256": "c" * 64}],
+                    },
+                ]
+            }
+
+        config = CloudMirrorConfig(endpoint="https://worker.example", enabled=True)
+        result = resolve_cloud_mirror_v2(
+            [{"guid": "COM.TEST.MOD", "category": "414", "slot": "1919", "property_name": "noseId"}],
+            ["xukmi/EyeWPlusTess"],
+            config,
+            post_json=post_json,
+        )
+
+        self.assertEqual(calls[0][0], "https://worker.example/resolve")
+        self.assertEqual(calls[0][1]["api_version"], 2)
+        self.assertEqual(calls[0][1]["requirements"][0]["guid"], "com.test.mod")
+        self.assertEqual(calls[0][1]["shaders"], ["xukmi/EyeWPlusTess"])
+        self.assertEqual(result.available[0].match_confidence, "unique_guid")
+        self.assertEqual(result.by_shader()["xukmi/eyewplustess"].status, "multi_candidate")
 
     def test_member_status_uses_member_status_route(self):
         calls = []
@@ -214,6 +258,34 @@ class CloudMirrorTests(unittest.TestCase):
             self.assertFalse(result.ok)
             self.assertIn("manifest GUID 不匹配", result.error)
             self.assertEqual(list((tmp / "mods").glob("*.zipmod")), [])
+
+    def test_download_rejects_shader_mismatch(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            source = tmp / "source.zipmod"
+            _write_zipmod(source, "com.test.shader", shaders=["KKUTS"])
+            entry = CloudMirrorEntry(
+                guid="com.test.shader",
+                kind="shader",
+                shader_name="xukmi/EyeWPlusTess",
+                expected_shader="xukmi/EyeWPlusTess",
+                status="available",
+                name="Shader.zipmod",
+                download_url="https://download.example/mod.zipmod",
+            )
+
+            def urlopen(request, timeout=30):
+                return _Response(source.read_bytes())
+
+            result = download_cloud_mirror_entry(
+                entry,
+                CloudMirrorConfig(enabled=True, timeout=5),
+                tmp / "mods",
+                urlopen=urlopen,
+            )
+
+            self.assertFalse(result.ok)
+            self.assertIn("manifest Shader 不匹配", result.error)
 
 
 if __name__ == "__main__":

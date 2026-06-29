@@ -17,6 +17,10 @@ def _norm(value: object) -> str:
     return str(value or "").strip().lower()
 
 
+def _path_key(value: object) -> str:
+    return str(value or "").replace("\\", "/").rstrip("/").lower()
+
+
 def _plugin_payload(value):
     if isinstance(value, dict):
         return value
@@ -112,7 +116,15 @@ class MaterialShaderResolver:
                 source="none",
                 diagnostic="未找到可用的 shader 扫描索引。",
             )
-        candidates = self._candidates(scan, shader_key)
+        infos = self._infos(scan)
+        if len(infos) > 80 and not any(getattr(info, "material_editor_shaders", None) for info in infos):
+            return MaterialShaderResolution(
+                shader_name=req.shader_name,
+                status="not_found",
+                source="none",
+                diagnostic="全局索引缺少 MaterialEditor Shader 元数据，请重建全局索引后再检查。",
+            )
+        candidates = self._candidates_from_infos(infos, shader_key, allow_manifest_fallback=len(infos) <= 80)
         if not candidates:
             return MaterialShaderResolution(
                 shader_name=req.shader_name,
@@ -133,25 +145,39 @@ class MaterialShaderResolver:
             diagnostic=f"找到 MaterialEditor Shader：{req.shader_name}。",
         )
 
-    def _candidates(self, scan: ZipmodScanResult, shader_key: str) -> list[ZipmodInfo]:
-        result: list[ZipmodInfo] = []
+    def _infos(self, scan: ZipmodScanResult) -> list[ZipmodInfo]:
         seen_paths: set[str] = set()
+        result: list[ZipmodInfo] = []
         infos = [*list((getattr(scan, "index", {}) or {}).values()), *list(getattr(scan, "duplicates", []) or [])]
         for info in infos:
             path = str(getattr(info, "path", "") or "").strip()
             if not path:
                 continue
-            key = str(Path(path).resolve(strict=False)).replace("\\", "/").lower()
+            key = _path_key(path)
             if key in seen_paths:
                 continue
             seen_paths.add(key)
-            shaders = self._shaders_for(path)
+            result.append(info)
+        return result
+
+    def _candidates_from_infos(self, infos: list[ZipmodInfo], shader_key: str, *, allow_manifest_fallback: bool) -> list[ZipmodInfo]:
+        result: list[ZipmodInfo] = []
+        for info in infos:
+            indexed = list(getattr(info, "material_editor_shaders", []) or [])
+            if indexed:
+                shaders = set(indexed)
+            elif allow_manifest_fallback:
+                shaders = self._shaders_for(str(getattr(info, "path", "") or ""))
+            else:
+                shaders = set()
             if shader_key in {_norm(item) for item in shaders}:
                 result.append(info)
         return result
 
     def _shaders_for(self, path: str) -> set[str]:
-        key = str(Path(path).resolve(strict=False)).replace("\\", "/").lower()
+        if not path:
+            return set()
+        key = _path_key(path)
         if key not in self._shader_cache:
             self._shader_cache[key] = read_material_editor_shaders_from_zipmod(path)
         return self._shader_cache[key]

@@ -77,6 +77,7 @@ def analyze_card_mod_dependencies(
             source="game",
             confirmed_status="installed",
             allow_guid_only_installed=True,
+            skip_structured_validation=True,
         )
         if game_resolution.status == "installed":
             installed.append(req)
@@ -112,7 +113,10 @@ def analyze_card_mod_dependencies(
             shader_resolutions[shader_key] = game_shader
             continue
         repo_shader = shader_resolver.resolve(repo_scan, shader_req, source="repository", confirmed_status="available")
-        shader_resolutions[shader_key] = repo_shader
+        if repo_shader.status == "not_found" and "重建全局索引" in str(getattr(game_shader, "diagnostic", "") or ""):
+            shader_resolutions[shader_key] = game_shader
+        else:
+            shader_resolutions[shader_key] = repo_shader
     if shader_required:
         missing_shader_count = sum(1 for item in shader_resolutions.values() if item.status == "not_found")
         warnings.append(

@@ -117,6 +117,7 @@ class ZipmodDependencyResolver:
         source: str,
         confirmed_status: str,
         allow_guid_only_installed: bool = False,
+        skip_structured_validation: bool = False,
     ) -> DependencyResolution:
         req_guid = _clean_guid(getattr(req, "guid", ""))
         candidates = collect_zipmod_candidates(scan, req_guid)
@@ -128,6 +129,30 @@ class ZipmodDependencyResolver:
                 validation_status="not_found",
                 diagnostic="未找到本地 GUID 候选。",
             )
+        if skip_structured_validation:
+            first = candidates[0]
+            return self._resolution_from_candidate(
+                first,
+                req_guid=req_guid,
+                status=confirmed_status,
+                source=source,
+                confidence="guid_only",
+                validation_status="guid_only",
+                candidate_count=len(candidates),
+                diagnostic="为提高检查速度，游戏 Mods 已安装状态按 GUID 命中确认。",
+            )
+        if len(candidates) == 1:
+            first = candidates[0]
+            return self._resolution_from_candidate(
+                first,
+                req_guid=req_guid,
+                status=confirmed_status,
+                source=source,
+                confidence="guid_only",
+                validation_status="unique_guid",
+                candidate_count=1,
+                diagnostic="唯一 GUID 命中，按 GUID 允许补齐；category/slot 仅用于同 GUID 多候选消歧。",
+            )
 
         req_category = _as_int(getattr(req, "category", ""))
         req_slot = _as_int(getattr(req, "slot", ""))
@@ -135,6 +160,9 @@ class ZipmodDependencyResolver:
         if not has_structured_key:
             first = candidates[0]
             status = "installed" if allow_guid_only_installed else "guid_only"
+            diagnostic = "依赖缺少 category/slot，且存在多个 GUID 候选，需要人工确认。"
+            if status == "installed":
+                diagnostic = "依赖缺少 category/slot，游戏 Mods 已按 GUID 命中。"
             return self._resolution_from_candidate(
                 first,
                 req_guid=req_guid,
@@ -143,7 +171,7 @@ class ZipmodDependencyResolver:
                 confidence="guid_only",
                 validation_status="guid_only",
                 candidate_count=len(candidates),
-                diagnostic="依赖缺少 category/slot，已按 GUID 命中但不能确认具体版本。" if status != "installed" else "依赖缺少 category/slot，游戏 Mods 已按 GUID 命中。",
+                diagnostic=diagnostic,
             )
 
         read_errors: list[str] = []
@@ -172,13 +200,13 @@ class ZipmodDependencyResolver:
 
         first = candidates[0]
         if read_errors and not saw_chalist:
-            diagnostic = "GUID 命中，但无法读取候选 zipmod 的角色 list，需人工确认。"
+            diagnostic = "GUID 命中多个候选，但无法读取候选 zipmod 的角色 list，需人工确认。"
             status = "guid_only"
             validation_status = "unverified"
         else:
-            diagnostic = f"GUID 命中，但未找到 category={req_category} slot={req_slot}；可能是不同版本或 Outdated zipmod。"
-            status = "mismatch"
-            validation_status = "mismatch"
+            diagnostic = f"GUID 命中多个候选，但未找到 category={req_category} slot={req_slot}；可能是不同版本或 Outdated zipmod。"
+            status = "guid_only"
+            validation_status = "multi_candidate_unverified"
         if read_errors:
             diagnostic = f"{diagnostic} 读取提示：{read_errors[0]}"
         return self._resolution_from_candidate(

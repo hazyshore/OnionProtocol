@@ -32,7 +32,7 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         harness = _Harness()
         result = {
             "entries": [SimpleNamespace(guid="repo-missing", available=False, name="")],
-            "total_guids": 1,
+            "total_items": 1,
             "errors": [],
         }
 
@@ -45,11 +45,11 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
             koi_zipmod_page._finish_cloud_status_check(harness, result)
 
         message = str(information.call_args.args[2])
-        self.assertIn("仓库未找到 GUID 中云端可补 0 / 1", message)
+        self.assertIn("云端可补 0 / 1", message)
         self.assertIn("本地缺失表格项：7 项", message)
         self.assertIn("仓库可补：6 项", message)
         self.assertIn("仓库未找到：1 项", message)
-        self.assertIn("本次云端只检查“仓库未找到”的唯一 GUID：1 个", message)
+        self.assertIn("本次云端检查 GUID / Shader：1 项", message)
         self.assertEqual(harness.koi_zipmod_mod_usage_rows[-1]["cloud_status"], "未收录")
 
     def test_cloud_status_check_uses_selected_dependency_rows_when_present(self):
@@ -73,8 +73,9 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
                 return None
 
         class _Worker:
-            def __init__(self, guids, _config):
-                captured["guids"] = list(guids)
+            def __init__(self, requirements, shaders, _config):
+                captured["requirements"] = list(requirements)
+                captured["shaders"] = list(shaders)
                 self.progress = _Signal()
                 self.finishedResult = _Signal()
                 self.finished = _Signal()
@@ -97,7 +98,8 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         ):
             koi_zipmod_page.check_mod_usage_cloud_status(harness)
 
-        self.assertEqual(captured["guids"], ["selected-missing"])
+        self.assertEqual(captured["requirements"], [{"guid": "selected-missing", "category": "", "slot": "", "property_name": ""}])
+        self.assertEqual(captured["shaders"], [])
         self.assertTrue(captured["started"])
 
     def test_cloud_status_check_no_longer_skips_excluded_rows(self):
@@ -116,8 +118,9 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
                 return None
 
         class _Worker:
-            def __init__(self, guids, _config):
-                captured["guids"] = list(guids)
+            def __init__(self, requirements, shaders, _config):
+                captured["requirements"] = list(requirements)
+                captured["shaders"] = list(shaders)
                 self.progress = _Signal()
                 self.finishedResult = _Signal()
                 self.finished = _Signal()
@@ -140,7 +143,8 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         ):
             koi_zipmod_page.check_mod_usage_cloud_status(harness)
 
-        self.assertEqual(captured["guids"], ["previously-excluded"])
+        self.assertEqual(captured["requirements"], [{"guid": "previously-excluded", "category": "", "slot": "", "property_name": ""}])
+        self.assertEqual(captured["shaders"], [])
         self.assertTrue(captured["started"])
 
 

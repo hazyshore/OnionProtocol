@@ -1,11 +1,12 @@
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtWidgets import QMessageBox
 
-from core.koi_loader.models import DependencyResolution, ModRequirement, ZipmodInfo
+from core.koi_loader.models import DependencyResolution, MaterialShaderRequirement, MaterialShaderResolution, ModRequirement, ZipmodInfo
 from ui.pages import koi_zipmod_page
 
 
@@ -89,6 +90,28 @@ class _Harness:
 
     def log(self, text):
         self.logs.append(str(text))
+
+
+class _ShaderReport:
+    def __init__(self, *, card_path: Path, game: str, source: Path):
+        self.card_path = str(card_path)
+        self.game = game
+        self.available = []
+        self.repo_index = {}
+        self.shader_required = [MaterialShaderRequirement("KKUTS")]
+        self._shader_resolution = MaterialShaderResolution(
+            shader_name="KKUTS",
+            status="available",
+            source="repository",
+            mod_name="KKUTS",
+            path=str(source),
+        )
+
+    def resolution_for(self, _guid):
+        return None
+
+    def shader_resolution_for(self, _shader_name):
+        return self._shader_resolution
 
 
 class ZipmodCopyAvailableModsTests(unittest.TestCase):
@@ -198,7 +221,7 @@ class ZipmodCopyAvailableModsTests(unittest.TestCase):
 
             self.assertEqual(copied, [([source_two], mods / "ForCharactersLoading" / "Test Author")])
 
-    def test_queue_copy_ignores_guid_only_report_items(self):
+    def test_queue_copy_allows_guid_only_report_items_for_trial_completion(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
             card = tmp / "card.png"
@@ -208,6 +231,7 @@ class ZipmodCopyAvailableModsTests(unittest.TestCase):
             source.write_bytes(b"mod")
             report = _Report(card_path=card, game="kk", source=source)
             report.available = []
+            report.not_found = [ModRequirement("com.example.mod")]
             report._resolution = DependencyResolution(
                 guid="com.example.mod",
                 status="guid_only",
@@ -215,17 +239,64 @@ class ZipmodCopyAvailableModsTests(unittest.TestCase):
                 path=str(source),
             )
             harness = _Harness(report)
+            copied = []
+
+            def fake_copy(sources, target):
+                copied.append((list(sources), Path(target)))
+                return len(list(sources)), [], []
 
             with (
                 patch.object(koi_zipmod_page, "mod_check_queue_paths", return_value=[str(card)]),
                 patch.object(koi_zipmod_page, "_paths_for_game", return_value=(str(tmp / "Game" / "mods"), "")),
-                patch.object(koi_zipmod_page, "_copy_files_skip_existing") as copy_mock,
-                patch.object(koi_zipmod_page.QMessageBox, "information") as info_mock,
+                patch.object(koi_zipmod_page, "_copy_files_skip_existing", side_effect=fake_copy),
+                patch.object(koi_zipmod_page.QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+                patch.object(koi_zipmod_page.QMessageBox, "information"),
             ):
                 koi_zipmod_page.copy_available_mods_from_mod_check_queue(harness)
 
-            copy_mock.assert_not_called()
-            self.assertIn("没有可复制", str(info_mock.call_args.args[2]))
+            self.assertEqual(copied, [([source], tmp / "Game" / "mods" / "ForCharactersLoading" / "Test Author")])
+
+    def test_queue_copy_can_copy_selected_shader_available_row(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            card = tmp / "card.png"
+            source = tmp / "repo" / "shader.zipmod"
+            mods = tmp / "Game" / "mods"
+            card.write_bytes(b"card")
+            source.parent.mkdir(parents=True)
+            with zipfile.ZipFile(source, "w") as zf:
+                zf.writestr(
+                    "manifest.xml",
+                    '<manifest><guid>shader.guid</guid><author>Shader Author</author><MaterialEditor><Shader Name="KKUTS" /></MaterialEditor></manifest>',
+                )
+            report = _ShaderReport(card_path=card, game="kk", source=source)
+            harness = _Harness(report)
+            copied = []
+
+            def fake_copy(sources, target):
+                copied.append((list(sources), Path(target)))
+                return len(list(sources)), [], []
+
+            selected_rows = [
+                {
+                    "card_path": str(card),
+                    "guid": "",
+                    "shader_name": "KKUTS",
+                    "local_status": "Shader仓库有",
+                }
+            ]
+
+            with (
+                patch.object(koi_zipmod_page, "mod_check_queue_paths", return_value=[str(card)]),
+                patch.object(koi_zipmod_page, "_mod_usage_rows_for_current_scope", return_value=(selected_rows, True)),
+                patch.object(koi_zipmod_page, "_paths_for_game", return_value=(str(mods), "")),
+                patch.object(koi_zipmod_page, "_copy_files_skip_existing", side_effect=fake_copy),
+                patch.object(koi_zipmod_page.QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+                patch.object(koi_zipmod_page.QMessageBox, "information"),
+            ):
+                koi_zipmod_page.copy_available_mods_from_mod_check_queue(harness)
+
+            self.assertEqual(copied, [([source], mods / "ForCharactersLoading" / "Shader Author")])
 
 
 if __name__ == "__main__":

@@ -42,6 +42,8 @@ class CloudMirrorConfig:
 class CloudMirrorEntry:
     guid: str
     status: str = "not_found"
+    kind: str = "guid"
+    shader_name: str = ""
     name: str = ""
     version: str = ""
     author: str = ""
@@ -51,6 +53,10 @@ class CloudMirrorEntry:
     download_url: str = ""
     primary_guid: str = ""
     migration_guids: list[str] = field(default_factory=list)
+    match_confidence: str = ""
+    candidates: list[dict[str, object]] = field(default_factory=list)
+    expected_guid: str = ""
+    expected_shader: str = ""
     expires_at: float = 0.0
 
     @property
@@ -70,6 +76,9 @@ class CloudMirrorResolveResult:
     def by_guid(self) -> dict[str, CloudMirrorEntry]:
         return {normalize_guid(item.guid): item for item in self.entries if normalize_guid(item.guid)}
 
+    def by_shader(self) -> dict[str, CloudMirrorEntry]:
+        return {normalize_shader_name(item.shader_name): item for item in self.entries if normalize_shader_name(item.shader_name)}
+
 
 @dataclass
 class CloudMirrorDownloadResult:
@@ -81,6 +90,10 @@ class CloudMirrorDownloadResult:
 
 
 def normalize_guid(value: object) -> str:
+    return str(value or "").strip().lower()
+
+
+def normalize_shader_name(value: object) -> str:
     return str(value or "").strip().lower()
 
 
@@ -176,9 +189,17 @@ def _entry_from_dict(data: dict) -> CloudMirrorEntry:
     migrations = data.get("migration_guids") or data.get("aliases") or []
     if not isinstance(migrations, list):
         migrations = []
+    candidates = data.get("candidates") or []
+    if not isinstance(candidates, list):
+        candidates = []
+    kind = str(data.get("kind") or ("shader" if data.get("shader_name") else "guid") or "guid").strip().lower()
+    shader_name = str(data.get("shader_name") or data.get("shader") or data.get("expected_shader") or "")
+    guid = normalize_guid(data.get("guid") or data.get("expected_guid"))
     return CloudMirrorEntry(
-        guid=normalize_guid(data.get("guid")),
+        guid=guid,
         status=str(data.get("status") or "not_found").strip().lower(),
+        kind=kind,
+        shader_name=shader_name,
         name=str(data.get("name") or ""),
         version=str(data.get("version") or ""),
         author=str(data.get("author") or ""),
@@ -186,10 +207,58 @@ def _entry_from_dict(data: dict) -> CloudMirrorEntry:
         sha256=str(data.get("sha256") or "").strip().lower(),
         ticket=str(data.get("ticket") or ""),
         download_url=str(data.get("download_url") or data.get("url") or ""),
-        primary_guid=normalize_guid(data.get("primary_guid") or data.get("guid")),
+        primary_guid=normalize_guid(data.get("primary_guid") or guid),
         migration_guids=[normalize_guid(item) for item in migrations if normalize_guid(item)],
+        match_confidence=str(data.get("match_confidence") or data.get("confidence") or "").strip().lower(),
+        candidates=[item for item in candidates if isinstance(item, dict)],
+        expected_guid=normalize_guid(data.get("expected_guid") or guid),
+        expected_shader=str(data.get("expected_shader") or shader_name),
         expires_at=float(data.get("expires_at") or 0.0),
     )
+
+
+def _requirement_payload(requirements: Iterable[object]) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for raw in requirements:
+        if isinstance(raw, dict):
+            guid = normalize_guid(raw.get("guid"))
+            category = str(raw.get("category") or raw.get("category_no") or "").strip()
+            slot = str(raw.get("slot") or raw.get("id") or "").strip()
+            property_name = str(raw.get("property_name") or raw.get("property") or "").strip()
+        else:
+            guid = normalize_guid(getattr(raw, "guid", ""))
+            category = str(getattr(raw, "category", "") or "").strip()
+            slot = str(getattr(raw, "slot", "") or "").strip()
+            property_name = str(getattr(raw, "property_name", "") or "").strip()
+        if not guid or not valid_guid(guid):
+            continue
+        key = (guid, category, slot, property_name)
+        if key in seen:
+            continue
+        seen.add(key)
+        item = {"guid": guid}
+        if category:
+            item["category"] = category
+        if slot:
+            item["slot"] = slot
+        if property_name:
+            item["property_name"] = property_name
+        out.append(item)
+    return out
+
+
+def _shader_payload(shaders: Iterable[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in shaders:
+        text = str(raw or "").strip()
+        key = normalize_shader_name(text)
+        if not text or key in seen:
+            continue
+        seen.add(key)
+        out.append(text)
+    return out
 
 
 def resolve_cloud_mirror_guids(
@@ -233,6 +302,44 @@ def resolve_cloud_mirror_guids(
     return result
 
 
+def resolve_cloud_mirror_v2(
+    requirements: Iterable[object],
+    shaders: Iterable[str],
+    config: CloudMirrorConfig,
+    *,
+    post_json: Callable[[str, dict], dict] | None = None,
+) -> CloudMirrorResolveResult:
+    reqs = _requirement_payload(requirements)
+    shader_names = _shader_payload(shaders)
+    result = CloudMirrorResolveResult()
+    if not reqs and not shader_names:
+        return result
+    if not config.is_ready:
+        result.errors.append("云端补全未启用或 endpoint 未配置。")
+        return result
+
+    limit = max(1, min(MAX_RESOLVE_GUIDS, int(config.max_guids_per_request or MAX_RESOLVE_GUIDS)))
+    sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, device_hash=config.device_hash, timeout=config.timeout))
+    url = _join_endpoint(config.endpoint, "/resolve")
+    for start in range(0, max(len(reqs), len(shader_names)), limit):
+        payload = {
+            "api_version": 2,
+            "requirements": reqs[start:start + limit],
+            "shaders": shader_names[start:start + limit],
+        }
+        try:
+            data = sender(url, payload)
+        except Exception as exc:
+            result.errors.append(str(exc))
+            continue
+        raw_entries = data.get("results") or data.get("entries") or []
+        if not isinstance(raw_entries, list):
+            result.errors.append("云端返回缺少 results 列表。")
+            continue
+        result.entries.extend(_entry_from_dict(item) for item in raw_entries if isinstance(item, dict))
+    return result
+
+
 def request_cloud_mirror_download_url(
     entry: CloudMirrorEntry,
     config: CloudMirrorConfig,
@@ -244,7 +351,16 @@ def request_cloud_mirror_download_url(
     if not entry.ticket:
         raise CloudMirrorError("云端条目没有下载票据。")
     sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, device_hash=config.device_hash, timeout=config.timeout))
-    data = sender(_join_endpoint(config.endpoint, "/download"), {"ticket": entry.ticket, "guid": entry.guid})
+    data = sender(
+        _join_endpoint(config.endpoint, "/download"),
+        {
+            "ticket": entry.ticket,
+            "guid": entry.guid,
+            "sha256": entry.sha256,
+            "kind": entry.kind,
+            "shader_name": entry.shader_name,
+        },
+    )
     url = str(data.get("download_url") or data.get("url") or "").strip()
     if not url:
         raise CloudMirrorError("云端没有返回下载 URL。")
@@ -308,6 +424,11 @@ def _validate_downloaded_zipmod(path: Path, entry: CloudMirrorEntry) -> tuple[bo
     accepted.discard("")
     if accepted and manifest_guid not in accepted:
         return False, f"manifest GUID 不匹配：{manifest_guid or '-'}，期望 {', '.join(sorted(accepted))}"
+    expected_shader = str(entry.expected_shader or entry.shader_name or "").strip()
+    if expected_shader:
+        shaders = {normalize_shader_name(item) for item in (manifest.get("material_editor_shaders") or [])}
+        if normalize_shader_name(expected_shader) not in shaders:
+            return False, f"manifest Shader 不匹配：未找到 {expected_shader}"
     return True, ""
 
 

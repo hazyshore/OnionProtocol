@@ -116,6 +116,17 @@ def _collect_migration_guids(root, primary_guid: str = "") -> tuple[List[str], L
     return sorted(guids), unique_pairs
 
 
+def _collect_material_editor_shaders(root) -> List[str]:
+    names: set[str] = set()
+    for elem in root.iter():
+        if _xml_tag_name(elem.tag) != "shader":
+            continue
+        for key, value in elem.attrib.items():
+            if str(key).lower() == "name" and str(value or "").strip():
+                names.add(str(value).strip())
+    return sorted(names, key=str.lower)
+
+
 def parse_manifest_xml(raw: bytes) -> Dict[str, object]:
     try:
         root = ET.fromstring(raw)
@@ -123,6 +134,7 @@ def parse_manifest_xml(raw: bytes) -> Dict[str, object]:
         return {}
     guid = (_first_text(root, "guid") or _first_attr(root, "guid")).strip()
     migration_guids, migration_pairs = _collect_migration_guids(root, guid)
+    material_editor_shaders = _collect_material_editor_shaders(root)
     return {
         "guid": guid,
         "name": (_first_text(root, "name") or _first_attr(root, "name")).strip(),
@@ -133,6 +145,7 @@ def parse_manifest_xml(raw: bytes) -> Dict[str, object]:
         "schema_ver": (_first_attr(root, "schema-ver", "schemaver") or _first_text(root, "schema-ver", "schemaver")).strip(),
         "migration_guids": migration_guids,
         "migration_pairs": migration_pairs,
+        "material_editor_shaders": material_editor_shaders,
     }
 
 
@@ -234,6 +247,7 @@ def scan_zipmods_result(root: Path, with_hash: bool = False) -> ZipmodScanResult
             source_root=str(root),
             migration_guids=list(manifest.get("migration_guids") or []),
             migration_pairs=list(manifest.get("migration_pairs") or []),
+            material_editor_shaders=list(manifest.get("material_editor_shaders") or []),
             manifest_path=str(manifest.get("manifest_path") or ""),
             assetbundle_count=int(manifest.get("assetbundle_count") or 0),
             texture_file_count=int(manifest.get("texture_file_count") or 0),

@@ -61,7 +61,7 @@ from core.koi_loader.models import DependencyCheckResult, DependencyResolution, 
 from core.koi_loader.zipmod_cache import AUTHOR_ORGANIZE_FOLDER, _author_folder_name, lookup_zipmod_hit
 from core.koi_loader.zipmod_dependency_resolver import ZipmodDependencyResolver
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
-from core.koi_loader.cloud_mirror import download_cloud_mirror_entry, normalize_cloud_config, resolve_cloud_mirror_guids
+from core.koi_loader.cloud_mirror import download_cloud_mirror_entry, normalize_cloud_config, resolve_cloud_mirror_v2
 
 
 ZIPMOD_PREVIEW_LIMIT = 500
@@ -75,6 +75,7 @@ MOD_USAGE_COLUMNS = ["卡片", "游戏", "GUID", "Mod 名称", "本地状态", "
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 _MOD_CHECK_CARD_DEP_CACHE_LIMIT = 2048
 _MOD_CHECK_CARD_DEP_CACHE_LOCK = threading.Lock()
+COPYABLE_LOCAL_STATUSES = {"仓库可补", "GUID命中需确认", "Shader仓库有"}
 
 def _mod_check_queue_req_guid(req) -> str:
     return str(getattr(req, "guid", "") or "").strip()
@@ -599,7 +600,7 @@ def _queue_report_shader_status(report, shader_req) -> tuple[str, str, str, str]
 
 
 def _initial_cloud_status_for_mod_usage(self, guid: str, local_status: str) -> str:
-    if local_status != "仓库未找到":
+    if local_status not in {"仓库未找到", "Shader缺失"}:
         return ""
     return "未检查"
 
@@ -624,6 +625,10 @@ def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str
                 "card_path": card_path,
                 "game": game,
                 "guid": guid,
+                "shader_name": "",
+                "category": str(getattr(req, "category", "") or ""),
+                "slot": str(getattr(req, "slot", "") or ""),
+                "property_name": str(getattr(req, "property_name", "") or ""),
                 "local_status": local_status,
                 "cloud_status": _initial_cloud_status_for_mod_usage(self, guid, local_status),
                 "cloud_name": "",
@@ -647,8 +652,9 @@ def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str
                 "card_path": card_path,
                 "game": game,
                 "guid": "",
+                "shader_name": shader_name,
                 "local_status": local_status,
-                "cloud_status": "",
+                "cloud_status": _initial_cloud_status_for_mod_usage(self, "", local_status),
                 "cloud_name": "",
                 "mod_name": mod_name or shader_name,
                 "source": "materialeditor_shader",
@@ -666,8 +672,11 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
     item.setData(MOD_USAGE_ROW_ID_ROLE, row.get("_usage_row_id", ""))
     tip_parts = [
         f"卡片：{row.get('card_path', '')}",
-        f"GUID：{row.get('guid', '')}",
     ]
+    if row.get("guid"):
+        tip_parts.append(f"GUID：{row.get('guid', '')}")
+    if row.get("shader_name"):
+        tip_parts.append(f"Shader：{row.get('shader_name', '')}")
     if row.get("detail"):
         tip_parts.append(f"详情：{row.get('detail')}")
     if row.get("diagnostic"):
@@ -677,8 +686,10 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
     item.setToolTip("\n".join(part for part in tip_parts if part))
     local_status = row.get("local_status", "")
     cloud_status = row.get("cloud_status", "")
-    if cloud_status == "云端可补":
+    if cloud_status in {"云端可补", "云端Shader可补"}:
         item.setForeground(Qt.GlobalColor.darkCyan)
+    elif cloud_status == "云端多候选需确认":
+        item.setForeground(Qt.GlobalColor.darkMagenta)
     elif local_status == "仓库未找到":
         item.setForeground(Qt.GlobalColor.red)
     elif local_status == "仓库可补":
@@ -702,11 +713,11 @@ def _mod_usage_filter_accepts(row: dict[str, str], mode: str) -> bool:
     if mode == "missing":
         return row.get("local_status") in {"仓库可补", "仓库未找到", "GUID命中需确认", "版本不匹配", "Shader仓库有", "Shader缺失"}
     if mode == "available":
-        return row.get("local_status") == "仓库可补"
+        return row.get("local_status") in COPYABLE_LOCAL_STATUSES
     if mode == "not_found":
         return row.get("local_status") == "仓库未找到"
     if mode == "cloud_available":
-        return row.get("cloud_status") == "云端可补"
+        return row.get("cloud_status") in {"云端可补", "云端Shader可补"}
     if mode == "cloud_checked":
         return bool(row.get("cloud_status")) and row.get("cloud_status") != "未检查"
     return True
@@ -717,7 +728,8 @@ def _ensure_mod_usage_row_ids(rows: list[dict[str, str]]) -> None:
         if not row.get("_usage_row_id"):
             card = _path_match_key(row.get("card_path", ""))
             guid = str(row.get("guid", "") or "").strip().lower()
-            row["_usage_row_id"] = f"{index}:{card}:{guid}"
+            shader_name = str(row.get("shader_name", "") or "").strip().lower()
+            row["_usage_row_id"] = f"{index}:{card}:{guid or shader_name}"
 
 
 def _selected_mod_usage_row_ids(self) -> set[str]:
@@ -751,16 +763,22 @@ def _update_mod_usage_cloud_button_state(self) -> None:
     scope_text = "选中行" if has_selection else "当前表格"
     busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
     has_cloud_check_target = any(
-        row.get("local_status") == "仓库未找到"
-        and bool(str(row.get("guid", "") or "").strip())
+        (
+            row.get("local_status") == "仓库未找到"
+            and bool(str(row.get("guid", "") or "").strip())
+        )
+        or (
+            row.get("local_status") == "Shader缺失"
+            and bool(str(row.get("shader_name", "") or "").strip())
+        )
         for row in scoped_rows
     )
     has_cloud_download_target = any(
-        row.get("cloud_status") == "云端可补"
+        row.get("cloud_status") in {"云端可补", "云端Shader可补"}
         and row.get("_cloud_entry") is not None
         for row in scoped_rows
     )
-    has_copy_target = any(row.get("local_status") == "仓库可补" for row in scoped_rows)
+    has_copy_target = any(row.get("local_status") in COPYABLE_LOCAL_STATUSES for row in scoped_rows)
 
     copy_button = getattr(self, "koi_zipmod_mod_copy_button", None)
     if copy_button is not None:
@@ -768,9 +786,9 @@ def _update_mod_usage_cloud_button_state(self) -> None:
         if busy:
             copy_button.setToolTip("当前 Mod 仓库任务执行中")
         elif has_copy_target:
-            copy_button.setToolTip(f"复制{scope_text}中“仓库可补”的 Mod；选中依赖行时只复制选中的可补项。")
+            copy_button.setToolTip(f"复制{scope_text}中可补的部件/Shader Mod；选中依赖行时只复制选中的可补项。")
         else:
-            copy_button.setToolTip(f"{scope_text}没有可复制的“仓库可补”Mod。")
+            copy_button.setToolTip(f"{scope_text}没有可复制的部件/Shader Mod。")
 
     status_button = getattr(self, "koi_zipmod_cloud_status_button", None)
     if status_button is not None:
@@ -778,9 +796,9 @@ def _update_mod_usage_cloud_button_state(self) -> None:
         if busy:
             status_button.setToolTip("当前 Mod 仓库任务执行中")
         elif has_cloud_check_target:
-            status_button.setToolTip(f"检查{scope_text}中“仓库未找到”的缺失 GUID 是否云端可补；选中依赖行时只检查选中项。")
+            status_button.setToolTip(f"检查{scope_text}中的缺失 GUID / Shader 是否云端可补；选中依赖行时只检查选中项。")
         else:
-            status_button.setToolTip(f"{scope_text}没有需要检查云端的“仓库未找到”缺失 GUID。")
+            status_button.setToolTip(f"{scope_text}没有需要检查云端的缺失 GUID / Shader。")
 
     download_button = getattr(self, "koi_zipmod_cloud_download_button", None)
     if download_button is not None:
@@ -788,7 +806,7 @@ def _update_mod_usage_cloud_button_state(self) -> None:
         if busy:
             download_button.setToolTip("当前 Mod 仓库任务执行中")
         elif has_cloud_download_target:
-            download_button.setToolTip(f"下载{scope_text}中“云端可补”的 Mod；选中依赖行时只下载选中项。")
+            download_button.setToolTip(f"下载{scope_text}中“云端可补”的部件/Shader Mod；选中依赖行时只下载选中项。")
         else:
             download_button.setToolTip(f"{scope_text}没有云端可补 Mod；请先检查云端状态。")
 
@@ -805,7 +823,7 @@ def refresh_mod_usage_table(self) -> None:
     table.setSortingEnabled(False)
     table.setRowCount(len(filtered))
     for index, row in enumerate(filtered):
-        display_mod_name = row.get("cloud_name") if row.get("cloud_status") == "云端可补" and not row.get("mod_name") else row.get("mod_name")
+        display_mod_name = row.get("cloud_name") if row.get("cloud_status") in {"云端可补", "云端Shader可补"} and not row.get("mod_name") else row.get("mod_name")
         values = [
             row.get("card", ""),
             row.get("game", ""),
@@ -821,7 +839,7 @@ def refresh_mod_usage_table(self) -> None:
     label = getattr(self, "koi_zipmod_mod_usage_summary", None)
     if label is not None:
         total = len(rows)
-        cloud_available = sum(1 for row in rows if row.get("cloud_status") == "云端可补")
+        cloud_available = sum(1 for row in rows if row.get("cloud_status") in {"云端可补", "云端Shader可补"})
         label.setText(f"表格：{len(filtered)} / {total} 行" + (f"｜云端可补 {cloud_available}" if cloud_available else ""))
     _update_mod_usage_cloud_button_state(self)
 
@@ -843,15 +861,31 @@ def check_mod_usage_cloud_status(self) -> None:
         QMessageBox.information(self, "提示", "当前 Mod 仓库任务执行中，请稍候。")
         return
     rows, has_selection = _mod_usage_rows_for_current_scope(self)
-    guids = sorted({
-        row.get("guid", "")
+    requirements: list[dict[str, str]] = []
+    seen_reqs: set[tuple[str, str, str, str]] = set()
+    for row in rows:
+        if row.get("local_status") != "仓库未找到":
+            continue
+        guid = str(row.get("guid", "") or "").strip().lower()
+        if not guid:
+            continue
+        category = str(row.get("category", "") or "").strip()
+        slot = str(row.get("slot", "") or "").strip()
+        property_name = str(row.get("property_name", "") or "").strip()
+        key = (guid, category, slot, property_name)
+        if key in seen_reqs:
+            continue
+        seen_reqs.add(key)
+        requirements.append({"guid": guid, "category": category, "slot": slot, "property_name": property_name})
+    shaders = sorted({
+        str(row.get("shader_name", "") or "").strip()
         for row in rows
-        if row.get("local_status") == "仓库未找到"
-        and row.get("guid")
-    })
-    if not guids:
+        if row.get("local_status") == "Shader缺失"
+        and str(row.get("shader_name", "") or "").strip()
+    }, key=str.lower)
+    if not requirements and not shaders:
         scope = "选中行里" if has_selection else "当前表格"
-        QMessageBox.information(self, "提示", f"{scope}没有需要查询云端的“仓库未找到”GUID。\n\n“仓库可补”的 Mod 已经能从本地 Mod 仓库补齐，请使用复制可补。")
+        QMessageBox.information(self, "提示", f"{scope}没有需要查询云端的缺失 GUID / Shader。\n\n本地可补的 Mod 请使用复制可补。")
         return
     cfg = getattr(self, "koi_paths", {}) or {}
     config = normalize_cloud_config(cfg.get("cloud_mirror", {}) if isinstance(cfg.get("cloud_mirror", {}), dict) else {})
@@ -859,9 +893,10 @@ def check_mod_usage_cloud_status(self) -> None:
         QMessageBox.information(self, "云端补全未启用", "请先到软件设置里启用云端 Mod 补全并填写 Endpoint。")
         return
     scope_text = "选中" if has_selection else "全部"
-    _set_cloud_download_progress(self, 0, max(1, (len(guids) + max(1, int(config.max_guids_per_request or 80)) - 1) // max(1, int(config.max_guids_per_request or 80))), f"准备检查{scope_text} {len(guids)} 个 GUID")
-    _set_zipmod_repository_busy(self, True, f"正在检查云端状态：{scope_text} {len(guids)} 个 GUID")
-    worker = _CloudStatusCheckWorker(guids, config)
+    total_targets = len(requirements) + len(shaders)
+    _set_cloud_download_progress(self, 0, max(1, (total_targets + max(1, int(config.max_guids_per_request or 80)) - 1) // max(1, int(config.max_guids_per_request or 80))), f"准备检查{scope_text} {len(requirements)} 个 GUID / {len(shaders)} 个 Shader")
+    _set_zipmod_repository_busy(self, True, f"正在检查云端状态：{scope_text} {total_targets} 项")
+    worker = _CloudStatusCheckWorker(requirements, shaders, config)
     self.koi_zipmod_cloud_status_worker = worker
     worker.progress.connect(lambda current, total, message: _set_cloud_download_progress(self, current, total, message))
     worker.finishedResult.connect(lambda result: _finish_cloud_status_check(self, result))
@@ -869,12 +904,13 @@ def check_mod_usage_cloud_status(self) -> None:
     worker.start()
 
 
-def _mod_usage_cloud_scope_summary(rows: list[dict[str, str]], checked_guids: int) -> list[str]:
-    missing_rows = [row for row in rows if row.get("local_status") in {"仓库可补", "仓库未找到", "GUID命中需确认", "版本不匹配"}]
+def _mod_usage_cloud_scope_summary(rows: list[dict[str, str]], checked_items: int) -> list[str]:
+    missing_rows = [row for row in rows if row.get("local_status") in {"仓库可补", "仓库未找到", "GUID命中需确认", "版本不匹配", "Shader缺失"}]
     repo_available_rows = [row for row in rows if row.get("local_status") == "仓库可补"]
     repo_guid_only_rows = [row for row in rows if row.get("local_status") == "GUID命中需确认"]
     repo_mismatch_rows = [row for row in rows if row.get("local_status") == "版本不匹配"]
     repo_not_found_rows = [row for row in rows if row.get("local_status") == "仓库未找到"]
+    shader_not_found_rows = [row for row in rows if row.get("local_status") == "Shader缺失"]
     lines = [
         "",
         f"本地缺失表格项：{len(missing_rows)} 项",
@@ -882,41 +918,56 @@ def _mod_usage_cloud_scope_summary(rows: list[dict[str, str]], checked_guids: in
         f"- GUID 命中需确认：{len(repo_guid_only_rows)} 项",
         f"- 版本不匹配：{len(repo_mismatch_rows)} 项",
         f"- 仓库未找到：{len(repo_not_found_rows)} 项",
+        f"- Shader 缺失：{len(shader_not_found_rows)} 项",
     ]
-    lines.append(f"本次云端只检查“仓库未找到”的唯一 GUID：{checked_guids} 个")
+    lines.append(f"本次云端检查 GUID / Shader：{checked_items} 项")
     return lines
 
 
 def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
     rows = list(getattr(self, "koi_zipmod_mod_usage_rows", []) or [])
     entries = list(result.get("entries") or [])
-    by_guid = {str(getattr(item, "guid", "") or "").strip().lower(): item for item in entries}
+    by_guid = {str(getattr(item, "guid", "") or "").strip().lower(): item for item in entries if str(getattr(item, "kind", "guid") or "guid").lower() != "shader"}
+    by_shader = {str(getattr(item, "shader_name", "") or "").strip().lower(): item for item in entries if str(getattr(item, "kind", "") or "").lower() == "shader"}
     for row in rows:
-        if row.get("local_status") != "仓库未找到":
+        entry = None
+        if row.get("local_status") == "仓库未找到":
+            guid = str(row.get("guid", "") or "").strip().lower()
+            entry = by_guid.get(guid)
+            available_label = "云端可补"
+        elif row.get("local_status") == "Shader缺失":
+            shader = str(row.get("shader_name", "") or "").strip().lower()
+            entry = by_shader.get(shader)
+            available_label = "云端Shader可补"
+        else:
             continue
-        guid = str(row.get("guid", "") or "").strip().lower()
-        entry = by_guid.get(guid)
-        if entry and entry.available:
-            row["cloud_status"] = "云端可补"
-            row["cloud_name"] = entry.name or ""
+        if entry and getattr(entry, "available", False):
+            row["cloud_status"] = available_label
+            row["cloud_name"] = getattr(entry, "name", "") or ""
             row["_cloud_entry"] = entry
-            if entry.name and not row.get("mod_name"):
-                row["mod_name"] = entry.name
+            if getattr(entry, "name", "") and not row.get("mod_name"):
+                row["mod_name"] = getattr(entry, "name", "")
+            row["diagnostic"] = str(getattr(entry, "match_confidence", "") or row.get("diagnostic", ""))
+        elif entry and str(getattr(entry, "status", "") or "").lower() == "multi_candidate":
+            row["cloud_status"] = "云端多候选需确认"
+            row["cloud_name"] = ""
+            row["_cloud_entry"] = None
+            row["diagnostic"] = f"云端候选 {len(getattr(entry, 'candidates', []) or [])} 个，需要人工确认。"
         else:
             row["cloud_status"] = "未收录"
             row["_cloud_entry"] = None
     self.koi_zipmod_mod_usage_rows = rows
     refresh_mod_usage_table(self)
     available_count = sum(1 for item in entries if getattr(item, "available", False))
-    total_guids = int(result.get("total_guids") or 0)
+    total_items = int(result.get("total_items") or 0)
     errors = list(result.get("errors") or [])
     _set_cloud_download_progress(self, 1, 1, "云端检查完成")
     _set_zipmod_repository_busy(self, False)
     self.koi_zipmod_cloud_status_worker = None
-    message = f"云端状态检查完成：仓库未找到 GUID 中云端可补 {available_count} / {total_guids}。"
+    message = f"云端状态检查完成：云端可补 {available_count} / {total_items}。"
     if result.get("cancelled"):
-        message = f"云端状态检查已取消：仓库未找到 GUID 中云端可补 {available_count} / {total_guids}。"
-    message += "\n".join(_mod_usage_cloud_scope_summary(rows, total_guids))
+        message = f"云端状态检查已取消：云端可补 {available_count} / {total_items}。"
+    message += "\n".join(_mod_usage_cloud_scope_summary(rows, total_items))
     if errors:
         message += "\n\n异常：\n" + "\n".join(str(item) for item in errors[:6])
     if hasattr(self, "log"):
@@ -1023,19 +1074,20 @@ def _set_cloud_transfer_progress(
 def _finish_cloud_mod_download(self, result: dict[str, object]) -> None:
     rows = list(getattr(self, "koi_zipmod_mod_usage_rows", []) or [])
     downloaded = {
-        str(guid or "").strip().lower(): str(path or "")
-        for guid, path in dict(result.get("downloaded") or {}).items()
-        if str(guid or "").strip() and str(path or "").strip()
+        str(key or "").strip().lower(): str(path or "")
+        for key, path in dict(result.get("downloaded") or {}).items()
+        if str(key or "").strip() and str(path or "").strip()
     }
     if int(result.get("indexed_files") or 0):
         _invalidate_zipmod_status_cache(self)
     repo = str((getattr(self, "koi_paths", {}) or {}).get("mod_repository", "") or "").strip()
     for row in rows:
-        guid = str(row.get("guid", "") or "").strip().lower()
-        if guid in downloaded:
+        entry = row.get("_cloud_entry")
+        key = str(getattr(entry, "sha256", "") or row.get("guid", "") or row.get("shader_name", "") or "").strip().lower()
+        if key in downloaded:
             row["local_status"] = "已下载到仓库" if repo else "已下载"
             row["cloud_status"] = "已下载"
-            row["path"] = downloaded[guid]
+            row["path"] = downloaded[key]
     self.koi_zipmod_mod_usage_rows = rows
     refresh_mod_usage_table(self)
     _set_cloud_download_progress(self, int(result.get("total") or 0), int(result.get("total") or 0), "下载完成")
@@ -1067,31 +1119,32 @@ def download_mod_usage_cloud_available(self) -> None:
         QMessageBox.information(self, "提示", "当前 Mod 仓库任务执行中，请稍候。")
         return
     rows, has_selection = _mod_usage_rows_for_current_scope(self)
-    available_rows = [row for row in rows if row.get("cloud_status") == "云端可补" and row.get("_cloud_entry") is not None]
+    available_rows = [row for row in rows if row.get("cloud_status") in {"云端可补", "云端Shader可补"} and row.get("_cloud_entry") is not None]
     if not available_rows:
         scope = "选中的行里" if has_selection else ""
-        QMessageBox.information(self, "提示", f"{scope}没有云端可补的 Mod。请先点击“检查选中/全部云端”。")
+        QMessageBox.information(self, "提示", f"{scope}没有云端可补的部件/Shader Mod。请先点击“检查选中/全部云端”。")
         return
     config = normalize_cloud_config((getattr(self, "koi_paths", {}) or {}).get("cloud_mirror", {}))
     if not config.is_ready:
         QMessageBox.information(self, "云端补全未启用", "请先到软件设置里启用云端 Mod 补全并填写 Endpoint。")
         return
-    by_guid: dict[str, dict[str, object]] = {}
+    by_file: dict[str, dict[str, object]] = {}
     for row in available_rows:
-        guid = str(row.get("guid", "") or "").strip().lower()
-        if guid and guid not in by_guid:
-            by_guid[guid] = {"row": row, "entry": row.get("_cloud_entry")}
+        entry = row.get("_cloud_entry")
+        key = str(getattr(entry, "sha256", "") or row.get("guid", "") or row.get("shader_name", "") or "").strip().lower()
+        if key and key not in by_file:
+            by_file[key] = {"row": row, "entry": entry}
     destination_counts: dict[str, int] = {}
     total_size = 0
-    for item in by_guid.values():
+    for item in by_file.values():
         destination = _cloud_download_destination_for_usage_row(self, item["row"])
         destination_counts[str(destination)] = destination_counts.get(str(destination), 0) + 1
         total_size += int(getattr(item.get("entry"), "size", 0) or 0)
     scope = "选中的" if has_selection else "全部"
-    lines = [f"将下载{scope} {len(by_guid)} 个云端可补 Mod。", f"预计大小：{_format_mod_size(total_size)}", ""]
+    lines = [f"将下载{scope} {len(by_file)} 个云端可补部件/Shader Mod。", f"预计大小：{_format_mod_size(total_size)}", ""]
     for destination, count in destination_counts.items():
         lines.append(f"- {count} 个 -> {destination}")
-    lines.extend(["", "下载后会校验 SHA256 和 manifest GUID。是否继续？"])
+    lines.extend(["", "下载后会校验 SHA256、manifest GUID / Shader。是否继续？"])
     if QMessageBox.question(
         self,
         "确认云端补全下载",
@@ -1102,12 +1155,14 @@ def download_mod_usage_cloud_available(self) -> None:
         return
 
     jobs: list[dict[str, object]] = []
-    for guid, item in by_guid.items():
+    for key, item in by_file.items():
         row = item["row"]
         entry = item["entry"]
         destination = _cloud_download_destination_for_usage_row(self, row)
         jobs.append({
-            "guid": guid,
+            "key": key,
+            "guid": str(row.get("guid", "") or "").strip().lower(),
+            "shader_name": str(row.get("shader_name", "") or "").strip(),
             "entry": entry,
             "destination": str(destination),
             "index_source": _global_index_source_for_download_destination(self, destination, row),
@@ -1175,15 +1230,24 @@ def _queue_report_zipmod_author(report, req, path: Path) -> str:
     return str((manifest or {}).get("author") or "").strip()
 
 
-def _available_mod_sources_from_queue_report(report, allowed_guids: set[str] | None = None) -> list[tuple[Path, str]]:
+def _zipmod_author_from_path(path: Path) -> str:
+    manifest = read_zipmod_manifest(path)
+    return str((manifest or {}).get("author") or "").strip()
+
+
+def _available_mod_sources_from_queue_report(report, allowed_items: set[tuple[str, str]] | None = None) -> list[tuple[Path, str]]:
     sources: list[tuple[Path, str]] = []
     seen: set[str] = set()
     if report is None:
         return sources
-    allowed = {str(guid or "").strip().lower() for guid in (allowed_guids or set()) if str(guid or "").strip()}
+    allowed = {
+        (str(kind or "").strip().lower(), str(value or "").strip().lower())
+        for kind, value in (allowed_items or set())
+        if str(kind or "").strip() and str(value or "").strip()
+    }
     for req in getattr(report, "available", []) or []:
         req_key = str(getattr(req, "guid", "") or "").strip().lower()
-        if allowed and req_key not in allowed:
+        if allowed and ("guid", req_key) not in allowed:
             continue
         resolution = report.resolution_for(getattr(req, "guid", "")) if hasattr(report, "resolution_for") else None
         raw = str(getattr(resolution, "path", "") or "") if resolution is not None else ""
@@ -1194,6 +1258,37 @@ def _available_mod_sources_from_queue_report(report, allowed_guids: set[str] | N
         if path.is_file() and key not in seen:
             seen.add(key)
             sources.append((path, _queue_report_zipmod_author(report, req, path)))
+    for req in getattr(report, "not_found", []) or []:
+        req_key = str(getattr(req, "guid", "") or "").strip().lower()
+        if allowed and ("guid", req_key) not in allowed:
+            continue
+        resolution = report.resolution_for(getattr(req, "guid", "")) if hasattr(report, "resolution_for") else None
+        if str(getattr(resolution, "status", "") or "").strip().lower() != "guid_only":
+            continue
+        raw = str(getattr(resolution, "path", "") or "") if resolution is not None else ""
+        if not raw:
+            continue
+        path = Path(raw)
+        key = _path_match_key(path)
+        if path.is_file() and key not in seen:
+            seen.add(key)
+            sources.append((path, _queue_report_zipmod_author(report, req, path)))
+    for shader_req in getattr(report, "shader_required", []) or []:
+        shader_name = str(getattr(shader_req, "shader_name", "") or "").strip()
+        shader_key = shader_name.lower()
+        if allowed and ("shader", shader_key) not in allowed:
+            continue
+        resolution = report.shader_resolution_for(shader_name) if hasattr(report, "shader_resolution_for") else None
+        if str(getattr(resolution, "status", "") or "").strip().lower() != "available":
+            continue
+        raw = str(getattr(resolution, "path", "") or "")
+        if not raw:
+            continue
+        path = Path(raw)
+        key = _path_match_key(path)
+        if path.is_file() and key not in seen:
+            seen.add(key)
+            sources.append((path, _zipmod_author_from_path(path)))
     return sources
 
 
@@ -1228,17 +1323,20 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
         return
 
     scoped_rows, has_selection = _mod_usage_rows_for_current_scope(self)
-    selected_available_guids_by_card: dict[str, set[str]] = {}
+    selected_copy_items_by_card: dict[str, set[tuple[str, str]]] = {}
     if has_selection:
         for row in scoped_rows:
-            if row.get("local_status") != "仓库可补":
+            if row.get("local_status") not in COPYABLE_LOCAL_STATUSES:
                 continue
             card_key = _path_match_key(row.get("card_path", ""))
             guid = str(row.get("guid", "") or "").strip().lower()
+            shader_name = str(row.get("shader_name", "") or "").strip().lower()
             if card_key and guid:
-                selected_available_guids_by_card.setdefault(card_key, set()).add(guid)
-        if not selected_available_guids_by_card:
-            QMessageBox.information(self, "提示", "选中行里没有“仓库可补”的 Mod。")
+                selected_copy_items_by_card.setdefault(card_key, set()).add(("guid", guid))
+            elif card_key and shader_name:
+                selected_copy_items_by_card.setdefault(card_key, set()).add(("shader", shader_name))
+        if not selected_copy_items_by_card:
+            QMessageBox.information(self, "提示", "选中行里没有可复制的部件/Shader Mod。")
             return
 
     groups: dict[str, dict] = {}
@@ -1246,11 +1344,11 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
     missing_mods_games: set[str] = set()
     for path in paths:
         card_key = _path_match_key(path)
-        if has_selection and card_key not in selected_available_guids_by_card:
+        if has_selection and card_key not in selected_copy_items_by_card:
             continue
         report = reports.get(_path_match_key(path))
-        allowed_guids = selected_available_guids_by_card.get(card_key) if has_selection else None
-        available_sources = _available_mod_sources_from_queue_report(report, allowed_guids)
+        allowed_items = selected_copy_items_by_card.get(card_key) if has_selection else None
+        available_sources = _available_mod_sources_from_queue_report(report, allowed_items)
         if not available_sources:
             skipped.append(f"{Path(path).name}: 没有可补 Mod")
             continue
@@ -1272,7 +1370,7 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
                 group["sources"].append(src)
 
     if not groups:
-        message = "选中行里没有可复制的仓库可补 Mod。" if has_selection else "队列里没有可复制的仓库可补 Mod。"
+        message = "选中行里没有可复制的部件/Shader Mod。" if has_selection else "队列里没有可复制的部件/Shader Mod。"
         if missing_mods_games:
             message = "游戏 Mods 路径未配置，无法复制可补 Mod。\n\n请先到设置里配置：\n" + "\n".join(
                 f"- {name} Mods" for name in sorted(missing_mods_games)
@@ -1283,7 +1381,7 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
         return
 
     scope_text = "选中行" if has_selection else "队列卡片"
-    lines = [f"将复制{scope_text}的仓库可补 Mod：", ""]
+    lines = [f"将复制{scope_text}的可补部件/Shader Mod：", ""]
     total_sources = 0
     for group in groups.values():
         total_sources += len(group["sources"])
@@ -2124,6 +2222,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                 source="game",
                 confirmed_status="installed",
                 allow_guid_only_installed=True,
+                skip_structured_validation=True,
             )
             if game_resolution.status == "installed":
                 installed.append(req)
@@ -2150,7 +2249,10 @@ class _ZipmodModCheckQueueWorker(QObject):
                 shader_resolutions[shader_key] = game_shader
                 continue
             repo_shader = shader_resolver.resolve(repo_scan, shader_req, source="repository", confirmed_status="available")
-            shader_resolutions[shader_key] = repo_shader
+            if repo_shader.status == "not_found" and "重建全局索引" in str(getattr(game_shader, "diagnostic", "") or ""):
+                shader_resolutions[shader_key] = game_shader
+            else:
+                shader_resolutions[shader_key] = repo_shader
         warnings: list[str] = []
         if plugin_records:
             warnings.append(f"检测到 PluginListTool/BepInEx 插件记录 {len(plugin_records)} 项，已从 zipmod 缺失统计中排除。")
@@ -2535,10 +2637,12 @@ class _CloudModDownloadWorker(QThread):
             if self.isInterruptionRequested():
                 cancelled = True
                 break
+            job_key = str(job.get("key") or job.get("guid") or job.get("shader_name") or "").strip().lower()
             guid = str(job.get("guid", "") or "").strip().lower()
+            shader_name = str(job.get("shader_name", "") or "").strip()
             entry = job.get("entry")
             destination = Path(str(job.get("destination") or ""))
-            label = str(getattr(entry, "name", "") or guid or destination.name)
+            label = str(getattr(entry, "name", "") or guid or shader_name or destination.name)
             size_text = _format_mod_size(int(job.get("size") or getattr(entry, "size", 0) or 0))
             total_size_text = _format_mod_size(int(job.get("total_size") or 0))
             self.progress.emit(index - 1, total, f"正在下载：{index}/{total}  {label}（{size_text} / 合计 {total_size_text}）")
@@ -2561,7 +2665,7 @@ class _CloudModDownloadWorker(QThread):
             result = download_cloud_mirror_entry(entry, self.config, destination, progress_callback=on_progress)
             if result.ok:
                 ok += 1
-                downloaded[guid] = result.path
+                downloaded[job_key] = result.path
                 completed_size += int(job.get("size") or file_progress.get("downloaded") or 0)
                 index_source = job.get("index_source")
                 if index_source:
@@ -2569,7 +2673,7 @@ class _CloudModDownloadWorker(QThread):
                     index_jobs.setdefault((str(source_key), str(source_label), str(game), str(root)), []).append(result.path)
             else:
                 completed_size += int(file_progress.get("downloaded") or 0)
-                errors.append(f"{guid} | {label or '-'} | {result.error}")
+                errors.append(f"{guid or shader_name or job_key} | {label or '-'} | {result.error}")
             self.progress.emit(index, total, f"已处理：{index}/{total}  {label}（{size_text}）")
 
         indexed_files = 0
@@ -2611,31 +2715,35 @@ class _CloudStatusCheckWorker(QThread):
     progress = Signal(int, int, str)
     finishedResult = Signal(dict)
 
-    def __init__(self, guids: list[str], config) -> None:
+    def __init__(self, requirements: list[dict[str, str]], shaders: list[str], config) -> None:
         super().__init__()
-        self.guids = list(guids or [])
+        self.requirements = list(requirements or [])
+        self.shaders = list(shaders or [])
         self.config = config
 
     def run(self) -> None:
         limit = max(1, min(80, int(getattr(self.config, "max_guids_per_request", 80) or 80)))
-        chunks = [self.guids[index:index + limit] for index in range(0, len(self.guids), limit)]
+        total_items = max(len(self.requirements), len(self.shaders))
+        chunks = list(range(0, total_items, limit)) or [0]
         total = len(chunks)
         entries = []
         errors: list[str] = []
         cancelled = False
-        for index, chunk in enumerate(chunks, 1):
+        for index, start in enumerate(chunks, 1):
             if self.isInterruptionRequested():
                 cancelled = True
                 break
-            self.progress.emit(index - 1, total, f"正在检查云端：{index}/{total} 批，{len(chunk)} 个 GUID")
-            result = resolve_cloud_mirror_guids(chunk, self.config)
+            req_chunk = self.requirements[start:start + limit]
+            shader_chunk = self.shaders[start:start + limit]
+            self.progress.emit(index - 1, total, f"正在检查云端：{index}/{total} 批，{len(req_chunk)} 个 GUID / {len(shader_chunk)} 个 Shader")
+            result = resolve_cloud_mirror_v2(req_chunk, shader_chunk, self.config)
             entries.extend(result.entries)
             errors.extend(result.errors)
             self.progress.emit(index, total, f"已检查云端：{index}/{total} 批")
         self.finishedResult.emit({
             "entries": entries,
             "errors": errors,
-            "total_guids": len(self.guids),
+            "total_items": len(self.requirements) + len(self.shaders),
             "cancelled": cancelled,
         })
 
