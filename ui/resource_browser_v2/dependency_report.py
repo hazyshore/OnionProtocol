@@ -72,6 +72,23 @@ def dependency_report_to_text(report) -> str:
         if len(report.installed) > 120:
             lines.append(f"... 已安装列表过长，剩余 {len(report.installed) - 120} 项已省略")
         lines.append("")
+    if getattr(report, "shader_required", None):
+        lines.append("MaterialEditor Shader：")
+        for req in getattr(report, "shader_required", []) or []:
+            shader_name = str(getattr(req, "shader_name", "") or "").strip()
+            resolution = report.shader_resolution_for(shader_name) if hasattr(report, "shader_resolution_for") else None
+            status = str(getattr(resolution, "status", "") or "not_found")
+            label = {"installed": "已安装", "available": "仓库有", "not_found": "缺失"}.get(status, status)
+            mod_name = str(getattr(resolution, "mod_name", "") or "")
+            rel = str(getattr(resolution, "relative_path", "") or "")
+            diagnostic = str(getattr(resolution, "diagnostic", "") or "").strip()
+            detail = f"材质 {getattr(req, 'material_count', 0) or 0} 处"
+            samples = list(getattr(req, "sample_materials", []) or [])
+            if samples:
+                detail += " | " + ", ".join(str(item) for item in samples[:4])
+            note = " | ".join(item for item in [label, mod_name, rel, detail, diagnostic] if item)
+            lines.append(f"- {shader_name} | {note}")
+        lines.append("")
     source_count = {}
     for req in report.required:
         source_count[req.source] = source_count.get(req.source, 0) + 1

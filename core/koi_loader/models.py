@@ -67,6 +67,14 @@ class ModRequirement:
     ext_id: str = ""
 
 
+@dataclass(frozen=True)
+class MaterialShaderRequirement:
+    shader_name: str
+    source: str = "materialeditor"
+    material_count: int = 0
+    sample_materials: List[str] = field(default_factory=list)
+
+
 @dataclass
 class ZipmodInfo:
     guid: str
@@ -137,6 +145,19 @@ class DependencyResolution:
 
 
 @dataclass
+class MaterialShaderResolution:
+    shader_name: str
+    status: str = "not_found"  # installed / available / not_found
+    source: str = ""  # game / repository / none
+    mod_guid: str = ""
+    mod_name: str = ""
+    relative_path: str = ""
+    path: str = ""
+    candidate_count: int = 0
+    diagnostic: str = ""
+
+
+@dataclass
 class DependencyCheckResult:
     card_path: str
     game: str
@@ -155,10 +176,16 @@ class DependencyCheckResult:
     game_index: Dict[str, ZipmodInfo] = field(default_factory=dict)
     warnings: List[str] = field(default_factory=list)
     resolutions: Dict[str, DependencyResolution] = field(default_factory=dict)
+    shader_required: List[MaterialShaderRequirement] = field(default_factory=list)
+    shader_resolutions: Dict[str, MaterialShaderResolution] = field(default_factory=dict)
 
     def resolution_for(self, guid: str) -> Optional[DependencyResolution]:
         key = str(guid or "").strip().lower()
         return self.resolutions.get(key)
+
+    def shader_resolution_for(self, shader_name: str) -> Optional[MaterialShaderResolution]:
+        key = str(shader_name or "").strip().lower()
+        return self.shader_resolutions.get(key)
 
     @property
     def required_guids(self) -> List[str]:

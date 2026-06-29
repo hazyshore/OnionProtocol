@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from core.koi_loader.models import ModRequirement
+from core.koi_loader.models import MaterialShaderRequirement, ModRequirement
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast
 from ui.pages import koi_zipmod_page
 from ui.pages.koi_zipmod_page import _MOD_CHECK_CARD_DEP_CACHE, _ZipmodModCheckQueueWorker
@@ -37,10 +37,11 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
                 patch.object(koi_zipmod_page, "extract_requirements_from_card", side_effect=AssertionError("deep extraction should not run in fast queue checks")) as extract_requirements,
                 patch.object(koi_zipmod_page, "extract_plugin_records_from_card", side_effect=AssertionError("plugin diagnostics should not run in fast queue checks")) as extract_plugins,
             ):
-                required, plugin_records = worker._requirements_for_card(str(card))
+                required, plugin_records, shader_requirements = worker._requirements_for_card(str(card))
 
             self.assertEqual([req.guid for req in required], ["com.example.mod"])
             self.assertEqual(plugin_records, [])
+            self.assertEqual(shader_requirements, [])
             fast_extract.assert_called_once_with(str(card))
             extract_requirements.assert_not_called()
             extract_plugins.assert_not_called()
@@ -114,6 +115,45 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             self.assertEqual(report.available, [])
             self.assertEqual(report.not_found, [req])
             self.assertEqual(report.resolution_for("com.example.mod").status, "mismatch")
+
+    def test_build_report_includes_shader_resolutions(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            worker = _ZipmodModCheckQueueWorker([])
+            shader_req = MaterialShaderRequirement("KKUTS", material_count=2, sample_materials=["body"])
+            game_scan = koi_zipmod_page.ZipmodScanResult(root="")
+            repo_scan = koi_zipmod_page.ZipmodScanResult(root=str(tmp))
+
+            with patch.object(koi_zipmod_page.MaterialShaderResolver, "resolve") as resolve:
+                resolve.side_effect = [
+                    koi_zipmod_page.MaterialShaderResolution(
+                        shader_name="KKUTS",
+                        status="not_found",
+                        source="none",
+                    ),
+                    koi_zipmod_page.MaterialShaderResolution(
+                        shader_name="KKUTS",
+                        status="available",
+                        source="repository",
+                        mod_name="KKUTS",
+                        path=str(tmp / "kkuts.zipmod"),
+                    ),
+                ]
+
+                report = worker._build_report(
+                    path=str(tmp / "card.png"),
+                    game="kk",
+                    mods="",
+                    repo=str(tmp),
+                    required=[],
+                    plugin_records=[],
+                    shader_requirements=[shader_req],
+                    game_scan=game_scan,
+                    repo_scan=repo_scan,
+                )
+
+            self.assertEqual(report.shader_required, [shader_req])
+            self.assertEqual(report.shader_resolution_for("KKUTS").status, "available")
 
     def test_fast_card_data_skips_regex_when_modid_marker_is_absent(self):
         worker = _ZipmodModCheckQueueWorker([])

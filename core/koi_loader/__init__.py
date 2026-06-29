@@ -1,7 +1,8 @@
 from .card_detector import CARD_MARKERS, detect_card
 from .dependency_reader import extract_requirements_from_card, extract_required_guids_from_card
 from .dependency_analysis import analyze_card_mod_dependencies, dependency_resolution_label, dependency_resolution_note, dependency_source_label
-from .models import DependencyCheckResult, DependencyResolution, KoiCardInfo, ModRequirement, PngPayload, ZipmodInfo, ZipmodScanResult
+from .models import DependencyCheckResult, DependencyResolution, KoiCardInfo, MaterialShaderRequirement, MaterialShaderResolution, ModRequirement, PngPayload, ZipmodInfo, ZipmodScanResult
+from .material_shader_resolver import MaterialShaderResolver, extract_material_shader_requirements_from_card, read_material_editor_shaders_from_zipmod
 from .paths import derive_game_paths, detect_game_type, expected_game_executable, path_status, validate_game_root, validate_game_root_pair, validate_mod_repository
 from .png_reader import PNG_SIGNATURE, file_sha256, find_png_extra, is_png, read_png_payload
 from .safe_writer import backup_file, copy_files_preserve_names

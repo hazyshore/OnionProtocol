@@ -55,8 +55,9 @@ from core.koi_loader.dependency_reader import (
     extract_plugin_records_from_card,
     extract_requirements_from_card,
 )
+from core.koi_loader.material_shader_resolver import MaterialShaderResolver, extract_material_shader_requirements_from_card
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast, parse_card_mod_requirements_fast_batch
-from core.koi_loader.models import DependencyCheckResult, DependencyResolution, ZipmodScanResult
+from core.koi_loader.models import DependencyCheckResult, DependencyResolution, MaterialShaderResolution, ZipmodScanResult
 from core.koi_loader.zipmod_cache import AUTHOR_ORGANIZE_FOLDER, _author_folder_name, lookup_zipmod_hit
 from core.koi_loader.zipmod_dependency_resolver import ZipmodDependencyResolver
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
@@ -581,6 +582,22 @@ def _queue_report_local_status(report, req) -> tuple[str, str, str]:
     return label, mod_name, path
 
 
+def _queue_report_shader_status(report, shader_req) -> tuple[str, str, str, str]:
+    shader_name = str(getattr(shader_req, "shader_name", "") or "").strip()
+    resolution = report.shader_resolution_for(shader_name) if report is not None and hasattr(report, "shader_resolution_for") else None
+    status = str(getattr(resolution, "status", "") or "").strip().lower()
+    if status == "installed":
+        label = "Shader已安装"
+    elif status == "available":
+        label = "Shader仓库有"
+    else:
+        label = "Shader缺失"
+    mod_name = str(getattr(resolution, "mod_name", "") or "")
+    path = str(getattr(resolution, "path", "") or getattr(resolution, "relative_path", "") or "")
+    diagnostic = str(getattr(resolution, "diagnostic", "") or "")
+    return label, mod_name, path, diagnostic
+
+
 def _initial_cloud_status_for_mod_usage(self, guid: str, local_status: str) -> str:
     if local_status != "仓库未找到":
         return ""
@@ -616,6 +633,29 @@ def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str
                 "diagnostic": str(getattr(resolution, "diagnostic", "") or ""),
                 "path": mod_path,
             })
+        for shader_req in getattr(report, "shader_required", []) or []:
+            shader_name = str(getattr(shader_req, "shader_name", "") or "").strip()
+            if not shader_name:
+                continue
+            local_status, mod_name, mod_path, diagnostic = _queue_report_shader_status(report, shader_req)
+            samples = list(getattr(shader_req, "sample_materials", []) or [])
+            detail = f"MaterialEditor Shader | materials={getattr(shader_req, 'material_count', 0) or 0}"
+            if samples:
+                detail += " | " + ", ".join(str(item) for item in samples[:4])
+            rows.append({
+                "card": card_name,
+                "card_path": card_path,
+                "game": game,
+                "guid": "",
+                "local_status": local_status,
+                "cloud_status": "",
+                "cloud_name": "",
+                "mod_name": mod_name or shader_name,
+                "source": "materialeditor_shader",
+                "detail": detail,
+                "diagnostic": diagnostic,
+                "path": mod_path,
+            })
     return rows
 
 
@@ -643,9 +683,13 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
         item.setForeground(Qt.GlobalColor.red)
     elif local_status == "仓库可补":
         item.setForeground(Qt.GlobalColor.darkYellow)
-    elif local_status in {"GUID命中需确认", "版本不匹配"}:
+    elif local_status in {"GUID命中需确认", "版本不匹配", "Shader缺失"}:
         item.setForeground(Qt.GlobalColor.darkMagenta)
+    elif local_status == "Shader仓库有":
+        item.setForeground(Qt.GlobalColor.darkYellow)
     elif local_status in {"已安装", "已下载", "已下载到仓库"}:
+        item.setForeground(Qt.GlobalColor.darkGreen)
+    elif local_status == "Shader已安装":
         item.setForeground(Qt.GlobalColor.darkGreen)
     return item
 
@@ -656,7 +700,7 @@ def _mod_usage_filter_accepts(row: dict[str, str], mode: str) -> bool:
     if mode == "installed":
         return row.get("local_status") == "已安装"
     if mode == "missing":
-        return row.get("local_status") in {"仓库可补", "仓库未找到", "GUID命中需确认", "版本不匹配"}
+        return row.get("local_status") in {"仓库可补", "仓库未找到", "GUID命中需确认", "版本不匹配", "Shader仓库有", "Shader缺失"}
     if mode == "available":
         return row.get("local_status") == "仓库可补"
     if mode == "not_found":
@@ -1884,6 +1928,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         path: str,
         required: list,
         plugin_records: list | None = None,
+        shader_requirements: list | None = None,
         *,
         plugin_records_collected: bool = False,
     ) -> None:
@@ -1898,6 +1943,7 @@ class _ZipmodModCheckQueueWorker(QObject):
             _MOD_CHECK_CARD_DEP_CACHE[signature] = {
                 "required": list(required or []),
                 "plugin_records": list(plugin_records or []),
+                "shader_requirements": list(shader_requirements or []),
                 "plugin_records_collected": bool(plugin_records_collected),
             }
 
@@ -1907,12 +1953,13 @@ class _ZipmodModCheckQueueWorker(QObject):
     def _fast_requirements_for_card(self, path: str) -> list:
         return self._fast_card_data_for_card(path)
 
-    def _requirements_for_card(self, path: str) -> tuple[list, list]:
+    def _requirements_for_card(self, path: str) -> tuple[list, list, list]:
         signature = self._card_signature(path)
         with _MOD_CHECK_CARD_DEP_CACHE_LOCK:
             cached = _MOD_CHECK_CARD_DEP_CACHE.get(signature)
         if isinstance(cached, dict):
             required = list(cached.get("required") or [])
+            shader_requirements = list(cached.get("shader_requirements") or [])
             plugin_records = []
             if self.collect_plugin_records:
                 if bool(cached.get("plugin_records_collected")):
@@ -1922,24 +1969,42 @@ class _ZipmodModCheckQueueWorker(QObject):
                     with _MOD_CHECK_CARD_DEP_CACHE_LOCK:
                         cached["plugin_records"] = list(plugin_records)
                         cached["plugin_records_collected"] = True
-            return required, plugin_records
+            return required, plugin_records, shader_requirements
         if self.use_fast_requirements:
             required = list(self._fast_card_data_for_card(path))
         else:
             required = list(extract_requirements_from_card(Path(path)))
         plugin_records = list(extract_plugin_records_from_card(Path(path))) if self.collect_plugin_records else []
-        self._cache_requirements_for_card(path, required, plugin_records, plugin_records_collected=bool(self.collect_plugin_records))
-        return required, plugin_records
+        shader_requirements = list(extract_material_shader_requirements_from_card(Path(path)))
+        self._cache_requirements_for_card(
+            path,
+            required,
+            plugin_records,
+            shader_requirements,
+            plugin_records_collected=bool(self.collect_plugin_records),
+        )
+        return required, plugin_records, shader_requirements
 
     def _parse_card_job(self, index: int, total: int, job: dict[str, str]) -> dict[str, object]:
         path = str(job.get("path", "") or "")
         phase_started = time.perf_counter()
-        required, plugin_records = self._requirements_for_card(path)
+        required, plugin_records, shader_requirements = self._requirements_for_card(path)
         elapsed = time.perf_counter() - phase_started
-        return self._parsed_card_job(index, total, job, required, plugin_records, elapsed)
+        return self._parsed_card_job(index, total, job, required, plugin_records, elapsed, shader_requirements=shader_requirements)
 
-    def _parsed_card_job(self, index: int, total: int, job: dict[str, str], required: list, plugin_records: list, elapsed: float) -> dict[str, object]:
+    def _parsed_card_job(
+        self,
+        index: int,
+        total: int,
+        job: dict[str, str],
+        required: list,
+        plugin_records: list,
+        elapsed: float,
+        shader_requirements: list | None = None,
+    ) -> dict[str, object]:
         path = str(job.get("path", "") or "")
+        if shader_requirements is None:
+            shader_requirements = list(extract_material_shader_requirements_from_card(Path(path)))
         game = str(job.get("game", "") or "").strip().lower()
         if game not in {"kk", "kks"}:
             game = str(job.get("fallback_game", "") or "kk").strip().lower() or "kk"
@@ -1957,6 +2022,7 @@ class _ZipmodModCheckQueueWorker(QObject):
             "repo": repo,
             "required": required,
             "plugin_records": plugin_records,
+            "shader_requirements": list(shader_requirements or []),
             "guids": guid_set,
             "parse_seconds": elapsed,
         }
@@ -2001,6 +2067,28 @@ class _ZipmodModCheckQueueWorker(QObject):
                 scan.warnings.append("未找到匹配的全局 Zipmod 索引，已跳过实时目录扫描。请重新建立全局索引。")
             elif not path.is_dir():
                 scan.warnings.append(f"目录不存在或不可访问，已跳过：{raw}")
+        setattr(scan, "_partial_guid_scan", True)
+        cache[cache_key] = scan
+        return scan
+
+    def _scan_full_source(self, root: str, source_key: str, cache: dict[tuple[str, str], object]):
+        raw = str(root or "").strip()
+        if not raw:
+            return None
+        path = Path(raw)
+        cache_key = (str(source_key or ""), str(path.resolve(strict=False)).replace("\\", "/").rstrip("/").lower())
+        if cache_key in cache and not bool(getattr(cache[cache_key], "_partial_guid_scan", False)):
+            return cache[cache_key]
+        scan = None
+        if path.is_dir() and source_key:
+            scan = load_global_zipmod_scan(source_key, path)
+        if scan is None:
+            scan = ZipmodScanResult(root=raw)
+            if path.is_dir() and source_key:
+                scan.warnings.append("未找到匹配的全局 Zipmod 索引，Shader 检查已跳过实时目录扫描。请重新建立全局索引。")
+            elif not path.is_dir():
+                scan.warnings.append(f"目录不存在或不可访问，已跳过：{raw}")
+        setattr(scan, "_partial_guid_scan", False)
         cache[cache_key] = scan
         return scan
 
@@ -2015,6 +2103,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         plugin_records: list,
         game_scan,
         repo_scan,
+        shader_requirements: list | None = None,
     ):
         if game_scan is None:
             game_scan = ZipmodScanResult(root=str(mods or ""))
@@ -2025,6 +2114,8 @@ class _ZipmodModCheckQueueWorker(QObject):
         not_found = []
         resolutions: dict[str, DependencyResolution] = {}
         resolver = ZipmodDependencyResolver()
+        shader_resolver = MaterialShaderResolver()
+        shader_resolutions = {}
         for req in required:
             req_key = str(getattr(req, "guid", "") or "").strip().lower()
             game_resolution = resolver.resolve(
@@ -2052,6 +2143,14 @@ class _ZipmodModCheckQueueWorker(QObject):
             else:
                 not_found.append(req)
                 resolutions[req_key] = repo_resolution
+        for shader_req in shader_requirements or []:
+            shader_key = str(getattr(shader_req, "shader_name", "") or "").strip().lower()
+            game_shader = shader_resolver.resolve(game_scan, shader_req, source="game", confirmed_status="installed")
+            if game_shader.status == "installed":
+                shader_resolutions[shader_key] = game_shader
+                continue
+            repo_shader = shader_resolver.resolve(repo_scan, shader_req, source="repository", confirmed_status="available")
+            shader_resolutions[shader_key] = repo_shader
         warnings: list[str] = []
         if plugin_records:
             warnings.append(f"检测到 PluginListTool/BepInEx 插件记录 {len(plugin_records)} 项，已从 zipmod 缺失统计中排除。")
@@ -2069,6 +2168,12 @@ class _ZipmodModCheckQueueWorker(QObject):
         if repo_scan:
             for item in getattr(repo_scan, "warnings", []) or []:
                 warnings.append(f"Mod 仓库：{item}")
+        if shader_requirements:
+            missing_shader_count = sum(1 for item in shader_resolutions.values() if item.status == "not_found")
+            warnings.append(
+                f"检测到 MaterialEditor Shader 记录 {len(shader_requirements)} 项，缺失 {missing_shader_count} 项；"
+                "shader 依赖本轮只扫描提示，不参与自动复制。"
+            )
         return DependencyCheckResult(
             card_path=str(path),
             game=game,
@@ -2087,6 +2192,8 @@ class _ZipmodModCheckQueueWorker(QObject):
             game_index=getattr(game_scan, "index", {}),
             warnings=warnings,
             resolutions=resolutions,
+            shader_required=list(shader_requirements or []),
+            shader_resolutions=shader_resolutions,
         )
 
     @Slot()
@@ -2106,6 +2213,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         try:
             prepared_jobs: list[dict[str, object]] = []
             source_guids: dict[tuple[str, str], set[str]] = {}
+            source_needs_full: set[tuple[str, str]] = set()
             parse_wall_started = time.perf_counter()
             parse_workers = min(max(1, int(self.parse_workers or 1)), max(total, 1))
             parsed_by_index: dict[int, dict[str, object]] = {}
@@ -2286,11 +2394,19 @@ class _ZipmodModCheckQueueWorker(QObject):
                 mods = str(prepared.get("mods", "") or "")
                 repo = str(prepared.get("repo", "") or "")
                 guid_set = set(prepared.get("guids") or set())
+                shader_requirements = list(prepared.get("shader_requirements") or [])
                 prepared_jobs.append(prepared)
                 if mods:
                     source_guids.setdefault((f"{game}_mods", mods), set()).update(guid_set)
+                    if shader_requirements:
+                        source_needs_full.add((f"{game}_mods", mods))
                 if repo:
                     source_guids.setdefault(("mod_repository", repo), set()).update(guid_set)
+                    if shader_requirements:
+                        source_needs_full.add(("mod_repository", repo))
+
+            for key in source_needs_full:
+                source_guids.setdefault(key, set())
 
             if not self.cancelled:
                 total_sources = max(len(source_guids), 1)
@@ -2298,9 +2414,14 @@ class _ZipmodModCheckQueueWorker(QObject):
                     if self.cancelled:
                         break
                     label = "Mod 仓库" if source_key == "mod_repository" else source_key
-                    self.progress.emit(source_index - 1, total_sources, f"正在按需查询索引缓存：{source_index}/{total_sources}\n{label}")
+                    full_scan = (source_key, root) in source_needs_full
+                    action = "正在查询完整索引缓存" if full_scan else "正在按需查询索引缓存"
+                    self.progress.emit(source_index - 1, total_sources, f"{action}：{source_index}/{total_sources}\n{label}")
                     phase_started = time.perf_counter()
-                    self._scan_for_guids(root, source_key, guids, scan_cache)
+                    if full_scan:
+                        self._scan_full_source(root, source_key, scan_cache)
+                    else:
+                        self._scan_for_guids(root, source_key, guids, scan_cache)
                     index_seconds += time.perf_counter() - phase_started
 
             for index, job in enumerate(prepared_jobs, 1):
@@ -2321,6 +2442,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     repo=repo,
                     required=list(job.get("required") or []),
                     plugin_records=list(job.get("plugin_records") or []),
+                    shader_requirements=list(job.get("shader_requirements") or []),
                     game_scan=game_scan,
                     repo_scan=repo_scan,
                 )
@@ -2344,11 +2466,13 @@ class _ZipmodModCheckQueueWorker(QObject):
                     if getattr(report.resolution_for(getattr(req, "guid", "")), "status", "") == "mismatch"
                 )
                 missing_count = len(report.not_found) - guid_only_count - mismatch_count
+                shader_missing = sum(1 for item in getattr(report, "shader_resolutions", {}).values() if item.status == "not_found")
                 lines.append(f"[{game.upper()}] {Path(path).name}")
                 lines.append(
                     f"  所需 {len(report.required)} | 缺失 {len(report.missing)} | "
                     f"仓库可补 {len(report.available)} | 需确认 {guid_only_count} | "
-                    f"版本不匹配 {mismatch_count} | 未找到 {missing_count}"
+                    f"版本不匹配 {mismatch_count} | 未找到 {missing_count} | "
+                    f"Shader {len(getattr(report, 'shader_required', []) or [])}/{shader_missing} 缺失"
                 )
                 _append_mod_check_queue_guid_section(lines, "仓库可补 GUID", list(report.available), report)
                 _append_mod_check_queue_guid_section(lines, "未确认/未找到 GUID", list(report.not_found), report)

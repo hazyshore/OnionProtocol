@@ -5,6 +5,7 @@ from typing import Dict, Iterable, List
 
 from .dependency_reader import extract_plugin_records_from_card, extract_requirements_from_card
 from .models import DependencyCheckResult, DependencyResolution, ModRequirement, ZipmodInfo, ZipmodScanResult
+from .material_shader_resolver import MaterialShaderResolver, extract_material_shader_requirements_from_card
 from .zipmod_cache import load_global_zipmod_scan, scan_zipmods_result_cached
 from .zipmod_dependency_resolver import ZipmodDependencyResolver
 
@@ -50,6 +51,7 @@ def analyze_card_mod_dependencies(
     repo = Path(repository_path) if repository_path and str(repository_path).strip() else None
 
     required = _dedupe_requirements(extract_requirements_from_card(card))
+    shader_required = extract_material_shader_requirements_from_card(card)
     plugin_records = _dedupe_requirements(extract_plugin_records_from_card(card)) if collect_plugin_records else []
     game_key = f"{(game or 'kk').lower()}_mods"
     game_scan = game_scan or _scan_with_global_index(game_mods, game_key)
@@ -64,6 +66,8 @@ def analyze_card_mod_dependencies(
     not_found: list[ModRequirement] = []
     resolutions: dict[str, DependencyResolution] = {}
     resolver = ZipmodDependencyResolver()
+    shader_resolver = MaterialShaderResolver()
+    shader_resolutions = {}
 
     for req in required:
         req_key = str(req.guid or "").strip().lower()
@@ -101,6 +105,20 @@ def analyze_card_mod_dependencies(
         warnings.append(
             f"检测到 PluginListTool/BepInEx 插件记录 {len(plugin_records)} 项，已从 zipmod 缺失统计中排除。"
         )
+    for shader_req in shader_required:
+        shader_key = str(shader_req.shader_name or "").strip().lower()
+        game_shader = shader_resolver.resolve(game_scan, shader_req, source="game", confirmed_status="installed")
+        if game_shader.status == "installed":
+            shader_resolutions[shader_key] = game_shader
+            continue
+        repo_shader = shader_resolver.resolve(repo_scan, shader_req, source="repository", confirmed_status="available")
+        shader_resolutions[shader_key] = repo_shader
+    if shader_required:
+        missing_shader_count = sum(1 for item in shader_resolutions.values() if item.status == "not_found")
+        warnings.append(
+            f"检测到 MaterialEditor Shader 记录 {len(shader_required)} 项，缺失 {missing_shader_count} 项；"
+            "shader 依赖不会参与 zipmod GUID 自动复制。"
+        )
     if not required:
         if plugin_records:
             warnings.append(
@@ -137,6 +155,8 @@ def analyze_card_mod_dependencies(
         game_index=game_scan.index,
         warnings=warnings,
         resolutions=resolutions,
+        shader_required=shader_required,
+        shader_resolutions=shader_resolutions,
     )
 
 
