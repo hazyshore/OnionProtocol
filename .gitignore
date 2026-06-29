@@ -90,3 +90,4 @@ mod入库器.md
 tools/cloudflare_r2_mod_mirror_worker/upload_gui_uploaded_records.json
 
 非角色卡需要.json
+tools/cloudflare_r2_mod_mirror_worker/upload_gui_config.json
