@@ -5,6 +5,7 @@ try:
     from tools.cloudflare_r2_mod_mirror_worker.upload_gui import (
         UPLOADER_PROTOCOL_VERSION,
         ModUploadItem,
+        is_sha256_not_found_response,
         upload_metadata_for_item,
     )
 except Exception as exc:  # pragma: no cover - depends on optional GUI runtime
@@ -38,6 +39,14 @@ class UploadGuiMetadataTests(unittest.TestCase):
         self.assertEqual(metadata["material_editor_shaders"], ["KKUTS", "xukmi/EyeWPlusTess"])
         self.assertEqual(metadata["ch_list_entries"][0]["category"], 414)
         self.assertEqual(metadata["ch_list_entries"][0]["slot"], 1919)
+
+    def test_sha256_not_found_response_is_recoverable(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+
+        self.assertTrue(is_sha256_not_found_response({"status": "file_not_found", "error": "sha256_not_found"}))
+        self.assertTrue(is_sha256_not_found_response({"status": "sha256_not_found"}))
+        self.assertFalse(is_sha256_not_found_response({"status": "invalid_guid"}))
 
 
 if __name__ == "__main__":
