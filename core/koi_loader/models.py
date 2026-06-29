@@ -115,7 +115,7 @@ class ZipmodScanResult:
 @dataclass
 class DependencyResolution:
     guid: str
-    status: str = "not_found"  # installed / available / not_found
+    status: str = "not_found"  # installed / available / guid_only / mismatch / not_found
     source: str = ""  # game / repository / none
     matched_guid: str = ""
     primary_guid: str = ""
@@ -123,6 +123,12 @@ class DependencyResolution:
     mod_name: str = ""
     relative_path: str = ""
     path: str = ""
+    confidence: str = ""
+    validation_status: str = ""
+    candidate_count: int = 0
+    confirmed_category: str = ""
+    confirmed_slot: str = ""
+    diagnostic: str = ""
 
     @property
     def used_fallback(self) -> bool:

@@ -58,6 +58,7 @@ from core.koi_loader.dependency_reader import (
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast, parse_card_mod_requirements_fast_batch
 from core.koi_loader.models import DependencyCheckResult, DependencyResolution, ZipmodScanResult
 from core.koi_loader.zipmod_cache import AUTHOR_ORGANIZE_FOLDER, _author_folder_name, lookup_zipmod_hit
+from core.koi_loader.zipmod_dependency_resolver import ZipmodDependencyResolver
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from core.koi_loader.cloud_mirror import download_cloud_mirror_entry, normalize_cloud_config, resolve_cloud_mirror_guids
 
@@ -112,13 +113,22 @@ def _append_mod_check_queue_guid_section(lines: list[str], title: str, requireme
         if detail:
             parts.append(detail)
         resolution = report.resolution_for(guid) if report is not None and hasattr(report, "resolution_for") else None
-        if resolution is not None and getattr(resolution, "status", "") == "available":
+        if resolution is not None:
+            status = str(getattr(resolution, "status", "") or "").strip()
+            if status and status not in {"available", "not_found"}:
+                parts.append(f"status={status}")
             mod_name = str(getattr(resolution, "mod_name", "") or "").strip()
             relative_path = str(getattr(resolution, "relative_path", "") or "").strip()
             if mod_name:
                 parts.append(f"mod={mod_name}")
             if relative_path:
                 parts.append(f"path={relative_path}")
+            candidate_count = int(getattr(resolution, "candidate_count", 0) or 0)
+            if candidate_count:
+                parts.append(f"candidates={candidate_count}")
+            diagnostic = str(getattr(resolution, "diagnostic", "") or "").strip()
+            if diagnostic:
+                parts.append(diagnostic)
         lines.append(" | ".join(parts))
 
 
@@ -560,6 +570,10 @@ def _queue_report_local_status(report, req) -> tuple[str, str, str]:
         label = "已安装"
     elif status == "available":
         label = "仓库可补"
+    elif status == "guid_only":
+        label = "GUID命中需确认"
+    elif status == "mismatch":
+        label = "版本不匹配"
     else:
         label = "仓库未找到"
     mod_name = str(getattr(resolution, "mod_name", "") or "")
@@ -587,6 +601,7 @@ def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str
             if not guid:
                 continue
             local_status, mod_name, mod_path = _queue_report_local_status(report, req)
+            resolution = report.resolution_for(guid) if hasattr(report, "resolution_for") else None
             rows.append({
                 "card": card_name,
                 "card_path": card_path,
@@ -598,6 +613,7 @@ def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str
                 "mod_name": mod_name,
                 "source": str(getattr(req, "source", "") or ""),
                 "detail": _mod_check_queue_req_detail(req),
+                "diagnostic": str(getattr(resolution, "diagnostic", "") or ""),
                 "path": mod_path,
             })
     return rows
@@ -614,6 +630,8 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
     ]
     if row.get("detail"):
         tip_parts.append(f"详情：{row.get('detail')}")
+    if row.get("diagnostic"):
+        tip_parts.append(f"诊断：{row.get('diagnostic')}")
     if row.get("path"):
         tip_parts.append(f"路径：{row.get('path')}")
     item.setToolTip("\n".join(part for part in tip_parts if part))
@@ -625,6 +643,8 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
         item.setForeground(Qt.GlobalColor.red)
     elif local_status == "仓库可补":
         item.setForeground(Qt.GlobalColor.darkYellow)
+    elif local_status in {"GUID命中需确认", "版本不匹配"}:
+        item.setForeground(Qt.GlobalColor.darkMagenta)
     elif local_status in {"已安装", "已下载", "已下载到仓库"}:
         item.setForeground(Qt.GlobalColor.darkGreen)
     return item
@@ -636,7 +656,7 @@ def _mod_usage_filter_accepts(row: dict[str, str], mode: str) -> bool:
     if mode == "installed":
         return row.get("local_status") == "已安装"
     if mode == "missing":
-        return row.get("local_status") in {"仓库可补", "仓库未找到"}
+        return row.get("local_status") in {"仓库可补", "仓库未找到", "GUID命中需确认", "版本不匹配"}
     if mode == "available":
         return row.get("local_status") == "仓库可补"
     if mode == "not_found":
@@ -806,13 +826,17 @@ def check_mod_usage_cloud_status(self) -> None:
 
 
 def _mod_usage_cloud_scope_summary(rows: list[dict[str, str]], checked_guids: int) -> list[str]:
-    missing_rows = [row for row in rows if row.get("local_status") in {"仓库可补", "仓库未找到"}]
+    missing_rows = [row for row in rows if row.get("local_status") in {"仓库可补", "仓库未找到", "GUID命中需确认", "版本不匹配"}]
     repo_available_rows = [row for row in rows if row.get("local_status") == "仓库可补"]
+    repo_guid_only_rows = [row for row in rows if row.get("local_status") == "GUID命中需确认"]
+    repo_mismatch_rows = [row for row in rows if row.get("local_status") == "版本不匹配"]
     repo_not_found_rows = [row for row in rows if row.get("local_status") == "仓库未找到"]
     lines = [
         "",
         f"本地缺失表格项：{len(missing_rows)} 项",
         f"- 仓库可补：{len(repo_available_rows)} 项",
+        f"- GUID 命中需确认：{len(repo_guid_only_rows)} 项",
+        f"- 版本不匹配：{len(repo_mismatch_rows)} 项",
         f"- 仓库未找到：{len(repo_not_found_rows)} 项",
     ]
     lines.append(f"本次云端只检查“仓库未找到”的唯一 GUID：{checked_guids} 个")
@@ -1076,7 +1100,7 @@ def _apply_mod_check_queue_result(self, payload) -> None:
     self.koi_zipmod_mod_check_reports = reports
     summary = [
         f"已检查 {processed} / {total} 张卡片。" if not cancelled else f"已取消，已检查 {processed} / {total} 张卡片。",
-        f"所需 {total_required}，缺失 {total_missing}，仓库可补 {total_available}，仓库未找到 {total_not_found}。",
+        f"所需 {total_required}，缺失 {total_missing}，仓库可补 {total_available}，未确认/未找到 {total_not_found}。",
     ]
     if errors:
         summary.append(f"失败 {len(errors)} 项：")
@@ -1840,7 +1864,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         self.collect_plugin_records = False
         self.collect_report_logs = False
         self.use_fast_requirements = True
-        self.use_structured_fast_fallback = False
+        self.use_structured_fast_fallback = True
         self.use_process_parser = True
         self.parse_workers = min(3, max(1, int(os.cpu_count() or 3)))
         self.progress_emit_interval = 0.35
@@ -2000,43 +2024,34 @@ class _ZipmodModCheckQueueWorker(QObject):
         available = []
         not_found = []
         resolutions: dict[str, DependencyResolution] = {}
+        resolver = ZipmodDependencyResolver()
         for req in required:
             req_key = str(getattr(req, "guid", "") or "").strip().lower()
-            game_hit = lookup_zipmod_hit(game_scan.index, req_key)
-            if game_hit is not None:
+            game_resolution = resolver.resolve(
+                game_scan,
+                req,
+                source="game",
+                confirmed_status="installed",
+                allow_guid_only_installed=True,
+            )
+            if game_resolution.status == "installed":
                 installed.append(req)
-                info = game_hit.info
-                resolutions[req_key] = DependencyResolution(
-                    guid=req_key,
-                    status="installed",
-                    source="game",
-                    matched_guid=game_hit.matched_guid,
-                    primary_guid=game_hit.primary_guid,
-                    match_method=game_hit.match_method,
-                    mod_name=info.name or info.file_name or game_hit.primary_guid,
-                    relative_path=info.relative_path or "",
-                    path=info.path or "",
-                )
+                resolutions[req_key] = game_resolution
                 continue
             missing.append(req)
-            repo_hit = lookup_zipmod_hit(repo_index, req_key)
-            if repo_hit is not None:
+            repo_resolution = resolver.resolve(
+                repo_scan,
+                req,
+                source="repository",
+                confirmed_status="available",
+                allow_guid_only_installed=False,
+            )
+            if repo_resolution.status == "available":
                 available.append(req)
-                info = repo_hit.info
-                resolutions[req_key] = DependencyResolution(
-                    guid=req_key,
-                    status="available",
-                    source="repository",
-                    matched_guid=repo_hit.matched_guid,
-                    primary_guid=repo_hit.primary_guid,
-                    match_method=repo_hit.match_method,
-                    mod_name=info.name or info.file_name or repo_hit.primary_guid,
-                    relative_path=info.relative_path or "",
-                    path=info.path or "",
-                )
+                resolutions[req_key] = repo_resolution
             else:
                 not_found.append(req)
-                resolutions[req_key] = DependencyResolution(guid=req_key, status="not_found", source="none")
+                resolutions[req_key] = repo_resolution
         warnings: list[str] = []
         if plugin_records:
             warnings.append(f"检测到 PluginListTool/BepInEx 插件记录 {len(plugin_records)} 项，已从 zipmod 缺失统计中排除。")
@@ -2318,13 +2333,25 @@ class _ZipmodModCheckQueueWorker(QObject):
                 total_missing += len(report.missing)
                 total_available += len(report.available)
                 total_not_found += len(report.not_found)
+                guid_only_count = sum(
+                    1
+                    for req in report.not_found
+                    if getattr(report.resolution_for(getattr(req, "guid", "")), "status", "") == "guid_only"
+                )
+                mismatch_count = sum(
+                    1
+                    for req in report.not_found
+                    if getattr(report.resolution_for(getattr(req, "guid", "")), "status", "") == "mismatch"
+                )
+                missing_count = len(report.not_found) - guid_only_count - mismatch_count
                 lines.append(f"[{game.upper()}] {Path(path).name}")
                 lines.append(
                     f"  所需 {len(report.required)} | 缺失 {len(report.missing)} | "
-                    f"仓库可补 {len(report.available)} | 未找到 {len(report.not_found)}"
+                    f"仓库可补 {len(report.available)} | 需确认 {guid_only_count} | "
+                    f"版本不匹配 {mismatch_count} | 未找到 {missing_count}"
                 )
                 _append_mod_check_queue_guid_section(lines, "仓库可补 GUID", list(report.available), report)
-                _append_mod_check_queue_guid_section(lines, "未找到 GUID", list(report.not_found), report)
+                _append_mod_check_queue_guid_section(lines, "未确认/未找到 GUID", list(report.not_found), report)
                 if getattr(report, "warnings", None):
                     lines.extend(f"  - {warning}" for warning in list(report.warnings)[:5])
                 lines.append("")

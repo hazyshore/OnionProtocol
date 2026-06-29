@@ -58,7 +58,9 @@ def dependency_report_to_text(report) -> str:
     if report.not_found:
         lines.append("仓库未找到：")
         for req in report.not_found:
-            lines.append(f"- {_format_req(req)}")
+            note = dependency_resolution_note(report, req)
+            note_text = f" | {note}" if note else ""
+            lines.append(f"- {_format_req(req)}{note_text}")
         lines.append("")
     if report.installed:
         lines.append("已安装：")

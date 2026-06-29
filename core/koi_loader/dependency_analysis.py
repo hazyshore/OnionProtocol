@@ -5,7 +5,8 @@ from typing import Dict, Iterable, List
 
 from .dependency_reader import extract_plugin_records_from_card, extract_requirements_from_card
 from .models import DependencyCheckResult, DependencyResolution, ModRequirement, ZipmodInfo, ZipmodScanResult
-from .zipmod_cache import load_global_zipmod_scan, lookup_zipmod_hit, scan_zipmods_result_cached
+from .zipmod_cache import load_global_zipmod_scan, scan_zipmods_result_cached
+from .zipmod_dependency_resolver import ZipmodDependencyResolver
 
 
 def _dedupe_requirements(requirements: Iterable[ModRequirement]) -> List[ModRequirement]:
@@ -62,44 +63,38 @@ def analyze_card_mod_dependencies(
     available: list[ModRequirement] = []
     not_found: list[ModRequirement] = []
     resolutions: dict[str, DependencyResolution] = {}
+    resolver = ZipmodDependencyResolver()
 
     for req in required:
         req_key = str(req.guid or "").strip().lower()
-        game_hit = lookup_zipmod_hit(game_scan.index, req.guid)
-        if game_hit is not None:
+        game_resolution = resolver.resolve(
+            game_scan,
+            req,
+            source="game",
+            confirmed_status="installed",
+            allow_guid_only_installed=True,
+        )
+        if game_resolution.status == "installed":
             installed.append(req)
-            info = game_hit.info
-            resolutions[req_key] = DependencyResolution(
-                guid=req_key,
-                status="installed",
-                source="game",
-                matched_guid=game_hit.matched_guid,
-                primary_guid=game_hit.primary_guid,
-                match_method=game_hit.match_method,
-                mod_name=info.name or info.file_name or game_hit.primary_guid,
-                relative_path=info.relative_path or "",
-                path=info.path or "",
-            )
+            resolutions[req_key] = game_resolution
             continue
         missing.append(req)
-        repo_hit = lookup_zipmod_hit(repo_index, req.guid)
-        if repo_hit is not None:
+        repo_resolution = resolver.resolve(
+            repo_scan,
+            req,
+            source="repository",
+            confirmed_status="available",
+            allow_guid_only_installed=False,
+        )
+        if repo_resolution.status == "available":
             available.append(req)
-            info = repo_hit.info
-            resolutions[req_key] = DependencyResolution(
-                guid=req_key,
-                status="available",
-                source="repository",
-                matched_guid=repo_hit.matched_guid,
-                primary_guid=repo_hit.primary_guid,
-                match_method=repo_hit.match_method,
-                mod_name=info.name or info.file_name or repo_hit.primary_guid,
-                relative_path=info.relative_path or "",
-                path=info.path or "",
-            )
+            resolutions[req_key] = repo_resolution
+        elif repo_resolution.status == "not_found":
+            not_found.append(req)
+            resolutions[req_key] = repo_resolution
         else:
             not_found.append(req)
-            resolutions[req_key] = DependencyResolution(guid=req_key, status="not_found", source="none")
+            resolutions[req_key] = repo_resolution
 
     warnings: list[str] = []
     if plugin_records:
@@ -193,4 +188,17 @@ def dependency_resolution_note(report: DependencyCheckResult, req: ModRequiremen
     method_label = dependency_resolution_label(resolution.match_method)
     if method_label and method_label != "原始 GUID 命中":
         parts.append(f"命中方式：{method_label}")
+    if getattr(resolution, "candidate_count", 0):
+        parts.append(f"候选：{getattr(resolution, 'candidate_count', 0)}")
+    if getattr(resolution, "validation_status", "") == "confirmed":
+        confirmed = []
+        if getattr(resolution, "confirmed_category", ""):
+            confirmed.append(f"Category={getattr(resolution, 'confirmed_category', '')}")
+        if getattr(resolution, "confirmed_slot", ""):
+            confirmed.append(f"Slot={getattr(resolution, 'confirmed_slot', '')}")
+        if confirmed:
+            parts.append("已确认 " + " ".join(confirmed))
+    diagnostic = str(getattr(resolution, "diagnostic", "") or "").strip()
+    if diagnostic:
+        parts.append(diagnostic)
     return " | ".join(parts)

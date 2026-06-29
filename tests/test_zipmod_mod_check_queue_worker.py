@@ -24,6 +24,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
         self.assertEqual(worker.parse_workers, min(3, max(1, koi_zipmod_page.os.cpu_count() or 3)))
         self.assertTrue(worker.use_process_parser)
+        self.assertTrue(worker.use_structured_fast_fallback)
 
     def test_requirements_for_card_skips_plugin_records_by_default(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -66,17 +67,53 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
         self.assertEqual([req.guid for req in required], ["com.example.mod"])
 
-    def test_fast_card_data_skips_structured_fallback_by_default(self):
+    def test_fast_card_data_can_disable_structured_fallback(self):
         worker = _ZipmodModCheckQueueWorker([])
         blob = b"KoiKatuChara prefix no strict mod records"
 
-        with (
-            patch("core.koi_loader.mod_check_parser.read_png_payload", return_value=SimpleNamespace(extra_bytes=blob)),
-            patch("core.koi_loader.dependency_reader.extract_kkex_uar_requirements_from_bytes", side_effect=AssertionError("structured fallback should stay off for queue speed")),
-        ):
+        worker.use_structured_fast_fallback = False
+        with patch("core.koi_loader.mod_check_parser.read_png_payload", return_value=SimpleNamespace(extra_bytes=blob)):
             required = worker._fast_card_data_for_card(r"D:\cards\card.png")
 
         self.assertEqual(required, [])
+
+    def test_build_report_requires_confirmed_repo_category_slot(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            repo_info = SimpleNamespace(
+                guid="com.example.mod",
+                name="Repo Mod",
+                file_name="repo.zipmod",
+                relative_path="repo.zipmod",
+                path=str(tmp / "repo.zipmod"),
+                migration_guids=[],
+                migration_pairs=[],
+            )
+            game_scan = koi_zipmod_page.ZipmodScanResult(root="")
+            repo_scan = koi_zipmod_page.ZipmodScanResult(root=str(tmp), index={"com.example.mod": repo_info})
+            worker = _ZipmodModCheckQueueWorker([])
+            req = ModRequirement("com.example.mod", source="uar_modid", category="105", slot="61021")
+
+            with patch.object(koi_zipmod_page.ZipmodDependencyResolver, "resolve") as resolve:
+                resolve.side_effect = [
+                    koi_zipmod_page.DependencyResolution(guid="com.example.mod", status="not_found", source="none"),
+                    koi_zipmod_page.DependencyResolution(guid="com.example.mod", status="mismatch", source="none", diagnostic="slot mismatch"),
+                ]
+
+                report = worker._build_report(
+                    path=str(tmp / "card.png"),
+                    game="kk",
+                    mods="",
+                    repo=str(tmp),
+                    required=[req],
+                    plugin_records=[],
+                    game_scan=game_scan,
+                    repo_scan=repo_scan,
+                )
+
+            self.assertEqual(report.available, [])
+            self.assertEqual(report.not_found, [req])
+            self.assertEqual(report.resolution_for("com.example.mod").status, "mismatch")
 
     def test_fast_card_data_skips_regex_when_modid_marker_is_absent(self):
         worker = _ZipmodModCheckQueueWorker([])

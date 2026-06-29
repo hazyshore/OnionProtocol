@@ -198,6 +198,35 @@ class ZipmodCopyAvailableModsTests(unittest.TestCase):
 
             self.assertEqual(copied, [([source_two], mods / "ForCharactersLoading" / "Test Author")])
 
+    def test_queue_copy_ignores_guid_only_report_items(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            card = tmp / "card.png"
+            source = tmp / "repo" / "mod.zipmod"
+            card.write_bytes(b"card")
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"mod")
+            report = _Report(card_path=card, game="kk", source=source)
+            report.available = []
+            report._resolution = DependencyResolution(
+                guid="com.example.mod",
+                status="guid_only",
+                source="none",
+                path=str(source),
+            )
+            harness = _Harness(report)
+
+            with (
+                patch.object(koi_zipmod_page, "mod_check_queue_paths", return_value=[str(card)]),
+                patch.object(koi_zipmod_page, "_paths_for_game", return_value=(str(tmp / "Game" / "mods"), "")),
+                patch.object(koi_zipmod_page, "_copy_files_skip_existing") as copy_mock,
+                patch.object(koi_zipmod_page.QMessageBox, "information") as info_mock,
+            ):
+                koi_zipmod_page.copy_available_mods_from_mod_check_queue(harness)
+
+            copy_mock.assert_not_called()
+            self.assertIn("没有可复制", str(info_mock.call_args.args[2]))
+
 
 if __name__ == "__main__":
     unittest.main()

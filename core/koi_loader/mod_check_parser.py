@@ -29,11 +29,11 @@ def parse_card_mod_requirements_fast(path: str | Path, *, use_structured_fallbac
     for req in extract_zipmod_requirements_from_bytes(blob, source="queue_modid"):
         by_guid.setdefault(req.guid, req)
 
-    if not by_guid and use_structured_fallback:
+    if use_structured_fallback:
         from .dependency_reader import extract_kkex_uar_requirements_from_bytes
 
         for req in extract_kkex_uar_requirements_from_bytes(blob, source="queue_kkex_uar"):
-            by_guid.setdefault(req.guid, req)
+            by_guid[req.guid] = req
 
     return [by_guid[guid] for guid in sorted(by_guid)]
 
