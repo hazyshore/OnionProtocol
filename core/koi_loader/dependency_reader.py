@@ -137,8 +137,17 @@ def filter_plugin_list_requirements(requirements: Iterable[ModRequirement]) -> L
     return [by_guid[g] for g in sorted(by_guid)]
 
 
+def _strip_guid_outer_noise(raw: str) -> str:
+    text = str(raw or "").strip("\x00\r\n\t .,;:'\"{}()<>/\\")
+    if text.startswith("[") and text.endswith("]"):
+        inner = text[1:-1].strip()
+        if inner and "[" not in inner and "]" not in inner:
+            text = inner
+    return text
+
+
 def _clean_guid(raw: str) -> str:
-    text = raw.strip("\x00\r\n\t .,;:'\"[]{}()<>/\\").lower()
+    text = _strip_guid_outer_noise(raw).lower()
     # Heuristic scans can catch the following msgpack/XML key as part of the GUID,
     # for example ``com.example.mod.Slot``.  Trim common UAR field suffixes.
     for suffix in (".slot", ".localslot", ".categoryno", ".property", ".modid"):
