@@ -153,7 +153,15 @@ async function main() {
       const body = JSON.parse(options.body)
       const results = []
       for (const req of body.requirements || []) {
-        if (req.guid === 'missing_guid') {
+        if (
+          req.guid === 'missing_guid'
+          || req.guid === '[纸鸢]A_iceSwimwear'
+          || req.guid === '[纸鸢]a_iceswimwear'
+          || req.guid === '[纸莺]A_iceSwimwear'
+          || req.guid === '[纸莺]a_iceswimwear'
+          || req.guid === '[纸莺]AliceSwimwear'
+          || req.guid === '[纸莺]aliceswimwear'
+        ) {
           results.push({ kind: 'guid', guid: req.guid, status: 'not_found' })
         } else if (req.guid === '[纸鸢]AliceSwimwear') {
           results.push({ kind: 'guid', guid: req.guid, status: 'not_found' })
@@ -168,7 +176,7 @@ async function main() {
             author: '纸鸢',
             size: 6679429,
           })
-        } else if (req.guid === 'Theresa_C7') {
+        } else if (req.guid === 'Theresa_C7' || req.guid === 'theresa_c7') {
           results.push({
             kind: 'guid',
             guid: req.guid,
@@ -243,6 +251,12 @@ async function main() {
       { guid: '[纸鸢]aliceswimwear' },
     ])
 
+    const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.1\.27/)
+    assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
+    assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
+    assert.doesNotMatch(diagReply, /member-test-key/)
+
     const inlineImageCommandReply = await cloudOp(argv, 'ocr<img>')
     assert.doesNotMatch(inlineImageCommandReply, /未知 OnionProtocol 命令/)
     assert.match(inlineImageCommandReply, /没有从文本中识别到可查询的 GUID 或 Shader。/)
@@ -271,18 +285,28 @@ async function main() {
     assert.match(otherUserDownloadReply, /已确认下载项：GUID 42_hair/)
 
     const unicodeReply = await cloudOp(argv, 'ocr - 纸鸢：[纸鸢]AliceSwimwear\n缺失项：[作者]テスト衣装01')
-    assert.match(unicodeReply, /GUID: \[纸鸢\]AliceSwimwear \| 云端已收录/)
+    assert.match(unicodeReply, /识别到 GUID：5/)
+    assert.match(unicodeReply, /GUID: \[纸鸢\]AliceSwimwear \| 云端未收录/)
+    assert.match(unicodeReply, /GUID: \[纸鸢\]aliceswimwear \| 云端已收录/)
     assert.doesNotMatch(unicodeReply, /GUID: 纸鸢：/)
     assert.match(unicodeReply, /GUID: \[作者\]テスト衣装01 \| 云端已收录/)
     const ocrLowercaseFallbackRequests = capturedRequests.slice(-2)
     assert.deepEqual(JSON.parse(ocrLowercaseFallbackRequests[0].options.body).requirements, [
-      { guid: '[纸鸢]A_iceSwimwear' },
       { guid: '[纸鸢]AliceSwimwear' },
+      { guid: '[纸鸢]A_iceSwimwear' },
+      { guid: '[纸鸢]aliceswimwear' },
+      { guid: '[纸鸢]a_iceswimwear' },
       { guid: '[作者]テスト衣装01' },
     ])
     assert.deepEqual(JSON.parse(ocrLowercaseFallbackRequests[1].options.body).requirements, [
       { guid: '[纸鸢]aliceswimwear' },
+      { guid: '[纸鸢]a_iceswimwear' },
     ])
+
+    const similarAuthorReply = await cloudOp(argv, 'ocr - 纸莺：[纸莺]AliceSwimwear')
+    assert.match(similarAuthorReply, /GUID: \[纸莺\]AliceSwimwear \| 云端未收录/)
+    assert.match(similarAuthorReply, /GUID: \[纸鸢\]aliceswimwear \| 云端已收录/)
+    assert.match(similarAuthorReply, /GUID: \[纸鸢\]AliceSwimwear \| 云端未收录/)
 
     const studioItemReply = await cloudOp(argv, 'ocr [267][ao_head][30091] converted to WTF studio item [269][ao_head][30092] converted to WTF studio item [149][ao_waist][7] converted to WTF studio item')
     assert.match(studioItemReply, /识别到 GUID：2/)
@@ -291,9 +315,10 @@ async function main() {
     assert.doesNotMatch(studioItemReply, /convertedtoWTFstudioitem/)
 
     const noSpaceGuidReply = await cloudOp(argv, 'ocr 纸鸢：Theresa_C7 Theresa C7')
-    assert.match(noSpaceGuidReply, /识别到 GUID：1/)
+    assert.match(noSpaceGuidReply, /识别到 GUID：2/)
     assert.match(noSpaceGuidReply, /GUID: Theresa_C7 \| 多候选：2 \| 可选：1-1、1-2/)
-    assert.match(noSpaceGuidReply, /可下载序号：1-1、1-2/)
+    assert.match(noSpaceGuidReply, /GUID: theresa_c7 \| 多候选：2 \| 可选：2-1、2-2/)
+    assert.match(noSpaceGuidReply, /可下载序号：1-1、1-2、2-1、2-2/)
     assert.match(noSpaceGuidReply, /请回复本消息：下载 <序号>/)
     assert.doesNotMatch(noSpaceGuidReply, /GUID: Theresa C7/)
 
@@ -313,10 +338,12 @@ async function main() {
     assert.match(candidateDownloadReply, /已确认下载项：GUID Theresa_C7 \(候选 2\)/)
 
     const whitespaceRepairReply = await cloudOp(argv, 'ocr 纸鸢：Theresa C7')
-    assert.match(whitespaceRepairReply, /识别到 GUID：1/)
+    assert.match(whitespaceRepairReply, /识别到 GUID：2/)
     assert.match(whitespaceRepairReply, /GUID: Theresa_C7 \| 多候选：2 \| 可选：1-1、1-2/)
+    assert.match(whitespaceRepairReply, /GUID: theresa_c7 \| 多候选：2 \| 可选：2-1、2-2/)
     assert.deepEqual(JSON.parse(capturedRequest.options.body).requirements, [
       { guid: 'Theresa_C7' },
+      { guid: 'theresa_c7' },
     ])
 
     const koreanReply = await cloudOp(argv, 'ocr 缺失项：[작가]수영복01')
@@ -474,6 +501,87 @@ async function main() {
     assert.equal(filetestReply, '测试文件已发送。')
     assert.equal(sentFiles.length, 2)
     assert.match(sentFiles[1], /file/)
+
+    const multiBuffer = Buffer.from('fake multi candidate zipmod')
+    const multiSha256 = crypto.createHash('sha256').update(multiBuffer).digest('hex')
+    const multiCtx = createMockContext()
+    plugin.apply(multiCtx, baseConfig({
+      cloudBaseUrl: 'https://example.invalid/api',
+      memberKey: 'member-test-key',
+      allowGroupFileSend: true,
+    }))
+    const multiFetchCalls = []
+    global.fetch = async (url, options = {}) => {
+      multiFetchCalls.push({ url, options })
+      if (url === 'https://example.invalid/api/resolve') {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            api_version: 2,
+            results: [{
+              kind: 'guid',
+              guid: 'Theresa_C7',
+              status: 'multi_candidate',
+              candidates: [{ sha256: multiSha256, name: 'Chosen.zipmod', size: multiBuffer.length }],
+            }],
+          }),
+        }
+      }
+      if (url === 'https://example.invalid/api/resolve/candidate') {
+        assert.deepEqual(JSON.parse(options.body), {
+          kind: 'guid',
+          sha256: multiSha256,
+          guid: 'Theresa_C7',
+        })
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            kind: 'guid',
+            guid: 'Theresa_C7',
+            status: 'available',
+            name: 'Chosen.zipmod',
+            sha256: multiSha256,
+            ticket: 'ticket-chosen',
+          }),
+        }
+      }
+      if (url === 'https://example.invalid/api/download') {
+        assert.equal(JSON.parse(options.body).ticket, 'ticket-chosen')
+        return {
+          ok: true,
+          text: async () => JSON.stringify({ download_url: 'https://example.invalid/download/ticket/ticket-chosen' }),
+        }
+      }
+      if (url === 'https://example.invalid/download/ticket/ticket-chosen') {
+        assert.equal(options.headers.authorization, 'Bearer member-test-key')
+        assert.equal(options.headers['x-onion-member-key'], 'member-test-key')
+        assert.equal(options.headers['x-api-key'], 'member-test-key')
+        assert.match(options.headers['x-onion-device'], /^[a-f0-9]{64}$/)
+        return {
+          ok: true,
+          arrayBuffer: async () => multiBuffer.buffer.slice(multiBuffer.byteOffset, multiBuffer.byteOffset + multiBuffer.byteLength),
+        }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    }
+    const multiSentFiles = []
+    const multiSession = createSession({
+      content: '下载 1-1',
+      send: async (fragment) => {
+        multiSentFiles.push(String(fragment))
+        return ['message-id']
+      },
+    })
+    const multiOp = multiCtx.commands.get('op [input:text]').actionHandler
+    const multiOcrReply = await multiOp({ session: multiSession }, 'ocr 纸鸢：Theresa_C7')
+    assert.match(multiOcrReply, /可下载序号：1-1/)
+    const multiDownloadReply = await multiCtx.middlewares[0]({
+      ...multiSession,
+      quote: { content: multiOcrReply },
+    }, async () => 'NEXT')
+    assert.match(multiDownloadReply, /已发送：Chosen\.zipmod/)
+    assert.equal(multiSentFiles.length, 1)
+    assert.equal(multiFetchCalls.some((call) => call.url === 'https://example.invalid/api/resolve/candidate'), true)
   } finally {
     global.fetch = originalFetch
     Module._load = originalLoad

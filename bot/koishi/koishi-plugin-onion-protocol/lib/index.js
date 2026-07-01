@@ -11,6 +11,7 @@ exports.name = 'onion-protocol'
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
+const PLUGIN_VERSION = '0.1.27'
 
 exports.Config = Schema.intersect([
   Schema.object({
@@ -147,6 +148,7 @@ exports.apply = function apply(ctx, config) {
       'op guid <guid> - 查询云端 Mod GUID',
       'op shader <名称> - 查询云端 MaterialEditor Shader',
       'op ocr [文字/图片URL] - 识别缺失 Mod 文本或图片并查询云端',
+      'op diag <guid> - 诊断云端查询结果（不输出密钥）',
       'op filetest - 发送一个测试文件（仅管理员，用于验证适配器文件能力）',
       'op send <编号> - 发送已确认结果（仅管理员，待验证后开启）',
     ].join('\n'))
@@ -213,6 +215,11 @@ exports.apply = function apply(ctx, config) {
   })
     .action(async (argv, text) => handleOcr(ctx, config, argv, text, recentImages, pendingDownloads))
 
+  ctx.command('op.diag <guid:text>', '诊断 OnionProtocol 云端 GUID 查询', {
+    authority: config.publicAuthority,
+  })
+    .action(async ({ session }, guid) => handleDiag(config, session, guid))
+
   ctx.command('op.send <id:text>', '发送已确认的 OnionProtocol 结果', {
     authority: config.adminAuthority,
   })
@@ -243,6 +250,7 @@ async function routeOpCommand(ctx, config, argv, input, recentImages, pendingDow
       'op guid <guid> - 查询云端 Mod GUID',
       'op shader <名称> - 查询云端 MaterialEditor Shader',
       'op ocr [文字/图片URL] - 识别缺失 Mod 文本或图片并查询云端',
+      'op diag <guid> - 诊断云端查询结果（不输出密钥）',
       'op filetest - 发送一个测试文件（仅管理员，用于验证适配器文件能力）',
       'op send <编号> - 发送已确认结果（仅管理员，待验证后开启）',
     ].join('\n')
@@ -260,6 +268,7 @@ async function routeOpCommand(ctx, config, argv, input, recentImages, pendingDow
   if (name === 'guid') return handleGuid(ctx, config, argv, arg)
   if (name === 'shader') return handleShader(ctx, config, argv, arg)
   if (name === 'ocr') return handleOcr(ctx, config, argv, arg, recentImages, pendingDownloads)
+  if (name === 'diag' || name === 'debug') return handleDiag(config, argv.session, arg)
   if (name === 'filetest') {
     if ((argv.session && argv.session.user && argv.session.user.authority || 0) < config.adminAuthority) {
       return '权限不足。'
@@ -642,7 +651,10 @@ async function downloadCloudEntry(config, item) {
     const response = await fetch(url, {
       headers: cloudDownloadHeaders(config, url),
     })
-    if (!response.ok) return { ok: false, message: `HTTP ${response.status}` }
+    if (!response.ok) {
+      const body = await readResponseText(response)
+      return { ok: false, message: `HTTP ${response.status}${body ? `：${body.slice(0, 160)}` : ''}` }
+    }
     const arrayBuffer = await response.arrayBuffer()
     const buffer = Buffer.from(arrayBuffer)
     const expectedSha256 = normalizeSha256(entry.sha256)
@@ -657,6 +669,14 @@ async function downloadCloudEntry(config, item) {
     return { ok: true, path: target, filename, sha256: actualSha256 }
   } catch (error) {
     return { ok: false, message: error && error.message || String(error) }
+  }
+}
+
+async function readResponseText(response) {
+  try {
+    return await response.text()
+  } catch (_) {
+    return ''
   }
 }
 
@@ -725,6 +745,9 @@ function cloudDownloadHeaders(config, url) {
     const endpointHost = new URL(config.cloudBaseUrl).host.toLowerCase()
     if (downloadHost && endpointHost && downloadHost === endpointHost) {
       headers.authorization = `Bearer ${memberKey}`
+      headers['x-onion-member-key'] = memberKey
+      headers['x-api-key'] = memberKey
+      headers['x-onion-device'] = resolveDeviceHash(config)
     }
   } catch (_) {}
   return headers
@@ -1146,6 +1169,51 @@ async function handleShader(ctx, config, argv, name) {
   return formatLookupReply('Shader', normalized, result)
 }
 
+async function handleDiag(config, session, guid) {
+  const normalized = normalizeArg(guid)
+  if (!normalized) return '用法：op diag <guid>'
+  const lower = buildLowercaseGuidFallback(normalized)
+  const requirements = []
+  addUniqueExact(requirements, normalized)
+  if (lower) addUniqueExact(requirements, lower)
+  const endpoint = describeCloudEndpoint(config)
+  const deviceHash = resolveDeviceHash(config)
+  const lines = [
+    `OnionProtocol 诊断 v${PLUGIN_VERSION}`,
+    `Endpoint：${endpoint}`,
+    `Device：${deviceHash.slice(0, 8)}...`,
+    `请求：${requirements.join('，')}`,
+  ]
+  if (!config.cloudBaseUrl) {
+    lines.push('云端 API 未配置。')
+    return lines.join('\n')
+  }
+  const data = await postJson(config, '/resolve', {
+    api_version: 2,
+    requirements: requirements.map((item) => ({ guid: item })),
+    shaders: [],
+    session: {
+      userId: session && session.userId,
+      channelId: session && session.channelId,
+      platform: session && session.platform,
+    },
+  })
+  if (!data || data.ok === false) {
+    lines.push(`云端错误：${data && (data.message || data.error || data.status) || '未知错误'}`)
+    return lines.join('\n')
+  }
+  const results = Array.isArray(data.results) ? data.results : Array.isArray(data.entries) ? data.entries : []
+  lines.push(`返回数量：${results.length}`)
+  for (const req of requirements) {
+    const entry = pickResolveEntry({ results }, 'guid', req)
+    const status = getResolveStatus(entry)
+    const name = entry && entry.name ? ` | ${entry.name}` : ''
+    const sha = normalizeSha256(entry && entry.sha256) ? ` | sha256 ${String(entry.sha256).slice(0, 8)}...` : ''
+    lines.push(`${req} -> ${status}${name}${sha}`)
+  }
+  return lines.join('\n')
+}
+
 async function resolveBatch(config, guids, shaders, sessionInfo) {
   const lookupGuids = buildGuidLookupList(guids)
   const data = await postJson(config, '/resolve', {
@@ -1215,7 +1283,7 @@ function extractLookupTerms(text, config = {}) {
   const addGuid = (value) => {
     const values = hasGuidWhitespace(value) ? extractNoSpaceGuidTokens(value) : [value]
     for (const item of values) {
-      for (const candidate of expandLookupGuidCandidates(item, config)) addUnique(guids, candidate)
+      for (const candidate of expandLookupGuidCandidates(item, config)) addUniqueExact(guids, candidate)
     }
   }
   const addShader = (value) => addUnique(shaders, cleanupCandidate(value))
@@ -1286,7 +1354,7 @@ function expandLookupGuidCandidates(value, config) {
   const candidates = []
   const add = (candidate) => {
     const text = cleanupCandidate(candidate)
-    if (text && !hasGuidWhitespace(text) && !candidates.some((item) => normalizeLookupKey(item) === normalizeLookupKey(text))) {
+    if (text && !hasGuidWhitespace(text) && !candidates.includes(text)) {
       candidates.push(text)
     }
   }
@@ -1296,6 +1364,10 @@ function expandLookupGuidCandidates(value, config) {
   if (!hasGuidWhitespace(cleaned)) {
     add(cleaned)
     for (const candidate of expandOcrGuidCandidates(cleaned)) add(candidate)
+    for (const candidate of [...candidates]) {
+      const lower = buildLowercaseGuidFallback(candidate)
+      if (lower) add(lower)
+    }
   }
 
   return candidates
@@ -1398,6 +1470,12 @@ function buildKnownOcrRepairs(value) {
     || source.match(/[\(\[]\s*([A-Za-z0-9_.-]{2,})\s*[\]\)]\s*([A-Za-z0-9_.-]{2,})\s*[\)\/\\\s]*$/)
   if (bracketMatch) add(`[${bracketMatch[1]}]${bracketMatch[2]}`)
 
+  const authorGuidMatch = cleanupCandidate(source).match(/^\[([^\]\r\n]{1,12})\]([A-Za-z0-9_.-]{2,120})$/)
+  if (authorGuidMatch) {
+    const repairedAuthor = repairKnownOcrAuthorPrefix(authorGuidMatch[1])
+    if (repairedAuthor) add(`[${repairedAuthor}]${authorGuidMatch[2]}`)
+  }
+
   let text = source
     .replace(/[\(\[]\s*([A-Za-z0-9_.-]{2,})\s*[|Il1]\s*([A-Za-z0-9_.-]{2,})\s*[\)\/\\]*$/g, '[$1]$2')
     .replace(/[\(\[]\s*([A-Za-z0-9_.-]{2,})\s*[\]\)]\s*([A-Za-z0-9_.-]{2,})\s*[\)\/\\]*$/g, '[$1]$2')
@@ -1424,6 +1502,13 @@ function buildKnownOcrRepairs(value) {
   if (hairMatch) add(`${hairMatch[1]}_${hairMatch[2]}_1`)
   if (/^Sae_hair/i.test(text) && !/^Sae_hair_\d+_\d+$/i.test(text)) add('Sae_hair_1_1')
   return candidates
+}
+
+function repairKnownOcrAuthorPrefix(value) {
+  const text = String(value || '').trim()
+  if (!text) return ''
+  if (/^(?:纸|紙)[鸢鳶驾駕莺鶯鹭鷺鸳鴛茑蔦鸟鳥]$/u.test(text)) return '纸鸢'
+  return ''
 }
 
 function extractBareOcrNameCandidates(line) {
@@ -1469,6 +1554,13 @@ function addUnique(list, value) {
   if (!list.some((item) => normalizeLookupKey(item) === key)) list.push(text)
 }
 
+function addUniqueExact(list, value) {
+  const text = cleanupCandidate(value)
+  if (!text) return
+  if (hasGuidWhitespace(text)) return
+  if (!list.includes(text)) list.push(text)
+}
+
 function hasGuidWhitespace(value) {
   return /\s/.test(String(value || ''))
 }
@@ -1479,16 +1571,17 @@ function pickResolveEntry(data, kind, query) {
     : Array.isArray(data.entries)
       ? data.entries
       : []
+  const exact = String(query || '').trim()
   const normalized = normalizeLookupKey(query)
-  const matches = results.filter((item) => {
+  const valueOf = (item) => {
     if (!item || typeof item !== 'object') return false
     if (kind === 'shader') {
-      const shader = item.shader_name || item.shader || item.expected_shader
-      return normalizeLookupKey(shader) === normalized
+      return item.shader_name || item.shader || item.expected_shader
     }
-    const guid = item.guid || item.expected_guid || item.primary_guid
-    return normalizeLookupKey(guid) === normalized
-  })
+    return item.guid || item.expected_guid || item.primary_guid
+  }
+  const exactMatches = results.filter((item) => String(valueOf(item) || '').trim() === exact)
+  const matches = exactMatches.length ? exactMatches : results.filter((item) => normalizeLookupKey(valueOf(item)) === normalized)
   const entry = sortResolveMatches(matches)[0]
   if (entry) return entry
   return kind === 'shader'
@@ -1518,6 +1611,18 @@ function buildGuidLookupList(guids) {
     addExact(guid)
   }
   return list
+}
+
+function describeCloudEndpoint(config) {
+  const raw = normalizeArg(config.cloudBaseUrl)
+  if (!raw) return '未配置'
+  try {
+    const url = new URL(raw)
+    const pathname = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '')
+    return `${url.protocol}//${url.host}${pathname}`
+  } catch (_) {
+    return raw.replace(/\/+$/, '')
+  }
 }
 
 function getResolveStatus(entry) {
