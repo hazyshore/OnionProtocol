@@ -49,6 +49,7 @@ Thumbs.db
 *.7z
 *.tar
 *.tar.gz
+*.tgz
 
 # Logs
 *.log
@@ -91,3 +92,22 @@ tools/cloudflare_r2_mod_mirror_worker/upload_gui_uploaded_records.json
 
 非角色卡需要.json
 tools/cloudflare_r2_mod_mirror_worker/upload_gui_config.json
+
+# Bot / Koishi / OCR local runtime
+.venv-*/
+tmp_paddle_inputs/
+bot/koishi/node_modules/
+bot/koishi/.yarn/
+bot/koishi/data/
+bot/koishi/logs/
+bot/koishi/tessdata/
+bot/koishi/koishi.local.yml
+bot/koishi/*.traineddata
+bot/koishi/koishi-plugin-onion-protocol/*.tgz
+bot/ocr-service/*.tar
+bot/ocr-service/*.tar.gz
+bot/ocr-service/*.tgz
+bot/ocr-service/payload.txt
+bot/ocr-service/test.png
+bot/ocr-service/uvicorn_fix/
+bot/openclaw/
