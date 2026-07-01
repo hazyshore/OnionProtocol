@@ -1,0 +1,52 @@
+{
+  "name": "onion-protocol-koishi-workspace",
+  "private": true,
+  "packageManager": "yarn@4.9.2",
+  "workspaces": [
+    "koishi-plugin-onion-protocol"
+  ],
+  "scripts": {
+    "check": "node --check koishi-plugin-onion-protocol/lib/index.js",
+    "dev": "node dev-run.js",
+    "gui": "koishi start koishi.local.yml",
+    "test": "node scripts/smoke-test.js",
+    "pack:plugin": "cd koishi-plugin-onion-protocol && npm pack"
+  },
+  "devDependencies": {
+    "@koishijs/core": "^4.18.11",
+    "@koishijs/loader": "^4.6.11",
+    "@koishijs/plugin-actions": "^0.0.2",
+    "@koishijs/plugin-admin": "^2.0.0",
+    "@koishijs/plugin-analytics": "^2.0.6",
+    "@koishijs/plugin-assets-local": "^2.0.10",
+    "@koishijs/plugin-auth": "^4.1.7",
+    "@koishijs/plugin-bind": "^1.5.1",
+    "@koishijs/plugin-commands": "^3.5.5",
+    "@koishijs/plugin-config": "^2.8.6",
+    "@koishijs/plugin-console": "^5.30.11",
+    "@koishijs/plugin-database-sqlite": "^4.7.0",
+    "@koishijs/plugin-dataview": "^2.3.1",
+    "@koishijs/plugin-explorer": "^1.5.5",
+    "@koishijs/plugin-help": "^2.4.6",
+    "@koishijs/plugin-insight": "^3.5.2",
+    "@koishijs/plugin-inspect": "^1.1.7",
+    "@koishijs/plugin-locales": "^2.5.3",
+    "@koishijs/plugin-logger": "^2.6.9",
+    "@koishijs/plugin-market": "^2.11.11",
+    "@koishijs/plugin-notifier": "^1.2.1",
+    "@koishijs/plugin-oobe": "^0.0.2",
+    "@koishijs/plugin-rate-limit": "^1.3.3",
+    "@koishijs/plugin-sandbox": "^3.4.2",
+    "@koishijs/plugin-status": "^7.4.10",
+    "koishi": "^4.18.11",
+    "koishi-plugin-theme-vanilla": "^1.1.0"
+  },
+  "dependencies": {
+    "@koishijs/plugin-http": "^0.6.3",
+    "@koishijs/plugin-proxy-agent": "^0.3.3",
+    "koishi": "4.18.11",
+    "koishi-plugin-deer-pipe": "4.0.1",
+    "koishi-plugin-monetary": "0.1.3",
+    "koishi-plugin-puppeteer": "3.9.0"
+  }
+}

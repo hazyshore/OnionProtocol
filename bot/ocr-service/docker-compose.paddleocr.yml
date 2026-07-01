@@ -1,0 +1,19 @@
+services:
+  onion-ocr:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: onion-ocr
+    restart: unless-stopped
+    ports:
+      - "8866:8866"
+    environment:
+      TZ: Asia/Shanghai
+      OCR_VERSION: "PP-OCRv4"
+      OCR_LANG: "ch"
+      PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
+      FLAGS_use_mkldnn: "0"
+      FLAGS_enable_pir_api: "0"
+    volumes:
+      - ./model-cache:/root/.paddlex
+      - ./tmp:/tmp/onion-ocr

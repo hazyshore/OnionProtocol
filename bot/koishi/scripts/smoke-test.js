@@ -1,0 +1,412 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
+const Module = require('node:module')
+
+const originalLoad = Module._load
+const capturedWorkerArgs = []
+
+Module._load = function patchedLoad(request, parent, isMain) {
+  if (request === 'tesseract.js') {
+    return {
+      createWorker: async (...args) => {
+        capturedWorkerArgs.push(args)
+        return {
+          recognize: async () => ({
+            data: { text: 'Missing zipmod: 42_hair\nMissing shader: xukmi/EyeWPlusTess' },
+          }),
+          terminate: async () => {},
+        }
+      },
+    }
+  }
+  return originalLoad.call(this, request, parent, isMain)
+}
+
+const plugin = require('../koishi-plugin-onion-protocol/lib/index.js')
+
+function createMockContext(extra = {}) {
+  const commands = new Map()
+  const middlewares = []
+
+  function makeCommand(name, config = {}) {
+    const record = {
+      name,
+      description: '',
+      authorityValue: config && config.authority != null ? config.authority : null,
+      usageText: '',
+      actionHandler: null,
+    }
+    commands.set(name, record)
+    return {
+      authority(value) {
+        record.authorityValue = value
+        return this
+      },
+      usage(value) {
+        record.usageText = value
+        return this
+      },
+      action(handler) {
+        record.actionHandler = handler
+        return this
+      },
+    }
+  }
+
+  return {
+    ...extra,
+    commands,
+    middlewares,
+    middleware(handler) {
+      middlewares.push(handler)
+      return () => {
+        const index = middlewares.indexOf(handler)
+        if (index >= 0) middlewares.splice(index, 1)
+      }
+    },
+    command(name, ...args) {
+      const description = typeof args[0] === 'string' ? args[0] : ''
+      const config = typeof args[0] === 'string' ? args[1] : args[0]
+      const command = makeCommand(name, config)
+      commands.get(name).description = description
+      return command
+    },
+  }
+}
+
+function baseConfig(overrides = {}) {
+  return {
+    publicAuthority: 0,
+    adminAuthority: 3,
+    cloudBaseUrl: '',
+    memberKey: '',
+    deviceHash: '',
+    requestTimeoutMs: 10000,
+    enableMonetary: false,
+    queryCost: 0,
+    downloadCost: 0,
+    monetaryCurrency: 'default',
+    enableImageOcr: true,
+    ocrEngine: 'rapidocr',
+    ocrServiceUrl: 'https://ocr.example.invalid/ocr',
+    ocrUploadField: 'image_file',
+    ocrLanguage: 'eng+chi_sim+jpn+kor',
+    ocrLangPath: 'tessdata',
+    ocrCachePath: 'data/tesseract',
+    ocrGzip: true,
+    ocrTimeoutMs: 180000,
+    ocrMaxImageBytes: 8 * 1024 * 1024,
+    ocrPreprocess: true,
+    recentImageTtlMs: 10 * 60 * 1000,
+    pendingDownloadTtlMs: 10 * 60 * 1000,
+    sendFileMode: 'koishi-file',
+    allowGroupFileSend: false,
+    ...overrides,
+  }
+}
+
+function createSession(overrides = {}) {
+  return {
+    platform: 'qq',
+    userId: 'test-user',
+    channelId: 'test-channel',
+    user: { id: 10001, authority: 0 },
+    ...overrides,
+  }
+}
+
+async function main() {
+  const originalFetch = global.fetch
+
+  try {
+    const ctx = createMockContext()
+    plugin.apply(ctx, baseConfig())
+
+    assert(ctx.commands.has('op [input:text]'), 'op router command should be registered')
+    assert(ctx.commands.has('op.ping'), 'op.ping command should be registered')
+    assert(ctx.commands.has('op.help'), 'op.help command should be registered')
+    assert(ctx.commands.has('op.guid <guid:text>'), 'op.guid command should be registered')
+    assert(ctx.commands.has('op.shader <name:text>'), 'op.shader command should be registered')
+    assert(ctx.commands.has('op.ocr [text:text]'), 'op.ocr command should be registered')
+    assert(ctx.commands.has('op.filetest'), 'op.filetest command should be registered')
+    assert(ctx.commands.has('op.send <id:text>'), 'op.send command should be registered')
+
+    const argv = { session: createSession() }
+    const op = ctx.commands.get('op [input:text]').actionHandler
+    assert.equal(await op(argv, 'ping'), 'OnionProtocol 机器人在线')
+    assert.match(await op(argv, 'help'), /OnionProtocol 可用命令：/)
+    assert.match(await op(argv, 'guid com.example.mod'), /云端查询暂未接入/)
+    assert.match(await op(argv, 'shader xukmi\/EyeWPlusTess'), /Shader 云端查询暂未接入/)
+    assert.match(await op(argv, 'ocr'), /用法：op ocr/)
+    assert.match(await op(argv, 'send 1'), /权限不足/)
+
+    const filetest = ctx.commands.get('op.filetest').actionHandler
+    assert.match(await filetest({ session: argv.session }), /文件发送当前未开启/)
+
+    let capturedRequest
+    global.fetch = async (url, options) => {
+      capturedRequest = { url, options }
+      const body = JSON.parse(options.body)
+      const results = []
+      for (const req of body.requirements || []) {
+        if (req.guid === 'missing_guid') {
+          results.push({ kind: 'guid', guid: req.guid, status: 'not_found' })
+        } else {
+          results.push({
+            kind: 'guid',
+            guid: req.guid,
+            status: 'available',
+            count: 1,
+            name: 'Test Mod',
+            version: '1.0',
+            author: 'Tester',
+            size: 2048,
+          })
+        }
+      }
+      for (const shader of body.shaders || []) {
+        results.push({
+          kind: 'shader',
+          shader_name: shader,
+          status: 'available',
+          name: 'Test Shader Pack',
+          author: 'Shader Author',
+          size: 4096,
+        })
+      }
+      return {
+        ok: true,
+        text: async () => JSON.stringify({ api_version: 2, results }),
+      }
+    }
+
+    const cloudCtx = createMockContext()
+    plugin.apply(cloudCtx, baseConfig({
+      cloudBaseUrl: 'https://example.invalid/api',
+      memberKey: 'member-test-key',
+    }))
+    const cloudOp = cloudCtx.commands.get('op [input:text]').actionHandler
+
+    const reply = await cloudOp(argv, 'guid com.example.mod')
+    assert.match(reply, /云端有：com\.example\.mod/)
+    assert.match(reply, /名称：Test Mod/)
+    assert.match(reply, /可发送：是/)
+    assert.equal(capturedRequest.url, 'https://example.invalid/api/resolve')
+    assert.deepEqual(JSON.parse(capturedRequest.options.body), {
+      api_version: 2,
+      requirements: [{ guid: 'com.example.mod' }],
+      shaders: [],
+      session: {
+        userId: 'test-user',
+        channelId: 'test-channel',
+        platform: 'qq',
+      },
+    })
+    assert.equal(capturedRequest.options.headers.authorization, 'Bearer member-test-key')
+    assert.equal(capturedRequest.options.headers['x-onion-member-key'], 'member-test-key')
+    assert.equal(capturedRequest.options.headers['x-api-key'], 'member-test-key')
+    assert.match(capturedRequest.options.headers['x-onion-device'], /^[a-f0-9]{64}$/)
+
+    assert.equal(await cloudOp(argv, 'guid missing_guid'), '云端未收录：missing_guid')
+
+    const inlineImageCommandReply = await cloudOp(argv, 'ocr<img>')
+    assert.doesNotMatch(inlineImageCommandReply, /未知 OnionProtocol 命令/)
+    assert.match(inlineImageCommandReply, /没有从文本中识别到可查询的 GUID 或 Shader。/)
+
+    const ocrReply = await cloudOp(argv, 'ocr Missing zipmod: 42_hair\nMissing shader: xukmi/EyeWPlusTess')
+    assert.match(ocrReply, /识别到 GUID：1/)
+    assert.match(ocrReply, /识别到 Shader：1/)
+    assert.match(ocrReply, /GUID: 42_hair \| 云端已收录/)
+    assert.match(ocrReply, /Shader: xukmi\/EyeWPlusTess \| 云端已收录/)
+    assert.match(ocrReply, /可下载序号：1、2/)
+    assert.match(ocrReply, /请回复本消息：下载 <序号>/)
+
+    const downloadReply = await cloudCtx.middlewares[0]({
+      ...createSession(),
+      content: '下载1',
+      quote: { content: ocrReply },
+    }, async () => 'NEXT')
+    assert.match(downloadReply, /已确认下载项：GUID 42_hair/)
+    assert.match(downloadReply, /群文件发送当前未开启/)
+
+    const otherUserDownloadReply = await cloudCtx.middlewares[0]({
+      ...createSession({ userId: 'other-user', user: { id: 10002, authority: 0 } }),
+      content: '下载1',
+      quote: { content: ocrReply },
+    }, async () => 'NEXT')
+    assert.match(otherUserDownloadReply, /已过期，或不是由你发起的识别/)
+
+    const unicodeReply = await cloudOp(argv, 'ocr - 纸鸢：[纸鸢]AliceSwimwear\n缺失项：[作者]テスト衣装01')
+    assert.match(unicodeReply, /GUID: \[纸鸢\]AliceSwimwear \| 云端已收录/)
+    assert.doesNotMatch(unicodeReply, /GUID: 纸鸢：/)
+    assert.match(unicodeReply, /GUID: \[作者\]テスト衣装01 \| 云端已收录/)
+
+    const koreanReply = await cloudOp(argv, 'ocr 缺失项：[작가]수영복01')
+    assert.match(koreanReply, /GUID: \[작가\]수영복01 \| 云端已收录/)
+
+    const noisyReply = await cloudOp(argv, 'ocr JTXMisSing Zipmodl|Someyitemsy are) missing MNewBie)] Saelhairk11')
+    assert.match(noisyReply, /GUID: Sae_hair_1_1 \| 云端已收录/)
+
+    global.fetch = async (url, options) => {
+      if (url === 'https://example.invalid/missing.png') {
+        return {
+          ok: true,
+          headers: new Map([
+            ['content-type', 'image/png'],
+            ['content-length', '4'],
+          ]),
+          arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+        }
+      }
+      if (url === 'https://ocr.example.invalid/ocr') {
+        assert.equal(options.method, 'POST')
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            text: 'Missing zipmod: 42_hair\nMissing shader: xukmi/EyeWPlusTess',
+            items: [
+              { text: 'Missing zipmod: 42_hair', score: 0.95 },
+              { text: 'Missing shader: xukmi/EyeWPlusTess', score: 0.9 },
+            ],
+          }),
+        }
+      }
+      capturedRequest = { url, options }
+      return {
+        ok: true,
+        text: async () => JSON.stringify({
+          api_version: 2,
+          results: [
+            { kind: 'guid', guid: '42_hair', status: 'available', name: '42_hair' },
+            { kind: 'shader', shader_name: 'xukmi/EyeWPlusTess', status: 'available', name: 'Shader Pack' },
+          ],
+        }),
+      }
+    }
+
+    const imageOcrReply = await cloudOp(argv, 'ocr https://example.invalid/missing.png')
+    assert.match(imageOcrReply, /识别到 GUID：1/)
+    assert.match(imageOcrReply, /GUID: 42_hair \| 云端已收录/)
+
+    await cloudCtx.middlewares[0]({
+      ...createSession(),
+      content: '<img src="https://example.invalid/missing.png"/>',
+    }, async () => {})
+    const cachedImageReply = await cloudOp(argv, 'ocr')
+    assert.match(cachedImageReply, /GUID: 42_hair \| 云端已收录/)
+
+    const fallbackCtx = createMockContext()
+    plugin.apply(fallbackCtx, baseConfig({
+      cloudBaseUrl: 'https://example.invalid/api',
+      memberKey: 'member-test-key',
+      ocrEngine: 'auto',
+    }))
+    global.fetch = async (url, options) => {
+      if (url === 'https://example.invalid/missing.png') {
+        return {
+          ok: true,
+          headers: new Map([
+            ['content-type', 'image/png'],
+            ['content-length', '4'],
+          ]),
+          arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+        }
+      }
+      if (url === 'https://ocr.example.invalid/ocr') return { ok: false, text: async () => 'offline' }
+      capturedRequest = { url, options }
+      return {
+        ok: true,
+        text: async () => JSON.stringify({
+          api_version: 2,
+          results: [
+            { kind: 'guid', guid: '42_hair', status: 'available', name: '42_hair' },
+            { kind: 'shader', shader_name: 'xukmi/EyeWPlusTess', status: 'available', name: 'Shader Pack' },
+          ],
+        }),
+      }
+    }
+    const fallbackOp = fallbackCtx.commands.get('op [input:text]').actionHandler
+    const fallbackOcrReply = await fallbackOp(argv, 'ocr https://example.invalid/missing.png')
+    assert.match(fallbackOcrReply, /GUID: 42_hair \| 云端已收录/)
+    assert.equal(capturedWorkerArgs[0][0], 'eng+chi_sim+jpn+kor')
+    assert.equal(capturedWorkerArgs[0][2].langPath.endsWith('/tessdata'), true)
+    assert.equal(capturedWorkerArgs[0][2].cachePath.endsWith('/data/tesseract'), true)
+    assert.equal(capturedWorkerArgs[0][2].gzip, true)
+
+    const downloadBuffer = Buffer.from('fake zipmod payload')
+    const downloadSha256 = crypto.createHash('sha256').update(downloadBuffer).digest('hex')
+    const sendCtx = createMockContext()
+    plugin.apply(sendCtx, baseConfig({
+      cloudBaseUrl: 'https://example.invalid/api',
+      memberKey: 'member-test-key',
+      allowGroupFileSend: true,
+    }))
+    global.fetch = async (url, options) => {
+      if (url === 'https://example.invalid/api/resolve') {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            api_version: 2,
+            results: [{
+              kind: 'guid',
+              guid: '42_hair',
+              status: 'available',
+              name: '42_hair.zipmod',
+              sha256: downloadSha256,
+              ticket: 'ticket-42',
+            }],
+          }),
+        }
+      }
+      if (url === 'https://example.invalid/api/download') {
+        assert.equal(JSON.parse(options.body).ticket, 'ticket-42')
+        return {
+          ok: true,
+          text: async () => JSON.stringify({ download_url: 'https://cdn.example.invalid/42_hair.zipmod' }),
+        }
+      }
+      if (url === 'https://cdn.example.invalid/42_hair.zipmod') {
+        return {
+          ok: true,
+          arrayBuffer: async () => downloadBuffer.buffer.slice(downloadBuffer.byteOffset, downloadBuffer.byteOffset + downloadBuffer.byteLength),
+        }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    }
+    const sentFiles = []
+    const sendSession = createSession({
+      content: '下载1',
+      send: async (fragment) => {
+        sentFiles.push(String(fragment))
+        return ['message-id']
+      },
+    })
+    const sendOp = sendCtx.commands.get('op [input:text]').actionHandler
+    const sendOcrReply = await sendOp({ session: sendSession }, 'ocr Missing zipmod: 42_hair')
+    assert.match(sendOcrReply, /可下载序号：1/)
+    const sendDownloadReply = await sendCtx.middlewares[0]({
+      ...sendSession,
+      quote: { content: sendOcrReply },
+    }, async () => 'NEXT')
+    assert.match(sendDownloadReply, /已发送：42_hair\.zipmod/)
+    assert.equal(sentFiles.length, 1)
+    assert.match(sentFiles[0], /file/)
+
+    const filetestReply = await sendCtx.commands.get('op.filetest').actionHandler({ session: sendSession })
+    assert.equal(filetestReply, '测试文件已发送。')
+    assert.equal(sentFiles.length, 2)
+    assert.match(sentFiles[1], /file/)
+  } finally {
+    global.fetch = originalFetch
+    Module._load = originalLoad
+  }
+
+  console.log('Koishi OnionProtocol plugin smoke test passed.')
+}
+
+main().catch((error) => {
+  console.error(error)
+  process.exit(1)
+})

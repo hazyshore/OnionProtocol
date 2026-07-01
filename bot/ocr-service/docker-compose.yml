@@ -1,0 +1,9 @@
+services:
+  onion-ocr:
+    image: onion-rapidocr:fixed
+    container_name: onion-ocr
+    restart: unless-stopped
+    ports:
+      - "8866:9004"
+    environment:
+      TZ: Asia/Shanghai

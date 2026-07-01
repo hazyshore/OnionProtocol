@@ -1,0 +1,13 @@
+services:
+  onion-ocr:
+    build:
+      context: .
+      dockerfile: Dockerfile.rapidocr
+    container_name: onion-ocr
+    restart: unless-stopped
+    ports:
+      - "8866:8866"
+    environment:
+      OCR_ENGINE: "rapidocr"
+    volumes:
+      - ./tmp:/tmp/onion-ocr

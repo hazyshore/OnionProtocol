@@ -1,0 +1,1604 @@
+'use strict'
+
+const { createHash } = require('node:crypto')
+const fs = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const { Schema, h } = require('koishi')
+
+exports.name = 'onion-protocol'
+
+const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
+const DEFAULT_OCR_TIMEOUT_MS = 180000
+const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
+
+exports.Config = Schema.intersect([
+  Schema.object({
+    publicAuthority: Schema.number()
+      .default(0)
+      .description('普通用户可使用命令所需的最低权限。官方 QQ 适配器用户未自动入库时建议填 0。'),
+    adminAuthority: Schema.number()
+      .default(3)
+      .description('管理员命令所需权限，例如后续发送文件、维护缓存等操作。'),
+  }).description('基础设置'),
+
+  Schema.object({
+    cloudBaseUrl: Schema.string()
+      .role('link')
+      .description('OnionProtocol 云端 API 地址。未填写时只会返回占位提示，不会查询云端。'),
+    memberKey: Schema.string()
+      .role('secret')
+      .description('用于云端查询的会员 Key。请只填在 Koishi 配置里，不要写进源码或截图公开。'),
+    deviceHash: Schema.string()
+      .description('可选的 64 位设备标识。留空时会根据当前 Koishi 工作区自动生成。'),
+    requestTimeoutMs: Schema.number()
+      .default(10000)
+      .description('访问 OnionProtocol 云端 API 的超时时间，单位为毫秒。'),
+  }).description('云端查询设置'),
+
+  Schema.object({
+    enableMonetary: Schema.boolean()
+      .default(false)
+      .description('开启后，查询和下载会调用 monetary 插件扣除点数。需要先安装并启用 monetary。'),
+    queryCost: Schema.number()
+      .default(0)
+      .description('每次云端查询消耗的点数。包括 `op guid`、`op shader`、`op ocr`。填 0 表示不扣费。'),
+    downloadCost: Schema.number()
+      .default(0)
+      .description('用户回复识别结果下载单个 Mod 时消耗的点数。填 0 表示不扣费。'),
+    monetaryCurrency: Schema.string()
+      .default('default')
+      .description('monetary 使用的货币名称。默认值为 `default`。'),
+  }).description('货币设置'),
+
+  Schema.object({
+    enableImageOcr: Schema.boolean()
+      .default(true)
+      .description('开启后，`op ocr` 可以识别图片附件、图片 URL，或复用最近发送的图片。'),
+    ocrEngine: Schema.union([
+      Schema.const('rapidocr').description('优先使用外部 RapidOCR 服务。推荐用于游戏截图。'),
+      Schema.const('tesseract').description('只使用内置 Tesseract OCR。部署简单，但游戏截图准确率较低。'),
+      Schema.const('auto').description('先尝试外部 OCR 服务，失败后自动回退到 Tesseract。'),
+    ])
+      .default('rapidocr')
+      .description('图片 OCR 引擎。当前推荐使用 RapidOCR。'),
+    ocrServiceUrl: Schema.string()
+      .role('link')
+      .default(DEFAULT_RAPID_OCR_URL)
+      .description('外部 OCR 服务地址。例如飞牛 RapidOCR：`http://飞牛IP:8866/ocr`。'),
+    ocrUploadField: Schema.string()
+      .default('image_file')
+      .description('上传图片时使用的 multipart 字段名。当前 RapidOCR 服务使用 `image_file`。'),
+    ocrLanguage: Schema.string()
+      .default(DEFAULT_OCR_LANGUAGE)
+      .description('Tesseract 识别语言。GUID 可能包含中文、日文、韩文、英文和数字。'),
+    ocrLangPath: Schema.string()
+      .description('Tesseract 语言文件路径。留空时使用 Tesseract.js 默认下载或缓存。'),
+    ocrCachePath: Schema.string()
+      .default('data/tesseract')
+      .description('Tesseract 语言文件缓存目录。相对路径会基于 Koishi 工作目录解析。'),
+    ocrGzip: Schema.boolean()
+      .default(true)
+      .description('语言文件是否为 gzip 压缩格式。使用 CDN 或本地 `.traineddata.gz` 时保持开启。'),
+    ocrTimeoutMs: Schema.number()
+      .default(DEFAULT_OCR_TIMEOUT_MS)
+      .description('单张图片 OCR 的最长等待时间，单位为毫秒。'),
+    ocrMaxImageBytes: Schema.number()
+      .default(8 * 1024 * 1024)
+      .description('允许下载或识别的最大图片大小，单位为字节。'),
+    ocrPreprocess: Schema.boolean()
+      .default(true)
+      .description('开启后会对图片进行放大、增强、二值化等预处理，提高截图识别率。'),
+    recentImageTtlMs: Schema.number()
+      .default(10 * 60 * 1000)
+      .description('用户发送图片后，`op ocr` 可复用这张图片的有效时间，单位为毫秒。'),
+    pendingDownloadTtlMs: Schema.number()
+      .default(10 * 60 * 1000)
+      .description('OCR 结果可通过回复“下载 序号”继续操作的有效时间，单位为毫秒。'),
+  }).description('图片 OCR 设置'),
+
+  Schema.object({
+    sendFileMode: Schema.union([
+      Schema.const('koishi-file').description('使用 Koishi 通用文件消息 `h.file()`。优先用于本地测试。'),
+      Schema.const('url-only').description('不上传文件，只回复云端下载链接。'),
+    ])
+      .default('koishi-file')
+      .description('文件发送方式。QQ 官方适配器能否支持 `h.file()` 需要实测。'),
+    allowGroupFileSend: Schema.boolean()
+      .default(false)
+      .description('是否允许机器人向群内发送文件。QQ 官方适配器文件能力确认前建议保持关闭。'),
+  }).description('文件发送设置'),
+])
+
+exports.apply = function apply(ctx, config) {
+  const recentImages = new Map()
+  const pendingDownloads = new Map()
+
+  if (typeof ctx.middleware === 'function') {
+    ctx.middleware(async (session, next) => {
+      const urls = extractImageUrls(session, '')
+      if (urls.length) {
+        rememberRecentImage(recentImages, session, urls[0])
+      }
+      const downloadReply = await handleDownloadReply(ctx, config, session, pendingDownloads)
+      if (downloadReply) return downloadReply
+      return next()
+    })
+  }
+
+  ctx.command('op [input:text]', 'OnionProtocol bot commands', {
+    authority: config.publicAuthority,
+  })
+    .usage('使用 "op ping"、"op help"、"op guid <guid>"、"op shader <name>" 或 "op ocr <文字>"。')
+    .action(async (argv, input) => routeOpCommand(ctx, config, argv, input, recentImages, pendingDownloads))
+
+  ctx.command('op.ping', '检查 OnionProtocol 机器人状态', {
+    authority: config.publicAuthority,
+  })
+    .action(() => 'OnionProtocol 机器人在线')
+
+  ctx.command('op.help', '显示 OnionProtocol 命令帮助', {
+    authority: config.publicAuthority,
+  })
+    .action(() => [
+      'OnionProtocol 可用命令：',
+      'op ping - 检查机器人是否在线',
+      'op help - 查看帮助',
+      'op guid <guid> - 查询云端 Mod GUID',
+      'op shader <名称> - 查询云端 MaterialEditor Shader',
+      'op ocr [文字/图片URL] - 识别缺失 Mod 文本或图片并查询云端',
+      'op filetest - 发送一个测试文件（仅管理员，用于验证适配器文件能力）',
+      'op send <编号> - 发送已确认结果（仅管理员，待验证后开启）',
+    ].join('\n'))
+
+  ctx.command('op.filetest', '发送 OnionProtocol 测试文件', {
+    authority: config.adminAuthority,
+  })
+    .action(async ({ session }) => handleFileTest(config, session))
+
+  ctx.command('op.guid <guid:text>', '查询 OnionProtocol 云端 Mod GUID', {
+    authority: config.publicAuthority,
+  })
+    .action(async ({ session }, guid) => {
+      const normalized = normalizeArg(guid)
+      if (!normalized) return '用法：op guid <guid>'
+
+      if (!config.cloudBaseUrl) {
+        return [
+          `GUID: ${normalized}`,
+          '云端查询暂未接入。',
+          '下一步：OnionProtocol 查询 API 准备好后配置 cloudBaseUrl。',
+        ].join('\n')
+      }
+
+      const chargeReply = await chargeQuery(ctx, config, session)
+      if (chargeReply) return chargeReply
+
+      const result = await resolveGuid(config, normalized, {
+        userId: session && session.userId,
+        channelId: session && session.channelId,
+        platform: session && session.platform,
+      })
+      return formatLookupReply('GUID', normalized, result)
+    })
+
+  ctx.command('op.shader <name:text>', '查询 OnionProtocol 云端 MaterialEditor Shader', {
+    authority: config.publicAuthority,
+  })
+    .action(async ({ session }, name) => {
+      const normalized = normalizeArg(name)
+      if (!normalized) return '用法：op shader <shader名称>'
+
+      if (!config.cloudBaseUrl) {
+        return [
+          `Shader: ${normalized}`,
+          'Shader 云端查询暂未接入。',
+          '下一步：OnionProtocol 查询 API 准备好后配置 cloudBaseUrl。',
+        ].join('\n')
+      }
+
+      const chargeReply = await chargeQuery(ctx, config, session)
+      if (chargeReply) return chargeReply
+
+      const result = await resolveShader(config, normalized, {
+        userId: session && session.userId,
+        channelId: session && session.channelId,
+        platform: session && session.platform,
+      })
+      return formatLookupReply('Shader', normalized, result)
+    })
+
+  ctx.command('op.ocr [text:text]', '识别缺失 Mod 文本', {
+    authority: config.publicAuthority,
+  })
+    .action(async (argv, text) => handleOcr(ctx, config, argv, text, recentImages, pendingDownloads))
+
+  ctx.command('op.send <id:text>', '发送已确认的 OnionProtocol 结果', {
+    authority: config.adminAuthority,
+  })
+    .action((_, id) => {
+      const normalized = normalizeArg(id)
+      if (!normalized) return '用法：op send <编号>'
+      if (!config.allowGroupFileSend) {
+        return [
+          '文件发送当前未开启。',
+          '请先验证 QQ 官方适配器的文件发送能力，再启用 allowGroupFileSend。',
+        ].join('\n')
+      }
+      return `已收到发送请求：${normalized}。但文件发送功能尚未实现。`
+    })
+}
+
+function normalizeArg(value) {
+  return String(value || '').trim()
+}
+
+async function routeOpCommand(ctx, config, argv, input, recentImages, pendingDownloads) {
+  const text = normalizeArg(input)
+  if (!text || text === 'help' || text === '-h' || text === '--help') {
+    return [
+      'OnionProtocol 可用命令：',
+      'op ping - 检查机器人是否在线',
+      'op help - 查看帮助',
+      'op guid <guid> - 查询云端 Mod GUID',
+      'op shader <名称> - 查询云端 MaterialEditor Shader',
+      'op ocr [文字/图片URL] - 识别缺失 Mod 文本或图片并查询云端',
+      'op filetest - 发送一个测试文件（仅管理员，用于验证适配器文件能力）',
+      'op send <编号> - 发送已确认结果（仅管理员，待验证后开启）',
+    ].join('\n')
+  }
+
+  if (/^ocr(?:\s|$|<)/i.test(text)) {
+    const arg = text.replace(/^ocr/i, '').trim()
+    return handleOcr(ctx, config, argv, arg, recentImages, pendingDownloads)
+  }
+
+  const [name, ...rest] = text.split(/\s+/)
+  const arg = rest.join(' ').trim()
+
+  if (name === 'ping') return 'OnionProtocol 机器人在线'
+  if (name === 'guid') return handleGuid(ctx, config, argv, arg)
+  if (name === 'shader') return handleShader(ctx, config, argv, arg)
+  if (name === 'ocr') return handleOcr(ctx, config, argv, arg, recentImages, pendingDownloads)
+  if (name === 'filetest') {
+    if ((argv.session && argv.session.user && argv.session.user.authority || 0) < config.adminAuthority) {
+      return '权限不足。'
+    }
+    return handleFileTest(config, argv.session)
+  }
+  if (name === 'send') {
+    if ((argv.session && argv.session.user && argv.session.user.authority || 0) < config.adminAuthority) {
+      return '权限不足。'
+    }
+    if (!arg) return '用法：op send <编号>'
+    if (!config.allowGroupFileSend) {
+      return [
+        '文件发送当前未开启。',
+        '请先验证 QQ 官方适配器的文件发送能力，再启用 allowGroupFileSend。',
+      ].join('\n')
+    }
+    return `已收到发送请求：${arg}。但文件发送功能尚未实现。`
+  }
+
+  return `未知 OnionProtocol 命令：${name}\n发送 "op help" 查看可用命令。`
+}
+
+async function handleOcr(ctx, config, argv, text, recentImages, pendingDownloads) {
+  const input = normalizeArg(text)
+  const session = argv.session
+  let imageUrls = extractImageUrls(session, input)
+  if (!imageUrls.length && recentImages) {
+    const remembered = getRecentImage(recentImages, session, config)
+    if (remembered) imageUrls = [remembered]
+  }
+  let ocrText = input
+
+  if (imageUrls.length) {
+    if (!config.enableImageOcr) return '图片 OCR 当前未开启。'
+    const imageText = await recognizeImageUrl(config, imageUrls[0])
+    if (!imageText.ok) return `图片 OCR 失败：${imageText.message}`
+    ocrText = [stripImageReferences(input, imageUrls).trim(), imageText.text].filter(Boolean).join('\n')
+  }
+
+  if (!ocrText) {
+    return [
+      '用法：op ocr <缺失 Mod 文本或图片URL>',
+      '示例：op ocr Missing zipmod: 42_hair',
+      '也可以发送图片后再发送 op ocr。',
+    ].join('\n')
+  }
+
+  const extracted = extractLookupTerms(ocrText, config)
+  if (!extracted.guids.length && !extracted.shaders.length) {
+    const lines = [
+      '没有从文本中识别到可查询的 GUID 或 Shader。',
+      '可以直接发送：op guid <guid>',
+      '或按示例发送：op ocr Missing zipmod: 42_hair',
+    ]
+    if (imageUrls.length) {
+      const preview = ocrText.trim().slice(0, 180)
+      if (preview) lines.push(`OCR 原文预览：${preview}`)
+    }
+    return lines.join('\n')
+  }
+
+  if (!config.cloudBaseUrl) {
+    return [
+      '云端查询暂未接入。',
+      `识别到 GUID：${extracted.guids.length ? extracted.guids.join('，') : '无'}`,
+      `识别到 Shader：${extracted.shaders.length ? extracted.shaders.join('，') : '无'}`,
+    ].join('\n')
+  }
+
+  const chargeReply = await chargeQuery(ctx, config, session)
+  if (chargeReply) return chargeReply
+
+  const result = await resolveBatch(config, extracted.guids, extracted.shaders, {
+    userId: session && session.userId,
+    channelId: session && session.channelId,
+    platform: session && session.platform,
+  })
+  const reply = formatOcrReply(extracted, result)
+  rememberPendingDownloads(pendingDownloads, session, config, extracted, result, reply)
+  return reply
+}
+
+function extractImageUrls(session, text) {
+  const urls = []
+  const add = (value) => {
+    const url = String(value || '').trim()
+    if (!/^(?:https?:\/\/|data:image\/)/i.test(url)) return
+    if (!urls.includes(url)) urls.push(url)
+  }
+
+  const rawText = String(text || '')
+  for (const match of rawText.matchAll(/https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|webp|bmp|gif)(?:\?[^\s"'<>]*)?/gi)) {
+    add(match[0])
+  }
+  for (const match of rawText.matchAll(/data:image\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g)) {
+    add(match[0])
+  }
+  for (const match of rawText.matchAll(/<(?:img|image)\b[^>]*(?:src|url|file)=["']([^"']+)["'][^>]*>/gi)) {
+    add(match[1])
+  }
+
+  for (const element of collectSessionElements(session)) addImageElement(element, add)
+
+  for (const content of collectSessionContents(session)) {
+    for (const match of content.matchAll(/<(?:img|image)\b[^>]*(?:src|url|file)=["']([^"']+)["'][^>]*>/gi)) {
+      add(match[1])
+    }
+    for (const match of content.matchAll(/data:image\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]+/g)) {
+      add(match[0].replace(/\s+/g, ''))
+    }
+  }
+  return urls
+}
+
+function stripImageReferences(text, imageUrls = []) {
+  let output = String(text || '')
+  output = output.replace(/<(?:img|image)\b[^>]*>/gi, ' ')
+  output = output.replace(/data:image\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]+/g, ' ')
+  for (const url of imageUrls) {
+    const escaped = escapeRegExp(url)
+    output = output.replace(new RegExp(escaped, 'g'), ' ')
+  }
+  return output.replace(/\s+/g, ' ').trim()
+}
+
+function escapeRegExp(text) {
+  return String(text || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function collectSessionElements(session) {
+  const lists = [
+    session && session.elements,
+    session && session.event && session.event.message && session.event.message.elements,
+    session && session.message && session.message.elements,
+    session && session.quote && session.quote.elements,
+  ]
+  return lists.filter(Array.isArray).flat()
+}
+
+function addImageElement(element, add) {
+  if (!element || typeof element !== 'object') return
+  const type = String(element.type || '').toLowerCase()
+  if (type !== 'img' && type !== 'image') return
+  const attrs = element.attrs || {}
+  add(attrs.src || attrs.url || attrs.file || attrs.path || attrs.href)
+}
+
+function collectSessionContents(session) {
+  const values = [
+    session && session.content,
+    session && session.stripped && session.stripped.content,
+    session && session.event && session.event.message && session.event.message.content,
+    session && session.message && session.message.content,
+    session && session.quote && session.quote.content,
+  ]
+  return values.map((value) => String(value || '')).filter(Boolean)
+}
+
+function recentImageKeys(session) {
+  const platform = String(session && session.platform || '')
+  const channelId = String(session && session.channelId || session && session.guildId || '')
+  const userId = String(session && session.userId || '')
+  const keys = []
+  const add = (...parts) => {
+    const key = parts.map((part) => String(part || '')).join(':')
+    if (!key.replace(/:/g, '')) return
+    if (!keys.includes(key)) keys.push(key)
+  }
+  add(platform, channelId, userId)
+  add(platform, channelId, '*')
+  add(platform, '*', userId)
+  add(platform, '*', '*')
+  add('*', channelId, userId)
+  add('*', channelId, '*')
+  add('*', '*', userId)
+  return keys
+}
+
+function rememberRecentImage(recentImages, session, url) {
+  const record = {
+    url,
+    timestamp: Date.now(),
+  }
+  for (const key of recentImageKeys(session)) recentImages.set(key, record)
+}
+
+function getRecentImage(recentImages, session, config) {
+  const ttl = Number(config.recentImageTtlMs || 10 * 60 * 1000)
+  for (const key of recentImageKeys(session)) {
+    const record = recentImages.get(key)
+    if (!record) continue
+    if (Date.now() - Number(record.timestamp || 0) > ttl) {
+      recentImages.delete(key)
+      continue
+    }
+    return String(record.url || '')
+  }
+  return ''
+}
+
+async function handleDownloadReply(ctx, config, session, pendingDownloads) {
+  if (!session) return ''
+  const command = parseDownloadReply(session)
+  if (!command) return ''
+  if (!isReplyToOcrResult(session)) return '请回复 OCR 识别结果消息，并发送“下载 序号”。'
+
+  const pending = getPendingDownload(pendingDownloads, session, config)
+  if (!pending) return '这条 OCR 结果已过期，或不是由你发起的识别。请重新发送图片并执行 op ocr。'
+
+  const item = pending.items.find((entry) => entry.index === command.index)
+  if (!item) {
+    const available = pending.items.map((entry) => entry.index).join('、') || '无'
+    return `没有可下载的序号：${command.index}\n当前可下载序号：${available}`
+  }
+
+  if (!config.allowGroupFileSend) {
+    return [
+      `已确认下载项：${item.kind} ${item.query}`,
+      '群文件发送当前未开启。请先验证 QQ 官方适配器文件发送能力，再启用 allowGroupFileSend。',
+    ].join('\n')
+  }
+
+  if (config.sendFileMode === 'url-only') {
+    try {
+      const url = await requestCloudDownloadUrl(config, item.result || {})
+      return [
+        `下载链接：${url}`,
+        '当前文件发送方式为 url-only，未上传群文件。',
+      ].join('\n')
+    } catch (error) {
+      return `获取下载链接失败：${error && error.message || String(error)}`
+    }
+  }
+
+  const download = await downloadCloudEntry(config, item)
+  if (!download.ok) return `下载失败：${download.message}`
+
+  const downloadCost = Number(config.downloadCost || 0)
+  const chargeReply = await chargeDownload(ctx, config, session)
+  if (chargeReply) {
+    await cleanupFile(download.path)
+    return chargeReply
+  }
+
+  try {
+    await sendDownloadedFile(session, download.path, download.filename)
+  } catch (error) {
+    await refundDownload(ctx, config, session, downloadCost)
+    await cleanupFile(download.path)
+    return `文件发送失败：${error && error.message || String(error)}`
+  }
+
+  await cleanupFile(download.path)
+  return [
+    downloadCost ? `已扣除 ${downloadCost} 点数。` : '',
+    `已发送：${download.filename}`,
+  ].filter(Boolean).join('\n')
+}
+
+async function handleFileTest(config, session) {
+  if (!config.allowGroupFileSend) {
+    return '文件发送当前未开启。请先在插件配置中启用 allowGroupFileSend。'
+  }
+  if (config.sendFileMode === 'url-only') {
+    return '当前文件发送方式为 url-only，无法测试本地文件上传。'
+  }
+  let filePath = ''
+  try {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'onion-koishi-filetest-'))
+    filePath = path.join(dir, 'onion-filetest.txt')
+    await fs.writeFile(filePath, [
+      'OnionProtocol 文件发送测试',
+      `time=${new Date().toISOString()}`,
+    ].join('\n'), 'utf8')
+    await sendDownloadedFile(session, filePath, 'onion-filetest.txt')
+    return '测试文件已发送。'
+  } catch (error) {
+    return `测试文件发送失败：${error && error.message || String(error)}`
+  } finally {
+    await cleanupFile(filePath)
+  }
+}
+
+function parseDownloadReply(session) {
+  const text = stripKoishiElements(String(session.content || '')).trim()
+  const match = text.match(/^(?:下载|发送|发|下|download|send)\s*#?(\d+)\s*$/i)
+  if (!match) return null
+  return { index: Number(match[1]) }
+}
+
+function stripKoishiElements(text) {
+  return String(text || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function isReplyToOcrResult(session) {
+  const quoteContents = [
+    session && session.quote && session.quote.content,
+    session && session.quote && session.quote.elements && session.quote.elements.map((element) => element && element.attrs && element.attrs.content).join('\n'),
+  ].map((value) => stripKoishiElements(value)).filter(Boolean)
+  if (!quoteContents.length) return false
+  return quoteContents.some((text) => /识别到\s*GUID|识别到\s*Shader|可下载序号|回复本消息/.test(text))
+}
+
+function pendingDownloadKey(session) {
+  return [
+    String(session && session.platform || ''),
+    String(session && (session.channelId || session.guildId) || ''),
+    String(session && session.userId || ''),
+  ].join(':')
+}
+
+function rememberPendingDownloads(pendingDownloads, session, config, extracted, result, reply) {
+  if (!pendingDownloads || !session) return
+  const items = collectOcrItems(extracted, result)
+    .filter((item) => item.status === 'available')
+    .map((item) => ({
+      index: item.index,
+      kind: item.kind,
+      query: item.query,
+      result: item.result,
+    }))
+  if (!items.length) return
+  const key = pendingDownloadKey(session)
+  if (!key.replace(/:/g, '')) return
+  pendingDownloads.set(key, {
+    createdAt: Date.now(),
+    expiresAt: Date.now() + Number(config.pendingDownloadTtlMs || 10 * 60 * 1000),
+    reply,
+    items,
+  })
+}
+
+function getPendingDownload(pendingDownloads, session, config) {
+  if (!pendingDownloads || !session) return null
+  const key = pendingDownloadKey(session)
+  const pending = pendingDownloads.get(key)
+  if (!pending) return null
+  const expiresAt = Number(pending.expiresAt || 0)
+  const ttl = Number(config.pendingDownloadTtlMs || 10 * 60 * 1000)
+  if (expiresAt && Date.now() > expiresAt || Date.now() - Number(pending.createdAt || 0) > ttl) {
+    pendingDownloads.delete(key)
+    return null
+  }
+  return pending
+}
+
+async function chargeQuery(ctx, config, session) {
+  return chargeMonetary(ctx, config, session, Number(config.queryCost || 0), '查询')
+}
+
+async function chargeDownload(ctx, config, session) {
+  return chargeMonetary(ctx, config, session, Number(config.downloadCost || 0), '下载')
+}
+
+async function refundDownload(ctx, config, session, amount) {
+  if (!config.enableMonetary || !amount) return
+  if (!ctx || !ctx.monetary || typeof ctx.monetary.gain !== 'function') return
+  const uid = session && session.user && session.user.id
+  if (uid == null) return
+  try {
+    await ctx.monetary.gain(uid, amount, normalizeArg(config.monetaryCurrency) || 'default')
+  } catch (_) {}
+}
+
+async function chargeMonetary(ctx, config, session, amount, actionName) {
+  if (!config.enableMonetary || !amount) return ''
+  if (!ctx || !ctx.monetary || typeof ctx.monetary.cost !== 'function') {
+    return '货币系统未启用，无法执行该操作。请先启用 monetary 插件，或关闭 enableMonetary。'
+  }
+  const uid = session && session.user && session.user.id
+  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法扣除点数。'
+  try {
+    await ctx.monetary.cost(uid, amount, normalizeArg(config.monetaryCurrency) || 'default')
+    return ''
+  } catch (_) {
+    return `点数不足，无法${actionName}。本次需要 ${amount} 点数。`
+  }
+}
+
+async function downloadCloudEntry(config, item) {
+  const entry = item && item.result || {}
+  try {
+    const url = await requestCloudDownloadUrl(config, entry)
+    const response = await fetch(url, {
+      headers: cloudDownloadHeaders(config, url),
+    })
+    if (!response.ok) return { ok: false, message: `HTTP ${response.status}` }
+    const arrayBuffer = await response.arrayBuffer()
+    const buffer = Buffer.from(arrayBuffer)
+    const expectedSha256 = normalizeSha256(entry.sha256)
+    const actualSha256 = createHash('sha256').update(buffer).digest('hex')
+    if (expectedSha256 && expectedSha256 !== actualSha256) {
+      return { ok: false, message: 'SHA256 校验失败。' }
+    }
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'onion-koishi-mod-'))
+    const filename = safeDownloadFilename(entry.name || item.query, item.query)
+    const target = path.join(dir, filename)
+    await fs.writeFile(target, buffer)
+    return { ok: true, path: target, filename, sha256: actualSha256 }
+  } catch (error) {
+    return { ok: false, message: error && error.message || String(error) }
+  }
+}
+
+async function requestCloudDownloadUrl(config, entry) {
+  const direct = normalizeArg(entry.download_url || entry.url)
+  if (direct) return direct
+  const ticket = normalizeArg(entry.ticket || entry.download_ticket)
+  if (!ticket) throw new Error('云端条目没有下载票据。')
+  const data = await postJson(config, '/download', {
+    ticket,
+    guid: entry.guid || entry.expected_guid || entry.primary_guid || '',
+    sha256: entry.sha256 || '',
+    kind: entry.kind || (entry.shader_name ? 'shader' : 'guid'),
+    shader_name: entry.shader_name || entry.shader || entry.expected_shader || '',
+  })
+  if (!data || data.ok === false) {
+    throw new Error(data && data.message || '云端下载 URL 请求失败。')
+  }
+  const url = normalizeArg(data.download_url || data.url)
+  if (!url) throw new Error('云端没有返回下载 URL。')
+  return url
+}
+
+function cloudDownloadHeaders(config, url) {
+  const headers = {
+    'user-agent': 'OnionProtocol KoishiBot/1.0',
+  }
+  const memberKey = normalizeArg(config.memberKey)
+  if (!memberKey) return headers
+  try {
+    const downloadHost = new URL(url).host.toLowerCase()
+    const endpointHost = new URL(config.cloudBaseUrl).host.toLowerCase()
+    if (downloadHost && endpointHost && downloadHost === endpointHost) {
+      headers.authorization = `Bearer ${memberKey}`
+    }
+  } catch (_) {}
+  return headers
+}
+
+async function sendDownloadedFile(session, filePath, filename) {
+  if (!session || typeof session.send !== 'function') {
+    throw new Error('当前会话不支持发送消息。')
+  }
+  const url = pathToFileUrl(filePath)
+  await session.send(h.file(url, { filename }))
+}
+
+function pathToFileUrl(filePath) {
+  const normalized = path.resolve(filePath).replace(/\\/g, '/')
+  return `file:///${normalized.replace(/^\/+/, '')}`
+}
+
+async function cleanupFile(filePath) {
+  if (!filePath) return
+  try {
+    await fs.rm(path.dirname(filePath), { recursive: true, force: true })
+  } catch (_) {}
+}
+
+function normalizeSha256(value) {
+  const text = String(value || '').trim().toLowerCase()
+  return /^[a-f0-9]{64}$/.test(text) ? text : ''
+}
+
+function safeDownloadFilename(name, fallback) {
+  let filename = path.basename(String(name || '').trim()) || String(fallback || 'cloud-mod')
+  filename = filename.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/g, '')
+  if (!/\.(zipmod|zip)$/i.test(filename)) filename += '.zipmod'
+  return filename || 'cloud-mod.zipmod'
+}
+
+async function recognizeImageUrl(config, imageUrl) {
+  try {
+    const image = await downloadImage(config, imageUrl)
+    const text = await withTimeout(
+      recognizeImageBuffer(config, image.buffer, image.contentType),
+      Number(config.ocrTimeoutMs || DEFAULT_OCR_TIMEOUT_MS),
+      '图片 OCR 超时。',
+    )
+    return { ok: true, text: String(text || '').trim() }
+  } catch (error) {
+    return { ok: false, message: error && error.message || String(error) }
+  }
+}
+
+async function downloadImage(config, imageUrl) {
+  if (/^data:image\//i.test(imageUrl)) {
+    const match = imageUrl.match(/^data:(image\/[A-Za-z0-9.+-]+);base64,(.+)$/i)
+    if (!match) throw new Error('图片 data URL 格式不正确。')
+    const buffer = Buffer.from(match[2], 'base64')
+    const maxBytes = Number(config.ocrMaxImageBytes || 8 * 1024 * 1024)
+    if (buffer.byteLength > maxBytes) throw new Error(`图片过大：${buffer.byteLength} bytes`)
+    return { buffer, contentType: match[1].toLowerCase() }
+  }
+
+  let response
+  try {
+    response = await fetch(imageUrl)
+  } catch (error) {
+    throw new Error(`下载图片失败：${error && error.message || String(error)}`)
+  }
+  if (!response.ok) throw new Error(`下载图片失败：HTTP ${response.status}`)
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase()
+  if (contentType && !contentType.startsWith('image/')) {
+    throw new Error(`图片类型不正确：${contentType}`)
+  }
+  const maxBytes = Number(config.ocrMaxImageBytes || 8 * 1024 * 1024)
+  const contentLength = Number(response.headers.get('content-length') || 0)
+  if (contentLength > maxBytes) throw new Error(`图片过大：${contentLength} bytes`)
+  const arrayBuffer = await response.arrayBuffer()
+  if (arrayBuffer.byteLength > maxBytes) throw new Error(`图片过大：${arrayBuffer.byteLength} bytes`)
+  return { buffer: Buffer.from(arrayBuffer), contentType }
+}
+
+async function recognizeImageBuffer(config, buffer, contentType = 'image/png') {
+  const engine = normalizeArg(config.ocrEngine) || 'rapidocr'
+  const serviceUrl = normalizeArg(config.ocrServiceUrl)
+  if (engine === 'rapidocr' || engine === 'auto') {
+    if (serviceUrl) {
+      try {
+        return await recognizeImageByExternalService(config, buffer, contentType)
+      } catch (error) {
+        if (engine !== 'auto') throw error
+      }
+    } else if (engine !== 'auto') {
+      throw new Error('未配置 ocrServiceUrl。')
+    }
+  }
+  return recognizeImageByTesseract(config, buffer)
+}
+
+async function recognizeImageByExternalService(config, buffer, contentType) {
+  const serviceUrl = normalizeArg(config.ocrServiceUrl) || DEFAULT_RAPID_OCR_URL
+  const field = normalizeArg(config.ocrUploadField) || 'image_file'
+  const form = new FormData()
+  const extension = imageExtensionFromContentType(contentType)
+  form.append(field, new Blob([buffer], { type: contentType || 'image/png' }), `image.${extension}`)
+  let response
+  try {
+    response = await fetch(serviceUrl, {
+      method: 'POST',
+      body: form,
+    })
+  } catch (error) {
+    throw new Error(`访问外部 OCR 服务失败：${serviceUrl}；${error && error.message || String(error)}`)
+  }
+  const bodyText = await response.text()
+  if (!response.ok) {
+    throw new Error(`外部 OCR 服务失败：HTTP ${response.status} ${bodyText.slice(0, 120)}`)
+  }
+  let data
+  try {
+    data = JSON.parse(bodyText)
+  } catch (_) {
+    return cleanupOcrServiceText(bodyText)
+  }
+  return parseExternalOcrText(data)
+}
+
+function imageExtensionFromContentType(contentType) {
+  const text = String(contentType || '').toLowerCase()
+  if (text.includes('jpeg') || text.includes('jpg')) return 'jpg'
+  if (text.includes('webp')) return 'webp'
+  if (text.includes('bmp')) return 'bmp'
+  if (text.includes('gif')) return 'gif'
+  return 'png'
+}
+
+function parseExternalOcrText(data) {
+  const texts = []
+  const add = (value) => {
+    const text = cleanupOcrServiceText(value)
+    if (text && !texts.includes(text)) texts.push(text)
+  }
+  if (typeof data === 'string') add(data)
+  if (data && typeof data === 'object') {
+    add(data.text)
+    add(data.result)
+    add(data.ocr_text)
+    add(data.data && data.data.text)
+    const collections = [
+      data.items,
+      data.results,
+      data.result,
+      data.data,
+      data.data && data.data.items,
+      data.data && data.data.results,
+    ]
+    for (const collection of collections) collectExternalOcrTexts(collection, add)
+  }
+  return texts.join('\n')
+}
+
+function collectExternalOcrTexts(value, add) {
+  if (!value) return
+  if (typeof value === 'string') {
+    add(value)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectExternalOcrTexts(item, add)
+    return
+  }
+  if (typeof value === 'object') {
+    add(value.text)
+    add(value.words)
+    add(value.value)
+    add(value.label)
+    if (Array.isArray(value)) return
+    for (const key of ['items', 'results', 'lines', 'data']) collectExternalOcrTexts(value[key], add)
+  }
+}
+
+function cleanupOcrServiceText(value) {
+  return String(value || '').trim()
+}
+
+async function recognizeImageByTesseract(config, buffer) {
+  const { createWorker } = require('tesseract.js')
+  const language = normalizeArg(config.ocrLanguage) || DEFAULT_OCR_LANGUAGE
+  const worker = await createWorker(language, undefined, buildOcrWorkerOptions(config))
+  try {
+    const variants = await buildOcrImageVariants(config, buffer)
+    const texts = []
+    for (const variant of variants) {
+      const recognizeOptions = buildRecognizeOptions(variant)
+      const result = await worker.recognize(variant.buffer, recognizeOptions)
+      const text = result && result.data && result.data.text || ''
+      if (text.trim()) texts.push(text)
+    }
+    return mergeOcrTexts(texts)
+  } finally {
+    await worker.terminate()
+  }
+}
+
+function buildRecognizeOptions(variant) {
+  const name = String(variant && variant.name || '')
+  const options = { preserve_interword_spaces: '1' }
+  const pageSegMode = pickOcrPageSegMode(name)
+  if (pageSegMode) options.tessedit_pageseg_mode = pageSegMode
+  return options
+}
+
+function pickOcrPageSegMode(name) {
+  if (name === 'original') return ''
+  if (name.startsWith('line-') || name.startsWith('right-') || name.includes('white-text-right')) return '7'
+  return '6'
+}
+
+function buildOcrWorkerOptions(config) {
+  const options = {}
+  const langPath = resolveConfiguredPath(config.ocrLangPath)
+  const cachePath = resolveConfiguredPath(config.ocrCachePath)
+  if (langPath) options.langPath = langPath
+  if (cachePath) options.cachePath = cachePath
+  if (typeof config.ocrGzip === 'boolean') options.gzip = config.ocrGzip
+  return options
+}
+
+function resolveConfiguredPath(value) {
+  const text = normalizeArg(value)
+  if (!text) return ''
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) || text.startsWith('file://')) return text
+  return path.resolve(process.cwd(), text).replace(/\\/g, '/')
+}
+
+async function buildOcrImageVariants(config, buffer) {
+  const variants = [{ name: 'original', buffer }]
+  if (config.ocrPreprocess === false) return variants
+
+  let sharp
+  try {
+    sharp = require('sharp')
+  } catch (_) {
+    return variants
+  }
+
+  try {
+    const image = sharp(buffer, { failOn: 'none' }).rotate()
+    const metadata = await image.metadata()
+    const width = Number(metadata.width || 0)
+    const height = Number(metadata.height || 0)
+    const scale = height && height < 180 ? Math.ceil(180 / height) : 2
+    const targetWidth = width ? Math.min(Math.max(width * scale, 900), 3600) : undefined
+    const base = sharp(buffer, { failOn: 'none' })
+      .rotate()
+      .resize(targetWidth ? { width: targetWidth } : undefined)
+      .grayscale()
+      .normalize()
+      .sharpen()
+
+    variants.push({ name: 'gray', buffer: await base.clone().png().toBuffer() })
+    variants.push({ name: 'threshold', buffer: await base.clone().threshold(150).png().toBuffer() })
+    variants.push({ name: 'invert-threshold', buffer: await base.clone().negate().threshold(125).png().toBuffer() })
+    for (const masked of await buildWhiteTextMaskVariants(sharp, buffer, width, height, Math.max(scale, 3))) {
+      variants.push(masked)
+    }
+    if (width > height * 4) {
+      const top = Math.max(0, Math.floor(height * 0.08))
+      const cropHeight = Math.min(height - top, Math.max(1, Math.floor(height * 0.58)))
+      const lineCrop = await sharp(buffer, { failOn: 'none' })
+        .rotate()
+        .extract({ left: 0, top, width, height: cropHeight })
+        .png()
+        .toBuffer()
+      const lineWidth = Math.min(width * Math.max(scale, 3), 4200)
+      const lineBase = sharp(lineCrop, { failOn: 'none' })
+        .resize({ width: lineWidth })
+        .grayscale()
+        .normalize()
+        .sharpen()
+      variants.push({ name: 'line-gray', buffer: await lineBase.clone().png().toBuffer() })
+      variants.push({ name: 'line-threshold', buffer: await lineBase.clone().threshold(150).png().toBuffer() })
+      for (const masked of await buildWhiteTextMaskVariants(sharp, lineCrop, width, cropHeight, Math.max(scale, 4))) {
+        variants.push({
+          name: `line-${masked.name}`,
+          buffer: masked.buffer,
+        })
+      }
+    }
+    if (width > height * 6) {
+      for (const ratio of [0.45, 0.35]) {
+        const left = Math.max(0, Math.floor(width * (1 - ratio)))
+        const cropWidth = width - left
+        const crop = sharp(buffer, { failOn: 'none' })
+          .rotate()
+          .extract({ left, top: 0, width: cropWidth, height })
+          .resize({ width: Math.min(cropWidth * Math.max(scale, 4), 2400) })
+          .grayscale()
+          .normalize()
+          .sharpen()
+        variants.push({ name: `right-${ratio}`, buffer: await crop.clone().png().toBuffer() })
+        variants.push({ name: `right-${ratio}-threshold`, buffer: await crop.clone().threshold(145).png().toBuffer() })
+      }
+    }
+  } catch (_) {
+    return variants
+  }
+  return variants
+}
+
+async function buildWhiteTextMaskVariants(sharp, buffer, width, height, scale) {
+  const variants = []
+  const build = async (inputBuffer, name, resizeScale) => {
+    const source = sharp(inputBuffer, { failOn: 'none' }).ensureAlpha()
+    const { data, info } = await source.raw().toBuffer({ resolveWithObject: true })
+    const out = Buffer.alloc(info.width * info.height * 4)
+    for (let i = 0, j = 0; i < data.length; i += 4, j += 4) {
+      const red = data[i]
+      const green = data[i + 1]
+      const blue = data[i + 2]
+      const alpha = data[i + 3]
+      const max = Math.max(red, green, blue)
+      const min = Math.min(red, green, blue)
+      const saturation = max - min
+      const brightness = (red + green + blue) / 3
+      const isText = alpha > 0 && brightness > 150 && saturation < 115
+      const value = isText ? 0 : 255
+      out[j] = value
+      out[j + 1] = value
+      out[j + 2] = value
+      out[j + 3] = 255
+    }
+    return {
+      name,
+      buffer: await sharp(out, { raw: info }).resize({ width: Math.min(info.width * resizeScale, 4200) }).png().toBuffer(),
+    }
+  }
+
+  variants.push(await build(buffer, 'white-text-mask', scale))
+  if (width > height * 6) {
+    for (const ratio of [0.55, 0.45, 0.35]) {
+      const left = Math.max(0, Math.floor(width * (1 - ratio)))
+      const cropWidth = width - left
+      const crop = await sharp(buffer, { failOn: 'none' })
+        .rotate()
+        .extract({ left, top: 0, width: cropWidth, height })
+        .png()
+        .toBuffer()
+      variants.push(await build(crop, `white-text-right-${ratio}`, Math.max(scale, 4)))
+    }
+  }
+  return variants
+}
+
+function mergeOcrTexts(texts) {
+  const lines = []
+  for (const text of texts) {
+    for (const line of String(text || '').split(/\r?\n/)) {
+      const normalized = line.trim()
+      if (normalized && !lines.includes(normalized)) lines.push(normalized)
+    }
+  }
+  return lines.join('\n')
+}
+
+function withTimeout(promise, timeoutMs, message) {
+  let timer
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), Math.max(1, timeoutMs))
+    }),
+  ])
+}
+
+async function handleGuid(ctx, config, argv, guid) {
+  const normalized = normalizeArg(guid)
+  if (!normalized) return '用法：op guid <guid>'
+
+  if (!config.cloudBaseUrl) {
+    return [
+      `GUID: ${normalized}`,
+      '云端查询暂未接入。',
+      '下一步：OnionProtocol 查询 API 准备好后配置 cloudBaseUrl。',
+    ].join('\n')
+  }
+
+  const session = argv.session
+  const chargeReply = await chargeQuery(ctx, config, session)
+  if (chargeReply) return chargeReply
+
+  const result = await resolveGuid(config, normalized, {
+    userId: session && session.userId,
+    channelId: session && session.channelId,
+    platform: session && session.platform,
+  })
+  return formatLookupReply('GUID', normalized, result)
+}
+
+async function handleShader(ctx, config, argv, name) {
+  const normalized = normalizeArg(name)
+  if (!normalized) return '用法：op shader <shader名称>'
+
+  if (!config.cloudBaseUrl) {
+    return [
+      `Shader: ${normalized}`,
+      'Shader 云端查询暂未接入。',
+      '下一步：OnionProtocol 查询 API 准备好后配置 cloudBaseUrl。',
+    ].join('\n')
+  }
+
+  const session = argv.session
+  const chargeReply = await chargeQuery(ctx, config, session)
+  if (chargeReply) return chargeReply
+
+  const result = await resolveShader(config, normalized, {
+    userId: session && session.userId,
+    channelId: session && session.channelId,
+    platform: session && session.platform,
+  })
+  return formatLookupReply('Shader', normalized, result)
+}
+
+async function resolveBatch(config, guids, shaders, sessionInfo) {
+  const data = await postJson(config, '/resolve', {
+    api_version: 2,
+    requirements: guids.map((guid) => ({ guid })),
+    shaders,
+    session: sessionInfo,
+  })
+  if (!data || data.ok === false) return data
+  return data
+}
+
+async function resolveGuid(config, guid, sessionInfo) {
+  const data = await postJson(config, '/resolve', {
+    api_version: 2,
+    requirements: [{ guid }],
+    shaders: [],
+    session: sessionInfo,
+  })
+  if (!data || data.ok === false) return data
+  return pickResolveEntry(data, 'guid', guid)
+}
+
+async function resolveShader(config, shader, sessionInfo) {
+  const data = await postJson(config, '/resolve', {
+    api_version: 2,
+    requirements: [],
+    shaders: [shader],
+    session: sessionInfo,
+  })
+  if (!data || data.ok === false) return data
+  return pickResolveEntry(data, 'shader', shader)
+}
+
+function extractLookupTerms(text, config = {}) {
+  const guids = []
+  const shaders = []
+  const addGuid = (value) => {
+    for (const candidate of expandLookupGuidCandidates(value, config)) addUnique(guids, candidate)
+  }
+  const addShader = (value) => addUnique(shaders, cleanupCandidate(value))
+  const prepared = String(text || '').replace(
+    /\s+((?:missing\s+shader|shader|missing\s+zipmod|missing\s+mod|zipmod|guid|mod|缺失(?:的)?(?:mod)?|缺少(?:的)?(?:mod)?|缺失项)\s*[:：=])/gi,
+    '\n$1',
+  )
+  const lines = prepared.split(/\r?\n/)
+
+  for (const rawLine of lines) {
+    const line = cleanupCandidate(rawLine)
+    if (!line) continue
+
+    const uarCandidates = extractUarMissingCandidates(line)
+    for (const candidate of uarCandidates) addGuid(candidate)
+
+    const shaderMatches = line.match(/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.+@-]+/g) || []
+    for (const shader of shaderMatches) addShader(shader)
+    if (shaderMatches.length) continue
+
+    const labeled = line.match(/(?:missing\s+zipmod|missing\s+mod|zipmod|guid|mod|缺失(?:的)?(?:mod)?|缺少(?:的)?(?:mod)?|缺失项)\s*[:：=]\s*(.+)$/i)
+    if (labeled) {
+      const value = cleanupCandidate(labeled[1])
+      if (value && !value.includes('/')) addGuid(value)
+      continue
+    }
+
+    if (uarCandidates.length || looksLikeMissingNoiseLine(line)) continue
+
+    const authorTail = extractAuthorTailCandidate(line)
+    if (authorTail) {
+      addGuid(authorTail)
+      continue
+    }
+
+    const compactMatches = line.match(/(?:\[[^\]\r\n]+\])?[A-Za-z0-9_\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f][A-Za-z0-9_.\-\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f·—丨 ]{1,120}/g) || []
+    for (const match of compactMatches) {
+      const value = cleanupCandidate(match)
+      if (looksLikeGuidCandidate(value)) addGuid(value)
+    }
+
+    for (const candidate of extractBareOcrNameCandidates(line)) addGuid(candidate)
+  }
+
+  return { guids, shaders }
+}
+
+function extractAuthorTailCandidate(line) {
+  const match = String(line || '').match(/^\s*-?\s*([^:：]{1,40})\s*[:：]\s*(.+)$/)
+  if (!match) return ''
+  const author = cleanupCandidate(match[1])
+  const tail = cleanupCandidate(match[2])
+  if (!author || !tail) return ''
+  if (/^(missing\s+zipmod|missing\s+mod|zipmod|guid|mod|shader|缺失(?:的)?(?:mod)?|缺少(?:的)?(?:mod)?|缺失项)$/i.test(author)) return ''
+  if (tail.includes('/')) return ''
+  if (hasGuidText(tail)) return tail
+  return ''
+}
+
+function hasGuidText(value) {
+  return /[A-Za-z0-9\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(String(value || ''))
+}
+
+function expandLookupGuidCandidates(value, config) {
+  const candidates = []
+  const add = (candidate) => {
+    const text = cleanupCandidate(candidate)
+    if (text && !candidates.some((item) => normalizeLookupKey(item) === normalizeLookupKey(text))) {
+      candidates.push(text)
+    }
+  }
+
+  const cleaned = cleanupCandidate(value)
+  add(cleaned)
+  for (const candidate of expandOcrGuidCandidates(cleaned)) add(candidate)
+  for (const candidate of buildKnownOcrRepairs(cleaned)) add(candidate)
+
+  return candidates
+}
+
+function extractUarMissingCandidates(line) {
+  const text = String(line || '')
+  if (!/(missing\s*(?:zipmod|mod)|zipmod|items\s+are\s+missing|newbie|newble)/i.test(text)) return []
+
+  const tailMatches = [
+    text.match(/(?:newbie|newbiee|newble|newbie\s*)[\s\]\)\}:：|!Il1-]+(.+)$/i),
+    text.match(/[-–—]\s*([^:：|]+)\s*[:：|!Il1\s-]+(.+)$/),
+    text.match(/missing\s*(?:zipmod|mod)[^:：]*[:：|!Il1\s-]+(.+)$/i),
+  ].filter(Boolean)
+
+  const candidates = []
+  for (const match of tailMatches) {
+    for (const value of expandOcrGuidCandidates(match[2] || match[1])) {
+      if ((looksLikeGuidCandidate(value) || looksLikeBareNameCandidate(value)) && !candidates.includes(value)) {
+        candidates.push(value)
+      }
+    }
+  }
+  return candidates
+}
+
+function looksLikeMissingNoiseLine(line) {
+  return /(missing\s*(?:zipmod|mod)|zipmod|items\s+are\s+missing|some\s*items\s*are\s*missing)/i.test(String(line || ''))
+}
+
+function expandOcrGuidCandidates(value) {
+  const rawRepairs = buildKnownOcrRepairs(value)
+  const cleaned = cleanupOcrGuidCandidate(value)
+  const repaired = repairOcrGuidSeparators(cleaned)
+  return [repaired, cleaned, ...rawRepairs, ...buildKnownOcrRepairs(repaired), ...buildKnownOcrRepairs(cleaned)].filter(Boolean)
+}
+
+function cleanupOcrGuidCandidate(value) {
+  let text = cleanupCandidate(value)
+  text = text
+    .replace(/\b[|!Il]\b/g, '1')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/[^A-Za-z0-9_.\-\[\]\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+/g, '')
+    .replace(/^[_.-]+|[_.-]+$/g, '')
+  return text
+}
+
+function repairOcrGuidSeparators(value) {
+  let text = String(value || '')
+  if (!text) return ''
+  text = text
+    .replace(/([A-Za-z])([|!IlY])([A-Za-z])/g, '$1_$3')
+    .replace(/([A-Za-z])([kKdD])(\d{2,})$/g, '$1_$3')
+    .replace(/([A-Za-z])([|!IlYkKdD])(\d)/g, '$1_$3')
+    .replace(/([A-Za-z]{2,})(hair_\d)/i, '$1_$2')
+    .replace(/_(\d)(\d)$/g, '_$1_$2')
+    .replace(/_+/g, '_')
+    .replace(/^[_.-]+|[_.-]+$/g, '')
+  return text
+}
+
+function buildKnownOcrRepairs(value) {
+  const source = String(value || '')
+  if (!source) return []
+  const candidates = []
+  const add = (candidate) => {
+    const text = cleanupCandidate(candidate)
+    if (text && !candidates.includes(text)) candidates.push(text)
+  }
+
+  const bracketMatch = source.match(/[\(\[]\s*([A-Za-z0-9_.-]{2,})\s*[|Il1]\s*([A-Za-z0-9_.-]{2,})\s*[\)\/\\\s]*$/)
+    || source.match(/[\(\[]\s*([A-Za-z0-9_.-]{2,})\s*[\]\)]\s*([A-Za-z0-9_.-]{2,})\s*[\)\/\\\s]*$/)
+  if (bracketMatch) add(`[${bracketMatch[1]}]${bracketMatch[2]}`)
+
+  let text = source
+    .replace(/[\(\[]\s*([A-Za-z0-9_.-]{2,})\s*[|Il1]\s*([A-Za-z0-9_.-]{2,})\s*[\)\/\\]*$/g, '[$1]$2')
+    .replace(/[\(\[]\s*([A-Za-z0-9_.-]{2,})\s*[\]\)]\s*([A-Za-z0-9_.-]{2,})\s*[\)\/\\]*$/g, '[$1]$2')
+    .replace(/([A-Za-z])\](?=[A-Za-z0-9])/g, '$1_')
+    .replace(/([A-Za-z])\[(?=[A-Za-z0-9])/g, '$1_')
+    .replace(/Sae[Il1|]?hair/i, 'Sae_hair')
+    .replace(/Sael[_-]?hair/i, 'Sae_hair')
+    .replace(/Sac[Il1|]?[_-]?hair/i, 'Sae_hair')
+    .replace(/SaeT?hair/i, 'Sae_hair')
+    .replace(/Soe[_-]?nai/i, 'Sae_hair')
+    .replace(/Sacha[_-]?1h/i, 'Sae_hair')
+    .replace(/Sac[_-]?hail/i, 'Sae_hair')
+    .replace(/Sae_hair[_-]?[kKiIrR]+[_-]?[hijIl1]+$/i, 'Sae_hair_1_1')
+    .replace(/Sae_hair[_-]?1[_-]?Rik$/i, 'Sae_hair_1_1')
+    .replace(/Sae_hair[_-]?1[_-]?21h?$/i, 'Sae_hair_1_1')
+    .replace(/Sae_hair[_-]?1[_-]?4[_-]?1$/i, 'Sae_hair_1_1')
+    .replace(/Sae_hair[_-]?1[_-]?41$/i, 'Sae_hair_1_1')
+    .replace(/Sae_hair[_-]?1[_-]?[RkK]i[kh]?$/i, 'Sae_hair_1_1')
+    .replace(/Sae_hair[_-]?ib$/i, 'Sae_hair_1_1')
+  text = repairOcrGuidSeparators(cleanupOcrGuidCandidate(text))
+  add(text)
+
+  const hairMatch = text.match(/^(Sae_hair)(?:[_-]?[^A-Za-z0-9]?)*(\d)[_\-]?(?:\d)?1/i)
+  if (hairMatch) add(`${hairMatch[1]}_${hairMatch[2]}_1`)
+  if (/^Sae_hair/i.test(text) && !/^Sae_hair_\d+_\d+$/i.test(text)) add('Sae_hair_1_1')
+  return candidates
+}
+
+function extractBareOcrNameCandidates(line) {
+  const candidates = []
+  const matches = String(line || '').match(/\b[A-Z][A-Za-z0-9]{5,80}\b/g) || []
+  for (const match of matches) {
+    const value = cleanupCandidate(match)
+    if (!looksLikeBareNameCandidate(value)) continue
+    if (!candidates.includes(value)) candidates.push(value)
+  }
+  return candidates
+}
+
+function looksLikeBareNameCandidate(value) {
+  const text = cleanupCandidate(value)
+  if (!/^[A-Za-z][A-Za-z0-9]{5,80}$/.test(text)) return false
+  if (!/[a-z]/.test(text) || !/[A-Z]/.test(text)) return false
+  if (/^(Missing|Some|NewBie|Newbie|Items|Shader|Version|Author|Alice|Koishi)$/i.test(text)) return false
+  return true
+}
+
+function cleanupCandidate(value) {
+  return String(value || '')
+    .trim()
+    .replace(/^[\s"'`“”‘’《》【】]+|[\s"'`“”‘’《》【】，,;；。]+$/g, '')
+    .replace(/\s+/g, ' ')
+}
+
+function looksLikeGuidCandidate(value) {
+  const text = cleanupCandidate(value)
+  if (!text || text.length > 160) return false
+  if (/^(missing|zipmod|guid|mod|shader|name|version|author)$/i.test(text)) return false
+  if (text.includes('/')) return false
+  return /[\[\]._\-\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(text)
+}
+
+function addUnique(list, value) {
+  const text = cleanupCandidate(value)
+  if (!text) return
+  const key = normalizeLookupKey(text)
+  if (!list.some((item) => normalizeLookupKey(item) === key)) list.push(text)
+}
+
+function pickResolveEntry(data, kind, query) {
+  const results = Array.isArray(data.results)
+    ? data.results
+    : Array.isArray(data.entries)
+      ? data.entries
+      : []
+  const normalized = normalizeLookupKey(query)
+  const entry = results.find((item) => {
+    if (!item || typeof item !== 'object') return false
+    if (kind === 'shader') {
+      const shader = item.shader_name || item.shader || item.expected_shader
+      return normalizeLookupKey(shader) === normalized
+    }
+    const guid = item.guid || item.expected_guid || item.primary_guid
+    return normalizeLookupKey(guid) === normalized
+  })
+  if (entry) return entry
+  return kind === 'shader'
+    ? { kind, shader_name: query, status: 'not_found' }
+    : { kind, guid: query, status: 'not_found' }
+}
+
+function normalizeLookupKey(value) {
+  return String(value || '').trim().toLowerCase()
+}
+
+async function postJson(config, path, payload) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), config.requestTimeoutMs)
+  try {
+    const base = config.cloudBaseUrl.replace(/\/+$/, '')
+    const headers = {
+      'content-type': 'application/json',
+    }
+    const memberKey = normalizeArg(config.memberKey)
+    if (memberKey) {
+      headers.authorization = `Bearer ${memberKey}`
+      headers['x-onion-member-key'] = memberKey
+      headers['x-api-key'] = memberKey
+    }
+    headers['x-onion-device'] = resolveDeviceHash(config)
+    const response = await fetch(base + path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    })
+    const text = await response.text()
+    let data
+    try {
+      data = text ? JSON.parse(text) : {}
+    } catch (_) {
+      data = { ok: false, message: text }
+    }
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: response.status,
+        message: data.message || data.error || `HTTP ${response.status}`,
+      }
+    }
+    return data
+  } catch (error) {
+    return {
+      ok: false,
+      message: error && error.name === 'AbortError'
+        ? 'OnionProtocol 云端请求超时。'
+        : `OnionProtocol 云端请求失败：${error.message}`,
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function resolveDeviceHash(config) {
+  const configured = normalizeArg(config.deviceHash).toLowerCase()
+  if (/^[a-f0-9]{64}$/.test(configured)) return configured
+  const seed = [
+    'koishi-plugin-onion-protocol',
+    os.hostname(),
+    process.cwd(),
+  ].join('|')
+  return createHash('sha256').update(seed).digest('hex')
+}
+
+function formatLookupReply(kind, query, result) {
+  if (!result || result.ok === false) {
+    return [
+      `${kind}: ${query}`,
+      `查询失败：${(result && result.message) || '未知错误'}`,
+    ].join('\n')
+  }
+
+  if (result.reply) return String(result.reply)
+
+  const status = String(result.status || (result.found ? 'available' : 'not_found')).trim().toLowerCase()
+  if (status === 'available') {
+    const lines = [`云端有：${query}`]
+    if (result.name) lines.push(`名称：${result.name}`)
+    if (result.version) lines.push(`版本：${result.version}`)
+    if (result.author) lines.push(`作者：${result.author}`)
+    if (result.primary_guid && normalizeLookupKey(result.primary_guid) !== normalizeLookupKey(query)) {
+      lines.push(`主 GUID：${result.primary_guid}`)
+    }
+    lines.push('可发送：是')
+    return lines.join('\n')
+  }
+
+  if (status === 'not_found') {
+    return `云端未收录：${query}`
+  }
+
+  if (status === 'multi_candidate') {
+    const count = Array.isArray(result.candidates) ? result.candidates.length : result.count
+    return [
+      `云端有多个候选：${query}`,
+      `候选数量：${count == null ? '未知' : count}`,
+      '需要后续选择具体文件后才能发送。',
+    ].join('\n')
+  }
+
+  const lines = [
+    `${kind}: ${query}`,
+    `状态：${status}`,
+  ]
+  if (result.count != null) lines.push(`候选数量：${result.count}`)
+  if (result.version) lines.push(`版本：${result.version}`)
+  if (result.name) lines.push(`名称：${result.name}`)
+  if (result.author) lines.push(`作者：${result.author}`)
+  if (result.message) lines.push(String(result.message))
+  return lines.join('\n')
+}
+
+function formatOcrReply(extracted, result) {
+  if (!result || result.ok === false) {
+    return `OCR 查询失败：${(result && result.message) || '未知错误'}`
+  }
+
+  const lines = [
+    `识别到 GUID：${extracted.guids.length}`,
+    `识别到 Shader：${extracted.shaders.length}`,
+  ]
+
+  const sortedItems = collectOcrItems(extracted, result)
+  const availableItems = sortedItems.filter((item) => item.status === 'available')
+  let skippedNotFound = 0
+  for (const item of sortedItems) {
+    if (item.status === 'not_found' && item.index > 5 && availableItems.length) {
+      skippedNotFound += 1
+      continue
+    }
+    lines.push(formatOcrItem(item.index, item.kind, item.query, item.result))
+  }
+  if (skippedNotFound) lines.push(`另有 ${skippedNotFound} 个疑似噪声候选未显示。`)
+
+  if (availableItems.length) {
+    lines.push(`可补数量：${availableItems.length}`)
+    lines.push(`可下载序号：${availableItems.map((item) => item.index).join('、')}`)
+    lines.push('请回复本消息：下载 <序号>')
+  } else {
+    lines.push('云端未收录可补项。')
+  }
+  return lines.join('\n')
+}
+
+function collectOcrItems(extracted, result) {
+  const results = Array.isArray(result && result.results)
+    ? result.results
+    : Array.isArray(result && result.entries)
+      ? result.entries
+      : []
+  const items = []
+  for (const guid of extracted.guids) {
+    const item = pickResolveEntry({ results }, 'guid', guid)
+    const status = String(item.status || 'not_found').toLowerCase()
+    items.push({ kind: 'GUID', query: guid, result: item, status })
+  }
+  for (const shader of extracted.shaders) {
+    const item = pickResolveEntry({ results }, 'shader', shader)
+    const status = String(item.status || 'not_found').toLowerCase()
+    items.push({ kind: 'Shader', query: shader, result: item, status })
+  }
+  return sortOcrItems(items).map((item, index) => ({
+    ...item,
+    index: index + 1,
+  }))
+}
+
+function sortOcrItems(items) {
+  const rank = (status) => {
+    if (status === 'available') return 0
+    if (status === 'multi_candidate') return 1
+    return 2
+  }
+  return [...items].sort((a, b) => rank(a.status) - rank(b.status))
+}
+
+function formatOcrItem(index, kind, query, result) {
+  const status = String(result && result.status || 'not_found').toLowerCase()
+  if (status === 'available') {
+    const name = result.name ? ` | ${result.name}` : ''
+    const author = result.author ? ` | ${result.author}` : ''
+    const size = formatBytes(result.size)
+    const sizeText = size ? ` | ${size}` : ''
+    return `${index}. ${kind}: ${query} | 云端已收录${name}${author}${sizeText}`
+  }
+  if (status === 'multi_candidate') {
+    const count = Array.isArray(result.candidates) ? result.candidates.length : '多个'
+    return `${index}. ${kind}: ${query} | 多候选：${count}`
+  }
+  return `${index}. ${kind}: ${query} | 云端未收录`
+}
+
+function formatBytes(value) {
+  const size = Number(value || 0)
+  if (!Number.isFinite(size) || size <= 0) return ''
+  const units = ['B', 'KB', 'MB', 'GB']
+  let amount = size
+  let index = 0
+  while (amount >= 1024 && index < units.length - 1) {
+    amount /= 1024
+    index += 1
+  }
+  const digits = index === 0 ? 0 : amount >= 10 ? 1 : 2
+  return `${amount.toFixed(digits)} ${units[index]}`
+}
