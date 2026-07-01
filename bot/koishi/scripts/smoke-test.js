@@ -146,13 +146,35 @@ async function main() {
     assert.match(await filetest({ session: argv.session }), /文件发送当前未开启/)
 
     let capturedRequest
+    const capturedRequests = []
     global.fetch = async (url, options) => {
       capturedRequest = { url, options }
+      capturedRequests.push(capturedRequest)
       const body = JSON.parse(options.body)
       const results = []
       for (const req of body.requirements || []) {
         if (req.guid === 'missing_guid') {
           results.push({ kind: 'guid', guid: req.guid, status: 'not_found' })
+        } else if (req.guid === '[纸鸢]AliceSwimwear') {
+          results.push({ kind: 'guid', guid: req.guid, status: 'not_found' })
+        } else if (req.guid === '[纸鸢]aliceswimwear') {
+          results.push({
+            kind: 'guid',
+            guid: req.guid,
+            status: 'available',
+            count: 1,
+            name: '[纸鸢]AliceSwimwear',
+            version: '1.1',
+            author: '纸鸢',
+            size: 6679429,
+          })
+        } else if (req.guid === 'Theresa_C7') {
+          results.push({
+            kind: 'guid',
+            guid: req.guid,
+            status: 'multi_candidate',
+            candidates: [{ sha256: 'a'.repeat(64) }, { sha256: 'b'.repeat(64) }],
+          })
         } else {
           results.push({
             kind: 'guid',
@@ -190,7 +212,7 @@ async function main() {
     const cloudOp = cloudCtx.commands.get('op [input:text]').actionHandler
 
     const reply = await cloudOp(argv, 'guid com.example.mod')
-    assert.match(reply, /云端有：com\.example\.mod/)
+    assert.match(reply, /云端已收录：com\.example\.mod/)
     assert.match(reply, /名称：Test Mod/)
     assert.match(reply, /可发送：是/)
     assert.equal(capturedRequest.url, 'https://example.invalid/api/resolve')
@@ -210,6 +232,16 @@ async function main() {
     assert.match(capturedRequest.options.headers['x-onion-device'], /^[a-f0-9]{64}$/)
 
     assert.equal(await cloudOp(argv, 'guid missing_guid'), '云端未收录：missing_guid')
+    const lowercaseFallbackReply = await cloudOp(argv, 'guid [纸鸢]AliceSwimwear')
+    assert.match(lowercaseFallbackReply, /云端已收录：\[纸鸢\]AliceSwimwear/)
+    assert.match(lowercaseFallbackReply, /名称：\[纸鸢\]AliceSwimwear/)
+    const lowercaseFallbackRequests = capturedRequests.slice(-2)
+    assert.deepEqual(JSON.parse(lowercaseFallbackRequests[0].options.body).requirements, [
+      { guid: '[纸鸢]AliceSwimwear' },
+    ])
+    assert.deepEqual(JSON.parse(lowercaseFallbackRequests[1].options.body).requirements, [
+      { guid: '[纸鸢]aliceswimwear' },
+    ])
 
     const inlineImageCommandReply = await cloudOp(argv, 'ocr<img>')
     assert.doesNotMatch(inlineImageCommandReply, /未知 OnionProtocol 命令/)
@@ -236,12 +268,56 @@ async function main() {
       content: '下载1',
       quote: { content: ocrReply },
     }, async () => 'NEXT')
-    assert.match(otherUserDownloadReply, /已过期，或不是由你发起的识别/)
+    assert.match(otherUserDownloadReply, /已确认下载项：GUID 42_hair/)
 
     const unicodeReply = await cloudOp(argv, 'ocr - 纸鸢：[纸鸢]AliceSwimwear\n缺失项：[作者]テスト衣装01')
     assert.match(unicodeReply, /GUID: \[纸鸢\]AliceSwimwear \| 云端已收录/)
     assert.doesNotMatch(unicodeReply, /GUID: 纸鸢：/)
     assert.match(unicodeReply, /GUID: \[作者\]テスト衣装01 \| 云端已收录/)
+    const ocrLowercaseFallbackRequests = capturedRequests.slice(-2)
+    assert.deepEqual(JSON.parse(ocrLowercaseFallbackRequests[0].options.body).requirements, [
+      { guid: '[纸鸢]A_iceSwimwear' },
+      { guid: '[纸鸢]AliceSwimwear' },
+      { guid: '[作者]テスト衣装01' },
+    ])
+    assert.deepEqual(JSON.parse(ocrLowercaseFallbackRequests[1].options.body).requirements, [
+      { guid: '[纸鸢]aliceswimwear' },
+    ])
+
+    const studioItemReply = await cloudOp(argv, 'ocr [267][ao_head][30091] converted to WTF studio item [269][ao_head][30092] converted to WTF studio item [149][ao_waist][7] converted to WTF studio item')
+    assert.match(studioItemReply, /识别到 GUID：2/)
+    assert.match(studioItemReply, /GUID: ao_head \| 云端已收录/)
+    assert.match(studioItemReply, /GUID: ao_waist \| 云端已收录/)
+    assert.doesNotMatch(studioItemReply, /convertedtoWTFstudioitem/)
+
+    const noSpaceGuidReply = await cloudOp(argv, 'ocr 纸鸢：Theresa_C7 Theresa C7')
+    assert.match(noSpaceGuidReply, /识别到 GUID：1/)
+    assert.match(noSpaceGuidReply, /GUID: Theresa_C7 \| 多候选：2 \| 可选：1-1、1-2/)
+    assert.match(noSpaceGuidReply, /可下载序号：1-1、1-2/)
+    assert.match(noSpaceGuidReply, /请回复本消息：下载 <序号>/)
+    assert.doesNotMatch(noSpaceGuidReply, /GUID: Theresa C7/)
+
+    const ambiguousDownloadReply = await cloudCtx.middlewares[0]({
+      ...createSession(),
+      content: '下载1',
+      quote: { content: noSpaceGuidReply },
+    }, async () => 'NEXT')
+    assert.match(ambiguousDownloadReply, /没有可下载的序号：1/)
+    assert.match(ambiguousDownloadReply, /当前可下载序号：1-1、1-2/)
+
+    const candidateDownloadReply = await cloudCtx.middlewares[0]({
+      ...createSession(),
+      content: '下载 1-2',
+      quote: { content: noSpaceGuidReply },
+    }, async () => 'NEXT')
+    assert.match(candidateDownloadReply, /已确认下载项：GUID Theresa_C7 \(候选 2\)/)
+
+    const whitespaceRepairReply = await cloudOp(argv, 'ocr 纸鸢：Theresa C7')
+    assert.match(whitespaceRepairReply, /识别到 GUID：1/)
+    assert.match(whitespaceRepairReply, /GUID: Theresa_C7 \| 多候选：2 \| 可选：1-1、1-2/)
+    assert.deepEqual(JSON.parse(capturedRequest.options.body).requirements, [
+      { guid: 'Theresa_C7' },
+    ])
 
     const koreanReply = await cloudOp(argv, 'ocr 缺失项：[작가]수영복01')
     assert.match(koreanReply, /GUID: \[작가\]수영복01 \| 云端已收录/)

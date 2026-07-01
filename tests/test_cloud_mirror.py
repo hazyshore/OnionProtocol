@@ -9,6 +9,7 @@ from core.koi_loader.cloud_mirror import (
     CloudMirrorEntry,
     download_cloud_mirror_entry,
     get_cloud_member_status,
+    request_cloud_mirror_candidate_ticket,
     resolve_cloud_mirror_guids,
     resolve_cloud_mirror_v2,
 )
@@ -131,6 +132,39 @@ class CloudMirrorTests(unittest.TestCase):
         self.assertEqual(calls[0][1]["shaders"], ["xukmi/EyeWPlusTess"])
         self.assertEqual(result.available[0].match_confidence, "unique_guid")
         self.assertEqual(result.by_shader()["xukmi/eyewplustess"].status, "multi_candidate")
+        self.assertNotIn("ticket", result.by_shader()["xukmi/eyewplustess"].candidates[0])
+
+    def test_candidate_ticket_is_requested_after_manual_selection(self):
+        calls = []
+        entry = CloudMirrorEntry(
+            guid="com.test.mod",
+            status="available",
+            kind="guid",
+            sha256="a" * 64,
+            name="Candidate.zipmod",
+        )
+
+        def post_json(url, payload):
+            calls.append((url, payload))
+            return {
+                "kind": "guid",
+                "guid": "com.test.mod",
+                "status": "available",
+                "name": "Candidate.zipmod",
+                "sha256": "a" * 64,
+                "ticket": "ticket-selected",
+                "download_url": "https://worker.example/download/ticket/ticket-selected",
+            }
+
+        request_cloud_mirror_candidate_ticket(
+            entry,
+            CloudMirrorConfig(endpoint="https://worker.example", enabled=True),
+            post_json=post_json,
+        )
+
+        self.assertEqual(calls, [("https://worker.example/resolve/candidate", {"kind": "guid", "sha256": "a" * 64, "guid": "com.test.mod"})])
+        self.assertEqual(entry.ticket, "ticket-selected")
+        self.assertTrue(entry.available)
 
     def test_member_status_uses_member_status_route(self):
         calls = []
@@ -173,6 +207,50 @@ class CloudMirrorTests(unittest.TestCase):
             self.assertTrue(result.ok, result.error)
             self.assertTrue(Path(result.path).is_file())
             self.assertEqual(result.sha256, entry.sha256)
+
+    def test_download_selected_candidate_requests_ticket_before_transfer(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            source = tmp / "source.zipmod"
+            _write_zipmod(source, "com.test.mod")
+            digest = _sha256(source)
+            entry = CloudMirrorEntry(
+                guid="com.test.mod",
+                status="available",
+                kind="guid",
+                name="Candidate.zipmod",
+                sha256=digest,
+            )
+            calls = []
+
+            def post_json(url, payload):
+                calls.append((url, payload))
+                return {
+                    "kind": "guid",
+                    "guid": "com.test.mod",
+                    "status": "available",
+                    "name": "Candidate.zipmod",
+                    "sha256": digest,
+                    "ticket": "ticket-selected",
+                    "download_url": "https://worker.example/download/ticket/ticket-selected",
+                }
+
+            def urlopen(request, timeout=30):
+                self.assertEqual(request.full_url, "https://worker.example/download/ticket/ticket-selected")
+                return _Response(source.read_bytes())
+
+            result = download_cloud_mirror_entry(
+                entry,
+                CloudMirrorConfig(endpoint="https://worker.example", enabled=True, timeout=5),
+                tmp / "mods",
+                post_json=post_json,
+                urlopen=urlopen,
+            )
+
+            self.assertTrue(result.ok, result.error)
+            self.assertEqual(calls[0][0], "https://worker.example/resolve/candidate")
+            self.assertEqual(calls[0][1]["sha256"], digest)
+            self.assertEqual(entry.ticket, "ticket-selected")
 
     def test_download_reports_byte_progress(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

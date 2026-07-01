@@ -973,7 +973,7 @@ def load_global_zipmod_preview_rows(
     """Return a lightweight, limited preview of the persisted global index.
 
     This intentionally avoids reconstructing ``ZipmodInfo`` objects for every
-    cached row. GUI callers can show a small table or GUID search result without
+    cached row. GUI callers can show a small table or search result without
     freezing the main Qt thread on very large Mod folders.
     """
     safe_limit = max(1, min(int(limit or 500), 5000))
@@ -987,8 +987,8 @@ def load_global_zipmod_preview_rows(
         params.extend(keys)
     if needle:
         like = f"%{needle}%"
-        where.append("(i.guid LIKE ? OR i.primary_guid LIKE ? OR lower(i.migration_guids) LIKE ?)")
-        params.extend([like, like, like])
+        where.append("(i.guid LIKE ? OR i.primary_guid LIKE ? OR lower(i.migration_guids) LIKE ? OR lower(i.name) LIKE ?)")
+        params.extend([like, like, like, like])
     where_sql = " WHERE " + " AND ".join(where) if where else ""
 
     conn = _connect(cache_path)
@@ -1048,7 +1048,7 @@ def load_global_zipmod_preview_rows(
                 "file_name": row[9] or "",
                 "relative_path": row[10] or "",
                 "path": row[11] or "",
-                "search_blob": " ".join([str(row[2] or ""), str(row[3] or ""), migration_blob]).lower(),
+                "search_blob": " ".join([str(row[2] or ""), str(row[3] or ""), str(row[4] or ""), migration_blob]).lower(),
             }
         )
     return preview, total

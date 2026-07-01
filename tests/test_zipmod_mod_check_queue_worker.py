@@ -68,6 +68,28 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
         self.assertEqual([req.guid for req in required], ["com.example.mod"])
 
+    def test_core_fast_parser_prefers_structured_uar_records(self):
+        blob = b"prefix ModID\x00com.example.mod\x00Slot suffix"
+        structured = [
+            ModRequirement(
+                "theresa_c7",
+                source="uar_modid",
+                category="105",
+                slot="5802553",
+                property_name="outfit0.ChaFileClothes.ClothesTop",
+            )
+        ]
+
+        with (
+            patch("core.koi_loader.mod_check_parser.read_png_payload", return_value=SimpleNamespace(extra_bytes=blob)),
+            patch("core.koi_loader.mod_check_parser.extract_structured_requirements_from_card", return_value=structured),
+        ):
+            required = parse_card_mod_requirements_fast(r"D:\cards\card.png", use_structured_fallback=True)
+
+        self.assertEqual([req.guid for req in required], ["theresa_c7"])
+        self.assertEqual(required[0].category, "105")
+        self.assertEqual(required[0].slot, "5802553")
+
     def test_fast_card_data_can_disable_structured_fallback(self):
         worker = _ZipmodModCheckQueueWorker([])
         blob = b"KoiKatuChara prefix no strict mod records"

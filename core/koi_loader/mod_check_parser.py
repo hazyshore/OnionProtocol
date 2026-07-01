@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .dependency_reader import extract_zipmod_requirements_from_bytes
+from .dependency_reader import (
+    extract_structured_requirements_from_card,
+    extract_zipmod_requirements_from_bytes,
+    filter_zipmod_requirements,
+    has_formal_uar_requirements,
+)
 from .models import ModRequirement
 from .png_reader import read_png_payload
 
@@ -26,14 +31,15 @@ def parse_card_mod_requirements_fast(path: str | Path, *, use_structured_fallbac
         return []
 
     by_guid: dict[str, ModRequirement] = {}
+    if use_structured_fallback:
+        structured = filter_zipmod_requirements(extract_structured_requirements_from_card(Path(path)))
+        for req in structured:
+            by_guid[req.guid] = req
+        if has_formal_uar_requirements(structured):
+            return [by_guid[guid] for guid in sorted(by_guid)]
+
     for req in extract_zipmod_requirements_from_bytes(blob, source="queue_modid"):
         by_guid.setdefault(req.guid, req)
-
-    if use_structured_fallback:
-        from .dependency_reader import extract_kkex_uar_requirements_from_bytes
-
-        for req in extract_kkex_uar_requirements_from_bytes(blob, source="queue_kkex_uar"):
-            by_guid[req.guid] = req
 
     return [by_guid[guid] for guid in sorted(by_guid)]
 

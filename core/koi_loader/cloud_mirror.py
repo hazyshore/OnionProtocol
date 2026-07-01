@@ -61,7 +61,7 @@ class CloudMirrorEntry:
 
     @property
     def available(self) -> bool:
-        return self.status == "available" and bool(self.ticket or self.download_url)
+        return self.status == "available" and bool(self.ticket or self.download_url or self.sha256)
 
 
 @dataclass
@@ -349,6 +349,10 @@ def request_cloud_mirror_download_url(
     if entry.download_url:
         return entry.download_url
     if not entry.ticket:
+        request_cloud_mirror_candidate_ticket(entry, config, post_json=post_json)
+        if entry.download_url:
+            return entry.download_url
+    if not entry.ticket:
         raise CloudMirrorError("云端条目没有下载票据。")
     sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, device_hash=config.device_hash, timeout=config.timeout))
     data = sender(
@@ -365,6 +369,48 @@ def request_cloud_mirror_download_url(
     if not url:
         raise CloudMirrorError("云端没有返回下载 URL。")
     return url
+
+
+def request_cloud_mirror_candidate_ticket(
+    entry: CloudMirrorEntry,
+    config: CloudMirrorConfig,
+    *,
+    post_json: Callable[[str, dict], dict] | None = None,
+) -> CloudMirrorEntry:
+    if not entry.sha256:
+        raise CloudMirrorError("云端候选缺少 SHA256，无法换取下载票据。")
+    sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, device_hash=config.device_hash, timeout=config.timeout))
+    kind = str(entry.kind or ("shader" if entry.shader_name else "guid") or "guid").strip().lower()
+    payload: dict[str, object] = {
+        "kind": kind,
+        "sha256": entry.sha256,
+    }
+    if kind == "shader":
+        payload["shader_name"] = entry.shader_name or entry.expected_shader
+    else:
+        payload["guid"] = entry.guid or entry.expected_guid
+    data = sender(_join_endpoint(config.endpoint, "/resolve/candidate"), payload)
+    updated = _entry_from_dict(data)
+    if not (updated.ticket or updated.download_url):
+        raise CloudMirrorError("云端没有返回候选下载票据。")
+    entry.guid = updated.guid or entry.guid
+    entry.status = updated.status or entry.status
+    entry.kind = updated.kind or entry.kind
+    entry.shader_name = updated.shader_name or entry.shader_name
+    entry.name = updated.name or entry.name
+    entry.version = updated.version or entry.version
+    entry.author = updated.author or entry.author
+    entry.size = updated.size or entry.size
+    entry.sha256 = updated.sha256 or entry.sha256
+    entry.ticket = updated.ticket
+    entry.download_url = updated.download_url
+    entry.primary_guid = updated.primary_guid or entry.primary_guid
+    entry.migration_guids = updated.migration_guids or entry.migration_guids
+    entry.match_confidence = updated.match_confidence or entry.match_confidence
+    entry.expected_guid = updated.expected_guid or entry.expected_guid
+    entry.expected_shader = updated.expected_shader or entry.expected_shader
+    entry.expires_at = updated.expires_at or entry.expires_at
+    return entry
 
 
 def get_cloud_member_status(

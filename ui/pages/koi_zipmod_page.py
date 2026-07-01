@@ -11,6 +11,7 @@ import zipfile
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QThread, Signal, Qt, Slot, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -61,7 +62,7 @@ from core.koi_loader.models import DependencyCheckResult, DependencyResolution, 
 from core.koi_loader.zipmod_cache import AUTHOR_ORGANIZE_FOLDER, _author_folder_name, lookup_zipmod_hit
 from core.koi_loader.zipmod_dependency_resolver import ZipmodDependencyResolver
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
-from core.koi_loader.cloud_mirror import download_cloud_mirror_entry, normalize_cloud_config, resolve_cloud_mirror_v2
+from core.koi_loader.cloud_mirror import CloudMirrorEntry, download_cloud_mirror_entry, normalize_cloud_config, resolve_cloud_mirror_v2
 
 
 ZIPMOD_PREVIEW_LIMIT = 500
@@ -681,6 +682,8 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
         tip_parts.append(f"详情：{row.get('detail')}")
     if row.get("diagnostic"):
         tip_parts.append(f"诊断：{row.get('diagnostic')}")
+    if row.get("_cloud_candidates"):
+        tip_parts.append(f"云端候选：{len(row.get('_cloud_candidates') or [])} 个")
     if row.get("path"):
         tip_parts.append(f"路径：{row.get('path')}")
     item.setToolTip("\n".join(part for part in tip_parts if part))
@@ -774,8 +777,14 @@ def _update_mod_usage_cloud_button_state(self) -> None:
         for row in scoped_rows
     )
     has_cloud_download_target = any(
-        row.get("cloud_status") in {"云端可补", "云端Shader可补"}
-        and row.get("_cloud_entry") is not None
+        (
+            row.get("cloud_status") in {"云端可补", "云端Shader可补"}
+            and row.get("_cloud_entry") is not None
+        )
+        or (
+            row.get("cloud_status") == "云端多候选需确认"
+            and bool(row.get("_cloud_candidates"))
+        )
         for row in scoped_rows
     )
     has_copy_target = any(row.get("local_status") in COPYABLE_LOCAL_STATUSES for row in scoped_rows)
@@ -806,7 +815,7 @@ def _update_mod_usage_cloud_button_state(self) -> None:
         if busy:
             download_button.setToolTip("当前 Mod 仓库任务执行中")
         elif has_cloud_download_target:
-            download_button.setToolTip(f"下载{scope_text}中“云端可补”的部件/Shader Mod；选中依赖行时只下载选中项。")
+            download_button.setToolTip(f"下载{scope_text}中“云端可补”的部件/Shader Mod；多候选会先弹窗手动选择。")
         else:
             download_button.setToolTip(f"{scope_text}没有云端可补 Mod；请先检查云端状态。")
 
@@ -840,7 +849,13 @@ def refresh_mod_usage_table(self) -> None:
     if label is not None:
         total = len(rows)
         cloud_available = sum(1 for row in rows if row.get("cloud_status") in {"云端可补", "云端Shader可补"})
-        label.setText(f"表格：{len(filtered)} / {total} 行" + (f"｜云端可补 {cloud_available}" if cloud_available else ""))
+        cloud_candidates = sum(1 for row in rows if row.get("cloud_status") == "云端多候选需确认")
+        suffix = ""
+        if cloud_available:
+            suffix += f"｜云端可补 {cloud_available}"
+        if cloud_candidates:
+            suffix += f"｜多候选 {cloud_candidates}"
+        label.setText(f"表格：{len(filtered)} / {total} 行" + suffix)
     _update_mod_usage_cloud_button_state(self)
 
 
@@ -924,6 +939,52 @@ def _mod_usage_cloud_scope_summary(rows: list[dict[str, str]], checked_items: in
     return lines
 
 
+def _cloud_candidate_entry_from_dict(parent: object, candidate: dict[str, object]) -> CloudMirrorEntry:
+    parent_kind = str(getattr(parent, "kind", "guid") or "guid").strip().lower()
+    parent_guid = str(getattr(parent, "guid", "") or "").strip().lower()
+    parent_shader = str(getattr(parent, "shader_name", "") or "")
+    migrations = candidate.get("migration_guids") or []
+    if not isinstance(migrations, list):
+        migrations = []
+    status = str(candidate.get("status") or "").strip().lower()
+    if not status and (candidate.get("ticket") or candidate.get("download_url") or candidate.get("url") or candidate.get("sha256")):
+        status = "available"
+    return CloudMirrorEntry(
+        guid=str(candidate.get("guid") or candidate.get("expected_guid") or parent_guid).strip().lower(),
+        status=status or "not_found",
+        kind=str(candidate.get("kind") or parent_kind or "guid").strip().lower(),
+        shader_name=str(candidate.get("shader_name") or candidate.get("shader") or candidate.get("expected_shader") or parent_shader),
+        name=str(candidate.get("name") or ""),
+        version=str(candidate.get("version") or ""),
+        author=str(candidate.get("author") or ""),
+        size=int(candidate.get("size") or 0),
+        sha256=str(candidate.get("sha256") or "").strip().lower(),
+        ticket=str(candidate.get("ticket") or ""),
+        download_url=str(candidate.get("download_url") or candidate.get("url") or ""),
+        primary_guid=str(candidate.get("primary_guid") or candidate.get("guid") or parent_guid).strip().lower(),
+        migration_guids=[str(item or "").strip().lower() for item in migrations if str(item or "").strip()],
+        match_confidence=str(candidate.get("match_confidence") or candidate.get("confidence") or getattr(parent, "match_confidence", "") or "").strip().lower(),
+        expected_guid=str(candidate.get("expected_guid") or parent_guid or candidate.get("guid") or "").strip().lower(),
+        expected_shader=str(candidate.get("expected_shader") or parent_shader or candidate.get("shader_name") or ""),
+        expires_at=float(candidate.get("expires_at") or getattr(parent, "expires_at", 0.0) or 0.0),
+    )
+
+
+def _cloud_candidate_entries_for_row(row: dict[str, object]) -> list[CloudMirrorEntry]:
+    parent = row.get("_cloud_multi_entry") or row.get("_cloud_entry")
+    entries: list[CloudMirrorEntry] = []
+    for candidate in list(row.get("_cloud_candidates") or []):
+        if isinstance(candidate, CloudMirrorEntry):
+            entries.append(candidate)
+        elif isinstance(candidate, dict):
+            entries.append(_cloud_candidate_entry_from_dict(parent, candidate))
+    return entries
+
+
+def _row_cloud_available_label(row: dict[str, object]) -> str:
+    return "云端Shader可补" if str(row.get("shader_name", "") or "").strip() else "云端可补"
+
+
 def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
     rows = list(getattr(self, "koi_zipmod_mod_usage_rows", []) or [])
     entries = list(result.get("entries") or [])
@@ -945,6 +1006,8 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
             row["cloud_status"] = available_label
             row["cloud_name"] = getattr(entry, "name", "") or ""
             row["_cloud_entry"] = entry
+            row["_cloud_multi_entry"] = None
+            row["_cloud_candidates"] = []
             if getattr(entry, "name", "") and not row.get("mod_name"):
                 row["mod_name"] = getattr(entry, "name", "")
             row["diagnostic"] = str(getattr(entry, "match_confidence", "") or row.get("diagnostic", ""))
@@ -952,10 +1015,14 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
             row["cloud_status"] = "云端多候选需确认"
             row["cloud_name"] = ""
             row["_cloud_entry"] = None
+            row["_cloud_multi_entry"] = entry
+            row["_cloud_candidates"] = list(getattr(entry, "candidates", []) or [])
             row["diagnostic"] = f"云端候选 {len(getattr(entry, 'candidates', []) or [])} 个，需要人工确认。"
         else:
             row["cloud_status"] = "未收录"
             row["_cloud_entry"] = None
+            row["_cloud_multi_entry"] = None
+            row["_cloud_candidates"] = []
     self.koi_zipmod_mod_usage_rows = rows
     refresh_mod_usage_table(self)
     available_count = sum(1 for item in entries if getattr(item, "available", False))
@@ -1011,6 +1078,137 @@ def _global_index_source_for_download_destination(self, destination: Path, row: 
     if repo:
         return "mod_repository", "Mod 仓库", "repository", Path(repo)
     return None
+
+
+def _short_sha256(value: object) -> str:
+    text = str(value or "").strip().lower()
+    if len(text) <= 18:
+        return text
+    return f"{text[:12]}...{text[-6:]}"
+
+
+def _choose_cloud_candidate_for_row(self, row: dict[str, object]) -> CloudMirrorEntry | None:
+    candidates = _cloud_candidate_entries_for_row(row)
+    if not candidates:
+        QMessageBox.information(self, "云端候选", "这个多候选条目没有可展示的候选信息，请重新检查云端状态。")
+        return None
+
+    target_name = str(row.get("guid") or row.get("shader_name") or row.get("mod_name") or "").strip()
+    dialog = QDialog(self)
+    dialog.setObjectName("CloudCandidateDialog")
+    dialog.setWindowTitle("选择云端候选")
+    dialog.resize(860, 440)
+
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(16, 14, 16, 14)
+    layout.setSpacing(10)
+
+    title = QLabel(f"为 {target_name or '当前依赖'} 选择一个云端候选")
+    title.setObjectName("SectionTitleLabel")
+    layout.addWidget(title)
+
+    hint = QLabel("只会下载你选中的这一项；下载后仍会校验 SHA256、manifest GUID / Shader。")
+    hint.setObjectName("ToolHintLabel")
+    hint.setWordWrap(True)
+    layout.addWidget(hint)
+
+    table = QTableWidget(len(candidates), 7, dialog)
+    table.setObjectName("CloudCandidateTable")
+    table.setHorizontalHeaderLabels(["Mod 名称", "版本", "作者", "大小", "SHA256", "主 GUID", "置信"])
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    table.setAlternatingRowColors(True)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(28)
+    header = table.horizontalHeader()
+    for column in range(table.columnCount()):
+        header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+    table.setColumnWidth(0, 220)
+    table.setColumnWidth(1, 78)
+    table.setColumnWidth(2, 120)
+    table.setColumnWidth(3, 82)
+    table.setColumnWidth(4, 145)
+    table.setColumnWidth(5, 150)
+    table.setColumnWidth(6, 105)
+
+    for index, entry in enumerate(candidates):
+        values = [
+            entry.name or entry.primary_guid or entry.guid or entry.shader_name,
+            entry.version,
+            entry.author,
+            _format_mod_size(entry.size),
+            _short_sha256(entry.sha256),
+            entry.primary_guid or entry.guid,
+            entry.match_confidence,
+        ]
+        tip = "\n".join(
+            part
+            for part in [
+                f"名称：{entry.name or '-'}",
+                f"GUID：{entry.guid or '-'}",
+                f"主 GUID：{entry.primary_guid or '-'}",
+                f"Shader：{entry.shader_name or '-'}",
+                f"SHA256：{entry.sha256 or '-'}",
+                f"大小：{_format_mod_size(entry.size)}",
+                f"状态：{'可下载' if entry.available else '缺少下载票据'}",
+            ]
+            if part
+        )
+        for column, value in enumerate(values):
+            item = QTableWidgetItem(str(value or ""))
+            item.setToolTip(tip)
+            table.setItem(index, column, item)
+        table.setRowHeight(index, 28)
+
+    layout.addWidget(table, 1)
+
+    button_row = QHBoxLayout()
+    button_row.addStretch(1)
+    cancel_button = QPushButton("取消")
+    choose_button = QPushButton("选择并下载")
+    choose_button.setObjectName("PrimaryActionButton")
+    button_row.addWidget(cancel_button)
+    button_row.addWidget(choose_button)
+    layout.addLayout(button_row)
+
+    selected: dict[str, CloudMirrorEntry | None] = {"entry": None}
+
+    def current_entry() -> CloudMirrorEntry | None:
+        index = int(table.currentRow())
+        if index < 0 or index >= len(candidates):
+            return None
+        return candidates[index]
+
+    def refresh_choice_state() -> None:
+        entry = current_entry()
+        choose_button.setEnabled(bool(entry and entry.available))
+        if entry and not entry.available:
+            choose_button.setToolTip("这个候选没有下载票据，请重新检查云端状态或等待云端部署更新。")
+        else:
+            choose_button.setToolTip("")
+
+    def accept_choice() -> None:
+        entry = current_entry()
+        if not entry:
+            return
+        if not entry.available:
+            QMessageBox.information(dialog, "云端候选", "这个候选缺少下载票据，不能下载。请重新检查云端状态。")
+            return
+        selected["entry"] = entry
+        dialog.accept()
+
+    cancel_button.clicked.connect(dialog.reject)
+    choose_button.clicked.connect(accept_choice)
+    table.itemSelectionChanged.connect(refresh_choice_state)
+    table.itemDoubleClicked.connect(lambda _item: accept_choice())
+    first_available = next((index for index, item in enumerate(candidates) if item.available), 0)
+    table.selectRow(first_available)
+    refresh_choice_state()
+
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return selected["entry"]
 
 
 def _format_mod_size(size: int | float) -> str:
@@ -1119,8 +1317,19 @@ def download_mod_usage_cloud_available(self) -> None:
         QMessageBox.information(self, "提示", "当前 Mod 仓库任务执行中，请稍候。")
         return
     rows, has_selection = _mod_usage_rows_for_current_scope(self)
-    available_rows = [row for row in rows if row.get("cloud_status") in {"云端可补", "云端Shader可补"} and row.get("_cloud_entry") is not None]
-    if not available_rows:
+    target_rows = [
+        row
+        for row in rows
+        if (
+            row.get("cloud_status") in {"云端可补", "云端Shader可补"}
+            and row.get("_cloud_entry") is not None
+        )
+        or (
+            row.get("cloud_status") == "云端多候选需确认"
+            and bool(row.get("_cloud_candidates"))
+        )
+    ]
+    if not target_rows:
         scope = "选中的行里" if has_selection else ""
         QMessageBox.information(self, "提示", f"{scope}没有云端可补的部件/Shader Mod。请先点击“检查选中/全部云端”。")
         return
@@ -1128,6 +1337,20 @@ def download_mod_usage_cloud_available(self) -> None:
     if not config.is_ready:
         QMessageBox.information(self, "云端补全未启用", "请先到软件设置里启用云端 Mod 补全并填写 Endpoint。")
         return
+    available_rows: list[dict[str, object]] = []
+    for row in target_rows:
+        if row.get("cloud_status") == "云端多候选需确认":
+            selected_entry = _choose_cloud_candidate_for_row(self, row)
+            if selected_entry is None:
+                return
+            row["_cloud_entry"] = selected_entry
+            row["cloud_status"] = _row_cloud_available_label(row)
+            row["cloud_name"] = selected_entry.name or ""
+            if selected_entry.name and not row.get("mod_name"):
+                row["mod_name"] = selected_entry.name
+            row["diagnostic"] = f"已选择云端候选：{selected_entry.match_confidence or 'manual'} | sha256={_short_sha256(selected_entry.sha256)}"
+        available_rows.append(row)
+    refresh_mod_usage_table(self)
     by_file: dict[str, dict[str, object]] = {}
     for row in available_rows:
         entry = row.get("_cloud_entry")
@@ -3258,13 +3481,13 @@ def setup_koi_zipmod_page(window):
         workbench_header.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
     self.koi_zipmod_mod_copy_button.setFixedHeight(28)
     self.koi_zipmod_mod_copy_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    self.koi_zipmod_guid_search_label = QLabel("GUID 搜索")
+    self.koi_zipmod_guid_search_label = QLabel("GUID/名称搜索")
     self.koi_zipmod_guid_search_label.setFixedHeight(26)
     self.koi_zipmod_guid_search_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     self.koi_zipmod_guid_search_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     workbench_header.addWidget(self.koi_zipmod_guid_search_label, 0, Qt.AlignmentFlag.AlignVCenter)
     self.koi_zipmod_guid_search = QLineEdit()
-    self.koi_zipmod_guid_search.setPlaceholderText("输入 GUID 查找 Mod")
+    self.koi_zipmod_guid_search.setPlaceholderText("输入 GUID 或名称查找 Mod")
     self.koi_zipmod_guid_search.setClearButtonEnabled(True)
     self.koi_zipmod_guid_search.setMinimumWidth(260)
     self.koi_zipmod_guid_search.setMaximumWidth(420)
@@ -4072,6 +4295,7 @@ def _zipmod_preview_row(source_label: str, source_key: str, guid: str, info) -> 
     search_blob = " ".join([
         str(guid or ""),
         primary_guid,
+        str(getattr(info, "name", "") or ""),
         *[str(item or "") for item in migration_guids],
     ]).lower()
     return {
@@ -4222,7 +4446,7 @@ def _apply_zipmod_preview_filter(self, text: str | None = None):
     if needle:
         _set_zipmod_preview_info(
             self,
-            f"GUID 搜索：匹配 {matched_total}/{total} 条{limit_hint}。",
+            f"GUID/名称搜索：匹配 {matched_total}/{total} 条{limit_hint}。",
             f"搜索：{matched_total}/{total} 条",
         )
     elif getattr(self, "koi_zipmod_preview_summary", ""):
@@ -4232,7 +4456,7 @@ def _apply_zipmod_preview_filter(self, text: str | None = None):
         extra = f"，表格仅显示前 {ZIPMOD_PREVIEW_LIMIT} 条" if total > ZIPMOD_PREVIEW_LIMIT else ""
         _set_zipmod_preview_info(
             self,
-            f"当前预览 {total} 条 Mod 索引记录{extra}。可在右侧输入 GUID 过滤。",
+            f"当前预览 {total} 条 Mod 索引记录{extra}。可在右侧输入 GUID 或名称过滤。",
             f"预览：{total} 条",
         )
 
@@ -4258,11 +4482,11 @@ def _restore_zipmod_preview_default(self):
         shown = min(len(rows), ZIPMOD_PREVIEW_LIMIT)
         _set_zipmod_preview_info(
             self,
-            f"已清空 GUID 搜索，恢复缓存预览前 {shown}/{total} 条。",
+            f"已清空 GUID/名称搜索，恢复缓存预览前 {shown}/{total} 条。",
             f"预览：{shown}/{total} 条",
         )
     else:
-        _set_zipmod_preview_info(self, "已清空 GUID 搜索。输入 GUID 可直接从全局缓存查找 Mod。", "已清空搜索")
+        _set_zipmod_preview_info(self, "已清空 GUID/名称搜索。输入 GUID 或名称可直接从全局缓存查找 Mod。", "已清空搜索")
 
 
 def _on_zipmod_preview_search_changed(self, text: str):
@@ -4315,7 +4539,7 @@ def auto_load_zipmod_index_on_startup(self, *, force: bool = False):
     if label is not None:
         _set_zipmod_preview_info(
             self,
-            f"已自动加载索引状态：共 {total_valid} 条记录。输入 GUID 可直接从缓存查找 Mod。",
+            f"已自动加载索引状态：共 {total_valid} 条记录。输入 GUID 或名称可直接从缓存查找 Mod。",
             f"索引：{total_valid} 条",
         )
     _update_zipmod_author_organize_button_state(self)
@@ -4341,21 +4565,21 @@ def _apply_zipmod_preview_query_result(self, request_id: int, needle: str, rows:
     if label is not None:
         if not total:
             if needle:
-                _set_zipmod_preview_info(self, f"GUID 搜索：没有找到 {needle}。", f"未找到：{needle}")
+                _set_zipmod_preview_info(self, f"GUID/名称搜索：没有找到 {needle}。", f"未找到：{needle}")
             else:
                 _set_zipmod_preview_info(self, "全局索引里暂无可预览记录。请先建立全局索引。", "无可预览记录")
         elif needle:
             shown = min(len(rows), ZIPMOD_PREVIEW_LIMIT)
             _set_zipmod_preview_info(
                 self,
-                f"GUID 搜索：匹配 {total} 条，显示前 {shown} 条。",
+                f"GUID/名称搜索：匹配 {total} 条，显示前 {shown} 条。",
                 f"搜索：{total} 条",
             )
         else:
             shown = min(len(rows), ZIPMOD_PREVIEW_LIMIT)
             _set_zipmod_preview_info(
                 self,
-                f"已从全局缓存读取索引状态，表格轻量预览前 {shown}/{total} 条。输入 GUID 可直接从缓存查找。",
+                f"已从全局缓存读取索引状态，表格轻量预览前 {shown}/{total} 条。输入 GUID 或名称可直接从缓存查找。",
                 f"预览：{shown}/{total} 条",
             )
 
@@ -4455,7 +4679,7 @@ def render_global_zipmod_index_result(self, result):
             lines.append(f"... 剩余 {len(duplicate_rows) - 200} 项已省略")
         lines.append("")
 
-    lines.append("Mod 预览表格：仍保持轻量模式，只从缓存读取前几百条；输入 GUID 会直接查询数据库。")
+    lines.append("Mod 预览表格：仍保持轻量模式，只从缓存读取前几百条；输入 GUID 或名称会直接查询数据库。")
     _log_zipmod_report(self, lines)
     self.koi_zipmod_last_index = None
     self.koi_zipmod_last_label = "全局_Mod_索引"
@@ -4627,13 +4851,13 @@ def show_global_zipmod_index_status(self):
             lines.append(f"更新时间：{_stamp(float(row.get('updated_at') or 0))}")
             lines.append("")
         lines.append(f"缓存索引记录：{total_valid} 条。")
-        lines.append("状态按钮只做轻量查询，不会自动重载表格；右上输入 GUID 会直接查缓存。")
+        lines.append("状态按钮只做轻量查询，不会自动重载表格；右上输入 GUID 或名称会直接查缓存。")
         self.koi_zipmod_preview_mode = "global_cache"
         label = getattr(self, "koi_zipmod_preview_info", None)
         if label is not None:
             _set_zipmod_preview_info(
                 self,
-                f"索引状态已读取：共 {total_valid} 条记录。输入 GUID 可从缓存查找 Mod。",
+                f"索引状态已读取：共 {total_valid} 条记录。输入 GUID 或名称可从缓存查找 Mod。",
                 f"索引：{total_valid} 条",
             )
     _log_zipmod_report(self, lines)

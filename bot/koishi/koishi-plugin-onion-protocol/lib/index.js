@@ -16,97 +16,97 @@ exports.Config = Schema.intersect([
   Schema.object({
     publicAuthority: Schema.number()
       .default(0)
-      .description('普通用户可使用命令所需的最低权限。官方 QQ 适配器用户未自动入库时建议填 0。'),
+      .description('普通命令的最低权限。'),
     adminAuthority: Schema.number()
       .default(3)
-      .description('管理员命令所需权限，例如后续发送文件、维护缓存等操作。'),
+      .description('管理命令的最低权限。'),
   }).description('基础设置'),
 
   Schema.object({
     cloudBaseUrl: Schema.string()
       .role('link')
-      .description('OnionProtocol 云端 API 地址。未填写时只会返回占位提示，不会查询云端。'),
+      .description('云端 API 地址。'),
     memberKey: Schema.string()
       .role('secret')
-      .description('用于云端查询的会员 Key。请只填在 Koishi 配置里，不要写进源码或截图公开。'),
+      .description('云端查询会员 Key。'),
     deviceHash: Schema.string()
-      .description('可选的 64 位设备标识。留空时会根据当前 Koishi 工作区自动生成。'),
+      .description('设备绑定标识。'),
     requestTimeoutMs: Schema.number()
       .default(10000)
-      .description('访问 OnionProtocol 云端 API 的超时时间，单位为毫秒。'),
+      .description('云端请求超时时间。'),
   }).description('云端查询设置'),
 
   Schema.object({
     enableMonetary: Schema.boolean()
       .default(false)
-      .description('开启后，查询和下载会调用 monetary 插件扣除点数。需要先安装并启用 monetary。'),
+      .description('启用货币扣费。'),
     queryCost: Schema.number()
       .default(0)
-      .description('每次云端查询消耗的点数。包括 `op guid`、`op shader`、`op ocr`。填 0 表示不扣费。'),
+      .description('每次查询消耗点数。'),
     downloadCost: Schema.number()
       .default(0)
-      .description('用户回复识别结果下载单个 Mod 时消耗的点数。填 0 表示不扣费。'),
+      .description('每次下载消耗点数。'),
     monetaryCurrency: Schema.string()
       .default('default')
-      .description('monetary 使用的货币名称。默认值为 `default`。'),
+      .description('货币名称。'),
   }).description('货币设置'),
 
   Schema.object({
     enableImageOcr: Schema.boolean()
       .default(true)
-      .description('开启后，`op ocr` 可以识别图片附件、图片 URL，或复用最近发送的图片。'),
+      .description('启用图片 OCR。'),
     ocrEngine: Schema.union([
-      Schema.const('rapidocr').description('优先使用外部 RapidOCR 服务。推荐用于游戏截图。'),
-      Schema.const('tesseract').description('只使用内置 Tesseract OCR。部署简单，但游戏截图准确率较低。'),
-      Schema.const('auto').description('先尝试外部 OCR 服务，失败后自动回退到 Tesseract。'),
+      Schema.const('rapidocr').description('使用 RapidOCR 服务。'),
+      Schema.const('tesseract').description('使用 Tesseract OCR。'),
+      Schema.const('auto').description('自动选择 OCR。'),
     ])
       .default('rapidocr')
-      .description('图片 OCR 引擎。当前推荐使用 RapidOCR。'),
+      .description('OCR 引擎。'),
     ocrServiceUrl: Schema.string()
       .role('link')
       .default(DEFAULT_RAPID_OCR_URL)
-      .description('外部 OCR 服务地址。例如飞牛 RapidOCR：`http://飞牛IP:8866/ocr`。'),
+      .description('OCR 服务地址。'),
     ocrUploadField: Schema.string()
       .default('image_file')
-      .description('上传图片时使用的 multipart 字段名。当前 RapidOCR 服务使用 `image_file`。'),
+      .description('图片上传字段名。'),
     ocrLanguage: Schema.string()
       .default(DEFAULT_OCR_LANGUAGE)
-      .description('Tesseract 识别语言。GUID 可能包含中文、日文、韩文、英文和数字。'),
+      .description('Tesseract 识别语言。'),
     ocrLangPath: Schema.string()
-      .description('Tesseract 语言文件路径。留空时使用 Tesseract.js 默认下载或缓存。'),
+      .description('Tesseract 语言文件路径。'),
     ocrCachePath: Schema.string()
       .default('data/tesseract')
-      .description('Tesseract 语言文件缓存目录。相对路径会基于 Koishi 工作目录解析。'),
+      .description('Tesseract 缓存目录。'),
     ocrGzip: Schema.boolean()
       .default(true)
-      .description('语言文件是否为 gzip 压缩格式。使用 CDN 或本地 `.traineddata.gz` 时保持开启。'),
+      .description('语言文件 gzip 开关。'),
     ocrTimeoutMs: Schema.number()
       .default(DEFAULT_OCR_TIMEOUT_MS)
-      .description('单张图片 OCR 的最长等待时间，单位为毫秒。'),
+      .description('OCR 超时时间。'),
     ocrMaxImageBytes: Schema.number()
       .default(8 * 1024 * 1024)
-      .description('允许下载或识别的最大图片大小，单位为字节。'),
+      .description('最大图片大小。'),
     ocrPreprocess: Schema.boolean()
       .default(true)
-      .description('开启后会对图片进行放大、增强、二值化等预处理，提高截图识别率。'),
+      .description('启用图片预处理。'),
     recentImageTtlMs: Schema.number()
       .default(10 * 60 * 1000)
-      .description('用户发送图片后，`op ocr` 可复用这张图片的有效时间，单位为毫秒。'),
+      .description('最近图片有效时间。'),
     pendingDownloadTtlMs: Schema.number()
       .default(10 * 60 * 1000)
-      .description('OCR 结果可通过回复“下载 序号”继续操作的有效时间，单位为毫秒。'),
+      .description('下载回复有效时间。'),
   }).description('图片 OCR 设置'),
 
   Schema.object({
     sendFileMode: Schema.union([
-      Schema.const('koishi-file').description('使用 Koishi 通用文件消息 `h.file()`。优先用于本地测试。'),
-      Schema.const('url-only').description('不上传文件，只回复云端下载链接。'),
+      Schema.const('koishi-file').description('发送文件消息。'),
+      Schema.const('url-only').description('只回复下载链接。'),
     ])
       .default('koishi-file')
-      .description('文件发送方式。QQ 官方适配器能否支持 `h.file()` 需要实测。'),
+      .description('文件发送方式。'),
     allowGroupFileSend: Schema.boolean()
       .default(false)
-      .description('是否允许机器人向群内发送文件。QQ 官方适配器文件能力确认前建议保持关闭。'),
+      .description('允许群内发文件。'),
   }).description('文件发送设置'),
 ])
 
@@ -468,17 +468,17 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
   if (!isReplyToOcrResult(session)) return '请回复 OCR 识别结果消息，并发送“下载 序号”。'
 
   const pending = getPendingDownload(pendingDownloads, session, config)
-  if (!pending) return '这条 OCR 结果已过期，或不是由你发起的识别。请重新发送图片并执行 op ocr。'
+  if (!pending) return '这条 OCR 结果已过期。请重新发送图片并执行 op ocr。'
 
-  const item = pending.items.find((entry) => entry.index === command.index)
+  const item = pending.items.find((entry) => entry.key === command.key)
   if (!item) {
-    const available = pending.items.map((entry) => entry.index).join('、') || '无'
-    return `没有可下载的序号：${command.index}\n当前可下载序号：${available}`
+    const available = pending.items.map((entry) => entry.key).join('、') || '无'
+    return `没有可下载的序号：${command.key}\n当前可下载序号：${available}`
   }
 
   if (!config.allowGroupFileSend) {
     return [
-      `已确认下载项：${item.kind} ${item.query}`,
+      `已确认下载项：${item.kind} ${item.query}${item.candidateLabel ? ` (${item.candidateLabel})` : ''}`,
       '群文件发送当前未开启。请先验证 QQ 官方适配器文件发送能力，再启用 allowGroupFileSend。',
     ].join('\n')
   }
@@ -546,9 +546,9 @@ async function handleFileTest(config, session) {
 
 function parseDownloadReply(session) {
   const text = stripKoishiElements(String(session.content || '')).trim()
-  const match = text.match(/^(?:下载|发送|发|下|download|send)\s*#?(\d+)\s*$/i)
+  const match = text.match(/^(?:下载|发送|发|下|download|send)\s*#?(\d+(?:[-._]\d+)?)\s*$/i)
   if (!match) return null
-  return { index: Number(match[1]) }
+  return { key: match[1].replace(/[._]/g, '-') }
 }
 
 function stripKoishiElements(text) {
@@ -571,20 +571,12 @@ function pendingDownloadKey(session) {
   return [
     String(session && session.platform || ''),
     String(session && (session.channelId || session.guildId) || ''),
-    String(session && session.userId || ''),
   ].join(':')
 }
 
 function rememberPendingDownloads(pendingDownloads, session, config, extracted, result, reply) {
   if (!pendingDownloads || !session) return
-  const items = collectOcrItems(extracted, result)
-    .filter((item) => item.status === 'available')
-    .map((item) => ({
-      index: item.index,
-      kind: item.kind,
-      query: item.query,
-      result: item.result,
-    }))
+  const items = collectDownloadableOcrItems(collectOcrItems(extracted, result))
   if (!items.length) return
   const key = pendingDownloadKey(session)
   if (!key.replace(/:/g, '')) return
@@ -671,7 +663,13 @@ async function downloadCloudEntry(config, item) {
 async function requestCloudDownloadUrl(config, entry) {
   const direct = normalizeArg(entry.download_url || entry.url)
   if (direct) return direct
-  const ticket = normalizeArg(entry.ticket || entry.download_ticket)
+  let ticket = normalizeArg(entry.ticket || entry.download_ticket)
+  if (!ticket && normalizeSha256(entry.sha256)) {
+    await requestCloudCandidateTicket(config, entry)
+    const updatedDirect = normalizeArg(entry.download_url || entry.url)
+    if (updatedDirect) return updatedDirect
+    ticket = normalizeArg(entry.ticket || entry.download_ticket)
+  }
   if (!ticket) throw new Error('云端条目没有下载票据。')
   const data = await postJson(config, '/download', {
     ticket,
@@ -686,6 +684,34 @@ async function requestCloudDownloadUrl(config, entry) {
   const url = normalizeArg(data.download_url || data.url)
   if (!url) throw new Error('云端没有返回下载 URL。')
   return url
+}
+
+async function requestCloudCandidateTicket(config, entry) {
+  const sha256 = normalizeSha256(entry.sha256)
+  if (!sha256) throw new Error('云端候选缺少 SHA256，无法换取下载票据。')
+  const kind = normalizeArg(entry.kind || (entry.shader_name || entry.shader || entry.expected_shader ? 'shader' : 'guid')).toLowerCase()
+  const payload = {
+    kind,
+    sha256,
+  }
+  if (kind === 'shader') {
+    payload.shader_name = entry.shader_name || entry.shader || entry.expected_shader || ''
+  } else {
+    payload.guid = entry.guid || entry.expected_guid || entry.primary_guid || ''
+  }
+  const data = await postJson(config, '/resolve/candidate', payload)
+  if (!data || data.ok === false) {
+    throw new Error(data && data.message || '云端候选票据请求失败。')
+  }
+  entry.ticket = data.ticket || data.download_ticket || entry.ticket || ''
+  entry.download_url = data.download_url || data.url || entry.download_url || ''
+  entry.guid = data.guid || data.expected_guid || entry.guid
+  entry.shader_name = data.shader_name || data.shader || data.expected_shader || entry.shader_name
+  entry.primary_guid = data.primary_guid || entry.primary_guid
+  entry.name = data.name || entry.name
+  entry.sha256 = data.sha256 || entry.sha256
+  entry.kind = data.kind || entry.kind
+  return entry
 }
 
 function cloudDownloadHeaders(config, url) {
@@ -1121,25 +1147,55 @@ async function handleShader(ctx, config, argv, name) {
 }
 
 async function resolveBatch(config, guids, shaders, sessionInfo) {
+  const lookupGuids = buildGuidLookupList(guids)
   const data = await postJson(config, '/resolve', {
     api_version: 2,
-    requirements: guids.map((guid) => ({ guid })),
+    requirements: lookupGuids.map((guid) => ({ guid })),
     shaders,
     session: sessionInfo,
   })
   if (!data || data.ok === false) return data
+  const lowerGuids = guids.filter((guid) => {
+    const lower = buildLowercaseGuidFallback(guid)
+    if (!lower) return false
+    const entry = pickResolveEntry(data, 'guid', guid)
+    return getResolveStatus(entry) === 'not_found'
+  }).map((guid) => buildLowercaseGuidFallback(guid))
+  const uniqueLowerGuids = []
+  for (const guid of lowerGuids) addUnique(uniqueLowerGuids, guid)
+  if (uniqueLowerGuids.length) {
+    const fallback = await postJson(config, '/resolve', {
+      api_version: 2,
+      requirements: uniqueLowerGuids.map((guid) => ({ guid })),
+      shaders: [],
+      session: sessionInfo,
+    })
+    mergeResolveResults(data, fallback)
+  }
   return data
 }
 
 async function resolveGuid(config, guid, sessionInfo) {
+  const lookupGuids = buildGuidLookupList([guid])
   const data = await postJson(config, '/resolve', {
     api_version: 2,
-    requirements: [{ guid }],
+    requirements: lookupGuids.map((value) => ({ guid: value })),
     shaders: [],
     session: sessionInfo,
   })
   if (!data || data.ok === false) return data
-  return pickResolveEntry(data, 'guid', guid)
+  const result = pickResolveEntry(data, 'guid', guid)
+  const lower = buildLowercaseGuidFallback(guid)
+  if (getResolveStatus(result) !== 'not_found' || !lower) return result
+  const fallback = await postJson(config, '/resolve', {
+    api_version: 2,
+    requirements: [{ guid: lower }],
+    shaders: [],
+    session: sessionInfo,
+  })
+  if (!fallback || fallback.ok === false) return result
+  const fallbackResult = pickResolveEntry(fallback, 'guid', lower)
+  return getResolveStatus(fallbackResult) === 'not_found' ? result : fallbackResult
 }
 
 async function resolveShader(config, shader, sessionInfo) {
@@ -1157,13 +1213,16 @@ function extractLookupTerms(text, config = {}) {
   const guids = []
   const shaders = []
   const addGuid = (value) => {
-    for (const candidate of expandLookupGuidCandidates(value, config)) addUnique(guids, candidate)
+    const values = hasGuidWhitespace(value) ? extractNoSpaceGuidTokens(value) : [value]
+    for (const item of values) {
+      for (const candidate of expandLookupGuidCandidates(item, config)) addUnique(guids, candidate)
+    }
   }
   const addShader = (value) => addUnique(shaders, cleanupCandidate(value))
   const prepared = String(text || '').replace(
     /\s+((?:missing\s+shader|shader|missing\s+zipmod|missing\s+mod|zipmod|guid|mod|缺失(?:的)?(?:mod)?|缺少(?:的)?(?:mod)?|缺失项)\s*[:：=])/gi,
     '\n$1',
-  )
+  ).replace(/(?<!^)\s*(?=\[\d{1,6}\]\s*\[[^\]\r\n]{1,80}\])/g, '\n')
   const lines = prepared.split(/\r?\n/)
 
   for (const rawLine of lines) {
@@ -1172,6 +1231,9 @@ function extractLookupTerms(text, config = {}) {
 
     const uarCandidates = extractUarMissingCandidates(line)
     for (const candidate of uarCandidates) addGuid(candidate)
+
+    const studioItemCandidates = extractConvertedStudioItemCandidates(line)
+    for (const candidate of studioItemCandidates) addGuid(candidate)
 
     const shaderMatches = line.match(/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.+@-]+/g) || []
     for (const shader of shaderMatches) addShader(shader)
@@ -1184,7 +1246,7 @@ function extractLookupTerms(text, config = {}) {
       continue
     }
 
-    if (uarCandidates.length || looksLikeMissingNoiseLine(line)) continue
+    if (uarCandidates.length || studioItemCandidates.length || looksLikeMissingNoiseLine(line)) continue
 
     const authorTail = extractAuthorTailCandidate(line)
     if (authorTail) {
@@ -1224,15 +1286,17 @@ function expandLookupGuidCandidates(value, config) {
   const candidates = []
   const add = (candidate) => {
     const text = cleanupCandidate(candidate)
-    if (text && !candidates.some((item) => normalizeLookupKey(item) === normalizeLookupKey(text))) {
+    if (text && !hasGuidWhitespace(text) && !candidates.some((item) => normalizeLookupKey(item) === normalizeLookupKey(text))) {
       candidates.push(text)
     }
   }
 
   const cleaned = cleanupCandidate(value)
-  add(cleaned)
-  for (const candidate of expandOcrGuidCandidates(cleaned)) add(candidate)
   for (const candidate of buildKnownOcrRepairs(cleaned)) add(candidate)
+  if (!hasGuidWhitespace(cleaned)) {
+    add(cleaned)
+    for (const candidate of expandOcrGuidCandidates(cleaned)) add(candidate)
+  }
 
   return candidates
 }
@@ -1254,6 +1318,33 @@ function extractUarMissingCandidates(line) {
         candidates.push(value)
       }
     }
+  }
+  return candidates
+}
+
+function extractConvertedStudioItemCandidates(line) {
+  const text = String(line || '')
+  if (!/converted\s*to\s*WTF\s*studio\s*item/i.test(text)) return []
+  const candidates = []
+  const rowPattern = /\[\d{1,6}\]\s*((?:\[[^\]\r\n]{1,80}\]\s*){1,4})\s*converted\s*to\s*WTF\s*studio\s*item/gi
+  for (const match of text.matchAll(rowPattern)) {
+    const parts = []
+    for (const part of String(match[1] || '').matchAll(/\[([^\]\r\n]{1,80})\]/g)) {
+      const value = cleanupCandidate(part[1])
+      if (value) parts.push(value)
+    }
+    const named = parts.find((part) => /[A-Za-z_\-\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af]/.test(part) && !/^\d+$/.test(part))
+    if (named && !candidates.includes(named)) candidates.push(named)
+  }
+  return candidates
+}
+
+function extractNoSpaceGuidTokens(value) {
+  const tokens = String(value || '').split(/\s+/).map((item) => cleanupCandidate(item)).filter(Boolean)
+  const candidates = tokens.filter((token) => looksLikeGuidCandidate(token) || /^(?:[A-Za-z0-9]+_+[A-Za-z0-9_.-]+|\[[^\]]+\][A-Za-z0-9_.-]+)$/.test(token))
+  const hasStrongToken = candidates.some((token) => /[\[\]_.-]/.test(token))
+  if (!hasStrongToken && tokens.length >= 2 && tokens.length <= 3 && tokens.every((token) => /^[A-Za-z0-9]+$/.test(token))) {
+    candidates.push(tokens.join('_'))
   }
   return candidates
 }
@@ -1327,7 +1418,7 @@ function buildKnownOcrRepairs(value) {
     .replace(/Sae_hair[_-]?1[_-]?[RkK]i[kh]?$/i, 'Sae_hair_1_1')
     .replace(/Sae_hair[_-]?ib$/i, 'Sae_hair_1_1')
   text = repairOcrGuidSeparators(cleanupOcrGuidCandidate(text))
-  add(text)
+  if (!hasGuidWhitespace(source) || /Sae|Sac|Soe|Sacha/i.test(source)) add(text)
 
   const hairMatch = text.match(/^(Sae_hair)(?:[_-]?[^A-Za-z0-9]?)*(\d)[_\-]?(?:\d)?1/i)
   if (hairMatch) add(`${hairMatch[1]}_${hairMatch[2]}_1`)
@@ -1364,6 +1455,7 @@ function cleanupCandidate(value) {
 function looksLikeGuidCandidate(value) {
   const text = cleanupCandidate(value)
   if (!text || text.length > 160) return false
+  if (hasGuidWhitespace(text)) return false
   if (/^(missing|zipmod|guid|mod|shader|name|version|author)$/i.test(text)) return false
   if (text.includes('/')) return false
   return /[\[\]._\-\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(text)
@@ -1372,8 +1464,13 @@ function looksLikeGuidCandidate(value) {
 function addUnique(list, value) {
   const text = cleanupCandidate(value)
   if (!text) return
+  if (hasGuidWhitespace(text)) return
   const key = normalizeLookupKey(text)
   if (!list.some((item) => normalizeLookupKey(item) === key)) list.push(text)
+}
+
+function hasGuidWhitespace(value) {
+  return /\s/.test(String(value || ''))
 }
 
 function pickResolveEntry(data, kind, query) {
@@ -1383,7 +1480,7 @@ function pickResolveEntry(data, kind, query) {
       ? data.entries
       : []
   const normalized = normalizeLookupKey(query)
-  const entry = results.find((item) => {
+  const matches = results.filter((item) => {
     if (!item || typeof item !== 'object') return false
     if (kind === 'shader') {
       const shader = item.shader_name || item.shader || item.expected_shader
@@ -1392,6 +1489,7 @@ function pickResolveEntry(data, kind, query) {
     const guid = item.guid || item.expected_guid || item.primary_guid
     return normalizeLookupKey(guid) === normalized
   })
+  const entry = sortResolveMatches(matches)[0]
   if (entry) return entry
   return kind === 'shader'
     ? { kind, shader_name: query, status: 'not_found' }
@@ -1400,6 +1498,58 @@ function pickResolveEntry(data, kind, query) {
 
 function normalizeLookupKey(value) {
   return String(value || '').trim().toLowerCase()
+}
+
+function buildLowercaseGuidFallback(value) {
+  const guid = normalizeArg(value)
+  if (!guid) return ''
+  const lower = guid.toLowerCase()
+  return lower === guid ? '' : lower
+}
+
+function buildGuidLookupList(guids) {
+  const list = []
+  const addExact = (value) => {
+    const text = cleanupCandidate(value)
+    if (!text || hasGuidWhitespace(text)) return
+    if (!list.includes(text)) list.push(text)
+  }
+  for (const guid of guids || []) {
+    addExact(guid)
+  }
+  return list
+}
+
+function getResolveStatus(entry) {
+  return String(entry && (entry.status || (entry.found ? 'available' : 'not_found')) || 'not_found')
+    .trim()
+    .toLowerCase()
+}
+
+function sortResolveMatches(matches) {
+  const rank = (entry) => {
+    const status = getResolveStatus(entry)
+    if (status === 'multi_candidate') return 0
+    if (status === 'available') return 1
+    return 2
+  }
+  return [...matches].sort((a, b) => rank(a) - rank(b))
+}
+
+function mergeResolveResults(target, source) {
+  if (!target || !source || source.ok === false) return
+  const targetResults = Array.isArray(target.results)
+    ? target.results
+    : Array.isArray(target.entries)
+      ? target.entries
+      : null
+  const sourceResults = Array.isArray(source.results)
+    ? source.results
+    : Array.isArray(source.entries)
+      ? source.entries
+      : []
+  if (!targetResults || !sourceResults.length) return
+  targetResults.push(...sourceResults)
 }
 
 async function postJson(config, path, payload) {
@@ -1473,7 +1623,7 @@ function formatLookupReply(kind, query, result) {
 
   const status = String(result.status || (result.found ? 'available' : 'not_found')).trim().toLowerCase()
   if (status === 'available') {
-    const lines = [`云端有：${query}`]
+    const lines = [`云端已收录：${query}`]
     if (result.name) lines.push(`名称：${result.name}`)
     if (result.version) lines.push(`版本：${result.version}`)
     if (result.author) lines.push(`作者：${result.author}`)
@@ -1491,7 +1641,7 @@ function formatLookupReply(kind, query, result) {
   if (status === 'multi_candidate') {
     const count = Array.isArray(result.candidates) ? result.candidates.length : result.count
     return [
-      `云端有多个候选：${query}`,
+      `云端存在多个候选：${query}`,
       `候选数量：${count == null ? '未知' : count}`,
       '需要后续选择具体文件后才能发送。',
     ].join('\n')
@@ -1520,10 +1670,11 @@ function formatOcrReply(extracted, result) {
   ]
 
   const sortedItems = collectOcrItems(extracted, result)
-  const availableItems = sortedItems.filter((item) => item.status === 'available')
+  const downloadableItems = collectDownloadableOcrItems(sortedItems)
+  const multiItems = sortedItems.filter((item) => item.status === 'multi_candidate')
   let skippedNotFound = 0
   for (const item of sortedItems) {
-    if (item.status === 'not_found' && item.index > 5 && availableItems.length) {
+    if (item.status === 'not_found' && item.index > 5 && downloadableItems.length) {
       skippedNotFound += 1
       continue
     }
@@ -1531,10 +1682,12 @@ function formatOcrReply(extracted, result) {
   }
   if (skippedNotFound) lines.push(`另有 ${skippedNotFound} 个疑似噪声候选未显示。`)
 
-  if (availableItems.length) {
-    lines.push(`可补数量：${availableItems.length}`)
-    lines.push(`可下载序号：${availableItems.map((item) => item.index).join('、')}`)
+  if (downloadableItems.length) {
+    lines.push(`可补数量：${downloadableItems.length}`)
+    lines.push(`可下载序号：${downloadableItems.map((item) => item.key).join('、')}`)
     lines.push('请回复本消息：下载 <序号>')
+  } else if (multiItems.length) {
+    lines.push('存在多候选项，但没有可下载候选。')
   } else {
     lines.push('云端未收录可补项。')
   }
@@ -1550,12 +1703,12 @@ function collectOcrItems(extracted, result) {
   const items = []
   for (const guid of extracted.guids) {
     const item = pickResolveEntry({ results }, 'guid', guid)
-    const status = String(item.status || 'not_found').toLowerCase()
+    const status = getOcrItemStatus(item)
     items.push({ kind: 'GUID', query: guid, result: item, status })
   }
   for (const shader of extracted.shaders) {
     const item = pickResolveEntry({ results }, 'shader', shader)
-    const status = String(item.status || 'not_found').toLowerCase()
+    const status = getOcrItemStatus(item)
     items.push({ kind: 'Shader', query: shader, result: item, status })
   }
   return sortOcrItems(items).map((item, index) => ({
@@ -1573,8 +1726,52 @@ function sortOcrItems(items) {
   return [...items].sort((a, b) => rank(a.status) - rank(b.status))
 }
 
+function collectDownloadableOcrItems(items) {
+  const downloads = []
+  for (const item of items || []) {
+    if (item.status === 'available') {
+      downloads.push({
+        key: String(item.index),
+        index: item.index,
+        kind: item.kind,
+        query: item.query,
+        result: item.result,
+      })
+      continue
+    }
+    if (item.status !== 'multi_candidate') continue
+    const candidates = Array.isArray(item.result && item.result.candidates) ? item.result.candidates : []
+    candidates.forEach((candidate, offset) => {
+      const result = normalizeCandidateResult(item.result, candidate)
+      downloads.push({
+        key: `${item.index}-${offset + 1}`,
+        index: item.index,
+        candidateIndex: offset + 1,
+        candidateLabel: `候选 ${offset + 1}`,
+        kind: item.kind,
+        query: item.query,
+        result,
+      })
+    })
+  }
+  return downloads
+}
+
+function normalizeCandidateResult(parent, candidate) {
+  const base = parent && typeof parent === 'object' ? parent : {}
+  const item = candidate && typeof candidate === 'object' ? candidate : {}
+  return {
+    ...base,
+    ...item,
+    status: 'available',
+    kind: item.kind || base.kind,
+    guid: item.guid || item.expected_guid || item.primary_guid || base.guid || base.expected_guid || base.primary_guid,
+    shader_name: item.shader_name || item.shader || item.expected_shader || base.shader_name || base.shader || base.expected_shader,
+  }
+}
+
 function formatOcrItem(index, kind, query, result) {
-  const status = String(result && result.status || 'not_found').toLowerCase()
+  const status = getOcrItemStatus(result)
   if (status === 'available') {
     const name = result.name ? ` | ${result.name}` : ''
     const author = result.author ? ` | ${result.author}` : ''
@@ -1583,10 +1780,20 @@ function formatOcrItem(index, kind, query, result) {
     return `${index}. ${kind}: ${query} | 云端已收录${name}${author}${sizeText}`
   }
   if (status === 'multi_candidate') {
-    const count = Array.isArray(result.candidates) ? result.candidates.length : '多个'
-    return `${index}. ${kind}: ${query} | 多候选：${count}`
+    const candidates = Array.isArray(result.candidates) ? result.candidates : []
+    const keys = candidates.map((_, offset) => `${index}-${offset + 1}`)
+    const suffix = keys.length ? ` | 可选：${keys.join('、')}` : ''
+    return `${index}. ${kind}: ${query} | 多候选：${candidates.length || '多个'}${suffix}`
   }
   return `${index}. ${kind}: ${query} | 云端未收录`
+}
+
+function getOcrItemStatus(result) {
+  const status = String(result && result.status || 'not_found').toLowerCase()
+  if (status === 'available' && result && Array.isArray(result.candidates) && result.candidates.length > 1) {
+    return 'multi_candidate'
+  }
+  return status
 }
 
 function formatBytes(value) {
