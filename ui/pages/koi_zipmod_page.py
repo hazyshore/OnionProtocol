@@ -73,6 +73,10 @@ MOD_USAGE_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 4
 MOD_USAGE_ROW_ID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 5
 ZIPMOD_PREVIEW_HEADER_HEIGHT_SCALE = 0.4
 MOD_USAGE_COLUMNS = ["卡片", "游戏", "GUID", "Mod 名称", "本地状态", "云端状态"]
+MOD_REPOSITORY_CONFIGS = (
+    ("mod_repository", "Mod 仓库"),
+    ("mod_repository_2", "Mod 仓库 2"),
+)
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 _MOD_CHECK_CARD_DEP_CACHE_LIMIT = 2048
 _MOD_CHECK_CARD_DEP_CACHE_LOCK = threading.Lock()
@@ -507,7 +511,8 @@ def check_mod_check_queue(self) -> None:
     fallback_game = _preferred_mod_target_game(self)
     if fallback_game not in {"kk", "kks"}:
         fallback_game = "kk"
-    repo = str(cfg.get("mod_repository", "") or "")
+    repo_sources = _configured_mod_repositories(cfg)
+    primary_repo = str(repo_sources[0].get("root", "") or "") if repo_sources else ""
     kk_mods = str(cfg.get("kk_mods", "") or "")
     kks_mods = str(cfg.get("kks_mods", "") or "")
     jobs: list[dict[str, str]] = []
@@ -525,7 +530,8 @@ def check_mod_check_queue(self) -> None:
             "kk_mods": kk_mods,
             "kks_mods": kks_mods,
             "mods": kk_mods if (game or fallback_game) == "kk" else kks_mods,
-            "repo": repo,
+            "repo": primary_repo,
+            "repo_sources": list(repo_sources),
         })
 
     progress = QProgressDialog("准备检查 Mod 缺失...", "取消", 0, len(jobs), self)
@@ -598,6 +604,55 @@ def _queue_report_shader_status(report, shader_req) -> tuple[str, str, str, str]
     path = str(getattr(resolution, "path", "") or getattr(resolution, "relative_path", "") or "")
     diagnostic = str(getattr(resolution, "diagnostic", "") or "")
     return label, mod_name, path, diagnostic
+
+
+def _configured_mod_repositories(cfg: dict[str, object] | None) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    seen: set[str] = set()
+    cfg = cfg or {}
+    for source_key, source_label in MOD_REPOSITORY_CONFIGS:
+        root = str(cfg.get(source_key, "") or "").strip()
+        if not root:
+            continue
+        root_key = _path_match_key(root)
+        if root_key in seen:
+            continue
+        seen.add(root_key)
+        items.append({
+            "source_key": source_key,
+            "source_label": source_label,
+            "game": "repository",
+            "root": root,
+        })
+    return items
+
+
+def _repository_source_label(source_key: str) -> str:
+    key = str(source_key or "").strip()
+    for candidate_key, label in MOD_REPOSITORY_CONFIGS:
+        if candidate_key == key:
+            return label
+    return key or "Mod 仓库"
+
+
+def _merge_zipmod_scans(scans: list[object], *, root: str = "") -> ZipmodScanResult | None:
+    usable = [scan for scan in scans if scan is not None]
+    if not usable:
+        return None
+    merged = ZipmodScanResult(root=root or ";".join(str(getattr(scan, "root", "") or "") for scan in usable))
+    for scan in usable:
+        for guid, info in (getattr(scan, "index", {}) or {}).items():
+            key = str(guid or "").strip().lower()
+            if not key:
+                continue
+            if key in merged.index:
+                merged.duplicates.append(info)
+            else:
+                merged.index[key] = info
+        merged.duplicates.extend(list(getattr(scan, "duplicates", []) or []))
+        merged.bad_files.extend(list(getattr(scan, "bad_files", []) or []))
+        merged.warnings.extend(list(getattr(scan, "warnings", []) or []))
+    return merged
 
 
 def _initial_cloud_status_for_mod_usage(self, guid: str, local_status: str) -> str:
@@ -1044,9 +1099,9 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
 
 def _cloud_download_destination_for_usage_row(self, row: dict[str, str]) -> Path:
     cfg = getattr(self, "koi_paths", {}) or {}
-    repo = str(cfg.get("mod_repository", "") or "").strip()
-    if repo:
-        return Path(repo)
+    repos = _configured_mod_repositories(cfg)
+    if repos:
+        return Path(str(repos[0].get("root", "") or ""))
     game = str(row.get("game", "") or "KK").strip().lower()
     mods = str(cfg.get(f"{game}_mods", "") or "").strip()
     if mods:
@@ -1059,10 +1114,18 @@ def _global_index_source_for_download_destination(self, destination: Path, row: 
     cfg = getattr(self, "koi_paths", {}) or {}
     destination_key = _path_match_key(destination)
     candidates = [
-        ("mod_repository", "Mod 仓库", "repository", str(cfg.get("mod_repository", "") or "")),
         ("kk_mods", "KK Mods", "kk", str(cfg.get("kk_mods", "") or "")),
         ("kks_mods", "KKS Mods", "kks", str(cfg.get("kks_mods", "") or "")),
     ]
+    candidates.extend(
+        (
+            str(repo.get("source_key", "") or ""),
+            str(repo.get("source_label", "") or ""),
+            "repository",
+            str(repo.get("root", "") or ""),
+        )
+        for repo in _configured_mod_repositories(cfg)
+    )
     for source_key, source_label, game, root_text in candidates:
         if not root_text:
             continue
@@ -1074,9 +1137,10 @@ def _global_index_source_for_download_destination(self, destination: Path, row: 
         root_text = str(cfg.get(f"{game}_mods", "") or "").strip()
         if root_text:
             return f"{game}_mods", f"{game.upper()} Mods", game, Path(root_text)
-    repo = str(cfg.get("mod_repository", "") or "").strip()
-    if repo:
-        return "mod_repository", "Mod 仓库", "repository", Path(repo)
+    repos = _configured_mod_repositories(cfg)
+    if repos:
+        repo = repos[0]
+        return str(repo.get("source_key", "") or "mod_repository"), str(repo.get("source_label", "") or "Mod 仓库"), "repository", Path(str(repo.get("root", "") or ""))
     return None
 
 
@@ -1277,7 +1341,8 @@ def _finish_cloud_mod_download(self, result: dict[str, object]) -> None:
     }
     if int(result.get("indexed_files") or 0):
         _invalidate_zipmod_status_cache(self)
-    repo = str((getattr(self, "koi_paths", {}) or {}).get("mod_repository", "") or "").strip()
+    repos = _configured_mod_repositories((getattr(self, "koi_paths", {}) or {}))
+    repo = str(repos[0].get("root", "") or "").strip() if repos else ""
     for row in rows:
         entry = row.get("_cloud_entry")
         key = str(getattr(entry, "sha256", "") or row.get("guid", "") or row.get("shader_name", "") or "").strip().lower()
@@ -1884,9 +1949,9 @@ def _lookup_mod_paths_for_missing_records(self, records: list[dict[str, str]]) -
         guid = str(item.get("guid", "") or "").strip().lower()
         game = str(item.get("game", "") or "").strip().upper()
         if game == "KKS":
-            source_order = ("kks_mods", "mod_repository", "kk_mods")
+            source_order = ("kks_mods", "mod_repository", "mod_repository_2", "kk_mods")
         else:
-            source_order = ("kk_mods", "mod_repository", "kks_mods")
+            source_order = ("kk_mods", "mod_repository", "mod_repository_2", "kks_mods")
         hit_info = None
         for source_key in source_order:
             scan = scans.get(source_key)
@@ -2332,6 +2397,9 @@ class _ZipmodModCheckQueueWorker(QObject):
             game = "kk"
         mods = str(job.get(f"{game}_mods", "") or job.get("mods", "") or "")
         repo = str(job.get("repo", "") or "")
+        repo_sources = list(job.get("repo_sources") or [])
+        if not repo_sources and repo:
+            repo_sources = [{"source_key": "mod_repository", "source_label": "Mod 仓库", "root": repo, "game": "repository"}]
         guid_set = {str(getattr(req, "guid", "") or "").strip().lower() for req in required if str(getattr(req, "guid", "") or "").strip()}
         return {
             "index": int(index),
@@ -2340,6 +2408,7 @@ class _ZipmodModCheckQueueWorker(QObject):
             "game": game,
             "mods": mods,
             "repo": repo,
+            "repo_sources": repo_sources,
             "required": required,
             "plugin_records": plugin_records,
             "shader_requirements": list(shader_requirements or []),
@@ -2724,10 +2793,17 @@ class _ZipmodModCheckQueueWorker(QObject):
                     source_guids.setdefault((f"{game}_mods", mods), set()).update(guid_set)
                     if shader_requirements:
                         source_needs_full.add((f"{game}_mods", mods))
-                if repo:
-                    source_guids.setdefault(("mod_repository", repo), set()).update(guid_set)
+                repo_sources = list(prepared.get("repo_sources") or [])
+                if not repo_sources and repo:
+                    repo_sources = [{"source_key": "mod_repository", "source_label": "Mod 仓库", "root": repo}]
+                for repo_source in repo_sources:
+                    repo_source_key = str(repo_source.get("source_key", "") or "").strip()
+                    repo_root = str(repo_source.get("root", "") or "").strip()
+                    if not repo_source_key or not repo_root:
+                        continue
+                    source_guids.setdefault((repo_source_key, repo_root), set()).update(guid_set)
                     if shader_requirements:
-                        source_needs_full.add(("mod_repository", repo))
+                        source_needs_full.add((repo_source_key, repo_root))
 
             for key in source_needs_full:
                 source_guids.setdefault(key, set())
@@ -2737,7 +2813,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                 for source_index, ((source_key, root), guids) in enumerate(source_guids.items(), 1):
                     if self.cancelled:
                         break
-                    label = "Mod 仓库" if source_key == "mod_repository" else source_key
+                    label = _repository_source_label(source_key) if source_key.startswith("mod_repository") else source_key
                     full_scan = (source_key, root) in source_needs_full
                     action = "正在查询完整索引缓存" if full_scan else "正在按需查询索引缓存"
                     self.progress.emit(source_index - 1, total_sources, f"{action}：{source_index}/{total_sources}\n{label}")
@@ -2755,9 +2831,21 @@ class _ZipmodModCheckQueueWorker(QObject):
                 game = str(job.get("game", "") or "kk")
                 mods = str(job.get("mods", "") or "")
                 repo = str(job.get("repo", "") or "")
+                repo_sources = list(job.get("repo_sources") or [])
+                if not repo_sources and repo:
+                    repo_sources = [{"source_key": "mod_repository", "source_label": "Mod 仓库", "root": repo}]
                 emit_progress(index - 1, total, f"正在检查：{index}/{total}\n{Path(path).name}", "check", force=index == 1)
                 game_scan = scan_cache.get((f"{game}_mods", str(Path(mods).resolve(strict=False)).replace("\\", "/").rstrip("/").lower())) if mods else None
-                repo_scan = scan_cache.get(("mod_repository", str(Path(repo).resolve(strict=False)).replace("\\", "/").rstrip("/").lower())) if repo else None
+                repo_scans = []
+                for repo_source in repo_sources:
+                    repo_source_key = str(repo_source.get("source_key", "") or "").strip()
+                    repo_root = str(repo_source.get("root", "") or "").strip()
+                    if not repo_source_key or not repo_root:
+                        continue
+                    repo_scan = scan_cache.get((repo_source_key, str(Path(repo_root).resolve(strict=False)).replace("\\", "/").rstrip("/").lower()))
+                    if repo_scan is not None:
+                        repo_scans.append(repo_scan)
+                repo_scan = _merge_zipmod_scans(repo_scans, root=";".join(str(item.get("root", "") or "") for item in repo_sources))
                 phase_started = time.perf_counter()
                 report = self._build_report(
                     path=path,
@@ -3756,7 +3844,7 @@ def _source_path(self, source: str):
 
 def _global_zipmod_sources(self) -> list[dict[str, object]]:
     cfg = getattr(self, "koi_paths", {}) or {}
-    return [
+    sources = [
         {
             "source_key": "kk_mods",
             "source_label": "KK Mods",
@@ -3769,13 +3857,9 @@ def _global_zipmod_sources(self) -> list[dict[str, object]]:
             "game": "kks",
             "root": str(cfg.get("kks_mods", "") or ""),
         },
-        {
-            "source_key": "mod_repository",
-            "source_label": "Mod 仓库",
-            "game": "repository",
-            "root": str(cfg.get("mod_repository", "") or ""),
-        },
     ]
+    sources.extend(_configured_mod_repositories(cfg))
+    return sources
 
 
 def _status_rows_from_global_index_result(result) -> list[dict[str, object]]:

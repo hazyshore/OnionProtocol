@@ -1584,7 +1584,7 @@ def move_unused_zipmods_to_repository(
     return result
 
 
-AUTHOR_ORGANIZE_SOURCE_KEYS = ("kk_mods", "kks_mods", "mod_repository")
+AUTHOR_ORGANIZE_SOURCE_KEYS = ("kk_mods", "kks_mods", "mod_repository", "mod_repository_2")
 AUTHOR_ORGANIZE_FOLDER = "ForCharactersLoading"
 AUTHOR_ORGANIZE_UNKNOWN = "Unknown"
 AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = {
@@ -1741,7 +1741,7 @@ def _relative_path_text(path: Path, root: Path) -> str:
 
 
 def _author_repository_partition(rel: Path, source_key: str) -> str:
-    if str(source_key or "").strip() != "mod_repository" or not rel.parts:
+    if not str(source_key or "").strip().startswith("mod_repository") or not rel.parts:
         return ""
     first = rel.parts[0].strip()
     if first.lower() == "kk":

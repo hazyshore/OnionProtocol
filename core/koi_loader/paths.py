@@ -169,7 +169,12 @@ def validate_game_root_pair(root, game_key: str, configured_paths: Dict[str, str
     return True, ""
 
 
-def validate_mod_repository(root, configured_paths: Dict[str, str] | None = None) -> tuple[bool, str]:
+def validate_mod_repository(
+    root,
+    configured_paths: Dict[str, str] | None = None,
+    *,
+    repository_key: str = "",
+) -> tuple[bool, str]:
     path = _directory(root)
     if not _path_text(root):
         return False, "请选择 Mod 仓库目录。"
@@ -181,6 +186,20 @@ def validate_mod_repository(root, configured_paths: Dict[str, str] | None = None
         return False, "Mod 仓库目录不能选择 KK/KKS 游戏根目录。"
 
     cfg = configured_paths or {}
+    current_key = str(repository_key or "").strip()
+    if not current_key:
+        for key in ("mod_repository", "mod_repository_2"):
+            current_text = str(cfg.get(key, "") or "").strip()
+            if current_text and _same_directory(path, _directory(current_text)):
+                current_key = key
+                break
+    for key, label in (("mod_repository", "主 Mod 仓库目录"), ("mod_repository_2", "备用 Mod 仓库目录")):
+        if key == current_key:
+            continue
+        other_text = str(cfg.get(key, "") or "").strip()
+        if other_text and _same_directory(path, _directory(other_text)):
+            return False, f"Mod 仓库目录不能和{label}相同：{other_text}"
+
     for game_key, game_label in (("kk", "KK"), ("kks", "KKS")):
         game_root_text = str(cfg.get(f"{game_key}_root", "") or "").strip()
         if not game_root_text:

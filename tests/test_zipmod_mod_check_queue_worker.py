@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from core.koi_loader.models import MaterialShaderRequirement, ModRequirement
+from core.koi_loader.models import MaterialShaderRequirement, ModRequirement, ZipmodInfo, ZipmodScanResult
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast
 from ui.pages import koi_zipmod_page
 from ui.pages.koi_zipmod_page import _MOD_CHECK_CARD_DEP_CACHE, _ZipmodModCheckQueueWorker
@@ -340,6 +340,81 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
         self.assertEqual(koi_zipmod_page._preferred_mod_target_game(harness), "kks")
         self.assertEqual(koi_zipmod_page._queue_card_game(harness, r"D:\scene\scene.png"), "kks")
+
+    def test_global_zipmod_sources_include_second_repository(self):
+        harness = SimpleNamespace(
+            koi_paths={
+                "kk_mods": r"D:\KK\mods",
+                "kks_mods": r"D:\KKS\mods",
+                "mod_repository": r"D:\RepoA",
+                "mod_repository_2": r"D:\RepoB",
+            }
+        )
+
+        sources = koi_zipmod_page._global_zipmod_sources(harness)
+
+        self.assertIn({"source_key": "mod_repository", "source_label": "Mod 仓库", "game": "repository", "root": r"D:\RepoA"}, sources)
+        self.assertIn({"source_key": "mod_repository_2", "source_label": "Mod 仓库 2", "game": "repository", "root": r"D:\RepoB"}, sources)
+
+    def test_repository_scan_merge_keeps_second_repository_mods(self):
+        info = ZipmodInfo(
+            guid="com.example.repo2",
+            name="Repo Two Mod",
+            version="1.0",
+            author="",
+            description="",
+            game="KK",
+            schema_ver="1",
+            path=r"D:\RepoB\mod.zipmod",
+            relative_path="mod.zipmod",
+            file_name="mod.zipmod",
+            file_size=1,
+            enabled=True,
+            source_root=r"D:\RepoB",
+        )
+        repo1_scan = ZipmodScanResult(root=r"D:\RepoA")
+        repo2_scan = ZipmodScanResult(root=r"D:\RepoB", index={info.guid: info})
+
+        merged = koi_zipmod_page._merge_zipmod_scans([repo1_scan, repo2_scan])
+
+        self.assertIsNotNone(merged)
+        self.assertIn("com.example.repo2", merged.index)
+        self.assertEqual(merged.index["com.example.repo2"].path, r"D:\RepoB\mod.zipmod")
+
+    def test_run_queries_second_repository_source(self):
+        worker = _ZipmodModCheckQueueWorker([{"path": r"D:\cards\card.png"}])
+        worker.use_process_parser = False
+        parsed = {
+            "index": 1,
+            "total": 1,
+            "path": r"D:\cards\card.png",
+            "game": "kk",
+            "mods": "",
+            "repo": r"D:\RepoA",
+            "repo_sources": [
+                {"source_key": "mod_repository", "source_label": "Mod 仓库", "root": r"D:\RepoA"},
+                {"source_key": "mod_repository_2", "source_label": "Mod 仓库 2", "root": r"D:\RepoB"},
+            ],
+            "required": [ModRequirement("com.example.repo2")],
+            "plugin_records": [],
+            "shader_requirements": [],
+            "guids": {"com.example.repo2"},
+            "parse_seconds": 0.0,
+        }
+        queried_sources = []
+
+        def fake_scan(root, source_key, guids, cache):
+            queried_sources.append((source_key, root, set(guids)))
+            return ZipmodScanResult(root=root)
+
+        with (
+            patch.object(worker, "_parse_job_order", return_value=[(1, worker.jobs[0])]),
+            patch.object(worker, "_parse_card_job", return_value=parsed),
+            patch.object(worker, "_scan_for_guids", side_effect=fake_scan),
+        ):
+            worker.run()
+
+        self.assertIn(("mod_repository_2", r"D:\RepoB", {"com.example.repo2"}), queried_sources)
 
 
 if __name__ == "__main__":

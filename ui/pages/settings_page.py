@@ -89,6 +89,7 @@ def setup_settings_page(window):
     self.koi_kk_root_line = _path_row(self, koi_layout, "KK 游戏根目录", lambda: choose_game_root(self, "kk"), lambda: open_koi_path(self, "kk_root", "KK 游戏根目录"))
     self.koi_kks_root_line = _path_row(self, koi_layout, "KKS 游戏根目录", lambda: choose_game_root(self, "kks"), lambda: open_koi_path(self, "kks_root", "KKS 游戏根目录"))
     self.koi_repo_line = _path_row(self, koi_layout, "Mod 仓库目录", lambda: choose_mod_repository(self), lambda: open_koi_path(self, "mod_repository", "Mod 仓库目录"))
+    self.koi_repo_2_line = _path_row(self, koi_layout, "Mod 仓库目录 2", lambda: choose_mod_repository(self, "mod_repository_2", "Mod 仓库目录 2"), lambda: open_koi_path(self, "mod_repository_2", "Mod 仓库目录 2"))
 
     self.koi_paths_status_label = QLabel("未加载路径设置。")
     self.koi_paths_status_label.setObjectName("ToolDetailLabel")
@@ -684,22 +685,24 @@ def choose_game_root(self, game_key: str):
         self.log(f"[恋活路径] 已设置 {game_key.upper()} 根目录：{path}")
 
 
-def choose_mod_repository(self):
-    path = QFileDialog.getExistingDirectory(self, "选择 Mod 仓库目录", "")
+def choose_mod_repository(self, key: str = "mod_repository", label: str = "Mod 仓库目录"):
+    key = str(key or "mod_repository").strip() or "mod_repository"
+    label = str(label or "Mod 仓库目录").strip() or "Mod 仓库目录"
+    path = QFileDialog.getExistingDirectory(self, f"选择 {label}", "")
     if not path:
         return
     self.koi_paths = getattr(self, "koi_paths", {}) or {}
-    ok, message = validate_mod_repository(path, self.koi_paths)
+    ok, message = validate_mod_repository(path, self.koi_paths, repository_key=key)
     if not ok:
         QMessageBox.warning(self, "路径选择错误", message)
         if hasattr(self, "log"):
-            self.log(f"[恋活路径] Mod 仓库目录无效：{message}")
+            self.log(f"[恋活路径] {label}无效：{message}")
         return
-    self.koi_paths["mod_repository"] = path
+    self.koi_paths[key] = path
     self.save_config()
     refresh_koi_path_settings(self)
     if hasattr(self, "log"):
-        self.log(f"[恋活路径] 已设置 Mod 仓库目录：{path}")
+        self.log(f"[恋活路径] 已设置 {label}：{path}")
 
 
 def choose_zipmod_index_dir(self):
@@ -871,6 +874,8 @@ def refresh_koi_path_settings(self):
         self.koi_kks_root_line.setText(cfg.get("kks_root", ""))
     if hasattr(self, "koi_repo_line"):
         self.koi_repo_line.setText(cfg.get("mod_repository", ""))
+    if hasattr(self, "koi_repo_2_line"):
+        self.koi_repo_2_line.setText(cfg.get("mod_repository_2", ""))
     if hasattr(self, "koi_zipmod_index_line"):
         self.koi_zipmod_index_line.setText(str(default_cache_path().parent))
     if hasattr(self, "resource_browser_cache_line"):
@@ -896,13 +901,14 @@ def refresh_koi_path_settings(self):
             full_key = f"{game_key}_{key}"
             path = cfg.get(full_key, "")
             lines.append(f"  - {label}：{path_status(path)} | {path or '未设置'}")
-    repo = cfg.get("mod_repository", "")
-    if repo:
-        ok, message = validate_mod_repository(repo, cfg)
-        repo_status = path_status(repo) if ok else message
-    else:
-        repo_status = path_status(repo)
-    lines.append(f"Mod 仓库：{repo_status} | {repo or '未设置'}")
+    for repo_key, repo_label in (("mod_repository", "Mod 仓库"), ("mod_repository_2", "Mod 仓库 2")):
+        repo = cfg.get(repo_key, "")
+        if repo:
+            ok, message = validate_mod_repository(repo, cfg, repository_key=repo_key)
+            repo_status = path_status(repo) if ok else message
+        else:
+            repo_status = path_status(repo)
+        lines.append(f"{repo_label}：{repo_status} | {repo or '未设置'}")
     index_dir = str(default_cache_path().parent)
     lines.append(f"Mod 索引目录：{path_status(index_dir)} | {index_dir}")
     resource_cache_dir = str(cfg.get("resource_browser_cache_dir", "") or "").strip()

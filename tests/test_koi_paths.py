@@ -105,6 +105,29 @@ class KoiGamePathValidationTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("游戏目录内部", message)
 
+    def test_mod_repository_cannot_duplicate_other_repository(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            repo = Path(raw_tmp) / "repo"
+            repo.mkdir()
+
+            ok, message = validate_mod_repository(
+                repo,
+                {"mod_repository": str(repo)},
+                repository_key="mod_repository_2",
+            )
+
+            self.assertFalse(ok)
+            self.assertIn("不能和主 Mod 仓库目录相同", message)
+
+    def test_mod_repository_validation_infers_current_repository_key(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            repo = Path(raw_tmp) / "repo"
+            repo.mkdir()
+
+            ok, message = validate_mod_repository(repo, {"mod_repository": str(repo)})
+
+            self.assertTrue(ok, message)
+
 
 if __name__ == "__main__":
     unittest.main()
