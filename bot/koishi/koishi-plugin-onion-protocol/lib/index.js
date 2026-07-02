@@ -7,11 +7,14 @@ const path = require('node:path')
 const { Schema, h } = require('koishi')
 
 exports.name = 'onion-protocol'
+exports.inject = {
+  optional: ['database', 'monetary'],
+}
 
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.1.27'
+const PLUGIN_VERSION = '0.1.33'
 
 exports.Config = Schema.intersect([
   Schema.object({
@@ -127,10 +130,10 @@ exports.apply = function apply(ctx, config) {
     })
   }
 
-  ctx.command('op [input:text]', 'OnionProtocol bot commands', {
+  ctx.command('op [input:text]', 'OnionProtocol 云端 Mod 查询与 OCR 补齐', {
     authority: config.publicAuthority,
   })
-    .usage('使用 "op ping"、"op help"、"op guid <guid>"、"op shader <name>" 或 "op ocr <文字>"。')
+    .usage('使用 op help 查看 OnionProtocol 可用指令。')
     .action(async (argv, input) => routeOpCommand(ctx, config, argv, input, recentImages, pendingDownloads))
 
   ctx.command('op.ping', '检查 OnionProtocol 机器人状态', {
@@ -141,17 +144,7 @@ exports.apply = function apply(ctx, config) {
   ctx.command('op.help', '显示 OnionProtocol 命令帮助', {
     authority: config.publicAuthority,
   })
-    .action(() => [
-      'OnionProtocol 可用命令：',
-      'op ping - 检查机器人是否在线',
-      'op help - 查看帮助',
-      'op guid <guid> - 查询云端 Mod GUID',
-      'op shader <名称> - 查询云端 MaterialEditor Shader',
-      'op ocr [文字/图片URL] - 识别缺失 Mod 文本或图片并查询云端',
-      'op diag <guid> - 诊断云端查询结果（不输出密钥）',
-      'op filetest - 发送一个测试文件（仅管理员，用于验证适配器文件能力）',
-      'op send <编号> - 发送已确认结果（仅管理员，待验证后开启）',
-    ].join('\n'))
+    .action(() => formatHelpText())
 
   ctx.command('op.filetest', '发送 OnionProtocol 测试文件', {
     authority: config.adminAuthority,
@@ -161,28 +154,7 @@ exports.apply = function apply(ctx, config) {
   ctx.command('op.guid <guid:text>', '查询 OnionProtocol 云端 Mod GUID', {
     authority: config.publicAuthority,
   })
-    .action(async ({ session }, guid) => {
-      const normalized = normalizeArg(guid)
-      if (!normalized) return '用法：op guid <guid>'
-
-      if (!config.cloudBaseUrl) {
-        return [
-          `GUID: ${normalized}`,
-          '云端查询暂未接入。',
-          '下一步：OnionProtocol 查询 API 准备好后配置 cloudBaseUrl。',
-        ].join('\n')
-      }
-
-      const chargeReply = await chargeQuery(ctx, config, session)
-      if (chargeReply) return chargeReply
-
-      const result = await resolveGuid(config, normalized, {
-        userId: session && session.userId,
-        channelId: session && session.channelId,
-        platform: session && session.platform,
-      })
-      return formatLookupReply('GUID', normalized, result)
-    })
+    .action((argv, guid) => handleGuid(ctx, config, argv, guid, pendingDownloads))
 
   ctx.command('op.shader <name:text>', '查询 OnionProtocol 云端 MaterialEditor Shader', {
     authority: config.publicAuthority,
@@ -215,6 +187,11 @@ exports.apply = function apply(ctx, config) {
   })
     .action(async (argv, text) => handleOcr(ctx, config, argv, text, recentImages, pendingDownloads))
 
+  ctx.command('op.coin', '查询 OnionProtocol 当前货币', {
+    authority: config.publicAuthority,
+  })
+    .action(async ({ session }) => handleBalance(ctx, config, session))
+
   ctx.command('op.diag <guid:text>', '诊断 OnionProtocol 云端 GUID 查询', {
     authority: config.publicAuthority,
   })
@@ -240,20 +217,25 @@ function normalizeArg(value) {
   return String(value || '').trim()
 }
 
+function formatHelpText() {
+  return [
+    'OnionProtocol 指令：',
+    'op ping  检查机器人在线状态',
+    'op help  查看本帮助',
+    'op guid <GUID>  查询云端 Mod 收录状态',
+    'op shader <名称>  查询云端 Shader 收录状态',
+    'op ocr [文字/图片]  识别缺失 Mod 截图并查询云端',
+    'op coin  查询当前货币',
+    'op diag <GUID>  诊断云端查询链路',
+    'op filetest  发送测试文件，验证适配器能力',
+    'op send <序号>  发送已确认的补齐结果',
+  ].join('\n')
+}
+
 async function routeOpCommand(ctx, config, argv, input, recentImages, pendingDownloads) {
   const text = normalizeArg(input)
   if (!text || text === 'help' || text === '-h' || text === '--help') {
-    return [
-      'OnionProtocol 可用命令：',
-      'op ping - 检查机器人是否在线',
-      'op help - 查看帮助',
-      'op guid <guid> - 查询云端 Mod GUID',
-      'op shader <名称> - 查询云端 MaterialEditor Shader',
-      'op ocr [文字/图片URL] - 识别缺失 Mod 文本或图片并查询云端',
-      'op diag <guid> - 诊断云端查询结果（不输出密钥）',
-      'op filetest - 发送一个测试文件（仅管理员，用于验证适配器文件能力）',
-      'op send <编号> - 发送已确认结果（仅管理员，待验证后开启）',
-    ].join('\n')
+    return formatHelpText()
   }
 
   if (/^ocr(?:\s|$|<)/i.test(text)) {
@@ -265,9 +247,10 @@ async function routeOpCommand(ctx, config, argv, input, recentImages, pendingDow
   const arg = rest.join(' ').trim()
 
   if (name === 'ping') return 'OnionProtocol 机器人在线'
-  if (name === 'guid') return handleGuid(ctx, config, argv, arg)
+  if (name === 'guid') return handleGuid(ctx, config, argv, arg, pendingDownloads)
   if (name === 'shader') return handleShader(ctx, config, argv, arg)
   if (name === 'ocr') return handleOcr(ctx, config, argv, arg, recentImages, pendingDownloads)
+  if (name === 'coin') return handleBalance(ctx, config, argv.session)
   if (name === 'diag' || name === 'debug') return handleDiag(config, argv.session, arg)
   if (name === 'filetest') {
     if ((argv.session && argv.session.user && argv.session.user.authority || 0) < config.adminAuthority) {
@@ -474,10 +457,10 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
   if (!session) return ''
   const command = parseDownloadReply(session)
   if (!command) return ''
-  if (!isReplyToOcrResult(session)) return '请回复 OCR 识别结果消息，并发送“下载 序号”。'
+  if (!isReplyToDownloadableResult(session)) return '请回复可下载结果消息，并发送“下载 序号”。'
 
   const pending = getPendingDownload(pendingDownloads, session, config)
-  if (!pending) return '这条 OCR 结果已过期。请重新发送图片并执行 op ocr。'
+  if (!pending) return '这条下载结果已过期。请重新查询后再下载。'
 
   const item = pending.items.find((entry) => entry.key === command.key)
   if (!item) {
@@ -567,13 +550,13 @@ function stripKoishiElements(text) {
     .trim()
 }
 
-function isReplyToOcrResult(session) {
+function isReplyToDownloadableResult(session) {
   const quoteContents = [
     session && session.quote && session.quote.content,
     session && session.quote && session.quote.elements && session.quote.elements.map((element) => element && element.attrs && element.attrs.content).join('\n'),
   ].map((value) => stripKoishiElements(value)).filter(Boolean)
   if (!quoteContents.length) return false
-  return quoteContents.some((text) => /识别到\s*GUID|识别到\s*Shader|可下载序号|回复本消息/.test(text))
+  return quoteContents.some((text) => /识别到\s*GUID|识别到\s*Shader|云端已收录|云端存在多个候选|可下载序号|回复本消息/.test(text))
 }
 
 function pendingDownloadKey(session) {
@@ -586,6 +569,16 @@ function pendingDownloadKey(session) {
 function rememberPendingDownloads(pendingDownloads, session, config, extracted, result, reply) {
   if (!pendingDownloads || !session) return
   const items = collectDownloadableOcrItems(collectOcrItems(extracted, result))
+  rememberDownloadItems(pendingDownloads, session, config, items, reply)
+}
+
+function rememberLookupDownloads(pendingDownloads, session, config, kind, query, result, reply) {
+  const items = collectDownloadableLookupItems(kind, query, result)
+  rememberDownloadItems(pendingDownloads, session, config, items, reply)
+}
+
+function rememberDownloadItems(pendingDownloads, session, config, items, reply) {
+  if (!pendingDownloads || !session) return
   if (!items.length) return
   const key = pendingDownloadKey(session)
   if (!key.replace(/:/g, '')) return
@@ -627,6 +620,23 @@ async function refundDownload(ctx, config, session, amount) {
   try {
     await ctx.monetary.gain(uid, amount, normalizeArg(config.monetaryCurrency) || 'default')
   } catch (_) {}
+}
+
+async function handleBalance(ctx, config, session) {
+  const uid = session && session.user && session.user.id
+  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法查询货币。'
+  if (!ctx || !ctx.database || typeof ctx.database.get !== 'function') {
+    return '货币系统未启用，无法查询货币。'
+  }
+
+  const currency = normalizeArg(config.monetaryCurrency) || 'default'
+  try {
+    const [data] = await ctx.database.get('monetary', { uid, currency }, ['value'])
+    const value = data && Number.isFinite(Number(data.value)) ? Number(data.value) : 0
+    return `当前货币：${value}`
+  } catch (error) {
+    return `货币查询失败：${error && error.message || String(error)}`
+  }
 }
 
 async function chargeMonetary(ctx, config, session, amount, actionName) {
@@ -1121,7 +1131,7 @@ function withTimeout(promise, timeoutMs, message) {
   ])
 }
 
-async function handleGuid(ctx, config, argv, guid) {
+async function handleGuid(ctx, config, argv, guid, pendingDownloads) {
   const normalized = normalizeArg(guid)
   if (!normalized) return '用法：op guid <guid>'
 
@@ -1142,7 +1152,10 @@ async function handleGuid(ctx, config, argv, guid) {
     channelId: session && session.channelId,
     platform: session && session.platform,
   })
-  return formatLookupReply('GUID', normalized, result)
+  const downloads = collectDownloadableLookupItems('GUID', normalized, result)
+  const reply = appendDownloadHint(formatLookupReply('GUID', normalized, result), downloads)
+  rememberLookupDownloads(pendingDownloads, session, config, 'GUID', normalized, result, reply)
+  return reply
 }
 
 async function handleShader(ctx, config, argv, name) {
@@ -1385,12 +1398,38 @@ function extractUarMissingCandidates(line) {
 
   const candidates = []
   for (const match of tailMatches) {
-    for (const value of expandOcrGuidCandidates(match[2] || match[1])) {
+    const author = match[2] ? match[1] : ''
+    const tail = match[2] || match[1]
+    for (const value of buildAuthorSeparatedGuidCandidates(author, tail)) {
+      if ((looksLikeGuidCandidate(value) || looksLikeBareNameCandidate(value)) && !candidates.includes(value)) {
+        candidates.push(value)
+      }
+    }
+    for (const value of expandOcrGuidCandidates(tail)) {
       if ((looksLikeGuidCandidate(value) || looksLikeBareNameCandidate(value)) && !candidates.includes(value)) {
         candidates.push(value)
       }
     }
   }
+  return candidates
+}
+
+function buildAuthorSeparatedGuidCandidates(author, tail) {
+  const candidates = []
+  const cleanedTail = cleanupOcrGuidCandidate(tail)
+  if (!author || !cleanedTail || cleanedTail.includes('.')) return candidates
+
+  const authorText = cleanupCandidate(author)
+  const match = authorText.match(/([A-Za-z0-9]+(?:\s+[A-Za-z0-9]+){0,3})$/)
+  if (!match) return candidates
+
+  const prefix = match[1].replace(/\s+/g, '')
+  if (prefix.length < 2) return candidates
+  if (!cleanedTail.toLowerCase().startsWith(prefix.toLowerCase())) return candidates
+
+  const rest = cleanedTail.slice(prefix.length).replace(/^[_.-]+/, '')
+  if (rest.length < 2) return candidates
+  candidates.push(`${cleanedTail.slice(0, prefix.length)}.${rest}`)
   return candidates
 }
 
@@ -1447,9 +1486,9 @@ function repairOcrGuidSeparators(value) {
   let text = String(value || '')
   if (!text) return ''
   text = text
-    .replace(/([A-Za-z])([|!IlY])([A-Za-z])/g, '$1_$3')
+    .replace(/([A-Za-z])([|!Il])([A-Za-z])/g, '$1_$3')
     .replace(/([A-Za-z])([kKdD])(\d{2,})$/g, '$1_$3')
-    .replace(/([A-Za-z])([|!IlYkKdD])(\d)/g, '$1_$3')
+    .replace(/([A-Za-z])([|!IlkKdD])(\d)/g, '$1_$3')
     .replace(/([A-Za-z]{2,})(hair_\d)/i, '$1_$2')
     .replace(/_(\d)(\d)$/g, '_$1_$2')
     .replace(/_+/g, '_')
@@ -1860,6 +1899,27 @@ function collectDownloadableOcrItems(items) {
     })
   }
   return downloads
+}
+
+function collectDownloadableLookupItems(kind, query, result) {
+  const status = getOcrItemStatus(result)
+  return collectDownloadableOcrItems([{
+    key: '1',
+    index: 1,
+    kind,
+    query,
+    result,
+    status,
+  }])
+}
+
+function appendDownloadHint(reply, items) {
+  if (!items || !items.length) return reply
+  return [
+    reply,
+    `可下载序号：${items.map((item) => item.key).join('、')}`,
+    '请回复本消息：下载 <序号>',
+  ].join('\n')
 }
 
 function normalizeCandidateResult(parent, candidate) {

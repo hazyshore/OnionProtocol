@@ -121,6 +121,8 @@ async function main() {
   const originalFetch = global.fetch
 
   try {
+    assert.deepEqual(plugin.inject, { optional: ['database', 'monetary'] })
+
     const ctx = createMockContext()
     plugin.apply(ctx, baseConfig())
 
@@ -130,17 +132,22 @@ async function main() {
     assert(ctx.commands.has('op.guid <guid:text>'), 'op.guid command should be registered')
     assert(ctx.commands.has('op.shader <name:text>'), 'op.shader command should be registered')
     assert(ctx.commands.has('op.ocr [text:text]'), 'op.ocr command should be registered')
+    assert(ctx.commands.has('op.coin'), 'op.coin command should be registered')
     assert(ctx.commands.has('op.filetest'), 'op.filetest command should be registered')
     assert(ctx.commands.has('op.send <id:text>'), 'op.send command should be registered')
 
     const argv = { session: createSession() }
     const op = ctx.commands.get('op [input:text]').actionHandler
     assert.equal(await op(argv, 'ping'), 'OnionProtocol 机器人在线')
-    assert.match(await op(argv, 'help'), /OnionProtocol 可用命令：/)
+    const helpReply = await op(argv, 'help')
+    assert.match(helpReply, /OnionProtocol 指令：/)
+    assert.match(helpReply, /op guid <GUID>  查询云端 Mod 收录状态/)
+    assert.match(helpReply, /op coin  查询当前货币/)
     assert.match(await op(argv, 'guid com.example.mod'), /云端查询暂未接入/)
     assert.match(await op(argv, 'shader xukmi\/EyeWPlusTess'), /Shader 云端查询暂未接入/)
     assert.match(await op(argv, 'ocr'), /用法：op ocr/)
     assert.match(await op(argv, 'send 1'), /权限不足/)
+    assert.match(await op(argv, 'coin'), /货币系统未启用/)
 
     const filetest = ctx.commands.get('op.filetest').actionHandler
     assert.match(await filetest({ session: argv.session }), /文件发送当前未开启/)
@@ -155,6 +162,11 @@ async function main() {
       for (const req of body.requirements || []) {
         if (
           req.guid === 'missing_guid'
+          || req.guid === 'AntYpanst'
+          || req.guid === 'antypanst'
+          || req.guid === 'Ant_panst'
+          || req.guid === 'ant_panst'
+          || req.guid === 'anty.panst'
           || req.guid === '[纸鸢]A_iceSwimwear'
           || req.guid === '[纸鸢]a_iceswimwear'
           || req.guid === '[纸莺]A_iceSwimwear'
@@ -175,6 +187,17 @@ async function main() {
             version: '1.1',
             author: '纸鸢',
             size: 6679429,
+          })
+        } else if (req.guid === 'AntY.panst') {
+          results.push({
+            kind: 'guid',
+            guid: req.guid,
+            status: 'available',
+            count: 1,
+            name: 'AntY.panst',
+            version: '1.0',
+            author: 'アラストル',
+            size: 1024,
           })
         } else if (req.guid === 'Theresa_C7' || req.guid === 'theresa_c7') {
           results.push({
@@ -212,17 +235,30 @@ async function main() {
       }
     }
 
-    const cloudCtx = createMockContext()
+    const cloudCtx = createMockContext({
+      database: {
+        get: async (table, query, fields) => {
+          assert.equal(table, 'monetary')
+          assert.deepEqual(fields, ['value'])
+          if (query.uid === 10001 && query.currency === 'default') return [{ value: 123 }]
+          if (query.uid === 10001 && query.currency === 'coin') return [{ value: 456 }]
+          return []
+        },
+      },
+    })
     plugin.apply(cloudCtx, baseConfig({
       cloudBaseUrl: 'https://example.invalid/api',
       memberKey: 'member-test-key',
     }))
     const cloudOp = cloudCtx.commands.get('op [input:text]').actionHandler
+    assert.equal(await cloudOp(argv, 'coin'), '当前货币：123')
 
     const reply = await cloudOp(argv, 'guid com.example.mod')
     assert.match(reply, /云端已收录：com\.example\.mod/)
     assert.match(reply, /名称：Test Mod/)
     assert.match(reply, /可发送：是/)
+    assert.match(reply, /可下载序号：1/)
+    assert.match(reply, /请回复本消息：下载 <序号>/)
     assert.equal(capturedRequest.url, 'https://example.invalid/api/resolve')
     assert.deepEqual(JSON.parse(capturedRequest.options.body), {
       api_version: 2,
@@ -239,6 +275,14 @@ async function main() {
     assert.equal(capturedRequest.options.headers['x-api-key'], 'member-test-key')
     assert.match(capturedRequest.options.headers['x-onion-device'], /^[a-f0-9]{64}$/)
 
+    const guidDownloadReply = await cloudCtx.middlewares[0]({
+      ...createSession(),
+      content: '下载1',
+      quote: { content: reply },
+    }, async () => 'NEXT')
+    assert.match(guidDownloadReply, /已确认下载项：GUID com\.example\.mod/)
+    assert.match(guidDownloadReply, /群文件发送当前未开启/)
+
     assert.equal(await cloudOp(argv, 'guid missing_guid'), '云端未收录：missing_guid')
     const lowercaseFallbackReply = await cloudOp(argv, 'guid [纸鸢]AliceSwimwear')
     assert.match(lowercaseFallbackReply, /云端已收录：\[纸鸢\]AliceSwimwear/)
@@ -252,7 +296,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.1\.27/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.1\.33/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)
@@ -336,6 +380,17 @@ async function main() {
       quote: { content: noSpaceGuidReply },
     }, async () => 'NEXT')
     assert.match(candidateDownloadReply, /已确认下载项：GUID Theresa_C7 \(候选 2\)/)
+
+    const dottedGuidReply = await cloudOp(argv, 'ocr Outdated zipmod! Some items are missing! - アラストル Ant Y: AntYpanst')
+    assert.match(dottedGuidReply, /GUID: AntY\.panst \| 云端已收录/)
+    assert.doesNotMatch(dottedGuidReply, /GUID: Ant_panst \| 云端已收录/)
+    const dottedGuidRequests = capturedRequests.slice(-2)
+    assert.deepEqual(JSON.parse(dottedGuidRequests[0].options.body).requirements, [
+      { guid: 'AntY.panst' },
+      { guid: 'anty.panst' },
+      { guid: 'AntYpanst' },
+      { guid: 'antypanst' },
+    ])
 
     const whitespaceRepairReply = await cloudOp(argv, 'ocr 纸鸢：Theresa C7')
     assert.match(whitespaceRepairReply, /识别到 GUID：2/)

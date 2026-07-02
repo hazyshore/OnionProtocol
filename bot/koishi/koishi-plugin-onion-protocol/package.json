@@ -1,6 +1,6 @@
 {
   "name": "koishi-plugin-onion-protocol",
-  "version": "0.1.27",
+  "version": "0.1.33",
   "description": "OnionProtocol commands for Koishi.",
   "main": "lib/index.js",
   "keywords": [

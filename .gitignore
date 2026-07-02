@@ -111,3 +111,4 @@ bot/ocr-service/payload.txt
 bot/ocr-service/test.png
 bot/ocr-service/uvicorn_fix/
 bot/openclaw/
+.codex-tmp/selftest-report/
