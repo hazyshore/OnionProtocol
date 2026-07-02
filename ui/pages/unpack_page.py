@@ -90,7 +90,12 @@ def setup_unpack_page(window):
     self.list_widget_unpack.setObjectName("TaskQueue")
     self.list_widget_unpack.set_remove_icon_path(icon_file_path("cancel.svg", self.icons_dir))
     self.list_widget_unpack.set_compact_queue_items()
-    self.list_widget_unpack.set_folder_drop_scan(True, recursive=True, file_filter=_is_unpack_folder_candidate)
+    self.list_widget_unpack.set_folder_drop_scan(
+        True,
+        recursive=True,
+        file_filter=_is_unpack_folder_candidate,
+        filter_direct_files=False,
+    )
     self.list_widget_unpack.setMinimumHeight(78)
     self.list_widget_unpack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.list_widget_unpack.model().rowsInserted.connect(lambda *args: _refresh_unpack_queue_count(self))

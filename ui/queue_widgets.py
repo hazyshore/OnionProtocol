@@ -200,6 +200,7 @@ class DropListWidget(QListWidget):
         self.accept_folder_drop = False
         self.folder_scan_recursive = True
         self.folder_scan_filter = None
+        self.filter_direct_files = True
         self.drop_paths_handler = None
         if placeholder_text:
             self.ensure_placeholder()
@@ -221,13 +222,28 @@ class DropListWidget(QListWidget):
     def real_count(self):
         return len(self._real_items())
 
-    def set_folder_drop_scan(self, enabled, recursive=True, file_filter=None):
+    def set_folder_drop_scan(self, enabled, recursive=True, file_filter=None, filter_direct_files=True):
         self.accept_folder_drop = bool(enabled)
         self.folder_scan_recursive = bool(recursive)
         self.folder_scan_filter = file_filter
+        self.filter_direct_files = bool(filter_direct_files)
 
     def set_drop_paths_handler(self, handler):
         self.drop_paths_handler = handler if callable(handler) else None
+
+    def should_accept_dropped_file(self, file_path):
+        if self.is_dir_only and not os.path.isdir(file_path):
+            return False
+        if not self.is_dir_only and not os.path.isfile(file_path):
+            return False
+        if (
+            self.filter_direct_files
+            and self.folder_scan_filter
+            and not self.drop_paths_handler
+            and not self.folder_scan_filter(file_path)
+        ):
+            return False
+        return True
 
     def set_placeholder_text(self, text):
         self.placeholder_text = str(text or "")
@@ -419,11 +435,7 @@ class DropListWidget(QListWidget):
                         else:
                             added += self.add_queue_paths(candidates)
                     continue
-                if self.is_dir_only and not os.path.isdir(file_path):
-                    continue
-                if not self.is_dir_only and not os.path.isfile(file_path):
-                    continue
-                if self.folder_scan_filter and not self.drop_paths_handler and not self.folder_scan_filter(file_path):
+                if not self.should_accept_dropped_file(file_path):
                     continue
                 if self.drop_paths_handler:
                     pending_paths.append(file_path)

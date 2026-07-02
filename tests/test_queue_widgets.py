@@ -42,6 +42,37 @@ class DropListWidgetTests(unittest.TestCase):
         self.assertEqual(len(emissions), 1)
         self.assertIsNone(widget.itemWidget(widget.item(0)))
 
+    def test_direct_file_drop_can_bypass_folder_scan_filter(self):
+        _app()
+        widget = DropListWidget(is_dir_only=False)
+        widget.set_folder_drop_scan(
+            True,
+            recursive=True,
+            file_filter=lambda path: str(path).lower().endswith(".png"),
+            filter_direct_files=False,
+        )
+
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            archive = Path(raw_tmp) / "payload.tar.gz"
+            archive.write_bytes(b"archive")
+
+            self.assertTrue(widget.should_accept_dropped_file(str(archive)))
+
+    def test_direct_file_drop_filter_stays_enabled_by_default(self):
+        _app()
+        widget = DropListWidget(is_dir_only=False)
+        widget.set_folder_drop_scan(
+            True,
+            recursive=True,
+            file_filter=lambda path: str(path).lower().endswith(".png"),
+        )
+
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            archive = Path(raw_tmp) / "payload.tar.gz"
+            archive.write_bytes(b"archive")
+
+            self.assertFalse(widget.should_accept_dropped_file(str(archive)))
+
     def test_themed_progress_dialog_hides_titlebar_icon(self):
         _app()
         dialog = ThemedProgressDialog("working", "取消", 0, 10)
