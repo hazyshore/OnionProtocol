@@ -1,4 +1,5 @@
 import unittest
+import inspect
 from types import SimpleNamespace
 from unittest.mock import patch
 import tempfile
@@ -200,6 +201,12 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         self.assertEqual(entry.guid, "multi-guid")
         self.assertEqual(entry.primary_guid, "primary-guid")
         self.assertEqual(entry.ticket, "ticket-a")
+
+    def test_cloud_candidate_dialog_uses_themed_dialog_shell(self):
+        source = inspect.getsource(koi_zipmod_page._choose_cloud_candidate_for_row)
+
+        self.assertIn("ThemedDialog", source)
+        self.assertNotIn("QDialog(self)", source)
 
     def test_download_cloud_available_prompts_for_multi_candidate_and_queues_choice(self):
         harness = _Harness()

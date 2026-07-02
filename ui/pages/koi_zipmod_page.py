@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
+from ui.dialogs import ThemedDialog, configure_total_progress_dialog, fix_progress_dialog_width
 from ui.floating_scrollbars import FloatingScrollBars
 from ui.queue_widgets import DropListWidget
 from ui.resource_browser_v2.shared import _game_from_configured_path, _paths_for_game
@@ -1094,12 +1094,11 @@ def _choose_cloud_candidate_for_row(self, row: dict[str, object]) -> CloudMirror
         return None
 
     target_name = str(row.get("guid") or row.get("shader_name") or row.get("mod_name") or "").strip()
-    dialog = QDialog(self)
+    dialog = ThemedDialog(self, title="选择云端候选")
     dialog.setObjectName("CloudCandidateDialog")
-    dialog.setWindowTitle("选择云端候选")
     dialog.resize(860, 440)
 
-    layout = QVBoxLayout(dialog)
+    layout = dialog.content_layout
     layout.setContentsMargins(16, 14, 16, 14)
     layout.setSpacing(10)
 

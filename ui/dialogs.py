@@ -158,6 +158,14 @@ class _ThemedDialogBase(QDialog):
         self.reject()
 
 
+class ThemedDialog(_ThemedDialogBase):
+    """Generic themed dialog shell for custom dialog content."""
+
+    def __init__(self, parent=None, *, title: str = "") -> None:
+        super().__init__(parent, title=title)
+        self.setObjectName("ThemedDialog")
+
+
 class ThemedMessageBox(_ThemedDialogBase):
     def __init__(
         self,
