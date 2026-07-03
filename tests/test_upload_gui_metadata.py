@@ -6,6 +6,9 @@ try:
         UPLOADER_PROTOCOL_VERSION,
         ModUploadItem,
         is_sha256_not_found_response,
+        should_use_metadata_session,
+        should_use_multipart_upload,
+        upload_metadata_json_size,
         upload_metadata_for_item,
     )
 except Exception as exc:  # pragma: no cover - depends on optional GUI runtime
@@ -39,6 +42,50 @@ class UploadGuiMetadataTests(unittest.TestCase):
         self.assertEqual(metadata["material_editor_shaders"], ["KKUTS", "xukmi/EyeWPlusTess"])
         self.assertEqual(metadata["ch_list_entries"][0]["category"], 414)
         self.assertEqual(metadata["ch_list_entries"][0]["slot"], 1919)
+        self.assertFalse(should_use_multipart_upload(item, metadata))
+
+    def test_large_chalist_metadata_uses_direct_metadata_session(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+        item = ModUploadItem(
+            path=Path("LargeChaList.zipmod"),
+            guid="com.test.large.chalist",
+            name="Large ChaList",
+            version="1.0",
+            author="tester",
+            size=8 * 1024 * 1024,
+            sha256="b" * 64,
+            ch_list_entries=[
+                {"category": 408, "slot": 500 + index, "property_name": f"entry{index}"}
+                for index in range(650)
+            ],
+        )
+
+        metadata = upload_metadata_for_item(item, "mods")
+
+        self.assertGreater(upload_metadata_json_size(metadata), 16 * 1024)
+        self.assertTrue(should_use_metadata_session(metadata))
+        self.assertFalse(should_use_multipart_upload(item, metadata))
+
+    def test_medium_file_with_small_metadata_does_not_use_multipart(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+        item = ModUploadItem(
+            path=Path("Medium.zipmod"),
+            guid="com.test.medium",
+            name="Medium",
+            version="1.0",
+            author="tester",
+            size=30 * 1024 * 1024,
+            sha256="c" * 64,
+            ch_list_entries=[],
+        )
+
+        metadata = upload_metadata_for_item(item, "mods")
+
+        self.assertLess(upload_metadata_json_size(metadata), 8 * 1024)
+        self.assertFalse(should_use_metadata_session(metadata))
+        self.assertFalse(should_use_multipart_upload(item, metadata))
 
     def test_sha256_not_found_response_is_recoverable(self):
         if UPLOAD_GUI_IMPORT_ERROR is not None:
