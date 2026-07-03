@@ -104,13 +104,26 @@ function baseConfig(overrides = {}) {
     transferMinAmount: 1,
     lotteryEnabled: true,
     lotteryCost: 10,
-    lotteryDailyLimit: 10,
+    lotteryDailyLimit: 60,
+    lotteryTenDrawCount: 10,
+    lotteryPityMisses: 9,
     lotteryPrizes: [
       { name: '未中奖', weight: 700, reward: 0 },
-      { name: '小奖', weight: 250, reward: 5 },
-      { name: '大奖', weight: 45, reward: 50 },
-      { name: '欧皇奖', weight: 5, reward: 200 },
+      { name: '安慰奖', weight: 120, reward: 5 },
+      { name: '小奖', weight: 90, reward: 10 },
+      { name: '中奖', weight: 55, reward: 25 },
+      { name: '大奖', weight: 25, reward: 80 },
+      { name: '豪华奖', weight: 8, reward: 150 },
+      { name: '欧皇奖', weight: 2, reward: 10000 },
     ],
+    signEnabled: true,
+    signMinReward: 100,
+    signMaxReward: 150,
+    loanEnabled: true,
+    loanMaxPrincipal: 50,
+    loanMaxDebt: 100,
+    loanDailyInterestBps: 2000,
+    loanMaxSettleDays: 30,
     enableImageOcr: true,
     ocrEngine: 'rapidocr',
     ocrServiceUrl: 'https://ocr.example.invalid/ocr',
@@ -146,6 +159,8 @@ function createEconomyContext(initialWallet = {}) {
     onion_bank: [],
     onion_economy_daily: [],
     onion_economy_log: [],
+    onion_loan: [],
+    onion_lottery_state: [],
     user: [],
   }
   for (const [uid, value] of Object.entries(initialWallet)) {
@@ -163,6 +178,8 @@ function createEconomyContext(initialWallet = {}) {
     if (table === 'monetary') return { uid: row.uid, currency: row.currency }
     if (table === 'onion_bank') return { uid: row.uid, currency: row.currency }
     if (table === 'onion_economy_daily') return { uid: row.uid, currency: row.currency, day: row.day }
+    if (table === 'onion_loan') return { uid: row.uid, currency: row.currency }
+    if (table === 'onion_lottery_state') return { uid: row.uid, currency: row.currency }
     if (table === 'user') return { id: row.id }
     return { id: row.id }
   }
@@ -237,7 +254,10 @@ async function main() {
     assert(ctx.commands.has('op.bank.in <amount:text>'), 'op.bank.in command should be registered')
     assert(ctx.commands.has('op.bank.out <amount:text>'), 'op.bank.out command should be registered')
     assert(ctx.commands.has('op.pay <input:text>'), 'op.pay command should be registered')
-    assert(ctx.commands.has('op.lottery'), 'op.lottery command should be registered')
+    assert(ctx.commands.has('op.sign'), 'op.sign command should be registered')
+    assert(ctx.commands.has('op.loan [amount:text]'), 'op.loan command should be registered')
+    assert(ctx.commands.has('op.repay <amount:text>'), 'op.repay command should be registered')
+    assert(ctx.commands.has('op.lottery [count:text]'), 'op.lottery command should be registered')
     assert(ctx.commands.has('op.filetest'), 'op.filetest command should be registered')
     assert(ctx.commands.has('op.send <id:text>'), 'op.send command should be registered')
 
@@ -262,7 +282,8 @@ async function main() {
     assert.match(economyUnavailable, /货币系统未启用/)
 
     const { ctx: economyCtx, tables: economyTables } = createEconomyContext({ 10001: 1000, 10002: 100 })
-    plugin.apply(economyCtx, baseConfig())
+    assert.equal(baseConfig().lotteryDailyLimit, 60)
+    plugin.apply(economyCtx, baseConfig({ lotteryDailyLimit: 10 }))
     const economyOp = economyCtx.commands.get('op [input:text]').actionHandler
     assert.equal(await economyOp(argv, 'bank'), '钱包：1000\n银行：0\n日利率：0.10%')
     assert.equal(await economyOp(argv, 'bank in 100'), '存款成功：100')
@@ -303,9 +324,35 @@ async function main() {
     assert.equal(economyTables.monetary.find((row) => row.uid === 10002).value, 120)
     assert.equal(await economyOp(argv, 'pay 999999 20'), '未找到转账目标。请使用 @用户 或 Koishi 用户 ID。')
 
-    Math.random = () => 0.997
-    assert.equal(await economyOp(argv, 'lottery'), '花费 10 货币进行抽奖。\n抽奖结果：欧皇奖，获得 200')
-    assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 1110)
+    const { ctx: loanCtx, tables: loanTables } = createEconomyContext({ 10001: 0 })
+    plugin.apply(loanCtx, baseConfig())
+    const loanOp = loanCtx.commands.get('op [input:text]').actionHandler
+    assert.equal(await loanOp(argv, 'loan'), '可借额度：50\n当前欠款：0\n每日利息：20.00%')
+    assert.equal(await loanOp(argv, 'loan 50'), '借款成功：50\n当前欠款：50\n每日利息：20.00%\n每日签到收入会优先偿还欠款。')
+    assert.equal(loanTables.monetary.find((row) => row.uid === 10001).value, 50)
+    assert.equal(await loanOp(argv, 'loan 10'), '还有欠款未还，不能继续借钱。')
+    Math.random = () => 0
+    assert.equal(await loanOp(argv, 'sign'), '签到成功：获得 100 货币。\n偿还欠款：50\n到账货币：50\n当前欠款：0')
+    assert.equal(await loanOp(argv, 'sign'), '今日已签到。')
+    const loanRecord = loanTables.onion_loan.find((row) => row.uid === 10001)
+    loanRecord.debt = 50
+    loanRecord.interestRemainder = 0
+    loanRecord.settledDay = Math.floor(originalNow() / 86400000) - 1
+    assert.equal(await loanOp(argv, 'loan'), '可借额度：50\n当前欠款：60\n每日利息：20.00%')
+    assert.equal(await loanOp(argv, 'repay 20'), '还款成功：20\n剩余欠款：40')
+    assert.equal(loanTables.monetary.find((row) => row.uid === 10001).value, 80)
+
+    const { ctx: tenCtx, tables: tenTables } = createEconomyContext({ 10001: 1000 })
+    plugin.apply(tenCtx, baseConfig({ lotteryDailyLimit: 20 }))
+    const tenOp = tenCtx.commands.get('op [input:text]').actionHandler
+    Math.random = () => 0
+    assert.equal(await tenOp(argv, 'lottery 10'), '花费 100 货币进行 10 连抽。\n抽奖结果：未中奖 x9，安慰奖 x1，获得 5\n保底触发：1 次')
+    assert.equal(tenTables.monetary.find((row) => row.uid === 10001).value, 905)
+    assert.equal(await tenOp(argv, 'lottery 2'), '用法：op lottery 或 op lottery 10')
+
+    Math.random = () => 0.999
+    assert.equal(await economyOp(argv, 'lottery'), '花费 10 货币进行抽奖。\n抽奖结果：欧皇奖，获得 10000\n欧皇降临！获得 10000 货币。')
+    assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 10910)
     for (let index = 0; index < 9; index++) {
       Math.random = () => 0
       assert.equal(await economyOp(argv, 'lottery'), '花费 10 货币进行抽奖。\n抽奖结果：未中奖，获得 0')
@@ -474,7 +521,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.2\.0/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.3\.0/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)

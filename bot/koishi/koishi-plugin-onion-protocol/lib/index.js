@@ -128,10 +128,28 @@ exports.apply = function apply(ctx, config) {
   })
     .action(async (argv, input) => economy.routeEconomyCommand(ctx, config, argv, 'pay', input))
 
-  ctx.command('op.lottery', '消耗 OnionProtocol 货币抽奖', {
+  ctx.command('op.sign', '每日签到领取 OnionProtocol 货币', {
     authority: config.publicAuthority,
   })
-    .action(async (argv) => economy.routeEconomyCommand(ctx, config, argv, 'lottery', ''))
+    .alias('签到')
+    .action(async (argv) => economy.routeEconomyCommand(ctx, config, argv, 'sign', ''))
+
+  ctx.command('op.loan [amount:text]', '查看或申请 OnionProtocol 借款', {
+    authority: config.publicAuthority,
+  })
+    .alias('借钱')
+    .action(async (argv, amount) => economy.routeEconomyCommand(ctx, config, argv, 'loan', amount))
+
+  ctx.command('op.repay <amount:text>', '偿还 OnionProtocol 借款', {
+    authority: config.publicAuthority,
+  })
+    .alias('还款')
+    .action(async (argv, amount) => economy.routeEconomyCommand(ctx, config, argv, 'repay', amount))
+
+  ctx.command('op.lottery [count:text]', '消耗 OnionProtocol 货币抽奖', {
+    authority: config.publicAuthority,
+  })
+    .action(async (argv, count) => economy.routeEconomyCommand(ctx, config, argv, 'lottery', count))
 
   ctx.command('op.diag <guid:text>', '诊断 OnionProtocol 云端 GUID 查询', {
     authority: config.publicAuthority,

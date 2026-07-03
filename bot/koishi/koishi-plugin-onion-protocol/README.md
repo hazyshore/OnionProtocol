@@ -83,7 +83,12 @@ are stored in this plugin's own database table.
 - `op bank in 100` / `存钱 100`: deposit 100 currency into the bank.
 - `op bank out 100` / `取钱 100`: withdraw 100 currency from the bank.
 - `op pay @user 100`: transfer 100 currency to another user.
+- `op sign` / `签到`: daily check-in, default 100-150 currency. Check-in
+  income repays loan debt first.
+- `op loan` / `op loan 50`: view or borrow currency.
+- `op repay 20`: repay loan debt.
 - `op lottery`: spend currency for one fixed-prize lottery draw.
+- `op lottery 10`: ten-draw lottery with 70% fixed miss rate and pity support.
 
 ## Permissions
 

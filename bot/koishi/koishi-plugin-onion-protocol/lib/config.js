@@ -5,13 +5,16 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.2.0'
+const PLUGIN_VERSION = '0.3.0'
 
 const DEFAULT_LOTTERY_PRIZES = [
   { name: '未中奖', weight: 700, reward: 0 },
-  { name: '小奖', weight: 250, reward: 5 },
-  { name: '大奖', weight: 45, reward: 50 },
-  { name: '欧皇奖', weight: 5, reward: 200 },
+  { name: '安慰奖', weight: 120, reward: 5 },
+  { name: '小奖', weight: 90, reward: 10 },
+  { name: '中奖', weight: 55, reward: 25 },
+  { name: '大奖', weight: 25, reward: 80 },
+  { name: '豪华奖', weight: 8, reward: 150 },
+  { name: '欧皇奖', weight: 2, reward: 10000 },
 ]
 
 const Config = Schema.intersect([
@@ -73,8 +76,14 @@ const Config = Schema.intersect([
       .default(10)
       .description('每次抽奖消耗货币。'),
     lotteryDailyLimit: Schema.number()
-      .default(10)
+      .default(60)
       .description('每人每日抽奖次数。'),
+    lotteryTenDrawCount: Schema.number()
+      .default(10)
+      .description('十连抽次数。'),
+    lotteryPityMisses: Schema.number()
+      .default(9)
+      .description('连续未中奖多少次后触发保底。'),
     lotteryPrizes: Schema.array(Schema.object({
       name: Schema.string().required().description('奖项名称。'),
       weight: Schema.number().required().description('抽中权重。'),
@@ -82,6 +91,30 @@ const Config = Schema.intersect([
     }))
       .default(DEFAULT_LOTTERY_PRIZES)
       .description('固定抽奖奖池。'),
+    signEnabled: Schema.boolean()
+      .default(true)
+      .description('启用每日签到。'),
+    signMinReward: Schema.number()
+      .default(100)
+      .description('签到最小奖励货币。'),
+    signMaxReward: Schema.number()
+      .default(150)
+      .description('签到最大奖励货币。'),
+    loanEnabled: Schema.boolean()
+      .default(true)
+      .description('启用借钱。'),
+    loanMaxPrincipal: Schema.number()
+      .default(50)
+      .description('单次最高借款。'),
+    loanMaxDebt: Schema.number()
+      .default(100)
+      .description('最高欠款。'),
+    loanDailyInterestBps: Schema.number()
+      .default(2000)
+      .description('借款每日利息，单位为万分之一。'),
+    loanMaxSettleDays: Schema.number()
+      .default(30)
+      .description('单次最多补结欠款利息天数。'),
   }).description('经济系统设置'),
 
   Schema.object({
