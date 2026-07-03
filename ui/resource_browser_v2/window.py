@@ -332,6 +332,8 @@ class ResourceBrowserWindow(
         self._visible_grid_timer.timeout.connect(self._render_visible_grid)
         self._detail_update_token = 0
         self._detail_update_pending_token = 0
+        self._entry_detail_load_token = 0
+        self._detail_loader = None
         self._detail_update_timer = QTimer(self)
         self._detail_update_timer.setSingleShot(True)
         self._detail_update_timer.setInterval(45)
@@ -690,6 +692,12 @@ class ResourceBrowserWindow(
             shutdown_painted_thumbs = getattr(self, "_shutdown_thumbnail_service", None)
             if callable(shutdown_painted_thumbs):
                 shutdown_painted_thumbs()
+        except Exception:
+            pass
+        try:
+            shutdown_detail_loader = getattr(self, "_shutdown_detail_loader", None)
+            if callable(shutdown_detail_loader):
+                shutdown_detail_loader()
         except Exception:
             pass
         try:

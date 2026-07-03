@@ -392,6 +392,7 @@ class ResourceBrowserGridMixin:
         return MemoryCardSource(
             list(getattr(self, "filtered_entries", []) or []),
             pending_filter=self._grid_pending_filter(),
+            read_missing_image_size=not bool(getattr(self, "_duplicate_view_active", False)),
         )
 
     # 这个函数块负责处理网格布局engine，服务浏览器网格、侧栏或详情的当前运行路径。
@@ -666,7 +667,11 @@ class ResourceBrowserGridMixin:
 
     # 这个函数块负责构建justified行数据或控件，供后续渲染和操作复用。
     def _build_justified_rows(self, entries: list[ResourceBrowserEntry]) -> list[tuple[list[tuple[ResourceBrowserEntry, QSize]], int]]:
-        source = MemoryCardSource(list(entries or []), pending_filter=self._grid_pending_filter())
+        source = MemoryCardSource(
+            list(entries or []),
+            pending_filter=self._grid_pending_filter(),
+            read_missing_image_size=not bool(getattr(self, "_duplicate_view_active", False)),
+        )
         rows = self._grid_layout_engine().build_justified_rows(source.layout_items())
         return row_plans_to_legacy_memory(rows)
 

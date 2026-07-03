@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.koi_loader import resource_browser_cache as rb_cache
-from ui.resource_browser_v2.browser.grid_layout import CardLayoutItem
+from ui.resource_browser_v2.browser.grid_layout import CardLayoutItem, DEFAULT_PORTRAIT_ASPECT, DEFAULT_SCENE_ASPECT
 from ui.resource_browser_v2.browser.image_utils import _entry_image_size, _path_key
 from ui.resource_browser_v2.browser.index_window import ResourceIndexWindow
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
@@ -20,6 +20,20 @@ PendingFilter = Callable[[str], bool]
 class MemoryCardSource:
     entries: list[ResourceBrowserEntry]
     pending_filter: PendingFilter | None = None
+    read_missing_image_size: bool = True
+
+    # 这个函数块负责提供无 IO 的默认尺寸，避免临时视图布局阶段打开大量图片文件。
+    def _layout_size_for_entry(self, entry: ResourceBrowserEntry) -> tuple[int, int]:
+        width = int(getattr(entry, "image_width", 0) or 0)
+        height = int(getattr(entry, "image_height", 0) or 0)
+        if width > 0 and height > 0:
+            return width, height
+        if self.read_missing_image_size:
+            size = _entry_image_size(entry)
+            return int(size.width()), int(size.height())
+        aspect = DEFAULT_SCENE_ASPECT if str(getattr(entry, "file_type", "") or "").strip().lower() == "scene" else DEFAULT_PORTRAIT_ASPECT
+        fallback_height = 1420
+        return max(1, int(round(fallback_height * aspect))), fallback_height
 
     # 这个函数块负责处理count，服务浏览器网格、侧栏或详情的当前运行路径。
     def count(self) -> int:
@@ -32,15 +46,15 @@ class MemoryCardSource:
         for index, entry in enumerate(list(self.entries or [])):
             if pending is not None and pending(entry.path):
                 continue
-            size = _entry_image_size(entry)
+            width, height = self._layout_size_for_entry(entry)
             key = _path_key(entry.path)
             items.append(
                 CardLayoutItem(
                     index=index,
                     key=key,
                     file_type=str(getattr(entry, "file_type", "") or "").strip().lower(),
-                    width=int(size.width()),
-                    height=int(size.height()),
+                    width=int(width),
+                    height=int(height),
                     ref=entry,
                 )
             )

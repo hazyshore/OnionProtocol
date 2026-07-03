@@ -13,15 +13,12 @@ from ui.resource_browser_v2.browser.detail_helpers import (
     _select_path_in_explorer,
     _select_path_in_explorer_fallback,
 )
+from ui.resource_browser_v2.browser.detail_loader import DetailLoadRequest, DetailLoadResult, ResourceDetailLoader
 from ui.resource_browser_v2.browser.image_utils import (
-    _color_to_hex,
     _detail_info_html,
-    _extract_image_palette,
     _format_bytes,
     _format_mtime,
     _hex_to_color,
-    _image_size_text,
-    _load_preview_pixmap,
     _path_key,
     _resource_type_text,
 )
@@ -31,6 +28,22 @@ from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 # 这个类块封装资源浏览器详情视图Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserDetailViewMixin:
+    # 这个函数块负责懒加载详情后台worker，避免单选点击时在主线程读大图。
+    def _detail_loader_instance(self) -> ResourceDetailLoader:
+        loader = getattr(self, "_detail_loader", None)
+        if not isinstance(loader, ResourceDetailLoader):
+            loader = ResourceDetailLoader(self)
+            loader.ready.connect(self._apply_loaded_entry_detail)
+            self._detail_loader = loader
+        return loader
+
+    # 这个函数块负责关闭详情后台worker，窗口关闭时不再回调已销毁控件。
+    def _shutdown_detail_loader(self) -> None:
+        loader = getattr(self, "_detail_loader", None)
+        if isinstance(loader, ResourceDetailLoader):
+            loader.shutdown()
+        self._detail_loader = None
+
     # 这个函数块负责合并连续点击产生的详情刷新请求，只让最后一次选择进入预览解码。
     def _schedule_current_selection_detail(self) -> None:
         token = int(getattr(self, "_detail_update_token", 0) or 0) + 1
@@ -75,6 +88,7 @@ class ResourceBrowserDetailViewMixin:
 
     # 这个函数块负责处理show空结果详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_empty_detail(self) -> None:
+        self._cancel_entry_detail_load()
         self._close_detail_tag_picker()
         self._set_detail_mode(folder=False)
         self._set_detail_preview_size_for_entry(None)
@@ -106,6 +120,7 @@ class ResourceBrowserDetailViewMixin:
 
     # 这个函数块负责处理showlarge索引选择详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_large_index_selection_detail(self, count: int) -> None:
+        self._cancel_entry_detail_load()
         self._set_detail_mode(folder=False)
         self.btn_open.setVisible(False)
         self.selected_folder_path = None
@@ -127,6 +142,7 @@ class ResourceBrowserDetailViewMixin:
 
     # 这个函数块负责处理showmulti选择详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_multi_selection_detail(self, entries: list[ResourceBrowserEntry]) -> None:
+        self._cancel_entry_detail_load()
         self._set_detail_mode(folder=False)
         self.btn_open.setVisible(False)
         self.selected_folder_path = None
@@ -186,6 +202,7 @@ class ResourceBrowserDetailViewMixin:
 
     # 这个函数块负责处理show文件夹详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_folder_detail(self, folder_key: str, entries: list[ResourceBrowserEntry]) -> None:
+        self._cancel_entry_detail_load()
         self._close_detail_tag_picker()
         self.selected_entry = None
         self.selected_entry_keys.clear()
@@ -231,48 +248,110 @@ class ResourceBrowserDetailViewMixin:
         self._set_selected_keys({key}, current_entry=entry)
         self._show_entry_detail(entry)
 
+    # 这个函数块负责生成详情加载token，连续点击时只有最新token允许回填UI。
+    def _next_entry_detail_load_token(self) -> int:
+        token = int(getattr(self, "_entry_detail_load_token", 0) or 0) + 1
+        self._entry_detail_load_token = token
+        return token
+
+    # 这个函数块负责取消当前单选详情慢任务，避免空详情或多选详情被旧结果覆盖。
+    def _cancel_entry_detail_load(self) -> None:
+        self._next_entry_detail_load_token()
+        loader = getattr(self, "_detail_loader", None)
+        if isinstance(loader, ResourceDetailLoader):
+            loader.cancel()
+
+    # 这个函数块负责把缓存中的调色盘转换为控件可绘制的颜色，不触碰图片文件。
+    def _cached_entry_palette_colors(self, entry: ResourceBrowserEntry) -> list:
+        palette_key = _path_key(entry.path)
+        colors = self._palette_cache.get(palette_key)
+        if colors is not None:
+            return colors
+        if entry.palette_hex:
+            colors = [color for color in (_hex_to_color(value) for value in entry.palette_hex) if color.isValid()]
+            self._palette_cache[palette_key] = colors
+            return colors
+        return []
+
+    # 这个函数块负责构建基础信息HTML，初始点击和后台回填共用同一套文案。
+    def _set_entry_detail_info_rows(
+        self,
+        entry: ResourceBrowserEntry,
+        *,
+        image_size: str = "",
+        file_size: int | None = None,
+        modified_text: str = "",
+    ) -> None:
+        resource_type = _resource_type_text(entry)
+        entry.cached_resource_type = resource_type
+        size_text = image_size or entry.image_size or "-"
+        file_size_text = _format_bytes(int(file_size)) if file_size is not None else "-"
+        mtime_text = modified_text or "-"
+        self.detail_text.setText(self._detail_info_theme_html([
+            ("\u7c7b\u578b", resource_type),
+            ("\u5c3a\u5bf8", size_text),
+            ("\u6587\u4ef6\u5927\u5c0f", file_size_text),
+            ("\u4fee\u6539\u65e5\u671f", mtime_text),
+        ]))
+
     # 这个函数块负责处理show条目详情，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_entry_detail(self, entry: ResourceBrowserEntry) -> None:
+        token = self._next_entry_detail_load_token()
         self._set_detail_mode(folder=False)
         self._set_detail_preview_size_for_entry(entry)
         self.selected_entry = entry
         self.selected_folder_path = None
         self.selected_folder_key = None
+        self.detail_preview.setPixmap(QPixmap())
+        self.detail_preview.setText("读取中...")
+        self._set_detail_name_text(self._detail_filename_text(entry), editable=True)
+        self._set_detail_tag_panel_visible(True)
+        self._update_detail_tags(entry)
+        self.detail_palette.set_colors(self._cached_entry_palette_colors(entry))
+        self._set_entry_detail_info_rows(entry)
+        if hasattr(self, "_update_action_toolbar_state"):
+            self._update_action_toolbar_state()
+
         preview_bg = self._preview_background_color() if hasattr(self, "_preview_background_color") else None
-        pix = _load_preview_pixmap(
-            entry.path,
-            QSize(self.detail_preview.width(), self.detail_preview.height()),
-            background_color=preview_bg,
-        )
-        if pix.isNull():
+        self._detail_loader_instance().request(DetailLoadRequest(
+            token=token,
+            path=str(entry.path),
+            width=self.detail_preview.width(),
+            height=self.detail_preview.height(),
+            background_color=str(preview_bg or "#1f2029"),
+            palette_hex=tuple(entry.palette_hex or ()),
+            image_size=str(entry.image_size or ""),
+        ))
+
+    # 这个函数块负责回填后台详情结果，严格校验token和路径以保护快速点击场景。
+    def _apply_loaded_entry_detail(self, result: DetailLoadResult) -> None:
+        if getattr(self, "_resource_browser_closing", False):
+            return
+        if int(getattr(result, "token", 0) or 0) != int(getattr(self, "_entry_detail_load_token", 0) or 0):
+            return
+        entry = getattr(self, "selected_entry", None)
+        if entry is None or _path_key(getattr(entry, "path", "")) != _path_key(getattr(result, "path", "")):
+            return
+        image = getattr(result, "image", None)
+        if image is None or image.isNull():
             self.detail_preview.setPixmap(QPixmap())
             self.detail_preview.setText("无预览")
         else:
             self.detail_preview.setText("")
-            self.detail_preview.setPixmap(pix)
-        self._set_detail_name_text(self._detail_filename_text(entry), editable=True)
-        self._set_detail_tag_panel_visible(True)
-        self._update_detail_tags(entry)
-        palette_key = _path_key(entry.path)
-        colors = self._palette_cache.get(palette_key)
-        if colors is None:
-            if entry.palette_hex:
-                colors = [color for color in (_hex_to_color(value) for value in entry.palette_hex) if color.isValid()]
-            else:
-                colors = _extract_image_palette(entry.path)
-                entry.palette_hex = [_color_to_hex(color) for color in colors if color.isValid()]
-            self._palette_cache[palette_key] = colors
-        self.detail_palette.set_colors(colors)
-        path = Path(entry.path)
-        image_size = entry.image_size or _image_size_text(entry.path)
-        entry.image_size = image_size
-        file_size = 0
-        try:
-            file_size = path.stat().st_size
-        except Exception:
-            pass
-        resource_type = _resource_type_text(entry)
-        entry.cached_resource_type = resource_type
+            self.detail_preview.setPixmap(QPixmap.fromImage(image))
+        entry.image_size = str(getattr(result, "image_size", "") or entry.image_size or "")
+        palette_hex = [str(value) for value in getattr(result, "palette_hex", ()) if str(value or "").strip()]
+        if palette_hex:
+            entry.palette_hex = palette_hex
+            colors = [color for color in (_hex_to_color(value) for value in palette_hex) if color.isValid()]
+            self._palette_cache[_path_key(entry.path)] = colors
+            self.detail_palette.set_colors(colors)
+        self._set_entry_detail_info_rows(
+            entry,
+            image_size=entry.image_size,
+            file_size=int(getattr(result, "file_size", 0) or 0),
+            modified_text=str(getattr(result, "modified_text", "") or _format_mtime(Path(entry.path))),
+        )
         if self._resource_cache_conn is not None:
             try:
                 rb_cache.put_file_record(
@@ -282,18 +361,10 @@ class ResourceBrowserDetailViewMixin:
                     height=entry.image_height,
                     image_size=entry.image_size,
                     palette=entry.palette_hex,
-                    resource_type=resource_type,
+                    resource_type=entry.cached_resource_type,
                 )
             except Exception:
                 pass
-        self.detail_text.setText(self._detail_info_theme_html([
-            ("\u7c7b\u578b", resource_type),
-            ("\u5c3a\u5bf8", image_size or "-"),
-            ("\u6587\u4ef6\u5927\u5c0f", _format_bytes(file_size)),
-            ("\u4fee\u6539\u65e5\u671f", _format_mtime(path)),
-        ]))
-        if hasattr(self, "_update_action_toolbar_state"):
-            self._update_action_toolbar_state()
 
     # 这个函数块负责处理打开已选文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _open_selected_folder(self) -> None:

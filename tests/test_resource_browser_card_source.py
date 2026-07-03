@@ -37,6 +37,19 @@ class MemoryCardSourceTests(unittest.TestCase):
 
         self.assertEqual([item.key for item in items], ["d:/cards/a.png"])
 
+    def test_no_io_mode_uses_type_defaults_when_dimensions_missing(self):
+        entries = [
+            _entry("D:/cards/a.png", file_type="character", width=0, height=0),
+            _entry("D:/cards/scene.png", file_type="scene", width=0, height=0),
+        ]
+
+        items = MemoryCardSource(entries, read_missing_image_size=False).layout_items()
+
+        self.assertEqual(items[0].height, 1420)
+        self.assertLess(items[0].width, items[0].height)
+        self.assertEqual(items[1].height, 1420)
+        self.assertGreater(items[1].width, items[1].height)
+
 
 if __name__ == "__main__":
     unittest.main()
