@@ -368,6 +368,8 @@ class ResourceBrowserGridMixin:
 
     # 这个函数块负责处理索引虚拟网格enabled，服务浏览器网格、侧栏或详情的当前运行路径。
     def _index_virtual_grid_enabled(self) -> bool:
+        if bool(getattr(self, "_duplicate_view_active", False)):
+            return False
         if bool(getattr(self, "_stream_scan_active", False)):
             return False
         return bool(getattr(self, "_index_mode", False)) and getattr(self, "_resource_index_window", None) is not None

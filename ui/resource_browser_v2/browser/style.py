@@ -100,6 +100,12 @@ class ResourceBrowserStyleMixin:
             "rb_stack_badge_bg": theme_color(theme, "accent"),
             "rb_stack_badge_text": theme_color(theme, "primary_button_text"),
             "rb_preview_bg": theme_color(theme, "page_bg"),
+            "rb_duplicate_keep_bg": theme_color(theme, "success"),
+            "rb_duplicate_keep_text": theme_color(theme, "primary_button_text"),
+            "rb_duplicate_keep_border": theme_color(theme, "success"),
+            "rb_duplicate_delete_bg": theme_color(theme, "danger"),
+            "rb_duplicate_delete_text": theme_color(theme, "resource_browser_selected_text"),
+            "rb_duplicate_delete_border": theme_color(theme, "danger"),
         }
         targets = [self]
         root = self.centralWidget()
@@ -358,6 +364,15 @@ class ResourceBrowserStyleMixin:
             QScrollBar#ResourceBrowserFloatingScrollBar::add-page,
             QScrollBar#ResourceBrowserFloatingScrollBar::sub-page {{
                 background: transparent;
+            }}
+            QFrame#ResourceBrowserDuplicateBar {{
+                background-color: {_rgba(theme_color(theme, "panel_bg"), 0.720)};
+                border: 1px solid {theme_color(theme, "panel_border")};
+                border-radius: {theme_shape(theme, "radius_sm")}px;
+            }}
+            QLabel#ResourceBrowserDuplicateLabel {{
+                color: {theme_color(theme, "text_strong")};
+                font-weight: 700;
             }}
             QFrame#ResourceBrowserScanProgress {{
                 background-color: {theme_color(theme, "panel_bg")};
@@ -1048,6 +1063,15 @@ class ResourceBrowserStyleMixin:
             QFrame#ResourceBrowserActionToolbar {
                 background-color: transparent;
                 border: none;
+            }
+            QFrame#ResourceBrowserDuplicateBar {
+                background-color: #242631;
+                border: 1px solid #343746;
+                border-radius: 6px;
+            }
+            QLabel#ResourceBrowserDuplicateLabel {
+                color: #f4f4f5;
+                font-weight: 800;
             }
             QFrame#ResourceBrowserScanProgress {
                 background-color: #15161d;

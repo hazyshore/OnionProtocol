@@ -246,6 +246,11 @@ class ResourceBrowserCardFileOpsMixin:
         clipboard_paths = clipboard_reader()[0] if callable(clipboard_reader) else []
         paste_action.setEnabled(bool(clipboard_paths))
         history_action = menu.addAction("\u6700\u8fd1\u64cd\u4f5c")
+        keep_duplicate_action = None
+        if bool(getattr(self, "_duplicate_view_active", False)) and str(getattr(entry, "duplicate_group_id", "") or ""):
+            menu.addSeparator()
+            keep_duplicate_action = menu.addAction("\u8bbe\u4e3a\u672c\u7ec4\u4fdd\u7559")
+            keep_duplicate_action.setEnabled(str(getattr(entry, "duplicate_role", "") or "") != "keep")
         menu.addSeparator()
         copy_action = menu.addAction("\u590d\u5236")
         cut_action = menu.addAction("\u526a\u5207")
@@ -265,6 +270,10 @@ class ResourceBrowserCardFileOpsMixin:
                 paste(Path(entry.path).parent)
         elif action == history_action:
             self._show_operation_history_dialog()
+        elif keep_duplicate_action is not None and action == keep_duplicate_action:
+            setter = getattr(self, "_set_duplicate_keep_entry", None)
+            if callable(setter):
+                setter(entry)
         elif action == copy_action:
             self._copy_card_paths_to_clipboard(paths, cut=False)
         elif action == cut_action:

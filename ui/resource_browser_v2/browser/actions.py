@@ -72,7 +72,7 @@ class ResourceBrowserActionsMixin:
 
     # 这个函数块负责处理已选动作路径元数据，服务浏览器网格、侧栏或详情的当前运行路径。
     def _selected_action_path_metadata(self) -> tuple[list[str], dict[str, dict[str, object]], bool]:
-        if getattr(self, "_index_mode", False):
+        if getattr(self, "_index_mode", False) and not bool(getattr(self, "_duplicate_view_active", False)):
             paths, metadata = self._selected_index_path_metadata()
             if paths:
                 return paths, metadata, True

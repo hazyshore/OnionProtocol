@@ -256,9 +256,11 @@ class ResourcePaintedGridHost(QWidget):
         pix = self.browser._painted_thumbnail_for_entry(item.entry, item.thumb_rect.size(), key=item.thumb_key)
         if isinstance(pix, QPixmap) and not pix.isNull():
             painter.save()
-            painter.setClipPath(path)
-            painter.drawPixmap(item.thumb_rect, pix, pix.rect())
-            painter.restore()
+            try:
+                painter.setClipPath(path)
+                painter.drawPixmap(item.thumb_rect, pix, pix.rect())
+            finally:
+                painter.restore()
         else:
             painter.setPen(accent)
             painter.drawText(item.thumb_rect, Qt.AlignmentFlag.AlignCenter, "读取中...")
@@ -290,3 +292,38 @@ class ResourcePaintedGridHost(QWidget):
         subtitle = metrics.elidedText(str(item.entry.subtitle or ""), Qt.TextElideMode.ElideRight, max(4, item.subtitle_rect.width() - 4))
         painter.setPen(_widget_color(self, "rb_card_sub_text", "#7b8da8"))
         painter.drawText(item.subtitle_rect, Qt.AlignmentFlag.AlignCenter, subtitle)
+
+        try:
+            self._paint_duplicate_badge(painter, item, metrics)
+        except Exception:
+            pass
+
+    # 这个函数块负责绘制重复卡片角标，保持绘制路径独立于业务状态。
+    def _paint_duplicate_badge(self, painter: QPainter, item: PaintedGridItem, metrics: QFontMetrics) -> None:
+        role = str(getattr(item.entry, "duplicate_role", "") or "").strip().lower()
+        if role not in {"keep", "delete"}:
+            return
+        text = "保留" if role == "keep" else "建议删除"
+        if role == "keep":
+            bg = _widget_color(self, "rb_duplicate_keep_bg", "#50fa7b")
+            fg = _widget_color(self, "rb_duplicate_keep_text", "#151722")
+            border = _widget_color(self, "rb_duplicate_keep_border", "#50fa7b")
+        else:
+            bg = _widget_color(self, "rb_duplicate_delete_bg", "#ff5555")
+            fg = _widget_color(self, "rb_duplicate_delete_text", "#ffffff")
+            border = _widget_color(self, "rb_duplicate_delete_border", "#ff5555")
+        text_width = int(metrics.horizontalAdvance(text))
+        width = int(min(max(34, text_width + 12), max(34, int(item.thumb_rect.width()) - 10)))
+        height = 20
+        rect = QRectF(item.thumb_rect.left() + 7, item.thumb_rect.top() + 7, width, height)
+        painter.save()
+        saved = True
+        try:
+            painter.setPen(QPen(border, 1))
+            painter.setBrush(bg)
+            painter.drawRoundedRect(rect, 5, 5)
+            painter.setPen(fg)
+            painter.drawText(rect.toRect(), Qt.AlignmentFlag.AlignCenter, metrics.elidedText(text, Qt.TextElideMode.ElideRight, width - 8))
+        finally:
+            if saved:
+                painter.restore()

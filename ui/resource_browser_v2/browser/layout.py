@@ -176,12 +176,16 @@ class ResourceBrowserLayoutMixin:
         self.resource_btn_folder_recursive = self._make_action_toolbar_button("\u542b\u5b50\u6587\u4ef6\u5939", self._toggle_folder_filter_recursive)
         self.resource_btn_folder_recursive.setCheckable(True)
         self.resource_btn_folder_recursive.setFixedWidth(112)
+        self.resource_btn_cleanup = self._make_action_toolbar_button("\u6e05\u7406 \u25be", self._show_cleanup_menu)
+        self.resource_btn_cleanup.setFixedWidth(86)
+        self.resource_btn_cleanup.setToolTip("\u67e5\u627e\u5f53\u524d\u89c6\u56fe\u4e2d\u7684\u91cd\u590d\u5361\u7247")
         for button in (
             self.resource_btn_clear,
             self.resource_btn_refresh,
             self.resource_btn_import,
             self.resource_btn_multi_select,
             self.resource_btn_folder_recursive,
+            self.resource_btn_cleanup,
         ):
             action_layout.addWidget(button)
         self._update_multi_select_button()
@@ -191,6 +195,28 @@ class ResourceBrowserLayoutMixin:
         action_layout.addWidget(self.resource_btn_sort)
         middle_content_layout.addWidget(self.action_toolbar)
         self._update_action_toolbar_state()
+
+        self.duplicate_bar = QFrame()
+        self.duplicate_bar.setObjectName("ResourceBrowserDuplicateBar")
+        duplicate_layout = QHBoxLayout(self.duplicate_bar)
+        duplicate_layout.setContentsMargins(8, 5, 8, 5)
+        duplicate_layout.setSpacing(8)
+        self.duplicate_label = QLabel("\u91cd\u590d\u5361\u7247\uff1a0 \u7ec4 / 0 \u5f20 \u00b7 \u5efa\u8bae\u5220\u9664 0 \u5f20")
+        self.duplicate_label.setObjectName("ResourceBrowserDuplicateLabel")
+        duplicate_layout.addWidget(self.duplicate_label, 1)
+        self.duplicate_btn_delete = self._make_action_toolbar_button("\u4e00\u952e\u79fb\u5165\u56de\u6536\u7ad9", self._delete_suggested_duplicate_cards)
+        self.duplicate_btn_delete.setToolTip("\u5c06\u6807\u8bb0\u4e3a\u5efa\u8bae\u5220\u9664\u7684\u91cd\u590d\u5361\u7247\u79fb\u5165\u56de\u6536\u7ad9")
+        self.duplicate_btn_only_delete = self._make_action_toolbar_button("\u4ec5\u770b\u5efa\u8bae\u5220\u9664", self._toggle_duplicate_only_delete)
+        self.duplicate_btn_only_delete.setCheckable(True)
+        self.duplicate_btn_exit = self._make_action_toolbar_button("\u9000\u51fa\u91cd\u590d\u89c6\u56fe", lambda *_: self._exit_duplicate_view())
+        for button in (
+            self.duplicate_btn_delete,
+            self.duplicate_btn_only_delete,
+            self.duplicate_btn_exit,
+        ):
+            duplicate_layout.addWidget(button)
+        self.duplicate_bar.hide()
+        middle_content_layout.addWidget(self.duplicate_bar)
 
         self.count_label = QLabel("")
         self.count_label.setObjectName("ResourceBrowserHint")

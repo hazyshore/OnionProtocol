@@ -522,7 +522,7 @@ class ResourceBrowserFolderOpsMixin:
             scroll_y = int(getattr(fallback, "scroll_value", 0) or 0)
         start_row = max(0, scroll_y // row_height)
         offset = max(0, scroll_y - start_row * row_height)
-        if getattr(self, "_index_mode", False):
+        if getattr(self, "_index_mode", False) and not bool(getattr(self, "_duplicate_view_active", False)):
             columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
             total_rows = max(0, int(getattr(self, "_grid_rows", []) and len(self._grid_rows) or 0))
             for row_index in range(start_row, min(total_rows, start_row + 80)):
@@ -2176,6 +2176,9 @@ class ResourceBrowserFolderOpsMixin:
             if callable(discard_thumbs):
                 discard_thumbs(deleted_paths, folder_paths=deleted_folders)
             ResourceBrowserOperationSync(self, sync_storage=False).sync_deleted_paths(deleted_paths, folders=deleted_folders)
+            duplicate_deleted = getattr(self, "_on_duplicate_deleted_paths", None)
+            if callable(duplicate_deleted):
+                duplicate_deleted(deleted_paths)
             transaction = self._operation_transaction_from_context(context)
             self._confirm_delete_operation_view(
                 transaction,

@@ -23,6 +23,7 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_v2.browser.actions import ResourceBrowserActionsMixin
 from ui.resource_browser_v2.browser.action_host import ResourceBrowserActionHost
 from ui.resource_browser_v2.browser.detail import ResourceBrowserDetailMixin
+from ui.resource_browser_v2.browser.duplicates import ResourceBrowserDuplicateMixin
 from ui.resource_browser_v2.browser.file_ops import ResourceBrowserFileOpsMixin
 from ui.resource_browser_v2.browser.grid import ResourceBrowserGridMixin
 from ui.resource_browser_v2.browser.grid_metrics import GridMetricRecorder
@@ -115,6 +116,7 @@ class ResourceBrowserWindow(
     ResourceBrowserActionsMixin,
     ResourceBrowserStyleMixin,
     ResourceBrowserLayoutMixin,
+    ResourceBrowserDuplicateMixin,
     ResourceBrowserGridMixin,
     ResourceBrowserSortMixin,
     ResourceBrowserSnapshotMixin,
@@ -177,6 +179,15 @@ class ResourceBrowserWindow(
         self._sort_key = "name"
         self._sort_descending = False
         self._folder_filter_recursive = False
+        self._duplicate_view_active = False
+        self._duplicate_only_delete = False
+        self._duplicate_groups = []
+        self._duplicate_entries_all: list[ResourceBrowserEntry] = []
+        self._duplicate_source_items = []
+        self._duplicate_source_entries_by_key = {}
+        self._duplicate_scan_thread = None
+        self._duplicate_scan_worker = None
+        self._duplicate_scan_progress = None
         self._pending_delete_scope = None
         self._thumb_cache: dict[str, QPixmap] = {}
         self._persistent_thumb_miss_cache: set[str] = set()

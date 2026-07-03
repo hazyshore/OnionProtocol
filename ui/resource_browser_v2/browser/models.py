@@ -29,6 +29,9 @@ class ResourceBrowserEntry:
     cached_resource_type: str = ""
     auto_tags: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    duplicate_group_id: str = ""
+    duplicate_sha256: str = ""
+    duplicate_role: str = ""
 
 
 _TREE_FILTER_ROLE = Qt.ItemDataRole.UserRole + 40

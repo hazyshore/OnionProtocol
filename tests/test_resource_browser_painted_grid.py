@@ -182,6 +182,39 @@ class ResourcePaintedGridHostTests(unittest.TestCase):
         host.render(pix)
         self.assertFalse(pix.isNull())
 
+    def test_duplicate_badge_render_does_not_leave_active_painter(self):
+        browser = _FakeBrowser()
+        host = ResourcePaintedGridHost(browser)
+        host.resize(240, 220)
+        entry = ResourceBrowserEntry(
+            path="D:/cards/a.png",
+            title="a.png",
+            subtitle="KK角色卡",
+            game="kk",
+            file_type="character",
+            item={},
+            duplicate_group_id="dup-1",
+            duplicate_sha256="hash",
+            duplicate_role="delete",
+        )
+        item = PaintedGridItem(
+            entry=entry,
+            key="d:/cards/a.png",
+            thumb_key="thumb-key",
+            thumb_spec="character_medium",
+            rect=QRect(10, 10, 120, 180),
+            thumb_rect=QRect(18, 18, 104, 130),
+            title_rect=QRect(18, 154, 104, 20),
+            subtitle_rect=QRect(18, 178, 104, 20),
+            thumb_size_text="104x130",
+        )
+
+        host.set_items([item])
+        pix = QPixmap(host.size())
+        host.render(pix)
+
+        self.assertFalse(pix.isNull())
+
     def test_rgba_preview_background_keeps_transparent_alpha(self):
         browser = _FakeBrowser()
         host = ResourcePaintedGridHost(browser)

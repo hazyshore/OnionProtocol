@@ -420,6 +420,11 @@ class ResourceBrowserSidebarMixin:
     def _apply_filters(self) -> None:
         if bool(getattr(self, "_managed_embed_removing", False)) or bool(getattr(self, "_category_rebuild_in_progress", False)):
             return
+        if bool(getattr(self, "_duplicate_view_active", False)):
+            apply_duplicate = getattr(self, "_apply_duplicate_view_filter", None)
+            if callable(apply_duplicate):
+                apply_duplicate()
+                return
         try:
             current = self.category_tree.currentIndex()
         except RuntimeError:
