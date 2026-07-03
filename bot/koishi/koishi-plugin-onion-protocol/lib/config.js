@@ -44,10 +44,10 @@ const Config = Schema.intersect([
       .description('启用货币扣费。'),
     queryCost: Schema.number()
       .default(0)
-      .description('每次查询消耗点数。'),
+      .description('每次查询消耗货币。'),
     downloadCost: Schema.number()
       .default(0)
-      .description('每次下载消耗点数。'),
+      .description('每次下载消耗货币。'),
     monetaryCurrency: Schema.string()
       .default('default')
       .description('货币名称。'),
@@ -71,14 +71,14 @@ const Config = Schema.intersect([
       .description('启用抽奖。'),
     lotteryCost: Schema.number()
       .default(10)
-      .description('每次抽奖消耗点数。'),
+      .description('每次抽奖消耗货币。'),
     lotteryDailyLimit: Schema.number()
       .default(10)
       .description('每人每日抽奖次数。'),
     lotteryPrizes: Schema.array(Schema.object({
       name: Schema.string().required().description('奖项名称。'),
       weight: Schema.number().required().description('抽中权重。'),
-      reward: Schema.number().default(0).description('奖励点数。'),
+      reward: Schema.number().default(0).description('奖励货币。'),
     }))
       .default(DEFAULT_LOTTERY_PRIZES)
       .description('固定抽奖奖池。'),

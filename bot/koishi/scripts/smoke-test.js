@@ -52,6 +52,10 @@ function createMockContext(extra = {}) {
         record.actionHandler = handler
         return this
       },
+      alias(...names) {
+        record.aliases = names
+        return this
+      },
     }
   }
 
@@ -230,6 +234,8 @@ async function main() {
     assert(ctx.commands.has('op.ocr [text:text]'), 'op.ocr command should be registered')
     assert(ctx.commands.has('op.coin'), 'op.coin command should be registered')
     assert(ctx.commands.has('op.bank [input:text]'), 'op.bank command should be registered')
+    assert(ctx.commands.has('op.bank.in <amount:text>'), 'op.bank.in command should be registered')
+    assert(ctx.commands.has('op.bank.out <amount:text>'), 'op.bank.out command should be registered')
     assert(ctx.commands.has('op.pay <input:text>'), 'op.pay command should be registered')
     assert(ctx.commands.has('op.lottery'), 'op.lottery command should be registered')
     assert(ctx.commands.has('op.filetest'), 'op.filetest command should be registered')
@@ -267,6 +273,22 @@ async function main() {
     assert.equal(economyTables.onion_bank.find((row) => row.uid === 10001).balance, 60)
     assert.equal(await economyOp(argv, 'bank out 999'), '银行余额不足。')
 
+    const { ctx: aliasCtx } = createEconomyContext({ 10001: 1000 })
+    plugin.apply(aliasCtx, baseConfig())
+    const aliasOp = aliasCtx.commands.get('op [input:text]').actionHandler
+    const bankIn = aliasCtx.commands.get('op.bank.in <amount:text>').actionHandler
+    const bankOut = aliasCtx.commands.get('op.bank.out <amount:text>').actionHandler
+    assert.equal(await bankIn(argv, '100'), '存款成功：100')
+    assert.equal(await bankOut(argv, '100'), '取款成功：100')
+    assert.equal(await bankIn(argv, '100'), '存款成功：100')
+    assert.equal(await aliasOp({
+      session: createSession({ content: '取钱 100' }),
+    }, 'bank out'), '取款成功：100')
+    assert.equal(await bankIn(argv, '100'), '存款成功：100')
+    assert.equal(await aliasOp({
+      session: createSession({ content: '取钱 100' }),
+    }, 'bank op.bank.out'), '取款成功：100')
+
     const bankRecord = economyTables.onion_bank.find((row) => row.uid === 10001)
     bankRecord.balance = 10000
     bankRecord.interestRemainder = 0
@@ -276,17 +298,17 @@ async function main() {
     bankRecord.settledDay = Math.floor(originalNow() / 86400000) - 100
     assert.equal(await economyOp(argv, 'bank'), '钱包：940\n银行：10320\n日利率：0.10%')
 
-    assert.equal(await economyOp(argv, 'pay 10002 20'), '转账成功：已向 用户 10002 转账 20')
+    assert.equal(await economyOp(argv, 'pay 10002 20'), '转账成功：已向目标转账 20')
     assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 920)
     assert.equal(economyTables.monetary.find((row) => row.uid === 10002).value, 120)
     assert.equal(await economyOp(argv, 'pay 999999 20'), '未找到转账目标。请使用 @用户 或 Koishi 用户 ID。')
 
     Math.random = () => 0.997
-    assert.equal(await economyOp(argv, 'lottery'), '抽奖结果：欧皇奖，获得 200')
+    assert.equal(await economyOp(argv, 'lottery'), '花费 10 货币进行抽奖。\n抽奖结果：欧皇奖，获得 200')
     assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 1110)
     for (let index = 0; index < 9; index++) {
       Math.random = () => 0
-      assert.equal(await economyOp(argv, 'lottery'), '抽奖结果：未中奖，获得 0')
+      assert.equal(await economyOp(argv, 'lottery'), '花费 10 货币进行抽奖。\n抽奖结果：未中奖，获得 0')
     }
     assert.equal(await economyOp(argv, 'lottery'), '今日抽奖次数已用完。每日上限：10')
 
@@ -681,11 +703,26 @@ async function main() {
 
     const downloadBuffer = Buffer.from('fake zipmod payload')
     const downloadSha256 = crypto.createHash('sha256').update(downloadBuffer).digest('hex')
-    const sendCtx = createMockContext()
+    let sendCost = 0
+    const sendCtx = createMockContext({
+      monetary: {
+        cost: async (uid, amount, currency) => {
+          assert.equal(uid, 10001)
+          assert.equal(amount, 5)
+          assert.equal(currency, 'default')
+          sendCost += amount
+        },
+        gain: async () => {
+          throw new Error('unexpected refund')
+        },
+      },
+    })
     plugin.apply(sendCtx, baseConfig({
       cloudBaseUrl: 'https://example.invalid/api',
       memberKey: 'member-test-key',
       allowGroupFileSend: true,
+      enableMonetary: true,
+      downloadCost: 5,
     }))
     global.fetch = async (url, options) => {
       if (url === 'https://example.invalid/api/resolve') {
@@ -734,7 +771,9 @@ async function main() {
       ...sendSession,
       quote: { content: sendOcrReply },
     }, async () => 'NEXT')
+    assert.match(sendDownloadReply, /已消费 5 货币。/)
     assert.match(sendDownloadReply, /已发送：42_hair\.zipmod/)
+    assert.equal(sendCost, 5)
     assert.equal(sentFiles.length, 1)
     assert.match(sentFiles[0], /file/)
 

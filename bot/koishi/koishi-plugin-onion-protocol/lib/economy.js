@@ -74,12 +74,12 @@ async function chargeMonetary(ctx, config, session, amount, actionName) {
   const ready = requireMonetary(ctx, false)
   if (ready) return ready
   const uid = getSessionUid(session)
-  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法扣除点数。'
+  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法扣除货币。'
   try {
     await ctx.monetary.cost(uid, amount, getCurrency(config))
     return ''
   } catch (_) {
-    return `点数不足，无法${actionName}。本次需要 ${amount} 点数。`
+    return `货币不足，无法${actionName}。本次需要 ${amount} 货币。`
   }
 }
 
@@ -126,12 +126,16 @@ async function handleBank(ctx, config, session, arg) {
   }
 
   const [action, ...rest] = text.split(/\s+/)
-  const amount = parsePositiveInteger(rest.join(' ') || action)
   const lowered = action.toLowerCase()
-  if (['in', '存', '存入', 'deposit'].includes(lowered)) {
+  const depositActions = ['in', 'op.bank.in', 'bank.in', '存', '存入', 'deposit']
+  const withdrawActions = ['out', 'op.bank.out', 'bank.out', '取', '取出', 'withdraw']
+  const aliasOnlyAction = depositActions.includes(lowered) || withdrawActions.includes(lowered)
+  const amount = parsePositiveInteger(rest.join(' ') || action)
+    || aliasOnlyAction && parseTrailingAmount(session && session.content)
+  if (depositActions.includes(lowered)) {
     return depositBank(ctx, config, session, amount)
   }
-  if (['out', '取', '取出', 'withdraw'].includes(lowered)) {
+  if (withdrawActions.includes(lowered)) {
     return withdrawBank(ctx, config, session, amount)
   }
   return '用法：op bank | op bank in 100 | op bank out 100'
@@ -146,7 +150,7 @@ async function depositBank(ctx, config, session, amount) {
     try {
       await ctx.monetary.cost(uid, amount, currency)
     } catch (_) {
-      return `点数不足，无法存款。本次需要 ${amount} 点数。`
+      return `货币不足，无法存款。本次需要 ${amount} 货币。`
     }
     try {
       const record = await getBankRecord(ctx, config, uid)
@@ -210,7 +214,7 @@ async function handleTransfer(ctx, config, session, arg) {
     try {
       await ctx.monetary.cost(uid, parsed.amount, currency)
     } catch (_) {
-      return `点数不足，无法转账。本次需要 ${parsed.amount} 点数。`
+      return `货币不足，无法转账。本次需要 ${parsed.amount} 货币。`
     }
     try {
       await ctx.monetary.gain(target.uid, parsed.amount, currency)
@@ -222,7 +226,7 @@ async function handleTransfer(ctx, config, session, arg) {
         amount: parsed.amount,
         detail: target.label,
       })
-      return `转账成功：已向 ${target.label} 转账 ${parsed.amount}`
+      return `转账成功：已向目标转账 ${parsed.amount}`
     } catch (error) {
       await safeGain(ctx, uid, parsed.amount, currency)
       return `转账失败：${error && error.message || String(error)}`
@@ -250,7 +254,7 @@ async function handleLottery(ctx, config, session) {
     try {
       await ctx.monetary.cost(uid, cost, currency)
     } catch (_) {
-      return `点数不足，无法抽奖。本次需要 ${cost} 点数。`
+      return `货币不足，无法抽奖。本次需要 ${cost} 货币。`
     }
 
     const prize = pickLotteryPrize(config)
@@ -268,7 +272,10 @@ async function handleLottery(ctx, config, session) {
         amount: Number(prize.reward || 0) - cost,
         detail: prize.name,
       })
-      return `抽奖结果：${prize.name}，获得 ${prize.reward}`
+      return [
+        `花费 ${cost} 货币进行抽奖。`,
+        `抽奖结果：${prize.name}，获得 ${prize.reward}`,
+      ].join('\n')
     } catch (error) {
       await safeGain(ctx, uid, cost, currency)
       return `抽奖失败：${error && error.message || String(error)}`
@@ -453,6 +460,12 @@ function parsePositiveInteger(value) {
   if (!match) return 0
   const amount = Number(match[0])
   return Number.isSafeInteger(amount) && amount > 0 ? amount : 0
+}
+
+function parseTrailingAmount(value) {
+  const match = normalizeArg(value).match(/(\d+)\s*$/)
+  if (!match) return 0
+  return parsePositiveInteger(match[1])
 }
 
 function requireEconomy(ctx, config) {

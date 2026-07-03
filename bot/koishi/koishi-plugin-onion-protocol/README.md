@@ -80,10 +80,10 @@ are stored in this plugin's own database table.
 
 - `op coin`: show wallet balance.
 - `op bank`: show wallet, bank balance, and daily interest rate.
-- `op bank in 100`: deposit 100 points into the bank.
-- `op bank out 100`: withdraw 100 points from the bank.
-- `op pay @user 100`: transfer 100 points to another user.
-- `op lottery`: spend points for one fixed-prize lottery draw.
+- `op bank in 100` / `存钱 100`: deposit 100 currency into the bank.
+- `op bank out 100` / `取钱 100`: withdraw 100 currency from the bank.
+- `op pay @user 100`: transfer 100 currency to another user.
+- `op lottery`: spend currency for one fixed-prize lottery draw.
 
 ## Permissions
 

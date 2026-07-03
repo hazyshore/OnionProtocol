@@ -111,6 +111,18 @@ exports.apply = function apply(ctx, config) {
   })
     .action(async (argv, input) => economy.routeEconomyCommand(ctx, config, argv, 'bank', input))
 
+  ctx.command('op.bank.in <amount:text>', '存入 OnionProtocol 银行', {
+    authority: config.publicAuthority,
+  })
+    .alias('存钱')
+    .action(async (argv, amount) => economy.routeEconomyCommand(ctx, config, argv, 'bank', `in ${amount || ''}`))
+
+  ctx.command('op.bank.out <amount:text>', '从 OnionProtocol 银行取出', {
+    authority: config.publicAuthority,
+  })
+    .alias('取钱')
+    .action(async (argv, amount) => economy.routeEconomyCommand(ctx, config, argv, 'bank', `out ${amount || ''}`))
+
   ctx.command('op.pay <input:text>', '转账 OnionProtocol 货币', {
     authority: config.publicAuthority,
   })
@@ -377,7 +389,7 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
 
   await cleanupFile(download.path)
   return [
-    downloadCost ? `已扣除 ${downloadCost} 点数。` : '',
+    downloadCost ? `已消费 ${downloadCost} 货币。` : '',
     `已发送：${download.filename}`,
   ].filter(Boolean).join('\n')
 }
