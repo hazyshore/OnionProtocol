@@ -4,119 +4,23 @@ const { createHash } = require('node:crypto')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { Schema, h } = require('koishi')
+const { h } = require('koishi')
+const { Config, PLUGIN_VERSION } = require('./config')
+const commands = require('./commands')
+const economy = require('./economy')
 
 exports.name = 'onion-protocol'
 exports.inject = {
   optional: ['database', 'monetary'],
 }
 
-const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
-const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.1.33'
-
-exports.Config = Schema.intersect([
-  Schema.object({
-    publicAuthority: Schema.number()
-      .default(0)
-      .description('普通命令的最低权限。'),
-    adminAuthority: Schema.number()
-      .default(3)
-      .description('管理命令的最低权限。'),
-  }).description('基础设置'),
-
-  Schema.object({
-    cloudBaseUrl: Schema.string()
-      .role('link')
-      .description('云端 API 地址。'),
-    memberKey: Schema.string()
-      .role('secret')
-      .description('云端查询会员 Key。'),
-    deviceHash: Schema.string()
-      .description('设备绑定标识。'),
-    requestTimeoutMs: Schema.number()
-      .default(10000)
-      .description('云端请求超时时间。'),
-  }).description('云端查询设置'),
-
-  Schema.object({
-    enableMonetary: Schema.boolean()
-      .default(false)
-      .description('启用货币扣费。'),
-    queryCost: Schema.number()
-      .default(0)
-      .description('每次查询消耗点数。'),
-    downloadCost: Schema.number()
-      .default(0)
-      .description('每次下载消耗点数。'),
-    monetaryCurrency: Schema.string()
-      .default('default')
-      .description('货币名称。'),
-  }).description('货币设置'),
-
-  Schema.object({
-    enableImageOcr: Schema.boolean()
-      .default(true)
-      .description('启用图片 OCR。'),
-    ocrEngine: Schema.union([
-      Schema.const('rapidocr').description('使用 RapidOCR 服务。'),
-      Schema.const('tesseract').description('使用 Tesseract OCR。'),
-      Schema.const('auto').description('自动选择 OCR。'),
-    ])
-      .default('rapidocr')
-      .description('OCR 引擎。'),
-    ocrServiceUrl: Schema.string()
-      .role('link')
-      .default(DEFAULT_RAPID_OCR_URL)
-      .description('OCR 服务地址。'),
-    ocrUploadField: Schema.string()
-      .default('image_file')
-      .description('图片上传字段名。'),
-    ocrLanguage: Schema.string()
-      .default(DEFAULT_OCR_LANGUAGE)
-      .description('Tesseract 识别语言。'),
-    ocrLangPath: Schema.string()
-      .description('Tesseract 语言文件路径。'),
-    ocrCachePath: Schema.string()
-      .default('data/tesseract')
-      .description('Tesseract 缓存目录。'),
-    ocrGzip: Schema.boolean()
-      .default(true)
-      .description('语言文件 gzip 开关。'),
-    ocrTimeoutMs: Schema.number()
-      .default(DEFAULT_OCR_TIMEOUT_MS)
-      .description('OCR 超时时间。'),
-    ocrMaxImageBytes: Schema.number()
-      .default(8 * 1024 * 1024)
-      .description('最大图片大小。'),
-    ocrPreprocess: Schema.boolean()
-      .default(true)
-      .description('启用图片预处理。'),
-    recentImageTtlMs: Schema.number()
-      .default(10 * 60 * 1000)
-      .description('最近图片有效时间。'),
-    pendingDownloadTtlMs: Schema.number()
-      .default(10 * 60 * 1000)
-      .description('下载回复有效时间。'),
-  }).description('图片 OCR 设置'),
-
-  Schema.object({
-    sendFileMode: Schema.union([
-      Schema.const('koishi-file').description('发送文件消息。'),
-      Schema.const('url-only').description('只回复下载链接。'),
-    ])
-      .default('koishi-file')
-      .description('文件发送方式。'),
-    allowGroupFileSend: Schema.boolean()
-      .default(false)
-      .description('允许群内发文件。'),
-  }).description('文件发送设置'),
-])
+exports.Config = Config
 
 exports.apply = function apply(ctx, config) {
   const recentImages = new Map()
   const pendingDownloads = new Map()
+  economy.registerEconomyTables(ctx)
 
   if (typeof ctx.middleware === 'function') {
     ctx.middleware(async (session, next) => {
@@ -134,7 +38,17 @@ exports.apply = function apply(ctx, config) {
     authority: config.publicAuthority,
   })
     .usage('使用 op help 查看 OnionProtocol 可用指令。')
-    .action(async (argv, input) => routeOpCommand(ctx, config, argv, input, recentImages, pendingDownloads))
+    .action(async (argv, input) => commands.routeOpCommand(ctx, config, argv, input, {
+      pendingDownloads,
+      recentImages,
+    }, {
+      handleDiag,
+      handleFileTest,
+      handleGuid,
+      handleOcr,
+      handleShader,
+      routeEconomyCommand: economy.routeEconomyCommand,
+    }))
 
   ctx.command('op.ping', '检查 OnionProtocol 机器人状态', {
     authority: config.publicAuthority,
@@ -144,7 +58,7 @@ exports.apply = function apply(ctx, config) {
   ctx.command('op.help', '显示 OnionProtocol 命令帮助', {
     authority: config.publicAuthority,
   })
-    .action(() => formatHelpText())
+    .action(() => commands.formatHelpText())
 
   ctx.command('op.filetest', '发送 OnionProtocol 测试文件', {
     authority: config.adminAuthority,
@@ -190,7 +104,22 @@ exports.apply = function apply(ctx, config) {
   ctx.command('op.coin', '查询 OnionProtocol 当前货币', {
     authority: config.publicAuthority,
   })
-    .action(async ({ session }) => handleBalance(ctx, config, session))
+    .action(async ({ session }) => economy.handleBalance(ctx, config, session))
+
+  ctx.command('op.bank [input:text]', '查看或操作 OnionProtocol 银行', {
+    authority: config.publicAuthority,
+  })
+    .action(async (argv, input) => economy.routeEconomyCommand(ctx, config, argv, 'bank', input))
+
+  ctx.command('op.pay <input:text>', '转账 OnionProtocol 货币', {
+    authority: config.publicAuthority,
+  })
+    .action(async (argv, input) => economy.routeEconomyCommand(ctx, config, argv, 'pay', input))
+
+  ctx.command('op.lottery', '消耗 OnionProtocol 货币抽奖', {
+    authority: config.publicAuthority,
+  })
+    .action(async (argv) => economy.routeEconomyCommand(ctx, config, argv, 'lottery', ''))
 
   ctx.command('op.diag <guid:text>', '诊断 OnionProtocol 云端 GUID 查询', {
     authority: config.publicAuthority,
@@ -215,64 +144,6 @@ exports.apply = function apply(ctx, config) {
 
 function normalizeArg(value) {
   return String(value || '').trim()
-}
-
-function formatHelpText() {
-  return [
-    'OnionProtocol 指令：',
-    'op ping  检查机器人在线状态',
-    'op help  查看本帮助',
-    'op guid <GUID>  查询云端 Mod 收录状态',
-    'op shader <名称>  查询云端 Shader 收录状态',
-    'op ocr [文字/图片]  识别缺失 Mod 截图并查询云端',
-    'op coin  查询当前货币',
-    'op diag <GUID>  诊断云端查询链路',
-    'op filetest  发送测试文件，验证适配器能力',
-    'op send <序号>  发送已确认的补齐结果',
-  ].join('\n')
-}
-
-async function routeOpCommand(ctx, config, argv, input, recentImages, pendingDownloads) {
-  const text = normalizeArg(input)
-  if (!text || text === 'help' || text === '-h' || text === '--help') {
-    return formatHelpText()
-  }
-
-  if (/^ocr(?:\s|$|<)/i.test(text)) {
-    const arg = text.replace(/^ocr/i, '').trim()
-    return handleOcr(ctx, config, argv, arg, recentImages, pendingDownloads)
-  }
-
-  const [name, ...rest] = text.split(/\s+/)
-  const arg = rest.join(' ').trim()
-
-  if (name === 'ping') return 'OnionProtocol 机器人在线'
-  if (name === 'guid') return handleGuid(ctx, config, argv, arg, pendingDownloads)
-  if (name === 'shader') return handleShader(ctx, config, argv, arg)
-  if (name === 'ocr') return handleOcr(ctx, config, argv, arg, recentImages, pendingDownloads)
-  if (name === 'coin') return handleBalance(ctx, config, argv.session)
-  if (name === 'diag' || name === 'debug') return handleDiag(config, argv.session, arg)
-  if (name === 'filetest') {
-    if ((argv.session && argv.session.user && argv.session.user.authority || 0) < config.adminAuthority) {
-      return '权限不足。'
-    }
-    return handleFileTest(config, argv.session)
-  }
-  if (name === 'send') {
-    if ((argv.session && argv.session.user && argv.session.user.authority || 0) < config.adminAuthority) {
-      return '权限不足。'
-    }
-    if (!arg) return '用法：op send <编号>'
-    if (!config.allowGroupFileSend) {
-      return [
-        '文件发送当前未开启。',
-        '请先验证 QQ 官方适配器的文件发送能力，再启用 allowGroupFileSend。',
-      ].join('\n')
-    }
-    return `已收到发送请求：${arg}。但文件发送功能尚未实现。`
-  }
-
-  return `未知 OnionProtocol 命令：${name}\n发送 "op help" 查看可用命令。`
 }
 
 async function handleOcr(ctx, config, argv, text, recentImages, pendingDownloads) {
@@ -476,21 +347,17 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
   }
 
   if (config.sendFileMode === 'url-only') {
-    try {
-      const url = await requestCloudDownloadUrl(config, item.result || {})
-      return [
-        `下载链接：${url}`,
-        '当前文件发送方式为 url-only，未上传群文件。',
-      ].join('\n')
-    } catch (error) {
-      return `获取下载链接失败：${error && error.message || String(error)}`
-    }
+    return '下载链接输出已禁用。请启用群文件发送，或改用 OnionProtocol 客户端补齐。'
+  }
+
+  const downloadCost = Number(config.downloadCost || 0)
+  if (config.enableMonetary && downloadCost && (!ctx || !ctx.monetary || typeof ctx.monetary.gain !== 'function')) {
+    return '货币系统缺少退款接口，无法保证失败退款。请检查 monetary 插件。'
   }
 
   const download = await downloadCloudEntry(config, item)
   if (!download.ok) return `下载失败：${download.message}`
 
-  const downloadCost = Number(config.downloadCost || 0)
   const chargeReply = await chargeDownload(ctx, config, session)
   if (chargeReply) {
     await cleanupFile(download.path)
@@ -500,9 +367,12 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
   try {
     await sendDownloadedFile(session, download.path, download.filename)
   } catch (error) {
-    await refundDownload(ctx, config, session, downloadCost)
+    const refunded = await refundDownload(ctx, config, session, downloadCost)
     await cleanupFile(download.path)
-    return `文件发送失败：${error && error.message || String(error)}`
+    return [
+      '文件发送失败：群文件已满，请清理群文件。',
+      downloadCost && !refunded ? '退款失败，请联系管理员核对货币余额。' : '',
+    ].filter(Boolean).join('\n')
   }
 
   await cleanupFile(download.path)
@@ -517,7 +387,7 @@ async function handleFileTest(config, session) {
     return '文件发送当前未开启。请先在插件配置中启用 allowGroupFileSend。'
   }
   if (config.sendFileMode === 'url-only') {
-    return '当前文件发送方式为 url-only，无法测试本地文件上传。'
+    return '下载链接输出已禁用，无法测试文件上传。请改用 koishi-file。'
   }
   let filePath = ''
   try {
@@ -605,53 +475,23 @@ function getPendingDownload(pendingDownloads, session, config) {
 }
 
 async function chargeQuery(ctx, config, session) {
-  return chargeMonetary(ctx, config, session, Number(config.queryCost || 0), '查询')
+  return economy.chargeQuery(ctx, config, session)
 }
 
 async function chargeDownload(ctx, config, session) {
-  return chargeMonetary(ctx, config, session, Number(config.downloadCost || 0), '下载')
+  return economy.chargeDownload(ctx, config, session)
 }
 
 async function refundDownload(ctx, config, session, amount) {
-  if (!config.enableMonetary || !amount) return
-  if (!ctx || !ctx.monetary || typeof ctx.monetary.gain !== 'function') return
-  const uid = session && session.user && session.user.id
-  if (uid == null) return
-  try {
-    await ctx.monetary.gain(uid, amount, normalizeArg(config.monetaryCurrency) || 'default')
-  } catch (_) {}
+  return economy.refundDownload(ctx, config, session, amount)
 }
 
 async function handleBalance(ctx, config, session) {
-  const uid = session && session.user && session.user.id
-  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法查询货币。'
-  if (!ctx || !ctx.database || typeof ctx.database.get !== 'function') {
-    return '货币系统未启用，无法查询货币。'
-  }
-
-  const currency = normalizeArg(config.monetaryCurrency) || 'default'
-  try {
-    const [data] = await ctx.database.get('monetary', { uid, currency }, ['value'])
-    const value = data && Number.isFinite(Number(data.value)) ? Number(data.value) : 0
-    return `当前货币：${value}`
-  } catch (error) {
-    return `货币查询失败：${error && error.message || String(error)}`
-  }
+  return economy.handleBalance(ctx, config, session)
 }
 
 async function chargeMonetary(ctx, config, session, amount, actionName) {
-  if (!config.enableMonetary || !amount) return ''
-  if (!ctx || !ctx.monetary || typeof ctx.monetary.cost !== 'function') {
-    return '货币系统未启用，无法执行该操作。请先启用 monetary 插件，或关闭 enableMonetary。'
-  }
-  const uid = session && session.user && session.user.id
-  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法扣除点数。'
-  try {
-    await ctx.monetary.cost(uid, amount, normalizeArg(config.monetaryCurrency) || 'default')
-    return ''
-  } catch (_) {
-    return `点数不足，无法${actionName}。本次需要 ${amount} 点数。`
-  }
+  return economy.chargeMonetary(ctx, config, session, amount, actionName)
 }
 
 async function downloadCloudEntry(config, item) {
@@ -1294,7 +1134,7 @@ function extractLookupTerms(text, config = {}) {
   const guids = []
   const shaders = []
   const addGuid = (value) => {
-    const values = hasGuidWhitespace(value) ? extractNoSpaceGuidTokens(value) : [value]
+    const values = expandGuidInputValues(value)
     for (const item of values) {
       for (const candidate of expandLookupGuidCandidates(item, config)) addUniqueExact(guids, candidate)
     }
@@ -1304,7 +1144,7 @@ function extractLookupTerms(text, config = {}) {
     /\s+((?:missing\s+shader|shader|missing\s+zipmod|missing\s+mod|zipmod|guid|mod|缺失(?:的)?(?:mod)?|缺少(?:的)?(?:mod)?|缺失项)\s*[:：=])/gi,
     '\n$1',
   ).replace(/(?<!^)\s*(?=\[\d{1,6}\]\s*\[[^\]\r\n]{1,80}\])/g, '\n')
-  const lines = prepared.split(/\r?\n/)
+  const lines = buildLookupLines(prepared)
 
   for (const rawLine of lines) {
     const line = cleanupCandidate(rawLine)
@@ -1335,6 +1175,12 @@ function extractLookupTerms(text, config = {}) {
       continue
     }
 
+    const spacedPhraseCandidates = extractSpacedGuidPhraseCandidates(line)
+    if (spacedPhraseCandidates.length) {
+      for (const candidate of spacedPhraseCandidates) addGuid(candidate)
+      continue
+    }
+
     const compactMatches = line.match(/(?:\[[^\]\r\n]+\])?[A-Za-z0-9_\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f][A-Za-z0-9_.\-\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f·—丨 ]{1,120}/g) || []
     for (const match of compactMatches) {
       const value = cleanupCandidate(match)
@@ -1345,6 +1191,24 @@ function extractLookupTerms(text, config = {}) {
   }
 
   return { guids, shaders }
+}
+
+function buildLookupLines(text) {
+  const lines = String(text || '').split(/\r?\n/).map((line) => cleanupCandidate(line)).filter(Boolean)
+  const output = [...lines]
+  for (let index = 0; index < lines.length - 1; index += 1) {
+    const head = cleanupCandidate(lines[index]).replace(/^\[/, '').replace(/\]$/, '')
+    if (!/^[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)+$/.test(head)) continue
+    const tails = []
+    for (let offset = 1; offset <= 3 && index + offset < lines.length; offset += 1) {
+      const tail = cleanupCandidate(lines[index + offset]).replace(/^\[/, '').replace(/\]$/, '')
+      if (!/^[A-Za-z][A-Za-z0-9]{2,40}$/.test(tail)) break
+      tails.push(tail)
+      const candidate = `${head} ${tails.join(' ')}`
+      if (looksLikeSpacedGuidCandidate(candidate) && !output.includes(candidate)) output.push(candidate)
+    }
+  }
+  return output
 }
 
 function extractAuthorTailCandidate(line) {
@@ -1367,23 +1231,49 @@ function expandLookupGuidCandidates(value, config) {
   const candidates = []
   const add = (candidate) => {
     const text = cleanupCandidate(candidate)
-    if (text && !hasGuidWhitespace(text) && !candidates.includes(text)) {
+    if (text && (!hasGuidWhitespace(text) || looksLikeGuidCandidate(text)) && !candidates.includes(text)) {
       candidates.push(text)
     }
   }
 
   const cleaned = cleanupCandidate(value)
-  for (const candidate of buildKnownOcrRepairs(cleaned)) add(candidate)
-  if (!hasGuidWhitespace(cleaned)) {
+  if (hasGuidWhitespace(cleaned) && looksLikeSpacedGuidCandidate(cleaned)) {
     add(cleaned)
-    for (const candidate of expandOcrGuidCandidates(cleaned)) add(candidate)
-    for (const candidate of [...candidates]) {
-      const lower = buildLowercaseGuidFallback(candidate)
-      if (lower) add(lower)
-    }
+    const lower = buildLowercaseGuidFallback(cleaned)
+    if (lower) add(lower)
+    return candidates
+  }
+
+  for (const candidate of buildKnownOcrRepairs(cleaned)) add(candidate)
+  add(cleaned)
+  for (const candidate of expandOcrGuidCandidates(cleaned)) add(candidate)
+  for (const candidate of [...candidates]) {
+    const lower = buildLowercaseGuidFallback(candidate)
+    if (lower) add(lower)
   }
 
   return candidates
+}
+
+function expandGuidInputValues(value) {
+  const text = unwrapStandaloneGuidBracket(cleanupCandidate(value))
+  if (!text) return []
+  if (!hasGuidWhitespace(text)) return [text]
+  if (looksLikeSpacedGuidCandidate(text)) return [text]
+  const values = []
+  if (looksLikeGuidCandidate(text)) values.push(text)
+  for (const token of extractNoSpaceGuidTokens(text)) {
+    if (!values.includes(token)) values.push(token)
+  }
+  return values
+}
+
+function unwrapStandaloneGuidBracket(value) {
+  const text = cleanupCandidate(value)
+  const match = text.match(/^\[([^\]\r\n]{2,120})\]$/)
+  if (!match) return text
+  const inner = cleanupCandidate(match[1])
+  return inner || text
 }
 
 function extractUarMissingCandidates(line) {
@@ -1457,6 +1347,26 @@ function extractNoSpaceGuidTokens(value) {
   if (!hasStrongToken && tokens.length >= 2 && tokens.length <= 3 && tokens.every((token) => /^[A-Za-z0-9]+$/.test(token))) {
     candidates.push(tokens.join('_'))
   }
+  return candidates
+}
+
+function extractSpacedGuidPhraseCandidates(line) {
+  const candidates = []
+  const add = (candidate) => {
+    const value = unwrapStandaloneGuidBracket(cleanupCandidate(candidate))
+    if (looksLikeSpacedGuidCandidate(value) && !candidates.includes(value)) candidates.push(value)
+  }
+
+  const text = String(line || '')
+  for (const match of text.matchAll(/\[([^\]\r\n]{2,120}\s+[^\]\r\n]{2,120})\]/g)) {
+    add(match[1])
+  }
+
+  const phrasePattern = /(?:^|[^\w.\-\]])([A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)+\s+[A-Za-z][A-Za-z0-9]{2,40}(?:\s+[A-Za-z][A-Za-z0-9]{2,40}){0,2})(?=$|[^\w.\-\[])/g
+  for (const match of text.matchAll(phrasePattern)) {
+    add(match[1])
+  }
+
   return candidates
 }
 
@@ -1579,16 +1489,30 @@ function cleanupCandidate(value) {
 function looksLikeGuidCandidate(value) {
   const text = cleanupCandidate(value)
   if (!text || text.length > 160) return false
-  if (hasGuidWhitespace(text)) return false
+  if (hasGuidWhitespace(text) && !looksLikeSpacedGuidCandidate(text)) return false
   if (/^(missing|zipmod|guid|mod|shader|name|version|author)$/i.test(text)) return false
   if (text.includes('/')) return false
   return /[\[\]._\-\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(text)
 }
 
+function looksLikeSpacedGuidCandidate(value) {
+  const text = cleanupCandidate(value)
+  if (!text || text.length > 120) return false
+  if (!hasGuidWhitespace(text)) return false
+  if (text.includes('/')) return false
+  if (looksLikeMissingNoiseLine(text)) return false
+  if (/(?:converted\s*to\s*WTF\s*studio\s*item|items\s+are\s+missing|outdated\s+zipmod)/i.test(text)) return false
+  const tokens = text.split(/\s+/).filter(Boolean)
+  if (tokens.length < 2 || tokens.length > 5) return false
+  const tokenPattern = /^[A-Za-z0-9_.\-\[\]\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+$/
+  if (!tokens.every((token) => tokenPattern.test(token))) return false
+  return /[\[\].\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(text)
+}
+
 function addUnique(list, value) {
   const text = cleanupCandidate(value)
   if (!text) return
-  if (hasGuidWhitespace(text)) return
+  if (hasGuidWhitespace(text) && !looksLikeGuidCandidate(text)) return
   const key = normalizeLookupKey(text)
   if (!list.some((item) => normalizeLookupKey(item) === key)) list.push(text)
 }
@@ -1596,7 +1520,7 @@ function addUnique(list, value) {
 function addUniqueExact(list, value) {
   const text = cleanupCandidate(value)
   if (!text) return
-  if (hasGuidWhitespace(text)) return
+  if (hasGuidWhitespace(text) && !looksLikeGuidCandidate(text)) return
   if (!list.includes(text)) list.push(text)
 }
 
@@ -1643,7 +1567,8 @@ function buildGuidLookupList(guids) {
   const list = []
   const addExact = (value) => {
     const text = cleanupCandidate(value)
-    if (!text || hasGuidWhitespace(text)) return
+    if (!text) return
+    if (hasGuidWhitespace(text) && !looksLikeGuidCandidate(text)) return
     if (!list.includes(text)) list.push(text)
   }
   for (const guid of guids || []) {

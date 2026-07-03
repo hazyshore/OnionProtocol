@@ -57,6 +57,12 @@ function createMockContext(extra = {}) {
 
   return {
     ...extra,
+    model: extra.model || {
+      tables: {},
+      extend(name, fields, options) {
+        this.tables[name] = { fields, options }
+      },
+    },
     commands,
     middlewares,
     middleware(handler) {
@@ -88,6 +94,19 @@ function baseConfig(overrides = {}) {
     queryCost: 0,
     downloadCost: 0,
     monetaryCurrency: 'default',
+    enableEconomy: true,
+    bankDailyInterestBps: 10,
+    bankMaxSettleDays: 30,
+    transferMinAmount: 1,
+    lotteryEnabled: true,
+    lotteryCost: 10,
+    lotteryDailyLimit: 10,
+    lotteryPrizes: [
+      { name: '未中奖', weight: 700, reward: 0 },
+      { name: '小奖', weight: 250, reward: 5 },
+      { name: '大奖', weight: 45, reward: 50 },
+      { name: '欧皇奖', weight: 5, reward: 200 },
+    ],
     enableImageOcr: true,
     ocrEngine: 'rapidocr',
     ocrServiceUrl: 'https://ocr.example.invalid/ocr',
@@ -117,8 +136,85 @@ function createSession(overrides = {}) {
   }
 }
 
+function createEconomyContext(initialWallet = {}) {
+  const tables = {
+    monetary: [],
+    onion_bank: [],
+    onion_economy_daily: [],
+    onion_economy_log: [],
+    user: [],
+  }
+  for (const [uid, value] of Object.entries(initialWallet)) {
+    tables.monetary.push({ uid: Number(uid), currency: 'default', value: Number(value) })
+    tables.user.push({ id: Number(uid) })
+  }
+  let logId = 1
+
+  function matchQuery(row, query) {
+    if (query == null || typeof query !== 'object') return row.id === query
+    return Object.entries(query).every(([key, value]) => row[key] === value)
+  }
+
+  function primaryQuery(table, row) {
+    if (table === 'monetary') return { uid: row.uid, currency: row.currency }
+    if (table === 'onion_bank') return { uid: row.uid, currency: row.currency }
+    if (table === 'onion_economy_daily') return { uid: row.uid, currency: row.currency, day: row.day }
+    if (table === 'user') return { id: row.id }
+    return { id: row.id }
+  }
+
+  const database = {
+    async get(table, query, fields) {
+      const rows = (tables[table] || []).filter((row) => matchQuery(row, query))
+      if (!fields) return rows.map((row) => ({ ...row }))
+      return rows.map((row) => {
+        const picked = {}
+        for (const field of fields) picked[field] = row[field]
+        return picked
+      })
+    },
+    async create(table, data) {
+      const row = { ...data }
+      if (table === 'onion_economy_log') row.id = logId++
+      tables[table] ||= []
+      tables[table].push(row)
+      return { ...row }
+    },
+    async set(table, query, data) {
+      const rows = tables[table] || []
+      for (const row of rows) {
+        if (matchQuery(row, query)) Object.assign(row, typeof data === 'function' ? data(row) : data)
+      }
+    },
+    async getUser(_platform, pid) {
+      const uid = Number(pid)
+      return Number.isFinite(uid) && tables.user.some((row) => row.id === uid) ? { id: uid } : null
+    },
+  }
+  const monetary = {
+    async cost(uid, amount, currency = 'default') {
+      let [row] = await database.get('monetary', { uid, currency })
+      if (!row || Number(row.value || 0) < amount) throw new Error('insufficient balance.')
+      const actual = tables.monetary.find((item) => item.uid === uid && item.currency === currency)
+      actual.value -= amount
+    },
+    async gain(uid, amount, currency = 'default') {
+      let actual = tables.monetary.find((item) => item.uid === uid && item.currency === currency)
+      if (!actual) {
+        actual = { uid, currency, value: 0 }
+        tables.monetary.push(actual)
+      }
+      actual.value += amount
+      if (!tables.user.some((row) => row.id === uid)) tables.user.push({ id: uid })
+    },
+  }
+  return { ctx: createMockContext({ database, monetary }), tables }
+}
+
 async function main() {
   const originalFetch = global.fetch
+  const originalNow = Date.now
+  const originalRandom = Math.random
 
   try {
     assert.deepEqual(plugin.inject, { optional: ['database', 'monetary'] })
@@ -133,6 +229,9 @@ async function main() {
     assert(ctx.commands.has('op.shader <name:text>'), 'op.shader command should be registered')
     assert(ctx.commands.has('op.ocr [text:text]'), 'op.ocr command should be registered')
     assert(ctx.commands.has('op.coin'), 'op.coin command should be registered')
+    assert(ctx.commands.has('op.bank [input:text]'), 'op.bank command should be registered')
+    assert(ctx.commands.has('op.pay <input:text>'), 'op.pay command should be registered')
+    assert(ctx.commands.has('op.lottery'), 'op.lottery command should be registered')
     assert(ctx.commands.has('op.filetest'), 'op.filetest command should be registered')
     assert(ctx.commands.has('op.send <id:text>'), 'op.send command should be registered')
 
@@ -143,6 +242,7 @@ async function main() {
     assert.match(helpReply, /OnionProtocol 指令：/)
     assert.match(helpReply, /op guid <GUID>  查询云端 Mod 收录状态/)
     assert.match(helpReply, /op coin  查询当前货币/)
+    assert.match(helpReply, /op bank  查看钱包和银行余额/)
     assert.match(await op(argv, 'guid com.example.mod'), /云端查询暂未接入/)
     assert.match(await op(argv, 'shader xukmi\/EyeWPlusTess'), /Shader 云端查询暂未接入/)
     assert.match(await op(argv, 'ocr'), /用法：op ocr/)
@@ -152,6 +252,44 @@ async function main() {
     const filetest = ctx.commands.get('op.filetest').actionHandler
     assert.match(await filetest({ session: argv.session }), /文件发送当前未开启/)
 
+    const economyUnavailable = await op(argv, 'bank')
+    assert.match(economyUnavailable, /货币系统未启用/)
+
+    const { ctx: economyCtx, tables: economyTables } = createEconomyContext({ 10001: 1000, 10002: 100 })
+    plugin.apply(economyCtx, baseConfig())
+    const economyOp = economyCtx.commands.get('op [input:text]').actionHandler
+    assert.equal(await economyOp(argv, 'bank'), '钱包：1000\n银行：0\n日利率：0.10%')
+    assert.equal(await economyOp(argv, 'bank in 100'), '存款成功：100')
+    assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 900)
+    assert.equal(economyTables.onion_bank.find((row) => row.uid === 10001).balance, 100)
+    assert.equal(await economyOp(argv, 'bank out 40'), '取款成功：40')
+    assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 940)
+    assert.equal(economyTables.onion_bank.find((row) => row.uid === 10001).balance, 60)
+    assert.equal(await economyOp(argv, 'bank out 999'), '银行余额不足。')
+
+    const bankRecord = economyTables.onion_bank.find((row) => row.uid === 10001)
+    bankRecord.balance = 10000
+    bankRecord.interestRemainder = 0
+    bankRecord.settledDay = Math.floor(originalNow() / 86400000) - 2
+    assert.equal(await economyOp(argv, 'bank'), '钱包：940\n银行：10020\n日利率：0.10%')
+    assert.equal(await economyOp(argv, 'bank'), '钱包：940\n银行：10020\n日利率：0.10%')
+    bankRecord.settledDay = Math.floor(originalNow() / 86400000) - 100
+    assert.equal(await economyOp(argv, 'bank'), '钱包：940\n银行：10320\n日利率：0.10%')
+
+    assert.equal(await economyOp(argv, 'pay 10002 20'), '转账成功：已向 用户 10002 转账 20')
+    assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 920)
+    assert.equal(economyTables.monetary.find((row) => row.uid === 10002).value, 120)
+    assert.equal(await economyOp(argv, 'pay 999999 20'), '未找到转账目标。请使用 @用户 或 Koishi 用户 ID。')
+
+    Math.random = () => 0.997
+    assert.equal(await economyOp(argv, 'lottery'), '抽奖结果：欧皇奖，获得 200')
+    assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 1110)
+    for (let index = 0; index < 9; index++) {
+      Math.random = () => 0
+      assert.equal(await economyOp(argv, 'lottery'), '抽奖结果：未中奖，获得 0')
+    }
+    assert.equal(await economyOp(argv, 'lottery'), '今日抽奖次数已用完。每日上限：10')
+
     let capturedRequest
     const capturedRequests = []
     global.fetch = async (url, options) => {
@@ -160,8 +298,15 @@ async function main() {
       const body = JSON.parse(options.body)
       const results = []
       for (const req of body.requirements || []) {
+        const normalizedGuid = String(req.guid || '').replace(/\s+/g, ' ')
         if (
           req.guid === 'missing_guid'
+          || req.guid === 'giuls.hc'
+          || req.guid === 'giu_s.hc'
+          || req.guid === 'giu_s.hc_eye_ashes'
+          || req.guid === 'eye_ashes'
+          || req.guid === 'eyelashes'
+          || req.guid === 'giuls.hc_eyelashes'
           || req.guid === 'AntYpanst'
           || req.guid === 'antypanst'
           || req.guid === 'Ant_panst'
@@ -197,6 +342,17 @@ async function main() {
             name: 'AntY.panst',
             version: '1.0',
             author: 'アラストル',
+            size: 1024,
+          })
+        } else if (normalizedGuid === 'giuls.hc eyelashes') {
+          results.push({
+            kind: 'guid',
+            guid: normalizedGuid,
+            status: 'available',
+            count: 1,
+            name: 'giuls.hc eyelashes',
+            version: '1.0',
+            author: 'giuls',
             size: 1024,
           })
         } else if (req.guid === 'Theresa_C7' || req.guid === 'theresa_c7') {
@@ -296,7 +452,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.1\.33/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.2\.0/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)
@@ -391,6 +547,36 @@ async function main() {
       { guid: 'AntYpanst' },
       { guid: 'antypanst' },
     ])
+
+    const spacedGuidReply = await cloudOp(argv, 'ocr Missing zipmod: [giuls.hc eyelashes]')
+    assert.match(spacedGuidReply, /GUID: giuls\.hc eyelashes \| 云端已收录/)
+    assert.doesNotMatch(spacedGuidReply, /GUID: giuls\.hc \| 云端已收录/)
+    const spacedGuidRequest = capturedRequests[capturedRequests.length - 1]
+    assert.deepEqual(JSON.parse(spacedGuidRequest.options.body).requirements, [
+      { guid: 'giuls.hc eyelashes' },
+    ])
+
+    const standaloneSpacedGuidReply = await cloudOp(argv, 'ocr [giuls.hc eyelashes]')
+    assert.match(standaloneSpacedGuidReply, /识别到 GUID：1/)
+    assert.match(standaloneSpacedGuidReply, /GUID: giuls\.hc eyelashes \| 云端已收录/)
+    assert.doesNotMatch(standaloneSpacedGuidReply, /GUID: giuls\.hc \| 云端/)
+    const standaloneSpacedGuidRequest = capturedRequests[capturedRequests.length - 1]
+    assert.deepEqual(JSON.parse(standaloneSpacedGuidRequest.options.body).requirements, [
+      { guid: 'giuls.hc eyelashes' },
+    ])
+
+    const splitSpacedGuidReply = await cloudOp(argv, 'ocr giuls.hc\neyelashes')
+    assert.match(splitSpacedGuidReply, /GUID: giuls\.hc eyelashes \| 云端已收录/)
+    assert.doesNotMatch(splitSpacedGuidReply, /GUID: giuls\.hc \| 云端已收录/)
+    const splitSpacedGuidRequest = capturedRequests[capturedRequests.length - 1]
+    assert.deepEqual(JSON.parse(splitSpacedGuidRequest.options.body).requirements, [
+      { guid: 'giu_s.hc' },
+      { guid: 'giuls.hc' },
+      { guid: 'giuls.hc eyelashes' },
+    ])
+
+    const splitBracketSpacedGuidReply = await cloudOp(argv, 'ocr [giuls.hc\neyelashes]')
+    assert.match(splitBracketSpacedGuidReply, /GUID: giuls\.hc eyelashes \| 云端已收录/)
 
     const whitespaceRepairReply = await cloudOp(argv, 'ocr 纸鸢：Theresa C7')
     assert.match(whitespaceRepairReply, /识别到 GUID：2/)
@@ -557,6 +743,49 @@ async function main() {
     assert.equal(sentFiles.length, 2)
     assert.match(sentFiles[1], /file/)
 
+    let failCost = 0
+    let failGain = 0
+    const failCtx = createMockContext({
+      monetary: {
+        cost: async (uid, amount, currency) => {
+          assert.equal(uid, 10001)
+          assert.equal(amount, 5)
+          assert.equal(currency, 'default')
+          failCost += amount
+        },
+        gain: async (uid, amount, currency) => {
+          assert.equal(uid, 10001)
+          assert.equal(amount, 5)
+          assert.equal(currency, 'default')
+          failGain += amount
+        },
+      },
+    })
+    plugin.apply(failCtx, baseConfig({
+      cloudBaseUrl: 'https://example.invalid/api',
+      memberKey: 'member-test-key',
+      allowGroupFileSend: true,
+      enableMonetary: true,
+      downloadCost: 5,
+    }))
+    const failSession = createSession({
+      content: '下载1',
+      send: async () => {
+        throw new Error('group file storage full')
+      },
+    })
+    const failOp = failCtx.commands.get('op [input:text]').actionHandler
+    const failOcrReply = await failOp({ session: failSession }, 'ocr Missing zipmod: 42_hair')
+    const failDownloadReply = await failCtx.middlewares[0]({
+      ...failSession,
+      quote: { content: failOcrReply },
+    }, async () => 'NEXT')
+    assert.equal(failDownloadReply, '文件发送失败：群文件已满，请清理群文件。')
+    assert.doesNotMatch(failDownloadReply, /下载链接/)
+    assert.doesNotMatch(failDownloadReply, /https?:\/\//)
+    assert.equal(failCost, 5)
+    assert.equal(failGain, 5)
+
     const multiBuffer = Buffer.from('fake multi candidate zipmod')
     const multiSha256 = crypto.createHash('sha256').update(multiBuffer).digest('hex')
     const multiCtx = createMockContext()
@@ -639,6 +868,8 @@ async function main() {
     assert.equal(multiFetchCalls.some((call) => call.url === 'https://example.invalid/api/resolve/candidate'), true)
   } finally {
     global.fetch = originalFetch
+    Date.now = originalNow
+    Math.random = originalRandom
     Module._load = originalLoad
   }
 

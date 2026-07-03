@@ -9,6 +9,10 @@ OnionProtocol commands for Koishi.
 - `op guid <guid>`
 - `op shader <name>`
 - `op ocr [text/image-url]`
+- `op coin`
+- `op bank [in/out amount]`
+- `op pay <user> <amount>`
+- `op lottery`
 - `op send <id>`
 - `op filetest`
 - `op.ping`
@@ -16,6 +20,10 @@ OnionProtocol commands for Koishi.
 - `op.guid <guid>`
 - `op.shader <name>`
 - `op.ocr`
+- `op.coin`
+- `op.bank`
+- `op.pay`
+- `op.lottery`
 - `op.send <id>`
 - `op.filetest`
 
@@ -42,8 +50,7 @@ The same user can reply to that OCR result message with:
 下载 1
 ```
 
-Only the user who started the OCR query can trigger that pending download in the
-same channel. Other users replying to the result will be ignored.
+Any user in the same channel can reply within the pending download window.
 
 `op filetest` sends a small generated text file through Koishi `h.file()`. Use
 it to verify whether the current adapter can send files before enabling group
@@ -56,11 +63,27 @@ file delivery.
 - `ocrEngine`: `rapidocr`, `tesseract`, or `auto`.
 - `ocrServiceUrl`: external RapidOCR service URL.
 - `allowGroupFileSend`: enables group file sending after adapter testing.
-- `sendFileMode`: `koishi-file` sends a file message, `url-only` only replies a
-  download URL.
+- `sendFileMode`: `koishi-file` sends a file message. `url-only` is kept only
+  for old config compatibility and will not output download URLs.
 - `enableMonetary`: charges query/download costs through `monetary`.
 - `queryCost`: cost for `op guid`, `op shader`, and successful OCR queries.
 - `downloadCost`: cost for each downloaded Mod file.
+- `enableEconomy`: enables bank, transfer, and lottery commands.
+- `bankDailyInterestBps`: daily bank interest in basis points.
+- `lotteryCost`: cost for one lottery draw.
+- `lotteryDailyLimit`: max lottery draws per user per day.
+
+## Economy Commands
+
+The economy system uses `koishi-plugin-monetary` as the wallet. Bank balances
+are stored in this plugin's own database table.
+
+- `op coin`: show wallet balance.
+- `op bank`: show wallet, bank balance, and daily interest rate.
+- `op bank in 100`: deposit 100 points into the bank.
+- `op bank out 100`: withdraw 100 points from the bank.
+- `op pay @user 100`: transfer 100 points to another user.
+- `op lottery`: spend points for one fixed-prize lottery draw.
 
 ## Permissions
 
