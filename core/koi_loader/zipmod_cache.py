@@ -7,6 +7,7 @@ import sqlite3
 import time
 import ctypes
 import ctypes.wintypes
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, Optional
@@ -1092,6 +1093,86 @@ def _requirements_from_game_card(path: Path, kind: str = "") -> list[ModRequirem
     return extract_requirements_from_card(path)
 
 
+def _unused_move_card_scan_workers(total: int) -> int:
+    if total <= 1:
+        return 1
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(8, cpu_count, int(total)))
+
+
+def _scan_unused_move_card_target(target: tuple[Path, str, str]) -> tuple[Path, str, str, list[ModRequirement]]:
+    path, kind, label = target
+    return path, kind, label, _requirements_from_game_card(path, kind)
+
+
+def _scan_unused_move_card_dependencies(
+    card_targets: list[tuple[Path, str, str]],
+    source_result: ZipmodUnusedMoveSourceResult,
+    scan: ZipmodScanResult,
+    progress: Callable[[int, int, str], bool],
+) -> tuple[set[str], set[str], bool]:
+    used_guids: set[str] = set()
+    used_path_keys: set[str] = set()
+    total = len(card_targets)
+    if total <= 0:
+        return used_guids, used_path_keys, False
+
+    max_workers = _unused_move_card_scan_workers(total)
+    targets_iter = iter(card_targets)
+    futures = {}
+    completed = 0
+    cancelled = False
+    executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="unused-card-scan")
+
+    def submit_next() -> bool:
+        try:
+            target = next(targets_iter)
+        except StopIteration:
+            return False
+        futures[executor.submit(_scan_unused_move_card_target, target)] = target
+        return True
+
+    try:
+        for _index in range(max_workers):
+            if not submit_next():
+                break
+
+        while futures:
+            done, _pending = wait(futures, return_when=FIRST_COMPLETED)
+            for future in done:
+                path, _kind, label = futures.pop(future)
+                completed += 1
+                if progress(completed, total, f"扫描卡片：{source_result.source_label}\n{label}\n{path}") is False:
+                    cancelled = True
+                    break
+                try:
+                    _path, _kind, _label, requirements = future.result()
+                except Exception as exc:
+                    source_result.errors.append(f"{path} | 依赖提取失败：{exc}")
+                else:
+                    source_result.scanned_cards += 1
+                    for req in requirements:
+                        guid = str(getattr(req, "guid", "") or "").strip().lower()
+                        if not guid:
+                            continue
+                        used_guids.add(guid)
+                        hit = lookup_zipmod_hit(scan.index, guid)
+                        if hit is not None and getattr(hit.info, "path", ""):
+                            used_path_keys.add(_path_key(hit.info.path))
+                submit_next()
+            if cancelled:
+                break
+    finally:
+        if cancelled:
+            for future in futures:
+                future.cancel()
+            executor.shutdown(wait=False, cancel_futures=True)
+        else:
+            executor.shutdown(wait=True)
+
+    return used_guids, used_path_keys, cancelled
+
+
 def _normalise_card_roots(raw_roots: Iterable[object]) -> list[dict[str, str]]:
     roots: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -1494,28 +1575,14 @@ def move_unused_zipmods_to_repository(
     progress = _make_progress_emitter(progress_callback)
 
     for _raw, source_result, scan, card_targets in prepared:
-        used_guids: set[str] = set()
-        used_path_keys: set[str] = set()
-        card_scan_cancelled = False
-        for index, (path, kind, label) in enumerate(card_targets, 1):
-            if progress(index, len(card_targets), f"扫描卡片：{source_result.source_label}\n{label}\n{path}") is False:
-                source_result.warnings.append("用户取消了卡片扫描。")
-                card_scan_cancelled = True
-                break
-            try:
-                requirements = _requirements_from_game_card(path, kind)
-            except Exception as exc:
-                source_result.errors.append(f"{path} | 依赖提取失败：{exc}")
-                continue
-            source_result.scanned_cards += 1
-            for req in requirements:
-                guid = str(getattr(req, "guid", "") or "").strip().lower()
-                if not guid:
-                    continue
-                used_guids.add(guid)
-                hit = lookup_zipmod_hit(scan.index, guid)
-                if hit is not None and getattr(hit.info, "path", ""):
-                    used_path_keys.add(_path_key(hit.info.path))
+        used_guids, used_path_keys, card_scan_cancelled = _scan_unused_move_card_dependencies(
+            card_targets,
+            source_result,
+            scan,
+            progress,
+        )
+        if card_scan_cancelled:
+            source_result.warnings.append("用户取消了卡片扫描。")
         source_result.used_guid_count = len(used_guids)
 
         infos = _unique_index_infos(scan)
