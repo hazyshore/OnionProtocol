@@ -1,11 +1,11 @@
 APP_NAME = "OnionProtocol"
 APP_DISPLAY_NAME = "洋葱协议(Onion Protocol)"
 
-APP_VERSION = "2.1.3-alpha"
-APP_VERSION_DISPLAY = "2.1.3 Alpha"
-APP_VERSION_SHORT = "2.1.3"
-APP_RELEASE_DATE = "2026/7/2"
-APP_RELEASE_CHANNEL = "alpha"
+APP_VERSION = "2.2"
+APP_VERSION_DISPLAY = "2.2 Stable"
+APP_VERSION_SHORT = "2.2"
+APP_RELEASE_DATE = "2026/7/4"
+APP_RELEASE_CHANNEL = "stable"
 
 UPDATE_MANIFEST_URLS = {
     "alpha": "https://onionprotocol-update.oss-cn-beijing.aliyuncs.com/updates/latest-alpha.json",
