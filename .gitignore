@@ -114,3 +114,5 @@ bot/ocr-service/uvicorn_fix/
 bot/openclaw/
 .codex-tmp/selftest-report/
 installer/OnionProtocol_Setup 2.1.3-alpha.exe
+website/downloads/
+

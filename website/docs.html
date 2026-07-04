@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>使用文档 - OnionProtocol 洋葱协议</title>
+    <meta name="description" content="OnionProtocol 洋葱协议使用文档：首次配置、解包打包、卡片整理、Mod 依赖、分享包和离线对账。">
+    <link rel="icon" href="assets/onionprotocol.ico">
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body class="subpage">
+    <header class="site-header is-scrolled">
+      <a class="brand" href="index.html" aria-label="OnionProtocol 首页">
+        <img src="assets/koi.svg" alt="" width="28" height="28">
+        <span>OnionProtocol</span>
+      </a>
+      <nav class="site-nav" aria-label="主导航">
+        <a href="index.html#features">功能</a>
+        <a href="index.html#workflow">工作流</a>
+        <a href="download.html">下载</a>
+        <a href="docs.html">文档</a>
+      </nav>
+      <a class="header-action" href="download.html">下载软件</a>
+    </header>
+
+    <main class="subpage-main">
+      <section class="subpage-hero">
+        <p class="eyebrow">User Guide</p>
+        <h1>OnionProtocol 使用文档</h1>
+        <p>根据软件工作流手册整理。第一次使用先完成路径与索引配置，之后再按“解包、整理、分享、导入、对账”的流程操作。</p>
+      </section>
+
+      <section class="docs-list">
+        <article id="quickstart" class="guide-block">
+          <p class="eyebrow">Start Here</p>
+          <h2>首次配置</h2>
+          <ol class="guide-steps">
+            <li>打开“软件设置”。</li>
+            <li>选择 KK 游戏根目录和 / 或 KKS 游戏根目录，只玩其中一个就只配置一个。</li>
+            <li>在“压缩工具路径”确认 WinRAR.exe 与 7z.exe 可用；未自动识别时手动选择。</li>
+            <li>设置 Mod 仓库目录，用来保存备用 zipmod、补齐缺失依赖和归档未引用 Mod。</li>
+            <li>设置资源浏览器缓存目录，推荐放在 SSD；留空时软件会在所选文件夹下创建缓存。</li>
+            <li>需要换肤时，在“界面主题”选择内置主题，或加载主题包。</li>
+          </ol>
+          <p class="guide-note">设置页会自动推导 Mods、BepInEx、角色卡、坐标卡和场景卡目录，并在状态文本里显示是否可用。</p>
+        </article>
+
+        <article id="workflow-map" class="guide-block">
+          <p class="eyebrow">Map</p>
+          <h2>工作流地图</h2>
+          <div class="workflow-map">
+            <a href="#quickstart"><strong>第一次使用</strong><span>配置路径 -> 建立索引 -> 扫描卡片</span></a>
+            <a href="#bot"><strong>解包 / Onion 解封</strong><span>拖入文件 -> 设置密码 -> 长按开始</span></a>
+            <a href="#pack"><strong>伪装打包</strong><span>选择素材池 -> 设置分卷和密码 -> 输出文件</span></a>
+            <a href="#cloud"><strong>整理卡片与 Mod</strong><span>扫描卡片 -> 检查缺失 -> 补齐依赖</span></a>
+            <a href="#share"><strong>生成分享包</strong><span>选卡 -> 分享队列 -> 排除规则 -> 生成</span></a>
+            <a href="#import"><strong>导入分享包</strong><span>选择 zip -> 预览计划 -> 执行导入</span></a>
+            <a href="#organize"><strong>整理杂乱文件夹</strong><span>扫描来源 -> 分类规则 -> 复制或移动</span></a>
+            <a href="#ledger"><strong>多人 Mod 对账</strong><span>生成账本 -> 导入账本 -> 分析缺失</span></a>
+          </div>
+        </article>
+
+        <article id="index" class="guide-block">
+          <p class="eyebrow">Mod Index</p>
+          <h2>建立全局 Mod 索引</h2>
+          <p>全局索引是新版工作流的地基。它会扫描 KK Mods、KKS Mods 和自定义 Mod 仓库，把 zipmod 的 GUID、名称、版本、作者和路径写入缓存。</p>
+          <ol class="guide-steps">
+            <li>进入“Mod 仓库”。</li>
+            <li>点击“建立全局索引”，等待扫描完成。</li>
+            <li>点击“查看索引状态”，确认记录数量、重复 GUID 和无法索引文件。</li>
+            <li>右侧“GUID 搜索”可以直接查找某个 Mod，并在文件夹中显示。</li>
+          </ol>
+          <p class="guide-note">首次使用、移动大量 Mod 后、换索引目录后，都建议重新建立一次全局索引。</p>
+        </article>
+
+        <article id="bot" class="guide-block">
+          <p class="eyebrow">Unpack</p>
+          <h2>自动解包与 Onion 解封</h2>
+          <ol class="guide-steps">
+            <li>进入“解包 / 打包”的解包区域。</li>
+            <li>确认运行日志没有提示 WinRAR 路径或版本异常。</li>
+            <li>在“密码列表 / Onion 密码”里输入常用密码，一行一个。</li>
+            <li>选择解包输出目录，把文件或文件夹拖入待解包队列。</li>
+            <li>按需选择是否保留中间临时文件，普通使用建议关闭。</li>
+            <li>长按“开始解包”，通过进度条和运行日志查看状态。</li>
+          </ol>
+          <p class="guide-note">Onion 包的压缩结构隐藏在媒体文件后，普通压缩软件通常无法直接识别。解封成功后，软件会还原临时分卷并继续深度扫描。</p>
+        </article>
+
+        <article id="pack" class="guide-block">
+          <p class="eyebrow">Pack</p>
+          <h2>伪装打包与 Onion 加密</h2>
+          <ol class="guide-steps">
+            <li>进入“解包 / 打包”的伪装打包区域。</li>
+            <li>确认 7-Zip 可用；如果启用恢复记录，也要确认 WinRAR 可用。</li>
+            <li>设置密码、恢复记录、分卷大小、压缩字典大小和伪装层数。</li>
+            <li>选择伪装素材池，素材池需要包含正常图片、GIF、视频或音频文件。</li>
+            <li>拖入待伪装文件夹，选择输出目录，长按“开始伪装”。</li>
+          </ol>
+          <p class="guide-note">普通伪装更像把压缩包藏进素材外壳；Onion 专属加密会隐藏压缩结构，并使用 Onion 密码或内置密钥模式解封。</p>
+        </article>
+
+        <article id="cloud" class="guide-block">
+          <p class="eyebrow">Cards & Mods</p>
+          <h2>整理本机卡片与依赖</h2>
+          <ol class="guide-steps">
+            <li>进入“卡片浏览器”。</li>
+            <li>选择最近文件夹、KK/KKS UserData，或把卡片文件夹拖到页面中。</li>
+            <li>使用搜索框查找角色名、昵称、文件名或类型；用缩略图滑条调整卡片大小。</li>
+            <li>通过筛选项查看全部、角色卡、服装卡或场景卡。</li>
+            <li>选中一张或多张卡片，点击“发送至检查队列”。</li>
+            <li>在 Mod 仓库中开始检查；仓库可补的项可以执行“复制可补 Mod”。</li>
+            <li>仍未找到的 GUID 可以导出报告或清单，发给朋友互补。</li>
+          </ol>
+        </article>
+
+        <article id="browser" class="guide-block">
+          <p class="eyebrow">Resource Browser</p>
+          <h2>资源浏览器精细管理</h2>
+          <div class="guide-grid">
+            <div><strong>顶部栏</strong><span>搜索角色名、文件名和类型，调整缩略图大小，查看扫描与缓存状态。</span></div>
+            <div><strong>左侧文件夹树</strong><span>加入最近路径、KK/KKS UserData，管理文件夹、颜色、收藏和移动/复制。</span></div>
+            <div><strong>缩略图网格</strong><span>多选资源，拖放复制或移动，配合冲突处理策略使用。</span></div>
+            <div><strong>右侧详情</strong><span>查看基础信息、标签、颜色、依赖状态和可执行操作。</span></div>
+          </div>
+        </article>
+
+        <article id="share" class="guide-block">
+          <p class="eyebrow">Share Package</p>
+          <h2>生成分享包</h2>
+          <ol class="guide-steps">
+            <li>在卡片浏览器选中要分享的角色卡、服装卡或场景卡。</li>
+            <li>点击“发送至分享队列”，切到“生成分享包”标签。</li>
+            <li>确认队列中的卡片缩略图和数量。</li>
+            <li>设置依赖来源、G 大整合排除、对账排除和布局。</li>
+            <li>点击“生成分享包”；如果勾选“仅分类”，按钮会变为“备份当前队列”。</li>
+            <li>完成后打开输出目录，检查报告、cards、mods 或按角色分组结构。</li>
+          </ol>
+          <p class="guide-note">给别人发卡一般建议包含本地仓库可补齐的依赖；如果对方也有公共整合包，可以启用 G 大整合排除。</p>
+        </article>
+
+        <article id="import" class="guide-block">
+          <p class="eyebrow">Import</p>
+          <h2>导入 / 恢复分享包</h2>
+          <ol class="guide-steps">
+            <li>进入“分享整理导入 -> 导入/恢复”。</li>
+            <li>点击“选择分享包”，或直接拖入 zip 分享包。</li>
+            <li>先看预览区，确认包内卡片、Mod、目标游戏和导入路径。</li>
+            <li>目标选择“导入到自选文件夹”或“导入到游戏目录”。</li>
+            <li>勾选“导入卡片”和 / 或“导入 Mod”。</li>
+            <li>点击“执行导入”，确认计划后开始导入。</li>
+          </ol>
+          <p class="guide-note">导入只复制，不移动；同名已存在时会跳过，不会覆盖原文件。</p>
+        </article>
+
+        <article id="organize" class="guide-block">
+          <p class="eyebrow">Organize</p>
+          <h2>整理杂乱文件夹</h2>
+          <div class="guide-grid">
+            <div><strong>仓库模式</strong><span>适合按卡片补依赖。选择卡片文件夹和独立输出文件夹，扫描后确认列表，再执行整理。</span></div>
+            <div><strong>混合文件夹模式</strong><span>适合处理群里下载的杂乱文件夹：里面混着卡片、图片、压缩包和 zipmod。</span></div>
+            <div><strong>复制或移动</strong><span>不确定时保持复制；只有确认源目录可清理时再勾选移动源文件。</span></div>
+            <div><strong>同名处理</strong><span>同名不同大小会改名保留；严格校验会对同名同大小文件继续比对哈希。</span></div>
+          </div>
+        </article>
+
+        <article id="ledger" class="guide-block">
+          <p class="eyebrow">Ledger</p>
+          <h2>多人 Mod 离线对账</h2>
+          <ol class="guide-steps">
+            <li>先在“Mod 仓库”建立全局索引。</li>
+            <li>进入“分享整理导入 -> 离线对账”。</li>
+            <li>第一次使用点击“生成账本”，保存为 .opledger。</li>
+            <li>导入别人发来的账本，软件会合并成唯一 Mod + 持有人列表。</li>
+            <li>点击“分析账本”，查看我缺哪些、别人缺哪些、群内单人持有 Mod 等差异。</li>
+            <li>生成分享包时，可以选择对账排除，自动跳过对方已有 Mod。</li>
+          </ol>
+          <p class="guide-note">缺失清单也能互补：A 导出清单发给 B，B 在“Mod 仓库”导入清单并导出自己能提供的 zipmod。</p>
+        </article>
+
+        <article id="themes" class="guide-block">
+          <p class="eyebrow">More Tools</p>
+          <h2>其他常用工具</h2>
+          <div class="guide-grid">
+            <div><strong>角色卡编辑</strong><span>修改姓名、昵称、注释、性格、生日，更换外层 PNG 预览图，并可另存或备份覆盖。</span></div>
+            <div><strong>场景卡工具</strong><span>分析 Studio 场景卡、对象数、内嵌角色线索和疑似依赖，支持提取内嵌角色。</span></div>
+            <div><strong>签到助手</strong><span>配置站点 Cookie、签到文字和通知方式，并在日志区查看执行结果。</span></div>
+            <div><strong>主题系统</strong><span>选择内置主题，或加载 JSON / 文件夹 / .optheme 主题包，主题包可携带壁纸和字体。</span></div>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div>
+        <strong>OnionProtocol</strong>
+        <span>洋葱协议 · Windows 桌面工具箱</span>
+      </div>
+      <a href="index.html">返回首页</a>
+    </footer>
+  </body>
+</html>
