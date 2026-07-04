@@ -21,6 +21,9 @@ function formatHelpText() {
     'op loan [金额]  查看或申请借款',
     'op repay <金额>  偿还借款',
     'op lottery [1/10]  消耗货币抽奖',
+    'op mguawu  查看麻瓜屋绑定状态',
+    'op mguawu bind <绑定码>  绑定麻瓜屋账号',
+    'op mguawu sign  执行麻瓜屋网站签到',
     'op diag <GUID>  诊断云端查询链路',
     'op filetest  发送测试文件，验证适配器能力',
     'op send <序号>  发送已确认的补齐结果',
@@ -40,6 +43,9 @@ async function routeOpCommand(ctx, config, argv, input, state, handlers) {
 
   const [name, ...rest] = text.split(/\s+/)
   const arg = rest.join(' ').trim()
+  const mguawuReply = await handlers.routeMguawuCommand(ctx, config, argv, name, arg)
+  if (mguawuReply) return mguawuReply
+
   const economyReply = await handlers.routeEconomyCommand(ctx, config, argv, name, arg)
   if (economyReply) return economyReply
 

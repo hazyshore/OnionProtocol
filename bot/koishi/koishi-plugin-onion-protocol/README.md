@@ -90,6 +90,31 @@ are stored in this plugin's own database table.
 - `op lottery`: spend currency for one fixed-prize lottery draw.
 - `op lottery 10`: ten-draw lottery with 70% fixed miss rate and pity support.
 
+## Mguawu Website Check-In
+
+This feature signs in to the mguawu.org WordPress/Zibll website through the
+separate `mguawu-koishi-bridge` WordPress plugin. It does not store user
+cookies in Koishi.
+
+Koishi config:
+
+- `mguawuEnabled`: enable website check-in commands.
+- `mguawuApiBaseUrl`: WordPress site URL, for example `https://mguawu.org`.
+- `mguawuApiSecret`: API Secret shown in the WordPress bridge plugin settings.
+- `mguawuTimeoutMs`: request timeout.
+
+User commands:
+
+- `op mguawu`: show binding status.
+- `op mguawu bind <code>`: bind a website account with a code generated from
+  `[mguawu_qq_bind]`.
+- `op mguawu sign`: run the website check-in.
+- `op mguawu status`: show website check-in status.
+- `op mguawu unbind`: remove the binding.
+
+Chinese shortcuts are also supported: `op 麻瓜屋`, `op 麻瓜屋绑定 <code>`, and
+`op 麻瓜屋签到`.
+
 ## Permissions
 
 Default public command authority is `0`, so users that are not yet recorded in

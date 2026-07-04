@@ -8,10 +8,11 @@ const { h } = require('koishi')
 const { Config, PLUGIN_VERSION } = require('./config')
 const commands = require('./commands')
 const economy = require('./economy')
+const mguawu = require('./mguawu')
 
 exports.name = 'onion-protocol'
 exports.inject = {
-  optional: ['database', 'monetary'],
+  optional: ['database', 'monetary', 'http'],
 }
 
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
@@ -21,6 +22,7 @@ exports.apply = function apply(ctx, config) {
   const recentImages = new Map()
   const pendingDownloads = new Map()
   economy.registerEconomyTables(ctx)
+  mguawu.registerMguawuTables(ctx)
 
   if (typeof ctx.middleware === 'function') {
     ctx.middleware(async (session, next) => {
@@ -47,6 +49,7 @@ exports.apply = function apply(ctx, config) {
       handleGuid,
       handleOcr,
       handleShader,
+      routeMguawuCommand: mguawu.routeMguawuCommand,
       routeEconomyCommand: economy.routeEconomyCommand,
     }))
 
@@ -150,6 +153,36 @@ exports.apply = function apply(ctx, config) {
     authority: config.publicAuthority,
   })
     .action(async (argv, count) => economy.routeEconomyCommand(ctx, config, argv, 'lottery', count))
+
+  ctx.command('op.mguawu [input:text]', '麻瓜屋账号绑定与网站签到', {
+    authority: config.publicAuthority,
+  })
+    .alias('麻瓜屋')
+    .action(async (argv, input) => mguawu.routeMguawuCommand(ctx, config, argv, 'mguawu', input))
+
+  ctx.command('op.mguawu.bind <code:text>', '绑定麻瓜屋账号', {
+    authority: config.publicAuthority,
+  })
+    .alias('麻瓜屋绑定')
+    .action(async (argv, code) => mguawu.routeMguawuCommand(ctx, config, argv, 'mguawu', `bind ${code || ''}`))
+
+  ctx.command('op.mguawu.sign', '执行麻瓜屋网站签到', {
+    authority: config.publicAuthority,
+  })
+    .alias('麻瓜屋签到')
+    .action(async (argv) => mguawu.routeMguawuCommand(ctx, config, argv, 'mguawu', 'sign'))
+
+  ctx.command('op.mguawu.status', '查看麻瓜屋绑定状态', {
+    authority: config.publicAuthority,
+  })
+    .alias('麻瓜屋状态')
+    .action(async (argv) => mguawu.routeMguawuCommand(ctx, config, argv, 'mguawu', 'status'))
+
+  ctx.command('op.mguawu.unbind', '解除麻瓜屋账号绑定', {
+    authority: config.publicAuthority,
+  })
+    .alias('麻瓜屋解绑')
+    .action(async (argv) => mguawu.routeMguawuCommand(ctx, config, argv, 'mguawu', 'unbind'))
 
   ctx.command('op.diag <guid:text>', '诊断 OnionProtocol 云端 GUID 查询', {
     authority: config.publicAuthority,

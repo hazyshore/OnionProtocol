@@ -139,6 +139,10 @@ function baseConfig(overrides = {}) {
     pendingDownloadTtlMs: 10 * 60 * 1000,
     sendFileMode: 'koishi-file',
     allowGroupFileSend: false,
+    mguawuEnabled: false,
+    mguawuApiBaseUrl: 'https://mguawu.org',
+    mguawuApiSecret: '',
+    mguawuTimeoutMs: 20000,
     ...overrides,
   }
 }
@@ -161,6 +165,7 @@ function createEconomyContext(initialWallet = {}) {
     onion_economy_log: [],
     onion_loan: [],
     onion_lottery_state: [],
+    onion_mguawu_binding: [],
     user: [],
   }
   for (const [uid, value] of Object.entries(initialWallet)) {
@@ -180,6 +185,7 @@ function createEconomyContext(initialWallet = {}) {
     if (table === 'onion_economy_daily') return { uid: row.uid, currency: row.currency, day: row.day }
     if (table === 'onion_loan') return { uid: row.uid, currency: row.currency }
     if (table === 'onion_lottery_state') return { uid: row.uid, currency: row.currency }
+    if (table === 'onion_mguawu_binding') return { uid: row.uid }
     if (table === 'user') return { id: row.id }
     return { id: row.id }
   }
@@ -206,6 +212,10 @@ function createEconomyContext(initialWallet = {}) {
       for (const row of rows) {
         if (matchQuery(row, query)) Object.assign(row, typeof data === 'function' ? data(row) : data)
       }
+    },
+    async remove(table, query) {
+      const rows = tables[table] || []
+      tables[table] = rows.filter((row) => !matchQuery(row, query))
     },
     async getUser(_platform, pid) {
       const uid = Number(pid)
@@ -238,7 +248,7 @@ async function main() {
   const originalRandom = Math.random
 
   try {
-    assert.deepEqual(plugin.inject, { optional: ['database', 'monetary'] })
+    assert.deepEqual(plugin.inject, { optional: ['database', 'monetary', 'http'] })
 
     const ctx = createMockContext()
     plugin.apply(ctx, baseConfig())
@@ -258,6 +268,11 @@ async function main() {
     assert(ctx.commands.has('op.loan [amount:text]'), 'op.loan command should be registered')
     assert(ctx.commands.has('op.repay <amount:text>'), 'op.repay command should be registered')
     assert(ctx.commands.has('op.lottery [count:text]'), 'op.lottery command should be registered')
+    assert(ctx.commands.has('op.mguawu [input:text]'), 'op.mguawu command should be registered')
+    assert(ctx.commands.has('op.mguawu.bind <code:text>'), 'op.mguawu.bind command should be registered')
+    assert(ctx.commands.has('op.mguawu.sign'), 'op.mguawu.sign command should be registered')
+    assert(ctx.commands.has('op.mguawu.status'), 'op.mguawu.status command should be registered')
+    assert(ctx.commands.has('op.mguawu.unbind'), 'op.mguawu.unbind command should be registered')
     assert(ctx.commands.has('op.filetest'), 'op.filetest command should be registered')
     assert(ctx.commands.has('op.send <id:text>'), 'op.send command should be registered')
 
@@ -269,6 +284,7 @@ async function main() {
     assert.match(helpReply, /op guid <GUID>  查询云端 Mod 收录状态/)
     assert.match(helpReply, /op coin  查询当前货币/)
     assert.match(helpReply, /op bank  查看钱包和银行余额/)
+    assert.match(helpReply, /op mguawu  查看麻瓜屋绑定状态/)
     assert.match(await op(argv, 'guid com.example.mod'), /云端查询暂未接入/)
     assert.match(await op(argv, 'shader xukmi\/EyeWPlusTess'), /Shader 云端查询暂未接入/)
     assert.match(await op(argv, 'ocr'), /用法：op ocr/)
@@ -358,6 +374,127 @@ async function main() {
       assert.equal(await economyOp(argv, 'lottery'), '花费 10 货币进行抽奖。\n抽奖结果：未中奖，获得 0')
     }
     assert.equal(await economyOp(argv, 'lottery'), '今日抽奖次数已用完。每日上限：10')
+
+    const { ctx: mguawuDisabledCtx } = createEconomyContext({ 10001: 0 })
+    plugin.apply(mguawuDisabledCtx, baseConfig())
+    const mguawuDisabledOp = mguawuDisabledCtx.commands.get('op [input:text]').actionHandler
+    assert.equal(await mguawuDisabledOp(argv, 'mguawu'), '麻瓜屋签到未配置。')
+
+    const { ctx: mguawuCtx, tables: mguawuTables } = createEconomyContext({ 10001: 0 })
+    plugin.apply(mguawuCtx, baseConfig({
+      mguawuEnabled: true,
+      mguawuApiBaseUrl: 'https://mguawu.example.invalid',
+      mguawuApiSecret: 'mguawu-secret',
+    }))
+    const mguawuOp = mguawuCtx.commands.get('op [input:text]').actionHandler
+    const mguawuRequests = []
+    global.fetch = async (url, options) => {
+      mguawuRequests.push({ url, options })
+      assert.equal(options.headers['x-mguawu-secret'], 'mguawu-secret')
+      assert.equal(options.headers['user-agent'], 'Mozilla/5.0')
+      assert.equal(options.headers.accept, 'application/json, text/plain, */*')
+      assert.equal(options.headers.connection, 'close')
+      assert.equal(options.headers.referer, 'https://mguawu.example.invalid/')
+      const body = JSON.parse(options.body)
+      if (url.includes('/bind')) {
+        assert.equal(body.code, 'ABC123')
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            success: true,
+            user: { id: 88, display_name: '麻瓜屋用户' },
+          }),
+        }
+      }
+      if (url.includes('/status')) {
+        assert.equal(body.wp_user_id, 88)
+        return {
+          ok: true,
+          text: async () => JSON.stringify({ success: true, signed_today: false }),
+        }
+      }
+      if (url.includes('/sign')) {
+        assert.equal(body.wp_user_id, 88)
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            success: true,
+            message: '签到成功！ 积分+5 经验值+2',
+            points: 5,
+            integral: 2,
+          }),
+        }
+      }
+      if (url.includes('/unbind')) {
+        assert.equal(body.wp_user_id, 88)
+        return {
+          ok: true,
+          text: async () => JSON.stringify({ success: true }),
+        }
+      }
+      throw new Error(`unexpected mguawu url: ${url}`)
+    }
+    assert.equal(await mguawuOp(argv, 'mguawu sign'), '请先登录麻瓜屋生成绑定码，然后发送：op mguawu bind <绑定码>')
+    assert.equal(await mguawuOp(argv, 'mguawu bind ABC123'), '麻瓜屋绑定成功：麻瓜屋用户')
+    assert.equal(mguawuTables.onion_mguawu_binding[0].wpUserId, 88)
+    assert.equal(await mguawuOp(argv, 'mguawu status'), '麻瓜屋账号：麻瓜屋用户\n今日签到：未签到')
+    assert.equal(await mguawuOp(argv, 'mguawu sign'), '麻瓜屋签到成功：积分+5 经验值+2')
+    assert(mguawuTables.onion_mguawu_binding[0].lastSignAt instanceof Date)
+
+    mguawuTables.onion_mguawu_binding[0].lastSignAt = null
+    let alreadySignedFetchCount = 0
+    global.fetch = async (url, options) => {
+      assert.equal(options.headers['x-mguawu-secret'], 'mguawu-secret')
+      assert.equal(options.headers['user-agent'], 'Mozilla/5.0')
+      assert.equal(options.headers.accept, 'application/json, text/plain, */*')
+      assert.equal(options.headers.connection, 'close')
+      assert.equal(options.headers.referer, 'https://mguawu.example.invalid/')
+      if (url.includes('/sign')) {
+        alreadySignedFetchCount += 1
+        return {
+          ok: true,
+          text: async () => JSON.stringify({ success: true, already_signed: true, message: '今日已签到' }),
+        }
+      }
+      if (url.includes('/unbind')) return { ok: true, text: async () => JSON.stringify({ success: true }) }
+      throw new Error(`unexpected mguawu url: ${url}`)
+    }
+    assert.equal(await mguawuOp(argv, '麻瓜屋签到'), '今日已在麻瓜屋签到。')
+    assert(mguawuTables.onion_mguawu_binding[0].lastSignAt instanceof Date)
+    assert.equal(await mguawuOp(argv, '麻瓜屋签到'), '今日已在麻瓜屋签到。')
+    assert.equal(alreadySignedFetchCount, 1)
+    assert.equal(await mguawuCtx.commands.get('op.mguawu.unbind').actionHandler(argv), '麻瓜屋解绑成功。')
+    assert.equal(mguawuTables.onion_mguawu_binding.length, 0)
+
+    global.fetch = async () => ({
+      ok: false,
+      text: async () => JSON.stringify({ success: false, message: '密钥错误' }),
+    })
+    assert.equal(await mguawuOp(argv, 'mguawu bind BAD'), '麻瓜屋请求失败：密钥错误')
+
+    const { ctx: mguawuHttpCtx } = createEconomyContext({ 10001: 0 })
+    const mguawuHttpCalls = []
+    mguawuHttpCtx.http = {
+      async post(url, body, options) {
+        mguawuHttpCalls.push({ url, body, options })
+        assert.equal(options.headers['x-mguawu-secret'], 'mguawu-secret')
+        assert.equal(options.headers['user-agent'], 'Mozilla/5.0')
+        assert.equal(options.headers.connection, 'close')
+        return { success: true, user: { id: 99, display_name: 'HTTP 用户' } }
+      },
+    }
+    plugin.apply(mguawuHttpCtx, baseConfig({
+      mguawuEnabled: true,
+      mguawuApiBaseUrl: 'https://mguawu.example.invalid',
+      mguawuApiSecret: 'mguawu-secret',
+    }))
+    global.fetch = async () => {
+      throw new Error('fetch should not be used when ctx.http is available')
+    }
+    const mguawuHttpOp = mguawuHttpCtx.commands.get('op [input:text]').actionHandler
+    assert.equal(await mguawuHttpOp(argv, 'mguawu bind HTTP123'), '麻瓜屋绑定成功：HTTP 用户')
+    assert.equal(mguawuHttpCalls.length, 1)
+    assert.match(mguawuHttpCalls[0].url, /^https:\/\/mguawu\.example\.invalid\/wp-json\/mguawu-koishi\/v1\/bind\?_op=/)
 
     let capturedRequest
     const capturedRequests = []
@@ -521,7 +658,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.3\.0/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.4\.4/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)

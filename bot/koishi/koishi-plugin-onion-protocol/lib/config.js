@@ -5,7 +5,7 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.3.0'
+const PLUGIN_VERSION = '0.4.4'
 
 const DEFAULT_LOTTERY_PRIZES = [
   { name: '未中奖', weight: 700, reward: 0 },
@@ -174,6 +174,22 @@ const Config = Schema.intersect([
       .default(false)
       .description('允许群内发文件。'),
   }).description('文件发送设置'),
+
+  Schema.object({
+    mguawuEnabled: Schema.boolean()
+      .default(false)
+      .description('启用麻瓜屋网站签到。'),
+    mguawuApiBaseUrl: Schema.string()
+      .role('link')
+      .default('https://mguawu.org')
+      .description('麻瓜屋网站地址。'),
+    mguawuApiSecret: Schema.string()
+      .role('secret')
+      .description('WordPress 桥接插件 API Secret。'),
+    mguawuTimeoutMs: Schema.number()
+      .default(20000)
+      .description('麻瓜屋 API 请求超时时间。'),
+  }).description('麻瓜屋签到设置'),
 ])
 
 module.exports = {
