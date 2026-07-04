@@ -76,7 +76,12 @@ from ui.pages.koi_model_page import setup_koi_model_page
 from ui.pages.koi_scene_page import setup_koi_scene_page
 from ui.pages.checkin_page import setup_checkin_page
 from ui.pages.unpack_page import setup_unpack_page
-from ui.pages.pack_page import combo_actual_text, set_combo_disabled_display, setup_pack_page
+from ui.pages.pack_page import (
+    combo_actual_text,
+    set_combo_disabled_display,
+    setup_pack_page,
+    sync_pack_compression_detail_options,
+)
 from workers.unpack_worker import UnpackWorker
 from workers.pack_worker import PackWorker
 from workers.update_check_worker import UpdateCheckWorker
@@ -3168,10 +3173,7 @@ class AutoUnpackerApp(QMainWindow):
             if button is not None:
                 button.setEnabled(not busy)
         if not busy and hasattr(self, "pack_level"):
-            compression_detail_enabled = pack_compression_level_value(self.pack_level.currentText()) > 0
-            for name in ("pack_method", "pack_dict_size", "pack_word_size", "pack_solid_block"):
-                widget = getattr(self, name, None)
-                set_combo_disabled_display(widget, not compression_detail_enabled)
+            sync_pack_compression_detail_options(self, self.pack_level.currentText())
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "pack_layers"):
             set_combo_disabled_display(self.pack_layers, self.cb_onion_encrypt.isChecked())
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "cb_pack_export_plain_copy"):
@@ -3512,10 +3514,10 @@ class AutoUnpackerApp(QMainWindow):
             pack_password,
             self.pack_vol.currentText(),
             self.pack_level.currentText(),
-            self.pack_dict_size.currentText(),
-            self.pack_method.currentText(),
-            self.pack_word_size.currentText(),
-            self.pack_solid_block.currentText(),
+            combo_actual_text(self.pack_dict_size),
+            combo_actual_text(self.pack_method),
+            combo_actual_text(self.pack_word_size),
+            combo_actual_text(self.pack_solid_block),
             self.pack_thread_count.currentText(),
             combo_actual_text(self.pack_layers),
             self.cb_onion_encrypt.isChecked(),

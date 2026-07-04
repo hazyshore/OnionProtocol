@@ -172,14 +172,16 @@ def pack_level_preset(text):
 
 def pack_7z_option_switches(level, method, dictionary_size, word_size, solid_block_size, thread_count=None):
     level_value = pack_compression_level_value(level)
+    method_name = normalize_pack_method(method)
     switches = [f"-mx={level_value}"]
     if thread_count is not None:
-        switches.append(f"-mmt={normalize_pack_thread_count(thread_count, method)}")
+        switches.append(f"-mmt={normalize_pack_thread_count(thread_count, method_name)}")
     if level_value == 0:
         return switches
-    switches.append(f"-m0={normalize_pack_method(method).lower()}")
-    switches.append(pack_dictionary_7z_switch(dictionary_size))
-    switches.append(f"-mfb={normalize_pack_word_size(word_size)}")
+    switches.append(f"-m0={method_name.lower()}")
+    if method_name in {"LZMA", "LZMA2"}:
+        switches.append(pack_dictionary_7z_switch(dictionary_size))
+        switches.append(f"-mfb={normalize_pack_word_size(word_size)}")
     switches.append(pack_solid_block_7z_switch(solid_block_size))
     return switches
 

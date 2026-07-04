@@ -102,6 +102,13 @@ class PackDictionarySizeTests(unittest.TestCase):
         )
         self.assertEqual(pack_7z_option_switches("0 - 仅存储", "LZMA2", "32 MB", "32", "8 GB", "20"), ["-mx=0", "-mmt=20"])
 
+    def test_bzip2_skips_lzma_only_dictionary_and_word_switches(self):
+        switches = pack_7z_option_switches("9 - 极限压缩", "BZip2", "12 GB", "64", "4 GB", "2")
+
+        self.assertEqual(switches, ["-mx=9", "-mmt=2", "-m0=bzip2", "-ms=4g"])
+        self.assertFalse(any(str(item).startswith("-md=") for item in switches))
+        self.assertFalse(any(str(item).startswith("-mfb=") for item in switches))
+
     def test_pack_level_presets_match_7zip_defaults(self):
         self.assertEqual(pack_level_preset("1 - 极速压缩")["dictionary"], "256 KB")
         self.assertEqual(pack_level_preset("3 - 快速压缩")["solid"], "1 GB")

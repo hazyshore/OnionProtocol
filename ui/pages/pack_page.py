@@ -161,6 +161,7 @@ def setup_pack_page(window):
     self.pack_key_mode.currentTextChanged.connect(lambda _text: _sync_pack_onion_options(self))
     _sync_pack_onion_options(self)
     self.pack_method.currentTextChanged.connect(lambda _text: _sync_pack_thread_options(self))
+    self.pack_method.currentTextChanged.connect(lambda _text: _sync_pack_method_detail_options(self))
     self.pack_level.currentTextChanged.connect(lambda text: _apply_pack_level_preset(self, text))
     self.pack_level.activated.connect(lambda _index: _apply_pack_level_preset(self, self.pack_level.currentText()))
     _apply_pack_level_preset(self, self.pack_level.currentText())
@@ -300,10 +301,23 @@ def _apply_pack_level_preset(window, level_text):
     _set_combo_text(getattr(window, "pack_word_size", None), preset.get("word"))
     _set_combo_text(getattr(window, "pack_solid_block", None), preset.get("solid"))
     _set_combo_text(getattr(window, "pack_thread_count", None), preset.get("threads"))
+    sync_pack_compression_detail_options(window, level_text)
+
+
+def _sync_pack_method_detail_options(window):
+    level_combo = getattr(window, "pack_level", None)
+    level_enabled = pack_compression_level_value(level_combo.currentText()) > 0 if level_combo is not None else True
+    method = combo_actual_text(getattr(window, "pack_method", None))
+    lzma_detail_enabled = level_enabled and method in {"LZMA", "LZMA2"}
+    for name in ("pack_dict_size", "pack_word_size"):
+        set_combo_disabled_display(getattr(window, name, None), not lzma_detail_enabled)
+    set_combo_disabled_display(getattr(window, "pack_solid_block", None), not level_enabled)
+
+
+def sync_pack_compression_detail_options(window, level_text):
     enabled = pack_compression_level_value(level_text) > 0
-    for name in ("pack_method", "pack_dict_size", "pack_word_size", "pack_solid_block"):
-        widget = getattr(window, name, None)
-        set_combo_disabled_display(widget, not enabled)
+    set_combo_disabled_display(getattr(window, "pack_method", None), not enabled)
+    _sync_pack_method_detail_options(window)
 
 
 def _sync_pack_thread_options(window):

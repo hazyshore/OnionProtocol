@@ -5,7 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QGroupBox, QLabel, QVBoxLayout, QWidget
 
-from ui.pages.pack_page import setup_pack_page
+from ui.pages.pack_page import combo_actual_text, setup_pack_page
 
 
 def _app():
@@ -84,6 +84,37 @@ class PackLevelPresetUiTests(unittest.TestCase):
 
         expected_max = str(min(max(1, (os.cpu_count() or 1) * 2), 64))
         self.assertEqual(self.window.pack_thread_count.itemText(self.window.pack_thread_count.count() - 1), expected_max)
+
+    def test_non_lzma_methods_hide_lzma_only_options(self):
+        self.window.pack_method.setCurrentText("BZip2")
+
+        self.assertEqual(self.window.pack_dict_size.currentText(), "-")
+        self.assertEqual(self.window.pack_word_size.currentText(), "-")
+        self.assertFalse(self.window.pack_dict_size.isEnabled())
+        self.assertFalse(self.window.pack_word_size.isEnabled())
+        self.assertTrue(self.window.pack_method.isEnabled())
+        self.assertTrue(self.window.pack_solid_block.isEnabled())
+        self.assertEqual(combo_actual_text(self.window.pack_dict_size), "32 MB")
+        self.assertEqual(combo_actual_text(self.window.pack_word_size), "32")
+
+        self.window.pack_method.setCurrentText("LZMA2")
+
+        self.assertEqual(self.window.pack_dict_size.currentText(), "32 MB")
+        self.assertEqual(self.window.pack_word_size.currentText(), "32")
+        self.assertTrue(self.window.pack_dict_size.isEnabled())
+        self.assertTrue(self.window.pack_word_size.isEnabled())
+
+    def test_store_level_disables_all_compression_detail_options(self):
+        self.window.pack_level.setCurrentText("0 - 仅存储")
+
+        for combo in (
+            self.window.pack_method,
+            self.window.pack_dict_size,
+            self.window.pack_word_size,
+            self.window.pack_solid_block,
+        ):
+            self.assertEqual(combo.currentText(), "-")
+            self.assertFalse(combo.isEnabled())
 
     def test_plain_copy_option_is_checkable_before_encryption_mode_is_selected(self):
         self.assertFalse(self.window.cb_onion_encrypt.isChecked())
