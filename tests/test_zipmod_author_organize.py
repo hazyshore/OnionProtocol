@@ -143,6 +143,70 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             self.assertEqual(result.recycled_duplicates, 1)
             self.assertEqual(result.moved, 0)
 
+    def test_zero_width_characters_are_removed_from_author_folder_and_file_name(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "repo"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            source = root / "Loose" / "[托洛茨基\u200b冰墙]\u200b anoa_hair.zipmod"
+            _write_zipmod(source, "com.example.zero-width", author="托洛茨基\u200b冰墙")
+
+            build_global_zipmod_index(
+                [
+                    {
+                        "source_key": "mod_repository",
+                        "source_label": "Mod 仓库",
+                        "game": "repository",
+                        "root": str(root),
+                    }
+                ],
+                cache_path=cache_path,
+            )
+
+            result = organize_zipmods_by_author_from_global_index(
+                source_keys=("mod_repository",),
+                cache_path=cache_path,
+            )
+
+            clean_path = root / "ForCharactersLoading" / "托洛茨基冰墙" / "[托洛茨基冰墙] anoa_hair.zipmod"
+            self.assertEqual(result.moved, 1)
+            self.assertFalse(source.exists())
+            self.assertTrue(clean_path.exists())
+            scan = load_global_zipmod_scan("mod_repository", root, cache_path=cache_path)
+            self.assertIsNotNone(scan)
+            self.assertTrue(all("\u200b" not in info.path for info in scan.index.values()))
+
+    def test_global_index_reports_zero_width_path_as_abnormal_without_dropping_mod(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "repo"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            source = root / "Loose" / "[托洛茨基\u200b冰墙] anoa_hair.zipmod"
+            _write_zipmod(source, "com.example.suspicious-path")
+
+            result = build_global_zipmod_index(
+                [
+                    {
+                        "source_key": "mod_repository",
+                        "source_label": "Mod 仓库",
+                        "game": "repository",
+                        "root": str(root),
+                    }
+                ],
+                cache_path=cache_path,
+            )
+
+            self.assertEqual(result.total_valid_entries, 1)
+            self.assertEqual(result.bad_file_count, 1)
+            source_result = result.sources[0]
+            self.assertIsNotNone(source_result.scan)
+            self.assertIn("com.example.suspicious-path", source_result.scan.index)
+            self.assertTrue(any("路径含不可见字符" in item for item in source_result.scan.bad_files))
+            self.assertTrue(any("<U+200B>" in item for item in source_result.scan.bad_files))
+
+            scan = load_global_zipmod_scan("mod_repository", root, cache_path=cache_path)
+            self.assertIsNotNone(scan)
+            self.assertIn("com.example.suspicious-path", scan.index)
+            self.assertTrue(any("路径含不可见字符" in item for item in scan.bad_files))
+
 
 if __name__ == "__main__":
     unittest.main()

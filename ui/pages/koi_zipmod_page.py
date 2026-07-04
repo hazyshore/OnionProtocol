@@ -2142,6 +2142,8 @@ def export_mods_from_missing_mod_list(self) -> None:
 def _zipmod_bad_reason(item: object) -> str:
     text = str(item or "")
     lower = text.lower()
+    if "路径含不可见字符" in text or "可疑路径字符" in text:
+        return "路径含不可见字符"
     if "stat" in lower:
         return "文件状态读取失败"
     if "目录不存在" in text:
@@ -2157,7 +2159,7 @@ def _zipmod_bad_path_text(item: object) -> str:
     text = str(item or "").strip()
     if "：" in text:
         head, tail = text.split("：", 1)
-        if any(key in head for key in ("GUID", "manifest", "目录")):
+        if any(key in head for key in ("GUID", "manifest", "目录", "路径含不可见字符", "可疑路径字符")):
             text = tail.strip()
     if "|" in text:
         text = text.split("|", 1)[0].strip()
@@ -4975,7 +4977,7 @@ def render_zipmod_scan_result(self, result, path: str, label: str):
         "",
         f"有效 Mod：{len(index)}",
         f"重复 GUID：{len(duplicates)}",
-        f"无法索引：{len(bad_files)}",
+        f"异常/无法索引：{len(bad_files)}",
         "",
     ]
     if bad_rows:

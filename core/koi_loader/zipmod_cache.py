@@ -7,6 +7,7 @@ import sqlite3
 import time
 import ctypes
 import ctypes.wintypes
+import unicodedata
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -347,6 +348,42 @@ def _path_key(path: str | Path) -> str:
     return str(Path(path).resolve(strict=False)).lower()
 
 
+def _suspicious_path_unicode_chars(text: str) -> list[str]:
+    chars: list[str] = []
+    seen: set[str] = set()
+    for ch in str(text or ""):
+        category = unicodedata.category(ch)
+        if category not in {"Cc", "Cf", "Cs"}:
+            continue
+        code = f"U+{ord(ch):04X}"
+        if code in seen:
+            continue
+        seen.add(code)
+        name = unicodedata.name(ch, "UNKNOWN")
+        chars.append(f"{code} {name}")
+    return chars
+
+
+def _visible_suspicious_path(text: str) -> str:
+    parts: list[str] = []
+    for ch in str(text or ""):
+        if unicodedata.category(ch) in {"Cc", "Cf", "Cs"}:
+            parts.append(f"<U+{ord(ch):04X}>")
+        else:
+            parts.append(ch)
+    return "".join(parts)
+
+
+def _zipmod_suspicious_path_warning(rel: str) -> str:
+    chars = _suspicious_path_unicode_chars(rel)
+    if not chars:
+        return ""
+    shown = ", ".join(chars[:6])
+    if len(chars) > 6:
+        shown += f" 等 {len(chars)} 种"
+    return f"路径含不可见字符：{_visible_suspicious_path(rel)} | 字符：{shown}"
+
+
 def _json_list(value) -> str:
     return json.dumps(list(value or []), ensure_ascii=False)
 
@@ -523,6 +560,9 @@ def scan_zipmods_result_cached(
         cancelled = False
         for path in zipmod_paths:
             rel = str(path.relative_to(root)) if _is_relative_to(path, root) else path.name
+            suspicious_path_warning = _zipmod_suspicious_path_warning(rel)
+            if suspicious_path_warning:
+                result.bad_files.append(suspicious_path_warning)
             scanned += 1
             if progress_callback and progress_callback(scanned, total_paths, str(path)) is False:
                 cancelled = True
@@ -1428,6 +1468,9 @@ def add_zipmods_to_global_index(
             bad_files.append(f"文件不存在：{path}")
             continue
         rel = _relative_path_text(path, root_path)
+        suspicious_path_warning = _zipmod_suspicious_path_warning(rel)
+        if suspicious_path_warning:
+            bad_files.append(suspicious_path_warning)
         try:
             stat = path.stat()
         except Exception as exc:
@@ -1674,18 +1717,43 @@ _WINDOWS_RESERVED_NAMES = {
 }
 
 
-def _author_folder_name(author: str) -> str:
-    text = str(author or "").strip()
-    if not text:
-        return AUTHOR_ORGANIZE_UNKNOWN
+def _clean_author_organize_name(text: str, *, fallback: str, max_length: int) -> str:
+    text = unicodedata.normalize("NFKC", str(text or ""))
     invalid = '<>:"/\\|?*'
-    cleaned = "".join("_" if ch in invalid or ord(ch) < 32 else ch for ch in text)
+    chars: list[str] = []
+    for ch in text:
+        category = unicodedata.category(ch)
+        if category in {"Cc", "Cf", "Cs"}:
+            continue
+        if ch in invalid:
+            chars.append("_")
+        elif ch.isspace():
+            chars.append(" ")
+        else:
+            chars.append(ch)
+    cleaned = "".join(chars)
     cleaned = " ".join(cleaned.split()).strip(" .")
     if not cleaned:
-        return AUTHOR_ORGANIZE_UNKNOWN
+        return fallback
     if cleaned.lower() in _WINDOWS_RESERVED_NAMES:
         cleaned = f"_{cleaned}"
-    return cleaned[:80].rstrip(" .") or AUTHOR_ORGANIZE_UNKNOWN
+    return cleaned[:max(1, int(max_length))].rstrip(" .") or fallback
+
+
+def _author_folder_name(author: str) -> str:
+    return _clean_author_organize_name(author, fallback=AUTHOR_ORGANIZE_UNKNOWN, max_length=80)
+
+
+def _author_zipmod_file_name(file_name: str) -> str:
+    cleaned = _clean_author_organize_name(file_name, fallback="mod.zipmod", max_length=140)
+    if not cleaned.casefold().endswith(".zipmod"):
+        stem = cleaned.rsplit(".", 1)[0] if "." in cleaned else cleaned
+        stem = stem.strip(" .") or "mod"
+        cleaned = f"{stem}.zipmod"
+    stem = cleaned[:-7].strip(" .")
+    if stem.lower() in _WINDOWS_RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
+    return cleaned
 
 
 def _unique_move_destination(path: Path) -> Path:
@@ -2076,7 +2144,7 @@ def organize_zipmods_by_author_from_global_index(
             author_folder = _author_folder_name(row.get("author", ""))
             destination_root = _author_organize_destination_root(root, rel, source_key)
             destination_dir = destination_root / author_folder
-            destination = destination_dir / source_path.name
+            destination = destination_dir / _author_zipmod_file_name(source_path.name)
             duplicate_by_hash = _same_sha256_file_in_dir(source_path, destination_dir, row.get("sha256", ""))
             if duplicate_by_hash is not None:
                 source_is_destination = _path_key(source_path) == _path_key(destination)
