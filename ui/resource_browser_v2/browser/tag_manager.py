@@ -1252,20 +1252,21 @@ class ResourceBrowserTagManagerMixin:
     # 这个函数块负责处理标签managerchipstylesheet，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_manager_chip_stylesheet(self, tag: str) -> str:
         red, green, blue = self._tag_chip_color(tag)
+        text_red, text_green, text_blue, text_alpha = self._tag_chip_text_color(tag)
         return f"""
             QPushButton#ResourceBrowserTagManagerTagRow {{
                 background-color: rgba({red}, {green}, {blue}, 58);
-                color: rgba(242, 245, 247, 196);
+                color: rgba({text_red}, {text_green}, {text_blue}, {text_alpha});
                 border: 1px solid rgba({red}, {green}, {blue}, 138);
                 border-radius: 7px;
-                padding: 4px 9px;
+                padding: 6px 9px 3px 9px;
                 text-align: left;
                 font-weight: 800;
             }}
             QPushButton#ResourceBrowserTagManagerTagRow:hover {{
                 background-color: rgba({red}, {green}, {blue}, 76);
                 border-color: rgba({red}, {green}, {blue}, 170);
-                color: #f8f8f2;
+                color: rgba({text_red}, {text_green}, {text_blue}, {text_alpha});
             }}
             QPushButton#ResourceBrowserTagManagerTagRow:pressed {{
                 background-color: rgba({red}, {green}, {blue}, 92);
@@ -1274,7 +1275,7 @@ class ResourceBrowserTagManagerMixin:
             QPushButton#ResourceBrowserTagManagerTagRow[selected="true"] {{
                 background-color: rgba({red}, {green}, {blue}, 86);
                 border-color: rgba({red}, {green}, {blue}, 190);
-                color: #f8f8f2;
+                color: rgba({text_red}, {text_green}, {text_blue}, {text_alpha});
             }}
         """
 

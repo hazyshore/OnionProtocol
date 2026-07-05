@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.tag_metadata import ResourceBrowserTagMetadataMixin
@@ -128,6 +129,22 @@ class ResourceBrowserTagMetadataTests(unittest.TestCase):
             self.assertEqual(harness._resource_folder_marks[new_key]["path"], str(new_child.resolve(strict=False)))
             self.assertEqual(harness._resource_favorite_folders, [str(new_child.resolve(strict=False))])
             self.assertEqual(harness._resource_recent_folders, [str(new_child.resolve(strict=False))])
+
+    def test_manual_tags_do_not_include_auto_tags(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            harness = _TagMetadataHarness(tmp / "resource_tags.json", tmp / "resource_tag_settings.json")
+            harness._index_mode = False
+            harness._tag_metadata = {"card-a": ["动漫"]}
+            harness.entries = [
+                SimpleNamespace(auto_tags=["角色卡", "天真无邪"], tags=["动漫"]),
+                SimpleNamespace(auto_tags=["服装卡"], tags=["收藏"]),
+            ]
+
+            self.assertEqual(harness._manual_tags(), ["动漫", "收藏"])
+            counts = harness._manual_tag_counts()
+            self.assertNotIn("角色卡", counts)
+            self.assertNotIn("服装卡", counts)
 
 
 if __name__ == "__main__":

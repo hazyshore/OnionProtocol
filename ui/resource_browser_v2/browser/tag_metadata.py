@@ -550,6 +550,40 @@ class ResourceBrowserTagMetadataMixin:
                 counts.pop(tag, None)
         return counts
 
+    # 这个函数块负责收集用户手动标签，供添加标签面板推荐使用，避免自动识别标签挤占推荐位。
+    def _manual_tags(self) -> list[str]:
+        counts = self._manual_tag_counts()
+        return sorted(counts.keys(), key=lambda text: text.lower())
+
+    # 这个函数块负责统计用户手动标签次数，只读用户标签存储和 entry.tags，不合并 auto_tags。
+    def _manual_tag_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        conn = getattr(self, "_index_cache_conn", None)
+        if conn is not None and getattr(self, "_index_mode", False):
+            try:
+                roots_getter = getattr(self, "_index_query_roots", None)
+                roots = roots_getter() if callable(roots_getter) else []
+                counts.update(rb_cache.resource_user_tag_counts(conn, roots=roots))
+            except Exception:
+                pass
+        for values in getattr(self, "_tag_metadata", {}).values():
+            seen: set[str] = set()
+            for value in list(values or []):
+                tag = str(value).strip()
+                if tag and tag not in seen:
+                    counts[tag] = counts.get(tag, 0) + 1
+                    seen.add(tag)
+        for entry in getattr(self, "entries", []) or []:
+            seen = set()
+            for tag in self._entry_manual_tags(entry):
+                if tag and tag not in seen:
+                    counts.setdefault(tag, 0)
+                    seen.add(tag)
+        for tag in list(counts):
+            if self._tag_is_hidden_auto_noise(tag):
+                counts.pop(tag, None)
+        return counts
+
     # 这个函数块负责设置条目标签状态，确保相关控件和缓存同步变化。
     def _set_entry_tags(self, entry: ResourceBrowserEntry, tags: list[str]) -> None:
         clean: list[str] = []

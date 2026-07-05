@@ -130,15 +130,16 @@ class ResourceBrowserTagDetailMixin:
     def _make_detail_tag_chip(self, tag: str, *, automatic: bool = False) -> QWidget:
         chip = QWidget()
         chip.setObjectName("ResourceBrowserTagChip")
-        chip.setMinimumHeight(26)
+        chip.setFixedHeight(26)
         chip.setStyleSheet(self._tag_chip_stylesheet(tag))
         chip_layout = QHBoxLayout(chip)
-        chip_layout.setContentsMargins(7, 4, 9 if automatic else 5, 4)
+        chip_layout.setContentsMargins(7, 3, 9 if automatic else 5, 3)
         chip_layout.setSpacing(3)
 
         label = QLabel(str(tag))
         label.setObjectName("ResourceBrowserTagChipText")
-        chip_layout.addWidget(label)
+        label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        chip_layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         if automatic:
             chip.setToolTip("自动标签")
@@ -148,7 +149,7 @@ class ResourceBrowserTagDetailMixin:
             remove_button.setAutoRaise(True)
             remove_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             remove_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            remove_button.setFixedSize(20, 20)
+            remove_button.setFixedSize(18, 18)
             remove_button.setIcon(self._tag_chip_remove_icon(tag))
             remove_button.setIconSize(QSize(12, 12))
             remove_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -243,7 +244,10 @@ class ResourceBrowserTagDetailMixin:
                 background-color: transparent;
                 color: rgba({text_red}, {text_green}, {text_blue}, {text_alpha});
                 font-weight: 800;
-                padding: 0px;
+                padding-left: 0px;
+                padding-top: 2px;
+                padding-right: 0px;
+                padding-bottom: 0px;
             }}
             QWidget#ResourceBrowserTagChip:hover {{
                 background-color: rgba({red}, {green}, {blue}, 76);
@@ -252,8 +256,8 @@ class ResourceBrowserTagDetailMixin:
             QToolButton#ResourceBrowserTagChipRemove {{
                 background-color: transparent;
                 border: none;
-                padding-left: 4px;
-                padding-top: 4px;
+                padding-left: 0px;
+                padding-top: 3px;
                 padding-right: 0px;
                 padding-bottom: 0px;
                 margin: 0px;
@@ -376,22 +380,23 @@ class ResourceBrowserTagDetailMixin:
             selected_tags = self._entry_all_tags(entries[0])
         selected_set = set(selected_tags)
         counts = self._tag_counts()
-        all_tags = self._all_tags()
+        manual_counts = self._manual_tag_counts() if hasattr(self, "_manual_tag_counts") else {}
+        manual_tags = self._manual_tags() if hasattr(self, "_manual_tags") else []
         query = self.detail_tag_picker_search.text().strip() if self.detail_tag_picker_search is not None else ""
 
         if query:
             lower = query.lower()
-            exact_exists = any(tag.lower() == lower for tag in all_tags)
+            exact_exists = any(tag.lower() == lower for tag in manual_tags)
             if not exact_exists and self._detail_tag_text_is_valid(query, warn=False):
                 layout.addWidget(self._make_detail_tag_picker_row(query, create=True))
 
-            matches = [tag for tag in all_tags if lower in tag.lower()]
-            matches.sort(key=lambda tag: (tag not in selected_set, -counts.get(tag, 0), tag.lower()))
+            matches = [tag for tag in manual_tags if lower in tag.lower()]
+            matches.sort(key=lambda tag: (tag not in selected_set, -manual_counts.get(tag, 0), tag.lower()))
             for tag in matches[:18]:
                 layout.addWidget(self._make_detail_tag_picker_row(
                     tag,
                     selected=tag in selected_set,
-                    count=counts.get(tag, 0),
+                    count=manual_counts.get(tag, 0),
                 ))
             if not matches and exact_exists:
                 self._add_detail_tag_picker_empty("没有可添加的标签")
@@ -405,21 +410,47 @@ class ResourceBrowserTagDetailMixin:
                         count=counts.get(tag, 0),
                     ))
 
-            recommended = [tag for tag in all_tags if tag not in selected_set]
-            recommended.sort(key=lambda tag: (-counts.get(tag, 0), tag.lower()))
+            recommended = self._recommended_detail_tags(
+                manual_tags,
+                manual_counts,
+                selected_set=selected_set,
+            )
             self._add_detail_tag_picker_section(f"推荐 ({min(10, len(recommended))})")
             if recommended:
                 for tag in recommended[:10]:
                     layout.addWidget(self._make_detail_tag_picker_row(
                         tag,
                         selected=False,
-                        count=counts.get(tag, 0),
+                        count=manual_counts.get(tag, 0),
                         recommended=True,
                     ))
             else:
                 self._add_detail_tag_picker_empty("还没有可推荐的标签")
 
         layout.addStretch(1)
+
+    # 这个函数块负责排序添加标签面板推荐项，只推荐用户手动标签并优先展示刚创建/刚使用的标签。
+    def _recommended_detail_tags(
+        self,
+        manual_tags: list[str],
+        manual_counts: dict[str, int],
+        *,
+        selected_set: set[str],
+    ) -> list[str]:
+        recent_manual = [
+            str(tag).strip()
+            for tag in list(getattr(self, "_detail_recent_manual_tags", []) or [])
+            if str(tag).strip()
+        ]
+        recent_rank = {tag: index for index, tag in enumerate(recent_manual)}
+        recommended = [tag for tag in manual_tags if tag not in selected_set]
+        recommended.sort(key=lambda tag: (
+            tag not in recent_rank,
+            recent_rank.get(tag, 9999),
+            -manual_counts.get(tag, 0),
+            tag.lower(),
+        ))
+        return recommended
 
     # 这个函数块负责处理添加详情标签pickersection，服务浏览器网格、侧栏或详情的当前运行路径。
     def _add_detail_tag_picker_section(self, text: str) -> None:
@@ -484,7 +515,8 @@ class ResourceBrowserTagDetailMixin:
         tag = search.text().strip()
         if not self._detail_tag_text_is_valid(tag):
             return
-        match = next((value for value in self._all_tags() if value.lower() == tag.lower()), "")
+        manual_tags = self._manual_tags() if hasattr(self, "_manual_tags") else []
+        match = next((value for value in manual_tags if value.lower() == tag.lower()), "")
         if match:
             self._toggle_detail_tag_from_picker(match)
         else:
@@ -529,6 +561,8 @@ class ResourceBrowserTagDetailMixin:
             self._set_entry_user_tags(entry, tags)
             changed = True
         if changed:
+            if enabled:
+                self._remember_detail_manual_tag(tag)
             self._save_tag_metadata()
             self._store_report_entries(self.report, self.entries)
             self._store_persistent_browser_snapshot()
@@ -536,6 +570,19 @@ class ResourceBrowserTagDetailMixin:
         self._populate_categories_for_tag_picker()
         self._show_current_selection_detail()
         self._refresh_detail_tag_picker()
+
+    # 这个函数块负责记录本次会话刚使用的手动标签，让新增标签优先出现在推荐区。
+    def _remember_detail_manual_tag(self, tag: str) -> None:
+        tag = str(tag or "").strip()
+        if not tag:
+            return
+        recent = [
+            str(value).strip()
+            for value in list(getattr(self, "_detail_recent_manual_tags", []) or [])
+            if str(value).strip() and str(value).strip() != tag
+        ]
+        recent.insert(0, tag)
+        self._detail_recent_manual_tags = recent[:20]
 
     # 这个函数块负责处理populatecategories用于标签picker，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_categories_for_tag_picker(self) -> None:
