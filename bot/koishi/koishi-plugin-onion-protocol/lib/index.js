@@ -104,7 +104,7 @@ exports.apply = function apply(ctx, config) {
   })
     .action(async (argv, text) => handleOcr(ctx, config, argv, text, recentImages, pendingDownloads))
 
-  ctx.command('op.coin', '查询 OnionProtocol 当前货币', {
+  ctx.command('op.coin', '查询 OnionProtocol 当前洋葱币', {
     authority: config.publicAuthority,
   })
     .action(async ({ session }) => economy.handleBalance(ctx, config, session))
@@ -126,12 +126,12 @@ exports.apply = function apply(ctx, config) {
     .alias('取钱')
     .action(async (argv, amount) => economy.routeEconomyCommand(ctx, config, argv, 'bank', `out ${amount || ''}`))
 
-  ctx.command('op.pay <input:text>', '转账 OnionProtocol 货币', {
+  ctx.command('op.pay <input:text>', '转账 OnionProtocol 洋葱币', {
     authority: config.publicAuthority,
   })
     .action(async (argv, input) => economy.routeEconomyCommand(ctx, config, argv, 'pay', input))
 
-  ctx.command('op.sign', '每日签到领取 OnionProtocol 货币', {
+  ctx.command('op.sign', '每日签到领取 OnionProtocol 洋葱币', {
     authority: config.publicAuthority,
   })
     .alias('签到')
@@ -149,10 +149,44 @@ exports.apply = function apply(ctx, config) {
     .alias('还款')
     .action(async (argv, amount) => economy.routeEconomyCommand(ctx, config, argv, 'repay', amount))
 
-  ctx.command('op.lottery [count:text]', '消耗 OnionProtocol 货币抽奖', {
+  ctx.command('op.lottery [count:text]', '消耗 OnionProtocol 洋葱币抽奖', {
     authority: config.publicAuthority,
   })
     .action(async (argv, count) => economy.routeEconomyCommand(ctx, config, argv, 'lottery', count))
+
+  ctx.command('op.lottery.prob', '查看 OnionProtocol 抽奖概率', {
+    authority: config.publicAuthority,
+  })
+    .action(async (argv) => economy.routeEconomyCommand(ctx, config, argv, 'lottery-prob', ''))
+
+  ctx.command('op.lottery.probability', '查看 OnionProtocol 抽奖概率', {
+    authority: config.publicAuthority,
+  })
+    .action(async (argv) => economy.routeEconomyCommand(ctx, config, argv, 'lottery-probability', ''))
+
+  ctx.command('op.shop [input:text]', '查看或购买 OnionProtocol 商店商品', {
+    authority: config.publicAuthority,
+  })
+    .alias('商店')
+    .action(async (argv, input) => economy.routeEconomyCommand(ctx, config, argv, 'shop', input))
+
+  ctx.command('op.bag', '查看 OnionProtocol 背包', {
+    authority: config.publicAuthority,
+  })
+    .alias('背包')
+    .action(async (argv) => economy.routeEconomyCommand(ctx, config, argv, 'bag', ''))
+
+  ctx.command('op.use <item:text>', '使用 OnionProtocol 背包道具', {
+    authority: config.publicAuthority,
+  })
+    .alias('使用')
+    .action(async (argv, item) => economy.routeEconomyCommand(ctx, config, argv, 'use', item))
+
+  ctx.command('op.rank [type:text]', '查看 OnionProtocol 排行榜', {
+    authority: config.publicAuthority,
+  })
+    .alias('排行榜')
+    .action(async (argv, type) => economy.routeEconomyCommand(ctx, config, argv, 'rank', type))
 
   ctx.command('op.mguawu [input:text]', '麻瓜屋账号绑定与网站签到', {
     authority: config.publicAuthority,
@@ -415,32 +449,32 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
 
   const downloadCost = Number(config.downloadCost || 0)
   if (config.enableMonetary && downloadCost && (!ctx || !ctx.monetary || typeof ctx.monetary.gain !== 'function')) {
-    return '货币系统缺少退款接口，无法保证失败退款。请检查 monetary 插件。'
+    return '洋葱币系统缺少退款接口，无法保证失败退款。请检查 monetary 插件。'
   }
 
   const download = await downloadCloudEntry(config, item)
   if (!download.ok) return `下载失败：${download.message}`
 
-  const chargeReply = await chargeDownload(ctx, config, session)
-  if (chargeReply) {
+  const payment = await prepareDownloadPayment(ctx, config, session)
+  if (!payment.ok) {
     await cleanupFile(download.path)
-    return chargeReply
+    return payment.message
   }
 
   try {
     await sendDownloadedFile(session, download.path, download.filename)
   } catch (error) {
-    const refunded = await refundDownload(ctx, config, session, downloadCost)
+    const refunded = await refundDownloadPayment(ctx, config, session, payment)
     await cleanupFile(download.path)
     return [
       '文件发送失败：群文件已满，请清理群文件。',
-      downloadCost && !refunded ? '退款失败，请联系管理员核对货币余额。' : '',
+      (payment.cost || payment.couponUsed) && !refunded ? '退款失败，请联系管理员核对洋葱币余额。' : '',
     ].filter(Boolean).join('\n')
   }
 
   await cleanupFile(download.path)
   return [
-    downloadCost ? `已消费 ${downloadCost} 货币。` : '',
+    formatDownloadPaymentLine(payment),
     `已发送：${download.filename}`,
   ].filter(Boolean).join('\n')
 }
@@ -547,6 +581,18 @@ async function chargeDownload(ctx, config, session) {
 
 async function refundDownload(ctx, config, session, amount) {
   return economy.refundDownload(ctx, config, session, amount)
+}
+
+async function prepareDownloadPayment(ctx, config, session) {
+  return economy.prepareDownloadPayment(ctx, config, session)
+}
+
+async function refundDownloadPayment(ctx, config, session, payment) {
+  return economy.refundDownloadPayment(ctx, config, session, payment)
+}
+
+function formatDownloadPaymentLine(payment) {
+  return economy.formatDownloadPaymentLine(payment)
 }
 
 async function handleBalance(ctx, config, session) {

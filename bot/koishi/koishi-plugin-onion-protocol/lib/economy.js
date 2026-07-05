@@ -1,6 +1,6 @@
 'use strict'
 
-const { DEFAULT_LOTTERY_PRIZES } = require('./config')
+const { DEFAULT_LOTTERY_PRIZES, DEFAULT_SHOP_ITEMS } = require('./config')
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const bankLocks = new Map()
@@ -45,6 +45,29 @@ function registerEconomyTables(ctx) {
     uid: 'unsigned',
     currency: 'string',
     missCount: 'unsigned',
+    luckyDraws: 'unsigned',
+    updatedAt: 'timestamp',
+  }, {
+    primary: ['uid', 'currency'],
+  })
+  ctx.model.extend('onion_inventory', {
+    uid: 'unsigned',
+    currency: 'string',
+    itemId: 'string',
+    count: 'unsigned',
+    updatedAt: 'timestamp',
+  }, {
+    primary: ['uid', 'currency', 'itemId'],
+  })
+  ctx.model.extend('onion_economy_profile', {
+    uid: 'unsigned',
+    currency: 'string',
+    signCount: 'unsigned',
+    lotteryCount: 'unsigned',
+    rareCount: 'unsigned',
+    totalSpent: 'unsigned',
+    shopSpent: 'unsigned',
+    lotteryReward: 'unsigned',
     updatedAt: 'timestamp',
   }, {
     primary: ['uid', 'currency'],
@@ -68,26 +91,32 @@ async function routeEconomyCommand(ctx, config, argv, name, arg) {
   if (name === 'coin') return handleBalance(ctx, config, argv.session)
   if (name === 'bank') return handleBank(ctx, config, argv.session, arg)
   if (name === 'pay' || name === '转账') return handleTransfer(ctx, config, argv.session, arg)
+  if (name === '抽奖概率' || name === 'lottery-prob' || name === 'lottery-probability') return handleLotteryProbability(config)
   if (name === 'lottery' || name === '抽奖') return handleLottery(ctx, config, argv.session, arg)
   if (name === 'sign' || name === '签到') return handleSign(ctx, config, argv.session)
   if (name === 'loan' || name === '借钱') return handleLoan(ctx, config, argv.session, arg)
   if (name === 'repay' || name === '还款') return handleRepay(ctx, config, argv.session, arg)
+  if (name === 'shop' || name === '商店') return handleShop(ctx, config, argv.session, arg)
+  if (name === 'bag' || name === '背包') return handleBag(ctx, config, argv.session)
+  if (name === 'use' || name === '使用') return handleUseItem(ctx, config, argv.session, arg)
+  if (name === 'rank' || name === '排行榜') return handleRank(ctx, config, argv.session, arg)
+  if (name === '购买') return handleShop(ctx, config, argv.session, `buy ${arg || ''}`)
   return ''
 }
 
 async function handleBalance(ctx, config, session) {
   const uid = getSessionUid(session)
-  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法查询货币。'
+  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法查询洋葱币。'
   if (!ctx || !ctx.database || typeof ctx.database.get !== 'function') {
-    return '货币系统未启用，无法查询货币。'
+    return '洋葱币系统未启用，无法查询洋葱币。'
   }
 
   const currency = getCurrency(config)
   try {
     const value = await getWalletBalance(ctx, uid, currency)
-    return `当前货币：${value}`
+    return `当前洋葱币：${value}`
   } catch (error) {
-    return `货币查询失败：${error && error.message || String(error)}`
+    return `洋葱币查询失败：${error && error.message || String(error)}`
   }
 }
 
@@ -96,12 +125,12 @@ async function chargeMonetary(ctx, config, session, amount, actionName) {
   const ready = requireMonetary(ctx, false)
   if (ready) return ready
   const uid = getSessionUid(session)
-  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法扣除货币。'
+  if (uid == null) return '无法识别你的 Koishi 用户 ID，无法扣除洋葱币。'
   try {
     await ctx.monetary.cost(uid, amount, getCurrency(config))
     return ''
   } catch (_) {
-    return `货币不足，无法${actionName}。本次需要 ${amount} 货币。`
+    return `洋葱币不足，无法${actionName}。本次需要 ${amount} 洋葱币。`
   }
 }
 
@@ -124,6 +153,53 @@ async function refundDownload(ctx, config, session, amount) {
   } catch (_) {
     return false
   }
+}
+
+async function prepareDownloadPayment(ctx, config, session) {
+  const amount = Math.max(0, Number(config.downloadCost || 0))
+  if (!config.enableMonetary || !amount) return { ok: true, cost: 0, couponUsed: false }
+  const ready = requireMonetary(ctx, false)
+  if (ready) return { ok: false, message: ready }
+  const uid = getSessionUid(session)
+  if (uid == null) return { ok: false, message: '无法识别你的 Koishi 用户 ID，无法扣除洋葱币。' }
+  const currency = getCurrency(config)
+  return withUserLock(config, uid, async () => {
+    if (ctx.database && typeof ctx.database.get === 'function') {
+      const coupon = await getInventoryItem(ctx, uid, currency, 'download_coupon')
+      if (Number(coupon.count || 0) > 0) {
+        await addInventoryItem(ctx, uid, currency, 'download_coupon', -1)
+        await logEconomy(ctx, { uid, currency, type: 'download_coupon_use', amount: 0, detail: 'download_coupon' })
+        return { ok: true, cost: 0, couponUsed: true, uid, currency, itemId: 'download_coupon' }
+      }
+    }
+    try {
+      await ctx.monetary.cost(uid, amount, currency)
+      return { ok: true, cost: amount, couponUsed: false, uid, currency }
+    } catch (_) {
+      return { ok: false, message: `洋葱币不足，无法下载。本次需要 ${amount} 洋葱币。` }
+    }
+  })
+}
+
+async function refundDownloadPayment(ctx, config, session, payment) {
+  if (!payment || !payment.ok) return true
+  const uid = payment.uid || getSessionUid(session)
+  const currency = payment.currency || getCurrency(config)
+  if (payment.couponUsed) {
+    try {
+      await addInventoryItem(ctx, uid, currency, payment.itemId || 'download_coupon', 1)
+      return true
+    } catch (_) {
+      return false
+    }
+  }
+  return refundDownload(ctx, config, session, Number(payment.cost || 0))
+}
+
+function formatDownloadPaymentLine(payment) {
+  if (!payment || !payment.ok) return ''
+  if (payment.couponUsed) return '已使用下载免消费券。'
+  return Number(payment.cost || 0) ? `已消费 ${Number(payment.cost || 0)} 洋葱币。` : ''
 }
 
 async function handleBank(ctx, config, session, arg) {
@@ -172,7 +248,7 @@ async function depositBank(ctx, config, session, amount) {
     try {
       await ctx.monetary.cost(uid, amount, currency)
     } catch (_) {
-      return `货币不足，无法存款。本次需要 ${amount} 货币。`
+      return `洋葱币不足，无法存款。本次需要 ${amount} 洋葱币。`
     }
     try {
       const record = await getBankRecord(ctx, config, uid)
@@ -236,7 +312,7 @@ async function handleTransfer(ctx, config, session, arg) {
     try {
       await ctx.monetary.cost(uid, parsed.amount, currency)
     } catch (_) {
-      return `货币不足，无法转账。本次需要 ${parsed.amount} 货币。`
+      return `洋葱币不足，无法转账。本次需要 ${parsed.amount} 洋葱币。`
     }
     try {
       await ctx.monetary.gain(target.uid, parsed.amount, currency)
@@ -257,59 +333,109 @@ async function handleTransfer(ctx, config, session, arg) {
 }
 
 async function handleLottery(ctx, config, session, arg) {
+  if (isLotteryProbabilityArg(arg)) return handleLotteryProbability(config)
   const ready = requireEconomy(ctx, config)
   if (ready) return ready
   if (!config.lotteryEnabled) return '抽奖当前未开启。'
   const uid = getSessionUid(session)
   if (uid == null) return '无法识别你的 Koishi 用户 ID。'
-  const cost = Math.max(1, Number(config.lotteryCost || 10))
   const count = parseLotteryCount(arg, config)
   if (!count) return '用法：op lottery 或 op lottery 10'
 
   return withUserLock(config, uid, async () => {
+    const currency = getCurrency(config)
     await settleInterest(ctx, config, uid)
     await settleLoan(ctx, config, uid)
-    const currency = getCurrency(config)
-    const daily = await getDailyRecord(ctx, uid, currency)
-    const limit = Math.max(0, Number(config.lotteryDailyLimit || 0))
-    if (limit && Number(daily.lotteryCount || 0) + count > limit) {
-      return `今日抽奖次数已用完。每日上限：${limit}`
-    }
+    const limitReply = await checkLotteryDailyLimit(ctx, config, uid, currency, count)
+    if (limitReply) return limitReply
+    const cost = Math.max(1, Number(config.lotteryCost || 10))
     const totalCost = cost * count
 
     try {
       await ctx.monetary.cost(uid, totalCost, currency)
     } catch (_) {
-      return `货币不足，无法抽奖。本次需要 ${totalCost} 货币。`
+      return `洋葱币不足，无法抽奖。本次需要 ${totalCost} 洋葱币。`
     }
 
     try {
-      const state = await getLotteryState(ctx, uid, currency)
-      const draw = drawLottery(config, count, state)
-      if (draw.totalReward > 0) await ctx.monetary.gain(uid, draw.totalReward, currency)
-      await saveLotteryState(ctx, {
-        ...state,
-        missCount: draw.missCount,
-        updatedAt: new Date(),
+      return await performLottery(ctx, config, uid, currency, count, {
+        cost: totalCost,
+        logType: 'lottery',
       })
-      await saveDailyRecord(ctx, {
-        ...daily,
-        lotteryCount: Number(daily.lotteryCount || 0) + count,
-        updatedAt: new Date(),
-      })
-      await logEconomy(ctx, {
-        uid,
-        currency,
-        type: 'lottery',
-        amount: draw.totalReward - totalCost,
-        detail: formatLotterySummary(draw.prizes),
-      })
-      return formatLotteryReply(totalCost, count, draw)
     } catch (error) {
       await safeGain(ctx, uid, totalCost, currency)
       return `抽奖失败：${error && error.message || String(error)}`
     }
   })
+}
+
+function handleLotteryProbability(config) {
+  const prizes = normalizePrizes(config.lotteryPrizes)
+  const totalWeight = prizes.reduce((sum, item) => sum + Number(item.weight || 0), 0)
+  const winPrizes = prizes.filter((item) => Number(item.reward || 0) > 0)
+  const winWeight = winPrizes.reduce((sum, item) => sum + Number(item.weight || 0), 0)
+  const pityMisses = Math.max(0, Number(config.lotteryPityMisses || 0))
+  const pityText = pityMisses
+    ? `保底抽数：连续 ${pityMisses} 次未中奖后，下次抽奖触发保底。`
+    : '保底抽数：未开启。'
+  const lines = [
+    '抽奖概率：',
+    pityText,
+    '奖项 | 概率 | 保底概率 | 奖励',
+  ]
+  for (const prize of prizes) {
+    const probability = totalWeight ? Number(prize.weight || 0) / totalWeight * 100 : 0
+    const pityProbability = Number(prize.reward || 0) > 0 && winWeight
+      ? formatPercent(Number(prize.weight || 0) / winWeight * 100)
+      : '-'
+    lines.push(`${prize.name} | ${formatPercent(probability)} | ${pityProbability} | ${Number(prize.reward || 0)}`)
+  }
+  return lines.join('\n')
+}
+
+async function performLottery(ctx, config, uid, currency, count, options = {}) {
+  const state = await getLotteryState(ctx, uid, currency)
+  const lucky = Number(state.luckyDraws || 0) > 0
+  const draw = drawLottery(config, count, state, { lucky })
+  if (draw.totalReward > 0) await ctx.monetary.gain(uid, draw.totalReward, currency)
+  await saveLotteryState(ctx, {
+    ...state,
+    missCount: draw.missCount,
+    luckyDraws: Math.max(0, Number(state.luckyDraws || 0) - (lucky ? 1 : 0)),
+    updatedAt: new Date(),
+  })
+  const daily = await getDailyRecord(ctx, config, uid, currency)
+  await saveDailyRecord(ctx, {
+    ...daily,
+    lotteryCount: Number(daily.lotteryCount || 0) + count,
+    updatedAt: new Date(),
+  })
+  await updateProfile(ctx, config, uid, {
+    lotteryCount: count,
+    rareCount: draw.rareCount,
+    totalSpent: Math.max(0, Number(options.cost || 0)),
+    lotteryReward: draw.totalReward,
+  })
+  await logEconomy(ctx, {
+    uid,
+    currency,
+    type: options.logType || 'lottery',
+    amount: draw.totalReward - Math.max(0, Number(options.cost || 0)),
+    detail: formatLotterySummary(draw.prizes),
+  })
+  return formatLotteryReply(Math.max(0, Number(options.cost || 0)), count, draw, {
+    free: Boolean(options.free),
+    lucky,
+  })
+}
+
+async function checkLotteryDailyLimit(ctx, config, uid, currency, count) {
+  const daily = await getDailyRecord(ctx, config, uid, currency)
+  const limit = Math.max(0, Number(config.lotteryDailyLimit || 0))
+  if (limit && Number(daily.lotteryCount || 0) + count > limit) {
+    return `今日抽奖次数已用完。每日上限：${limit}`
+  }
+  return ''
 }
 
 async function handleSign(ctx, config, session) {
@@ -322,7 +448,7 @@ async function handleSign(ctx, config, session) {
   return withUserLock(config, uid, async () => {
     await settleInterest(ctx, config, uid)
     const currency = getCurrency(config)
-    const daily = await getDailyRecord(ctx, uid, currency)
+    const daily = await getDailyRecord(ctx, config, uid, currency)
     if (Number(daily.signClaimed || 0)) return '今日已签到。'
 
     const reward = randomInt(
@@ -350,15 +476,154 @@ async function handleSign(ctx, config, session) {
       amount: income,
       detail: repay ? `reward=${reward};repay=${repay}` : `reward=${reward}`,
     })
+    await updateProfile(ctx, config, uid, { signCount: 1 })
 
     const currentLoan = await getLoanRecord(ctx, config, uid)
     return [
-      `签到成功：获得 ${reward} 货币。`,
+      `签到成功：获得 ${reward} 洋葱币。`,
       repay ? `偿还欠款：${repay}` : '',
-      `到账货币：${income}`,
+      `到账洋葱币：${income}`,
       `当前欠款：${currentLoan.debt}`,
     ].filter(Boolean).join('\n')
   })
+}
+
+async function handleShop(ctx, config, session, arg) {
+  const ready = requireEconomy(ctx, config)
+  if (ready) return ready
+  if (!config.shopEnabled) return '商店当前未开启。'
+  const uid = getSessionUid(session)
+  if (uid == null) return '无法识别你的 Koishi 用户 ID。'
+  const text = normalizeArg(arg)
+  const [action, ...rest] = text.split(/\s+/)
+  const normalizedAction = normalizeArg(action).toLowerCase()
+  if (!text || normalizedAction === 'list' || normalizedAction === '列表') {
+    return formatShopList(config)
+  }
+  if (normalizedAction === 'buy' || normalizedAction === '购买') {
+    const itemId = normalizeArg(rest.join(' '))
+    if (!itemId) return '用法：op shop buy <商品ID>'
+    return buyShopItem(ctx, config, uid, itemId)
+  }
+  return '用法：op shop | op shop buy <商品ID>'
+}
+
+async function buyShopItem(ctx, config, uid, itemId) {
+  const item = findShopItem(config, itemId)
+  if (!item) return '找不到该商品，请检查商品 ID。'
+  const price = Math.max(1, Math.floor(Number(item.price || 0)))
+  const currency = getCurrency(config)
+  return withUserLock(config, uid, async () => {
+    try {
+      await ctx.monetary.cost(uid, price, currency)
+    } catch (_) {
+      return `洋葱币不足，无法购买。本次需要 ${price} 洋葱币。`
+    }
+    try {
+      await addInventoryItem(ctx, uid, currency, item.id, 1)
+      await updateProfile(ctx, config, uid, { totalSpent: price, shopSpent: price })
+      await logEconomy(ctx, { uid, currency, type: 'shop_buy', amount: -price, detail: item.id })
+      return `购买成功：${item.name} x1，消费 ${price} 洋葱币`
+    } catch (error) {
+      await safeGain(ctx, uid, price, currency)
+      return `购买失败：${error && error.message || String(error)}`
+    }
+  })
+}
+
+async function handleBag(ctx, config, session) {
+  const ready = requireEconomy(ctx, config)
+  if (ready) return ready
+  if (!config.shopEnabled) return '背包当前未开启。'
+  const uid = getSessionUid(session)
+  if (uid == null) return '无法识别你的 Koishi 用户 ID。'
+  const currency = getCurrency(config)
+  const items = await getInventoryItems(ctx, uid, currency)
+  const visible = items.filter((item) => Number(item.count || 0) > 0)
+  if (!visible.length) return '背包为空。'
+  const lines = ['背包：', '商品ID | 名称 | 数量 | 用途']
+  for (const item of visible) {
+    const shop = findShopItem(config, item.itemId) || { name: item.itemId, description: '' }
+    lines.push(`${item.itemId} | ${shop.name} | ${Number(item.count || 0)} | ${shop.description || '道具'}`)
+  }
+  return lines.join('\n')
+}
+
+async function handleUseItem(ctx, config, session, arg) {
+  const ready = requireEconomy(ctx, config)
+  if (ready) return ready
+  if (!config.shopEnabled) return '背包当前未开启。'
+  const uid = getSessionUid(session)
+  if (uid == null) return '无法识别你的 Koishi 用户 ID。'
+  const itemId = normalizeArg(arg)
+  if (!itemId) return '用法：op use <道具ID>'
+  const item = findShopItem(config, itemId)
+  if (!item) return '找不到该道具。'
+  const currency = getCurrency(config)
+  return withUserLock(config, uid, async () => {
+    const record = await getInventoryItem(ctx, uid, currency, item.id)
+    if (Number(record.count || 0) <= 0) return '你没有该道具。'
+    if (item.id === 'lottery_ticket') {
+      return useLotteryTicket(ctx, config, uid, currency, item, 1)
+    }
+    if (item.id === 'ten_lottery_ticket') {
+      return useLotteryTicket(ctx, config, uid, currency, item, Math.max(1, Number(config.lotteryTenDrawCount || 10)))
+    }
+    if (item.id === 'lucky_charm') {
+      await addInventoryItem(ctx, uid, currency, item.id, -1)
+      const state = await getLotteryState(ctx, uid, currency)
+      await saveLotteryState(ctx, {
+        ...state,
+        luckyDraws: Number(state.luckyDraws || 0) + 1,
+        updatedAt: new Date(),
+      })
+      await logEconomy(ctx, { uid, currency, type: 'item_use', amount: 0, detail: item.id })
+      return '使用成功：幸运护符 x1\n幸运护符已准备，下次抽奖自动生效。'
+    }
+    if (item.id === 'download_coupon') {
+      return '下载免消费券会在下载 Mod 时自动使用。'
+    }
+    return '该道具暂不支持使用。'
+  })
+}
+
+async function useLotteryTicket(ctx, config, uid, currency, item, count) {
+  if (!config.lotteryEnabled) return '抽奖当前未开启。'
+  const limitReply = await checkLotteryDailyLimit(ctx, config, uid, currency, count)
+  if (limitReply) return limitReply
+  await addInventoryItem(ctx, uid, currency, item.id, -1)
+  try {
+    const reply = await performLottery(ctx, config, uid, currency, count, {
+      cost: 0,
+      free: true,
+      logType: 'lottery_ticket',
+    })
+    return `使用成功：${item.name} x1\n${reply}`
+  } catch (error) {
+    await addInventoryItem(ctx, uid, currency, item.id, 1)
+    return `使用失败：${error && error.message || String(error)}`
+  }
+}
+
+async function handleRank(ctx, config, session, arg) {
+  const ready = requireEconomy(ctx, config)
+  if (ready) return ready
+  if (!config.shopEnabled) return '排行榜当前未开启。'
+  const type = normalizeRankType(arg)
+  if (!type) return '用法：op rank [coin/bank/sign/lottery/rare/spend]'
+  const currency = getCurrency(config)
+  const limit = Math.max(1, Math.min(50, Number(config.rankLimit || 10)))
+  const rows = await getRankRows(ctx, currency, type)
+  const sorted = rows
+    .filter((row) => Number(row.value || 0) > 0)
+    .sort((a, b) => Number(b.value || 0) - Number(a.value || 0))
+    .slice(0, limit)
+  const title = rankTitle(type)
+  if (!sorted.length) return `${title}：\n暂无数据。`
+  return [
+    `${title}：`,
+    ...sorted.map((row, index) => `${index + 1}. 用户 ${row.uid} - ${Number(row.value || 0)}`),
+  ].join('\n')
 }
 
 async function handleLoan(ctx, config, session, arg) {
@@ -380,9 +645,9 @@ async function handleLoan(ctx, config, session, arg) {
     }
     const maxPrincipal = Math.max(1, Number(config.loanMaxPrincipal || 50))
     const maxDebt = Math.max(maxPrincipal, Number(config.loanMaxDebt || 100))
-    if (amount > maxPrincipal) return `单次最多借款 ${maxPrincipal} 货币。`
+    if (amount > maxPrincipal) return `单次最多借款 ${maxPrincipal} 洋葱币。`
     if (Number(loan.debt || 0) > 0) return '还有欠款未还，不能继续借钱。'
-    if (Number(loan.debt || 0) + amount > maxDebt) return `最高欠款不能超过 ${maxDebt} 货币。`
+    if (Number(loan.debt || 0) + amount > maxDebt) return `最高欠款不能超过 ${maxDebt} 洋葱币。`
 
     const currency = getCurrency(config)
     try {
@@ -422,7 +687,7 @@ async function handleRepay(ctx, config, session, arg) {
     try {
       await ctx.monetary.cost(uid, repay, currency)
     } catch (_) {
-      return `货币不足，无法还款。本次需要 ${repay} 货币。`
+      return `洋葱币不足，无法还款。本次需要 ${repay} 洋葱币。`
     }
     await saveLoanRecord(ctx, {
       ...loan,
@@ -439,7 +704,7 @@ async function handleRepay(ctx, config, session, arg) {
 
 async function settleInterest(ctx, config, uid) {
   const record = await getBankRecord(ctx, config, uid)
-  const today = currentDay()
+  const today = currentDay(config)
   const lastDay = Number(record.settledDay || today)
   const days = Math.min(Math.max(0, today - lastDay), Math.max(0, Number(config.bankMaxSettleDays || 30)))
   if (!days) return { credited: 0, record }
@@ -477,44 +742,44 @@ async function getWalletBalance(ctx, uid, currency) {
 async function getBankRecord(ctx, config, uid) {
   const currency = getCurrency(config)
   const [record] = await ctx.database.get('onion_bank', { uid, currency })
-  if (record) return normalizeBankRecord(record, uid, currency)
+  if (record) return normalizeBankRecord(record, uid, currency, config)
   const fresh = normalizeBankRecord({
     uid,
     currency,
     balance: 0,
     interestRemainder: 0,
-    settledDay: currentDay(),
+    settledDay: currentDay(config),
     updatedAt: new Date(),
-  }, uid, currency)
+  }, uid, currency, config)
   await ctx.database.create('onion_bank', fresh)
   return fresh
 }
 
-function normalizeBankRecord(record, uid, currency) {
+function normalizeBankRecord(record, uid, currency, config) {
   return {
     uid,
     currency,
     balance: Math.max(0, Number(record.balance || 0)),
     interestRemainder: Number(record.interestRemainder || 0),
-    settledDay: Number(record.settledDay || currentDay()),
+    settledDay: Number(record.settledDay || currentDay(config)),
     updatedAt: record.updatedAt || new Date(),
   }
 }
 
-async function saveBankRecord(ctx, record) {
+async function saveBankRecord(ctx, record, config) {
   await ctx.database.set('onion_bank', {
     uid: record.uid,
     currency: record.currency,
   }, {
     balance: Math.max(0, Math.floor(Number(record.balance || 0))),
     interestRemainder: Number(record.interestRemainder || 0),
-    settledDay: Number(record.settledDay || currentDay()),
+    settledDay: Number(record.settledDay || currentDay(config)),
     updatedAt: record.updatedAt || new Date(),
   })
 }
 
-async function getDailyRecord(ctx, uid, currency) {
-  const day = currentDay()
+async function getDailyRecord(ctx, config, uid, currency) {
+  const day = currentDay(config)
   const [record] = await ctx.database.get('onion_economy_daily', { uid, currency, day })
   if (record) return {
     uid,
@@ -541,48 +806,139 @@ async function saveDailyRecord(ctx, record) {
   })
 }
 
+async function getInventoryItem(ctx, uid, currency, itemId) {
+  const [record] = await ctx.database.get('onion_inventory', { uid, currency, itemId })
+  if (record) return {
+    uid,
+    currency,
+    itemId,
+    count: Math.max(0, Number(record.count || 0)),
+    updatedAt: record.updatedAt || new Date(),
+  }
+  return { uid, currency, itemId, count: 0, updatedAt: new Date() }
+}
+
+async function getInventoryItems(ctx, uid, currency) {
+  const rows = await ctx.database.get('onion_inventory', { uid, currency })
+  return rows.map((row) => ({
+    uid,
+    currency,
+    itemId: String(row.itemId || ''),
+    count: Math.max(0, Number(row.count || 0)),
+    updatedAt: row.updatedAt || new Date(),
+  }))
+}
+
+async function addInventoryItem(ctx, uid, currency, itemId, delta) {
+  const record = await getInventoryItem(ctx, uid, currency, itemId)
+  const next = Math.max(0, Number(record.count || 0) + Number(delta || 0))
+  if (record.count || next) {
+    await ctx.database.set('onion_inventory', { uid, currency, itemId }, {
+      count: next,
+      updatedAt: new Date(),
+    })
+    const [updated] = await ctx.database.get('onion_inventory', { uid, currency, itemId })
+    if (updated) return { ...record, count: next, updatedAt: new Date() }
+  }
+  await ctx.database.create('onion_inventory', {
+    uid,
+    currency,
+    itemId,
+    count: next,
+    updatedAt: new Date(),
+  })
+  return { uid, currency, itemId, count: next, updatedAt: new Date() }
+}
+
+async function getProfile(ctx, config, uid) {
+  const currency = getCurrency(config)
+  const [record] = await ctx.database.get('onion_economy_profile', { uid, currency })
+  if (record) return normalizeProfile(record, uid, currency)
+  const fresh = normalizeProfile({ uid, currency }, uid, currency)
+  await ctx.database.create('onion_economy_profile', fresh)
+  return fresh
+}
+
+function normalizeProfile(record, uid, currency) {
+  return {
+    uid,
+    currency,
+    signCount: Math.max(0, Number(record.signCount || 0)),
+    lotteryCount: Math.max(0, Number(record.lotteryCount || 0)),
+    rareCount: Math.max(0, Number(record.rareCount || 0)),
+    totalSpent: Math.max(0, Number(record.totalSpent || 0)),
+    shopSpent: Math.max(0, Number(record.shopSpent || 0)),
+    lotteryReward: Math.max(0, Number(record.lotteryReward || 0)),
+    updatedAt: record.updatedAt || new Date(),
+  }
+}
+
+async function updateProfile(ctx, config, uid, delta) {
+  const profile = await getProfile(ctx, config, uid)
+  const next = {
+    ...profile,
+    signCount: profile.signCount + Math.max(0, Number(delta.signCount || 0)),
+    lotteryCount: profile.lotteryCount + Math.max(0, Number(delta.lotteryCount || 0)),
+    rareCount: profile.rareCount + Math.max(0, Number(delta.rareCount || 0)),
+    totalSpent: profile.totalSpent + Math.max(0, Number(delta.totalSpent || 0)),
+    shopSpent: profile.shopSpent + Math.max(0, Number(delta.shopSpent || 0)),
+    lotteryReward: profile.lotteryReward + Math.max(0, Number(delta.lotteryReward || 0)),
+    updatedAt: new Date(),
+  }
+  await ctx.database.set('onion_economy_profile', { uid, currency: profile.currency }, {
+    signCount: next.signCount,
+    lotteryCount: next.lotteryCount,
+    rareCount: next.rareCount,
+    totalSpent: next.totalSpent,
+    shopSpent: next.shopSpent,
+    lotteryReward: next.lotteryReward,
+    updatedAt: next.updatedAt,
+  })
+  return next
+}
+
 async function getLoanRecord(ctx, config, uid) {
   const currency = getCurrency(config)
   const [record] = await ctx.database.get('onion_loan', { uid, currency })
-  if (record) return normalizeLoanRecord(record, uid, currency)
+  if (record) return normalizeLoanRecord(record, uid, currency, config)
   const fresh = normalizeLoanRecord({
     uid,
     currency,
     debt: 0,
     interestRemainder: 0,
-    settledDay: currentDay(),
+    settledDay: currentDay(config),
     updatedAt: new Date(),
-  }, uid, currency)
+  }, uid, currency, config)
   await ctx.database.create('onion_loan', fresh)
   return fresh
 }
 
-function normalizeLoanRecord(record, uid, currency) {
+function normalizeLoanRecord(record, uid, currency, config) {
   return {
     uid,
     currency,
     debt: Math.max(0, Math.floor(Number(record.debt || 0))),
     interestRemainder: Number(record.interestRemainder || 0),
-    settledDay: Number(record.settledDay || currentDay()),
+    settledDay: Number(record.settledDay || currentDay(config)),
     updatedAt: record.updatedAt || new Date(),
   }
 }
 
-async function saveLoanRecord(ctx, record) {
+async function saveLoanRecord(ctx, record, config) {
   await ctx.database.set('onion_loan', {
     uid: record.uid,
     currency: record.currency,
   }, {
     debt: Math.max(0, Math.floor(Number(record.debt || 0))),
     interestRemainder: Number(record.interestRemainder || 0),
-    settledDay: Number(record.settledDay || currentDay()),
+    settledDay: Number(record.settledDay || currentDay(config)),
     updatedAt: record.updatedAt || new Date(),
   })
 }
 
 async function settleLoan(ctx, config, uid) {
   const record = await getLoanRecord(ctx, config, uid)
-  const today = currentDay()
+  const today = currentDay(config)
   const lastDay = Number(record.settledDay || today)
   const days = Math.min(Math.max(0, today - lastDay), Math.max(0, Number(config.loanMaxSettleDays || 30)))
   if (!days || !Number(record.debt || 0)) {
@@ -627,9 +983,10 @@ async function getLotteryState(ctx, uid, currency) {
     uid,
     currency,
     missCount: Number(record.missCount || 0),
+    luckyDraws: Number(record.luckyDraws || 0),
     updatedAt: record.updatedAt || new Date(),
   }
-  const fresh = { uid, currency, missCount: 0, updatedAt: new Date() }
+  const fresh = { uid, currency, missCount: 0, luckyDraws: 0, updatedAt: new Date() }
   await ctx.database.create('onion_lottery_state', fresh)
   return fresh
 }
@@ -640,6 +997,7 @@ async function saveLotteryState(ctx, record) {
     currency: record.currency,
   }, {
     missCount: Number(record.missCount || 0),
+    luckyDraws: Number(record.luckyDraws || 0),
     updatedAt: record.updatedAt || new Date(),
   })
 }
@@ -658,6 +1016,83 @@ async function logEconomy(ctx, entry) {
       createdAt: new Date(),
     })
   } catch (_) {}
+}
+
+function formatShopList(config) {
+  const items = getShopItems(config)
+  if (!items.length) return '商店暂无商品。'
+  return [
+    '商店：',
+    '商品ID | 名称 | 价格 | 用途',
+    ...items.map((item) => `${item.id} | ${item.name} | ${Math.max(1, Math.floor(Number(item.price || 0)))} | ${item.description || '道具'}`),
+    '购买：op shop buy <商品ID>',
+  ].join('\n')
+}
+
+function getShopItems(config) {
+  const source = Array.isArray(config.shopItems) && config.shopItems.length ? config.shopItems : DEFAULT_SHOP_ITEMS
+  return source
+    .map((item) => ({
+      id: normalizeArg(item && item.id),
+      name: normalizeArg(item && item.name),
+      price: Math.max(1, Math.floor(Number(item && item.price || 0))),
+      description: normalizeArg(item && item.description),
+      enabled: item && item.enabled !== false,
+    }))
+    .filter((item) => item.enabled && item.id && item.name && isKnownShopItem(item.id))
+}
+
+function findShopItem(config, itemId) {
+  const normalized = normalizeArg(itemId)
+  if (!normalized) return null
+  return getShopItems(config).find((item) => item.id === normalized || item.name === normalized) || null
+}
+
+function isKnownShopItem(itemId) {
+  return ['lottery_ticket', 'ten_lottery_ticket', 'lucky_charm', 'download_coupon'].includes(itemId)
+}
+
+async function getRankRows(ctx, currency, type) {
+  if (type === 'coin') {
+    const rows = await ctx.database.get('monetary', { currency })
+    return rows.map((row) => ({ uid: row.uid, value: row.value }))
+  }
+  if (type === 'bank') {
+    const rows = await ctx.database.get('onion_bank', { currency })
+    return rows.map((row) => ({ uid: row.uid, value: row.balance }))
+  }
+  const fieldMap = {
+    sign: 'signCount',
+    lottery: 'lotteryCount',
+    rare: 'rareCount',
+    spend: 'totalSpent',
+  }
+  const field = fieldMap[type]
+  const rows = await ctx.database.get('onion_economy_profile', { currency })
+  return rows.map((row) => ({ uid: row.uid, value: row[field] }))
+}
+
+function normalizeRankType(value) {
+  const text = normalizeArg(value).toLowerCase()
+  if (!text || text === 'coin' || text === 'coins' || text === '洋葱币' || text === '钱包') return 'coin'
+  if (text === 'bank' || text === '银行') return 'bank'
+  if (text === 'sign' || text === '签到') return 'sign'
+  if (text === 'lottery' || text === '抽奖') return 'lottery'
+  if (text === 'rare' || text === '欧皇') return 'rare'
+  if (text === 'spend' || text === '消费') return 'spend'
+  return ''
+}
+
+function rankTitle(type) {
+  const titles = {
+    coin: '洋葱币排行榜',
+    bank: '银行排行榜',
+    sign: '签到排行榜',
+    lottery: '抽奖排行榜',
+    rare: '欧皇排行榜',
+    spend: '消费排行榜',
+  }
+  return titles[type] || '排行榜'
 }
 
 function parseTransferArg(arg) {
@@ -691,9 +1126,9 @@ async function resolveTargetUid(ctx, session, target) {
   return { uid: 0, label: raw }
 }
 
-function pickLotteryPrize(config) {
+function pickLotteryPrize(config, options = {}) {
   const prizes = normalizePrizes(config.lotteryPrizes)
-  return pickWeightedPrize(prizes)
+  return pickWeightedPrize(options.lucky ? applyLuckyWeights(prizes, config) : prizes)
 }
 
 function pickLotteryWinPrize(config) {
@@ -711,13 +1146,13 @@ function pickWeightedPrize(prizes) {
   return prizes[prizes.length - 1]
 }
 
-function drawLottery(config, count, state) {
+function drawLottery(config, count, state, options = {}) {
   let missCount = Number(state.missCount || 0)
   let pityCount = 0
   const prizes = []
   for (let index = 0; index < count; index++) {
     const pityReady = Number(config.lotteryPityMisses || 0) > 0 && missCount >= Number(config.lotteryPityMisses || 0)
-    const prize = pityReady ? pickLotteryWinPrize(config) : pickLotteryPrize(config)
+    const prize = pityReady ? pickLotteryWinPrize(config) : pickLotteryPrize(config, options)
     if (pityReady) pityCount += 1
     prizes.push(prize)
     missCount = Number(prize.reward || 0) > 0 ? 0 : missCount + 1
@@ -726,14 +1161,18 @@ function drawLottery(config, count, state) {
     missCount,
     pityCount,
     prizes,
+    rareCount: prizes.filter((item) => isJackpotPrize(item)).length,
     totalReward: prizes.reduce((sum, item) => sum + Number(item.reward || 0), 0),
   }
 }
 
-function formatLotteryReply(cost, count, draw) {
+function formatLotteryReply(cost, count, draw, options = {}) {
   const lines = [
-    count > 1 ? `花费 ${cost} 货币进行 ${count} 连抽。` : `花费 ${cost} 货币进行抽奖。`,
+    options.free
+      ? count > 1 ? `使用免费券进行 ${count} 连抽。` : '使用免费券进行抽奖。'
+      : count > 1 ? `花费 ${cost} 洋葱币进行 ${count} 连抽。` : `花费 ${cost} 洋葱币进行抽奖。`,
   ]
+  if (options.lucky) lines.push('幸运护符生效：本次有奖励概率提升。')
   if (count === 1) {
     lines.push(`抽奖结果：${draw.prizes[0].name}，获得 ${draw.totalReward}`)
   } else {
@@ -741,7 +1180,7 @@ function formatLotteryReply(cost, count, draw) {
   }
   if (draw.pityCount) lines.push(`保底触发：${draw.pityCount} 次`)
   const rare = draw.prizes.find((item) => isRarePrize(item, draw.prizes))
-  if (rare) lines.push(`欧皇降临！获得 ${rare.reward} 货币。`)
+  if (rare) lines.push(`欧皇降临！获得 ${rare.reward} 洋葱币。`)
   return lines.join('\n')
 }
 
@@ -763,16 +1202,28 @@ function isRarePrize(prize, prizes) {
   return Number(prize.reward || 0) > 0 && (String(prize.name || '').includes('欧皇') || Number(prize.reward || 0) >= maxReward && maxReward >= 100)
 }
 
+function isJackpotPrize(prize) {
+  return Number(prize && prize.reward || 0) > 0 && String(prize && prize.name || '').includes('欧皇')
+}
+
 function normalizePrizes(prizes) {
   const source = Array.isArray(prizes) && prizes.length ? prizes : DEFAULT_LOTTERY_PRIZES
   const normalized = source
     .map((item) => ({
       name: normalizeArg(item && item.name) || '奖项',
-      weight: Math.max(0, Number(item && item.weight || 0)),
+      weight: Math.max(0, Number(item && (item.probability != null ? item.probability : item.weight) || 0)),
       reward: Math.max(0, Math.floor(Number(item && item.reward || 0))),
     }))
     .filter((item) => item.weight > 0)
   return normalized.length ? normalized : DEFAULT_LOTTERY_PRIZES
+}
+
+function applyLuckyWeights(prizes, config) {
+  const multiplier = Math.max(1, Number(config.lotteryLuckyWinMultiplier || 1.5))
+  return prizes.map((item) => ({
+    ...item,
+    weight: Number(item.reward || 0) > 0 ? Number(item.weight || 0) * multiplier : Number(item.weight || 0),
+  }))
 }
 
 function parsePositiveInteger(value) {
@@ -789,6 +1240,15 @@ function parseLotteryCount(value, config) {
   const count = parsePositiveInteger(text)
   const ten = Math.max(1, Number(config.lotteryTenDrawCount || 10))
   return count === 1 || count === ten ? count : 0
+}
+
+function isLotteryProbabilityArg(value) {
+  return /^(prob|probability|概率|抽奖概率)$/i.test(normalizeArg(value))
+}
+
+function formatPercent(value) {
+  const normalized = Number.isFinite(value) ? value : 0
+  return `${normalized.toFixed(2).replace(/\.?0+$/, '')}%`
 }
 
 function parseTrailingAmount(value) {
@@ -810,7 +1270,7 @@ function requireEconomy(ctx, config) {
 
 function requireMonetary(ctx, needDatabase) {
   if (!ctx || !ctx.monetary || typeof ctx.monetary.cost !== 'function' || typeof ctx.monetary.gain !== 'function') {
-    return '货币系统未启用，无法执行该操作。请先启用 monetary 插件。'
+    return '洋葱币系统未启用，无法执行该操作。请先启用 monetary 插件。'
   }
   if (needDatabase && (!ctx.database || typeof ctx.database.get !== 'function' || typeof ctx.database.set !== 'function' || typeof ctx.database.create !== 'function')) {
     return '数据库未启用，无法使用经济系统。'
@@ -871,8 +1331,19 @@ function getCurrency(config) {
   return normalizeArg(config.monetaryCurrency) || 'default'
 }
 
-function currentDay() {
-  return Math.floor(Date.now() / DAY_MS)
+function currentDay(config = {}) {
+  const offsetMinutes = Number.isFinite(Number(config.economyTimezoneOffsetMinutes))
+    ? Number(config.economyTimezoneOffsetMinutes)
+    : 480
+  const resetHour = clampNumber(Number(config.economyDailyResetHour), 0, 23, 0)
+  const offsetMs = offsetMinutes * 60 * 1000
+  const resetMs = resetHour * 60 * 60 * 1000
+  return Math.floor((Date.now() + offsetMs - resetMs) / DAY_MS)
+}
+
+function clampNumber(value, min, max, fallback) {
+  if (!Number.isFinite(value)) return fallback
+  return Math.min(max, Math.max(min, value))
 }
 
 function formatInterestRate(config) {
@@ -887,8 +1358,11 @@ module.exports = {
   chargeDownload,
   chargeQuery,
   chargeMonetary,
+  formatDownloadPaymentLine,
   handleBalance,
+  prepareDownloadPayment,
   registerEconomyTables,
   refundDownload,
+  refundDownloadPayment,
   routeEconomyCommand,
 }

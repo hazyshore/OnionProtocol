@@ -99,6 +99,8 @@ function baseConfig(overrides = {}) {
     downloadCost: 0,
     monetaryCurrency: 'default',
     enableEconomy: true,
+    economyTimezoneOffsetMinutes: 480,
+    economyDailyResetHour: 0,
     bankDailyInterestBps: 10,
     bankMaxSettleDays: 30,
     transferMinAmount: 1,
@@ -107,14 +109,15 @@ function baseConfig(overrides = {}) {
     lotteryDailyLimit: 60,
     lotteryTenDrawCount: 10,
     lotteryPityMisses: 9,
+    lotteryLuckyWinMultiplier: 1.5,
     lotteryPrizes: [
-      { name: '未中奖', weight: 700, reward: 0 },
-      { name: '安慰奖', weight: 120, reward: 5 },
-      { name: '小奖', weight: 90, reward: 10 },
-      { name: '中奖', weight: 55, reward: 25 },
-      { name: '大奖', weight: 25, reward: 80 },
-      { name: '豪华奖', weight: 8, reward: 150 },
-      { name: '欧皇奖', weight: 2, reward: 10000 },
+      { name: '未中奖', probability: 60, reward: 0 },
+      { name: '安慰奖', probability: 15, reward: 5 },
+      { name: '小奖', probability: 12, reward: 10 },
+      { name: '中奖', probability: 7, reward: 25 },
+      { name: '大奖', probability: 4, reward: 80 },
+      { name: '豪华奖', probability: 1.9, reward: 150 },
+      { name: '欧皇奖', probability: 0.1, reward: 10000 },
     ],
     signEnabled: true,
     signMinReward: 100,
@@ -124,6 +127,14 @@ function baseConfig(overrides = {}) {
     loanMaxDebt: 100,
     loanDailyInterestBps: 2000,
     loanMaxSettleDays: 30,
+    shopEnabled: true,
+    shopItems: [
+      { id: 'lottery_ticket', name: '免费抽奖券', price: 80, description: '使用后免费单抽一次。', enabled: true },
+      { id: 'ten_lottery_ticket', name: '十连券', price: 700, description: '使用后免费十连抽一次。', enabled: true },
+      { id: 'lucky_charm', name: '幸运护符', price: 120, description: '使用后让下一次抽奖有奖励概率提升。', enabled: true },
+      { id: 'download_coupon', name: '下载免消费券', price: 150, description: '下载 Mod 时抵扣一次下载消费。', enabled: true },
+    ],
+    rankLimit: 10,
     enableImageOcr: true,
     ocrEngine: 'rapidocr',
     ocrServiceUrl: 'https://ocr.example.invalid/ocr',
@@ -147,6 +158,16 @@ function baseConfig(overrides = {}) {
   }
 }
 
+function economyDay(config = {}) {
+  const offsetMinutes = Number.isFinite(Number(config.economyTimezoneOffsetMinutes))
+    ? Number(config.economyTimezoneOffsetMinutes)
+    : 480
+  const resetHour = Number.isFinite(Number(config.economyDailyResetHour))
+    ? Math.min(23, Math.max(0, Number(config.economyDailyResetHour)))
+    : 0
+  return Math.floor((Date.now() + offsetMinutes * 60 * 1000 - resetHour * 60 * 60 * 1000) / (24 * 60 * 60 * 1000))
+}
+
 function createSession(overrides = {}) {
   return {
     platform: 'qq',
@@ -165,6 +186,8 @@ function createEconomyContext(initialWallet = {}) {
     onion_economy_log: [],
     onion_loan: [],
     onion_lottery_state: [],
+    onion_inventory: [],
+    onion_economy_profile: [],
     onion_mguawu_binding: [],
     user: [],
   }
@@ -185,6 +208,8 @@ function createEconomyContext(initialWallet = {}) {
     if (table === 'onion_economy_daily') return { uid: row.uid, currency: row.currency, day: row.day }
     if (table === 'onion_loan') return { uid: row.uid, currency: row.currency }
     if (table === 'onion_lottery_state') return { uid: row.uid, currency: row.currency }
+    if (table === 'onion_inventory') return { uid: row.uid, currency: row.currency, itemId: row.itemId }
+    if (table === 'onion_economy_profile') return { uid: row.uid, currency: row.currency }
     if (table === 'onion_mguawu_binding') return { uid: row.uid }
     if (table === 'user') return { id: row.id }
     return { id: row.id }
@@ -268,6 +293,12 @@ async function main() {
     assert(ctx.commands.has('op.loan [amount:text]'), 'op.loan command should be registered')
     assert(ctx.commands.has('op.repay <amount:text>'), 'op.repay command should be registered')
     assert(ctx.commands.has('op.lottery [count:text]'), 'op.lottery command should be registered')
+    assert(ctx.commands.has('op.lottery.prob'), 'op.lottery.prob command should be registered')
+    assert(ctx.commands.has('op.lottery.probability'), 'op.lottery.probability command should be registered')
+    assert(ctx.commands.has('op.shop [input:text]'), 'op.shop command should be registered')
+    assert(ctx.commands.has('op.bag'), 'op.bag command should be registered')
+    assert(ctx.commands.has('op.use <item:text>'), 'op.use command should be registered')
+    assert(ctx.commands.has('op.rank [type:text]'), 'op.rank command should be registered')
     assert(ctx.commands.has('op.mguawu [input:text]'), 'op.mguawu command should be registered')
     assert(ctx.commands.has('op.mguawu.bind <code:text>'), 'op.mguawu.bind command should be registered')
     assert(ctx.commands.has('op.mguawu.sign'), 'op.mguawu.sign command should be registered')
@@ -282,20 +313,23 @@ async function main() {
     const helpReply = await op(argv, 'help')
     assert.match(helpReply, /OnionProtocol 指令：/)
     assert.match(helpReply, /op guid <GUID>  查询云端 Mod 收录状态/)
-    assert.match(helpReply, /op coin  查询当前货币/)
+    assert.match(helpReply, /op coin  查询当前洋葱币/)
     assert.match(helpReply, /op bank  查看钱包和银行余额/)
+    assert.match(helpReply, /op 抽奖概率  查看当前奖项概率和保底概率/)
+    assert.match(helpReply, /op shop  查看积分商店/)
+    assert.match(helpReply, /op rank \[类型\]  查看排行榜/)
     assert.match(helpReply, /op mguawu  查看麻瓜屋绑定状态/)
     assert.match(await op(argv, 'guid com.example.mod'), /云端查询暂未接入/)
     assert.match(await op(argv, 'shader xukmi\/EyeWPlusTess'), /Shader 云端查询暂未接入/)
     assert.match(await op(argv, 'ocr'), /用法：op ocr/)
     assert.match(await op(argv, 'send 1'), /权限不足/)
-    assert.match(await op(argv, 'coin'), /货币系统未启用/)
+    assert.match(await op(argv, 'coin'), /洋葱币系统未启用/)
 
     const filetest = ctx.commands.get('op.filetest').actionHandler
     assert.match(await filetest({ session: argv.session }), /文件发送当前未开启/)
 
     const economyUnavailable = await op(argv, 'bank')
-    assert.match(economyUnavailable, /货币系统未启用/)
+    assert.match(economyUnavailable, /洋葱币系统未启用/)
 
     const { ctx: economyCtx, tables: economyTables } = createEconomyContext({ 10001: 1000, 10002: 100 })
     assert.equal(baseConfig().lotteryDailyLimit, 60)
@@ -329,10 +363,10 @@ async function main() {
     const bankRecord = economyTables.onion_bank.find((row) => row.uid === 10001)
     bankRecord.balance = 10000
     bankRecord.interestRemainder = 0
-    bankRecord.settledDay = Math.floor(originalNow() / 86400000) - 2
+    bankRecord.settledDay = economyDay(baseConfig()) - 2
     assert.equal(await economyOp(argv, 'bank'), '钱包：940\n银行：10020\n日利率：0.10%')
     assert.equal(await economyOp(argv, 'bank'), '钱包：940\n银行：10020\n日利率：0.10%')
-    bankRecord.settledDay = Math.floor(originalNow() / 86400000) - 100
+    bankRecord.settledDay = economyDay(baseConfig()) - 100
     assert.equal(await economyOp(argv, 'bank'), '钱包：940\n银行：10320\n日利率：0.10%')
 
     assert.equal(await economyOp(argv, 'pay 10002 20'), '转账成功：已向目标转账 20')
@@ -348,32 +382,87 @@ async function main() {
     assert.equal(loanTables.monetary.find((row) => row.uid === 10001).value, 50)
     assert.equal(await loanOp(argv, 'loan 10'), '还有欠款未还，不能继续借钱。')
     Math.random = () => 0
-    assert.equal(await loanOp(argv, 'sign'), '签到成功：获得 100 货币。\n偿还欠款：50\n到账货币：50\n当前欠款：0')
+    assert.equal(await loanOp(argv, 'sign'), '签到成功：获得 100 洋葱币。\n偿还欠款：50\n到账洋葱币：50\n当前欠款：0')
     assert.equal(await loanOp(argv, 'sign'), '今日已签到。')
     const loanRecord = loanTables.onion_loan.find((row) => row.uid === 10001)
     loanRecord.debt = 50
     loanRecord.interestRemainder = 0
-    loanRecord.settledDay = Math.floor(originalNow() / 86400000) - 1
+    loanRecord.settledDay = economyDay(baseConfig()) - 1
     assert.equal(await loanOp(argv, 'loan'), '可借额度：50\n当前欠款：60\n每日利息：20.00%')
     assert.equal(await loanOp(argv, 'repay 20'), '还款成功：20\n剩余欠款：40')
     assert.equal(loanTables.monetary.find((row) => row.uid === 10001).value, 80)
+
+    const { ctx: resetCtx } = createEconomyContext({ 10001: 0 })
+    plugin.apply(resetCtx, baseConfig())
+    const resetOp = resetCtx.commands.get('op [input:text]').actionHandler
+    Date.now = () => Date.UTC(2026, 6, 4, 15, 59, 59)
+    Math.random = () => 0
+    assert.equal(await resetOp(argv, 'sign'), '签到成功：获得 100 洋葱币。\n到账洋葱币：100\n当前欠款：0')
+    assert.equal(await resetOp(argv, 'sign'), '今日已签到。')
+    Date.now = () => Date.UTC(2026, 6, 4, 16, 0, 0)
+    assert.equal(await resetOp(argv, 'sign'), '签到成功：获得 100 洋葱币。\n到账洋葱币：100\n当前欠款：0')
+    Date.now = originalNow
 
     const { ctx: tenCtx, tables: tenTables } = createEconomyContext({ 10001: 1000 })
     plugin.apply(tenCtx, baseConfig({ lotteryDailyLimit: 20 }))
     const tenOp = tenCtx.commands.get('op [input:text]').actionHandler
     Math.random = () => 0
-    assert.equal(await tenOp(argv, 'lottery 10'), '花费 100 货币进行 10 连抽。\n抽奖结果：未中奖 x9，安慰奖 x1，获得 5\n保底触发：1 次')
+    assert.equal(await tenOp(argv, 'lottery 10'), '花费 100 洋葱币进行 10 连抽。\n抽奖结果：未中奖 x9，安慰奖 x1，获得 5\n保底触发：1 次')
     assert.equal(tenTables.monetary.find((row) => row.uid === 10001).value, 905)
     assert.equal(await tenOp(argv, 'lottery 2'), '用法：op lottery 或 op lottery 10')
 
+    const lotteryProbabilityReply = await economyOp(argv, '抽奖概率')
+    assert.match(lotteryProbabilityReply, /抽奖概率：/)
+    assert.match(lotteryProbabilityReply, /保底抽数：连续 9 次未中奖后，下次抽奖触发保底。/)
+    assert.match(lotteryProbabilityReply, /奖项 \| 概率 \| 保底概率 \| 奖励/)
+    assert.match(lotteryProbabilityReply, /未中奖 \| 60% \| - \| 0/)
+    assert.match(lotteryProbabilityReply, /安慰奖 \| 15% \| 37\.5% \| 5/)
+    assert.match(lotteryProbabilityReply, /中奖 \| 7% \| 17\.5% \| 25/)
+    assert.match(lotteryProbabilityReply, /欧皇奖 \| 0\.1% \| 0\.25% \| 10000/)
+    assert.equal(await economyCtx.commands.get('op.lottery.prob').actionHandler(argv), lotteryProbabilityReply)
+    assert.equal(await economyOp(argv, 'lottery prob'), lotteryProbabilityReply)
+
     Math.random = () => 0.999
-    assert.equal(await economyOp(argv, 'lottery'), '花费 10 货币进行抽奖。\n抽奖结果：欧皇奖，获得 10000\n欧皇降临！获得 10000 货币。')
+    assert.equal(await economyOp(argv, 'lottery'), '花费 10 洋葱币进行抽奖。\n抽奖结果：欧皇奖，获得 10000\n欧皇降临！获得 10000 洋葱币。')
     assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 10910)
     for (let index = 0; index < 9; index++) {
       Math.random = () => 0
-      assert.equal(await economyOp(argv, 'lottery'), '花费 10 货币进行抽奖。\n抽奖结果：未中奖，获得 0')
+      assert.equal(await economyOp(argv, 'lottery'), '花费 10 洋葱币进行抽奖。\n抽奖结果：未中奖，获得 0')
     }
     assert.equal(await economyOp(argv, 'lottery'), '今日抽奖次数已用完。每日上限：10')
+
+    const { ctx: shopCtx, tables: shopTables } = createEconomyContext({ 10001: 3000, 10002: 5000, 10003: 200 })
+    plugin.apply(shopCtx, baseConfig({ lotteryDailyLimit: 60 }))
+    const shopOp = shopCtx.commands.get('op [input:text]').actionHandler
+    assert.match(await shopOp(argv, 'shop'), /商品ID \| 名称 \| 价格 \| 用途/)
+    assert.match(await shopOp(argv, 'shop'), /lucky_charm \| 幸运护符 \| 120/)
+    assert.equal(await shopOp(argv, 'bag'), '背包为空。')
+    assert.equal(await shopOp(argv, 'shop buy lucky_charm'), '购买成功：幸运护符 x1，消费 120 洋葱币')
+    assert.equal(shopTables.monetary.find((row) => row.uid === 10001).value, 2880)
+    assert.equal(shopTables.onion_inventory.find((row) => row.uid === 10001 && row.itemId === 'lucky_charm').count, 1)
+    assert.match(await shopOp(argv, 'bag'), /lucky_charm \| 幸运护符 \| 1/)
+    assert.equal(await shopOp(argv, 'use lucky_charm'), '使用成功：幸运护符 x1\n幸运护符已准备，下次抽奖自动生效。')
+    assert.equal(shopTables.onion_lottery_state.find((row) => row.uid === 10001).luckyDraws, 1)
+    Math.random = () => 0.6
+    assert.equal(await shopOp(argv, 'lottery'), '花费 10 洋葱币进行抽奖。\n幸运护符生效：本次有奖励概率提升。\n抽奖结果：安慰奖，获得 5')
+    assert.equal(shopTables.onion_lottery_state.find((row) => row.uid === 10001).luckyDraws, 0)
+    assert.equal(await shopOp(argv, 'shop buy lottery_ticket'), '购买成功：免费抽奖券 x1，消费 80 洋葱币')
+    Math.random = () => 0
+    assert.equal(await shopOp(argv, 'use lottery_ticket'), '使用成功：免费抽奖券 x1\n使用免费券进行抽奖。\n抽奖结果：未中奖，获得 0')
+    assert.equal(await shopOp(argv, 'shop buy ten_lottery_ticket'), '购买成功：十连券 x1，消费 700 洋葱币')
+    assert.equal(await shopOp(argv, 'use ten_lottery_ticket'), '使用成功：十连券 x1\n使用免费券进行 10 连抽。\n抽奖结果：未中奖 x9，安慰奖 x1，获得 5\n保底触发：1 次')
+    assert.equal(await shopOp(argv, 'shop buy download_coupon'), '购买成功：下载免消费券 x1，消费 150 洋葱币')
+    assert.match(await shopOp(argv, 'bag'), /download_coupon \| 下载免消费券 \| 1/)
+    assert.equal(await shopOp({ session: createSession({ user: { id: 10003, authority: 0 } }) }, 'shop buy ten_lottery_ticket'), '洋葱币不足，无法购买。本次需要 700 洋葱币。')
+    shopTables.onion_bank.push({ uid: 10002, currency: 'default', balance: 2000, interestRemainder: 0, settledDay: economyDay(baseConfig()), updatedAt: new Date() })
+    shopTables.onion_bank.push({ uid: 10001, currency: 'default', balance: 500, interestRemainder: 0, settledDay: economyDay(baseConfig()), updatedAt: new Date() })
+    shopTables.onion_economy_profile.push({ uid: 10002, currency: 'default', signCount: 8, lotteryCount: 20, rareCount: 2, totalSpent: 2000, shopSpent: 0, lotteryReward: 0, updatedAt: new Date() })
+    assert.match(await shopOp(argv, 'rank coin'), /1\. 用户 10002 - 5000/)
+    assert.match(await shopOp(argv, 'rank bank'), /1\. 用户 10002 - 2000/)
+    assert.match(await shopOp(argv, 'rank sign'), /1\. 用户 10002 - 8/)
+    assert.match(await shopOp(argv, 'rank lottery'), /1\. 用户 10002 - 20/)
+    assert.match(await shopOp(argv, 'rank rare'), /1\. 用户 10002 - 2/)
+    assert.match(await shopOp(argv, 'rank spend'), /1\. 用户 10002 - 2000/)
 
     const { ctx: mguawuDisabledCtx } = createEconomyContext({ 10001: 0 })
     plugin.apply(mguawuDisabledCtx, baseConfig())
@@ -613,7 +702,7 @@ async function main() {
       memberKey: 'member-test-key',
     }))
     const cloudOp = cloudCtx.commands.get('op [input:text]').actionHandler
-    assert.equal(await cloudOp(argv, 'coin'), '当前货币：123')
+    assert.equal(await cloudOp(argv, 'coin'), '当前洋葱币：123')
 
     const reply = await cloudOp(argv, 'guid com.example.mod')
     assert.match(reply, /云端已收录：com\.example\.mod/)
@@ -658,7 +747,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.4\.4/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.0/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)
@@ -955,7 +1044,7 @@ async function main() {
       ...sendSession,
       quote: { content: sendOcrReply },
     }, async () => 'NEXT')
-    assert.match(sendDownloadReply, /已消费 5 货币。/)
+    assert.match(sendDownloadReply, /已消费 5 洋葱币。/)
     assert.match(sendDownloadReply, /已发送：42_hair\.zipmod/)
     assert.equal(sendCost, 5)
     assert.equal(sentFiles.length, 1)
@@ -1008,6 +1097,58 @@ async function main() {
     assert.doesNotMatch(failDownloadReply, /https?:\/\//)
     assert.equal(failCost, 5)
     assert.equal(failGain, 5)
+
+    const { ctx: couponCtx, tables: couponTables } = createEconomyContext({ 10001: 1000 })
+    couponTables.onion_inventory.push({ uid: 10001, currency: 'default', itemId: 'download_coupon', count: 1, updatedAt: new Date() })
+    plugin.apply(couponCtx, baseConfig({
+      cloudBaseUrl: 'https://example.invalid/api',
+      memberKey: 'member-test-key',
+      allowGroupFileSend: true,
+      enableMonetary: true,
+      downloadCost: 5,
+    }))
+    const couponSentFiles = []
+    const couponSession = createSession({
+      content: '下载1',
+      send: async (fragment) => {
+        couponSentFiles.push(String(fragment))
+        return ['message-id']
+      },
+    })
+    const couponOp = couponCtx.commands.get('op [input:text]').actionHandler
+    const couponOcrReply = await couponOp({ session: couponSession }, 'ocr Missing zipmod: 42_hair')
+    const couponDownloadReply = await couponCtx.middlewares[0]({
+      ...couponSession,
+      quote: { content: couponOcrReply },
+    }, async () => 'NEXT')
+    assert.match(couponDownloadReply, /已使用下载免消费券。/)
+    assert.match(couponDownloadReply, /已发送：42_hair\.zipmod/)
+    assert.equal(couponTables.monetary.find((row) => row.uid === 10001).value, 1000)
+    assert.equal(couponTables.onion_inventory.find((row) => row.uid === 10001 && row.itemId === 'download_coupon').count, 0)
+
+    const { ctx: couponFailCtx, tables: couponFailTables } = createEconomyContext({ 10001: 1000 })
+    couponFailTables.onion_inventory.push({ uid: 10001, currency: 'default', itemId: 'download_coupon', count: 1, updatedAt: new Date() })
+    plugin.apply(couponFailCtx, baseConfig({
+      cloudBaseUrl: 'https://example.invalid/api',
+      memberKey: 'member-test-key',
+      allowGroupFileSend: true,
+      enableMonetary: true,
+      downloadCost: 5,
+    }))
+    const couponFailSession = createSession({
+      content: '下载1',
+      send: async () => {
+        throw new Error('group file storage full')
+      },
+    })
+    const couponFailOp = couponFailCtx.commands.get('op [input:text]').actionHandler
+    const couponFailOcrReply = await couponFailOp({ session: couponFailSession }, 'ocr Missing zipmod: 42_hair')
+    const couponFailDownloadReply = await couponFailCtx.middlewares[0]({
+      ...couponFailSession,
+      quote: { content: couponFailOcrReply },
+    }, async () => 'NEXT')
+    assert.equal(couponFailDownloadReply, '文件发送失败：群文件已满，请清理群文件。')
+    assert.equal(couponFailTables.onion_inventory.find((row) => row.uid === 10001 && row.itemId === 'download_coupon').count, 1)
 
     const multiBuffer = Buffer.from('fake multi candidate zipmod')
     const multiSha256 = crypto.createHash('sha256').update(multiBuffer).digest('hex')

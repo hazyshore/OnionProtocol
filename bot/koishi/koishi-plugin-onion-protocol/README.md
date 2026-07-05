@@ -13,6 +13,11 @@ OnionProtocol commands for Koishi.
 - `op bank [in/out amount]`
 - `op pay <user> <amount>`
 - `op lottery`
+- `op lottery prob`
+- `op shop`
+- `op bag`
+- `op use <item>`
+- `op rank [type]`
 - `op send <id>`
 - `op filetest`
 - `op.ping`
@@ -24,6 +29,11 @@ OnionProtocol commands for Koishi.
 - `op.bank`
 - `op.pay`
 - `op.lottery`
+- `op.lottery.prob`
+- `op.shop`
+- `op.bag`
+- `op.use <item>`
+- `op.rank`
 - `op.send <id>`
 - `op.filetest`
 
@@ -69,9 +79,19 @@ file delivery.
 - `queryCost`: cost for `op guid`, `op shader`, and successful OCR queries.
 - `downloadCost`: cost for each downloaded Mod file.
 - `enableEconomy`: enables bank, transfer, and lottery commands.
+- `economyTimezoneOffsetMinutes`: daily reset timezone offset. The default is
+  `480` for UTC+8.
+- `economyDailyResetHour`: daily reset hour in that timezone. The default is
+  `0`, meaning midnight.
 - `bankDailyInterestBps`: daily bank interest in basis points.
 - `lotteryCost`: cost for one lottery draw.
 - `lotteryDailyLimit`: max lottery draws per user per day.
+- `lotteryPrizes[].probability`: probability percentage. Values are normalized when
+  the total is not exactly 100.
+- `shopEnabled`: enables shop, bag, item use, and rankings.
+- `shopItems`: configurable shop items. Effects are fixed by item ID.
+- `lotteryLuckyWinMultiplier`: lucky charm win-prize weight multiplier.
+- `rankLimit`: max rows shown in rankings.
 
 ## Economy Commands
 
@@ -87,8 +107,23 @@ are stored in this plugin's own database table.
   income repays loan debt first.
 - `op loan` / `op loan 50`: view or borrow currency.
 - `op repay 20`: repay loan debt.
-- `op lottery`: spend currency for one fixed-prize lottery draw.
-- `op lottery 10`: ten-draw lottery with 70% fixed miss rate and pity support.
+- `op lottery`: spend onion coins for one fixed-prize lottery draw.
+- `op lottery 10`: ten-draw lottery with 60% fixed miss rate and pity support.
+- `op lottery prob` / `op 抽奖概率`: show prize probability, pity probability,
+  and reward table from the current config.
+- `op shop` / `op 商店`: show shop items.
+- `op shop buy lucky_charm` / `op 购买 lucky_charm`: buy an item.
+- `op bag` / `op 背包`: show inventory.
+- `op use lucky_charm` / `op 使用 lucky_charm`: use an item.
+- `op rank coin` / `op 排行榜 coin`: show rankings. Types: `coin`, `bank`,
+  `sign`, `lottery`, `rare`, `spend`.
+
+Default shop item IDs:
+
+- `lottery_ticket`: free one draw.
+- `ten_lottery_ticket`: free ten draws.
+- `lucky_charm`: boosts win-prize weights for the next lottery command.
+- `download_coupon`: automatically waives one Mod download cost.
 
 ## Mguawu Website Check-In
 

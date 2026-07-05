@@ -5,16 +5,23 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.4.4'
+const PLUGIN_VERSION = '0.5.0'
 
 const DEFAULT_LOTTERY_PRIZES = [
-  { name: '未中奖', weight: 700, reward: 0 },
-  { name: '安慰奖', weight: 120, reward: 5 },
-  { name: '小奖', weight: 90, reward: 10 },
-  { name: '中奖', weight: 55, reward: 25 },
-  { name: '大奖', weight: 25, reward: 80 },
-  { name: '豪华奖', weight: 8, reward: 150 },
-  { name: '欧皇奖', weight: 2, reward: 10000 },
+  { name: '未中奖', probability: 60, reward: 0 },
+  { name: '安慰奖', probability: 15, reward: 5 },
+  { name: '小奖', probability: 12, reward: 10 },
+  { name: '中奖', probability: 7, reward: 25 },
+  { name: '大奖', probability: 4, reward: 80 },
+  { name: '豪华奖', probability: 1.9, reward: 150 },
+  { name: '欧皇奖', probability: 0.1, reward: 10000 },
+]
+
+const DEFAULT_SHOP_ITEMS = [
+  { id: 'lottery_ticket', name: '免费抽奖券', price: 80, description: '使用后免费单抽一次。', enabled: true },
+  { id: 'ten_lottery_ticket', name: '十连券', price: 700, description: '使用后免费十连抽一次。', enabled: true },
+  { id: 'lucky_charm', name: '幸运护符', price: 120, description: '使用后让下一次抽奖有奖励概率提升。', enabled: true },
+  { id: 'download_coupon', name: '下载免消费券', price: 150, description: '下载 Mod 时抵扣一次下载消费。', enabled: true },
 ]
 
 const Config = Schema.intersect([
@@ -44,22 +51,28 @@ const Config = Schema.intersect([
   Schema.object({
     enableMonetary: Schema.boolean()
       .default(false)
-      .description('启用货币扣费。'),
+      .description('启用洋葱币扣费。'),
     queryCost: Schema.number()
       .default(0)
-      .description('每次查询消耗货币。'),
+      .description('每次查询消耗洋葱币。'),
     downloadCost: Schema.number()
       .default(0)
-      .description('每次下载消耗货币。'),
+      .description('每次下载消耗洋葱币。'),
     monetaryCurrency: Schema.string()
       .default('default')
-      .description('货币名称。'),
-  }).description('货币设置'),
+      .description('洋葱币名称。'),
+  }).description('洋葱币设置'),
 
   Schema.object({
     enableEconomy: Schema.boolean()
       .default(true)
       .description('启用银行、转账和抽奖。'),
+    economyTimezoneOffsetMinutes: Schema.number()
+      .default(480)
+      .description('经济系统每日重置时区偏移分钟，默认 480 表示 UTC+8。'),
+    economyDailyResetHour: Schema.number()
+      .default(0)
+      .description('经济系统每日重置小时，默认 0 表示每天 0 点。'),
     bankDailyInterestBps: Schema.number()
       .default(10)
       .description('银行每日利率，单位为万分之一。'),
@@ -74,7 +87,7 @@ const Config = Schema.intersect([
       .description('启用抽奖。'),
     lotteryCost: Schema.number()
       .default(10)
-      .description('每次抽奖消耗货币。'),
+      .description('每次抽奖消耗洋葱币。'),
     lotteryDailyLimit: Schema.number()
       .default(60)
       .description('每人每日抽奖次数。'),
@@ -84,22 +97,25 @@ const Config = Schema.intersect([
     lotteryPityMisses: Schema.number()
       .default(9)
       .description('连续未中奖多少次后触发保底。'),
+    lotteryLuckyWinMultiplier: Schema.number()
+      .default(1.5)
+      .description('幸运护符生效时，有奖励奖项的权重倍率。'),
     lotteryPrizes: Schema.array(Schema.object({
       name: Schema.string().required().description('奖项名称。'),
-      weight: Schema.number().required().description('抽中权重。'),
-      reward: Schema.number().default(0).description('奖励货币。'),
+      probability: Schema.number().required().description('百分比概率。所有奖项会按填写数值自动归一化。'),
+      reward: Schema.number().default(0).description('奖励洋葱币。'),
     }))
       .default(DEFAULT_LOTTERY_PRIZES)
-      .description('固定抽奖奖池。'),
+      .description('固定抽奖奖池。概率可填百分比数值，例如 60 表示约 60%。'),
     signEnabled: Schema.boolean()
       .default(true)
       .description('启用每日签到。'),
     signMinReward: Schema.number()
       .default(100)
-      .description('签到最小奖励货币。'),
+      .description('签到最小奖励洋葱币。'),
     signMaxReward: Schema.number()
       .default(150)
-      .description('签到最大奖励货币。'),
+      .description('签到最大奖励洋葱币。'),
     loanEnabled: Schema.boolean()
       .default(true)
       .description('启用借钱。'),
@@ -115,6 +131,21 @@ const Config = Schema.intersect([
     loanMaxSettleDays: Schema.number()
       .default(30)
       .description('单次最多补结欠款利息天数。'),
+    shopEnabled: Schema.boolean()
+      .default(true)
+      .description('启用商店、背包和排行榜。'),
+    shopItems: Schema.array(Schema.object({
+      id: Schema.string().required().description('商品 ID。'),
+      name: Schema.string().required().description('商品名称。'),
+      price: Schema.number().required().description('商品价格。'),
+      description: Schema.string().default('').description('商品用途。'),
+      enabled: Schema.boolean().default(true).description('是否启用。'),
+    }))
+      .default(DEFAULT_SHOP_ITEMS)
+      .description('商店商品配置。商品效果由固定 ID 决定。'),
+    rankLimit: Schema.number()
+      .default(10)
+      .description('排行榜显示人数。'),
   }).description('经济系统设置'),
 
   Schema.object({
@@ -195,5 +226,6 @@ const Config = Schema.intersect([
 module.exports = {
   Config,
   DEFAULT_LOTTERY_PRIZES,
+  DEFAULT_SHOP_ITEMS,
   PLUGIN_VERSION,
 }
