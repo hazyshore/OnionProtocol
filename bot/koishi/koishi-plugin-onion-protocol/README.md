@@ -18,6 +18,7 @@ OnionProtocol commands for Koishi.
 - `op bag`
 - `op use <item>`
 - `op rank [type]`
+- `op name <name>`
 - `op send <id>`
 - `op filetest`
 - `op.ping`
@@ -34,6 +35,7 @@ OnionProtocol commands for Koishi.
 - `op.bag`
 - `op.use <item>`
 - `op.rank`
+- `op.name`
 - `op.send <id>`
 - `op.filetest`
 
@@ -117,6 +119,13 @@ are stored in this plugin's own database table.
 - `op use lucky_charm` / `op 使用 lucky_charm`: use an item.
 - `op rank coin` / `op 排行榜 coin`: show rankings. Types: `coin`, `bank`,
   `sign`, `lottery`, `rare`, `spend`.
+  Ranking names use the manually set display name, then `deerpipe.username`
+  matched by the official QQ adapter user ID. For old records, the plugin also
+  tries Koishi `binding` to map internal UID back to the adapter user ID. Then
+  it falls back to Koishi `user.name` and finally the numeric user ID.
+- `op name 群友昵称` / `op 昵称 群友昵称`: set your ranking display name.
+  This manual name is kept before automatically cached names. Use
+  `op name clear` to clear it.
 
 Default shop item IDs:
 

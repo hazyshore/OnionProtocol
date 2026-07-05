@@ -188,6 +188,12 @@ exports.apply = function apply(ctx, config) {
     .alias('排行榜')
     .action(async (argv, type) => economy.routeEconomyCommand(ctx, config, argv, 'rank', type))
 
+  ctx.command('op.name [name:text]', '设置 OnionProtocol 排行榜昵称', {
+    authority: config.publicAuthority,
+  })
+    .alias('昵称')
+    .action(async (argv, name) => economy.routeEconomyCommand(ctx, config, argv, 'name', name))
+
   ctx.command('op.mguawu [input:text]', '麻瓜屋账号绑定与网站签到', {
     authority: config.publicAuthority,
   })

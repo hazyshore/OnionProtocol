@@ -189,6 +189,8 @@ function createEconomyContext(initialWallet = {}) {
     onion_inventory: [],
     onion_economy_profile: [],
     onion_mguawu_binding: [],
+    binding: [],
+    deerpipe: [],
     user: [],
   }
   for (const [uid, value] of Object.entries(initialWallet)) {
@@ -211,6 +213,8 @@ function createEconomyContext(initialWallet = {}) {
     if (table === 'onion_inventory') return { uid: row.uid, currency: row.currency, itemId: row.itemId }
     if (table === 'onion_economy_profile') return { uid: row.uid, currency: row.currency }
     if (table === 'onion_mguawu_binding') return { uid: row.uid }
+    if (table === 'binding') return { aid: row.aid, pid: row.pid }
+    if (table === 'deerpipe') return { userid: row.userid }
     if (table === 'user') return { id: row.id }
     return { id: row.id }
   }
@@ -299,6 +303,7 @@ async function main() {
     assert(ctx.commands.has('op.bag'), 'op.bag command should be registered')
     assert(ctx.commands.has('op.use <item:text>'), 'op.use command should be registered')
     assert(ctx.commands.has('op.rank [type:text]'), 'op.rank command should be registered')
+    assert(ctx.commands.has('op.name [name:text]'), 'op.name command should be registered')
     assert(ctx.commands.has('op.mguawu [input:text]'), 'op.mguawu command should be registered')
     assert(ctx.commands.has('op.mguawu.bind <code:text>'), 'op.mguawu.bind command should be registered')
     assert(ctx.commands.has('op.mguawu.sign'), 'op.mguawu.sign command should be registered')
@@ -318,6 +323,7 @@ async function main() {
     assert.match(helpReply, /op 抽奖概率  查看当前奖项概率和保底概率/)
     assert.match(helpReply, /op shop  查看积分商店/)
     assert.match(helpReply, /op rank \[类型\]  查看排行榜/)
+    assert.match(helpReply, /op name 昵称  设置排行榜显示名/)
     assert.match(helpReply, /op mguawu  查看麻瓜屋绑定状态/)
     assert.match(await op(argv, 'guid com.example.mod'), /云端查询暂未接入/)
     assert.match(await op(argv, 'shader xukmi\/EyeWPlusTess'), /Shader 云端查询暂未接入/)
@@ -454,15 +460,27 @@ async function main() {
     assert.equal(await shopOp(argv, 'shop buy download_coupon'), '购买成功：下载免消费券 x1，消费 150 洋葱币')
     assert.match(await shopOp(argv, 'bag'), /download_coupon \| 下载免消费券 \| 1/)
     assert.equal(await shopOp({ session: createSession({ user: { id: 10003, authority: 0 } }) }, 'shop buy ten_lottery_ticket'), '洋葱币不足，无法购买。本次需要 700 洋葱币。')
+    shopTables.user.find((row) => row.id === 10002).name = '群友二号'
     shopTables.onion_bank.push({ uid: 10002, currency: 'default', balance: 2000, interestRemainder: 0, settledDay: economyDay(baseConfig()), updatedAt: new Date() })
     shopTables.onion_bank.push({ uid: 10001, currency: 'default', balance: 500, interestRemainder: 0, settledDay: economyDay(baseConfig()), updatedAt: new Date() })
     shopTables.onion_economy_profile.push({ uid: 10002, currency: 'default', signCount: 8, lotteryCount: 20, rareCount: 2, totalSpent: 2000, shopSpent: 0, lotteryReward: 0, updatedAt: new Date() })
-    assert.match(await shopOp(argv, 'rank coin'), /1\. 用户 10002 - 5000/)
-    assert.match(await shopOp(argv, 'rank bank'), /1\. 用户 10002 - 2000/)
-    assert.match(await shopOp(argv, 'rank sign'), /1\. 用户 10002 - 8/)
-    assert.match(await shopOp(argv, 'rank lottery'), /1\. 用户 10002 - 20/)
-    assert.match(await shopOp(argv, 'rank rare'), /1\. 用户 10002 - 2/)
-    assert.match(await shopOp(argv, 'rank spend'), /1\. 用户 10002 - 2000/)
+    shopTables.binding.push({ aid: 10002, pid: 'qq-openid-10002' })
+    shopTables.deerpipe.push({ userid: 'qq-openid-10002', username: '鹿管昵称' })
+    assert.match(await shopOp(argv, 'rank coin'), /1\. 鹿管昵称 - 5000/)
+    assert.match(await shopOp(argv, 'rank bank'), /1\. 鹿管昵称 - 2000/)
+    assert.match(await shopOp(argv, 'rank sign'), /1\. 鹿管昵称 - 8/)
+    assert.match(await shopOp(argv, 'rank lottery'), /1\. 鹿管昵称 - 20/)
+    assert.match(await shopOp(argv, 'rank rare'), /1\. 鹿管昵称 - 2/)
+    assert.match(await shopOp(argv, 'rank spend'), /1\. 鹿管昵称 - 2000/)
+    assert.equal(await shopOp(argv, 'name'), '当前昵称未设置。用法：op name 昵称')
+    assert.equal(await shopOp(argv, 'name 群友一号'), '昵称已设置：群友一号')
+    assert.equal(shopTables.onion_economy_profile.find((row) => row.uid === 10001).displayName, '群友一号')
+    assert.equal(shopTables.onion_economy_profile.find((row) => row.uid === 10001).displayNameManual, true)
+    shopTables.onion_bank.find((row) => row.uid === 10001).balance = 7000
+    assert.match(await shopOp({ session: createSession({ username: '自动昵称', userId: 'qq-openid-10001' }) }, 'rank bank'), /1\. 群友一号 - 7000/)
+    assert.match(await shopOp(argv, 'rank bank'), /1\. 群友一号 - 7000/)
+    assert.equal(await shopOp(argv, 'name clear'), '昵称已清除。')
+    assert.equal(shopTables.onion_economy_profile.find((row) => row.uid === 10001).displayNameManual, false)
 
     const { ctx: mguawuDisabledCtx } = createEconomyContext({ 10001: 0 })
     plugin.apply(mguawuDisabledCtx, baseConfig())
@@ -747,7 +765,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.0/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.4/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)

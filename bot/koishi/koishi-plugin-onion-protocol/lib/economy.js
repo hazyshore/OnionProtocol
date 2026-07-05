@@ -62,6 +62,9 @@ function registerEconomyTables(ctx) {
   ctx.model.extend('onion_economy_profile', {
     uid: 'unsigned',
     currency: 'string',
+    displayName: 'string',
+    displayNameManual: 'boolean',
+    platformUserId: 'string',
     signCount: 'unsigned',
     lotteryCount: 'unsigned',
     rareCount: 'unsigned',
@@ -88,6 +91,7 @@ function registerEconomyTables(ctx) {
 }
 
 async function routeEconomyCommand(ctx, config, argv, name, arg) {
+  await touchProfileIdentity(ctx, config, argv && argv.session)
   if (name === 'coin') return handleBalance(ctx, config, argv.session)
   if (name === 'bank') return handleBank(ctx, config, argv.session, arg)
   if (name === 'pay' || name === '转账') return handleTransfer(ctx, config, argv.session, arg)
@@ -100,6 +104,7 @@ async function routeEconomyCommand(ctx, config, argv, name, arg) {
   if (name === 'bag' || name === '背包') return handleBag(ctx, config, argv.session)
   if (name === 'use' || name === '使用') return handleUseItem(ctx, config, argv.session, arg)
   if (name === 'rank' || name === '排行榜') return handleRank(ctx, config, argv.session, arg)
+  if (name === 'name' || name === '昵称') return handleDisplayName(ctx, config, argv.session, arg)
   if (name === '购买') return handleShop(ctx, config, argv.session, `buy ${arg || ''}`)
   return ''
 }
@@ -620,10 +625,55 @@ async function handleRank(ctx, config, session, arg) {
     .slice(0, limit)
   const title = rankTitle(type)
   if (!sorted.length) return `${title}：\n暂无数据。`
+  const namedRows = await attachRankDisplayNames(ctx, config, sorted)
   return [
     `${title}：`,
-    ...sorted.map((row, index) => `${index + 1}. 用户 ${row.uid} - ${Number(row.value || 0)}`),
+    ...namedRows.map((row, index) => `${index + 1}. ${row.displayName} - ${Number(row.value || 0)}`),
   ].join('\n')
+}
+
+async function handleDisplayName(ctx, config, session, arg) {
+  const ready = requireEconomy(ctx, config)
+  if (ready) return ready
+  const uid = getSessionUid(session)
+  if (uid == null) return '无法识别你的 Koishi 用户 ID。'
+  const currency = getCurrency(config)
+  const text = normalizeDisplayName(arg)
+  const profile = await getProfile(ctx, config, uid)
+  if (!text) {
+    return profile.displayName
+      ? `当前昵称：${profile.displayName}`
+      : '当前昵称未设置。用法：op name 昵称'
+  }
+  if (/^(clear|reset|delete|清除|重置|删除)$/i.test(text)) {
+    await ctx.database.set('onion_economy_profile', { uid, currency }, {
+      displayName: '',
+      displayNameManual: false,
+      platformUserId: profile.platformUserId,
+      signCount: profile.signCount,
+      lotteryCount: profile.lotteryCount,
+      rareCount: profile.rareCount,
+      totalSpent: profile.totalSpent,
+      shopSpent: profile.shopSpent,
+      lotteryReward: profile.lotteryReward,
+      updatedAt: new Date(),
+    })
+    return '昵称已清除。'
+  }
+  if (text.length > 24) return '昵称太长了，最多 24 个字符。'
+  await ctx.database.set('onion_economy_profile', { uid, currency }, {
+    displayName: text,
+    displayNameManual: true,
+    platformUserId: profile.platformUserId || normalizeArg(session && session.userId),
+    signCount: profile.signCount,
+    lotteryCount: profile.lotteryCount,
+    rareCount: profile.rareCount,
+    totalSpent: profile.totalSpent,
+    shopSpent: profile.shopSpent,
+    lotteryReward: profile.lotteryReward,
+    updatedAt: new Date(),
+  })
+  return `昵称已设置：${text}`
 }
 
 async function handleLoan(ctx, config, session, arg) {
@@ -863,6 +913,9 @@ function normalizeProfile(record, uid, currency) {
   return {
     uid,
     currency,
+    displayName: normalizeArg(record.displayName),
+    displayNameManual: Boolean(record.displayNameManual),
+    platformUserId: normalizeArg(record.platformUserId),
     signCount: Math.max(0, Number(record.signCount || 0)),
     lotteryCount: Math.max(0, Number(record.lotteryCount || 0)),
     rareCount: Math.max(0, Number(record.rareCount || 0)),
@@ -886,6 +939,9 @@ async function updateProfile(ctx, config, uid, delta) {
     updatedAt: new Date(),
   }
   await ctx.database.set('onion_economy_profile', { uid, currency: profile.currency }, {
+    displayName: next.displayName,
+    displayNameManual: next.displayNameManual,
+    platformUserId: next.platformUserId,
     signCount: next.signCount,
     lotteryCount: next.lotteryCount,
     rareCount: next.rareCount,
@@ -895,6 +951,33 @@ async function updateProfile(ctx, config, uid, delta) {
     updatedAt: next.updatedAt,
   })
   return next
+}
+
+async function touchProfileIdentity(ctx, config, session) {
+  if (!ctx || !ctx.database || typeof ctx.database.get !== 'function' || typeof ctx.database.set !== 'function') return
+  const uid = getSessionUid(session)
+  if (uid == null) return
+  const displayName = extractSessionDisplayName(session)
+  const platformUserId = normalizeArg(session && session.userId)
+  if (!displayName && !platformUserId) return
+  try {
+    const profile = await getProfile(ctx, config, uid)
+    const nextName = profile.displayNameManual ? profile.displayName : displayName || profile.displayName
+    const nextPlatformUserId = platformUserId || profile.platformUserId
+    if (nextName === profile.displayName && nextPlatformUserId === profile.platformUserId) return
+    await ctx.database.set('onion_economy_profile', { uid, currency: profile.currency }, {
+      displayName: nextName,
+      displayNameManual: profile.displayNameManual,
+      platformUserId: nextPlatformUserId,
+      signCount: profile.signCount,
+      lotteryCount: profile.lotteryCount,
+      rareCount: profile.rareCount,
+      totalSpent: profile.totalSpent,
+      shopSpent: profile.shopSpent,
+      lotteryReward: profile.lotteryReward,
+      updatedAt: new Date(),
+    })
+  } catch (_) {}
 }
 
 async function getLoanRecord(ctx, config, uid) {
@@ -1070,6 +1153,91 @@ async function getRankRows(ctx, currency, type) {
   const field = fieldMap[type]
   const rows = await ctx.database.get('onion_economy_profile', { currency })
   return rows.map((row) => ({ uid: row.uid, value: row[field] }))
+}
+
+async function attachRankDisplayNames(ctx, config, rows) {
+  const currency = getCurrency(config)
+  const result = []
+  for (const row of rows) {
+    const uid = Number(row.uid || 0)
+    const displayName = await resolveRankDisplayName(ctx, uid, currency)
+    result.push({
+      ...row,
+      displayName,
+    })
+  }
+  return result
+}
+
+async function resolveRankDisplayName(ctx, uid, currency) {
+  if (!uid) return '未知用户'
+  let platformUserId = ''
+  let cachedProfileName = ''
+  try {
+    const [profile] = await ctx.database.get('onion_economy_profile', { uid, currency }, ['displayName', 'displayNameManual', 'platformUserId'])
+    const profileName = normalizeDisplayName(profile && profile.displayName)
+    if (profileName && profile && profile.displayNameManual) return profileName
+    cachedProfileName = profileName
+    platformUserId = normalizeArg(profile && profile.platformUserId)
+  } catch (_) {}
+  if (!platformUserId) platformUserId = await resolvePlatformUserId(ctx, uid)
+  const deerpipeName = await resolveDeerpipeDisplayName(ctx, platformUserId)
+  if (deerpipeName) return deerpipeName
+  if (cachedProfileName) return cachedProfileName
+  try {
+    const [user] = await ctx.database.get('user', { id: uid }, ['id', 'name'])
+    const userName = normalizeDisplayName(user && user.name)
+    if (userName) return userName
+  } catch (_) {}
+  return `用户 ${uid}`
+}
+
+async function resolvePlatformUserId(ctx, uid) {
+  if (!uid || !ctx || !ctx.database || typeof ctx.database.get !== 'function') return ''
+  const attempts = [
+    { aid: uid },
+    { userId: uid },
+    { uid },
+  ]
+  for (const query of attempts) {
+    try {
+      const [row] = await ctx.database.get('binding', query, ['pid', 'userId', 'userid'])
+      const value = normalizeArg(row && (row.pid || row.userId || row.userid))
+      if (value) return value
+    } catch (_) {}
+  }
+  return ''
+}
+
+async function resolveDeerpipeDisplayName(ctx, platformUserId) {
+  const userid = normalizeArg(platformUserId)
+  if (!userid || !ctx || !ctx.database || typeof ctx.database.get !== 'function') return ''
+  try {
+    const [row] = await ctx.database.get('deerpipe', { userid }, ['username'])
+    return normalizeDisplayName(row && row.username)
+  } catch (_) {
+    return ''
+  }
+}
+
+function extractSessionDisplayName(session) {
+  return normalizeDisplayName(
+    session && (
+      session.user && (session.user.name || session.user.nick || session.user.username)
+      || session.author && (session.author.nick || session.author.name || session.author.username)
+      || session.username
+      || session.nickname
+      || session.name
+      || session.member && (session.member.nick || session.member.name)
+    ),
+  )
+}
+
+function normalizeDisplayName(value) {
+  const text = normalizeArg(value).replace(/[\x00-\x1f\x7f]/g, '').replace(/\s+/g, ' ')
+  if (!text) return ''
+  if (/^用户\s*\d+$/.test(text)) return ''
+  return text
 }
 
 function normalizeRankType(value) {

@@ -5,7 +5,7 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.5.0'
+const PLUGIN_VERSION = '0.5.4'
 
 const DEFAULT_LOTTERY_PRIZES = [
   { name: '未中奖', probability: 60, reward: 0 },

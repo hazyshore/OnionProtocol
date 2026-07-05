@@ -27,6 +27,7 @@ function formatHelpText() {
     'op bag  查看背包道具',
     'op use <道具ID>  使用背包道具',
     'op rank [类型]  查看排行榜',
+    'op name 昵称  设置排行榜显示名',
     'op mguawu  查看麻瓜屋绑定状态',
     'op mguawu bind <绑定码>  绑定麻瓜屋账号',
     'op mguawu sign  执行麻瓜屋网站签到',
