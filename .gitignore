@@ -113,6 +113,8 @@ bot/ocr-service/test.png
 bot/ocr-service/uvicorn_fix/
 bot/openclaw/
 .codex-tmp/selftest-report/
-installer/OnionProtocol_Setup 2.1.3-alpha.exe
+installer/
 website/downloads/
+GitHub_README_闭源发布仓库.md
+论坛正文_功能介绍.md
 
