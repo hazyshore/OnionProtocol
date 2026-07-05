@@ -245,7 +245,7 @@ class ResourceBrowserTagDetailMixin:
                 color: rgba({text_red}, {text_green}, {text_blue}, {text_alpha});
                 font-weight: 800;
                 padding-left: 0px;
-                padding-top: 2px;
+                padding-top: 1px;
                 padding-right: 0px;
                 padding-bottom: 0px;
             }}
@@ -257,7 +257,7 @@ class ResourceBrowserTagDetailMixin:
                 background-color: transparent;
                 border: none;
                 padding-left: 0px;
-                padding-top: 3px;
+                padding-top: 5px;
                 padding-right: 0px;
                 padding-bottom: 0px;
                 margin: 0px;
