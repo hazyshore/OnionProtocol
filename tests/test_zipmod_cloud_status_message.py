@@ -150,6 +150,62 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         self.assertEqual(captured["shaders"], [])
         self.assertTrue(captured["started"])
 
+    def test_cloud_status_check_scene_rows_send_only_guid_requirements(self):
+        harness = _Harness()
+        selected_rows = [
+            {
+                "guid": "scene-missing",
+                "shader_name": "",
+                "card_type": "scene",
+                "source": "scene_modid",
+                "target_folder": "ForStudioScenesLoading",
+                "local_status": "仓库未找到",
+                "cloud_status": "未检查",
+            },
+            {
+                "guid": "",
+                "shader_name": "ScenePluginEffect",
+                "card_type": "scene",
+                "local_status": "Shader缺失",
+                "cloud_status": "未检查",
+            },
+        ]
+        captured = {}
+
+        class _Signal:
+            def connect(self, *_args, **_kwargs):
+                return None
+
+        class _Worker:
+            def __init__(self, requirements, shaders, _config):
+                captured["requirements"] = list(requirements)
+                captured["shaders"] = list(shaders)
+                self.progress = _Signal()
+                self.finishedResult = _Signal()
+                self.finished = _Signal()
+
+            def start(self):
+                captured["started"] = True
+
+            def deleteLater(self):
+                return None
+
+        config = SimpleNamespace(is_ready=True, max_guids_per_request=80)
+
+        with (
+            patch.object(koi_zipmod_page, "_zipmod_repository_busy", return_value=False),
+            patch.object(koi_zipmod_page, "_mod_usage_rows_for_current_scope", return_value=(selected_rows, True)),
+            patch.object(koi_zipmod_page, "normalize_cloud_config", return_value=config),
+            patch.object(koi_zipmod_page, "_set_cloud_download_progress", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page, "_set_zipmod_repository_busy", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page, "_CloudStatusCheckWorker", _Worker),
+        ):
+            koi_zipmod_page.check_mod_usage_cloud_status(harness)
+
+        self.assertEqual(captured["requirements"], [{"guid": "scene-missing", "category": "", "slot": "", "property_name": ""}])
+        self.assertEqual(captured["shaders"], [])
+        self.assertTrue(captured["started"])
+
     def test_finish_cloud_status_keeps_multi_candidate_details(self):
         harness = _Harness()
         harness.koi_zipmod_mod_usage_rows = [

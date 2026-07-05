@@ -164,6 +164,7 @@ class DependencyCheckResult:
     game: str
     game_mods_path: str
     repository_path: str = ""
+    card_type: str = ""
     required: List[ModRequirement] = field(default_factory=list)
     installed: List[ModRequirement] = field(default_factory=list)
     missing: List[ModRequirement] = field(default_factory=list)

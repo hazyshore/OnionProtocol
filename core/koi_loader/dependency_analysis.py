@@ -146,6 +146,7 @@ def analyze_card_mod_dependencies(
         game=game,
         game_mods_path=raw_game_mods_path,
         repository_path=str(repo) if repo else "",
+        card_type="character",
         required=required,
         installed=installed,
         missing=missing,

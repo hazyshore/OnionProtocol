@@ -6,7 +6,13 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .dependency_reader import extract_requirements_from_bytes, filter_zipmod_requirements
+from .dependency_reader import (
+    KNOWN_PLUGIN_GUIDS,
+    _extract_uar_plugins_from_mapping,
+    extract_requirements_from_bytes,
+    extract_zipmod_requirements_from_bytes,
+    filter_zipmod_requirements,
+)
 from .models import DependencyCheckResult, DependencyResolution, ModRequirement, ZipmodInfo
 from .png_reader import read_png_payload
 from .zipmod_cache import load_global_zipmod_scan, lookup_zipmod_hit, lookup_zipmod_info, scan_zipmods_result_cached
@@ -395,7 +401,13 @@ def _character_name_from_blocks(index_bytes: bytes, block_payload: bytes) -> tup
                 firstname = _pick(param, "firstname", "firstName", "givenName")
                 nickname = _pick(param, "nickname", "nickName")
         if name == "KKEx":
-            dep_guids.extend(_unique_requirement_guids(extract_requirements_from_bytes(raw, source="scene_embedded_kkex")))
+            kkex = _try_unpack_msgpack(raw)
+            if isinstance(kkex, dict):
+                dep_guids.extend(
+                    _unique_requirement_guids(
+                        filter_zipmod_requirements(_extract_uar_plugins_from_mapping(kkex, "scene_embedded_kkex").values())
+                    )
+                )
     return lastname, firstname, nickname, block_names, _unique_requirement_guids([ModRequirement(guid=guid) for guid in dep_guids])
 
 
@@ -1371,6 +1383,74 @@ def _dedupe_requirements(requirements: List[ModRequirement]) -> List[ModRequirem
     return [by_guid[g] for g in sorted(by_guid)]
 
 
+def _is_scene_plugin_guid(guid: str) -> bool:
+    value = str(guid or "").strip().lower()
+    if not value:
+        return True
+    if value[0] in {"!", "-", "#", "%", "&"}:
+        return True
+    if value in KNOWN_PLUGIN_GUIDS:
+        return True
+    parts = {part for part in value.replace("-", ".").replace("_", ".").split(".") if part}
+    if "bepinex" in parts:
+        return True
+    plugin_markers = {
+        "abmdata",
+        "abmplugin",
+        "blendshapecreator",
+        "clothingblendshape",
+    }
+    return bool(parts & plugin_markers)
+
+
+def extract_scene_zipmod_requirements(scene_path: str | Path) -> List[ModRequirement]:
+    """Extract only zipmod-like GUID requirements from a KK/KKS scene card.
+
+    Scene cards can contain Studio object data, embedded characters, plugin
+    records, and effect settings.  The Mod repository queue only补齐 zipmod
+    GUIDs, so this intentionally avoids shader/plugin output.
+    """
+    scene = Path(scene_path)
+    try:
+        payload = read_png_payload(scene)
+    except Exception:
+        return []
+    if not payload.is_png:
+        return []
+    blob = payload.extra_bytes or b""
+    header = parse_scene_header(blob)
+    if header.parse_error:
+        return []
+
+    try:
+        embedded_pairs = find_embedded_scene_characters(blob)
+    except Exception:
+        embedded_pairs = []
+
+    scene_blob = bytearray(blob)
+    for item, _raw in embedded_pairs:
+        try:
+            start = max(0, int(getattr(item, "offset", 0) or 0))
+            end = min(len(scene_blob), int(getattr(item, "end_offset", 0) or 0))
+        except Exception:
+            start = end = 0
+        if start < end:
+            scene_blob[start:end] = b"\x00" * (end - start)
+
+    by_guid: Dict[str, ModRequirement] = {}
+    for req in extract_zipmod_requirements_from_bytes(bytes(scene_blob), source="scene_modid"):
+        guid = str(req.guid or "").strip().lower()
+        if guid and not _is_scene_plugin_guid(guid):
+            by_guid.setdefault(guid, req)
+
+    for item, _raw in embedded_pairs:
+        for raw_guid in list(getattr(item, "required_mod_guids", []) or []):
+            guid = str(raw_guid or "").strip().lower()
+            if guid and not _is_scene_plugin_guid(guid):
+                by_guid.setdefault(guid, ModRequirement(guid=guid, source="scene_embedded_kkex"))
+    return [by_guid[g] for g in sorted(by_guid)]
+
+
 def _scan_scene_index(root: str | Path | None, source_key: str | None):
     if not root or not str(root).strip():
         return None
@@ -1400,7 +1480,7 @@ def analyze_scene_mod_dependencies(
     if payload.is_png and header.parse_error:
         required = []
     else:
-        required = _dedupe_requirements(filter_zipmod_requirements(extract_requirements_from_bytes(blob, source="scene_extra")))
+        required = _dedupe_requirements(extract_scene_zipmod_requirements(scene))
     game_key = f"{(game or 'kk').lower()}_mods"
     game_scan = _scan_scene_index(game_mods_path, game_key)
     repo = Path(repository_path) if repository_path else None
@@ -1467,6 +1547,7 @@ def analyze_scene_mod_dependencies(
         game=game,
         game_mods_path=str(game_mods_path),
         repository_path=str(repo) if repo else "",
+        card_type="scene",
         required=required,
         installed=installed,
         missing=missing,

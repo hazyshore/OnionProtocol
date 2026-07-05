@@ -142,6 +142,7 @@ from .scene_data import (
     analyze_scene_mod_dependencies,
     export_scene_info_json,
     extract_scene_characters,
+    extract_scene_zipmod_requirements,
     inspect_scene_card,
     scene_dependency_report_to_text,
     scene_info_json,

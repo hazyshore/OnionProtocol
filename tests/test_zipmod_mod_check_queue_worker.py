@@ -126,6 +126,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
                 report = worker._build_report(
                     path=str(tmp / "card.png"),
                     game="kk",
+                    card_type="character",
                     mods="",
                     repo=str(tmp),
                     required=[req],
@@ -165,6 +166,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
                 report = worker._build_report(
                     path=str(tmp / "card.png"),
                     game="kk",
+                    card_type="character",
                     mods="",
                     repo=str(tmp),
                     required=[],
@@ -313,6 +315,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             job = {
                 "path": str(card),
                 "game": "",
+                "file_type": "character",
                 "fallback_game": "kk",
                 "kk_mods": r"D:\KK\mods",
                 "kks_mods": r"D:\KKS\mods",
@@ -330,6 +333,30 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
             self.assertEqual(parsed["game"], "kk")
             self.assertEqual(parsed["mods"], r"D:\KK\mods")
+
+    def test_parse_scene_job_uses_scene_requirement_extractor_without_shader_scan(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            scene = Path(raw_tmp) / "scene.png"
+            scene.write_bytes(b"\x89PNG\r\n\x1a\n")
+            worker = _ZipmodModCheckQueueWorker([])
+            job = {
+                "path": str(scene),
+                "game": "kk",
+                "file_type": "scene",
+                "kk_mods": r"D:\KK\mods",
+                "repo": r"D:\Repo",
+            }
+
+            with (
+                patch.object(koi_zipmod_page, "extract_scene_zipmod_requirements", return_value=[ModRequirement("yamadamod.nohairb", source="scene_modid")]) as scene_extract,
+                patch.object(koi_zipmod_page, "extract_material_shader_requirements_from_card", side_effect=AssertionError("scene queue checks should not collect shader requirements")),
+            ):
+                parsed = worker._parse_card_job(1, 1, job)
+
+            self.assertEqual(parsed["file_type"], "scene")
+            self.assertEqual([req.guid for req in parsed["required"]], ["yamadamod.nohairb"])
+            self.assertEqual(parsed["shader_requirements"], [])
+            scene_extract.assert_called_once_with(str(scene))
 
     def test_preferred_mod_target_game_uses_only_configured_kks_mods(self):
         harness = SimpleNamespace(

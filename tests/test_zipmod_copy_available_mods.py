@@ -80,6 +80,16 @@ class _MultiReport:
         return self._resolutions.get(str(guid or "").strip().lower())
 
 
+class _SceneReport(_MultiReport):
+    def __init__(self, *, card_path: Path, game: str, sources: dict[str, Path], author: str = "Scene Author"):
+        super().__init__(card_path=card_path, game=game, sources=sources, author=author)
+        self.card_type = "scene"
+        self.available = [
+            ModRequirement("scene.body", source="scene_modid"),
+            ModRequirement("scene.embedded", source="scene_embedded_kkex"),
+        ]
+
+
 class _Harness:
     def __init__(self, report):
         self.koi_paths = {}
@@ -297,6 +307,44 @@ class ZipmodCopyAvailableModsTests(unittest.TestCase):
                 koi_zipmod_page.copy_available_mods_from_mod_check_queue(harness)
 
             self.assertEqual(copied, [([source], mods / "ForCharactersLoading" / "Shader Author")])
+
+    def test_queue_copy_splits_scene_body_and_embedded_character_targets(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            card = tmp / "scene.png"
+            scene_source = tmp / "repo" / "scene.zipmod"
+            embedded_source = tmp / "repo" / "hair.zipmod"
+            mods = tmp / "Game" / "mods"
+            card.write_bytes(b"card")
+            scene_source.parent.mkdir(parents=True)
+            scene_source.write_bytes(b"scene")
+            embedded_source.write_bytes(b"hair")
+            report = _SceneReport(
+                card_path=card,
+                game="kk",
+                sources={
+                    "scene.body": scene_source,
+                    "scene.embedded": embedded_source,
+                },
+            )
+            harness = _Harness(report)
+            copied = []
+
+            def fake_copy(sources, target):
+                copied.append((list(sources), Path(target)))
+                return len(list(sources)), [], []
+
+            with (
+                patch.object(koi_zipmod_page, "mod_check_queue_paths", return_value=[str(card)]),
+                patch.object(koi_zipmod_page, "_paths_for_game", return_value=(str(mods), "")),
+                patch.object(koi_zipmod_page, "_copy_files_skip_existing", side_effect=fake_copy),
+                patch.object(koi_zipmod_page.QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+                patch.object(koi_zipmod_page.QMessageBox, "information"),
+            ):
+                koi_zipmod_page.copy_available_mods_from_mod_check_queue(harness)
+
+            self.assertIn(([scene_source], mods / "ForStudioScenesLoading" / "Scene Author"), copied)
+            self.assertIn(([embedded_source], mods / "ForCharactersLoading" / "Scene Author"), copied)
 
 
 if __name__ == "__main__":

@@ -56,6 +56,7 @@ from core.koi_loader.dependency_reader import (
     extract_plugin_records_from_card,
     extract_requirements_from_card,
 )
+from core.koi_loader.scene_data import extract_scene_zipmod_requirements
 from core.koi_loader.material_shader_resolver import MaterialShaderResolver, extract_material_shader_requirements_from_card
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast, parse_card_mod_requirements_fast_batch
 from core.koi_loader.models import DependencyCheckResult, DependencyResolution, MaterialShaderResolution, ZipmodScanResult
@@ -81,6 +82,7 @@ _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 _MOD_CHECK_CARD_DEP_CACHE_LIMIT = 2048
 _MOD_CHECK_CARD_DEP_CACHE_LOCK = threading.Lock()
 COPYABLE_LOCAL_STATUSES = {"仓库可补", "GUID命中需确认", "Shader仓库有"}
+SCENE_AUTHOR_ORGANIZE_FOLDER = "ForStudioScenesLoading"
 
 def _mod_check_queue_req_guid(req) -> str:
     return str(getattr(req, "guid", "") or "").strip()
@@ -260,6 +262,7 @@ def _remember_mod_check_queue_metadata(self, path: str | Path, metadata: dict[st
     clean = {
         "game": str((metadata or {}).get("game", "") or "").strip().lower(),
         "file_type": str((metadata or {}).get("file_type", "") or "").strip().lower(),
+        "card_type": str((metadata or {}).get("card_type", "") or "").strip().lower(),
     }
     for key in _mod_check_queue_metadata_keys(path):
         self.koi_zipmod_mod_check_queue_metadata[key] = clean
@@ -273,16 +276,37 @@ def _mod_check_queue_metadata_for_path(self, path: str | Path) -> dict[str, str]
             return {
                 "game": str(value.get("game", "") or "").strip().lower(),
                 "file_type": str(value.get("file_type", "") or "").strip().lower(),
+                "card_type": str(value.get("card_type", "") or "").strip().lower(),
             }
     return {}
 
 
-def _mod_check_queue_card_is_valid(path: str | Path) -> tuple[bool, str]:
+_MOD_CHECK_QUEUE_ALLOWED_CARD_TYPES = {"kk_character", "kk_character_sp", "kk_character_steam", "kks_character", "clothes", "scene"}
+_MOD_CHECK_QUEUE_ALLOWED_FILE_TYPES = {"character", "coordinate", "scene"}
+
+
+def _mod_check_queue_file_type_from_card_type(card_type: str) -> str:
+    value = str(card_type or "").strip().lower()
+    if value == "scene":
+        return "scene"
+    if value == "clothes":
+        return "coordinate"
+    if value in {"kk_character", "kk_character_sp", "kk_character_steam", "kks_character"}:
+        return "character"
+    return ""
+
+
+def _mod_check_queue_metadata_is_allowed(metadata: dict[str, object] | None) -> bool:
+    file_type = str((metadata or {}).get("file_type", "") or "").strip().lower()
+    return not file_type or file_type in _MOD_CHECK_QUEUE_ALLOWED_FILE_TYPES
+
+
+def _mod_check_queue_card_metadata(path: str | Path) -> tuple[bool, str, dict[str, str]]:
     p = Path(str(path or ""))
     if not p.is_file():
-        return False, "文件不存在"
+        return False, "文件不存在", {}
     if p.suffix.lower() != ".png":
-        return False, "只支持 PNG 卡片"
+        return False, "只支持 PNG 卡片", {}
     try:
         info = detect_card(
             p,
@@ -291,12 +315,21 @@ def _mod_check_queue_card_is_valid(path: str | Path) -> tuple[bool, str]:
             extract_dependencies=False,
         )
     except Exception as exc:
-        return False, f"卡片识别失败：{exc}"
+        return False, f"卡片识别失败：{exc}", {}
     if not bool(getattr(info, "is_card", False)):
-        return False, "不是 KK/KKS 卡片"
-    if str(getattr(info, "card_type", "") or "") not in {"kk_character", "kk_character_sp", "kk_character_steam", "kks_character"}:
-        return False, "不是角色卡"
-    return True, ""
+        return False, "不是 KK/KKS 卡片", {}
+    card_type = str(getattr(info, "card_type", "") or "").strip().lower()
+    if card_type not in _MOD_CHECK_QUEUE_ALLOWED_CARD_TYPES:
+        return False, "不是角色卡、服装卡或场景卡", {}
+    return True, "", {
+        "file_type": _mod_check_queue_file_type_from_card_type(card_type),
+        "card_type": card_type,
+    }
+
+
+def _mod_check_queue_card_is_valid(path: str | Path) -> tuple[bool, str]:
+    ok, reason, _metadata = _mod_check_queue_card_metadata(path)
+    return ok, reason
 
 
 def add_cards_to_mod_check_queue(
@@ -308,7 +341,7 @@ def add_cards_to_mod_check_queue(
 ) -> tuple[list[str], list[str]]:
     queue = getattr(self, "koi_zipmod_mod_check_queue", None)
     if queue is None:
-        return [], ["角色卡检查队列尚未初始化"]
+        return [], ["卡片依赖检查队列尚未初始化"]
 
     accepted: list[str] = []
     rejected: list[str] = []
@@ -325,18 +358,22 @@ def add_cards_to_mod_check_queue(
         if not key or key in seen_input:
             continue
         seen_input.add(key)
+        metadata = {}
+        if card_metadata:
+            metadata = card_metadata.get(path) or card_metadata.get(path.lower()) or card_metadata.get(Path(path).name) or {}
         if bool(trusted_existing):
             if Path(path).suffix.lower() != ".png":
                 rejected.append(f"{Path(path).name}: 只支持 PNG 卡片")
                 continue
+            if not _mod_check_queue_metadata_is_allowed(metadata):
+                rejected.append(f"{Path(path).name}: 不是角色卡、服装卡或场景卡")
+                continue
         else:
-            ok, reason = _mod_check_queue_card_is_valid(path)
+            ok, reason, detected_metadata = _mod_check_queue_card_metadata(path)
             if not ok:
                 rejected.append(f"{Path(path).name}: {reason}")
                 continue
-        metadata = {}
-        if card_metadata:
-            metadata = card_metadata.get(path) or card_metadata.get(path.lower()) or card_metadata.get(Path(path).name) or {}
+            metadata = {**detected_metadata, **metadata}
         _remember_mod_check_queue_metadata(self, path, metadata)
         if key in existing:
             accepted.append(path)
@@ -358,7 +395,7 @@ def add_cards_to_mod_check_queue(
     update_mod_check_queue_status(self)
 
     if accepted or rejected:
-        lines = [f"来自{source_label}的卡片已发送到角色卡检查队列："]
+        lines = [f"来自{source_label}的卡片已发送到卡片依赖检查队列："]
         lines.append(f"新增：{len(added)} 张 | 已在队列：{len(already)} 张 | 未加入：{len(rejected)} 项")
         if added:
             lines.extend(["", "新增卡片："])
@@ -369,7 +406,7 @@ def add_cards_to_mod_check_queue(
         if rejected:
             lines.extend(["", "未加入："])
             lines.extend(f"- {item}" for item in rejected[:20])
-        _log_zipmod_report(self, lines, "[角色卡检查队列]")
+        _log_zipmod_report(self, lines, "[卡片依赖检查队列]")
     return accepted, rejected
 
 
@@ -466,7 +503,7 @@ def clear_mod_check_queue(self) -> None:
     self.koi_zipmod_mod_usage_rows = []
     refresh_mod_usage_table(self)
     update_mod_check_queue_status(self)
-    _log_zipmod_report(self, "角色卡检查队列已清空。", "[角色卡检查队列]")
+    _log_zipmod_report(self, "卡片依赖检查队列已清空。", "[卡片依赖检查队列]")
 
 
 def _queue_card_game(self, path: str | Path) -> str:
@@ -497,7 +534,7 @@ def _preferred_mod_target_game(self) -> str:
 def check_mod_check_queue(self) -> None:
     paths = mod_check_queue_paths(self)
     if not paths:
-        QMessageBox.information(self, "提示", "请先把卡片加入角色卡检查队列。")
+        QMessageBox.information(self, "提示", "请先把卡片加入卡片依赖检查队列。")
         return
     if not _global_zipmod_index_available(self):
         update_mod_check_queue_status(self)
@@ -519,6 +556,7 @@ def check_mod_check_queue(self) -> None:
     for path in paths:
         metadata = _mod_check_queue_metadata_for_path(self, path)
         game = str(metadata.get("game", "") or "").strip().lower()
+        file_type = str(metadata.get("file_type", "") or "").strip().lower()
         if game not in {"kk", "kks"}:
             game = _game_from_configured_path(self, path)
         if game not in {"kk", "kks"}:
@@ -526,6 +564,7 @@ def check_mod_check_queue(self) -> None:
         jobs.append({
             "path": str(path),
             "game": game,
+            "file_type": file_type,
             "fallback_game": fallback_game,
             "kk_mods": kk_mods,
             "kks_mods": kks_mods,
@@ -535,7 +574,7 @@ def check_mod_check_queue(self) -> None:
         })
 
     progress = QProgressDialog("准备检查 Mod 缺失...", "取消", 0, len(jobs), self)
-    progress.setWindowTitle("角色卡检查队列")
+    progress.setWindowTitle("卡片依赖检查队列")
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
@@ -606,6 +645,33 @@ def _queue_report_shader_status(report, shader_req) -> tuple[str, str, str, str]
     return label, mod_name, path, diagnostic
 
 
+def _mod_check_queue_card_type_label(card_type: str) -> str:
+    value = str(card_type or "").strip().lower()
+    if value == "scene":
+        return "场景卡"
+    if value == "coordinate":
+        return "服装卡"
+    return "角色卡"
+
+
+def _target_folder_for_mod_requirement(card_type: str, source: str) -> str:
+    card_type = str(card_type or "").strip().lower()
+    source = str(source or "").strip().lower()
+    if card_type == "scene" and source.startswith("scene_modid"):
+        return SCENE_AUTHOR_ORGANIZE_FOLDER
+    return AUTHOR_ORGANIZE_FOLDER
+
+
+def _mod_requirement_source_label(card_type: str, source: str) -> str:
+    source = str(source or "").strip().lower()
+    if str(card_type or "").strip().lower() == "scene":
+        if source.startswith("scene_modid"):
+            return "场景本体"
+        if source.startswith("scene_embedded_kkex"):
+            return "内嵌角色"
+    return ""
+
+
 def _configured_mod_repositories(cfg: dict[str, object] | None) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -670,15 +736,20 @@ def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str
         card_path = str(getattr(report, "card_path", "") or path)
         card_name = Path(card_path).name
         game = str(getattr(report, "game", "") or _queue_card_game(self, path) or "").upper()
+        card_type = str(getattr(report, "card_type", "") or _mod_check_queue_metadata_for_path(self, path).get("file_type", "") or "").strip().lower()
         for req in getattr(report, "required", []) or []:
             guid = _mod_check_queue_req_guid(req)
             if not guid:
                 continue
             local_status, mod_name, mod_path = _queue_report_local_status(report, req)
             resolution = report.resolution_for(guid) if hasattr(report, "resolution_for") else None
+            source = str(getattr(req, "source", "") or "")
+            target_folder = _target_folder_for_mod_requirement(card_type, source)
+            source_label = _mod_requirement_source_label(card_type, source)
             rows.append({
                 "card": card_name,
                 "card_path": card_path,
+                "card_type": card_type,
                 "game": game,
                 "guid": guid,
                 "shader_name": "",
@@ -689,7 +760,9 @@ def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str
                 "cloud_status": _initial_cloud_status_for_mod_usage(self, guid, local_status),
                 "cloud_name": "",
                 "mod_name": mod_name,
-                "source": str(getattr(req, "source", "") or ""),
+                "source": source,
+                "source_label": source_label,
+                "target_folder": target_folder,
                 "detail": _mod_check_queue_req_detail(req),
                 "diagnostic": str(getattr(resolution, "diagnostic", "") or ""),
                 "path": mod_path,
@@ -706,6 +779,7 @@ def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str
             rows.append({
                 "card": card_name,
                 "card_path": card_path,
+                "card_type": card_type,
                 "game": game,
                 "guid": "",
                 "shader_name": shader_name,
@@ -714,6 +788,8 @@ def _build_mod_usage_rows_from_reports(self, paths: list[str], reports: dict[str
                 "cloud_name": "",
                 "mod_name": mod_name or shader_name,
                 "source": "materialeditor_shader",
+                "source_label": "",
+                "target_folder": AUTHOR_ORGANIZE_FOLDER,
                 "detail": detail,
                 "diagnostic": diagnostic,
                 "path": mod_path,
@@ -735,6 +811,10 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
         tip_parts.append(f"Shader：{row.get('shader_name', '')}")
     if row.get("detail"):
         tip_parts.append(f"详情：{row.get('detail')}")
+    if row.get("source_label"):
+        tip_parts.append(f"来源：{row.get('source_label')}")
+    if row.get("target_folder"):
+        tip_parts.append(f"复制目标：Mods/{row.get('target_folder')}/作者名")
     if row.get("diagnostic"):
         tip_parts.append(f"诊断：{row.get('diagnostic')}")
     if row.get("_cloud_candidates"):
@@ -787,7 +867,8 @@ def _ensure_mod_usage_row_ids(rows: list[dict[str, str]]) -> None:
             card = _path_match_key(row.get("card_path", ""))
             guid = str(row.get("guid", "") or "").strip().lower()
             shader_name = str(row.get("shader_name", "") or "").strip().lower()
-            row["_usage_row_id"] = f"{index}:{card}:{guid or shader_name}"
+            target_folder = str(row.get("target_folder", "") or "").strip().lower()
+            row["_usage_row_id"] = f"{index}:{card}:{guid or shader_name}:{target_folder}"
 
 
 def _selected_mod_usage_row_ids(self) -> set[str]:
@@ -828,6 +909,7 @@ def _update_mod_usage_cloud_button_state(self) -> None:
         or (
             row.get("local_status") == "Shader缺失"
             and bool(str(row.get("shader_name", "") or "").strip())
+            and str(row.get("card_type", "") or "").strip().lower() != "scene"
         )
         for row in scoped_rows
     )
@@ -922,7 +1004,7 @@ def toggle_zipmod_result_view(self) -> None:
     stack.setCurrentIndex(target)
     button = getattr(self, "koi_zipmod_result_view_button", None)
     if button is not None:
-        button.setText("角色卡依赖")
+        button.setText("卡片依赖")
         button.setEnabled(False)
 
 
@@ -951,6 +1033,7 @@ def check_mod_usage_cloud_status(self) -> None:
         str(row.get("shader_name", "") or "").strip()
         for row in rows
         if row.get("local_status") == "Shader缺失"
+        and str(row.get("card_type", "") or "").strip().lower() != "scene"
         and str(row.get("shader_name", "") or "").strip()
     }, key=str.lower)
     if not requirements and not shaders:
@@ -1482,7 +1565,7 @@ def _apply_mod_check_queue_result(self, payload) -> None:
     total_missing = int(data.get("total_missing") or 0)
     total_available = int(data.get("total_available") or 0)
     total_not_found = int(data.get("total_not_found") or 0)
-    lines = list(data.get("lines") or ["角色卡检查队列报告", ""])
+    lines = list(data.get("lines") or ["卡片依赖检查队列报告", ""])
     self.koi_zipmod_mod_check_reports = reports
     summary = [
         f"已检查 {processed} / {total} 张卡片。" if not cancelled else f"已取消，已检查 {processed} / {total} 张卡片。",
@@ -1491,7 +1574,7 @@ def _apply_mod_check_queue_result(self, payload) -> None:
     if errors:
         summary.append(f"失败 {len(errors)} 项：")
         summary.extend(f"- {line}" for line in errors[:12])
-    _log_zipmod_report(self, [*summary, "", *lines], "[角色卡检查队列]")
+    _log_zipmod_report(self, [*summary, "", *lines], "[卡片依赖检查队列]")
     paths = mod_check_queue_paths(self)
     self.koi_zipmod_mod_usage_rows = _build_mod_usage_rows_from_reports(self, paths, reports)
     refresh_mod_usage_table(self)
@@ -1522,32 +1605,39 @@ def _zipmod_author_from_path(path: Path) -> str:
     return str((manifest or {}).get("author") or "").strip()
 
 
-def _available_mod_sources_from_queue_report(report, allowed_items: set[tuple[str, str]] | None = None) -> list[tuple[Path, str]]:
-    sources: list[tuple[Path, str]] = []
+def _available_mod_sources_from_queue_report(report, allowed_items: set[tuple[str, str, str]] | None = None) -> list[tuple[Path, str, str]]:
+    sources: list[tuple[Path, str, str]] = []
     seen: set[str] = set()
     if report is None:
         return sources
     allowed = {
-        (str(kind or "").strip().lower(), str(value or "").strip().lower())
-        for kind, value in (allowed_items or set())
+        (
+            str(kind or "").strip().lower(),
+            str(value or "").strip().lower(),
+            str(folder or AUTHOR_ORGANIZE_FOLDER).strip() or AUTHOR_ORGANIZE_FOLDER,
+        )
+        for kind, value, folder in (allowed_items or set())
         if str(kind or "").strip() and str(value or "").strip()
     }
+    card_type = str(getattr(report, "card_type", "") or "").strip().lower()
     for req in getattr(report, "available", []) or []:
         req_key = str(getattr(req, "guid", "") or "").strip().lower()
-        if allowed and ("guid", req_key) not in allowed:
+        target_folder = _target_folder_for_mod_requirement(card_type, str(getattr(req, "source", "") or ""))
+        if allowed and ("guid", req_key, target_folder) not in allowed:
             continue
         resolution = report.resolution_for(getattr(req, "guid", "")) if hasattr(report, "resolution_for") else None
         raw = str(getattr(resolution, "path", "") or "") if resolution is not None else ""
         if not raw:
             continue
         path = Path(raw)
-        key = _path_match_key(path)
+        key = f"{_path_match_key(path)}|{target_folder}"
         if path.is_file() and key not in seen:
             seen.add(key)
-            sources.append((path, _queue_report_zipmod_author(report, req, path)))
+            sources.append((path, _queue_report_zipmod_author(report, req, path), target_folder))
     for req in getattr(report, "not_found", []) or []:
         req_key = str(getattr(req, "guid", "") or "").strip().lower()
-        if allowed and ("guid", req_key) not in allowed:
+        target_folder = _target_folder_for_mod_requirement(card_type, str(getattr(req, "source", "") or ""))
+        if allowed and ("guid", req_key, target_folder) not in allowed:
             continue
         resolution = report.resolution_for(getattr(req, "guid", "")) if hasattr(report, "resolution_for") else None
         if str(getattr(resolution, "status", "") or "").strip().lower() != "guid_only":
@@ -1556,14 +1646,14 @@ def _available_mod_sources_from_queue_report(report, allowed_items: set[tuple[st
         if not raw:
             continue
         path = Path(raw)
-        key = _path_match_key(path)
+        key = f"{_path_match_key(path)}|{target_folder}"
         if path.is_file() and key not in seen:
             seen.add(key)
-            sources.append((path, _queue_report_zipmod_author(report, req, path)))
+            sources.append((path, _queue_report_zipmod_author(report, req, path), target_folder))
     for shader_req in getattr(report, "shader_required", []) or []:
         shader_name = str(getattr(shader_req, "shader_name", "") or "").strip()
         shader_key = shader_name.lower()
-        if allowed and ("shader", shader_key) not in allowed:
+        if allowed and ("shader", shader_key, AUTHOR_ORGANIZE_FOLDER) not in allowed:
             continue
         resolution = report.shader_resolution_for(shader_name) if hasattr(report, "shader_resolution_for") else None
         if str(getattr(resolution, "status", "") or "").strip().lower() != "available":
@@ -1572,15 +1662,16 @@ def _available_mod_sources_from_queue_report(report, allowed_items: set[tuple[st
         if not raw:
             continue
         path = Path(raw)
-        key = _path_match_key(path)
+        key = f"{_path_match_key(path)}|{AUTHOR_ORGANIZE_FOLDER}"
         if path.is_file() and key not in seen:
             seen.add(key)
-            sources.append((path, _zipmod_author_from_path(path)))
+            sources.append((path, _zipmod_author_from_path(path), AUTHOR_ORGANIZE_FOLDER))
     return sources
 
 
-def _available_mod_author_target(mods_dir: str | Path, author: str) -> Path:
-    return Path(mods_dir) / AUTHOR_ORGANIZE_FOLDER / _author_folder_name(author)
+def _available_mod_author_target(mods_dir: str | Path, author: str, target_folder: str = AUTHOR_ORGANIZE_FOLDER) -> Path:
+    folder = str(target_folder or AUTHOR_ORGANIZE_FOLDER).strip() or AUTHOR_ORGANIZE_FOLDER
+    return Path(mods_dir) / folder / _author_folder_name(author)
 
 
 def _format_copy_available_groups(groups: dict[str, dict], *, limit: int = 12) -> list[str]:
@@ -1598,7 +1689,7 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
     paths = mod_check_queue_paths(self)
     reports = getattr(self, "koi_zipmod_mod_check_reports", {}) or {}
     if not paths:
-        QMessageBox.information(self, "提示", "请先把卡片加入角色卡检查队列。")
+        QMessageBox.information(self, "提示", "请先把卡片加入卡片依赖检查队列。")
         return
     if not reports:
         QMessageBox.information(self, "提示", "请先执行“检查队列”，再复制可补 Mod。")
@@ -1610,7 +1701,7 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
         return
 
     scoped_rows, has_selection = _mod_usage_rows_for_current_scope(self)
-    selected_copy_items_by_card: dict[str, set[tuple[str, str]]] = {}
+    selected_copy_items_by_card: dict[str, set[tuple[str, str, str]]] = {}
     if has_selection:
         for row in scoped_rows:
             if row.get("local_status") not in COPYABLE_LOCAL_STATUSES:
@@ -1618,10 +1709,11 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
             card_key = _path_match_key(row.get("card_path", ""))
             guid = str(row.get("guid", "") or "").strip().lower()
             shader_name = str(row.get("shader_name", "") or "").strip().lower()
+            target_folder = str(row.get("target_folder", "") or AUTHOR_ORGANIZE_FOLDER).strip() or AUTHOR_ORGANIZE_FOLDER
             if card_key and guid:
-                selected_copy_items_by_card.setdefault(card_key, set()).add(("guid", guid))
+                selected_copy_items_by_card.setdefault(card_key, set()).add(("guid", guid, target_folder))
             elif card_key and shader_name:
-                selected_copy_items_by_card.setdefault(card_key, set()).add(("shader", shader_name))
+                selected_copy_items_by_card.setdefault(card_key, set()).add(("shader", shader_name, target_folder))
         if not selected_copy_items_by_card:
             QMessageBox.information(self, "提示", "选中行里没有可复制的部件/Shader Mod。")
             return
@@ -1645,10 +1737,10 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
             missing_mods_games.add(game.upper() if game in {"kk", "kks"} else (game or "未知游戏"))
             skipped.append(f"{Path(path).name}: 未设置 {game.upper() if game else '对应游戏'} Mods 路径")
             continue
-        for src, author in available_sources:
-            target = _available_mod_author_target(mods, author)
+        for src, author, target_folder in available_sources:
+            target = _available_mod_author_target(mods, author, target_folder)
             author_folder = target.name
-            label = f"{game.upper()} Mods/{AUTHOR_ORGANIZE_FOLDER}/{author_folder}"
+            label = f"{game.upper()} Mods/{target_folder}/{author_folder}"
             group_key = _path_match_key(target)
             group = groups.setdefault(group_key, {"target": target, "label": label, "sources": [], "source_keys": set()})
             src_key = _path_match_key(src)
@@ -1681,7 +1773,7 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
         [
             "",
             f"待复制 Mod：{total_sources} 个",
-            f"目标规则：游戏 Mods/{AUTHOR_ORGANIZE_FOLDER}/作者名",
+            f"目标规则：角色/服装与场景内嵌角色 -> Mods/{AUTHOR_ORGANIZE_FOLDER}/作者名；场景本体 -> Mods/{SCENE_AUTHOR_ORGANIZE_FOLDER}/作者名",
             "同名文件已存在时会跳过，不覆盖。",
             "",
             "是否继续？",
@@ -1834,7 +1926,7 @@ def _missing_list_records_from_reports(self, paths: list[str], reports: dict[str
 def export_missing_mod_list_from_queue(self) -> None:
     paths, reports = _current_mod_check_reports_for_queue(self)
     if not paths:
-        QMessageBox.information(self, "提示", "请先把卡片加入角色卡检查队列。")
+        QMessageBox.information(self, "提示", "请先把卡片加入卡片依赖检查队列。")
         return
     if not reports:
         QMessageBox.information(self, "提示", "请先检查当前队列，再导出缺失清单。")
@@ -2303,12 +2395,12 @@ class _ZipmodModCheckQueueWorker(QObject):
     def cancel(self) -> None:
         self.cancelled = True
 
-    def _card_signature(self, path: str) -> str:
+    def _card_signature(self, path: str, file_type: str = "") -> str:
         try:
             stat = Path(path).stat()
-            return f"{Path(path).resolve(strict=False)}|{int(stat.st_size)}|{int(stat.st_mtime_ns)}"
+            return f"{Path(path).resolve(strict=False)}|{int(stat.st_size)}|{int(stat.st_mtime_ns)}|{str(file_type or '').strip().lower()}"
         except Exception:
-            return str(path or "")
+            return f"{path or ''}|{str(file_type or '').strip().lower()}"
 
     def _cache_requirements_for_card(
         self,
@@ -2318,8 +2410,9 @@ class _ZipmodModCheckQueueWorker(QObject):
         shader_requirements: list | None = None,
         *,
         plugin_records_collected: bool = False,
+        file_type: str = "",
     ) -> None:
-        signature = self._card_signature(path)
+        signature = self._card_signature(path, file_type)
         with _MOD_CHECK_CARD_DEP_CACHE_LOCK:
             if len(_MOD_CHECK_CARD_DEP_CACHE) >= _MOD_CHECK_CARD_DEP_CACHE_LIMIT:
                 try:
@@ -2340,8 +2433,9 @@ class _ZipmodModCheckQueueWorker(QObject):
     def _fast_requirements_for_card(self, path: str) -> list:
         return self._fast_card_data_for_card(path)
 
-    def _requirements_for_card(self, path: str) -> tuple[list, list, list]:
-        signature = self._card_signature(path)
+    def _requirements_for_card(self, path: str, file_type: str = "") -> tuple[list, list, list]:
+        file_type = str(file_type or "").strip().lower()
+        signature = self._card_signature(path, file_type)
         with _MOD_CHECK_CARD_DEP_CACHE_LOCK:
             cached = _MOD_CHECK_CARD_DEP_CACHE.get(signature)
         if isinstance(cached, dict):
@@ -2357,6 +2451,17 @@ class _ZipmodModCheckQueueWorker(QObject):
                         cached["plugin_records"] = list(plugin_records)
                         cached["plugin_records_collected"] = True
             return required, plugin_records, shader_requirements
+        if file_type == "scene":
+            required = list(extract_scene_zipmod_requirements(path))
+            self._cache_requirements_for_card(
+                path,
+                required,
+                [],
+                [],
+                plugin_records_collected=False,
+                file_type=file_type,
+            )
+            return required, [], []
         if self.use_fast_requirements:
             required = list(self._fast_card_data_for_card(path))
         else:
@@ -2369,13 +2474,15 @@ class _ZipmodModCheckQueueWorker(QObject):
             plugin_records,
             shader_requirements,
             plugin_records_collected=bool(self.collect_plugin_records),
+            file_type=file_type,
         )
         return required, plugin_records, shader_requirements
 
     def _parse_card_job(self, index: int, total: int, job: dict[str, str]) -> dict[str, object]:
         path = str(job.get("path", "") or "")
+        file_type = str(job.get("file_type", "") or "").strip().lower()
         phase_started = time.perf_counter()
-        required, plugin_records, shader_requirements = self._requirements_for_card(path)
+        required, plugin_records, shader_requirements = self._requirements_for_card(path, file_type)
         elapsed = time.perf_counter() - phase_started
         return self._parsed_card_job(index, total, job, required, plugin_records, elapsed, shader_requirements=shader_requirements)
 
@@ -2397,6 +2504,9 @@ class _ZipmodModCheckQueueWorker(QObject):
             game = str(job.get("fallback_game", "") or "kk").strip().lower() or "kk"
         if game not in {"kk", "kks"}:
             game = "kk"
+        file_type = str(job.get("file_type", "") or "").strip().lower()
+        if file_type not in _MOD_CHECK_QUEUE_ALLOWED_FILE_TYPES:
+            file_type = ""
         mods = str(job.get(f"{game}_mods", "") or job.get("mods", "") or "")
         repo = str(job.get("repo", "") or "")
         repo_sources = list(job.get("repo_sources") or [])
@@ -2408,6 +2518,7 @@ class _ZipmodModCheckQueueWorker(QObject):
             "total": int(total),
             "path": path,
             "game": game,
+            "file_type": file_type,
             "mods": mods,
             "repo": repo,
             "repo_sources": repo_sources,
@@ -2488,6 +2599,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         *,
         path: str,
         game: str,
+        card_type: str,
         mods: str,
         repo: str,
         required: list,
@@ -2574,6 +2686,7 @@ class _ZipmodModCheckQueueWorker(QObject):
             game=game,
             game_mods_path=str(mods or ""),
             repository_path=str(repo or ""),
+            card_type=str(card_type or ""),
             required=list(required),
             installed=installed,
             missing=missing,
@@ -2600,7 +2713,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         report_logs: list[str] = []
         errors: list[str] = []
         total_required = total_missing = total_available = total_not_found = 0
-        lines = ["角色卡检查队列报告", ""]
+        lines = ["卡片依赖检查队列报告", ""]
         processed = 0
         parse_seconds = 0.0
         index_seconds = 0.0
@@ -2618,6 +2731,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                 self.use_process_parser
                 and self.use_fast_requirements
                 and not self.collect_plugin_records
+                and not any(str(job.get("file_type", "") or "").strip().lower() == "scene" for job in self.jobs)
             )
 
             def emit_progress(current: int, total_count: int, message: str, phase: str, *, force: bool = False) -> None:
@@ -2686,7 +2800,14 @@ class _ZipmodModCheckQueueWorker(QObject):
                                     job = jobs_by_index.get(int(index), {"path": path})
                                     if error:
                                         errors.append(f"{Path(path).name}: {error}")
-                                    self._cache_requirements_for_card(str(path), list(required or []), [], plugin_records_collected=False)
+                                    job_file_type = str(job.get("file_type", "") or "").strip().lower()
+                                    self._cache_requirements_for_card(
+                                        str(path),
+                                        list(required or []),
+                                        [],
+                                        plugin_records_collected=False,
+                                        file_type=job_file_type,
+                                    )
                                     parsed = self._parsed_card_job(int(index), total, job, list(required or []), [], float(elapsed or 0.0))
                                     completed_parses += 1
                                     parsed_by_index[int(index)] = parsed
@@ -2831,6 +2952,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     break
                 path = str(job.get("path", "") or "")
                 game = str(job.get("game", "") or "kk")
+                card_type = str(job.get("file_type", "") or "")
                 mods = str(job.get("mods", "") or "")
                 repo = str(job.get("repo", "") or "")
                 repo_sources = list(job.get("repo_sources") or [])
@@ -2852,6 +2974,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                 report = self._build_report(
                     path=path,
                     game=game,
+                    card_type=str(job.get("file_type", "") or ""),
                     mods=mods,
                     repo=repo,
                     required=list(job.get("required") or []),
@@ -2881,7 +3004,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                 )
                 missing_count = len(report.not_found) - guid_only_count - mismatch_count
                 shader_missing = sum(1 for item in getattr(report, "shader_resolutions", {}).values() if item.status == "not_found")
-                lines.append(f"[{game.upper()}] {Path(path).name}")
+                lines.append(f"[{game.upper()}][{_mod_check_queue_card_type_label(card_type)}] {Path(path).name}")
                 lines.append(
                     f"  所需 {len(report.required)} | 缺失 {len(report.missing)} | "
                     f"仓库可补 {len(report.available)} | 需确认 {guid_only_count} | "
@@ -3302,7 +3425,7 @@ class _ZipmodModCheckQueueUiBridge(QObject):
         try:
             self.progress.close()
             _set_zipmod_repository_busy(self.page, False)
-            self.pending_error = str(error or "角色卡检查队列执行失败。")
+            self.pending_error = str(error or "卡片依赖检查队列执行失败。")
         finally:
             self.thread.quit()
 
@@ -3354,7 +3477,7 @@ def _sync_zipmod_workbench_chrome(self) -> None:
 
     title = getattr(self, "koi_zipmod_workbench_title", None)
     if title is not None:
-        title.setText("Mod 预览表格" if is_preview else "角色卡检查队列")
+        title.setText("Mod 预览表格" if is_preview else "卡片依赖检查队列")
 
     badge = getattr(self, "koi_zipmod_workbench_face_badge", None)
     if badge is not None:
@@ -3362,7 +3485,7 @@ def _sync_zipmod_workbench_chrome(self) -> None:
 
     switch_button = getattr(self, "koi_zipmod_workbench_flip_button", None)
     if switch_button is not None:
-        switch_button.setText("查看角色卡检查队列" if is_preview else "查看预览表格")
+        switch_button.setText("查看卡片依赖检查队列" if is_preview else "查看预览表格")
         switch_button.setToolTip("翻到卡片正面" if is_preview else "翻到卡片反面")
     for button in (
         getattr(self, "koi_zipmod_add_kk_cards_button", None),
@@ -3516,7 +3639,7 @@ def setup_koi_zipmod_page(window):
     workbench_header = QHBoxLayout()
     workbench_header.setContentsMargins(0, 0, 0, 0)
     workbench_header.setSpacing(8)
-    self.koi_zipmod_workbench_title = QLabel("角色卡检查队列")
+    self.koi_zipmod_workbench_title = QLabel("卡片依赖检查队列")
     self.koi_zipmod_workbench_title.setObjectName("CardTitle")
     self.koi_zipmod_workbench_title.setFixedHeight(26)
     self.koi_zipmod_workbench_title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -3625,7 +3748,7 @@ def setup_koi_zipmod_page(window):
     )
     self.koi_zipmod_mod_check_queue.queueChanged.connect(lambda: update_mod_check_queue_status(self))
     self.koi_zipmod_mod_check_queue.folderScanFinished.connect(
-        lambda added, scanned, folder: self.log(f"[角色卡检查队列] 已扫描拖入文件夹：识别 {scanned} 张 PNG，新增 {added} 张。")
+        lambda added, scanned, folder: self.log(f"[卡片依赖检查队列] 已扫描拖入文件夹：识别 {scanned} 张 PNG，新增 {added} 张。")
     )
     self.koi_zipmod_mod_check_queue_metadata = {}
     self.koi_zipmod_mod_check_reports = {}
@@ -3713,7 +3836,7 @@ def setup_koi_zipmod_page(window):
     result_header = QHBoxLayout()
     result_header.setContentsMargins(0, 0, 0, 0)
     result_header.setSpacing(8)
-    result_title = QLabel("角色卡依赖")
+    result_title = QLabel("卡片依赖")
     result_title.setObjectName("CardTitle")
     result_header.addWidget(result_title)
     self.koi_zipmod_mod_usage_summary = QLabel("表格：0 行")
