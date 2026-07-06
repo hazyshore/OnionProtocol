@@ -31,6 +31,12 @@ from ui.resource_browser_v2.settings import (
     resource_browser_scan_workers,
     set_resource_browser_scan_workers,
 )
+from ui.zipmod_mod_check_settings import (
+    MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT,
+    mod_check_queue_parse_worker_options,
+    mod_check_queue_parse_workers,
+    set_mod_check_queue_parse_workers,
+)
 
 
 DEFAULT_CLOUD_ENDPOINT = "https://mod.hazyshore.com/"
@@ -234,7 +240,7 @@ def setup_settings_page(window):
     cloud_layout.addWidget(self.cloud_mirror_advanced_panel)
     layout.addWidget(group_cloud)
 
-    group_resource_cache, resource_cache_layout = self.create_card("资源浏览器缓存", "KoiSharePanel")
+    group_resource_cache, resource_cache_layout = self.create_card("缓存与扫描性能", "KoiSharePanel")
     _apply_settings_card_layout(resource_cache_layout)
     resource_cache_hint = QLabel("可把资源浏览器的索引库和缩略图缓存放到固态盘。留空时继续使用所选文件夹下的 .onion_resource_cache。")
     resource_cache_hint.setObjectName("ToolHintLabel")
@@ -247,7 +253,10 @@ def setup_settings_page(window):
         lambda: choose_resource_browser_cache_dir(self),
         lambda: open_resource_browser_cache_dir(self),
     )
-    self.resource_browser_scan_workers_combo = _resource_browser_scan_workers_row(self, resource_cache_layout)
+    self.resource_browser_scan_workers_combo, self.mod_check_queue_parse_workers_combo = _scan_worker_settings_row(
+        self,
+        resource_cache_layout,
+    )
     layout.addWidget(group_resource_cache)
 
     group_theme, theme_layout = self.create_card("外观主题", "KoiSharePanel")
@@ -377,26 +386,40 @@ def _editable_row(self, parent_layout, label_text, placeholder, changed_callback
     return line
 
 
-def _resource_browser_scan_workers_row(self, parent_layout):
+def _scan_worker_settings_row(self, parent_layout):
     row = QHBoxLayout()
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(8)
-    label = QLabel("扫描线程数")
-    label.setObjectName("FormLabel")
-    label.setMinimumWidth(96)
-    combo = _NoClosedWheelComboBox()
-    combo.setObjectName("ValueComboBox")
-    combo.setEditable(False)
-    combo.setToolTip("限制为 1-8；线程数越高不一定越快，慢速硬盘、网络盘或大量场景卡可能更卡。修改后下次扫描生效。")
+    scan_label = QLabel("扫描线程数")
+    scan_label.setObjectName("FormLabel")
+    scan_label.setMinimumWidth(96)
+    scan_combo = _NoClosedWheelComboBox()
+    scan_combo.setObjectName("ValueComboBox")
+    scan_combo.setEditable(False)
+    scan_combo.setToolTip("限制为 1-8；线程数越高不一定越快，慢速硬盘、网络盘或大量场景卡可能更卡。修改后下次扫描生效。")
     for value in resource_browser_scan_worker_options():
         suffix = "（默认）" if value == RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT else ""
-        combo.addItem(f"{value}{suffix}", value)
-    combo.currentIndexChanged.connect(lambda _index: save_resource_browser_scan_worker_settings(self))
-    row.addWidget(label)
-    row.addWidget(combo, 0)
+        scan_combo.addItem(f"{value}{suffix}", value)
+    scan_combo.currentIndexChanged.connect(lambda _index: save_resource_browser_scan_worker_settings(self))
+    mod_check_label = QLabel("Mod 缺失检查线程数")
+    mod_check_label.setObjectName("FormLabel")
+    mod_check_label.setMinimumWidth(132)
+    mod_check_combo = _NoClosedWheelComboBox()
+    mod_check_combo.setObjectName("ValueComboBox")
+    mod_check_combo.setEditable(False)
+    mod_check_combo.setToolTip("限制为 1-8；线程数越高不一定越快，场景卡较多或机械硬盘建议保持 2-4。修改后下次检查生效。")
+    for value in mod_check_queue_parse_worker_options():
+        suffix = "（默认）" if value == MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT else ""
+        mod_check_combo.addItem(f"{value}{suffix}", value)
+    mod_check_combo.currentIndexChanged.connect(lambda _index: save_mod_check_queue_parse_worker_settings(self))
+    row.addWidget(scan_label)
+    row.addWidget(scan_combo, 0)
+    row.addSpacing(14)
+    row.addWidget(mod_check_label)
+    row.addWidget(mod_check_combo, 0)
     row.addStretch(1)
     parent_layout.addLayout(row)
-    return combo
+    return scan_combo, mod_check_combo
 
 
 def _format_cloud_bytes(value: object) -> str:
@@ -814,6 +837,32 @@ def save_resource_browser_scan_worker_settings(self):
         self.log(f"[资源浏览器] 扫描线程数已设置为 {workers}，下次扫描生效。")
 
 
+def refresh_mod_check_queue_parse_worker_settings(self):
+    combo = getattr(self, "mod_check_queue_parse_workers_combo", None)
+    if combo is None:
+        return
+    value = mod_check_queue_parse_workers(self)
+    combo.blockSignals(True)
+    try:
+        index = combo.findData(value)
+        combo.setCurrentIndex(index if index >= 0 else combo.findData(MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT))
+    finally:
+        combo.blockSignals(False)
+
+
+def save_mod_check_queue_parse_worker_settings(self):
+    combo = getattr(self, "mod_check_queue_parse_workers_combo", None)
+    if combo is None:
+        return
+    value = combo.currentData()
+    workers = set_mod_check_queue_parse_workers(self, value)
+    if hasattr(self, "save_config"):
+        self.save_config()
+    refresh_koi_path_settings(self)
+    if hasattr(self, "log"):
+        self.log(f"[Mod 仓库] Mod 缺失检查线程数已设置为 {workers}，下次检查生效。")
+
+
 def _tool_path_config(self) -> dict:
     tool_paths = getattr(self, "tool_paths", None)
     if not isinstance(tool_paths, dict):
@@ -936,6 +985,7 @@ def refresh_koi_path_settings(self):
     if hasattr(self, "resource_browser_cache_line"):
         self.resource_browser_cache_line.setText(str(cfg.get("resource_browser_cache_dir", "") or ""))
     refresh_resource_browser_scan_worker_settings(self)
+    refresh_mod_check_queue_parse_worker_settings(self)
 
     lines = []
     for game_key, game_label in (("kk", "KK"), ("kks", "KKS")):
@@ -973,6 +1023,7 @@ def refresh_koi_path_settings(self):
     else:
         lines.append("资源浏览器缓存目录：默认 | 所选文件夹下 .onion_resource_cache")
     lines.append(f"资源浏览器扫描线程数：{resource_browser_scan_workers(self)} | 下次扫描生效")
+    lines.append(f"Mod 缺失检查线程数：{mod_check_queue_parse_workers(self)} | 下次检查生效")
     scene_extract_dir = str(cfg.get("koi_scene_extract_dir", "") or "").strip()
     lines.append(f"场景内嵌角色提取目录：{path_status(scene_extract_dir)} | {scene_extract_dir or '未设置'}")
     if hasattr(self, "koi_paths_status_label"):

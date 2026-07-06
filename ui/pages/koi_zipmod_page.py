@@ -1,7 +1,6 @@
 from pathlib import Path
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 import json
-import os
 import subprocess
 import sys
 import threading
@@ -37,6 +36,7 @@ from ui.queue_widgets import DropListWidget
 from ui.resource_browser_v2.shared import _game_from_configured_path, _paths_for_game
 from ui.resource_browser_v2.dependency_report import dependency_report_to_text
 from ui.resource_browser_v2.file_ops import _copy_files_skip_existing, _path_match_key
+from ui.zipmod_mod_check_settings import mod_check_queue_parse_workers, normalize_mod_check_queue_parse_workers
 
 from core.koi_tools import (
     build_global_zipmod_index,
@@ -593,7 +593,7 @@ def check_mod_check_queue(self) -> None:
     progress.show()
 
     thread = QThread(self)
-    worker = _ZipmodModCheckQueueWorker(jobs)
+    worker = _ZipmodModCheckQueueWorker(jobs, parse_workers=mod_check_queue_parse_workers(self))
     worker.moveToThread(thread)
     bridge = _ZipmodModCheckQueueUiBridge(self, progress, thread)
     progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
@@ -2389,7 +2389,7 @@ class _ZipmodModCheckQueueWorker(QObject):
     finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, jobs: list[dict[str, str]]):
+    def __init__(self, jobs: list[dict[str, str]], parse_workers: int | None = None):
         super().__init__()
         self.jobs = list(jobs or [])
         self.cancelled = False
@@ -2398,7 +2398,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         self.use_fast_requirements = True
         self.use_structured_fast_fallback = True
         self.use_process_parser = True
-        self.parse_workers = min(3, max(1, int(os.cpu_count() or 3)))
+        self.parse_workers = normalize_mod_check_queue_parse_workers(parse_workers)
         self.progress_emit_interval = 0.35
 
     def cancel(self) -> None:
@@ -3028,7 +3028,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                 processed += 1
                 emit_progress(index, total, f"已检查：{index}/{total}\n{Path(path).name}", "check", force=index >= len(prepared_jobs))
             elapsed_seconds = time.perf_counter() - started_at
-            parse_executor_text = "进程 1" if use_process_parser else f"线程 {parse_workers}"
+            parse_executor_text = f"进程 {parse_workers}" if use_process_parser else f"线程 {parse_workers}"
             lines.extend(
                 [
                     "耗时统计：",

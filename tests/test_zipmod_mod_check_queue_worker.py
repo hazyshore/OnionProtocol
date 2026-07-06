@@ -22,9 +22,16 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
     def test_default_process_workers_uses_three_processes(self):
         worker = _ZipmodModCheckQueueWorker([])
 
-        self.assertEqual(worker.parse_workers, min(3, max(1, koi_zipmod_page.os.cpu_count() or 3)))
+        self.assertEqual(worker.parse_workers, 3)
         self.assertTrue(worker.use_process_parser)
         self.assertTrue(worker.use_structured_fast_fallback)
+
+    def test_process_workers_are_clamped_to_setting_range(self):
+        low = _ZipmodModCheckQueueWorker([], parse_workers=0)
+        high = _ZipmodModCheckQueueWorker([], parse_workers=99)
+
+        self.assertEqual(low.parse_workers, 1)
+        self.assertEqual(high.parse_workers, 8)
 
     def test_requirements_for_card_skips_plugin_records_by_default(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
