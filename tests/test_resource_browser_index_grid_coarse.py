@@ -69,6 +69,10 @@ class _CoarseGridHarness(ResourceBrowserGridMixin, QWidget):
             for index in range(start, start + count)
         ]
 
+    def _index_window_key_range(self, start, count):
+        start = max(0, int(start))
+        return [f"k{index}" for index in range(start, start + max(0, int(count)))]
+
     def _render_visible_grid(self, *, force=False, refresh=False):
         self.render_calls += 1
 
@@ -82,6 +86,23 @@ class CoarseIndexGridTests(unittest.TestCase):
         harness._stream_scan_active = True
 
         self.assertFalse(harness._index_virtual_grid_enabled())
+
+    def test_index_grid_key_lookup_tolerates_memory_row_shape(self):
+        harness = _CoarseGridHarness()
+        entry = ResourceBrowserEntry(
+            path="D:/cards/card_0001.png",
+            title="card_0001.png",
+            subtitle="KK角色卡",
+            game="kk",
+            file_type="character",
+            item={},
+        )
+        harness._grid_rows = [([(entry, QSize(100, 140))], 0)]
+        harness._index_grid_columns = 3
+
+        self.assertEqual(harness._index_grid_keys_for_row(0), ["k0", "k1", "k2"])
+        self.assertEqual(harness._index_grid_rows_range_indices(0, 1), (0, 0))
+        self.assertIsNone(harness._index_grid_row_for_key("k1"))
 
     def test_large_index_grid_uses_offset_only_rows(self):
         harness = _CoarseGridHarness()

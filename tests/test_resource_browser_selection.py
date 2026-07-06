@@ -64,6 +64,19 @@ class _DebouncedSelectionHarness(_SelectionHarness):
 
 
 class ResourceBrowserSelectionTests(unittest.TestCase):
+    def test_stream_scan_selection_uses_memory_rows_when_index_mode_is_temporarily_true(self):
+        harness = _SelectionHarness()
+        harness._index_virtual_grid_enabled = lambda: False
+        entries = [SimpleNamespace(path=_card_path(index)) for index in range(3)]
+        harness.entries = entries
+        harness.filtered_entries = entries
+        harness._grid_rows = [([(entries[0], object()), (entries[1], object())], 0), ([(entries[2], object())], 0)]
+
+        harness._set_selected_keys({_path_key(entries[0].path)}, current_entry=entries[0])
+
+        self.assertEqual(harness._visual_order_keys(), [_path_key(entry.path) for entry in entries])
+        self.assertEqual(harness.selected_entry_order, [_path_key(entries[0].path)])
+
     def test_shift_range_selection_uses_index_order_when_anchor_is_offscreen(self):
         harness = _SelectionHarness()
         anchor = harness.keys[5]

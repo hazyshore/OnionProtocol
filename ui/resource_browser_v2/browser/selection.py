@@ -9,6 +9,15 @@ from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 # 这个类块封装资源浏览器选择Mixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserSelectionMixin:
+    # 这个函数块负责判断选择逻辑是否可使用索引窗口，避免流式扫描临时内存网格误走索引行格式。
+    def _selection_uses_index_grid(self) -> bool:
+        index_grid_enabled = getattr(self, "_index_virtual_grid_enabled", None)
+        if callable(index_grid_enabled):
+            try:
+                return bool(index_grid_enabled())
+            except Exception:
+                return False
+        return bool(getattr(self, "_index_mode", False)) and not bool(getattr(self, "_duplicate_view_active", False))
 
     # 这个函数块负责处理toggle文件夹筛选recursive，服务浏览器网格、侧栏或详情的当前运行路径。
     def _toggle_folder_filter_recursive(self, checked: bool | None = None) -> None:
@@ -47,7 +56,7 @@ class ResourceBrowserSelectionMixin:
     # 这个函数块负责选择按路径目标，统一维护选择集合和视觉状态。
     def _select_by_path(self, path: str) -> None:
         key = _path_key(path)
-        if getattr(self, "_index_mode", False) and not bool(getattr(self, "_duplicate_view_active", False)):
+        if self._selection_uses_index_grid():
             entry = self._index_window_entry_by_key(key)
             if entry is not None:
                 self._select_entry(entry)
@@ -62,7 +71,8 @@ class ResourceBrowserSelectionMixin:
 
     # 这个函数块负责处理滚动到条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _scroll_to_entry(self, entry: ResourceBrowserEntry) -> None:
-        if getattr(self, "_index_mode", False) and not bool(getattr(self, "_duplicate_view_active", False)):
+        uses_index_grid = self._selection_uses_index_grid()
+        if uses_index_grid:
             scroll_for_key = getattr(self, "_index_grid_scroll_value_for_key", None)
             if callable(scroll_for_key):
                 value = scroll_for_key(_path_key(entry.path))
@@ -71,7 +81,7 @@ class ResourceBrowserSelectionMixin:
                     self._render_visible_grid(force=True)
                     return
         row_index = self._grid_row_by_key.get(_path_key(entry.path))
-        if row_index is None and getattr(self, "_index_mode", False) and not bool(getattr(self, "_duplicate_view_active", False)):
+        if row_index is None and uses_index_grid:
             row_for_key = getattr(self, "_index_grid_row_for_key", None)
             if callable(row_for_key):
                 row_index = row_for_key(_path_key(entry.path))
@@ -87,7 +97,7 @@ class ResourceBrowserSelectionMixin:
 
     # 这个函数块负责处理条目按键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_by_key(self, key: str) -> ResourceBrowserEntry | None:
-        if getattr(self, "_index_mode", False) and not bool(getattr(self, "_duplicate_view_active", False)):
+        if self._selection_uses_index_grid():
             return self._index_window_entry_by_key(key)
         source_entries = self.filtered_entries if bool(getattr(self, "_duplicate_view_active", False)) else self.entries
         for entry in source_entries:
@@ -97,13 +107,13 @@ class ResourceBrowserSelectionMixin:
 
     # 这个函数块负责处理filtered键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _filtered_keys(self) -> list[str]:
-        if getattr(self, "_index_mode", False) and not bool(getattr(self, "_duplicate_view_active", False)):
+        if self._selection_uses_index_grid():
             return self._index_window_keys()
         return [_path_key(entry.path) for entry in self.filtered_entries]
 
     # 这个函数块负责处理visualorder键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _visual_order_keys(self) -> list[str]:
-        if getattr(self, "_index_mode", False) and not bool(getattr(self, "_duplicate_view_active", False)):
+        if self._selection_uses_index_grid():
             visible_keys = getattr(self, "_index_grid_visible_keys", None)
             if callable(visible_keys):
                 keys = visible_keys()
@@ -125,7 +135,7 @@ class ResourceBrowserSelectionMixin:
     # 这个函数块负责处理已选条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def _selected_entries(self) -> list[ResourceBrowserEntry]:
         selected = set(self.selected_entry_keys)
-        if getattr(self, "_index_mode", False) and not bool(getattr(self, "_duplicate_view_active", False)):
+        if self._selection_uses_index_grid():
             ordered = [key for key in self.selected_entry_order if key in selected]
             missing = [key for key in selected if key not in set(ordered)]
             return self._index_window_entries_by_keys([*ordered, *missing])
@@ -204,7 +214,7 @@ class ResourceBrowserSelectionMixin:
 
     # 这个函数块负责处理range选择键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _range_selection_keys(self, anchor_key: str, current_key: str) -> list[str]:
-        if getattr(self, "_index_mode", False):
+        if self._selection_uses_index_grid():
             index_for_key = getattr(self, "_index_window_index_for_key", None)
             key_range = getattr(self, "_index_window_key_range", None)
             if callable(index_for_key) and callable(key_range):
@@ -271,9 +281,9 @@ class ResourceBrowserSelectionMixin:
     # 这个函数块负责选择allfiltered条目目标，统一维护选择集合和视觉状态。
     def _select_all_filtered_entries(self) -> None:
         load_all = getattr(self, "_load_all_index_entries_for_selection", None)
-        if callable(load_all):
+        if self._selection_uses_index_grid() and callable(load_all):
             load_all()
-        if getattr(self, "_index_mode", False):
+        if self._selection_uses_index_grid():
             keys = set(self._filtered_keys())
             if not keys:
                 self._set_selected_keys(set())

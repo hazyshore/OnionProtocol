@@ -498,7 +498,11 @@ class ResourceBrowserGridMixin:
         rows = list(getattr(self, "_grid_rows", []) or [])
         indexes: list[int] = []
         for row, _spacing in rows[max(0, start):max(0, end)]:
-            indexes.extend(int(ref) for ref, _size, _key, _ft in row)
+            for cell in row:
+                if not isinstance(cell, tuple) or len(cell) < 4:
+                    continue
+                ref, _size, _key, _ft = cell[:4]
+                indexes.append(int(ref))
         if not indexes:
             return 0, 0
         first = min(indexes)
@@ -510,7 +514,13 @@ class ResourceBrowserGridMixin:
         rows = list(getattr(self, "_grid_rows", []) or [])
         if 0 <= int(row_index) < len(rows):
             row, _spacing = rows[int(row_index)]
-            keys = [str(key or "") for _ref, _size, key, _ft in row if str(key or "")]
+            keys: list[str] = []
+            for cell in row:
+                if not isinstance(cell, tuple) or len(cell) < 4:
+                    continue
+                _ref, _size, key, _ft = cell[:4]
+                if str(key or ""):
+                    keys.append(str(key or ""))
             if keys:
                 return keys
         columns = max(1, int(getattr(self, "_index_grid_columns", 1) or 1))
@@ -538,7 +548,10 @@ class ResourceBrowserGridMixin:
             return int(row_index)
         rows = list(getattr(self, "_grid_rows", []) or [])
         for row_index, (row, _spacing) in enumerate(rows):
-            for _ref, _size, row_key, _ft in row:
+            for cell in row:
+                if not isinstance(cell, tuple) or len(cell) < 4:
+                    continue
+                _ref, _size, row_key, _ft = cell[:4]
                 if _path_key(row_key) == target:
                     return row_index
         return None
