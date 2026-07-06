@@ -39,6 +39,7 @@ from ui.resource_browser_v2.indexing.scan_progress import (
 )
 from ui.resource_browser_v2.indexing.table_bridge import populate_card_table
 from ui.resource_browser_v2.indexing.scan_worker import _BatchScanWorker
+from ui.resource_browser_v2.settings import resource_browser_scan_workers
 
 
 _USERDATA_CARD_FILTERS = {
@@ -628,6 +629,7 @@ def scan_manage_folder(self, check_dependencies: bool, force_refresh: bool = Fal
         reusable_items=reusable_items,
         filter_ordinary_png=bool(cache_options.get("filter_ordinary_png", True)),
         card_type_filter=str(cache_options.get("card_type_filter", "all") or "all"),
+        scan_workers=resource_browser_scan_workers(self),
         cache_base=str(paths_cfg.get("resource_browser_cache_dir", "") or ""),
         thumbnail_status_callback=bridge.emit_thumbnail_status,
     )

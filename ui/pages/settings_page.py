@@ -25,6 +25,12 @@ from ui.themes import (
     list_theme_options,
     load_theme,
 )
+from ui.resource_browser_v2.settings import (
+    RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT,
+    resource_browser_scan_worker_options,
+    resource_browser_scan_workers,
+    set_resource_browser_scan_workers,
+)
 
 
 DEFAULT_CLOUD_ENDPOINT = "https://mod.hazyshore.com/"
@@ -241,6 +247,7 @@ def setup_settings_page(window):
         lambda: choose_resource_browser_cache_dir(self),
         lambda: open_resource_browser_cache_dir(self),
     )
+    self.resource_browser_scan_workers_combo = _resource_browser_scan_workers_row(self, resource_cache_layout)
     layout.addWidget(group_resource_cache)
 
     group_theme, theme_layout = self.create_card("外观主题", "KoiSharePanel")
@@ -368,6 +375,28 @@ def _editable_row(self, parent_layout, label_text, placeholder, changed_callback
     row.addWidget(line, 1)
     parent_layout.addLayout(row)
     return line
+
+
+def _resource_browser_scan_workers_row(self, parent_layout):
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    label = QLabel("扫描线程数")
+    label.setObjectName("FormLabel")
+    label.setMinimumWidth(96)
+    combo = _NoClosedWheelComboBox()
+    combo.setObjectName("ValueComboBox")
+    combo.setEditable(False)
+    combo.setToolTip("限制为 1-8；线程数越高不一定越快，慢速硬盘、网络盘或大量场景卡可能更卡。修改后下次扫描生效。")
+    for value in resource_browser_scan_worker_options():
+        suffix = "（默认）" if value == RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT else ""
+        combo.addItem(f"{value}{suffix}", value)
+    combo.currentIndexChanged.connect(lambda _index: save_resource_browser_scan_worker_settings(self))
+    row.addWidget(label)
+    row.addWidget(combo, 0)
+    row.addStretch(1)
+    parent_layout.addLayout(row)
+    return combo
 
 
 def _format_cloud_bytes(value: object) -> str:
@@ -759,6 +788,32 @@ def open_resource_browser_cache_dir(self):
     self.open_path_in_explorer(path, "资源浏览器缓存目录")
 
 
+def refresh_resource_browser_scan_worker_settings(self):
+    combo = getattr(self, "resource_browser_scan_workers_combo", None)
+    if combo is None:
+        return
+    value = resource_browser_scan_workers(self)
+    combo.blockSignals(True)
+    try:
+        index = combo.findData(value)
+        combo.setCurrentIndex(index if index >= 0 else combo.findData(RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT))
+    finally:
+        combo.blockSignals(False)
+
+
+def save_resource_browser_scan_worker_settings(self):
+    combo = getattr(self, "resource_browser_scan_workers_combo", None)
+    if combo is None:
+        return
+    value = combo.currentData()
+    workers = set_resource_browser_scan_workers(self, value)
+    if hasattr(self, "save_config"):
+        self.save_config()
+    refresh_koi_path_settings(self)
+    if hasattr(self, "log"):
+        self.log(f"[资源浏览器] 扫描线程数已设置为 {workers}，下次扫描生效。")
+
+
 def _tool_path_config(self) -> dict:
     tool_paths = getattr(self, "tool_paths", None)
     if not isinstance(tool_paths, dict):
@@ -880,6 +935,7 @@ def refresh_koi_path_settings(self):
         self.koi_zipmod_index_line.setText(str(default_cache_path().parent))
     if hasattr(self, "resource_browser_cache_line"):
         self.resource_browser_cache_line.setText(str(cfg.get("resource_browser_cache_dir", "") or ""))
+    refresh_resource_browser_scan_worker_settings(self)
 
     lines = []
     for game_key, game_label in (("kk", "KK"), ("kks", "KKS")):
@@ -916,6 +972,7 @@ def refresh_koi_path_settings(self):
         lines.append(f"资源浏览器缓存目录：{path_status(resource_cache_dir)} | {resource_cache_dir}")
     else:
         lines.append("资源浏览器缓存目录：默认 | 所选文件夹下 .onion_resource_cache")
+    lines.append(f"资源浏览器扫描线程数：{resource_browser_scan_workers(self)} | 下次扫描生效")
     scene_extract_dir = str(cfg.get("koi_scene_extract_dir", "") or "").strip()
     lines.append(f"场景内嵌角色提取目录：{path_status(scene_extract_dir)} | {scene_extract_dir or '未设置'}")
     if hasattr(self, "koi_paths_status_label"):

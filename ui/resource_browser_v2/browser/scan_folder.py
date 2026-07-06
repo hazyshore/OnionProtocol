@@ -1,7 +1,6 @@
 # 卡片浏览器文件夹扫描：处理添加目录、预检结果和扫描进度回调。
 from __future__ import annotations
 
-import os
 import time
 from pathlib import Path
 
@@ -12,15 +11,7 @@ from core.koi_loader import resource_browser_cache as rb_cache
 from ui.resource_browser_v2.browser.add_folder_preflight import AddFolderPreflightResult, AddFolderPreflightWorker
 from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.loading import _resource_browser_entry_from_item
-
-
-# 这个函数块负责计算推荐的添加文件夹扫描worker数量或配置，避免调用方散落性能策略。
-def _recommended_add_folder_scan_workers() -> int:
-    try:
-        cpu_count = int(os.cpu_count() or 2)
-    except Exception:
-        cpu_count = 2
-    return min(8, max(2, cpu_count // 2))
+from ui.resource_browser_v2.settings import resource_browser_scan_workers
 
 
 # 这个类块封装资源浏览器添加文件夹预检UI桥接，集中维护浏览器 UI 核心的状态和回调。
@@ -339,7 +330,7 @@ class ResourceBrowserScanFolderMixin:
             reusable_items=reusable_items,
             filter_ordinary_png=bool(options.get("filter_ordinary_png", True)),
             card_type_filter=str(options.get("card_type_filter", "all") or "all"),
-            scan_workers=_recommended_add_folder_scan_workers(),
+            scan_workers=resource_browser_scan_workers(owner),
         )
         worker.moveToThread(thread)
         bridge = _ResourceBrowserAddFolderScanUiBridge(self)

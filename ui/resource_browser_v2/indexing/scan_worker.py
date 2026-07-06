@@ -17,13 +17,17 @@ from core.koi_loader.card_item_filter import item_should_show_in_card_browser
 from core.koi_tools import BatchKoiItem, build_batch_koi_report
 from ui.resource_browser_v2.indexing.scan_filters import _manage_item_is_ordinary_png
 from ui.resource_browser_v2.browser.image_utils import MAX_PREVIEW_FALLBACK_BYTES, MAX_PREVIEW_SOURCE_PIXELS
+from ui.resource_browser_v2.settings import (
+    RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT,
+    normalize_resource_browser_scan_workers,
+)
 
 
 _MANAGE_SCAN_MAX_FILES = 0
 _MANAGE_STREAM_INDEX_BATCH_SIZE = 500
 _MANAGE_INDEX_QUEUE_MAX_SIZE = 2000
 _MANAGE_REPORT_ITEM_LIMIT = 2000
-_MANAGE_SCAN_WORKERS = 6
+_MANAGE_SCAN_WORKERS = RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT
 _MANAGE_THUMB_BASE_HEIGHT = 168
 _MANAGE_THUMB_PAGE_SIZE = 500
 _MANAGE_THUMB_BACKGROUND_PAUSE = 0.025
@@ -335,7 +339,9 @@ class _BatchScanWorker(QObject):
         self.reusable_items = dict(reusable_items or {})
         self.filter_ordinary_png = bool(filter_ordinary_png)
         self.card_type_filter = str(card_type_filter or "all").strip().lower()
-        self.scan_workers = int(scan_workers or _MANAGE_SCAN_WORKERS)
+        self.scan_workers = normalize_resource_browser_scan_workers(
+            _MANAGE_SCAN_WORKERS if scan_workers is None else scan_workers
+        )
         self.cache_base = str(cache_base or "").strip()
         self.thumbnail_status_callback = thumbnail_status_callback
         self._cancelled = False
