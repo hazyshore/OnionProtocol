@@ -20,7 +20,7 @@ function formatHelpText() {
     'op sign  每日签到领取洋葱币',
     'op loan [金额]  查看或申请借款',
     'op repay <金额>  偿还借款',
-    'op lottery [1/10]  消耗洋葱币抽奖',
+    'op lottery [次数]  消耗洋葱币抽奖',
     'op 抽奖概率  查看当前奖项概率和保底概率',
     'op shop  查看积分商店',
     'op shop buy <商品ID>  购买商店道具',

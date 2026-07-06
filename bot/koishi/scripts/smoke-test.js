@@ -106,7 +106,8 @@ function baseConfig(overrides = {}) {
     transferMinAmount: 1,
     lotteryEnabled: true,
     lotteryCost: 10,
-    lotteryDailyLimit: 60,
+    lotteryDailyLimit: 100,
+    lotteryMaxBatchCount: 100,
     lotteryTenDrawCount: 10,
     lotteryPityMisses: 9,
     lotteryLuckyWinMultiplier: 1.5,
@@ -338,7 +339,8 @@ async function main() {
     assert.match(economyUnavailable, /洋葱币系统未启用/)
 
     const { ctx: economyCtx, tables: economyTables } = createEconomyContext({ 10001: 1000, 10002: 100 })
-    assert.equal(baseConfig().lotteryDailyLimit, 60)
+    assert.equal(baseConfig().lotteryDailyLimit, 100)
+    assert.equal(baseConfig().lotteryMaxBatchCount, 100)
     plugin.apply(economyCtx, baseConfig({ lotteryDailyLimit: 10 }))
     const economyOp = economyCtx.commands.get('op [input:text]').actionHandler
     assert.equal(await economyOp(argv, 'bank'), '钱包：1000\n银行：0\n日利率：0.10%')
@@ -415,7 +417,15 @@ async function main() {
     Math.random = () => 0
     assert.equal(await tenOp(argv, 'lottery 10'), '花费 100 洋葱币进行 10 连抽。\n抽奖结果：未中奖 x9，安慰奖 x1，获得 5\n保底触发：1 次')
     assert.equal(tenTables.monetary.find((row) => row.uid === 10001).value, 905)
-    assert.equal(await tenOp(argv, 'lottery 2'), '用法：op lottery 或 op lottery 10')
+    assert.equal(await tenOp(argv, 'lottery 2'), '花费 20 洋葱币进行 2 连抽。\n抽奖结果：未中奖 x2，获得 0')
+
+    const { ctx: hundredCtx, tables: hundredTables } = createEconomyContext({ 10001: 2000 })
+    plugin.apply(hundredCtx, baseConfig({ lotteryDailyLimit: 100, lotteryMaxBatchCount: 100 }))
+    const hundredOp = hundredCtx.commands.get('op [input:text]').actionHandler
+    Math.random = () => 0
+    assert.equal(await hundredOp(argv, 'lottery 100'), '花费 1000 洋葱币进行 100 连抽。\n抽奖结果：未中奖 x90，安慰奖 x10，获得 50\n保底触发：10 次')
+    assert.equal(hundredTables.monetary.find((row) => row.uid === 10001).value, 1050)
+    assert.equal(await hundredOp(argv, 'lottery 101'), '用法：op lottery 或 op lottery <次数>，单次最多 100 次。')
 
     const lotteryProbabilityReply = await economyOp(argv, '抽奖概率')
     assert.match(lotteryProbabilityReply, /抽奖概率：/)
@@ -765,7 +775,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.4/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.5/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)

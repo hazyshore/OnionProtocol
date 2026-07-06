@@ -12,7 +12,7 @@ OnionProtocol commands for Koishi.
 - `op coin`
 - `op bank [in/out amount]`
 - `op pay <user> <amount>`
-- `op lottery`
+- `op lottery [count]`
 - `op lottery prob`
 - `op shop`
 - `op bag`
@@ -88,6 +88,7 @@ file delivery.
 - `bankDailyInterestBps`: daily bank interest in basis points.
 - `lotteryCost`: cost for one lottery draw.
 - `lotteryDailyLimit`: max lottery draws per user per day.
+- `lotteryMaxBatchCount`: max draws in one lottery command.
 - `lotteryPrizes[].probability`: probability percentage. Values are normalized when
   the total is not exactly 100.
 - `shopEnabled`: enables shop, bag, item use, and rankings.
@@ -110,7 +111,8 @@ are stored in this plugin's own database table.
 - `op loan` / `op loan 50`: view or borrow currency.
 - `op repay 20`: repay loan debt.
 - `op lottery`: spend onion coins for one fixed-prize lottery draw.
-- `op lottery 10`: ten-draw lottery with 60% fixed miss rate and pity support.
+- `op lottery 10` / `op lottery 100`: multi-draw lottery with fixed miss rate
+  and pity support. The maximum is controlled by `lotteryMaxBatchCount`.
 - `op lottery prob` / `op 抽奖概率`: show prize probability, pity probability,
   and reward table from the current config.
 - `op shop` / `op 商店`: show shop items.

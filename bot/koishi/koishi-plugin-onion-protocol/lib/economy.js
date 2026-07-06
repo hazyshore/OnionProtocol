@@ -345,7 +345,7 @@ async function handleLottery(ctx, config, session, arg) {
   const uid = getSessionUid(session)
   if (uid == null) return '无法识别你的 Koishi 用户 ID。'
   const count = parseLotteryCount(arg, config)
-  if (!count) return '用法：op lottery 或 op lottery 10'
+  if (!count) return formatLotteryUsage(config)
 
   return withUserLock(config, uid, async () => {
     const currency = getCurrency(config)
@@ -438,7 +438,9 @@ async function checkLotteryDailyLimit(ctx, config, uid, currency, count) {
   const daily = await getDailyRecord(ctx, config, uid, currency)
   const limit = Math.max(0, Number(config.lotteryDailyLimit || 0))
   if (limit && Number(daily.lotteryCount || 0) + count > limit) {
-    return `今日抽奖次数已用完。每日上限：${limit}`
+    const remaining = Math.max(0, limit - Number(daily.lotteryCount || 0))
+    if (!remaining) return `今日抽奖次数已用完。每日上限：${limit}`
+    return `今日抽奖次数不足。本次需要 ${count} 次，今日剩余 ${remaining} 次。每日上限：${limit}`
   }
   return ''
 }
@@ -1406,8 +1408,13 @@ function parseLotteryCount(value, config) {
   if (!text) return 1
   if (/^(10|十连|十连抽|10连|10连抽)$/i.test(text)) return Math.max(1, Number(config.lotteryTenDrawCount || 10))
   const count = parsePositiveInteger(text)
-  const ten = Math.max(1, Number(config.lotteryTenDrawCount || 10))
-  return count === 1 || count === ten ? count : 0
+  const max = Math.max(1, Math.floor(Number(config.lotteryMaxBatchCount || config.lotteryDailyLimit || 100)))
+  return count > 0 && count <= max ? count : 0
+}
+
+function formatLotteryUsage(config) {
+  const max = Math.max(1, Math.floor(Number(config.lotteryMaxBatchCount || config.lotteryDailyLimit || 100)))
+  return `用法：op lottery 或 op lottery <次数>，单次最多 ${max} 次。`
 }
 
 function isLotteryProbabilityArg(value) {

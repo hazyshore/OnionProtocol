@@ -5,7 +5,7 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.5.4'
+const PLUGIN_VERSION = '0.5.5'
 
 const DEFAULT_LOTTERY_PRIZES = [
   { name: '未中奖', probability: 60, reward: 0 },
@@ -89,8 +89,11 @@ const Config = Schema.intersect([
       .default(10)
       .description('每次抽奖消耗洋葱币。'),
     lotteryDailyLimit: Schema.number()
-      .default(60)
+      .default(100)
       .description('每人每日抽奖次数。'),
+    lotteryMaxBatchCount: Schema.number()
+      .default(100)
+      .description('单次最多连抽次数。'),
     lotteryTenDrawCount: Schema.number()
       .default(10)
       .description('十连抽次数。'),
