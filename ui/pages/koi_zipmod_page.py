@@ -78,6 +78,18 @@ MOD_REPOSITORY_CONFIGS = (
     ("mod_repository", "Mod 仓库"),
     ("mod_repository_2", "Mod 仓库 2"),
 )
+
+
+def _fit_zipmod_badge_label(label: QLabel | None) -> None:
+    if label is None:
+        return
+    try:
+        label.ensurePolished()
+        label.setMinimumWidth(max(1, label.sizeHint().width()))
+        label.setMaximumWidth(16777215)
+        label.updateGeometry()
+    except RuntimeError:
+        pass
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 _MOD_CHECK_CARD_DEP_CACHE_LIMIT = 2048
 _MOD_CHECK_CARD_DEP_CACHE_LOCK = threading.Lock()
@@ -415,10 +427,7 @@ def update_mod_check_queue_status(self) -> None:
     label = getattr(self, "koi_zipmod_mod_check_queue_status", None)
     if label is not None:
         label.setText(f"队列：{len(paths)} 张卡片")
-        try:
-            label.setFixedWidth(max(1, label.sizeHint().width()))
-        except RuntimeError:
-            pass
+        _fit_zipmod_badge_label(label)
     busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
     has_items = bool(paths)
     has_global_index = _global_zipmod_index_available(self)
@@ -3482,6 +3491,11 @@ def _sync_zipmod_workbench_chrome(self) -> None:
     badge = getattr(self, "koi_zipmod_workbench_face_badge", None)
     if badge is not None:
         badge.setText("当前：索引视图" if is_preview else "当前：检查视图")
+        _fit_zipmod_badge_label(badge)
+
+    queue_status = getattr(self, "koi_zipmod_mod_check_queue_status", None)
+    if queue_status is not None:
+        _fit_zipmod_badge_label(queue_status)
 
     switch_button = getattr(self, "koi_zipmod_workbench_flip_button", None)
     if switch_button is not None:
@@ -3504,8 +3518,6 @@ def _sync_zipmod_workbench_chrome(self) -> None:
         if widget is not None:
             widget.setVisible(is_preview)
     for widget in (
-        getattr(self, "koi_zipmod_workbench_face_badge", None),
-        getattr(self, "koi_zipmod_mod_check_queue_status", None),
         getattr(self, "koi_zipmod_mod_check_button", None),
         getattr(self, "koi_zipmod_mod_queue_clear_button", None),
         getattr(self, "koi_zipmod_guid_search_label", None),
@@ -3648,13 +3660,13 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_workbench_face_badge.setObjectName("QueueCountBadge")
     self.koi_zipmod_workbench_face_badge.setFixedHeight(26)
     self.koi_zipmod_workbench_face_badge.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    self.koi_zipmod_workbench_face_badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    self.koi_zipmod_workbench_face_badge.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
     workbench_header.addWidget(self.koi_zipmod_workbench_face_badge, 0, Qt.AlignmentFlag.AlignVCenter)
     self.koi_zipmod_mod_check_queue_status = QLabel("队列：0 张卡片")
     self.koi_zipmod_mod_check_queue_status.setObjectName("QueueCountBadge")
     self.koi_zipmod_mod_check_queue_status.setFixedHeight(26)
     self.koi_zipmod_mod_check_queue_status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    self.koi_zipmod_mod_check_queue_status.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    self.koi_zipmod_mod_check_queue_status.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
     workbench_header.addWidget(self.koi_zipmod_mod_check_queue_status, 0, Qt.AlignmentFlag.AlignVCenter)
     workbench_header.addStretch(1)
 
