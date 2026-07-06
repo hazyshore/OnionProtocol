@@ -23,9 +23,10 @@ class SceneZipmodRequirementTests(unittest.TestCase):
             b"ModID\x00!pcdude.lairddestros3dhentaix-rays\x00Slot"
         )
 
-        with patch.object(scene_data, "read_png_payload", return_value=SimpleNamespace(is_png=True, extra_bytes=blob)):
+        with patch.object(scene_data, "read_png_payload", return_value=SimpleNamespace(is_png=True, extra_bytes=blob)) as read_payload:
             required = scene_data.extract_scene_zipmod_requirements(r"D:\cards\scene.png")
 
+        read_payload.assert_called_once_with(scene_data.Path(r"D:\cards\scene.png"), keep_png_bytes=False)
         self.assertEqual([req.guid for req in required], ["yamadamod.nohairb"])
         self.assertEqual(required[0].source, "scene_modid")
 

@@ -73,6 +73,7 @@ MOD_USAGE_CARD_PATH_ROLE = int(Qt.ItemDataRole.UserRole.value) + 3
 MOD_USAGE_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 4
 MOD_USAGE_ROW_ID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 5
 ZIPMOD_PREVIEW_HEADER_HEIGHT_SCALE = 0.4
+MOD_CHECK_SCENE_PARSE_WORKERS_MAX = 4
 MOD_USAGE_COLUMNS = ["卡片", "游戏", "GUID", "Mod 名称", "本地状态", "云端状态"]
 MOD_REPOSITORY_CONFIGS = (
     ("mod_repository", "Mod 仓库"),
@@ -2546,12 +2547,12 @@ class _ZipmodModCheckQueueWorker(QObject):
 
     def _parse_job_order(self) -> list[tuple[int, dict[str, str]]]:
         weighted = [
-            (0 if size >= 0 else 1, -size, index, job)
+            (0 if size >= 0 else 1, size, index, job)
             for index, job in enumerate(self.jobs, 1)
             for size in (self._job_file_size(job),)
         ]
         weighted.sort(key=lambda item: (item[0], item[1], item[2]))
-        return [(index, job) for _missing, _negative_size, index, job in weighted]
+        return [(index, job) for _missing, _size, index, job in weighted]
 
     def _progress_emit_step(self, total: int) -> int:
         total = max(0, int(total or 0))
@@ -2733,6 +2734,9 @@ class _ZipmodModCheckQueueWorker(QObject):
             source_needs_full: set[tuple[str, str]] = set()
             parse_wall_started = time.perf_counter()
             parse_workers = min(max(1, int(self.parse_workers or 1)), max(total, 1))
+            has_scene_jobs = any(str(job.get("file_type", "") or "").strip().lower() == "scene" for job in self.jobs)
+            if has_scene_jobs:
+                parse_workers = min(parse_workers, MOD_CHECK_SCENE_PARSE_WORKERS_MAX)
             parsed_by_index: dict[int, dict[str, object]] = {}
             progress_state: dict[str, tuple[int, float]] = {}
             progress_step = self._progress_emit_step(total)
@@ -2740,7 +2744,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                 self.use_process_parser
                 and self.use_fast_requirements
                 and not self.collect_plugin_records
-                and not any(str(job.get("file_type", "") or "").strip().lower() == "scene" for job in self.jobs)
+                and not has_scene_jobs
             )
 
             def emit_progress(current: int, total_count: int, message: str, phase: str, *, force: bool = False) -> None:
@@ -2767,6 +2771,8 @@ class _ZipmodModCheckQueueWorker(QObject):
                 else:
                     parse_label = "正在并行解析卡片依赖" if parse_workers > 1 else "正在解析卡片依赖"
                     parse_worker_text = f"线程：{parse_workers}"
+                    if has_scene_jobs:
+                        parse_worker_text += "（场景卡限流）"
                 emit_progress(0, total, f"{parse_label}：0/{total}\n{parse_worker_text}", "parse", force=True)
             if use_process_parser:
                 completed_parses = 0
@@ -3036,7 +3042,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     f"- 解析卡片依赖：墙钟 {parse_wall_seconds:.2f} 秒 / 累计 {parse_seconds:.2f} 秒 / {parse_executor_text}",
                     f"- 查询索引缓存：{index_seconds:.2f} 秒",
                     f"- 生成检查结果：{report_seconds:.2f} 秒",
-                    "- 快速模式：大文件优先解析卡片，默认使用独立进程纯字节 ModID 扫描，进度更新已节流；已跳过 PluginListTool/BepInEx 插件诊断，未命中全局索引时不做实时全目录扫描。",
+                    "- 快速模式：小文件优先解析卡片以尽快反馈进度，普通卡默认使用独立进程纯字节 ModID 扫描；场景卡会自动降低并发，已跳过 PluginListTool/BepInEx 插件诊断，未命中全局索引时不做实时全目录扫描。",
                     "",
                 ]
             )

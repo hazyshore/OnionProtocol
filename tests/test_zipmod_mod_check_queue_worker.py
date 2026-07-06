@@ -271,7 +271,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             self.assertGreater(max_active, 1)
             self.assertEqual(finished_payloads[0]["processed"], 4)
 
-    def test_parse_job_order_prioritizes_large_files(self):
+    def test_parse_job_order_prioritizes_small_files(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
             small = tmp / "small.png"
@@ -288,7 +288,38 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
             ordered = worker._parse_job_order()
 
-            self.assertEqual([index for index, _job in ordered], [2, 1, 3])
+            self.assertEqual([index for index, _job in ordered], [1, 2, 3])
+
+    def test_scene_jobs_are_limited_to_four_parse_threads(self):
+        jobs = [
+            {"path": rf"D:\cards\scene_{index}.png", "file_type": "scene", "game": "kk", "mods": "", "repo": ""}
+            for index in range(8)
+        ]
+        worker = _ZipmodModCheckQueueWorker(jobs, parse_workers=8)
+        active = 0
+        max_active = 0
+        active_lock = threading.Lock()
+        progress_messages = []
+
+        def slow_scene_extract(path):
+            nonlocal active, max_active
+            with active_lock:
+                active += 1
+                max_active = max(max_active, active)
+            try:
+                time.sleep(0.05)
+                return [ModRequirement(f"com.example.{Path(path).stem}", source="scene_modid")]
+            finally:
+                with active_lock:
+                    active -= 1
+
+        worker.progress.connect(lambda _current, _total, message: progress_messages.append(str(message)))
+
+        with patch.object(koi_zipmod_page, "extract_scene_zipmod_requirements", side_effect=slow_scene_extract):
+            worker.run()
+
+        self.assertLessEqual(max_active, 4)
+        self.assertTrue(any("线程：4（场景卡限流）" in message for message in progress_messages))
 
     def test_run_throttles_parse_progress_for_large_queues(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

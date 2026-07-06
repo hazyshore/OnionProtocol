@@ -1412,7 +1412,7 @@ def extract_scene_zipmod_requirements(scene_path: str | Path) -> List[ModRequire
     """
     scene = Path(scene_path)
     try:
-        payload = read_png_payload(scene)
+        payload = read_png_payload(scene, keep_png_bytes=False)
     except Exception:
         return []
     if not payload.is_png:
