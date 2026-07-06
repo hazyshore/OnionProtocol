@@ -4,7 +4,9 @@ from pathlib import Path
 try:
     from tools.cloudflare_r2_mod_mirror_worker.upload_gui import (
         UPLOADER_PROTOCOL_VERSION,
+        UPLOAD_GUID_EXCLUSIONS_ENABLED,
         ModUploadItem,
+        apply_upload_history_skip,
         is_sha256_not_found_response,
         should_use_metadata_session,
         should_use_multipart_upload,
@@ -18,6 +20,12 @@ else:
 
 
 class UploadGuiMetadataTests(unittest.TestCase):
+    def test_upload_guid_exclusions_are_disabled(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+
+        self.assertFalse(UPLOAD_GUID_EXCLUSIONS_ENABLED)
+
     def test_metadata_contains_v2_shader_and_chalist_fields(self):
         if UPLOAD_GUI_IMPORT_ERROR is not None:
             self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
@@ -86,6 +94,35 @@ class UploadGuiMetadataTests(unittest.TestCase):
         self.assertLess(upload_metadata_json_size(metadata), 8 * 1024)
         self.assertFalse(should_use_metadata_session(metadata))
         self.assertFalse(should_use_multipart_upload(item, metadata))
+
+    def test_upload_records_skip_by_guid_without_cloud_preflight(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+        item = ModUploadItem(
+            path=Path("SameGuidDifferentSha.zipmod"),
+            guid="com.test.recorded",
+            name="Same GUID",
+            version="2.0",
+            author="tester",
+            size=123,
+            sha256="d" * 64,
+        )
+        item.status = "待上传"
+        history = {
+            "sha256": {},
+            "guid": {
+                "com.test.recorded": {
+                    "status": "已上传",
+                    "guid": "com.test.recorded",
+                    "sha256": "e" * 64,
+                    "recorded_at": "2026-07-06 18:42:06",
+                }
+            },
+        }
+
+        self.assertTrue(apply_upload_history_skip(item, history))
+        self.assertEqual(item.status, "本地记录跳过")
+        self.assertIn("guid:com.test.recorded", item.error)
 
     def test_sha256_not_found_response_is_recoverable(self):
         if UPLOAD_GUI_IMPORT_ERROR is not None:
