@@ -1106,6 +1106,10 @@ class ThemePackageTests(unittest.TestCase):
         from ui.themes import apply_background_transparency
         colors = {
             "panel_bg": "#112233",
+            "sidebar_bg": "#223344",
+            "nav_bg_hover": "#334455",
+            "nav_bg_checked": "#445566",
+            "nav_bg_checked_hover": "#556677",
             "app_bg": "#445566",
             "page_bg": "#111111",
             "field_bg": "#abcdef",
@@ -1125,6 +1129,10 @@ class ThemePackageTests(unittest.TestCase):
         }
         converted = apply_background_transparency(colors, active)
         self.assertTrue(converted["panel_bg"].startswith("rgba("))
+        self.assertEqual(converted["sidebar_bg"], "rgba(34, 51, 68, 0.500)")
+        self.assertEqual(converted["nav_bg_hover"], "rgba(51, 68, 85, 0.500)")
+        self.assertEqual(converted["nav_bg_checked"], "rgba(68, 85, 102, 0.500)")
+        self.assertEqual(converted["nav_bg_checked_hover"], "rgba(85, 102, 119, 0.500)")
         self.assertTrue(converted["app_bg"].startswith("rgba("))
         self.assertEqual(converted["page_bg"], "rgba(17, 17, 17, 0.000)")
         self.assertEqual(converted["field_bg"], "rgba(171, 205, 239, 0.600)")

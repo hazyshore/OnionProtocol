@@ -2,9 +2,9 @@
   "schema_version": 2,
   "id": "re_zero_isekai",
   "name": "RE：从零开始的异世界生活",
-  "description": "Re:Zero 卢古尼卡记忆书页主题：黑紫外壳、暖紫灰面板、羊皮纸文字、银紫记忆光与冰晶焦点线。",
+  "description": "Re:Zero 卢古尼卡记忆书页主题：半透明黑紫外壳、暖紫灰面板、羊皮纸文字、银紫记忆光与冰晶焦点线。",
   "author": "OnionProtocol",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "meta": {
     "tags": ["anime", "re-zero", "isekai", "witch", "dark", "purple"]
   },
@@ -294,68 +294,68 @@
   "background": {
     "image": "wallpapers/111921413_p0-おやすみ♪スバル.jpg",
     "overlay_color": "{palette.void0}",
-    "overlay_opacity": 0.72,
+    "overlay_opacity": 0.66,
     "surface_alpha": 0.03,
-    "panel_alpha": 0.76,
-    "field_alpha": 0.76,
-    "display_alpha": 0.72,
-    "card_alpha": 0.68,
+    "panel_alpha": 0.64,
+    "field_alpha": 0.72,
+    "display_alpha": 0.66,
+    "card_alpha": 0.60,
     "transition": "memory_fade"
   },
   "background_tokens": {
     "emilia_nocturne": {
       "image": "wallpapers/111921413_p0-おやすみ♪スバル.jpg",
       "overlay_color": "{palette.void0}",
-      "overlay_opacity": 0.72,
+      "overlay_opacity": 0.66,
       "surface_alpha": 0.03,
-      "panel_alpha": 0.76,
-      "field_alpha": 0.76,
-      "display_alpha": 0.72,
-      "card_alpha": 0.68,
+      "panel_alpha": 0.64,
+      "field_alpha": 0.72,
+      "display_alpha": 0.66,
+      "card_alpha": 0.60,
       "transition": "memory_fade"
     },
     "emilia_summer": {
       "image": "wallpapers/119103645_p0-夏日的白色.png",
       "overlay_color": "{palette.void0}",
-      "overlay_opacity": 0.72,
+      "overlay_opacity": 0.66,
       "surface_alpha": 0.03,
-      "panel_alpha": 0.78,
-      "field_alpha": 0.78,
-      "display_alpha": 0.74,
-      "card_alpha": 0.70,
+      "panel_alpha": 0.68,
+      "field_alpha": 0.74,
+      "display_alpha": 0.70,
+      "card_alpha": 0.62,
       "transition": "memory_fade"
     },
     "rem_sky": {
       "image": "wallpapers/132817240_p0-RE⑥.png",
       "overlay_color": "{palette.void0}",
-      "overlay_opacity": 0.72,
+      "overlay_opacity": 0.66,
       "surface_alpha": 0.03,
-      "panel_alpha": 0.76,
-      "field_alpha": 0.76,
-      "display_alpha": 0.73,
-      "card_alpha": 0.68,
+      "panel_alpha": 0.66,
+      "field_alpha": 0.72,
+      "display_alpha": 0.68,
+      "card_alpha": 0.60,
       "transition": "memory_fade"
     },
     "beatrice_amber": {
       "image": "wallpapers/146347413_p0-Bea.jpg",
       "overlay_color": "{palette.void0}",
-      "overlay_opacity": 0.72,
+      "overlay_opacity": 0.68,
       "surface_alpha": 0.03,
-      "panel_alpha": 0.80,
-      "field_alpha": 0.80,
-      "display_alpha": 0.76,
-      "card_alpha": 0.72,
+      "panel_alpha": 0.70,
+      "field_alpha": 0.76,
+      "display_alpha": 0.72,
+      "card_alpha": 0.64,
       "transition": "memory_fade"
     },
     "snow_castle": {
       "image": "wallpapers/861128dfcc7250dd4caae5e997ccba0057b6b15c.jpg",
       "overlay_color": "{palette.void0}",
-      "overlay_opacity": 0.72,
+      "overlay_opacity": 0.70,
       "surface_alpha": 0.03,
-      "panel_alpha": 0.82,
-      "field_alpha": 0.82,
-      "display_alpha": 0.70,
-      "card_alpha": 0.74,
+      "panel_alpha": 0.76,
+      "field_alpha": 0.80,
+      "display_alpha": 0.68,
+      "card_alpha": 0.70,
       "transition": "memory_fade"
     }
   },
@@ -406,11 +406,11 @@
     "checkin": "emilia_summer",
     "log": {
       "token": "snow_castle",
-      "overlay_opacity": 0.72,
-      "panel_alpha": 0.84,
-      "display_alpha": 0.66,
-      "field_alpha": 0.80,
-      "card_alpha": 0.72
+      "overlay_opacity": 0.70,
+      "panel_alpha": 0.78,
+      "display_alpha": 0.62,
+      "field_alpha": 0.76,
+      "card_alpha": 0.68
     },
     "settings": "beatrice_amber",
     "about": "beatrice_amber"
@@ -573,10 +573,7 @@
   },
   "rich_text": {
     "page.unpack_pack.title": [
-      {"text": "RE", "role": "re_zero_title_re"},
-      {"text": "：从零开始的", "role": "re_zero_title_plain"},
-      {"text": "异世界", "role": "re_zero_title_isekai"},
-      {"text": "生活", "role": "re_zero_title_plain"}
+      {"text": "解包 / 打包", "role": "re_zero_title_plain"}
     ],
     "page.unpack_pack.subtitle": [
       {"text": "解包、伪装打包与分卷处理", "role": "page_subtitle_parchment"}

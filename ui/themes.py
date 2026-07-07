@@ -59,7 +59,14 @@ FONT_FILE_KEYS = ("family_file", "mono_family_file")
 # 壁纸激活时要转半透明的背景 token；页面容器背景固定透明，避免卡片之间再盖一层底色。
 WALLPAPER_SURFACE_TOKENS = ("app_bg", "body_bg")
 WALLPAPER_PAGE_TOKENS = ("page_bg",)
-WALLPAPER_PANEL_TOKENS = ("sidebar_bg", "panel_bg", "queue_panel_bg")
+WALLPAPER_PANEL_TOKENS = (
+    "sidebar_bg",
+    "panel_bg",
+    "queue_panel_bg",
+    "nav_bg_hover",
+    "nav_bg_checked",
+    "nav_bg_checked_hover",
+)
 WALLPAPER_FIELD_TOKENS = (
     "field_bg",
     "field_bg_alt",
