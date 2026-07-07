@@ -171,7 +171,11 @@ class AnimatedWallpaperHost(QWidget):
             ok = self._current.set_wallpaper(image_path, overlay_color=overlay_color, overlay_opacity=overlay_opacity)
             self._motion = dict(motion or {}) if motion else None
             self._sync_motion_timer()
-            self.show()
+            if ok:
+                self._current.setGeometry(self.rect())
+                self._current.show()
+                self._next.hide()
+                self.show()
             return ok
         if not self._current.has_wallpaper():
             ok = self._current.set_wallpaper(image_path, overlay_color=overlay_color, overlay_opacity=overlay_opacity)
@@ -179,7 +183,13 @@ class AnimatedWallpaperHost(QWidget):
             self._current_path = image_path if ok else ""
             self._motion = dict(motion or {}) if motion else None
             self._sync_motion_timer()
-            self.setVisible(ok)
+            if ok:
+                self._current.setGeometry(self.rect())
+                self._current.show()
+                self._next.hide()
+                self.show()
+            else:
+                self.hide()
             return ok
         ok = self._next.set_wallpaper(image_path, overlay_color=overlay_color, overlay_opacity=overlay_opacity)
         if not ok:
