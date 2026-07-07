@@ -60,6 +60,7 @@ class DraculaTitleBar(QFrame):
         self._brand_expanded_width = self._base_brand_expanded_width
         self._brand_collapsed_width = self._base_brand_collapsed_width
         self.setObjectName("TopBar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(52)
         self._icon_path = icon_path
         self._resource_dir = Path(icon_path).resolve().parent if icon_path else Path.cwd()

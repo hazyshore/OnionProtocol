@@ -563,7 +563,7 @@ def _base_dark_stylesheet():
                 border-top-right-radius: 0px;
             }
             QFrame#TitleBrandBox {
-                background: #21252b;
+                background: transparent;
                 border: none;
                 border-top-left-radius: 16px;
             }
@@ -585,7 +585,7 @@ def _base_dark_stylesheet():
                 border: none;
             }
             QFrame#TitleMainArea {
-                background: #21252b;
+                background: transparent;
                 border: none;
                 border-top-right-radius: 16px;
             }
@@ -2841,13 +2841,20 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 background-color: {theme_color(theme, "page_bg")};
                 border: none;
             }}
-            QFrame#TopBar,
+            QFrame#TopBar {{
+                background-color: {theme_color(theme, "titlebar_bg")};
+                border-bottom-color: {theme_color(theme, "titlebar_border")};
+                border-top-left-radius: {theme_shape(theme, "window_radius")}px;
+                border-top-right-radius: {theme_shape(theme, "window_radius")}px;
+            }}
+            QFrame#TopBar[isMaximized="true"] {{
+                border-top-left-radius: 0px;
+                border-top-right-radius: 0px;
+            }}
             QFrame#TitleBrandBox,
             QFrame#TitleMainArea {{
-                background-color: {theme_color(theme, "titlebar_bg")};
-            }}
-            QFrame#TopBar {{
-                border-bottom-color: {theme_color(theme, "titlebar_border")};
+                background: transparent;
+                background-color: transparent;
             }}
             QFrame#TitleLogoFrame {{
                 background-color: transparent;

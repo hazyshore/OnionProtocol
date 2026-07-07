@@ -76,6 +76,24 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertEqual(theme.description, "原默认深色主题")
         self.assertEqual(theme.colors["panel_bg"], DEFAULT_THEME_COLORS["panel_bg"])
 
+    def test_titlebar_background_is_owned_by_topbar(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(root / "themes" / "re_zero_isekai", root)
+        stylesheet = get_stylesheet(theme, 1.0)
+
+        topbar_index = stylesheet.rfind("QFrame#TopBar {")
+        self.assertNotEqual(topbar_index, -1)
+        topbar_rule = stylesheet[topbar_index:stylesheet.find("}", topbar_index)]
+        self.assertIn("background-color: rgba(10, 6, 16, 0.420);", topbar_rule)
+        self.assertIn("border-top-right-radius: 16px;", topbar_rule)
+
+        brand_index = stylesheet.rfind("QFrame#TitleBrandBox,")
+        self.assertNotEqual(brand_index, -1)
+        title_region_rule = stylesheet[brand_index:stylesheet.find("}", brand_index)]
+        self.assertIn("QFrame#TitleMainArea", title_region_rule)
+        self.assertIn("background-color: transparent;", title_region_rule)
+        self.assertNotIn("background-color: rgba(10, 6, 16, 0.420);", title_region_rule)
+
     def test_custom_theme_overrides_known_color_tokens(self):
         with tempfile.TemporaryDirectory() as tmp:
             theme_dir = Path(tmp) / "themes"
