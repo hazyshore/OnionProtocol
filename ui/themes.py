@@ -7,7 +7,7 @@ import shutil
 import zipfile
 import base64
 import zlib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +51,7 @@ THEME_PACKAGE_EXTENSION = ".optheme"
 THEME_FOLDER_MANIFEST = "theme.json"
 MIN_THEME_SCHEMA_VERSION = 1
 CURRENT_THEME_SCHEMA_VERSION = 2
+DEFAULT_BACKGROUND_TOKEN = "_default"
 
 # 字体文件声明键：单独收集到 LoadedTheme.font_files，绝不进 fonts 字号字典。
 FONT_FILE_KEYS = ("family_file", "mono_family_file")
@@ -892,6 +893,13 @@ class LoadedTheme:
     background: dict[str, Any] | None = None
     font_files: tuple[tuple[str, Path], ...] = ()
     pkg_root: Path | None = None
+    background_tokens: dict[str, dict[str, Any]] = field(default_factory=dict)
+    background_transitions: dict[str, dict[str, Any]] = field(default_factory=dict)
+    background_motions: dict[str, dict[str, Any]] = field(default_factory=dict)
+    page_backgrounds: dict[str, dict[str, Any]] = field(default_factory=dict)
+    rich_text_roles: dict[str, dict[str, Any]] = field(default_factory=dict)
+    text_effects: dict[str, dict[str, Any]] = field(default_factory=dict)
+    rich_text: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1093,6 +1101,13 @@ def solid_dark_purple_theme(ref: str = SOLID_DARK_PURPLE_THEME_ID, errors: tuple
         effects=_default_effects_for_colors(DEFAULT_THEME_COLORS),
         components={},
         errors=errors,
+        background_tokens={},
+        background_transitions={},
+        background_motions={},
+        page_backgrounds={},
+        rich_text_roles={},
+        text_effects={},
+        rich_text={},
     )
 
 
@@ -1374,6 +1389,7 @@ def _load_theme_data(
             font_files = _collect_font_files(raw_fonts, pkg_root, errors)
             merge_fonts = {k: v for k, v in raw_fonts.items() if k not in FONT_FILE_KEYS}
             _merge_theme_fonts(fonts, merge_fonts, errors)
+    rich_text_roles = _clean_rich_text_roles(data.get("rich_text_roles", {}), colors, fonts, color_refs, errors)
     shape = dict(DEFAULT_THEME_SHAPE)
     raw_shape = data.get("shape", {})
     if raw_shape:
@@ -1394,6 +1410,8 @@ def _load_theme_data(
             errors.append("effects 必须是对象，已使用默认效果设置。")
         else:
             _merge_theme_effects(effects, raw_effects, colors, errors, color_refs)
+    text_effects = _clean_text_effects(data.get("text_effects", {}), colors, color_refs, errors)
+    rich_text = _clean_rich_text(data.get("rich_text", {}), errors)
     colors["card_title_glow"] = str(effects["card_title_glow"]["color"])
     colors["card_body_glow"] = str(effects["card_body_glow"]["color"])
     colors["page_title_glow"] = str(effects["page_title_glow"]["color"])
@@ -1408,7 +1426,20 @@ def _load_theme_data(
         or meta.get("desc")
         or meta.get("summary")
     )
-    background = _clean_theme_background(data.get("background"), pkg_root, errors)
+    background = _clean_theme_background(data.get("background"), pkg_root, errors, color_refs, colors)
+    background_transitions = _clean_background_transitions(data.get("background_transitions", {}), errors)
+    background_motions = _clean_background_motions(data.get("background_motions", {}), errors)
+    background_tokens = _clean_background_tokens(data.get("background_tokens", {}), pkg_root, errors, color_refs, colors)
+    if background is not None:
+        background_tokens.setdefault(DEFAULT_BACKGROUND_TOKEN, dict(background))
+    page_backgrounds = _clean_page_backgrounds(
+        data.get("page_backgrounds", {}),
+        background_tokens,
+        pkg_root,
+        errors,
+        color_refs,
+        colors,
+    )
     return LoadedTheme(
         ref=pkg_ref,
         theme_id=theme_id,
@@ -1426,6 +1457,13 @@ def _load_theme_data(
         background=background,
         font_files=font_files,
         pkg_root=pkg_root,
+        background_tokens=background_tokens,
+        background_transitions=background_transitions,
+        background_motions=background_motions,
+        page_backgrounds=page_backgrounds,
+        rich_text_roles=rich_text_roles,
+        text_effects=text_effects,
+        rich_text=rich_text,
     )
 
 
@@ -1453,12 +1491,27 @@ def _collect_font_files(raw_fonts: dict, pkg_root: Path | None, errors: list[str
     return tuple(collected)
 
 
-def _clean_theme_background(raw: Any, pkg_root: Path | None, errors: list[str]) -> dict[str, Any] | None:
+def _clamp_float(value: Any, default: float, minimum: float, maximum: float) -> float:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, num))
+
+
+def _clean_theme_background(
+    raw: Any,
+    pkg_root: Path | None,
+    errors: list[str],
+    color_refs: dict[str, dict[str, str]] | None = None,
+    colors: dict[str, str] | None = None,
+    label: str = "background",
+) -> dict[str, Any] | None:
     """解析 background 块；image 不存在则降级为 None（不显示壁纸，不报致命错误）。"""
     if raw is None:
         return None
     if not isinstance(raw, dict):
-        errors.append("background 必须是对象，已忽略壁纸设置。")
+        errors.append(f"{label} 必须是对象，已忽略壁纸设置。")
         return None
     image_rel = str(raw.get("image") or "").strip()
     if not image_rel:
@@ -1474,17 +1527,13 @@ def _clean_theme_background(raw: Any, pkg_root: Path | None, errors: list[str]) 
         errors.append(f"壁纸图片不存在，已忽略：{image_rel}")
         return None
 
-    def _clamp01(value: Any, default: float) -> float:
-        try:
-            num = float(value)
-        except (TypeError, ValueError):
-            return default
-        return max(0.0, min(1.0, num))
-
     fit = str(raw.get("fit") or "cover").strip().lower()
     if fit != "cover":
         fit = "cover"
     overlay_color = str(raw.get("overlay_color") or "").strip()
+    if overlay_color and colors is not None:
+        resolved = _resolve_theme_color(overlay_color, colors, color_refs)
+        overlay_color = resolved or overlay_color
     if overlay_color and not _is_hex_color(overlay_color):
         errors.append(f"overlay_color 不是有效颜色，已忽略：{overlay_color}")
         overlay_color = ""
@@ -1492,13 +1541,316 @@ def _clean_theme_background(raw: Any, pkg_root: Path | None, errors: list[str]) 
         "image": str(image_path),
         "fit": fit,
         "overlay_color": _normalize_hex(overlay_color) if overlay_color else "",
-        "overlay_opacity": _clamp01(raw.get("overlay_opacity"), 0.35),
-        "surface_alpha": _clamp01(raw.get("surface_alpha"), 0.0),
-        "panel_alpha": _clamp01(raw.get("panel_alpha"), 0.55),
-        "field_alpha": _clamp01(raw.get("field_alpha"), 1.0),
-        "display_alpha": _clamp01(raw.get("display_alpha"), 1.0),
-        "card_alpha": _clamp01(raw.get("card_alpha"), 0.60),
+        "overlay_opacity": _clamp_float(raw.get("overlay_opacity"), 0.35, 0.0, 1.0),
+        "surface_alpha": _clamp_float(raw.get("surface_alpha"), 0.0, 0.0, 1.0),
+        "panel_alpha": _clamp_float(raw.get("panel_alpha"), 0.55, 0.0, 1.0),
+        "field_alpha": _clamp_float(raw.get("field_alpha"), 1.0, 0.0, 1.0),
+        "display_alpha": _clamp_float(raw.get("display_alpha"), 1.0, 0.0, 1.0),
+        "card_alpha": _clamp_float(raw.get("card_alpha"), 0.60, 0.0, 1.0),
     }
+
+
+def _clean_background_transitions(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        errors.append("background_transitions 必须是对象，已忽略。")
+        return {}
+    allowed_types = {"crossfade", "slide_fade", "zoom_fade"}
+    allowed_directions = {"from_right", "from_left", "from_top", "from_bottom", "to_right", "to_left", "to_top", "to_bottom"}
+    allowed_easing = {"linear", "out_cubic", "in_out_cubic"}
+    result: dict[str, dict[str, Any]] = {}
+    for name, value in raw.items():
+        token = _clean_identifier(name)
+        if not token or not isinstance(value, dict):
+            errors.append(f"background_transitions.{name} 必须是对象。")
+            continue
+        kind = str(value.get("type") or "crossfade").strip().lower()
+        if kind not in allowed_types:
+            errors.append(f"未知背景转场类型：{kind}，已回退为 crossfade。")
+            kind = "crossfade"
+        direction = str(value.get("direction") or "from_right").strip().lower()
+        if direction not in allowed_directions:
+            direction = "from_right"
+        easing = str(value.get("easing") or "out_cubic").strip().lower()
+        if easing not in allowed_easing:
+            easing = "out_cubic"
+        result[token] = {
+            "type": kind,
+            "duration_ms": int(round(_clamp_float(value.get("duration_ms"), 280, 80, 2000))),
+            "direction": direction,
+            "distance": int(round(_clamp_float(value.get("distance"), 42, 0, 160))),
+            "easing": easing,
+        }
+    return result
+
+
+def _clean_background_motions(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        errors.append("background_motions 必须是对象，已忽略。")
+        return {}
+    allowed_types = {"mouse_parallax", "slow_drift"}
+    result: dict[str, dict[str, Any]] = {}
+    for name, value in raw.items():
+        token = _clean_identifier(name)
+        if not token or not isinstance(value, dict):
+            errors.append(f"background_motions.{name} 必须是对象。")
+            continue
+        kind = str(value.get("type") or "mouse_parallax").strip().lower()
+        if kind not in allowed_types:
+            errors.append(f"未知背景动态类型：{kind}，已回退为 mouse_parallax。")
+            kind = "mouse_parallax"
+        result[token] = {
+            "type": kind,
+            "amount": _clamp_float(value.get("amount"), 12.0, 0.0, 60.0),
+            "smooth": _clamp_float(value.get("smooth"), 0.12, 0.01, 1.0),
+            "zoom_safe_area": _clamp_float(value.get("zoom_safe_area"), 1.05, 1.0, 1.2),
+            "speed": _clamp_float(value.get("speed"), 1.0, 0.05, 5.0),
+        }
+    return result
+
+
+def _clean_background_tokens(
+    raw: Any,
+    pkg_root: Path | None,
+    errors: list[str],
+    color_refs: dict[str, dict[str, str]],
+    colors: dict[str, str],
+) -> dict[str, dict[str, Any]]:
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        errors.append("background_tokens 必须是对象，已忽略。")
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for name, value in raw.items():
+        token = _clean_identifier(name)
+        if not token:
+            continue
+        config = _clean_theme_background(value, pkg_root, errors, color_refs, colors, f"background_tokens.{token}")
+        if config is None:
+            continue
+        if isinstance(value, dict):
+            transition = str(value.get("transition") or "").strip()
+            motion = str(value.get("motion") or "").strip()
+            if transition:
+                config["transition"] = transition
+            if motion:
+                config["motion"] = motion
+        result[token] = config
+    return result
+
+
+def _clean_page_backgrounds(
+    raw: Any,
+    background_tokens: dict[str, dict[str, Any]],
+    pkg_root: Path | None,
+    errors: list[str],
+    color_refs: dict[str, dict[str, str]],
+    colors: dict[str, str],
+) -> dict[str, dict[str, Any]]:
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        errors.append("page_backgrounds 必须是对象，已忽略。")
+        return {}
+    alpha_fields = {"overlay_opacity", "surface_alpha", "panel_alpha", "field_alpha", "display_alpha", "card_alpha"}
+    result: dict[str, dict[str, Any]] = {}
+    for page, value in raw.items():
+        page_key = _clean_identifier(page)
+        if not page_key:
+            continue
+        base: dict[str, Any] = {}
+        override = value
+        if isinstance(value, str):
+            token = value.strip()
+            if token not in background_tokens:
+                errors.append(f"page_backgrounds.{page_key} 引用了未知背景 token：{token}")
+                continue
+            config = dict(background_tokens[token])
+            config["token"] = token
+            result[page_key] = config
+            continue
+        if not isinstance(value, dict):
+            errors.append(f"page_backgrounds.{page_key} 必须是字符串或对象。")
+            continue
+        token = str(value.get("token") or "").strip()
+        if token:
+            if token not in background_tokens:
+                errors.append(f"page_backgrounds.{page_key}.token 未知：{token}")
+            else:
+                base = dict(background_tokens[token])
+                base["token"] = token
+        if value.get("image"):
+            parsed = _clean_theme_background(value, pkg_root, errors, color_refs, colors, f"page_backgrounds.{page_key}")
+            if parsed is not None:
+                base.update(parsed)
+        elif not base:
+            errors.append(f"page_backgrounds.{page_key} 缺少 image 或有效 token。")
+            continue
+        overlay_color = str(value.get("overlay_color") or "").strip()
+        if overlay_color:
+            resolved = _resolve_theme_color(overlay_color, colors, color_refs)
+            if resolved:
+                base["overlay_color"] = resolved
+        for field_name in alpha_fields:
+            if field_name in value:
+                base[field_name] = _clamp_float(value.get(field_name), float(base.get(field_name, 0.0)), 0.0, 1.0)
+        for field_name in ("transition", "motion"):
+            text = str(value.get(field_name) or "").strip()
+            if text:
+                base[field_name] = text
+        result[page_key] = base
+    return result
+
+
+def _clean_rich_text_roles(
+    raw: Any,
+    colors: dict[str, str],
+    fonts: dict[str, str | int],
+    color_refs: dict[str, dict[str, str]],
+    errors: list[str],
+) -> dict[str, dict[str, Any]]:
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        errors.append("rich_text_roles 必须是对象，已忽略。")
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for name, value in raw.items():
+        token = _clean_identifier(name)
+        if not token or not isinstance(value, dict):
+            errors.append(f"rich_text_roles.{name} 必须是对象。")
+            continue
+        role: dict[str, Any] = {}
+        for field_name in ("color", "fill"):
+            if field_name in value:
+                color = _resolve_theme_color(value.get(field_name), colors, color_refs)
+                if color:
+                    role[field_name] = color
+                else:
+                    errors.append(f"rich_text_roles.{token}.{field_name} 颜色无效：{value.get(field_name)}")
+        if "font_weight" in value:
+            weight_value = value.get("font_weight")
+            if isinstance(weight_value, str) and weight_value in fonts:
+                weight_value = fonts[weight_value]
+            parsed = _parse_int(weight_value)
+            if parsed is not None:
+                role["font_weight"] = max(100, min(1000, parsed))
+        if "effect" in value:
+            role["effect"] = str(value.get("effect") or "").strip()
+        for flag in ("italic", "underline"):
+            if flag in value:
+                role[flag] = bool(value.get(flag))
+        result[token] = role
+    return result
+
+
+def _clean_text_effects(
+    raw: Any,
+    colors: dict[str, str],
+    color_refs: dict[str, dict[str, str]],
+    errors: list[str],
+) -> dict[str, dict[str, Any]]:
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        errors.append("text_effects 必须是对象，已忽略。")
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    allowed_animations = {"none", "breath", "shine", "glitch"}
+    for name, value in raw.items():
+        token = _clean_identifier(name)
+        if not token or not isinstance(value, dict):
+            errors.append(f"text_effects.{name} 必须是对象。")
+            continue
+        effect: dict[str, Any] = {}
+        fill = _resolve_theme_color(value.get("fill"), colors, color_refs) if "fill" in value else None
+        if fill:
+            effect["fill"] = fill
+        for group in ("outline", "glow", "gradient", "shadow"):
+            raw_group = value.get(group)
+            if not isinstance(raw_group, dict):
+                continue
+            clean: dict[str, Any] = {}
+            for key, raw_value in raw_group.items():
+                key_text = str(key or "").strip()
+                if key_text in {"color", "from", "to"}:
+                    color = _resolve_theme_color(raw_value, colors, color_refs)
+                    if color:
+                        clean[key_text] = color
+                elif key_text in {"width", "radius", "layers"}:
+                    clean[key_text] = int(round(_clamp_float(raw_value, 1, 0, 64)))
+                elif key_text == "alpha":
+                    clean[key_text] = _clamp_float(raw_value, 1.0, 0.0, 1.0)
+                elif key_text == "direction":
+                    clean[key_text] = str(raw_value or "horizontal").strip().lower()
+            if clean:
+                effect[group] = clean
+        raw_animation = value.get("animation")
+        if isinstance(raw_animation, dict):
+            kind = str(raw_animation.get("type") or "none").strip().lower()
+            if kind not in allowed_animations:
+                kind = "none"
+            effect["animation"] = {
+                "type": kind,
+                "intensity": _clamp_float(raw_animation.get("intensity"), 0.15, 0.0, 0.35 if kind == "glitch" else 1.0),
+                "speed": _clamp_float(raw_animation.get("speed"), 1.0, 0.05, 5.0),
+            }
+        result[token] = effect
+    return result
+
+
+def _clean_rich_text(raw: Any, errors: list[str]) -> dict[str, Any]:
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        errors.append("rich_text 必须是对象，已忽略。")
+        return {}
+
+    def clean_segments(value: Any, label: str) -> list[dict[str, Any]]:
+        if not isinstance(value, list):
+            errors.append(f"{label} 必须是片段数组。")
+            return []
+        segments: list[dict[str, Any]] = []
+        for index, item in enumerate(value):
+            if isinstance(item, str):
+                segments.append({"text": item})
+                continue
+            if not isinstance(item, dict):
+                errors.append(f"{label}[{index}] 必须是字符串或对象。")
+                continue
+            text = str(item.get("text") or "")
+            segment: dict[str, Any] = {"text": text}
+            for key in ("role", "color", "effect", "font_weight"):
+                if key in item:
+                    segment[key] = str(item.get(key) or "").strip()
+            for flag in ("italic", "underline"):
+                if flag in item:
+                    segment[flag] = bool(item.get(flag))
+            segments.append(segment)
+        return segments
+
+    result: dict[str, Any] = {}
+    for key, value in raw.items():
+        text_key = str(key or "").strip()
+        if not text_key:
+            continue
+        if isinstance(value, list):
+            result[text_key] = clean_segments(value, f"rich_text.{text_key}")
+        elif isinstance(value, dict):
+            localized: dict[str, list[dict[str, Any]]] = {}
+            for locale, locale_value in value.items():
+                locale_key = str(locale or "").strip()
+                if not locale_key:
+                    continue
+                localized[locale_key] = clean_segments(locale_value, f"rich_text.{text_key}.{locale_key}")
+            result[text_key] = localized
+        else:
+            errors.append(f"rich_text.{text_key} 必须是数组或语言对象。")
+    return result
 
 
 def _hex_to_rgba(hex_color: str, alpha: float) -> str:
@@ -1517,8 +1869,32 @@ def _hex_to_rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({r}, {g}, {b}, {a:.3f})"
 
 
-def background_is_active(theme: LoadedTheme | None) -> bool:
-    background = getattr(theme, "background", None)
+def resolve_theme_background(theme: LoadedTheme | None, page_key: str | None = None) -> dict[str, Any] | None:
+    """返回当前页面最终壁纸配置；页面未配置时回退旧 background。"""
+    if not isinstance(theme, LoadedTheme):
+        return None
+    key = _clean_identifier(page_key or "")
+    background: dict[str, Any] | None = None
+    if key and isinstance(theme.page_backgrounds, dict):
+        page_background = theme.page_backgrounds.get(key)
+        if isinstance(page_background, dict) and page_background.get("image"):
+            background = dict(page_background)
+    if background is None and isinstance(theme.background, dict) and theme.background.get("image"):
+        background = dict(theme.background)
+        background.setdefault("token", DEFAULT_BACKGROUND_TOKEN)
+    if not background:
+        return None
+    transition_name = str(background.get("transition") or "").strip()
+    motion_name = str(background.get("motion") or "").strip()
+    if transition_name and transition_name in theme.background_transitions:
+        background["transition_config"] = dict(theme.background_transitions[transition_name])
+    if motion_name and motion_name in theme.background_motions:
+        background["motion_config"] = dict(theme.background_motions[motion_name])
+    return background
+
+
+def background_is_active(theme: LoadedTheme | dict[str, Any] | None) -> bool:
+    background = theme if isinstance(theme, dict) else getattr(theme, "background", None)
     return bool(isinstance(background, dict) and background.get("image"))
 
 

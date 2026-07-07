@@ -42,10 +42,19 @@ class ResourceBrowserStyleMixin:
 
     # 这个函数块负责处理theme用于资源浏览器styles，服务浏览器网格、侧栏或详情的当前运行路径。
     def _theme_for_resource_browser_styles(self, theme):
-        if isinstance(theme, LoadedTheme) and background_is_active(theme):
+        if isinstance(theme, LoadedTheme):
+            owner = getattr(self, "owner_window", None)
+            current_background = None
+            if owner is not None:
+                getter = getattr(owner, "current_page_background", None)
+                if callable(getter):
+                    current_background = getter()
+            background = current_background if isinstance(current_background, dict) else theme.background
+            if not background_is_active(background):
+                return theme
             return replace(
                 theme,
-                colors=apply_background_transparency(theme.colors, theme.background),
+                colors=apply_background_transparency(theme.colors, background),
             )
         return theme
 

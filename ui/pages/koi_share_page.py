@@ -398,10 +398,13 @@ class ShareCardQueueWidget(DropListWidget):
         self.setMinimumHeight(96)
 
     def apply_theme_styles(self):
-        theme = getattr(self.window(), "current_theme", None)
+        owner = self.window()
+        theme = getattr(owner, "current_theme", None)
+        background_getter = getattr(owner, "current_page_background", None)
+        background = background_getter() if callable(background_getter) else getattr(theme, "background", None)
         qss_colors = (
-            apply_background_transparency(theme.colors, theme.background)
-            if background_is_active(theme) else theme
+            apply_background_transparency(theme.colors, background)
+            if background_is_active(background) else theme
         )
 
         def qss_color(token: str) -> str:

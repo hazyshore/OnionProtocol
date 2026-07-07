@@ -799,6 +799,83 @@ schema 2 支持更清晰的状态组写法。比如普通按钮可以这样写�
 
 所有 `*_opacity` / `*_alpha` 都会被夹到 `[0, 1]`。壁纸激活时，上面那些背景 token 会自动从纯色转成半透明 `rgba`，让壁纸透出来；没有壁纸时这些 token 保持原样。
 
+### 页面背景 token、转场与动态
+
+除了旧的单个 `background`，主题也可以定义可复用的页面背景 token。旧 `background` 会继续作为全局回退；某个页面没有配置背景时，会自动回退到旧 `background`。
+
+```json
+{
+  "background_tokens": {
+    "calm_blue": {
+      "image": "wallpapers/blue.jpg",
+      "overlay_color": "{colors.app_bg}",
+      "overlay_opacity": 0.38,
+      "surface_alpha": 0.06,
+      "panel_alpha": 0.58,
+      "field_alpha": 0.86,
+      "display_alpha": 0.74,
+      "card_alpha": 0.62,
+      "transition": "slide_soft",
+      "motion": "mouse_float"
+    }
+  },
+  "background_transitions": {
+    "slide_soft": {
+      "type": "slide_fade",
+      "duration_ms": 420,
+      "direction": "from_right",
+      "distance": 42,
+      "easing": "out_cubic"
+    }
+  },
+  "background_motions": {
+    "mouse_float": {
+      "type": "mouse_parallax",
+      "amount": 16,
+      "smooth": 0.12,
+      "zoom_safe_area": 1.06
+    }
+  },
+  "page_backgrounds": {
+    "unpack_pack": "calm_blue",
+    "settings": {
+      "token": "calm_blue",
+      "image": "wallpapers/settings.jpg",
+      "overlay_opacity": 0.52
+    }
+  }
+}
+```
+
+支持的转场：
+
+- `crossfade`：交叉淡入淡出。
+- `slide_fade`：位移 + 淡入淡出。
+- `zoom_fade`：轻微缩放 + 淡入淡出。
+
+支持的动态：
+
+- `mouse_parallax`：跟随鼠标轻微浮动。
+- `slow_drift`：无交互时缓慢漂移。
+
+数值会自动限制在安全范围内：`duration_ms` 80-2000，`distance` 0-160，`amount` 0-60，`zoom_safe_area` 1.0-1.2。
+
+可用页面 key：
+
+```text
+unpack_pack
+card_browser
+koi_editor
+koi_share
+koi_zipmod
+koi_model
+koi_scene
+checkin
+log
+settings
+about
+```
+
 ### 包内自带字体
 
 主题包可以携带 `.ttf` / `.otf` 字体文件，运行时用 `QFontDatabase` 注册，这样**不依赖用户系统是否已安装该字体**。在 `fonts` 块里用文件声明：
@@ -817,6 +894,67 @@ schema 2 支持更清晰的状态组写法。比如普通按钮可以这样写�
 - 字体文件声明只影响 family，**不会改字号**（主题依然禁止改字号）。
 - 文件缺失或注册失败时只记日志、自动回退到系统字体，不会崩。
 - 切换主题时会回收上一个主题注册的字体，避免冲突。
+
+## 富文本角色与文字特效
+
+主题可以定义富文本角色和文字特效。第一版主要用于页面标题、页面副标题、标题栏页面标题和标题栏页面副标题，不会全局替换普通文字。
+
+```json
+{
+  "rich_text_roles": {
+    "page_title_plain": {
+      "color": "text_strong",
+      "font_weight": "weight_title"
+    },
+    "page_title_emphasis": {
+      "color": "accent_alt",
+      "font_weight": "weight_title",
+      "effect": "soft_neon"
+    }
+  },
+  "text_effects": {
+    "soft_neon": {
+      "fill": "accent_alt",
+      "outline": {"color": "app_bg", "width": 1},
+      "glow": {"color": "accent_alt", "radius": 14, "layers": 2, "alpha": 0.62},
+      "gradient": {"from": "text_strong", "to": "accent_alt", "direction": "horizontal"},
+      "animation": {"type": "breath", "intensity": 0.18, "speed": 1.0}
+    }
+  },
+  "rich_text": {
+    "page.unpack_pack.title": [
+      {"text": "解包 / ", "role": "page_title_plain"},
+      {"text": "打包", "role": "page_title_emphasis"}
+    ],
+    "page.unpack_pack.subtitle": [
+      {"text": "解包、伪装打包与分卷处理", "role": "page_title_plain"}
+    ]
+  }
+}
+```
+
+`rich_text` 的 key 规则：
+
+```text
+page.<页面key>.title
+page.<页面key>.subtitle
+```
+
+片段字段：
+
+- `text`：显示文本，会自动转义，不会当作 HTML。
+- `role`：引用 `rich_text_roles`。
+- `color`、`font_weight`、`effect`：可直接覆盖 role。
+- `italic`、`underline`：布尔值。
+
+文字特效字段：
+
+- `outline`：描边。
+- `glow`：多层发光。
+- `gradient`：渐变填充。
+- `animation`：支持 `breath`、`shine`、轻量 `glitch`。当前 `glitch` 强度会限制到 0.35。
+
+建议用语义化 role，例如 `page_title_emphasis`，不要把 role 命名为 `blue_text`。这样以后做多语言时，同一段“强调文本”可以在不同语言里换位置、换译文，但继续引用同一个视觉角色。
 
 ### 在设置页加载主题包
 

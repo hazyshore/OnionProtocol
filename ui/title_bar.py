@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QSize, QTimer
 from PySide6.QtGui import QPixmap, QIcon, QFont, QColor, QPainter, QPen
 from app.icon_resources import icon_dir_available, icon_exists, icon_file_path
 from app.version import APP_VERSION_SHORT
+from ui.themed_rich_label import AnimatedRichTextLabel
 
 
 class TitleLogoFrame(QFrame):
@@ -143,10 +144,10 @@ class DraculaTitleBar(QFrame):
         page_text_layout = QVBoxLayout(self.page_title_text_box)
         page_text_layout.setContentsMargins(0, 0, 0, 0)
         page_text_layout.setSpacing(0)
-        self.page_title_label = QLabel("")
+        self.page_title_label = AnimatedRichTextLabel("")
         self.page_title_label.setObjectName("TitlePageTitleLabel")
         self.page_title_label.setAlignment(Qt.AlignLeft | Qt.AlignBottom)
-        self.page_subtitle_label = QLabel("")
+        self.page_subtitle_label = AnimatedRichTextLabel("")
         self.page_subtitle_label.setObjectName("TitlePageSubtitleLabel")
         self.page_subtitle_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         page_text_layout.addWidget(self.page_title_label)
@@ -246,6 +247,19 @@ class DraculaTitleBar(QFrame):
             self.page_title_group.setVisible(enabled)
             self.title_label.setVisible(not enabled)
             self._apply_page_title_scale()
+
+    def set_page_title_segments(self, title_segments=None, subtitle_segments=None, title="", subtitle="", enabled=False, theme=None):
+        self.set_page_title(title, subtitle, enabled)
+        if not hasattr(self, "page_title_group"):
+            return
+        for label, segments, fallback in (
+            (self.page_title_label, title_segments, title),
+            (self.page_subtitle_label, subtitle_segments, subtitle),
+        ):
+            if hasattr(label, "set_theme"):
+                label.set_theme(theme)
+            if hasattr(label, "set_segments"):
+                label.set_segments(segments or [{"text": fallback or ""}], fallback)
 
     def set_window_title_visible(self, visible=True):
         if getattr(self, "_page_title_enabled", False):

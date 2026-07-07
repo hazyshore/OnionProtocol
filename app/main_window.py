@@ -45,7 +45,9 @@ from ui.dialogs import MissingToolDialog
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
 from ui.title_bar import DraculaTitleBar
-from ui.wallpaper import WallpaperLayer
+from ui.wallpaper import AnimatedWallpaperHost
+from ui.rich_text import resolve_rich_text
+from ui.themed_rich_label import AnimatedRichTextLabel
 from ui.cards import create_card as build_card, add_form_label as build_form_label
 from ui.cut_corner_overlay import set_cut_corner_overlay
 from ui.floating_scrollbars import RoundedOverlayScrollBar
@@ -58,6 +60,7 @@ from ui.themes import (
     background_is_active,
     ensure_user_theme_dir,
     load_theme,
+    resolve_theme_background,
     theme_color,
     theme_effect_color,
     theme_effect_radius,
@@ -235,6 +238,20 @@ CHECKIN_PAGE_INDEX = 9
 LOG_PAGE_INDEX = 10
 SETTINGS_PAGE_INDEX = 11
 ABOUT_PAGE_INDEX = 12
+PAGE_BACKGROUND_KEYS = {
+    0: "unpack_pack",
+    1: "unpack_pack",
+    CARD_BROWSER_PAGE_INDEX: "card_browser",
+    3: "koi_editor",
+    4: "koi_share",
+    6: "koi_zipmod",
+    7: "koi_model",
+    8: "koi_scene",
+    CHECKIN_PAGE_INDEX: "checkin",
+    LOG_PAGE_INDEX: "log",
+    SETTINGS_PAGE_INDEX: "settings",
+    ABOUT_PAGE_INDEX: "about",
+}
 
 
 def normalize_user_mode(value) -> str:
@@ -1383,10 +1400,15 @@ class AutoUnpackerApp(QMainWindow):
                 ABOUT_PAGE_INDEX: ("关于", "压缩工具状态、软件信息与版本说明", "关于\n状态与信息"),
             }
             title, subtitle, status = page_meta.get(index, page_meta[0])
-            self.page_title.setText(title)
-            self.page_subtitle.setText(subtitle)
+            self.apply_rich_page_titles(index, title, subtitle)
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_page_title"):
-                self.top_bar.set_page_title(title, subtitle, enabled=(index in {0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}))
+                enabled = index in {0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}
+                title_segments = resolve_rich_text(getattr(self, "current_theme", None), f"page.{self.page_key_for_index(index)}.title", title)
+                subtitle_segments = resolve_rich_text(getattr(self, "current_theme", None), f"page.{self.page_key_for_index(index)}.subtitle", subtitle)
+                if hasattr(self.top_bar, "set_page_title_segments"):
+                    self.top_bar.set_page_title_segments(title_segments, subtitle_segments, title, subtitle, enabled, getattr(self, "current_theme", None))
+                else:
+                    self.top_bar.set_page_title(title, subtitle, enabled=enabled)
             elif hasattr(self, "top_bar") and hasattr(self.top_bar, "title_label"):
                 self.top_bar.title_label.setText("洋葱协议 - KK/KKS工具箱")
             if hasattr(self, 'page_header_bar'):
@@ -1397,7 +1419,56 @@ class AutoUnpackerApp(QMainWindow):
 
         self._sync_card_browser_title_toolbar()
         self.refresh_sidebar_icons()
+        self.apply_page_background_theme(index)
         self.sync_window_border_overlay_geometry()
+
+    def page_key_for_index(self, index) -> str:
+        try:
+            index = int(index)
+        except Exception:
+            index = 0
+        return PAGE_BACKGROUND_KEYS.get(index, "unpack_pack")
+
+    def current_page_background(self):
+        background = getattr(self, "_current_page_background", None)
+        if isinstance(background, dict):
+            return background
+        index = self.content_stack.currentIndex() if hasattr(self, "content_stack") else 0
+        background = resolve_theme_background(getattr(self, "current_theme", None), self.page_key_for_index(index))
+        self._current_page_background = background
+        return background
+
+    def apply_rich_page_titles(self, index, title: str, subtitle: str) -> None:
+        theme = getattr(self, "current_theme", None)
+        page_key = self.page_key_for_index(index)
+        title_segments = resolve_rich_text(theme, f"page.{page_key}.title", title)
+        subtitle_segments = resolve_rich_text(theme, f"page.{page_key}.subtitle", subtitle)
+        for label, segments, fallback in (
+            (getattr(self, "page_title", None), title_segments, title),
+            (getattr(self, "page_subtitle", None), subtitle_segments, subtitle),
+        ):
+            if label is None:
+                continue
+            if hasattr(label, "set_theme"):
+                label.set_theme(theme)
+            if hasattr(label, "set_segments"):
+                label.set_segments(segments, fallback)
+            else:
+                label.setText(fallback)
+
+    def apply_page_background_theme(self, index=None):
+        if index is None:
+            index = self.content_stack.currentIndex() if hasattr(self, "content_stack") else 0
+        background = resolve_theme_background(getattr(self, "current_theme", None), self.page_key_for_index(index))
+        old_background = getattr(self, "_current_page_background", None)
+        self._current_page_background = background
+        old_signature = (old_background or {}).get("image") if isinstance(old_background, dict) else None
+        new_signature = (background or {}).get("image") if isinstance(background, dict) else None
+        if old_signature != new_signature or bool(old_background) != bool(background):
+            self.setStyleSheet(get_stylesheet(getattr(self, "current_theme", None), getattr(self, "_ui_scale", 1.0), background))
+            self.apply_value_text_colors()
+            self.apply_card_panel_shape_theme()
+        self.apply_wallpaper_theme()
 
     def create_card(self, title="", object_name=""):
         return build_card(title, object_name)
@@ -1557,7 +1628,7 @@ class AutoUnpackerApp(QMainWindow):
         root_layout.addWidget(self.window_shell, 1)
 
         # 壁纸层：WindowShell 最底层子 widget，不入布局，靠 Resize 同步几何并 lower() 沉底。
-        self.wallpaper_layer = WallpaperLayer(self.window_shell)
+        self.wallpaper_layer = AnimatedWallpaperHost(self.window_shell)
         self.wallpaper_layer.setGeometry(self.window_shell.rect())
         self.wallpaper_layer.lower()
 
@@ -1686,9 +1757,9 @@ class AutoUnpackerApp(QMainWindow):
         page_text_layout = self.page_text_layout
         page_text_layout.setContentsMargins(0, 0, 0, 0)
         page_text_layout.setSpacing(2)
-        self.page_title = QLabel("自动解包")
+        self.page_title = AnimatedRichTextLabel("自动解包")
         self.page_title.setObjectName("CurrentPageTitle")
-        self.page_subtitle = QLabel("自动解包、修复与深度扫描伪装内容")
+        self.page_subtitle = AnimatedRichTextLabel("自动解包、修复与深度扫描伪装内容")
         self.page_subtitle.setObjectName("CurrentPageSubtitle")
         page_text_layout.addWidget(self.page_title)
         page_text_layout.addWidget(self.page_subtitle)
@@ -2000,9 +2071,10 @@ class AutoUnpackerApp(QMainWindow):
     def apply_value_text_colors(self):
         """统一修正用户输入值、路径值和下拉选项文字颜色。"""
         theme = getattr(self, "current_theme", None)
+        background = self.current_page_background() if hasattr(self, "current_page_background") else getattr(theme, "background", None)
         qss_colors = (
-            apply_background_transparency(theme.colors, theme.background)
-            if background_is_active(theme) else theme
+            apply_background_transparency(theme.colors, background)
+            if background_is_active(background) else theme
         )
 
         def qss_color(token: str) -> str:
@@ -2375,8 +2447,8 @@ class AutoUnpackerApp(QMainWindow):
         if card_style != "liquid_glass" and not (isinstance(glass_config, dict) and glass_config.get("enabled")):
             glass_config = None
         card_alpha = None
-        if background_is_active(theme):
-            background = getattr(theme, "background", None)
+        background = self.current_page_background() if hasattr(self, "current_page_background") else getattr(theme, "background", None)
+        if background_is_active(background):
             if isinstance(background, dict):
                 card_alpha = float(background.get("card_alpha", 0.60))
         for card in self.findChildren(QGroupBox):
@@ -2540,7 +2612,11 @@ class AutoUnpackerApp(QMainWindow):
         if not hasattr(self, "current_theme"):
             self.current_theme = load_theme(DEFAULT_THEME_ID, self.app_dir)
             self.theme_ref = self.current_theme.ref
-        self.setStyleSheet(get_stylesheet(self.current_theme, getattr(self, "_ui_scale", 1.0)))
+        self._current_page_background = resolve_theme_background(
+            self.current_theme,
+            self.page_key_for_index(self.content_stack.currentIndex() if hasattr(self, "content_stack") else 0),
+        )
+        self.setStyleSheet(get_stylesheet(self.current_theme, getattr(self, "_ui_scale", 1.0), self.current_page_background()))
         self.sync_window_shell_chrome()
         title_bar = getattr(self, "top_bar", None)
         logo_frame = getattr(title_bar, "logo_frame", None)
@@ -2671,12 +2747,14 @@ class AutoUnpackerApp(QMainWindow):
         if layer is None:
             return
         theme = getattr(self, "current_theme", None)
-        background = getattr(theme, "background", None)
-        if background_is_active(theme) and isinstance(background, dict):
+        background = self.current_page_background() if hasattr(self, "current_page_background") else getattr(theme, "background", None)
+        if background_is_active(background) and isinstance(background, dict):
             ok = layer.set_wallpaper(
                 background.get("image", ""),
                 overlay_color=background.get("overlay_color", "") or theme_color(theme, "app_bg"),
                 overlay_opacity=float(background.get("overlay_opacity", 0.0)),
+                transition=background.get("transition_config") if isinstance(background.get("transition_config"), dict) else None,
+                motion=background.get("motion_config") if isinstance(background.get("motion_config"), dict) else None,
             )
             if ok:
                 self.sync_wallpaper_layer_geometry()
@@ -2691,6 +2769,8 @@ class AutoUnpackerApp(QMainWindow):
         self.current_theme = loaded
         self.theme_ref = loaded.ref or DEFAULT_THEME_ID
         self.apply_dark_theme()
+        if hasattr(self, "content_stack") and hasattr(self, "page_title"):
+            self.switch_page(self.content_stack.currentIndex())
         self.apply_value_text_colors()
         if loaded.errors and hasattr(self, "log"):
             for error in loaded.errors:

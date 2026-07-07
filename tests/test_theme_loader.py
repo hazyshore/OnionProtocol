@@ -12,6 +12,7 @@ from ui.themes import (
     SOLID_DARK_PURPLE_THEME_ID,
     list_theme_options,
     load_theme,
+    resolve_theme_background,
     theme_effect_color,
     theme_effect_radius,
 )
@@ -1263,6 +1264,59 @@ class ThemePackageTests(unittest.TestCase):
         self.assertFalse(_is_safe_zip_member("a/../../b"))
         self.assertTrue(_is_safe_zip_member("theme.json"))
         self.assertTrue(_is_safe_zip_member("wallpapers/bg.png"))
+
+    def test_background_tokens_page_overrides_and_motion_clamps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / "themes" / "animated"
+            (pkg / "wallpapers").mkdir(parents=True)
+            self._write_image(pkg / "wallpapers" / "base.png")
+            self._write_image(pkg / "wallpapers" / "settings.png")
+            (pkg / "theme.json").write_text(
+                json.dumps({
+                    "name": "Animated",
+                    "colors": {"app_bg": "#101820"},
+                    "background_tokens": {
+                        "calm": {
+                            "image": "wallpapers/base.png",
+                            "overlay_color": "app_bg",
+                            "overlay_opacity": 2,
+                            "panel_alpha": 0.4,
+                            "transition": "slide",
+                            "motion": "float",
+                        }
+                    },
+                    "background_transitions": {
+                        "slide": {"type": "slide_fade", "duration_ms": 9000, "distance": 999, "easing": "bad"}
+                    },
+                    "background_motions": {
+                        "float": {"type": "mouse_parallax", "amount": 999, "zoom_safe_area": 2}
+                    },
+                    "page_backgrounds": {
+                        "unpack_pack": "calm",
+                        "settings": {"token": "calm", "image": "wallpapers/settings.png", "overlay_opacity": 0.52},
+                        "missing": "nope",
+                    },
+                }),
+                encoding="utf-8",
+            )
+            theme = load_theme(str(pkg), tmp)
+        self.assertIn("calm", theme.background_tokens)
+        self.assertEqual(theme.background_tokens["calm"]["overlay_color"], "#101820")
+        self.assertEqual(theme.background_tokens["calm"]["overlay_opacity"], 1.0)
+        self.assertEqual(theme.background_transitions["slide"]["duration_ms"], 2000)
+        self.assertEqual(theme.background_transitions["slide"]["distance"], 160)
+        self.assertEqual(theme.background_transitions["slide"]["easing"], "out_cubic")
+        self.assertEqual(theme.background_motions["float"]["amount"], 60.0)
+        self.assertEqual(theme.background_motions["float"]["zoom_safe_area"], 1.2)
+        unpack = resolve_theme_background(theme, "unpack_pack")
+        settings = resolve_theme_background(theme, "settings")
+        self.assertIsNotNone(unpack)
+        self.assertIsNotNone(settings)
+        self.assertTrue(unpack["image"].endswith("base.png"))
+        self.assertTrue(settings["image"].endswith("settings.png"))
+        self.assertEqual(settings["overlay_opacity"], 0.52)
+        self.assertEqual(settings["transition_config"]["type"], "slide_fade")
+        self.assertTrue(any("未知背景 token" in error for error in theme.errors))
 
 
 class FontRegistryTests(unittest.TestCase):

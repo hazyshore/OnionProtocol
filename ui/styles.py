@@ -4225,13 +4225,21 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
         """
 
 
-def get_stylesheet(theme: LoadedTheme | dict[str, str] | None = None, ui_scale: float = 1.0):
+def get_stylesheet(
+    theme: LoadedTheme | dict[str, str] | None = None,
+    ui_scale: float = 1.0,
+    background_config: dict | None = None,
+):
     active_theme = theme or default_theme()
     # 壁纸激活时把容器/面板背景转为半透明 rgba，让壁纸透出；不影响无壁纸主题。
-    if isinstance(active_theme, LoadedTheme) and background_is_active(active_theme):
+    if isinstance(active_theme, LoadedTheme):
+        active_background = background_config if isinstance(background_config, dict) else active_theme.background
+    else:
+        active_background = None
+    if isinstance(active_theme, LoadedTheme) and background_is_active(active_background):
         active_theme = _dataclass_replace(
             active_theme,
-            colors=apply_background_transparency(active_theme.colors, active_theme.background),
+            colors=apply_background_transparency(active_theme.colors, active_background),
         )
     themed = apply_theme_to_stylesheet(_base_dark_stylesheet(), active_theme)
     themed = f"{themed}\n{_theme_override_stylesheet(active_theme)}"
