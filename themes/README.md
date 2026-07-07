@@ -777,6 +777,7 @@ schema 2 支持更清晰的状态组写法。比如普通按钮可以这样写�
   "overlay_color": "#05070d",
   "overlay_opacity": 0.35,
   "surface_alpha": 0.10,
+  "titlebar_alpha": 0.70,
   "panel_alpha": 0.55,
   "field_alpha": 0.82,
   "display_alpha": 0.72,
@@ -792,6 +793,7 @@ schema 2 支持更清晰的状态组写法。比如普通按钮可以这样写�
 - `overlay_opacity`：蒙版不透明度（0–1）。值越大壁纸越暗，文字越清楚。
 - `surface_alpha`：最外层窗口与正文容器背景的不透明度。`0` 表示完全透出壁纸。
 - 页面容器背景（`page_bg`，也就是卡片之间那层底色）在壁纸激活时会固定为透明，不需要每个主题单独处理。
+- `titlebar_alpha`：主标题栏背景的不透明度。不写时默认为 `1.0`，保持不透明；适合壁纸主题单独做半透明标题栏。
 - `panel_alpha`：卡片、侧边栏、队列面板背景的不透明度。如 `0.55` 是半透明毛玻璃感。
 - `field_alpha`：输入框、路径框、下拉框、搜索框这类可输入区域的不透明度。不写时默认为 `1.0`，保持不透明。
 - `display_alpha`：日志、报告、队列、表格、信息面板这类大面积显示区域的不透明度。不写时默认为 `1.0`，保持不透明。
@@ -811,6 +813,7 @@ schema 2 支持更清晰的状态组写法。比如普通按钮可以这样写�
       "overlay_color": "{colors.app_bg}",
       "overlay_opacity": 0.38,
       "surface_alpha": 0.06,
+      "titlebar_alpha": 0.62,
       "panel_alpha": 0.58,
       "field_alpha": 0.86,
       "display_alpha": 0.74,

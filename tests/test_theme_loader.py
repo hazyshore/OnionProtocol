@@ -1088,6 +1088,7 @@ class ThemePackageTests(unittest.TestCase):
                     "image": "bg.png",
                     "overlay_opacity": 5,
                     "panel_alpha": -2,
+                    "titlebar_alpha": -3,
                     "field_alpha": 2,
                     "display_alpha": -1,
                     "fit": "tile",
@@ -1098,6 +1099,7 @@ class ThemePackageTests(unittest.TestCase):
         self.assertIsNotNone(parsed)
         self.assertEqual(parsed["overlay_opacity"], 1.0)  # 夹到 [0,1]
         self.assertEqual(parsed["panel_alpha"], 0.0)
+        self.assertEqual(parsed["titlebar_alpha"], 0.0)
         self.assertEqual(parsed["field_alpha"], 1.0)
         self.assertEqual(parsed["display_alpha"], 0.0)
         self.assertEqual(parsed["fit"], "cover")  # 容错为 cover
@@ -1141,6 +1143,8 @@ class ThemePackageTests(unittest.TestCase):
         self.assertEqual(converted["checkin_cookie_bg"], "rgba(32, 48, 64, 0.600)")
         # titlebar 不在透明列表，保持不变。
         self.assertEqual(converted["titlebar_bg"], "#778899")
+        converted_titlebar = apply_background_transparency(colors, {**active, "titlebar_alpha": 0.35})
+        self.assertEqual(converted_titlebar["titlebar_bg"], "rgba(119, 136, 153, 0.350)")
 
     def test_checkin_tokens_derive_from_theme_when_not_declared(self):
         root = Path(__file__).resolve().parents[1]
@@ -1288,6 +1292,7 @@ class ThemePackageTests(unittest.TestCase):
                             "image": "wallpapers/base.png",
                             "overlay_color": "app_bg",
                             "overlay_opacity": 2,
+                            "titlebar_alpha": 0.25,
                             "panel_alpha": 0.4,
                             "transition": "slide",
                             "motion": "float",
@@ -1301,7 +1306,12 @@ class ThemePackageTests(unittest.TestCase):
                     },
                     "page_backgrounds": {
                         "unpack_pack": "calm",
-                        "settings": {"token": "calm", "image": "wallpapers/settings.png", "overlay_opacity": 0.52},
+                        "settings": {
+                            "token": "calm",
+                            "image": "wallpapers/settings.png",
+                            "overlay_opacity": 0.52,
+                            "titlebar_alpha": 0.45,
+                        },
                         "missing": "nope",
                     },
                 }),
@@ -1311,6 +1321,7 @@ class ThemePackageTests(unittest.TestCase):
         self.assertIn("calm", theme.background_tokens)
         self.assertEqual(theme.background_tokens["calm"]["overlay_color"], "#101820")
         self.assertEqual(theme.background_tokens["calm"]["overlay_opacity"], 1.0)
+        self.assertEqual(theme.background_tokens["calm"]["titlebar_alpha"], 0.25)
         self.assertEqual(theme.background_transitions["slide"]["duration_ms"], 2000)
         self.assertEqual(theme.background_transitions["slide"]["distance"], 160)
         self.assertEqual(theme.background_transitions["slide"]["easing"], "out_cubic")
@@ -1323,6 +1334,7 @@ class ThemePackageTests(unittest.TestCase):
         self.assertTrue(unpack["image"].endswith("base.png"))
         self.assertTrue(settings["image"].endswith("settings.png"))
         self.assertEqual(settings["overlay_opacity"], 0.52)
+        self.assertEqual(settings["titlebar_alpha"], 0.45)
         self.assertEqual(settings["transition_config"]["type"], "slide_fade")
         self.assertTrue(any("未知背景 token" in error for error in theme.errors))
 

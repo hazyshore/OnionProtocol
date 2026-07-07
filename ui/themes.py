@@ -59,6 +59,7 @@ FONT_FILE_KEYS = ("family_file", "mono_family_file")
 # 壁纸激活时要转半透明的背景 token；页面容器背景固定透明，避免卡片之间再盖一层底色。
 WALLPAPER_SURFACE_TOKENS = ("app_bg", "body_bg")
 WALLPAPER_PAGE_TOKENS = ("page_bg",)
+WALLPAPER_TITLEBAR_TOKENS = ("titlebar_bg",)
 WALLPAPER_PANEL_TOKENS = (
     "sidebar_bg",
     "panel_bg",
@@ -1551,6 +1552,7 @@ def _clean_theme_background(
         "overlay_opacity": _clamp_float(raw.get("overlay_opacity"), 0.35, 0.0, 1.0),
         "surface_alpha": _clamp_float(raw.get("surface_alpha"), 0.0, 0.0, 1.0),
         "panel_alpha": _clamp_float(raw.get("panel_alpha"), 0.55, 0.0, 1.0),
+        "titlebar_alpha": _clamp_float(raw.get("titlebar_alpha"), 1.0, 0.0, 1.0),
         "field_alpha": _clamp_float(raw.get("field_alpha"), 1.0, 0.0, 1.0),
         "display_alpha": _clamp_float(raw.get("display_alpha"), 1.0, 0.0, 1.0),
         "card_alpha": _clamp_float(raw.get("card_alpha"), 0.60, 0.0, 1.0),
@@ -1663,7 +1665,15 @@ def _clean_page_backgrounds(
     if not isinstance(raw, dict):
         errors.append("page_backgrounds 必须是对象，已忽略。")
         return {}
-    alpha_fields = {"overlay_opacity", "surface_alpha", "panel_alpha", "field_alpha", "display_alpha", "card_alpha"}
+    alpha_fields = {
+        "overlay_opacity",
+        "surface_alpha",
+        "panel_alpha",
+        "titlebar_alpha",
+        "field_alpha",
+        "display_alpha",
+        "card_alpha",
+    }
     result: dict[str, dict[str, Any]] = {}
     for page, value in raw.items():
         page_key = _clean_identifier(page)
@@ -1910,6 +1920,7 @@ def apply_background_transparency(colors: dict[str, str], background: dict[str, 
     if not isinstance(background, dict) or not background.get("image"):
         return colors
     surface_alpha = float(background.get("surface_alpha", 0.0))
+    titlebar_alpha = float(background.get("titlebar_alpha", 1.0))
     panel_alpha = float(background.get("panel_alpha", 0.55))
     field_alpha = float(background.get("field_alpha", 1.0))
     display_alpha = float(background.get("display_alpha", 1.0))
@@ -1922,6 +1933,8 @@ def apply_background_transparency(colors: dict[str, str], background: dict[str, 
 
     apply_alpha(WALLPAPER_SURFACE_TOKENS, surface_alpha)
     apply_alpha(WALLPAPER_PAGE_TOKENS, 0.0)
+    if titlebar_alpha < 1.0:
+        apply_alpha(WALLPAPER_TITLEBAR_TOKENS, titlebar_alpha)
     apply_alpha(WALLPAPER_PANEL_TOKENS, panel_alpha)
     if field_alpha < 1.0:
         apply_alpha(WALLPAPER_FIELD_TOKENS, field_alpha)
