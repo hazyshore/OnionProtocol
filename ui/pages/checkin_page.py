@@ -283,7 +283,6 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
     condition_row.setContentsMargins(0, 4, 0, 0)
     condition_row.setSpacing(12)
     enabled = QCheckBox("参与运行")
-    enabled.setObjectName("CheckinRunCheck")
     enabled.setChecked(True)
     enabled.setFixedHeight(24)
     condition_row.addWidget(enabled)

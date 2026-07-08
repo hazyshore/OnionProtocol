@@ -1045,17 +1045,6 @@ def _base_dark_stylesheet():
                 font-weight: 700;
                 padding: 0px;
             }
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck {
-                color: #d7ddff;
-                font-size: 12px;
-                font-weight: 700;
-                spacing: 10px;
-            }
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator {
-                width: 18px;
-                height: 18px;
-                border-radius: 5px;
-            }
             QGroupBox#KoiSharePanel QLabel#QueueCountBadge,
             QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge {
                 color: #ffffff;
@@ -1471,6 +1460,7 @@ def _base_dark_stylesheet():
                 outline: 0px;
             }
             QWidget#KoiScenePage QPushButton,
+            QWidget#CheckinPage QPushButton,
             QWidget#KoiZipmodPage QPushButton {
                 background-color: #3a3e52;
                 color: #eef3ff;
@@ -1481,23 +1471,27 @@ def _base_dark_stylesheet():
                 font-weight: 800;
             }
             QWidget#KoiScenePage QPushButton:hover,
+            QWidget#CheckinPage QPushButton:hover,
             QWidget#KoiZipmodPage QPushButton:hover {
                 background-color: #454a62;
                 border-color: #5a627d;
                 color: #ffffff;
             }
             QWidget#KoiScenePage QPushButton:pressed,
+            QWidget#CheckinPage QPushButton:pressed,
             QWidget#KoiZipmodPage QPushButton:pressed {
                 background-color: #303448;
                 border-color: #bd93f9;
             }
             QWidget#KoiScenePage QPushButton:disabled,
+            QWidget#CheckinPage QPushButton:disabled,
             QWidget#KoiZipmodPage QPushButton:disabled {
                 background-color: #272a38;
                 border-color: #303448;
                 color: #747c95;
             }
             QWidget#KoiScenePage QPushButton#PrimaryActionButton,
+            QWidget#CheckinPage QPushButton#PrimaryActionButton,
             QWidget#KoiZipmodPage QPushButton#PrimaryActionButton {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #bd93f9, stop:1 #ff79c6);
                 color: #151722;
@@ -1508,6 +1502,7 @@ def _base_dark_stylesheet():
                 padding: 5px 13px;
             }
             QWidget#KoiScenePage QPushButton#PrimaryActionButton:hover,
+            QWidget#CheckinPage QPushButton#PrimaryActionButton:hover,
             QWidget#KoiZipmodPage QPushButton#PrimaryActionButton:hover {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #caa9fa, stop:1 #ff92d0);
                 border-color: #ffc0df;
@@ -3201,17 +3196,6 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 font-weight: 700;
                 padding: 0px;
             }}
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck {{
-                color: {theme_color(theme, "text")};
-                font-size: 12px;
-                font-weight: 700;
-                spacing: 10px;
-            }}
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator {{
-                width: 18px;
-                height: 18px;
-                border-radius: 5px;
-            }}
             QGroupBox#KoiSharePanel QLabel#QueueCountBadge,
             QGroupBox#KoiShareQueuePanel QLabel#QueueCountBadge {{
                 color: {theme_color(theme, "queue_badge_text")};
@@ -3961,29 +3945,13 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 background-color: {theme_color(theme, "field_disabled_bg")};
                 border-color: {theme_color(theme, "panel_border")};
             }}
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck {{
-                min-height: 24px;
-                max-height: 24px;
-            }}
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator,
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator:hover,
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator:checked,
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator:checked:hover,
-            QWidget#CheckinPage QGroupBox#KoiSharePanel QCheckBox#CheckinRunCheck::indicator:disabled {{
-                width: 18px;
-                height: 18px;
-                min-width: 18px;
-                max-width: 18px;
-                min-height: 18px;
-                max-height: 18px;
-                border-radius: 5px;
-            }}
             QPushButton,
             QMessageBox QPushButton,
             QDialog QPushButton,
             QWidget#SettingsPage QPushButton,
             QWidget#LogPage QPushButton,
             QWidget#KoiScenePage QPushButton,
+            QWidget#CheckinPage QPushButton,
             QWidget#KoiZipmodPage QPushButton,
             QWidget#KoiEditorPage QPushButton,
             QWidget#UnpackToolPane QPushButton,
@@ -4001,6 +3969,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QWidget#SettingsPage QPushButton:hover,
             QWidget#LogPage QPushButton:hover,
             QWidget#KoiScenePage QPushButton:hover,
+            QWidget#CheckinPage QPushButton:hover,
             QWidget#KoiZipmodPage QPushButton:hover,
             QWidget#KoiEditorPage QPushButton:hover,
             QWidget#UnpackToolPane QPushButton:hover,
@@ -4018,6 +3987,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QWidget#SettingsPage QPushButton:pressed,
             QWidget#LogPage QPushButton:pressed,
             QWidget#KoiScenePage QPushButton:pressed,
+            QWidget#CheckinPage QPushButton:pressed,
             QWidget#KoiZipmodPage QPushButton:pressed,
             QWidget#KoiEditorPage QPushButton:pressed,
             QWidget#UnpackToolPane QPushButton:pressed,
@@ -4054,6 +4024,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             }}
             QPushButton#PrimaryActionButton,
             QWidget#KoiScenePage QPushButton#PrimaryActionButton,
+            QWidget#CheckinPage QPushButton#PrimaryActionButton,
             QWidget#KoiZipmodPage QPushButton#PrimaryActionButton,
             QWidget#KoiEditorPage QPushButton#PrimaryActionButton,
             QWidget#UnpackToolPane QPushButton#PrimaryActionButton,
@@ -4065,6 +4036,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             }}
             QPushButton#PrimaryActionButton:hover,
             QWidget#KoiScenePage QPushButton#PrimaryActionButton:hover,
+            QWidget#CheckinPage QPushButton#PrimaryActionButton:hover,
             QWidget#KoiZipmodPage QPushButton#PrimaryActionButton:hover,
             QWidget#KoiEditorPage QPushButton#PrimaryActionButton:hover,
             QWidget#UnpackToolPane QPushButton#PrimaryActionButton:hover,
@@ -4076,6 +4048,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             }}
             QPushButton#PrimaryActionButton:pressed,
             QWidget#KoiScenePage QPushButton#PrimaryActionButton:pressed,
+            QWidget#CheckinPage QPushButton#PrimaryActionButton:pressed,
             QWidget#KoiZipmodPage QPushButton#PrimaryActionButton:pressed,
             QWidget#KoiEditorPage QPushButton#PrimaryActionButton:pressed,
             QWidget#UnpackToolPane QPushButton#PrimaryActionButton:pressed,
@@ -4089,6 +4062,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QTabWidget#KoiShareTabs QPushButton:disabled,
             QWidget#SettingsPage QPushButton:disabled,
             QWidget#KoiScenePage QPushButton:disabled,
+            QWidget#CheckinPage QPushButton:disabled,
             QWidget#KoiZipmodPage QPushButton:disabled,
             QWidget#KoiEditorPage QPushButton:disabled,
             QWidget#UnpackToolPane QPushButton:disabled,
@@ -4101,6 +4075,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             }}
             QPushButton#PrimaryActionButton:disabled,
             QWidget#KoiScenePage QPushButton#PrimaryActionButton:disabled,
+            QWidget#CheckinPage QPushButton#PrimaryActionButton:disabled,
             QWidget#KoiZipmodPage QPushButton#PrimaryActionButton:disabled,
             QWidget#KoiEditorPage QPushButton#PrimaryActionButton:disabled,
             QWidget#UnpackToolPane QPushButton#PrimaryActionButton:disabled,
