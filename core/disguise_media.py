@@ -42,17 +42,12 @@ def minimum_media_uses_per_folder(*, onion_encrypt=False, pack_layers=1, export_
     layers = max(1, int(pack_layers or 1))
     if onion_encrypt:
         return 1
-    plain_copy_uses = layers if export_plain_copy and has_password else 0
-    return layers + plain_copy_uses
+    return layers
 
 
 def required_media_uses_for_folder(volume_count, plain_volume_count=0, *, onion_encrypt=False, pack_layers=1):
     layers = max(1, int(pack_layers or 1))
-    primary_uses = max(0, int(volume_count or 0)) * layers
-    if onion_encrypt:
-        return primary_uses
-    plain_uses = max(0, int(plain_volume_count or 0)) * layers
-    return primary_uses + plain_uses
+    return max(0, int(volume_count or 0)) * layers
 
 
 def remove_media_file(media_path):

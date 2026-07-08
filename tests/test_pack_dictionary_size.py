@@ -195,29 +195,17 @@ class PackDictionarySizeTests(unittest.TestCase):
         self.assertEqual(first_name, "Python教程.mp4")
         self.assertEqual(second_name, "Python教程_part2.mp4")
 
-    def test_plain_copy_disguise_name_has_variant_label(self):
-        worker = PackWorker("7z.exe", [], "", "", "", "4G", "5 - 标准压缩", "32 MB", "LZMA2", "32", "8 GB", "20", "1层", True, use_media_name=True, export_plain_copy=True)
-
-        first_name = worker.final_disguise_name(
-            Path(r"D:\payload\角色包"),
-            Path(r"D:\media\cover_part1.jpg"),
-            1,
-            "未加密",
-        )
-        second_name = worker.final_disguise_name(
-            Path(r"D:\payload\角色包"),
-            Path(r"D:\media\cover_part1.jpg"),
-            2,
-            "未加密",
-        )
-
-        self.assertEqual(first_name, "cover_未加密.jpg")
-        self.assertEqual(second_name, "cover_未加密_part2.jpg")
-
     def test_plain_copy_can_be_enabled_for_plain_password_mode(self):
         worker = PackWorker("7z.exe", [], "", "", "secret", "4G", "5 - 标准压缩", "32 MB", "LZMA2", "32", "8 GB", "20", "1层", False, export_plain_copy=True)
 
         self.assertTrue(worker.should_export_plain_copy)
+
+    def test_plain_copy_archive_name_uses_unencrypted_7z_volume(self):
+        worker = PackWorker("7z.exe", [], "", "", "secret", "4G", "5 - 标准压缩", "32 MB", "LZMA2", "32", "8 GB", "20", "1层", False, export_plain_copy=True)
+
+        name = worker.plain_archive_output_name(Path(r"D:\payload\角色包"), 2)
+
+        self.assertEqual(name, "角色包_plain.7z.002")
 
     def test_pack_worker_applies_selected_7z_options_to_commands(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -293,7 +281,7 @@ class PackDictionarySizeTests(unittest.TestCase):
             worker.run()
 
             output_names = sorted(path.name for path in output_dir.iterdir())
-            self.assertTrue(any("_未加密" in name for name in output_names))
+            self.assertIn("payload_plain.7z.001", output_names)
             self.assertTrue(any("_未加密" not in name for name in output_names))
             encrypted_core = worker.commands[0]
             plain_core = next(cmd for cmd in worker.commands if any(str(item).endswith("_plain.7z") for item in cmd))
@@ -367,6 +355,44 @@ class PackDictionarySizeTests(unittest.TestCase):
 
             self.assertFalse(media.exists())
             self.assertTrue(any(output_dir.iterdir()))
+
+    def test_plain_copy_does_not_consume_disguise_media_when_remove_used_media_is_enabled(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            media_dir = root / "media"
+            output_dir = root / "out"
+            payload.mkdir()
+            media_dir.mkdir()
+            (payload / "data.txt").write_text("hello", encoding="utf-8")
+            media = media_dir / "cover.jpg"
+            media.write_bytes(b"jpg")
+            worker = RecordingPackWorker(
+                "7z.exe",
+                [str(payload)],
+                str(output_dir),
+                str(media_dir),
+                "secret",
+                "4G",
+                "5 - 标准压缩",
+                "32 MB",
+                "LZMA2",
+                "32",
+                "8 GB",
+                "20",
+                "1层",
+                False,
+                export_plain_copy=True,
+                remove_used_media=True,
+            )
+
+            worker.run()
+
+            output_names = sorted(path.name for path in output_dir.iterdir())
+            self.assertEqual(worker.result_status, "success")
+            self.assertFalse(media.exists())
+            self.assertIn("payload_plain.7z.001", output_names)
+            self.assertTrue(any(name.endswith(".jpg") and "_未加密" not in name for name in output_names))
 
     def test_remove_used_media_fails_before_work_when_minimum_media_is_insufficient(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -486,7 +512,8 @@ class PackDictionarySizeTests(unittest.TestCase):
             self.assertNotIn("-ponion-pass", core_cmd)
             self.assertTrue(worker.sealed_targets)
             self.assertIn("cover.jpg", output_names)
-            self.assertIn("cover_未加密.jpg", output_names)
+            self.assertIn("payload_plain.7z.001", output_names)
+            self.assertNotIn("cover_未加密.jpg", output_names)
 
 
 if __name__ == "__main__":

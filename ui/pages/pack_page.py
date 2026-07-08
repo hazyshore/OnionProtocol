@@ -40,7 +40,7 @@ def setup_pack_page(window):
     h_row1.addWidget(self.cb_onion_encrypt)
     h_row1.addSpacing(20)
     self.cb_pack_export_plain_copy = QCheckBox("同时输出未加密版")
-    self.cb_pack_export_plain_copy.setToolTip("启用 Onion 专属加密或填写普通压缩密码时，额外输出一份未加密伪装文件，文件名会带“未加密”标记。")
+    self.cb_pack_export_plain_copy.setToolTip("启用 Onion 专属加密或填写普通压缩密码时，额外输出一份未加密 7z 压缩包，文件名会带“未加密”标记。")
     self.add_form_label(h_row1, "密钥方式:")
     self.pack_key_mode = QComboBox()
     self.pack_key_mode.setObjectName("ValueComboBox")
