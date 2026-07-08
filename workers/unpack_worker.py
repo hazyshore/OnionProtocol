@@ -1,9 +1,7 @@
 import os
 import re
 import shutil
-import struct
 import subprocess
-import hashlib
 import json
 from pathlib import Path
 
@@ -15,6 +13,8 @@ from core.utils import (
     collect_output_inventory, compare_output_inventory, folder_size,
     create_task_temp_dir, cleanup_task_temp_dir, paths_overlap
 )
+from core import embedded_payload, split_archives
+from core.task_result import classify_unpack_result_message, with_environment_hint
 from core.onion_container import (
     OnionContainerError,
     OnionCryptoUnavailable,
@@ -152,62 +152,10 @@ class UnpackWorker(QThread):
         return reasons
 
     def with_environment_hint(self, detail):
-        """失败或部分完成时追加压缩工具版本风险提示。"""
-        detail = str(detail or "").strip()
-        if not self.tool_environment_warnings:
-            return detail
-        hint = "；".join(self.tool_environment_warnings[:3])
-        if not hint:
-            return detail
-        if hint in detail:
-            return detail
-        return f"{detail}；环境提示：{hint}" if detail else f"环境提示：{hint}"
+        return with_environment_hint(detail, self.tool_environment_warnings)
 
     def classify_result_message(self, status, reason_text=""):
-        """给主界面按钮使用的短结果文本。
-
-        注意优先级：
-        - WinRAR 返回码 3、密码不正确、解密失败、CRC/校验失败，都应显示“密码错误”；
-        - 只有没有明确密码错误信号时，才把交互式无输出归为“密码输入取消/未完成”。
-        """
-        if status == "success":
-            return "解包完成：已检测到输出"
-        if status == "partial":
-            return "部分完成：请查看日志"
-
-        text = str(reason_text or "")
-        password_error_keywords = (
-            "密码错误",
-            "密码不正确",
-            "不正确",
-            "解密失败",
-            "未完成解密",
-            "CRC",
-            "校验失败",
-            "返回码 3",
-            "返回码3",
-            "Wrong password",
-            "Data Error",
-        )
-        if any(keyword in text for keyword in password_error_keywords):
-            return "解包失败：密码错误"
-        if "取消" in text or "未完成" in text or "交互式" in text:
-            return "解包未完成：密码输入取消"
-        if "密码" in text:
-            return "解包失败：密码错误"
-        if "Onion" in text:
-            return "解包失败：Onion 包无法解封"
-        if "分卷" in text or "首卷" in text or "不连续" in text:
-            return "解包失败：分卷不完整"
-        if "源文件不存在" in text:
-            return "解包失败：源文件不存在"
-        if "超时" in text:
-            return "解包失败：命令超时"
-        if "异常" in text:
-            return "解包失败：任务异常"
-        if "输出" in text or "新增" in text:
-            return "解包失败：无有效输出"
-        return "解包失败：请查看日志"
+        return classify_unpack_result_message(status, reason_text)
 
     def run_command_capture(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
         """执行外部命令并返回返回码和合并输出。
@@ -370,159 +318,13 @@ class UnpackWorker(QThread):
 
 
     def split_volume_info(self, file_path):
-        """识别常见分卷压缩包。
-
-        返回 None 表示普通文件；返回字典表示该文件属于一个分卷组。
-        重点修复 .7z.001/.7z.002 这类 7-Zip 分卷，避免把附属分卷当作独立任务处理。
-        """
-        path = Path(file_path)
-        name = path.name
-        lower_name = name.lower()
-
-        match = re.match(r"^(?P<base>.+\.7z)\.(?P<num>\d{3})$", name, re.IGNORECASE)
-        if match:
-            base_name = match.group("base")
-            num_text = match.group("num")
-            return {
-                "type": "7z",
-                "label": "7-Zip 分卷",
-                "base_name": base_name,
-                "num": int(num_text),
-                "num_text": num_text,
-                "first_name": f"{base_name}.001",
-                "entry_is_first": int(num_text) == 1,
-            }
-
-        match = re.match(r"^(?P<base>.+)\.part(?P<num>\d+)\.rar$", name, re.IGNORECASE)
-        if match:
-            base_name = match.group("base")
-            num_text = match.group("num")
-            return {
-                "type": "rar_part",
-                "label": "RAR 分卷",
-                "base_name": base_name,
-                "num": int(num_text),
-                "num_text": num_text,
-                "first_name": f"{base_name}.part1.rar",
-                "entry_is_first": int(num_text) == 1,
-            }
-
-        match = re.match(r"^(?P<base>.+)\.r(?P<num>\d{2,3})$", name, re.IGNORECASE)
-        if match:
-            base_name = match.group("base")
-            num_text = match.group("num")
-            return {
-                "type": "rar_old",
-                "label": "RAR 老式分卷",
-                "base_name": base_name,
-                "num": int(num_text) + 2,
-                "num_text": num_text,
-                "first_name": f"{base_name}.rar",
-                "entry_is_first": False,
-            }
-
-        match = re.match(r"^(?P<base>.+)\.z(?P<num>\d{2,3})$", name, re.IGNORECASE)
-        if match:
-            base_name = match.group("base")
-            num_text = match.group("num")
-            return {
-                "type": "zip_split",
-                "label": "ZIP 分卷",
-                "base_name": base_name,
-                "num": int(num_text),
-                "num_text": num_text,
-                "first_name": f"{base_name}.zip",
-                "entry_is_first": False,
-            }
-
-        # xxx.rar 如果同目录存在 xxx.r00，视为老式 RAR 分卷首卷。
-        if lower_name.endswith(".rar"):
-            base_name = name[:-4]
-            try:
-                if any(re.fullmatch(re.escape(base_name) + r"\.r\d{2,3}", item.name, re.IGNORECASE) for item in path.parent.iterdir()):
-                    return {
-                        "type": "rar_old",
-                        "label": "RAR 老式分卷",
-                        "base_name": base_name,
-                        "num": 1,
-                        "num_text": "rar",
-                        "first_name": name,
-                        "entry_is_first": True,
-                    }
-            except Exception:
-                pass
-
-        # xxx.zip 如果同目录存在 xxx.z01，视为 ZIP 分卷入口。
-        if lower_name.endswith(".zip"):
-            base_name = name[:-4]
-            try:
-                if any(re.fullmatch(re.escape(base_name) + r"\.z\d{2,3}", item.name, re.IGNORECASE) for item in path.parent.iterdir()):
-                    return {
-                        "type": "zip_split",
-                        "label": "ZIP 分卷",
-                        "base_name": base_name,
-                        "num": 999999,
-                        "num_text": "zip",
-                        "first_name": name,
-                        "entry_is_first": True,
-                    }
-            except Exception:
-                pass
-        return None
+        return split_archives.split_volume_info(file_path)
 
     def split_group_key(self, path, info):
-        return (str(Path(path).parent.resolve(strict=False)).lower(), info["type"], info["base_name"].lower())
+        return split_archives.split_group_key(path, info)
 
     def discover_split_parts(self, first_path, info):
-        """发现首卷同目录下的分卷，并检查是否存在明显断号。"""
-        first_path = Path(first_path)
-        parts = {}
-        try:
-            siblings = list(first_path.parent.iterdir())
-        except Exception as e:
-            return [], [f"无法读取分卷所在目录：{e}"]
-
-        for item in siblings:
-            if not item.is_file():
-                continue
-            item_info = self.split_volume_info(item)
-            if not item_info:
-                continue
-            if item_info["type"] != info["type"]:
-                continue
-            if item_info["base_name"].lower() != info["base_name"].lower():
-                continue
-            parts[item_info["num"]] = item
-
-        if info["type"] == "zip_split":
-            # ZIP 分卷的入口是 .zip，.z01/.z02 是前置分卷。这里不强制要求 z01 必须存在，
-            # 只对已经出现的 zXX 检查断号。
-            zip_entry = first_path
-            if zip_entry.exists():
-                parts[999999] = zip_entry
-        else:
-            parts.setdefault(1, first_path)
-
-        errors = []
-        numeric_parts = sorted(n for n in parts if n != 999999)
-        if numeric_parts:
-            start = 1 if info["type"] != "rar_old" or 1 in numeric_parts else min(numeric_parts)
-            max_num = max(numeric_parts)
-            missing = [n for n in range(start, max_num + 1) if n not in parts]
-            if missing:
-                missing_names = []
-                for n in missing[:10]:
-                    if info["type"] == "7z":
-                        missing_names.append(f"{info['base_name']}.{n:03d}")
-                    elif info["type"] == "rar_part":
-                        missing_names.append(f"{info['base_name']}.part{n}.rar")
-                    elif info["type"] == "rar_old":
-                        missing_names.append(f"{info['base_name']}.r{n - 2:02d}" if n > 1 else f"{info['base_name']}.rar")
-                    elif info["type"] == "zip_split":
-                        missing_names.append(f"{info['base_name']}.z{n:02d}")
-                errors.append("分卷不连续，缺少：" + "、".join(missing_names))
-
-        return [parts[n] for n in sorted(parts)], errors
+        return split_archives.discover_split_parts(first_path, info)
 
     def prepare_file_tasks(self):
         """把用户队列整理成真实任务列表。
@@ -654,191 +456,42 @@ class UnpackWorker(QThread):
         return self.try_extract_with_passwords(file_path, out_dir)
 
     def iter_signature_offsets(self, file_path, signature, max_hits=20, chunk_size=4 * 1024 * 1024):
-        signature = bytes(signature)
-        if not signature:
-            return
-        overlap_size = max(0, len(signature) - 1)
-        overlap = b""
-        offset = 0
-        hits = 0
         try:
-            with open(file_path, "rb") as f:
-                while hits < max_hits:
-                    chunk = f.read(chunk_size)
-                    if not chunk:
-                        break
-                    data = overlap + chunk
-                    base_offset = offset - len(overlap)
-                    start = 0
-                    while hits < max_hits:
-                        index = data.find(signature, start)
-                        if index < 0:
-                            break
-                        absolute = base_offset + index
-                        if absolute >= 0:
-                            hits += 1
-                            yield absolute
-                        start = index + 1
-                    overlap = data[-overlap_size:] if overlap_size else b""
-                    offset += len(chunk)
+            yield from embedded_payload.iter_signature_offsets(file_path, signature, max_hits=max_hits, chunk_size=chunk_size)
         except Exception as e:
             self.log(f"  [剥离] 扫描内嵌压缩签名失败：{Path(file_path).name} | {e}")
 
     def decode_zip_name(self, raw_name, flags=0):
-        encodings = ["utf-8"] if flags & 0x0800 else ["utf-8", "gbk", "cp936", SYSTEM_ENCODING, "cp437"]
-        for encoding in encodings:
-            try:
-                return raw_name.decode(encoding)
-            except Exception:
-                continue
-        return raw_name.decode("utf-8", errors="replace")
+        return embedded_payload.decode_zip_name(raw_name, flags)
 
     def parse_zip64_sizes(self, extra, needs_uncompressed, needs_compressed):
-        index = 0
-        uncompressed_size = None
-        compressed_size = None
-        while index + 4 <= len(extra):
-            header_id, data_size = struct.unpack_from("<HH", extra, index)
-            index += 4
-            data = extra[index:index + data_size]
-            index += data_size
-            if header_id != 0x0001:
-                continue
-            data_index = 0
-            if needs_uncompressed and data_index + 8 <= len(data):
-                uncompressed_size = struct.unpack_from("<Q", data, data_index)[0]
-                data_index += 8
-            if needs_compressed and data_index + 8 <= len(data):
-                compressed_size = struct.unpack_from("<Q", data, data_index)[0]
-            break
-        return uncompressed_size, compressed_size
+        return embedded_payload.parse_zip64_sizes(extra, needs_uncompressed, needs_compressed)
 
     def parse_zip_local_entry(self, file_path, offset, file_size):
         try:
-            with open(file_path, "rb") as f:
-                f.seek(offset)
-                header = f.read(30)
-                if len(header) != 30:
-                    return None
-                (
-                    signature,
-                    _version_needed,
-                    flags,
-                    compression_method,
-                    _mod_time,
-                    _mod_date,
-                    _crc32,
-                    compressed_size,
-                    uncompressed_size,
-                    file_name_length,
-                    extra_length,
-                ) = struct.unpack("<IHHHHHIIIHH", header)
-                if signature != 0x04034B50:
-                    return None
-                raw_name = f.read(file_name_length)
-                extra = f.read(extra_length)
-                if len(raw_name) != file_name_length or len(extra) != extra_length:
-                    return None
-                needs_uncompressed = uncompressed_size == 0xFFFFFFFF
-                needs_compressed = compressed_size == 0xFFFFFFFF
-                if needs_uncompressed or needs_compressed:
-                    zip64_uncompressed, zip64_compressed = self.parse_zip64_sizes(
-                        extra,
-                        needs_uncompressed,
-                        needs_compressed,
-                    )
-                    if zip64_uncompressed is not None:
-                        uncompressed_size = zip64_uncompressed
-                    if zip64_compressed is not None:
-                        compressed_size = zip64_compressed
-                data_start = offset + 30 + file_name_length + extra_length
-                if data_start < 0 or data_start > file_size:
-                    return None
-                if compressed_size in (None, 0, 0xFFFFFFFF):
-                    compressed_size = self.infer_stored_zip_entry_size(file_path, offset, data_start, file_size)
-                if compressed_size in (None, 0) or data_start + compressed_size > file_size:
-                    return None
-                name = Path(self.decode_zip_name(raw_name, flags)).name or "embedded_payload"
-                return {
-                    "offset": offset,
-                    "data_start": data_start,
-                    "compressed_size": int(compressed_size),
-                    "uncompressed_size": int(uncompressed_size) if uncompressed_size != 0xFFFFFFFF else int(compressed_size),
-                    "compression_method": compression_method,
-                    "name": name,
-                }
+            return embedded_payload.parse_zip_local_entry(file_path, offset, file_size)
         except Exception as e:
             self.log(f"  [剥离] 解析 ZIP 本地文件头失败：偏移 {offset} | {e}")
             return None
 
     def infer_stored_zip_entry_size(self, file_path, zip_start, data_start, file_size):
-        """兼容带 data descriptor 的 ZIP：本地头未写大小时，从后续中央目录推断。"""
-        central_offset = self.find_zip_central_directory_offset(file_path, zip_start, file_size)
-        if central_offset and central_offset > data_start:
-            return central_offset - data_start
-        return None
+        return embedded_payload.infer_stored_zip_entry_size(file_path, zip_start, data_start, file_size)
 
     def find_zip_central_directory_offset(self, file_path, zip_start, file_size):
         try:
-            with open(file_path, "rb") as f:
-                search_size = min(128 * 1024 * 1024, max(0, file_size - zip_start))
-                f.seek(file_size - search_size)
-                data = f.read(search_size)
-            marker = b"PK\x01\x02"
-            index = data.find(marker)
-            while index >= 0:
-                absolute = file_size - search_size + index
-                if absolute > zip_start:
-                    return absolute
-                index = data.find(marker, index + 1)
+            return embedded_payload.find_zip_central_directory_offset(file_path, zip_start, file_size)
         except Exception as e:
             self.log(f"  [剥离] 推断 ZIP 中央目录失败：偏移 {zip_start} | {e}")
-        return None
+            return None
 
     def embedded_payload_target_name(self, entry, payload_head):
-        raw_name = Path(entry.get("name") or "embedded_payload").name
-        cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", raw_name).strip(" .")
-        if not cleaned:
-            cleaned = "embedded_payload"
-        lower_name = cleaned.lower()
-        if self.is_supported_embedded_payload_name(cleaned):
-            return cleaned
-        if payload_head.startswith(b"7z\xbc\xaf\x27\x1c"):
-            return f"{cleaned}.7z"
-        if payload_head.startswith(b"Rar!\x1a\x07"):
-            return f"{cleaned}.rar"
-        if payload_head.startswith(b"PK\x03\x04"):
-            return f"{cleaned}.zip"
-        return cleaned
+        return embedded_payload.embedded_payload_target_name(entry, payload_head)
 
     def embedded_split_group_dir(self, source_path, out_dir):
-        """Keep disguised split volumes from different source folders separated."""
-        source_path = Path(source_path)
-        out_dir = Path(out_dir)
-        try:
-            group_key = str(source_path.parent.resolve(strict=False)).lower()
-        except Exception:
-            group_key = str(source_path.parent).lower()
-        digest = hashlib.sha1(group_key.encode("utf-8", errors="replace")).hexdigest()[:10]
-        folder_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", source_path.parent.name or "source").strip(" .")
-        if not folder_name:
-            folder_name = "source"
-        folder_name = folder_name[:48]
-        return out_dir / "__embedded_split_groups" / f"{folder_name}_{digest}"
+        return embedded_payload.embedded_split_group_dir(source_path, out_dir)
 
     def is_supported_embedded_payload_name(self, name):
-        lower_name = str(name or "").lower()
-        if lower_name.endswith((".7z", ".rar", ".zip")):
-            return True
-        if re.search(r"\.7z\.\d{3}$", lower_name):
-            return True
-        if re.search(r"\.part\d+\.rar$", lower_name):
-            return True
-        if re.search(r"\.r\d{2,3}$", lower_name):
-            return True
-        if re.search(r"\.z\d{2,3}$", lower_name):
-            return True
-        return False
+        return embedded_payload.is_supported_embedded_payload_name(name)
 
     def copy_file_range(self, source, target, offset, size, buffer_size=4 * 1024 * 1024, progress_start=None, progress_end=None, progress_label=""):
         source = Path(source)
@@ -1157,43 +810,21 @@ class UnpackWorker(QThread):
         return False
 
     def should_try_embedded_payload_first(self, file_path):
-        media_exts = {'.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3', '.wav', '.bmp', '.avi'}
-        return Path(file_path).suffix.lower() in media_exts
+        return embedded_payload.should_try_embedded_payload_first(file_path)
 
     def might_be_archive(self, filepath):
         try:
-            if filepath.stat().st_size < 100:
-                return False
-            with open(filepath, 'rb') as f:
-                head = f.read(1024 * 512)
-                if b'PK\x03\x04' in head or b'Rar!\x1a\x07' in head or b'7z\xbc\xaf\x27\x1c' in head:
-                    return True
-
-                f.seek(0, 2)
-                size = f.tell()
-                if size > 1024 * 512:
-                    f.seek(size - 1024 * 512)
-                    tail = f.read()
-                    if b'PK\x03\x04' in tail or b'PK\x05\x06' in tail or b'Rar!\x1a\x07' in tail or b'7z\xbc\xaf\x27\x1c' in tail:
-                        return True
+            return embedded_payload.might_be_archive(filepath)
         except Exception as e:
             self.log(f"  [警告] 文件探测失败，已跳过：{filepath.name} | {e}")
-        return False
+            return False
 
     def archive_signature_extension(self, filepath):
         try:
-            with open(filepath, "rb") as handle:
-                head = handle.read(8)
+            return embedded_payload.archive_signature_extension(filepath)
         except Exception as e:
             self.log(f"  [警告] 文件头识别失败，已跳过：{Path(filepath).name} | {e}")
             return ""
-        if head.startswith(b"PK\x03\x04"):
-            return ".zip"
-        if head.startswith(b"Rar!\x1a\x07"):
-            return ".rar"
-        if head.startswith(b"7z\xbc\xaf\x27\x1c"):
-            return ".7z"
-        return ""
 
     def extensionless_archive_probe_extension(self, filepath):
         path = Path(filepath)

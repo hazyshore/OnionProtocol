@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 
 from app.constants import DEFAULT_PACK_DICTIONARY_SIZE, PACK_DICTIONARY_OPTIONS
-from core.utils import (
+from core.pack_options import (
     normalize_pack_compression_level,
     normalize_pack_dictionary_size,
     normalize_pack_method,

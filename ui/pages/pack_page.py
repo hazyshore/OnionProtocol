@@ -15,7 +15,7 @@ from app.constants import (
     PACK_WORD_SIZE_OPTIONS,
 )
 from app.icon_resources import icon_file_path
-from core.utils import normalize_pack_thread_count, pack_compression_level_value, pack_level_preset, pack_thread_options
+from core.pack_options import normalize_pack_thread_count, pack_compression_level_value, pack_level_preset, pack_thread_options
 from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
@@ -170,10 +170,24 @@ def setup_pack_page(window):
     _apply_pack_level_preset(self, self.pack_level.currentText())
     layout.addWidget(group_params)
 
-    group_queue, lq = self.create_card("待伪装文件夹队列 (拖入需要伪装的文件夹)", "KoiShareQueuePanel")
+    group_queue, lq = self.create_card("", "KoiShareQueuePanel")
     _apply_pack_card_layout(lq)
     group_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     group_queue.setMinimumHeight(150)
+    queue_header = QHBoxLayout()
+    queue_header.setContentsMargins(0, 0, 0, 0)
+    queue_header.setSpacing(8)
+    queue_title = QLabel("待伪装文件夹队列 (拖入需要伪装的文件夹)")
+    queue_title.setObjectName("CardTitle")
+    self.btn_open_pack_output_dir = QPushButton("打开输出目录")
+    self.btn_open_pack_output_dir.setObjectName("SettingsPathButton")
+    self.btn_open_pack_output_dir.setFixedHeight(28)
+    self.btn_open_pack_output_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_pack_line, "伪装输出目录"))
+    queue_header.addWidget(queue_title)
+    queue_header.addStretch(1)
+    queue_header.addWidget(self.btn_open_pack_output_dir)
+    lq.addLayout(queue_header)
+
     self.list_widget_pack = DropListWidget(is_dir_only=True, placeholder_text="")
     self.list_widget_pack.setObjectName("TaskQueue")
     self.list_widget_pack.set_remove_icon_path(icon_file_path("cancel.svg", self.icons_dir))

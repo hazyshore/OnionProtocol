@@ -3236,11 +3236,11 @@ class AutoUnpackerApp(QMainWindow):
             "pw_text", "out_line",
             "unpack_image_key_line", "btn_unpack_choose_image_key", "btn_unpack_clear_image_key",
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
-            "btn_start_unpack", "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "cb_pack_remove_used_media", "pack_key_mode", "pack_pwd",
+            "btn_open_unpack_output_dir", "btn_start_unpack", "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "cb_pack_remove_used_media", "pack_key_mode", "pack_pwd",
             "pack_image_key_line", "btn_pack_choose_image_key", "btn_pack_clear_image_key", "pack_format", "pack_level",
             "pack_vol", "pack_dict_size", "pack_method", "pack_word_size", "pack_solid_block",
             "pack_thread_count", "pack_layers", "media_line",
-            "list_widget_pack", "btn_clear_pack_queue", "out_pack_line", "btn_start_pack",
+            "list_widget_pack", "btn_clear_pack_queue", "btn_open_pack_output_dir", "out_pack_line", "btn_start_pack",
         )
         for name in widget_names:
             widget = getattr(self, name, None)

@@ -78,12 +78,13 @@ def setup_unpack_page(window):
     queue_header.setSpacing(8)
     queue_title = QLabel("待解包文件队列 (拖入需要解包的文件或文件夹)")
     queue_title.setObjectName("CardTitle")
-    self.unpack_queue_count_label = QLabel("当前：0 个")
-    self.unpack_queue_count_label.setObjectName("QueueCountBadge")
-    self.unpack_queue_count_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    self.btn_open_unpack_output_dir = QPushButton("打开输出目录")
+    self.btn_open_unpack_output_dir.setObjectName("SettingsPathButton")
+    self.btn_open_unpack_output_dir.setFixedHeight(28)
+    self.btn_open_unpack_output_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_line, "解包输出目录"))
     queue_header.addWidget(queue_title)
     queue_header.addStretch(1)
-    queue_header.addWidget(self.unpack_queue_count_label)
+    queue_header.addWidget(self.btn_open_unpack_output_dir)
     lq.addLayout(queue_header)
 
     self.list_widget_unpack = DropListWidget(is_dir_only=False, placeholder_text="")
@@ -98,8 +99,6 @@ def setup_unpack_page(window):
     )
     self.list_widget_unpack.setMinimumHeight(78)
     self.list_widget_unpack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    self.list_widget_unpack.model().rowsInserted.connect(lambda *args: _refresh_unpack_queue_count(self))
-    self.list_widget_unpack.model().rowsRemoved.connect(lambda *args: _refresh_unpack_queue_count(self))
     self.list_widget_unpack.queueChanged.connect(lambda: _refresh_unpack_queue_state(self))
     self.list_widget_unpack.folderScanFinished.connect(lambda added, scanned, folder: self.log(f"[队列] 已扫描拖入文件夹，识别候选 {scanned} 个，新增 {added} 个。"))
     lq.addWidget(self.list_widget_unpack)
@@ -157,14 +156,7 @@ def _apply_unpack_card_layout(card_layout):
 
 
 def _refresh_unpack_queue_state(window):
-    _refresh_unpack_queue_count(window)
-
-
-def _refresh_unpack_queue_count(window):
-    label = getattr(window, "unpack_queue_count_label", None)
-    queue = getattr(window, "list_widget_unpack", None)
-    if label is not None and queue is not None:
-        label.setText(f"当前：{queue.real_count()} 个")
+    return
 
 
 def _is_unpack_folder_candidate(path):

@@ -1,20 +1,30 @@
 import hashlib
 import subprocess
-import random
-import re
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
 from app.constants import CREATE_NO_WINDOW, SYSTEM_ENCODING, COMMAND_TIMEOUT_SECONDS
 from core.utils import (
-    compact_output, unique_path, parse_pack_layers,
+    compact_output, unique_path,
     format_bytes, folder_size, collect_output_inventory, compare_output_inventory,
+    create_task_temp_dir, cleanup_task_temp_dir, paths_overlap,
+)
+from core.pack_options import (
+    parse_pack_layers,
     normalize_pack_compression_level, normalize_pack_dictionary_size, normalize_pack_method,
     normalize_pack_word_size, normalize_pack_solid_block_size, normalize_pack_thread_count,
     pack_7z_option_switches,
-    create_task_temp_dir, cleanup_task_temp_dir, paths_overlap,
 )
+from core.disguise_media import (
+    collect_disguise_media_files,
+    choose_media_file,
+    final_disguise_name,
+    minimum_media_uses_per_folder,
+    remove_media_file,
+    required_media_uses_for_folder,
+)
+from core.task_result import classify_pack_result_message, with_environment_hint
 from core.onion_container import (
     OnionContainerError,
     OnionCryptoUnavailable,
@@ -87,37 +97,34 @@ class PackWorker(QThread):
             self.log(f"    [失败] {detail}。")
             self.mark_failure_reason(detail)
             return None
-        media = random.choice(media_files)
-        if self.remove_used_media:
-            try:
-                media_files.remove(media)
-            except ValueError:
-                pass
-        return media
+        return choose_media_file(media_files, remove_from_pool=self.remove_used_media)
 
     def remove_used_media_file(self, media_path):
         if not self.remove_used_media:
             return
         media_path = Path(media_path)
         try:
-            media_path.unlink(missing_ok=True)
+            remove_media_file(media_path)
             self.log(f"    [素材] 已移除用后素材：{media_path.name}")
         except Exception as e:
             self.log(f"    [警告] 移除用后素材失败：{media_path.name} | {e}")
             self.mark_failure_reason(f"移除用后素材失败：{media_path.name} | {e}")
 
     def minimum_media_uses_per_folder(self):
-        if self.onion_encrypt:
-            return 1
-        plain_copy_uses = self.pack_layers if self.should_export_plain_copy and self.password else 0
-        return self.pack_layers + plain_copy_uses
+        return minimum_media_uses_per_folder(
+            onion_encrypt=self.onion_encrypt,
+            pack_layers=self.pack_layers,
+            export_plain_copy=self.should_export_plain_copy,
+            has_password=bool(self.password),
+        )
 
     def required_media_uses_for_folder(self, volume_count, plain_volume_count=0):
-        primary_uses = max(0, int(volume_count)) * self.pack_layers
-        if self.onion_encrypt:
-            return primary_uses
-        plain_uses = max(0, int(plain_volume_count)) * self.pack_layers
-        return primary_uses + plain_uses
+        return required_media_uses_for_folder(
+            volume_count,
+            plain_volume_count,
+            onion_encrypt=self.onion_encrypt,
+            pack_layers=self.pack_layers,
+        )
 
     def log(self, message):
         self.log_msg.emit(message)
@@ -165,42 +172,10 @@ class PackWorker(QThread):
         return self.failure_reason_notes[:5]
 
     def with_environment_hint(self, detail):
-        """失败或部分完成时追加压缩工具版本风险提示。"""
-        detail = str(detail or "").strip()
-        if not self.tool_environment_warnings:
-            return detail
-        hint = "；".join(self.tool_environment_warnings[:3])
-        if not hint:
-            return detail
-        if hint in detail:
-            return detail
-        return f"{detail}；环境提示：{hint}" if detail else f"环境提示：{hint}"
+        return with_environment_hint(detail, self.tool_environment_warnings)
 
     def classify_result_message(self, status, reason_text=""):
-        if status == "success":
-            return "伪装完成：已生成输出"
-        if status == "partial":
-            return "部分完成：请查看日志"
-        text = str(reason_text or "")
-        if "素材池" in text:
-            return "伪装失败：素材池异常"
-        if "文件夹不存在" in text:
-            return "伪装失败：文件夹不存在"
-        if "核心压缩" in text or "压缩包生成" in text:
-            return "伪装失败：压缩失败"
-        if "ZIP" in text:
-            return "伪装失败：ZIP包装失败"
-        if "Onion" in text or "cryptography" in text:
-            return "伪装失败：Onion封装失败"
-        if "媒体注入" in text or "体积校验" in text:
-            return "伪装失败：媒体注入失败"
-        if "超时" in text:
-            return "伪装失败：命令超时"
-        if "异常" in text:
-            return "伪装失败：任务异常"
-        if "输出" in text or "新增" in text:
-            return "伪装失败：无有效输出"
-        return "伪装失败：请查看日志"
+        return classify_pack_result_message(status, reason_text)
 
     def run_command(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
         try:
@@ -293,15 +268,13 @@ class PackWorker(QThread):
             raise
 
     def final_disguise_name(self, folder_path, media_path, part_index, variant_label=""):
-        part_index = int(part_index)
-        base_name = Path(media_path).stem if self.use_media_name else Path(folder_path).name
-        if self.use_media_name:
-            base_name = re.sub(r"(?i)(?:[_\-\s]*part\s*\d+)+$", "", str(base_name or "")).strip(" _-")
-        base_name = str(base_name or "disguised").strip(" .") or "disguised"
-        if variant_label:
-            base_name = f"{base_name}_{variant_label}"
-        part_suffix = "" if self.use_media_name and part_index == 1 else f"_part{part_index}"
-        return f"{base_name}{part_suffix}{Path(media_path).suffix}"
+        return final_disguise_name(
+            folder_path,
+            media_path,
+            part_index,
+            use_media_name=self.use_media_name,
+            variant_label=variant_label,
+        )
 
     def write_plain_media_shell(self, source, media, target, progress_start, progress_end, label, context_label):
         source = Path(source)
@@ -420,12 +393,11 @@ class PackWorker(QThread):
             self.log(f"未加密版输出：{'启用' if self.should_export_plain_copy else '关闭'}")
             self.log(f"用后移除伪装素材：{'启用' if self.remove_used_media else '关闭'}")
 
-            valid_exts = ['.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3']
             if not media_dir.is_dir():
                 self.log("[失败] 素材池目录不存在，任务无法继续。")
                 self.mark_failure_reason(f"素材池目录不存在：{media_dir}")
                 return
-            media_files = [f for f in media_dir.iterdir() if f.is_file() and f.suffix.lower() in valid_exts]
+            media_files = collect_disguise_media_files(media_dir)
             if not media_files:
                 self.log("[失败] 素材池中没有可用媒体文件，任务无法继续。")
                 self.mark_failure_reason("素材池中没有可用媒体文件（支持 .jpg/.jpeg/.png/.gif/.mp4/.mp3）")
