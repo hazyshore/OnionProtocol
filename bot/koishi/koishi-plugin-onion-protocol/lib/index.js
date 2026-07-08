@@ -16,6 +16,7 @@ exports.inject = {
 }
 
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
+const CLOUD_USER_AGENT = 'OnionProtocol CloudMirror/1.0'
 exports.Config = Config
 
 exports.apply = function apply(ctx, config) {
@@ -661,7 +662,7 @@ async function downloadCloudEntry(config, item) {
     await fs.writeFile(target, buffer)
     return { ok: true, path: target, filename, sha256: actualSha256 }
   } catch (error) {
-    return { ok: false, message: error && error.message || String(error) }
+    return { ok: false, message: formatCloudErrorMessage(error, 'OnionProtocol 云端下载失败') }
   }
 }
 
@@ -729,7 +730,7 @@ async function requestCloudCandidateTicket(config, entry) {
 
 function cloudDownloadHeaders(config, url) {
   const headers = {
-    'user-agent': 'OnionProtocol KoishiBot/1.0',
+    ...baseCloudHeaders(),
   }
   const memberKey = normalizeArg(config.memberKey)
   if (!memberKey) return headers
@@ -1809,6 +1810,7 @@ async function postJsonOnce(config, path, payload) {
   try {
     const base = config.cloudBaseUrl.replace(/\/+$/, '')
     const headers = {
+      ...baseCloudHeaders(),
       'content-type': 'application/json',
     }
     const memberKey = normalizeArg(config.memberKey)
@@ -1842,13 +1844,56 @@ async function postJsonOnce(config, path, payload) {
   } catch (error) {
     return {
       ok: false,
-      message: error && error.name === 'AbortError'
-        ? 'OnionProtocol 云端请求超时。'
-        : `OnionProtocol 云端请求失败：${error.message}`,
+      message: formatCloudErrorMessage(error, 'OnionProtocol 云端请求失败'),
     }
   } finally {
     clearTimeout(timer)
   }
+}
+
+function baseCloudHeaders() {
+  return {
+    accept: 'application/json, text/plain, */*',
+    'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    'user-agent': CLOUD_USER_AGENT,
+  }
+}
+
+function formatCloudErrorMessage(error, prefix) {
+  if (error && error.name === 'AbortError') return `${prefix}：请求超时。`
+  const details = describeFetchError(error)
+  return `${prefix}：${details || '未知网络错误'}`
+}
+
+function describeFetchError(error) {
+  if (!error) return ''
+  const parts = []
+  const message = normalizeArg(error.message || error)
+  if (message) parts.push(message)
+  const causeText = describeErrorCause(error.cause)
+  if (causeText && !parts.includes(causeText)) parts.push(causeText)
+  return parts.join('；')
+}
+
+function describeErrorCause(cause) {
+  if (!cause) return ''
+  if (Array.isArray(cause.errors)) {
+    const seen = []
+    for (const item of cause.errors) {
+      const text = describeErrorCause(item)
+      if (text && !seen.includes(text)) seen.push(text)
+      if (seen.length >= 3) break
+    }
+    return seen.join('；')
+  }
+  const code = normalizeArg(cause.code || cause.errno)
+  const syscall = normalizeArg(cause.syscall)
+  const address = normalizeArg(cause.address)
+  const port = normalizeArg(cause.port)
+  const message = normalizeArg(cause.message)
+  const endpoint = address ? `${address}${port ? `:${port}` : ''}` : ''
+  const details = [code, syscall, endpoint].filter(Boolean).join(' ')
+  return details || message
 }
 
 function shouldRetryCloudResult(result) {

@@ -807,6 +807,8 @@ async function main() {
     assert.equal(capturedRequest.options.headers.authorization, 'Bearer member-test-key')
     assert.equal(capturedRequest.options.headers['x-onion-member-key'], 'member-test-key')
     assert.equal(capturedRequest.options.headers['x-api-key'], 'member-test-key')
+    assert.equal(capturedRequest.options.headers['user-agent'], 'OnionProtocol CloudMirror/1.0')
+    assert.match(capturedRequest.options.headers.accept, /application\/json/)
     assert.match(capturedRequest.options.headers['x-onion-device'], /^[a-f0-9]{64}$/)
 
     const normalCloudFetch = global.fetch
@@ -819,6 +821,21 @@ async function main() {
     const retryReply = await cloudOp({ session: createSession({ channelId: 'retry-channel' }) }, 'guid retry_guid')
     assert.match(retryReply, /云端已收录：retry_guid/)
     assert.equal(retryAttempts, 2)
+    global.fetch = normalCloudFetch
+
+    global.fetch = async () => {
+      const error = new Error('fetch failed')
+      error.cause = {
+        code: 'ETIMEDOUT',
+        syscall: 'connect',
+        address: '203.0.113.10',
+        port: 443,
+      }
+      throw error
+    }
+    const failedCloudReply = await cloudOp({ session: createSession({ channelId: 'fail-channel' }) }, 'guid fail_guid')
+    assert.match(failedCloudReply, /查询失败：OnionProtocol 云端请求失败：fetch failed/)
+    assert.match(failedCloudReply, /ETIMEDOUT connect 203\.0\.113\.10:443/)
     global.fetch = normalCloudFetch
 
     const guidDownloadReply = await cloudCtx.middlewares[0]({
