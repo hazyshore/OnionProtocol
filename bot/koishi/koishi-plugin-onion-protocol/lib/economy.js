@@ -193,7 +193,7 @@ async function handleBalance(ctx, config, session) {
   const currency = getCurrency(config)
   try {
     const value = await getWalletBalance(ctx, uid, currency)
-    return `当前洋葱币：${value}`
+    return `当前洋葱币：${formatMoney(value)}`
   } catch (error) {
     return `洋葱币查询失败：${error && error.message || String(error)}`
   }
@@ -278,7 +278,7 @@ async function refundDownloadPayment(ctx, config, session, payment) {
 function formatDownloadPaymentLine(payment) {
   if (!payment || !payment.ok) return ''
   if (payment.couponUsed) return '已使用下载免消费券。'
-  return Number(payment.cost || 0) ? `已消费 ${Number(payment.cost || 0)} 洋葱币。` : ''
+  return Number(payment.cost || 0) ? `已消费 ${formatMoney(payment.cost)} 洋葱币。` : ''
 }
 
 async function handleBank(ctx, config, session, arg) {
@@ -295,8 +295,8 @@ async function handleBank(ctx, config, session, arg) {
       const wallet = await getWalletBalance(ctx, uid, currency)
       const bank = await getBankRecord(ctx, config, uid)
       return [
-        `钱包：${wallet}`,
-        `银行：${bank.balance}`,
+        `钱包：${formatMoney(wallet)}`,
+        `银行：${formatMoney(bank.balance)}`,
         `日利率：${formatInterestRate(config)}`,
       ].join('\n')
     })
@@ -567,7 +567,7 @@ async function handleSign(ctx, config, session) {
       `签到成功：获得 ${reward} 洋葱币。`,
       repay ? `偿还欠款：${repay}` : '',
       `到账洋葱币：${income}`,
-      `当前欠款：${currentLoan.debt}`,
+      `当前欠款：${formatMoney(currentLoan.debt)}`,
     ].filter(Boolean).join('\n')
   })
 }
@@ -707,7 +707,7 @@ async function handleRank(ctx, config, session, arg) {
   const namedRows = await attachRankDisplayNames(ctx, config, sorted)
   return [
     `${title}：`,
-    ...namedRows.map((row, index) => `${index + 1}. ${row.displayName} - ${Number(row.value || 0)}`),
+    ...namedRows.map((row, index) => `${index + 1}. ${row.displayName} - ${formatMoney(row.value)}`),
   ].join('\n')
 }
 
@@ -768,7 +768,7 @@ async function handleLoan(ctx, config, session, arg) {
     if (!amount) {
       return [
         `可借额度：${Math.max(0, Number(config.loanMaxPrincipal || 50))}`,
-        `当前欠款：${loan.debt}`,
+        `当前欠款：${formatMoney(loan.debt)}`,
         `每日利息：${formatLoanRate(config)}`,
       ].join('\n')
     }
@@ -789,7 +789,7 @@ async function handleLoan(ctx, config, session, arg) {
       await logEconomy(ctx, { uid, currency, type: 'loan_borrow', amount, balance: amount })
       return [
         `借款成功：${amount}`,
-        `当前欠款：${amount}`,
+        `当前欠款：${formatMoney(amount)}`,
         `每日利息：${formatLoanRate(config)}`,
         '每日签到收入会优先偿还欠款。',
       ].join('\n')
@@ -826,7 +826,7 @@ async function handleRepay(ctx, config, session, arg) {
     await logEconomy(ctx, { uid, currency, type: 'loan_repay', amount: -repay, balance: loan.debt - repay })
     return [
       `还款成功：${repay}`,
-      `剩余欠款：${Number(loan.debt || 0) - repay}`,
+      `剩余欠款：${formatMoney(Number(loan.debt || 0) - repay)}`,
     ].join('\n')
   })
 }
@@ -1562,6 +1562,14 @@ function isLotteryProbabilityArg(value) {
 function formatPercent(value) {
   const normalized = Number.isFinite(value) ? value : 0
   return `${normalized.toFixed(2).replace(/\.?0+$/, '')}%`
+}
+
+function formatMoney(value) {
+  const number = Number(value || 0)
+  if (!Number.isFinite(number)) return '0'
+  const rounded = Math.round((number + Math.sign(number) * Number.EPSILON) * 100) / 100
+  if (Math.abs(rounded - Math.round(rounded)) < 1e-9) return String(Math.round(rounded))
+  return rounded.toFixed(2).replace(/\.?0+$/, '')
 }
 
 function parseTrailingAmount(value) {

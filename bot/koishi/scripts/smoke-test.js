@@ -350,6 +350,20 @@ async function main() {
     const economyUnavailable = await op(argv, 'bank')
     assert.match(economyUnavailable, /洋葱币系统未启用/)
 
+    const { ctx: floatCtx, tables: floatTables } = createEconomyContext({ 10001: 99.19999999999999 })
+    plugin.apply(floatCtx, baseConfig())
+    const floatOp = floatCtx.commands.get('op [input:text]').actionHandler
+    floatTables.onion_bank.push({
+      uid: 10001,
+      currency: 'default',
+      balance: 28.000000000000004,
+      interestRemainder: 0,
+      settledDay: economyDay(baseConfig()),
+      updatedAt: new Date(),
+    })
+    assert.equal(await floatOp(argv, 'coin'), '当前洋葱币：99.2')
+    assert.equal(await floatOp(argv, 'bank'), '钱包：99.2\n银行：28\n日利率：0.10%')
+
     const { ctx: economyCtx, tables: economyTables } = createEconomyContext({ 10001: 1000, 10002: 100 })
     assert.equal(baseConfig().lotteryDailyLimit, 100)
     assert.equal(baseConfig().lotteryMaxBatchCount, 100)
