@@ -94,11 +94,15 @@ function baseConfig(overrides = {}) {
     memberKey: '',
     deviceHash: '',
     requestTimeoutMs: 10000,
+    requestRetryCount: 2,
     enableMonetary: false,
     queryCost: 0,
     downloadCost: 0,
     monetaryCurrency: 'default',
     enableEconomy: true,
+    economyAllowedChannelIds: [],
+    economyAllowedChannelHint: '',
+    economyDeniedMessage: '小游戏功能仅在洋葱协议-小游戏群开放，请前往741189001群使用。',
     economyTimezoneOffsetMinutes: 480,
     economyDailyResetHour: 0,
     bankDailyInterestBps: 10,
@@ -111,6 +115,14 @@ function baseConfig(overrides = {}) {
     lotteryTenDrawCount: 10,
     lotteryPityMisses: 9,
     lotteryLuckyWinMultiplier: 1.5,
+    lotteryDynamicWeightEnabled: true,
+    lotteryLuckBalanceDecay: 0.98,
+    lotteryLossBoostStep: 100,
+    lotteryLossBoostRate: 0.05,
+    lotteryLossBoostMax: 0.5,
+    lotteryProfitNerfStep: 1000,
+    lotteryJackpotNerfRate: 0.1,
+    lotteryJackpotNerfMax: 0.8,
     lotteryPrizes: [
       { name: '未中奖', probability: 60, reward: 0 },
       { name: '安慰奖', probability: 15, reward: 5 },
@@ -352,6 +364,34 @@ async function main() {
     assert.equal(economyTables.onion_bank.find((row) => row.uid === 10001).balance, 60)
     assert.equal(await economyOp(argv, 'bank out 999'), '银行余额不足。')
 
+    const { ctx: limitedCtx } = createEconomyContext({ 10001: 1000 })
+    plugin.apply(limitedCtx, baseConfig({
+      economyAllowedChannelIds: ['game-channel'],
+      economyAllowedChannelHint: '小游戏群',
+    }))
+    const limitedOp = limitedCtx.commands.get('op [input:text]').actionHandler
+    assert.equal(
+      await limitedOp({ session: createSession({ channelId: 'other-channel' }) }, 'lottery'),
+      '小游戏功能仅在洋葱协议-小游戏群开放，请前往741189001群使用。',
+    )
+    Math.random = () => 0
+    assert.equal(
+      await limitedOp({ session: createSession({ channelId: 'game-channel' }) }, 'lottery'),
+      '花费 10 洋葱币进行抽奖。\n抽奖结果：未中奖，获得 0',
+    )
+    assert.equal(
+      await limitedOp({ session: createSession({ channelId: 'other-channel', user: { id: 10002, authority: 0 } }) }, 'sign'),
+      '签到成功：获得 100 洋葱币。\n到账洋葱币：100\n当前欠款：0',
+    )
+    assert.match(
+      await limitedOp({ session: createSession({ channelId: 'other-channel' }) }, 'rank coin'),
+      /洋葱币排行榜：/,
+    )
+    assert.match(
+      await limitedOp({ session: createSession({ channelId: 'other-channel' }) }, 'guid com.example.mod'),
+      /云端查询暂未接入/,
+    )
+
     const { ctx: aliasCtx } = createEconomyContext({ 10001: 1000 })
     plugin.apply(aliasCtx, baseConfig())
     const aliasOp = aliasCtx.commands.get('op [input:text]').actionHandler
@@ -426,6 +466,21 @@ async function main() {
     assert.equal(await hundredOp(argv, 'lottery 100'), '花费 1000 洋葱币进行 100 连抽。\n抽奖结果：未中奖 x90，安慰奖 x10，获得 50\n保底触发：10 次')
     assert.equal(hundredTables.monetary.find((row) => row.uid === 10001).value, 1050)
     assert.equal(await hundredOp(argv, 'lottery 101'), '用法：op lottery 或 op lottery <次数>，单次最多 100 次。')
+
+    const { ctx: dynamicCtx, tables: dynamicTables } = createEconomyContext({ 10001: 1000, 10002: 1000 })
+    plugin.apply(dynamicCtx, baseConfig())
+    const dynamicOp = dynamicCtx.commands.get('op [input:text]').actionHandler
+    dynamicTables.onion_lottery_state.push({ uid: 10001, currency: 'default', missCount: 0, luckyDraws: 0, luckBalance: -1000, updatedAt: new Date() })
+    Math.random = () => 0.55
+    const lossBoostReply = await dynamicOp(argv, 'lottery')
+    assert.equal(lossBoostReply, '花费 10 洋葱币进行抽奖。\n抽奖结果：安慰奖，获得 5')
+    assert.doesNotMatch(lossBoostReply, /保底|冷却|削弱/)
+    assert(dynamicTables.onion_lottery_state.find((row) => row.uid === 10001).luckBalance < -900)
+    dynamicTables.onion_lottery_state.push({ uid: 10002, currency: 'default', missCount: 0, luckyDraws: 0, luckBalance: 10000, updatedAt: new Date() })
+    Math.random = () => 0.999
+    const jackpotNerfReply = await dynamicOp({ session: createSession({ user: { id: 10002, authority: 0 } }) }, 'lottery')
+    assert.equal(jackpotNerfReply, '花费 10 洋葱币进行抽奖。\n抽奖结果：豪华奖，获得 150\n欧皇降临！获得 150 洋葱币。')
+    assert.doesNotMatch(jackpotNerfReply, /保底|冷却|削弱/)
 
     const lotteryProbabilityReply = await economyOp(argv, '抽奖概率')
     assert.match(lotteryProbabilityReply, /抽奖概率：/)
@@ -754,6 +809,18 @@ async function main() {
     assert.equal(capturedRequest.options.headers['x-api-key'], 'member-test-key')
     assert.match(capturedRequest.options.headers['x-onion-device'], /^[a-f0-9]{64}$/)
 
+    const normalCloudFetch = global.fetch
+    let retryAttempts = 0
+    global.fetch = async (url, options) => {
+      retryAttempts += 1
+      if (retryAttempts === 1) throw new Error('fetch failed')
+      return normalCloudFetch(url, options)
+    }
+    const retryReply = await cloudOp({ session: createSession({ channelId: 'retry-channel' }) }, 'guid retry_guid')
+    assert.match(retryReply, /云端已收录：retry_guid/)
+    assert.equal(retryAttempts, 2)
+    global.fetch = normalCloudFetch
+
     const guidDownloadReply = await cloudCtx.middlewares[0]({
       ...createSession(),
       content: '下载1',
@@ -775,7 +842,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.5/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.10/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)
@@ -913,6 +980,25 @@ async function main() {
     const koreanReply = await cloudOp(argv, 'ocr 缺失项：[작가]수영복01')
     assert.match(koreanReply, /GUID: \[작가\]수영복01 \| 云端已收录/)
 
+    const japaneseParenReply = await cloudOp(argv, 'ocr [senoo123.HINO shop_PureLove(ピュアラブ)]')
+    assert.match(japaneseParenReply, /识别到 GUID：2/)
+    assert.match(japaneseParenReply, /GUID: senoo123\.HINO shop_PureLove\(ピュアラブ\) \| 云端已收录/)
+    assert.match(japaneseParenReply, /GUID: senoo123\.hino shop_purelove\(ピュアラブ\) \| 云端已收录/)
+    assert.doesNotMatch(japaneseParenReply, /GUID: HINO \|/)
+    const japaneseParenRequest = capturedRequests[capturedRequests.length - 1]
+    assert.deepEqual(JSON.parse(japaneseParenRequest.options.body).requirements, [
+      { guid: 'senoo123.HINO shop_PureLove(ピュアラブ)' },
+      { guid: 'senoo123.hino shop_purelove(ピュアラブ)' },
+    ])
+
+    const shaderLoadReply = await cloudOp(argv, 'ocr Could not load shader: Custom/DistanceAlphaBlend')
+    assert.match(shaderLoadReply, /识别到 Shader：1/)
+    assert.match(shaderLoadReply, /Shader: Custom\/DistanceAlphaBlend \| 云端已收录/)
+
+    const spacedShaderLoadReply = await cloudOp(argv, 'ocr Could not load shader Custom DistanceAlphaBlend')
+    assert.match(spacedShaderLoadReply, /识别到 Shader：1/)
+    assert.match(spacedShaderLoadReply, /Shader: Custom\/DistanceAlphaBlend \| 云端已收录/)
+
     const noisyReply = await cloudOp(argv, 'ocr JTXMisSing Zipmodl|Someyitemsy are) missing MNewBie)] Saelhairk11')
     assert.match(noisyReply, /GUID: Sae_hair_1_1 \| 云端已收录/)
 
@@ -963,6 +1049,21 @@ async function main() {
     }, async () => {})
     const cachedImageReply = await cloudOp(argv, 'ocr')
     assert.match(cachedImageReply, /GUID: 42_hair \| 云端已收录/)
+
+    await cloudCtx.middlewares[0]({
+      ...createSession({ userId: 'qq-official-user' }),
+      content: '',
+      event: {
+        message: {
+          elements: [{
+            type: 'message.image',
+            attrs: { fileUrl: 'https://example.invalid/missing.png' },
+          }],
+        },
+      },
+    }, async () => {})
+    const officialImageReply = await cloudOp({ session: createSession({ userId: 'qq-official-user' }) }, 'ocr')
+    assert.match(officialImageReply, /GUID: 42_hair \| 云端已收录/)
 
     const fallbackCtx = createMockContext()
     plugin.apply(fallbackCtx, baseConfig({

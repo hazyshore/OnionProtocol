@@ -5,16 +5,16 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.5.5'
+const PLUGIN_VERSION = '0.5.10'
 
 const DEFAULT_LOTTERY_PRIZES = [
-  { name: '未中奖', probability: 60, reward: 0 },
-  { name: '安慰奖', probability: 15, reward: 5 },
-  { name: '小奖', probability: 12, reward: 10 },
-  { name: '中奖', probability: 7, reward: 25 },
-  { name: '大奖', probability: 4, reward: 80 },
-  { name: '豪华奖', probability: 1.9, reward: 150 },
-  { name: '欧皇奖', probability: 0.1, reward: 10000 },
+  { name: '未中奖', probability: 70, reward: 0 },
+  { name: '安慰奖', probability: 14, reward: 5 },
+  { name: '小奖', probability: 8, reward: 12 },
+  { name: '中奖', probability: 4.5, reward: 30 },
+  { name: '大奖', probability: 2.2, reward: 80 },
+  { name: '豪华奖', probability: 1.27, reward: 180 },
+  { name: '欧皇奖', probability: 0.03, reward: 10000 },
 ]
 
 const DEFAULT_SHOP_ITEMS = [
@@ -46,6 +46,9 @@ const Config = Schema.intersect([
     requestTimeoutMs: Schema.number()
       .default(10000)
       .description('云端请求超时时间。'),
+    requestRetryCount: Schema.number()
+      .default(2)
+      .description('云端请求失败后的重试次数。'),
   }).description('云端查询设置'),
 
   Schema.object({
@@ -67,6 +70,15 @@ const Config = Schema.intersect([
     enableEconomy: Schema.boolean()
       .default(true)
       .description('启用银行、转账和抽奖。'),
+    economyAllowedChannelIds: Schema.array(Schema.string())
+      .default([])
+      .description('允许使用小游戏/经济指令的群聊 ID。留空表示所有群都允许。'),
+    economyAllowedChannelHint: Schema.string()
+      .default('')
+      .description('非指定群提示中的群聊名称，例如：小游戏群。'),
+    economyDeniedMessage: Schema.string()
+      .default('小游戏功能仅在洋葱协议-小游戏群开放，请前往741189001群使用。')
+      .description('在非指定群使用小游戏/经济指令时的完整提示。'),
     economyTimezoneOffsetMinutes: Schema.number()
       .default(480)
       .description('经济系统每日重置时区偏移分钟，默认 480 表示 UTC+8。'),
@@ -103,6 +115,30 @@ const Config = Schema.intersect([
     lotteryLuckyWinMultiplier: Schema.number()
       .default(1.5)
       .description('幸运护符生效时，有奖励奖项的权重倍率。'),
+    lotteryDynamicWeightEnabled: Schema.boolean()
+      .default(true)
+      .description('根据用户近期抽奖盈亏动态微调中奖权重。'),
+    lotteryLuckBalanceDecay: Schema.number()
+      .default(0.999)
+      .description('近期盈亏衰减系数。越接近 1，历史影响越久。'),
+    lotteryLossBoostStep: Schema.number()
+      .default(1000)
+      .description('亏损每达到多少洋葱币，提高一次普通中奖权重。'),
+    lotteryLossBoostRate: Schema.number()
+      .default(0.35)
+      .description('每档亏损提高普通中奖权重比例。'),
+    lotteryLossBoostMax: Schema.number()
+      .default(3)
+      .description('普通中奖权重最高提高比例。'),
+    lotteryProfitNerfStep: Schema.number()
+      .default(1000)
+      .description('盈利每达到多少洋葱币，降低一次欧皇权重。'),
+    lotteryJackpotNerfRate: Schema.number()
+      .default(0.12)
+      .description('每档盈利降低欧皇权重比例。'),
+    lotteryJackpotNerfMax: Schema.number()
+      .default(0.9)
+      .description('欧皇权重最高降低比例。'),
     lotteryPrizes: Schema.array(Schema.object({
       name: Schema.string().required().description('奖项名称。'),
       probability: Schema.number().required().description('百分比概率。所有奖项会按填写数值自动归一化。'),

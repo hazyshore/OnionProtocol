@@ -338,6 +338,7 @@ function extractImageUrls(session, text) {
       add(match[0].replace(/\s+/g, ''))
     }
   }
+  collectImageUrlsDeep(session, add)
   return urls
 }
 
@@ -369,9 +370,36 @@ function collectSessionElements(session) {
 function addImageElement(element, add) {
   if (!element || typeof element !== 'object') return
   const type = String(element.type || '').toLowerCase()
-  if (type !== 'img' && type !== 'image') return
+  if (type !== 'img' && type !== 'image' && type !== 'mface') return
   const attrs = element.attrs || {}
-  add(attrs.src || attrs.url || attrs.file || attrs.path || attrs.href)
+  add(attrs.src || attrs.url || attrs.file || attrs.path || attrs.href || attrs.source || attrs.download || attrs.fileUrl)
+}
+
+function collectImageUrlsDeep(value, add, seen = new Set(), depth = 0) {
+  if (value == null || depth > 6) return
+  if (typeof value === 'string') {
+    for (const match of value.matchAll(/https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|webp|bmp|gif)(?:\?[^\s"'<>]*)?/gi)) add(match[0])
+    for (const match of value.matchAll(/data:image\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]+/g)) add(match[0].replace(/\s+/g, ''))
+    return
+  }
+  if (typeof value !== 'object') return
+  if (seen.has(value)) return
+  seen.add(value)
+  const type = String(value.type || value.kind || '').toLowerCase()
+  const keys = ['src', 'url', 'file', 'path', 'href', 'source', 'download', 'fileUrl', 'imageUrl', 'thumb', 'originUrl', 'resource']
+  const imageLike = type === 'img' || type === 'image' || type === 'mface' || type === 'message.image'
+  if (imageLike) {
+    for (const key of keys) add(value[key])
+    if (value.attrs && typeof value.attrs === 'object') {
+      for (const key of keys) add(value.attrs[key])
+    }
+  }
+  for (const key of ['content', 'elements', 'message', 'event', 'quote', 'attrs', 'data', 'payload']) {
+    collectImageUrlsDeep(value[key], add, seen, depth + 1)
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectImageUrlsDeep(item, add, seen, depth + 1)
+  }
 }
 
 function collectSessionContents(session) {
@@ -1271,9 +1299,9 @@ function extractLookupTerms(text, config = {}) {
     const studioItemCandidates = extractConvertedStudioItemCandidates(line)
     for (const candidate of studioItemCandidates) addGuid(candidate)
 
-    const shaderMatches = line.match(/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.+@-]+/g) || []
+    const shaderMatches = extractShaderCandidates(line)
     for (const shader of shaderMatches) addShader(shader)
-    if (shaderMatches.length) continue
+    if (shaderMatches.length && !uarCandidates.length && !studioItemCandidates.length) continue
 
     const labeled = line.match(/(?:missing\s+zipmod|missing\s+mod|zipmod|guid|mod|缺失(?:的)?(?:mod)?|缺少(?:的)?(?:mod)?|缺失项)\s*[:：=]\s*(.+)$/i)
     if (labeled) {
@@ -1296,7 +1324,7 @@ function extractLookupTerms(text, config = {}) {
       continue
     }
 
-    const compactMatches = line.match(/(?:\[[^\]\r\n]+\])?[A-Za-z0-9_\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f][A-Za-z0-9_.\-\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f·—丨 ]{1,120}/g) || []
+    const compactMatches = line.match(/(?:\[[^\]\r\n]+\])?[A-Za-z0-9_\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f][A-Za-z0-9_.\-\(\)（）\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f·—丨 ]{1,120}/g) || []
     for (const match of compactMatches) {
       const value = cleanupCandidate(match)
       if (looksLikeGuidCandidate(value)) addGuid(value)
@@ -1306,6 +1334,34 @@ function extractLookupTerms(text, config = {}) {
   }
 
   return { guids, shaders }
+}
+
+function extractShaderCandidates(line) {
+  const candidates = []
+  const add = (value) => {
+    const text = cleanupShaderCandidate(value)
+    if (text && text.includes('/') && !candidates.includes(text)) candidates.push(text)
+  }
+  const text = String(line || '')
+  for (const match of text.matchAll(/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.+@-]+/g)) add(match[0])
+  const labeled = text.match(/(?:could\s+not\s+load\s+shader|missing\s+shader|shader)\s*[:：=]?\s*(.+)$/i)
+  if (labeled) {
+    const tail = cleanupShaderCandidate(labeled[1])
+    add(tail)
+    const parts = tail.split(/\s+/).filter(Boolean)
+    if (parts.length >= 2 && /^[A-Za-z0-9_.-]+$/.test(parts[0]) && /^[A-Za-z0-9_.+@-]+$/.test(parts[1])) {
+      add(`${parts[0]}/${parts[1]}`)
+    }
+  }
+  return candidates
+}
+
+function cleanupShaderCandidate(value) {
+  return String(value || '')
+    .trim()
+    .replace(/^[\s"'`“”‘’《》【】\[\]()（）]+|[\s"'`“”‘’《》【】\[\]()（），,;；。]+$/g, '')
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s+/g, ' ')
 }
 
 function buildLookupLines(text) {
@@ -1502,7 +1558,7 @@ function cleanupOcrGuidCandidate(value) {
     .replace(/\b[|!Il]\b/g, '1')
     .replace(/\s+/g, '_')
     .replace(/_+/g, '_')
-    .replace(/[^A-Za-z0-9_.\-\[\]\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+/g, '')
+    .replace(/[^A-Za-z0-9_.\-\[\]\(\)（）\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+/g, '')
     .replace(/^[_.-]+|[_.-]+$/g, '')
   return text
 }
@@ -1607,7 +1663,7 @@ function looksLikeGuidCandidate(value) {
   if (hasGuidWhitespace(text) && !looksLikeSpacedGuidCandidate(text)) return false
   if (/^(missing|zipmod|guid|mod|shader|name|version|author)$/i.test(text)) return false
   if (text.includes('/')) return false
-  return /[\[\]._\-\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(text)
+  return /[\[\]._\-\(\)（）\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(text)
 }
 
 function looksLikeSpacedGuidCandidate(value) {
@@ -1619,9 +1675,9 @@ function looksLikeSpacedGuidCandidate(value) {
   if (/(?:converted\s*to\s*WTF\s*studio\s*item|items\s+are\s+missing|outdated\s+zipmod)/i.test(text)) return false
   const tokens = text.split(/\s+/).filter(Boolean)
   if (tokens.length < 2 || tokens.length > 5) return false
-  const tokenPattern = /^[A-Za-z0-9_.\-\[\]\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+$/
+  const tokenPattern = /^[A-Za-z0-9_.\-\[\]\(\)（）\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+$/
   if (!tokens.every((token) => tokenPattern.test(token))) return false
-  return /[\[\].\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(text)
+  return /[\[\].\(\)（）\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(text)
 }
 
 function addUnique(list, value) {
@@ -1737,6 +1793,17 @@ function mergeResolveResults(target, source) {
 }
 
 async function postJson(config, path, payload) {
+  const retries = Math.max(0, Math.floor(Number(config.requestRetryCount || 0)))
+  let last
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    last = await postJsonOnce(config, path, payload)
+    if (!shouldRetryCloudResult(last) || attempt >= retries) return last
+    await delay(Math.min(1500, 300 * (attempt + 1)))
+  }
+  return last
+}
+
+async function postJsonOnce(config, path, payload) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), config.requestTimeoutMs)
   try {
@@ -1782,6 +1849,17 @@ async function postJson(config, path, payload) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+function shouldRetryCloudResult(result) {
+  if (!result || result.ok !== false) return false
+  const status = Number(result.status || 0)
+  if (status === 408 || status === 425 || status === 429 || status >= 500) return true
+  return /fetch failed|network|timeout|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|请求超时|请求失败/i.test(String(result.message || ''))
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(ms || 0))))
 }
 
 function resolveDeviceHash(config) {

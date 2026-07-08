@@ -46,6 +46,7 @@ function registerEconomyTables(ctx) {
     currency: 'string',
     missCount: 'unsigned',
     luckyDraws: 'unsigned',
+    luckBalance: 'double',
     updatedAt: 'timestamp',
   }, {
     primary: ['uid', 'currency'],
@@ -91,6 +92,11 @@ function registerEconomyTables(ctx) {
 }
 
 async function routeEconomyCommand(ctx, config, argv, name, arg) {
+  if (!isEconomyCommandName(name)) return ''
+  if (!isGlobalEconomyCommandName(name)) {
+    const channelReply = checkEconomyChannelAccess(config, argv && argv.session)
+    if (channelReply) return channelReply
+  }
   await touchProfileIdentity(ctx, config, argv && argv.session)
   if (name === 'coin') return handleBalance(ctx, config, argv.session)
   if (name === 'bank') return handleBank(ctx, config, argv.session, arg)
@@ -107,6 +113,74 @@ async function routeEconomyCommand(ctx, config, argv, name, arg) {
   if (name === 'name' || name === '昵称') return handleDisplayName(ctx, config, argv.session, arg)
   if (name === '购买') return handleShop(ctx, config, argv.session, `buy ${arg || ''}`)
   return ''
+}
+
+function isEconomyCommandName(name) {
+  return [
+    'coin',
+    'bank',
+    'pay',
+    '转账',
+    '抽奖概率',
+    'lottery-prob',
+    'lottery-probability',
+    'lottery',
+    '抽奖',
+    'sign',
+    '签到',
+    'loan',
+    '借钱',
+    'repay',
+    '还款',
+    'shop',
+    '商店',
+    'bag',
+    '背包',
+    'use',
+    '使用',
+    'rank',
+    '排行榜',
+    'name',
+    '昵称',
+    '购买',
+  ].includes(name)
+}
+
+function isGlobalEconomyCommandName(name) {
+  return ['sign', '签到', 'rank', '排行榜'].includes(name)
+}
+
+function checkEconomyChannelAccess(config, session) {
+  const allowed = getEconomyAllowedChannelIds(config)
+  if (!allowed.length) return ''
+  const channelIds = getSessionChannelIds(session)
+  if (channelIds.some((id) => allowed.includes(id))) return ''
+  const customMessage = normalizeArg(config.economyDeniedMessage)
+  if (customMessage) return customMessage
+  const hint = normalizeArg(config.economyAllowedChannelHint) || '指定群聊'
+  return `小游戏功能仅在${hint}开放，请前往${hint}使用。`
+}
+
+function getEconomyAllowedChannelIds(config) {
+  const source = Array.isArray(config.economyAllowedChannelIds)
+    ? config.economyAllowedChannelIds
+    : String(config.economyAllowedChannelIds || '').split(/[,，\s]+/)
+  const ids = []
+  for (const item of source) {
+    const id = normalizeArg(item)
+    if (id && !ids.includes(id)) ids.push(id)
+  }
+  return ids
+}
+
+function getSessionChannelIds(session) {
+  return [
+    session && session.channelId,
+    session && session.guildId,
+    session && session.channel && session.channel.id,
+    session && session.event && session.event.channel && session.event.channel.id,
+    session && session.event && session.event.guild && session.event.guild.id,
+  ].map((id) => normalizeArg(id)).filter(Boolean)
 }
 
 async function handleBalance(ctx, config, session) {
@@ -401,12 +475,15 @@ function handleLotteryProbability(config) {
 async function performLottery(ctx, config, uid, currency, count, options = {}) {
   const state = await getLotteryState(ctx, uid, currency)
   const lucky = Number(state.luckyDraws || 0) > 0
-  const draw = drawLottery(config, count, state, { lucky })
+  const draw = drawLottery(config, count, state, { lucky, state })
+  const cost = Math.max(0, Number(options.cost || 0))
+  const nextLuckBalance = updateLotteryLuckBalance(config, state, draw.totalReward - cost, count)
   if (draw.totalReward > 0) await ctx.monetary.gain(uid, draw.totalReward, currency)
   await saveLotteryState(ctx, {
     ...state,
     missCount: draw.missCount,
     luckyDraws: Math.max(0, Number(state.luckyDraws || 0) - (lucky ? 1 : 0)),
+    luckBalance: nextLuckBalance,
     updatedAt: new Date(),
   })
   const daily = await getDailyRecord(ctx, config, uid, currency)
@@ -418,17 +495,17 @@ async function performLottery(ctx, config, uid, currency, count, options = {}) {
   await updateProfile(ctx, config, uid, {
     lotteryCount: count,
     rareCount: draw.rareCount,
-    totalSpent: Math.max(0, Number(options.cost || 0)),
+    totalSpent: cost,
     lotteryReward: draw.totalReward,
   })
   await logEconomy(ctx, {
     uid,
     currency,
     type: options.logType || 'lottery',
-    amount: draw.totalReward - Math.max(0, Number(options.cost || 0)),
+    amount: draw.totalReward - cost,
     detail: formatLotterySummary(draw.prizes),
   })
-  return formatLotteryReply(Math.max(0, Number(options.cost || 0)), count, draw, {
+  return formatLotteryReply(cost, count, draw, {
     free: Boolean(options.free),
     lucky,
   })
@@ -1069,9 +1146,10 @@ async function getLotteryState(ctx, uid, currency) {
     currency,
     missCount: Number(record.missCount || 0),
     luckyDraws: Number(record.luckyDraws || 0),
+    luckBalance: Number(record.luckBalance || 0),
     updatedAt: record.updatedAt || new Date(),
   }
-  const fresh = { uid, currency, missCount: 0, luckyDraws: 0, updatedAt: new Date() }
+  const fresh = { uid, currency, missCount: 0, luckyDraws: 0, luckBalance: 0, updatedAt: new Date() }
   await ctx.database.create('onion_lottery_state', fresh)
   return fresh
 }
@@ -1083,6 +1161,7 @@ async function saveLotteryState(ctx, record) {
   }, {
     missCount: Number(record.missCount || 0),
     luckyDraws: Number(record.luckyDraws || 0),
+    luckBalance: Number(record.luckBalance || 0),
     updatedAt: record.updatedAt || new Date(),
   })
 }
@@ -1297,12 +1376,12 @@ async function resolveTargetUid(ctx, session, target) {
 }
 
 function pickLotteryPrize(config, options = {}) {
-  const prizes = normalizePrizes(config.lotteryPrizes)
-  return pickWeightedPrize(options.lucky ? applyLuckyWeights(prizes, config) : prizes)
+  const prizes = buildLotteryWeights(config, options)
+  return pickWeightedPrize(prizes)
 }
 
-function pickLotteryWinPrize(config) {
-  const prizes = normalizePrizes(config.lotteryPrizes).filter((item) => item.reward > 0)
+function pickLotteryWinPrize(config, options = {}) {
+  const prizes = buildLotteryWeights(config, options).filter((item) => item.reward > 0)
   return prizes.length ? pickWeightedPrize(prizes) : pickLotteryPrize(config)
 }
 
@@ -1322,7 +1401,7 @@ function drawLottery(config, count, state, options = {}) {
   const prizes = []
   for (let index = 0; index < count; index++) {
     const pityReady = Number(config.lotteryPityMisses || 0) > 0 && missCount >= Number(config.lotteryPityMisses || 0)
-    const prize = pityReady ? pickLotteryWinPrize(config) : pickLotteryPrize(config, options)
+    const prize = pityReady ? pickLotteryWinPrize(config, options) : pickLotteryPrize(config, options)
     if (pityReady) pityCount += 1
     prizes.push(prize)
     missCount = Number(prize.reward || 0) > 0 ? 0 : missCount + 1
@@ -1386,6 +1465,65 @@ function normalizePrizes(prizes) {
     }))
     .filter((item) => item.weight > 0)
   return normalized.length ? normalized : DEFAULT_LOTTERY_PRIZES
+}
+
+function buildLotteryWeights(config, options = {}) {
+  let prizes = normalizePrizes(config.lotteryPrizes)
+  prizes = applyDynamicLotteryWeights(prizes, config, options.state)
+  if (options.lucky) prizes = applyLuckyWeights(prizes, config)
+  return prizes
+}
+
+function applyDynamicLotteryWeights(prizes, config, state) {
+  if (!config.lotteryDynamicWeightEnabled) return prizes
+  const balance = Number(state && state.luckBalance || 0)
+  if (!Number.isFinite(balance) || balance === 0) return prizes
+  const lossBoost = balance < 0 ? calculateLotteryLossBoost(config, -balance) : 0
+  const jackpotNerf = balance > 0 ? calculateLotteryJackpotNerf(config, balance) : 0
+  if (!lossBoost && !jackpotNerf) return prizes
+  return prizes.map((item) => {
+    if (Number(item.reward || 0) <= 0) return item
+    if (isJackpotPrize(item)) {
+      return {
+        ...item,
+        weight: Number(item.weight || 0) * (1 - jackpotNerf),
+      }
+    }
+    return {
+      ...item,
+      weight: Number(item.weight || 0) * (1 + lossBoost),
+    }
+  }).filter((item) => Number(item.weight || 0) > 0)
+}
+
+function calculateLotteryLossBoost(config, loss) {
+  const step = Math.max(1, Number(config.lotteryLossBoostStep || 100))
+  const rate = Math.max(0, Number(config.lotteryLossBoostRate || 0.05))
+  const max = Math.max(0, Number(config.lotteryLossBoostMax || 0.5))
+  return Math.min(max, Math.floor(Math.max(0, Number(loss || 0)) / step) * rate)
+}
+
+function calculateLotteryJackpotNerf(config, profit) {
+  const step = Math.max(1, Number(config.lotteryProfitNerfStep || 1000))
+  const rate = Math.max(0, Number(config.lotteryJackpotNerfRate || 0.1))
+  const max = Math.max(0, Math.min(0.99, Number(config.lotteryJackpotNerfMax || 0.8)))
+  return Math.min(max, Math.floor(Math.max(0, Number(profit || 0)) / step) * rate)
+}
+
+function updateLotteryLuckBalance(config, state, net, count) {
+  if (!config.lotteryDynamicWeightEnabled) return Number(state.luckBalance || 0)
+  const decay = Math.max(0, Math.min(1, Number(config.lotteryLuckBalanceDecay || 0.98)))
+  const drawCount = Math.max(1, Math.floor(Number(count || 1)))
+  const previous = Number(state.luckBalance || 0)
+  const decayed = previous * Math.pow(decay, drawCount)
+  return clampLotteryLuckBalance(decayed + Number(net || 0), config)
+}
+
+function clampLotteryLuckBalance(value, config) {
+  const lossLimit = Math.max(1000, Math.max(1, Number(config.lotteryLossBoostStep || 100)) * 50)
+  const profitLimit = Math.max(10000, Math.max(1, Number(config.lotteryProfitNerfStep || 1000)) * 50)
+  const number = Number.isFinite(Number(value)) ? Number(value) : 0
+  return Math.max(-lossLimit, Math.min(profitLimit, number))
 }
 
 function applyLuckyWeights(prizes, config) {

@@ -51,7 +51,7 @@ op ocr
 The plugin remembers the latest image for 10 minutes by default.
 Images are preprocessed with `sharp` before Tesseract runs to improve thin game
 UI screenshots. GUID candidates may contain Chinese, Japanese kana/kanji,
-English letters, numbers, brackets, underscores, dots, and hyphens.
+English letters, numbers, brackets, parentheses, underscores, dots, and hyphens.
 For wide UAR screenshots, the plugin also crops the text-line band and builds a
 white-text mask to reduce colorful UI background noise.
 
@@ -72,6 +72,7 @@ file delivery.
 
 - `cloudBaseUrl`: OnionProtocol cloud API base URL.
 - `memberKey`: member key for cloud query and download requests.
+- `requestRetryCount`: retry count for temporary cloud request failures.
 - `ocrEngine`: `rapidocr`, `tesseract`, or `auto`.
 - `ocrServiceUrl`: external RapidOCR service URL.
 - `allowGroupFileSend`: enables group file sending after adapter testing.
@@ -81,6 +82,11 @@ file delivery.
 - `queryCost`: cost for `op guid`, `op shader`, and successful OCR queries.
 - `downloadCost`: cost for each downloaded Mod file.
 - `enableEconomy`: enables bank, transfer, and lottery commands.
+- `economyAllowedChannelIds`: group/channel IDs where economy mini-game
+  commands are allowed. Empty means all groups are allowed.
+- `economyAllowedChannelHint`: group name shown when users run mini-game
+  commands outside allowed groups.
+- `economyDeniedMessage`: full prompt shown outside allowed mini-game groups.
 - `economyTimezoneOffsetMinutes`: daily reset timezone offset. The default is
   `480` for UTC+8.
 - `economyDailyResetHour`: daily reset hour in that timezone. The default is
@@ -91,6 +97,8 @@ file delivery.
 - `lotteryMaxBatchCount`: max draws in one lottery command.
 - `lotteryPrizes[].probability`: probability percentage. Values are normalized when
   the total is not exactly 100.
+- `lotteryDynamicWeightEnabled`: adjusts hidden lottery weights from recent
+  personal lottery profit or loss.
 - `shopEnabled`: enables shop, bag, item use, and rankings.
 - `shopItems`: configurable shop items. Effects are fixed by item ID.
 - `lotteryLuckyWinMultiplier`: lucky charm win-prize weight multiplier.
@@ -100,6 +108,10 @@ file delivery.
 
 The economy system uses `koishi-plugin-monetary` as the wallet. Bank balances
 are stored in this plugin's own database table.
+
+If `economyAllowedChannelIds` is configured, most economy mini-game commands
+only work in those groups. `op sign` and `op rank` remain available in every
+group.
 
 - `op coin`: show wallet balance.
 - `op bank`: show wallet, bank balance, and daily interest rate.
