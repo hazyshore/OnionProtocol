@@ -1,13 +1,16 @@
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 try:
     from tools.cloudflare_r2_mod_mirror_worker.upload_gui import (
+        MAX_UPLOAD_CHALIST_METADATA_ENTRIES,
         UPLOADER_PROTOCOL_VERSION,
         UPLOAD_GUID_EXCLUSIONS_ENABLED,
         ModUploadItem,
         apply_upload_history_skip,
         is_sha256_not_found_response,
+        run_upload_network_step,
         should_use_metadata_session,
         should_use_multipart_upload,
         upload_metadata_json_size,
@@ -52,7 +55,7 @@ class UploadGuiMetadataTests(unittest.TestCase):
         self.assertEqual(metadata["ch_list_entries"][0]["slot"], 1919)
         self.assertFalse(should_use_multipart_upload(item, metadata))
 
-    def test_large_chalist_metadata_uses_direct_metadata_session(self):
+    def test_large_chalist_metadata_is_skipped_for_upload(self):
         if UPLOAD_GUI_IMPORT_ERROR is not None:
             self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
         item = ModUploadItem(
@@ -65,14 +68,17 @@ class UploadGuiMetadataTests(unittest.TestCase):
             sha256="b" * 64,
             ch_list_entries=[
                 {"category": 408, "slot": 500 + index, "property_name": f"entry{index}"}
-                for index in range(650)
+                for index in range(MAX_UPLOAD_CHALIST_METADATA_ENTRIES + 1)
             ],
         )
 
         metadata = upload_metadata_for_item(item, "mods")
 
-        self.assertGreater(upload_metadata_json_size(metadata), 16 * 1024)
-        self.assertTrue(should_use_metadata_session(metadata))
+        self.assertEqual(metadata["ch_list_entries"], [])
+        self.assertEqual(metadata["ch_list_entry_count"], MAX_UPLOAD_CHALIST_METADATA_ENTRIES + 1)
+        self.assertTrue(metadata["ch_list_entries_skipped"])
+        self.assertLess(upload_metadata_json_size(metadata), 8 * 1024)
+        self.assertFalse(should_use_metadata_session(metadata))
         self.assertFalse(should_use_multipart_upload(item, metadata))
 
     def test_medium_file_with_small_metadata_does_not_use_multipart(self):
@@ -131,6 +137,25 @@ class UploadGuiMetadataTests(unittest.TestCase):
         self.assertTrue(is_sha256_not_found_response({"status": "file_not_found", "error": "sha256_not_found"}))
         self.assertTrue(is_sha256_not_found_response({"status": "sha256_not_found"}))
         self.assertFalse(is_sha256_not_found_response({"status": "invalid_guid"}))
+
+    def test_upload_network_step_retries_timeout(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+        calls = {"count": 0}
+
+        def flaky():
+            calls["count"] += 1
+            if calls["count"] < 3:
+                raise TimeoutError("The read operation timed out")
+            return {"ok": True}
+
+        with patch("tools.cloudflare_r2_mod_mirror_worker.upload_gui.time.sleep") as sleep:
+            result = run_upload_network_step("预检云端", "Test.zipmod", flaky)
+
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(calls["count"], 3)
+        retry_delays = [call.args[0] for call in sleep.call_args_list if call.args and call.args[0] >= 1]
+        self.assertGreaterEqual(len(retry_delays), 2)
 
 
 if __name__ == "__main__":

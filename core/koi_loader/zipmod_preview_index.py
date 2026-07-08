@@ -184,7 +184,9 @@ def _iter_chalist_csv_names(zf: zipfile.ZipFile) -> list[str]:
         lower = name.lower()
         if not lower.endswith(".csv"):
             continue
-        if "abdata/list/characustom" not in lower and "/list/characustom" not in lower:
+        is_character_list = "abdata/list/characustom" in lower or "/list/characustom" in lower
+        is_studio_item_list = "abdata/studio/info/" in lower and Path(lower).name.startswith("itemlist_")
+        if not is_character_list and not is_studio_item_list:
             continue
         names.append(info.filename)
     return sorted(names, key=str.lower)
@@ -194,6 +196,8 @@ def _parse_sideloader_csv(raw: bytes, *, zipmod_path: Path, zip_entry: str, guid
     text = _decode_csv_text(raw)
     rows = list(csv.reader(io.StringIO(text)))
     rows = [[cell.strip().strip("\ufeff") for cell in row] for row in rows if any(str(cell).strip() for cell in row)]
+    if _is_studio_itemlist_csv(rows, zip_entry):
+        return _parse_studio_itemlist_csv(rows, zipmod_path=zipmod_path, zip_entry=zip_entry, guid=guid)
     if len(rows) < 4:
         return []
     header_index = next((i for i, row in enumerate(rows) if row and row[0].strip().lower() == "id"), -1)
@@ -226,6 +230,51 @@ def _parse_sideloader_csv(raw: bytes, *, zipmod_path: Path, zip_entry: str, guid
                 main_data=str(values.get("MainData") or ""),
                 thumb_ab=str(values.get("ThumbAB") or ""),
                 thumb_tex=str(values.get("ThumbTex") or ""),
+                source_path=f"{zipmod_path}!{zip_entry}",
+                raw_info=raw_info,
+            )
+        )
+    return entries
+
+
+def _is_studio_itemlist_csv(rows: list[list[str]], zip_entry: str) -> bool:
+    if not rows:
+        return False
+    lower_entry = str(zip_entry or "").replace("\\", "/").lower()
+    if "abdata/studio/info/" not in lower_entry or not Path(lower_entry).name.startswith("itemlist_"):
+        return False
+    header = {str(cell or "").strip().lower() for cell in rows[0]}
+    return "管理番号" in header or "bundle path" in header or "バンドルパス" in header
+
+
+def _parse_studio_itemlist_csv(rows: list[list[str]], *, zipmod_path: Path, zip_entry: str, guid: str = "") -> list[ChaListEntry]:
+    if len(rows) < 2:
+        return []
+    header = [str(cell or "").strip() for cell in rows[0]]
+    entries: list[ChaListEntry] = []
+    for row in rows[1:]:
+        values = {header[i]: row[i] if i < len(row) else "" for i in range(len(header))}
+        entry_id = _as_int(_value_any(values, "管理番号", "ID", "Id", "id"), -1)
+        if entry_id < 0:
+            continue
+        category_no = _as_int(_value_any(values, "中間項目", "Category", "category"), _studio_category_from_entry(zip_entry))
+        bundle_path = str(_value_any(values, "バンドルパス", "BundlePath", "bundle_path") or "").strip()
+        manifest_root = str(_value_any(values, "マニフェスト", "Manifest", "manifest") or "").strip()
+        main_ab = _join_ab_path(manifest_root, bundle_path)
+        raw_info = {str(k): _jsonable(v) for k, v in values.items() if str(k or "").strip()}
+        raw_info["__list_kind"] = "studio_item"
+        raw_info["__zipmod_path"] = str(zipmod_path)
+        raw_info["__zipmod_entry"] = zip_entry
+        if guid:
+            raw_info["__zipmod_guid"] = guid
+        entries.append(
+            ChaListEntry(
+                list_name="studio_item",
+                id=entry_id,
+                category_no=category_no,
+                name=str(_value_any(values, "名称", "Name", "name") or ""),
+                main_ab=main_ab,
+                main_data=str(_value_any(values, "ファイルパス", "FilePath", "file_path") or ""),
                 source_path=f"{zipmod_path}!{zip_entry}",
                 raw_info=raw_info,
             )
@@ -285,6 +334,37 @@ def _list_name_from_csv_source(source_file: str, zip_entry: str) -> str:
         return Path(source).stem
     stem = Path(str(zip_entry or "").replace("\\", "/")).stem
     return stem
+
+
+def _value_any(values: dict[str, str], *names: str) -> str:
+    lowered = {str(key).strip().lower(): value for key, value in values.items()}
+    for name in names:
+        if name in values:
+            return values[name]
+        value = lowered.get(str(name).strip().lower())
+        if value is not None:
+            return value
+    return ""
+
+
+def _studio_category_from_entry(zip_entry: str) -> int:
+    stem = Path(str(zip_entry or "").replace("\\", "/")).stem
+    parts = [part for part in stem.split("_") if part]
+    for part in reversed(parts):
+        value = _as_int(part, -1)
+        if value >= 0:
+            return value
+    return -1
+
+
+def _join_ab_path(root: str, bundle_path: str) -> str:
+    bundle = str(bundle_path or "").replace("\\", "/").strip().lstrip("/")
+    prefix = str(root or "").replace("\\", "/").strip().strip("/")
+    if not bundle:
+        return ""
+    if not prefix or bundle.lower().startswith(prefix.lower() + "/"):
+        return bundle
+    return f"{prefix}/{bundle}"
 
 
 def _decode_csv_text(raw: bytes) -> str:
