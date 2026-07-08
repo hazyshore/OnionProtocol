@@ -69,6 +69,25 @@ class RecordingPackWorker(PackWorker):
         return None
 
 
+class MultiVolumeRecordingPackWorker(RecordingPackWorker):
+    volume_count = 3
+
+    def run_command(self, cmd_list, timeout=None):
+        self.commands.append(list(cmd_list))
+        target = self._command_target(cmd_list)
+        if target is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if any(str(item).startswith("-v") for item in cmd_list):
+                prefix = str(target)
+                if prefix.endswith(".001"):
+                    prefix = prefix[:-4]
+                for index in range(1, self.volume_count + 1):
+                    Path(f"{prefix}.{index:03d}").write_bytes(b"fake-archive")
+            else:
+                target.write_bytes(b"fake-archive")
+        return True
+
+
 class PackDictionarySizeTests(unittest.TestCase):
     def test_default_dictionary_size_is_32_mb(self):
         self.assertEqual(DEFAULT_PACK_DICTIONARY_SIZE, "32 MB")
@@ -281,6 +300,154 @@ class PackDictionarySizeTests(unittest.TestCase):
             self.assertIn("-psecret", encrypted_core)
             self.assertNotIn("-psecret", plain_core)
             self.assertNotIn("-mhe=on", plain_core)
+
+    def test_pack_worker_keeps_used_media_by_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            media_dir = root / "media"
+            output_dir = root / "out"
+            payload.mkdir()
+            media_dir.mkdir()
+            (payload / "data.txt").write_text("hello", encoding="utf-8")
+            media = media_dir / "cover.jpg"
+            media.write_bytes(b"jpg")
+            worker = RecordingPackWorker(
+                "7z.exe",
+                [str(payload)],
+                str(output_dir),
+                str(media_dir),
+                "",
+                "4G",
+                "5 - 标准压缩",
+                "32 MB",
+                "LZMA2",
+                "32",
+                "8 GB",
+                "20",
+                "1层",
+                False,
+            )
+
+            worker.run()
+
+            self.assertTrue(media.exists())
+            self.assertTrue(any(output_dir.iterdir()))
+
+    def test_pack_worker_removes_successfully_used_media_when_enabled(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            media_dir = root / "media"
+            output_dir = root / "out"
+            payload.mkdir()
+            media_dir.mkdir()
+            (payload / "data.txt").write_text("hello", encoding="utf-8")
+            media = media_dir / "cover.jpg"
+            media.write_bytes(b"jpg")
+            worker = RecordingPackWorker(
+                "7z.exe",
+                [str(payload)],
+                str(output_dir),
+                str(media_dir),
+                "",
+                "4G",
+                "5 - 标准压缩",
+                "32 MB",
+                "LZMA2",
+                "32",
+                "8 GB",
+                "20",
+                "1层",
+                False,
+                remove_used_media=True,
+            )
+
+            worker.run()
+
+            self.assertFalse(media.exists())
+            self.assertTrue(any(output_dir.iterdir()))
+
+    def test_remove_used_media_fails_before_work_when_minimum_media_is_insufficient(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            media_dir = root / "media"
+            output_dir = root / "out"
+            media_dir.mkdir()
+            payloads = []
+            for index in range(1, 5):
+                payload = root / f"payload{index}"
+                payload.mkdir()
+                (payload / "data.txt").write_text("hello", encoding="utf-8")
+                payloads.append(payload)
+            media_files = []
+            for index in range(1, 4):
+                media = media_dir / f"cover{index}.jpg"
+                media.write_bytes(b"jpg")
+                media_files.append(media)
+            worker = RecordingPackWorker(
+                "7z.exe",
+                [str(payload) for payload in payloads],
+                str(output_dir),
+                str(media_dir),
+                "",
+                "4G",
+                "5 - 标准压缩",
+                "32 MB",
+                "LZMA2",
+                "32",
+                "8 GB",
+                "20",
+                "1层",
+                False,
+                remove_used_media=True,
+            )
+
+            worker.run()
+
+            self.assertEqual(worker.commands, [])
+            self.assertTrue(all(media.exists() for media in media_files))
+            self.assertFalse(any(output_dir.iterdir()))
+            self.assertEqual(worker.result_status, "failed")
+
+    def test_remove_used_media_fails_before_disguise_when_volume_media_is_insufficient(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            media_dir = root / "media"
+            output_dir = root / "out"
+            payload.mkdir()
+            media_dir.mkdir()
+            (payload / "data.txt").write_text("hello", encoding="utf-8")
+            media_files = []
+            for index in range(1, 3):
+                media = media_dir / f"cover{index}.jpg"
+                media.write_bytes(b"jpg")
+                media_files.append(media)
+            worker = MultiVolumeRecordingPackWorker(
+                "7z.exe",
+                [str(payload)],
+                str(output_dir),
+                str(media_dir),
+                "",
+                "4G",
+                "5 - 标准压缩",
+                "32 MB",
+                "LZMA2",
+                "32",
+                "8 GB",
+                "20",
+                "1层",
+                False,
+                remove_used_media=True,
+            )
+
+            worker.run()
+
+            self.assertEqual(len(worker.commands), 1)
+            self.assertTrue(all(media.exists() for media in media_files))
+            self.assertFalse(any(output_dir.iterdir()))
+            self.assertEqual(worker.result_status, "failed")
 
     def test_onion_mode_uses_onion_seal_and_plain_copy_option(self):
         with tempfile.TemporaryDirectory() as temp:

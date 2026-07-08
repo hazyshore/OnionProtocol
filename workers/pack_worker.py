@@ -48,6 +48,7 @@ class PackWorker(QThread):
         export_plain_copy=False,
         onion_key_mode="password",
         image_key_path="",
+        remove_used_media=False,
     ):
         super().__init__()
         self.sz_path = sz_path
@@ -68,6 +69,7 @@ class PackWorker(QThread):
         self.use_media_name = bool(use_media_name)
         self.export_plain_copy = bool(export_plain_copy)
         self.should_export_plain_copy = self.export_plain_copy and (self.onion_encrypt or bool(self.password))
+        self.remove_used_media = bool(remove_used_media)
         self.onion_key_mode = self.normalize_onion_key_mode(onion_key_mode)
         if self.onion_key_mode == "password" and not self.password:
             self.onion_key_mode = "builtin"
@@ -76,6 +78,46 @@ class PackWorker(QThread):
         self.result_status = "failed"
         self.result_message = "伪装失败：任务未完成"
         self.result_reason = ""
+
+    def choose_media_file(self, media_files, context_label=""):
+        if not media_files:
+            detail = "素材池可用媒体不足"
+            if context_label:
+                detail = f"{detail}：{context_label}"
+            self.log(f"    [失败] {detail}。")
+            self.mark_failure_reason(detail)
+            return None
+        media = random.choice(media_files)
+        if self.remove_used_media:
+            try:
+                media_files.remove(media)
+            except ValueError:
+                pass
+        return media
+
+    def remove_used_media_file(self, media_path):
+        if not self.remove_used_media:
+            return
+        media_path = Path(media_path)
+        try:
+            media_path.unlink(missing_ok=True)
+            self.log(f"    [素材] 已移除用后素材：{media_path.name}")
+        except Exception as e:
+            self.log(f"    [警告] 移除用后素材失败：{media_path.name} | {e}")
+            self.mark_failure_reason(f"移除用后素材失败：{media_path.name} | {e}")
+
+    def minimum_media_uses_per_folder(self):
+        if self.onion_encrypt:
+            return 1
+        plain_copy_uses = self.pack_layers if self.should_export_plain_copy and self.password else 0
+        return self.pack_layers + plain_copy_uses
+
+    def required_media_uses_for_folder(self, volume_count, plain_volume_count=0):
+        primary_uses = max(0, int(volume_count)) * self.pack_layers
+        if self.onion_encrypt:
+            return primary_uses
+        plain_uses = max(0, int(plain_volume_count)) * self.pack_layers
+        return primary_uses + plain_uses
 
     def log(self, message):
         self.log_msg.emit(message)
@@ -313,7 +355,9 @@ class PackWorker(QThread):
                     self.log(f"    [警告] 清理未加密版上层临时文件失败：{e}")
                 current_file = nested_target
 
-            media = random.choice(media_files)
+            media = self.choose_media_file(media_files, f"未加密版 {Path(source).name} [{part_index}/{part_count}]")
+            if media is None:
+                return False
             if layer == self.pack_layers:
                 target_name = self.final_disguise_name(folder_path, media, part_index, "未加密")
                 target = unique_path(Path(final_out_dir) / target_name)
@@ -330,6 +374,7 @@ class PackWorker(QThread):
                 f"未加密版 L{layer}",
             ):
                 return False
+            self.remove_used_media_file(media)
             try:
                 current_file.unlink(missing_ok=True)
             except Exception as e:
@@ -373,6 +418,7 @@ class PackWorker(QThread):
             self.log(f"伪装层数：{self.pack_layers} 层")
             self.log(f"输出命名：{'使用伪装媒体文件名' if self.use_media_name else '使用待伪装文件夹名'}")
             self.log(f"未加密版输出：{'启用' if self.should_export_plain_copy else '关闭'}")
+            self.log(f"用后移除伪装素材：{'启用' if self.remove_used_media else '关闭'}")
 
             valid_exts = ['.jpg', '.jpeg', '.png', '.gif', '.mp4', '.mp3']
             if not media_dir.is_dir():
@@ -385,6 +431,15 @@ class PackWorker(QThread):
                 self.mark_failure_reason("素材池中没有可用媒体文件（支持 .jpg/.jpeg/.png/.gif/.mp4/.mp3）")
                 return
             self.log(f"[准备] 可用媒体素材：{len(media_files)} 个。")
+            if self.remove_used_media:
+                valid_folder_count = sum(1 for item in self.folder_queue if Path(item).is_dir())
+                minimum_required_media = valid_folder_count * self.minimum_media_uses_per_folder()
+                if len(media_files) < minimum_required_media:
+                    detail = f"素材池可用媒体不足：至少需要 {minimum_required_media} 个，当前只有 {len(media_files)} 个"
+                    self.log(f"[失败] {detail}。")
+                    self.mark_failure_reason(detail)
+                    return
+                self.log(f"[准备] 用后移除模式最低素材需求：{minimum_required_media} 个。")
 
             self.log("压缩引擎：7-Zip")
             if self.onion_encrypt:
@@ -489,10 +544,23 @@ class PackWorker(QThread):
                     continue
                 self.log(f"  [成功] 核心压缩包已生成，分卷数量：{total_vols}。")
 
+                if self.remove_used_media:
+                    required_media = self.required_media_uses_for_folder(total_vols, len(plain_volumes))
+                    self.log(f"  [素材] 本文件夹预计消耗素材：{required_media} 个；当前剩余：{len(media_files)} 个。")
+                    if len(media_files) < required_media:
+                        detail = (
+                            f"{folder_path.name} 分卷素材不足：需要 {required_media} 个，"
+                            f"当前剩余 {len(media_files)} 个"
+                        )
+                        self.log(f"  [失败] {detail}，跳过该文件夹。")
+                        self.mark_failure_reason(detail)
+                        failed_volumes += total_vols
+                        continue
+
                 for plain_idx, plain_vol in enumerate(plain_volumes, 1):
                     plain_base = folder_base + int((plain_idx - 1) / max(1, len(plain_volumes)) * max(1, folder_done - folder_base - 4)) + 4
                     plain_done = folder_base + int(plain_idx / max(1, len(plain_volumes)) * max(1, folder_done - folder_base - 4)) + 4
-                    self.build_plain_disguise_layers(
+                    if not self.build_plain_disguise_layers(
                         plain_vol,
                         final_out_dir,
                         folder_temp,
@@ -502,7 +570,8 @@ class PackWorker(QThread):
                         len(plain_volumes),
                         plain_base,
                         plain_done,
-                    )
+                    ):
+                        failed_volumes += 1
 
                 for idx, vol in enumerate(volumes, 1):
                     current_file = vol
@@ -536,7 +605,10 @@ class PackWorker(QThread):
                                 self.log(f"    [警告] 清理上层临时文件失败：{e}")
                             current_file = nested_target
 
-                        media = random.choice(media_files)
+                        media = self.choose_media_file(media_files, f"{vol.name} L{layer}/{self.pack_layers}")
+                        if media is None:
+                            volume_ok = False
+                            break
                         if layer == self.pack_layers:
                             final_name = self.final_disguise_name(folder_path, media, idx)
                             final_target = final_out_dir / final_name
@@ -546,13 +618,14 @@ class PackWorker(QThread):
 
                         if self.onion_encrypt:
                             try:
+                                media_used_successfully = False
                                 final_target = unique_path(final_target)
                                 if self.should_export_plain_copy:
                                     plain_name = self.final_disguise_name(folder_path, media, idx, "未加密")
                                     plain_target = unique_path(final_out_dir / plain_name)
                                     plain_start = layer_base + max(1, (layer_done - layer_base) // 5)
                                     plain_end = layer_base + max(1, (layer_done - layer_base) // 3)
-                                    self.write_plain_media_shell(
+                                    media_used_successfully = self.write_plain_media_shell(
                                         current_file,
                                         media,
                                         plain_target,
@@ -575,12 +648,17 @@ class PackWorker(QThread):
                                     f"正在 Onion 加密封装：{vol.name}",
                                     compression,
                                 )
+                                media_used_successfully = True
                                 self.log(f"    [成功] L{layer} Onion 媒体壳输出：{final_target.name}")
+                                if media_used_successfully:
+                                    self.remove_used_media_file(media)
                                 try:
                                     current_file.unlink(missing_ok=True)
                                 except Exception as e:
                                     self.log(f"    [警告] 清理 Onion 前置文件失败：{e}")
                             except Exception as e:
+                                if media_used_successfully:
+                                    self.remove_used_media_file(media)
                                 self.log(f"    [失败] L{layer} Onion 加密封装异常：{e}")
                                 self.mark_failure_reason(f"L{layer} Onion 加密封装异常：{vol.name} | {e}")
                                 volume_ok = False
@@ -614,6 +692,7 @@ class PackWorker(QThread):
                                     volume_ok = False
                                     break
                                 self.log(f"    [成功] L{layer} 输出：{final_target.name}")
+                                self.remove_used_media_file(media)
                             except Exception as e:
                                 self.log(f"    [失败] L{layer} 媒体注入异常：{e}")
                                 self.mark_failure_reason(f"L{layer} 媒体注入异常：{vol.name} | {e}")

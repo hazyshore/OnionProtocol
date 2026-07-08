@@ -126,6 +126,13 @@ class PackLevelPresetUiTests(unittest.TestCase):
         self.window.cb_onion_encrypt.setChecked(False)
         self.assertTrue(self.window.cb_pack_export_plain_copy.isEnabled())
 
+    def test_remove_used_media_option_is_available(self):
+        self.assertFalse(self.window.cb_pack_remove_used_media.isChecked())
+
+        self.window.cb_pack_remove_used_media.setChecked(True)
+
+        self.assertTrue(self.window.cb_pack_remove_used_media.isChecked())
+
 
 if __name__ == "__main__":
     unittest.main()

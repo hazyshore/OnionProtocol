@@ -2937,6 +2937,8 @@ class AutoUnpackerApp(QMainWindow):
                 if "pack_layers" in config: self.pack_layers.setCurrentText(config["pack_layers"])
                 if "pack_use_media_name" in config:
                     self.cb_pack_use_media_name.setChecked(bool(config["pack_use_media_name"]))
+                if "pack_remove_used_media" in config:
+                    self.cb_pack_remove_used_media.setChecked(bool(config["pack_remove_used_media"]))
                 if "media_pool" in config: self.media_line.setText(config["media_pool"])
                 if "out_pack" in config:
                     out_pack = config["out_pack"]
@@ -3073,6 +3075,7 @@ class AutoUnpackerApp(QMainWindow):
             "pack_thread_count": self.pack_thread_count.currentText(),
             "pack_layers": combo_actual_text(self.pack_layers),
             "pack_use_media_name": self.cb_pack_use_media_name.isChecked(),
+            "pack_remove_used_media": self.cb_pack_remove_used_media.isChecked(),
             "media_pool": self.media_line.text(), "out_pack": self.out_pack_line.text(),
             "koi_paths": getattr(self, "koi_paths", {}) or {},
             TOOL_PATHS_CONFIG_KEY: getattr(self, "tool_paths", {}) or {},
@@ -3178,7 +3181,7 @@ class AutoUnpackerApp(QMainWindow):
         if hasattr(self, "unpack_image_key_line"):
             self.unpack_image_key_line.textChanged.connect(self.reset_unpack_button_feedback)
         for widget_name in (
-            "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "pack_key_mode", "pack_pwd", "pack_image_key_line", "pack_format", "pack_level",
+            "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "cb_pack_remove_used_media", "pack_key_mode", "pack_pwd", "pack_image_key_line", "pack_format", "pack_level",
             "pack_vol", "pack_dict_size", "pack_method", "pack_word_size", "pack_solid_block",
             "pack_thread_count", "pack_layers", "media_line", "out_pack_line",
         ):
@@ -3233,7 +3236,7 @@ class AutoUnpackerApp(QMainWindow):
             "pw_text", "out_line",
             "unpack_image_key_line", "btn_unpack_choose_image_key", "btn_unpack_clear_image_key",
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
-            "btn_start_unpack", "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "pack_key_mode", "pack_pwd",
+            "btn_start_unpack", "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "cb_pack_remove_used_media", "pack_key_mode", "pack_pwd",
             "pack_image_key_line", "btn_pack_choose_image_key", "btn_pack_clear_image_key", "pack_format", "pack_level",
             "pack_vol", "pack_dict_size", "pack_method", "pack_word_size", "pack_solid_block",
             "pack_thread_count", "pack_layers", "media_line",
@@ -3606,6 +3609,7 @@ class AutoUnpackerApp(QMainWindow):
             self.cb_pack_export_plain_copy.isChecked(),
             pack_key_mode,
             self.pack_image_key_line.text().strip() if hasattr(self, "pack_image_key_line") else "",
+            self.cb_pack_remove_used_media.isChecked(),
         )
         self.pack_worker.log_msg.connect(self.log)
         self.pack_worker.progress_msg.connect(lambda value, message: self.set_task_progress("pack", value, message))
