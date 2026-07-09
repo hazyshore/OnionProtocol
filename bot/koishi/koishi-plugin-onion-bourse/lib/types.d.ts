@@ -1,0 +1,73 @@
+import type { Schema } from 'koishi';
+export interface BourseHolding {
+    id: number;
+    userId: string;
+    uid: number;
+    stockId: string;
+    amount: number;
+    totalCost: number;
+}
+export interface BoursePending {
+    id: number;
+    userId: string;
+    uid: number;
+    stockId: string;
+    type: 'buy' | 'sell';
+    amount: number;
+    price: number;
+    cost: number;
+    buyCost?: number;
+    startTime: Date;
+    endTime: Date;
+}
+export interface BourseHistory {
+    id: number;
+    stockId: string;
+    price: number;
+    time: Date;
+}
+export interface BourseState {
+    key: string;
+    lastCycleStart: Date;
+    startPrice: number;
+    targetPrice: number;
+    trendFactor: number;
+    mode: 'auto' | 'manual';
+    endTime: Date;
+    marketOpenStatus?: 'open' | 'close' | 'auto';
+    lastDividendDate?: Date;
+}
+export type SellFeeTier = {
+    minAmount: number;
+    feePercent: number;
+};
+export type NewsItem = {
+    text: string;
+    weight: number;
+};
+export interface OnionBourseConfig {
+    currency: string;
+    stockName: string;
+    initialPrice: number;
+    maxHoldings: number;
+    openHour: number;
+    closeHour: number;
+    freezeCostPerMinute: number;
+    minFreezeTime: number;
+    maxFreezeTime: number;
+    marketStatus: 'open' | 'close' | 'auto';
+    enableDebug: boolean;
+    sellFeeTiers: SellFeeTier[];
+    precisionInteger: boolean;
+    fixedUpdateTime: boolean;
+    fixedUpdateHour: number;
+    biasMax: number;
+    dividendIntervalDays: number;
+    maxDividendRate: number;
+    dividendBroadcastChannels: string[];
+    newsDeviationThreshold: number;
+    broadcastChannels: string[];
+    positiveNews: NewsItem[];
+    negativeNews: NewsItem[];
+}
+export type OnionBourseSchema = Schema<OnionBourseConfig>;

@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8">
+  <style>
+    {{FONT_FACE}}
+
+    :root {
+      --bg-color: #0c0f15;
+      --card-bg: #161b22;
+      --item-bg: #1f242e;
+      --text-primary: #f0f3f5;
+      --text-secondary: #8b949e;
+      --border-color: #30363d;
+
+      /* 语义色 */
+      --buy-color: #f87171;
+      /* 涨/买 */
+      --sell-color: #4ade80;
+      /* 跌/卖 */
+      --buy-bg: rgba(248, 113, 113, 0.15);
+      --sell-bg: rgba(74, 222, 128, 0.15);
+
+      --pending-color: #eab308;
+      /* 黄色 */
+      --pending-bg: rgba(234, 179, 8, 0.15);
+
+      --accent-color: #58a6ff;
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      /* 修改 3: 增大页面外间距 (32px -> 64px) */
+      padding: 64px;
+      /* 统一字体组合 */
+      font-family: 'Roboto Mono', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background-color: var(--bg-color);
+      width: 960px;
+      height: 720px;
+      color: var(--text-primary);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .card {
+      background-color: var(--card-bg);
+      width: 100%;
+      height: 100%;
+      padding: 32px 40px;
+      /* 内部左右间距也稍微增加一点 */
+      border-radius: 16px;
+      box-shadow: 0 32px 64px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border-color);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* --- 顶部区域：股票信息 + 价格 --- */
+    .top-section {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+    }
+
+    .stock-group {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .stock-icon {
+      width: 64px;
+      /* 稍微加大 */
+      height: 64px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #2b313a, #1f242e);
+      border: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .stock-icon img {
+      width: 32px;
+      height: 32px;
+      display: block;
+    }
+
+    .stock-meta {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .stock-name {
+      font-size: 28px;
+      /* 加大 */
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    /* 徽标容器 */
+    .badges-container {
+      display: flex;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 12px;
+      /* 修改 1: 加大内边距 */
+      border-radius: 6px;
+      font-size: 14px;
+      /* 修改 1: 增大字号 (13px -> 14px) */
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      line-height: 1;
+    }
+
+    .badge.buy {
+      background: var(--buy-bg);
+      color: var(--buy-color);
+      border: 1px solid rgba(248, 113, 113, 0.2);
+    }
+
+    .badge.sell {
+      background: var(--sell-bg);
+      color: var(--sell-color);
+      border: 1px solid rgba(74, 222, 128, 0.2);
+    }
+
+    .badge.pending {
+      background: var(--pending-bg);
+      color: var(--pending-color);
+      border: 1px solid rgba(234, 179, 8, 0.2);
+    }
+
+    .badge.pending::before {
+      content: '';
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: currentColor;
+      margin-right: 6px;
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0% {
+        opacity: 1;
+      }
+
+      50% {
+        opacity: 0.4;
+      }
+
+      100% {
+        opacity: 1;
+      }
+    }
+
+    .price-group {
+      text-align: right;
+    }
+
+    .main-price {
+      font-size: 56px;
+      /* 加大 */
+      font-weight: 500;
+      letter-spacing: -2px;
+      line-height: 1;
+      margin-bottom: 8px;
+      /* 修改 2: 强制使用数字字体 */
+      font-family: 'Roboto Mono';
+    }
+
+    .main-price.buy {
+      color: var(--buy-color);
+    }
+
+    .main-price.sell {
+      color: var(--sell-color);
+    }
+
+    .sub-detail {
+      font-size: 16px;
+      /* 修改 1: 增大字号 (15px -> 16px) */
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 16px;
+    }
+
+    .sub-detail span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .val-highlight {
+      color: var(--text-primary);
+      font-weight: 600;
+      /* 修改 2: 强制使用数字字体 */
+      font-family: 'Roboto Mono', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+
+    /* --- 图表区域 --- */
+    .chart-wrapper {
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      margin-bottom: 32px;
+      /* 增加底部间距 */
+      border-radius: 12px;
+      background: rgba(0, 0, 0, 0.2);
+      border: 1px solid var(--border-color);
+      position: relative;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* --- 底部数据卡片 --- */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 20px;
+      height: 120px;
+      /* 增加高度以容纳更大的字体 */
+    }
+
+    .stats-grid.sell-grid {
+      grid-template-columns: 1fr 1fr 1fr 1fr;
+    }
+
+    .stat-item {
+      background: var(--item-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      position: relative;
+    }
+
+    .stat-item.highlight {
+      background: rgba(88, 166, 255, 0.05);
+      border-color: rgba(88, 166, 255, 0.2);
+    }
+
+    .stat-item.profit {
+      background: rgba(248, 113, 113, 0.05);
+      border-color: rgba(248, 113, 113, 0.2);
+    }
+
+    .stat-item.loss {
+      background: rgba(74, 222, 128, 0.05);
+      border-color: rgba(74, 222, 128, 0.2);
+    }
+
+    .stat-label {
+      font-size: 14px;
+      /* 修改 1: 增大字号 (13px -> 14px) */
+      text-transform: uppercase;
+      color: var(--text-secondary);
+      letter-spacing: 0.5px;
+      margin-bottom: 10px;
+      font-weight: 600;
+    }
+
+    .stat-value {
+      font-size: 28px;
+      /* 加大 */
+      font-weight: 700;
+      color: var(--text-primary);
+      /* 修改 2: 强制使用数字字体 */
+      font-family: 'Roboto Mono', monospace;
+    }
+
+    .stat-value.profit {
+      color: var(--buy-color);
+    }
+
+    .stat-value.loss {
+      color: var(--sell-color);
+    }
+
+    .stat-sub {
+      font-size: 14px;
+      /* 修改 1: 增大字号 */
+      color: var(--text-secondary);
+      opacity: 0.8;
+      margin-top: 6px;
+      /* 百分比也属于数字，用一下 Roboto Mono 更好看 */
+      font-family: 'Roboto Mono', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+
+    /* 底部时间戳 */
+    .footer-meta {
+      position: absolute;
+      bottom: 0px;
+      right: 0px;
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+
+    .time-tag {
+      font-size: 12px;
+      color: var(--text-secondary);
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-family: 'Roboto Mono', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      /* 包含时间数字 */
+    }
+  </style>
+</head>
+
+<body>
+  <div class="card">
+    <!-- 顶部信息栏 -->
+    <div class="top-section">
+      <div class="stock-group">
+        <div class="stock-icon"><img src="{{ICON_STOCK}}" alt="" /></div>
+        <div class="stock-meta">
+          <div class="stock-name" id="stock-name">--</div>
+          <!-- 这里会动态插入徽标 -->
+          <div class="badges-container" id="badges-container"></div>
+        </div>
+      </div>
+
+      <div class="price-group">
+        <div class="main-price" id="trade-price"></div>
+        <div class="sub-detail">
+          <span>数量 <b class="val-highlight" id="trade-amount"></b></span>
+          <span style="opacity: 0.2">|</span>
+          <span>总额 <b class="val-highlight" id="trade-total"></b></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 图表区域 -->
+    <div class="chart-wrapper" id="chart-container">
+      <canvas id="chart"></canvas>
+    </div>
+
+    <!-- 底部数据 -->
+    <div class="stats-grid" id="stats-grid">
+      <!-- JS填充 -->
+    </div>
+
+    <!-- 仅用于显示时间，不干扰布局 -->
+    <div class="footer-meta">
+      <div class="time-tag" id="trade-time">--</div>
+    </div>
+  </div>
+
+  <!-- 数据源 -->
+  <script type="application/json" id="data-source">
+{{DATA}}
+  </script>
+
+  <script>
+    let DATA;
+    try {
+      DATA = JSON.parse(document.getElementById('data-source').textContent);
+    } catch (e) {
+      DATA = typeof TEST_DATA !== 'undefined' ? TEST_DATA : {};
+    }
+
+    const isBuy = DATA.tradeType === 'buy';
+    const status = DATA.status || 'settled';
+    const isPending = status === 'pending';
+
+    const mainColor = isBuy ? '#f87171' : '#4ade80';
+
+    // --- 1. 渲染顶部基本信息 ---
+    document.getElementById('stock-name').textContent = DATA.stockName || 'Unknown Stock';
+    document.getElementById('trade-price').textContent = DATA.tradePrice.toFixed(2);
+    document.getElementById('trade-price').className = `main-price ${DATA.tradeType}`;
+    document.getElementById('trade-amount').textContent = DATA.amount;
+    document.getElementById('trade-total').textContent = DATA.totalCost.toFixed(2);
+    document.getElementById('trade-time').textContent = (isPending ? '下单时间 ' : '交易时间 ') + DATA.tradeTime;
+
+    // --- 2. 徽标渲染 ---
+    const badgesContainer = document.getElementById('badges-container');
+    badgesContainer.innerHTML = '';
+
+    // (A) 交易类型徽标
+    const typeBadge = document.createElement('div');
+    typeBadge.className = `badge ${DATA.tradeType}`;
+    typeBadge.innerHTML = isBuy ? 'BUY / 买入' : 'SELL / 卖出';
+    badgesContainer.appendChild(typeBadge);
+
+    // (B) 状态徽标
+    if (isPending) {
+      const pendingBadge = document.createElement('div');
+      pendingBadge.className = 'badge pending';
+      const pendingText = DATA.pendingEndTime
+        ? `PENDING 预计 ${DATA.pendingEndTime} 完成`
+        : 'PENDING 挂单处理中';
+      pendingBadge.innerHTML = pendingText;
+      badgesContainer.appendChild(pendingBadge);
+    }
+
+    // --- 3. 底部数据卡片渲染 ---
+    const statsGrid = document.getElementById('stats-grid');
+    if (isBuy) {
+      statsGrid.innerHTML = `
+        <div class="stat-item highlight">
+          <div class="stat-label">Current Holdings 持仓</div>
+          <div class="stat-value">${DATA.newHolding}</div>
+          <div class="stat-sub">股</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Avg Price 均价</div>
+          <div class="stat-value">${DATA.tradePrice.toFixed(2)}</div>
+          <div class="stat-sub">${DATA.currency}</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Total Value 市值</div>
+          <div class="stat-value">${(DATA.newHolding * DATA.tradePrice).toFixed(2)}</div>
+          <div class="stat-sub">${DATA.currency}</div>
+        </div>
+      `;
+    } else {
+      const profit = DATA.profit;
+      const isProfit = profit >= 0;
+      const profitClass = isProfit ? 'profit' : 'loss';
+      const profitSign = isProfit ? '+' : '';
+      const hasFee = DATA.fee !== null && DATA.fee > 0;
+
+      statsGrid.classList.add('sell-grid');
+      statsGrid.innerHTML = `
+        <div class="stat-item highlight">
+          <div class="stat-label">Revenue 卖出金额</div>
+          <div class="stat-value">${DATA.totalCost.toFixed(2)}</div>
+          <div class="stat-sub">${DATA.currency}</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Fee 手续费</div>
+          <div class="stat-value">${hasFee ? DATA.fee.toFixed(2) : '--'}</div>
+          <div class="stat-sub">${DATA.currency}${hasFee ? ` (${DATA.feePercent}%)` : ''}</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">Net 到账</div>
+          <div class="stat-value">${(DATA.totalCost - (DATA.fee || 0)).toFixed(2)}</div>
+          <div class="stat-sub">${DATA.currency}</div>
+        </div>
+        <div class="stat-item ${profitClass}">
+          <div class="stat-label">P/L 盈亏</div>
+          <div class="stat-value ${profitClass}">${profit !== null ? profitSign + profit.toFixed(2) : '--'}</div>
+          <div class="stat-sub">${profit !== null ? profitSign + DATA.profitPercent.toFixed(2) + '%' : ''}</div>
+        </div>
+      `;
+    }
+
+
+    // --- 4. 图表绘制 ---
+    const container = document.getElementById('chart-container');
+    const canvas = document.getElementById('chart');
+    const rect = container.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 2;
+
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    const W = rect.width;
+    const H = rect.height;
+    const pad = { top: 30, bottom: 30, left: 10, right: 60 };
+
+    if (DATA.prices && DATA.prices.length > 0) {
+      const prices = DATA.prices;
+      const minP = Math.min(...prices);
+      const maxP = Math.max(...prices);
+      const rangeP = maxP - minP || 1;
+
+      const yMin = minP - rangeP * 0.2;
+      const yMax = maxP + rangeP * 0.2;
+      const yRange = yMax - yMin;
+
+      const stepX = (W - pad.left - pad.right) / (prices.length - 1);
+
+      const getX = i => pad.left + i * stepX;
+      const getY = p => H - pad.bottom - ((p - yMin) / yRange) * (H - pad.top - pad.bottom);
+
+      // (A) 绘制网格线
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.lineWidth = 1;
+      const gridLines = 4;
+      for (let i = 0; i <= gridLines; i++) {
+        const y = H - pad.bottom - (i / gridLines) * (H - pad.top - pad.bottom);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(W - pad.right, y);
+        ctx.stroke();
+
+        // 价格标签 (字体也同步调整为 Roboto Mono 且加大)
+        const val = yMin + (i / gridLines) * yRange;
+        ctx.fillStyle = '#8b949e';
+        // 修改 1 & 2: 增大字号到 14px 并使用 Roboto Mono
+        ctx.font = '500 14px "Roboto Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(val.toFixed(2), W - pad.right + 8, y + 4);
+      }
+
+      // (B) 绘制面积图
+      const points = prices.map((p, i) => ({ x: getX(i), y: getY(p) }));
+
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, H - pad.bottom);
+      points.forEach(p => ctx.lineTo(p.x, p.y));
+      ctx.lineTo(points[points.length - 1].x, H - pad.bottom);
+      ctx.closePath();
+
+      const gradient = ctx.createLinearGradient(0, pad.top, 0, H - pad.bottom);
+      gradient.addColorStop(0, isBuy ? 'rgba(248, 113, 113, 0.25)' : 'rgba(74, 222, 128, 0.25)');
+      gradient.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gradient;
+      ctx.fill();
+
+      // (C) 绘制折线
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 0; i < points.length - 1; i++) {
+        const xc = (points[i].x + points[i + 1].x) / 2;
+        const yc = (points[i].y + points[i + 1].y) / 2;
+        ctx.quadraticCurveTo(points[i].x, points[i].y, xc, yc);
+      }
+      ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
+
+      ctx.strokeStyle = mainColor;
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // (D) 绘制交易点
+      const tIdx = DATA.tradeIndex !== undefined ? DATA.tradeIndex : points.length - 1;
+      const tp = points[tIdx];
+
+      ctx.beginPath();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      ctx.lineWidth = 1;
+      ctx.moveTo(tp.x, pad.top);
+      ctx.lineTo(tp.x, H - pad.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const glow = ctx.createRadialGradient(tp.x, tp.y, 0, tp.x, tp.y, 16);
+      glow.addColorStop(0, isBuy ? 'rgba(248, 113, 113, 0.6)' : 'rgba(74, 222, 128, 0.6)');
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 价格标签 Tag (同步字体和大小)
+      const tagText = DATA.tradePrice.toFixed(2);
+      // 修改 1 & 2: 增大字号到 14px 并使用 Roboto Mono
+      ctx.font = 'bold 14px "Roboto Mono", monospace';
+      const tm = ctx.measureText(tagText);
+      const tagW = tm.width + 16;
+      const tagH = 26; // 稍微增加高度适应大字号
+      const tagX = tp.x - tagW / 2;
+      const tagY = tp.y - 36;
+
+      ctx.fillStyle = mainColor;
+      ctx.beginPath();
+      ctx.roundRect(tagX, tagY, tagW, tagH, 4);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(tp.x - 4, tagY + tagH);
+      ctx.lineTo(tp.x + 4, tagY + tagH);
+      ctx.lineTo(tp.x, tagY + tagH + 4);
+      ctx.fill();
+
+      ctx.fillStyle = '#1e232e';
+      ctx.textAlign = 'center';
+      ctx.fillText(tagText, tp.x, tagY + 17); // 微调垂直对齐
+    }
+
+  </script>
+</body>
+
+</html>

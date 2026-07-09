@@ -3,7 +3,8 @@
   "private": true,
   "packageManager": "yarn@4.9.2",
   "workspaces": [
-    "koishi-plugin-onion-protocol"
+    "koishi-plugin-onion-protocol",
+    "koishi-plugin-onion-bourse"
   ],
   "scripts": {
     "check": "node --check koishi-plugin-onion-protocol/lib/index.js",
