@@ -27,6 +27,7 @@ export interface BourseHistory {
   id: number
   stockId: string
   price: number
+  volume?: number
   time: Date
 }
 
@@ -69,9 +70,16 @@ export interface OnionBourseConfig {
   fixedUpdateTime: boolean
   fixedUpdateHour: number
   biasMax: number
+  baseVolume: number
+  enableTradeImpact: boolean
+  tradeImpactStrength: number
+  tradeImpactDecayMinutes: number
+  maxTradeImpactReturn: number
   dividendIntervalDays: number
   maxDividendRate: number
   dividendBroadcastChannels: string[]
+  enableProfitTracking: boolean
+  profitRankLimit: number
   newsDeviationThreshold: number
   broadcastChannels: string[]
   positiveNews: NewsItem[]

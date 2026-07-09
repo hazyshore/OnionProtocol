@@ -20,14 +20,41 @@ is not expected to match the upstream author's original TypeScript line-for-line
 The upstream declaration files are kept under `upstream-dts/` as restoration
 references.
 
+## Expansion Reference
+
+This fork also integrates the practical profit-tracking portion of
+`koishi-plugin-monetary-bourse-expansion`.
+
+- repository: `https://github.com/wj6ej3ck6y3/koishi-plugin-monetary-bourse-expansion`
+- commit: `28d4895a78a2e41ceb0cc972fd46eb655e7ac7d2`
+- license: MIT
+
+The expansion's separate scheduled dividend engine is not enabled as a second
+money faucet because the restored stock plugin already has built-in dividend and
+ex-dividend logic. The added behavior is:
+
+- emit `bourse/sell-settled` when a sell order is paid out;
+- record cumulative net sell profit in `user_trade_history`;
+- add `stock.profitrank` / `stock.收益排行`.
+
+## Onion Market Enrichment
+
+The local fork adds a lightweight market enrichment layer:
+
+- stock history now stores `volume` and charts render volume bars;
+- buy/sell orders create short-lived market pressure that gently affects the
+  next price updates, with configurable strength and decay;
+- the K-line script library includes additional false-break, shakeout, panic,
+  pin-bar and volume-pulse patterns.
+
 ## Current Scope
 
 - Package name: `koishi-plugin-onion-bourse`
 - Koishi plugin name: `onion-bourse`
 - User commands remain compatible with the original stock plugin.
 - Database table names remain compatible with the original stock plugin.
-- The first pass preserves behavior; Onion-specific economy changes should be
-  implemented in later commits.
+- The fork keeps the original command surface while adding Onion-specific
+  market feedback features.
 
 ## Development
 

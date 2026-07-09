@@ -227,6 +227,7 @@ async function renderStockImage(ctx, logger2, data, name2, viewLabel, current, h
             "{{START_PRICE}}": startPrice.toFixed(2),
             "{{UPDATE_TIME}}": ( /* @__PURE__ */new Date()).toLocaleString("zh-CN"),
             "{{PRICES}}": JSON.stringify(data.map((d) => d.price)),
+            "{{VOLUMES}}": JSON.stringify(data.map((d) => Number(d.volume || 0))),
             "{{TIMES}}": JSON.stringify(data.map((d) => d.time)),
             "{{TIMESTAMPS}}": JSON.stringify(data.map((d) => d.timestamp)),
             "{{KLINE_DATA}}": JSON.stringify(klineData),
@@ -292,11 +293,13 @@ function buildKLineData(data, options) {
                 max: lastPrice,
                 min: lastPrice,
                 end: lastPrice,
+                volume: 0,
                 timestamp: bucketEnd
             });
             continue;
         }
         const prices = bucket.map((d) => d.price);
+        const volume = bucket.reduce((sum, d) => sum + Number(d.volume || 0), 0);
         const first = bucket[0];
         const last = bucket[bucket.length - 1];
         lastClose = last.price;
@@ -307,6 +310,7 @@ function buildKLineData(data, options) {
             max: Number(Math.max(...prices).toFixed(2)),
             min: Number(Math.min(...prices).toFixed(2)),
             end: Number(last.price.toFixed(2)),
+            volume: Number(volume.toFixed(2)),
             timestamp: bucketEnd
         });
     }
@@ -349,7 +353,7 @@ function chunkLines(header, lines, maxLines) {
 __name(chunkLines, "chunkLines");
 // src/pattern.ts
 var kLinePatterns = {
-    // ==================== 看涨模型 (8种) ====================
+    // ==================== 看涨模型 ====================
     bullish_steady: {
         fn: /* @__PURE__ */ __name((p) => Math.sin(p * Math.PI / 2) * 0.8 + Math.sin(p * Math.PI * 3) * 0.08, "fn"),
         category: "bullish",
@@ -445,7 +449,45 @@ var kLinePatterns = {
         description: "早盘低开后持续上涨",
         endBias: 0.8
     },
-    // ==================== 看跌模型 (8种) ====================
+    bullish_shakeout_rally: {
+        fn: /* @__PURE__ */ __name((p) => {
+            if (p < 0.18)
+                return -Math.sin(p / 0.18 * Math.PI / 2) * 0.45;
+            if (p < 0.38)
+                return -0.45 + Math.sin((p - 0.18) / 0.2 * Math.PI / 2) * 0.35;
+            if (p < 0.58)
+                return -0.1 + Math.sin((p - 0.38) / 0.2 * Math.PI * 2) * 0.16;
+            return -0.1 + (p - 0.58) / 0.42 * 0.95;
+        }, "fn"),
+        category: "bullish",
+        name: "洗盘拉升",
+        description: "先急跌洗盘，随后放量上攻",
+        endBias: 0.85
+    },
+    bullish_false_breakdown: {
+        fn: /* @__PURE__ */ __name((p) => {
+            if (p < 0.28)
+                return -p / 0.28 * 0.55;
+            if (p < 0.45)
+                return -0.55 + (p - 0.28) / 0.17 * 0.75;
+            return 0.2 + Math.sin((p - 0.45) / 0.55 * Math.PI / 2) * 0.55;
+        }, "fn"),
+        category: "bullish",
+        name: "假跌破反包",
+        description: "跌破后快速收回并继续上行",
+        endBias: 0.75
+    },
+    bullish_volume_pulse: {
+        fn: /* @__PURE__ */ __name((p) => {
+            const pulse = Math.exp(-Math.pow((p - 0.42) / 0.12, 2)) * 0.5;
+            return p * 0.45 + pulse + Math.sin(p * Math.PI * 6) * 0.08;
+        }, "fn"),
+        category: "bullish",
+        name: "放量脉冲",
+        description: "中段突然放量上冲后维持强势",
+        endBias: 0.5
+    },
+    // ==================== 看跌模型 ====================
     bearish_steady: {
         fn: /* @__PURE__ */ __name((p) => -Math.sin(p * Math.PI / 2) * 0.8 + Math.sin(p * Math.PI * 3) * 0.08, "fn"),
         category: "bearish",
@@ -541,7 +583,44 @@ var kLinePatterns = {
         description: "早盘高开后持续下跌",
         endBias: -0.8
     },
-    // ==================== 中性模型 (9种) ====================
+    bearish_false_breakout: {
+        fn: /* @__PURE__ */ __name((p) => {
+            if (p < 0.28)
+                return p / 0.28 * 0.55;
+            if (p < 0.45)
+                return 0.55 - (p - 0.28) / 0.17 * 0.78;
+            return -0.23 - Math.sin((p - 0.45) / 0.55 * Math.PI / 2) * 0.52;
+        }, "fn"),
+        category: "bearish",
+        name: "假突破回落",
+        description: "突破失败后快速回落",
+        endBias: -0.75
+    },
+    bearish_panic_rebound: {
+        fn: /* @__PURE__ */ __name((p) => {
+            if (p < 0.36)
+                return -Math.sin(p / 0.36 * Math.PI / 2) * 0.85;
+            if (p < 0.62)
+                return -0.85 + Math.sin((p - 0.36) / 0.26 * Math.PI / 2) * 0.45;
+            return -0.4 - (p - 0.62) / 0.38 * 0.25;
+        }, "fn"),
+        category: "bearish",
+        name: "恐慌反抽",
+        description: "急跌后弱反抽，尾段继续走低",
+        endBias: -0.65
+    },
+    bearish_waterfall: {
+        fn: /* @__PURE__ */ __name((p) => {
+            if (p < 0.45)
+                return Math.sin(p / 0.45 * Math.PI * 2) * 0.12;
+            return -Math.pow((p - 0.45) / 0.55, 1.45) * 0.95;
+        }, "fn"),
+        category: "bearish",
+        name: "瀑布下跌",
+        description: "横盘后突然加速下跌",
+        endBias: -0.95
+    },
+    // ==================== 中性模型 ====================
     neutral_consolidation: {
         fn: /* @__PURE__ */ __name((p) => Math.sin(p * Math.PI * 4) * 0.25 + Math.sin(p * Math.PI * 7) * 0.1, "fn"),
         category: "neutral",
@@ -620,6 +699,33 @@ var kLinePatterns = {
         name: "微跌震荡",
         description: "小幅下跌伴随震荡",
         endBias: -0.15
+    },
+    neutral_shrink_range: {
+        fn: /* @__PURE__ */ __name((p) => Math.sin(p * Math.PI * 9) * 0.28 * (1 - p * 0.75), "fn"),
+        category: "neutral",
+        name: "缩量横盘",
+        description: "波动逐渐变小，等待方向选择",
+        endBias: 0
+    },
+    neutral_pinbar_up: {
+        fn: /* @__PURE__ */ __name((p) => {
+            const spike = Math.exp(-Math.pow((p - 0.32) / 0.055, 2)) * 0.65;
+            return Math.sin(p * Math.PI * 4) * 0.12 + spike * (p < 0.45 ? 1 : 0.25);
+        }, "fn"),
+        category: "neutral",
+        name: "上影试盘",
+        description: "盘中快速拉高后回落",
+        endBias: 0.08
+    },
+    neutral_pinbar_down: {
+        fn: /* @__PURE__ */ __name((p) => {
+            const spike = Math.exp(-Math.pow((p - 0.32) / 0.055, 2)) * 0.65;
+            return Math.sin(p * Math.PI * 4) * 0.12 - spike * (p < 0.45 ? 1 : 0.25);
+        }, "fn"),
+        category: "neutral",
+        name: "下影试盘",
+        description: "盘中快速下探后回收",
+        endBias: -0.08
     }
 };
 // src/commands-admin.ts
@@ -782,7 +888,7 @@ function resolveSellFeePercent(amount, tiers) {
 }
 __name(resolveSellFeePercent, "resolveSellFeePercent");
 function registerStockCommands(deps) {
-    const { ctx, config, logger: logger2, stockId, getCurrentPrice, fmtPrice, fmtAmount, isMarketOpen, getPriceHistory, processPendingTransactions, renderStockImage: renderStockImage2, renderTradeResultImage: renderTradeResultImage2, renderHoldingImage: renderHoldingImage2, pay } = deps;
+    const { ctx, config, logger: logger2, stockId, getCurrentPrice, fmtPrice, fmtAmount, isMarketOpen, getPriceHistory, processPendingTransactions, renderStockImage: renderStockImage2, renderTradeResultImage: renderTradeResultImage2, renderHoldingImage: renderHoldingImage2, pay, applyTradeImpact } = deps;
     ctx.command("stock [interval:string]", "查看股市行情").userFields(["id"]).action(async ({ session }, interval) => {
         if (["buy", "sell", "my"].includes(interval)) {
             const parts = session.content.trim().split(/\s+/).slice(2);
@@ -868,6 +974,7 @@ function registerStockCommands(deps) {
             return {
                 time: timeStr,
                 price: h2.price,
+                volume: Number(h2.volume || 0),
                 timestamp: h2.time.getTime()
             };
         });
@@ -882,6 +989,7 @@ function registerStockCommands(deps) {
             formattedData.push({
                 time: nowTimeStr,
                 price: currentPrice,
+                volume: 0,
                 timestamp: nowTime.getTime()
             });
         }
@@ -945,6 +1053,7 @@ function registerStockCommands(deps) {
             startTime,
             endTime
         });
+        applyTradeImpact("buy", amount, cost);
         const tradeMeta = freezeMinutes === 0 ? {
             status: "settled",
             pendingMinutes: 0,
@@ -1055,6 +1164,7 @@ function registerStockCommands(deps) {
             startTime,
             endTime
         });
+        applyTradeImpact("sell", amount, gain);
         const hasCostRecord = existingTotalCost > 0;
         const profit = hasCostRecord ? fmtAmount(netGain - soldCost) : null;
         const profitPercent = hasCostRecord && soldCost > 0 ? Number((profit / soldCost * 100).toFixed(2)) : null;
@@ -1289,12 +1399,23 @@ var Config = import_koishi2.Schema.intersect([
         biasMax: import_koishi2.Schema.number().min(0.1).max(0.9).step(0.01).default(0.45).description("宏观期望上下偏倚的最大值")
     }).description("宏观调控高级设置"),
     import_koishi2.Schema.object({
+        baseVolume: import_koishi2.Schema.number().min(0).step(1).default(1200).description("每次行情刷新生成的基础成交量"),
+        enableTradeImpact: import_koishi2.Schema.boolean().default(true).description("玩家买卖会形成短期买卖压力并影响价格"),
+        tradeImpactStrength: import_koishi2.Schema.number().min(0).max(2).step(0.01).default(0.45).description("买卖压力影响强度"),
+        tradeImpactDecayMinutes: import_koishi2.Schema.number().min(1).max(1440).step(1).default(45).description("买卖压力衰减时间（分钟）"),
+        maxTradeImpactReturn: import_koishi2.Schema.number().min(0).max(0.05).step(1e-3).default(0.012).description("单次行情刷新中，买卖压力最多影响的涨跌幅")
+    }).description("成交量与交易影响"),
+    import_koishi2.Schema.object({
         dividendIntervalDays: import_koishi2.Schema.number().min(1).step(1).default(7).description("分红结算周期（天）"),
         maxDividendRate: import_koishi2.Schema.number().min(0).max(1).step(0.01).default(0.15).description("最大分红期望利润率（0-1，超出部分用于除息而非派发）")
     }).description("分红机制"),
     import_koishi2.Schema.object({
         dividendBroadcastChannels: import_koishi2.Schema.array(import_koishi2.Schema.string()).default([]).description("分红播报的频道/群聊 ID 列表（支持 onebot:123 或 123）")
     }).description("分红播报"),
+    import_koishi2.Schema.object({
+        enableProfitTracking: import_koishi2.Schema.boolean().default(true).description("记录用户卖出股票后的累计净收益"),
+        profitRankLimit: import_koishi2.Schema.number().min(1).max(50).step(1).default(10).description("收益排行榜显示人数")
+    }).description("收益排行扩展"),
     import_koishi2.Schema.object({
         newsDeviationThreshold: import_koishi2.Schema.number().min(0.05).max(1).step(0.01).default(0.15).description("触发新闻的偏离度阈值（例如 0.15 表示当新目标价与当前价相差 15% 以上时触发）"),
         broadcastChannels: import_koishi2.Schema.array(import_koishi2.Schema.string()).default([]).description("播报新闻的频道/群聊 ID 列表（为空则只在后台输出日志，不发送群消息）"),
@@ -1357,6 +1478,7 @@ function apply(ctx, config) {
         id: "unsigned",
         stockId: "string",
         price: "double",
+        volume: "double",
         time: "timestamp"
     }, { autoInc: true });
     ctx.model.extend("bourse_state", {
@@ -1370,6 +1492,19 @@ function apply(ctx, config) {
         marketOpenStatus: "string",
         lastDividendDate: "timestamp"
     }, { primary: "key" });
+    ctx.model.extend("dividend_log", {
+        id: "unsigned",
+        date: "timestamp",
+        userId: "string",
+        amount: "double"
+    }, { primary: "id", autoInc: true });
+    ctx.model.extend("user_trade_history", {
+        user_id: "string",
+        uid: "unsigned",
+        total_profit: "double",
+        total_count: "integer",
+        last_trade_at: "timestamp"
+    }, { primary: "user_id" });
     const stockId = "MAIN";
     let currentPrice = Number(config.initialPrice.toFixed(2));
     function fmtPrice(value) {
@@ -1380,6 +1515,136 @@ function apply(ctx, config) {
         return config.precisionInteger ? Math.round(value) : Number(value.toFixed(2));
     }
     __name(fmtAmount, "fmtAmount");
+    let tradePressure = 0;
+    let tradeVolumeBucket = 0;
+    let lastTradePressureAt = /* @__PURE__ */ new Date();
+    function decayTradePressure(now = /* @__PURE__ */ new Date()) {
+        const elapsedMinutes = Math.max(0, (now.getTime() - lastTradePressureAt.getTime()) / 6e4);
+        if (elapsedMinutes > 0) {
+            const decayMinutes = Math.max(1, Number(config.tradeImpactDecayMinutes) || 45);
+            tradePressure *= Math.exp(-elapsedMinutes / decayMinutes);
+            if (Math.abs(tradePressure) < 1e-4)
+                tradePressure = 0;
+            lastTradePressureAt = now;
+        }
+        return tradePressure;
+    }
+    __name(decayTradePressure, "decayTradePressure");
+    function applyTradeImpact(type, amount, value) {
+        const volume = Math.max(0, Number(amount) || 0);
+        tradeVolumeBucket += volume;
+        if (!config.enableTradeImpact)
+            return;
+        const signed = type === "buy" ? 1 : -1;
+        const valueScale = Math.max(1, Number(config.initialPrice) || currentPrice || 1);
+        const normalized = Math.log10(Math.max(0, Number(value) || 0) / valueScale + 1);
+        const amountBoost = Math.log10(volume + 1) / 4;
+        decayTradePressure();
+        tradePressure += signed * Math.min(2.5, normalized + amountBoost);
+        tradePressure = Math.max(-6, Math.min(6, tradePressure));
+        logger.info(`交易影响: type=${type}, amount=${amount}, value=${value}, pressure=${tradePressure.toFixed(3)}, volumeBucket=${tradeVolumeBucket}`);
+    }
+    __name(applyTradeImpact, "applyTradeImpact");
+    function consumeTradeVolume() {
+        const volume = tradeVolumeBucket;
+        tradeVolumeBucket = 0;
+        return volume;
+    }
+    __name(consumeTradeVolume, "consumeTradeVolume");
+    function hasDatabaseTable(tableName) {
+        const tables = ctx.database?.tables || ctx.model?.tables;
+        return !!tables && Object.prototype.hasOwnProperty.call(tables, tableName);
+    }
+    __name(hasDatabaseTable, "hasDatabaseTable");
+    async function resolveUserDisplayNames(userIds, session) {
+        const nameMap = /* @__PURE__ */ new Map();
+        if (!userIds.length)
+            return nameMap;
+        if (hasDatabaseTable("username")) {
+            try {
+                const query = {
+                    userId: { $in: userIds }
+                };
+                if (session?.platform)
+                    query.platform = session.platform;
+                if (session?.channelId)
+                    query.channelId = session.channelId;
+                const users = await ctx.database.get("username", query);
+                for (const user of users) {
+                    if (user.userId && user.username)
+                        nameMap.set(user.userId, user.username);
+                }
+            }
+            catch (err) {
+                logger.warn("读取 username 表失败，收益排行将使用用户ID。", err);
+            }
+        }
+        if (hasDatabaseTable("deerpipe")) {
+            try {
+                const rows = await ctx.database.get("deerpipe", { userid: { $in: userIds } });
+                for (const row of rows) {
+                    if (row.userid && row.username && !nameMap.has(row.userid)) {
+                        nameMap.set(row.userid, row.username);
+                    }
+                }
+            }
+            catch (err) {
+                logger.warn("读取 deerpipe 表失败，收益排行将使用用户ID。", err);
+            }
+        }
+        return nameMap;
+    }
+    __name(resolveUserDisplayNames, "resolveUserDisplayNames");
+    async function recordSellProfit(txn) {
+        if (!config.enableProfitTracking)
+            return;
+        if (!txn?.userId || txn.profit === void 0 || txn.profit === null) {
+            logger.warn(`收益追踪: 卖出订单缺少必要字段 ${JSON.stringify(txn)}`);
+            return;
+        }
+        const profit = fmtAmount(Number(txn.profit));
+        if (Number.isNaN(profit))
+            return;
+        const [history] = await ctx.database.get("user_trade_history", { user_id: txn.userId });
+        if (history) {
+            await ctx.database.set("user_trade_history", { user_id: txn.userId }, {
+                uid: txn.uid,
+                total_profit: fmtAmount(Number(history.total_profit || 0) + profit),
+                total_count: Number(history.total_count || 0) + 1,
+                last_trade_at: /* @__PURE__ */ new Date()
+            });
+        }
+        else {
+            await ctx.database.create("user_trade_history", {
+                user_id: txn.userId,
+                uid: txn.uid,
+                total_profit: profit,
+                total_count: 1,
+                last_trade_at: /* @__PURE__ */ new Date()
+            });
+        }
+    }
+    __name(recordSellProfit, "recordSellProfit");
+    ctx.on("bourse/sell-settled", recordSellProfit);
+    ctx.command("stock.profitrank", "查看累计卖出收益排行", { authority: 1 }).alias("stock.收益排行").action(async ({ session }) => {
+        if (!config.enableProfitTracking)
+            return "收益追踪未启用。";
+        const limit = Math.max(1, Math.min(Number(config.profitRankLimit) || 10, 50));
+        let records = await ctx.database.get("user_trade_history", {}, { sort: { total_profit: "desc" }, limit });
+        if (!records.length)
+            return "暂无卖出收益记录。";
+        const userIds = records.map((record) => record.user_id);
+        const nameMap = await resolveUserDisplayNames(userIds, session);
+        const lines = ["累计卖出收益排行："];
+        for (let i = 0; i < records.length; i++) {
+            const record = records[i];
+            const displayName = nameMap.get(record.user_id) || `用户 ${record.user_id}`;
+            const profit = fmtAmount(Number(record.total_profit || 0));
+            const count = Number(record.total_count || 0);
+            lines.push(`${i + 1}. ${displayName} - ${profit} ${config.currency}（${count} 次）`);
+        }
+        return lines.join("\n");
+    });
     ctx.on("ready", async () => {
         const history = await ctx.database.get("bourse_history", { stockId }, { limit: 1, sort: { time: "desc" } });
         if (history.length > 0) {
@@ -1389,6 +1654,7 @@ function apply(ctx, config) {
             await ctx.database.create("bourse_history", {
                 stockId,
                 price: currentPrice,
+                volume: Math.max(1, Number(config.baseVolume) || 1200),
                 time: /* @__PURE__ */ new Date()
             });
         }
@@ -1890,7 +2156,11 @@ function apply(ctx, config) {
         const afternoonVol = Math.exp(-8 * (1 - dayProgress));
         const volatility = 0.3 + morningVol * 0.5 + afternoonVol * 0.4;
         const randomReturn = normalRandom * 65e-4 * volatility;
-        const totalReturn = patternReturn + reversionReturn + randomReturn;
+        const pressure = decayTradePressure(now);
+        const impactStrength = Math.max(0, Math.min(2, Number(config.tradeImpactStrength) || 0));
+        const maxImpactReturn = Math.max(0, Math.min(0.05, Number(config.maxTradeImpactReturn) || 0));
+        const tradeImpactReturn = config.enableTradeImpact ? Math.tanh(pressure) * maxImpactReturn * impactStrength : 0;
+        const totalReturn = patternReturn + reversionReturn + randomReturn + tradeImpactReturn;
         let newPrice = currentPrice * (1 + totalReturn);
         const dayBase = dailyOpenPrice ?? basePrice;
         const weekUpper = basePrice * 1.5;
@@ -1912,9 +2182,15 @@ function apply(ctx, config) {
             newPrice = 1;
         newPrice = fmtPrice(newPrice);
         currentPrice = newPrice;
+        const tradeVolume = consumeTradeVolume();
+        const baseVolume = Math.max(0, Number(config.baseVolume) || 0);
+        const activityMultiplier = 0.45 + volatility + Math.min(2.5, Math.abs(totalReturn) * 160);
+        const generatedVolume = Math.round(baseVolume * activityMultiplier);
+        const volume = Math.max(0, fmtAmount(generatedVolume + tradeVolume));
         await ctx.database.create("bourse_history", {
             stockId,
             price: newPrice,
+            volume,
             time: /* @__PURE__ */ new Date()
         });
     }
@@ -1960,6 +2236,24 @@ function apply(ctx, config) {
                     const success = await changeCashBalance(txn.uid, config.currency, amount);
                     if (!success) {
                         logger.error(`processPendingTransactions 失败: 卖出结算充值失败 txn.id=${txn.id}, uid=${txn.uid}, amount=${amount}`);
+                    }
+                    else {
+                        const buyCost = Number(txn.buyCost || 0);
+                        const profit = buyCost > 0 ? fmtAmount(amount - buyCost) : 0;
+                        ctx.emit("bourse/sell-settled", {
+                            id: txn.id,
+                            userId: txn.userId,
+                            uid: txn.uid,
+                            stockId: txn.stockId,
+                            type: "sell",
+                            amount: txn.amount,
+                            price: txn.price,
+                            cost: amount,
+                            buyCost,
+                            profit,
+                            startTime: txn.startTime,
+                            endTime: txn.endTime
+                        });
                     }
                 }
                 else {
@@ -2060,6 +2354,7 @@ function apply(ctx, config) {
         await ctx.database.create("bourse_history", {
             stockId,
             price: currentPrice,
+            volume: Math.max(1, Math.round((Number(config.baseVolume) || 1200) * 1.2)),
             time: now
         });
         const fluctuation = 0.25;
@@ -2100,6 +2395,7 @@ function apply(ctx, config) {
                 minute: "2-digit"
             }),
             price: h2.price,
+            volume: Number(h2.volume || 0),
             timestamp: new Date(h2.time).getTime()
         }));
     }
@@ -2126,7 +2422,8 @@ function apply(ctx, config) {
         renderStockImage,
         renderTradeResultImage,
         renderHoldingImage,
-        pay
+        pay,
+        applyTradeImpact
     });
     registerAdminCommands({
         ctx,

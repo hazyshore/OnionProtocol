@@ -277,6 +277,7 @@
       const chartType = "{{CHART_TYPE}}";
       const klineData = {{KLINE_DATA}};
       const prices = {{PRICES}};
+      const volumes = {{VOLUMES}};
       const times = {{TIMES}};
       const timestamps = {{TIMESTAMPS}};
       const rootStyle = getComputedStyle(document.documentElement);
@@ -312,9 +313,13 @@
 
         const W = rect.width;
         const H = rect.height;
-        const padding = { top: 22, bottom: 34, left: 8, right: 72 };
+        const padding = { top: 22, bottom: 38, left: 8, right: 72 };
+        const volumeHeight = 58;
+        const volumeGap = 14;
+        const priceBottom = H - padding.bottom - volumeHeight - volumeGap;
         const maxPrice = Math.max(...prices);
         const minPrice = Math.min(...prices);
+        const maxVolume = Math.max(...volumes, 1);
         const priceRange = maxPrice - minPrice || 1;
         const yMin = minPrice - priceRange * 0.2;
         const yMax = maxPrice + priceRange * 0.2;
@@ -326,16 +331,17 @@
           padding.left +
           ((t - tStart) / tRange) * (W - padding.left - padding.right);
         const getY = (p) =>
-          H -
-          padding.bottom -
-          ((p - yMin) / yRange) * (H - padding.top - padding.bottom);
+          priceBottom -
+          ((p - yMin) / yRange) * (priceBottom - padding.top);
+        const getVolumeY = (v) =>
+          H - padding.bottom - (v / maxVolume) * volumeHeight;
 
         ctx.strokeStyle = "rgba(48, 54, 61, 0.75)";
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 6]);
         for (let i = 0; i <= 4; i++) {
           const y =
-            H - padding.bottom - (i / 4) * (H - padding.top - padding.bottom);
+            priceBottom - (i / 4) * (priceBottom - padding.top);
           ctx.beginPath();
           ctx.moveTo(padding.left, y);
           ctx.lineTo(W - padding.right, y);
@@ -350,6 +356,22 @@
         }
         ctx.setLineDash([]);
 
+        const volumeBarWidth = Math.max(2, (W - padding.left - padding.right) / Math.max(volumes.length, 1) * 0.55);
+        for (let i = 0; i < volumes.length; i++) {
+          const x = getX(timestamps[i]) - volumeBarWidth / 2;
+          const y = getVolumeY(volumes[i]);
+          const barHeight = H - padding.bottom - y;
+          const up = i === 0 ? prices[i] >= prices[0] : prices[i] >= prices[i - 1];
+          ctx.fillStyle = up ? "rgba(242, 54, 69, 0.28)" : "rgba(8, 153, 129, 0.28)";
+          ctx.fillRect(x, y, volumeBarWidth, Math.max(1, barHeight));
+        }
+        ctx.strokeStyle = "rgba(48, 54, 61, 0.55)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padding.left, H - padding.bottom - volumeHeight);
+        ctx.lineTo(W - padding.right, H - padding.bottom - volumeHeight);
+        ctx.stroke();
+
         const points = prices.map((price, index) => ({
           x: getX(timestamps[index]),
           y: getY(price),
@@ -359,13 +381,13 @@
           0,
           padding.top,
           0,
-          H - padding.bottom,
+          priceBottom,
         );
         gradient.addColorStop(0, "{{GRADIENT_START}}");
         gradient.addColorStop(1, "rgba(0,0,0,0)");
 
         ctx.beginPath();
-        ctx.moveTo(points[0].x, H - padding.bottom);
+        ctx.moveTo(points[0].x, priceBottom);
         ctx.lineTo(points[0].x, points[0].y);
         for (let i = 0; i < points.length - 1; i++) {
           const p0 = points[i];
@@ -376,7 +398,7 @@
         }
         const lastPoint = points[points.length - 1];
         ctx.lineTo(lastPoint.x, lastPoint.y);
-        ctx.lineTo(lastPoint.x, H - padding.bottom);
+        ctx.lineTo(lastPoint.x, priceBottom);
         ctx.closePath();
         ctx.fillStyle = gradient;
         ctx.fill();
@@ -452,129 +474,144 @@
         markReady("chart-ready");
       }
 
-      function loadG2() {
-        if (window.G2 && window.G2.Chart) return Promise.resolve();
-        return new Promise((resolve, reject) => {
-          const script = document.createElement("script");
-          script.src = "https://unpkg.com/@antv/g2@5.4.8/dist/g2.min.js";
-          script.onload = resolve;
-          script.onerror = () => reject(new Error("AntV G2 加载失败"));
-          document.head.appendChild(script);
-        });
-      }
-
-      async function renderKLineChart() {
-        await loadG2();
-        if (!window.G2 || !window.G2.Chart) {
-          throw new Error("AntV G2 加载失败");
+      function renderKLineChart() {
+        if (!klineData.length) {
+          showError("K线数据不足");
+          return;
         }
+        const wrapper = document.querySelector(".chart-wrapper");
+        const canvas = document.createElement("canvas");
+        const dpr = window.devicePixelRatio || 1;
+        const rect = wrapper.getBoundingClientRect();
+        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        canvas.style.width = "100%";
+        canvas.style.height = "100%";
+        document.getElementById("chart").appendChild(canvas);
 
-        const chart = new G2.Chart({
-          container: "chart",
-          autoFit: true,
+        const ctx = canvas.getContext("2d");
+        ctx.scale(dpr, dpr);
+
+        const W = rect.width;
+        const H = rect.height;
+        const padding = { top: 24, bottom: 44, left: 12, right: 72 };
+        const volumeHeight = 64;
+        const volumeGap = 16;
+        const priceBottom = H - padding.bottom - volumeHeight - volumeGap;
+        const maxPrice = Math.max(...klineData.map((d) => d.max));
+        const minPrice = Math.min(...klineData.map((d) => d.min));
+        const maxVolume = Math.max(...klineData.map((d) => d.volume || 0), 1);
+        const priceRange = maxPrice - minPrice || 1;
+        const yMin = minPrice - priceRange * 0.12;
+        const yMax = maxPrice + priceRange * 0.12;
+        const yRange = yMax - yMin || 1;
+        const plotWidth = W - padding.left - padding.right;
+        const step = plotWidth / Math.max(klineData.length, 1);
+        const candleWidth = Math.max(7, Math.min(22, step * 0.58));
+        const volumeWidth = Math.max(5, Math.min(20, step * 0.52));
+        const getX = (index) => padding.left + step * index + step / 2;
+        const getY = (price) =>
+          priceBottom - ((price - yMin) / yRange) * (priceBottom - padding.top);
+        const getVolumeY = (volume) =>
+          H - padding.bottom - (volume / maxVolume) * volumeHeight;
+
+        ctx.strokeStyle = "rgba(48, 54, 61, 0.75)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 6]);
+        for (let i = 0; i <= 4; i++) {
+          const y = priceBottom - (i / 4) * (priceBottom - padding.top);
+          ctx.beginPath();
+          ctx.moveTo(padding.left, y);
+          ctx.lineTo(W - padding.right, y);
+          ctx.stroke();
+          const val = yMin + (i / 4) * yRange;
+          ctx.fillStyle = "#64748b";
+          ctx.font = '12px "Roboto Mono"';
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(val.toFixed(2), W - padding.right + 10, y);
+        }
+        ctx.setLineDash([]);
+
+        klineData.forEach((d, index) => {
+          const x = getX(index);
+          const up = d.end >= d.start;
+          const color = d.end > d.start ? riseColor : d.end < d.start ? fallColor : "#999999";
+          const wickTop = getY(d.max);
+          const wickBottom = getY(d.min);
+          const openY = getY(d.start);
+          const closeY = getY(d.end);
+          const bodyTop = Math.min(openY, closeY);
+          const bodyHeight = Math.max(2, Math.abs(closeY - openY));
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x, wickTop);
+          ctx.lineTo(x, wickBottom);
+          ctx.stroke();
+          ctx.fillStyle = color;
+          ctx.fillRect(x - candleWidth / 2, bodyTop, candleWidth, bodyHeight);
+
+          const volumeY = getVolumeY(d.volume || 0);
+          const volumeH = H - padding.bottom - volumeY;
+          ctx.fillStyle = up ? "rgba(242, 54, 69, 0.28)" : "rgba(8, 153, 129, 0.28)";
+          ctx.fillRect(x - volumeWidth / 2, volumeY, volumeWidth, Math.max(1, volumeH));
         });
 
-        chart.options({
-          type: "view",
-          data: klineData,
-          theme: "classicDark",
-          encode: {
-            x: "timeKey",
-            color: (d) => {
-              if (d.end > d.start) return "rise";
-              if (d.end < d.start) return "fall";
-              return "flat";
-            },
-          },
-          marginLeft: 12,
-          marginRight: 72,
-          marginTop: 24,
-          marginBottom: 44,
-          scale: {
-            x: {
-              padding: 0.35,
-              compare: (a, b) => new Date(a).getTime() - new Date(b).getTime(),
-            },
-            y: { nice: true },
-            color: {
-              domain: ["fall", "flat", "rise"],
-              range: [fallColor, "#999999", riseColor],
-            },
-          },
-          axis: {
-            x: {
-              title: false,
-              tick: false,
-              labelFill: "#64748b",
-              labelFontSize: 12,
-              labelFormatter: (value) => {
-                const index = klineData.findIndex(
-                  (item) => item.timeKey === value,
-                );
-                if (index === -1) return "";
-                if (index === 0 || index === klineData.length - 1)
-                  return klineData[index].time;
-                const step = Math.max(1, Math.ceil(klineData.length / 5));
-                return index % step === 0 ? klineData[index].time : "";
-              },
-            },
-            y: {
-              position: "right",
-              title: false,
-              labelFill: "#64748b",
-              labelFontSize: 12,
-              labelFormatter: (value) => Number(value).toFixed(2),
-            },
-          },
-          children: [
-            {
-              type: "link",
-              encode: {
-                y: ["min", "max"],
-              },
-              style: {
-                lineWidth: 1.5,
-              },
-            },
-            {
-              type: "interval",
-              encode: {
-                y: ["start", "end"],
-              },
-              style: {
-                stroke: (d) =>
-                  d.end > d.start
-                    ? riseColor
-                    : d.end < d.start
-                      ? fallColor
-                      : "#999999",
-                fillOpacity: 1,
-                lineWidth: 1,
-                maxWidth: 14,
-                minWidth: 4,
-              },
-            },
-          ],
-          tooltip: false,
-          legend: false,
-          viewStyle: {
-            viewFill: "#121722",
-          },
+        ctx.strokeStyle = "rgba(48, 54, 61, 0.55)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padding.left, H - padding.bottom - volumeHeight);
+        ctx.lineTo(W - padding.right, H - padding.bottom - volumeHeight);
+        ctx.stroke();
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = "#64748b";
+        ctx.font = '12px "Roboto Mono"';
+        const labelStep = Math.max(1, Math.ceil(klineData.length / 4));
+        klineData.forEach((d, index) => {
+          if (index === 0 || index === klineData.length - 1 || index % labelStep === 0) {
+            ctx.fillText(d.time, getX(index), H - padding.bottom + 12);
+          }
         });
 
-        chart
-          .render()
-          .then(() => markReady("chart-ready"))
-          .catch((err) => showError(err.message || "K线图渲染失败"));
+        const last = klineData[klineData.length - 1];
+        const lastY = getY(last.end);
+        const currentPriceStr = last.end.toFixed(2);
+        ctx.beginPath();
+        ctx.setLineDash([3, 5]);
+        ctx.strokeStyle = last.end >= last.start ? riseColor : fallColor;
+        ctx.lineWidth = 1;
+        ctx.moveTo(padding.left, lastY);
+        ctx.lineTo(W - padding.right, lastY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = 'bold 13px "Roboto Mono"';
+        const labelWidth = ctx.measureText(currentPriceStr).width + 18;
+        const labelHeight = 24;
+        const labelX = W - padding.right;
+        const labelY = Math.max(
+          padding.top,
+          Math.min(priceBottom - labelHeight, lastY - labelHeight / 2),
+        );
+        ctx.fillStyle = last.end >= last.start ? riseColor : fallColor;
+        ctx.beginPath();
+        ctx.roundRect(labelX, labelY, labelWidth, labelHeight, 5);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(currentPriceStr, labelX + 9, labelY + labelHeight / 2);
+
+        markReady("chart-ready");
       }
 
       try {
         if (chartType === "line") {
           renderLineChart();
         } else {
-          renderKLineChart().catch((err) =>
-            showError(err.message || "K线图渲染失败"),
-          );
+          renderKLineChart();
         }
       } catch (err) {
         showError(err.message || "图表渲染失败");

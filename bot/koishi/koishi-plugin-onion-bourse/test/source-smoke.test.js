@@ -36,7 +36,29 @@ test('templates and bundled assets are present', () => {
 
 test('core config keys are retained', () => {
   const text = fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8')
-  for (const key of ['currency', 'stockName', 'initialPrice', 'precisionInteger', 'sellFeeTiers']) {
+  for (const key of ['currency', 'stockName', 'initialPrice', 'precisionInteger', 'sellFeeTiers', 'enableProfitTracking', 'profitRankLimit', 'baseVolume', 'enableTradeImpact', 'tradeImpactStrength']) {
     assert.match(text, new RegExp(`${key}:`))
   }
+})
+
+test('bourse expansion profit tracking is integrated', () => {
+  const text = fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8')
+  assert.match(text, /user_trade_history/)
+  assert.match(text, /dividend_log/)
+  assert.match(text, /bourse\/sell-settled/)
+  assert.match(text, /stock\.profitrank/)
+  assert.match(text, /stock\.收益排行/)
+})
+
+test('market enrichment features are present', () => {
+  const text = fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8')
+  const template = fs.readFileSync(path.join(root, 'src', 'templates', 'stock-chart.html'), 'utf8')
+  assert.match(text, /volume: "double"/)
+  assert.match(text, /applyTradeImpact/)
+  assert.match(text, /tradeImpactReturn/)
+  assert.match(text, /bullish_shakeout_rally/)
+  assert.match(text, /bearish_false_breakout/)
+  assert.match(text, /neutral_pinbar_down/)
+  assert.match(template, /const volumes =/)
+  assert.match(template, /renderKLineChart/)
 })
