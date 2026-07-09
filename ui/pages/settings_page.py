@@ -750,11 +750,59 @@ def choose_mod_repository(self, key: str = "mod_repository", label: str = "Mod �
         if hasattr(self, "log"):
             self.log(f"[恋活路径] {label}无效：{message}")
         return
+    if not _confirm_mod_repository_location(self, path, label):
+        return
     self.koi_paths[key] = path
     self.save_config()
     refresh_koi_path_settings(self)
     if hasattr(self, "log"):
         self.log(f"[恋活路径] 已设置 {label}：{path}")
+
+
+def _mod_repository_risky_location_reason(path: str | Path) -> str:
+    try:
+        target = Path(path).expanduser()
+    except Exception:
+        return ""
+    if target.parent == target:
+        return "磁盘根目录"
+    name = target.name.strip().lower()
+    common_dirs = {
+        "desktop": "桌面",
+        "桌面": "桌面",
+        "downloads": "下载目录",
+        "download": "下载目录",
+        "下载": "下载目录",
+        "documents": "文档目录",
+        "document": "文档目录",
+        "文档": "文档目录",
+        "我的文档": "文档目录",
+    }
+    return common_dirs.get(name, "")
+
+
+def _confirm_mod_repository_location(self, path: str | Path, label: str) -> bool:
+    reason = _mod_repository_risky_location_reason(path)
+    if not reason:
+        return True
+    answer = QMessageBox.question(
+        self,
+        "确认 Mod 仓库目录",
+        (
+            f"你选择的 {label} 看起来是{reason}：\n"
+            f"{path}\n\n"
+            "按作者名整理 Mod 时，会直接在这个目录下创建 ForCharactersLoading 等整理文件夹。\n"
+            "建议新建并选择一个专用 Mod 仓库文件夹，例如 D:\\ModRepository 或 桌面\\仓库。\n\n"
+            "仍要继续使用这个目录吗？"
+        ),
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if answer == QMessageBox.StandardButton.Yes:
+        return True
+    if hasattr(self, "log"):
+        self.log(f"[恋活路径] 已取消设置 {label}：疑似{reason} {path}")
+    return False
 
 
 def choose_zipmod_index_dir(self):

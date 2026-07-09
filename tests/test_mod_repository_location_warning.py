@@ -1,0 +1,21 @@
+import unittest
+
+from ui.pages.settings_page import _mod_repository_risky_location_reason
+
+
+class ModRepositoryLocationWarningTests(unittest.TestCase):
+    def test_warns_for_common_user_folders(self):
+        self.assertEqual(_mod_repository_risky_location_reason(r"D:\桌面"), "桌面")
+        self.assertEqual(_mod_repository_risky_location_reason(r"C:\Users\Example\Desktop"), "桌面")
+        self.assertEqual(_mod_repository_risky_location_reason(r"C:\Users\Example\Downloads"), "下载目录")
+        self.assertEqual(_mod_repository_risky_location_reason(r"C:\Users\Example\Documents"), "文档目录")
+
+    def test_allows_dedicated_folder_under_desktop(self):
+        self.assertEqual(_mod_repository_risky_location_reason(r"D:\桌面\仓库"), "")
+
+    def test_warns_for_drive_root(self):
+        self.assertEqual(_mod_repository_risky_location_reason(r"D:\\"), "磁盘根目录")
+
+
+if __name__ == "__main__":
+    unittest.main()
