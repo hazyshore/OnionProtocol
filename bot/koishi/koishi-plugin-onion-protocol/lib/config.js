@@ -139,6 +139,12 @@ const Config = Schema.intersect([
     lotteryJackpotNerfMax: Schema.number()
       .default(0.9)
       .description('欧皇权重最高降低比例。'),
+    lotteryJackpotShieldDraws: Schema.number()
+      .default(300)
+      .description('命中欧皇奖后，隐藏压低欧皇权重的抽数。'),
+    lotteryJackpotShieldWeightRate: Schema.number()
+      .default(0.01)
+      .description('欧皇隐藏保护期间，欧皇权重保留比例。'),
     lotteryPrizes: Schema.array(Schema.object({
       name: Schema.string().required().description('奖项名称。'),
       probability: Schema.number().required().description('百分比概率。所有奖项会按填写数值自动归一化。'),

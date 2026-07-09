@@ -47,6 +47,7 @@ function registerEconomyTables(ctx) {
     missCount: 'unsigned',
     luckyDraws: 'unsigned',
     luckBalance: 'double',
+    jackpotShieldDraws: 'unsigned',
     updatedAt: 'timestamp',
   }, {
     primary: ['uid', 'currency'],
@@ -484,6 +485,7 @@ async function performLottery(ctx, config, uid, currency, count, options = {}) {
     missCount: draw.missCount,
     luckyDraws: Math.max(0, Number(state.luckyDraws || 0) - (lucky ? 1 : 0)),
     luckBalance: nextLuckBalance,
+    jackpotShieldDraws: draw.jackpotShieldDraws,
     updatedAt: new Date(),
   })
   const daily = await getDailyRecord(ctx, config, uid, currency)
@@ -1147,9 +1149,10 @@ async function getLotteryState(ctx, uid, currency) {
     missCount: Number(record.missCount || 0),
     luckyDraws: Number(record.luckyDraws || 0),
     luckBalance: Number(record.luckBalance || 0),
+    jackpotShieldDraws: Number(record.jackpotShieldDraws || 0),
     updatedAt: record.updatedAt || new Date(),
   }
-  const fresh = { uid, currency, missCount: 0, luckyDraws: 0, luckBalance: 0, updatedAt: new Date() }
+  const fresh = { uid, currency, missCount: 0, luckyDraws: 0, luckBalance: 0, jackpotShieldDraws: 0, updatedAt: new Date() }
   await ctx.database.create('onion_lottery_state', fresh)
   return fresh
 }
@@ -1162,6 +1165,7 @@ async function saveLotteryState(ctx, record) {
     missCount: Number(record.missCount || 0),
     luckyDraws: Number(record.luckyDraws || 0),
     luckBalance: Number(record.luckBalance || 0),
+    jackpotShieldDraws: Number(record.jackpotShieldDraws || 0),
     updatedAt: record.updatedAt || new Date(),
   })
 }
@@ -1397,17 +1401,25 @@ function pickWeightedPrize(prizes) {
 
 function drawLottery(config, count, state, options = {}) {
   let missCount = Number(state.missCount || 0)
+  let jackpotShieldDraws = Math.max(0, Math.floor(Number(state.jackpotShieldDraws || 0)))
   let pityCount = 0
   const prizes = []
   for (let index = 0; index < count; index++) {
     const pityReady = Number(config.lotteryPityMisses || 0) > 0 && missCount >= Number(config.lotteryPityMisses || 0)
-    const prize = pityReady ? pickLotteryWinPrize(config, options) : pickLotteryPrize(config, options)
+    const drawOptions = { ...options, state: { ...(options.state || state), jackpotShieldDraws } }
+    const prize = pityReady ? pickLotteryWinPrize(config, drawOptions) : pickLotteryPrize(config, drawOptions)
     if (pityReady) pityCount += 1
     prizes.push(prize)
     missCount = Number(prize.reward || 0) > 0 ? 0 : missCount + 1
+    if (isJackpotPrize(prize)) {
+      jackpotShieldDraws = Math.max(jackpotShieldDraws, getLotteryJackpotShieldDraws(config))
+    } else if (jackpotShieldDraws > 0) {
+      jackpotShieldDraws -= 1
+    }
   }
   return {
     missCount,
+    jackpotShieldDraws,
     pityCount,
     prizes,
     rareCount: prizes.filter((item) => isJackpotPrize(item)).length,
@@ -1477,9 +1489,13 @@ function buildLotteryWeights(config, options = {}) {
 function applyDynamicLotteryWeights(prizes, config, state) {
   if (!config.lotteryDynamicWeightEnabled) return prizes
   const balance = Number(state && state.luckBalance || 0)
-  if (!Number.isFinite(balance) || balance === 0) return prizes
+  const jackpotShieldNerf = calculateLotteryJackpotShieldNerf(config, state)
+  if ((!Number.isFinite(balance) || balance === 0) && !jackpotShieldNerf) return prizes
   const lossBoost = balance < 0 ? calculateLotteryLossBoost(config, -balance) : 0
-  const jackpotNerf = balance > 0 ? calculateLotteryJackpotNerf(config, balance) : 0
+  const jackpotNerf = Math.max(
+    balance > 0 ? calculateLotteryJackpotNerf(config, balance) : 0,
+    jackpotShieldNerf,
+  )
   if (!lossBoost && !jackpotNerf) return prizes
   return prizes.map((item) => {
     if (Number(item.reward || 0) <= 0) return item
@@ -1508,6 +1524,16 @@ function calculateLotteryJackpotNerf(config, profit) {
   const rate = Math.max(0, Number(config.lotteryJackpotNerfRate || 0.1))
   const max = Math.max(0, Math.min(0.99, Number(config.lotteryJackpotNerfMax || 0.8)))
   return Math.min(max, Math.floor(Math.max(0, Number(profit || 0)) / step) * rate)
+}
+
+function calculateLotteryJackpotShieldNerf(config, state) {
+  if (!state || Number(state.jackpotShieldDraws || 0) <= 0) return 0
+  const rate = clampNumber(Number(config.lotteryJackpotShieldWeightRate || 0.01), 0, 1, 0.01)
+  return 1 - rate
+}
+
+function getLotteryJackpotShieldDraws(config) {
+  return Math.max(0, Math.floor(Number(config.lotteryJackpotShieldDraws || 0)))
 }
 
 function updateLotteryLuckBalance(config, state, net, count) {

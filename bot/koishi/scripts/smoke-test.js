@@ -123,6 +123,8 @@ function baseConfig(overrides = {}) {
     lotteryProfitNerfStep: 1000,
     lotteryJackpotNerfRate: 0.1,
     lotteryJackpotNerfMax: 0.8,
+    lotteryJackpotShieldDraws: 300,
+    lotteryJackpotShieldWeightRate: 0.01,
     lotteryPrizes: [
       { name: '未中奖', probability: 60, reward: 0 },
       { name: '安慰奖', probability: 15, reward: 5 },
@@ -495,6 +497,14 @@ async function main() {
     const jackpotNerfReply = await dynamicOp({ session: createSession({ user: { id: 10002, authority: 0 } }) }, 'lottery')
     assert.equal(jackpotNerfReply, '花费 10 洋葱币进行抽奖。\n抽奖结果：豪华奖，获得 150\n欧皇降临！获得 150 洋葱币。')
     assert.doesNotMatch(jackpotNerfReply, /保底|冷却|削弱/)
+    dynamicTables.onion_lottery_state.push({ uid: 10003, currency: 'default', missCount: 0, luckyDraws: 0, luckBalance: 0, jackpotShieldDraws: 300, updatedAt: new Date() })
+    dynamicTables.monetary.push({ uid: 10003, currency: 'default', value: 1000 })
+    dynamicTables.user.push({ id: 10003 })
+    Math.random = () => 0.999
+    const shieldReply = await dynamicOp({ session: createSession({ user: { id: 10003, authority: 0 } }) }, 'lottery')
+    assert.equal(shieldReply, '花费 10 洋葱币进行抽奖。\n抽奖结果：豪华奖，获得 150\n欧皇降临！获得 150 洋葱币。')
+    assert.equal(dynamicTables.onion_lottery_state.find((row) => row.uid === 10003).jackpotShieldDraws, 299)
+    assert.doesNotMatch(shieldReply, /保底|冷却|削弱/)
 
     const lotteryProbabilityReply = await economyOp(argv, '抽奖概率')
     assert.match(lotteryProbabilityReply, /抽奖概率：/)
@@ -510,10 +520,12 @@ async function main() {
     Math.random = () => 0.999
     assert.equal(await economyOp(argv, 'lottery'), '花费 10 洋葱币进行抽奖。\n抽奖结果：欧皇奖，获得 10000\n欧皇降临！获得 10000 洋葱币。')
     assert.equal(economyTables.monetary.find((row) => row.uid === 10001).value, 10910)
+    assert.equal(economyTables.onion_lottery_state.find((row) => row.uid === 10001).jackpotShieldDraws, 300)
     for (let index = 0; index < 9; index++) {
       Math.random = () => 0
       assert.equal(await economyOp(argv, 'lottery'), '花费 10 洋葱币进行抽奖。\n抽奖结果：未中奖，获得 0')
     }
+    assert.equal(economyTables.onion_lottery_state.find((row) => row.uid === 10001).jackpotShieldDraws, 291)
     assert.equal(await economyOp(argv, 'lottery'), '今日抽奖次数已用完。每日上限：10')
 
     const { ctx: shopCtx, tables: shopTables } = createEconomyContext({ 10001: 3000, 10002: 5000, 10003: 200 })
