@@ -44,17 +44,50 @@ The local fork adds a lightweight market enrichment layer:
 - stock history now stores `volume` and charts render volume bars;
 - buy/sell orders create short-lived market pressure that gently affects the
   next price updates, with configurable strength and decay;
+- default trade settlement waits are tuned for group play: 300 currency per
+  minute, minimum 3 minutes, maximum 120 minutes;
 - the K-line script library includes additional false-break, shakeout, panic,
   pin-bar and volume-pulse patterns.
+- manual `stock.control` now switches to a same-direction K-line pattern and
+  strengthens tracking toward the target, so an upward intervention will not be
+  immediately dominated by a bearish script.
+- manual intervention broadcasts can use separate playful Onion company news
+  pools, such as DeepFunk product launches or QQ upload incidents.
+- news broadcasts hide internal target-price data by default; enable
+  `showNewsMarketData` only if you want to expose market adjustment numbers.
+- default company news pools now include more playful finance-style positive,
+  negative, and volatile events; automatic news can trigger neutral K-line
+  volatility through `manualVolatileNews`.
+- automatic company news events can fire on a real-time interval and write a
+  matching macro trend so the following K-line movement reflects the news.
 
 ## Current Scope
 
 - Package name: `koishi-plugin-onion-bourse`
 - Koishi plugin name: `onion-bourse`
+- Current local package version: `0.1.7`.
 - User commands remain compatible with the original stock plugin.
 - Database table names remain compatible with the original stock plugin.
 - The fork keeps the original command surface while adding Onion-specific
   market feedback features.
+
+## Install In Koishi Docker
+
+Upload the generated package to the Koishi data directory, for example:
+
+```text
+/koishi/external/packages/koishi-plugin-onion-bourse-0.1.7.tgz
+```
+
+Then install it inside the Koishi container:
+
+```bash
+cd /koishi
+yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.1.7.tgz
+```
+
+Enable the plugin as `onion-bourse`. Do not enable the original
+`monetary-bourse` at the same time because both provide `stock` commands.
 
 ## Development
 

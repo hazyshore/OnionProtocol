@@ -746,7 +746,16 @@ function registerAdminCommands(deps) {
         updateFields
       );
     }
-    await broadcastMacroNews(targetPriceClamped, currentPrice);
+    switchKLinePattern(
+      "管理员调控",
+      targetPriceClamped,
+      0,
+      targetPriceClamped >= currentPrice ? "bullish" : "bearish"
+    );
+    await broadcastMacroNews(targetPriceClamped, currentPrice, {
+      manual: true,
+      hours: duration
+    });
     const hint = targetPriceClamped !== price ? `（已按±50%限幅从${price}调整为${Number(targetPriceClamped.toFixed(2))}）` : "";
     return `宏观调控已设置：
 目标价格：${Number(targetPriceClamped.toFixed(2))}${hint}
@@ -1519,9 +1528,9 @@ var Config: import("koishi").Schema<import("./types").OnionBourseConfig> = impor
     closeHour: import_koishi2.Schema.number().min(0).max(23).step(1).default(23).description("休市时间 (小时)")
   }).description("交易时间"),
   import_koishi2.Schema.object({
-    freezeCostPerMinute: import_koishi2.Schema.number().min(1).default(100).description("每多少货币计为1分钟冻结时间"),
-    minFreezeTime: import_koishi2.Schema.number().min(0).default(10).description("最小冻结时间(分钟)"),
-    maxFreezeTime: import_koishi2.Schema.number().min(0).default(1440).description("最大交易冻结时间(分钟)")
+    freezeCostPerMinute: import_koishi2.Schema.number().min(1).default(300).description("每多少货币计为1分钟冻结时间"),
+    minFreezeTime: import_koishi2.Schema.number().min(0).default(3).description("最小冻结时间(分钟)"),
+    maxFreezeTime: import_koishi2.Schema.number().min(0).default(120).description("最大交易冻结时间(分钟)")
   }).description("冻结机制"),
   import_koishi2.Schema.object({
     sellFeeTiers: import_koishi2.Schema.array(
@@ -1591,8 +1600,215 @@ var Config: import("koishi").Schema<import("./types").OnionBourseConfig> = impor
         text: "【行业悲报】{stockName} 最新季度财报严重不及预期，高管集体减持！",
         weight: 1
       }
-    ]).description("利空新闻列表（可用 {stockName} 作为股票名称的占位符）")
+    ]).description("利空新闻列表（可用 {stockName} 作为股票名称的占位符）"),
+    showNewsMarketData: import_koishi2.Schema.boolean().default(false).description("新闻播报是否追加当前价、目标价和涨跌幅等调控数据。"),
+    manualPositiveNews: import_koishi2.Schema.array(
+      import_koishi2.Schema.object({
+        text: import_koishi2.Schema.string().description("新闻文本"),
+        weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+      })
+    ).role("table").default([
+      {
+        text: "【洋葱公司快讯】洋葱公司发布跨时代 AI「DeepFunk 5.6」，市场称其可能改变群聊生产力，市值预期上升。",
+        weight: 1
+      },
+      {
+        text: "【新品发布】洋葱公司推出「DeepFunk 5.6」，号称能自动识别 Mod 缺失并顺手泡杯咖啡，{stockName} 获得资金关注。",
+        weight: 1
+      },
+      {
+        text: "【技术突破】洋葱实验室宣布完成新一代 AI 模型训练，机构上调 {stockName} 未来预期。",
+        weight: 1
+      },
+      {
+        text: "【生态扩张】洋葱公司宣布进军自动补档、群聊金融与虚拟女仆三大赛道，预计未来 {hours} 小时估值中枢{direction}。",
+        weight: 1
+      },
+      {
+        text: "【产品发布】洋葱公司推出「OnionGPT Mini」，主打低成本、高幻觉、强整活，{stockName} 获得资金关注。",
+        weight: 1
+      },
+      {
+        text: "【行业传闻】麻瓜资本疑似增持 {stockName}，称其“虽然经常报错，但想象空间巨大”。",
+        weight: 1
+      },
+      {
+        text: "【技术突破】洋葱实验室宣布 OCR 识别率提升 0.01%，分析师认为这是跨时代进展。",
+        weight: 1
+      },
+      {
+        text: "【生态合作】洋葱公司与“鹅厂云文件部”达成神秘合作，市场押注文件发送业务迎来改善。",
+        weight: 1
+      },
+      {
+        text: "【财经快讯】洋葱公司宣布进军 AI、Mod、抽奖、股票、签到五大赛道，投资者表示听不懂但很看好。",
+        weight: 1
+      },
+      {
+        text: "【机构研报】葱花证券上调 {stockName} 评级，理由是“群友活跃度看起来不像假的”。",
+        weight: 1
+      },
+      {
+        text: "【新品热卖】DeepFunk 5.6 预售火爆，首批用户反馈“虽然没用明白，但感觉很高级”。",
+        weight: 1
+      },
+      {
+        text: "【市场异动】洋葱公司被曝正在研发“自动补档机器人”，相关概念股短线走强。",
+        weight: 1
+      },
+      {
+        text: "【重大进展】洋葱公司宣布解决了一个存在三天的 Bug，市场认为公司治理能力显著提升。",
+        weight: 1
+      },
+      {
+        text: "【财报预告】洋葱公司称本季度收入主要来自抽奖、手续费与群友冲动消费，利润预期改善。",
+        weight: 1
+      },
+      {
+        text: "【产业升级】洋葱公司推出“群聊金融基础设施”，支持签到、银行、股票、抽奖一体化运营。",
+        weight: 1
+      },
+      {
+        text: "【战略发布】洋葱公司宣布“All in 群友经济”，市场认为其商业模式逐渐清晰。",
+        weight: 1
+      },
+      {
+        text: "【市场传闻】某神秘大户连续买入 {stockName}，疑似提前知道机器人不会跑路。",
+        weight: 1
+      },
+      {
+        text: "【技术大会】洋葱开发者大会宣布延期，但 PPT 已经做好，市场仍给予乐观预期。",
+        weight: 1
+      }
+    ]).description("手动上调时播报的趣味利好新闻（支持 {stockName}/{currentPrice}/{targetPrice}/{changePercent}/{hours}/{direction}）"),
+    manualNegativeNews: import_koishi2.Schema.array(
+      import_koishi2.Schema.object({
+        text: import_koishi2.Schema.string().description("新闻文本"),
+        weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+      })
+    ).role("table").default([
+      {
+        text: "【产品事故】DeepFunk 5.6 被曝将「zipmod」识别成「芝士馍」，市场信心短暂受挫。",
+        weight: 1
+      },
+      {
+        text: "【接口异常】洋葱公司文件传输业务遭遇 QQ 神秘风控，投资者担忧短线营收增长放缓。",
+        weight: 1
+      },
+      {
+        text: "【研发延迟】DeepFunk 5.6 发布会因机器人忘记重启插件推迟，{stockName} 短线预期遭到下修。",
+        weight: 1
+      },
+      {
+        text: "【运营事故】洋葱公司抽奖系统疑似诞生连续欧皇，普通投资者信心下降，市值预期{direction}。",
+        weight: 1
+      },
+      {
+        text: "【接口异常】洋葱公司文件传输业务再次遭遇鹅厂神秘风控，市场担忧交付能力。",
+        weight: 1
+      },
+      {
+        text: "【产品事故】洋葱公司机器人在关键时刻忘记重启插件，{stockName} 承压走弱。",
+        weight: 1
+      },
+      {
+        text: "【财务疑云】洋葱公司抽奖系统被质疑“欧的更欧，非的更非”，散户情绪降温。",
+        weight: 1
+      },
+      {
+        text: "【行业悲报】麻瓜屋签到业务增长不及预期，分析师称“大家还是喜欢手动点”。",
+        weight: 1
+      },
+      {
+        text: "【运营事故】洋葱公司发布会现场演示 OCR，结果把小数点识别没了，股价承压。",
+        weight: 1
+      },
+      {
+        text: "【市场传闻】洋葱公司核心功能疑似依赖玄学重启，机构下调短线预期。",
+        weight: 1
+      },
+      {
+        text: "【黑天鹅】群文件接口突然抽风，洋葱公司云端补齐业务遭遇短线冲击。",
+        weight: 1
+      },
+      {
+        text: "【监管关注】虚拟交易所被质疑“涨跌全靠管理员心情”，市场波动加剧。",
+        weight: 1
+      },
+      {
+        text: "【业绩压力】洋葱公司称“问题不大”，但投资者发现这句话通常代表问题很大。",
+        weight: 1
+      },
+      {
+        text: "【技术回撤】DeepFunk 5.6 更新后识别率疑似下降，研发团队表示“先别急”。",
+        weight: 1
+      },
+      {
+        text: "【市场担忧】连续欧皇事件引发群友情绪波动，抽奖业务口碑承压。",
+        weight: 1
+      },
+      {
+        text: "【库存危机】洋葱公司临时文件夹堆积如山，市场担忧存储成本失控。",
+        weight: 1
+      },
+      {
+        text: "【舆情发酵】群友质疑股票走势“太像被手动控制”，洋葱交易所回应称一切正常。",
+        weight: 1
+      },
+      {
+        text: "【战略调整】洋葱公司宣布暂缓所有宏大计划，优先解决“为什么文件发不出去”。",
+        weight: 1
+      }
+    ]).description("手动下调时播报的趣味利空新闻（支持 {stockName}/{currentPrice}/{targetPrice}/{changePercent}/{hours}/{direction}）"),
+    manualVolatileNews: import_koishi2.Schema.array(
+      import_koishi2.Schema.object({
+        text: import_koishi2.Schema.string().description("新闻文本"),
+        weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+      })
+    ).role("table").default([
+      {
+        text: "【盘中观察】{stockName} 今日波动加剧，市场正在等待 DeepFunk 5.6 的下一次解释。",
+        weight: 1
+      },
+      {
+        text: "【市场分歧】多空双方围绕“机器人到底有没有睡醒”展开激烈博弈。",
+        weight: 1
+      },
+      {
+        text: "【交易所提示】{stockName} 进入高波动观察区，短线可能出现剧烈震荡。",
+        weight: 1
+      },
+      {
+        text: "【资金动向】群友资金在抽奖、股票、银行之间快速流动，市场情绪复杂。",
+        weight: 1
+      },
+      {
+        text: "【午间快评】葱花证券称，{stockName} 基本面稳定，主要风险来自管理员突然有想法。",
+        weight: 1
+      },
+      {
+        text: "【盘面异动】{stockName} 出现放量波动，疑似有群友刚看懂怎么玩股票。",
+        weight: 1
+      },
+      {
+        text: "【市场观察】洋葱公司暂无重大公告，但群里气氛突然变得很像牛市。",
+        weight: 1
+      },
+      {
+        text: "【交易提醒】近期市场受签到收益、抽奖回流与手动调控影响，波动或将扩大。",
+        weight: 1
+      }
+    ]).description("自动公司新闻触发中性震荡时播报的趣味新闻（支持 {stockName}/{currentPrice}/{targetPrice}/{changePercent}/{hours}/{direction}）")
   }).description("新闻播报机制"),
+  import_koishi2.Schema.object({
+    autoCompanyNewsEnabled: import_koishi2.Schema.boolean().default(true).description("启用自动公司新闻事件。"),
+    autoCompanyNewsIntervalDays: import_koishi2.Schema.number().min(1).max(30).step(1).default(2).description("自动公司新闻触发间隔，单位：现实天。"),
+    autoCompanyNewsEffectHours: import_koishi2.Schema.number().min(1).max(72).step(1).default(12).description("新闻对 K 线趋势的影响时长，单位：小时。"),
+    autoCompanyNewsMinMovePercent: import_koishi2.Schema.number().min(1).max(50).step(1).default(16).description("新闻目标涨跌幅下限，百分比。"),
+    autoCompanyNewsMaxMovePercent: import_koishi2.Schema.number().min(1).max(50).step(1).default(28).description("新闻目标涨跌幅上限，百分比。"),
+    autoCompanyNewsPositiveRate: import_koishi2.Schema.number().min(0).max(1).step(0.01).default(0.55).description("非波动新闻中，自动新闻为利好的概率。"),
+    autoCompanyNewsVolatileRate: import_koishi2.Schema.number().min(0).max(1).step(0.01).default(0.15).description("自动新闻为中性波动事件的概率。")
+  }).description("自动公司新闻事件"),
   import_koishi2.Schema.object({
     enableDebug: import_koishi2.Schema.boolean().default(false).description("启用调试模式（开启后可使用调试指令）")
   }).description("开发者选项")
@@ -1650,7 +1866,8 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
       mode: "string",
       endTime: "timestamp",
       marketOpenStatus: "string",
-      lastDividendDate: "timestamp"
+      lastDividendDate: "timestamp",
+      lastAutoNewsDate: "timestamp"
     },
     { primary: "key" }
   );
@@ -1931,6 +2148,7 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
       await updatePrice();
       await processPendingTransactions();
       await checkAndExecuteDividend();
+      await checkAndTriggerAutoCompanyNews();
       const oneMonthAgo = new Date(Date.now() - 30 * 24 * 3600 * 1e3);
       await ctx.database.remove("bourse_history", {
         time: { $lt: oneMonthAgo }
@@ -2146,10 +2364,16 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
     }
   }
   __name(sendBroadcast, "sendBroadcast");
-  async function broadcastMacroNews(targetPrice, basePrice) {
+  async function broadcastMacroNews(targetPrice, basePrice, options) {
     const deviation = (targetPrice - basePrice) / basePrice;
-    if (Math.abs(deviation) < config.newsDeviationThreshold) return;
-    const newsPool = deviation > 0 ? config.positiveNews : config.negativeNews;
+    const neutral = options?.newsType === "neutral";
+    if (!neutral && Math.abs(deviation) < config.newsDeviationThreshold) return;
+    const manual = Boolean(options?.manual);
+    const newsPool = neutral && config.manualVolatileNews?.length
+      ? config.manualVolatileNews
+      : deviation > 0
+      ? manual && config.manualPositiveNews?.length ? config.manualPositiveNews : config.positiveNews
+      : manual && config.manualNegativeNews?.length ? config.manualNegativeNews : config.negativeNews;
     if (!newsPool || newsPool.length === 0) return;
     const totalWeight = newsPool.reduce((sum, item) => sum + item.weight, 0);
     if (totalWeight <= 0) return;
@@ -2162,13 +2386,111 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
         break;
       }
     }
-    const newsText = selected.text.replace(/\{stockName\}/g, config.stockName);
+    const newsText = formatNewsText(selected.text, {
+      stockName: config.stockName,
+      currentPrice: basePrice,
+      targetPrice,
+      changePercent: deviation * 100,
+      hours: options?.hours || 0,
+      direction: neutral ? "震荡" : deviation > 0 ? "上升" : "下调"
+    });
     logger.info(
       `触发宏观新闻播报: ${newsText} (偏离度=${(deviation * 100).toFixed(2)}%)`
     );
-    await sendBroadcast(config.broadcastChannels, newsText, "新闻播报");
+    const message = config.showNewsMarketData
+      ? `${newsText}\n（当前价 ${Number(basePrice.toFixed(2))}，预期${neutral ? "震荡" : deviation > 0 ? "上修" : "下调"} ${Math.abs(deviation * 100).toFixed(2)}%）`
+      : newsText;
+    await sendBroadcast(config.broadcastChannels, message, "新闻播报");
   }
   __name(broadcastMacroNews, "broadcastMacroNews");
+  function formatNewsText(text, values) {
+    return String(text || "")
+      .replace(/\{stockName\}/g, values.stockName)
+      .replace(/\{currentPrice\}/g, Number(values.currentPrice.toFixed(2)).toString())
+      .replace(/\{targetPrice\}/g, Number(values.targetPrice.toFixed(2)).toString())
+      .replace(/\{changePercent\}/g, Number(values.changePercent.toFixed(2)).toString())
+      .replace(/\{hours\}/g, String(values.hours || 0))
+      .replace(/\{direction\}/g, values.direction);
+  }
+  __name(formatNewsText, "formatNewsText");
+  async function applyNewsDrivenTrend(targetPrice, durationHours, reason, options) {
+    const now = __testNow ?? /* @__PURE__ */ new Date();
+    const existing = await ctx.database.get("bourse_state", { key: "macro_state" });
+    const direction = options?.forceCategory || (targetPrice >= currentPrice ? "bullish" : "bearish");
+    const newState = {
+      key: "macro_state",
+      lastCycleStart: now,
+      startPrice: currentPrice,
+      targetPrice: fmtPrice(targetPrice),
+      trendFactor: 0,
+      mode: "manual",
+      endTime: new Date(now.getTime() + durationHours * 3600 * 1e3),
+      lastAutoNewsDate: options?.autoNews ? now : existing[0]?.lastAutoNewsDate
+    };
+    if (existing.length === 0) {
+      await ctx.database.create("bourse_state", newState);
+    } else {
+      const { key, ...updateFields } = newState;
+      await ctx.database.set("bourse_state", { key: "macro_state" }, updateFields);
+    }
+    switchKLinePattern(reason, targetPrice, 0, direction);
+    await broadcastMacroNews(targetPrice, currentPrice, {
+      manual: true,
+      hours: durationHours,
+      newsType: options?.newsType
+    });
+  }
+  __name(applyNewsDrivenTrend, "applyNewsDrivenTrend");
+  async function checkAndTriggerAutoCompanyNews() {
+    if (!config.autoCompanyNewsEnabled) return;
+    const now = __testNow ?? /* @__PURE__ */ new Date();
+    const intervalDays = Math.max(1, Number(config.autoCompanyNewsIntervalDays) || 2);
+    const intervalMs = intervalDays * 24 * 3600 * 1e3;
+    let state = (await ctx.database.get("bourse_state", { key: "macro_state" }))[0];
+    if (!state) {
+      await ctx.database.create("bourse_state", {
+        key: "macro_state",
+        lastCycleStart: now,
+        startPrice: currentPrice,
+        targetPrice: currentPrice,
+        trendFactor: 0,
+        mode: "auto",
+        endTime: new Date(now.getTime() + 7 * 24 * 3600 * 1e3),
+        lastAutoNewsDate: now
+      });
+      return;
+    }
+    if (!state.lastAutoNewsDate) {
+      await ctx.database.set("bourse_state", { key: "macro_state" }, { lastAutoNewsDate: now });
+      return;
+    }
+    const lastDate = new Date(state.lastAutoNewsDate);
+    if (now.getTime() - lastDate.getTime() < intervalMs) return;
+    const volatileRate = Math.max(0, Math.min(1, Number(config.autoCompanyNewsVolatileRate) || 0.15));
+    const newsRoll = Math.random();
+    const neutral = newsRoll < volatileRate;
+    const positiveRate = Math.max(0, Math.min(1, Number(config.autoCompanyNewsPositiveRate) || 0.55));
+    const direction = neutral ? 0 : Math.random() < positiveRate ? 1 : -1;
+    const minPercent = Math.max(Number(config.newsDeviationThreshold || 0) * 100 + 1, Number(config.autoCompanyNewsMinMovePercent) || 16);
+    const maxPercent = Math.max(minPercent, Number(config.autoCompanyNewsMaxMovePercent) || 28);
+    const movePercent = neutral ? Math.max(2, Math.min(8, minPercent / 2)) : minPercent + Math.random() * (maxPercent - minPercent);
+    const neutralDirection = Math.random() < 0.5 ? 1 : -1;
+    const rawTarget = currentPrice * (1 + (neutral ? neutralDirection : direction) * movePercent / 100);
+    const dayBase = dailyOpenPrice ?? currentPrice;
+    const upper = Math.min(currentPrice * 1.5, dayBase * 1.5);
+    const lower = Math.max(currentPrice * 0.5, dayBase * 0.5);
+    const targetPrice = Math.max(lower, Math.min(upper, rawTarget));
+    const durationHours = Math.max(1, Math.min(72, Number(config.autoCompanyNewsEffectHours) || 12));
+    await applyNewsDrivenTrend(targetPrice, durationHours, "自动公司新闻", {
+      autoNews: true,
+      newsType: neutral ? "neutral" : void 0,
+      forceCategory: neutral ? "neutral" : void 0
+    });
+    logger.info(
+      `自动公司新闻触发: direction=${neutral ? "neutral" : direction > 0 ? "positive" : "negative"}, target=${targetPrice.toFixed(2)}, duration=${durationHours}h`
+    );
+  }
+  __name(checkAndTriggerAutoCompanyNews, "checkAndTriggerAutoCompanyNews");
   const patternsByCategory = {
     bullish: [],
     bearish: [],
@@ -2227,9 +2549,16 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
     return selected;
   }
   __name(selectPatternByExpectation, "selectPatternByExpectation");
-  function switchKLinePattern(reason, expectedPrice, cycleProgress) {
+  function selectPatternFromCategory(category) {
+    const patterns = patternsByCategory[category] || patternNames;
+    return patterns[Math.floor(Math.random() * patterns.length)];
+  }
+  __name(selectPatternFromCategory, "selectPatternFromCategory");
+  function switchKLinePattern(reason, expectedPrice, cycleProgress, forceCategory) {
     const oldPattern = currentPattern;
-    if (expectedPrice !== void 0 && cycleProgress !== void 0) {
+    if (forceCategory) {
+      currentPattern = selectPatternFromCategory(forceCategory);
+    } else if (expectedPrice !== void 0 && cycleProgress !== void 0) {
       currentPattern = selectPatternByExpectation(
         expectedPrice,
         currentPrice,
@@ -2345,11 +2674,17 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
     const patternDelta = patternValue - prevPatternValue;
     const deviation = (targetPrice - currentPrice) / currentPrice;
     const deviationMultiplier = 1 + Math.abs(deviation) * 2;
-    const patternReturn = patternDelta * 0.15 * deviationMultiplier;
+    let patternReturn = patternDelta * 0.15 * deviationMultiplier;
     const trackPrice = basePrice + (targetPrice - basePrice) * cycleProgress;
     const trackDeviation = (trackPrice - currentPrice) / currentPrice;
-    const endPhaseBoost = cycleProgress > 0.8 ? (cycleProgress - 0.8) / 0.2 * 0.05 : 0;
-    const reversionStrength = 0.02 + endPhaseBoost;
+    const isManualControl = state.mode === "manual";
+    const controlDirection = Math.sign(targetPrice - basePrice);
+    if (isManualControl && controlDirection !== 0) {
+      const adversePattern = controlDirection > 0 ? patternReturn < 0 : patternReturn > 0;
+      patternReturn *= adversePattern ? 0.25 : 0.75;
+    }
+    const endPhaseBoost = cycleProgress > 0.8 ? (cycleProgress - 0.8) / 0.2 * (isManualControl ? 0.12 : 0.05) : 0;
+    const reversionStrength = (isManualControl ? 0.1 : 0.02) + endPhaseBoost;
     const reversionReturn = trackDeviation * reversionStrength;
     const u1 = Math.random();
     const u2 = Math.random();
@@ -2364,13 +2699,26 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
     const morningVol = Math.exp(-8 * dayProgress);
     const afternoonVol = Math.exp(-8 * (1 - dayProgress));
     const volatility = 0.3 + morningVol * 0.5 + afternoonVol * 0.4;
-    const randomReturn = normalRandom * 65e-4 * volatility;
+    let randomReturn = normalRandom * 65e-4 * volatility;
+    if (isManualControl && controlDirection !== 0) {
+      const adverseRandom = controlDirection > 0 ? randomReturn < 0 : randomReturn > 0;
+      randomReturn *= adverseRandom ? 0.35 : 0.75;
+    }
     const pressure = decayTradePressure(now);
     const impactStrength = Math.max(0, Math.min(2, Number(config.tradeImpactStrength) || 0));
     const maxImpactReturn = Math.max(0, Math.min(0.05, Number(config.maxTradeImpactReturn) || 0));
     const tradeImpactReturn = config.enableTradeImpact ? Math.tanh(pressure) * maxImpactReturn * impactStrength : 0;
     const totalReturn = patternReturn + reversionReturn + randomReturn + tradeImpactReturn;
     let newPrice = currentPrice * (1 + totalReturn);
+    if (isManualControl && controlDirection !== 0) {
+      const guardBase = Math.min(currentPrice, trackPrice);
+      const guardTop = Math.max(currentPrice, trackPrice);
+      if (controlDirection > 0) {
+        newPrice = Math.max(newPrice, guardBase * 0.995);
+      } else {
+        newPrice = Math.min(newPrice, guardTop * 1.005);
+      }
+    }
     const dayBase = dailyOpenPrice ?? basePrice;
     const weekUpper = basePrice * 1.5;
     const weekLower = basePrice * 0.5;

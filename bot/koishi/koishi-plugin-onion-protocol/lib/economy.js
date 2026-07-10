@@ -1599,7 +1599,7 @@ function formatMoney(value) {
 }
 
 function parseTrailingAmount(value) {
-  const match = normalizeArg(value).match(/(\d+)\s*$/)
+  const match = normalizeArg(value).match(/(?:^|\s)(\d+)\s*$/)
   if (!match) return 0
   return parsePositiveInteger(match[1])
 }

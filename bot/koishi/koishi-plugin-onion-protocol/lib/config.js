@@ -5,7 +5,7 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.5.10'
+const PLUGIN_VERSION = '0.5.17'
 
 const DEFAULT_LOTTERY_PRIZES = [
   { name: '未中奖', probability: 70, reward: 0 },
@@ -249,6 +249,16 @@ const Config = Schema.intersect([
     allowGroupFileSend: Schema.boolean()
       .default(false)
       .description('允许群内发文件。'),
+    sendFilenameMode: Schema.union([
+      Schema.const('zip-for-zipmod').description('发送 .zipmod 时改名为 .zip。'),
+      Schema.const('original').description('保持原文件名。'),
+      Schema.const('bin-for-zipmod').description('发送 .zipmod 时改名为 .bin。'),
+    ])
+      .default('zip-for-zipmod')
+      .description('发送给 QQ 的文件名处理方式。只改展示文件名，不修改文件内容。'),
+    sentFileKeepMs: Schema.number()
+      .default(10 * 60 * 1000)
+      .description('文件发送成功后保留临时文件的时间，避免大文件尚未上传完成就被清理。'),
   }).description('文件发送设置'),
 
   Schema.object({

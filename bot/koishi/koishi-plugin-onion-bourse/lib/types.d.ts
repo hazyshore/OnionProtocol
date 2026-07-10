@@ -37,6 +37,7 @@ export interface BourseState {
     endTime: Date;
     marketOpenStatus?: 'open' | 'close' | 'auto';
     lastDividendDate?: Date;
+    lastAutoNewsDate?: Date;
 }
 export type SellFeeTier = {
     minAmount: number;
@@ -77,5 +78,16 @@ export interface OnionBourseConfig {
     broadcastChannels: string[];
     positiveNews: NewsItem[];
     negativeNews: NewsItem[];
+    showNewsMarketData: boolean;
+    manualPositiveNews: NewsItem[];
+    manualNegativeNews: NewsItem[];
+    manualVolatileNews: NewsItem[];
+    autoCompanyNewsEnabled: boolean;
+    autoCompanyNewsIntervalDays: number;
+    autoCompanyNewsEffectHours: number;
+    autoCompanyNewsMinMovePercent: number;
+    autoCompanyNewsMaxMovePercent: number;
+    autoCompanyNewsPositiveRate: number;
+    autoCompanyNewsVolatileRate: number;
 }
 export type OnionBourseSchema = Schema<OnionBourseConfig>;

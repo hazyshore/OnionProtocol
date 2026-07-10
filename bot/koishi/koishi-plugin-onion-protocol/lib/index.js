@@ -64,10 +64,10 @@ exports.apply = function apply(ctx, config) {
   })
     .action(() => commands.formatHelpText())
 
-  ctx.command('op.filetest', '发送 OnionProtocol 测试文件', {
+  ctx.command('op.filetest [size:text]', '发送 OnionProtocol 测试文件', {
     authority: config.adminAuthority,
   })
-    .action(async ({ session }) => handleFileTest(config, session))
+    .action(async ({ session }, size) => handleFileTest(config, session, size))
 
   ctx.command('op.guid <guid:text>', '查询 OnionProtocol 云端 Mod GUID', {
     authority: config.publicAuthority,
@@ -487,6 +487,7 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
     return '洋葱币系统缺少退款接口，无法保证失败退款。请检查 monetary 插件。'
   }
 
+  await sendDownloadStatus(session, `开始下载：${getDownloadItemName(item)}\n文件较大时可能需要一点时间。`)
   const download = await downloadCloudEntry(config, item)
   if (!download.ok) return `下载失败：${download.message}`
 
@@ -497,24 +498,33 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
   }
 
   try {
-    await sendDownloadedFile(session, download.path, download.filename)
+    await sendDownloadStatus(session, `下载完成：${download.filename}${download.size ? `（${formatFileSize(download.size)}）` : ''}\n正在上传群文件，请稍候。`)
+    const sent = await sendDownloadedFileWithFallbacks(session, download.path, download.filename, config, download.sha256)
+    download.sendPaths = sent.extraPaths
+    download.sentFilename = sent.filename
+    download.sendRetried = sent.retried
   } catch (error) {
     const refunded = await refundDownloadPayment(ctx, config, session, payment)
     await cleanupFile(download.path)
+    await cleanupFile(download.sendPath)
+    await cleanupFiles(download.sendPaths)
     return [
-      '文件发送失败：群文件已满，请清理群文件。',
-      (payment.cost || payment.couponUsed) && !refunded ? '退款失败，请联系管理员核对洋葱币余额。' : '',
+      formatFileSendFailureMessage(error),
+      formatRefundLine(payment, refunded),
     ].filter(Boolean).join('\n')
   }
 
-  await cleanupFile(download.path)
+  scheduleCleanupFile(download.path, config.sentFileKeepMs)
+  scheduleCleanupFile(download.sendPath, config.sentFileKeepMs)
+  scheduleCleanupFiles(download.sendPaths, config.sentFileKeepMs)
   return [
     formatDownloadPaymentLine(payment),
-    `已发送：${download.filename}`,
+    formatSubmittedFilenameLine(download.filename, config, download.sentFilename, download.sendRetried),
+    '文件较大时可能稍后才会显示在群里。',
   ].filter(Boolean).join('\n')
 }
 
-async function handleFileTest(config, session) {
+async function handleFileTest(config, session, sizeArg) {
   if (!config.allowGroupFileSend) {
     return '文件发送当前未开启。请先在插件配置中启用 allowGroupFileSend。'
   }
@@ -524,17 +534,29 @@ async function handleFileTest(config, session) {
   let filePath = ''
   try {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'onion-koishi-filetest-'))
-    filePath = path.join(dir, 'onion-filetest.txt')
-    await fs.writeFile(filePath, [
-      'OnionProtocol 文件发送测试',
-      `time=${new Date().toISOString()}`,
-    ].join('\n'), 'utf8')
-    await sendDownloadedFile(session, filePath, 'onion-filetest.txt')
-    return '测试文件已发送。'
+    const spec = parseFileTestSpec(sizeArg)
+    const sizeMb = spec.sizeMb
+    const basename = spec.spacedName ? 'onion filetest' : 'onion-filetest'
+    const filename = sizeMb ? `${basename}-${sizeMb}mb.${spec.extension}` : `${basename}.${spec.extension}`
+    filePath = path.join(dir, filename)
+    if (spec.realZip) {
+      await fs.writeFile(filePath, createStoredZipBuffer('payload.bin', sizeMb ? sizeMb * 1024 * 1024 : 1024))
+    } else if (sizeMb) {
+      await fs.writeFile(filePath, Buffer.alloc(sizeMb * 1024 * 1024, 0x41))
+    } else {
+      await fs.writeFile(filePath, [
+        'OnionProtocol 文件发送测试',
+        `time=${new Date().toISOString()}`,
+      ].join('\n'), 'utf8')
+    }
+    await sendDownloadedFile(session, filePath, filename)
+    scheduleCleanupFile(filePath, config.sentFileKeepMs)
+    return sizeMb
+      ? `测试文件已提交发送：${filename}（${sizeMb} MB）`
+      : '测试文件已提交发送。'
   } catch (error) {
-    return `测试文件发送失败：${error && error.message || String(error)}`
-  } finally {
     await cleanupFile(filePath)
+    return `测试${formatFileSendFailureMessage(error)}`
   }
 }
 
@@ -660,7 +682,7 @@ async function downloadCloudEntry(config, item) {
     const filename = safeDownloadFilename(entry.name || item.query, item.query)
     const target = path.join(dir, filename)
     await fs.writeFile(target, buffer)
-    return { ok: true, path: target, filename, sha256: actualSha256 }
+    return { ok: true, path: target, filename, sha256: actualSha256, size: buffer.length }
   } catch (error) {
     return { ok: false, message: formatCloudErrorMessage(error, 'OnionProtocol 云端下载失败') }
   }
@@ -751,8 +773,239 @@ async function sendDownloadedFile(session, filePath, filename) {
   if (!session || typeof session.send !== 'function') {
     throw new Error('当前会话不支持发送消息。')
   }
+  const stat = await fs.stat(filePath)
+  if (!stat.isFile() || stat.size <= 0) {
+    throw new Error('待发送文件不存在或为空。')
+  }
   const url = pathToFileUrl(filePath)
-  await session.send(h.file(url, { filename }))
+  const result = await session.send(h.file(url, { filename }))
+  return result
+}
+
+async function sendDownloadedFileWithFallbacks(session, filePath, originalFilename, config, sha256) {
+  const firstFilename = resolveSendFilename(originalFilename, config)
+  const fallbackFilename = resolveFallbackSendFilename(originalFilename, sha256)
+  const filenames = [firstFilename]
+  if (fallbackFilename && fallbackFilename !== firstFilename) filenames.push(fallbackFilename)
+  const extraPaths = []
+  let lastError = null
+
+  for (let index = 0; index < filenames.length; index += 1) {
+    const filename = filenames[index]
+    const prepared = await prepareFileForSend(filePath, originalFilename, filename)
+    if (prepared.path !== filePath && !extraPaths.includes(prepared.path)) extraPaths.push(prepared.path)
+    try {
+      const result = await sendDownloadedFile(session, prepared.path, filename)
+      if (index < filenames.length - 1 && isEmptySendResult(result)) {
+        await sendDownloadStatus(session, '上传未返回消息编号，正在换用兼容文件名重试。')
+        continue
+      }
+      return { filename, extraPaths, retried: index > 0 }
+    } catch (error) {
+      lastError = error
+      if (!isRetryableFileSendError(error) || index >= filenames.length - 1) throw error
+      await sendDownloadStatus(session, '上传失败，正在换用兼容文件名重试。')
+    }
+  }
+
+  throw lastError || new Error('文件发送失败。')
+}
+
+function isEmptySendResult(result) {
+  if (result == null) return true
+  if (Array.isArray(result)) return result.length <= 0
+  return false
+}
+
+async function sendDownloadStatus(session, message) {
+  if (!session || typeof session.send !== 'function' || !message) return
+  try {
+    await session.send(message)
+  } catch (_) {}
+}
+
+function getDownloadItemName(item) {
+  const entry = item && item.result || {}
+  return safeDownloadFilename(entry.name || item && item.query || 'cloud-mod', item && item.query || 'cloud-mod')
+}
+
+function formatFileSize(size) {
+  const value = Number(size || 0)
+  if (!Number.isFinite(value) || value <= 0) return '0 B'
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1).replace(/\.0$/, '')} KB`
+  return `${(value / 1024 / 1024).toFixed(2).replace(/\.00$/, '')} MB`
+}
+
+function parseFileTestSpec(value) {
+  const text = String(value || '').trim()
+  if (!text) return { sizeMb: 0, extension: 'txt', spacedName: false, realZip: false }
+  const tokens = text.split(/\s+/).filter(Boolean)
+  let sizeMb = 0
+  let extension = ''
+  let spacedName = false
+  let realZip = false
+  for (const token of tokens) {
+    const sizeMatch = token.match(/^(\d{1,2})(?:m|mb)?$/i)
+    if (sizeMatch) {
+      const size = Number(sizeMatch[1])
+      if (Number.isSafeInteger(size) && size > 0) sizeMb = Math.min(size, 20)
+      continue
+    }
+    if (/^(space|spaces|空格)$/i.test(token)) {
+      spacedName = true
+      continue
+    }
+    if (/^(realzip|zipcontent|zipfile|真实zip)$/i.test(token)) {
+      realZip = true
+      if (!extension) extension = 'zip'
+      continue
+    }
+    const ext = normalizeFileTestExtension(token)
+    if (ext) extension = ext
+  }
+  if (!extension) extension = sizeMb ? 'bin' : 'txt'
+  return { sizeMb, extension, spacedName, realZip }
+}
+
+function normalizeFileTestExtension(value) {
+  const text = String(value || '').trim().replace(/^\./, '').toLowerCase()
+  if (!text) return ''
+  if (/^(txt|bin|zip|zipmod|dat)$/i.test(text)) return text
+  return ''
+}
+
+function resolveSendFilename(filename, config) {
+  const original = safeDisplayFilename(filename || 'cloud-mod.zipmod')
+  const mode = String(config && config.sendFilenameMode || 'zip-for-zipmod')
+  if (/\.zipmod$/i.test(original)) {
+    if (mode === 'zip-for-zipmod') return original.replace(/\.zipmod$/i, '.zip')
+    if (mode === 'bin-for-zipmod') return original.replace(/\.zipmod$/i, '.bin')
+  }
+  return original
+}
+
+function resolveFallbackSendFilename(filename, sha256) {
+  const hash = normalizeSha256(sha256).slice(0, 12) || createHash('sha256').update(String(filename || Date.now())).digest('hex').slice(0, 12)
+  return `onion_mod_${hash}.bin`
+}
+
+function isRetryableFileSendError(error) {
+  const message = error && error.message || String(error || '')
+  return /Internal Server Error|uploadPrepareGuild|chunkedUpload|sendFile/i.test(message)
+}
+
+function formatSubmittedFilenameLine(filename, config, actualFilename, retried) {
+  const sendFilename = actualFilename || resolveSendFilename(filename, config)
+  const lines = []
+  lines.push(`已提交发送：${filename}`)
+  if (sendFilename !== filename) {
+    lines.push(`发送文件名：${sendFilename}`)
+  }
+  if (retried) lines.push('已自动换用兼容文件名重试。')
+  return lines.join('\n')
+}
+
+async function prepareFileForSend(filePath, originalFilename, sendFilename) {
+  if (!sendFilename || sendFilename === originalFilename) return { path: filePath }
+  const target = path.join(path.dirname(filePath), safeDisplayFilename(sendFilename))
+  if (path.resolve(target) === path.resolve(filePath)) return { path: filePath }
+  try {
+    await fs.link(filePath, target)
+  } catch (_) {
+    await fs.copyFile(filePath, target)
+  }
+  return { path: target }
+}
+
+function safeDisplayFilename(filename) {
+  const text = String(filename || '').trim()
+  return path.basename(text)
+    .replace(/[\\/:*?"<>|\r\n]+/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '') || 'cloud-mod.zipmod'
+}
+
+function createStoredZipBuffer(innerName, payloadSize) {
+  const nameBuffer = Buffer.from(String(innerName || 'payload.bin'))
+  const payload = Buffer.alloc(Math.max(0, Number(payloadSize) || 0), 0x41)
+  const crc = crc32(payload)
+  const localHeader = Buffer.alloc(30)
+  localHeader.writeUInt32LE(0x04034b50, 0)
+  localHeader.writeUInt16LE(20, 4)
+  localHeader.writeUInt16LE(0, 6)
+  localHeader.writeUInt16LE(0, 8)
+  localHeader.writeUInt16LE(0, 10)
+  localHeader.writeUInt16LE(0, 12)
+  localHeader.writeUInt32LE(crc, 14)
+  localHeader.writeUInt32LE(payload.length, 18)
+  localHeader.writeUInt32LE(payload.length, 22)
+  localHeader.writeUInt16LE(nameBuffer.length, 26)
+  localHeader.writeUInt16LE(0, 28)
+
+  const centralHeader = Buffer.alloc(46)
+  centralHeader.writeUInt32LE(0x02014b50, 0)
+  centralHeader.writeUInt16LE(20, 4)
+  centralHeader.writeUInt16LE(20, 6)
+  centralHeader.writeUInt16LE(0, 8)
+  centralHeader.writeUInt16LE(0, 10)
+  centralHeader.writeUInt16LE(0, 12)
+  centralHeader.writeUInt16LE(0, 14)
+  centralHeader.writeUInt32LE(crc, 16)
+  centralHeader.writeUInt32LE(payload.length, 20)
+  centralHeader.writeUInt32LE(payload.length, 24)
+  centralHeader.writeUInt16LE(nameBuffer.length, 28)
+  centralHeader.writeUInt16LE(0, 30)
+  centralHeader.writeUInt16LE(0, 32)
+  centralHeader.writeUInt16LE(0, 34)
+  centralHeader.writeUInt16LE(0, 36)
+  centralHeader.writeUInt32LE(0, 38)
+  centralHeader.writeUInt32LE(0, 42)
+
+  const centralSize = centralHeader.length + nameBuffer.length
+  const centralOffset = localHeader.length + nameBuffer.length + payload.length
+  const endHeader = Buffer.alloc(22)
+  endHeader.writeUInt32LE(0x06054b50, 0)
+  endHeader.writeUInt16LE(0, 4)
+  endHeader.writeUInt16LE(0, 6)
+  endHeader.writeUInt16LE(1, 8)
+  endHeader.writeUInt16LE(1, 10)
+  endHeader.writeUInt32LE(centralSize, 12)
+  endHeader.writeUInt32LE(centralOffset, 16)
+  endHeader.writeUInt16LE(0, 20)
+
+  return Buffer.concat([localHeader, nameBuffer, payload, centralHeader, nameBuffer, endHeader])
+}
+
+function crc32(buffer) {
+  let crc = 0xffffffff
+  for (const byte of buffer) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function formatFileSendFailureMessage(error) {
+  const message = error && error.message || String(error || '未知错误')
+  if (/storage full|file storage full|group file storage full|群文件.*满|文件.*满/i.test(message)) {
+    return '文件发送失败：群文件已满，请清理群文件。'
+  }
+  if (/Internal Server Error/i.test(message)) {
+    return '文件发送失败：QQ 官方适配器上传文件失败（Internal Server Error）。可能是 QQ 官方文件接口临时异常、文件大小限制、文件审核或群文件权限限制。'
+  }
+  return `文件发送失败：${message}`
+}
+
+function formatRefundLine(payment, refunded) {
+  if (!payment || !payment.ok || (!payment.cost && !payment.couponUsed)) return ''
+  if (refunded) {
+    return payment.couponUsed ? '下载免消费券已恢复。' : '已退回本次下载消费。'
+  }
+  return '退款失败，请联系管理员核对洋葱币余额。'
 }
 
 function pathToFileUrl(filePath) {
@@ -765,6 +1018,27 @@ async function cleanupFile(filePath) {
   try {
     await fs.rm(path.dirname(filePath), { recursive: true, force: true })
   } catch (_) {}
+}
+
+async function cleanupFiles(filePaths) {
+  for (const filePath of filePaths || []) {
+    await cleanupFile(filePath)
+  }
+}
+
+function scheduleCleanupFile(filePath, keepMs) {
+  if (!filePath) return
+  const delay = Math.max(1000, Number(keepMs) || 10 * 60 * 1000)
+  const timer = setTimeout(() => {
+    cleanupFile(filePath).catch(() => {})
+  }, delay)
+  if (typeof timer.unref === 'function') timer.unref()
+}
+
+function scheduleCleanupFiles(filePaths, keepMs) {
+  for (const filePath of filePaths || []) {
+    scheduleCleanupFile(filePath, keepMs)
+  }
 }
 
 function normalizeSha256(value) {

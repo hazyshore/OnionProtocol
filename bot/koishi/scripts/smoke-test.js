@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
+const fs = require('node:fs')
 const Module = require('node:module')
 
 const originalLoad = Module._load
@@ -165,6 +166,8 @@ function baseConfig(overrides = {}) {
     pendingDownloadTtlMs: 10 * 60 * 1000,
     sendFileMode: 'koishi-file',
     allowGroupFileSend: false,
+    sendFilenameMode: 'zip-for-zipmod',
+    sentFileKeepMs: 1000,
     mguawuEnabled: false,
     mguawuApiBaseUrl: 'https://mguawu.org',
     mguawuApiSecret: '',
@@ -324,7 +327,7 @@ async function main() {
     assert(ctx.commands.has('op.mguawu.sign'), 'op.mguawu.sign command should be registered')
     assert(ctx.commands.has('op.mguawu.status'), 'op.mguawu.status command should be registered')
     assert(ctx.commands.has('op.mguawu.unbind'), 'op.mguawu.unbind command should be registered')
-    assert(ctx.commands.has('op.filetest'), 'op.filetest command should be registered')
+    assert(ctx.commands.has('op.filetest [size:text]'), 'op.filetest command should be registered')
     assert(ctx.commands.has('op.send <id:text>'), 'op.send command should be registered')
 
     const argv = { session: createSession() }
@@ -346,7 +349,7 @@ async function main() {
     assert.match(await op(argv, 'send 1'), /权限不足/)
     assert.match(await op(argv, 'coin'), /洋葱币系统未启用/)
 
-    const filetest = ctx.commands.get('op.filetest').actionHandler
+    const filetest = ctx.commands.get('op.filetest [size:text]').actionHandler
     assert.match(await filetest({ session: argv.session }), /文件发送当前未开启/)
 
     const economyUnavailable = await op(argv, 'bank')
@@ -423,6 +426,18 @@ async function main() {
     assert.equal(await aliasOp({
       session: createSession({ content: '取钱 100' }),
     }, 'bank op.bank.out'), '取款成功：100')
+    assert.equal(await aliasOp({
+      session: createSession({ content: 'op bank out --123' }),
+    }, 'bank out --123'), '金额必须是正整数。')
+    assert.equal(await aliasOp({
+      session: createSession({ content: 'op bank out -666abc' }),
+    }, 'bank out -666abc'), '金额必须是正整数。')
+    assert.equal(await aliasOp({
+      session: createSession({ content: 'op bank in 10.5' }),
+    }, 'bank in 10.5'), '金额必须是正整数。')
+    assert.equal(await aliasOp({
+      session: createSession({ content: 'op bank out 0.00' }),
+    }, 'bank out 0.00'), '金额必须是正整数。')
 
     const bankRecord = economyTables.onion_bank.find((row) => row.uid === 10001)
     bankRecord.balance = 10000
@@ -885,7 +900,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.10/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.17/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)
@@ -1202,10 +1217,16 @@ async function main() {
       throw new Error(`unexpected fetch: ${url}`)
     }
     const sentFiles = []
+    let sentDownloadFilePath = ''
     const sendSession = createSession({
       content: '下载1',
       send: async (fragment) => {
-        sentFiles.push(String(fragment))
+        const text = String(fragment)
+        sentFiles.push(text)
+        const match = text.match(/file:\/\/\/([^"'\s>]+)/)
+        if (match && !sentDownloadFilePath) {
+          sentDownloadFilePath = decodeURIComponent(match[1]).replace(/\//g, process.platform === 'win32' ? '\\' : '/')
+        }
         return ['message-id']
       },
     })
@@ -1217,15 +1238,123 @@ async function main() {
       quote: { content: sendOcrReply },
     }, async () => 'NEXT')
     assert.match(sendDownloadReply, /已消费 5 洋葱币。/)
-    assert.match(sendDownloadReply, /已发送：42_hair\.zipmod/)
+    assert.match(sendDownloadReply, /已提交发送：42_hair\.zipmod/)
+    assert.match(sendDownloadReply, /发送文件名：42_hair\.zip/)
     assert.equal(sendCost, 5)
-    assert.equal(sentFiles.length, 1)
-    assert.match(sentFiles[0], /file/)
+    assert.equal(sentFiles.length, 3)
+    assert.match(sentFiles[0], /开始下载：42_hair\.zipmod/)
+    assert.match(sentFiles[1], /正在上传群文件/)
+    assert.match(sentFiles[2], /42_hair\.zip/)
+    assert.ok(sentDownloadFilePath, 'download file path should be captured from file element')
+    assert.equal(fs.existsSync(sentDownloadFilePath), true, 'download file should be kept briefly after send returns')
 
-    const filetestReply = await sendCtx.commands.get('op.filetest').actionHandler({ session: sendSession })
-    assert.equal(filetestReply, '测试文件已发送。')
-    assert.equal(sentFiles.length, 2)
-    assert.match(sentFiles[1], /file/)
+    const filetestReply = await sendCtx.commands.get('op.filetest [size:text]').actionHandler({ session: sendSession })
+    assert.equal(filetestReply, '测试文件已提交发送。')
+    assert.equal(sentFiles.length, 4)
+    assert.match(sentFiles[3], /file/)
+    const largeFiletestReply = await sendCtx.commands.get('op.filetest [size:text]').actionHandler({ session: sendSession }, '6')
+    assert.equal(largeFiletestReply, '测试文件已提交发送：onion-filetest-6mb.bin（6 MB）')
+    assert.equal(sentFiles.length, 5)
+    assert.match(sentFiles[4], /onion-filetest-6mb\.bin/)
+    const zipmodFiletestReply = await sendCtx.commands.get('op.filetest [size:text]').actionHandler({ session: sendSession }, 'zipmod 6')
+    assert.equal(zipmodFiletestReply, '测试文件已提交发送：onion-filetest-6mb.zipmod（6 MB）')
+    assert.equal(sentFiles.length, 6)
+    assert.match(sentFiles[5], /onion-filetest-6mb\.zipmod/)
+
+    let retryCost = 0
+    const retryCtx = createMockContext({
+      monetary: {
+        cost: async (uid, amount, currency) => {
+          assert.equal(uid, 10001)
+          assert.equal(amount, 5)
+          assert.equal(currency, 'default')
+          retryCost += amount
+        },
+        gain: async () => {
+          throw new Error('retry send should not refund on success')
+        },
+      },
+    })
+    plugin.apply(retryCtx, baseConfig({
+      cloudBaseUrl: 'https://example.invalid/api',
+      memberKey: 'member-test-key',
+      allowGroupFileSend: true,
+      enableMonetary: true,
+      downloadCost: 5,
+    }))
+    const retrySentFiles = []
+    let retryFileAttempts = 0
+    const retrySession = createSession({
+      content: '下载1',
+      send: async (fragment) => {
+        const text = String(fragment)
+        retrySentFiles.push(text)
+        if (/file:\/\//.test(text)) {
+          retryFileAttempts += 1
+          if (retryFileAttempts === 1) throw new Error('Internal Server Error')
+        }
+        return ['message-id']
+      },
+    })
+    const retryOp = retryCtx.commands.get('op [input:text]').actionHandler
+    const retryOcrReply = await retryOp({ session: retrySession }, 'ocr Missing zipmod: 42_hair')
+    const retryDownloadReply = await retryCtx.middlewares[0]({
+      ...retrySession,
+      quote: { content: retryOcrReply },
+    }, async () => 'NEXT')
+    assert.match(retryDownloadReply, /已消费 5 洋葱币。/)
+    assert.match(retryDownloadReply, /发送文件名：onion_mod_[a-f0-9]{12}\.bin/)
+    assert.match(retryDownloadReply, /已自动换用兼容文件名重试/)
+    assert.equal(retryCost, 5)
+    assert.equal(retryFileAttempts, 2)
+    assert.equal(retrySentFiles.some((text) => /上传失败，正在换用兼容文件名重试/.test(text)), true)
+
+    let emptyResultCost = 0
+    const emptyResultCtx = createMockContext({
+      monetary: {
+        cost: async (uid, amount, currency) => {
+          assert.equal(uid, 10001)
+          assert.equal(amount, 5)
+          assert.equal(currency, 'default')
+          emptyResultCost += amount
+        },
+        gain: async () => {
+          throw new Error('empty-result retry should not refund on success')
+        },
+      },
+    })
+    plugin.apply(emptyResultCtx, baseConfig({
+      cloudBaseUrl: 'https://example.invalid/api',
+      memberKey: 'member-test-key',
+      allowGroupFileSend: true,
+      enableMonetary: true,
+      downloadCost: 5,
+    }))
+    const emptyResultSentFiles = []
+    let emptyResultFileAttempts = 0
+    const emptyResultSession = createSession({
+      content: '下载1',
+      send: async (fragment) => {
+        const text = String(fragment)
+        emptyResultSentFiles.push(text)
+        if (/file:\/\//.test(text)) {
+          emptyResultFileAttempts += 1
+          if (emptyResultFileAttempts === 1) return []
+        }
+        return ['message-id']
+      },
+    })
+    const emptyResultOp = emptyResultCtx.commands.get('op [input:text]').actionHandler
+    const emptyResultOcrReply = await emptyResultOp({ session: emptyResultSession }, 'ocr Missing zipmod: 42_hair')
+    const emptyResultDownloadReply = await emptyResultCtx.middlewares[0]({
+      ...emptyResultSession,
+      quote: { content: emptyResultOcrReply },
+    }, async () => 'NEXT')
+    assert.match(emptyResultDownloadReply, /发送文件名：onion_mod_[a-f0-9]{12}\.bin/)
+    assert.match(emptyResultDownloadReply, /已自动换用兼容文件名重试/)
+    assert.equal(emptyResultCost, 5)
+    assert.equal(emptyResultFileAttempts, 2)
+    assert.equal(emptyResultSentFiles.some((text) => /上传未返回消息编号，正在换用兼容文件名重试/.test(text)), true)
 
     let failCost = 0
     let failGain = 0
@@ -1264,7 +1393,7 @@ async function main() {
       ...failSession,
       quote: { content: failOcrReply },
     }, async () => 'NEXT')
-    assert.equal(failDownloadReply, '文件发送失败：群文件已满，请清理群文件。')
+    assert.equal(failDownloadReply, '文件发送失败：群文件已满，请清理群文件。\n已退回本次下载消费。')
     assert.doesNotMatch(failDownloadReply, /下载链接/)
     assert.doesNotMatch(failDownloadReply, /https?:\/\//)
     assert.equal(failCost, 5)
@@ -1294,7 +1423,11 @@ async function main() {
       quote: { content: couponOcrReply },
     }, async () => 'NEXT')
     assert.match(couponDownloadReply, /已使用下载免消费券。/)
-    assert.match(couponDownloadReply, /已发送：42_hair\.zipmod/)
+    assert.match(couponDownloadReply, /已提交发送：42_hair\.zipmod/)
+    assert.equal(couponSentFiles.length, 3)
+    assert.match(couponSentFiles[0], /开始下载：42_hair\.zipmod/)
+    assert.match(couponSentFiles[1], /正在上传群文件/)
+    assert.match(couponSentFiles[2], /file/)
     assert.equal(couponTables.monetary.find((row) => row.uid === 10001).value, 1000)
     assert.equal(couponTables.onion_inventory.find((row) => row.uid === 10001 && row.itemId === 'download_coupon').count, 0)
 
@@ -1319,8 +1452,19 @@ async function main() {
       ...couponFailSession,
       quote: { content: couponFailOcrReply },
     }, async () => 'NEXT')
-    assert.equal(couponFailDownloadReply, '文件发送失败：群文件已满，请清理群文件。')
+    assert.equal(couponFailDownloadReply, '文件发送失败：群文件已满，请清理群文件。\n下载免消费券已恢复。')
     assert.equal(couponFailTables.onion_inventory.find((row) => row.uid === 10001 && row.itemId === 'download_coupon').count, 1)
+
+    const internalErrorCtx = createMockContext()
+    plugin.apply(internalErrorCtx, baseConfig({ allowGroupFileSend: true }))
+    const internalErrorReply = await internalErrorCtx.commands.get('op.filetest [size:text]').actionHandler({
+      session: createSession({
+        send: async () => {
+          throw new Error('Internal Server Error')
+        },
+      }),
+    }, '6')
+    assert.match(internalErrorReply, /测试文件发送失败：QQ 官方适配器上传文件失败/)
 
     const multiBuffer = Buffer.from('fake multi candidate zipmod')
     const multiSha256 = crypto.createHash('sha256').update(multiBuffer).digest('hex')
@@ -1399,8 +1543,11 @@ async function main() {
       ...multiSession,
       quote: { content: multiOcrReply },
     }, async () => 'NEXT')
-    assert.match(multiDownloadReply, /已发送：Chosen\.zipmod/)
-    assert.equal(multiSentFiles.length, 1)
+    assert.match(multiDownloadReply, /已提交发送：Chosen\.zipmod/)
+    assert.equal(multiSentFiles.length, 3)
+    assert.match(multiSentFiles[0], /开始下载：Chosen\.zipmod/)
+    assert.match(multiSentFiles[1], /正在上传群文件/)
+    assert.match(multiSentFiles[2], /file/)
     assert.equal(multiFetchCalls.some((call) => call.url === 'https://example.invalid/api/resolve/candidate'), true)
   } finally {
     global.fetch = originalFetch

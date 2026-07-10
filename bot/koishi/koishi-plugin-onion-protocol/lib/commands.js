@@ -32,7 +32,7 @@ function formatHelpText() {
     'op mguawu bind <绑定码>  绑定麻瓜屋账号',
     'op mguawu sign  执行麻瓜屋网站签到',
     'op diag <GUID>  诊断云端查询链路',
-    'op filetest  发送测试文件，验证适配器能力',
+    'op filetest [扩展名] [MB]  发送测试文件，可加 space/realzip',
     'op send <序号>  发送已确认的补齐结果',
   ].join('\n')
 }
@@ -65,7 +65,7 @@ async function routeOpCommand(ctx, config, argv, input, state, handlers) {
     if ((argv.session && argv.session.user && argv.session.user.authority || 0) < config.adminAuthority) {
       return '权限不足。'
     }
-    return handlers.handleFileTest(config, argv.session)
+    return handlers.handleFileTest(config, argv.session, arg)
   }
   if (name === 'send') {
     if ((argv.session && argv.session.user && argv.session.user.authority || 0) < config.adminAuthority) {

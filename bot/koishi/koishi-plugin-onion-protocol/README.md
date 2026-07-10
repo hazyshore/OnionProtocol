@@ -20,7 +20,7 @@ OnionProtocol commands for Koishi.
 - `op rank [type]`
 - `op name <name>`
 - `op send <id>`
-- `op filetest`
+- `op filetest [ext] [MB]`
 - `op.ping`
 - `op.help`
 - `op.guid <guid>`
@@ -37,7 +37,7 @@ OnionProtocol commands for Koishi.
 - `op.rank`
 - `op.name`
 - `op.send <id>`
-- `op.filetest`
+- `op.filetest [ext] [MB]`
 
 `op guid`, `op shader`, and `op ocr` query the OnionProtocol cloud `/resolve`
 API when `cloudBaseUrl` and `memberKey` are configured.
@@ -63,10 +63,21 @@ The same user can reply to that OCR result message with:
 ```
 
 Any user in the same channel can reply within the pending download window.
+During file delivery the bot sends progress messages for download start and
+group-file upload start. The final reply says `已提交发送` because QQ may still
+need a short time to display larger files after Koishi returns.
+If the QQ adapter returns `Internal Server Error`, the plugin reports it as a QQ
+upload failure instead of treating every failure as a full group-file storage
+error.
 
-`op filetest` sends a small generated text file through Koishi `h.file()`. Use
-it to verify whether the current adapter can send files before enabling group
-file delivery.
+`op filetest` sends a small generated text file through Koishi `h.file()`.
+`op filetest 6` sends a 6 MB generated `.bin` file. `op filetest zipmod 6`
+sends a 6 MB generated `.zipmod` file with the filename preserved, which is
+useful for checking whether QQ rejects a specific extension. Use it to verify
+whether the current adapter can send files of the size and type you expect before
+enabling group file delivery.
+`op filetest zip realzip 6` sends a real stored-zip payload, and
+`op filetest zip space 6` tests a filename containing spaces.
 
 ## Config Highlights
 
@@ -78,6 +89,17 @@ file delivery.
 - `allowGroupFileSend`: enables group file sending after adapter testing.
 - `sendFileMode`: `koishi-file` sends a file message. `url-only` is kept only
   for old config compatibility and will not output download URLs.
+- `sentFileKeepMs`: how long a successfully sent downloaded file is kept in the
+  temporary directory before cleanup. The default is 10 minutes. This avoids
+  deleting large files before the QQ adapter has finished reading them.
+- `sendFilenameMode`: how downloaded Mod filenames are presented to QQ. The
+  default `zip-for-zipmod` sends `.zipmod` files as `.zip` to avoid QQ official
+  adapter upload failures caused by extension handling. Upload names are also
+  sanitized to avoid spaces and special characters. If QQ returns `Internal
+  Server Error`, the plugin automatically retries once with an ASCII `.bin`
+  compatibility filename. If Koishi does not return a message ID for the first
+  upload, the plugin also retries with the compatibility filename. These changes
+  do not modify the downloaded file content.
 - `enableMonetary`: charges query/download costs through `monetary`.
 - `queryCost`: cost for `op guid`, `op shader`, and successful OCR queries.
 - `downloadCost`: cost for each downloaded Mod file.
@@ -108,6 +130,10 @@ file delivery.
 
 The economy system uses `koishi-plugin-monetary` as the wallet. Bank balances
 are stored in this plugin's own database table.
+
+All user-entered money amounts must be standalone positive integers. Inputs such
+as `--123`, `-666abc`, `10.5`, `0`, and `0.00` are rejected instead of being
+silently truncated.
 
 If `economyAllowedChannelIds` is configured, most economy mini-game commands
 only work in those groups. `op sign` and `op rank` remain available in every
