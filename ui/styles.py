@@ -530,6 +530,29 @@ def _base_dark_stylesheet():
             QDialog QPushButton:pressed {
                 background-color: #343746;
             }
+            QDialog QPushButton[koiOutlinedButton="true"] {
+                background-color: #3a3e52;
+                color: #eef3ff;
+                border: 1px solid #444a61;
+                border-radius: 7px;
+                padding: 5px 12px;
+                font-size: 11px;
+                font-weight: 800;
+            }
+            QDialog QPushButton[koiOutlinedButton="true"]:hover {
+                background-color: #454a62;
+                color: #ffffff;
+                border-color: #5a627d;
+            }
+            QDialog QPushButton[koiOutlinedButton="true"]:pressed {
+                background-color: #303448;
+                border-color: #bd93f9;
+            }
+            QDialog QPushButton[koiOutlinedButton="true"]:disabled {
+                background-color: #272a38;
+                border-color: #303448;
+                color: #747c95;
+            }
             QDialog QPushButton#TitleBarCloseButton {
                 background-color: transparent;
                 border: none;
@@ -2016,6 +2039,27 @@ def _base_dark_stylesheet():
             QTableWidget::item:selected {
                 background-color: #343746;
                 color: #ffffff;
+            }
+            QFrame#UnusedModArchiveTableFrame {
+                background-color: #1f2029;
+                border: 1px solid #343746;
+                border-radius: 10px;
+            }
+            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable {
+                background-color: #1f2029;
+                border: none;
+                border-radius: 0px;
+            }
+            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable::viewport {
+                background-color: #1f2029;
+                border: none;
+                border-radius: 0px;
+            }
+            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:first {
+                border-top-left-radius: 9px;
+            }
+            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:last {
+                border-top-right-radius: 9px;
             }
             QHeaderView::section {
                 background-color: #282a36;
@@ -4204,6 +4248,47 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
         {_cyberpunk_combo_stylesheet(theme)}
         {_cyberpunk_about_page_stylesheet(theme)}
         {_cyberpunk_checkbox_stylesheet(theme)}
+        QDialog QPushButton[koiOutlinedButton="true"] {{
+            background-color: {theme_color(theme, "button_bg")};
+            color: {theme_color(theme, "button_text")};
+            border: 1px solid {theme_color(theme, "button_border")};
+            border-radius: {theme_shape(theme, "radius_sm")}px;
+            padding: 5px 12px;
+            font-size: {theme_font(theme, "size_small")}px;
+            font-weight: {theme_font(theme, "weight_bold")};
+        }}
+        QDialog QPushButton[koiOutlinedButton="true"]:hover {{
+            background-color: {theme_color(theme, "button_bg_hover")};
+            color: {theme_color(theme, "button_hover_text")};
+            border-color: {theme_color(theme, "button_border_hover")};
+        }}
+        QDialog QPushButton[koiOutlinedButton="true"]:pressed {{
+            background-color: {theme_color(theme, "button_bg_pressed")};
+            color: {theme_color(theme, "button_pressed_text")};
+            border-color: {theme_color(theme, "field_border_focus")};
+        }}
+        QDialog QPushButton[koiOutlinedButton="true"]:disabled {{
+            background-color: {theme_color(theme, "button_disabled_bg")};
+            color: {theme_color(theme, "button_disabled_text")};
+            border-color: {theme_color(theme, "panel_border")};
+        }}
+        QFrame#UnusedModArchiveTableFrame {{
+            background-color: {theme_color(theme, "table_bg")};
+            border: 1px solid {theme_color(theme, "table_border")};
+            border-radius: 10px;
+        }}
+        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable,
+        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable::viewport {{
+            background-color: {theme_color(theme, "table_bg")};
+            border: none;
+            border-radius: 0px;
+        }}
+        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:first {{
+            border-top-left-radius: 9px;
+        }}
+        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:last {{
+            border-top-right-radius: 9px;
+        }}
         """
 
 

@@ -25,9 +25,21 @@ from .zipmod_cache import (
     load_global_zipmod_status,
     load_global_zipmod_preview_rows,
     add_zipmods_to_global_index,
-    move_unused_zipmods_to_repository,
     organize_zipmods_by_author_from_global_index,
     scan_zipmods_result_cached,
+)
+from .unused_mod_archive import (
+    CardDependencyCacheRecord,
+    ZipmodContentProfile,
+    UnusedModCandidate,
+    UnusedModAnalysisSourceResult,
+    UnusedModAnalysisResult,
+    UnusedModArchiveItem,
+    UnusedModArchiveBatch,
+    analyze_unused_zipmods,
+    archive_selected_zipmods,
+    list_unused_archive_batches,
+    restore_unused_archive_batch,
 )
 from .zipmod_remote import (
     SideloaderDirectoryEntry,

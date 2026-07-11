@@ -127,6 +127,39 @@ def _collect_material_editor_shaders(root) -> List[str]:
     return sorted(names, key=str.lower)
 
 
+def _collect_content_profile(file_names: List[str], material_editor_shaders: Iterable[str]) -> tuple[List[str], List[str]]:
+    flags: set[str] = set()
+    evidence: list[str] = []
+
+    def add(flag: str, reason: str) -> None:
+        flags.add(flag)
+        if reason and reason not in evidence and len(evidence) < 16:
+            evidence.append(reason)
+
+    if any(str(item or "").strip() for item in material_editor_shaders):
+        add("shader", "manifest:MaterialEditor/Shader")
+
+    for raw_name in file_names:
+        name = str(raw_name or "").replace("\\", "/").strip("/")
+        lower = name.lower()
+        parts = {part for part in lower.split("/") if part}
+        if "abdata/list/characustom" in lower or "/list/characustom" in lower:
+            add("character_custom", name)
+        if (
+            lower.startswith(("abdata/studio/", "studio/", "abdata/map/", "map/"))
+            or "/studio/info/" in lower
+            or Path(lower).name.startswith("itemlist_")
+        ):
+            add("map_or_studio", name)
+        if any(token in parts for token in {"animation", "animations", "anim", "anims", "pose", "poses"}):
+            add("pose_or_animation", name)
+        if "uncensor" in lower or "uncensorselector" in lower:
+            add("uncensor_or_base", name)
+        if "shader" in parts or any(part.endswith("shaders") for part in parts):
+            add("shader", name)
+    return sorted(flags), evidence
+
+
 def parse_manifest_xml(raw: bytes) -> Dict[str, object]:
     try:
         root = ET.fromstring(raw)
@@ -189,6 +222,13 @@ def read_zipmod_manifest(path: Path) -> Optional[Dict[str, object]]:
             data["list_file_count"] = sum(1 for n in file_names if any(h in n.replace("\\", "/").lower() for h in LIST_HINTS))
             data["total_entries"] = len(file_names)
             data["total_uncompressed_size"] = sum(zf.getinfo(n).file_size for n in file_names)
+            content_flags, content_evidence = _collect_content_profile(
+                file_names,
+                data.get("material_editor_shaders") or [],
+            )
+            data["content_flags"] = content_flags
+            data["content_evidence"] = content_evidence
+            data["content_profile_version"] = 1
             return data
     except Exception:
         return None
@@ -248,6 +288,9 @@ def scan_zipmods_result(root: Path, with_hash: bool = False) -> ZipmodScanResult
             migration_guids=list(manifest.get("migration_guids") or []),
             migration_pairs=list(manifest.get("migration_pairs") or []),
             material_editor_shaders=list(manifest.get("material_editor_shaders") or []),
+            content_flags=list(manifest.get("content_flags") or []),
+            content_evidence=list(manifest.get("content_evidence") or []),
+            content_profile_version=int(manifest.get("content_profile_version") or 0),
             manifest_path=str(manifest.get("manifest_path") or ""),
             assetbundle_count=int(manifest.get("assetbundle_count") or 0),
             texture_file_count=int(manifest.get("texture_file_count") or 0),

@@ -1,0 +1,437 @@
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from core.koi_loader.models import ModRequirement, ZipmodInfo
+from core.koi_loader.unused_mod_archive import (
+    CARD_DEPENDENCY_PARSER_VERSION,
+    CardDependencyCacheRecord,
+    UnusedModAnalysisSourceResult,
+    UnusedModCandidate,
+    analyze_unused_zipmods,
+    _candidate_from_info,
+    _load_dependency_cache,
+    _write_dependency_cache,
+    archive_selected_zipmods,
+    restore_unused_archive_batch,
+)
+from core.koi_loader.zipmod_reader import read_zipmod_manifest
+from core.koi_loader.zipmod_cache import build_global_zipmod_index, load_global_zipmod_scan
+from ui.unused_mod_archive_dialog import UnusedModArchiveDialog, UnusedModTableModel
+from ui.floating_scrollbars import OVERLAY_SCROLLBAR_INSTALLED_PROPERTY
+from ui.styles import get_dark_stylesheet
+
+
+def _write_zipmod(path: Path, guid: str = "com.example.clothes", *, entries=()):
+    manifest = f"<manifest schema-ver='1'><guid>{guid}</guid><name>Example</name><author>Tester</author></manifest>"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.xml", manifest)
+        for name in entries:
+            archive.writestr(name, "105\n0\ntest.csv\nID,Name\n1,Test\n")
+
+
+def _info(path: Path, *, flags=None, evidence=None, relative_path=None) -> ZipmodInfo:
+    return ZipmodInfo(
+        guid="com.example.clothes",
+        name="Example",
+        version="1",
+        author="Tester",
+        description="",
+        game="kk",
+        schema_ver="1",
+        path=str(path),
+        relative_path=relative_path or path.name,
+        file_name=path.name,
+        file_size=path.stat().st_size if path.exists() else 0,
+        enabled=True,
+        source_root=str(path.parent),
+        content_flags=list(flags or []),
+        content_evidence=list(evidence or []),
+        content_profile_version=1,
+    )
+
+
+class UnusedModArchiveTests(unittest.TestCase):
+    def test_manifest_collects_character_and_protected_content_flags(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = Path(raw_tmp) / "mixed.zipmod"
+            _write_zipmod(
+                path,
+                entries=(
+                    "abdata/list/characustom/tops.csv",
+                    "abdata/studio/info/example/ItemList_01.csv",
+                    "abdata/animations/pose/example.unity3d",
+                ),
+            )
+            manifest = read_zipmod_manifest(path)
+            self.assertIsNotNone(manifest)
+            flags = set(manifest.get("content_flags") or [])
+            self.assertIn("character_custom", flags)
+            self.assertIn("map_or_studio", flags)
+            self.assertIn("pose_or_animation", flags)
+
+    def test_protected_content_wins_over_character_candidate(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = Path(raw_tmp) / "mixed.zipmod"
+            path.write_bytes(b"x")
+            source = UnusedModAnalysisSourceResult(
+                source_key="kk_mods", source_label="KK Mods", game="kk", mods_root=raw_tmp
+            )
+            item = _candidate_from_info(
+                _info(path, flags=["character_custom", "shader"]), source, set()
+            )
+            self.assertEqual(item.status, "受保护")
+            self.assertFalse(item.selectable)
+
+    def test_sideloader_main_folder_character_mod_remains_candidate(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            path = root / "Sideloader Modpack" / "author" / "clothes.zipmod"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"x")
+            source = UnusedModAnalysisSourceResult(
+                source_key="kk_mods", source_label="KK Mods", game="kk", mods_root=str(root)
+            )
+            item = _candidate_from_info(
+                _info(path, flags=["character_custom"], relative_path=str(path.relative_to(root))), source, set()
+            )
+            self.assertEqual(item.status, "未发现引用")
+            self.assertTrue(item.selectable)
+
+    def test_guid_or_migration_reference_protects_every_matching_file(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = Path(raw_tmp) / "version.zipmod"
+            path.write_bytes(b"x")
+            info = _info(path, flags=["character_custom"])
+            info.migration_guids = ["com.example.old"]
+            source = UnusedModAnalysisSourceResult(
+                source_key="kk_mods", source_label="KK Mods", game="kk", mods_root=raw_tmp
+            )
+            item = _candidate_from_info(info, source, {"com.example.old"})
+            self.assertEqual(item.status, "已发现引用")
+
+    def test_dependency_cache_reuses_only_exact_signature(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            card = root / "card.png"
+            card.write_bytes(b"card")
+            cache_path = root / "cache.sqlite3"
+            stat = card.stat()
+            record = CardDependencyCacheRecord(
+                path=str(card),
+                path_key=str(card.resolve()).lower(),
+                file_size=stat.st_size,
+                mtime_ns=stat.st_mtime_ns,
+                card_type="character",
+                parser_version=CARD_DEPENDENCY_PARSER_VERSION,
+                requirements=[ModRequirement("com.example.used", source="uar_modid")],
+            )
+            _write_dependency_cache([record], cache_path=cache_path)
+            cached, pending = _load_dependency_cache([(card, "character", "Cards")], cache_path=cache_path)
+            self.assertFalse(pending)
+            self.assertEqual(cached[record.path_key].requirements[0].guid, "com.example.used")
+
+            card.write_bytes(b"changed")
+            _cached, pending = _load_dependency_cache([(card, "character", "Cards")], cache_path=cache_path)
+            self.assertEqual(len(pending), 1)
+
+    def test_archive_and_restore_round_trip_with_batch_manifest(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            mods = root / "mods"
+            repository = root / "repository"
+            mods.mkdir()
+            repository.mkdir()
+            path = mods / "ForCharactersLoading" / "Tester" / "example.zipmod"
+            path.parent.mkdir(parents=True)
+            _write_zipmod(path)
+            stat = path.stat()
+            candidate = UnusedModCandidate(
+                source_key="kk_mods",
+                source_label="KK Mods",
+                game="kk",
+                mods_root=str(mods),
+                path=str(path),
+                relative_path=str(path.relative_to(mods)),
+                file_name=path.name,
+                file_size=stat.st_size,
+                mtime_ns=stat.st_mtime_ns,
+                guid="com.example.clothes",
+                migration_guids=[],
+                name="Example",
+                author="Tester",
+                content_flags=["character_custom"],
+                content_evidence=[],
+                status="未发现引用",
+                reason="test",
+            )
+            cache_path = root / "cache.sqlite3"
+            batch = archive_selected_zipmods([candidate], repository, cache_path=cache_path)
+            self.assertEqual(batch.archived_count, 1)
+            self.assertFalse(path.exists())
+            self.assertTrue(Path(batch.items[0].destination_path).is_file())
+            self.assertTrue(Path(batch.manifest_path).is_file())
+            repo_scan = load_global_zipmod_scan("mod_repository", repository, cache_path=cache_path)
+            self.assertIsNotNone(repo_scan)
+            self.assertIn("com.example.clothes", repo_scan.index)
+
+            restored = restore_unused_archive_batch(
+                batch.manifest_path,
+                {"kk_mods": mods},
+                cache_path=cache_path,
+            )
+            self.assertEqual(restored.restored_count, 1)
+            self.assertTrue(path.is_file())
+            source_scan = load_global_zipmod_scan("kk_mods", mods, cache_path=cache_path)
+            self.assertIsNotNone(source_scan)
+            self.assertIn("com.example.clothes", source_scan.index)
+
+    def test_second_analysis_reuses_full_dependency_cache(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            mods = root / "mods"
+            cards = root / "cards"
+            repository = root / "repository"
+            mods.mkdir()
+            cards.mkdir()
+            repository.mkdir()
+            mod_path = mods / "example.zipmod"
+            _write_zipmod(mod_path, entries=("abdata/list/characustom/tops.csv",))
+            card = cards / "card.png"
+            card.write_bytes(b"not-needed-by-mocked-parser")
+            sources = [{
+                "source_key": "kk_mods",
+                "source_label": "KK Mods",
+                "game": "kk",
+                "mods_root": str(mods),
+                "card_roots": [{"path": str(cards), "kind": "character", "label": "Cards"}],
+            }]
+            cache_path = root / "cache.sqlite3"
+
+            def parsed(target):
+                path, kind, _label = target
+                stat = path.stat()
+                return CardDependencyCacheRecord(
+                    str(path), str(path.resolve()).lower(), stat.st_size, stat.st_mtime_ns, kind,
+                    requirements=[ModRequirement("com.example.clothes")],
+                )
+
+            with patch("core.koi_loader.unused_mod_archive._parse_card_target", side_effect=parsed) as parser:
+                first = analyze_unused_zipmods(sources, repository, cache_path=cache_path)
+            self.assertEqual(parser.call_count, 1)
+            self.assertEqual(first.status_count("已发现引用"), 1)
+
+            with patch("core.koi_loader.unused_mod_archive._parse_card_target") as parser:
+                second = analyze_unused_zipmods(sources, repository, cache_path=cache_path)
+            parser.assert_not_called()
+            self.assertEqual(second.sources[0].cache_hits, 1)
+            self.assertEqual(second.sources[0].parsed_cards, 0)
+
+    def test_parse_error_disables_candidates_for_entire_source(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            mods = root / "mods"
+            cards = root / "cards"
+            repository = root / "repository"
+            mods.mkdir()
+            cards.mkdir()
+            repository.mkdir()
+            _write_zipmod(mods / "example.zipmod", entries=("abdata/list/characustom/tops.csv",))
+            card = cards / "broken.png"
+            card.write_bytes(b"broken")
+            sources = [{
+                "source_key": "kk_mods",
+                "source_label": "KK Mods",
+                "game": "kk",
+                "mods_root": str(mods),
+                "card_roots": [{"path": str(cards), "kind": "character", "label": "Cards"}],
+            }]
+
+            def failed(target):
+                path, kind, _label = target
+                stat = path.stat()
+                return CardDependencyCacheRecord(
+                    str(path), str(path.resolve()).lower(), stat.st_size, stat.st_mtime_ns, kind,
+                    parse_status="error", diagnostic="parse failed",
+                )
+
+            with patch("core.koi_loader.unused_mod_archive._parse_card_target", side_effect=failed):
+                result = analyze_unused_zipmods(sources, repository, cache_path=root / "cache.sqlite3")
+            self.assertFalse(result.sources[0].complete)
+            self.assertEqual(result.status_count("未发现引用"), 0)
+            self.assertEqual(result.status_count("无法判断"), 1)
+
+    def test_extra_card_roots_are_scoped_to_selected_game(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            repository = root / "repository"
+            kk_mods = root / "kkmods"
+            kks_mods = root / "kksmods"
+            extra = root / "extra"
+            for folder in (repository, kk_mods, kks_mods, extra):
+                folder.mkdir()
+            card = extra / "card.png"
+            card.write_bytes(b"fake")
+            sources = [
+                {"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "mods_root": str(kk_mods), "card_roots": []},
+                {"source_key": "kks_mods", "source_label": "KKS Mods", "game": "kks", "mods_root": str(kks_mods), "card_roots": []},
+            ]
+
+            def parsed(target):
+                path, kind, _label = target
+                stat = path.stat()
+                return CardDependencyCacheRecord(
+                    str(path), str(path.resolve()).lower(), stat.st_size, stat.st_mtime_ns, kind
+                )
+
+            with (
+                patch("core.koi_loader.unused_mod_archive._detect_extra_card_type", return_value="character"),
+                patch("core.koi_loader.unused_mod_archive._parse_card_target", side_effect=parsed),
+            ):
+                result = analyze_unused_zipmods(
+                    sources,
+                    repository,
+                    extra_card_roots=[{"game": "kk", "path": str(extra)}],
+                    cache_path=root / "cache.sqlite3",
+                )
+            self.assertEqual(result.sources[0].scanned_cards, 1)
+            self.assertEqual(result.sources[1].scanned_cards, 0)
+
+    def test_restore_never_overwrites_conflicting_original(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            mods = root / "mods"
+            repository = root / "repository"
+            mods.mkdir()
+            repository.mkdir()
+            path = mods / "example.zipmod"
+            _write_zipmod(path)
+            stat = path.stat()
+            candidate = UnusedModCandidate(
+                "kk_mods", "KK Mods", "kk", str(mods), str(path), path.name, path.name,
+                stat.st_size, stat.st_mtime_ns, "com.example.clothes", [], "Example", "Tester",
+                ["character_custom"], [], "未发现引用", "test",
+            )
+            batch = archive_selected_zipmods([candidate], repository, cache_path=root / "cache.sqlite3")
+            path.write_bytes(b"different")
+            restored = restore_unused_archive_batch(
+                batch.manifest_path,
+                {"kk_mods": mods},
+                cache_path=root / "cache.sqlite3",
+            )
+            self.assertEqual(restored.items[0].status, "restore_conflict")
+            self.assertEqual(path.read_bytes(), b"different")
+            self.assertTrue(Path(restored.items[0].destination_path).exists())
+
+    def test_index_sync_failure_does_not_hide_successful_file_move(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            mods = root / "mods"
+            repository = root / "repository"
+            mods.mkdir()
+            repository.mkdir()
+            path = mods / "example.zipmod"
+            _write_zipmod(path)
+            stat = path.stat()
+            candidate = UnusedModCandidate(
+                "kk_mods", "KK Mods", "kk", str(mods), str(path), path.name, path.name,
+                stat.st_size, stat.st_mtime_ns, "com.example.clothes", [], "Example", "Tester",
+                ["character_custom"], [], "未发现引用", "test",
+            )
+            with patch("core.koi_loader.unused_mod_archive._add_index_path", side_effect=RuntimeError("db busy")):
+                batch = archive_selected_zipmods([candidate], repository, cache_path=root / "cache.sqlite3")
+            self.assertEqual(batch.items[0].status, "archived")
+            self.assertIn("索引同步失败", batch.items[0].error)
+            self.assertTrue(Path(batch.items[0].destination_path).is_file())
+            self.assertFalse(path.exists())
+
+    def test_archive_preserves_same_guid_repository_candidates(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            mods = root / "mods"
+            repository = root / "repository"
+            mods.mkdir()
+            repository.mkdir()
+            existing = repository / "existing.zipmod"
+            source = mods / "different.zipmod"
+            _write_zipmod(existing, "com.example.same")
+            _write_zipmod(source, "com.example.same", entries=("abdata/list/characustom/tops.csv",))
+            cache_path = root / "cache.sqlite3"
+            build_global_zipmod_index(
+                [{"source_key": "mod_repository", "source_label": "Mod 仓库", "game": "repository", "root": str(repository)}],
+                cache_path=cache_path,
+            )
+            stat = source.stat()
+            candidate = UnusedModCandidate(
+                "kk_mods", "KK Mods", "kk", str(mods), str(source), source.name, source.name,
+                stat.st_size, stat.st_mtime_ns, "com.example.same", [], "Same", "Tester",
+                ["character_custom"], [], "未发现引用", "test",
+            )
+            batch = archive_selected_zipmods([candidate], repository, cache_path=cache_path)
+            scan = load_global_zipmod_scan("mod_repository", repository, cache_path=cache_path)
+            self.assertIsNotNone(scan)
+            all_paths = {Path(info.path) for info in [*scan.index.values(), *scan.duplicates]}
+            self.assertIn(existing, all_paths)
+            self.assertIn(Path(batch.items[0].destination_path), all_paths)
+
+    def test_table_defaults_to_no_selection_and_locks_protected_rows(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            path = root / "a.zipmod"
+            path.write_bytes(b"x")
+            stat = path.stat()
+            candidate = UnusedModCandidate(
+                "kk_mods", "KK Mods", "kk", str(root), str(path), path.name, path.name,
+                stat.st_size, stat.st_mtime_ns, "a", [], "A", "", ["character_custom"], [],
+                "未发现引用", "test",
+            )
+            protected = UnusedModCandidate(
+                "kk_mods", "KK Mods", "kk", str(root), str(path), path.name, path.name,
+                stat.st_size, stat.st_mtime_ns, "b", [], "B", "", ["shader"], [], "受保护", "test",
+            )
+            model = UnusedModTableModel()
+            model.set_rows([candidate, protected])
+            self.assertEqual(model.selected_items(), [])
+            self.assertTrue(model.flags(model.index(0, 0)) & Qt.ItemFlag.ItemIsUserCheckable)
+            self.assertFalse(model.flags(model.index(1, 0)) & Qt.ItemFlag.ItemIsUserCheckable)
+
+    def test_archive_dialog_styles_include_outlined_buttons_and_clipped_table(self):
+        stylesheet = get_dark_stylesheet()
+        self.assertIn('QDialog QPushButton[koiOutlinedButton="true"]', stylesheet)
+        self.assertIn("QFrame#UnusedModArchiveTableFrame", stylesheet)
+        self.assertIn("QTableView#UnusedModArchiveTable::viewport", stylesheet)
+
+    def test_archive_dialog_reuses_main_combo_and_table_scrollbar_patterns(self):
+        app = QApplication.instance() or QApplication([])
+        dialog = UnusedModArchiveDialog(
+            None,
+            sources=[{"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "mods_root": "D:/mods", "card_roots": []}],
+            repository_path="D:/repository",
+            workers=3,
+        )
+        dialog.resize(1000, 700)
+        dialog.show()
+        app.processEvents()
+        try:
+            self.assertTrue(dialog.extra_game.mask().isEmpty())
+            self.assertTrue(dialog.status_filter.mask().isEmpty())
+            self.assertEqual(dialog.extra_game.objectName(), "ValueComboBox")
+            self.assertEqual(dialog.status_filter.objectName(), "ValueComboBox")
+            self.assertEqual(dialog.workers_combo.objectName(), "ValueComboBox")
+            self.assertEqual(dialog.extra_game.height(), 28)
+            self.assertFalse(dialog.extra_roots.mask().isEmpty())
+            self.assertFalse(dialog.table.mask().isEmpty())
+            self.assertTrue(dialog.table.property(OVERLAY_SCROLLBAR_INSTALLED_PROPERTY))
+            self.assertTrue(dialog.table.isColumnHidden(10))
+            self.assertTrue(dialog.table.horizontalHeader().stretchLastSection())
+        finally:
+            dialog.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

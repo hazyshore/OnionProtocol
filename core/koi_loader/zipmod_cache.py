@@ -485,6 +485,9 @@ def _zipmod_info_from_manifest(path: Path, root: Path, rel: str, manifest: dict,
         migration_guids=list(manifest.get("migration_guids") or []),
         migration_pairs=list(manifest.get("migration_pairs") or []),
         material_editor_shaders=list(manifest.get("material_editor_shaders") or []),
+        content_flags=list(manifest.get("content_flags") or []),
+        content_evidence=list(manifest.get("content_evidence") or []),
+        content_profile_version=int(manifest.get("content_profile_version") or 0),
         manifest_path=str(manifest.get("manifest_path") or ""),
         assetbundle_count=int(manifest.get("assetbundle_count") or 0),
         texture_file_count=int(manifest.get("texture_file_count") or 0),
@@ -589,9 +592,10 @@ def scan_zipmods_result_cached(
                         info.path = str(path)
                         info.source_root = str(root)
                         info.relative_path = rel
-                        _rebuild_index(result, info)
-                        reused += 1
-                        continue
+                        if int(getattr(info, "content_profile_version", 0) or 0) >= 1:
+                            _rebuild_index(result, info)
+                            reused += 1
+                            continue
                     except Exception:
                         pass
                 else:
@@ -1698,6 +1702,7 @@ AUTHOR_ORGANIZE_SOURCE_KEYS = ("kk_mods", "kks_mods", "mod_repository", "mod_rep
 AUTHOR_ORGANIZE_FOLDER = "ForCharactersLoading"
 AUTHOR_ORGANIZE_UNKNOWN = "Unknown"
 AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = {
+    "_unusedarchive",
     "additionalposes",
     "basisandshaders",
     "kk_-exclusivesanduncensors",

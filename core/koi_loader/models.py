@@ -103,6 +103,9 @@ class ZipmodInfo:
     total_uncompressed_size: int = 0
     sha256: str = ""
     material_editor_shaders: List[str] = field(default_factory=list)
+    content_flags: List[str] = field(default_factory=list)
+    content_evidence: List[str] = field(default_factory=list)
+    content_profile_version: int = 0
 
     def to_dict(self) -> Dict[str, object]:
         return asdict(self)

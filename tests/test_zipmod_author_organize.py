@@ -26,6 +26,25 @@ def _write_zipmod(path: Path, guid: str, author: str = "Test Author") -> None:
 
 
 class ZipmodAuthorOrganizeTests(unittest.TestCase):
+    def test_unused_archive_top_level_is_skipped(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "repo"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            archived = root / "_UnusedArchive" / "KK" / "batch" / "example.zipmod"
+            _write_zipmod(archived, "com.example.archived")
+            build_global_zipmod_index(
+                [{"source_key": "mod_repository", "source_label": "Mod 仓库", "game": "repository", "root": str(root)}],
+                cache_path=cache_path,
+            )
+
+            result = organize_zipmods_by_author_from_global_index(
+                source_keys=("mod_repository",), cache_path=cache_path
+            )
+
+            self.assertTrue(archived.exists())
+            self.assertEqual(result.skipped_excluded, 1)
+            self.assertEqual(result.moved, 0)
+
     def test_sideloader_modpack_top_level_directories_are_skipped(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp) / "repo"
