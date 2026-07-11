@@ -5,7 +5,7 @@ from pathlib import Path
 
 from core.koi_loader.models import ZipmodInfo, ZipmodScanResult
 from core.koi_loader.zipmod_cache import _connect, _replace_global_source, load_global_zipmod_preview_rows
-from ui.pages.koi_zipmod_page import _zipmod_preview_row
+from ui.mod_repository.preview import _zipmod_preview_row
 
 
 def _zipmod_info(path: Path, *, guid: str, name: str) -> ZipmodInfo:

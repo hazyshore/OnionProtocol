@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from ui.zipmod_mod_check_settings import (
+from ui.mod_repository.settings import (
     MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT,
     MOD_CHECK_QUEUE_PARSE_WORKERS_KEY,
     mod_check_queue_parse_worker_options,

@@ -22,7 +22,7 @@ from core.koi_loader.unused_mod_archive import (
 )
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from core.koi_loader.zipmod_cache import build_global_zipmod_index, load_global_zipmod_scan
-from ui.unused_mod_archive_dialog import UnusedModArchiveDialog, UnusedModFilterProxy, UnusedModTableModel
+from ui.mod_repository.unused_archive import UnusedModArchiveDialog, UnusedModFilterProxy, UnusedModTableModel
 from ui.floating_scrollbars import OVERLAY_SCROLLBAR_INSTALLED_PROPERTY
 from ui.styles import get_dark_stylesheet
 

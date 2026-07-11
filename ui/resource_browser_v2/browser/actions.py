@@ -288,7 +288,7 @@ class ResourceBrowserActionsMixin:
             QMessageBox.warning(self, "\u53d1\u9001\u5931\u8d25", "\u672a\u627e\u5230 Mod \u68c0\u67e5\u961f\u5217\u5165\u53e3\u3002")
             return
         try:
-            from ui.pages.koi_zipmod_page import add_cards_to_mod_check_queue
+            from ui.mod_repository import add_cards_to_mod_check_queue
         except Exception as exc:
             QMessageBox.warning(self, "\u53d1\u9001\u5931\u8d25", f"Mod \u68c0\u67e5\u961f\u5217\u4e0d\u53ef\u7528\uff1a{exc}")
             return

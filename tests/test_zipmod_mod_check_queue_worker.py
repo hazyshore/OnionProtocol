@@ -6,10 +6,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from core.koi_loader.models import MaterialShaderRequirement, ModRequirement, ZipmodInfo, ZipmodScanResult
+from core import koi_tools
+from core.koi_loader.models import MaterialShaderRequirement, MaterialShaderResolution, ModRequirement, ZipmodInfo, ZipmodScanResult
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast
-from ui.pages import koi_zipmod_page
-from ui.pages.koi_zipmod_page import _MOD_CHECK_CARD_DEP_CACHE, _ZipmodModCheckQueueWorker
+from ui.mod_repository import check_queue as koi_zipmod_page
+from ui.mod_repository import dependency_table, state
+from ui.mod_repository.check_queue import _MOD_CHECK_CARD_DEP_CACHE, _ZipmodModCheckQueueWorker
 
 
 class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
@@ -156,12 +158,12 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
             with patch.object(koi_zipmod_page.MaterialShaderResolver, "resolve") as resolve:
                 resolve.side_effect = [
-                    koi_zipmod_page.MaterialShaderResolution(
+                    MaterialShaderResolution(
                         shader_name="KKUTS",
                         status="not_found",
                         source="none",
                     ),
-                    koi_zipmod_page.MaterialShaderResolution(
+                    MaterialShaderResolution(
                         shader_name="KKUTS",
                         status="available",
                         source="repository",
@@ -213,7 +215,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             with (
                 patch.object(koi_zipmod_page, "load_global_zipmod_scan_for_guids", return_value=None) as load_global,
                 patch.object(
-                    koi_zipmod_page,
+                    koi_tools,
                     "scan_zipmods_result_cached",
                     side_effect=AssertionError("queue checks should not scan a whole mod directory"),
                 ) as live_scan,
@@ -416,7 +418,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             }
         )
 
-        sources = koi_zipmod_page._global_zipmod_sources(harness)
+        sources = state._global_zipmod_sources(harness)
 
         self.assertIn({"source_key": "mod_repository", "source_label": "Mod 仓库", "game": "repository", "root": r"D:\RepoA"}, sources)
         self.assertIn({"source_key": "mod_repository_2", "source_label": "Mod 仓库 2", "game": "repository", "root": r"D:\RepoB"}, sources)
@@ -440,7 +442,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
         repo1_scan = ZipmodScanResult(root=r"D:\RepoA")
         repo2_scan = ZipmodScanResult(root=r"D:\RepoB", index={info.guid: info})
 
-        merged = koi_zipmod_page._merge_zipmod_scans([repo1_scan, repo2_scan])
+        merged = dependency_table._merge_zipmod_scans([repo1_scan, repo2_scan])
 
         self.assertIsNotNone(merged)
         self.assertIn("com.example.repo2", merged.index)

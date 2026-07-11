@@ -31,7 +31,7 @@ from ui.resource_browser_v2.settings import (
     resource_browser_scan_workers,
     set_resource_browser_scan_workers,
 )
-from ui.zipmod_mod_check_settings import (
+from ui.mod_repository.settings import (
     MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT,
     mod_check_queue_parse_worker_options,
     mod_check_queue_parse_workers,
@@ -816,7 +816,7 @@ def choose_zipmod_index_dir(self):
     self.save_config()
     refresh_koi_path_settings(self)
     try:
-        from ui.pages.koi_zipmod_page import auto_load_zipmod_index_on_startup
+        from ui.mod_repository import auto_load_zipmod_index_on_startup
         auto_load_zipmod_index_on_startup(self, force=True)
     except Exception:
         pass

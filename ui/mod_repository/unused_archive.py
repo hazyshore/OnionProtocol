@@ -48,7 +48,14 @@ from core.koi_loader.unused_mod_archive import (
 )
 from ui.dialogs import ThemedDialog
 from ui.floating_scrollbars import FloatingScrollBars
-from ui.zipmod_mod_check_settings import mod_check_queue_parse_worker_options
+from ui.mod_repository.settings import (
+    mod_check_queue_parse_worker_options,
+    mod_check_queue_parse_workers,
+)
+from ui.mod_repository.state import (
+    _configured_mod_repositories,
+    _zipmod_repository_busy,
+)
 
 
 STATUS_ORDER = ("未发现引用", "已发现引用", "受保护", "无法判断", "索引异常")
@@ -63,7 +70,9 @@ def _apply_rounded_widget_mask(widget, *, radius: int | None = None) -> None:
     rect = widget.rect()
     if rect.isEmpty():
         return
-    corner_radius = max(0, int(radius if radius is not None else _scaled_corner_radius(widget)))
+    corner_radius = max(
+        0, int(radius if radius is not None else _scaled_corner_radius(widget))
+    )
     path = QPainterPath()
     path.addRoundedRect(rect, corner_radius, corner_radius)
     widget.setMask(QRegion(path.toFillPolygon().toPolygon()))
@@ -102,7 +111,18 @@ def _format_size(value: int) -> str:
 
 
 class UnusedModTableModel(QAbstractTableModel):
-    COLUMNS = ("状态", "判定理由", "Mod 名称", "GUID", "作者", "内容类型", "来源", "大小", "相对路径", "完整路径")
+    COLUMNS = (
+        "状态",
+        "判定理由",
+        "Mod 名称",
+        "GUID",
+        "作者",
+        "内容类型",
+        "来源",
+        "大小",
+        "相对路径",
+        "完整路径",
+    )
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -115,7 +135,10 @@ class UnusedModTableModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self.COLUMNS)
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
-        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+        if (
+            role == Qt.ItemDataRole.DisplayRole
+            and orientation == Qt.Orientation.Horizontal
+        ):
             return self.COLUMNS[section]
         return super().headerData(section, orientation, role)
 
@@ -135,7 +158,9 @@ class UnusedModTableModel(QAbstractTableModel):
             return item
         if role == Qt.ItemDataRole.ToolTipRole:
             evidence = "\n".join(item.content_evidence[:10])
-            return f"{item.reason}\n{item.path}" + (f"\n\n判定证据：\n{evidence}" if evidence else "")
+            return f"{item.reason}\n{item.path}" + (
+                f"\n\n判定证据：\n{evidence}" if evidence else ""
+            )
         if role != Qt.ItemDataRole.DisplayRole:
             return None
         values = (
@@ -178,14 +203,25 @@ class UnusedModFilterProxy(QSortFilterProxyModel):
 
     def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex) -> bool:
         model = self.sourceModel()
-        if not isinstance(model, UnusedModTableModel) or not (0 <= source_row < len(model.rows)):
+        if not isinstance(model, UnusedModTableModel) or not (
+            0 <= source_row < len(model.rows)
+        ):
             return False
         item = model.rows[source_row]
         if self.status != "全部状态" and item.status != self.status:
             return False
         if not self.needle:
             return True
-        haystack = " ".join((item.guid, item.name, item.author, item.file_name, item.relative_path, item.path)).lower()
+        haystack = " ".join(
+            (
+                item.guid,
+                item.name,
+                item.author,
+                item.file_name,
+                item.relative_path,
+                item.path,
+            )
+        ).lower()
         return self.needle in haystack
 
     def visible_selectable_rows(self) -> list[int]:
@@ -219,17 +255,25 @@ class _UnusedModTaskWorker(QObject):
 
     @Slot()
     def run(self) -> None:
-        def callback(stage: str, current: int, total: int, cache_hits: int, detail: str) -> bool:
+        def callback(
+            stage: str, current: int, total: int, cache_hits: int, detail: str
+        ) -> bool:
             self.progress.emit(stage, current, total, cache_hits, detail)
             return not self.cancelled
 
         try:
             if self.mode == "scan":
-                value = analyze_unused_zipmods(progress_callback=callback, **self.payload)
+                value = analyze_unused_zipmods(
+                    progress_callback=callback, **self.payload
+                )
             elif self.mode == "archive":
-                value = archive_selected_zipmods(progress_callback=callback, **self.payload)
+                value = archive_selected_zipmods(
+                    progress_callback=callback, **self.payload
+                )
             elif self.mode == "restore":
-                value = restore_unused_archive_batch(progress_callback=callback, **self.payload)
+                value = restore_unused_archive_batch(
+                    progress_callback=callback, **self.payload
+                )
             else:
                 raise ValueError(f"未知任务：{self.mode}")
             self.finished.emit(value)
@@ -238,7 +282,14 @@ class _UnusedModTaskWorker(QObject):
 
 
 class UnusedModArchiveDialog(ThemedDialog):
-    def __init__(self, parent, *, sources: list[dict[str, object]], repository_path: str, workers: int) -> None:
+    def __init__(
+        self,
+        parent,
+        *,
+        sources: list[dict[str, object]],
+        repository_path: str,
+        workers: int,
+    ) -> None:
         super().__init__(parent, title="扫描未引用 Mod")
         self.resize(1180, 760)
         self.setMinimumSize(880, 620)
@@ -255,8 +306,15 @@ class UnusedModArchiveDialog(ThemedDialog):
     def _build_ui(self, workers: int) -> None:
         scope = QLabel(self)
         scope.setObjectName("ToolDetailLabel")
-        source_lines = [f"{item.get('source_label')}: {item.get('mods_root') or '未配置'}" for item in self.sources]
-        scope.setText("扫描来源\n" + "\n".join(source_lines) + f"\n\n归档目标：{self.repository_path}")
+        source_lines = [
+            f"{item.get('source_label')}: {item.get('mods_root') or '未配置'}"
+            for item in self.sources
+        ]
+        scope.setText(
+            "扫描来源\n"
+            + "\n".join(source_lines)
+            + f"\n\n归档目标：{self.repository_path}"
+        )
         scope.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.content_layout.addWidget(scope)
 
@@ -291,7 +349,10 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.extra_roots.setAlternatingRowColors(True)
         self.content_layout.addWidget(self.extra_roots)
 
-        protection = QLabel("自动保护：姿势、动画、Uncensor、Shader、地图、Studio、基础修复及无法分类的 Mod。只有明确的角色/服装资源可进入候选。", self)
+        protection = QLabel(
+            "自动保护：姿势、动画、Uncensor、Shader、地图、Studio、基础修复及无法分类的 Mod。只有明确的角色/服装资源可进入候选。",
+            self,
+        )
         protection.setObjectName("ToolDetailLabel")
         protection.setWordWrap(True)
         self.content_layout.addWidget(protection)
@@ -306,7 +367,9 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.scan_button = QPushButton("开始扫描", self)
         self.scan_button.setObjectName("PrimaryActionButton")
         self.select_all_button = QPushButton("全选当前结果", self)
-        self.select_all_button.setToolTip("勾选当前状态筛选和搜索结果中的全部可归档 Mod")
+        self.select_all_button.setToolTip(
+            "勾选当前状态筛选和搜索结果中的全部可归档 Mod"
+        )
         self.clear_button = QPushButton("取消全部选择", self)
         self.clear_button.setToolTip("取消所有已勾选的 Mod")
         self.reveal_button = QPushButton("打开文件位置", self)
@@ -387,7 +450,9 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.archive_button.clicked.connect(self._start_archive)
         self.cancel_task_button.clicked.connect(self._cancel_task)
         self.close_button.clicked.connect(self.reject)
-        self.table.selectionModel().selectionChanged.connect(lambda *_args: self._update_archive_button())
+        self.table.selectionModel().selectionChanged.connect(
+            lambda *_args: self._update_archive_button()
+        )
         self._apply_outlined_button_roles()
 
     def _apply_outlined_button_roles(self) -> None:
@@ -411,7 +476,10 @@ class UnusedModArchiveDialog(ThemedDialog):
         for row in range(self.extra_roots.count()):
             item = self.extra_roots.item(row)
             payload = item.data(Qt.ItemDataRole.UserRole) or {}
-            if str(payload.get("path", "")).lower() == path.lower() and payload.get("game") == game:
+            if (
+                str(payload.get("path", "")).lower() == path.lower()
+                and payload.get("game") == game
+            ):
                 return
         item = QListWidgetItem(f"{game.upper()} | {path}")
         item.setData(Qt.ItemDataRole.UserRole, {"game": game, "path": path})
@@ -422,12 +490,21 @@ class UnusedModArchiveDialog(ThemedDialog):
             self.extra_roots.takeItem(self.extra_roots.row(item))
 
     def _extra_root_payloads(self) -> list[dict[str, str]]:
-        return [dict(self.extra_roots.item(row).data(Qt.ItemDataRole.UserRole) or {}) for row in range(self.extra_roots.count())]
+        return [
+            dict(self.extra_roots.item(row).data(Qt.ItemDataRole.UserRole) or {})
+            for row in range(self.extra_roots.count())
+        ]
 
     def _set_busy(self, busy: bool) -> None:
         for widget in (
-            self.scan_button, self.add_extra_button, self.remove_extra_button, self.extra_game,
-            self.workers_combo, self.select_all_button, self.clear_button, self.history_button,
+            self.scan_button,
+            self.add_extra_button,
+            self.remove_extra_button,
+            self.extra_game,
+            self.workers_combo,
+            self.select_all_button,
+            self.clear_button,
+            self.history_button,
         ):
             widget.setEnabled(not busy)
         self.cancel_task_button.setVisible(busy)
@@ -485,7 +562,9 @@ class UnusedModArchiveDialog(ThemedDialog):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        self._run_task("archive", {"selected": selected, "repository_path": self.repository_path})
+        self._run_task(
+            "archive", {"selected": selected, "repository_path": self.repository_path}
+        )
 
     def _cancel_task(self) -> None:
         if self.task_worker is not None:
@@ -493,7 +572,9 @@ class UnusedModArchiveDialog(ThemedDialog):
             self.summary.setText("正在取消；已完成的依赖缓存和归档记录会保留...")
 
     @Slot(str, int, int, int, str)
-    def _on_progress(self, stage: str, current: int, total: int, cache_hits: int, detail: str) -> None:
+    def _on_progress(
+        self, stage: str, current: int, total: int, cache_hits: int, detail: str
+    ) -> None:
         labels = {
             "index": "更新 Mods 索引",
             "cache": "读取卡片依赖缓存",
@@ -506,7 +587,9 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.progress.setValue(max(0, min(100, percent)))
         name = Path(detail.splitlines()[-1]).name if detail else "准备中"
         cache_text = f" · 缓存命中 {cache_hits}" if cache_hits else ""
-        self.summary.setText(f"{labels.get(stage, stage)}：{current}/{total}{cache_text} · {name}")
+        self.summary.setText(
+            f"{labels.get(stage, stage)}：{current}/{total}{cache_text} · {name}"
+        )
 
     @Slot(object)
     def _on_task_finished(self, value) -> None:
@@ -524,7 +607,9 @@ class UnusedModArchiveDialog(ThemedDialog):
                 f"缓存命中 {cache_hits} · 本次解析 {parsed}"
             )
             if value.cancelled:
-                QMessageBox.information(self, "扫描已取消", "扫描未完整完成；已完成的依赖缓存已保留。")
+                QMessageBox.information(
+                    self, "扫描已取消", "扫描未完整完成；已完成的依赖缓存已保留。"
+                )
             incomplete = [source for source in value.sources if not source.complete]
             if incomplete and not value.cancelled:
                 details = []
@@ -543,9 +628,13 @@ class UnusedModArchiveDialog(ThemedDialog):
                     f"受保护 {counts['受保护']}，无法判断 {counts['无法判断']}，缓存命中 {cache_hits}，本次解析 {parsed}。"
                 )
         elif mode == "archive" and isinstance(value, UnusedModArchiveBatch):
-            archived_paths = {item.source_path for item in value.items if item.status == "archived"}
+            archived_paths = {
+                item.source_path for item in value.items if item.status == "archived"
+            }
             self.model.remove_paths(archived_paths)
-            self.summary.setText(f"归档批次 {value.batch_id}：成功 {value.archived_count}/{len(value.items)}")
+            self.summary.setText(
+                f"归档批次 {value.batch_id}：成功 {value.archived_count}/{len(value.items)}"
+            )
             QMessageBox.information(
                 self,
                 "归档完成",
@@ -621,7 +710,8 @@ class UnusedModArchiveDialog(ThemedDialog):
             )
         selection_model.select(
             selection,
-            QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows,
+            QItemSelectionModel.SelectionFlag.ClearAndSelect
+            | QItemSelectionModel.SelectionFlag.Rows,
         )
         self._update_archive_button()
 
@@ -638,7 +728,9 @@ class UnusedModArchiveDialog(ThemedDialog):
         selected: list[UnusedModCandidate] = []
         for proxy_index in selection_model.selectedRows(0):
             source_index = self.proxy.mapToSource(proxy_index)
-            if not source_index.isValid() or not (0 <= source_index.row() < len(self.model.rows)):
+            if not source_index.isValid() or not (
+                0 <= source_index.row() < len(self.model.rows)
+            ):
                 continue
             item = self.model.rows[source_index.row()]
             if item.selectable:
@@ -680,7 +772,13 @@ class UnusedModArchiveDialog(ThemedDialog):
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setRowCount(len(batches))
         for row, batch in enumerate(batches):
-            values = (batch.batch_id, batch.status, len(batch.items), batch.archived_count, batch.restored_count)
+            values = (
+                batch.batch_id,
+                batch.status,
+                len(batch.items),
+                batch.archived_count,
+                batch.restored_count,
+            )
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(str(value))
                 cell.setData(Qt.ItemDataRole.UserRole, batch.manifest_path)
@@ -711,7 +809,10 @@ class UnusedModArchiveDialog(ThemedDialog):
             )
             if reply != QMessageBox.StandardButton.Yes:
                 return
-            allowed = {str(item.get("source_key") or ""): str(item.get("mods_root") or "") for item in self.sources}
+            allowed = {
+                str(item.get("source_key") or ""): str(item.get("mods_root") or "")
+                for item in self.sources
+            }
             dialog.accept()
             self._run_task(
                 "restore",
@@ -729,3 +830,81 @@ class UnusedModArchiveDialog(ThemedDialog):
             self._cancel_task()
             return
         super().reject()
+
+
+def _zipmod_unused_move_card_roots(self, game: str, label: str) -> list[dict[str, str]]:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    roots: list[dict[str, str]] = []
+    for key, kind, name in (
+        ("female", "character", "女性角色卡"),
+        ("male", "character", "男性角色卡"),
+        ("coordinate", "coordinate", "服装卡"),
+        ("scene", "scene", "场景卡"),
+    ):
+        raw = str(cfg.get(f"{game}_{key}", "") or "").strip()
+        if raw:
+            roots.append({"path": raw, "kind": kind, "label": f"{label} {name}"})
+    return roots
+
+
+def _zipmod_unused_move_sources(self) -> list[dict[str, object]]:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    sources: list[dict[str, object]] = []
+    for game, label, source_key in (
+        ("kk", "KK", "kk_mods"),
+        ("kks", "KKS", "kks_mods"),
+    ):
+        mods_root = str(cfg.get(f"{game}_mods", "") or "").strip()
+        card_roots = _zipmod_unused_move_card_roots(self, game, label)
+        if mods_root or card_roots:
+            sources.append(
+                {
+                    "source_key": source_key,
+                    "source_label": f"{label} Mods",
+                    "game": game,
+                    "mods_root": mods_root,
+                    "card_roots": card_roots,
+                }
+            )
+    return sources
+
+
+def move_unused_zipmods_to_repository_ui(self):
+    from ui.mod_repository.preview import _refresh_zipmod_preview_from_global_cache
+
+    if _zipmod_repository_busy(self):
+        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        return
+    cfg = getattr(self, "koi_paths", {}) or {}
+    repositories = _configured_mod_repositories(cfg)
+    repository_path = next(
+        (
+            str(item.get("root") or "")
+            for item in repositories
+            if Path(str(item.get("root") or "")).is_dir()
+        ),
+        "",
+    )
+    if not repository_path:
+        QMessageBox.information(self, "提示", "请先到软件设置里配置 Mod 仓库目录。")
+        return
+    if not Path(repository_path).is_dir():
+        QMessageBox.warning(
+            self, "Mod 仓库不可用", f"Mod 仓库目录不存在：\n{repository_path}"
+        )
+        return
+    sources = _zipmod_unused_move_sources(self)
+    usable = [item for item in sources if str(item.get("mods_root") or "").strip()]
+    if not usable:
+        QMessageBox.information(
+            self, "提示", "请先在设置里配置至少一个 KK/KKS Mods 目录。"
+        )
+        return
+    dialog = UnusedModArchiveDialog(
+        self,
+        sources=usable,
+        repository_path=repository_path,
+        workers=mod_check_queue_parse_workers(self),
+    )
+    dialog.exec()
+    _refresh_zipmod_preview_from_global_cache(self)

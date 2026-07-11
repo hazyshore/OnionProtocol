@@ -7,7 +7,7 @@ from unittest.mock import patch
 from PySide6.QtWidgets import QMessageBox
 
 from core.koi_loader.models import DependencyResolution, MaterialShaderRequirement, MaterialShaderResolution, ModRequirement, ZipmodInfo
-from ui.pages import koi_zipmod_page
+from ui.mod_repository import check_queue as koi_zipmod_page
 
 
 class _Report:

@@ -74,7 +74,7 @@ from ui.pages.koi_card_manage_page import setup_koi_card_manage_page
 from ui.pages.koi_editor_page import setup_koi_editor_page
 from ui.pages.koi_share_page import setup_koi_share_page
 from ui.pages.koi_coordinate_page import setup_koi_coordinate_page
-from ui.pages.koi_zipmod_page import auto_load_zipmod_index_on_startup, setup_koi_zipmod_page
+from ui.mod_repository import auto_load_zipmod_index_on_startup, setup_koi_zipmod_page
 from ui.pages.koi_model_page import setup_koi_model_page
 from ui.pages.koi_scene_page import setup_koi_scene_page
 from ui.pages.checkin_page import setup_checkin_page

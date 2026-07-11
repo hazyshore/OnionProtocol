@@ -5,7 +5,7 @@ from unittest.mock import patch
 import tempfile
 from pathlib import Path
 
-from ui.pages import koi_zipmod_page
+from ui.mod_repository import cloud_actions as koi_zipmod_page
 
 
 class _Harness:

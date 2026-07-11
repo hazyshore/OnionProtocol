@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ui.pages import koi_zipmod_page
+from ui.mod_repository import check_queue as koi_zipmod_page
 
 
 class _FakeQueue:

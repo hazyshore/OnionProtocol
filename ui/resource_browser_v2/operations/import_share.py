@@ -409,14 +409,14 @@ def _start_game_import_mod_check(
     skipped_error: list[str],
 ) -> None:
     try:
-        from ui.pages.koi_zipmod_page import _ZipmodModCheckQueueWorker, _global_zipmod_index_available, _zipmod_repository_busy
+        from ui.mod_repository import ModCheckQueueWorker, global_zipmod_index_available, zipmod_repository_busy
     except Exception as exc:
         QMessageBox.warning(self, "\u68c0\u67e5\u5931\u8d25", f"Mod \u68c0\u67e5\u961f\u5217\u4e0d\u53ef\u7528\uff1a{exc}")
         return
-    if not _global_zipmod_index_available(self):
+    if not global_zipmod_index_available(self):
         QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728 Mod \u4ed3\u5e93\u5efa\u7acb\u5168\u5c40\u7d22\u5f15\uff0c\u518d\u6267\u884c\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5\u3002")
         return
-    if _zipmod_repository_busy(self):
+    if zipmod_repository_busy(self):
         QMessageBox.information(self, "\u63d0\u793a", "\u5f53\u524d Mod \u4ed3\u5e93\u8fd8\u6709\u4efb\u52a1\u6b63\u5728\u6267\u884c\uff0c\u8bf7\u7a0d\u540e\u518d\u68c0\u67e5\u3002")
         return
     if getattr(self, "koi_manage_import_mod_check_thread", None) is not None:
@@ -435,7 +435,7 @@ def _start_game_import_mod_check(
     progress.show()
 
     thread = QThread(self)
-    worker = _ZipmodModCheckQueueWorker(jobs)
+    worker = ModCheckQueueWorker(jobs)
     worker.moveToThread(thread)
     bridge = _GameImportModCheckBridge(self, progress, thread, plan, skipped_target, skipped_unsupported, skipped_error)
     progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
