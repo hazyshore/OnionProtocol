@@ -1,6 +1,7 @@
 'use strict'
 
 const { createHash } = require('node:crypto')
+const dns = require('node:dns')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
@@ -20,6 +21,7 @@ const CLOUD_USER_AGENT = 'OnionProtocol CloudMirror/1.0'
 exports.Config = Config
 
 exports.apply = function apply(ctx, config) {
+  configureDnsResultOrder(config)
   const recentImages = new Map()
   const pendingDownloads = new Map()
   economy.registerEconomyTables(ctx)
@@ -244,6 +246,15 @@ exports.apply = function apply(ctx, config) {
       }
       return `已收到发送请求：${normalized}。但文件发送功能尚未实现。`
     })
+}
+
+function configureDnsResultOrder(config) {
+  if (!config || config.preferIpv4 === false) return
+  try {
+    if (typeof dns.setDefaultResultOrder === 'function') {
+      dns.setDefaultResultOrder('ipv4first')
+    }
+  } catch (_) {}
 }
 
 function normalizeArg(value) {
@@ -498,7 +509,7 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
   }
 
   try {
-    await sendDownloadStatus(session, `下载完成：${download.filename}${download.size ? `（${formatFileSize(download.size)}）` : ''}\n正在上传群文件，请稍候。`)
+    await sendDownloadStatus(session, `下载完成：${download.filename}${download.size ? `（${formatFileSize(download.size)}）` : ''}\n正在上传群文件，请稍候。\nQQ 群文件可能需要较长时间才显示。`)
     const sent = await sendDownloadedFileWithFallbacks(session, download.path, download.filename, config, download.sha256)
     download.sendPaths = sent.extraPaths
     download.sentFilename = sent.filename
@@ -520,7 +531,7 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
   return [
     formatDownloadPaymentLine(payment),
     formatSubmittedFilenameLine(download.filename, config, download.sentFilename, download.sendRetried),
-    '文件较大时可能稍后才会显示在群里。',
+    'QQ 群文件可能需要 10 分钟以上才显示，请稍后在群文件或聊天中查看。',
   ].filter(Boolean).join('\n')
 }
 

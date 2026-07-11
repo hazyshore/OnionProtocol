@@ -65,7 +65,8 @@ The same user can reply to that OCR result message with:
 Any user in the same channel can reply within the pending download window.
 During file delivery the bot sends progress messages for download start and
 group-file upload start. The final reply says `已提交发送` because QQ may still
-need a short time to display larger files after Koishi returns.
+need a long time to display larger files after Koishi returns. Real QQ official
+adapter tests have shown that a file may appear more than 10 minutes later.
 If the QQ adapter returns `Internal Server Error`, the plugin reports it as a QQ
 upload failure instead of treating every failure as a full group-file storage
 error.
@@ -84,14 +85,19 @@ enabling group file delivery.
 - `cloudBaseUrl`: OnionProtocol cloud API base URL.
 - `memberKey`: member key for cloud query and download requests.
 - `requestRetryCount`: retry count for temporary cloud request failures.
+- `preferIpv4`: makes cloud requests prefer IPv4 in the current Node process.
+  This is useful on NAS deployments where IPv6 is unreachable or Cloudflare
+  DNS routing is unstable. It is equivalent to starting Node with
+  `--dns-result-order=ipv4first` and is enabled by default.
 - `ocrEngine`: `rapidocr`, `tesseract`, or `auto`.
 - `ocrServiceUrl`: external RapidOCR service URL.
 - `allowGroupFileSend`: enables group file sending after adapter testing.
 - `sendFileMode`: `koishi-file` sends a file message. `url-only` is kept only
   for old config compatibility and will not output download URLs.
 - `sentFileKeepMs`: how long a successfully sent downloaded file is kept in the
-  temporary directory before cleanup. The default is 10 minutes. This avoids
-  deleting large files before the QQ adapter has finished reading them.
+  temporary directory before cleanup. The default is 1 hour. This avoids
+  deleting large files while the QQ official file pipeline is still processing
+  delayed group-file display.
 - `sendFilenameMode`: how downloaded Mod filenames are presented to QQ. The
   default `zip-for-zipmod` sends `.zipmod` files as `.zip` to avoid QQ official
   adapter upload failures caused by extension handling. Upload names are also

@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
+const dns = require('node:dns')
 const fs = require('node:fs')
 const Module = require('node:module')
 
@@ -96,6 +97,7 @@ function baseConfig(overrides = {}) {
     deviceHash: '',
     requestTimeoutMs: 10000,
     requestRetryCount: 2,
+    preferIpv4: true,
     enableMonetary: false,
     queryCost: 0,
     downloadCost: 0,
@@ -299,6 +301,10 @@ async function main() {
 
     const ctx = createMockContext()
     plugin.apply(ctx, baseConfig())
+
+    if (typeof dns.getDefaultResultOrder === 'function') {
+      assert.equal(dns.getDefaultResultOrder(), 'ipv4first')
+    }
 
     assert(ctx.commands.has('op [input:text]'), 'op router command should be registered')
     assert(ctx.commands.has('op.ping'), 'op.ping command should be registered')
@@ -900,7 +906,7 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.17/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.19/)
     assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)

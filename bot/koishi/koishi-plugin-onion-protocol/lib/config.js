@@ -5,7 +5,7 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.5.17'
+const PLUGIN_VERSION = '0.5.19'
 
 const DEFAULT_LOTTERY_PRIZES = [
   { name: '未中奖', probability: 70, reward: 0 },
@@ -49,6 +49,9 @@ const Config = Schema.intersect([
     requestRetryCount: Schema.number()
       .default(2)
       .description('云端请求失败后的重试次数。'),
+    preferIpv4: Schema.boolean()
+      .default(true)
+      .description('云端请求优先使用 IPv4，适合 IPv6 不通或 Cloudflare 选路不稳定的 NAS 环境。'),
   }).description('云端查询设置'),
 
   Schema.object({
@@ -257,8 +260,8 @@ const Config = Schema.intersect([
       .default('zip-for-zipmod')
       .description('发送给 QQ 的文件名处理方式。只改展示文件名，不修改文件内容。'),
     sentFileKeepMs: Schema.number()
-      .default(10 * 60 * 1000)
-      .description('文件发送成功后保留临时文件的时间，避免大文件尚未上传完成就被清理。'),
+      .default(60 * 60 * 1000)
+      .description('文件发送成功后保留临时文件的时间。QQ 群文件可能延迟十几分钟才显示，建议保留较久。'),
   }).description('文件发送设置'),
 
   Schema.object({

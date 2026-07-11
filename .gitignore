@@ -74,6 +74,7 @@ decrypted_files/
 交接摘要.md
 HANDOFF_SUMMARY.md
 .claude/
+.codex-tmp/
 haremdb-main/haremdb-main/
 build_upload_gui_pyinstaller/
 dist_upload_gui/
@@ -112,9 +113,7 @@ bot/ocr-service/payload.txt
 bot/ocr-service/test.png
 bot/ocr-service/uvicorn_fix/
 bot/openclaw/
-.codex-tmp/selftest-report/
 installer/
 website/downloads/
 GitHub_README_闭源发布仓库.md
 论坛正文_功能介绍.md
-
