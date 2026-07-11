@@ -1126,7 +1126,44 @@ def _cloud_candidate_entries_for_row(row: dict[str, object]) -> list[CloudMirror
             entries.append(candidate)
         elif isinstance(candidate, dict):
             entries.append(_cloud_candidate_entry_from_dict(parent, candidate))
-    return entries
+    return _dedupe_cloud_candidate_entries(entries)
+
+
+def _dedupe_cloud_candidate_entries(entries: list[CloudMirrorEntry]) -> list[CloudMirrorEntry]:
+    out: list[CloudMirrorEntry] = []
+    by_key: dict[str, CloudMirrorEntry] = {}
+    for entry in entries:
+        key = str(entry.sha256 or "").strip().lower()
+        if not key:
+            key = "|".join([
+                str(entry.guid or "").strip().lower(),
+                str(entry.shader_name or "").strip().lower(),
+                str(entry.name or "").strip().lower(),
+                str(entry.version or "").strip().lower(),
+                str(entry.author or "").strip().lower(),
+            ])
+        if not key:
+            out.append(entry)
+            continue
+        existing = by_key.get(key)
+        if existing is None:
+            by_key[key] = entry
+            out.append(entry)
+            continue
+        if not existing.ticket and entry.ticket:
+            existing.ticket = entry.ticket
+        if not existing.download_url and entry.download_url:
+            existing.download_url = entry.download_url
+        for attr in ("guid", "kind", "shader_name", "name", "version", "author", "primary_guid", "match_confidence", "expected_guid", "expected_shader"):
+            if not getattr(existing, attr, "") and getattr(entry, attr, ""):
+                setattr(existing, attr, getattr(entry, attr))
+        if not existing.size and entry.size:
+            existing.size = entry.size
+        if not existing.migration_guids and entry.migration_guids:
+            existing.migration_guids = list(entry.migration_guids)
+        if not existing.expires_at and entry.expires_at:
+            existing.expires_at = entry.expires_at
+    return out
 
 
 def _row_cloud_available_label(row: dict[str, object]) -> str:
@@ -1165,7 +1202,8 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
             row["_cloud_entry"] = None
             row["_cloud_multi_entry"] = entry
             row["_cloud_candidates"] = list(getattr(entry, "candidates", []) or [])
-            row["diagnostic"] = f"云端候选 {len(getattr(entry, 'candidates', []) or [])} 个，需要人工确认。"
+            candidate_count = len(_cloud_candidate_entries_for_row(row))
+            row["diagnostic"] = f"云端候选 {candidate_count} 个，需要人工确认。"
         else:
             row["cloud_status"] = "未收录"
             row["_cloud_entry"] = None
@@ -1244,7 +1282,7 @@ def _short_sha256(value: object) -> str:
     return f"{text[:12]}...{text[-6:]}"
 
 
-def _choose_cloud_candidate_for_row(self, row: dict[str, object]) -> CloudMirrorEntry | None:
+def _choose_cloud_candidate_for_row(self, row: dict[str, object]) -> CloudMirrorEntry | list[CloudMirrorEntry] | None:
     candidates = _cloud_candidate_entries_for_row(row)
     if not candidates:
         QMessageBox.information(self, "云端候选", "这个多候选条目没有可展示的候选信息，请重新检查云端状态。")
@@ -1263,7 +1301,7 @@ def _choose_cloud_candidate_for_row(self, row: dict[str, object]) -> CloudMirror
     title.setObjectName("SectionTitleLabel")
     layout.addWidget(title)
 
-    hint = QLabel("只会下载你选中的这一项；下载后仍会校验 SHA256、manifest GUID / Shader。")
+    hint = QLabel("可选择一个候选，也可下载全部唯一候选；下载后仍会校验 SHA256、manifest GUID / Shader。")
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     layout.addWidget(hint)
@@ -1322,13 +1360,15 @@ def _choose_cloud_candidate_for_row(self, row: dict[str, object]) -> CloudMirror
     button_row = QHBoxLayout()
     button_row.addStretch(1)
     cancel_button = QPushButton("取消")
+    all_button = QPushButton("下载全部候选")
     choose_button = QPushButton("选择并下载")
     choose_button.setObjectName("PrimaryActionButton")
     button_row.addWidget(cancel_button)
+    button_row.addWidget(all_button)
     button_row.addWidget(choose_button)
     layout.addLayout(button_row)
 
-    selected: dict[str, CloudMirrorEntry | None] = {"entry": None}
+    selected: dict[str, CloudMirrorEntry | list[CloudMirrorEntry] | None] = {"entry": None}
 
     def current_entry() -> CloudMirrorEntry | None:
         index = int(table.currentRow())
@@ -1354,13 +1394,23 @@ def _choose_cloud_candidate_for_row(self, row: dict[str, object]) -> CloudMirror
         selected["entry"] = entry
         dialog.accept()
 
+    def accept_all() -> None:
+        available = [entry for entry in candidates if entry.available]
+        if not available:
+            QMessageBox.information(dialog, "云端候选", "这些候选都缺少下载票据，不能下载。请重新检查云端状态。")
+            return
+        selected["entry"] = available
+        dialog.accept()
+
     cancel_button.clicked.connect(dialog.reject)
+    all_button.clicked.connect(accept_all)
     choose_button.clicked.connect(accept_choice)
     table.itemSelectionChanged.connect(refresh_choice_state)
     table.itemDoubleClicked.connect(lambda _item: accept_choice())
     first_available = next((index for index, item in enumerate(candidates) if item.available), 0)
     table.selectRow(first_available)
     refresh_choice_state()
+    all_button.setEnabled(any(item.available for item in candidates))
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
@@ -1500,6 +1550,20 @@ def download_mod_usage_cloud_available(self) -> None:
             selected_entry = _choose_cloud_candidate_for_row(self, row)
             if selected_entry is None:
                 return
+            if isinstance(selected_entry, list):
+                selected_entries = [entry for entry in selected_entry if entry.available]
+                if not selected_entries:
+                    return
+                row["_cloud_entry"] = selected_entries[0]
+                row["cloud_status"] = _row_cloud_available_label(row)
+                row["cloud_name"] = f"已选择 {len(selected_entries)} 个候选"
+                row["diagnostic"] = f"已选择全部云端候选：{len(selected_entries)} 个唯一文件。"
+                for entry in selected_entries:
+                    queued_row = dict(row)
+                    queued_row["_cloud_entry"] = entry
+                    queued_row["cloud_name"] = entry.name or ""
+                    available_rows.append(queued_row)
+                continue
             row["_cloud_entry"] = selected_entry
             row["cloud_status"] = _row_cloud_available_label(row)
             row["cloud_name"] = selected_entry.name or ""

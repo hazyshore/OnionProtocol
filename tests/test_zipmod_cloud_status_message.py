@@ -239,6 +239,23 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         self.assertEqual(len(row["_cloud_candidates"]), 2)
         self.assertIs(row["_cloud_multi_entry"], entry)
 
+    def test_cloud_candidate_entries_are_deduped_by_sha256(self):
+        parent = SimpleNamespace(guid="multi-guid", kind="guid", shader_name="", match_confidence="multi_candidate")
+        row = {
+            "_cloud_multi_entry": parent,
+            "_cloud_candidates": [
+                {"name": "Candidate A", "sha256": "a" * 64, "ticket": ""},
+                {"name": "Candidate A duplicate", "sha256": "a" * 64, "ticket": "ticket-a"},
+                {"name": "Candidate B", "sha256": "b" * 64, "ticket": "ticket-b"},
+            ],
+        }
+
+        entries = koi_zipmod_page._cloud_candidate_entries_for_row(row)
+
+        self.assertEqual(len(entries), 2)
+        self.assertEqual([entry.sha256 for entry in entries], ["a" * 64, "b" * 64])
+        self.assertEqual(entries[0].ticket, "ticket-a")
+
     def test_cloud_candidate_dict_becomes_downloadable_entry(self):
         parent = SimpleNamespace(guid="multi-guid", kind="guid", shader_name="", match_confidence="multi_candidate")
         entry = koi_zipmod_page._cloud_candidate_entry_from_dict(
@@ -330,6 +347,76 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
             self.assertEqual(captured["jobs"][0]["entry"], chosen)
             self.assertEqual(captured["jobs"][0]["key"], "c" * 64)
             self.assertEqual(row["cloud_status"], "云端可补")
+
+    def test_download_cloud_available_can_queue_all_multi_candidates(self):
+        harness = _Harness()
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            entries = [
+                koi_zipmod_page.CloudMirrorEntry(
+                    guid="multi-guid",
+                    status="available",
+                    kind="guid",
+                    name=f"Chosen {index}.zipmod",
+                    sha256=char * 64,
+                    ticket=f"ticket-{char}",
+                    size=123,
+                )
+                for index, char in enumerate(("c", "d"), start=1)
+            ]
+            row = {
+                "guid": "multi-guid",
+                "game": "KK",
+                "local_status": "仓库未找到",
+                "cloud_status": "云端多候选需确认",
+                "_cloud_candidates": [{"name": item.name, "sha256": item.sha256, "ticket": item.ticket, "status": "available"} for item in entries],
+                "_cloud_entry": None,
+            }
+            harness.koi_zipmod_mod_usage_rows = [row]
+            harness.koi_paths = {
+                "cloud_mirror": {"enabled": True, "endpoint": "https://worker.example"},
+                "mod_repository": str(tmp / "repo"),
+            }
+            captured = {}
+
+            class _Signal:
+                def connect(self, *_args, **_kwargs):
+                    return None
+
+            class _Worker:
+                def __init__(self, jobs, config):
+                    captured["jobs"] = list(jobs)
+                    captured["config"] = config
+                    self.progress = _Signal()
+                    self.transferProgress = _Signal()
+                    self.finishedResult = _Signal()
+                    self.finished = _Signal()
+
+                def start(self):
+                    captured["started"] = True
+
+                def deleteLater(self):
+                    return None
+
+            config = SimpleNamespace(is_ready=True, max_guids_per_request=80)
+
+            with (
+                patch.object(koi_zipmod_page, "_zipmod_repository_busy", return_value=False),
+                patch.object(koi_zipmod_page, "_mod_usage_rows_for_current_scope", return_value=([row], True)),
+                patch.object(koi_zipmod_page, "normalize_cloud_config", return_value=config),
+                patch.object(koi_zipmod_page, "_choose_cloud_candidate_for_row", return_value=entries),
+                patch.object(koi_zipmod_page, "refresh_mod_usage_table", lambda _self: None),
+                patch.object(koi_zipmod_page, "_set_cloud_download_progress", lambda *_args, **_kwargs: None),
+                patch.object(koi_zipmod_page, "_set_zipmod_repository_busy", lambda *_args, **_kwargs: None),
+                patch.object(koi_zipmod_page.QMessageBox, "question", return_value=koi_zipmod_page.QMessageBox.StandardButton.Yes),
+                patch.object(koi_zipmod_page, "_CloudModDownloadWorker", _Worker),
+            ):
+                koi_zipmod_page.download_mod_usage_cloud_available(harness)
+
+            self.assertTrue(captured["started"])
+            self.assertEqual([job["key"] for job in captured["jobs"]], ["c" * 64, "d" * 64])
+            self.assertEqual(row["cloud_status"], "云端可补")
+            self.assertIn("已选择全部云端候选", row["diagnostic"])
 
 
 if __name__ == "__main__":
