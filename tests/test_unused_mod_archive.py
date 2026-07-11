@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QAbstractItemView, QApplication
 
 from core.koi_loader.models import ModRequirement, ZipmodInfo
 from core.koi_loader.unused_mod_archive import (
@@ -22,7 +22,7 @@ from core.koi_loader.unused_mod_archive import (
 )
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from core.koi_loader.zipmod_cache import build_global_zipmod_index, load_global_zipmod_scan
-from ui.unused_mod_archive_dialog import UnusedModArchiveDialog, UnusedModTableModel
+from ui.unused_mod_archive_dialog import UnusedModArchiveDialog, UnusedModFilterProxy, UnusedModTableModel
 from ui.floating_scrollbars import OVERLAY_SCROLLBAR_INSTALLED_PROPERTY
 from ui.styles import get_dark_stylesheet
 
@@ -396,13 +396,22 @@ class UnusedModArchiveTests(unittest.TestCase):
             )
             model = UnusedModTableModel()
             model.set_rows([candidate, protected])
-            self.assertEqual(model.selected_items(), [])
-            self.assertTrue(model.flags(model.index(0, 0)) & Qt.ItemFlag.ItemIsUserCheckable)
-            self.assertFalse(model.flags(model.index(1, 0)) & Qt.ItemFlag.ItemIsUserCheckable)
+            self.assertTrue(model.flags(model.index(0, 0)) & Qt.ItemFlag.ItemIsSelectable)
+            self.assertFalse(model.flags(model.index(1, 0)) & Qt.ItemFlag.ItemIsSelectable)
+            self.assertIsNone(model.data(model.index(0, 0), Qt.ItemDataRole.CheckStateRole))
+
+            proxy = UnusedModFilterProxy()
+            proxy.setSourceModel(model)
+            proxy.set_status("未发现引用")
+            self.assertEqual(proxy.visible_selectable_rows(), [0])
+            proxy.set_status("受保护")
+            self.assertEqual(proxy.visible_selectable_rows(), [])
 
     def test_archive_dialog_styles_include_outlined_buttons_and_clipped_table(self):
         stylesheet = get_dark_stylesheet()
         self.assertIn('QDialog QPushButton[koiOutlinedButton="true"]', stylesheet)
+        self.assertIn("QDialog QComboBox#UnusedModArchiveComboBox", stylesheet)
+        self.assertIn("QDialog QComboBox#UnusedModArchiveComboBox::drop-down", stylesheet)
         self.assertIn("QFrame#UnusedModArchiveTableFrame", stylesheet)
         self.assertIn("QTableView#UnusedModArchiveTable::viewport", stylesheet)
 
@@ -420,15 +429,33 @@ class UnusedModArchiveTests(unittest.TestCase):
         try:
             self.assertTrue(dialog.extra_game.mask().isEmpty())
             self.assertTrue(dialog.status_filter.mask().isEmpty())
-            self.assertEqual(dialog.extra_game.objectName(), "ValueComboBox")
-            self.assertEqual(dialog.status_filter.objectName(), "ValueComboBox")
-            self.assertEqual(dialog.workers_combo.objectName(), "ValueComboBox")
+            self.assertEqual(dialog.extra_game.objectName(), "UnusedModArchiveComboBox")
+            self.assertEqual(dialog.status_filter.objectName(), "UnusedModArchiveComboBox")
+            self.assertEqual(dialog.workers_combo.objectName(), "UnusedModArchiveComboBox")
+            self.assertEqual(dialog.select_all_button.text(), "全选当前结果")
+            self.assertEqual(dialog.clear_button.text(), "取消全部选择")
+            self.assertEqual(dialog.table.selectionBehavior(), QAbstractItemView.SelectionBehavior.SelectRows)
+            self.assertEqual(dialog.table.selectionMode(), QAbstractItemView.SelectionMode.ExtendedSelection)
             self.assertEqual(dialog.extra_game.height(), 28)
             self.assertFalse(dialog.extra_roots.mask().isEmpty())
             self.assertFalse(dialog.table.mask().isEmpty())
             self.assertTrue(dialog.table.property(OVERLAY_SCROLLBAR_INSTALLED_PROPERTY))
-            self.assertTrue(dialog.table.isColumnHidden(10))
+            self.assertTrue(dialog.table.isColumnHidden(9))
             self.assertTrue(dialog.table.horizontalHeader().stretchLastSection())
+
+            candidate = UnusedModCandidate(
+                "kk_mods", "KK Mods", "kk", "D:/mods", "D:/mods/a.zipmod", "a.zipmod", "a.zipmod",
+                1, 1, "a", [], "A", "", ["character_custom"], [], "未发现引用", "test",
+            )
+            protected = UnusedModCandidate(
+                "kk_mods", "KK Mods", "kk", "D:/mods", "D:/mods/b.zipmod", "b.zipmod", "b.zipmod",
+                1, 1, "b", [], "B", "", ["shader"], [], "受保护", "test",
+            )
+            dialog.model.set_rows([candidate, protected])
+            dialog._set_all(True)
+            self.assertEqual(dialog._selected_items(), [candidate])
+            dialog._set_all(False)
+            self.assertEqual(dialog._selected_items(), [])
         finally:
             dialog.close()
 

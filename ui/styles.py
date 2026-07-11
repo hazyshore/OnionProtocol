@@ -553,6 +553,13 @@ def _base_dark_stylesheet():
                 border-color: #303448;
                 color: #747c95;
             }
+            QDialog QComboBox#UnusedModArchiveComboBox {
+                border-radius: 8px;
+            }
+            QDialog QComboBox#UnusedModArchiveComboBox::drop-down {
+                border-top-right-radius: 8px;
+                border-bottom-right-radius: 8px;
+            }
             QDialog QPushButton#TitleBarCloseButton {
                 background-color: transparent;
                 border: none;
@@ -4271,6 +4278,13 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             background-color: {theme_color(theme, "button_disabled_bg")};
             color: {theme_color(theme, "button_disabled_text")};
             border-color: {theme_color(theme, "panel_border")};
+        }}
+        QDialog QComboBox#UnusedModArchiveComboBox {{
+            border-radius: {theme_shape(theme, "radius_sm")}px;
+        }}
+        QDialog QComboBox#UnusedModArchiveComboBox::drop-down {{
+            border-top-right-radius: {theme_shape(theme, "radius_sm")}px;
+            border-bottom-right-radius: {theme_shape(theme, "radius_sm")}px;
         }}
         QFrame#UnusedModArchiveTableFrame {{
             background-color: {theme_color(theme, "table_bg")};

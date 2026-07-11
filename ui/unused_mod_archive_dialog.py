@@ -3,7 +3,18 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QSortFilterProxyModel, QThread, Qt, Signal, Slot
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QItemSelection,
+    QItemSelectionModel,
+    QModelIndex,
+    QObject,
+    QSortFilterProxyModel,
+    QThread,
+    Qt,
+    Signal,
+    Slot,
+)
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QDesktopServices, QPainterPath, QRegion
 from PySide6.QtCore import QUrl
@@ -91,12 +102,11 @@ def _format_size(value: int) -> str:
 
 
 class UnusedModTableModel(QAbstractTableModel):
-    COLUMNS = ("选择", "状态", "判定理由", "Mod 名称", "GUID", "作者", "内容类型", "来源", "大小", "相对路径", "完整路径")
+    COLUMNS = ("状态", "判定理由", "Mod 名称", "GUID", "作者", "内容类型", "来源", "大小", "相对路径", "完整路径")
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.rows: list[UnusedModCandidate] = []
-        self.checked: set[str] = set()
 
     def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self.rows)
@@ -110,17 +120,17 @@ class UnusedModTableModel(QAbstractTableModel):
         return super().headerData(section, orientation, role)
 
     def flags(self, index: QModelIndex):
-        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-        if index.isValid() and index.column() == 0 and self.rows[index.row()].selectable:
-            flags |= Qt.ItemFlag.ItemIsUserCheckable
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
+        flags = Qt.ItemFlag.ItemIsEnabled
+        if self.rows[index.row()].selectable:
+            flags |= Qt.ItemFlag.ItemIsSelectable
         return flags
 
     def data(self, index: QModelIndex, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid() or not (0 <= index.row() < len(self.rows)):
             return None
         item = self.rows[index.row()]
-        if role == Qt.ItemDataRole.CheckStateRole and index.column() == 0 and item.selectable:
-            return Qt.CheckState.Checked if item.path in self.checked else Qt.CheckState.Unchecked
         if role == Qt.ItemDataRole.UserRole:
             return item
         if role == Qt.ItemDataRole.ToolTipRole:
@@ -129,7 +139,6 @@ class UnusedModTableModel(QAbstractTableModel):
         if role != Qt.ItemDataRole.DisplayRole:
             return None
         values = (
-            "",
             item.status,
             item.reason,
             item.name or item.file_name,
@@ -143,33 +152,10 @@ class UnusedModTableModel(QAbstractTableModel):
         )
         return values[index.column()]
 
-    def setData(self, index: QModelIndex, value, role=Qt.ItemDataRole.EditRole) -> bool:
-        if role != Qt.ItemDataRole.CheckStateRole or not index.isValid() or index.column() != 0:
-            return False
-        item = self.rows[index.row()]
-        if not item.selectable:
-            return False
-        raw_value = getattr(value, "value", value)
-        if int(raw_value) == int(Qt.CheckState.Checked.value):
-            self.checked.add(item.path)
-        else:
-            self.checked.discard(item.path)
-        self.dataChanged.emit(index, index, [Qt.ItemDataRole.CheckStateRole])
-        return True
-
     def set_rows(self, rows: list[UnusedModCandidate]) -> None:
         self.beginResetModel()
         self.rows = list(rows)
-        self.checked.clear()
         self.endResetModel()
-
-    def set_all_selectable(self, checked: bool) -> None:
-        self.checked = {item.path for item in self.rows if item.selectable} if checked else set()
-        if self.rows:
-            self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 0), [Qt.ItemDataRole.CheckStateRole])
-
-    def selected_items(self) -> list[UnusedModCandidate]:
-        return [item for item in self.rows if item.path in self.checked and item.selectable]
 
     def remove_paths(self, paths: set[str]) -> None:
         self.set_rows([item for item in self.rows if item.path not in paths])
@@ -201,6 +187,20 @@ class UnusedModFilterProxy(QSortFilterProxyModel):
             return True
         haystack = " ".join((item.guid, item.name, item.author, item.file_name, item.relative_path, item.path)).lower()
         return self.needle in haystack
+
+    def visible_selectable_rows(self) -> list[int]:
+        model = self.sourceModel()
+        if not isinstance(model, UnusedModTableModel):
+            return []
+        rows: list[int] = []
+        for proxy_row in range(self.rowCount()):
+            source_index = self.mapToSource(self.index(proxy_row, 0))
+            if not source_index.isValid():
+                continue
+            item = model.rows[source_index.row()]
+            if item.selectable:
+                rows.append(proxy_row)
+        return rows
 
 
 class _UnusedModTaskWorker(QObject):
@@ -262,7 +262,7 @@ class UnusedModArchiveDialog(ThemedDialog):
 
         extra_row = QHBoxLayout()
         self.extra_game = QComboBox(self)
-        self.extra_game.setObjectName("ValueComboBox")
+        self.extra_game.setObjectName("UnusedModArchiveComboBox")
         self.extra_game.setFixedHeight(28)
         self.extra_game.addItem("KK", "kk")
         self.extra_game.addItem("KKS", "kks")
@@ -277,7 +277,7 @@ class UnusedModArchiveDialog(ThemedDialog):
         extra_row.addStretch(1)
         extra_row.addWidget(QLabel("扫描线程数", self))
         self.workers_combo = QComboBox(self)
-        self.workers_combo.setObjectName("ValueComboBox")
+        self.workers_combo.setObjectName("UnusedModArchiveComboBox")
         self.workers_combo.setFixedHeight(28)
         for value in mod_check_queue_parse_worker_options():
             self.workers_combo.addItem(str(value), value)
@@ -298,15 +298,17 @@ class UnusedModArchiveDialog(ThemedDialog):
 
         filter_row = QHBoxLayout()
         self.status_filter = QComboBox(self)
-        self.status_filter.setObjectName("ValueComboBox")
+        self.status_filter.setObjectName("UnusedModArchiveComboBox")
         self.status_filter.setFixedHeight(28)
         self.status_filter.addItems(["全部状态", *STATUS_ORDER])
         self.search = QLineEdit(self)
         self.search.setPlaceholderText("GUID/名称/作者/路径搜索")
         self.scan_button = QPushButton("开始扫描", self)
         self.scan_button.setObjectName("PrimaryActionButton")
-        self.select_all_button = QPushButton("选择全部高置信候选", self)
-        self.clear_button = QPushButton("取消选择", self)
+        self.select_all_button = QPushButton("全选当前结果", self)
+        self.select_all_button.setToolTip("勾选当前状态筛选和搜索结果中的全部可归档 Mod")
+        self.clear_button = QPushButton("取消全部选择", self)
+        self.clear_button.setToolTip("取消所有已勾选的 Mod")
         self.reveal_button = QPushButton("打开文件位置", self)
         self.history_button = QPushButton("归档历史", self)
         filter_row.addWidget(self.status_filter)
@@ -329,23 +331,22 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.table.setObjectName("UnusedModArchiveTable")
         self.table.setModel(self.proxy)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setAlternatingRowColors(True)
         self.table.setSortingEnabled(True)
         self.table.verticalHeader().hide()
         self.table.setFrameShape(QFrame.Shape.NoFrame)
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.setColumnWidth(0, 54)
-        self.table.setColumnWidth(1, 94)
-        self.table.setColumnWidth(2, 260)
+        self.table.setColumnWidth(0, 94)
+        self.table.setColumnWidth(1, 260)
+        self.table.setColumnWidth(2, 190)
         self.table.setColumnWidth(3, 190)
-        self.table.setColumnWidth(4, 190)
-        self.table.setColumnWidth(5, 130)
-        self.table.setColumnWidth(6, 170)
-        self.table.setColumnWidth(7, 90)
-        self.table.setColumnWidth(8, 85)
-        self.table.setColumnWidth(9, 360)
-        self.table.setColumnHidden(10, True)
+        self.table.setColumnWidth(4, 130)
+        self.table.setColumnWidth(5, 170)
+        self.table.setColumnWidth(6, 90)
+        self.table.setColumnWidth(7, 85)
+        self.table.setColumnWidth(8, 360)
+        self.table.setColumnHidden(9, True)
         self.table_frame = _RoundedTableFrame(self)
         table_frame_layout = QVBoxLayout(self.table_frame)
         table_frame_layout.setContentsMargins(1, 1, 1, 1)
@@ -386,7 +387,7 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.archive_button.clicked.connect(self._start_archive)
         self.cancel_task_button.clicked.connect(self._cancel_task)
         self.close_button.clicked.connect(self.reject)
-        self.model.dataChanged.connect(lambda *_args: self._update_archive_button())
+        self.table.selectionModel().selectionChanged.connect(lambda *_args: self._update_archive_button())
         self._apply_outlined_button_roles()
 
     def _apply_outlined_button_roles(self) -> None:
@@ -469,7 +470,7 @@ class UnusedModArchiveDialog(ThemedDialog):
         )
 
     def _start_archive(self) -> None:
-        selected = self.model.selected_items()
+        selected = self._selected_items()
         if not selected:
             QMessageBox.information(self, "提示", "请先选择要归档的高置信候选。")
             return
@@ -592,12 +593,57 @@ class UnusedModArchiveDialog(ThemedDialog):
             QTimer.singleShot(0, self._start_scan)
 
     def _set_all(self, checked: bool) -> None:
-        self.model.set_all_selectable(checked)
+        selection_model = self.table.selectionModel()
+        if selection_model is None:
+            return
+        if not checked:
+            selection_model.clearSelection()
+            self._update_archive_button()
+            return
+
+        rows = self.proxy.visible_selectable_rows()
+        selection = QItemSelection()
+        last_column = max(0, self.proxy.columnCount() - 1)
+        if rows:
+            range_start = previous = rows[0]
+            for proxy_row in rows[1:]:
+                if proxy_row == previous + 1:
+                    previous = proxy_row
+                    continue
+                selection.select(
+                    self.proxy.index(range_start, 0),
+                    self.proxy.index(previous, last_column),
+                )
+                range_start = previous = proxy_row
+            selection.select(
+                self.proxy.index(range_start, 0),
+                self.proxy.index(previous, last_column),
+            )
+        selection_model.select(
+            selection,
+            QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows,
+        )
         self._update_archive_button()
 
     def _update_archive_button(self) -> None:
         busy = self.task_thread is not None
-        self.archive_button.setEnabled(not busy and bool(self.model.selected_items()))
+        selection_model = self.table.selectionModel()
+        has_selection = selection_model is not None and selection_model.hasSelection()
+        self.archive_button.setEnabled(not busy and has_selection)
+
+    def _selected_items(self) -> list[UnusedModCandidate]:
+        selection_model = self.table.selectionModel()
+        if selection_model is None:
+            return []
+        selected: list[UnusedModCandidate] = []
+        for proxy_index in selection_model.selectedRows(0):
+            source_index = self.proxy.mapToSource(proxy_index)
+            if not source_index.isValid() or not (0 <= source_index.row() < len(self.model.rows)):
+                continue
+            item = self.model.rows[source_index.row()]
+            if item.selectable:
+                selected.append(item)
+        return selected
 
     def _selected_candidate(self) -> UnusedModCandidate | None:
         index = self.table.currentIndex()
