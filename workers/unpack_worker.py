@@ -35,7 +35,19 @@ class UnpackWorker(QThread):
     progress_msg = Signal(int, str)
     finished_job = Signal()
 
-    def __init__(self, winrar_path, file_queue, output_dir, passwords, delete_source, keep_temp, sz_path="", tool_environment_warnings=None, image_key_path=""):
+    def __init__(
+        self,
+        winrar_path,
+        file_queue,
+        output_dir,
+        passwords,
+        delete_source,
+        keep_temp,
+        sz_path="",
+        tool_environment_warnings=None,
+        image_key_path="",
+        output_to_source=False,
+    ):
         super().__init__()
         self.winrar_path = winrar_path
         self.sz_path = sz_path or ""
@@ -46,6 +58,7 @@ class UnpackWorker(QThread):
         self.keep_temp = keep_temp
         self.tool_environment_warnings = list(tool_environment_warnings or [])
         self.image_key_path = str(image_key_path or "")
+        self.output_to_source = bool(output_to_source)
         self.password_failure_files = set()
         self.interactive_cancel_files = set()
         self.failure_reason_notes = []
@@ -156,6 +169,91 @@ class UnpackWorker(QThread):
 
     def classify_result_message(self, status, reason_text=""):
         return classify_unpack_result_message(status, reason_text)
+
+    def source_output_groups(self):
+        """按源文件父目录分组，保持队列中的首次出现顺序。"""
+        groups = {}
+        for raw_path in self.file_queue:
+            path = Path(raw_path)
+            parent = path.parent.resolve(strict=False)
+            key = os.path.normcase(str(parent))
+            if key not in groups:
+                groups[key] = {"output_dir": parent, "files": []}
+            groups[key]["files"].append(str(path))
+        return list(groups.values())
+
+    def create_source_batch_worker(self, files, output_dir):
+        return UnpackWorker(
+            self.winrar_path,
+            files,
+            str(output_dir),
+            self.passwords,
+            self.delete_source,
+            self.keep_temp,
+            self.sz_path,
+            self.tool_environment_warnings,
+            self.image_key_path,
+            False,
+        )
+
+    def run_source_output_batches(self):
+        groups = self.source_output_groups()
+        if not groups:
+            self.result_status = "failed"
+            self.result_reason = "解包队列为空"
+            self.result_message = self.classify_result_message("failed", self.result_reason)
+            self.report_progress(100, self.result_message)
+            self.finished_job.emit()
+            return
+
+        self.log("\n========== 按源文件位置解包 ==========")
+        self.log(f"输出策略：按源文件所在目录输出；共 {len(groups)} 个源目录批次。")
+        statuses = []
+        reasons = []
+        for index, group in enumerate(groups, 1):
+            output_dir = group["output_dir"]
+            files = group["files"]
+            self.log(f"\n[源目录] [{index}/{len(groups)}] {output_dir}（{len(files)} 个输入）")
+            child = self.create_source_batch_worker(files, output_dir)
+            child.log_msg.connect(lambda message: self.log(message))
+            child.progress_msg.connect(
+                lambda value, message, batch_index=index: self.report_progress(
+                    int(((batch_index - 1) + (value / 100.0)) / len(groups) * 100),
+                    f"源目录 [{batch_index}/{len(groups)}] {message}",
+                )
+            )
+            child.run()
+            statuses.append(child.result_status)
+            if child.result_reason and child.result_reason not in reasons:
+                reasons.append(child.result_reason)
+            self.password_failure_files.update(child.password_failure_files)
+            self.interactive_cancel_files.update(child.interactive_cancel_files)
+            for note in child.failure_reason_notes:
+                if note not in self.failure_reason_notes:
+                    self.failure_reason_notes.append(note)
+
+        success_count = sum(status == "success" for status in statuses)
+        partial_count = sum(status == "partial" for status in statuses)
+        failed_count = sum(status == "failed" for status in statuses)
+        reason_text = "；".join(reasons[:5])
+        if failed_count == 0 and partial_count == 0:
+            self.result_status = "success"
+            self.result_reason = f"已完成 {success_count} 个源目录批次"
+            self.result_message = self.classify_result_message("success")
+        elif success_count > 0 or partial_count > 0:
+            self.result_status = "partial"
+            self.result_reason = reason_text or f"完成 {success_count} 个，部分完成 {partial_count} 个，失败 {failed_count} 个源目录批次"
+            self.result_message = self.classify_result_message("partial", self.result_reason)
+        else:
+            self.result_status = "failed"
+            self.result_reason = reason_text or "所有源目录批次均未检测到有效解包输出"
+            self.result_message = self.classify_result_message("failed", self.result_reason)
+
+        self.log("\n========== 源目录批次汇总 ==========")
+        self.log(f"成功：{success_count} 个；部分完成：{partial_count} 个；失败：{failed_count} 个。")
+        self.log(f"任务结果：{self.result_message}")
+        self.report_progress(100, self.result_message)
+        self.finished_job.emit()
 
     def run_command_capture(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
         """执行外部命令并返回返回码和合并输出。
@@ -1230,6 +1328,10 @@ class UnpackWorker(QThread):
         self.log(f"[统计] 深度扫描：普通压缩壳 {archive_hits} 个，媒体伪装壳 {hidden_media_hits} 个，整理输出项目 {moved_count} 个。")
 
     def run(self):
+        if self.output_to_source:
+            self.run_source_output_batches()
+            return
+
         processed_count = 0
         standard_success_count = 0
         repaired_success_count = 0
@@ -1465,9 +1567,12 @@ class UnpackWorker(QThread):
                             self.mark_failure_reason(f"修复产物仍无法提取：{file_path.name}")
                     else:
                         fallback_count += 1
-                        fallback_target = unique_path(final_dir / file_path.name)
-                        shutil.copy2(file_path, fallback_target)
-                        self.log(f"  [保留] 修复未生成可用产物，原文件已复制到输出目录：{fallback_target.name}")
+                        if file_path.parent.resolve(strict=False) == final_dir.resolve(strict=False):
+                            self.log(f"  [保留] 修复未生成可用产物，原文件已保留在源目录：{file_path.name}")
+                        else:
+                            fallback_target = unique_path(final_dir / file_path.name)
+                            shutil.copy2(file_path, fallback_target)
+                            self.log(f"  [保留] 修复未生成可用产物，原文件已复制到输出目录：{fallback_target.name}")
                         self.mark_failure_reason(f"标准提取失败且修复未生成可用产物：{file_path.name}")
                     self.report_progress(file_progress_done, f"已处理 [{index}/{total_files}] {file_path.name}")
 

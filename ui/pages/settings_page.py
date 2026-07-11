@@ -153,6 +153,11 @@ def setup_settings_page(window):
         lambda: self.open_dir_from_line(self.out_line, "解包输出目录"),
     )
     self.out_line.setText(str(self.default_unpack_dir))
+    self.cb_unpack_output_to_source = QCheckBox("解包输出至源文件位置")
+    self.cb_unpack_output_to_source.setToolTip(
+        "开启后，每个解包任务会输出到源文件所在文件夹；来自不同文件夹的队列会分别输出。"
+    )
+    output_layout.addWidget(self.cb_unpack_output_to_source)
     self.out_pack_line = _path_row(
         self,
         output_layout,

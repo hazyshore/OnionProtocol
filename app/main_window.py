@@ -2909,6 +2909,8 @@ class AutoUnpackerApp(QMainWindow):
                     if is_same_path(out_unpack, self.legacy_unpack_dir):
                         out_unpack = str(self.default_unpack_dir)
                     self.out_line.setText(out_unpack)
+                if "unpack_output_to_source" in config and hasattr(self, "cb_unpack_output_to_source"):
+                    self.cb_unpack_output_to_source.setChecked(bool(config["unpack_output_to_source"]))
                 # 自动删除源文件属于高风险操作：每次启动都默认关闭，不从配置文件恢复为开启。
                 self.cb_delete.setChecked(False)
                 if "keep_temp" in config: self.cb_keep.setChecked(config["keep_temp"])
@@ -3061,7 +3063,8 @@ class AutoUnpackerApp(QMainWindow):
         config = {
             USER_MODE_CONFIG_KEY: normalize_user_mode(getattr(self, "user_mode", DEFAULT_USER_MODE)),
             CONFIG_THEME_KEY: getattr(self, "theme_ref", DEFAULT_THEME_ID) or DEFAULT_THEME_ID,
-            "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False, 
+            "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False,
+            "unpack_output_to_source": self.cb_unpack_output_to_source.isChecked() if hasattr(self, "cb_unpack_output_to_source") else False,
             "keep_temp": self.cb_keep.isChecked(),
             "clear_unpack_queue_done": self.cb_clear_unpack_queue_done.isChecked(),
             "unpack_image_key": self.unpack_image_key_line.text() if hasattr(self, "unpack_image_key_line") else "",
@@ -3198,6 +3201,8 @@ class AutoUnpackerApp(QMainWindow):
             self.list_widget_pack.queueChanged.connect(self.reset_pack_button_feedback)
         if hasattr(self, "out_line"):
             self.out_line.textChanged.connect(self.reset_unpack_button_feedback)
+        if hasattr(self, "cb_unpack_output_to_source"):
+            self.cb_unpack_output_to_source.toggled.connect(self.reset_unpack_button_feedback)
 
     def apply_worker_result_to_button(self, mode, worker):
         status = getattr(worker, "result_status", "failed") or "failed"
@@ -3233,7 +3238,7 @@ class AutoUnpackerApp(QMainWindow):
 
     def set_task_ui_busy(self, busy, mode=""):
         widget_names = (
-            "pw_text", "out_line",
+            "pw_text", "out_line", "cb_unpack_output_to_source",
             "unpack_image_key_line", "btn_unpack_choose_image_key", "btn_unpack_clear_image_key",
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
             "btn_open_unpack_output_dir", "btn_start_unpack", "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "cb_pack_remove_used_media", "pack_key_mode", "pack_pwd",
@@ -3523,6 +3528,7 @@ class AutoUnpackerApp(QMainWindow):
             self.sz_path,
             self.tool_environment_warnings,
             unpack_image_key,
+            self.cb_unpack_output_to_source.isChecked() if hasattr(self, "cb_unpack_output_to_source") else False,
         )
         self.unpack_worker.log_msg.connect(self.log)
         self.unpack_worker.progress_msg.connect(lambda value, message: self.set_task_progress("unpack", value, message))
