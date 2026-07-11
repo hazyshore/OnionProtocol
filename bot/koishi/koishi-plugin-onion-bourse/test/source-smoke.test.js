@@ -36,7 +36,7 @@ test('templates and bundled assets are present', () => {
 
 test('core config keys are retained', () => {
   const text = fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8')
-  for (const key of ['currency', 'stockName', 'initialPrice', 'precisionInteger', 'sellFeeTiers', 'enableProfitTracking', 'profitRankLimit', 'baseVolume', 'enableTradeImpact', 'tradeImpactStrength']) {
+  for (const key of ['currency', 'stockName', 'initialPrice', 'precisionInteger', 'sellFeeTiers', 'tradingDayMode', 'manualControlMaxMovePercent', 'manualControlSettleToTarget', 'enableProfitTracking', 'profitRankLimit', 'baseVolume', 'enableTradeImpact', 'tradeImpactStrength']) {
     assert.match(text, new RegExp(`${key}:`))
   }
 })

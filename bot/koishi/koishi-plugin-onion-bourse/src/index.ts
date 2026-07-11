@@ -718,9 +718,9 @@ function registerAdminCommands(deps) {
     const endTime = new Date(now.getTime() + duration * 3600 * 1e3);
     const currentPrice = getCurrentPrice();
     const baseStart = currentPrice;
-    const dayBase = getDailyOpenPrice() ?? baseStart;
-    const upper = Math.min(baseStart * 1.5, dayBase * 1.5);
-    const lower = Math.max(baseStart * 0.5, dayBase * 0.5);
+    const maxMoveRatio = resolveManualControlMaxMoveRatio(config);
+    const upper = baseStart * (1 + maxMoveRatio);
+    const lower = Math.max(1, baseStart * (1 - maxMoveRatio));
     const targetPriceClamped = Math.max(lower, Math.min(upper, price));
     const minutes = duration * 60;
     const trendFactor = (targetPriceClamped - currentPrice) / minutes;
@@ -756,7 +756,7 @@ function registerAdminCommands(deps) {
       manual: true,
       hours: duration
     });
-    const hint = targetPriceClamped !== price ? `（已按±50%限幅从${price}调整为${Number(targetPriceClamped.toFixed(2))}）` : "";
+    const hint = targetPriceClamped !== price ? `（已按±${Number((maxMoveRatio * 100).toFixed(2))}%限幅从${price}调整为${Number(targetPriceClamped.toFixed(2))}）` : "";
     return `宏观调控已设置：
 目标价格：${Number(targetPriceClamped.toFixed(2))}${hint}
 期限：${duration}小时
@@ -881,6 +881,10 @@ function resolveSellFeePercent(amount, tiers) {
   return Math.min(100, Math.max(0, percent));
 }
 __name(resolveSellFeePercent, "resolveSellFeePercent");
+function resolveManualControlMaxMoveRatio(config) {
+  return Math.max(0.1, Math.min(0.99, Number(config.manualControlMaxMovePercent || 90) / 100));
+}
+__name(resolveManualControlMaxMoveRatio, "resolveManualControlMaxMoveRatio");
 function registerStockCommands(deps) {
   const {
     ctx,
@@ -906,8 +910,10 @@ function registerStockCommands(deps) {
       return session.execute(`stock.${interval} ${rest}`);
     }
     const marketOpenNow = await isMarketOpen();
-    if (!marketOpenNow && !["day", "week"].includes(interval))
-      return "股市目前休市中。（开放时间：工作日 " + config.openHour + ":00 - " + config.closeHour + ":00）";
+    if (!marketOpenNow && !["day", "week"].includes(interval)) {
+      const tradingDayLabel = config.tradingDayMode === "weekday" ? "工作日 " : "每日 ";
+      return "股市目前休市中。（开放时间：" + tradingDayLabel + config.openHour + ":00 - " + config.closeHour + ":00）";
+    }
     let history;
     const now = /* @__PURE__ */ new Date();
     let klineOptions;
@@ -916,7 +922,8 @@ function registerStockCommands(deps) {
       const todayOpen = new Date(now);
       todayOpen.setHours(config.openHour, 0, 0, 0);
       const isWeekend = now.getDay() === 0 || now.getDay() === 6;
-      const hasMarketOpenToday = marketOpenNow || !isWeekend && now >= todayOpen;
+      const isClosedTradingDay = config.tradingDayMode === "weekday" && isWeekend;
+      const hasMarketOpenToday = marketOpenNow || !isClosedTradingDay && now >= todayOpen;
       const dayCandleCount = 12;
       if (hasMarketOpenToday) {
         history = await ctx.database.get(
@@ -1521,6 +1528,9 @@ var Config: import("koishi").Schema<import("./types").OnionBourseConfig> = impor
   import_koishi2.Schema.object({
     marketStatus: import_koishi2.Schema.union(["open", "close", "auto"]).default("auto").description(
       "股市开关状态：open=强制开启，close=强制关闭，auto=按时间自动"
+    ),
+    tradingDayMode: import_koishi2.Schema.union(["daily", "weekday"]).default("daily").description(
+      "交易日模式：daily=每天开市，weekday=仅工作日开市"
     )
   }).description("股市开关"),
   import_koishi2.Schema.object({
@@ -1545,6 +1555,9 @@ var Config: import("koishi").Schema<import("./types").OnionBourseConfig> = impor
     fixedUpdateTime: import_koishi2.Schema.boolean().default(false).description("是否固定宏观目标的更新时间"),
     fixedUpdateHour: import_koishi2.Schema.number().min(0).max(23).step(1).default(9).description("固定更新时间（小时，仅 fixedUpdateTime 为 true 时生效）"),
     biasMax: import_koishi2.Schema.number().min(0.1).max(0.9).step(0.01).default(0.45).description("宏观期望上下偏倚的最大值")
+    ,
+    manualControlMaxMovePercent: import_koishi2.Schema.number().min(10).max(99).step(1).default(90).description("管理员 stock.control 单次目标最大涨跌幅百分比"),
+    manualControlSettleToTarget: import_koishi2.Schema.boolean().default(true).description("手动调控到期时是否将价格结算到目标价")
   }).description("宏观调控高级设置"),
   import_koishi2.Schema.object({
     baseVolume: import_koishi2.Schema.number().min(0).step(1).default(1200).description("每次行情刷新生成的基础成交量"),
@@ -2170,7 +2183,7 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
     const now = /* @__PURE__ */ new Date();
     const day = now.getDay();
     const hour = now.getHours();
-    if (day === 0 || day === 6) return false;
+    if (config.tradingDayMode === "weekday" && (day === 0 || day === 6)) return false;
     if (hour < config.openHour || hour >= config.closeHour) return false;
     return true;
   }
@@ -2602,7 +2615,12 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
       needNewState = true;
     } else {
       const endTime = state.endTime || new Date(state.lastCycleStart.getTime() + 7 * 24 * 3600 * 1e3);
-      if (now > endTime) needNewState = true;
+      if (now > endTime) {
+        if (state.mode === "manual" && config.manualControlSettleToTarget) {
+          currentPrice = fmtPrice(Math.max(1, Number(state.targetPrice) || currentPrice));
+        }
+        needNewState = true;
+      }
     }
     const createAutoState = /* @__PURE__ */ __name(async () => {
       let endTime;
@@ -2711,6 +2729,8 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
     const totalReturn = patternReturn + reversionReturn + randomReturn + tradeImpactReturn;
     let newPrice = currentPrice * (1 + totalReturn);
     if (isManualControl && controlDirection !== 0) {
+      const pullStrength = cycleProgress > 0.95 ? 0.85 : cycleProgress > 0.85 ? 0.55 : 0.18 + cycleProgress * 0.22;
+      newPrice += (trackPrice - newPrice) * pullStrength;
       const guardBase = Math.min(currentPrice, trackPrice);
       const guardTop = Math.max(currentPrice, trackPrice);
       if (controlDirection > 0) {
@@ -2724,8 +2744,13 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
     const weekLower = basePrice * 0.5;
     const dayUpper = dayBase * 1.3;
     const dayLower = dayBase * 0.7;
-    const upperLimit = Math.min(weekUpper, dayUpper);
-    const lowerLimit = Math.max(weekLower, dayLower);
+    let upperLimit = Math.min(weekUpper, dayUpper);
+    let lowerLimit = Math.max(weekLower, dayLower);
+    if (isManualControl && controlDirection !== 0) {
+      const manualMaxMoveRatio = resolveManualControlMaxMoveRatio(config);
+      upperLimit = Math.max(upperLimit, basePrice * (1 + manualMaxMoveRatio), targetPrice * 1.02);
+      lowerLimit = Math.min(lowerLimit, Math.max(1, basePrice * (1 - manualMaxMoveRatio)), Math.max(1, targetPrice * 0.98));
+    }
     if (newPrice > upperLimit * 0.95) {
       const overshoot = (newPrice - upperLimit * 0.95) / (upperLimit * 0.05);
       newPrice = upperLimit * 0.95 + upperLimit * 0.05 * Math.tanh(overshoot);

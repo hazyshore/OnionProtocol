@@ -51,6 +51,10 @@ The local fork adds a lightweight market enrichment layer:
 - manual `stock.control` now switches to a same-direction K-line pattern and
   strengthens tracking toward the target, so an upward intervention will not be
   immediately dominated by a bearish script.
+- manual `stock.control` uses `manualControlMaxMovePercent` for the target
+  clamp and can settle to the requested target at the end of the manual window,
+  so administrator intervention behaves like an explicit target rather than a
+  weak macro hint.
 - manual intervention broadcasts can use separate playful Onion company news
   pools, such as DeepFunk product launches or QQ upload incidents.
 - news broadcasts hide internal target-price data by default; enable
@@ -60,12 +64,14 @@ The local fork adds a lightweight market enrichment layer:
   volatility through `manualVolatileNews`.
 - automatic company news events can fire on a real-time interval and write a
   matching macro trend so the following K-line movement reflects the news.
+- auto market hours now default to `daily`, so weekend trading stays open for
+  group play. Set `tradingDayMode` to `weekday` to restore weekend closure.
 
 ## Current Scope
 
 - Package name: `koishi-plugin-onion-bourse`
 - Koishi plugin name: `onion-bourse`
-- Current local package version: `0.1.7`.
+- Current local package version: `0.1.9`.
 - User commands remain compatible with the original stock plugin.
 - Database table names remain compatible with the original stock plugin.
 - The fork keeps the original command surface while adding Onion-specific
@@ -76,14 +82,14 @@ The local fork adds a lightweight market enrichment layer:
 Upload the generated package to the Koishi data directory, for example:
 
 ```text
-/koishi/external/packages/koishi-plugin-onion-bourse-0.1.7.tgz
+/koishi/external/packages/koishi-plugin-onion-bourse-0.1.9.tgz
 ```
 
 Then install it inside the Koishi container:
 
 ```bash
 cd /koishi
-yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.1.7.tgz
+yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.1.9.tgz
 ```
 
 Enable the plugin as `onion-bourse`. Do not enable the original

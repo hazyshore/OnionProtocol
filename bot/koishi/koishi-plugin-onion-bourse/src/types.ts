@@ -65,12 +65,15 @@ export interface OnionBourseConfig {
   minFreezeTime: number
   maxFreezeTime: number
   marketStatus: 'open' | 'close' | 'auto'
+  tradingDayMode: 'daily' | 'weekday'
   enableDebug: boolean
   sellFeeTiers: SellFeeTier[]
   precisionInteger: boolean
   fixedUpdateTime: boolean
   fixedUpdateHour: number
   biasMax: number
+  manualControlMaxMovePercent: number
+  manualControlSettleToTarget: boolean
   baseVolume: number
   enableTradeImpact: boolean
   tradeImpactStrength: number
