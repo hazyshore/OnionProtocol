@@ -41,6 +41,12 @@ ex-dividend logic. The added behavior is:
 
 The local fork adds a lightweight market enrichment layer:
 
+- complete multi-stock runtime with independent prices, K-line state, trade
+  pressure, macro state, dividends, news, and system dealer events per stock;
+- default stocks are `ONION` 洋葱股份, `DF` DeepFunk科技, `ZIP` ZipMod物流, and
+  `MGW` 麻瓜屋文娱. Legacy `MAIN` records are mapped to `ONION`;
+- system dealer events are enabled by default and broadcast semi-visible market
+  rumors such as accumulation, pump, washout, support, smash, and distribution;
 - stock history now stores `volume` and charts render volume bars;
 - buy/sell orders create short-lived market pressure that gently affects the
   next price updates, with configurable strength and decay;
@@ -71,7 +77,7 @@ The local fork adds a lightweight market enrichment layer:
 
 - Package name: `koishi-plugin-onion-bourse`
 - Koishi plugin name: `onion-bourse`
-- Current local package version: `0.1.9`.
+- Current local package version: `0.2.0`.
 - User commands remain compatible with the original stock plugin.
 - Database table names remain compatible with the original stock plugin.
 - The fork keeps the original command surface while adding Onion-specific
@@ -82,14 +88,14 @@ The local fork adds a lightweight market enrichment layer:
 Upload the generated package to the Koishi data directory, for example:
 
 ```text
-/koishi/external/packages/koishi-plugin-onion-bourse-0.1.9.tgz
+/koishi/external/packages/koishi-plugin-onion-bourse-0.2.0.tgz
 ```
 
 Then install it inside the Koishi container:
 
 ```bash
 cd /koishi
-yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.1.9.tgz
+yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.2.0.tgz
 ```
 
 Enable the plugin as `onion-bourse`. Do not enable the original

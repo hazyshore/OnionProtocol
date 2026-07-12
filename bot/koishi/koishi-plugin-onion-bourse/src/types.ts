@@ -42,6 +42,7 @@ export interface BourseState {
   marketOpenStatus?: 'open' | 'close' | 'auto'
   lastDividendDate?: Date
   lastAutoNewsDate?: Date
+  lastDealerDate?: Date
 }
 
 export type SellFeeTier = {
@@ -54,10 +55,19 @@ export type NewsItem = {
   weight: number
 }
 
+export type StockDefinition = {
+  id: string
+  name: string
+  initialPrice: number
+  volatility: number
+  maxHoldings?: number
+}
+
 export interface OnionBourseConfig {
   currency: string
   stockName: string
   initialPrice: number
+  stocks: StockDefinition[]
   maxHoldings: number
   openHour: number
   closeHour: number
@@ -99,6 +109,11 @@ export interface OnionBourseConfig {
   autoCompanyNewsMaxMovePercent: number
   autoCompanyNewsPositiveRate: number
   autoCompanyNewsVolatileRate: number
+  dealerEnabled: boolean
+  dealerIntervalHours: number
+  dealerEffectHours: number
+  dealerIntensityMinPercent: number
+  dealerIntensityMaxPercent: number
 }
 
 export type OnionBourseSchema = Schema<OnionBourseConfig>

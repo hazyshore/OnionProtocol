@@ -730,16 +730,24 @@ var kLinePatterns = {
 };
 // src/commands-admin.ts
 function registerAdminCommands(deps) {
-    const { ctx, config, logger: logger2, getCurrentPrice, getDailyOpenPrice, setWasMarketOpen, isMarketOpen, switchKLinePattern, broadcastMacroNews } = deps;
-    ctx.command("stock.control <price:number> [hours:number]", "管理员：设置宏观调控目标", { authority: 3 }).action(async ({ session }, price, hours) => {
+    const { ctx, config, logger: logger2, stockId, resolveStock, getStockName, getCurrentPrice, getDailyOpenPrice, setWasMarketOpen, isMarketOpen, switchKLinePattern, broadcastMacroNews } = deps;
+    ctx.command("stock.control <input:text>", "管理员：设置宏观调控目标", { authority: 3 }).action(async ({ session }, input) => {
+        const tokens = String(input || "").trim().split(/\s+/).filter(Boolean);
+        const maybeStock = resolveStock(tokens[0]);
+        const targetStockId = maybeStock ? maybeStock.id : stockId;
+        const targetStock = resolveStock(targetStockId);
+        const price = Number(maybeStock ? tokens[1] : tokens[0]);
+        const hours = Number(maybeStock ? tokens[2] : tokens[1]);
+        if (!targetStock)
+            return `未知股票代码：${targetStockId}`;
         if (!price || price <= 0) {
-            logger2.warn(`stock.control: 非法目标价格 user=${session.userId}, price=${price}`);
-            return "请输入有效的目标价格。";
+            logger2.warn(`stock.control: 非法目标价格 user=${session.userId}, stock=${targetStockId}, price=${price}`);
+            return "请输入有效的目标价格。示例：stock.control DF 800 5";
         }
         const duration = hours || 24;
         const now = /* @__PURE__ */ new Date();
         const endTime = new Date(now.getTime() + duration * 3600 * 1e3);
-        const currentPrice = getCurrentPrice();
+        const currentPrice = getCurrentPrice(targetStockId);
         const baseStart = currentPrice;
         const maxMoveRatio = resolveManualControlMaxMoveRatio(config);
         const upper = baseStart * (1 + maxMoveRatio);
@@ -747,8 +755,9 @@ function registerAdminCommands(deps) {
         const targetPriceClamped = Math.max(lower, Math.min(upper, price));
         const minutes = duration * 60;
         const trendFactor = (targetPriceClamped - currentPrice) / minutes;
+        const stateKey = `macro_state:${targetStockId}`;
         const newState = {
-            key: "macro_state",
+            key: stateKey,
             lastCycleStart: now,
             startPrice: currentPrice,
             targetPrice: targetPriceClamped,
@@ -756,23 +765,21 @@ function registerAdminCommands(deps) {
             mode: "manual",
             endTime
         };
-        const existing = await ctx.database.get("bourse_state", {
-            key: "macro_state"
-        });
-        if (existing.length === 0) {
+        const existing = await ctx.database.get("bourse_state", { key: stateKey });
+        if (existing.length === 0)
             await ctx.database.create("bourse_state", newState);
-        }
         else {
             const { key, ...updateFields } = newState;
-            await ctx.database.set("bourse_state", { key: "macro_state" }, updateFields);
+            await ctx.database.set("bourse_state", { key: stateKey }, updateFields);
         }
-        switchKLinePattern("管理员调控", targetPriceClamped, 0, targetPriceClamped >= currentPrice ? "bullish" : "bearish");
-        await broadcastMacroNews(targetPriceClamped, currentPrice, {
+        switchKLinePattern(targetStockId, "管理员调控", targetPriceClamped, 0, targetPriceClamped >= currentPrice ? "bullish" : "bearish");
+        await broadcastMacroNews(targetStockId, targetPriceClamped, currentPrice, {
             manual: true,
             hours: duration
         });
         const hint = targetPriceClamped !== price ? `（已按±${Number((maxMoveRatio * 100).toFixed(2))}%限幅从${price}调整为${Number(targetPriceClamped.toFixed(2))}）` : "";
         return `宏观调控已设置：
+股票：${targetStock.name || getStockName(targetStockId)}（${targetStockId}）
 目标价格：${Number(targetPriceClamped.toFixed(2))}${hint}
 期限：${duration}小时
 模式：手动干预
@@ -784,26 +791,30 @@ function registerAdminCommands(deps) {
             return "无效状态，请使用 open, close, 或 auto";
         }
         const wasOpen = await isMarketOpen();
-        const key = "macro_state";
-        const existing = await ctx.database.get("bourse_state", { key });
-        if (existing.length === 0) {
-            const now = /* @__PURE__ */ new Date();
-            await ctx.database.create("bourse_state", {
-                key,
-                lastCycleStart: now,
-                startPrice: config.initialPrice,
-                targetPrice: config.initialPrice,
-                trendFactor: 0,
-                mode: "auto",
-                endTime: new Date(now.getTime() + 24 * 3600 * 1e3),
-                marketOpenStatus: status
-            });
-        }
-        else {
-            await ctx.database.set("bourse_state", { key }, { marketOpenStatus: status });
+        const now = /* @__PURE__ */ new Date();
+        for (const stock of deps.stocks) {
+            const key = `macro_state:${stock.id}`;
+            const existing = await ctx.database.get("bourse_state", { key });
+            if (existing.length === 0) {
+                const price = getCurrentPrice(stock.id);
+                await ctx.database.create("bourse_state", {
+                    key,
+                    lastCycleStart: now,
+                    startPrice: price,
+                    targetPrice: price,
+                    trendFactor: 0,
+                    mode: "auto",
+                    endTime: new Date(now.getTime() + 24 * 3600 * 1e3),
+                    marketOpenStatus: status
+                });
+            }
+            else {
+                await ctx.database.set("bourse_state", { key }, { marketOpenStatus: status });
+            }
         }
         if (status === "open" && !wasOpen) {
-            switchKLinePattern("管理员开市");
+            for (const stock of deps.stocks)
+                switchKLinePattern(stock.id, "管理员开市");
             setWasMarketOpen(true);
         }
         else if (status === "close") {
@@ -812,7 +823,8 @@ function registerAdminCommands(deps) {
         return `股市状态已设置为: ${status}`;
     });
     ctx.command("stock.pattern", "管理员：强制切换K线模型", { authority: 3 }).action(() => {
-        switchKLinePattern("管理员手动");
+        for (const stock of deps.stocks)
+            switchKLinePattern(stock.id, "管理员手动");
         return "已切换K线模型。";
     });
 }
@@ -895,15 +907,96 @@ function resolveManualControlMaxMoveRatio(config) {
     return Math.max(0.1, Math.min(0.99, Number(config.manualControlMaxMovePercent || 90) / 100));
 }
 __name(resolveManualControlMaxMoveRatio, "resolveManualControlMaxMoveRatio");
+function normalizeStockId(input) {
+    const value = String(input || "").trim().toUpperCase();
+    return value === LEGACY_STOCK_ID ? DEFAULT_STOCK_ID : value;
+}
+__name(normalizeStockId, "normalizeStockId");
+function resolveStockDefinitions(config) {
+    const rawStocks = Array.isArray(config.stocks) && config.stocks.length ? config.stocks : DEFAULT_STOCKS;
+    const seen = /* @__PURE__ */ new Set();
+    const stocks = [];
+    for (const item of rawStocks) {
+        const id = normalizeStockId(item?.id);
+        if (!id || seen.has(id))
+            continue;
+        seen.add(id);
+        stocks.push({
+            id,
+            name: String(item?.name || id),
+            initialPrice: Math.max(0.01, Number(item?.initialPrice || config.initialPrice || 100)),
+            volatility: Math.max(0.1, Math.min(3, Number(item?.volatility || 1))),
+            maxHoldings: item?.maxHoldings ? Math.max(1, Number(item.maxHoldings)) : void 0
+        });
+    }
+    if (!stocks.some((stock) => stock.id === DEFAULT_STOCK_ID)) {
+        stocks.unshift({
+            id: DEFAULT_STOCK_ID,
+            name: config.stockName || "洋葱股份",
+            initialPrice: Math.max(0.01, Number(config.initialPrice || 1200)),
+            volatility: 1,
+            maxHoldings: config.maxHoldings
+        });
+    }
+    return stocks;
+}
+__name(resolveStockDefinitions, "resolveStockDefinitions");
 function registerStockCommands(deps) {
-    const { ctx, config, logger: logger2, stockId, getCurrentPrice, fmtPrice, fmtAmount, isMarketOpen, getPriceHistory, processPendingTransactions, renderStockImage: renderStockImage2, renderTradeResultImage: renderTradeResultImage2, renderHoldingImage: renderHoldingImage2, pay, applyTradeImpact } = deps;
-    ctx.command("stock [interval:string]", "查看股市行情").userFields(["id"]).action(async ({ session }, interval) => {
-        if (["buy", "sell", "my"].includes(interval)) {
-            const parts = session.content.trim().split(/\s+/).slice(2);
-            const rest = parts.join(" ");
-            return session.execute(`stock.${interval} ${rest}`);
+    const { ctx, config, logger: logger2, stockId, stocks, resolveStock, getStockName, getCurrentPrice, fmtPrice, fmtAmount, isMarketOpen, getPriceHistory, processPendingTransactions, renderStockImage: renderStockImage2, renderTradeResultImage: renderTradeResultImage2, renderHoldingImage: renderHoldingImage2, pay, applyTradeImpact } = deps;
+    function parseStockToken(value) {
+        const stock = resolveStock(value);
+        return stock ? stock.id : null;
+    }
+    __name(parseStockToken, "parseStockToken");
+    function parseStockInterval(rawInput) {
+        const tokens = String(rawInput || "").trim().split(/\s+/).filter(Boolean);
+        if (!tokens.length)
+            return { list: true, stockId, interval: "" };
+        const first = tokens[0];
+        if (["buy", "sell", "my"].includes(first)) {
+            return { route: first, rest: tokens.slice(1).join(" ") };
         }
-        const marketOpenNow = await isMarketOpen();
+        const stockToken = parseStockToken(first);
+        if (stockToken)
+            return { stockId: stockToken, interval: tokens[1] || "" };
+        if (["day", "week"].includes(first))
+            return { stockId, interval: first };
+        return { error: `未知股票代码：${first}` };
+    }
+    __name(parseStockInterval, "parseStockInterval");
+    function parseTradeInput(rawInput) {
+        const tokens = String(rawInput || "").trim().split(/\s+/).filter(Boolean);
+        if (!tokens.length)
+            return { stockId, amount: NaN };
+        const firstStock = parseStockToken(tokens[0]);
+        if (firstStock)
+            return { stockId: firstStock, amount: Number(tokens[1]) };
+        return { stockId, amount: Number(tokens[0]) };
+    }
+    __name(parseTradeInput, "parseTradeInput");
+    function formatStockList() {
+        const lines = ["股市行情："];
+        for (const stock of stocks) {
+            const price = fmtPrice(getCurrentPrice(stock.id));
+            lines.push(`${stock.id} ${stock.name}：${price} ${config.currency}`);
+        }
+        lines.push("查看：stock <代码>；买入：stock.buy <代码> <股数>；卖出：stock.sell <代码> <股数>");
+        return lines.join("\n");
+    }
+    __name(formatStockList, "formatStockList");
+    ctx.command("stock [input:text]", "查看股市行情").userFields(["id"]).action(async ({ session }, input) => {
+        const parsed = parseStockInterval(input);
+        if (parsed.route) {
+            return session.execute(`stock.${parsed.route} ${parsed.rest}`);
+        }
+        if (parsed.error)
+            return parsed.error;
+        if (parsed.list)
+            return formatStockList();
+        const targetStockId = parsed.stockId || stockId;
+        const targetStock = resolveStock(targetStockId);
+        const interval = parsed.interval || "";
+        const marketOpenNow = await isMarketOpen(targetStockId);
         if (!marketOpenNow && !["day", "week"].includes(interval)) {
             const tradingDayLabel = config.tradingDayMode === "weekday" ? "工作日 " : "每日 ";
             return "股市目前休市中。（开放时间：" + tradingDayLabel + config.openHour + ":00 - " + config.closeHour + ":00）";
@@ -920,7 +1013,7 @@ function registerStockCommands(deps) {
             const hasMarketOpenToday = marketOpenNow || !isClosedTradingDay && now >= todayOpen;
             const dayCandleCount = 12;
             if (hasMarketOpenToday) {
-                history = await ctx.database.get("bourse_history", { stockId, time: { $gte: todayOpen } }, { sort: { time: "asc" } });
+                history = await ctx.database.get("bourse_history", { stockId: targetStockId, time: { $gte: todayOpen } }, { sort: { time: "asc" } });
                 const rangeMs = Math.max(1, now.getTime() - todayOpen.getTime());
                 const bucketMs = Math.max(1, Math.floor(rangeMs / dayCandleCount));
                 klineOptions = {
@@ -934,7 +1027,7 @@ function registerStockCommands(deps) {
                 const fallbackCandleCount = 7;
                 const fallbackBucketMs = 2 * 3600 * 1e3;
                 const fallbackLimit = 400;
-                history = await ctx.database.get("bourse_history", { stockId }, { sort: { time: "desc" }, limit: fallbackLimit });
+                history = await ctx.database.get("bourse_history", { stockId: targetStockId }, { sort: { time: "desc" }, limit: fallbackLimit });
                 history = history.reverse();
                 const endTimestamp = history.length ? new Date(history[history.length - 1].time).getTime() : now.getTime();
                 const rangeStart = endTimestamp - fallbackBucketMs * fallbackCandleCount;
@@ -954,7 +1047,7 @@ function registerStockCommands(deps) {
         else if (interval === "week") {
             const weekAgo = new Date(now.getTime() - 7 * 24 * 3600 * 1e3);
             weekAgo.setHours(config.openHour, 0, 0, 0);
-            history = await ctx.database.get("bourse_history", { stockId, time: { $gte: weekAgo } }, { sort: { time: "asc" } });
+            history = await ctx.database.get("bourse_history", { stockId: targetStockId, time: { $gte: weekAgo } }, { sort: { time: "asc" } });
             klineOptions = {
                 bucketMs: 14 * 3600 * 1e3,
                 candleCount: 12,
@@ -963,14 +1056,14 @@ function registerStockCommands(deps) {
             };
         }
         else {
-            history = await ctx.database.get("bourse_history", { stockId }, {
+            history = await ctx.database.get("bourse_history", { stockId: targetStockId }, {
                 limit: 100,
                 sort: { time: "desc" }
             });
             history = history.reverse();
         }
         if (history.length === 0) {
-            logger2.warn(`stock: 数据库中未找到 ${stockId} 的行情数据`);
+            logger2.warn(`stock: 数据库中未找到 ${targetStockId} 的行情数据`);
             return "暂无行情数据。";
         }
         if (interval !== "day" && interval !== "week" && history.length > 300) {
@@ -989,7 +1082,7 @@ function registerStockCommands(deps) {
                 timestamp: h2.time.getTime()
             };
         });
-        const currentPrice = getCurrentPrice();
+        const currentPrice = getCurrentPrice(targetStockId);
         const lastHistoryPrice = formattedData[formattedData.length - 1]?.price;
         if (appendCurrent && lastHistoryPrice !== currentPrice) {
             const nowTime = /* @__PURE__ */ new Date();
@@ -1008,15 +1101,21 @@ function registerStockCommands(deps) {
         const low = Math.min(...formattedData.map((d) => d.price), currentPrice);
         const viewLabel = interval === "week" ? "周走势" : interval === "day" ? "日走势" : "实时走势";
         const chartType = interval === "day" || interval === "week" ? "kline" : "line";
-        const img = await renderStockImage2(ctx, logger2, formattedData, config.stockName, viewLabel, currentPrice, high, low, chartType, klineOptions);
+        const img = await renderStockImage2(ctx, logger2, formattedData, targetStock?.name || getStockName(targetStockId), viewLabel, currentPrice, high, low, chartType, klineOptions);
         return img;
     });
-    ctx.command("stock.buy <amount:number>", "买入股票").userFields(["id"]).action(async ({ session }, amount) => {
+    ctx.command("stock.buy <input:text>", "买入股票").userFields(["id"]).action(async ({ session }, input) => {
+        const tradeInput = parseTradeInput(input);
+        const targetStockId = tradeInput.stockId;
+        const targetStock = resolveStock(targetStockId);
+        const amount = tradeInput.amount;
         if (!amount || amount <= 0 || !Number.isInteger(amount)) {
             logger2.warn(`stock.buy: 非法买入数量 user=${session.userId}, amount=${amount}`);
-            return "请输入有效的购买股数（整数）。";
+            return "请输入有效的购买股数（整数）。示例：stock.buy DF 10";
         }
-        if (!await isMarketOpen())
+        if (!targetStock)
+            return `未知股票代码：${targetStockId}`;
+        if (!await isMarketOpen(targetStockId))
             return "休市中，无法交易。";
         const visibleUserId = session.userId;
         if (!session.user || session.user.id === void 0 || session.user.id === null) {
@@ -1028,7 +1127,7 @@ function registerStockCommands(deps) {
             logger2.error(`stock.buy: 无法获取数字UID user=${session.userId}, rawId=${uid}`);
             return "无法获取用户ID，请稍后重试。";
         }
-        const currentPrice = getCurrentPrice();
+        const currentPrice = getCurrentPrice(targetStockId);
         const cost = fmtAmount(currentPrice * amount);
         const payResult = await pay(uid, cost, config.currency);
         if (!payResult.success) {
@@ -1056,7 +1155,7 @@ function registerStockCommands(deps) {
         await ctx.database.create("bourse_pending", {
             userId: visibleUserId,
             uid,
-            stockId,
+            stockId: targetStockId,
             type: "buy",
             amount,
             price: currentPrice,
@@ -1064,7 +1163,7 @@ function registerStockCommands(deps) {
             startTime,
             endTime
         });
-        applyTradeImpact("buy", amount, cost);
+        applyTradeImpact(targetStockId, "buy", amount, cost);
         const tradeMeta = freezeMinutes === 0 ? {
             status: "settled",
             pendingMinutes: 0,
@@ -1076,28 +1175,34 @@ function registerStockCommands(deps) {
         };
         if (freezeMinutes === 0) {
             await processPendingTransactions();
-            const priceHistory2 = await getPriceHistory();
+            const priceHistory2 = await getPriceHistory(targetStockId);
             const newHoldingData = await ctx.database.get("bourse_holding", {
                 userId: visibleUserId,
-                stockId
+                stockId: targetStockId
             });
             const newHoldingAmount = newHoldingData.length > 0 ? newHoldingData[0].amount : amount;
-            return await renderTradeResultImage2(ctx, logger2, "buy", config.stockName, amount, currentPrice, cost, config.currency, priceHistory2, void 0, newHoldingAmount, tradeMeta);
+            return await renderTradeResultImage2(ctx, logger2, "buy", targetStock.name, amount, currentPrice, cost, config.currency, priceHistory2, void 0, newHoldingAmount, tradeMeta);
         }
-        const priceHistory = await getPriceHistory();
+        const priceHistory = await getPriceHistory(targetStockId);
         const existingHolding = await ctx.database.get("bourse_holding", {
             userId: visibleUserId,
-            stockId
+            stockId: targetStockId
         });
         const projectedHolding = (existingHolding.length > 0 ? existingHolding[0].amount : 0) + amount;
-        return await renderTradeResultImage2(ctx, logger2, "buy", config.stockName, amount, currentPrice, cost, config.currency, priceHistory, void 0, projectedHolding, tradeMeta);
+        return await renderTradeResultImage2(ctx, logger2, "buy", targetStock.name, amount, currentPrice, cost, config.currency, priceHistory, void 0, projectedHolding, tradeMeta);
     });
-    ctx.command("stock.sell <amount:number>", "卖出股票").userFields(["id"]).action(async ({ session }, amount) => {
+    ctx.command("stock.sell <input:text>", "卖出股票").userFields(["id"]).action(async ({ session }, input) => {
+        const tradeInput = parseTradeInput(input);
+        const targetStockId = tradeInput.stockId;
+        const targetStock = resolveStock(targetStockId);
+        const amount = tradeInput.amount;
         if (!amount || amount <= 0 || !Number.isInteger(amount)) {
             logger2.warn(`stock.sell: 非法卖出数量 user=${session.userId}, amount=${amount}`);
-            return "请输入有效的卖出股数。";
+            return "请输入有效的卖出股数。示例：stock.sell DF 10";
         }
-        if (!await isMarketOpen())
+        if (!targetStock)
+            return `未知股票代码：${targetStockId}`;
+        if (!await isMarketOpen(targetStockId))
             return "休市中，无法交易。";
         const visibleUserId = session.userId;
         if (!session.user || session.user.id === void 0 || session.user.id === null) {
@@ -1111,14 +1216,14 @@ function registerStockCommands(deps) {
         }
         const holding = await ctx.database.get("bourse_holding", {
             userId: visibleUserId,
-            stockId
+            stockId: targetStockId
         });
         if (holding.length === 0 || holding[0].amount < amount) {
             const currentAmount = holding.length ? holding[0].amount : 0;
             logger2.warn(`stock.sell: 持仓不足 user=${session.userId}, amount=${amount}, current=${currentAmount}`);
             return `持仓不足！当前持有: ${currentAmount} 股。`;
         }
-        const currentPrice = getCurrentPrice();
+        const currentPrice = getCurrentPrice(targetStockId);
         const currentHolding = holding[0];
         let existingTotalCost = currentHolding.totalCost;
         if (!existingTotalCost || existingTotalCost <= 0) {
@@ -1131,12 +1236,12 @@ function registerStockCommands(deps) {
         if (newAmount === 0) {
             await ctx.database.remove("bourse_holding", {
                 userId: visibleUserId,
-                stockId
+                stockId: targetStockId
             });
         }
         else {
             const newTotalCost = fmtAmount(existingTotalCost - soldCost);
-            await ctx.database.set("bourse_holding", { userId: visibleUserId, stockId }, {
+            await ctx.database.set("bourse_holding", { userId: visibleUserId, stockId: targetStockId }, {
                 amount: newAmount,
                 totalCost: Math.max(0, newTotalCost)
             });
@@ -1166,7 +1271,7 @@ function registerStockCommands(deps) {
         await ctx.database.create("bourse_pending", {
             userId: visibleUserId,
             uid,
-            stockId,
+            stockId: targetStockId,
             type: "sell",
             amount,
             price: currentPrice,
@@ -1175,7 +1280,7 @@ function registerStockCommands(deps) {
             startTime,
             endTime
         });
-        applyTradeImpact("sell", amount, gain);
+        applyTradeImpact(targetStockId, "sell", amount, gain);
         const hasCostRecord = existingTotalCost > 0;
         const profit = hasCostRecord ? fmtAmount(netGain - soldCost) : null;
         const profitPercent = hasCostRecord && soldCost > 0 ? Number((profit / soldCost * 100).toFixed(2)) : null;
@@ -1190,8 +1295,8 @@ function registerStockCommands(deps) {
         };
         if (freezeMinutes === 0) {
             await processPendingTransactions();
-            const priceHistory2 = await getPriceHistory();
-            return await renderTradeResultImage2(ctx, logger2, "sell", config.stockName, amount, currentPrice, gain, config.currency, priceHistory2, {
+            const priceHistory2 = await getPriceHistory(targetStockId);
+            return await renderTradeResultImage2(ctx, logger2, "sell", targetStock.name, amount, currentPrice, gain, config.currency, priceHistory2, {
                 avgBuyPrice: hasCostRecord ? avgCostPerShare : null,
                 buyCost: hasCostRecord ? soldCost : null,
                 profit,
@@ -1200,8 +1305,8 @@ function registerStockCommands(deps) {
                 feePercent: feePercent > 0 ? feePercent : null
             }, void 0, tradeMeta);
         }
-        const priceHistory = await getPriceHistory();
-        return await renderTradeResultImage2(ctx, logger2, "sell", config.stockName, amount, currentPrice, gain, config.currency, priceHistory, {
+        const priceHistory = await getPriceHistory(targetStockId);
+        return await renderTradeResultImage2(ctx, logger2, "sell", targetStock.name, amount, currentPrice, gain, config.currency, priceHistory, {
             avgBuyPrice: hasCostRecord ? avgCostPerShare : null,
             buyCost: hasCostRecord ? soldCost : null,
             profit,
@@ -1218,46 +1323,28 @@ function registerStockCommands(deps) {
         const userId = session.userId;
         const holdings = await ctx.database.get("bourse_holding", { userId });
         const pending = await ctx.database.get("bourse_pending", { userId });
-        let holdingData = null;
-        const currentPrice = getCurrentPrice();
-        const summary = buildHoldingSummary({
-            currentPrice,
-            holding: holdings.length ? { amount: holdings[0].amount, totalCost: holdings[0].totalCost } : null,
-            pending: pending.map((p) => ({
-                type: p.type,
-                amount: p.amount,
-                price: p.price,
-                cost: p.cost,
-                buyCost: p.buyCost ?? null
-            }))
-        });
-        if (summary) {
-            holdingData = {
-                stockName: config.stockName,
-                amount: summary.amount,
-                currentPrice: fmtPrice(currentPrice),
-                avgCost: summary.hasCostData ? fmtPrice(summary.avgCost) : null,
-                totalCost: summary.hasCostData ? fmtAmount(summary.totalCost) : null,
-                marketValue: fmtAmount(summary.marketValue),
-                profit: summary.hasCostData ? fmtAmount(summary.profit) : null,
-                profitPercent: summary.hasCostData ? Number(summary.profitPercent.toFixed(2)) : null
-            };
+        if (!holdings.length && !pending.length)
+            return "暂无持仓或挂单。";
+        const lines = [`${session.username || "我的"}持仓：`];
+        for (const holding of holdings) {
+            const sid = normalizeStockId(holding.stockId || stockId);
+            const currentPrice = getCurrentPrice(sid);
+            const marketValue = fmtAmount(Number(holding.amount || 0) * currentPrice);
+            const totalCost = fmtAmount(Number(holding.totalCost || 0));
+            const profit = totalCost > 0 ? fmtAmount(marketValue - totalCost) : null;
+            lines.push(`${sid} ${getStockName(sid)}：${holding.amount} 股，现价 ${fmtPrice(currentPrice)}，市值 ${marketValue}${profit !== null ? `，盈亏 ${profit}` : ""}`);
         }
-        const pendingData = pending.map((p) => {
-            const timeLeft = Math.max(0, Math.ceil((p.endTime.getTime() - Date.now()) / 1e3));
-            const minutes = Math.floor(timeLeft / 60);
-            const seconds = timeLeft % 60;
-            return {
-                type: p.type === "buy" ? "买入" : "卖出",
-                typeClass: p.type,
-                amount: p.amount,
-                price: fmtPrice(p.price),
-                cost: fmtAmount(p.cost),
-                timeLeft: `${minutes}分${seconds}秒`
-            };
-        });
-        const img = await renderHoldingImage2(ctx, logger2, session.username, holdingData, pendingData, config.currency);
-        return img;
+        if (pending.length) {
+            lines.push("挂单：");
+            for (const p of pending) {
+                const sid = normalizeStockId(p.stockId || stockId);
+                const timeLeft = Math.max(0, Math.ceil((p.endTime.getTime() - Date.now()) / 1e3));
+                const minutes = Math.floor(timeLeft / 60);
+                const seconds = timeLeft % 60;
+                lines.push(`${sid} ${p.type === "buy" ? "买入" : "卖出"} ${p.amount} 股，金额 ${fmtAmount(p.cost)}，剩余 ${minutes}分${seconds}秒`);
+            }
+        }
+        return lines.join("\n");
     });
 }
 __name(registerStockCommands, "registerStockCommands");
@@ -1302,7 +1389,7 @@ function registerTestCommands(deps) {
             const after = getCurrentPrice();
             minP = Math.min(minP, after);
             maxP = Math.max(maxP, after);
-            const baseStart = (await ctx.database.get("bourse_state", { key: "macro_state" }))[0]?.startPrice ?? after;
+            const baseStart = (await ctx.database.get("bourse_state", { key: `macro_state:${stockId}` }))[0]?.startPrice ?? after;
             const dayBase = getDailyOpenPrice() ?? baseStart;
             const upper = Math.min(baseStart * 1.5, dayBase * 1.5);
             const lower = Math.max(baseStart * 0.5, dayBase * 0.5);
@@ -1355,6 +1442,14 @@ var inject = {
 };
 exports.inject = inject;
 var logger = new import_koishi2.Logger("bourse");
+var DEFAULT_STOCKS = [
+    { id: "ONION", name: "洋葱股份", initialPrice: 1200, volatility: 1, maxHoldings: 1e5 },
+    { id: "DF", name: "DeepFunk科技", initialPrice: 800, volatility: 1.35, maxHoldings: 1e5 },
+    { id: "ZIP", name: "ZipMod物流", initialPrice: 500, volatility: 0.8, maxHoldings: 1e5 },
+    { id: "MGW", name: "麻瓜屋文娱", initialPrice: 650, volatility: 1.15, maxHoldings: 1e5 }
+];
+var LEGACY_STOCK_ID = "MAIN";
+var DEFAULT_STOCK_ID = "ONION";
 var usage = `
 <div style="max-width: 800px; font-family: sans-serif; line-height: 1.6;">
   <div style="margin-bottom: 24px;">
@@ -1383,6 +1478,13 @@ var Config = import_koishi2.Schema.intersect([
         currency: import_koishi2.Schema.string().default("信用点").description("货币单位名称"),
         stockName: import_koishi2.Schema.string().default("Koishi股份").description("股票名称"),
         initialPrice: import_koishi2.Schema.number().min(0.01).default(1200).description("股票初始价格"),
+        stocks: import_koishi2.Schema.array(import_koishi2.Schema.object({
+            id: import_koishi2.Schema.string().required().description("股票代码，例如 ONION"),
+            name: import_koishi2.Schema.string().required().description("股票名称"),
+            initialPrice: import_koishi2.Schema.number().min(0.01).default(100).description("初始价格"),
+            volatility: import_koishi2.Schema.number().min(0.1).max(3).step(0.01).default(1).description("波动倍率"),
+            maxHoldings: import_koishi2.Schema.number().min(1).step(1).description("该股票单人最大持仓，留空使用全局限制")
+        })).role("table").default(DEFAULT_STOCKS).description("多股股票池。ONION 为默认股票，旧 MAIN 数据会映射到 ONION。"),
         maxHoldings: import_koishi2.Schema.number().min(1).step(1).default(1e5).description("单人最大持仓限制")
     }).description("基础设置"),
     import_koishi2.Schema.object({
@@ -1662,6 +1764,13 @@ var Config = import_koishi2.Schema.intersect([
         autoCompanyNewsVolatileRate: import_koishi2.Schema.number().min(0).max(1).step(0.01).default(0.15).description("自动新闻为中性波动事件的概率。")
     }).description("自动公司新闻事件"),
     import_koishi2.Schema.object({
+        dealerEnabled: import_koishi2.Schema.boolean().default(true).description("启用系统庄家事件。"),
+        dealerIntervalHours: import_koishi2.Schema.number().min(1).max(168).step(1).default(12).description("每支股票庄家事件间隔小时数。"),
+        dealerEffectHours: import_koishi2.Schema.number().min(1).max(48).step(1).default(4).description("庄家事件影响持续小时数。"),
+        dealerIntensityMinPercent: import_koishi2.Schema.number().min(1).max(50).step(1).default(3).description("庄家事件最小目标涨跌幅百分比。"),
+        dealerIntensityMaxPercent: import_koishi2.Schema.number().min(1).max(80).step(1).default(12).description("庄家事件最大目标涨跌幅百分比。")
+    }).description("系统庄家"),
+    import_koishi2.Schema.object({
         enableDebug: import_koishi2.Schema.boolean().default(false).description("启用调试模式（开启后可使用调试指令）")
     }).description("开发者选项")
 ]);
@@ -1706,7 +1815,8 @@ function apply(ctx, config) {
         endTime: "timestamp",
         marketOpenStatus: "string",
         lastDividendDate: "timestamp",
-        lastAutoNewsDate: "timestamp"
+        lastAutoNewsDate: "timestamp",
+        lastDealerDate: "timestamp"
     }, { primary: "key" });
     ctx.model.extend("dividend_log", {
         id: "unsigned",
@@ -1721,8 +1831,52 @@ function apply(ctx, config) {
         total_count: "integer",
         last_trade_at: "timestamp"
     }, { primary: "user_id" });
-    const stockId = "MAIN";
-    let currentPrice = Number(config.initialPrice.toFixed(2));
+    const stocks = resolveStockDefinitions(config);
+    const stockMap = new Map(stocks.map((stock) => [stock.id, stock]));
+    const defaultStock = stockMap.get(DEFAULT_STOCK_ID) || stocks[0];
+    const stockId = defaultStock.id;
+    function resolveStock(input) {
+        const id = normalizeStockId(input || stockId);
+        return stockMap.get(id) || null;
+    }
+    __name(resolveStock, "resolveStock");
+    function getStockName(id) {
+        return resolveStock(id)?.name || normalizeStockId(id);
+    }
+    __name(getStockName, "getStockName");
+    function getStateKey(input) {
+        return `macro_state:${normalizeStockId(input || stockId)}`;
+    }
+    __name(getStateKey, "getStateKey");
+    function getStateKeys(input) {
+        const id = normalizeStockId(input || stockId);
+        return id === DEFAULT_STOCK_ID ? [getStateKey(id), "macro_state"] : [getStateKey(id)];
+    }
+    __name(getStateKeys, "getStateKeys");
+    async function getMacroState(input) {
+        for (const key of getStateKeys(input)) {
+            const [state] = await ctx.database.get("bourse_state", { key });
+            if (state)
+                return state;
+        }
+        return null;
+    }
+    __name(getMacroState, "getMacroState");
+    async function upsertMacroState(input, fields) {
+        const key = getStateKey(input);
+        const [existing] = await ctx.database.get("bourse_state", { key });
+        const { key: _inputKey, ...cleanFields } = fields;
+        const payload = { key, ...cleanFields };
+        if (!existing)
+            await ctx.database.create("bourse_state", payload);
+        else {
+            const { key: _key, ...updateFields } = payload;
+            await ctx.database.set("bourse_state", { key }, updateFields);
+        }
+    }
+    __name(upsertMacroState, "upsertMacroState");
+    const patternNames = Object.keys(kLinePatterns);
+    const runtimes = /* @__PURE__ */ new Map();
     function fmtPrice(value) {
         return config.precisionInteger ? Math.round(value) : Number(value.toFixed(2));
     }
@@ -1731,39 +1885,75 @@ function apply(ctx, config) {
         return config.precisionInteger ? Math.round(value) : Number(value.toFixed(2));
     }
     __name(fmtAmount, "fmtAmount");
-    let tradePressure = 0;
-    let tradeVolumeBucket = 0;
-    let lastTradePressureAt = /* @__PURE__ */ new Date();
-    function decayTradePressure(now = /* @__PURE__ */ new Date()) {
-        const elapsedMinutes = Math.max(0, (now.getTime() - lastTradePressureAt.getTime()) / 6e4);
+    function createRuntime(stock) {
+        const now = /* @__PURE__ */ new Date();
+        const currentPrice = fmtPrice(stock.initialPrice || config.initialPrice || 100);
+        return {
+            stock,
+            currentPrice,
+            tradePressure: 0,
+            tradeVolumeBucket: 0,
+            lastTradePressureAt: now,
+            dailyOpenPrice: null,
+            wasMarketOpen: false,
+            currentPattern: patternNames[Math.floor(Math.random() * patternNames.length)],
+            patternStartPrice: currentPrice,
+            lastPatternSwitchTime: now,
+            nextPatternSwitchTime: new Date(now.getTime() + (1 + Math.random() * 5) * 3600 * 1e3)
+        };
+    }
+    __name(createRuntime, "createRuntime");
+    function getRuntime(input) {
+        const stock = resolveStock(input) || defaultStock;
+        let runtime = runtimes.get(stock.id);
+        if (!runtime) {
+            runtime = createRuntime(stock);
+            runtimes.set(stock.id, runtime);
+        }
+        return runtime;
+    }
+    __name(getRuntime, "getRuntime");
+    function getCurrentPrice(stockInput) {
+        return getRuntime(stockInput).currentPrice;
+    }
+    __name(getCurrentPrice, "getCurrentPrice");
+    function getDailyOpenPrice(stockInput) {
+        return getRuntime(stockInput).dailyOpenPrice;
+    }
+    __name(getDailyOpenPrice, "getDailyOpenPrice");
+    function decayTradePressure(stockInput, now = /* @__PURE__ */ new Date()) {
+        const runtime = getRuntime(stockInput);
+        const elapsedMinutes = Math.max(0, (now.getTime() - runtime.lastTradePressureAt.getTime()) / 6e4);
         if (elapsedMinutes > 0) {
             const decayMinutes = Math.max(1, Number(config.tradeImpactDecayMinutes) || 45);
-            tradePressure *= Math.exp(-elapsedMinutes / decayMinutes);
-            if (Math.abs(tradePressure) < 1e-4)
-                tradePressure = 0;
-            lastTradePressureAt = now;
+            runtime.tradePressure *= Math.exp(-elapsedMinutes / decayMinutes);
+            if (Math.abs(runtime.tradePressure) < 1e-4)
+                runtime.tradePressure = 0;
+            runtime.lastTradePressureAt = now;
         }
-        return tradePressure;
+        return runtime.tradePressure;
     }
     __name(decayTradePressure, "decayTradePressure");
-    function applyTradeImpact(type, amount, value) {
+    function applyTradeImpact(stockInput, type, amount, value) {
+        const runtime = getRuntime(stockInput);
         const volume = Math.max(0, Number(amount) || 0);
-        tradeVolumeBucket += volume;
+        runtime.tradeVolumeBucket += volume;
         if (!config.enableTradeImpact)
             return;
         const signed = type === "buy" ? 1 : -1;
-        const valueScale = Math.max(1, Number(config.initialPrice) || currentPrice || 1);
+        const valueScale = Math.max(1, Number(runtime.stock.initialPrice) || runtime.currentPrice || 1);
         const normalized = Math.log10(Math.max(0, Number(value) || 0) / valueScale + 1);
         const amountBoost = Math.log10(volume + 1) / 4;
-        decayTradePressure();
-        tradePressure += signed * Math.min(2.5, normalized + amountBoost);
-        tradePressure = Math.max(-6, Math.min(6, tradePressure));
-        logger.info(`交易影响: type=${type}, amount=${amount}, value=${value}, pressure=${tradePressure.toFixed(3)}, volumeBucket=${tradeVolumeBucket}`);
+        decayTradePressure(runtime.stock.id);
+        runtime.tradePressure += signed * Math.min(2.5, normalized + amountBoost);
+        runtime.tradePressure = Math.max(-6, Math.min(6, runtime.tradePressure));
+        logger.info(`交易影响: stock=${runtime.stock.id}, type=${type}, amount=${amount}, value=${value}, pressure=${runtime.tradePressure.toFixed(3)}, volumeBucket=${runtime.tradeVolumeBucket}`);
     }
     __name(applyTradeImpact, "applyTradeImpact");
-    function consumeTradeVolume() {
-        const volume = tradeVolumeBucket;
-        tradeVolumeBucket = 0;
+    function consumeTradeVolume(stockInput) {
+        const runtime = getRuntime(stockInput);
+        const volume = runtime.tradeVolumeBucket;
+        runtime.tradeVolumeBucket = 0;
         return volume;
     }
     __name(consumeTradeVolume, "consumeTradeVolume");
@@ -1842,6 +2032,38 @@ function apply(ctx, config) {
     }
     __name(recordSellProfit, "recordSellProfit");
     ctx.on("bourse/sell-settled", recordSellProfit);
+    async function migrateLegacyMainStock() {
+        const legacyHoldings = await ctx.database.get("bourse_holding", { stockId: LEGACY_STOCK_ID });
+        for (const holding of legacyHoldings) {
+            const [existing] = await ctx.database.get("bourse_holding", {
+                userId: holding.userId,
+                stockId: DEFAULT_STOCK_ID
+            });
+            if (existing) {
+                await ctx.database.set("bourse_holding", { userId: holding.userId, stockId: DEFAULT_STOCK_ID }, {
+                    amount: Number(existing.amount || 0) + Number(holding.amount || 0),
+                    totalCost: fmtAmount(Number(existing.totalCost || 0) + Number(holding.totalCost || 0)),
+                    uid: existing.uid || holding.uid
+                });
+            }
+            else {
+                await ctx.database.create("bourse_holding", {
+                    userId: holding.userId,
+                    uid: holding.uid,
+                    stockId: DEFAULT_STOCK_ID,
+                    amount: holding.amount,
+                    totalCost: holding.totalCost
+                });
+            }
+            await ctx.database.remove("bourse_holding", {
+                userId: holding.userId,
+                stockId: LEGACY_STOCK_ID
+            });
+        }
+        await ctx.database.set("bourse_pending", { stockId: LEGACY_STOCK_ID }, { stockId: DEFAULT_STOCK_ID });
+        await ctx.database.set("bourse_history", { stockId: LEGACY_STOCK_ID }, { stockId: DEFAULT_STOCK_ID });
+    }
+    __name(migrateLegacyMainStock, "migrateLegacyMainStock");
     ctx.command("stock.profitrank", "查看累计卖出收益排行", { authority: 1 }).alias("stock.收益排行").action(async ({ session }) => {
         if (!config.enableProfitTracking)
             return "收益追踪未启用。";
@@ -1862,17 +2084,21 @@ function apply(ctx, config) {
         return lines.join("\n");
     });
     ctx.on("ready", async () => {
-        const history = await ctx.database.get("bourse_history", { stockId }, { limit: 1, sort: { time: "desc" } });
-        if (history.length > 0) {
-            currentPrice = fmtPrice(history[0].price);
-        }
-        else {
-            await ctx.database.create("bourse_history", {
-                stockId,
-                price: currentPrice,
-                volume: Math.max(1, Number(config.baseVolume) || 1200),
-                time: /* @__PURE__ */ new Date()
-            });
+        await migrateLegacyMainStock();
+        for (const stock of stocks) {
+            const runtime = getRuntime(stock.id);
+            const history = await ctx.database.get("bourse_history", { stockId: stock.id }, { limit: 1, sort: { time: "desc" } });
+            if (history.length > 0) {
+                runtime.currentPrice = fmtPrice(history[0].price);
+            }
+            else {
+                await ctx.database.create("bourse_history", {
+                    stockId: stock.id,
+                    price: runtime.currentPrice,
+                    volume: Math.max(1, Number(config.baseVolume) || 1200),
+                    time: /* @__PURE__ */ new Date()
+                });
+            }
         }
         const allHoldings = await ctx.database.get("bourse_holding", {});
         const withoutUid = allHoldings.filter((h2) => !h2.uid);
@@ -1906,7 +2132,7 @@ function apply(ctx, config) {
             for (const h2 of withoutUid) {
                 const pendingUid = uidMap.get(h2.userId);
                 if (pendingUid) {
-                    await ctx.database.set("bourse_holding", { userId: h2.userId, stockId }, { uid: pendingUid });
+                    await ctx.database.set("bourse_holding", { userId: h2.userId, stockId: normalizeStockId(h2.stockId || stockId) }, { uid: pendingUid });
                     fixed++;
                     continue;
                 }
@@ -1918,7 +2144,7 @@ function apply(ctx, config) {
                     }
                 }
                 if (userUid) {
-                    await ctx.database.set("bourse_holding", { userId: h2.userId, stockId }, { uid: userUid });
+                    await ctx.database.set("bourse_holding", { userId: h2.userId, stockId: normalizeStockId(h2.stockId || stockId) }, { uid: userUid });
                     fixed++;
                     continue;
                 }
@@ -1931,7 +2157,7 @@ function apply(ctx, config) {
                             currency: config.currency
                         });
                         if (monRecords.length > 0) {
-                            await ctx.database.set("bourse_holding", { userId: h2.userId, stockId }, { uid: candidateUid });
+                            await ctx.database.set("bourse_holding", { userId: h2.userId, stockId: normalizeStockId(h2.stockId || stockId) }, { uid: candidateUid });
                             fixed++;
                             logger.info(`迁移: 通过 userId 尾部数字推断 uid=${candidateUid} -> userId=${h2.userId}`);
                             continue;
@@ -1947,35 +2173,38 @@ function apply(ctx, config) {
             }
         }
     });
-    let wasMarketOpen = false;
-    let dailyOpenPrice = null;
     let __testNow = null;
     ctx.setInterval(async () => {
         const isOpen = await isMarketOpen();
-        if (isOpen && !wasMarketOpen) {
-            dailyOpenPrice = currentPrice;
+        for (const stock of stocks) {
+            const runtime = getRuntime(stock.id);
+            if (isOpen && !runtime.wasMarketOpen) {
+                runtime.dailyOpenPrice = runtime.currentPrice;
+            }
+            runtime.wasMarketOpen = isOpen;
         }
-        wasMarketOpen = isOpen;
         if (!isOpen)
             return;
-        await updatePrice();
+        for (const stock of stocks) {
+            await updatePrice(stock.id);
+        }
         await processPendingTransactions();
         await checkAndExecuteDividend();
-        await checkAndTriggerAutoCompanyNews();
+        for (const stock of stocks) {
+            await checkAndTriggerAutoCompanyNews(stock.id);
+            await checkAndTriggerDealer(stock.id);
+        }
         const oneMonthAgo = new Date(Date.now() - 30 * 24 * 3600 * 1e3);
         await ctx.database.remove("bourse_history", {
             time: { $lt: oneMonthAgo }
         });
     }, 2 * 60 * 1e3);
-    async function isMarketOpen() {
+    async function isMarketOpen(stockInput) {
         if (config.marketStatus === "open")
             return true;
         if (config.marketStatus === "close")
             return false;
-        const states = await ctx.database.get("bourse_state", {
-            key: "macro_state"
-        });
-        const state = states[0];
+        const state = await getMacroState(stockInput || stockId);
         if (state && state.marketOpenStatus) {
             if (state.marketOpenStatus === "open")
                 return true;
@@ -2165,7 +2394,8 @@ function apply(ctx, config) {
         }
     }
     __name(sendBroadcast, "sendBroadcast");
-    async function broadcastMacroNews(targetPrice, basePrice, options) {
+    async function broadcastMacroNews(stockInput, targetPrice, basePrice, options) {
+        const stock = resolveStock(stockInput) || defaultStock;
         const deviation = (targetPrice - basePrice) / basePrice;
         const neutral = options?.newsType === "neutral";
         if (!neutral && Math.abs(deviation) < config.newsDeviationThreshold)
@@ -2191,7 +2421,7 @@ function apply(ctx, config) {
             }
         }
         const newsText = formatNewsText(selected.text, {
-            stockName: config.stockName,
+            stockName: stock.name,
             currentPrice: basePrice,
             targetPrice,
             changePercent: deviation * 100,
@@ -2215,12 +2445,15 @@ function apply(ctx, config) {
             .replace(/\{direction\}/g, values.direction);
     }
     __name(formatNewsText, "formatNewsText");
-    async function applyNewsDrivenTrend(targetPrice, durationHours, reason, options) {
+    async function applyNewsDrivenTrend(stockInput, targetPrice, durationHours, reason, options) {
+        const runtime = getRuntime(stockInput);
+        const targetStockId = runtime.stock.id;
+        const currentPrice = runtime.currentPrice;
         const now = __testNow ?? /* @__PURE__ */ new Date();
-        const existing = await ctx.database.get("bourse_state", { key: "macro_state" });
+        const existing = await ctx.database.get("bourse_state", { key: getStateKey(targetStockId) });
         const direction = options?.forceCategory || (targetPrice >= currentPrice ? "bullish" : "bearish");
         const newState = {
-            key: "macro_state",
+            key: getStateKey(targetStockId),
             lastCycleStart: now,
             startPrice: currentPrice,
             targetPrice: fmtPrice(targetPrice),
@@ -2234,26 +2467,29 @@ function apply(ctx, config) {
         }
         else {
             const { key, ...updateFields } = newState;
-            await ctx.database.set("bourse_state", { key: "macro_state" }, updateFields);
+            await ctx.database.set("bourse_state", { key: getStateKey(targetStockId) }, updateFields);
         }
-        switchKLinePattern(reason, targetPrice, 0, direction);
-        await broadcastMacroNews(targetPrice, currentPrice, {
+        switchKLinePattern(targetStockId, reason, targetPrice, 0, direction);
+        await broadcastMacroNews(targetStockId, targetPrice, currentPrice, {
             manual: true,
             hours: durationHours,
             newsType: options?.newsType
         });
     }
     __name(applyNewsDrivenTrend, "applyNewsDrivenTrend");
-    async function checkAndTriggerAutoCompanyNews() {
+    async function checkAndTriggerAutoCompanyNews(stockInput) {
         if (!config.autoCompanyNewsEnabled)
             return;
+        const runtime = getRuntime(stockInput);
+        const targetStockId = runtime.stock.id;
+        const currentPrice = runtime.currentPrice;
         const now = __testNow ?? /* @__PURE__ */ new Date();
         const intervalDays = Math.max(1, Number(config.autoCompanyNewsIntervalDays) || 2);
         const intervalMs = intervalDays * 24 * 3600 * 1e3;
-        let state = (await ctx.database.get("bourse_state", { key: "macro_state" }))[0];
+        let state = await getMacroState(targetStockId);
         if (!state) {
             await ctx.database.create("bourse_state", {
-                key: "macro_state",
+                key: getStateKey(targetStockId),
                 lastCycleStart: now,
                 startPrice: currentPrice,
                 targetPrice: currentPrice,
@@ -2265,7 +2501,7 @@ function apply(ctx, config) {
             return;
         }
         if (!state.lastAutoNewsDate) {
-            await ctx.database.set("bourse_state", { key: "macro_state" }, { lastAutoNewsDate: now });
+            await ctx.database.set("bourse_state", { key: getStateKey(targetStockId) }, { lastAutoNewsDate: now });
             return;
         }
         const lastDate = new Date(state.lastAutoNewsDate);
@@ -2281,12 +2517,12 @@ function apply(ctx, config) {
         const movePercent = neutral ? Math.max(2, Math.min(8, minPercent / 2)) : minPercent + Math.random() * (maxPercent - minPercent);
         const neutralDirection = Math.random() < 0.5 ? 1 : -1;
         const rawTarget = currentPrice * (1 + (neutral ? neutralDirection : direction) * movePercent / 100);
-        const dayBase = dailyOpenPrice ?? currentPrice;
+        const dayBase = runtime.dailyOpenPrice ?? currentPrice;
         const upper = Math.min(currentPrice * 1.5, dayBase * 1.5);
         const lower = Math.max(currentPrice * 0.5, dayBase * 0.5);
         const targetPrice = Math.max(lower, Math.min(upper, rawTarget));
         const durationHours = Math.max(1, Math.min(72, Number(config.autoCompanyNewsEffectHours) || 12));
-        await applyNewsDrivenTrend(targetPrice, durationHours, "自动公司新闻", {
+        await applyNewsDrivenTrend(targetStockId, targetPrice, durationHours, "自动公司新闻", {
             autoNews: true,
             newsType: neutral ? "neutral" : void 0,
             forceCategory: neutral ? "neutral" : void 0
@@ -2294,6 +2530,65 @@ function apply(ctx, config) {
         logger.info(`自动公司新闻触发: direction=${neutral ? "neutral" : direction > 0 ? "positive" : "negative"}, target=${targetPrice.toFixed(2)}, duration=${durationHours}h`);
     }
     __name(checkAndTriggerAutoCompanyNews, "checkAndTriggerAutoCompanyNews");
+    const dealerEvents = [
+        { type: "accumulate", direction: 1, category: "bullish", text: "【市场传闻】{stockName} 盘中出现神秘买盘，疑似有资金正在悄悄吸筹。" },
+        { type: "pump", direction: 1, category: "bullish", text: "【异动观察】{stockName} 突然放量拉升，市场情绪明显升温。" },
+        { type: "wash", direction: -1, category: "bearish", text: "【市场传闻】{stockName} 出现快速洗盘，部分短线筹码被震出。" },
+        { type: "smash", direction: -1, category: "bearish", text: "【异动观察】{stockName} 遭遇大单砸盘，盘口波动加剧。" },
+        { type: "support", direction: 1, category: "bullish", text: "【盘口观察】{stockName} 下方疑似有资金护盘，跌势暂缓。" },
+        { type: "distribution", direction: -1, category: "bearish", text: "【市场传闻】{stockName} 高位出现密集换手，疑似有资金正在出货。" }
+    ];
+    async function checkAndTriggerDealer(stockInput) {
+        if (!config.dealerEnabled)
+            return;
+        const runtime = getRuntime(stockInput);
+        const targetStockId = runtime.stock.id;
+        const now = __testNow ?? /* @__PURE__ */ new Date();
+        const intervalHours = Math.max(1, Number(config.dealerIntervalHours) || 12);
+        const intervalMs = intervalHours * 3600 * 1e3;
+        let state = await getMacroState(targetStockId);
+        if (!state) {
+            await upsertMacroState(targetStockId, {
+                lastCycleStart: now,
+                startPrice: runtime.currentPrice,
+                targetPrice: runtime.currentPrice,
+                trendFactor: 0,
+                mode: "auto",
+                endTime: new Date(now.getTime() + 7 * 24 * 3600 * 1e3),
+                lastDealerDate: now
+            });
+            return;
+        }
+        if (!state.lastDealerDate) {
+            await ctx.database.set("bourse_state", { key: getStateKey(targetStockId) }, { lastDealerDate: now });
+            return;
+        }
+        const lastDate = new Date(state.lastDealerDate);
+        if (now.getTime() - lastDate.getTime() < intervalMs)
+            return;
+        const event = dealerEvents[Math.floor(Math.random() * dealerEvents.length)];
+        const minPercent = Math.max(1, Number(config.dealerIntensityMinPercent) || 3);
+        const maxPercent = Math.max(minPercent, Number(config.dealerIntensityMaxPercent) || 12);
+        const movePercent = minPercent + Math.random() * (maxPercent - minPercent);
+        const targetPrice = fmtPrice(Math.max(1, runtime.currentPrice * (1 + event.direction * movePercent / 100)));
+        await applyNewsDrivenTrend(targetStockId, targetPrice, Math.max(1, Number(config.dealerEffectHours) || 4), "系统庄家", {
+            manual: true,
+            newsType: void 0,
+            forceCategory: event.category
+        });
+        await ctx.database.set("bourse_state", { key: getStateKey(targetStockId) }, { lastDealerDate: now });
+        const message = formatNewsText(event.text, {
+            stockName: runtime.stock.name,
+            currentPrice: runtime.currentPrice,
+            targetPrice,
+            changePercent: (targetPrice - runtime.currentPrice) / runtime.currentPrice * 100,
+            hours: config.dealerEffectHours,
+            direction: event.direction > 0 ? "上升" : "下调"
+        });
+        await sendBroadcast(config.broadcastChannels, message, "庄家播报");
+        logger.info(`系统庄家触发: stock=${targetStockId}, type=${event.type}, target=${targetPrice}`);
+    }
+    __name(checkAndTriggerDealer, "checkAndTriggerDealer");
     const patternsByCategory = {
         bullish: [],
         bearish: [],
@@ -2302,11 +2597,6 @@ function apply(ctx, config) {
     for (const [name2, pattern] of Object.entries(kLinePatterns)) {
         patternsByCategory[pattern.category].push(name2);
     }
-    const patternNames = Object.keys(kLinePatterns);
-    let currentPattern = patternNames[Math.floor(Math.random() * patternNames.length)];
-    let patternStartPrice = currentPrice;
-    let lastPatternSwitchTime = /* @__PURE__ */ new Date();
-    let nextPatternSwitchTime = new Date(Date.now() + (1 + Math.random() * 5) * 3600 * 1e3);
     function selectPatternByExpectation(expectedPrice, curPrice, cycleProgress) {
         const deviation = (expectedPrice - curPrice) / curPrice;
         let bullishProb = 0.33, bearishProb = 0.33, neutralProb = 0.34;
@@ -2360,30 +2650,34 @@ function apply(ctx, config) {
         return patterns[Math.floor(Math.random() * patterns.length)];
     }
     __name(selectPatternFromCategory, "selectPatternFromCategory");
-    function switchKLinePattern(reason, expectedPrice, cycleProgress, forceCategory) {
-        const oldPattern = currentPattern;
+    function switchKLinePattern(stockInput, reason, expectedPrice, cycleProgress, forceCategory) {
+        const runtime = getRuntime(stockInput);
+        const oldPattern = runtime.currentPattern;
         if (forceCategory) {
-            currentPattern = selectPatternFromCategory(forceCategory);
+            runtime.currentPattern = selectPatternFromCategory(forceCategory);
         }
         else if (expectedPrice !== void 0 && cycleProgress !== void 0) {
-            currentPattern = selectPatternByExpectation(expectedPrice, currentPrice, cycleProgress);
+            runtime.currentPattern = selectPatternByExpectation(expectedPrice, runtime.currentPrice, cycleProgress);
         }
         else {
-            currentPattern = patternNames[Math.floor(Math.random() * patternNames.length)];
+            runtime.currentPattern = patternNames[Math.floor(Math.random() * patternNames.length)];
         }
-        patternStartPrice = currentPrice;
+        runtime.patternStartPrice = runtime.currentPrice;
         const now = /* @__PURE__ */ new Date();
-        lastPatternSwitchTime = now;
+        runtime.lastPatternSwitchTime = now;
         const minDuration = 1 * 3600 * 1e3;
         const randomDuration = Math.random() * 5 * 3600 * 1e3;
-        nextPatternSwitchTime = new Date(now.getTime() + minDuration + randomDuration);
+        runtime.nextPatternSwitchTime = new Date(now.getTime() + minDuration + randomDuration);
         const oldInfo = kLinePatterns[oldPattern];
-        const newInfo = kLinePatterns[currentPattern];
-        logger.info(`${reason}切换K线模型: ${oldInfo?.name || oldPattern} -> ${newInfo.name}(${currentPattern}), 下次随机切换: ${nextPatternSwitchTime.toLocaleString()}`);
+        const newInfo = kLinePatterns[runtime.currentPattern];
+        logger.info(`${runtime.stock.id} ${reason}切换K线模型: ${oldInfo?.name || oldPattern} -> ${newInfo.name}(${runtime.currentPattern}), 下次随机切换: ${runtime.nextPatternSwitchTime.toLocaleString()}`);
     }
     __name(switchKLinePattern, "switchKLinePattern");
-    async function updatePrice() {
-        let state = (await ctx.database.get("bourse_state", { key: "macro_state" }))[0];
+    async function updatePrice(stockInput = stockId) {
+        const runtime = getRuntime(stockInput);
+        const targetStockId = runtime.stock.id;
+        let currentPrice = runtime.currentPrice;
+        let state = await getMacroState(targetStockId);
         const now = __testNow ?? /* @__PURE__ */ new Date();
         if (state) {
             if (!state.lastCycleStart)
@@ -2404,6 +2698,7 @@ function apply(ctx, config) {
             if (now > endTime) {
                 if (state.mode === "manual" && config.manualControlSettleToTarget) {
                     currentPrice = fmtPrice(Math.max(1, Number(state.targetPrice) || currentPrice));
+                    runtime.currentPrice = currentPrice;
                 }
                 needNewState = true;
             }
@@ -2426,7 +2721,7 @@ function apply(ctx, config) {
             let targetPrice2 = currentPrice * targetRatio;
             targetPrice2 = Math.max(currentPrice * 0.5, Math.min(currentPrice * 1.5, targetPrice2));
             const newState = {
-                key: "macro_state",
+                key: getStateKey(targetStockId),
                 lastCycleStart: now,
                 startPrice: currentPrice,
                 targetPrice: targetPrice2,
@@ -2435,34 +2730,29 @@ function apply(ctx, config) {
                 mode: "auto",
                 endTime
             };
-            if (!state)
-                await ctx.database.create("bourse_state", newState);
-            else {
-                const { key, ...updateFields } = newState;
-                await ctx.database.set("bourse_state", { key: "macro_state" }, updateFields);
-            }
+            await upsertMacroState(targetStockId, newState);
             state = newState;
         }, "createAutoState");
         if (needNewState) {
             await createAutoState();
-            await broadcastMacroNews(state.targetPrice, currentPrice);
+            await broadcastMacroNews(targetStockId, state.targetPrice, currentPrice);
         }
         const basePrice = state.startPrice;
         const targetPrice = state.targetPrice;
         const totalDuration = state.endTime.getTime() - state.lastCycleStart.getTime();
         const elapsed = now.getTime() - state.lastCycleStart.getTime();
         const cycleProgress = Math.max(0, Math.min(1, elapsed / totalDuration));
-        const timeSinceLastSwitch = now.getTime() - lastPatternSwitchTime.getTime();
+        const timeSinceLastSwitch = now.getTime() - runtime.lastPatternSwitchTime.getTime();
         const forceSwitchDuration = 30 * 3600 * 1e3;
-        if (now >= nextPatternSwitchTime || timeSinceLastSwitch > forceSwitchDuration) {
-            switchKLinePattern("随机时间", targetPrice, cycleProgress);
+        if (now >= runtime.nextPatternSwitchTime || timeSinceLastSwitch > forceSwitchDuration) {
+            switchKLinePattern(targetStockId, "随机时间", targetPrice, cycleProgress);
         }
-        const patternDuration = nextPatternSwitchTime.getTime() - lastPatternSwitchTime.getTime();
-        const patternElapsed = now.getTime() - lastPatternSwitchTime.getTime();
+        const patternDuration = runtime.nextPatternSwitchTime.getTime() - runtime.lastPatternSwitchTime.getTime();
+        const patternElapsed = now.getTime() - runtime.lastPatternSwitchTime.getTime();
         const patternProgress = Math.max(0, Math.min(1, patternElapsed / patternDuration));
-        const pattern = kLinePatterns[currentPattern];
+        const pattern = kLinePatterns[runtime.currentPattern];
         if (!pattern) {
-            logger.warn(`updatePrice: 未知的K线模型 ${currentPattern}`);
+            logger.warn(`updatePrice: 未知的K线模型 ${runtime.currentPattern}`);
             return;
         }
         const patternValue = pattern.fn(patternProgress);
@@ -2500,7 +2790,7 @@ function apply(ctx, config) {
             const adverseRandom = controlDirection > 0 ? randomReturn < 0 : randomReturn > 0;
             randomReturn *= adverseRandom ? 0.35 : 0.75;
         }
-        const pressure = decayTradePressure(now);
+        const pressure = decayTradePressure(targetStockId, now);
         const impactStrength = Math.max(0, Math.min(2, Number(config.tradeImpactStrength) || 0));
         const maxImpactReturn = Math.max(0, Math.min(0.05, Number(config.maxTradeImpactReturn) || 0));
         const tradeImpactReturn = config.enableTradeImpact ? Math.tanh(pressure) * maxImpactReturn * impactStrength : 0;
@@ -2518,7 +2808,7 @@ function apply(ctx, config) {
                 newPrice = Math.min(newPrice, guardTop * 1.005);
             }
         }
-        const dayBase = dailyOpenPrice ?? basePrice;
+        const dayBase = runtime.dailyOpenPrice ?? basePrice;
         const weekUpper = basePrice * 1.5;
         const weekLower = basePrice * 0.5;
         const dayUpper = dayBase * 1.3;
@@ -2542,14 +2832,14 @@ function apply(ctx, config) {
         if (newPrice < 1)
             newPrice = 1;
         newPrice = fmtPrice(newPrice);
-        currentPrice = newPrice;
-        const tradeVolume = consumeTradeVolume();
+        runtime.currentPrice = newPrice;
+        const tradeVolume = consumeTradeVolume(targetStockId);
         const baseVolume = Math.max(0, Number(config.baseVolume) || 0);
         const activityMultiplier = 0.45 + volatility + Math.min(2.5, Math.abs(totalReturn) * 160);
         const generatedVolume = Math.round(baseVolume * activityMultiplier);
         const volume = Math.max(0, fmtAmount(generatedVolume + tradeVolume));
         await ctx.database.create("bourse_history", {
-            stockId,
+            stockId: targetStockId,
             price: newPrice,
             volume,
             time: /* @__PURE__ */ new Date()
@@ -2562,16 +2852,17 @@ function apply(ctx, config) {
             endTime: { $lte: now }
         });
         for (const txn of pending) {
+            const txnStockId = normalizeStockId(txn.stockId || stockId);
             if (txn.type === "buy") {
                 const holding = await ctx.database.get("bourse_holding", {
                     userId: txn.userId,
-                    stockId
+                    stockId: txnStockId
                 });
                 if (holding.length === 0) {
                     await ctx.database.create("bourse_holding", {
                         userId: txn.userId,
                         uid: txn.uid,
-                        stockId,
+                        stockId: txnStockId,
                         amount: txn.amount,
                         totalCost: fmtAmount(txn.cost)
                     });
@@ -2583,7 +2874,7 @@ function apply(ctx, config) {
                         logger.info(`processPendingTransactions: 旧持仓无成本记录，使用交易价格估算: ${holding[0].amount}股 * ${txn.price} = ${existingCost}`);
                     }
                     const newTotalCost = fmtAmount(existingCost + txn.cost);
-                    await ctx.database.set("bourse_holding", { userId: txn.userId, stockId }, {
+                    await ctx.database.set("bourse_holding", { userId: txn.userId, stockId: txnStockId }, {
                         amount: holding[0].amount + txn.amount,
                         totalCost: newTotalCost,
                         uid: txn.uid
@@ -2627,125 +2918,112 @@ function apply(ctx, config) {
     __name(processPendingTransactions, "processPendingTransactions");
     async function checkAndExecuteDividend() {
         const now = __testNow ?? /* @__PURE__ */ new Date();
-        let state = (await ctx.database.get("bourse_state", { key: "macro_state" }))[0];
-        if (state && state.lastDividendDate) {
-            const lastDate = new Date(state.lastDividendDate);
-            const elapsed = now.getTime() - lastDate.getTime();
-            const intervalMs = config.dividendIntervalDays * 24 * 3600 * 1e3;
-            if (elapsed < intervalMs)
-                return;
-        }
-        else {
-            if (!state) {
-                await ctx.database.create("bourse_state", {
-                    key: "macro_state",
+        const intervalMs = config.dividendIntervalDays * 24 * 3600 * 1e3;
+        for (const stock of stocks) {
+            const runtime = getRuntime(stock.id);
+            let state = await getMacroState(stock.id);
+            if (state && state.lastDividendDate) {
+                const lastDate = new Date(state.lastDividendDate);
+                if (now.getTime() - lastDate.getTime() < intervalMs)
+                    continue;
+            }
+            else {
+                await upsertMacroState(stock.id, {
                     lastCycleStart: new Date(Date.now() - 7 * 24 * 3600 * 1e3),
-                    startPrice: currentPrice,
-                    targetPrice: currentPrice,
+                    startPrice: runtime.currentPrice,
+                    targetPrice: runtime.currentPrice,
                     trendFactor: 0,
                     mode: "auto",
                     endTime: new Date(Date.now() + 7 * 24 * 3600 * 1e3),
                     lastDividendDate: now
                 });
-            }
-            else {
-                await ctx.database.set("bourse_state", { key: "macro_state" }, { lastDividendDate: now });
-            }
-            logger.info("分红引擎: 首次初始化，将在下个周期执行首次分红");
-            return;
-        }
-        const allHoldings = await ctx.database.get("bourse_holding", {});
-        const totalHoldings = allHoldings.reduce((sum, h2) => sum + h2.amount, 0);
-        if (allHoldings.length === 0 || totalHoldings === 0) {
-            await ctx.database.set("bourse_state", { key: "macro_state" }, { lastDividendDate: now });
-            logger.info("分红引擎: 无持仓记录，跳过本次分红");
-            return;
-        }
-        const totalMarketValue = fmtAmount(totalHoldings * currentPrice);
-        const totalCost = fmtAmount(allHoldings.reduce((sum, h2) => sum + (h2.totalCost || 0), 0));
-        const totalProfit = fmtAmount(totalMarketValue - totalCost);
-        const edpr = totalMarketValue > 0 ? totalProfit / totalMarketValue : 0;
-        if (edpr <= 0) {
-            await ctx.database.set("bourse_state", { key: "macro_state" }, { lastDividendDate: now });
-            logger.info(`分红引擎: 大盘亏损（EDPR=${(edpr * 100).toFixed(2)}%），跳过本次分红`);
-            return;
-        }
-        const priceDropRate = edpr;
-        const effectiveDividendRate = Math.min(edpr, config.maxDividendRate);
-        logger.info(`分红引擎: 开始执行分红 | EDPR=${(edpr * 100).toFixed(2)}% | 除息跌幅=${(priceDropRate * 100).toFixed(2)}% | 实际派息率=${(effectiveDividendRate * 100).toFixed(2)}% | 持仓人数=${allHoldings.length} | 总股数=${totalHoldings}`);
-        let totalDividendPaid = 0;
-        let successCount = 0;
-        let failCount = 0;
-        const successRecords = [];
-        for (const holding of allHoldings) {
-            const dividendAmount = fmtAmount(holding.amount * effectiveDividendRate * currentPrice);
-            if (dividendAmount <= 0)
-                continue;
-            if (!holding.uid) {
-                logger.warn(`分红引擎: 用户 ${holding.userId} 缺少 uid，无法派发分红 ${dividendAmount.toFixed(2)}`);
-                failCount++;
+                logger.info(`分红引擎: ${stock.id} 首次初始化，将在下个周期执行首次分红`);
                 continue;
             }
-            const success = await changeCashBalance(holding.uid, config.currency, dividendAmount);
-            if (success) {
-                totalDividendPaid += dividendAmount;
-                successCount++;
-                successRecords.push({ userId: holding.userId, amount: dividendAmount });
+            const allHoldings = await ctx.database.get("bourse_holding", { stockId: stock.id });
+            const totalHoldings = allHoldings.reduce((sum, h2) => sum + Number(h2.amount || 0), 0);
+            if (allHoldings.length === 0 || totalHoldings === 0) {
+                await ctx.database.set("bourse_state", { key: getStateKey(stock.id) }, { lastDividendDate: now });
+                logger.info(`分红引擎: ${stock.id} 无持仓记录，跳过本次分红`);
+                continue;
             }
-            else {
-                logger.warn(`分红引擎: 用户 ${holding.userId} (uid=${holding.uid}) 分红派发失败`);
-                failCount++;
+            const currentPrice = runtime.currentPrice;
+            const totalMarketValue = fmtAmount(totalHoldings * currentPrice);
+            const totalCost = fmtAmount(allHoldings.reduce((sum, h2) => sum + Number(h2.totalCost || 0), 0));
+            const totalProfit = fmtAmount(totalMarketValue - totalCost);
+            const edpr = totalMarketValue > 0 ? totalProfit / totalMarketValue : 0;
+            if (edpr <= 0) {
+                await ctx.database.set("bourse_state", { key: getStateKey(stock.id) }, { lastDividendDate: now });
+                logger.info(`分红引擎: ${stock.id} 亏损（EDPR=${(edpr * 100).toFixed(2)}%），跳过本次分红`);
+                continue;
             }
-        }
-        if (config.dividendBroadcastChannels && config.dividendBroadcastChannels.length > 0 && successCount > 0) {
-            const summary = `【分红播报】参与人数: ${successCount} | 派息率: ${(effectiveDividendRate * 100).toFixed(2)}% | 总派息: ${totalDividendPaid.toFixed(2)} ${config.currency}`;
-            await sendBroadcast(config.dividendBroadcastChannels, summary, "分红播报");
-            const detailLines = successRecords.map((record) => {
-                const ratio = totalDividendPaid > 0 ? record.amount / totalDividendPaid * 100 : 0;
-                return `- ${record.userId}：占比 ${ratio.toFixed(2)}% | ${record.amount.toFixed(2)} ${config.currency}`;
+            const priceDropRate = edpr;
+            const effectiveDividendRate = Math.min(edpr, config.maxDividendRate);
+            let totalDividendPaid = 0;
+            let successCount = 0;
+            let failCount = 0;
+            const successRecords = [];
+            for (const holding of allHoldings) {
+                const dividendAmount = fmtAmount(holding.amount * effectiveDividendRate * currentPrice);
+                if (dividendAmount <= 0)
+                    continue;
+                if (!holding.uid) {
+                    failCount++;
+                    logger.warn(`分红引擎: ${stock.id} 用户 ${holding.userId} 缺少 uid`);
+                    continue;
+                }
+                const success = await changeCashBalance(holding.uid, config.currency, dividendAmount);
+                if (success) {
+                    totalDividendPaid += dividendAmount;
+                    successCount++;
+                    successRecords.push({ userId: holding.userId, amount: dividendAmount });
+                }
+                else
+                    failCount++;
+            }
+            if (config.dividendBroadcastChannels && config.dividendBroadcastChannels.length > 0 && successCount > 0) {
+                const summary = `【分红播报】${stock.name}（${stock.id}）参与人数: ${successCount} | 派息率: ${(effectiveDividendRate * 100).toFixed(2)}% | 总派息: ${totalDividendPaid.toFixed(2)} ${config.currency}`;
+                await sendBroadcast(config.dividendBroadcastChannels, summary, "分红播报");
+                const detailLines = successRecords.map((record) => {
+                    const ratio = totalDividendPaid > 0 ? record.amount / totalDividendPaid * 100 : 0;
+                    return `- ${record.userId}：占比 ${ratio.toFixed(2)}% | ${record.amount.toFixed(2)} ${config.currency}`;
+                });
+                for (const chunk of chunkLines("【分红明细】", detailLines, 10)) {
+                    await sendBroadcast(config.dividendBroadcastChannels, chunk, "分红明细");
+                }
+            }
+            const oldPrice = runtime.currentPrice;
+            runtime.currentPrice = fmtPrice(Math.max(1, runtime.currentPrice * (1 - priceDropRate)));
+            await ctx.database.create("bourse_history", {
+                stockId: stock.id,
+                price: runtime.currentPrice,
+                volume: Math.max(1, Math.round((Number(config.baseVolume) || 1200) * 1.2)),
+                time: now
             });
-            for (const chunk of chunkLines("【分红明细】", detailLines, 10)) {
-                await sendBroadcast(config.dividendBroadcastChannels, chunk, "分红明细");
+            const targetRatio = 1 + (Math.random() * 2 - 1) * 0.25;
+            const newTargetPrice = Math.max(runtime.currentPrice * 0.5, Math.min(runtime.currentPrice * 1.5, runtime.currentPrice * targetRatio));
+            const newEndTime = config.fixedUpdateTime ? new Date(now) : new Date(now.getTime() + 7 * 24 * 3600 * 1e3);
+            if (config.fixedUpdateTime) {
+                newEndTime.setHours(config.fixedUpdateHour, 0, 0, 0);
+                if (newEndTime <= now)
+                    newEndTime.setDate(newEndTime.getDate() + 1);
             }
+            await ctx.database.set("bourse_state", { key: getStateKey(stock.id) }, {
+                startPrice: runtime.currentPrice,
+                targetPrice: fmtPrice(newTargetPrice),
+                lastCycleStart: now,
+                endTime: newEndTime,
+                lastDividendDate: now
+            });
+            switchKLinePattern(stock.id, "分红除息");
+            logger.info(`分红引擎: ${stock.id} 执行完毕 | 除息前=${oldPrice} -> 除息后=${runtime.currentPrice} | 成功=${successCount} | 失败=${failCount}`);
         }
-        const oldPrice = currentPrice;
-        currentPrice = fmtPrice(currentPrice * (1 - priceDropRate));
-        if (currentPrice < 1)
-            currentPrice = 1;
-        await ctx.database.create("bourse_history", {
-            stockId,
-            price: currentPrice,
-            volume: Math.max(1, Math.round((Number(config.baseVolume) || 1200) * 1.2)),
-            time: now
-        });
-        const fluctuation = 0.25;
-        const targetRatio = 1 + (Math.random() * 2 - 1) * fluctuation;
-        let newTargetPrice = currentPrice * targetRatio;
-        newTargetPrice = Math.max(currentPrice * 0.5, Math.min(currentPrice * 1.5, newTargetPrice));
-        let newEndTime;
-        if (config.fixedUpdateTime) {
-            newEndTime = new Date(now);
-            newEndTime.setHours(config.fixedUpdateHour, 0, 0, 0);
-            if (newEndTime <= now)
-                newEndTime.setDate(newEndTime.getDate() + 1);
-        }
-        else {
-            newEndTime = new Date(now.getTime() + 7 * 24 * 3600 * 1e3);
-        }
-        await ctx.database.set("bourse_state", { key: "macro_state" }, {
-            startPrice: currentPrice,
-            targetPrice: fmtPrice(newTargetPrice),
-            lastCycleStart: now,
-            endTime: newEndTime,
-            lastDividendDate: now
-        });
-        switchKLinePattern("分红除息");
-        logger.info(`分红引擎: 执行完毕 | 除息前股价=${oldPrice} -> 除息后=${currentPrice} (${(-priceDropRate * 100).toFixed(2)}%) | 派发成功=${successCount}人 | 失败=${failCount}人 | 合计派发=${totalDividendPaid.toFixed(2)} ${config.currency}`);
     }
     __name(checkAndExecuteDividend, "checkAndExecuteDividend");
-    async function getPriceHistory(limit = 100) {
+    async function getPriceHistory(stockInput = stockId, limit = 100) {
+        const targetStockId = normalizeStockId(stockInput || stockId);
         const historyData = await ctx.database.get("bourse_history", {
-            stockId
+            stockId: targetStockId
         }, {
             sort: { time: "desc" },
             limit
@@ -2761,10 +3039,9 @@ function apply(ctx, config) {
         }));
     }
     __name(getPriceHistory, "getPriceHistory");
-    const getCurrentPrice = /* @__PURE__ */ __name(() => currentPrice, "getCurrentPrice");
-    const getDailyOpenPrice = /* @__PURE__ */ __name(() => dailyOpenPrice, "getDailyOpenPrice");
     const setWasMarketOpen = /* @__PURE__ */ __name((value) => {
-        wasMarketOpen = value;
+        for (const runtime of runtimes.values())
+            runtime.wasMarketOpen = value;
     }, "setWasMarketOpen");
     const setTestNow = /* @__PURE__ */ __name((value) => {
         __testNow = value;
@@ -2774,6 +3051,9 @@ function apply(ctx, config) {
         config,
         logger,
         stockId,
+        stocks,
+        resolveStock,
+        getStockName,
         getCurrentPrice,
         fmtPrice,
         fmtAmount,
@@ -2790,6 +3070,10 @@ function apply(ctx, config) {
         ctx,
         config,
         logger,
+        stockId,
+        stocks,
+        resolveStock,
+        getStockName,
         getCurrentPrice,
         getDailyOpenPrice,
         setWasMarketOpen,
