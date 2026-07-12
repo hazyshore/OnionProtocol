@@ -5,7 +5,7 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.5.19'
+const PLUGIN_VERSION = '0.5.20'
 
 const DEFAULT_LOTTERY_PRIZES = [
   { name: '未中奖', probability: 70, reward: 0 },
@@ -22,6 +22,12 @@ const DEFAULT_SHOP_ITEMS = [
   { id: 'ten_lottery_ticket', name: '十连券', price: 700, description: '使用后免费十连抽一次。', enabled: true },
   { id: 'lucky_charm', name: '幸运护符', price: 120, description: '使用后让下一次抽奖有奖励概率提升。', enabled: true },
   { id: 'download_coupon', name: '下载免消费券', price: 150, description: '下载 Mod 时抵扣一次下载消费。', enabled: true },
+  { id: 'small_coin_pack', name: '小洋葱钱袋', price: 130, description: '使用后获得 80-120 洋葱币。', enabled: true },
+  { id: 'medium_coin_pack', name: '中洋葱钱袋', price: 450, description: '使用后获得 250-400 洋葱币。', enabled: true },
+  { id: 'lottery_bundle', name: '抽奖补给包', price: 230, description: '使用后获得免费抽奖券 x3。', enabled: true },
+  { id: 'download_bundle', name: '下载补给包', price: 260, description: '使用后获得下载免消费券 x2。', enabled: true },
+  { id: 'lucky_bundle', name: '幸运补给包', price: 220, description: '使用后获得幸运护符 x2。', enabled: true },
+  { id: 'mystery_box', name: '神秘洋葱盒', price: 220, description: '使用后随机获得一份补给。', enabled: true },
 ]
 
 const Config = Schema.intersect([

@@ -108,7 +108,7 @@ async function routeEconomyCommand(ctx, config, argv, name, arg) {
   if (name === 'loan' || name === '借钱') return handleLoan(ctx, config, argv.session, arg)
   if (name === 'repay' || name === '还款') return handleRepay(ctx, config, argv.session, arg)
   if (name === 'shop' || name === '商店') return handleShop(ctx, config, argv.session, arg)
-  if (name === 'bag' || name === '背包') return handleBag(ctx, config, argv.session)
+  if (name === 'bag' || name === '背包') return handleBag(ctx, config, argv.session, arg)
   if (name === 'use' || name === '使用') return handleUseItem(ctx, config, argv.session, arg)
   if (name === 'rank' || name === '排行榜') return handleRank(ctx, config, argv.session, arg)
   if (name === 'name' || name === '昵称') return handleDisplayName(ctx, config, argv.session, arg)
@@ -617,21 +617,52 @@ async function buyShopItem(ctx, config, uid, itemId) {
   })
 }
 
-async function handleBag(ctx, config, session) {
+async function handleBag(ctx, config, session, arg) {
   const ready = requireEconomy(ctx, config)
   if (ready) return ready
   if (!config.shopEnabled) return '背包当前未开启。'
   const uid = getSessionUid(session)
   if (uid == null) return '无法识别你的 Koishi 用户 ID。'
   const currency = getCurrency(config)
+  const text = normalizeArg(arg)
+  if (text) {
+    const [action, ...rest] = text.split(/\s+/)
+    const normalizedAction = normalizeArg(action).toLowerCase()
+    const itemId = normalizedAction === 'detail' || normalizedAction === 'info' || normalizedAction === '查看'
+      ? normalizeArg(rest.join(' '))
+      : text
+    if (!itemId) return '用法：op bag detail <道具ID>'
+    return formatBagDetail(ctx, config, uid, currency, itemId)
+  }
   const items = await getInventoryItems(ctx, uid, currency)
   const visible = items.filter((item) => Number(item.count || 0) > 0)
   if (!visible.length) return '背包为空。'
-  const lines = ['背包：', '商品ID | 名称 | 数量 | 用途']
+  const totalCount = visible.reduce((sum, item) => sum + Number(item.count || 0), 0)
+  const state = await getLotteryState(ctx, uid, currency)
+  const lines = [
+    '洋葱背包',
+    `道具总数：${totalCount}`,
+  ]
+  const luckyDraws = Number(state.luckyDraws || 0)
+  if (luckyDraws > 0) lines.push(`幸运护符待生效：${luckyDraws}`)
+  const grouped = new Map()
   for (const item of visible) {
-    const shop = findShopItem(config, item.itemId) || { name: item.itemId, description: '' }
-    lines.push(`${item.itemId} | ${shop.name} | ${Number(item.count || 0)} | ${shop.description || '道具'}`)
+    const info = getItemInfo(config, item.itemId)
+    const category = getItemCategory(item.itemId)
+    if (!grouped.has(category)) grouped.set(category, [])
+    grouped.get(category).push({ item, info })
   }
+  for (const [category, group] of grouped.entries()) {
+    lines.push('', `${category}：`)
+    for (const entry of group) {
+      const count = Number(entry.item.count || 0)
+      lines.push(`${entry.info.name} x${count}`)
+      lines.push(`ID：${entry.item.itemId}`)
+      lines.push(`用途：${entry.info.description || '道具'}`)
+      lines.push(`使用：${getItemUsage(entry.item.itemId)}`)
+    }
+  }
+  lines.push('', '详情：op bag detail <道具ID>')
   return lines.join('\n')
 }
 
@@ -669,6 +700,30 @@ async function handleUseItem(ctx, config, session, arg) {
     if (item.id === 'download_coupon') {
       return '下载免消费券会在下载 Mod 时自动使用。'
     }
+    if (item.id === 'small_coin_pack') {
+      return useCoinPack(ctx, config, uid, currency, item, 80, 120)
+    }
+    if (item.id === 'medium_coin_pack') {
+      return useCoinPack(ctx, config, uid, currency, item, 250, 400)
+    }
+    if (item.id === 'lottery_bundle') {
+      return useBundleItem(ctx, config, uid, currency, item, [
+        { itemId: 'lottery_ticket', count: 3 },
+      ])
+    }
+    if (item.id === 'download_bundle') {
+      return useBundleItem(ctx, config, uid, currency, item, [
+        { itemId: 'download_coupon', count: 2 },
+      ])
+    }
+    if (item.id === 'lucky_bundle') {
+      return useBundleItem(ctx, config, uid, currency, item, [
+        { itemId: 'lucky_charm', count: 2 },
+      ])
+    }
+    if (item.id === 'mystery_box') {
+      return useMysteryBox(ctx, config, uid, currency, item)
+    }
     return '该道具暂不支持使用。'
   })
 }
@@ -686,6 +741,105 @@ async function useLotteryTicket(ctx, config, uid, currency, item, count) {
     })
     return `使用成功：${item.name} x1\n${reply}`
   } catch (error) {
+    await addInventoryItem(ctx, uid, currency, item.id, 1)
+    return `使用失败：${error && error.message || String(error)}`
+  }
+}
+
+async function useCoinPack(ctx, config, uid, currency, item, minAmount, maxAmount) {
+  await addInventoryItem(ctx, uid, currency, item.id, -1)
+  const amount = randomInt(minAmount, maxAmount)
+  const ok = await safeGain(ctx, uid, amount, currency)
+  if (!ok) {
+    await addInventoryItem(ctx, uid, currency, item.id, 1)
+    return '使用失败：洋葱币发放失败，已返还道具。'
+  }
+  await logEconomy(ctx, { uid, currency, type: 'item_use', amount, detail: `${item.id};coin=${amount}` })
+  return [
+    `使用成功：${item.name} x1`,
+    `获得洋葱币：${amount}`,
+  ].join('\n')
+}
+
+async function useBundleItem(ctx, config, uid, currency, item, rewards) {
+  await addInventoryItem(ctx, uid, currency, item.id, -1)
+  try {
+    for (const reward of rewards) {
+      await addInventoryItem(ctx, uid, currency, reward.itemId, reward.count)
+    }
+    await logEconomy(ctx, {
+      uid,
+      currency,
+      type: 'item_use',
+      amount: 0,
+      detail: `${item.id};${formatItemRewards(config, rewards)}`,
+    })
+    return [
+      `使用成功：${item.name} x1`,
+      '获得：',
+      ...rewards.map((reward) => {
+        const info = getItemInfo(config, reward.itemId)
+        return `${info.name} x${reward.count}`
+      }),
+    ].join('\n')
+  } catch (error) {
+    for (const reward of rewards) {
+      try {
+        await addInventoryItem(ctx, uid, currency, reward.itemId, -reward.count)
+      } catch (_) {}
+    }
+    await addInventoryItem(ctx, uid, currency, item.id, 1)
+    return `使用失败：${error && error.message || String(error)}`
+  }
+}
+
+async function useMysteryBox(ctx, config, uid, currency, item) {
+  const reward = pickWeighted([
+    { name: '洋葱币小补给', weight: 35, coins: [60, 120] },
+    { name: '免费抽奖券', weight: 22, items: [{ itemId: 'lottery_ticket', count: 1 }] },
+    { name: '下载免消费券', weight: 15, items: [{ itemId: 'download_coupon', count: 1 }] },
+    { name: '幸运护符', weight: 13, items: [{ itemId: 'lucky_charm', count: 1 }] },
+    { name: '十连券', weight: 8, items: [{ itemId: 'ten_lottery_ticket', count: 1 }] },
+    { name: '洋葱币大补给', weight: 5, coins: [250, 500] },
+    { name: '综合补给', weight: 2, coins: [80, 160], items: [{ itemId: 'lottery_ticket', count: 2 }, { itemId: 'lucky_charm', count: 1 }] },
+  ])
+  await addInventoryItem(ctx, uid, currency, item.id, -1)
+  const gained = []
+  try {
+    let amount = 0
+    if (reward.coins) {
+      amount = randomInt(reward.coins[0], reward.coins[1])
+      const ok = await safeGain(ctx, uid, amount, currency)
+      if (!ok) throw new Error('洋葱币发放失败')
+      gained.push(`洋葱币 ${amount}`)
+    }
+    if (Array.isArray(reward.items)) {
+      for (const entry of reward.items) {
+        await addInventoryItem(ctx, uid, currency, entry.itemId, entry.count)
+        const info = getItemInfo(config, entry.itemId)
+        gained.push(`${info.name} x${entry.count}`)
+      }
+    }
+    await logEconomy(ctx, {
+      uid,
+      currency,
+      type: 'item_use',
+      amount,
+      detail: `${item.id};${reward.name};${gained.join(',')}`,
+    })
+    return [
+      `使用成功：${item.name} x1`,
+      `开启结果：${reward.name}`,
+      `获得：${gained.join('，')}`,
+    ].join('\n')
+  } catch (error) {
+    if (Array.isArray(reward.items)) {
+      for (const entry of reward.items) {
+        try {
+          await addInventoryItem(ctx, uid, currency, entry.itemId, -entry.count)
+        } catch (_) {}
+      }
+    }
     await addInventoryItem(ctx, uid, currency, item.id, 1)
     return `使用失败：${error && error.message || String(error)}`
   }
@@ -1198,7 +1352,7 @@ function formatShopList(config) {
 }
 
 function getShopItems(config) {
-  const source = Array.isArray(config.shopItems) && config.shopItems.length ? config.shopItems : DEFAULT_SHOP_ITEMS
+  const source = mergeShopItemConfig(config)
   return source
     .map((item) => ({
       id: normalizeArg(item && item.id),
@@ -1217,7 +1371,122 @@ function findShopItem(config, itemId) {
 }
 
 function isKnownShopItem(itemId) {
-  return ['lottery_ticket', 'ten_lottery_ticket', 'lucky_charm', 'download_coupon'].includes(itemId)
+  return [
+    'lottery_ticket',
+    'ten_lottery_ticket',
+    'lucky_charm',
+    'download_coupon',
+    'small_coin_pack',
+    'medium_coin_pack',
+    'lottery_bundle',
+    'download_bundle',
+    'lucky_bundle',
+    'mystery_box',
+  ].includes(itemId)
+}
+
+function mergeShopItemConfig(config) {
+  const merged = new Map(DEFAULT_SHOP_ITEMS.map((item) => [item.id, { ...item }]))
+  if (Array.isArray(config.shopItems)) {
+    for (const item of config.shopItems) {
+      const id = normalizeArg(item && item.id)
+      if (!id || !isKnownShopItem(id)) continue
+      merged.set(id, {
+        ...(merged.get(id) || {}),
+        ...item,
+        id,
+      })
+    }
+  }
+  return [...merged.values()]
+}
+
+function getItemInfo(config, itemId) {
+  const normalized = normalizeArg(itemId)
+  const shopItem = findShopItem(config, normalized)
+  if (shopItem) return shopItem
+  const defaultItem = DEFAULT_SHOP_ITEMS.find((item) => item.id === normalized)
+  if (defaultItem) return {
+    id: defaultItem.id,
+    name: defaultItem.name,
+    price: Math.max(1, Math.floor(Number(defaultItem.price || 0))),
+    description: defaultItem.description || '道具',
+    enabled: defaultItem.enabled !== false,
+  }
+  return {
+    id: normalized,
+    name: normalized || '未知道具',
+    price: 0,
+    description: '道具',
+    enabled: false,
+  }
+}
+
+async function formatBagDetail(ctx, config, uid, currency, itemId) {
+  const item = getItemInfo(config, itemId)
+  if (!item.id || !isKnownShopItem(item.id)) return '找不到该道具。'
+  const record = await getInventoryItem(ctx, uid, currency, item.id)
+  const lines = [
+    `道具：${item.name}`,
+    `ID：${item.id}`,
+    `分类：${getItemCategory(item.id)}`,
+    `数量：${Number(record.count || 0)}`,
+    `用途：${item.description || '道具'}`,
+    `使用：${getItemUsage(item.id)}`,
+    `来源：${getItemSource(item.id)}`,
+  ]
+  if (item.id === 'lucky_charm') {
+    const state = await getLotteryState(ctx, uid, currency)
+    lines.push(`状态：${Number(state.luckyDraws || 0)} 次幸运抽奖待生效`)
+  } else if (item.id === 'download_coupon') {
+    lines.push('状态：下载 Mod 时自动抵扣，不需要手动使用')
+  } else if (item.id === 'mystery_box') {
+    lines.push('可能获得：洋葱币、免费抽奖券、十连券、下载免消费券、幸运护符')
+  }
+  return lines.join('\n')
+}
+
+function getItemCategory(itemId) {
+  if (itemId === 'lottery_ticket' || itemId === 'ten_lottery_ticket' || itemId === 'lucky_charm') return '抽奖道具'
+  if (itemId === 'download_coupon') return '下载道具'
+  if (itemId === 'small_coin_pack' || itemId === 'medium_coin_pack') return '钱袋'
+  if (itemId === 'lottery_bundle' || itemId === 'download_bundle' || itemId === 'lucky_bundle' || itemId === 'mystery_box') return '补给道具'
+  return '其他道具'
+}
+
+function getItemUsage(itemId) {
+  if (itemId === 'download_coupon') return '下载 Mod 时自动使用'
+  if (isKnownShopItem(itemId)) return `op use ${itemId}`
+  return '暂无'
+}
+
+function getItemSource(itemId) {
+  if (itemId === 'download_coupon') return '商店购买、下载补给包、神秘洋葱盒'
+  if (itemId === 'lottery_ticket') return '商店购买、抽奖补给包、神秘洋葱盒'
+  if (itemId === 'lucky_charm') return '商店购买、幸运补给包、神秘洋葱盒'
+  if (itemId === 'ten_lottery_ticket') return '商店购买、神秘洋葱盒'
+  if (itemId === 'mystery_box') return '商店购买、活动奖励'
+  if (isKnownShopItem(itemId)) return '商店购买'
+  return '未知'
+}
+
+function formatItemRewards(config, rewards) {
+  return rewards.map((reward) => {
+    const info = getItemInfo(config, reward.itemId)
+    return `${info.name} x${reward.count}`
+  }).join(',')
+}
+
+function pickWeighted(items) {
+  const list = Array.isArray(items) ? items.filter((item) => Number(item && item.weight || 0) > 0) : []
+  if (!list.length) return null
+  const total = list.reduce((sum, item) => sum + Number(item.weight || 0), 0)
+  let roll = Math.random() * total
+  for (const item of list) {
+    roll -= Number(item.weight || 0)
+    if (roll < 0) return item
+  }
+  return list[list.length - 1]
 }
 
 async function getRankRows(ctx, currency, type) {

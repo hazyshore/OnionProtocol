@@ -16,6 +16,7 @@ OnionProtocol commands for Koishi.
 - `op lottery prob`
 - `op shop`
 - `op bag`
+- `op bag detail <item>`
 - `op use <item>`
 - `op rank [type]`
 - `op name <name>`
@@ -33,6 +34,7 @@ OnionProtocol commands for Koishi.
 - `op.lottery.prob`
 - `op.shop`
 - `op.bag`
+- `op.bag detail <item>`
 - `op.use <item>`
 - `op.rank`
 - `op.name`
@@ -162,6 +164,7 @@ group.
 - `op shop` / `op 商店`: show shop items.
 - `op shop buy lucky_charm` / `op 购买 lucky_charm`: buy an item.
 - `op bag` / `op 背包`: show inventory.
+- `op bag detail lucky_charm`: show one item usage, source, and current count.
 - `op use lucky_charm` / `op 使用 lucky_charm`: use an item.
 - `op rank coin` / `op 排行榜 coin`: show rankings. Types: `coin`, `bank`,
   `sign`, `lottery`, `rare`, `spend`.
@@ -179,6 +182,16 @@ Default shop item IDs:
 - `ten_lottery_ticket`: free ten draws.
 - `lucky_charm`: boosts win-prize weights for the next lottery command.
 - `download_coupon`: automatically waives one Mod download cost.
+- `small_coin_pack`: grants 80-120 onion coins.
+- `medium_coin_pack`: grants 250-400 onion coins.
+- `lottery_bundle`: grants `lottery_ticket x3`.
+- `download_bundle`: grants `download_coupon x2`.
+- `lucky_bundle`: grants `lucky_charm x2`.
+- `mystery_box`: grants a random supply reward.
+
+`op bag` groups items by usage and shows each item's ID, count, purpose, and
+use command. `op bag detail <item>` shows extra state, such as pending lucky
+charm draws or automatic download-coupon behavior.
 
 ## Mguawu Website Check-In
 

@@ -25,6 +25,7 @@ function formatHelpText() {
     'op shop  查看积分商店',
     'op shop buy <商品ID>  购买商店道具',
     'op bag  查看背包道具',
+    'op bag detail <道具ID>  查看道具详情',
     'op use <道具ID>  使用背包道具',
     'op rank [类型]  查看排行榜',
     'op name 昵称  设置排行榜显示名',

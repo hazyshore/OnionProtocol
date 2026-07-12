@@ -173,11 +173,11 @@ exports.apply = function apply(ctx, config) {
     .alias('商店')
     .action(async (argv, input) => economy.routeEconomyCommand(ctx, config, argv, 'shop', input))
 
-  ctx.command('op.bag', '查看 OnionProtocol 背包', {
+  ctx.command('op.bag [input:text]', '查看 OnionProtocol 背包', {
     authority: config.publicAuthority,
   })
     .alias('背包')
-    .action(async (argv) => economy.routeEconomyCommand(ctx, config, argv, 'bag', ''))
+    .action(async (argv, input) => economy.routeEconomyCommand(ctx, config, argv, 'bag', input))
 
   ctx.command('op.use <item:text>', '使用 OnionProtocol 背包道具', {
     authority: config.publicAuthority,
