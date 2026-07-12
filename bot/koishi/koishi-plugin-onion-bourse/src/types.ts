@@ -55,6 +55,23 @@ export type NewsItem = {
   weight: number
 }
 
+export type DealerNewsItem = {
+  type: string
+  text: string
+  weight: number
+}
+
+export type StockNewsProfile = {
+  stockId: string
+  positiveNews?: NewsItem[]
+  negativeNews?: NewsItem[]
+  volatileNews?: NewsItem[]
+  manualPositiveNews?: NewsItem[]
+  manualNegativeNews?: NewsItem[]
+  manualVolatileNews?: NewsItem[]
+  dealerNews?: DealerNewsItem[]
+}
+
 export type StockDefinition = {
   id: string
   name: string
@@ -98,6 +115,7 @@ export interface OnionBourseConfig {
   broadcastChannels: string[]
   positiveNews: NewsItem[]
   negativeNews: NewsItem[]
+  stockNewsProfiles: StockNewsProfile[]
   showNewsMarketData: boolean
   manualPositiveNews: NewsItem[]
   manualNegativeNews: NewsItem[]

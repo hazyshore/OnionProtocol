@@ -923,6 +923,48 @@ function resolveStockDefinitions(config) {
   return stocks;
 }
 __name(resolveStockDefinitions, "resolveStockDefinitions");
+function cloneNewsItems(items) {
+  return Array.isArray(items) ? items.map((item) => ({
+    text: String(item?.text || ""),
+    weight: Math.max(1, Number(item?.weight) || 1)
+  })).filter((item) => item.text) : [];
+}
+__name(cloneNewsItems, "cloneNewsItems");
+function cloneDealerNewsItems(items) {
+  return Array.isArray(items) ? items.map((item) => ({
+    type: String(item?.type || "").trim(),
+    text: String(item?.text || ""),
+    weight: Math.max(1, Number(item?.weight) || 1)
+  })).filter((item) => item.type && item.text) : [];
+}
+__name(cloneDealerNewsItems, "cloneDealerNewsItems");
+function resolveStockNewsProfiles(config) {
+  const result = /* @__PURE__ */ new Map();
+  const mergeProfile = /* @__PURE__ */ __name((profile, override) => {
+    const stockId2 = normalizeStockId(profile?.stockId);
+    if (!stockId2) return;
+    const existing = result.get(stockId2) || { stockId: stockId2 };
+    const next = { ...existing, stockId: stockId2 };
+    for (const key of [
+      "positiveNews",
+      "negativeNews",
+      "volatileNews",
+      "manualPositiveNews",
+      "manualNegativeNews",
+      "manualVolatileNews"
+    ]) {
+      const items = cloneNewsItems(profile?.[key]);
+      if (items.length || override) next[key] = items.length ? items : existing[key];
+    }
+    const dealerItems = cloneDealerNewsItems(profile?.dealerNews);
+    if (dealerItems.length || override) next.dealerNews = dealerItems.length ? dealerItems : existing.dealerNews;
+    result.set(stockId2, next);
+  }, "mergeProfile");
+  for (const profile of DEFAULT_STOCK_NEWS_PROFILES) mergeProfile(profile, false);
+  for (const profile of Array.isArray(config.stockNewsProfiles) ? config.stockNewsProfiles : []) mergeProfile(profile, true);
+  return result;
+}
+__name(resolveStockNewsProfiles, "resolveStockNewsProfiles");
 function registerStockCommands(deps) {
   const {
     ctx,
@@ -1564,6 +1606,108 @@ var DEFAULT_STOCKS = [
   { id: "ZIP", name: "ZipMod物流", initialPrice: 500, volatility: 0.8, maxHoldings: 1e5 },
   { id: "MGW", name: "麻瓜屋文娱", initialPrice: 650, volatility: 1.15, maxHoldings: 1e5 }
 ];
+var DEFAULT_STOCK_NEWS_PROFILES = [
+  {
+    stockId: "ONION",
+    positiveNews: [
+      { text: "【洋葱公司快讯】{stockName} 宣布机器人生态升级，Mod 查询、抽奖与股票业务打通，市场预期升温。", weight: 1 },
+      { text: "【技术突破】{stockName} 云端补齐服务命中率提升，机构认为群聊生产力业务想象空间扩大。", weight: 1 },
+      { text: "【产品发布】{stockName} 推出 OnionGPT Mini，主打低成本、高整活、强陪聊，资金关注度上升。", weight: 1 }
+    ],
+    negativeNews: [
+      { text: "【运营事故】{stockName} 机器人关键时刻忘记重启插件，短线投资者信心受挫。", weight: 1 },
+      { text: "【接口异常】{stockName} 群文件业务遭遇神秘风控，市场担忧交付体验。", weight: 1 },
+      { text: "【舆情发酵】群友质疑 {stockName} 业务线太多，管理层回应称“先能跑再说”。", weight: 1 }
+    ],
+    volatileNews: [
+      { text: "【盘面异动】{stockName} 在抽奖、银行、股票三条业务间反复横跳，市场波动加剧。", weight: 1 },
+      { text: "【市场观察】{stockName} 暂无重大公告，但群里气氛突然很像牛市。", weight: 1 }
+    ],
+    dealerNews: [
+      { type: "accumulate", text: "【市场传闻】{stockName} 盘中出现神秘买盘，疑似有资金正在悄悄吸筹。", weight: 1 },
+      { type: "pump", text: "【异动观察】{stockName} 突然放量拉升，洋葱生态概念短线升温。", weight: 1 },
+      { type: "wash", text: "【盘口观察】{stockName} 快速震荡洗盘，短线筹码出现松动。", weight: 1 },
+      { type: "smash", text: "【异动观察】{stockName} 遭遇大单砸盘，市场情绪转弱。", weight: 1 },
+      { type: "support", text: "【盘口观察】{stockName} 下方疑似有资金护盘，跌势暂缓。", weight: 1 },
+      { type: "distribution", text: "【市场传闻】{stockName} 高位换手放大，疑似有资金正在出货。", weight: 1 }
+    ]
+  },
+  {
+    stockId: "DF",
+    positiveNews: [
+      { text: "【AI快讯】{stockName} 发布 DeepFunk 5.6，号称能把报错解释得像产品特性，市场热度上升。", weight: 1 },
+      { text: "【算力进展】{stockName} 宣布完成新一轮模型训练，识别率与幻觉率同步创新高。", weight: 1 },
+      { text: "【技术突破】{stockName} 推出多模态识别方案，分析师称“至少名字很先进”。", weight: 1 }
+    ],
+    negativeNews: [
+      { text: "【产品事故】{stockName} 被曝将 zipmod 识别成芝士馍，AI 概念短线降温。", weight: 1 },
+      { text: "【算力压力】{stockName} 训练账单超预期，管理层考虑让群友众筹显卡。", weight: 1 },
+      { text: "【技术回撤】{stockName} 更新后识别率疑似下降，研发团队表示“先别急”。", weight: 1 }
+    ],
+    volatileNews: [
+      { text: "【AI概念异动】{stockName} 多空分歧扩大，市场正在等待下一版模型解释。", weight: 1 },
+      { text: "【盘中观察】{stockName} 受 DeepFunk 传闻影响震荡加剧，资金分歧明显。", weight: 1 }
+    ],
+    dealerNews: [
+      { type: "accumulate", text: "【市场传闻】{stockName} 出现隐蔽买盘，AI 概念资金疑似提前埋伏。", weight: 1 },
+      { type: "pump", text: "【异动观察】{stockName} 放量拉升，DeepFunk 概念被资金点火。", weight: 1 },
+      { type: "wash", text: "【盘口观察】{stockName} 急跌后快速回抽，疑似主力洗盘。", weight: 1 },
+      { type: "smash", text: "【异动观察】{stockName} 遭遇高位抛压，AI 赛道短线退潮。", weight: 1 },
+      { type: "support", text: "【盘口观察】{stockName} 下方承接增强，算力资金疑似护盘。", weight: 1 },
+      { type: "distribution", text: "【市场传闻】{stockName} 高位成交密集，部分 AI 资金疑似兑现收益。", weight: 1 }
+    ]
+  },
+  {
+    stockId: "ZIP",
+    positiveNews: [
+      { text: "【物流快讯】{stockName} 云端仓储节点扩容，下载与补档业务预期改善。", weight: 1 },
+      { text: "【基础设施】{stockName} 宣布优化 zipmod 分发链路，市场看好文件业务稳定性。", weight: 1 },
+      { text: "【行业合作】{stockName} 与云端文件部门达成合作，仓储物流板块获得关注。", weight: 1 }
+    ],
+    negativeNews: [
+      { text: "【上传事故】{stockName} 群文件管线延迟超预期，市场担忧交付速度。", weight: 1 },
+      { text: "【网络波动】{stockName} 遭遇 Cloudflare 选路异常，物流效率短线承压。", weight: 1 },
+      { text: "【库存压力】{stockName} 临时文件堆积如山，仓储成本引发投资者担忧。", weight: 1 }
+    ],
+    volatileNews: [
+      { text: "【仓储异动】{stockName} 下载、上传、审核三段链路波动，市场观望情绪浓厚。", weight: 1 },
+      { text: "【盘面观察】{stockName} 受群文件显示延迟影响，短线情绪反复。", weight: 1 }
+    ],
+    dealerNews: [
+      { type: "accumulate", text: "【市场传闻】{stockName} 低位出现持续买盘，仓储物流资金疑似吸筹。", weight: 1 },
+      { type: "pump", text: "【异动观察】{stockName} 放量走强，云仓分发概念突然升温。", weight: 1 },
+      { type: "wash", text: "【盘口观察】{stockName} 盘中急震，疑似物流板块洗盘。", weight: 1 },
+      { type: "smash", text: "【异动观察】{stockName} 被大单砸盘，文件分发板块承压。", weight: 1 },
+      { type: "support", text: "【盘口观察】{stockName} 下方买盘增强，疑似有资金维护仓储估值。", weight: 1 },
+      { type: "distribution", text: "【市场传闻】{stockName} 高位放量滞涨，部分物流资金疑似出货。", weight: 1 }
+    ]
+  },
+  {
+    stockId: "MGW",
+    positiveNews: [
+      { text: "【社区快讯】{stockName} 签到活跃度提升，论坛积分生态获得资金关注。", weight: 1 },
+      { text: "【文娱扩张】{stockName} 推出机器人一键签到服务，社区留存预期改善。", weight: 1 },
+      { text: "【内容生态】{stockName} 社区讨论升温，文娱板块短线获得资金青睐。", weight: 1 }
+    ],
+    negativeNews: [
+      { text: "【运营压力】{stockName} 签到接口偶发失败，社区活跃预期短线下修。", weight: 1 },
+      { text: "【插件事故】{stockName} WordPress 桥接服务出现波动，用户增长遭遇考验。", weight: 1 },
+      { text: "【内容降温】{stockName} 社区话题热度回落，文娱板块承压。", weight: 1 }
+    ],
+    volatileNews: [
+      { text: "【社区异动】{stockName} 签到、积分、论坛活跃度波动，资金分歧扩大。", weight: 1 },
+      { text: "【盘中观察】{stockName} 受社区活动影响震荡加剧，短线方向不明。", weight: 1 }
+    ],
+    dealerNews: [
+      { type: "accumulate", text: "【市场传闻】{stockName} 低位出现神秘买盘，社区文娱资金疑似吸筹。", weight: 1 },
+      { type: "pump", text: "【异动观察】{stockName} 放量拉升，麻瓜屋社区概念升温。", weight: 1 },
+      { type: "wash", text: "【盘口观察】{stockName} 快速震荡，疑似主力清洗短线筹码。", weight: 1 },
+      { type: "smash", text: "【异动观察】{stockName} 遭遇抛压，社区文娱板块短线走弱。", weight: 1 },
+      { type: "support", text: "【盘口观察】{stockName} 下方承接增强，疑似有资金看好社区生态。", weight: 1 },
+      { type: "distribution", text: "【市场传闻】{stockName} 高位换手加剧，部分文娱资金疑似兑现。", weight: 1 }
+    ]
+  }
+];
 var LEGACY_STOCK_ID = "MAIN";
 var DEFAULT_STOCK_ID = "ONION";
 var usage = `
@@ -1693,6 +1837,54 @@ var Config: import("koishi").Schema<import("./types").OnionBourseConfig> = impor
         weight: 1
       }
     ]).description("利空新闻列表（可用 {stockName} 作为股票名称的占位符）"),
+    stockNewsProfiles: import_koishi2.Schema.array(
+      import_koishi2.Schema.object({
+        stockId: import_koishi2.Schema.string().required().description("股票代码，例如 ONION、DF、ZIP、MGW"),
+        positiveNews: import_koishi2.Schema.array(
+          import_koishi2.Schema.object({
+            text: import_koishi2.Schema.string().description("利好新闻文本"),
+            weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+          })
+        ).role("table").default([]).description("该股票专属利好新闻"),
+        negativeNews: import_koishi2.Schema.array(
+          import_koishi2.Schema.object({
+            text: import_koishi2.Schema.string().description("利空新闻文本"),
+            weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+          })
+        ).role("table").default([]).description("该股票专属利空新闻"),
+        volatileNews: import_koishi2.Schema.array(
+          import_koishi2.Schema.object({
+            text: import_koishi2.Schema.string().description("波动新闻文本"),
+            weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+          })
+        ).role("table").default([]).description("该股票专属中性波动新闻"),
+        manualPositiveNews: import_koishi2.Schema.array(
+          import_koishi2.Schema.object({
+            text: import_koishi2.Schema.string().description("手动上调新闻文本"),
+            weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+          })
+        ).role("table").default([]).description("管理员手动上调时优先使用"),
+        manualNegativeNews: import_koishi2.Schema.array(
+          import_koishi2.Schema.object({
+            text: import_koishi2.Schema.string().description("手动下调新闻文本"),
+            weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+          })
+        ).role("table").default([]).description("管理员手动下调时优先使用"),
+        manualVolatileNews: import_koishi2.Schema.array(
+          import_koishi2.Schema.object({
+            text: import_koishi2.Schema.string().description("手动波动新闻文本"),
+            weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+          })
+        ).role("table").default([]).description("管理员手动波动时优先使用"),
+        dealerNews: import_koishi2.Schema.array(
+          import_koishi2.Schema.object({
+            type: import_koishi2.Schema.union(["accumulate", "pump", "wash", "smash", "support", "distribution"]).description("庄家事件类型"),
+            text: import_koishi2.Schema.string().description("庄家播报文本"),
+            weight: import_koishi2.Schema.number().min(1).step(1).default(1).description("权重")
+          })
+        ).role("table").default([]).description("该股票专属庄家播报")
+      })
+    ).role("table").default(DEFAULT_STOCK_NEWS_PROFILES).description("按股票代码定制新闻池。未配置或留空时使用内置默认文案，再兜底全局新闻池。"),
     showNewsMarketData: import_koishi2.Schema.boolean().default(false).description("新闻播报是否追加当前价、目标价和涨跌幅等调控数据。"),
     manualPositiveNews: import_koishi2.Schema.array(
       import_koishi2.Schema.object({
@@ -1996,6 +2188,7 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
   const stockMap = new Map(stocks.map((stock) => [stock.id, stock]));
   const defaultStock = stockMap.get(DEFAULT_STOCK_ID) || stocks[0];
   const stockId = defaultStock.id;
+  const stockNewsProfileMap = resolveStockNewsProfiles(config);
   function resolveStock(input) {
     const id = normalizeStockId(input || stockId);
     return stockMap.get(id) || null;
@@ -2005,6 +2198,48 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
     return resolveStock(id)?.name || normalizeStockId(id);
   }
   __name(getStockName, "getStockName");
+  function getStockNewsProfile(input) {
+    const stock = resolveStock(input) || defaultStock;
+    return stockNewsProfileMap.get(stock.id) || null;
+  }
+  __name(getStockNewsProfile, "getStockNewsProfile");
+  function pickWeighted(items) {
+    const list = Array.isArray(items) ? items.filter((item) => item && Number(item.weight) > 0) : [];
+    if (list.length === 0) return null;
+    const totalWeight = list.reduce((sum, item) => sum + Number(item.weight || 0), 0);
+    if (totalWeight <= 0) return null;
+    let roll = Math.random() * totalWeight;
+    for (const item of list) {
+      roll -= Number(item.weight || 0);
+      if (roll < 0) return item;
+    }
+    return list[list.length - 1];
+  }
+  __name(pickWeighted, "pickWeighted");
+  function resolveStockNewsPool(stockInput, profileKeys, fallbackPools) {
+    const profile = getStockNewsProfile(stockInput);
+    for (const key of profileKeys) {
+      const items = profile?.[key];
+      if (Array.isArray(items) && items.length > 0) return items;
+    }
+    for (const items of fallbackPools) {
+      if (Array.isArray(items) && items.length > 0) return items;
+    }
+    return [];
+  }
+  __name(resolveStockNewsPool, "resolveStockNewsPool");
+  function resolveDealerNewsText(stockInput, event) {
+    const profile = getStockNewsProfile(stockInput);
+    const stockItems = Array.isArray(profile?.dealerNews) ? profile.dealerNews.filter((item) => item.type === event.type) : [];
+    const selectedStockItem = pickWeighted(stockItems);
+    if (selectedStockItem?.text) return selectedStockItem.text;
+    const fallbackItems = dealerEvents.filter((item) => item.type === event.type).map((item) => ({
+      text: item.text,
+      weight: 1
+    }));
+    return pickWeighted(fallbackItems)?.text || event.text;
+  }
+  __name(resolveDealerNewsText, "resolveDealerNewsText");
   function getStateKey(input) {
     return `macro_state:${normalizeStockId(input || stockId)}`;
   }
@@ -2590,23 +2825,28 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
     const neutral = options?.newsType === "neutral";
     if (!neutral && Math.abs(deviation) < config.newsDeviationThreshold) return;
     const manual = Boolean(options?.manual);
-    const newsPool = neutral && config.manualVolatileNews?.length
-      ? config.manualVolatileNews
-      : deviation > 0
-      ? manual && config.manualPositiveNews?.length ? config.manualPositiveNews : config.positiveNews
-      : manual && config.manualNegativeNews?.length ? config.manualNegativeNews : config.negativeNews;
-    if (!newsPool || newsPool.length === 0) return;
-    const totalWeight = newsPool.reduce((sum, item) => sum + item.weight, 0);
-    if (totalWeight <= 0) return;
-    let roll = Math.random() * totalWeight;
-    let selected = newsPool[newsPool.length - 1];
-    for (const item of newsPool) {
-      roll -= item.weight;
-      if (roll < 0) {
-        selected = item;
-        break;
-      }
+    let newsPool;
+    if (neutral) {
+      newsPool = resolveStockNewsPool(
+        stock.id,
+        manual ? ["manualVolatileNews", "volatileNews"] : ["volatileNews", "manualVolatileNews"],
+        [config.manualVolatileNews]
+      );
+    } else if (deviation > 0) {
+      newsPool = resolveStockNewsPool(
+        stock.id,
+        manual ? ["manualPositiveNews", "positiveNews"] : ["positiveNews", "manualPositiveNews"],
+        manual ? [config.manualPositiveNews, config.positiveNews] : [config.positiveNews]
+      );
+    } else {
+      newsPool = resolveStockNewsPool(
+        stock.id,
+        manual ? ["manualNegativeNews", "negativeNews"] : ["negativeNews", "manualNegativeNews"],
+        manual ? [config.manualNegativeNews, config.negativeNews] : [config.negativeNews]
+      );
     }
+    const selected = pickWeighted(newsPool);
+    if (!selected) return;
     const newsText = formatNewsText(selected.text, {
       stockName: stock.name,
       currentPrice: basePrice,
@@ -2763,7 +3003,8 @@ function apply(ctx: import("koishi").Context, config: import("./types").OnionBou
       forceCategory: event.category
     });
     await ctx.database.set("bourse_state", { key: getStateKey(targetStockId) }, { lastDealerDate: now });
-    const message = formatNewsText(event.text, {
+    const dealerText = resolveDealerNewsText(targetStockId, event);
+    const message = formatNewsText(dealerText, {
       stockName: runtime.stock.name,
       currentPrice: runtime.currentPrice,
       targetPrice,

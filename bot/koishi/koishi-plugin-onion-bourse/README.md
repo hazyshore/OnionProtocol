@@ -68,6 +68,10 @@ The local fork adds a lightweight market enrichment layer:
 - default company news pools now include more playful finance-style positive,
   negative, and volatile events; automatic news can trigger neutral K-line
   volatility through `manualVolatileNews`.
+- every default stock now has a dedicated news profile through
+  `stockNewsProfiles`, including positive, negative, volatile, and dealer
+  broadcast text. Stock-specific pools are used first, then global news pools
+  are used as fallback.
 - automatic company news events can fire on a real-time interval and write a
   matching macro trend so the following K-line movement reflects the news.
 - auto market hours now default to `daily`, so weekend trading stays open for
@@ -77,7 +81,7 @@ The local fork adds a lightweight market enrichment layer:
 
 - Package name: `koishi-plugin-onion-bourse`
 - Koishi plugin name: `onion-bourse`
-- Current local package version: `0.2.0`.
+- Current local package version: `0.2.1`.
 - User commands remain compatible with the original stock plugin.
 - Database table names remain compatible with the original stock plugin.
 - The fork keeps the original command surface while adding Onion-specific
@@ -88,14 +92,14 @@ The local fork adds a lightweight market enrichment layer:
 Upload the generated package to the Koishi data directory, for example:
 
 ```text
-/koishi/external/packages/koishi-plugin-onion-bourse-0.2.0.tgz
+/koishi/external/packages/koishi-plugin-onion-bourse-0.2.1.tgz
 ```
 
 Then install it inside the Koishi container:
 
 ```bash
 cd /koishi
-yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.2.0.tgz
+yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.2.1.tgz
 ```
 
 Enable the plugin as `onion-bourse`. Do not enable the original

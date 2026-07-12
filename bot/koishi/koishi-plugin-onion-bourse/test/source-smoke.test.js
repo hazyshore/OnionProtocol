@@ -36,7 +36,7 @@ test('templates and bundled assets are present', () => {
 
 test('core config keys are retained', () => {
   const text = fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8')
-  for (const key of ['currency', 'stockName', 'initialPrice', 'stocks', 'precisionInteger', 'sellFeeTiers', 'tradingDayMode', 'manualControlMaxMovePercent', 'manualControlSettleToTarget', 'dealerEnabled', 'dealerIntervalHours', 'enableProfitTracking', 'profitRankLimit', 'baseVolume', 'enableTradeImpact', 'tradeImpactStrength']) {
+  for (const key of ['currency', 'stockName', 'initialPrice', 'stocks', 'stockNewsProfiles', 'precisionInteger', 'sellFeeTiers', 'tradingDayMode', 'manualControlMaxMovePercent', 'manualControlSettleToTarget', 'dealerEnabled', 'dealerIntervalHours', 'enableProfitTracking', 'profitRankLimit', 'baseVolume', 'enableTradeImpact', 'tradeImpactStrength']) {
     assert.match(text, new RegExp(`${key}:`))
   }
 })
@@ -66,14 +66,22 @@ test('market enrichment features are present', () => {
 test('multi-stock runtime and system dealer are integrated', () => {
   const text = fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8')
   assert.match(text, /DEFAULT_STOCKS/)
+  assert.match(text, /DEFAULT_STOCK_NEWS_PROFILES/)
   assert.match(text, /ONION/)
   assert.match(text, /DeepFunk科技/)
   assert.match(text, /ZipMod物流/)
   assert.match(text, /麻瓜屋文娱/)
+  assert.match(text, /云端仓储节点/)
+  assert.match(text, /WordPress/)
   assert.match(text, /LEGACY_STOCK_ID = "MAIN"/)
   assert.match(text, /macro_state:\$\{targetStockId\}/)
   assert.match(text, /checkAndTriggerDealer/)
   assert.match(text, /庄家播报/)
+  assert.match(text, /dealerNews/)
+  assert.match(text, /resolveStockNewsProfiles/)
+  assert.match(text, /getStockNewsProfile/)
+  assert.match(text, /resolveStockNewsPool/)
+  assert.match(text, /resolveDealerNewsText/)
   assert.match(text, /stock\.buy <input:text>/)
   assert.match(text, /stock\.sell <input:text>/)
   assert.match(text, /stock\.control <input:text>/)
