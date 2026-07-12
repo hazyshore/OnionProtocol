@@ -1612,24 +1612,41 @@ var DEFAULT_STOCK_NEWS_PROFILES = [
     positiveNews: [
       { text: "【洋葱公司快讯】{stockName} 宣布机器人生态升级，Mod 查询、抽奖与股票业务打通，市场预期升温。", weight: 1 },
       { text: "【技术突破】{stockName} 云端补齐服务命中率提升，机构认为群聊生产力业务想象空间扩大。", weight: 1 },
-      { text: "【产品发布】{stockName} 推出 OnionGPT Mini，主打低成本、高整活、强陪聊，资金关注度上升。", weight: 1 }
+      { text: "【产品发布】{stockName} 推出 OnionGPT Mini，主打低成本、高整活、强陪聊，资金关注度上升。", weight: 1 },
+      { text: "【战略升级】{stockName} 宣布成立群聊金融事业群，业务覆盖签到、银行、抽奖和股市四大赛道。", weight: 1 },
+      { text: "【业绩预喜】{stockName} 抽奖流水创下阶段新高，管理层称“群友娱乐需求韧性很强”。", weight: 1 },
+      { text: "【研发进展】{stockName} 修复一个困扰群友三天的按钮文案问题，市场认为执行力显著改善。", weight: 1 },
+      { text: "【生态合作】{stockName} 与麻瓜屋、云仓、AI 部门打通数据看板，投资者开始给故事估值。", weight: 1 }
     ],
     negativeNews: [
       { text: "【运营事故】{stockName} 机器人关键时刻忘记重启插件，短线投资者信心受挫。", weight: 1 },
       { text: "【接口异常】{stockName} 群文件业务遭遇神秘风控，市场担忧交付体验。", weight: 1 },
-      { text: "【舆情发酵】群友质疑 {stockName} 业务线太多，管理层回应称“先能跑再说”。", weight: 1 }
+      { text: "【舆情发酵】群友质疑 {stockName} 业务线太多，管理层回应称“先能跑再说”。", weight: 1 },
+      { text: "【财务压力】{stockName} 被曝奖励发放太慷慨，财务部门开始研究如何优雅回收洋葱币。", weight: 1 },
+      { text: "【系统波动】{stockName} 后台日志出现连续警告，分析师表示“虽然看不懂，但先下调评级”。", weight: 1 },
+      { text: "【产品争议】{stockName} 新功能说明太像考试大纲，群友阅读完成率短线承压。", weight: 1 },
+      { text: "【治理疑云】{stockName} 管理层一天内连续拍板三个新玩法，市场担忧开发排期膨胀。", weight: 1 }
     ],
     volatileNews: [
       { text: "【盘面异动】{stockName} 在抽奖、银行、股票三条业务间反复横跳，市场波动加剧。", weight: 1 },
-      { text: "【市场观察】{stockName} 暂无重大公告，但群里气氛突然很像牛市。", weight: 1 }
+      { text: "【市场观察】{stockName} 暂无重大公告，但群里气氛突然很像牛市。", weight: 1 },
+      { text: "【午间快评】葱花证券称 {stockName} 基本面稳定，主要风险来自管理员突然有新想法。", weight: 1 },
+      { text: "【资金轮动】群友资金在下载、抽奖、股票之间快速迁移，{stockName} 盘中波动放大。", weight: 1 },
+      { text: "【交易提醒】{stockName} 今日换手活跃，疑似有人终于看懂了买入和卖出的区别。", weight: 1 }
     ],
     dealerNews: [
       { type: "accumulate", text: "【市场传闻】{stockName} 盘中出现神秘买盘，疑似有资金正在悄悄吸筹。", weight: 1 },
+      { type: "accumulate", text: "【盘口细节】{stockName} 小单连续吃货，市场传闻有资金在菜单底部低调扫货。", weight: 1 },
       { type: "pump", text: "【异动观察】{stockName} 突然放量拉升，洋葱生态概念短线升温。", weight: 1 },
+      { type: "pump", text: "【盘中快讯】{stockName} 直线拉起，交易员怀疑有人把买入键当成发送键连点。", weight: 1 },
       { type: "wash", text: "【盘口观察】{stockName} 快速震荡洗盘，短线筹码出现松动。", weight: 1 },
+      { type: "wash", text: "【市场观察】{stockName} 上蹿下跳，像是在测试群友的止损键有没有装好。", weight: 1 },
       { type: "smash", text: "【异动观察】{stockName} 遭遇大单砸盘，市场情绪转弱。", weight: 1 },
+      { type: "smash", text: "【盘口急报】{stockName} 突遭卖压，疑似有大户决定先把洋葱切了再说。", weight: 1 },
       { type: "support", text: "【盘口观察】{stockName} 下方疑似有资金护盘，跌势暂缓。", weight: 1 },
-      { type: "distribution", text: "【市场传闻】{stockName} 高位换手放大，疑似有资金正在出货。", weight: 1 }
+      { type: "support", text: "【异动观察】{stockName} 下跌途中出现承接，护盘资金像在说“差不多得了”。", weight: 1 },
+      { type: "distribution", text: "【市场传闻】{stockName} 高位换手放大，疑似有资金正在出货。", weight: 1 },
+      { type: "distribution", text: "【盘面观察】{stockName} 高位成交密集，部分资金疑似边讲故事边落袋为安。", weight: 1 }
     ]
   },
   {
@@ -1637,24 +1654,41 @@ var DEFAULT_STOCK_NEWS_PROFILES = [
     positiveNews: [
       { text: "【AI快讯】{stockName} 发布 DeepFunk 5.6，号称能把报错解释得像产品特性，市场热度上升。", weight: 1 },
       { text: "【算力进展】{stockName} 宣布完成新一轮模型训练，识别率与幻觉率同步创新高。", weight: 1 },
-      { text: "【技术突破】{stockName} 推出多模态识别方案，分析师称“至少名字很先进”。", weight: 1 }
+      { text: "【技术突破】{stockName} 推出多模态识别方案，分析师称“至少名字很先进”。", weight: 1 },
+      { text: "【模型升级】{stockName} 宣布小数点识别准确率提升，市场认为这是迈向通用智能的重要一步。", weight: 1 },
+      { text: "【商业落地】{stockName} 获得群聊 OCR 场景订单，客户要求很简单：别把 GUID 后半截吃掉。", weight: 1 },
+      { text: "【AI大会】{stockName} 展示新版识别引擎，现场成功把 shader、front hair 和日文括号分清楚。", weight: 1 },
+      { text: "【资本追捧】多家机构调研 {stockName}，认为“只要它少报错一点，空间就很大”。", weight: 1 }
     ],
     negativeNews: [
       { text: "【产品事故】{stockName} 被曝将 zipmod 识别成芝士馍，AI 概念短线降温。", weight: 1 },
       { text: "【算力压力】{stockName} 训练账单超预期，管理层考虑让群友众筹显卡。", weight: 1 },
-      { text: "【技术回撤】{stockName} 更新后识别率疑似下降，研发团队表示“先别急”。", weight: 1 }
+      { text: "【技术回撤】{stockName} 更新后识别率疑似下降，研发团队表示“先别急”。", weight: 1 },
+      { text: "【演示翻车】{stockName} 发布会现场把小数点识别成灰尘，AI 板块情绪降温。", weight: 1 },
+      { text: "【模型争议】{stockName} 被质疑训练数据里混入太多群友口癖，输出结果开始阴阳怪气。", weight: 1 },
+      { text: "【成本警报】{stockName} GPU 集群电费超预期，财务建议先训练会省电的模型。", weight: 1 },
+      { text: "【识别事故】{stockName} 再次漏掉空格后的关键词，市场担忧多行识别业务稳定性。", weight: 1 }
     ],
     volatileNews: [
       { text: "【AI概念异动】{stockName} 多空分歧扩大，市场正在等待下一版模型解释。", weight: 1 },
-      { text: "【盘中观察】{stockName} 受 DeepFunk 传闻影响震荡加剧，资金分歧明显。", weight: 1 }
+      { text: "【盘中观察】{stockName} 受 DeepFunk 传闻影响震荡加剧，资金分歧明显。", weight: 1 },
+      { text: "【技术观察】{stockName} 同时被贴上 AI、OCR、玄学调参三重标签，盘面分歧扩大。", weight: 1 },
+      { text: "【市场快评】分析师称 {stockName} 的估值模型很复杂，因为它自己也在生成估值模型。", weight: 1 },
+      { text: "【盘面异动】{stockName} 跟随 AI 概念大幅波动，群友表示“听起来很贵”。", weight: 1 }
     ],
     dealerNews: [
       { type: "accumulate", text: "【市场传闻】{stockName} 出现隐蔽买盘，AI 概念资金疑似提前埋伏。", weight: 1 },
+      { type: "accumulate", text: "【盘口细节】{stockName} 低位买盘不断，疑似有资金押注下一次模型更新别翻车。", weight: 1 },
       { type: "pump", text: "【异动观察】{stockName} 放量拉升，DeepFunk 概念被资金点火。", weight: 1 },
+      { type: "pump", text: "【AI异动】{stockName} 快速冲高，市场传闻 DeepFunk 5.7 已经学会假装听懂需求。", weight: 1 },
       { type: "wash", text: "【盘口观察】{stockName} 急跌后快速回抽，疑似主力洗盘。", weight: 1 },
+      { type: "wash", text: "【盘中观察】{stockName} 剧烈震荡，像模型在训练集和测试集之间来回横跳。", weight: 1 },
       { type: "smash", text: "【异动观察】{stockName} 遭遇高位抛压，AI 赛道短线退潮。", weight: 1 },
+      { type: "smash", text: "【盘口急报】{stockName} 被大单砸落，市场怀疑有资金突然看懂了训练账单。", weight: 1 },
       { type: "support", text: "【盘口观察】{stockName} 下方承接增强，算力资金疑似护盘。", weight: 1 },
-      { type: "distribution", text: "【市场传闻】{stockName} 高位成交密集，部分 AI 资金疑似兑现收益。", weight: 1 }
+      { type: "support", text: "【资金动向】{stockName} 跌势中出现承接，疑似算力派资金出手维护信仰。", weight: 1 },
+      { type: "distribution", text: "【市场传闻】{stockName} 高位成交密集，部分 AI 资金疑似兑现收益。", weight: 1 },
+      { type: "distribution", text: "【交易观察】{stockName} 高位换手升温，资金一边喊长期主义一边提交卖单。", weight: 1 }
     ]
   },
   {
@@ -1662,24 +1696,41 @@ var DEFAULT_STOCK_NEWS_PROFILES = [
     positiveNews: [
       { text: "【物流快讯】{stockName} 云端仓储节点扩容，下载与补档业务预期改善。", weight: 1 },
       { text: "【基础设施】{stockName} 宣布优化 zipmod 分发链路，市场看好文件业务稳定性。", weight: 1 },
-      { text: "【行业合作】{stockName} 与云端文件部门达成合作，仓储物流板块获得关注。", weight: 1 }
+      { text: "【行业合作】{stockName} 与云端文件部门达成合作，仓储物流板块获得关注。", weight: 1 },
+      { text: "【网络优化】{stockName} 启用 IPv4 优先通道，下载速度预期改善，物流板块情绪回暖。", weight: 1 },
+      { text: "【仓储升级】{stockName} 新增临时文件保留策略，市场认为大文件交付确定性提升。", weight: 1 },
+      { text: "【运力扩张】{stockName} 宣布建设备用中转节点，分析师称“至少听起来比等十分钟强”。", weight: 1 },
+      { text: "【服务改善】{stockName} 文件名兼容策略上线，zipmod 业务有望绕开部分审核摩擦。", weight: 1 }
     ],
     negativeNews: [
       { text: "【上传事故】{stockName} 群文件管线延迟超预期，市场担忧交付速度。", weight: 1 },
       { text: "【网络波动】{stockName} 遭遇 Cloudflare 选路异常，物流效率短线承压。", weight: 1 },
-      { text: "【库存压力】{stockName} 临时文件堆积如山，仓储成本引发投资者担忧。", weight: 1 }
+      { text: "【库存压力】{stockName} 临时文件堆积如山，仓储成本引发投资者担忧。", weight: 1 },
+      { text: "【交付延迟】{stockName} 部分文件十分钟后才出现，市场开始重新定义“即时发送”。", weight: 1 },
+      { text: "【接口波动】{stockName} 上传准备阶段偶发 500，物流板块短线遭遇抛压。", weight: 1 },
+      { text: "【路线风险】{stockName} 海外节点访问不稳，分析师建议先确认路是不是通的。", weight: 1 },
+      { text: "【审核压力】{stockName} zipmod 文件疑似被重点观察，文件分发业务预期下修。", weight: 1 }
     ],
     volatileNews: [
       { text: "【仓储异动】{stockName} 下载、上传、审核三段链路波动，市场观望情绪浓厚。", weight: 1 },
-      { text: "【盘面观察】{stockName} 受群文件显示延迟影响，短线情绪反复。", weight: 1 }
+      { text: "【盘面观察】{stockName} 受群文件显示延迟影响，短线情绪反复。", weight: 1 },
+      { text: "【运输观察】{stockName} 盘中波动扩大，像一个文件正在上传进度条 99% 反复停顿。", weight: 1 },
+      { text: "【午间快评】仓储物流板块今日分歧明显，{stockName} 投资者同时盯着 K 线和下载速度。", weight: 1 },
+      { text: "【市场异动】{stockName} 短线拉锯，资金正在评估“能发”和“什么时候看到”之间的差别。", weight: 1 }
     ],
     dealerNews: [
       { type: "accumulate", text: "【市场传闻】{stockName} 低位出现持续买盘，仓储物流资金疑似吸筹。", weight: 1 },
+      { type: "accumulate", text: "【盘口细节】{stockName} 低位承接稳定，疑似有资金押注云仓节点扩容。", weight: 1 },
       { type: "pump", text: "【异动观察】{stockName} 放量走强，云仓分发概念突然升温。", weight: 1 },
+      { type: "pump", text: "【物流异动】{stockName} 快速拉升，市场传闻备用线路测试顺利。", weight: 1 },
       { type: "wash", text: "【盘口观察】{stockName} 盘中急震，疑似物流板块洗盘。", weight: 1 },
+      { type: "wash", text: "【盘中观察】{stockName} 上下震荡，像下载速度在 0KB 和满速之间反复横跳。", weight: 1 },
       { type: "smash", text: "【异动观察】{stockName} 被大单砸盘，文件分发板块承压。", weight: 1 },
+      { type: "smash", text: "【盘口急报】{stockName} 遭遇抛压，市场担心群文件接口又要开始考验耐心。", weight: 1 },
       { type: "support", text: "【盘口观察】{stockName} 下方买盘增强，疑似有资金维护仓储估值。", weight: 1 },
-      { type: "distribution", text: "【市场传闻】{stockName} 高位放量滞涨，部分物流资金疑似出货。", weight: 1 }
+      { type: "support", text: "【资金动向】{stockName} 下方出现托单，像有人在进度条旁边默默按住不让它掉线。", weight: 1 },
+      { type: "distribution", text: "【市场传闻】{stockName} 高位放量滞涨，部分物流资金疑似出货。", weight: 1 },
+      { type: "distribution", text: "【交易观察】{stockName} 高位换手活跃，部分资金疑似趁文件还没堵车先撤退。", weight: 1 }
     ]
   },
   {
@@ -1687,24 +1738,41 @@ var DEFAULT_STOCK_NEWS_PROFILES = [
     positiveNews: [
       { text: "【社区快讯】{stockName} 签到活跃度提升，论坛积分生态获得资金关注。", weight: 1 },
       { text: "【文娱扩张】{stockName} 推出机器人一键签到服务，社区留存预期改善。", weight: 1 },
-      { text: "【内容生态】{stockName} 社区讨论升温，文娱板块短线获得资金青睐。", weight: 1 }
+      { text: "【内容生态】{stockName} 社区讨论升温，文娱板块短线获得资金青睐。", weight: 1 },
+      { text: "【用户增长】{stockName} 绑定账号数量提升，市场看好社区签到自动化渗透率。", weight: 1 },
+      { text: "【活动预热】{stockName} 策划新一轮论坛活动，投资者期待积分消费场景扩张。", weight: 1 },
+      { text: "【生态联动】{stockName} 网站签到与机器人指令打通，社区活跃数据出现改善迹象。", weight: 1 },
+      { text: "【内容爆发】{stockName} 热门帖子带动访问量上升，文娱板块人气回暖。", weight: 1 }
     ],
     negativeNews: [
       { text: "【运营压力】{stockName} 签到接口偶发失败，社区活跃预期短线下修。", weight: 1 },
       { text: "【插件事故】{stockName} WordPress 桥接服务出现波动，用户增长遭遇考验。", weight: 1 },
-      { text: "【内容降温】{stockName} 社区话题热度回落，文娱板块承压。", weight: 1 }
+      { text: "【内容降温】{stockName} 社区话题热度回落，文娱板块承压。", weight: 1 },
+      { text: "【登录摩擦】{stockName} 绑定码被部分用户误当抽奖码，运营效率短线承压。", weight: 1 },
+      { text: "【接口告警】{stockName} 网站 API 偶发超时，市场担忧签到体验稳定性。", weight: 1 },
+      { text: "【社区争议】{stockName} 群友要求签到奖励翻倍，财务模型受到挑战。", weight: 1 },
+      { text: "【活跃回落】{stockName} 今日水帖数量不及预期，文娱业务情绪降温。", weight: 1 }
     ],
     volatileNews: [
       { text: "【社区异动】{stockName} 签到、积分、论坛活跃度波动，资金分歧扩大。", weight: 1 },
-      { text: "【盘中观察】{stockName} 受社区活动影响震荡加剧，短线方向不明。", weight: 1 }
+      { text: "【盘中观察】{stockName} 受社区活动影响震荡加剧，短线方向不明。", weight: 1 },
+      { text: "【文娱观察】{stockName} 今日热度忽高忽低，像群友想签到但忘了绑定账号。", weight: 1 },
+      { text: "【市场快评】{stockName} 多空围绕“自动签到能带来多少留存”展开激烈讨论。", weight: 1 },
+      { text: "【盘面异动】{stockName} 短线波动放大，资金正在等待下一次社区活动公告。", weight: 1 }
     ],
     dealerNews: [
       { type: "accumulate", text: "【市场传闻】{stockName} 低位出现神秘买盘，社区文娱资金疑似吸筹。", weight: 1 },
+      { type: "accumulate", text: "【盘口细节】{stockName} 低位买盘持续，疑似有资金提前埋伏社区活动。", weight: 1 },
       { type: "pump", text: "【异动观察】{stockName} 放量拉升，麻瓜屋社区概念升温。", weight: 1 },
+      { type: "pump", text: "【文娱异动】{stockName} 快速走强，市场传闻论坛活动预约人数超预期。", weight: 1 },
       { type: "wash", text: "【盘口观察】{stockName} 快速震荡，疑似主力清洗短线筹码。", weight: 1 },
+      { type: "wash", text: "【盘中观察】{stockName} 盘中反复震荡，像用户在登录页和绑定页之间来回切换。", weight: 1 },
       { type: "smash", text: "【异动观察】{stockName} 遭遇抛压，社区文娱板块短线走弱。", weight: 1 },
+      { type: "smash", text: "【盘口急报】{stockName} 遭遇卖压，市场担忧今日签到热度不够热闹。", weight: 1 },
       { type: "support", text: "【盘口观察】{stockName} 下方承接增强，疑似有资金看好社区生态。", weight: 1 },
-      { type: "distribution", text: "【市场传闻】{stockName} 高位换手加剧，部分文娱资金疑似兑现。", weight: 1 }
+      { type: "support", text: "【资金动向】{stockName} 低位出现托单，像老用户在评论区默默顶帖。", weight: 1 },
+      { type: "distribution", text: "【市场传闻】{stockName} 高位换手加剧，部分文娱资金疑似兑现。", weight: 1 },
+      { type: "distribution", text: "【交易观察】{stockName} 高位成交放大，部分资金疑似活动还没开始就先领奖离场。", weight: 1 }
     ]
   }
 ];
