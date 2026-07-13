@@ -14,7 +14,7 @@ cryptography>=42.0.0
 openai>=1.0.0
 
 # PyVistaQt enhanced 3D preview route. Heavy but more mature than WebEngine/WebGL.
-# Install when you want embedded native 3D model preview.
+# Install when you want the Mod Studio Scene view to use the enhanced native renderer.
 pyvista>=0.44.0
 pyvistaqt>=0.11.0
 vtk>=9.3.0

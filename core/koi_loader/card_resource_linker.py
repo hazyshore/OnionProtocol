@@ -17,7 +17,7 @@ class CardResourceLink:
     The linker is intentionally read-only. It does not open Unity assets by
     default; it uses the zipmod index/resource counters already collected from
     manifest + zip shell scanning. Deep UnityPy reading remains an explicit
-    action in the model preview page.
+    action in the legacy card-resource diagnostics pipeline.
     """
 
     guid: str

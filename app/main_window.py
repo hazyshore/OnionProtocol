@@ -75,7 +75,7 @@ from ui.pages.koi_editor_page import setup_koi_editor_page
 from ui.pages.koi_share_page import setup_koi_share_page
 from ui.pages.koi_coordinate_page import setup_koi_coordinate_page
 from ui.mod_repository import auto_load_zipmod_index_on_startup, setup_koi_zipmod_page
-from ui.pages.koi_model_page import setup_koi_model_page
+from ui.pages.koi_mod_maker_page import setup_koi_mod_maker_page
 from ui.pages.koi_scene_page import setup_koi_scene_page
 from ui.pages.checkin_page import setup_checkin_page
 from ui.pages.unpack_page import setup_unpack_page
@@ -245,7 +245,7 @@ PAGE_BACKGROUND_KEYS = {
     3: "koi_editor",
     4: "koi_share",
     6: "koi_zipmod",
-    7: "koi_model",
+    7: "koi_mod_maker",
     8: "koi_scene",
     CHECKIN_PAGE_INDEX: "checkin",
     LOG_PAGE_INDEX: "log",
@@ -260,8 +260,13 @@ def normalize_user_mode(value) -> str:
     return DEFAULT_USER_MODE
 
 
-def should_hide_model_preview_page(user_mode) -> bool:
+def should_hide_mod_maker_page(user_mode) -> bool:
     return normalize_user_mode(user_mode) != DEVELOPER_USER_MODE
+
+
+# Compatibility for external callers that used the experimental page gate.
+def should_hide_model_preview_page(user_mode) -> bool:
+    return should_hide_mod_maker_page(user_mode)
 
 
 def _hex_color_luma(value: str) -> float:
@@ -295,7 +300,7 @@ class AutoUnpackerApp(QMainWindow):
         self._maximized_window_margin = 0
         self._resize_border_width = 7
         self.user_mode = DEFAULT_USER_MODE
-        self._hide_model_preview_page = True
+        self._hide_mod_maker_page = True
         
         self.anim_timer = QTimer(self)
         self.anim_timer.timeout.connect(self.update_btn_anim)
@@ -337,7 +342,7 @@ class AutoUnpackerApp(QMainWindow):
         self.current_theme = self._register_theme_fonts(self.current_theme)
         self.theme_ref = self.current_theme.ref or DEFAULT_THEME_ID
         self.user_mode = self.load_startup_user_mode()
-        self._hide_model_preview_page = should_hide_model_preview_page(self.user_mode)
+        self._hide_mod_maker_page = should_hide_mod_maker_page(self.user_mode)
         self.koi_paths = self.load_startup_koi_paths()
         self.tool_paths = self.load_startup_tool_paths()
         self.update_check_config = normalize_update_check_config({})
@@ -710,7 +715,7 @@ class AutoUnpackerApp(QMainWindow):
         buttons = [
             getattr(self, "btn_nav_hide", None), getattr(self, "btn_nav_unpack", None), getattr(self, "btn_nav_pack", None),
             getattr(self, "btn_nav_koi_manage", None), getattr(self, "btn_nav_koi_editor", None), getattr(self, "btn_nav_koi_share", None),
-            getattr(self, "btn_nav_koi_zipmod", None), getattr(self, "btn_nav_koi_model", None), getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_koi_zipmod", None), getattr(self, "btn_nav_koi_mod_maker", None), getattr(self, "btn_nav_koi_scene", None),
             getattr(self, "btn_nav_checkin", None), getattr(self, "btn_nav_log", None), getattr(self, "btn_nav_settings", None), getattr(self, "btn_nav_about", None),
         ]
         for button in buttons:
@@ -1178,7 +1183,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_editor", None),
             getattr(self, "btn_nav_koi_share", None),
             getattr(self, "btn_nav_koi_zipmod", None),
-            getattr(self, "btn_nav_koi_model", None),
+            getattr(self, "btn_nav_koi_mod_maker", None),
             getattr(self, "btn_nav_koi_scene", None),
             getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
@@ -1296,7 +1301,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_editor", None),
             getattr(self, "btn_nav_koi_share", None),
             getattr(self, "btn_nav_koi_zipmod", None),
-            getattr(self, "btn_nav_koi_model", None),
+            getattr(self, "btn_nav_koi_mod_maker", None),
             getattr(self, "btn_nav_koi_scene", None),
             getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
@@ -1353,8 +1358,6 @@ class AutoUnpackerApp(QMainWindow):
         self.sidebar_animation.start()
 
     def switch_page(self, index):
-        if index == 7 and getattr(self, "_hide_model_preview_page", False):
-            return
         if index == 1:
             index = 0
         if hasattr(self, 'content_stack'):
@@ -1371,8 +1374,8 @@ class AutoUnpackerApp(QMainWindow):
             self.btn_nav_koi_share.setChecked(index == 4)
         if hasattr(self, 'btn_nav_koi_zipmod'):
             self.btn_nav_koi_zipmod.setChecked(index == 6)
-        if hasattr(self, 'btn_nav_koi_model'):
-            self.btn_nav_koi_model.setChecked(index == 7)
+        if hasattr(self, 'btn_nav_koi_mod_maker'):
+            self.btn_nav_koi_mod_maker.setChecked(index == 7)
         if hasattr(self, 'btn_nav_koi_scene'):
             self.btn_nav_koi_scene.setChecked(index == 8)
         if hasattr(self, 'btn_nav_checkin'):
@@ -1392,7 +1395,7 @@ class AutoUnpackerApp(QMainWindow):
                 3: ("角色卡编辑", "低风险字段安全写回，默认另存为并支持覆盖前自动备份", "角色卡编辑\n安全写回"),
                 4: ("分享整理导入", "生成分享包、整理文件、导入恢复", "分享整理导入\n分享 / 整理 / 导入"),
                 6: ("Mod 仓库", "扫描本地 Mod manifest，生成 GUID、版本和路径索引", "Mod 仓库\n本地资源索引"),
-                7: ("模型预览", "关联角色卡依赖资源，读取 zipmod Unity 对象并预览单 Mesh", "模型预览\n角色资源桥接"),
+                7: ("Mod 制作", "创建和编辑 KK/KKS zipmod，校验资源并通过匹配版本 Unity 构建", "Mod 制作\n项目 / 构建 / 校验"),
                 8: ("场景卡工具", "分析 KK/KKS Studio 场景卡、提取内嵌角色并检查依赖", "场景卡工具\n分析与提取"),
                 CHECKIN_PAGE_INDEX: ("签到助手", "运行论坛签到、水帖与通知配置", "签到助手\n每日签到"),
                 LOG_PAGE_INDEX: ("运行日志", "查看环境检测、目录变更、任务进度与输出验证记录", "日志面板\n实时查看任务输出"),
@@ -1683,7 +1686,7 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_koi_editor = self.create_nav_button("角色卡编辑", "CardEdit.svg")
         self.btn_nav_koi_share = self.create_nav_button("分享整理导入", "CardShare.svg")
         self.btn_nav_koi_zipmod = self.create_nav_button("Mod 仓库", "Modcangku.svg")
-        self.btn_nav_koi_model = self.create_nav_button("模型预览", "koi.svg")
+        self.btn_nav_koi_mod_maker = self.create_nav_button("Mod 制作", "koi.svg")
         self.btn_nav_koi_scene = self.create_nav_button("场景卡工具", "CardScene.svg")
         self.btn_nav_checkin = self.create_nav_button("签到助手", "checkin.svg")
         self.btn_nav_log = self.create_nav_button("运行日志", "log.svg")
@@ -1694,8 +1697,8 @@ class AutoUnpackerApp(QMainWindow):
         self.nav_group.addButton(self.btn_nav_koi_editor, 3)
         self.nav_group.addButton(self.btn_nav_koi_share, 4)
         self.nav_group.addButton(self.btn_nav_koi_zipmod, 6)
-        if not self._hide_model_preview_page:
-            self.nav_group.addButton(self.btn_nav_koi_model, 7)
+        if not self._hide_mod_maker_page:
+            self.nav_group.addButton(self.btn_nav_koi_mod_maker, 7)
         self.nav_group.addButton(self.btn_nav_koi_scene, 8)
         self.nav_group.addButton(self.btn_nav_checkin, CHECKIN_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_log, LOG_PAGE_INDEX)
@@ -1706,8 +1709,8 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_koi_editor.clicked.connect(lambda: self.switch_page(3))
         self.btn_nav_koi_share.clicked.connect(lambda: self.switch_page(4))
         self.btn_nav_koi_zipmod.clicked.connect(lambda: self.switch_page(6))
-        if not self._hide_model_preview_page:
-            self.btn_nav_koi_model.clicked.connect(lambda: self.switch_page(7))
+        if not self._hide_mod_maker_page:
+            self.btn_nav_koi_mod_maker.clicked.connect(lambda: self.switch_page(7))
         self.btn_nav_koi_scene.clicked.connect(lambda: self.switch_page(8))
         self.btn_nav_checkin.clicked.connect(lambda: self.switch_page(CHECKIN_PAGE_INDEX))
         self.btn_nav_log.clicked.connect(lambda: self.switch_page(LOG_PAGE_INDEX))
@@ -1718,8 +1721,8 @@ class AutoUnpackerApp(QMainWindow):
         sidebar_layout.addWidget(self.btn_nav_koi_editor)
         sidebar_layout.addWidget(self.btn_nav_koi_share)
         sidebar_layout.addWidget(self.btn_nav_koi_zipmod)
-        if not self._hide_model_preview_page:
-            sidebar_layout.addWidget(self.btn_nav_koi_model)
+        if not self._hide_mod_maker_page:
+            sidebar_layout.addWidget(self.btn_nav_koi_mod_maker)
         sidebar_layout.addWidget(self.btn_nav_koi_scene)
         sidebar_layout.addWidget(self.btn_nav_checkin)
         sidebar_layout.addWidget(self.btn_nav_log)
@@ -1798,7 +1801,7 @@ class AutoUnpackerApp(QMainWindow):
         self.tab_koi_share = QWidget()
         self.tab_koi_coordinate = QWidget()
         self.tab_koi_zipmod = QWidget()
-        self.tab_koi_model = QWidget()
+        self.tab_koi_mod_maker = QWidget()
         self.tab_koi_scene = QWidget()
         self.tab_checkin = QWidget()
         self.tab_log = QWidget()
@@ -1811,7 +1814,7 @@ class AutoUnpackerApp(QMainWindow):
         self.content_stack.addWidget(self.tab_koi_share)
         self.content_stack.addWidget(self.tab_koi_coordinate)
         self.content_stack.addWidget(self.tab_koi_zipmod)
-        self.content_stack.addWidget(self.tab_koi_model)
+        self.content_stack.addWidget(self.tab_koi_mod_maker)
         self.content_stack.addWidget(self.tab_koi_scene)
         self.content_stack.addWidget(self.tab_checkin)
         self.content_stack.addWidget(self.tab_log)
@@ -1827,7 +1830,7 @@ class AutoUnpackerApp(QMainWindow):
         self.setup_koi_share_tab()
         self.setup_koi_coordinate_tab()
         self.setup_koi_zipmod_tab()
-        self.setup_koi_model_tab()
+        self.setup_koi_mod_maker_tab()
         self.setup_koi_scene_tab()
         self.setup_checkin_tab()
         self.setup_log_tab()
@@ -2011,8 +2014,8 @@ class AutoUnpackerApp(QMainWindow):
     def setup_koi_zipmod_tab(self):
         setup_koi_zipmod_page(self)
 
-    def setup_koi_model_tab(self):
-        setup_koi_model_page(self)
+    def setup_koi_mod_maker_tab(self):
+        setup_koi_mod_maker_page(self)
 
     def setup_koi_scene_tab(self):
         setup_koi_scene_page(self)
@@ -2043,8 +2046,6 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "koi_coordinate_report", None),
             getattr(self, "koi_zipmod_preview_table", None),
             getattr(self, "koi_zipmod_result", None),
-            getattr(self, "koi_model_scroll_area", None),
-            getattr(self, "koi_model_result", None),
             getattr(self, "koi_scene_result", None),
             getattr(self, "checkin_log_text", None),
             getattr(self, "checkin_zod_cookie", None),
@@ -2377,7 +2378,6 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "koi_batch_summary", None),
             getattr(self, "koi_card_result", None),
             getattr(self, "koi_mod_result", None),
-            getattr(self, "koi_model_result", None),
             getattr(self, "koi_scene_result", None),
             getattr(self, "checkin_log_text", None),
             getattr(self, "koi_coordinate_report", None),
@@ -2896,7 +2896,7 @@ class AutoUnpackerApp(QMainWindow):
                 with source_config_file.open('r', encoding='utf-8') as f: config = json.load(f)
                 raw_user_mode = config.get(USER_MODE_CONFIG_KEY, getattr(self, "user_mode", DEFAULT_USER_MODE))
                 self.user_mode = normalize_user_mode(raw_user_mode)
-                self._hide_model_preview_page = should_hide_model_preview_page(self.user_mode)
+                self._hide_mod_maker_page = should_hide_mod_maker_page(self.user_mode)
                 if USER_MODE_CONFIG_KEY not in config or raw_user_mode != self.user_mode:
                     self._config_save_requested_while_suspended = True
                 raw_theme_ref = config.get(CONFIG_THEME_KEY, getattr(self, "theme_ref", DEFAULT_THEME_ID))
@@ -3253,7 +3253,7 @@ class AutoUnpackerApp(QMainWindow):
                 widget.setEnabled(not busy)
         nav_names = (
             "btn_nav_unpack", "btn_nav_pack", "btn_nav_koi_manage", "btn_nav_koi_editor",
-            "btn_nav_koi_share", "btn_nav_koi_zipmod", "btn_nav_koi_model",
+            "btn_nav_koi_share", "btn_nav_koi_zipmod", "btn_nav_koi_mod_maker",
             "btn_nav_koi_scene", "btn_nav_checkin", "btn_nav_log", "btn_nav_settings", "btn_nav_about",
         )
         for name in nav_names:

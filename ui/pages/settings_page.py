@@ -16,6 +16,7 @@ from core.koi_tools import (
     validate_mod_repository,
 )
 from core.koi_loader.cloud_mirror import get_cloud_member_status, normalize_cloud_config
+from core.koi_mod_studio.unity_bridge import UNITY_REQUIREMENTS, detect_unity_version
 from ui.themes import (
     DEFAULT_THEME_ID,
     LEGACY_DEFAULT_THEME_ID,
@@ -138,6 +139,53 @@ def setup_settings_page(window):
     self.tool_paths_status_label.setWordWrap(True)
     tool_layout.addWidget(self.tool_paths_status_label)
     layout.addWidget(group_tools)
+
+    group_mod_studio, mod_studio_layout = self.create_card("Mod 制作环境", "KoiSharePanel")
+    _apply_settings_card_layout(mod_studio_layout)
+    mod_studio_hint = QLabel(
+        "正式构建必须使用与游戏一致的 Unity：KK 5.6.2f1、KKS 2019.4.9f1。模板工程需由用户合法取得，软件不会分发 Unity 或游戏资源。"
+    )
+    mod_studio_hint.setObjectName("ToolHintLabel")
+    mod_studio_hint.setWordWrap(True)
+    mod_studio_layout.addWidget(mod_studio_hint)
+    self.unity_kk_tool_line = _tool_path_row(
+        self, mod_studio_layout, "KK Unity 5.6.2f1",
+        lambda: choose_unity_editor(self, "kk"),
+        lambda: clear_mod_studio_path(self, "unity_kk", tool_path=True),
+        lambda: open_mod_studio_path(self, "unity_kk", tool_path=True),
+    )
+    self.unity_kks_tool_line = _tool_path_row(
+        self, mod_studio_layout, "KKS Unity 2019.4.9f1",
+        lambda: choose_unity_editor(self, "kks"),
+        lambda: clear_mod_studio_path(self, "unity_kks", tool_path=True),
+        lambda: open_mod_studio_path(self, "unity_kks", tool_path=True),
+    )
+    self.kk_mod_template_line = _path_row(
+        self, mod_studio_layout, "KK Mod 模板",
+        lambda: choose_mod_studio_directory(self, "kk_mod_template", "KK Mod 模板工程"),
+        lambda: open_mod_studio_path(self, "kk_mod_template"),
+    )
+    self.kks_mod_template_line = _path_row(
+        self, mod_studio_layout, "KKS Mod 模板",
+        lambda: choose_mod_studio_directory(self, "kks_mod_template", "KKS Mod 模板工程"),
+        lambda: open_mod_studio_path(self, "kks_mod_template"),
+    )
+    self.mod_projects_root_line = _path_row(
+        self, mod_studio_layout, "Mod 项目目录",
+        lambda: choose_mod_studio_directory(self, "mod_projects_root", "Onion Mod 项目根目录", create=True),
+        lambda: open_mod_studio_path(self, "mod_projects_root"),
+    )
+    self.mod_studio_environment_label = QLabel("未检查 Mod 制作环境。")
+    self.mod_studio_environment_label.setObjectName("ToolDetailLabel")
+    self.mod_studio_environment_label.setProperty("_theme_no_text_glow", True)
+    self.mod_studio_environment_label.setWordWrap(True)
+    mod_studio_layout.addWidget(self.mod_studio_environment_label)
+    # Developer mode only controls the Mod Maker navigation entry.  This card
+    # is an ordinary settings-page child and must be parented by the layout
+    # before it can ever be shown; showing a parentless card creates a stray
+    # top-level window that can intercept input on Windows.
+    self.mod_studio_settings_group = group_mod_studio
+    layout.addWidget(group_mod_studio)
 
     group_output, output_layout = self.create_card("任务目录设置", "KoiSharePanel")
     _apply_settings_card_layout(output_layout)
@@ -308,6 +356,7 @@ def setup_settings_page(window):
     refresh_theme_settings(self)
     refresh_koi_path_settings(self)
     refresh_tool_path_settings(self)
+    refresh_mod_studio_settings(self)
     refresh_cloud_mirror_settings(self)
 
 
@@ -1019,6 +1068,97 @@ def refresh_tool_path_settings(self):
         lines.append(f"{label}：{status}（{mode}） | {path_text}")
 
     label = getattr(self, "tool_paths_status_label", None)
+    if label is not None:
+        label.setText("\n".join(lines))
+
+
+def choose_unity_editor(self, game: str):
+    key = f"unity_{game}"
+    current = str(_tool_path_config(self).get(key, "") or "")
+    start = str(Path(current).parent) if current else ""
+    path, _ = QFileDialog.getOpenFileName(self, f"选择 {game.upper()} Unity Editor", start, "Unity Editor (Unity.exe)")
+    if not path:
+        return
+    selected = Path(path)
+    if selected.name.lower() != "unity.exe" or not selected.is_file():
+        QMessageBox.warning(self, "Unity 路径无效", "请选择有效的 Unity.exe。")
+        return
+    _tool_path_config(self)[key] = str(selected)
+    self.save_config()
+    refresh_mod_studio_settings(self)
+
+
+def choose_mod_studio_directory(self, key: str, label: str, *, create: bool = False):
+    cfg = getattr(self, "koi_paths", {}) or {}
+    current = str(cfg.get(key, "") or "")
+    path = QFileDialog.getExistingDirectory(self, f"选择{label}", current)
+    if not path:
+        return
+    selected = Path(path)
+    if create:
+        selected.mkdir(parents=True, exist_ok=True)
+    cfg[key] = str(selected)
+    self.koi_paths = cfg
+    self.save_config()
+    refresh_mod_studio_settings(self)
+
+
+def clear_mod_studio_path(self, key: str, *, tool_path: bool = False):
+    container = _tool_path_config(self) if tool_path else (getattr(self, "koi_paths", {}) or {})
+    container.pop(key, None)
+    if not tool_path:
+        self.koi_paths = container
+    self.save_config()
+    refresh_mod_studio_settings(self)
+
+
+def open_mod_studio_path(self, key: str, *, tool_path: bool = False):
+    container = _tool_path_config(self) if tool_path else (getattr(self, "koi_paths", {}) or {})
+    path = Path(str(container.get(key, "") or ""))
+    if path.is_file():
+        path = path.parent
+    return self.open_path_in_explorer(str(path) if path.exists() else "", key)
+
+
+def _template_version(path: str) -> str:
+    version_file = Path(path) / "ProjectSettings" / "ProjectVersion.txt"
+    if not version_file.is_file():
+        return ""
+    text = version_file.read_text(encoding="utf-8", errors="replace")
+    for line in text.splitlines():
+        if line.strip().startswith("m_EditorVersion:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def refresh_mod_studio_settings(self):
+    tools = _tool_path_config(self)
+    cfg = getattr(self, "koi_paths", {}) or {}
+    for key, line_name in (("unity_kk", "unity_kk_tool_line"), ("unity_kks", "unity_kks_tool_line")):
+        line = getattr(self, line_name, None)
+        if line is not None:
+            line.setText(str(tools.get(key, "") or ""))
+    for key, line_name in (
+        ("kk_mod_template", "kk_mod_template_line"),
+        ("kks_mod_template", "kks_mod_template_line"),
+        ("mod_projects_root", "mod_projects_root_line"),
+    ):
+        line = getattr(self, line_name, None)
+        if line is not None:
+            line.setText(str(cfg.get(key, "") or ""))
+    lines: list[str] = []
+    for game in ("kk", "kks"):
+        expected = UNITY_REQUIREMENTS[game]
+        editor = str(tools.get(f"unity_{game}", "") or "")
+        detected = detect_unity_version(editor) if editor else ""
+        template = str(cfg.get(f"{game}_mod_template", "") or "")
+        template_version = _template_version(template) if template else ""
+        editor_status = "可用" if detected == expected else f"需要 {expected}，当前 {detected or '未配置'}"
+        template_status = "可用" if template_version == expected else f"需要 {expected}，当前 {template_version or '未配置'}"
+        lines.append(f"{game.upper()} Unity：{editor_status} | 模板：{template_status} | 许可证：构建时由 Unity 验证")
+    projects_root = str(cfg.get("mod_projects_root", "") or "")
+    lines.append(f"项目目录：{path_status(projects_root)} | {projects_root or '未设置'}")
+    label = getattr(self, "mod_studio_environment_label", None)
     if label is not None:
         label.setText("\n".join(lines))
 

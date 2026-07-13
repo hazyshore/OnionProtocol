@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import json
+import zipfile
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from core.koi_loader.zipmod_reader import read_zipmod_manifest
+
+from .chalist import parse_chalist_csv
+from .package import MAX_IMPORT_ENTRIES, MAX_IMPORT_UNCOMPRESSED_BYTES
+from .project import ModListEntry, ModProject, ensure_within_workspace, sha256_file
+
+
+@dataclass
+class ZipmodInspection:
+    path: str
+    sha256: str
+    manifest: dict[str, Any] = field(default_factory=dict)
+    list_entries: list[ModListEntry] = field(default_factory=list)
+    bundle_paths: list[str] = field(default_factory=list)
+    inferred_game: str = "kk"
+    inferred_mod_type: str = "accessory"
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ImportedObjectRecord:
+    type_name: str
+    path_id: int
+    name: str = ""
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ImportedBundleAnalysis:
+    source_path: str
+    source_sha256: str
+    unity_versions: list[str] = field(default_factory=list)
+    object_counts: dict[str, int] = field(default_factory=dict)
+    objects: list[ImportedObjectRecord] = field(default_factory=list)
+    cached: bool = False
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ImportedBundleAnalysis":
+        return cls(
+            source_path=str(data.get("source_path") or ""),
+            source_sha256=str(data.get("source_sha256") or ""),
+            unity_versions=[str(item) for item in data.get("unity_versions", [])],
+            object_counts={str(k): int(v) for k, v in (data.get("object_counts") or {}).items()},
+            objects=[ImportedObjectRecord(**item) for item in data.get("objects", [])],
+            cached=bool(data.get("cached", False)),
+            errors=[str(item) for item in data.get("errors", [])],
+            warnings=[str(item) for item in data.get("warnings", [])],
+        )
+
+
+def _safe_member_name(value: str) -> str:
+    normalized = str(value or "").replace("\\", "/").strip("/")
+    parts = normalized.split("/")
+    if not normalized or any(part in {"", ".", ".."} for part in parts) or ":" in parts[0]:
+        raise ValueError(f"zipmod 包含不安全路径：{value}")
+    return normalized
+
+
+def inspect_zipmod(path: str | Path) -> ZipmodInspection:
+    source = Path(path).resolve()
+    if not zipfile.is_zipfile(source):
+        raise ValueError("所选文件不是有效 zipmod/ZIP。")
+    entries: list[ModListEntry] = []
+    bundles: list[str] = []
+    seen: set[str] = set()
+    warnings: list[str] = []
+    with zipfile.ZipFile(source, "r") as archive:
+        infos = archive.infolist()
+        if len(infos) > MAX_IMPORT_ENTRIES:
+            raise ValueError(f"zipmod 条目过多：{len(infos)} > {MAX_IMPORT_ENTRIES}")
+        if sum(max(0, item.file_size) for item in infos if not item.is_dir()) > MAX_IMPORT_UNCOMPRESSED_BYTES:
+            raise ValueError("zipmod 解压后体积超过 64 GiB 安全上限。")
+        for info in infos:
+            if info.is_dir():
+                continue
+            name = _safe_member_name(info.filename)
+            folded = name.casefold()
+            if folded in seen:
+                raise ValueError(f"zipmod 包含重复路径：{name}")
+            seen.add(folded)
+            if folded.endswith((".unity3d", ".assetbundle", ".bundle", ".assets")):
+                bundles.append(name)
+            if "abdata/list/characustom/" in folded and folded.endswith(".csv"):
+                try:
+                    entries.append(parse_chalist_csv(archive.read(info)))
+                except Exception as exc:
+                    warnings.append(f"列表无法解析：{name}（{exc}）")
+    manifest = read_zipmod_manifest(source) or {}
+    game_value = str(manifest.get("game") or "").casefold()
+    inferred_game = "kks" if "sunshine" in game_value or "kks" in game_value else "kk"
+    categories = {entry.category for entry in entries}
+    if any(item.startswith("hair_") for item in categories):
+        inferred_type = "hair"
+    elif any(item in {"top", "bottom", "bra", "shorts", "gloves", "pantyhose", "socks", "shoes"} for item in categories):
+        inferred_type = "clothing"
+    else:
+        inferred_type = "accessory"
+    if not entries:
+        warnings.append("未解析到当前支持类别的 ChaListData，Mod 类型需要人工确认。")
+    return ZipmodInspection(
+        path=str(source),
+        sha256=sha256_file(source),
+        manifest={str(k): v for k, v in manifest.items()},
+        list_entries=entries,
+        bundle_paths=sorted(bundles, key=str.casefold),
+        inferred_game=inferred_game,
+        inferred_mod_type=inferred_type,
+        warnings=warnings,
+    )
+
+
+def _object_name(data: Any) -> str:
+    return str(getattr(data, "m_Name", "") or "")
+
+
+def analyze_imported_bundle(project: ModProject, bundle_relative_path: str | Path) -> ImportedBundleAnalysis:
+    relative = str(bundle_relative_path).replace("\\", "/")
+    if relative.startswith("Imported/"):
+        relative = relative[len("Imported/"):]
+    source = ensure_within_workspace(project.root, f"Imported/{relative}")
+    if not source.is_file():
+        raise FileNotFoundError(f"Imported Bundle 不存在：{relative}")
+    signature = sha256_file(source)
+    cache_dir = project.root / "Build" / "Analysis"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = cache_dir / f"imported-{signature[:20]}.json"
+    if cache_path.is_file():
+        cached = ImportedBundleAnalysis.from_dict(json.loads(cache_path.read_text(encoding="utf-8")))
+        cached.cached = True
+        return cached
+    result = ImportedBundleAnalysis(source_path=relative, source_sha256=signature)
+    try:
+        import UnityPy  # type: ignore
+
+        env = UnityPy.load(source.read_bytes())
+        counts: Counter[str] = Counter()
+        versions = {
+            str(getattr(item, "version_engine", "") or getattr(item, "unity_version", ""))
+            for item in env.files.values()
+            if str(getattr(item, "version_engine", "") or getattr(item, "unity_version", ""))
+        }
+        result.unity_versions = sorted(versions)
+        interesting = {"GameObject", "Transform", "SkinnedMeshRenderer", "MeshRenderer", "MeshFilter", "Mesh", "Material", "Texture2D"}
+        for obj in env.objects:
+            type_name = str(getattr(getattr(obj, "type", None), "name", ""))
+            counts[type_name] += 1
+            if type_name not in interesting or len(result.objects) >= 20_000:
+                continue
+            try:
+                data = obj.read()
+                details: dict[str, Any] = {}
+                if type_name == "Mesh":
+                    details = {
+                        "vertex_count": int(getattr(data, "m_VertexCount", 0) or 0),
+                        "submesh_count": len(getattr(data, "m_SubMeshes", []) or []),
+                    }
+                elif type_name == "Texture2D":
+                    details = {
+                        "width": int(getattr(data, "m_Width", 0) or 0),
+                        "height": int(getattr(data, "m_Height", 0) or 0),
+                        "format": str(getattr(data, "m_TextureFormat", "") or ""),
+                    }
+                elif type_name in {"SkinnedMeshRenderer", "MeshRenderer"}:
+                    details = {"material_slots": len(getattr(data, "m_Materials", []) or [])}
+                result.objects.append(
+                    ImportedObjectRecord(type_name, int(getattr(obj, "path_id", 0)), _object_name(data), details)
+                )
+            except Exception as exc:
+                result.warnings.append(f"对象 {type_name}/{getattr(obj, 'path_id', 0)} 无法读取：{exc}")
+        result.object_counts = dict(sorted(counts.items()))
+        if len(result.objects) >= 20_000:
+            result.warnings.append("对象明细超过 20,000 项，已截断；类型计数保持完整。")
+    except Exception as exc:
+        result.errors.append(str(exc))
+    cache_path.write_text(json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    return result

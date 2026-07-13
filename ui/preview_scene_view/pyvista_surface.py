@@ -708,9 +708,11 @@ class _PyVistaPreviewSurface(QWidget):
             span_z = max(1e-6, zmax - zmin)
             distance = max(span_x, span_y, span_z) * 2.6
             camera = self._plotter.camera
-            camera.position = (cx, cy, cz + distance)
+            # Koikatsu/Unity authoring convention in this workbench is Z-up.
+            # Look along the Y axis so screen-up and the camera view-up are Z.
+            camera.position = (cx, cy - distance, cz)
             camera.focal_point = (cx, cy, cz)
-            camera.view_up = (0.0, 1.0, 0.0)
+            camera.view_up = (0.0, 0.0, 1.0)
             self._plotter.camera = camera
             self._plotter.reset_camera_clipping_range()
         except Exception:
@@ -721,6 +723,28 @@ class _PyVistaPreviewSurface(QWidget):
             return
         try:
             self._apply_default_camera()
+            self._plotter.render()
+        except Exception as exc:
+            self._last_error = str(exc)
+
+    def focus_mesh(self, mesh: PreviewSceneMesh | None):
+        if not self.available or mesh is None:
+            return
+        bounds = self._mesh_bounds(mesh)
+        if bounds is None:
+            return
+        lo, hi = bounds
+        cx = (lo[0] + hi[0]) / 2.0
+        cy = (lo[1] + hi[1]) / 2.0
+        cz = (lo[2] + hi[2]) / 2.0
+        distance = max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-4) * 2.6
+        try:
+            camera = self._plotter.camera
+            camera.position = (cx, cy - distance, cz)
+            camera.focal_point = (cx, cy, cz)
+            camera.view_up = (0.0, 0.0, 1.0)
+            self._plotter.camera = camera
+            self._plotter.reset_camera_clipping_range()
             self._plotter.render()
         except Exception as exc:
             self._last_error = str(exc)
@@ -793,7 +817,7 @@ class _PyVistaPreviewSurface(QWidget):
         up = _np.cross(right, forward)
         up_norm = float(_np.linalg.norm(up))
         if up_norm <= 1e-8:
-            up = _np.asarray((0.0, 1.0, 0.0), dtype="float64")
+            up = _np.asarray((0.0, 0.0, 1.0), dtype="float64")
         else:
             up = up / up_norm
         return camera, position, focal, forward, right, up, distance
@@ -805,15 +829,15 @@ class _PyVistaPreviewSurface(QWidget):
         offset = position - focal
         yaw = -float(dx) * 0.006
         pitch = -float(dy) * 0.006
-        offset = rotate_vector(offset, _np.asarray((0.0, 1.0, 0.0), dtype="float64"), yaw)
-        next_right = _np.cross(_np.asarray((0.0, 1.0, 0.0), dtype="float64"), offset)
+        offset = rotate_vector(offset, _np.asarray((0.0, 0.0, 1.0), dtype="float64"), yaw)
+        next_right = _np.cross(_np.asarray((0.0, 0.0, 1.0), dtype="float64"), offset)
         if float(_np.linalg.norm(next_right)) <= 1e-8:
             next_right = right
         offset = rotate_vector(offset, next_right, pitch)
         new_position = focal + offset
         camera.position = tuple(float(v) for v in new_position)
         camera.focal_point = tuple(float(v) for v in focal)
-        camera.view_up = (0.0, 1.0, 0.0)
+        camera.view_up = (0.0, 0.0, 1.0)
         self._plotter.reset_camera_clipping_range()
 
     def _pan_camera(self, dx: int, dy: int, *, speed: float = 1.0) -> None:

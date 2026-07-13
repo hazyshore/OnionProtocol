@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
-
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
@@ -30,9 +28,11 @@ class _NativePreviewSurface(QWidget):
         self.setMinimumHeight(260)
         self.setMouseTracking(True)
         self.scene = PreviewScene(title="鍘熺敓 3D 棰勮")
-        self.rotation_x = -0.32
-        self.rotation_y = 0.50
+        self.rotation_x = 0.0
+        self.rotation_y = 0.0
         self.rotation_z = 0.0
+        self._focus_center = None
+        self._focus_radius = None
         self.zoom = 1.0
         self.pan_x = 0.0
         self.pan_y = 0.0
@@ -87,14 +87,37 @@ class _NativePreviewSurface(QWidget):
         self.update()
 
     def reset_view(self, *, update: bool = True):
-        self.rotation_x = -0.32
-        self.rotation_y = 0.50
+        # Front view: X is screen-horizontal, Z is screen-vertical and Y is
+        # depth. Orbiting may tilt it, while every reset returns to Z-up.
+        self.rotation_x = 0.0
+        self.rotation_y = 0.0
         self.rotation_z = 0.0
         self.zoom = 1.0
         self.pan_x = 0.0
         self.pan_y = 0.0
+        self._focus_center = None
+        self._focus_radius = None
         if update:
             self.update()
+
+    def focus_mesh(self, mesh: PreviewSceneMesh | None):
+        bounds = self._mesh_bounds(mesh) if mesh is not None else None
+        if bounds is None:
+            return
+        lo, hi = bounds
+        self._focus_center = (
+            (lo[0] + hi[0]) / 2.0,
+            (lo[1] + hi[1]) / 2.0,
+            (lo[2] + hi[2]) / 2.0,
+        )
+        self._focus_radius = max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-6) / 2.0
+        self.rotation_x = 0.0
+        self.rotation_y = 0.0
+        self.rotation_z = 0.0
+        self.zoom = 1.0
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self.update()
 
     # ------------------------------------------------------------------
     # Interaction
@@ -202,6 +225,8 @@ class _NativePreviewSurface(QWidget):
         painter.restore()
 
     def _scene_center_radius(self):
+        if self._focus_center is not None and self._focus_radius is not None:
+            return self._focus_center, max(float(self._focus_radius), 1e-6)
         try:
             center, radius = self.scene.center_radius()
             return center, max(float(radius), 1e-6)
@@ -212,6 +237,9 @@ class _NativePreviewSurface(QWidget):
         x -= center[0]
         y -= center[1]
         z -= center[2]
+        # Camera basis for the authoring view: world X -> screen X,
+        # world Z -> screen Y, and world -Y -> camera depth.
+        y, z = z, -y
         cx = math.cos(self.rotation_x)
         sx = math.sin(self.rotation_x)
         cy = math.cos(self.rotation_y)

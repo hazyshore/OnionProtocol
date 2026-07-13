@@ -1,0 +1,227 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QWidget
+
+from app.main_window import AutoUnpackerApp, DEVELOPER_USER_MODE, DEFAULT_USER_MODE, should_hide_mod_maker_page
+from core.koi_mod_studio import BuildDiagnostic, create_mod_project
+from core.koi_preview_engine.scene import PreviewScene, PreviewSceneMesh
+from ui.mod_studio import ModStudioWorkspace
+from ui.mod_studio.dark_style import MOD_STUDIO_DARK_STYLESHEET
+from ui.mod_studio.dialogs import NewModProjectDialog
+from ui.pages.koi_mod_maker_page import setup_koi_mod_maker_page
+from ui.preview_scene_view.native_surface import _NativePreviewSurface
+
+
+class _Owner:
+    koi_paths = {}
+    tool_paths = {}
+
+    def save_config(self):
+        pass
+
+    def log(self, _text):
+        pass
+
+
+class ModStudioUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_developer_visibility_gate(self):
+        self.assertFalse(should_hide_mod_maker_page(DEVELOPER_USER_MODE))
+        self.assertTrue(should_hide_mod_maker_page(DEFAULT_USER_MODE))
+
+    def test_user_mode_does_not_block_programmatic_mod_maker_page_switch(self):
+        window = AutoUnpackerApp.__new__(AutoUnpackerApp)
+        window._hide_mod_maker_page = True
+        window.content_stack = type("Stack", (), {"setCurrentIndex": lambda self, index: setattr(self, "index", index)})()
+        window.page_title = None
+        window.page_subtitle = None
+        # Keep this focused on the former early-return gate; all optional UI
+        # attributes are intentionally absent, as switch_page guards them.
+        AutoUnpackerApp.switch_page(window, 7)
+        self.assertEqual(window.content_stack.index, 7)
+
+    def test_workspace_has_functional_primary_menus_and_docks(self):
+        workspace = ModStudioWorkspace(_Owner())
+        menus = [action.text() for action in workspace.menuBar().actions()]
+        self.assertEqual(menus, ["文件", "资源", "Mod", "编辑", "视图", "帮助"])
+        self.assertIsNotNone(workspace.project_dock)
+        self.assertIsNotNone(workspace.workflow_shell)
+        self.assertIsNotNone(workspace.inspector_dock)
+        self.assertIsNotNone(workspace.bottom_dock)
+        self.assertFalse(workspace.build_action.isEnabled())
+        self.assertIsNone(workspace.viewer)
+        self.assertTrue(workspace.project_dock.isHidden())
+        workspace.close()
+
+    def test_project_opens_in_fixed_workflow_and_advanced_mode_is_explicit(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(Path(raw_tmp), name="Workflow", author="A")
+            workspace.set_project(project)
+            self.assertIs(workspace.central_stack.currentWidget(), workspace.workflow_shell)
+            self.assertEqual(len(workspace.workflow_shell.step_buttons), 8)
+            self.assertFalse(workspace.advanced_mode)
+            self.assertTrue(workspace.project_dock.isHidden())
+            self.assertIsNone(workspace.viewer)
+
+            workspace.set_advanced_mode(True)
+            self.app.processEvents()
+            self.assertTrue(workspace.advanced_mode)
+            self.assertFalse(workspace.project_dock.isHidden())
+            self.assertIsNotNone(workspace.viewer)
+            workspace.close()
+
+    def test_safe_edit_project_uses_package_workflow_and_steps_remain_navigable(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(Path(raw_tmp), name="Imported", author="A")
+            project.source_zipmod = str(Path(raw_tmp) / "source.zipmod")
+            project.workflow.mode = "safe_edit"
+            project.workflow.current_step = "package"
+            workspace.set_project(project)
+            self.assertIn("package", workspace.workflow_shell.step_buttons)
+            self.assertEqual(workspace.workflow_shell.stack.currentWidget(), workspace.workflow_shell.model_page)
+            workspace.workflow_shell.go_to_step("scope")
+            self.assertEqual(workspace.workflow_shell.current_step, "scope")
+            workspace.close()
+
+    def test_preview_cache_is_hidden_until_advanced_internal_files_are_enabled(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(Path(raw_tmp), name="Cache", author="A")
+            cache = project.root / "Build" / "PreviewCache" / "signature" / "mesh.obj"
+            cache.parent.mkdir(parents=True)
+            cache.write_text("v 0 0 0\n", encoding="utf-8")
+            workspace.set_project(project)
+            workspace.set_advanced_mode(True)
+
+            labels = [workspace.project_tree.topLevelItem(index).text(0) for index in range(workspace.project_tree.topLevelItemCount())]
+            self.assertNotIn("派生文件 / PreviewCache", labels)
+            workspace._set_internal_files_visible(True)
+            labels = [workspace.project_tree.topLevelItem(index).text(0) for index in range(workspace.project_tree.topLevelItemCount())]
+            self.assertIn("派生文件 / PreviewCache", labels)
+            workspace.close()
+
+    def test_validation_table_uses_high_contrast_text_and_status_cell(self):
+        workspace = ModStudioWorkspace(_Owner())
+        page = workspace.workflow_shell.validation_page
+        page.show_diagnostics([BuildDiagnostic("error", "manifest", "GUID 无效", step="project")])
+        self.assertEqual(page.table.item(0, 3).foreground().color().name(), "#edf2f7")
+        self.assertEqual(page.table.item(0, 0).background().color().name(), "#5a2630")
+        self.assertEqual(page.table.item(0, 0).text(), "阻断")
+        self.assertGreaterEqual(page.table.verticalHeader().defaultSectionSize(), 36)
+        self.assertIn("QTableWidget::item", workspace.styleSheet())
+        workspace.close()
+
+    def test_native_scene_reset_uses_z_up_front_view(self):
+        surface = _NativePreviewSurface()
+        scene = PreviewScene(
+            title="Z Up",
+            meshes=[
+                PreviewSceneMesh(
+                    name="triangle",
+                    positions=[0, 0, 0, 1, 0, 0, 0, 0, 1],
+                    indices=[0, 1, 2],
+                )
+            ],
+        )
+        surface.resize(800, 600)
+        surface.load_scene(scene)
+        center, radius = surface._scene_center_radius()
+        origin = surface._project(center[0], center[1], center[2], center, radius)
+        z_high = surface._project(center[0], center[1], center[2] + 1, center, radius)
+        y_deep = surface._project(center[0], center[1] + 1, center[2], center, radius)
+        self.assertLess(z_high[1], origin[1])
+        self.assertAlmostEqual(y_deep[1], origin[1])
+        self.assertEqual((surface.rotation_x, surface.rotation_y, surface.rotation_z), (0.0, 0.0, 0.0))
+        surface.close()
+
+    def test_workspace_is_a_separate_top_level_editor_window(self):
+        workspace = ModStudioWorkspace(_Owner())
+        workspace.show()
+        self.app.processEvents()
+        self.assertTrue(workspace.isWindow())
+        self.assertTrue(workspace.isVisible())
+        self.assertTrue(workspace.menuBar().isVisible())
+        self.assertTrue(workspace.welcome_page.isVisible())
+        self.assertIn("Mod 制作工作台", workspace.windowTitle())
+        workspace.close()
+
+    def test_workspace_and_dialogs_use_fixed_dark_style(self):
+        parent = QWidget()
+        parent.setStyleSheet("QWidget { background: #ffffff; color: #000000; }")
+        workspace = ModStudioWorkspace(_Owner(), parent)
+        self.assertEqual(workspace.styleSheet(), MOD_STUDIO_DARK_STYLESHEET)
+        self.assertEqual(workspace.palette().window().color().name(), "#161a22")
+        dialog = NewModProjectDialog(workspace)
+        self.assertEqual(dialog.styleSheet(), MOD_STUDIO_DARK_STYLESHEET)
+        self.assertEqual(dialog.palette().window().color().name(), "#161a22")
+        dialog.close()
+        workspace.close()
+
+    def test_main_page_is_launcher_with_only_three_actions(self):
+        class LauncherOwner(QWidget):
+            pass
+
+        owner = LauncherOwner()
+        owner.tab_koi_mod_maker = QWidget(owner)
+        setup_koi_mod_maker_page(owner)
+        self.assertFalse(hasattr(owner, "mod_studio_workspace"))
+        self.assertEqual(
+            [button.text() for button in owner.mod_studio_launcher_buttons],
+            ["新建 Mod 项目", "打开 Mod 项目", "导入既有 zipmod"],
+        )
+        self.assertEqual(owner.mod_studio_windows, [])
+        owner.close()
+
+    def test_workspace_undo_redo_restores_project_metadata(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(Path(raw_tmp), name="Before", author="A")
+            workspace.set_project(project)
+            workspace._push_undo()
+            project.manifest.name = "After"
+            workspace.name_edit.setText("After")
+            workspace.undo_project_change()
+            self.assertEqual(project.manifest.name, "Before")
+            workspace.redo_project_change()
+            self.assertEqual(project.manifest.name, "After")
+            workspace.close()
+
+    def test_selecting_imported_bundle_requests_scene_preview(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(Path(raw_tmp) / "project")
+            bundle = project.root / "Imported" / "sample.unity3d"
+            bundle.write_bytes(b"bundle")
+            workspace.set_project(project)
+            workspace.refresh_project_views()
+            bundle_item = None
+            iterator = workspace.project_tree.invisibleRootItem()
+            for row in range(iterator.childCount()):
+                root = iterator.child(row)
+                for child_row in range(root.childCount()):
+                    child = root.child(child_row)
+                    if child.data(0, Qt.ItemDataRole.UserRole) == str(bundle):
+                        bundle_item = child
+                        break
+            self.assertIsNotNone(bundle_item)
+            with patch.object(workspace, "_start_bundle_preview") as start_preview:
+                workspace.project_tree.setCurrentItem(bundle_item)
+                self.app.processEvents()
+                start_preview.assert_called_once_with(bundle, root_name="")
+            workspace.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

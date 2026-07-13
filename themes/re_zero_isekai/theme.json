@@ -409,7 +409,7 @@
     "koi_editor": "emilia_nocturne",
     "koi_share": "emilia_summer",
     "koi_zipmod": "rem_sky",
-    "koi_model": "rem_sky",
+    "koi_mod_maker": "rem_sky",
     "koi_scene": "snow_castle",
     "checkin": "emilia_summer",
     "log": {
@@ -615,12 +615,12 @@
     "page.koi_zipmod.subtitle": [
       {"text": "扫描本地 Mod manifest，生成 GUID、版本和路径索引", "role": "page_subtitle_parchment"}
     ],
-    "page.koi_model.title": [
-      {"text": "模型", "role": "title_ice"},
-      {"text": "预览", "role": "re_zero_title_plain"}
+    "page.koi_mod_maker.title": [
+      {"text": "Mod", "role": "title_ice"},
+      {"text": " 制作", "role": "re_zero_title_plain"}
     ],
-    "page.koi_model.subtitle": [
-      {"text": "关联角色卡依赖资源，读取 zipmod Unity 对象并预览单 Mesh", "role": "page_subtitle_parchment"}
+    "page.koi_mod_maker.subtitle": [
+      {"text": "创建和编辑 KK/KKS zipmod，通过匹配版本 Unity 构建并校验", "role": "page_subtitle_parchment"}
     ],
     "page.koi_scene.title": [
       {"text": "场景卡", "role": "title_memory"},

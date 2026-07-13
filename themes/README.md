@@ -871,7 +871,7 @@ card_browser
 koi_editor
 koi_share
 koi_zipmod
-koi_model
+koi_mod_maker
 koi_scene
 checkin
 log

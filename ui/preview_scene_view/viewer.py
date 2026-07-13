@@ -17,7 +17,7 @@ class Enhanced3DViewer(QWidget):
     black or transparent preview panel.
     """
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, prefer_pyvista: bool = True):
         super().__init__(parent)
         self.setObjectName("Enhanced3DViewer")
         self._scene: PreviewScene | None = None
@@ -26,13 +26,14 @@ class Enhanced3DViewer(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.view = _PyVistaPreviewSurface(self)
-        if getattr(self.view, "available", False):
+        self.view = _PyVistaPreviewSurface(self) if prefer_pyvista else None
+        if self.view is not None and getattr(self.view, "available", False):
             self._using_pyvista = True
         else:
             # Keep a deterministic fallback inside the same widget.  This keeps
             # the app usable on systems where VTK cannot create a render window.
-            self.view.deleteLater()
+            if self.view is not None:
+                self.view.deleteLater()
             self.view = _NativePreviewSurface(self)
         self.view.setMinimumHeight(320)
         layout.addWidget(self.view, 1)
@@ -94,6 +95,10 @@ class Enhanced3DViewer(QWidget):
 
     def reset_view(self):
         self.view.reset_view()
+
+    def focus_mesh(self, mesh: PreviewSceneMesh | None):
+        if hasattr(self.view, "focus_mesh"):
+            self.view.focus_mesh(mesh)
 
     def set_display_mode(self, mode: str) -> None:
         if hasattr(self.view, "set_display_mode"):

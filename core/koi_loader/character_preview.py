@@ -316,7 +316,7 @@ def _route_for_report(report: CharacterAutoPreviewReport) -> tuple[str, str, str
             route = "zipmod_mixed"
             label = "zipmod + 本体混合预览"
             reason = "角色卡存在 zipmod 依赖，并且本地已找到部分或全部依赖资源。"
-            next_action = "可在模型预览页查看部件列表、缺失 GUID 和生成的 OBJ/GLB。"
+            next_action = "可在诊断输出目录查看部件列表、缺失 GUID 和生成的 OBJ/GLB。"
         else:
             route = "zipmod_missing_fallback"
             label = "zipmod 缺失回退预览"
