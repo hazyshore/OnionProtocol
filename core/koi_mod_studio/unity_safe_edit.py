@@ -60,7 +60,9 @@ def _set_color(value: Any, values: tuple[float, ...]) -> bool:
     return changed
 
 
-def _find_object(env: Any, type_name: str, object_name: str, path_id: int = 0) -> Any | None:
+def _find_object(
+    env: Any, type_name: str, object_name: str, path_id: int = 0
+) -> Any | None:
     for obj in env.objects:
         if str(getattr(getattr(obj, "type", None), "name", "")) != type_name:
             continue
@@ -77,7 +79,10 @@ def _find_object(env: Any, type_name: str, object_name: str, path_id: int = 0) -
 
 def _inventory(env: Any) -> set[tuple[str, int]]:
     return {
-        (str(getattr(getattr(obj, "type", None), "name", "")), int(getattr(obj, "path_id", 0)))
+        (
+            str(getattr(getattr(obj, "type", None), "name", "")),
+            int(getattr(obj, "path_id", 0)),
+        )
         for obj in env.objects
     }
 
@@ -175,13 +180,17 @@ def apply_safe_unity_edits(
                                 changed = True
                             break
             if not changed:
-                result.errors.append(f"仅允许修改已存在的材质属性：{edit.object_name}/{edit.property_name}")
+                result.errors.append(
+                    f"仅允许修改已存在的材质属性：{edit.object_name}/{edit.property_name}"
+                )
                 continue
             data.save()
             result.applied.append(f"Material {edit.object_name}/{edit.property_name}")
 
         for replacement in texture_replacements or []:
-            found = _find_object(env, "Texture2D", replacement.object_name, replacement.path_id)
+            found = _find_object(
+                env, "Texture2D", replacement.object_name, replacement.path_id
+            )
             if found is None:
                 result.errors.append(f"Texture2D 未找到：{replacement.object_name}")
                 continue
@@ -192,15 +201,22 @@ def apply_safe_unity_edits(
                 continue
             original_format = getattr(data, "m_TextureFormat", None)
             data.image = str(image_path)
-            if original_format is not None and getattr(data, "m_TextureFormat", None) != original_format:
-                result.errors.append(f"Texture2D 编码格式发生变化，已拒绝：{replacement.object_name}")
+            if (
+                original_format is not None
+                and getattr(data, "m_TextureFormat", None) != original_format
+            ):
+                result.errors.append(
+                    f"Texture2D 编码格式发生变化，已拒绝：{replacement.object_name}"
+                )
                 continue
             data.save()
             result.applied.append(f"Texture2D {replacement.object_name}")
 
         if result.errors:
             return result
-        output = project.root / "Build" / "Edited" / Path(*Path(bundle_relative_path).parts)
+        output = (
+            project.root / "Build" / "Edited" / Path(*Path(bundle_relative_path).parts)
+        )
         output.parent.mkdir(parents=True, exist_ok=True)
         _save_environment(env, output)
         verify_env = UnityPy.load(output.read_bytes())
@@ -213,7 +229,10 @@ def apply_safe_unity_edits(
             output.unlink(missing_ok=True)
             result.errors.append("Imported 来源副本发生变化，已拒绝结果。")
             return result
-        archive = archive_name or f"abdata/{bundle_relative_path.replace('\\', '/').removeprefix('abdata/')}"
+        archive = (
+            archive_name
+            or f"abdata/{bundle_relative_path.replace('\\', '/').removeprefix('abdata/')}"
+        )
         outputs = dict(project.build_options.get("bundle_outputs") or {})
         outputs[archive] = output.relative_to(project.root).as_posix()
         project.build_options["bundle_outputs"] = outputs

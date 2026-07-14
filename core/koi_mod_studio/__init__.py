@@ -8,6 +8,12 @@ from .project import (
     WorkflowState,
     AnalysisCacheRef,
     SafeEditOperation,
+    BundleAssetRef,
+    TransferPolicy,
+    ComponentDecision,
+    MeshOperation,
+    RebuildTarget,
+    RebuildArtifactState,
     ModListEntry,
     ModManifest,
     ModProject,
@@ -16,7 +22,12 @@ from .project import (
     save_mod_project,
 )
 from .manifest import build_manifest_xml, validate_manifest
-from .chalist import CATEGORY_PROFILES, build_chalist_csv, parse_chalist_csv, validate_list_entry
+from .chalist import (
+    CATEGORY_PROFILES,
+    build_chalist_csv,
+    parse_chalist_csv,
+    validate_list_entry,
+)
 from .package import (
     BuildDiagnostic,
     ModBuildReport,
@@ -37,6 +48,7 @@ from .unity_bridge import (
     detect_unity_version,
     run_unity_build,
     run_unity_analysis,
+    run_unity_rebuild_command,
     validate_unity_environment,
 )
 from .unity_safe_edit import (
@@ -46,8 +58,40 @@ from .unity_safe_edit import (
     apply_safe_unity_edits,
 )
 from .preview import BundlePreviewResult, export_imported_bundle_preview
-from .analysis import ImportedBundleAnalysis, ImportedObjectRecord, ZipmodInspection, analyze_imported_bundle, inspect_zipmod
+from .analysis import (
+    ImportedBundleAnalysis,
+    ImportedObjectRecord,
+    ZipmodInspection,
+    analyze_imported_bundle,
+    inspect_zipmod,
+)
 from .tasks import TaskEvent
+from .mesh_operations import (
+    DeterministicKDTree,
+    MeshData,
+    MeshOperationResult,
+    MeshVertex,
+    TransferStats,
+    apply_mesh_operation,
+    transfer_vertex_attributes,
+    validate_mesh,
+)
+from .rebuild import (
+    compare_rebuild_inventories,
+    rebuild_artifact_is_current,
+    rebuild_target_fingerprint,
+    register_rebuild_output,
+    safe_split_bundle_path,
+    snapshot_rebuild_inputs,
+    validate_rebuild_target,
+)
+from .blender_bridge import (
+    BlenderConversionResult,
+    BlenderEnvironmentStatus,
+    detect_blender_version,
+    run_blender_conversion,
+    validate_blender_environment,
+)
 
 __all__ = [
     "CURRENT_PROJECT_SCHEMA",
@@ -59,6 +103,12 @@ __all__ = [
     "WorkflowState",
     "AnalysisCacheRef",
     "SafeEditOperation",
+    "BundleAssetRef",
+    "TransferPolicy",
+    "ComponentDecision",
+    "MeshOperation",
+    "RebuildTarget",
+    "RebuildArtifactState",
     "ModBuildReport",
     "ModListEntry",
     "ModManifest",
@@ -90,6 +140,7 @@ __all__ = [
     "detect_unity_version",
     "run_unity_build",
     "run_unity_analysis",
+    "run_unity_rebuild_command",
     "validate_unity_environment",
     "BundlePreviewResult",
     "export_imported_bundle_preview",
@@ -99,4 +150,24 @@ __all__ = [
     "analyze_imported_bundle",
     "inspect_zipmod",
     "TaskEvent",
+    "DeterministicKDTree",
+    "MeshData",
+    "MeshOperationResult",
+    "MeshVertex",
+    "TransferStats",
+    "apply_mesh_operation",
+    "transfer_vertex_attributes",
+    "validate_mesh",
+    "rebuild_artifact_is_current",
+    "rebuild_target_fingerprint",
+    "register_rebuild_output",
+    "compare_rebuild_inventories",
+    "safe_split_bundle_path",
+    "snapshot_rebuild_inputs",
+    "validate_rebuild_target",
+    "BlenderConversionResult",
+    "BlenderEnvironmentStatus",
+    "detect_blender_version",
+    "run_blender_conversion",
+    "validate_blender_environment",
 ]

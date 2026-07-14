@@ -3,7 +3,21 @@ import time
 import webbrowser
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal
-from PySide6.QtWidgets import QApplication, QFrame, QScrollArea, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QMessageBox, QComboBox, QCheckBox, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QScrollArea,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QLineEdit,
+    QFileDialog,
+    QMessageBox,
+    QComboBox,
+    QCheckBox,
+    QWidget,
+)
 
 from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_tools import (
@@ -78,10 +92,16 @@ def setup_settings_page(window):
     self.settings_scroll_area.setObjectName("SettingsScrollArea")
     self.settings_scroll_area.setWidgetResizable(True)
     self.settings_scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-    self.settings_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    self.settings_scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    self.settings_scroll_area.setHorizontalScrollBarPolicy(
+        Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    )
+    self.settings_scroll_area.setVerticalScrollBarPolicy(
+        Qt.ScrollBarPolicy.ScrollBarAsNeeded
+    )
     self.settings_scroll_area.viewport().setObjectName("SettingsScrollViewport")
-    self.settings_scroll_area.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    self.settings_scroll_area.viewport().setAttribute(
+        Qt.WidgetAttribute.WA_StyledBackground, True
+    )
 
     settings_content = QWidget()
     settings_content.setObjectName("SettingsScrollContent")
@@ -94,15 +114,41 @@ def setup_settings_page(window):
 
     group_koi, koi_layout = self.create_card("恋活路径设置", "KoiSharePanel")
     _apply_settings_card_layout(koi_layout)
-    koi_hint = QLabel("只需要选择 KK / KKS 游戏根目录，软件会自动推导 Mods、角色卡、坐标卡、场景卡和 BepInEx 目录。特殊目录后续可再做手动覆盖。")
+    koi_hint = QLabel(
+        "只需要选择 KK / KKS 游戏根目录，软件会自动推导 Mods、角色卡、坐标卡、场景卡和 BepInEx 目录。特殊目录后续可再做手动覆盖。"
+    )
     koi_hint.setObjectName("ToolHintLabel")
     koi_hint.setWordWrap(True)
     koi_layout.addWidget(koi_hint)
 
-    self.koi_kk_root_line = _path_row(self, koi_layout, "KK 游戏根目录", lambda: choose_game_root(self, "kk"), lambda: open_koi_path(self, "kk_root", "KK 游戏根目录"))
-    self.koi_kks_root_line = _path_row(self, koi_layout, "KKS 游戏根目录", lambda: choose_game_root(self, "kks"), lambda: open_koi_path(self, "kks_root", "KKS 游戏根目录"))
-    self.koi_repo_line = _path_row(self, koi_layout, "Mod 仓库目录", lambda: choose_mod_repository(self), lambda: open_koi_path(self, "mod_repository", "Mod 仓库目录"))
-    self.koi_repo_2_line = _path_row(self, koi_layout, "Mod 仓库目录 2", lambda: choose_mod_repository(self, "mod_repository_2", "Mod 仓库目录 2"), lambda: open_koi_path(self, "mod_repository_2", "Mod 仓库目录 2"))
+    self.koi_kk_root_line = _path_row(
+        self,
+        koi_layout,
+        "KK 游戏根目录",
+        lambda: choose_game_root(self, "kk"),
+        lambda: open_koi_path(self, "kk_root", "KK 游戏根目录"),
+    )
+    self.koi_kks_root_line = _path_row(
+        self,
+        koi_layout,
+        "KKS 游戏根目录",
+        lambda: choose_game_root(self, "kks"),
+        lambda: open_koi_path(self, "kks_root", "KKS 游戏根目录"),
+    )
+    self.koi_repo_line = _path_row(
+        self,
+        koi_layout,
+        "Mod 仓库目录",
+        lambda: choose_mod_repository(self),
+        lambda: open_koi_path(self, "mod_repository", "Mod 仓库目录"),
+    )
+    self.koi_repo_2_line = _path_row(
+        self,
+        koi_layout,
+        "Mod 仓库目录 2",
+        lambda: choose_mod_repository(self, "mod_repository_2", "Mod 仓库目录 2"),
+        lambda: open_koi_path(self, "mod_repository_2", "Mod 仓库目录 2"),
+    )
 
     self.koi_paths_status_label = QLabel("未加载路径设置。")
     self.koi_paths_status_label.setObjectName("ToolDetailLabel")
@@ -113,7 +159,9 @@ def setup_settings_page(window):
 
     group_tools, tool_layout = self.create_card("压缩工具路径", "KoiSharePanel")
     _apply_settings_card_layout(tool_layout)
-    tool_hint = QLabel("可手动指定 WinRAR.exe 与 7z.exe。留空时会继续使用 PATH、应用目录旁便携工具和常见安装目录自动检测。")
+    tool_hint = QLabel(
+        "可手动指定 WinRAR.exe 与 7z.exe。留空时会继续使用 PATH、应用目录旁便携工具和常见安装目录自动检测。"
+    )
     tool_hint.setObjectName("ToolHintLabel")
     tool_hint.setWordWrap(True)
     tool_layout.addWidget(tool_hint)
@@ -140,7 +188,9 @@ def setup_settings_page(window):
     tool_layout.addWidget(self.tool_paths_status_label)
     layout.addWidget(group_tools)
 
-    group_mod_studio, mod_studio_layout = self.create_card("Mod 制作环境", "KoiSharePanel")
+    group_mod_studio, mod_studio_layout = self.create_card(
+        "Mod 制作环境", "KoiSharePanel"
+    )
     _apply_settings_card_layout(mod_studio_layout)
     mod_studio_hint = QLabel(
         "正式构建必须使用与游戏一致的 Unity：KK 5.6.2f1、KKS 2019.4.9f1。模板工程需由用户合法取得，软件不会分发 Unity 或游戏资源。"
@@ -149,30 +199,52 @@ def setup_settings_page(window):
     mod_studio_hint.setWordWrap(True)
     mod_studio_layout.addWidget(mod_studio_hint)
     self.unity_kk_tool_line = _tool_path_row(
-        self, mod_studio_layout, "KK Unity 5.6.2f1",
+        self,
+        mod_studio_layout,
+        "KK Unity 5.6.2f1",
         lambda: choose_unity_editor(self, "kk"),
         lambda: clear_mod_studio_path(self, "unity_kk", tool_path=True),
         lambda: open_mod_studio_path(self, "unity_kk", tool_path=True),
     )
     self.unity_kks_tool_line = _tool_path_row(
-        self, mod_studio_layout, "KKS Unity 2019.4.9f1",
+        self,
+        mod_studio_layout,
+        "KKS Unity 2019.4.9f1",
         lambda: choose_unity_editor(self, "kks"),
         lambda: clear_mod_studio_path(self, "unity_kks", tool_path=True),
         lambda: open_mod_studio_path(self, "unity_kks", tool_path=True),
     )
+    self.blender_tool_line = _tool_path_row(
+        self,
+        mod_studio_layout,
+        "Blender 3.6+（FBX 转换）",
+        lambda: choose_tool_exe(self, "blender", "Blender", "blender.exe"),
+        lambda: clear_mod_studio_path(self, "blender", tool_path=True),
+        lambda: open_mod_studio_path(self, "blender", tool_path=True),
+    )
     self.kk_mod_template_line = _path_row(
-        self, mod_studio_layout, "KK Mod 模板",
+        self,
+        mod_studio_layout,
+        "KK Mod 模板",
         lambda: choose_mod_studio_directory(self, "kk_mod_template", "KK Mod 模板工程"),
         lambda: open_mod_studio_path(self, "kk_mod_template"),
     )
     self.kks_mod_template_line = _path_row(
-        self, mod_studio_layout, "KKS Mod 模板",
-        lambda: choose_mod_studio_directory(self, "kks_mod_template", "KKS Mod 模板工程"),
+        self,
+        mod_studio_layout,
+        "KKS Mod 模板",
+        lambda: choose_mod_studio_directory(
+            self, "kks_mod_template", "KKS Mod 模板工程"
+        ),
         lambda: open_mod_studio_path(self, "kks_mod_template"),
     )
     self.mod_projects_root_line = _path_row(
-        self, mod_studio_layout, "Mod 项目目录",
-        lambda: choose_mod_studio_directory(self, "mod_projects_root", "Onion Mod 项目根目录", create=True),
+        self,
+        mod_studio_layout,
+        "Mod 项目目录",
+        lambda: choose_mod_studio_directory(
+            self, "mod_projects_root", "Onion Mod 项目根目录", create=True
+        ),
         lambda: open_mod_studio_path(self, "mod_projects_root"),
     )
     self.mod_studio_environment_label = QLabel("未检查 Mod 制作环境。")
@@ -189,7 +261,9 @@ def setup_settings_page(window):
 
     group_output, output_layout = self.create_card("任务目录设置", "KoiSharePanel")
     _apply_settings_card_layout(output_layout)
-    output_hint = QLabel("统一设置自动解包、伪装打包的输出位置，以及伪装任务使用的素材池。任务页会直接使用这里的目录。")
+    output_hint = QLabel(
+        "统一设置自动解包、伪装打包的输出位置，以及伪装任务使用的素材池。任务页会直接使用这里的目录。"
+    )
     output_hint.setObjectName("ToolHintLabel")
     output_hint.setWordWrap(True)
     output_layout.addWidget(output_hint)
@@ -226,21 +300,33 @@ def setup_settings_page(window):
 
     group_index, index_layout = self.create_card("Mod 索引缓存", "KoiSharePanel")
     _apply_settings_card_layout(index_layout)
-    index_hint = QLabel("Mod 仓库、卡片浏览器、分享包和场景卡工具会共用这里的全局 GUID 索引缓存。更换目录后，需要在 Mod 仓库菜单重新建立一次全局索引。")
+    index_hint = QLabel(
+        "Mod 仓库、卡片浏览器、分享包和场景卡工具会共用这里的全局 GUID 索引缓存。更换目录后，需要在 Mod 仓库菜单重新建立一次全局索引。"
+    )
     index_hint.setObjectName("ToolHintLabel")
     index_hint.setWordWrap(True)
     index_layout.addWidget(index_hint)
-    self.koi_zipmod_index_line = _path_row(self, index_layout, "Mod 索引目录", lambda: choose_zipmod_index_dir(self), lambda: open_zipmod_index_dir(self))
+    self.koi_zipmod_index_line = _path_row(
+        self,
+        index_layout,
+        "Mod 索引目录",
+        lambda: choose_zipmod_index_dir(self),
+        lambda: open_zipmod_index_dir(self),
+    )
     layout.addWidget(group_index)
 
     group_cloud, cloud_layout = self.create_card("云端补全服务", "KoiSharePanel")
     _apply_settings_card_layout(cloud_layout)
-    cloud_hint = QLabel("用于补全角色卡缺失的 Mod。填写会员 Key 后，可按当前额度从云端下载可补资源。")
+    cloud_hint = QLabel(
+        "用于补全角色卡缺失的 Mod。填写会员 Key 后，可按当前额度从云端下载可补资源。"
+    )
     cloud_hint.setObjectName("ToolHintLabel")
     cloud_hint.setWordWrap(True)
     cloud_layout.addWidget(cloud_hint)
     self.cloud_mirror_enabled_check = QCheckBox("启用云端补全")
-    self.cloud_mirror_enabled_check.stateChanged.connect(lambda _state: save_cloud_mirror_settings(self))
+    self.cloud_mirror_enabled_check.stateChanged.connect(
+        lambda _state: save_cloud_mirror_settings(self)
+    )
     cloud_layout.addWidget(self.cloud_mirror_enabled_check)
 
     key_row = QHBoxLayout()
@@ -252,7 +338,9 @@ def setup_settings_page(window):
     self.cloud_mirror_token_line = QLineEdit()
     self.cloud_mirror_token_line.setObjectName("PathLineEdit")
     self.cloud_mirror_token_line.setPlaceholderText("opz_paid_xxx")
-    self.cloud_mirror_token_line.editingFinished.connect(lambda: save_cloud_mirror_settings(self))
+    self.cloud_mirror_token_line.editingFinished.connect(
+        lambda: save_cloud_mirror_settings(self)
+    )
     self.cloud_mirror_token_line.setEchoMode(QLineEdit.EchoMode.Password)
     self.btn_cloud_claim_page = QPushButton("打开领取页")
     self.btn_cloud_claim_page.setObjectName("SettingsPathButton")
@@ -262,11 +350,18 @@ def setup_settings_page(window):
     self.btn_cloud_key_paste.clicked.connect(lambda: paste_cloud_mirror_key(self))
     self.btn_cloud_member_status = QPushButton("检查状态")
     self.btn_cloud_member_status.setObjectName("PrimaryActionButton")
-    self.btn_cloud_member_status.clicked.connect(lambda: check_cloud_member_status(self))
+    self.btn_cloud_member_status.clicked.connect(
+        lambda: check_cloud_member_status(self)
+    )
     self.btn_cloud_key_clear = QPushButton("清除")
     self.btn_cloud_key_clear.setObjectName("SettingsPathButton")
     self.btn_cloud_key_clear.clicked.connect(lambda: clear_cloud_mirror_key(self))
-    for button in (self.btn_cloud_claim_page, self.btn_cloud_key_paste, self.btn_cloud_member_status, self.btn_cloud_key_clear):
+    for button in (
+        self.btn_cloud_claim_page,
+        self.btn_cloud_key_paste,
+        self.btn_cloud_member_status,
+        self.btn_cloud_key_clear,
+    ):
         button.setFixedHeight(30)
     key_row.addWidget(key_label)
     key_row.addWidget(self.cloud_mirror_token_line, 1)
@@ -283,19 +378,31 @@ def setup_settings_page(window):
     cloud_layout.addWidget(self.cloud_member_status_label)
 
     self.cloud_mirror_advanced_check = QCheckBox("高级设置")
-    self.cloud_mirror_advanced_check.stateChanged.connect(lambda _state: toggle_cloud_advanced_settings(self, save=True))
+    self.cloud_mirror_advanced_check.stateChanged.connect(
+        lambda _state: toggle_cloud_advanced_settings(self, save=True)
+    )
     cloud_layout.addWidget(self.cloud_mirror_advanced_check)
     self.cloud_mirror_advanced_panel = QWidget()
     advanced_layout = QVBoxLayout(self.cloud_mirror_advanced_panel)
     advanced_layout.setContentsMargins(0, 0, 0, 0)
     advanced_layout.setSpacing(7)
-    self.cloud_mirror_endpoint_line = _editable_row(self, advanced_layout, "Endpoint", DEFAULT_CLOUD_ENDPOINT, lambda: save_cloud_mirror_settings(self))
+    self.cloud_mirror_endpoint_line = _editable_row(
+        self,
+        advanced_layout,
+        "Endpoint",
+        DEFAULT_CLOUD_ENDPOINT,
+        lambda: save_cloud_mirror_settings(self),
+    )
     cloud_layout.addWidget(self.cloud_mirror_advanced_panel)
     layout.addWidget(group_cloud)
 
-    group_resource_cache, resource_cache_layout = self.create_card("缓存与扫描性能", "KoiSharePanel")
+    group_resource_cache, resource_cache_layout = self.create_card(
+        "缓存与扫描性能", "KoiSharePanel"
+    )
     _apply_settings_card_layout(resource_cache_layout)
-    resource_cache_hint = QLabel("可把资源浏览器的索引库和缩略图缓存放到固态盘。留空时继续使用所选文件夹下的 .onion_resource_cache。")
+    resource_cache_hint = QLabel(
+        "可把资源浏览器的索引库和缩略图缓存放到固态盘。留空时继续使用所选文件夹下的 .onion_resource_cache。"
+    )
     resource_cache_hint.setObjectName("ToolHintLabel")
     resource_cache_hint.setWordWrap(True)
     resource_cache_layout.addWidget(resource_cache_hint)
@@ -306,7 +413,10 @@ def setup_settings_page(window):
         lambda: choose_resource_browser_cache_dir(self),
         lambda: open_resource_browser_cache_dir(self),
     )
-    self.resource_browser_scan_workers_combo, self.mod_check_queue_parse_workers_combo = _scan_worker_settings_row(
+    (
+        self.resource_browser_scan_workers_combo,
+        self.mod_check_queue_parse_workers_combo,
+    ) = _scan_worker_settings_row(
         self,
         resource_cache_layout,
     )
@@ -314,7 +424,9 @@ def setup_settings_page(window):
 
     group_theme, theme_layout = self.create_card("外观主题", "KoiSharePanel")
     _apply_settings_card_layout(theme_layout)
-    theme_hint = QLabel("管理软件外观主题。支持 themes 文件夹内的 JSON、主题文件夹和 .optheme 主题包；主题包可携带壁纸和字体。缺失的颜色会沿用默认外观。")
+    theme_hint = QLabel(
+        "管理软件外观主题。支持 themes 文件夹内的 JSON、主题文件夹和 .optheme 主题包；主题包可携带壁纸和字体。缺失的颜色会沿用默认外观。"
+    )
     theme_hint.setObjectName("ToolHintLabel")
     theme_hint.setWordWrap(True)
     theme_layout.addWidget(theme_hint)
@@ -327,7 +439,9 @@ def setup_settings_page(window):
     theme_label.setMinimumWidth(96)
     self.theme_combo = _NoClosedWheelComboBox()
     self.theme_combo.setObjectName("ValueComboBox")
-    self.theme_combo.currentIndexChanged.connect(lambda _index: apply_selected_theme(self))
+    self.theme_combo.currentIndexChanged.connect(
+        lambda _index: apply_selected_theme(self)
+    )
     self.btn_refresh_themes = QPushButton("刷新列表")
     self.btn_refresh_themes.setObjectName("SettingsPathButton")
     self.btn_refresh_themes.clicked.connect(lambda: refresh_theme_settings(self))
@@ -337,7 +451,11 @@ def setup_settings_page(window):
     self.btn_load_theme_file = QPushButton("导入主题")
     self.btn_load_theme_file.setObjectName("SettingsPathButton")
     self.btn_load_theme_file.clicked.connect(lambda: choose_theme_file(self))
-    for button in (self.btn_refresh_themes, self.btn_open_theme_dir, self.btn_load_theme_file):
+    for button in (
+        self.btn_refresh_themes,
+        self.btn_open_theme_dir,
+        self.btn_load_theme_file,
+    ):
         button.setFixedHeight(30)
     theme_row.addWidget(theme_label)
     theme_row.addWidget(self.theme_combo, 1)
@@ -392,7 +510,9 @@ def _path_row(self, parent_layout, label_text, choose_callback, open_callback):
     return line
 
 
-def _tool_path_row(self, parent_layout, label_text, choose_callback, clear_callback, open_callback):
+def _tool_path_row(
+    self, parent_layout, label_text, choose_callback, clear_callback, open_callback
+):
     row = QHBoxLayout()
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(8)
@@ -450,22 +570,30 @@ def _scan_worker_settings_row(self, parent_layout):
     scan_combo = _NoClosedWheelComboBox()
     scan_combo.setObjectName("ValueComboBox")
     scan_combo.setEditable(False)
-    scan_combo.setToolTip("限制为 1-8；线程数越高不一定越快，慢速硬盘、网络盘或大量场景卡可能更卡。修改后下次扫描生效。")
+    scan_combo.setToolTip(
+        "限制为 1-8；线程数越高不一定越快，慢速硬盘、网络盘或大量场景卡可能更卡。修改后下次扫描生效。"
+    )
     for value in resource_browser_scan_worker_options():
         suffix = "（默认）" if value == RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT else ""
         scan_combo.addItem(f"{value}{suffix}", value)
-    scan_combo.currentIndexChanged.connect(lambda _index: save_resource_browser_scan_worker_settings(self))
+    scan_combo.currentIndexChanged.connect(
+        lambda _index: save_resource_browser_scan_worker_settings(self)
+    )
     mod_check_label = QLabel("Mod 缺失检查线程数")
     mod_check_label.setObjectName("FormLabel")
     mod_check_label.setMinimumWidth(132)
     mod_check_combo = _NoClosedWheelComboBox()
     mod_check_combo.setObjectName("ValueComboBox")
     mod_check_combo.setEditable(False)
-    mod_check_combo.setToolTip("限制为 1-8；线程数越高不一定越快，场景卡较多或机械硬盘建议保持 2-4。修改后下次检查生效。")
+    mod_check_combo.setToolTip(
+        "限制为 1-8；线程数越高不一定越快，场景卡较多或机械硬盘建议保持 2-4。修改后下次检查生效。"
+    )
     for value in mod_check_queue_parse_worker_options():
         suffix = "（默认）" if value == MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT else ""
         mod_check_combo.addItem(f"{value}{suffix}", value)
-    mod_check_combo.currentIndexChanged.connect(lambda _index: save_mod_check_queue_parse_worker_settings(self))
+    mod_check_combo.currentIndexChanged.connect(
+        lambda _index: save_mod_check_queue_parse_worker_settings(self)
+    )
     row.addWidget(scan_label)
     row.addWidget(scan_combo, 0)
     row.addSpacing(14)
@@ -522,7 +650,12 @@ def _cloud_status_text(data: dict) -> str:
     max_devices = int(data.get("max_devices") or 0)
     bound_devices = int(data.get("bound_devices") or 0)
     lines = [
-        f"当前档位：{_cloud_tier_label(effective)}" + (f"（原档位：{_cloud_tier_label(tier)}）" if tier and effective and tier != effective else ""),
+        f"当前档位：{_cloud_tier_label(effective)}"
+        + (
+            f"（原档位：{_cloud_tier_label(tier)}）"
+            if tier and effective and tier != effective
+            else ""
+        ),
         f"今日额度：{_format_cloud_bytes(used)} / {_format_cloud_bytes(quota)}（剩余 {_format_cloud_bytes(remaining)}）",
         f"到期时间：{_format_cloud_time(data.get('expires_at'))}",
         f"绑定设备：{bound_devices} / {max_devices if max_devices > 0 else '不限制'}",
@@ -535,7 +668,10 @@ def _cloud_status_text(data: dict) -> str:
 
 
 def toggle_cloud_advanced_settings(self, save: bool = False):
-    visible = bool(getattr(self, "cloud_mirror_advanced_check", None) and self.cloud_mirror_advanced_check.isChecked())
+    visible = bool(
+        getattr(self, "cloud_mirror_advanced_check", None)
+        and self.cloud_mirror_advanced_check.isChecked()
+    )
     panel = getattr(self, "cloud_mirror_advanced_panel", None)
     if panel is not None:
         panel.setVisible(visible)
@@ -569,7 +705,11 @@ def open_cloud_claim_page(self):
 def _cloud_config_from_settings(self):
     save_cloud_mirror_settings(self)
     cfg = getattr(self, "koi_paths", {}) or {}
-    return normalize_cloud_config(cfg.get("cloud_mirror", {}) if isinstance(cfg.get("cloud_mirror", {}), dict) else {})
+    return normalize_cloud_config(
+        cfg.get("cloud_mirror", {})
+        if isinstance(cfg.get("cloud_mirror", {}), dict)
+        else {}
+    )
 
 
 def check_cloud_member_status(self):
@@ -610,14 +750,20 @@ def check_cloud_member_status(self):
 
 def refresh_cloud_mirror_settings(self):
     cfg = getattr(self, "koi_paths", {}) or {}
-    cloud = cfg.get("cloud_mirror", {}) if isinstance(cfg.get("cloud_mirror", {}), dict) else {}
+    cloud = (
+        cfg.get("cloud_mirror", {})
+        if isinstance(cfg.get("cloud_mirror", {}), dict)
+        else {}
+    )
     if hasattr(self, "cloud_mirror_enabled_check"):
         self.cloud_mirror_enabled_check.blockSignals(True)
         self.cloud_mirror_enabled_check.setChecked(bool(cloud.get("enabled", False)))
         self.cloud_mirror_enabled_check.blockSignals(False)
     if hasattr(self, "cloud_mirror_endpoint_line"):
         self.cloud_mirror_endpoint_line.blockSignals(True)
-        self.cloud_mirror_endpoint_line.setText(str(cloud.get("endpoint", "") or DEFAULT_CLOUD_ENDPOINT))
+        self.cloud_mirror_endpoint_line.setText(
+            str(cloud.get("endpoint", "") or DEFAULT_CLOUD_ENDPOINT)
+        )
         self.cloud_mirror_endpoint_line.blockSignals(False)
     if hasattr(self, "cloud_mirror_token_line"):
         self.cloud_mirror_token_line.blockSignals(True)
@@ -625,7 +771,9 @@ def refresh_cloud_mirror_settings(self):
         self.cloud_mirror_token_line.blockSignals(False)
     if hasattr(self, "cloud_mirror_advanced_check"):
         self.cloud_mirror_advanced_check.blockSignals(True)
-        self.cloud_mirror_advanced_check.setChecked(bool(cloud.get("advanced_visible", False)))
+        self.cloud_mirror_advanced_check.setChecked(
+            bool(cloud.get("advanced_visible", False))
+        )
         self.cloud_mirror_advanced_check.blockSignals(False)
         toggle_cloud_advanced_settings(self, save=False)
     if hasattr(self, "cloud_member_status_label"):
@@ -654,12 +802,22 @@ def refresh_theme_settings(self):
         return
     self._theme_settings_refreshing = True
     try:
-        current_ref = str(getattr(self, "theme_ref", DEFAULT_THEME_ID) or DEFAULT_THEME_ID)
+        current_ref = str(
+            getattr(self, "theme_ref", DEFAULT_THEME_ID) or DEFAULT_THEME_ID
+        )
         combo.clear()
         options = list_theme_options(getattr(self, "app_dir", Path.cwd()))
-        if current_ref != DEFAULT_THEME_ID and not any(_same_theme_ref(current_ref, option.ref) for option in options):
-            current_theme = load_theme(current_ref, getattr(self, "app_dir", Path.cwd()))
-            label = current_theme.name if not current_theme.errors else Path(current_ref).stem or "外部外观主题"
+        if current_ref != DEFAULT_THEME_ID and not any(
+            _same_theme_ref(current_ref, option.ref) for option in options
+        ):
+            current_theme = load_theme(
+                current_ref, getattr(self, "app_dir", Path.cwd())
+            )
+            label = (
+                current_theme.name
+                if not current_theme.errors
+                else Path(current_ref).stem or "外部外观主题"
+            )
             options.append(
                 ThemeOption(
                     ref=current_ref,
@@ -705,7 +863,12 @@ def open_theme_folder(self):
 
 
 def choose_theme_file(self):
-    path, _ = QFileDialog.getOpenFileName(self, "导入外观主题", str(ensure_user_theme_dir()), "外观主题 (*.json *.optheme);;主题 JSON (*.json);;主题包 (*.optheme);;所有文件 (*.*)")
+    path, _ = QFileDialog.getOpenFileName(
+        self,
+        "导入外观主题",
+        str(ensure_user_theme_dir()),
+        "外观主题 (*.json *.optheme);;主题 JSON (*.json);;主题包 (*.optheme);;所有文件 (*.*)",
+    )
     if not path:
         return
     loaded = self.apply_theme_reference(path)
@@ -791,7 +954,9 @@ def choose_game_root(self, game_key: str):
         self.log(f"[恋活路径] 已设置 {game_key.upper()} 根目录：{path}")
 
 
-def choose_mod_repository(self, key: str = "mod_repository", label: str = "Mod 仓库目录"):
+def choose_mod_repository(
+    self, key: str = "mod_repository", label: str = "Mod 仓库目录"
+):
     key = str(key or "mod_repository").strip() or "mod_repository"
     label = str(label or "Mod 仓库目录").strip() or "Mod 仓库目录"
     path = QFileDialog.getExistingDirectory(self, f"选择 {label}", "")
@@ -871,6 +1036,7 @@ def choose_zipmod_index_dir(self):
     refresh_koi_path_settings(self)
     try:
         from ui.mod_repository import auto_load_zipmod_index_on_startup
+
         auto_load_zipmod_index_on_startup(self, force=True)
     except Exception:
         pass
@@ -921,7 +1087,11 @@ def refresh_resource_browser_scan_worker_settings(self):
     combo.blockSignals(True)
     try:
         index = combo.findData(value)
-        combo.setCurrentIndex(index if index >= 0 else combo.findData(RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT))
+        combo.setCurrentIndex(
+            index
+            if index >= 0
+            else combo.findData(RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT)
+        )
     finally:
         combo.blockSignals(False)
 
@@ -947,7 +1117,11 @@ def refresh_mod_check_queue_parse_worker_settings(self):
     combo.blockSignals(True)
     try:
         index = combo.findData(value)
-        combo.setCurrentIndex(index if index >= 0 else combo.findData(MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT))
+        combo.setCurrentIndex(
+            index
+            if index >= 0
+            else combo.findData(MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT)
+        )
     finally:
         combo.blockSignals(False)
 
@@ -998,7 +1172,9 @@ def _tool_line_text(self, key: str) -> str:
 def choose_tool_exe(self, key: str, label: str, exe_name: str):
     current = _tool_line_text(self, key)
     start = str(Path(current).parent) if current else ""
-    path, _ = QFileDialog.getOpenFileName(self, f"选择 {label}", start, f"{exe_name} ({exe_name});;所有文件 (*.*)")
+    path, _ = QFileDialog.getOpenFileName(
+        self, f"选择 {label}", start, f"{exe_name} ({exe_name});;所有文件 (*.*)"
+    )
     if not path:
         return
     selected = Path(path)
@@ -1026,7 +1202,10 @@ def clear_tool_path(self, key: str, label: str):
     refresh_tool_path_settings(self)
     if hasattr(self, "log"):
         detected = _detected_tool_path(self, key)
-        self.log(f"[压缩工具] {label} 已切回自动检测" + (f"：{detected}" if detected else "。"))
+        self.log(
+            f"[压缩工具] {label} 已切回自动检测"
+            + (f"：{detected}" if detected else "。")
+        )
 
 
 def open_tool_path(self, key: str, label: str):
@@ -1039,7 +1218,10 @@ def open_tool_path(self, key: str, label: str):
 
 
 def refresh_tool_path_settings(self):
-    for key, line_name in (("winrar", "winrar_tool_line"), ("sevenzip", "sevenzip_tool_line")):
+    for key, line_name in (
+        ("winrar", "winrar_tool_line"),
+        ("sevenzip", "sevenzip_tool_line"),
+    ):
         line = getattr(self, line_name, None)
         if line is not None:
             line.setText(_tool_line_text(self, key))
@@ -1076,7 +1258,9 @@ def choose_unity_editor(self, game: str):
     key = f"unity_{game}"
     current = str(_tool_path_config(self).get(key, "") or "")
     start = str(Path(current).parent) if current else ""
-    path, _ = QFileDialog.getOpenFileName(self, f"选择 {game.upper()} Unity Editor", start, "Unity Editor (Unity.exe)")
+    path, _ = QFileDialog.getOpenFileName(
+        self, f"选择 {game.upper()} Unity Editor", start, "Unity Editor (Unity.exe)"
+    )
     if not path:
         return
     selected = Path(path)
@@ -1104,7 +1288,9 @@ def choose_mod_studio_directory(self, key: str, label: str, *, create: bool = Fa
 
 
 def clear_mod_studio_path(self, key: str, *, tool_path: bool = False):
-    container = _tool_path_config(self) if tool_path else (getattr(self, "koi_paths", {}) or {})
+    container = (
+        _tool_path_config(self) if tool_path else (getattr(self, "koi_paths", {}) or {})
+    )
     container.pop(key, None)
     if not tool_path:
         self.koi_paths = container
@@ -1113,7 +1299,9 @@ def clear_mod_studio_path(self, key: str, *, tool_path: bool = False):
 
 
 def open_mod_studio_path(self, key: str, *, tool_path: bool = False):
-    container = _tool_path_config(self) if tool_path else (getattr(self, "koi_paths", {}) or {})
+    container = (
+        _tool_path_config(self) if tool_path else (getattr(self, "koi_paths", {}) or {})
+    )
     path = Path(str(container.get(key, "") or ""))
     if path.is_file():
         path = path.parent
@@ -1134,7 +1322,11 @@ def _template_version(path: str) -> str:
 def refresh_mod_studio_settings(self):
     tools = _tool_path_config(self)
     cfg = getattr(self, "koi_paths", {}) or {}
-    for key, line_name in (("unity_kk", "unity_kk_tool_line"), ("unity_kks", "unity_kks_tool_line")):
+    for key, line_name in (
+        ("unity_kk", "unity_kk_tool_line"),
+        ("unity_kks", "unity_kks_tool_line"),
+        ("blender", "blender_tool_line"),
+    ):
         line = getattr(self, line_name, None)
         if line is not None:
             line.setText(str(tools.get(key, "") or ""))
@@ -1153,11 +1345,33 @@ def refresh_mod_studio_settings(self):
         detected = detect_unity_version(editor) if editor else ""
         template = str(cfg.get(f"{game}_mod_template", "") or "")
         template_version = _template_version(template) if template else ""
-        editor_status = "可用" if detected == expected else f"需要 {expected}，当前 {detected or '未配置'}"
-        template_status = "可用" if template_version == expected else f"需要 {expected}，当前 {template_version or '未配置'}"
-        lines.append(f"{game.upper()} Unity：{editor_status} | 模板：{template_status} | 许可证：构建时由 Unity 验证")
+        editor_status = (
+            "可用"
+            if detected == expected
+            else f"需要 {expected}，当前 {detected or '未配置'}"
+        )
+        template_status = (
+            "可用"
+            if template_version == expected
+            else f"需要 {expected}，当前 {template_version or '未配置'}"
+        )
+        lines.append(
+            f"{game.upper()} Unity：{editor_status} | 模板：{template_status} | 许可证：构建时由 Unity 验证"
+        )
     projects_root = str(cfg.get("mod_projects_root", "") or "")
-    lines.append(f"项目目录：{path_status(projects_root)} | {projects_root or '未设置'}")
+    lines.append(
+        f"项目目录：{path_status(projects_root)} | {projects_root or '未设置'}"
+    )
+    blender = str(tools.get("blender", "") or "")
+    try:
+        from core.koi_mod_studio import validate_blender_environment
+
+        blender_status = validate_blender_environment(blender)
+        lines.append(
+            f"Blender：{'可用 ' + blender_status.version if blender_status.ok else '未就绪'} | {blender or '未配置'}"
+        )
+    except Exception:
+        lines.append(f"Blender：未就绪 | {blender or '未配置'}")
     label = getattr(self, "mod_studio_environment_label", None)
     if label is not None:
         label.setText("\n".join(lines))
@@ -1176,7 +1390,9 @@ def refresh_koi_path_settings(self):
     if hasattr(self, "koi_zipmod_index_line"):
         self.koi_zipmod_index_line.setText(str(default_cache_path().parent))
     if hasattr(self, "resource_browser_cache_line"):
-        self.resource_browser_cache_line.setText(str(cfg.get("resource_browser_cache_dir", "") or ""))
+        self.resource_browser_cache_line.setText(
+            str(cfg.get("resource_browser_cache_dir", "") or "")
+        )
     refresh_resource_browser_scan_worker_settings(self)
     refresh_mod_check_queue_parse_worker_settings(self)
 
@@ -1200,7 +1416,10 @@ def refresh_koi_path_settings(self):
             full_key = f"{game_key}_{key}"
             path = cfg.get(full_key, "")
             lines.append(f"  - {label}：{path_status(path)} | {path or '未设置'}")
-    for repo_key, repo_label in (("mod_repository", "Mod 仓库"), ("mod_repository_2", "Mod 仓库 2")):
+    for repo_key, repo_label in (
+        ("mod_repository", "Mod 仓库"),
+        ("mod_repository_2", "Mod 仓库 2"),
+    ):
         repo = cfg.get(repo_key, "")
         if repo:
             ok, message = validate_mod_repository(repo, cfg, repository_key=repo_key)
@@ -1212,22 +1431,32 @@ def refresh_koi_path_settings(self):
     lines.append(f"Mod 索引目录：{path_status(index_dir)} | {index_dir}")
     resource_cache_dir = str(cfg.get("resource_browser_cache_dir", "") or "").strip()
     if resource_cache_dir:
-        lines.append(f"资源浏览器缓存目录：{path_status(resource_cache_dir)} | {resource_cache_dir}")
+        lines.append(
+            f"资源浏览器缓存目录：{path_status(resource_cache_dir)} | {resource_cache_dir}"
+        )
     else:
         lines.append("资源浏览器缓存目录：默认 | 所选文件夹下 .onion_resource_cache")
-    lines.append(f"资源浏览器扫描线程数：{resource_browser_scan_workers(self)} | 下次扫描生效")
-    lines.append(f"Mod 缺失检查线程数：{mod_check_queue_parse_workers(self)} | 下次检查生效")
+    lines.append(
+        f"资源浏览器扫描线程数：{resource_browser_scan_workers(self)} | 下次扫描生效"
+    )
+    lines.append(
+        f"Mod 缺失检查线程数：{mod_check_queue_parse_workers(self)} | 下次检查生效"
+    )
     scene_extract_dir = str(cfg.get("koi_scene_extract_dir", "") or "").strip()
-    lines.append(f"场景内嵌角色提取目录：{path_status(scene_extract_dir)} | {scene_extract_dir or '未设置'}")
+    lines.append(
+        f"场景内嵌角色提取目录：{path_status(scene_extract_dir)} | {scene_extract_dir or '未设置'}"
+    )
     if hasattr(self, "koi_paths_status_label"):
         self.koi_paths_status_label.setText("\n".join(lines))
     try:
         from ui.pages.koi_card_page import refresh_koi_import_targets
+
         refresh_koi_import_targets(self)
     except Exception:
         pass
     try:
         from ui.pages.koi_coordinate_page import refresh_coordinate_targets
+
         refresh_coordinate_targets(self)
     except Exception:
         pass

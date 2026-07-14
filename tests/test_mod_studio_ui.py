@@ -1,5 +1,6 @@
 import os
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,14 +10,26 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
-from app.main_window import AutoUnpackerApp, DEVELOPER_USER_MODE, DEFAULT_USER_MODE, should_hide_mod_maker_page
-from core.koi_mod_studio import BuildDiagnostic, create_mod_project
+from app.main_window import (
+    AutoUnpackerApp,
+    DEVELOPER_USER_MODE,
+    DEFAULT_USER_MODE,
+    should_hide_mod_maker_page,
+)
+from core.koi_mod_studio import (
+    BuildDiagnostic,
+    BundlePreviewResult,
+    ComponentDecision,
+    ModListEntry,
+    create_mod_project,
+)
 from core.koi_preview_engine.scene import PreviewScene, PreviewSceneMesh
 from ui.mod_studio import ModStudioWorkspace
 from ui.mod_studio.dark_style import MOD_STUDIO_DARK_STYLESHEET
 from ui.mod_studio.dialogs import NewModProjectDialog
 from ui.pages.koi_mod_maker_page import setup_koi_mod_maker_page
 from ui.preview_scene_view.native_surface import _NativePreviewSurface
+from ui.preview_scene_view.viewer import Enhanced3DViewer
 
 
 class _Owner:
@@ -42,7 +55,11 @@ class ModStudioUiTests(unittest.TestCase):
     def test_user_mode_does_not_block_programmatic_mod_maker_page_switch(self):
         window = AutoUnpackerApp.__new__(AutoUnpackerApp)
         window._hide_mod_maker_page = True
-        window.content_stack = type("Stack", (), {"setCurrentIndex": lambda self, index: setattr(self, "index", index)})()
+        window.content_stack = type(
+            "Stack",
+            (),
+            {"setCurrentIndex": lambda self, index: setattr(self, "index", index)},
+        )()
         window.page_title = None
         window.page_subtitle = None
         # Keep this focused on the former early-return gate; all optional UI
@@ -68,7 +85,9 @@ class ModStudioUiTests(unittest.TestCase):
             workspace = ModStudioWorkspace(_Owner())
             project = create_mod_project(Path(raw_tmp), name="Workflow", author="A")
             workspace.set_project(project)
-            self.assertIs(workspace.central_stack.currentWidget(), workspace.workflow_shell)
+            self.assertIs(
+                workspace.central_stack.currentWidget(), workspace.workflow_shell
+            )
             self.assertEqual(len(workspace.workflow_shell.step_buttons), 8)
             self.assertFalse(workspace.advanced_mode)
             self.assertTrue(workspace.project_dock.isHidden())
@@ -78,7 +97,7 @@ class ModStudioUiTests(unittest.TestCase):
             self.app.processEvents()
             self.assertTrue(workspace.advanced_mode)
             self.assertFalse(workspace.project_dock.isHidden())
-            self.assertIsNotNone(workspace.viewer)
+            self.assertIsNone(workspace.viewer)
             workspace.close()
 
     def test_safe_edit_project_uses_package_workflow_and_steps_remain_navigable(self):
@@ -90,10 +109,105 @@ class ModStudioUiTests(unittest.TestCase):
             project.workflow.current_step = "package"
             workspace.set_project(project)
             self.assertIn("package", workspace.workflow_shell.step_buttons)
-            self.assertEqual(workspace.workflow_shell.stack.currentWidget(), workspace.workflow_shell.model_page)
+            self.assertEqual(
+                workspace.workflow_shell.stack.currentWidget(),
+                workspace.workflow_shell.model_page,
+            )
             workspace.workflow_shell.go_to_step("scope")
             self.assertEqual(workspace.workflow_shell.current_step, "scope")
             workspace.close()
+
+    def test_rebuild_workflow_stages_dragged_fbx_and_component_decision(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(root / "project", name="Rebuild", author="A")
+            project.workflow.mode = "rebuild_imported"
+            project.list_entries = [
+                ModListEntry(
+                    "accessory_head",
+                    7,
+                    "Hat",
+                    "chara/hat.unity3d",
+                    "p_hat",
+                )
+            ]
+            bundle = project.root / "Imported" / "chara" / "hat.unity3d"
+            bundle.parent.mkdir(parents=True)
+            bundle.write_bytes(b"bundle")
+            workspace.set_project(project)
+            workspace.create_rebuild_target(0)
+            target = workspace.current_rebuild_target()
+            target.component_decisions = [
+                ComponentDecision("p_hat", "DynamicBone", "block", "")
+            ]
+            dropped = root / "编辑 模型.fbx"
+            dropped.write_bytes(b"fbx")
+
+            workspace.stage_dropped_fbx("p_hat/Mesh", str(dropped))
+            workspace.update_component_decision(
+                "p_hat", "DynamicBone", "drop", "由模板中等价组件替代"
+            )
+
+            self.assertEqual(
+                [item.key for item in workspace.workflow_shell.steps],
+                [
+                    "rebuild_target",
+                    "rebuild_dependencies",
+                    "rebuild_roundtrip",
+                    "rebuild_mapping",
+                    "rebuild_transfer",
+                    "material",
+                    "rebuild_compare",
+                    "build",
+                ],
+            )
+            self.assertEqual(target.operations[0].target_renderer_path, "p_hat/Mesh")
+            self.assertTrue(project.owned_path(project.assets[0].source_path).is_file())
+            self.assertEqual(target.component_decisions[0].action, "drop")
+            self.assertEqual(
+                target.component_decisions[0].reason, "由模板中等价组件替代"
+            )
+            mapping = workspace.workflow_shell.page_by_name["rebuild_mapping"]
+            mapping.refresh()
+            mapping.operations.setCurrentItem(mapping.operations.topLevelItem(0))
+            self.assertEqual(mapping.target_renderer.currentText(), "p_hat/Mesh")
+            workspace.close()
+
+    def test_advanced_bundle_tabs_expose_objects_and_cross_references(self):
+        workspace = ModStudioWorkspace(_Owner())
+        record_mesh = types.SimpleNamespace(
+            path_id=1,
+            type_name="Mesh",
+            name="Body",
+            hierarchy_path="p_body/Body",
+            details={"vertex_count": 3, "submesh_count": 1},
+            references=[],
+            referenced_by=[2],
+        )
+        record_renderer = types.SimpleNamespace(
+            path_id=2,
+            type_name="SkinnedMeshRenderer",
+            name="BodyRenderer",
+            hierarchy_path="p_body/Body",
+            details={},
+            references=[1],
+            referenced_by=[],
+        )
+        analysis = types.SimpleNamespace(
+            objects=[record_mesh, record_renderer],
+            source_path="abdata/body.unity3d",
+        )
+        workspace.current_bundle_analysis = analysis
+        workspace._refresh_bundle_resource_tabs(analysis)
+        self.assertEqual(workspace.bundle_mesh_tree.topLevelItemCount(), 1)
+        self.assertGreaterEqual(workspace.bundle_reference_tree.topLevelItemCount(), 1)
+        workspace.bundle_mesh_tree.setCurrentItem(
+            workspace.bundle_mesh_tree.topLevelItem(0)
+        )
+        self.assertIn("PathID 1", workspace.selected_asset_label.text())
+        self.assertIsNone(workspace.viewer)
+        workspace.close()
 
     def test_preview_cache_is_hidden_until_advanced_internal_files_are_enabled(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -105,23 +219,66 @@ class ModStudioUiTests(unittest.TestCase):
             workspace.set_project(project)
             workspace.set_advanced_mode(True)
 
-            labels = [workspace.project_tree.topLevelItem(index).text(0) for index in range(workspace.project_tree.topLevelItemCount())]
+            labels = [
+                workspace.project_tree.topLevelItem(index).text(0)
+                for index in range(workspace.project_tree.topLevelItemCount())
+            ]
             self.assertNotIn("派生文件 / PreviewCache", labels)
             workspace._set_internal_files_visible(True)
-            labels = [workspace.project_tree.topLevelItem(index).text(0) for index in range(workspace.project_tree.topLevelItemCount())]
+            labels = [
+                workspace.project_tree.topLevelItem(index).text(0)
+                for index in range(workspace.project_tree.topLevelItemCount())
+            ]
             self.assertIn("派生文件 / PreviewCache", labels)
             workspace.close()
 
     def test_validation_table_uses_high_contrast_text_and_status_cell(self):
         workspace = ModStudioWorkspace(_Owner())
         page = workspace.workflow_shell.validation_page
-        page.show_diagnostics([BuildDiagnostic("error", "manifest", "GUID 无效", step="project")])
+        page.show_diagnostics(
+            [BuildDiagnostic("error", "manifest", "GUID 无效", step="project")]
+        )
         self.assertEqual(page.table.item(0, 3).foreground().color().name(), "#edf2f7")
         self.assertEqual(page.table.item(0, 0).background().color().name(), "#5a2630")
         self.assertEqual(page.table.item(0, 0).text(), "阻断")
         self.assertGreaterEqual(page.table.verticalHeader().defaultSectionSize(), 36)
         self.assertIn("QTableWidget::item", workspace.styleSheet())
         workspace.close()
+
+    def test_safe_edit_compatibility_warnings_do_not_lock_build(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(
+                root / "project", name="Legacy", author="A", mod_type="clothing"
+            )
+            source = root / "legacy.zipmod"
+            source.write_bytes(b"source")
+            project.source_zipmod = str(source)
+            project.workflow.mode = "safe_edit"
+            project.manifest.guid = "[moonlight]legacy-[2026.06.10]"
+            project.list_entries = [
+                ModListEntry(
+                    "accessory_head", 7, "Mixed", "chara/legacy.unity3d", "p_legacy"
+                )
+            ]
+            bundle = project.root / "Imported" / "abdata" / "chara" / "legacy.unity3d"
+            bundle.parent.mkdir(parents=True)
+            bundle.write_bytes(b"bundle")
+            workspace.set_project(project)
+
+            diagnostics = workspace.readiness_diagnostics(include_conflicts=False)
+            workspace.workflow_shell.page_by_name["build"].refresh()
+
+            self.assertEqual(sum(item.severity == "error" for item in diagnostics), 0)
+            self.assertGreaterEqual(
+                sum(item.severity == "warning" for item in diagnostics), 2
+            )
+            self.assertTrue(
+                workspace.workflow_shell.page_by_name["build"].build_button.isEnabled()
+            )
+            self.assertIn("兼容校验", workspace.workflow_shell.mode_label.text())
+            workspace.close()
 
     def test_native_scene_reset_uses_z_up_front_view(self):
         surface = _NativePreviewSurface()
@@ -143,8 +300,78 @@ class ModStudioUiTests(unittest.TestCase):
         y_deep = surface._project(center[0], center[1] + 1, center[2], center, radius)
         self.assertLess(z_high[1], origin[1])
         self.assertAlmostEqual(y_deep[1], origin[1])
-        self.assertEqual((surface.rotation_x, surface.rotation_y, surface.rotation_z), (0.0, 0.0, 0.0))
+        self.assertEqual(
+            (surface.rotation_x, surface.rotation_y, surface.rotation_z),
+            (0.0, 0.0, 0.0),
+        )
         surface.close()
+
+    def test_review_presentation_isolates_mesh_and_can_restore_all(self):
+        viewer = Enhanced3DViewer(prefer_pyvista=False)
+        small = PreviewSceneMesh(
+            name="small",
+            positions=[0, 0, 0, 1, 0, 0, 0, 0, 1],
+            indices=[0, 1, 2],
+        )
+        large = PreviewSceneMesh(
+            name="large",
+            positions=[0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 2],
+            indices=[0, 1, 2, 1, 3, 2],
+        )
+        viewer.load_scene(PreviewScene(title="Review", meshes=[small, large]))
+        viewer.set_review_presentation(True)
+        viewer.isolate_mesh(large)
+
+        self.assertFalse(small.visible)
+        self.assertTrue(large.visible)
+        self.assertTrue(viewer.view._review_presentation)
+        self.assertFalse(viewer.view.show_grid)
+        self.assertFalse(viewer.view.show_wireframe)
+        self.assertEqual(viewer.view._background_color, "#090b2d")
+
+        viewer.show_all_meshes()
+        self.assertTrue(all(mesh.visible for mesh in (small, large)))
+        viewer.close()
+
+    def test_bundle_preview_defaults_to_largest_mesh_review(self):
+        class _Viewer:
+            def __init__(self, scene):
+                self.scene = scene
+                self.isolated = None
+
+            def load_obj_paths(self, _paths, *, title):
+                self.scene.title = title
+                return self.scene
+
+            def isolate_mesh(self, mesh):
+                self.isolated = mesh
+
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(Path(raw_tmp), name="Review", author="A")
+            workspace.set_project(project)
+            small = PreviewSceneMesh(
+                name="small", positions=[0, 0, 0] * 3, indices=[0, 1, 2]
+            )
+            large = PreviewSceneMesh(
+                name="large", positions=[0, 0, 0] * 9, indices=[0, 1, 2] * 3
+            )
+            fake_viewer = _Viewer(PreviewScene(meshes=[small, large]))
+            result = BundlePreviewResult(
+                source_path=str(project.root / "Imported" / "sample.unity3d"),
+                output_dir=str(project.root / "Build" / "PreviewCache"),
+                exported_count=2,
+                obj_paths=["small.obj", "large.obj"],
+                root_name="p_review",
+            )
+
+            with patch.object(workspace, "_show_viewer", return_value=fake_viewer):
+                workspace._bundle_preview_finished(result)
+
+            self.assertIs(fake_viewer.isolated, large)
+            self.assertEqual(workspace.current_review_mesh_key, "large")
+            self.assertEqual(workspace.current_preview_root_name, "p_review")
+            workspace.close()
 
     def test_workspace_is_a_separate_top_level_editor_window(self):
         workspace = ModStudioWorkspace(_Owner())

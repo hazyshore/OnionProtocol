@@ -178,8 +178,12 @@ def apply_mod_studio_dark_style(widget) -> None:
     palette.setColor(QPalette.ColorRole.ButtonText, QColor("#e5e9f0"))
     palette.setColor(QPalette.ColorRole.Highlight, QColor("#3b82f6"))
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor("#687282"))
-    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor("#687282"))
+    palette.setColor(
+        QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor("#687282")
+    )
+    palette.setColor(
+        QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor("#687282")
+    )
     widget.setPalette(palette)
     widget.setStyleSheet(MOD_STUDIO_DARK_STYLESHEET)
 

@@ -4,9 +4,22 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.koi_mod_studio import ModAsset, create_mod_project
+from core.koi_mod_studio import (
+    MeshOperation,
+    ModAsset,
+    RebuildTarget,
+    create_mod_project,
+)
 from core.koi_mod_studio.project import save_mod_project
-from core.koi_mod_studio.unity_bridge import detect_unity_version, prepare_unity_project, run_unity_analysis, run_unity_build, validate_unity_environment
+from core.koi_mod_studio.unity_bridge import (
+    UNITY_COMMANDS,
+    detect_unity_version,
+    prepare_unity_project,
+    run_unity_analysis,
+    run_unity_build,
+    run_unity_rebuild_command,
+    validate_unity_environment,
+)
 
 
 class _FakeStdout:
@@ -26,7 +39,11 @@ class _FakeProcess:
         self.killed = False
 
     def poll(self):
-        return None if self.running and not (self.terminated or self.killed) else (self.returncode or 0)
+        return (
+            None
+            if self.running and not (self.terminated or self.killed)
+            else (self.returncode or 0)
+        )
 
     def terminate(self):
         self.terminated = True
@@ -49,7 +66,9 @@ class ModStudioUnityBridgeTests(unittest.TestCase):
         template = root / "template"
         (template / "Assets").mkdir(parents=True)
         (template / "ProjectSettings").mkdir()
-        (template / "ProjectSettings" / "ProjectVersion.txt").write_text("m_EditorVersion: 5.6.2f1\n", encoding="utf-8")
+        (template / "ProjectSettings" / "ProjectVersion.txt").write_text(
+            "m_EditorVersion: 5.6.2f1\n", encoding="utf-8"
+        )
         bridge = root / "OnionModBuilder.cs"
         bridge.write_text("// bridge", encoding="utf-8")
         return editor, template, bridge
@@ -63,7 +82,9 @@ class ModStudioUnityBridgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)
             editor, template, _ = self._fake_environment(root)
-            (template / "ProjectSettings" / "ProjectVersion.txt").write_text("m_EditorVersion: 2022.3.22f1\n", encoding="utf-8")
+            (template / "ProjectSettings" / "ProjectVersion.txt").write_text(
+                "m_EditorVersion: 2022.3.22f1\n", encoding="utf-8"
+            )
             project = create_mod_project(root / "project", name="x", author="a")
             project.unity_editor = str(editor)
             project.unity_template = str(template)
@@ -82,19 +103,43 @@ class ModStudioUnityBridgeTests(unittest.TestCase):
             model.write_bytes(b"fbx")
             texture = project.root / "Textures" / "颜色.png"
             texture.write_bytes(b"png")
-            project.assets.append(ModAsset("model", "Source/帽子.fbx", name="帽子", bundle_name="chara/onion/hat.unity3d", material_slots={"Hat": "Textures/颜色.png"}))
+            project.assets.append(
+                ModAsset(
+                    "model",
+                    "Source/帽子.fbx",
+                    name="帽子",
+                    bundle_name="chara/onion/hat.unity3d",
+                    material_slots={"Hat": "Textures/颜色.png"},
+                )
+            )
             project.unity_editor = str(editor)
             project.unity_template = str(template)
             save_mod_project(project)
             prepared = prepare_unity_project(project, bridge)
-            self.assertEqual(prepared["request"]["schemaVersion"], 2)
+            self.assertEqual(prepared["request"]["schemaVersion"], 3)
             self.assertEqual(prepared["request"]["command"], "build")
             self.assertTrue(prepared["request_path"].is_file())
             self.assertIn("帽子", prepared["request_path"].read_text(encoding="utf-8"))
-            self.assertEqual(prepared["request"]["assets"][0]["materialSlots"][0]["materialName"], "Hat")
-            self.assertIn("颜色.png", prepared["request"]["assets"][0]["materialSlots"][0]["textureAssetPath"])
+            self.assertEqual(
+                prepared["request"]["assets"][0]["materialSlots"][0]["materialName"],
+                "Hat",
+            )
+            self.assertIn(
+                "颜色.png",
+                prepared["request"]["assets"][0]["materialSlots"][0][
+                    "textureAssetPath"
+                ],
+            )
             self.assertFalse((project.root / "UnityProject" / "Library").exists())
-            self.assertTrue((project.root / "UnityProject" / "Assets" / "Editor" / "OnionModBuilder.cs").is_file())
+            self.assertTrue(
+                (
+                    project.root
+                    / "UnityProject"
+                    / "Assets"
+                    / "Editor"
+                    / "OnionModBuilder.cs"
+                ).is_file()
+            )
 
     def test_run_bridge_uses_argument_array_and_collects_structured_progress(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -109,16 +154,37 @@ class ModStudioUnityBridgeTests(unittest.TestCase):
             preview = project.root / "Build" / "Preview" / "hat.obj"
             preview.parent.mkdir(parents=True)
             preview.write_text("v 0 0 0\n", encoding="utf-8")
-            result_json = '{"ok":true,"errors":[],"warnings":[],"bundles":["chara/onion/hat.unity3d"],"previews":["' + str(preview).replace("\\", "\\\\") + '"]}'
-            prepared = {"request_path": request, "result_path": result, "build_output": output, "request": {}}
+            result_json = (
+                '{"ok":true,"errors":[],"warnings":[],"bundles":["chara/onion/hat.unity3d"],"previews":["'
+                + str(preview).replace("\\", "\\\\")
+                + '"]}'
+            )
+            prepared = {
+                "request_path": request,
+                "result_path": result,
+                "build_output": output,
+                "request": {},
+            }
             fake = _FakeProcess(['ONION_EVENT {"message":"正在构建 帽子"}\n'])
             progress = []
+
             def start_process(*_args, **_kwargs):
                 result.write_text(result_json, encoding="utf-8")
                 return fake
 
-            with patch("core.koi_mod_studio.unity_bridge.prepare_unity_project", return_value=prepared), patch("core.koi_mod_studio.unity_bridge.subprocess.Popen", side_effect=start_process) as popen:
-                bridge_result = run_unity_build(project, root / "bridge.cs", status_callback=progress.append)
+            with (
+                patch(
+                    "core.koi_mod_studio.unity_bridge.prepare_unity_project",
+                    return_value=prepared,
+                ),
+                patch(
+                    "core.koi_mod_studio.unity_bridge.subprocess.Popen",
+                    side_effect=start_process,
+                ) as popen,
+            ):
+                bridge_result = run_unity_build(
+                    project, root / "bridge.cs", status_callback=progress.append
+                )
             self.assertTrue(bridge_result.ok)
             self.assertEqual(progress, ["正在构建 帽子"])
             command = popen.call_args.args[0]
@@ -131,12 +197,28 @@ class ModStudioUnityBridgeTests(unittest.TestCase):
             project = create_mod_project(root / "project", name="x", author="a")
             build = project.root / "Build"
             build.mkdir(exist_ok=True)
-            prepared = {"request_path": build / "request.json", "result_path": build / "result.json", "build_output": build / "Unity", "request": {}}
+            prepared = {
+                "request_path": build / "request.json",
+                "result_path": build / "result.json",
+                "build_output": build / "Unity",
+                "request": {},
+            }
             fake = _FakeProcess(running=True)
             cancel = threading.Event()
             cancel.set()
-            with patch("core.koi_mod_studio.unity_bridge.prepare_unity_project", return_value=prepared), patch("core.koi_mod_studio.unity_bridge.subprocess.Popen", return_value=fake):
-                result = run_unity_build(project, root / "bridge.cs", cancel_event=cancel, timeout=1)
+            with (
+                patch(
+                    "core.koi_mod_studio.unity_bridge.prepare_unity_project",
+                    return_value=prepared,
+                ),
+                patch(
+                    "core.koi_mod_studio.unity_bridge.subprocess.Popen",
+                    return_value=fake,
+                ),
+            ):
+                result = run_unity_build(
+                    project, root / "bridge.cs", cancel_event=cancel, timeout=1
+                )
             self.assertTrue(result.cancelled)
             self.assertTrue(fake.terminated)
 
@@ -146,9 +228,23 @@ class ModStudioUnityBridgeTests(unittest.TestCase):
             project = create_mod_project(root / "project", name="x", author="a")
             build = project.root / "Build"
             build.mkdir(exist_ok=True)
-            prepared = {"request_path": build / "request.json", "result_path": build / "result.json", "build_output": build / "Unity", "request": {}}
+            prepared = {
+                "request_path": build / "request.json",
+                "result_path": build / "result.json",
+                "build_output": build / "Unity",
+                "request": {},
+            }
             fake = _FakeProcess(running=True)
-            with patch("core.koi_mod_studio.unity_bridge.prepare_unity_project", return_value=prepared), patch("core.koi_mod_studio.unity_bridge.subprocess.Popen", return_value=fake):
+            with (
+                patch(
+                    "core.koi_mod_studio.unity_bridge.prepare_unity_project",
+                    return_value=prepared,
+                ),
+                patch(
+                    "core.koi_mod_studio.unity_bridge.subprocess.Popen",
+                    return_value=fake,
+                ),
+            ):
                 result = run_unity_build(project, root / "bridge.cs", timeout=0.01)
             self.assertFalse(result.ok)
             self.assertTrue(fake.killed)
@@ -164,19 +260,114 @@ class ModStudioUnityBridgeTests(unittest.TestCase):
             project.assets.append(asset)
             build = project.root / "Build"
             result_path = build / "unity_result.json"
-            prepared = {"request_path": build / "request.json", "result_path": result_path, "build_output": build / "Unity", "request": {"command": "analyze"}}
+            prepared = {
+                "request_path": build / "request.json",
+                "result_path": result_path,
+                "build_output": build / "Unity",
+                "request": {"command": "analyze"},
+            }
             fake = _FakeProcess()
 
             def start_process(*_args, **_kwargs):
-                result_path.write_text('{"ok":true,"analysis":{"models":[{"assetName":"Hat","renderers":[],"meshes":[],"bones":[]}]}}', encoding="utf-8")
+                result_path.write_text(
+                    '{"ok":true,"analysis":{"models":[{"assetName":"Hat","renderers":[],"meshes":[],"bones":[]}]}}',
+                    encoding="utf-8",
+                )
                 return fake
 
-            with patch("core.koi_mod_studio.unity_bridge.prepare_unity_project", return_value=prepared), patch("core.koi_mod_studio.unity_bridge.subprocess.Popen", side_effect=start_process):
+            with (
+                patch(
+                    "core.koi_mod_studio.unity_bridge.prepare_unity_project",
+                    return_value=prepared,
+                ),
+                patch(
+                    "core.koi_mod_studio.unity_bridge.subprocess.Popen",
+                    side_effect=start_process,
+                ),
+            ):
                 result = run_unity_analysis(project, root / "bridge.cs")
             self.assertTrue(result.ok)
             self.assertEqual(result.command, "analyze")
             self.assertEqual(result.analysis["models"][0]["assetName"], "Hat")
-            self.assertEqual(project.analysis_cache[asset.resource_id].source_sha256, __import__("hashlib").sha256(b"fbx").hexdigest())
+            self.assertEqual(
+                project.analysis_cache[asset.resource_id].source_sha256,
+                __import__("hashlib").sha256(b"fbx").hexdigest(),
+            )
+
+    def test_v3_rebuild_request_contains_target_operations_and_owned_bridges(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            editor, template, bridge = self._fake_environment(root)
+            bridge.with_name("OnionRebuildBridge.cs").write_text(
+                "// rebuild", encoding="utf-8"
+            )
+            project = create_mod_project(root / "项目", name="Dress", author="A")
+            model = project.root / "Source" / "dress.fbx"
+            model.write_bytes(b"fbx")
+            asset = ModAsset("model", "Source/dress.fbx", name="Dress")
+            project.assets = [asset]
+            bundle = project.root / "Imported" / "abdata" / "chara" / "dress.unity3d"
+            bundle.parent.mkdir(parents=True)
+            bundle.write_bytes(b"bundle")
+            target = RebuildTarget(
+                bundle_path="abdata/chara/dress.unity3d",
+                main_data="p_dress",
+                operations=[
+                    MeshOperation(
+                        target_renderer_path="p_dress/Body",
+                        source_asset_id=asset.resource_id,
+                    )
+                ],
+            )
+            project.rebuild_targets = [target]
+            project.unity_editor = str(editor)
+            project.unity_template = str(template)
+
+            prepared = prepare_unity_project(
+                project,
+                bridge,
+                command="analyze_replacement",
+                target_id=target.target_id,
+            )
+
+            request = prepared["request"]
+            self.assertEqual(request["schemaVersion"], 3)
+            self.assertEqual(request["command"], "analyze_replacement")
+            self.assertEqual(
+                request["rebuildTargets"][0]["operations"][0]["sourceAssetId"],
+                asset.resource_id,
+            )
+            self.assertTrue(
+                (
+                    project.root
+                    / "UnityProject"
+                    / "Assets"
+                    / "Editor"
+                    / "OnionRebuildBridge.cs"
+                ).is_file()
+            )
+            self.assertEqual(
+                Path(request["previewPath"]), project.root / "Build" / "Rebuild"
+            )
+
+    def test_all_v3_commands_are_public_and_wrapper_rejects_build(self):
+        self.assertEqual(
+            UNITY_COMMANDS,
+            {
+                "analyze",
+                "build",
+                "inspect_bundle",
+                "extract_target",
+                "export_gltf",
+                "analyze_replacement",
+                "rebuild_bundle",
+                "verify_rebuild",
+            },
+        )
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            project = create_mod_project(Path(raw_tmp), name="x", author="a")
+            with self.assertRaisesRegex(ValueError, "不是重建命令"):
+                run_unity_rebuild_command(project, "bridge.cs", "build", "target")
 
 
 if __name__ == "__main__":

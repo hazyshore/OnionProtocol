@@ -31,6 +31,8 @@ class _PyVistaPreviewSurface(QWidget):
         self._interaction_mode = ""
         self._last_mouse_pos = QPoint()
         self._display_mode = "solid_wire"
+        self._review_presentation = False
+        self._background_color = "#10131c"
         self._scene_tool = "view"
         self._grid_visible = True
         self._axes_visible = True
@@ -62,7 +64,7 @@ class _PyVistaPreviewSurface(QWidget):
                 self._plotter = _QtInteractor(parent=self)
             # Keep the VTK viewport visually consistent with the app theme.
             try:
-                self._plotter.set_background("#10131c")
+                self._plotter.set_background(self._background_color)
             except Exception:
                 pass
             layout.addWidget(self._plotter, 1)
@@ -97,7 +99,7 @@ class _PyVistaPreviewSurface(QWidget):
             return
         try:
             self._plotter.clear()
-            self._plotter.set_background("#10131c")
+            self._plotter.set_background(self._background_color)
             self._plotter.add_text(message, position="upper_left", font_size=10, color="#cdd6f4")
             # A small axes/grid cue makes it obvious the viewport is alive.
             if self._grid_visible:
@@ -108,6 +110,11 @@ class _PyVistaPreviewSurface(QWidget):
             if self._axes_visible:
                 try:
                     self._plotter.add_axes(line_width=1)
+                except Exception:
+                    pass
+            else:
+                try:
+                    self._plotter.hide_axes()
                 except Exception:
                     pass
             self._plotter.render()
@@ -138,6 +145,19 @@ class _PyVistaPreviewSurface(QWidget):
             return None, False
         try:
             poly = _pv.PolyData(points, _np.asarray(faces_flat, dtype="int64"))
+            try:
+                poly.compute_normals(
+                    point_normals=True,
+                    cell_normals=False,
+                    split_vertices=False,
+                    consistent_normals=True,
+                    auto_orient_normals=False,
+                    inplace=True,
+                )
+            except Exception:
+                # PyVista releases differ slightly here. smooth_shading still
+                # provides a usable fallback when explicit normals fail.
+                pass
             has_texture_coordinates = False
             texcoords = list(mesh.texture_coordinates or [])
             if len(texcoords) >= len(points) * 2:
@@ -196,7 +216,8 @@ class _PyVistaPreviewSurface(QWidget):
         try:
             self._plotter.clear()
             self._mesh_actors.clear()
-            self._plotter.set_background("#10131c")
+            self._plotter.set_background(self._background_color)
+            self._configure_review_lighting()
             added = 0
             body_as_reference = self._scene_has_worn_parts()
             for idx, mesh in enumerate(self.scene.meshes):
@@ -206,15 +227,16 @@ class _PyVistaPreviewSurface(QWidget):
                 self._draw_empty_scene("没有可显示的 Mesh。请检查 OBJ / GLB 是否成功生成。")
                 return
             self._draw_selection_overlay()
-            try:
-                self._plotter.add_text(
-                    f"{self.scene.title} | Mesh {self.scene.mesh_count} | 顶点 {self.scene.vertex_count} | 三角面 {self.scene.triangle_count}",
-                    position="upper_left",
-                    font_size=9,
-                    color="#cdd6f4",
-                )
-            except Exception:
-                pass
+            if not self._review_presentation:
+                try:
+                    self._plotter.add_text(
+                        f"{self.scene.title} | Mesh {self.scene.mesh_count} | 顶点 {self.scene.vertex_count} | 三角面 {self.scene.triangle_count}",
+                        position="upper_left",
+                        font_size=9,
+                        color="#cdd6f4",
+                    )
+                except Exception:
+                    pass
             if self._grid_visible:
                 try:
                     self._plotter.show_grid(color="#45475a")
@@ -223,6 +245,11 @@ class _PyVistaPreviewSurface(QWidget):
             if self._axes_visible:
                 try:
                     self._plotter.add_axes(line_width=1)
+                except Exception:
+                    pass
+            else:
+                try:
+                    self._plotter.hide_axes()
                 except Exception:
                     pass
             try:
@@ -323,6 +350,23 @@ class _PyVistaPreviewSurface(QWidget):
             self.scene.warnings.append(f"PyVista 添加 Mesh 失败：{mesh.name} | {exc}")
             return False
 
+    def _configure_review_lighting(self) -> None:
+        if not self._review_presentation or not self.available or _pv is None:
+            return
+        try:
+            self._plotter.remove_all_lights()
+            self._plotter.add_light(_pv.Light(light_type="headlight", intensity=0.82))
+            self._plotter.add_light(
+                _pv.Light(
+                    light_type="camera light",
+                    position=(-1.0, 0.5, 0.7),
+                    focal_point=(0.0, 0.0, 0.0),
+                    intensity=0.28,
+                )
+            )
+        except Exception as exc:
+            self.scene.warnings.append(f"审阅灯光初始化失败：{exc}")
+
     def _update_actor_geometry(self, actor, poly) -> None:
         try:
             mapper = actor.mapper
@@ -398,7 +442,7 @@ class _PyVistaPreviewSurface(QWidget):
         return (float(mins[0]), float(mins[1]), float(mins[2])), (float(maxs[0]), float(maxs[1]), float(maxs[2]))
 
     def _draw_selection_overlay(self) -> None:
-        if not self.available or _pv is None:
+        if self._review_presentation or not self.available or _pv is None:
             return
         mesh = self._selected_mesh()
         if mesh is None:
@@ -509,6 +553,14 @@ class _PyVistaPreviewSurface(QWidget):
         return base
 
     def _mesh_render_settings(self, mesh: PreviewSceneMesh, *, role: str, textured: bool) -> dict[str, float]:
+        if self._review_presentation and not textured:
+            return {
+                "roughness": 0.78,
+                "ambient": 0.16,
+                "diffuse": 0.74,
+                "specular": 0.12,
+                "specular_power": 26.0,
+            }
         shader_info = self._mesh_shader_info(mesh)
         defaults = {
             "roughness": 0.92 if textured else 0.78,
@@ -547,6 +599,8 @@ class _PyVistaPreviewSurface(QWidget):
         return float(max(minimum, min(maximum, value)))
 
     def _mesh_display_rgb(self, mesh: PreviewSceneMesh, role: str) -> tuple[float, float, float]:
+        if self._review_presentation:
+            return (0.74, 0.77, 0.82)
         color = self._profile_color(mesh) or mesh.color or (0.54, 0.70, 0.98, 1.0)
         rgb = tuple(float(max(0.0, min(1.0, color[i]))) for i in range(3))
         if role == "body":
@@ -661,6 +715,23 @@ class _PyVistaPreviewSurface(QWidget):
         self._display_mode = mode
         self._reload_scene_preserving_camera()
 
+    def set_review_presentation(self, enabled: bool = True) -> None:
+        enabled = bool(enabled)
+        if self._review_presentation == enabled:
+            return
+        self._review_presentation = enabled
+        self._background_color = "#090b2d" if enabled else "#10131c"
+        self._display_mode = "solid" if enabled else "solid_wire"
+        self._grid_visible = not enabled
+        self._axes_visible = not enabled
+        if self.available:
+            if enabled:
+                try:
+                    self._plotter.hide_axes()
+                except Exception:
+                    pass
+            self.load_scene(self.scene, reset_camera=True)
+
     def set_grid_visible(self, visible: bool) -> None:
         visible = bool(visible)
         if self._grid_visible == visible:
@@ -713,6 +784,9 @@ class _PyVistaPreviewSurface(QWidget):
             camera.position = (cx, cy - distance, cz)
             camera.focal_point = (cx, cy, cz)
             camera.view_up = (0.0, 0.0, 1.0)
+            camera.parallel_projection = bool(self._review_presentation)
+            if self._review_presentation:
+                camera.parallel_scale = self._review_parallel_scale(span_x, span_z)
             self._plotter.camera = camera
             self._plotter.reset_camera_clipping_range()
         except Exception:
@@ -737,17 +811,30 @@ class _PyVistaPreviewSurface(QWidget):
         cx = (lo[0] + hi[0]) / 2.0
         cy = (lo[1] + hi[1]) / 2.0
         cz = (lo[2] + hi[2]) / 2.0
-        distance = max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-4) * 2.6
+        span_x = max(hi[0] - lo[0], 1e-6)
+        span_y = max(hi[1] - lo[1], 1e-6)
+        span_z = max(hi[2] - lo[2], 1e-6)
+        distance = max(span_x, span_y, span_z, 1e-4) * 2.6
         try:
             camera = self._plotter.camera
             camera.position = (cx, cy - distance, cz)
             camera.focal_point = (cx, cy, cz)
             camera.view_up = (0.0, 0.0, 1.0)
+            camera.parallel_projection = bool(self._review_presentation)
+            if self._review_presentation:
+                camera.parallel_scale = self._review_parallel_scale(span_x, span_z)
             self._plotter.camera = camera
             self._plotter.reset_camera_clipping_range()
             self._plotter.render()
         except Exception as exc:
             self._last_error = str(exc)
+
+    def _review_parallel_scale(self, span_x: float, span_z: float) -> float:
+        width = max(float(self.width()), 1.0)
+        height = max(float(self.height()), 1.0)
+        aspect = width / height
+        half_height = max(float(span_z) * 0.5, float(span_x) * 0.5 / max(aspect, 1e-6))
+        return max(half_height * 1.16, 1e-5)
 
     def _begin_scene_interaction(self, event) -> bool:
         self._last_mouse_pos = event.position().toPoint()

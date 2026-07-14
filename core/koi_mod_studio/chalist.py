@@ -31,15 +31,33 @@ CATEGORY_PROFILES: dict[str, CategoryProfile] = {
     "hair_side": CategoryProfile("hair_side", 103, "侧发"),
     "hair_extension": CategoryProfile("hair_extension", 104, "扩展发型"),
     "accessory_none": CategoryProfile("accessory_none", 120, "饰品-未分类"),
-    "accessory_hair": CategoryProfile("accessory_hair", 121, "饰品-头发", parent="a_n_headtop"),
-    "accessory_head": CategoryProfile("accessory_head", 122, "饰品-头", parent="a_n_headtop"),
-    "accessory_face": CategoryProfile("accessory_face", 123, "饰品-脸", parent="a_n_face"),
-    "accessory_neck": CategoryProfile("accessory_neck", 124, "饰品-颈", parent="a_n_neck"),
-    "accessory_body": CategoryProfile("accessory_body", 125, "饰品-胸背", parent="a_n_back"),
-    "accessory_waist": CategoryProfile("accessory_waist", 126, "饰品-腰", parent="a_n_waist"),
-    "accessory_leg": CategoryProfile("accessory_leg", 127, "饰品-腿", parent="a_n_leg_l"),
-    "accessory_arm": CategoryProfile("accessory_arm", 128, "饰品-手臂", parent="a_n_arm_l"),
-    "accessory_hand": CategoryProfile("accessory_hand", 129, "饰品-手", parent="a_n_hand_l"),
+    "accessory_hair": CategoryProfile(
+        "accessory_hair", 121, "饰品-头发", parent="a_n_headtop"
+    ),
+    "accessory_head": CategoryProfile(
+        "accessory_head", 122, "饰品-头", parent="a_n_headtop"
+    ),
+    "accessory_face": CategoryProfile(
+        "accessory_face", 123, "饰品-脸", parent="a_n_face"
+    ),
+    "accessory_neck": CategoryProfile(
+        "accessory_neck", 124, "饰品-颈", parent="a_n_neck"
+    ),
+    "accessory_body": CategoryProfile(
+        "accessory_body", 125, "饰品-胸背", parent="a_n_back"
+    ),
+    "accessory_waist": CategoryProfile(
+        "accessory_waist", 126, "饰品-腰", parent="a_n_waist"
+    ),
+    "accessory_leg": CategoryProfile(
+        "accessory_leg", 127, "饰品-腿", parent="a_n_leg_l"
+    ),
+    "accessory_arm": CategoryProfile(
+        "accessory_arm", 128, "饰品-手臂", parent="a_n_arm_l"
+    ),
+    "accessory_hand": CategoryProfile(
+        "accessory_hand", 129, "饰品-手", parent="a_n_hand_l"
+    ),
 }
 
 
@@ -65,13 +83,19 @@ def validate_list_entry(entry: ModListEntry) -> list[str]:
     return errors
 
 
-def build_chalist_csv(entry: ModListEntry) -> bytes:
+def build_chalist_csv(entry: ModListEntry, *, compatibility: bool = False) -> bytes:
     errors = validate_list_entry(entry)
+    if compatibility:
+        errors = [message for message in errors if message.startswith("未知类别：")]
     if errors:
         raise ValueError("；".join(errors))
     profile = CATEGORY_PROFILES[entry.category]
     is_accessory = entry.category.startswith("accessory_")
-    extra_keys = sorted(key for key in entry.extra if key not in set(BASE_COLUMNS + TAIL_COLUMNS + ["Parent"]))
+    extra_keys = sorted(
+        key
+        for key in entry.extra
+        if key not in set(BASE_COLUMNS + TAIL_COLUMNS + ["Parent"])
+    )
     columns = [*BASE_COLUMNS]
     if is_accessory:
         columns.append("Parent")
@@ -92,7 +116,9 @@ def build_chalist_csv(entry: ModListEntry) -> bytes:
     }
     output = io.StringIO(newline="")
     output.write(f"{profile.category_no}\r\n0\r\n0\r\n")
-    writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\r\n", extrasaction="ignore")
+    writer = csv.DictWriter(
+        output, fieldnames=columns, lineterminator="\r\n", extrasaction="ignore"
+    )
     writer.writeheader()
     writer.writerow(row)
     return output.getvalue().encode("utf-8-sig")
@@ -109,7 +135,14 @@ def parse_chalist_csv(raw: bytes) -> ModListEntry:
         category_no = int(next(csv.reader([lines[0]]), [""])[0].strip())
     except ValueError as exc:
         raise ValueError("ChaListData 首行不是 CategoryNo。") from exc
-    profile = next((item for item in CATEGORY_PROFILES.values() if item.category_no == category_no), None)
+    profile = next(
+        (
+            item
+            for item in CATEGORY_PROFILES.values()
+            if item.category_no == category_no
+        ),
+        None,
+    )
     if profile is None:
         raise ValueError(f"当前 Mod 制作范围不支持 CategoryNo {category_no}。")
     reader = csv.DictReader(io.StringIO("\n".join(lines[3:])))
@@ -117,7 +150,9 @@ def parse_chalist_csv(raw: bytes) -> ModListEntry:
     if not row:
         raise ValueError("ChaListData 没有数据行。")
     known = set(BASE_COLUMNS + TAIL_COLUMNS + ["Parent"])
-    extra = {key: str(value or "") for key, value in row.items() if key and key not in known}
+    extra = {
+        key: str(value or "") for key, value in row.items() if key and key not in known
+    }
     if str(row.get("Parent") or "").strip():
         extra["Parent"] = str(row.get("Parent") or "").strip()
     return ModListEntry(

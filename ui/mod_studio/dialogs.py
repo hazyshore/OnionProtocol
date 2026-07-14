@@ -59,7 +59,9 @@ class NewModProjectDialog(QDialog):
         hint = QLabel("项目始终在独立工作区构建，不会修改游戏或来源 zipmod。")
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
         buttons.accepted.connect(self._accept_checked)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -113,7 +115,9 @@ class ThumbnailEditorDialog(QDialog):
         self.info = QLabel()
         self.info.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.info)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -131,7 +135,14 @@ class ThumbnailEditorDialog(QDialog):
         image = self.processed_image()
         self.info.setText(f"输出尺寸：{image.width()} × {image.height()}")
         pixmap = QPixmap.fromImage(image)
-        self.preview.setPixmap(pixmap.scaled(420, 420, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.preview.setPixmap(
+            pixmap.scaled(
+                420,
+                420,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
 
 
 class ModListEditorDialog(QDialog):
@@ -156,7 +167,9 @@ class ModListEditorDialog(QDialog):
                 continue
             if mod_type == "hair" and not key.startswith("hair_"):
                 continue
-            if mod_type == "clothing" and (key.startswith("accessory_") or key.startswith("hair_")):
+            if mod_type == "clothing" and (
+                key.startswith("accessory_") or key.startswith("hair_")
+            ):
                 continue
             self.category_combo.addItem(f"{profile.category_no} · {profile.label}", key)
         self.id_edit = QLineEdit()
@@ -188,7 +201,10 @@ class ModListEditorDialog(QDialog):
         actions.addWidget(remove_button)
         actions.addStretch(1)
         layout.addLayout(actions)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel
+        )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -208,7 +224,9 @@ class ModListEditorDialog(QDialog):
             main_data=self.main_data_edit.text().strip(),
             thumb_ab=self.thumb_ab_edit.text().strip().replace("\\", "/"),
             thumb_tex=self.thumb_tex_edit.text().strip(),
-            extra={"Parent": self.parent_edit.text().strip()} if self.parent_edit.text().strip() else {},
+            extra={"Parent": self.parent_edit.text().strip()}
+            if self.parent_edit.text().strip()
+            else {},
         )
 
     def _add(self):
@@ -253,7 +271,12 @@ class ModListEditorDialog(QDialog):
             profile = CATEGORY_PROFILES.get(entry.category)
             values = (
                 profile.label if profile else entry.category,
-                str(entry.item_id), entry.name, entry.main_ab, entry.main_data, entry.thumb_ab, entry.thumb_tex,
+                str(entry.item_id),
+                entry.name,
+                entry.main_ab,
+                entry.main_data,
+                entry.thumb_ab,
+                entry.thumb_tex,
             )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)

@@ -3,18 +3,33 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.koi_mod_studio import ModAsset, ModListEntry, create_mod_project, load_mod_project, save_mod_project
+from core.koi_mod_studio import (
+    ModAsset,
+    ModListEntry,
+    create_mod_project,
+    load_mod_project,
+    save_mod_project,
+)
 from core.koi_mod_studio.project import ensure_within_workspace, normalize_relative_path
 
 
 class ModStudioProjectTests(unittest.TestCase):
-    def test_project_roundtrip_creates_fixed_workspace_and_preserves_unknown_fields(self):
+    def test_project_roundtrip_creates_fixed_workspace_and_preserves_unknown_fields(
+        self,
+    ):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp) / "示例 Mod"
             project = create_mod_project(root, name="测试饰品", author="作者")
             project.unknown_fields["future_field"] = {"enabled": True}
             (root / "Source" / "hat.fbx").write_bytes(b"fbx")
-            project.assets.append(ModAsset("model", "Source/hat.fbx", name="hat", bundle_name="chara/onion/hat.unity3d"))
+            project.assets.append(
+                ModAsset(
+                    "model",
+                    "Source/hat.fbx",
+                    name="hat",
+                    bundle_name="chara/onion/hat.unity3d",
+                )
+            )
             save_mod_project(project)
 
             loaded = load_mod_project(root)
@@ -22,7 +37,17 @@ class ModStudioProjectTests(unittest.TestCase):
             self.assertEqual(loaded.manifest.name, "测试饰品")
             self.assertEqual(loaded.unknown_fields["future_field"], {"enabled": True})
             self.assertTrue((root / ".onionmod" / "project.json").is_file())
-            for name in ("Source", "Textures", "Thumbnail", "UnityProject", "Imported", "Build", "dist", "reports", ".backups"):
+            for name in (
+                "Source",
+                "Textures",
+                "Thumbnail",
+                "UnityProject",
+                "Imported",
+                "Build",
+                "dist",
+                "reports",
+                ".backups",
+            ):
                 self.assertTrue((root / name).is_dir(), name)
 
     def test_future_schema_is_rejected(self):
@@ -67,8 +92,18 @@ class ModStudioProjectTests(unittest.TestCase):
             root = Path(raw_tmp)
             project = create_mod_project(root, name="Legacy", author="A")
             (root / "Source" / "hat.fbx").write_bytes(b"fbx")
-            project.assets = [ModAsset("model", "Source/hat.fbx", name="Hat", bundle_name="chara/hat.unity3d", prefab_name="p_hat")]
-            project.list_entries = [ModListEntry("accessory_head", 7, "Hat", "chara/hat.unity3d", "p_hat")]
+            project.assets = [
+                ModAsset(
+                    "model",
+                    "Source/hat.fbx",
+                    name="Hat",
+                    bundle_name="chara/hat.unity3d",
+                    prefab_name="p_hat",
+                )
+            ]
+            project.list_entries = [
+                ModListEntry("accessory_head", 7, "Hat", "chara/hat.unity3d", "p_hat")
+            ]
             save_mod_project(project)
             data = json.loads(project.metadata_path.read_text(encoding="utf-8"))
             data["schema_version"] = 1
@@ -83,11 +118,16 @@ class ModStudioProjectTests(unittest.TestCase):
 
             loaded = load_mod_project(root)
 
-            self.assertEqual(loaded.schema_version, 2)
+            self.assertEqual(loaded.schema_version, 3)
             self.assertEqual(loaded.workflow.mode, "new_build")
             self.assertTrue(loaded.assets[0].resource_id)
-            self.assertEqual(loaded.assets[0].material_bindings[0].texture_slots["_MainTex"], "Textures/hat.png")
-            self.assertEqual(loaded.list_entries[0].asset_id, loaded.assets[0].resource_id)
+            self.assertEqual(
+                loaded.assets[0].material_bindings[0].texture_slots["_MainTex"],
+                "Textures/hat.png",
+            )
+            self.assertEqual(
+                loaded.list_entries[0].asset_id, loaded.assets[0].resource_id
+            )
 
 
 if __name__ == "__main__":

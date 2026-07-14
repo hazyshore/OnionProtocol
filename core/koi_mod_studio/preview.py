@@ -36,13 +36,17 @@ class BundlePreviewResult:
         return asdict(self)
 
 
-def _safe_imported_bundle(project: ModProject, bundle_path: str | Path) -> tuple[Path, str]:
+def _safe_imported_bundle(
+    project: ModProject, bundle_path: str | Path
+) -> tuple[Path, str]:
     source = Path(bundle_path).resolve()
     imported = (project.root / "Imported").resolve()
     try:
         imported_relative = source.relative_to(imported)
     except ValueError as exc:
-        raise ValueError("只能预览当前项目 Imported 目录中的 Bundle 安全副本。") from exc
+        raise ValueError(
+            "只能预览当前项目 Imported 目录中的 Bundle 安全副本。"
+        ) from exc
     relative = (Path("Imported") / imported_relative).as_posix()
     checked = project.owned_path(relative)
     if not checked.is_file():
@@ -76,7 +80,11 @@ def export_imported_bundle_preview(
     if report_path.is_file():
         try:
             payload = json.loads(report_path.read_text(encoding="utf-8"))
-            cached_paths = [str(Path(item)) for item in payload.get("obj_paths", []) if Path(item).is_file()]
+            cached_paths = [
+                str(Path(item))
+                for item in payload.get("obj_paths", [])
+                if Path(item).is_file()
+            ]
             if cached_paths:
                 return BundlePreviewResult(
                     source_path=str(source),
@@ -96,7 +104,11 @@ def export_imported_bundle_preview(
     if output_dir.exists():
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    result = BundlePreviewResult(source_path=str(source), output_dir=str(output_dir), root_name=str(root_name or ""))
+    result = BundlePreviewResult(
+        source_path=str(source),
+        output_dir=str(output_dir),
+        root_name=str(root_name or ""),
+    )
     emit = status or (lambda _message: None)
 
     try:
@@ -117,18 +129,26 @@ def export_imported_bundle_preview(
     mesh_objects = [obj for obj in objects if _safe_type_name(obj) == "Mesh"]
     result.mesh_count = len(mesh_objects)
     if root_name:
-        mesh_ids, renderer_count, warning = _mesh_ids_for_game_object(objects, root_name)
+        mesh_ids, renderer_count, warning = _mesh_ids_for_game_object(
+            objects, root_name
+        )
         result.renderer_count = renderer_count
         if warning:
             result.warnings.append(warning)
         if mesh_ids:
-            mesh_objects = [obj for obj in mesh_objects if int(getattr(obj, "path_id", 0) or 0) in mesh_ids]
+            mesh_objects = [
+                obj
+                for obj in mesh_objects
+                if int(getattr(obj, "path_id", 0) or 0) in mesh_ids
+            ]
     result.mesh_count = len(mesh_objects)
     if not mesh_objects:
         result.warnings.append("Bundle 中没有可直接预览的 Mesh 对象。")
         return result
     if len(mesh_objects) > max_meshes:
-        result.warnings.append(f"Bundle 含 {len(mesh_objects)} 个 Mesh，本次只预览前 {max_meshes} 个。")
+        result.warnings.append(
+            f"Bundle 含 {len(mesh_objects)} 个 Mesh，本次只预览前 {max_meshes} 个。"
+        )
 
     for index, obj in enumerate(mesh_objects[:max_meshes], start=1):
         if cancel_event is not None and cancel_event.is_set():
@@ -136,7 +156,11 @@ def export_imported_bundle_preview(
             break
         try:
             data = obj.read()
-            name = _safe_obj_name(data) or str(getattr(obj, "path_id", "")) or f"mesh_{index}"
+            name = (
+                _safe_obj_name(data)
+                or str(getattr(obj, "path_id", ""))
+                or f"mesh_{index}"
+            )
             emit(f"正在导出 Mesh {index}/{min(len(mesh_objects), max_meshes)}：{name}")
             target = _unique_path(output_dir, f"Mesh_{_safe_filename(name)}", ".obj")
             _save_mesh_obj(data, target)
@@ -151,12 +175,16 @@ def export_imported_bundle_preview(
         return result
 
     temporary = report_path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.write_text(
+        json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     temporary.replace(report_path)
     return result
 
 
-def _mesh_ids_for_game_object(objects: list, root_name: str) -> tuple[set[int], int, str]:
+def _mesh_ids_for_game_object(
+    objects: list, root_name: str
+) -> tuple[set[int], int, str]:
     root_game_object = None
     for obj in objects:
         if _safe_type_name(obj) != "GameObject":
@@ -201,7 +229,10 @@ def _mesh_ids_for_game_object(objects: list, root_name: str) -> tuple[set[int], 
         for pair in list(getattr(game_object, "m_Component", []) or []):
             pointer = getattr(pair, "component", None)
             try:
-                if pointer is None or _safe_type_name(pointer.deref()) not in {"SkinnedMeshRenderer", "MeshFilter"}:
+                if pointer is None or _safe_type_name(pointer.deref()) not in {
+                    "SkinnedMeshRenderer",
+                    "MeshFilter",
+                }:
                     continue
                 component = pointer.read()
                 mesh_pointer = getattr(component, "m_Mesh", None)

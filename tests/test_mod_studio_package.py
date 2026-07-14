@@ -149,6 +149,46 @@ class ModStudioPackageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "过期"):
                     install_zipmod_copy(project, report.output_path, root / "mods")
 
+    def test_safe_edit_downgrades_legacy_manifest_and_mixed_category_to_warnings(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            project = create_mod_project(root / "project", name="Legacy", author="A", mod_type="clothing")
+            source = root / "legacy.zipmod"
+            source.write_bytes(b"legacy source remains read-only")
+            project.source_zipmod = str(source)
+            project.source_sha256 = sha256_file(source)
+            project.workflow.mode = "safe_edit"
+            project.manifest.guid = "[moonlight]legacy-mod-[2026.06.10]"
+            project.list_entries = [ModListEntry("accessory_head", 7, "Hair ornament", "chara/legacy.unity3d", "p_legacy")]
+            bundle = project.root / "Imported" / "abdata" / "chara" / "legacy.unity3d"
+            bundle.parent.mkdir(parents=True)
+            bundle.write_bytes(b"bundle")
+
+            diagnostics = validate_project(project, phase="readiness")
+
+            self.assertFalse(any(item.severity == "error" and item.code in {"manifest", "category_mod_type"} for item in diagnostics))
+            self.assertTrue(any(item.severity == "warning" and item.code == "legacy_manifest" for item in diagnostics))
+            self.assertTrue(any(item.severity == "warning" and item.code == "category_mod_type" for item in diagnostics))
+            with patch("core.koi_mod_studio.package.verify_zipmod", return_value=([], [])):
+                report = build_zipmod(project)
+            self.assertTrue(report.ok)
+
+            project.workflow.mode = "new_build"
+            strict = validate_project(project, phase="readiness")
+            self.assertTrue(any(item.severity == "error" and item.code == "manifest" for item in strict))
+            self.assertTrue(any(item.severity == "error" and item.code == "category_mod_type" for item in strict))
+
+    def test_compatibility_zipmod_readback_warns_for_missing_content_instead_of_blocking(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            package = Path(raw_tmp) / "manifest-only.zipmod"
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("manifest.xml", '<manifest><guid>[legacy]</guid><name>Legacy</name><author>A</author><version>1</version></manifest>')
+            strict, _ = verify_zipmod(package)
+            compatible, _ = verify_zipmod(package, compatibility=True)
+            self.assertTrue(any(item.severity == "error" and item.code == "missing_bundle" for item in strict))
+            self.assertFalse(any(item.severity == "error" for item in compatible))
+            self.assertTrue(any(item.severity == "warning" and item.code == "missing_bundle" for item in compatible))
+
 
 if __name__ == "__main__":
     unittest.main()

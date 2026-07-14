@@ -124,6 +124,27 @@ class Enhanced3DViewer(QWidget):
         if hasattr(self.view, "set_selected_mesh"):
             self.view.set_selected_mesh(mesh)
 
+    def set_review_presentation(self, enabled: bool = True) -> None:
+        if hasattr(self.view, "set_review_presentation"):
+            self.view.set_review_presentation(bool(enabled))
+
+    def isolate_mesh(self, mesh: PreviewSceneMesh | None) -> None:
+        if self._scene is None or mesh is None:
+            return
+        for item in self._scene.meshes:
+            item.visible = item is mesh
+        self.set_selected_mesh(None)
+        self.refresh_scene(reset_camera=True)
+        self.focus_mesh(mesh)
+
+    def show_all_meshes(self) -> None:
+        if self._scene is None:
+            return
+        for mesh in self._scene.meshes:
+            mesh.visible = True
+        self.set_selected_mesh(None)
+        self.refresh_scene(reset_camera=True)
+
     def save_screenshot(self, path: str | Path) -> bool:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)

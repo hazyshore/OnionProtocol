@@ -27,6 +27,26 @@ class ModStudioManifestChaListTests(unittest.TestCase):
         manifest = ModManifest(guid="com.example.mod", name="x", author="a", migration_guids=["com.example.mod"])
         self.assertTrue(validate_manifest(manifest))
 
+    def test_legacy_guid_can_be_preserved_in_compatibility_mode(self):
+        manifest = ModManifest(guid="[moonlight]legacy-mod-[2026.06.10]", name="Legacy", author="A", version="1.0")
+        self.assertTrue(validate_manifest(manifest))
+        self.assertEqual(validate_manifest(manifest, compatibility=True), [])
+        parsed = parse_manifest_xml(build_manifest_xml(manifest, compatibility=True))
+        self.assertEqual(parsed["guid"], manifest.guid)
+
+    def test_compatibility_mode_still_rejects_empty_guid_and_invalid_xml_text(self):
+        empty = ModManifest(guid="", name="Legacy", author="A")
+        invalid = ModManifest(guid="legacy-guid", name="Bad\x01Name", author="A")
+        self.assertTrue(validate_manifest(empty, compatibility=True))
+        self.assertTrue(validate_manifest(invalid, compatibility=True))
+
+    def test_legacy_list_fields_can_be_re_emitted_in_compatibility_mode(self):
+        entry = ModListEntry("accessory_head", 0, "", "", "")
+        with self.assertRaises(ValueError):
+            build_chalist_csv(entry)
+        raw = build_chalist_csv(entry, compatibility=True)
+        self.assertIn(b"MainAB", raw)
+
     def test_accessory_chalist_roundtrip_preserves_required_fields(self):
         entry = ModListEntry(
             category="accessory_back" if False else "accessory_body",

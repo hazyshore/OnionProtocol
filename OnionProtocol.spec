@@ -7,6 +7,7 @@ datas = [
     ('icons', 'icons'),
     ('third_party/7zip', 'tools/7-Zip'),
     ('tools/unity_mod_bridge', 'tools/unity_mod_bridge'),
+    ('tools/blender_bridge', 'tools/blender_bridge'),
 ]
 if os.path.isdir('third_party/winrar'):
     datas.append(('third_party/winrar', 'tools/WinRAR'))

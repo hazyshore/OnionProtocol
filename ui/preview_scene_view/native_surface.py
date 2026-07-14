@@ -38,6 +38,8 @@ class _NativePreviewSurface(QWidget):
         self.pan_y = 0.0
         self.show_faces = True
         self.show_wireframe = True
+        self._review_presentation = False
+        self._background_color = "#10131c"
         self._scene_tool = "view"
         self.show_grid = True
         self.show_axes = True
@@ -53,7 +55,7 @@ class _NativePreviewSurface(QWidget):
         self.setAutoFillBackground(True)
         self.setStyleSheet(
             "#NativeOpenGLPreviewSurface { "
-            "background-color: #10131c; "
+            f"background-color: {self._background_color}; "
             "border: 1px solid #313244; "
             "border-radius: 8px; "
             "}"
@@ -163,7 +165,7 @@ class _NativePreviewSurface(QWidget):
     def _paint_surface(self):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.fillRect(self.rect(), QColor("#10131c"))
+        painter.fillRect(self.rect(), QColor(self._background_color))
         if self.show_grid:
             self._draw_grid(painter)
         if not self.scene or not self.scene.meshes:
@@ -177,7 +179,8 @@ class _NativePreviewSurface(QWidget):
         except Exception as exc:
             self._last_error = str(exc)
             self._draw_center_text(painter, f"Native preview draw failed:\n{exc}")
-        self._draw_status(painter, mode=_NATIVE_SURFACE_BACKEND)
+        if not self._review_presentation:
+            self._draw_status(painter, mode=_NATIVE_SURFACE_BACKEND)
         painter.end()
 
     def _draw_grid(self, painter: QPainter):
@@ -253,7 +256,7 @@ class _NativePreviewSurface(QWidget):
         x3 = x2 * cz - y1 * sz
         y3 = x2 * sz + y1 * cz
         scale = min(max(self.width(), 1), max(self.height(), 1)) * 0.42 * self.zoom / radius
-        persp = 1.0 / max(0.22, 1.0 + z2 * 0.12 / radius)
+        persp = 1.0 if self._review_presentation else 1.0 / max(0.22, 1.0 + z2 * 0.12 / radius)
         sx2 = self.width() / 2.0 + self.pan_x + x3 * scale * persp
         sy2 = self.height() / 2.0 + self.pan_y - y3 * scale * persp
         return sx2, sy2, z2
@@ -312,15 +315,18 @@ class _NativePreviewSurface(QWidget):
             budget = budgets.get(self._mesh_key(mesh), 0)
             if mesh_triangle_count <= 0 or budget <= 0:
                 continue
-            color = _profile_color(mesh) or mesh.color or (0.54, 0.70, 0.98, 1.0)
+            color = (0.84, 0.86, 0.90, 1.0) if self._review_presentation else (
+                _profile_color(mesh) or mesh.color or (0.54, 0.70, 0.98, 1.0)
+            )
             try:
                 r = int(max(0, min(255, float(color[0]) * 255)))
                 g = int(max(0, min(255, float(color[1]) * 255)))
                 b = int(max(0, min(255, float(color[2]) * 255)))
-                a = int(max(45, min(210, float(color[3] if len(color) > 3 else 1.0) * 150)))
+                alpha_limit = 245 if self._review_presentation else 150
+                a = int(max(45, min(245, float(color[3] if len(color) > 3 else 1.0) * alpha_limit)))
             except Exception:
                 r, g, b, a = 137, 180, 250, 120
-            selected = self._is_selected_mesh(mesh)
+            selected = self._is_selected_mesh(mesh) and not self._review_presentation
             fill = QColor(255, 159, 42, 82) if selected else QColor(r, g, b, a)
             stroke = QColor(255, 159, 42, 255) if selected else QColor(r, g, b, 224)
             step = max(1, math.ceil(mesh_triangle_count / max(budget, 1)))
@@ -332,6 +338,7 @@ class _NativePreviewSurface(QWidget):
                 if tri is None:
                     continue
                 pts: list[tuple[float, float]] = []
+                vertices: list[tuple[float, float, float]] = []
                 zsum = 0.0
                 ok = True
                 for vi in tri:
@@ -339,11 +346,22 @@ class _NativePreviewSurface(QWidget):
                     if base + 2 >= len(positions):
                         ok = False
                         break
-                    px, py, pz = self._project(float(positions[base]), float(positions[base + 1]), float(positions[base + 2]), center, radius)
+                    vertex = (float(positions[base]), float(positions[base + 1]), float(positions[base + 2]))
+                    vertices.append(vertex)
+                    px, py, pz = self._project(*vertex, center, radius)
                     pts.append((px, py))
                     zsum += pz
                 if ok and len(pts) == 3:
-                    draw_items.append((zsum / 3.0, pts, fill, stroke, selected))
+                    triangle_fill = fill
+                    if self._review_presentation:
+                        shade = self._triangle_light(vertices)
+                        triangle_fill = QColor(
+                            int(max(0, min(255, r * shade))),
+                            int(max(0, min(255, g * shade))),
+                            int(max(0, min(255, b * shade))),
+                            a,
+                        )
+                    draw_items.append((zsum / 3.0, pts, triangle_fill, stroke, selected))
                     total_triangles += 1
                     drawn_for_mesh += 1
         self._last_drawn_triangles = total_triangles
@@ -369,6 +387,24 @@ class _NativePreviewSurface(QWidget):
                 f"Software preview LOD: {self._last_drawn_triangles}/{self._last_available_triangles} triangles. "
                 "Install PyVistaQt/VTK for full-detail rendering.",
             )
+
+    @staticmethod
+    def _triangle_light(vertices: list[tuple[float, float, float]]) -> float:
+        if len(vertices) != 3:
+            return 1.0
+        a, b, c = vertices
+        ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+        vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+        nx = uy * vz - uz * vy
+        ny = uz * vx - ux * vz
+        nz = ux * vy - uy * vx
+        length = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if length <= 1e-12:
+            return 0.6
+        # Two-sided Lambert lighting keeps imported meshes readable even when
+        # triangle winding differs between exporters.
+        dot = abs((nx * 0.35 + ny * -0.55 + nz * 0.76) / length)
+        return 0.38 + 0.62 * max(0.0, min(1.0, dot))
 
     def _mesh_key(self, mesh: PreviewSceneMesh) -> str:
         return (mesh.source_path or mesh.name or "").strip().lower()
@@ -403,6 +439,8 @@ class _NativePreviewSurface(QWidget):
         return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
 
     def _draw_selection_overlay(self, painter: QPainter, scene_center, scene_radius: float) -> None:
+        if self._review_presentation:
+            return
         mesh = self._selected_mesh()
         if mesh is None:
             return
@@ -476,6 +514,20 @@ class _NativePreviewSurface(QWidget):
         self.show_faces = mode != "wireframe"
         self.show_wireframe = mode != "solid"
         self.update()
+
+    def set_review_presentation(self, enabled: bool = True) -> None:
+        self._review_presentation = bool(enabled)
+        self._background_color = "#090b2d" if enabled else "#10131c"
+        self.show_faces = True
+        self.show_wireframe = not enabled
+        self.show_grid = not enabled
+        self.show_axes = not enabled
+        self.setStyleSheet(
+            "#NativeOpenGLPreviewSurface { "
+            f"background-color: {self._background_color}; "
+            "border: 1px solid #313244; border-radius: 8px; }"
+        )
+        self.reset_view()
 
     def set_grid_visible(self, visible: bool) -> None:
         self.show_grid = bool(visible)

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import base64
 import math
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, List, Sequence, Tuple
+from typing import Sequence
 
 from .obj_preview import ObjMesh, load_obj_mesh
 
@@ -83,7 +84,12 @@ class PreviewScene:
         )
         return (cx, cy, cz), radius
 
-    def to_dict(self, *, max_vertices_per_mesh: int = 120_000, max_indices_per_mesh: int = 360_000) -> dict:
+    def to_dict(
+        self,
+        *,
+        max_vertices_per_mesh: int = 120_000,
+        max_indices_per_mesh: int = 360_000,
+    ) -> dict:
         center, radius = self.center_radius()
         meshes = []
         warnings = list(self.warnings)
@@ -95,7 +101,7 @@ class PreviewScene:
                 positions = positions[: max_vertices_per_mesh * 3]
                 truncated = True
             if len(indices) > max_indices_per_mesh:
-                indices = indices[: max_indices_per_mesh]
+                indices = indices[:max_indices_per_mesh]
                 truncated = True
             if truncated:
                 warnings.append(f"{mesh.name} 预览数据已截断，以保持增强视窗流畅。")
@@ -103,7 +109,7 @@ class PreviewScene:
                 {
                     "name": mesh.name,
                     "positions": positions,
-                "indices": indices,
+                    "indices": indices,
                     "texture_coordinates": mesh.texture_coordinates,
                     "color": list(mesh.color),
                     "visible": bool(getattr(mesh, "visible", True)),
@@ -113,7 +119,9 @@ class PreviewScene:
                     "material_texture": mesh.material_texture,
                     "texture_path": mesh.texture_path,
                     "material_texture_path": mesh.material_texture_path,
-                    "diffuse_color": list(mesh.diffuse_color) if mesh.diffuse_color else None,
+                    "diffuse_color": list(mesh.diffuse_color)
+                    if mesh.diffuse_color
+                    else None,
                     "shader_info": dict(mesh.shader_info),
                     "vertex_count": mesh.vertex_count,
                     "triangle_count": mesh.triangle_count,
@@ -131,7 +139,9 @@ class PreviewScene:
         }
 
 
-def _mesh_color(index: int, mesh: ObjMesh | None = None) -> tuple[float, float, float, float]:
+def _mesh_color(
+    index: int, mesh: ObjMesh | None = None
+) -> tuple[float, float, float, float]:
     if mesh and mesh.diffuse_color:
         try:
             r, g, b = mesh.diffuse_color
@@ -162,14 +172,19 @@ def _triangulate_faces(mesh: ObjMesh) -> list[int]:
     return indices
 
 
-def _build_preview_geometry(mesh: ObjMesh) -> tuple[list[float], list[int], list[float]]:
+def _build_preview_geometry(
+    mesh: ObjMesh,
+) -> tuple[list[float], list[int], list[float]]:
     positions: list[float] = []
     indices: list[int] = []
     texture_coordinates: list[float] = []
     corner_map: dict[tuple[int, int | None], int] = {}
 
     def resolve_corner(vertex_index: int, texcoord_index: int | None) -> int:
-        key = (int(vertex_index), int(texcoord_index) if texcoord_index is not None else None)
+        key = (
+            int(vertex_index),
+            int(texcoord_index) if texcoord_index is not None else None,
+        )
         cached = corner_map.get(key)
         if cached is not None:
             return cached
@@ -191,9 +206,18 @@ def _build_preview_geometry(mesh: ObjMesh) -> tuple[list[float], list[int], list
         texcoord_indices = list(face.texcoord_indices or ())
         for i in range(1, len(vertex_indices) - 1):
             corners = (
-                (vertex_indices[0], texcoord_indices[0] if len(texcoord_indices) > 0 else None),
-                (vertex_indices[i], texcoord_indices[i] if len(texcoord_indices) > i else None),
-                (vertex_indices[i + 1], texcoord_indices[i + 1] if len(texcoord_indices) > i + 1 else None),
+                (
+                    vertex_indices[0],
+                    texcoord_indices[0] if len(texcoord_indices) > 0 else None,
+                ),
+                (
+                    vertex_indices[i],
+                    texcoord_indices[i] if len(texcoord_indices) > i else None,
+                ),
+                (
+                    vertex_indices[i + 1],
+                    texcoord_indices[i + 1] if len(texcoord_indices) > i + 1 else None,
+                ),
             )
             tri = [resolve_corner(v_idx, t_idx) for v_idx, t_idx in corners]
             indices.extend(tri)
@@ -206,7 +230,9 @@ def _build_preview_geometry(mesh: ObjMesh) -> tuple[list[float], list[int], list
     return positions, indices, texture_coordinates
 
 
-def preview_scene_from_obj_paths(paths: Sequence[str | Path], *, title: str = "OBJ 增强预览") -> PreviewScene:
+def preview_scene_from_obj_paths(
+    paths: Sequence[str | Path], *, title: str = "OBJ 增强预览"
+) -> PreviewScene:
     scene = PreviewScene(title=title)
     for index, raw in enumerate(paths):
         path = Path(raw)
@@ -255,7 +281,12 @@ def _pack_accessor_min_max(values: list[float]) -> tuple[list[float], list[float
     return [min(xs), min(ys), min(zs)], [max(xs), max(ys), max(zs)]
 
 
-def export_obj_paths_to_glb(paths: Sequence[str | Path], output_path: str | Path, *, title: str = "OnionKoi Preview") -> Path:
+def export_obj_paths_to_glb(
+    paths: Sequence[str | Path],
+    output_path: str | Path,
+    *,
+    title: str = "OnionKoi Preview",
+) -> Path:
     """Write a simple GLB 2.0 file from one or more OBJ meshes.
 
     The writer intentionally emits a small, standards-oriented subset: position
@@ -287,7 +318,14 @@ def export_obj_paths_to_glb(paths: Sequence[str | Path], output_path: str | Path
         pos_payload = struct.pack("<" + "f" * len(mesh.positions), *mesh.positions)
         pos_offset, pos_len = append_bytes(pos_payload)
         pos_view_index = len(buffer_views)
-        buffer_views.append({"buffer": 0, "byteOffset": pos_offset, "byteLength": pos_len, "target": 34962})
+        buffer_views.append(
+            {
+                "buffer": 0,
+                "byteOffset": pos_offset,
+                "byteLength": pos_len,
+                "target": 34962,
+            }
+        )
         min_values, max_values = _pack_accessor_min_max(mesh.positions)
         pos_accessor_index = len(accessors)
         accessors.append(
@@ -313,7 +351,14 @@ def export_obj_paths_to_glb(paths: Sequence[str | Path], output_path: str | Path
                 component_type = 5125
             idx_offset, idx_len = append_bytes(idx_payload)
             idx_view_index = len(buffer_views)
-            buffer_views.append({"buffer": 0, "byteOffset": idx_offset, "byteLength": idx_len, "target": 34963})
+            buffer_views.append(
+                {
+                    "buffer": 0,
+                    "byteOffset": idx_offset,
+                    "byteLength": idx_len,
+                    "target": 34963,
+                }
+            )
             idx_accessor_index = len(accessors)
             accessors.append(
                 {
@@ -356,7 +401,10 @@ def export_obj_paths_to_glb(paths: Sequence[str | Path], output_path: str | Path
         "bufferViews": buffer_views,
         "accessors": accessors,
     }
-    json_chunk = _align4(json.dumps(gltf, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), b" ")
+    json_chunk = _align4(
+        json.dumps(gltf, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        b" ",
+    )
     bin_chunk = _align4(bytes(bin_blob), b"\x00")
     total_len = 12 + 8 + len(json_chunk) + 8 + len(bin_chunk)
     out = bytearray()
@@ -400,11 +448,15 @@ def _read_glb_chunks(path: Path) -> tuple[dict, bytes]:
 
 
 def _component_size(component_type: int) -> int:
-    return {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}.get(int(component_type), 0)
+    return {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}.get(
+        int(component_type), 0
+    )
 
 
 def _num_components(accessor_type: str) -> int:
-    return {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}.get(str(accessor_type), 1)
+    return {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}.get(
+        str(accessor_type), 1
+    )
 
 
 def _read_accessor(gltf: dict, bin_blob: bytes, accessor_index: int) -> list:
@@ -436,13 +488,162 @@ def _read_accessor(gltf: dict, bin_blob: bytes, accessor_index: int) -> list:
     return values
 
 
+def _identity_matrix() -> list[float]:
+    return [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    ]
+
+
+def _matrix_multiply(left: Sequence[float], right: Sequence[float]) -> list[float]:
+    # glTF matrices are column-major.
+    return [
+        sum(left[row + k * 4] * right[k + column * 4] for k in range(4))
+        for column in range(4)
+        for row in range(4)
+    ]
+
+
+def _node_matrix(node: dict) -> list[float]:
+    matrix = node.get("matrix")
+    if isinstance(matrix, list) and len(matrix) == 16:
+        return [float(value) for value in matrix]
+    translation = node.get("translation") or [0.0, 0.0, 0.0]
+    scale = node.get("scale") or [1.0, 1.0, 1.0]
+    rotation = node.get("rotation") or [0.0, 0.0, 0.0, 1.0]
+    x, y, z, w = [float(value) for value in rotation]
+    sx, sy, sz = [float(value) for value in scale]
+    tx, ty, tz = [float(value) for value in translation]
+    return [
+        (1 - 2 * y * y - 2 * z * z) * sx,
+        (2 * x * y + 2 * z * w) * sx,
+        (2 * x * z - 2 * y * w) * sx,
+        0.0,
+        (2 * x * y - 2 * z * w) * sy,
+        (1 - 2 * x * x - 2 * z * z) * sy,
+        (2 * y * z + 2 * x * w) * sy,
+        0.0,
+        (2 * x * z + 2 * y * w) * sz,
+        (2 * y * z - 2 * x * w) * sz,
+        (1 - 2 * x * x - 2 * y * y) * sz,
+        0.0,
+        tx,
+        ty,
+        tz,
+        1.0,
+    ]
+
+
+def _mesh_instances(gltf: dict) -> list[tuple[int, str, list[float]]]:
+    nodes = gltf.get("nodes") or []
+    scenes = gltf.get("scenes") or []
+    scene_index = int(gltf.get("scene", 0) or 0)
+    roots = (
+        list((scenes[scene_index] or {}).get("nodes") or [])
+        if 0 <= scene_index < len(scenes)
+        else list(range(len(nodes)))
+    )
+    instances: list[tuple[int, str, list[float]]] = []
+    active: set[int] = set()
+
+    def visit(index: int, parent: Sequence[float]) -> None:
+        if index in active or not (0 <= index < len(nodes)):
+            return
+        active.add(index)
+        node = nodes[index] or {}
+        world = _matrix_multiply(parent, _node_matrix(node))
+        if "mesh" in node:
+            instances.append((int(node["mesh"]), str(node.get("name") or ""), world))
+        for child in node.get("children") or []:
+            visit(int(child), world)
+        active.remove(index)
+
+    for root in roots:
+        visit(int(root), _identity_matrix())
+    referenced = {item[0] for item in instances}
+    for mesh_index in range(len(gltf.get("meshes") or [])):
+        if mesh_index not in referenced:
+            instances.append((mesh_index, "", _identity_matrix()))
+    return instances
+
+
+def _transform_positions(values: list[float], matrix: Sequence[float]) -> list[float]:
+    transformed: list[float] = []
+    for index in range(0, len(values), 3):
+        x, y, z = values[index : index + 3]
+        transformed.extend(
+            [
+                matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
+                matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
+                matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14],
+            ]
+        )
+    return transformed
+
+
+def _material_texture_path(gltf: dict, material: dict, target: Path) -> str:
+    pbr = material.get("pbrMetallicRoughness") or {}
+    texture_info = pbr.get("baseColorTexture") or {}
+    texture_index = texture_info.get("index")
+    textures = gltf.get("textures") or []
+    images = gltf.get("images") or []
+    if texture_index is None or not (0 <= int(texture_index) < len(textures)):
+        return ""
+    image_index = (textures[int(texture_index)] or {}).get("source")
+    if image_index is None or not (0 <= int(image_index) < len(images)):
+        return ""
+    uri = str((images[int(image_index)] or {}).get("uri") or "")
+    if not uri or uri.startswith("data:"):
+        return ""
+    texture_path = (target.parent / uri).resolve()
+    try:
+        texture_path.relative_to(target.parent.resolve())
+    except ValueError as exc:
+        raise ValueError("glTF 贴图路径逃逸模型目录。") from exc
+    return str(texture_path) if texture_path.is_file() else ""
+
+
 def load_glb_preview_scene(path: str | Path) -> PreviewScene:
     target = Path(path)
-    gltf, bin_blob = _read_glb_chunks(target)
+    if target.suffix.casefold() == ".gltf":
+        gltf = json.loads(target.read_text(encoding="utf-8"))
+        buffers = gltf.get("buffers") or []
+        uri = str(buffers[0].get("uri") or "") if buffers else ""
+        if uri.startswith("data:") and ";base64," in uri:
+            bin_blob = base64.b64decode(uri.split(";base64,", 1)[1])
+        elif uri:
+            buffer_path = (target.parent / uri).resolve()
+            try:
+                buffer_path.relative_to(target.parent.resolve())
+            except ValueError as exc:
+                raise ValueError("glTF Buffer 路径逃逸模型目录。") from exc
+            bin_blob = buffer_path.read_bytes()
+        else:
+            bin_blob = b""
+    else:
+        gltf, bin_blob = _read_glb_chunks(target)
     scene = PreviewScene(title=target.name)
     materials = gltf.get("materials") or []
     meshes = gltf.get("meshes") or []
-    for mesh_index, mesh_data in enumerate(meshes):
+    for mesh_index, node_name, node_matrix in _mesh_instances(gltf):
+        if not (0 <= mesh_index < len(meshes)):
+            scene.warnings.append(f"节点引用了不存在的 Mesh：{mesh_index}")
+            continue
+        mesh_data = meshes[mesh_index]
         mesh_name = mesh_data.get("name") or f"mesh_{mesh_index}"
         for prim_index, primitive in enumerate(mesh_data.get("primitives") or []):
             attrs = primitive.get("attributes") or {}
@@ -454,41 +655,72 @@ def load_glb_preview_scene(path: str | Path) -> PreviewScene:
                 positions: list[float] = []
                 for item in position_values:
                     if isinstance(item, tuple) and len(item) >= 3:
-                        positions.extend([float(item[0]), float(item[1]), float(item[2])])
+                        positions.extend(
+                            [float(item[0]), float(item[1]), float(item[2])]
+                        )
+                positions = _transform_positions(positions, node_matrix)
                 if not positions:
                     continue
                 texture_coordinates: list[float] = []
                 if "TEXCOORD_0" in attrs:
-                    tex_values = _read_accessor(gltf, bin_blob, int(attrs["TEXCOORD_0"]))
+                    tex_values = _read_accessor(
+                        gltf, bin_blob, int(attrs["TEXCOORD_0"])
+                    )
                     for item in tex_values:
                         if isinstance(item, tuple) and len(item) >= 2:
                             texture_coordinates.extend([float(item[0]), float(item[1])])
                 if "indices" in primitive:
-                    idx_values = _read_accessor(gltf, bin_blob, int(primitive["indices"]))
-                    indices = [int(v) for v in idx_values if isinstance(v, (int, float))]
+                    idx_values = _read_accessor(
+                        gltf, bin_blob, int(primitive["indices"])
+                    )
+                    indices = [
+                        int(v) for v in idx_values if isinstance(v, (int, float))
+                    ]
                 else:
                     indices = list(range(len(positions) // 3))
                 mat_index = primitive.get("material")
                 color = _mesh_color(mesh_index)
                 if mat_index is not None and 0 <= int(mat_index) < len(materials):
-                    pbr = (materials[int(mat_index)].get("pbrMetallicRoughness") or {})
+                    material = materials[int(mat_index)] or {}
+                    pbr = material.get("pbrMetallicRoughness") or {}
                     factor = pbr.get("baseColorFactor")
                     if isinstance(factor, list) and len(factor) >= 3:
-                        color = (float(factor[0]), float(factor[1]), float(factor[2]), float(factor[3] if len(factor) > 3 else 1.0))
+                        color = (
+                            float(factor[0]),
+                            float(factor[1]),
+                            float(factor[2]),
+                            float(factor[3] if len(factor) > 3 else 1.0),
+                        )
                 scene.meshes.append(
                     PreviewSceneMesh(
-                        name=f"{mesh_name}_{prim_index}" if len(mesh_data.get("primitives") or []) > 1 else mesh_name,
+                        name=f"{node_name or mesh_name}_{prim_index}"
+                        if len(mesh_data.get("primitives") or []) > 1
+                        else (node_name or mesh_name),
                         positions=positions,
                         indices=indices,
                         texture_coordinates=texture_coordinates,
                         color=color,
                         source_path=str(target),
-                        material_name=str((materials[int(mat_index)] or {}).get("name") or "") if mat_index is not None and 0 <= int(mat_index) < len(materials) else "",
-                        material_texture_path="",
+                        material_name=str(
+                            (materials[int(mat_index)] or {}).get("name") or ""
+                        )
+                        if mat_index is not None
+                        and 0 <= int(mat_index) < len(materials)
+                        else "",
+                        material_texture_path=_material_texture_path(
+                            gltf,
+                            materials[int(mat_index)] or {},
+                            target,
+                        )
+                        if mat_index is not None
+                        and 0 <= int(mat_index) < len(materials)
+                        else "",
                     )
                 )
             except Exception as exc:
                 scene.warnings.append(f"读取 GLB Mesh 失败：{mesh_name} | {exc}")
     if not scene.meshes:
-        scene.warnings.append("没有从 GLB 中读取到可预览 Mesh。仅支持未压缩 POSITION/indices 的 GLB。")
+        scene.warnings.append(
+            "没有从 GLB 中读取到可预览 Mesh。仅支持未压缩 POSITION/indices 的 GLB。"
+        )
     return scene
