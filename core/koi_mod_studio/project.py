@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 
-CURRENT_PROJECT_SCHEMA = 3
+CURRENT_PROJECT_SCHEMA = 5
 PROJECT_METADATA_DIR = ".onionmod"
 PROJECT_METADATA_FILE = "project.json"
 WORKSPACE_DIRS = (
@@ -27,7 +27,12 @@ WORKSPACE_DIRS = (
 )
 SUPPORTED_GAMES = {"kk", "kks"}
 SUPPORTED_MOD_TYPES = {"clothing", "hair", "accessory"}
-SUPPORTED_WORKFLOW_MODES = {"new_build", "safe_edit", "rebuild_imported"}
+SUPPORTED_WORKFLOW_MODES = {
+    "new_build",
+    "safe_edit",
+    "rebuild_imported",
+    "template_retarget",
+}
 MESH_OPERATION_TYPES = {
     "replace_full",
     "replace_submesh",
@@ -38,6 +43,18 @@ NORMAL_STRATEGIES = {"source", "target_nearest", "target_order", "recalculate"}
 BONE_STRATEGIES = {"source_by_name", "target_nearest", "target_order"}
 BLEND_SHAPE_POLICIES = {"source", "preserve_target_order", "block"}
 REBUILD_OUTPUT_STRATEGIES = {"safe_split", "replace_bundle"}
+TEMPLATE_SOURCE_KINDS = {"rar", "zip", "zipmod", "folder", "bundle"}
+TEMPLATE_NODE_ACTIONS = {"protect", "replace", "delete", "merge_target", "block"}
+TEMPLATE_OPERATION_TYPES = {
+    "remove_placeholder_node",
+    "merge_skeleton",
+    "replace_renderer_mesh",
+    "replace_submesh",
+    "merge_submeshes",
+    "add_renderer",
+    "clone_material",
+    "replace_texture",
+}
 
 
 def _clean_text(value: object) -> str:
@@ -280,6 +297,199 @@ class BundleAssetRef:
 
 
 @dataclass
+class BundleDocumentRef:
+    """A stable reference to an indexed Bundle object.
+
+    The reference is intentionally project-relative.  It can therefore be
+    used by the low-level editor without ever granting it access to the
+    original zipmod or game directory.
+    """
+
+    resource_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    bundle_path: str = ""
+    type_name: str = ""
+    name: str = ""
+    path_id: int = 0
+    hierarchy_path: str = ""
+    main_data: str = ""
+    references: list[int] = field(default_factory=list)
+    referenced_by: list[int] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.bundle_path:
+            self.bundle_path = normalize_relative_path(self.bundle_path)
+        self.resource_id = _clean_text(self.resource_id) or uuid.uuid4().hex
+        self.path_id = int(self.path_id or 0)
+        self.references = sorted({int(value) for value in self.references})
+        self.referenced_by = sorted({int(value) for value in self.referenced_by})
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "BundleDocumentRef":
+        source = data or {}
+        return cls(
+            resource_id=_clean_text(source.get("resource_id")) or uuid.uuid4().hex,
+            bundle_path=_clean_text(source.get("bundle_path")),
+            type_name=_clean_text(source.get("type_name")),
+            name=_clean_text(source.get("name")),
+            path_id=int(source.get("path_id", 0) or 0),
+            hierarchy_path=_clean_text(source.get("hierarchy_path")),
+            main_data=_clean_text(source.get("main_data")),
+            references=[int(value) for value in source.get("references", [])],
+            referenced_by=[int(value) for value in source.get("referenced_by", [])],
+        )
+
+
+@dataclass
+class LowLevelEditOperation:
+    operation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    bundle_path: str = ""
+    operation_type: str = "set_property"
+    object_type: str = ""
+    object_name: str = ""
+    path_id: int = 0
+    typetree_path: str = ""
+    old_value: Any = None
+    new_value: Any = None
+    replacement_path: str = ""
+    enabled: bool = True
+    applied: bool = False
+    status: str = "pending"
+    error: str = ""
+
+    def __post_init__(self) -> None:
+        if self.bundle_path:
+            self.bundle_path = normalize_relative_path(self.bundle_path)
+        if self.replacement_path:
+            self.replacement_path = normalize_relative_path(self.replacement_path)
+        self.operation_id = _clean_text(self.operation_id) or uuid.uuid4().hex
+        self.path_id = int(self.path_id or 0)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "LowLevelEditOperation":
+        source = data or {}
+        return cls(
+            operation_id=_clean_text(source.get("operation_id")) or uuid.uuid4().hex,
+            bundle_path=_clean_text(source.get("bundle_path")),
+            operation_type=_clean_text(source.get("operation_type")) or "set_property",
+            object_type=_clean_text(source.get("object_type")),
+            object_name=_clean_text(source.get("object_name")),
+            path_id=int(source.get("path_id", 0) or 0),
+            typetree_path=_clean_text(source.get("typetree_path")),
+            old_value=source.get("old_value"),
+            new_value=source.get("new_value"),
+            replacement_path=_clean_text(source.get("replacement_path")),
+            enabled=bool(source.get("enabled", True)),
+            applied=bool(source.get("applied", False)),
+            status=_clean_text(source.get("status")) or "pending",
+            error=_clean_text(source.get("error")),
+        )
+
+
+@dataclass
+class BundleEditTransaction:
+    transaction_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    target_id: str = ""
+    bundle_path: str = ""
+    baseline_path: str = ""
+    working_path: str = ""
+    output_path: str = ""
+    source_sha256: str = ""
+    input_fingerprint: str = ""
+    operations: list[LowLevelEditOperation] = field(default_factory=list)
+    status: str = "pending"
+    report_path: str = ""
+
+    def __post_init__(self) -> None:
+        for name in (
+            "bundle_path",
+            "baseline_path",
+            "working_path",
+            "output_path",
+            "report_path",
+        ):
+            value = getattr(self, name)
+            if value:
+                setattr(self, name, normalize_relative_path(value))
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "BundleEditTransaction":
+        source = data or {}
+        return cls(
+            transaction_id=_clean_text(source.get("transaction_id"))
+            or uuid.uuid4().hex[:12],
+            target_id=_clean_text(source.get("target_id")),
+            bundle_path=_clean_text(source.get("bundle_path")),
+            baseline_path=_clean_text(source.get("baseline_path")),
+            working_path=_clean_text(source.get("working_path")),
+            output_path=_clean_text(source.get("output_path")),
+            source_sha256=_clean_text(source.get("source_sha256")),
+            input_fingerprint=_clean_text(source.get("input_fingerprint")),
+            operations=[
+                LowLevelEditOperation.from_dict(item)
+                for item in source.get("operations", [])
+            ],
+            status=_clean_text(source.get("status")) or "pending",
+            report_path=_clean_text(source.get("report_path")),
+        )
+
+
+@dataclass
+class LowLevelArtifactState:
+    input_fingerprint: str = ""
+    baseline_sha256: str = ""
+    preview_report: str = ""
+    build_report: str = ""
+    output_bundle: str = ""
+    verified: bool = False
+    stale: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "LowLevelArtifactState":
+        source = data or {}
+        return cls(
+            input_fingerprint=_clean_text(source.get("input_fingerprint")),
+            baseline_sha256=_clean_text(source.get("baseline_sha256")),
+            preview_report=_clean_text(source.get("preview_report")),
+            build_report=_clean_text(source.get("build_report")),
+            output_bundle=_clean_text(source.get("output_bundle")),
+            verified=bool(source.get("verified", False)),
+            stale=bool(source.get("stale", False)),
+        )
+
+
+@dataclass
+class BundleVerificationReport:
+    ok: bool = False
+    bundle_path: str = ""
+    unity_version: str = ""
+    object_count: int = 0
+    path_ids_before: list[int] = field(default_factory=list)
+    path_ids_after: list[int] = field(default_factory=list)
+    missing_references: list[str] = field(default_factory=list)
+    changed_objects: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "BundleVerificationReport":
+        source = data or {}
+        return cls(
+            ok=bool(source.get("ok", False)),
+            bundle_path=_clean_text(source.get("bundle_path")),
+            unity_version=_clean_text(source.get("unity_version")),
+            object_count=int(source.get("object_count", 0) or 0),
+            path_ids_before=[int(value) for value in source.get("path_ids_before", [])],
+            path_ids_after=[int(value) for value in source.get("path_ids_after", [])],
+            missing_references=[
+                str(value) for value in source.get("missing_references", [])
+            ],
+            changed_objects=[str(value) for value in source.get("changed_objects", [])],
+            errors=[str(value) for value in source.get("errors", [])],
+            warnings=[str(value) for value in source.get("warnings", [])],
+        )
+
+
+@dataclass
 class TransferPolicy:
     normal_strategy: str = "source"
     bone_strategy: str = "source_by_name"
@@ -441,6 +651,409 @@ class RebuildTarget:
                 for item in data.get("component_decisions", [])
             ],
             artifact=RebuildArtifactState.from_dict(data.get("artifact")),
+        )
+
+
+@dataclass
+class TemplateSourceRef:
+    source_kind: str = ""
+    source_path: str = ""
+    source_sha256: str = ""
+    source_size: int = 0
+    source_mtime_ns: int = 0
+    imported_root: str = ""
+    bundle_path: str = ""
+    csv_path: str = ""
+    manifest_path: str = ""
+    thumbnail_paths: list[str] = field(default_factory=list)
+    unity_version: str = ""
+    archive_entries: list[str] = field(default_factory=list)
+    companion_sha256: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.source_kind and self.source_kind not in TEMPLATE_SOURCE_KINDS:
+            self.source_kind = ""
+        for name in ("imported_root", "bundle_path", "csv_path", "manifest_path"):
+            value = getattr(self, name)
+            if value:
+                setattr(self, name, normalize_relative_path(value))
+        self.thumbnail_paths = [
+            normalize_relative_path(item, allow_empty=False)
+            for item in self.thumbnail_paths
+            if str(item).strip()
+        ]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "TemplateSourceRef":
+        source = data or {}
+        return cls(
+            source_kind=_clean_text(source.get("source_kind")),
+            source_path=_clean_text(source.get("source_path")),
+            source_sha256=_clean_text(source.get("source_sha256")),
+            source_size=int(source.get("source_size", 0) or 0),
+            source_mtime_ns=int(source.get("source_mtime_ns", 0) or 0),
+            imported_root=_clean_text(source.get("imported_root")),
+            bundle_path=_clean_text(source.get("bundle_path")),
+            csv_path=_clean_text(source.get("csv_path")),
+            manifest_path=_clean_text(source.get("manifest_path")),
+            thumbnail_paths=[str(item) for item in source.get("thumbnail_paths", [])],
+            unity_version=_clean_text(source.get("unity_version")),
+            archive_entries=[str(item) for item in source.get("archive_entries", [])],
+            companion_sha256={
+                str(key): str(value)
+                for key, value in (source.get("companion_sha256") or {}).items()
+            },
+        )
+
+
+@dataclass
+class TemplateNodeDecision:
+    node_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    hierarchy_path: str = ""
+    type_name: str = "GameObject"
+    action: str = "protect"
+    reason: str = ""
+    protected: bool = False
+
+    def __post_init__(self) -> None:
+        if self.action not in TEMPLATE_NODE_ACTIONS:
+            self.action = "block"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TemplateNodeDecision":
+        return cls(
+            node_id=_clean_text(data.get("node_id")) or uuid.uuid4().hex,
+            hierarchy_path=_clean_text(data.get("hierarchy_path")),
+            type_name=_clean_text(data.get("type_name")) or "GameObject",
+            action=_clean_text(data.get("action")) or "protect",
+            reason=_clean_text(data.get("reason")),
+            protected=bool(data.get("protected", False)),
+        )
+
+
+@dataclass
+class ComponentReferenceBinding:
+    binding_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    component_path: str = ""
+    component_type: str = ""
+    property_path: str = ""
+    old_target_path: str = ""
+    new_target_path: str = ""
+    status: str = "pending"
+
+    def __post_init__(self) -> None:
+        if self.status not in {"pending", "mapped", "external", "blocked"}:
+            self.status = "pending"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ComponentReferenceBinding":
+        return cls(
+            binding_id=_clean_text(data.get("binding_id")) or uuid.uuid4().hex,
+            component_path=_clean_text(data.get("component_path")),
+            component_type=_clean_text(data.get("component_type")),
+            property_path=_clean_text(data.get("property_path")),
+            old_target_path=_clean_text(data.get("old_target_path")),
+            new_target_path=_clean_text(data.get("new_target_path")),
+            status=_clean_text(data.get("status")) or "pending",
+        )
+
+
+@dataclass
+class BoneMapping:
+    source_path: str = ""
+    source_name: str = ""
+    target_path: str = ""
+    target_name: str = ""
+    method: str = "pending"
+    status: str = "pending"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "BoneMapping":
+        source = data or {}
+        return cls(
+            source_path=_clean_text(source.get("source_path")),
+            source_name=_clean_text(source.get("source_name")),
+            target_path=_clean_text(source.get("target_path")),
+            target_name=_clean_text(source.get("target_name")),
+            method=_clean_text(source.get("method")) or "pending",
+            status=_clean_text(source.get("status")) or "pending",
+        )
+
+
+@dataclass
+class RendererReplacement:
+    replacement_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    operation_type: str = "replace_full"
+    target_renderer_path: str = ""
+    source_asset_id: str = ""
+    source_renderer_path: str = ""
+    root_bone_path: str = ""
+    material_mapping: dict[int, int] = field(default_factory=dict)
+    confirmed: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "RendererReplacement":
+        source = data or {}
+        return cls(
+            replacement_id=_clean_text(source.get("replacement_id"))
+            or uuid.uuid4().hex,
+            operation_type=_clean_text(source.get("operation_type")) or "replace_full",
+            target_renderer_path=_clean_text(source.get("target_renderer_path")),
+            source_asset_id=_clean_text(source.get("source_asset_id")),
+            source_renderer_path=_clean_text(source.get("source_renderer_path")),
+            root_bone_path=_clean_text(source.get("root_bone_path")),
+            material_mapping={
+                int(key): int(value)
+                for key, value in (source.get("material_mapping") or {}).items()
+            },
+            confirmed=bool(source.get("confirmed", False)),
+        )
+
+
+@dataclass
+class SubmeshOperation:
+    operation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    operation_type: str = "replace_submesh"
+    target_renderer_path: str = ""
+    target_submesh: int = -1
+    source_asset_id: str = ""
+    source_renderer_path: str = ""
+    source_submesh: int = -1
+    material_slot: int = -1
+    topology: str = "triangles"
+    enabled: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "SubmeshOperation":
+        source = data or {}
+        return cls(
+            operation_id=_clean_text(source.get("operation_id")) or uuid.uuid4().hex,
+            operation_type=_clean_text(source.get("operation_type"))
+            or "replace_submesh",
+            target_renderer_path=_clean_text(source.get("target_renderer_path")),
+            target_submesh=int(source.get("target_submesh", -1)),
+            source_asset_id=_clean_text(source.get("source_asset_id")),
+            source_renderer_path=_clean_text(source.get("source_renderer_path")),
+            source_submesh=int(source.get("source_submesh", -1)),
+            material_slot=int(source.get("material_slot", -1)),
+            topology=_clean_text(source.get("topology")) or "triangles",
+            enabled=bool(source.get("enabled", True)),
+        )
+
+
+@dataclass
+class ComponentReferenceMap:
+    mapping_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    component_path: str = ""
+    component_type: str = ""
+    property_path: str = ""
+    source_target_path: str = ""
+    destination_target_path: str = ""
+    handler: str = "generic_pptr"
+    status: str = "pending"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "ComponentReferenceMap":
+        source = data or {}
+        return cls(
+            mapping_id=_clean_text(source.get("mapping_id")) or uuid.uuid4().hex,
+            component_path=_clean_text(source.get("component_path")),
+            component_type=_clean_text(source.get("component_type")),
+            property_path=_clean_text(source.get("property_path")),
+            source_target_path=_clean_text(source.get("source_target_path")),
+            destination_target_path=_clean_text(source.get("destination_target_path")),
+            handler=_clean_text(source.get("handler")) or "generic_pptr",
+            status=_clean_text(source.get("status")) or "pending",
+        )
+
+
+@dataclass
+class TemplateRetargetOperation:
+    operation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    operation_type: str = "replace_renderer_mesh"
+    target_path: str = ""
+    source_asset_id: str = ""
+    source_path: str = ""
+    source_renderer_path: str = ""
+    target_parent_path: str = ""
+    target_slot: int = -1
+    source_slot: int = -1
+    enabled: bool = True
+    confirmed: bool = False
+    reason: str = ""
+
+    def __post_init__(self) -> None:
+        if self.operation_type not in TEMPLATE_OPERATION_TYPES:
+            self.operation_type = "replace_renderer_mesh"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TemplateRetargetOperation":
+        return cls(
+            operation_id=_clean_text(data.get("operation_id")) or uuid.uuid4().hex,
+            operation_type=_clean_text(data.get("operation_type"))
+            or "replace_renderer_mesh",
+            target_path=_clean_text(data.get("target_path")),
+            source_asset_id=_clean_text(data.get("source_asset_id")),
+            source_path=_clean_text(data.get("source_path")),
+            source_renderer_path=_clean_text(data.get("source_renderer_path")),
+            target_parent_path=_clean_text(data.get("target_parent_path")),
+            target_slot=int(data.get("target_slot", -1)),
+            source_slot=int(data.get("source_slot", -1)),
+            enabled=bool(data.get("enabled", True)),
+            confirmed=bool(data.get("confirmed", False)),
+            reason=_clean_text(data.get("reason")),
+        )
+
+
+@dataclass
+class TemplateMaterialOverride:
+    override_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    renderer_path: str = ""
+    slot_index: int = 0
+    template_material: str = ""
+    shader: str = ""
+    texture_slots: dict[str, str] = field(default_factory=dict)
+    float_properties: dict[str, float] = field(default_factory=dict)
+    color_properties: dict[str, list[float]] = field(default_factory=dict)
+    keywords: list[str] = field(default_factory=list)
+    render_queue: int = -1
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TemplateMaterialOverride":
+        source = data or {}
+        return cls(
+            override_id=_clean_text(source.get("override_id")) or uuid.uuid4().hex,
+            renderer_path=_clean_text(source.get("renderer_path")),
+            slot_index=int(source.get("slot_index", 0)),
+            template_material=_clean_text(source.get("template_material")),
+            shader=_clean_text(source.get("shader")),
+            texture_slots={
+                str(key): normalize_relative_path(str(value), allow_empty=False)
+                for key, value in (source.get("texture_slots") or {}).items()
+                if str(value).strip()
+            },
+            float_properties={
+                str(key): float(value)
+                for key, value in (source.get("float_properties") or {}).items()
+            },
+            color_properties={
+                str(key): [float(item) for item in value]
+                for key, value in (source.get("color_properties") or {}).items()
+                if isinstance(value, (list, tuple)) and len(value) in {3, 4}
+            },
+            keywords=[str(item) for item in source.get("keywords", [])],
+            render_queue=int(source.get("render_queue", -1)),
+        )
+
+
+@dataclass
+class TemplateBuildState:
+    input_fingerprint: str = ""
+    input_stat_fingerprint: str = ""
+    preview_report: str = ""
+    build_report: str = ""
+    output_bundle: str = ""
+    verified: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "TemplateBuildState":
+        source = data or {}
+        return cls(
+            input_fingerprint=_clean_text(source.get("input_fingerprint")),
+            input_stat_fingerprint=_clean_text(source.get("input_stat_fingerprint")),
+            preview_report=normalize_relative_path(
+                _clean_text(source.get("preview_report"))
+            )
+            if source.get("preview_report")
+            else "",
+            build_report=normalize_relative_path(
+                _clean_text(source.get("build_report"))
+            )
+            if source.get("build_report")
+            else "",
+            output_bundle=normalize_relative_path(
+                _clean_text(source.get("output_bundle"))
+            )
+            if source.get("output_bundle")
+            else "",
+            verified=bool(source.get("verified", False)),
+        )
+
+
+@dataclass
+class TemplateBundleContract:
+    target_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    bundle_path: str = ""
+    main_data: str = ""
+    root_path: str = ""
+    merge_parent: str = "N_move"
+    layer: str = "Chara"
+    node_decisions: list[TemplateNodeDecision] = field(default_factory=list)
+    component_bindings: list[ComponentReferenceBinding] = field(default_factory=list)
+    bone_mappings: list[BoneMapping] = field(default_factory=list)
+    renderer_replacements: list[RendererReplacement] = field(default_factory=list)
+    submesh_operations: list[SubmeshOperation] = field(default_factory=list)
+    component_reference_maps: list[ComponentReferenceMap] = field(default_factory=list)
+    operations: list[TemplateRetargetOperation] = field(default_factory=list)
+    material_overrides: list[TemplateMaterialOverride] = field(default_factory=list)
+    required_components: list[str] = field(default_factory=list)
+    dependency_paths: list[str] = field(default_factory=list)
+    artifact: TemplateBuildState = field(default_factory=TemplateBuildState)
+
+    def __post_init__(self) -> None:
+        if self.bundle_path:
+            self.bundle_path = normalize_relative_path(self.bundle_path)
+        self.dependency_paths = [
+            normalize_relative_path(item, allow_empty=False)
+            for item in self.dependency_paths
+            if str(item).strip()
+        ]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TemplateBundleContract":
+        return cls(
+            target_id=_clean_text(data.get("target_id")) or uuid.uuid4().hex[:12],
+            bundle_path=_clean_text(data.get("bundle_path")),
+            main_data=_clean_text(data.get("main_data")),
+            root_path=_clean_text(data.get("root_path")),
+            merge_parent=_clean_text(data.get("merge_parent")) or "N_move",
+            layer=_clean_text(data.get("layer")) or "Chara",
+            node_decisions=[
+                TemplateNodeDecision.from_dict(item)
+                for item in data.get("node_decisions", [])
+            ],
+            component_bindings=[
+                ComponentReferenceBinding.from_dict(item)
+                for item in data.get("component_bindings", [])
+            ],
+            bone_mappings=[
+                BoneMapping.from_dict(item) for item in data.get("bone_mappings", [])
+            ],
+            renderer_replacements=[
+                RendererReplacement.from_dict(item)
+                for item in data.get("renderer_replacements", [])
+            ],
+            submesh_operations=[
+                SubmeshOperation.from_dict(item)
+                for item in data.get("submesh_operations", [])
+            ],
+            component_reference_maps=[
+                ComponentReferenceMap.from_dict(item)
+                for item in data.get("component_reference_maps", [])
+            ],
+            operations=[
+                TemplateRetargetOperation.from_dict(item)
+                for item in data.get("operations", [])
+            ],
+            material_overrides=[
+                TemplateMaterialOverride.from_dict(item)
+                for item in data.get("material_overrides", [])
+            ],
+            required_components=[
+                str(item) for item in data.get("required_components", [])
+            ],
+            dependency_paths=[str(item) for item in data.get("dependency_paths", [])],
+            artifact=TemplateBuildState.from_dict(data.get("artifact")),
         )
 
 
@@ -626,7 +1239,16 @@ class ModProject:
     analysis_cache: dict[str, AnalysisCacheRef] = field(default_factory=dict)
     safe_edit_operations: list[SafeEditOperation] = field(default_factory=list)
     bundle_assets: list[BundleAssetRef] = field(default_factory=list)
+    bundle_documents: list[BundleDocumentRef] = field(default_factory=list)
+    low_level_operations: list[LowLevelEditOperation] = field(default_factory=list)
+    bundle_transactions: list[BundleEditTransaction] = field(default_factory=list)
+    bundle_verification: dict[str, BundleVerificationReport] = field(
+        default_factory=dict
+    )
+    low_level_artifacts: dict[str, LowLevelArtifactState] = field(default_factory=dict)
     rebuild_targets: list[RebuildTarget] = field(default_factory=list)
+    template_source: TemplateSourceRef = field(default_factory=TemplateSourceRef)
+    template_targets: list[TemplateBundleContract] = field(default_factory=list)
     blender_path: str = ""
     unknown_fields: dict[str, Any] = field(default_factory=dict, repr=False)
 
@@ -678,7 +1300,24 @@ class ModProject:
                     asdict(item) for item in self.safe_edit_operations
                 ],
                 "bundle_assets": [asdict(item) for item in self.bundle_assets],
+                "bundle_documents": [asdict(item) for item in self.bundle_documents],
+                "low_level_operations": [
+                    asdict(item) for item in self.low_level_operations
+                ],
+                "bundle_transactions": [
+                    asdict(item) for item in self.bundle_transactions
+                ],
+                "bundle_verification": {
+                    key: asdict(value)
+                    for key, value in self.bundle_verification.items()
+                },
+                "low_level_artifacts": {
+                    key: asdict(value)
+                    for key, value in self.low_level_artifacts.items()
+                },
                 "rebuild_targets": [asdict(item) for item in self.rebuild_targets],
+                "template_source": asdict(self.template_source),
+                "template_targets": [asdict(item) for item in self.template_targets],
                 "blender_path": self.blender_path,
             }
         )
@@ -704,7 +1343,14 @@ _KNOWN_PROJECT_FIELDS = {
     "analysis_cache",
     "safe_edit_operations",
     "bundle_assets",
+    "bundle_documents",
+    "low_level_operations",
+    "bundle_transactions",
+    "bundle_verification",
+    "low_level_artifacts",
     "rebuild_targets",
+    "template_source",
+    "template_targets",
     "blender_path",
 }
 
@@ -717,7 +1363,10 @@ def create_mod_project(
     name: str = "New Mod",
     author: str = "",
     guid: str = "",
+    workflow_mode: str = "new_build",
 ) -> ModProject:
+    if workflow_mode not in SUPPORTED_WORKFLOW_MODES:
+        raise ValueError(f"不支持的工作模式：{workflow_mode}")
     root_path = Path(root).resolve()
     root_path.mkdir(parents=True, exist_ok=True)
     for directory in WORKSPACE_DIRS:
@@ -740,7 +1389,14 @@ def create_mod_project(
             author=author,
             game="KoikatsuSunshine" if target_game.lower() == "kks" else "Koikatu",
         ),
-        workflow=WorkflowState(mode="new_build", current_step="project"),
+        workflow=WorkflowState(
+            mode=workflow_mode,
+            current_step={
+                "template_retarget": "template_source",
+                "safe_edit": "package",
+                "rebuild_imported": "rebuild_target",
+            }.get(workflow_mode, "project"),
+        ),
     )
     save_mod_project(project)
     return project
@@ -812,14 +1468,49 @@ def load_mod_project(path: str | Path) -> ModProject:
         bundle_assets=[
             BundleAssetRef.from_dict(item) for item in data.get("bundle_assets", [])
         ],
+        bundle_documents=[
+            BundleDocumentRef.from_dict(item)
+            for item in data.get("bundle_documents", [])
+        ],
+        low_level_operations=[
+            LowLevelEditOperation.from_dict(item)
+            for item in data.get("low_level_operations", [])
+        ],
+        bundle_transactions=[
+            BundleEditTransaction.from_dict(item)
+            for item in data.get("bundle_transactions", [])
+        ],
+        bundle_verification={
+            str(key): BundleVerificationReport.from_dict(value)
+            for key, value in (data.get("bundle_verification") or {}).items()
+        },
+        low_level_artifacts={
+            str(key): LowLevelArtifactState.from_dict(value)
+            for key, value in (data.get("low_level_artifacts") or {}).items()
+        },
         rebuild_targets=[
             RebuildTarget.from_dict(item) for item in data.get("rebuild_targets", [])
+        ],
+        template_source=TemplateSourceRef.from_dict(data.get("template_source")),
+        template_targets=[
+            TemplateBundleContract.from_dict(item)
+            for item in data.get("template_targets", [])
         ],
         blender_path=_clean_text(data.get("blender_path")),
         unknown_fields={
             k: v for k, v in data.items() if k not in _KNOWN_PROJECT_FIELDS
         },
     )
+    if schema < 5:
+        # v4 stored the intent to merge a skeleton but had no persisted bone
+        # mapping.  Keep the operation while forcing a fresh confirmation in
+        # the v5 workflow instead of silently treating it as complete.
+        for target in project.template_targets:
+            for operation in target.operations:
+                if operation.operation_type == "merge_skeleton":
+                    operation.confirmed = False
+                    if not operation.reason:
+                        operation.reason = "v5 迁移后需要重新生成并确认骨骼映射"
     if schema < CURRENT_PROJECT_SCHEMA:
         save_mod_project(project)
     return project

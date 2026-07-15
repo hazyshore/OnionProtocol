@@ -16,6 +16,7 @@ from .project import (
     AnalysisCacheRef,
     ModProject,
     RebuildTarget,
+    TemplateBundleContract,
     ensure_within_workspace,
     save_mod_project,
     sha256_file,
@@ -34,6 +35,13 @@ UNITY_COMMANDS = {
     "analyze_replacement",
     "rebuild_bundle",
     "verify_rebuild",
+}
+TEMPLATE_COMMANDS = {
+    "inspect_template",
+    "analyze_template_fbx",
+    "preview_template_retarget",
+    "build_template_bundle",
+    "verify_template_bundle",
 }
 
 
@@ -64,6 +72,7 @@ class UnityBuildResult:
     analysis: dict = field(default_factory=dict)
     rebuild: dict = field(default_factory=dict)
     export_paths: list[str] = field(default_factory=list)
+    template: dict = field(default_factory=dict)
 
 
 def _version_from_path(path: Path) -> str:
@@ -106,7 +115,9 @@ def detect_unity_version(editor_path: str | Path, *, timeout: float = 12.0) -> s
     return inferred
 
 
-def validate_unity_environment(project: ModProject) -> UnityEnvironmentStatus:
+def validate_unity_environment(
+    project: ModProject, *, probe_editor: bool = True
+) -> UnityEnvironmentStatus:
     expected = UNITY_REQUIREMENTS[project.target_game]
     editor = Path(project.unity_editor)
     if editor.is_dir():
@@ -116,11 +127,19 @@ def validate_unity_environment(project: ModProject) -> UnityEnvironmentStatus:
     messages: list[str] = []
     if not editor.is_file():
         messages.append("Unity Editor 路径无效。")
-    detected = detect_unity_version(editor) if editor.is_file() else ""
-    if detected != expected:
+    detected = (
+        detect_unity_version(editor)
+        if editor.is_file() and probe_editor
+        else _version_from_path(editor)
+        if editor.is_file()
+        else ""
+    )
+    if detected and detected != expected:
         messages.append(
             f"Unity 版本必须为 {expected}，当前检测到 {detected or '未知'}。"
         )
+    elif probe_editor and editor.is_file() and not detected:
+        messages.append(f"无法确认 Unity 版本，正式构建要求 {expected}。")
     if not template.is_dir():
         messages.append("Mod 模板工程路径无效。")
     else:
@@ -216,6 +235,159 @@ def _target_payload(project: ModProject, target: RebuildTarget) -> dict:
     }
 
 
+def _template_target_payload(
+    project: ModProject,
+    target: TemplateBundleContract,
+    copied_paths: dict[str, str],
+) -> dict:
+    from .template_retarget import TEMPLATE_ROOT, safe_template_bundle_name
+
+    baseline = (
+        project.root / "Build" / "TemplateRetarget" / target.target_id / "Baseline"
+    )
+
+    def baseline_path(relative: str) -> str:
+        clean = relative.removeprefix(TEMPLATE_ROOT + "/").removeprefix("Imported/")
+        return str(baseline.joinpath(*Path(clean).parts))
+
+    return {
+        "targetId": target.target_id,
+        "bundlePath": target.bundle_path,
+        "bundleSnapshotPath": baseline_path(target.bundle_path),
+        "verificationBundlePath": str(
+            ensure_within_workspace(project.root, target.artifact.output_bundle)
+        )
+        if target.artifact.output_bundle
+        else "",
+        "mainData": target.main_data,
+        "rootPath": target.root_path,
+        "mergeParent": target.merge_parent,
+        "layer": target.layer,
+        "outputBundleName": safe_template_bundle_name(target),
+        "dependencyPaths": [baseline_path(item) for item in target.dependency_paths],
+        "nodeDecisions": [
+            {
+                "nodeId": item.node_id,
+                "hierarchyPath": item.hierarchy_path,
+                "typeName": item.type_name,
+                "action": item.action,
+                "reason": item.reason,
+                "protectedNode": item.protected,
+            }
+            for item in target.node_decisions
+        ],
+        "componentBindings": [
+            {
+                "bindingId": item.binding_id,
+                "componentPath": item.component_path,
+                "componentType": item.component_type,
+                "propertyPath": item.property_path,
+                "oldTargetPath": item.old_target_path,
+                "newTargetPath": item.new_target_path,
+                "status": item.status,
+            }
+            for item in target.component_bindings
+        ],
+        "boneMappings": [
+            {
+                "sourcePath": item.source_path,
+                "sourceName": item.source_name,
+                "targetPath": item.target_path,
+                "targetName": item.target_name,
+                "method": item.method,
+                "status": item.status,
+            }
+            for item in target.bone_mappings
+        ],
+        "rendererReplacements": [
+            {
+                "replacementId": item.replacement_id,
+                "operationType": item.operation_type,
+                "targetRendererPath": item.target_renderer_path,
+                "sourceAssetId": item.source_asset_id,
+                "sourceRendererPath": item.source_renderer_path,
+                "rootBonePath": item.root_bone_path,
+                "materialMapping": item.material_mapping,
+                "confirmed": item.confirmed,
+            }
+            for item in target.renderer_replacements
+        ],
+        "submeshOperations": [
+            {
+                "operationId": item.operation_id,
+                "operationType": item.operation_type,
+                "targetRendererPath": item.target_renderer_path,
+                "targetSubmesh": item.target_submesh,
+                "sourceAssetId": item.source_asset_id,
+                "sourceRendererPath": item.source_renderer_path,
+                "sourceSubmesh": item.source_submesh,
+                "materialSlot": item.material_slot,
+                "topology": item.topology,
+                "enabled": item.enabled,
+            }
+            for item in target.submesh_operations
+        ],
+        "componentReferenceMaps": [
+            {
+                "mappingId": item.mapping_id,
+                "componentPath": item.component_path,
+                "componentType": item.component_type,
+                "propertyPath": item.property_path,
+                "sourceTargetPath": item.source_target_path,
+                "destinationTargetPath": item.destination_target_path,
+                "handler": item.handler,
+                "status": item.status,
+            }
+            for item in target.component_reference_maps
+        ],
+        "operations": [
+            {
+                "operationId": item.operation_id,
+                "operationType": item.operation_type,
+                "targetPath": item.target_path,
+                "sourceAssetId": item.source_asset_id,
+                "sourcePath": item.source_renderer_path,
+                "sourceAssetPath": copied_paths.get(item.source_path, ""),
+                "targetParentPath": item.target_parent_path,
+                "targetSlot": item.target_slot,
+                "sourceSlot": item.source_slot,
+                "confirmed": item.confirmed,
+                "reason": item.reason,
+            }
+            for item in target.operations
+            if item.enabled
+        ],
+        "materialOverrides": [
+            {
+                "overrideId": item.override_id,
+                "rendererPath": item.renderer_path,
+                "slotIndex": item.slot_index,
+                "templateMaterial": item.template_material,
+                "shader": item.shader,
+                "textures": [
+                    {
+                        "propertyName": property_name,
+                        "textureAssetPath": copied_paths.get(relative, ""),
+                    }
+                    for property_name, relative in item.texture_slots.items()
+                ],
+                "floatProperties": [
+                    {"propertyName": name, "value": value}
+                    for name, value in item.float_properties.items()
+                ],
+                "colorProperties": [
+                    {"propertyName": name, "value": value}
+                    for name, value in item.color_properties.items()
+                ],
+                "keywords": item.keywords,
+                "renderQueue": item.render_queue,
+            }
+            for item in target.material_overrides
+        ],
+        "requiredComponents": target.required_components,
+    }
+
+
 def prepare_unity_project(
     project: ModProject,
     bridge_source: str | Path,
@@ -223,7 +395,7 @@ def prepare_unity_project(
     command: str = "build",
     target_id: str = "",
 ) -> dict:
-    if command not in UNITY_COMMANDS:
+    if command not in UNITY_COMMANDS | TEMPLATE_COMMANDS:
         raise ValueError(f"不支持的 Unity 命令：{command}")
     status = validate_unity_environment(project)
     if not status.ok:
@@ -247,15 +419,23 @@ def prepare_unity_project(
         shutil.copy2(source, target)
         copied_paths[asset.source_path] = target.relative_to(unity_project).as_posix()
     mapping_index = len(project.assets)
+    extra_texture_paths: set[str] = set()
     for asset in project.assets:
         for texture_path in asset.material_slots.values():
-            if texture_path in copied_paths:
-                continue
-            source = ensure_within_workspace(project.root, texture_path)
-            target = generated_root / f"{mapping_index:03d}_{source.name}"
-            mapping_index += 1
-            shutil.copy2(source, target)
-            copied_paths[texture_path] = target.relative_to(unity_project).as_posix()
+            extra_texture_paths.add(texture_path)
+        for binding in asset.material_bindings:
+            extra_texture_paths.update(binding.texture_slots.values())
+    for target in project.template_targets:
+        for material in target.material_overrides:
+            extra_texture_paths.update(material.texture_slots.values())
+    for texture_path in sorted(extra_texture_paths, key=str.casefold):
+        if texture_path in copied_paths:
+            continue
+        source = ensure_within_workspace(project.root, texture_path)
+        target = generated_root / f"{mapping_index:03d}_{source.name}"
+        mapping_index += 1
+        shutil.copy2(source, target)
+        copied_paths[texture_path] = target.relative_to(unity_project).as_posix()
     request_assets: list[dict] = []
     for index, asset in enumerate(project.assets):
         source = ensure_within_workspace(project.root, asset.source_path)
@@ -337,34 +517,82 @@ def prepare_unity_project(
                 "requiredBones": [],
             }
         )
-    build_output = project.root / "Build" / "Unity"
-    if build_output.exists():
+    template_target = None
+    if command in TEMPLATE_COMMANDS:
+        template_targets = project.template_targets
+        if target_id:
+            template_targets = [
+                item for item in template_targets if item.target_id == target_id
+            ]
+        if len(template_targets) != 1:
+            raise ValueError("模板 Unity 命令必须指定一个换芯目标。")
+        template_target = template_targets[0]
+        build_output = (
+            project.root
+            / "Build"
+            / "TemplateRetarget"
+            / template_target.target_id
+            / "Generated"
+        )
+    else:
+        build_output = project.root / "Build" / "Unity"
+    if build_output.exists() and command not in {
+        "verify_template_bundle",
+        "verify_rebuild",
+    }:
         shutil.rmtree(build_output)
     build_output.mkdir(parents=True, exist_ok=True)
-    preview_output = (
-        project.root / "Build" / "Rebuild"
-        if command not in {"analyze", "build"}
-        else project.root / "Build" / "Preview"
-    )
+    if template_target is not None:
+        preview_output = (
+            project.root
+            / "Build"
+            / "TemplateRetarget"
+            / template_target.target_id
+            / "Preview"
+        )
+    else:
+        preview_output = (
+            project.root / "Build" / "Rebuild"
+            if command not in {"analyze", "build"}
+            else project.root / "Build" / "Preview"
+        )
     if command in {"analyze", "build"} and preview_output.exists():
         shutil.rmtree(preview_output)
     preview_output.mkdir(parents=True, exist_ok=True)
-    result_path = project.root / "Build" / "unity_result.json"
+    result_path = (
+        project.root
+        / "Build"
+        / "TemplateRetarget"
+        / template_target.target_id
+        / "Reports"
+        / f"{command}.json"
+        if template_target is not None
+        else project.root / "Build" / "unity_result.json"
+    )
+    result_path.parent.mkdir(parents=True, exist_ok=True)
     targets = project.rebuild_targets
-    if target_id:
+    if target_id and command not in TEMPLATE_COMMANDS:
         targets = [item for item in targets if item.target_id == target_id]
         if not targets:
             raise ValueError(f"找不到重建目标：{target_id}")
-    if command in UNITY_COMMANDS - {"analyze", "build"}:
+    if command in (UNITY_COMMANDS - {"analyze", "build"}):
         from .rebuild import snapshot_rebuild_inputs
 
         for target in targets:
             snapshot_rebuild_inputs(project, target)
+    if template_target is not None:
+        from .template_retarget import (
+            assert_template_source_unchanged,
+            snapshot_template_inputs,
+        )
+
+        assert_template_source_unchanged(project)
+        snapshot_template_inputs(project, template_target)
     request = {
         # v3 is a strict superset of the existing analyze/build payload.  The
         # Editor bridge still accepts v2 requests for older projects, while all
         # new requests carry one protocol version consistently.
-        "schemaVersion": 3,
+        "schemaVersion": 5 if command in TEMPLATE_COMMANDS else 3,
         "command": command,
         "requestId": uuid.uuid4().hex,
         "projectId": project.project_id,
@@ -376,6 +604,11 @@ def prepare_unity_project(
         "resultPath": str(result_path),
         "assets": request_assets,
         "rebuildTargets": [_target_payload(project, target) for target in targets],
+        "templateTargets": [
+            _template_target_payload(project, template_target, copied_paths)
+        ]
+        if template_target is not None
+        else [],
     }
     request_path = project.root / "Build" / "unity_request.json"
     request_path.write_text(
@@ -515,7 +748,7 @@ def run_unity_build(
     else:
         payload = {"ok": False, "errors": ["Unity 未生成结果文件。"]}
     bundle_outputs: dict[str, str] = {}
-    build_commands = {"build", "rebuild_bundle"}
+    build_commands = {"build", "rebuild_bundle", "build_template_bundle"}
     if command in build_commands and exit_code == 0 and payload.get("ok"):
         for bundle_name in payload.get("bundles", []) or []:
             relative = str(bundle_name).replace("\\", "/").strip("/")
@@ -566,6 +799,63 @@ def run_unity_build(
                 result_path=result_path.relative_to(project.root).as_posix(),
             )
         save_mod_project(project)
+    template_payload = dict(payload.get("template") or {})
+    if ok and command == "preview_template_retarget" and target_id:
+        target = next(
+            (item for item in project.template_targets if item.target_id == target_id),
+            None,
+        )
+        if target is not None:
+            from .template_retarget import (
+                template_target_fingerprint,
+                template_target_stat_fingerprint,
+            )
+
+            target.artifact.input_fingerprint = template_target_fingerprint(
+                project, target
+            )
+            target.artifact.input_stat_fingerprint = template_target_stat_fingerprint(
+                project, target
+            )
+            target.artifact.preview_report = result_path.relative_to(
+                project.root
+            ).as_posix()
+            target.artifact.verified = False
+            save_mod_project(project)
+    if ok and command == "build_template_bundle" and target_id:
+        target = next(
+            (item for item in project.template_targets if item.target_id == target_id),
+            None,
+        )
+        if target is not None and bundle_outputs:
+            from .template_retarget import (
+                register_template_output,
+                safe_template_bundle_name,
+            )
+
+            wanted = safe_template_bundle_name(target).casefold()
+            selected_output = next(
+                (
+                    local
+                    for archive_name, local in bundle_outputs.items()
+                    if archive_name.casefold().removeprefix("abdata/") == wanted
+                ),
+                "",
+            )
+            if not selected_output:
+                payload.setdefault("errors", []).append("Unity 未返回模板目标 Bundle。")
+                ok = False
+            else:
+                project.build_options["bundle_outputs"] = dict(bundle_outputs)
+                local_output = ensure_within_workspace(project.root, selected_output)
+                register_template_output(
+                    project,
+                    target,
+                    local_output,
+                    preview_report=target.artifact.preview_report,
+                    build_report=result_path,
+                    verified=False,
+                )
     return UnityBuildResult(
         ok=ok,
         exit_code=exit_code,
@@ -580,6 +870,7 @@ def run_unity_build(
         analysis=dict(payload.get("analysis") or {}),
         rebuild=dict(payload.get("rebuild") or {}),
         export_paths=[str(item) for item in payload.get("exports", [])],
+        template=template_payload,
     )
 
 
@@ -604,6 +895,65 @@ def run_unity_rebuild_command(
         command=command,
         target_id=target_id,
     )
+
+
+def run_unity_template_command(
+    project: ModProject,
+    bridge_source: str | Path,
+    command: str,
+    target_id: str,
+    *,
+    status_callback: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    timeout: float = 1800.0,
+) -> UnityBuildResult:
+    if command not in TEMPLATE_COMMANDS:
+        raise ValueError(f"不是模板换芯命令：{command}")
+    result = run_unity_build(
+        project,
+        bridge_source,
+        status_callback=status_callback,
+        cancel_event=cancel_event,
+        timeout=timeout,
+        command=command,
+        target_id=target_id,
+    )
+    if command != "build_template_bundle" or not result.ok:
+        return result
+    if status_callback:
+        status_callback("正在使用新的 Unity 进程独立回读模板 Bundle...")
+    verification = run_unity_build(
+        project,
+        bridge_source,
+        status_callback=status_callback,
+        cancel_event=cancel_event,
+        timeout=timeout,
+        command="verify_template_bundle",
+        target_id=target_id,
+    )
+    result.errors.extend(verification.errors)
+    result.warnings.extend(verification.warnings)
+    result.template = verification.template or result.template
+    result.ok = result.ok and verification.ok
+    if result.ok:
+        from .template_retarget import verify_template_output
+
+        target = next(
+            item for item in project.template_targets if item.target_id == target_id
+        )
+        diagnostics = verify_template_output(
+            project,
+            target,
+            result={"ok": verification.ok, "template": verification.template},
+        )
+        result.errors.extend(
+            item.message for item in diagnostics if item.severity == "error"
+        )
+        result.warnings.extend(
+            item.message for item in diagnostics if item.severity == "warning"
+        )
+        result.ok = result.ok and not result.errors
+    return result
 
 
 def run_unity_analysis(

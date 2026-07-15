@@ -102,6 +102,8 @@ _DIAGNOSTIC_STEPS = {
     "unity_environment": "validation",
     "missing_bundle": "build",
     "bundle_mapping": "build",
+    "low_level_pending": "safe_edit",
+    "low_level_unverified": "build",
     "unsafe_bundle": "build",
 }
 
@@ -196,7 +198,10 @@ def validate_project(
     if phase not in {"readiness", "package"}:
         raise ValueError(f"未知校验阶段：{phase}")
     compatibility = project.workflow.mode == "safe_edit"
-    if compatibility:
+    legacy_template_identity = project.workflow.mode == "template_retarget" and bool(
+        project.build_options.get("preserve_template_identity")
+    )
+    if compatibility or legacy_template_identity:
         structural_manifest_errors = validate_manifest(
             project.manifest, compatibility=True
         )
@@ -218,7 +223,8 @@ def validate_project(
     models = [asset for asset in project.assets if asset.kind == "model"]
     if (
         phase == "readiness"
-        and project.workflow.mode in {"new_build", "rebuild_imported"}
+        and project.workflow.mode
+        in {"new_build", "rebuild_imported", "template_retarget"}
         and not models
     ):
         diagnostics.append(
@@ -247,7 +253,9 @@ def validate_project(
     ids: set[tuple[str, int]] = set()
     main_targets: set[tuple[str, str]] = set()
     for entry in project.list_entries:
-        list_severity = "warning" if compatibility else "error"
+        list_severity = (
+            "warning" if compatibility or legacy_template_identity else "error"
+        )
         diagnostics.extend(
             _diag(list_severity, "list_entry", message, entry.name)
             for message in validate_list_entry(entry)
@@ -582,6 +590,24 @@ def validate_project(
                         step="build",
                     )
                 )
+    if project.workflow.mode == "template_retarget":
+        from .template_retarget import validate_template_step
+
+        diagnostics.extend(validate_template_step(project, phase=phase))
+    pending_low_level = [
+        item
+        for item in project.low_level_operations
+        if item.enabled and not item.applied
+    ]
+    if phase == "package" and pending_low_level:
+        diagnostics.append(
+            _diag(
+                "error",
+                "low_level_pending",
+                f"存在 {len(pending_low_level)} 个未应用的低层 Bundle 编辑，请先生成并回读副本。",
+                step="safe_edit",
+            )
+        )
     bundle_outputs = project.build_options.get("bundle_outputs") or {}
     if not isinstance(bundle_outputs, dict):
         diagnostics.append(
@@ -653,6 +679,7 @@ def validate_project(
                 )
             if (
                 not project.source_zipmod
+                and project.workflow.mode != "template_retarget"
                 and entry.main_data.casefold() not in available_prefabs
             ):
                 diagnostics.append(
@@ -677,7 +704,7 @@ def validate_project(
                     )
                 )
     conflicts = _identity_conflicts(project, conflict_roots)
-    if compatibility:
+    if compatibility or legacy_template_identity:
         for item in conflicts:
             item.severity = "warning"
     diagnostics.extend(conflicts)
@@ -705,6 +732,13 @@ def project_input_fingerprint(project: ModProject) -> str:
     payload["build_options"] = build_options
     for target in payload.get("rebuild_targets", []):
         target["artifact"] = {}
+    for target in payload.get("template_targets", []):
+        target["artifact"] = {}
+    for key in ("bundle_verification", "low_level_artifacts"):
+        payload.pop(key, None)
+    for transaction in payload.get("bundle_transactions", []):
+        transaction["status"] = ""
+        transaction["report_path"] = ""
     files: dict[str, str] = {}
     relative_paths = [asset.source_path for asset in project.assets]
     relative_paths.extend(
@@ -715,6 +749,16 @@ def project_input_fingerprint(project: ModProject) -> str:
     )
     if project.thumbnail_path:
         relative_paths.append(project.thumbnail_path)
+    relative_paths.extend(
+        operation.bundle_path
+        for operation in project.low_level_operations
+        if operation.bundle_path
+    )
+    relative_paths.extend(
+        transaction.bundle_path
+        for transaction in project.bundle_transactions
+        if transaction.bundle_path
+    )
     for relative in sorted(set(relative_paths)):
         try:
             path = ensure_within_workspace(project.root, relative)
@@ -896,17 +940,28 @@ def build_zipmod(
         if project.source_zipmod and Path(project.source_zipmod).is_file()
         else ""
     )
+    template_source = (
+        Path(project.template_source.source_path)
+        if project.workflow.mode == "template_retarget"
+        and project.template_source.source_path
+        else None
+    )
+    template_hash_before = (
+        project.template_source.source_sha256 if template_source is not None else ""
+    )
     staging = Path(tempfile.mkdtemp(prefix="zipmod.", dir=str(project.root / "Build")))
     try:
         if status:
             status("正在组装 zipmod 文件树...")
         imported = project.root / "Imported"
-        if imported.exists():
+        if imported.exists() and project.workflow.mode != "template_retarget":
             shutil.copytree(imported, staging, dirs_exist_ok=True)
+        identity_compatibility = project.workflow.mode == "safe_edit" or (
+            project.workflow.mode == "template_retarget"
+            and bool(project.build_options.get("preserve_template_identity"))
+        )
         (staging / "manifest.xml").write_bytes(
-            build_manifest_xml(
-                project.manifest, compatibility=project.workflow.mode == "safe_edit"
-            )
+            build_manifest_xml(project.manifest, compatibility=identity_compatibility)
         )
         if project.source_zipmod:
             existing_list_root = staging / "abdata" / "list" / "characustom"
@@ -931,9 +986,7 @@ def build_zipmod(
                 ch for ch in entry.category if ch.isalnum() or ch in "_-"
             )
             (list_root / f"{index:02d}_{safe_category}.csv").write_bytes(
-                build_chalist_csv(
-                    entry, compatibility=project.workflow.mode == "safe_edit"
-                )
+                build_chalist_csv(entry, compatibility=identity_compatibility)
             )
         for archive_name, local_path in (
             project.build_options.get("bundle_outputs") or {}
@@ -971,7 +1024,7 @@ def build_zipmod(
             pending_path,
             expected_guid=project.manifest.guid,
             target_game=project.target_game,
-            compatibility=project.workflow.mode == "safe_edit",
+            compatibility=identity_compatibility,
         )
         report.diagnostics.extend(verify_diagnostics)
         report.entries = entries
@@ -986,6 +1039,14 @@ def build_zipmod(
             sha256_file(project.source_zipmod) if source_hash_before else ""
         )
         report.source_unchanged = source_hash_before == source_hash_after
+        if template_source is not None:
+            from .template_retarget import _source_digest
+
+            report.source_unchanged = report.source_unchanged and (
+                template_source.exists()
+                and _source_digest(template_source, project.template_source.source_kind)
+                == template_hash_before
+            )
         if not report.source_unchanged:
             report.ok = False
             report.diagnostics.append(
@@ -1067,7 +1128,7 @@ def verify_zipmod(
                             or getattr(file, "unity_version", "")
                         )
                         for file in env.files.values()
-                    }
+                    } - {""}
                     if versions and expected_version not in versions:
                         diagnostics.append(
                             _diag(

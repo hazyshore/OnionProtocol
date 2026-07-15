@@ -50,11 +50,15 @@ class NewModProjectDialog(QDialog):
         self.type_combo.addItem("饰品", "accessory")
         self.type_combo.addItem("服装 / 鞋袜", "clothing")
         self.type_combo.addItem("发型", "hair")
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("使用模板换芯（推荐）", "template_retarget")
+        self.mode_combo.addItem("从零 Unity 构建（高级）", "new_build")
         form.addRow("名称", self.name_edit)
         form.addRow("作者", self.author_edit)
         form.addRow("GUID（可留空自动生成）", self.guid_edit)
         form.addRow("目标游戏", self.game_combo)
         form.addRow("Mod 类型", self.type_combo)
+        form.addRow("制作路线", self.mode_combo)
         layout.addLayout(form)
         hint = QLabel("项目始终在独立工作区构建，不会修改游戏或来源 zipmod。")
         hint.setWordWrap(True)
@@ -92,6 +96,7 @@ class NewModProjectDialog(QDialog):
             "guid": self.guid_edit.text().strip(),
             "target_game": str(self.game_combo.currentData()),
             "mod_type": str(self.type_combo.currentData()),
+            "workflow_mode": str(self.mode_combo.currentData()),
         }
 
 

@@ -77,18 +77,31 @@ REBUILD_STEPS = (
     StepDefinition("build", "校验/构建", "build"),
 )
 
+TEMPLATE_RETARGET_STEPS = (
+    StepDefinition("template_source", "选择模板", "template_source"),
+    StepDefinition("template_contract", "MainData/契约", "template_contract"),
+    StepDefinition("template_fbx", "导入 FBX", "template_fbx"),
+    StepDefinition("template_skeleton", "骨架/节点", "template_skeleton"),
+    StepDefinition("template_renderer", "Renderer/Mesh", "template_renderer"),
+    StepDefinition("template_material", "材质/贴图", "template_material"),
+    StepDefinition("template_metadata", "CSV/XML/缩略图", "template_metadata"),
+    StepDefinition("template_build", "预览/构建", "template_build"),
+)
+
 
 class _Panel(QFrame):
     def __init__(self, title: str, parent=None):
         super().__init__(parent)
         self.setObjectName("WorkflowPanel")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 12)
+        layout.setContentsMargins(4, 3, 4, 4)
+        layout.setSpacing(3)
         heading = QLabel(title)
         heading.setObjectName("WorkflowPanelTitle")
         layout.addWidget(heading)
         self.body = QVBoxLayout()
-        self.body.setContentsMargins(0, 4, 0, 0)
+        self.body.setContentsMargins(0, 2, 0, 0)
+        self.body.setSpacing(3)
         layout.addLayout(self.body, 1)
 
 
@@ -205,6 +218,7 @@ class WorkflowProjectPage(QWidget):
             "new_build": "新建并构建",
             "safe_edit": "既有 Mod 安全编辑（兼容校验）",
             "rebuild_imported": "既有 Mod Unity 重建",
+            "template_retarget": "模板换芯式制作",
         }.get(project.workflow.mode, project.workflow.mode)
         self.identity.setText(
             f"{manifest.name}\n\n{project.target_game.upper()} · {project.mod_type}\n{mode}"
@@ -334,7 +348,7 @@ class WorkflowSourcePage(QWidget):
             return
         from core.koi_mod_studio import validate_unity_environment
 
-        status = validate_unity_environment(project)
+        status = validate_unity_environment(project, probe_editor=False)
         self.detail.setText(
             f"期望 Unity：{status.expected_version}\n检测版本：{status.detected_version or '未知'}\n"
             f"Editor：{status.editor_path or '未配置'}\n模板：{status.template_path or '未配置'}\n\n"
@@ -360,22 +374,32 @@ class WorkflowModelPage(QWidget):
     def __init__(self, workspace, parent=None):
         super().__init__(parent)
         self.workspace = workspace
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        split = QSplitter(Qt.Orientation.Horizontal)
-        layout.addWidget(split)
-        objects = _Panel("模型对象")
+        self.target_bar = QFrame()
+        self.target_bar.setObjectName("WorkflowPanel")
+        target_layout = QHBoxLayout(self.target_bar)
+        target_layout.setContentsMargins(6, 4, 6, 4)
+        target_layout.setSpacing(4)
+        target_layout.addWidget(QLabel("当前制作目标 Target"))
+        self.target_combo = QComboBox()
+        self.target_combo.setMinimumWidth(360)
+        self.target_combo.currentIndexChanged.connect(self._target_changed)
+        target_layout.addWidget(self.target_combo, 1)
+        self.target_status = QLabel("尚未选择 MainData")
+        target_layout.addWidget(self.target_status)
+        self.preview_target_button = QPushButton("加载预览 Preview")
+        self.preview_target_button.clicked.connect(workspace.preview_current_bundle)
+        target_layout.addWidget(self.preview_target_button)
+        self.analyze_target_button = QPushButton("解析层级 Analyze")
+        self.analyze_target_button.clicked.connect(workspace.analyze_current_bundle)
+        target_layout.addWidget(self.analyze_target_button)
+        layout.addWidget(self.target_bar)
+        self.scene_objects_panel = _Panel("场景对象 Scene Objects")
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["对象", "类型"])
+        self.tree.setHeaderLabels(["对象 Object", "场景指标"])
         self.tree.itemSelectionChanged.connect(self._selection_changed)
-        objects.body.addWidget(self.tree)
-        analyze = QPushButton("重新分析")
-        analyze.clicked.connect(workspace.analyze_models)
-        objects.body.addWidget(analyze)
-        deep = QPushButton("深度分析选中 Bundle")
-        deep.clicked.connect(self._analyze_selected_bundle)
-        objects.body.addWidget(deep)
-        split.addWidget(objects)
+        self.scene_objects_panel.body.addWidget(self.tree)
 
         scene = _Panel("Scene · Z-up")
         toolbar = QHBoxLayout()
@@ -408,20 +432,18 @@ class WorkflowModelPage(QWidget):
         self.scene_layout = QVBoxLayout(self.scene_host)
         self.scene_layout.setContentsMargins(0, 0, 0, 0)
         self.placeholder = QLabel(
-            "选择 Imported Bundle 或使用匹配 Unity 分析 FBX 后显示场景。"
+            "在左侧 Mod 结构中选择 MainData，然后点击“刷新预览 Preview”。"
         )
         self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.placeholder.setWordWrap(True)
         self.scene_layout.addWidget(self.placeholder)
         scene.body.addWidget(self.scene_host, 1)
-        split.addWidget(scene)
+        layout.addWidget(scene, 1)
 
-        diagnostics = _Panel("模型诊断")
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
-        diagnostics.body.addWidget(self.detail)
-        split.addWidget(diagnostics)
-        split.setSizes([270, 700, 330])
+        self.detail.setMinimumHeight(150)
+        self.detail.setPlainText("未选择场景或 Unity 层级对象。")
 
     def attach_viewer(self, viewer):
         if self.placeholder is not None:
@@ -432,121 +454,120 @@ class WorkflowModelPage(QWidget):
 
     def refresh(self):
         self.tree.clear()
+        if self.workspace.project is None:
+            return
+        self._refresh_targets()
+        scene = (
+            getattr(self.workspace.viewer, "_scene", None)
+            if self.workspace.viewer is not None
+            else None
+        )
+        if scene is None or not scene.meshes:
+            empty = QTreeWidgetItem(["尚未加载 Scene", "选择 Bundle 或生成预览"])
+            empty.setDisabled(True)
+            self.tree.addTopLevelItem(empty)
+            self.detail.setPlainText(
+                "未选择场景对象。\n\n这里仅显示当前 Scene 中实际加载的 Mesh；"
+                "项目资源和 ChaListData 不在此处重复显示。"
+            )
+            return
+        root_name = self.workspace.current_preview_root_name or scene.title or "Scene"
+        root = QTreeWidgetItem(
+            [root_name, f"{scene.mesh_count} Mesh · {scene.vertex_count} 顶点"]
+        )
+        self.tree.addTopLevelItem(root)
+        for mesh in scene.meshes:
+            item = QTreeWidgetItem(
+                [
+                    mesh.name,
+                    f"{mesh.vertex_count} 顶点 · {mesh.triangle_count} 三角面",
+                ]
+            )
+            item.setData(
+                0,
+                Qt.ItemDataRole.UserRole + 3,
+                self.workspace._scene_mesh_key(mesh),
+            )
+            root.addChild(item)
+        root.setExpanded(True)
+        self.detail.setPlainText(
+            f"Scene：{root_name}\nMesh：{scene.mesh_count}\n"
+            f"顶点：{scene.vertex_count}\n三角面：{scene.triangle_count}\n\n"
+            "选择左侧 Mesh 查看局部指标。"
+        )
+
+    def _refresh_targets(self):
         project = self.workspace.project
         if project is None:
             return
-        analysis = self.workspace.current_analysis or {}
-        models = analysis.get("models") or []
-        for asset in project.assets:
-            if asset.kind != "model":
-                continue
-            root = QTreeWidgetItem([asset.name or Path(asset.source_path).stem, "模型"])
-            root.setData(0, Qt.ItemDataRole.UserRole, asset.resource_id)
-            self.tree.addTopLevelItem(root)
-            model = next(
-                (item for item in models if item.get("assetName") == asset.name), None
+        selected = self.workspace.current_list_entry_index
+        self.target_combo.blockSignals(True)
+        self.target_combo.clear()
+        for index, entry in enumerate(project.list_entries):
+            self.target_combo.addItem(
+                f"{entry.name} · {entry.category} · {entry.main_data or '(无 MainData)'}",
+                index,
             )
-            if model:
-                for renderer in model.get("renderers") or []:
-                    renderer_item = QTreeWidgetItem(
-                        [
-                            renderer.get("path", ""),
-                            renderer.get("rendererType", "Renderer"),
-                        ]
-                    )
-                    renderer_item.setData(
-                        0, Qt.ItemDataRole.UserRole + 2, renderer.get("meshName", "")
-                    )
-                    root.addChild(renderer_item)
-                for bone in model.get("bones") or []:
-                    root.addChild(QTreeWidgetItem([str(bone), "Bone"]))
-            root.setExpanded(True)
-        if project.list_entries:
-            scene = (
-                getattr(self.workspace.viewer, "_scene", None)
-                if self.workspace.viewer is not None
-                else None
+        if self.target_combo.count():
+            wanted = self.target_combo.findData(selected)
+            self.target_combo.setCurrentIndex(wanted if wanted >= 0 else 0)
+            self.workspace.select_workflow_target(
+                int(self.target_combo.currentData()), update_combo=False
             )
-            preview_root = str(
-                self.workspace.current_preview_root_name or ""
-            ).casefold()
-            for index, entry in enumerate(project.list_entries):
-                item = QTreeWidgetItem([entry.name, entry.category])
-                item.setData(0, Qt.ItemDataRole.UserRole + 1, index)
-                self.tree.addTopLevelItem(item)
-                if (
-                    scene is not None
-                    and preview_root
-                    and entry.main_data.casefold() == preview_root
-                ):
-                    for mesh in scene.meshes:
-                        mesh_item = QTreeWidgetItem(
-                            [
-                                mesh.name,
-                                f"Mesh · {mesh.vertex_count} 顶点 / {mesh.triangle_count} 面",
-                            ]
-                        )
-                        mesh_item.setData(
-                            0,
-                            Qt.ItemDataRole.UserRole + 3,
-                            self.workspace._scene_mesh_key(mesh),
-                        )
-                        item.addChild(mesh_item)
-                    item.setExpanded(True)
-        self._show_analysis_summary()
+        else:
+            self.target_combo.addItem("尚未建立 ChaListData / MainData", None)
+            self.target_status.setText("请先完成列表或模板目标")
+        self.target_combo.blockSignals(False)
+        enabled = bool(project.list_entries)
+        self.preview_target_button.setEnabled(enabled)
+        self.analyze_target_button.setEnabled(enabled)
 
-    def _show_analysis_summary(self):
-        analysis = self.workspace.current_analysis or {}
-        lines = []
-        for model in analysis.get("models") or []:
-            lines.append(f"{model.get('assetName', '模型')}")
-            lines.append(f"  Renderer：{len(model.get('renderers') or [])}")
-            lines.append(f"  Mesh：{len(model.get('meshes') or [])}")
-            lines.append(f"  骨骼：{len(model.get('bones') or [])}")
-            for mesh in model.get("meshes") or []:
-                lines.append(
-                    f"  {mesh.get('name')}: {mesh.get('vertexCount', 0)} 顶点 / {mesh.get('triangleCount', 0)} 三角面 / {mesh.get('subMeshCount', 0)} 子网格"
-                )
-        self.detail.setPlainText("\n".join(lines) or "尚无结构化模型分析。")
+    def _target_changed(self, _index: int):
+        value = self.target_combo.currentData()
+        if value is not None:
+            self.workspace.select_workflow_target(int(value), update_combo=False)
 
     def _selection_changed(self):
-        project = self.workspace.project
         item = self.tree.currentItem()
-        entry_index = item.data(0, Qt.ItemDataRole.UserRole + 1) if item else None
-        mesh_name = (
-            str(item.data(0, Qt.ItemDataRole.UserRole + 2) or "") if item else ""
-        )
         scene_mesh_key = (
             str(item.data(0, Qt.ItemDataRole.UserRole + 3) or "") if item else ""
         )
         if scene_mesh_key:
             self.workspace.review_scene_mesh(scene_mesh_key)
-            return
-        if mesh_name:
-            self.workspace.viewer_focus_name(mesh_name)
-            return
-        if project is not None and entry_index is not None:
-            try:
-                entry = project.list_entries[int(entry_index)]
-            except (ValueError, IndexError, TypeError):
-                return
-            bundle = self.workspace._bundle_path_for_list_entry(entry)
-            if bundle is not None:
-                self.workspace._start_bundle_preview(bundle, root_name=entry.main_data)
+            scene = getattr(self.workspace.viewer, "_scene", None)
+            mesh = next(
+                (
+                    value
+                    for value in (scene.meshes if scene is not None else [])
+                    if self.workspace._scene_mesh_key(value) == scene_mesh_key
+                ),
+                None,
+            )
+            if mesh is not None:
+                self.detail.setPlainText(
+                    f"名称：{mesh.name}\n类型：Scene Mesh\n"
+                    f"顶点：{mesh.vertex_count}\n三角面：{mesh.triangle_count}\n"
+                    f"来源：{mesh.source_path or '-'}\n\n"
+                    "这是当前预览对象的局部信息，不包含项目级构建诊断。"
+                )
 
     def _analyze_selected_bundle(self):
-        project = self.workspace.project
-        item = self.tree.currentItem()
-        entry_index = item.data(0, Qt.ItemDataRole.UserRole + 1) if item else None
-        if project is None or entry_index is None:
-            return
-        try:
-            entry = project.list_entries[int(entry_index)]
-        except (ValueError, IndexError, TypeError):
-            return
-        bundle = self.workspace._bundle_path_for_list_entry(entry)
-        if bundle is not None:
-            self.workspace.analyze_bundle(bundle)
+        self.workspace._analyze_current_context()
+
+    def show_object_record(self, record, source_path: str = ""):
+        details = [
+            f"名称：{record.name or '(未命名)'}",
+            f"类型：{record.type_name}",
+            f"PathID：{record.path_id}",
+            f"层级：{record.hierarchy_path or '-'}",
+        ]
+        for key, value in sorted((record.details or {}).items()):
+            if isinstance(value, (str, int, float, bool)):
+                details.append(f"{key}：{value}")
+        if source_path:
+            details.append(f"Bundle：{source_path}")
+        details.append("\n这里是当前对象的只读局部信息。")
+        self.detail.setPlainText("\n".join(details))
 
 
 class WorkflowPrefabPage(QWidget):
@@ -1011,7 +1032,7 @@ class WorkflowScopePage(QWidget):
         super().__init__(parent)
         self.workspace = workspace
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(90, 50, 90, 50)
+        layout.setContentsMargins(12, 8, 12, 8)
         title = QLabel("选择既有 Mod 的编辑路线")
         title.setStyleSheet("font-size: 22px; font-weight: 600;")
         layout.addWidget(title)
@@ -1326,7 +1347,7 @@ class WorkflowRebuildRoundtripPage(QWidget):
         super().__init__(parent)
         self.workspace = workspace
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(70, 36, 70, 36)
+        layout.setContentsMargins(12, 8, 12, 8)
         title = QLabel("绑骨模型 glTF / FBX 往返")
         title.setStyleSheet("font-size: 22px; font-weight: 600;")
         layout.addWidget(title)
@@ -1727,6 +1748,8 @@ class WorkflowValidationPage(QWidget):
         self.policy.setText(
             "兼容校验：旧格式和混合类别只提示，不阻止重新打包。"
             if project is not None and project.workflow.mode == "safe_edit"
+            else "损坏导向校验：模板旧 GUID/ID 等不规范内容只警告；保护节点、引用、骨骼和回读失败才阻断。"
+            if project is not None and project.workflow.mode == "template_retarget"
             else "严格校验：用于新建和 Unity 重建项目。"
         )
         self.show_diagnostics(self.workspace.last_diagnostics)
@@ -1737,7 +1760,7 @@ class WorkflowBuildPage(QWidget):
         super().__init__(parent)
         self.workspace = workspace
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(70, 34, 70, 34)
+        layout.setContentsMargins(12, 8, 12, 8)
         title = QLabel("构建、安装与游戏验证")
         title.setStyleSheet("font-size: 22px; font-weight: 600;")
         layout.addWidget(title)
@@ -1797,8 +1820,8 @@ class WorkflowShell(QWidget):
         self.page_by_name: dict[str, QWidget] = {}
         self.current_step = "project"
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(3)
 
         header = QFrame()
         header.setObjectName("WorkflowHeader")
@@ -1818,10 +1841,22 @@ class WorkflowShell(QWidget):
         self.step_bar = QFrame()
         self.step_bar.setObjectName("WorkflowStepBar")
         self.step_layout = QHBoxLayout(self.step_bar)
-        self.step_layout.setContentsMargins(6, 5, 6, 5)
+        self.step_layout.setContentsMargins(2, 2, 2, 2)
+        self.step_layout.setSpacing(2)
         layout.addWidget(self.step_bar)
 
         self.stack = QStackedWidget()
+        from .template_workflow import (
+            TemplateBuildPage,
+            TemplateContractPage,
+            TemplateFbxPage,
+            TemplateMaterialPage,
+            TemplateMetadataPage,
+            TemplateRendererPage,
+            TemplateSkeletonPage,
+            TemplateSourcePage,
+        )
+
         pages = {
             "project": WorkflowProjectPage(workspace),
             "source": WorkflowSourcePage(workspace),
@@ -1839,6 +1874,14 @@ class WorkflowShell(QWidget):
             "rebuild_compare": WorkflowRebuildComparePage(workspace),
             "validation": WorkflowValidationPage(workspace),
             "build": WorkflowBuildPage(workspace),
+            "template_source": TemplateSourcePage(workspace),
+            "template_contract": TemplateContractPage(workspace),
+            "template_fbx": TemplateFbxPage(workspace),
+            "template_skeleton": TemplateSkeletonPage(workspace),
+            "template_renderer": TemplateRendererPage(workspace),
+            "template_material": TemplateMaterialPage(workspace),
+            "template_metadata": TemplateMetadataPage(workspace),
+            "template_build": TemplateBuildPage(workspace),
         }
         self.page_by_name = pages
         for page in pages.values():
@@ -1891,6 +1934,11 @@ class WorkflowShell(QWidget):
 
     @property
     def model_page(self) -> WorkflowModelPage:
+        if (
+            self.project is not None
+            and self.project.workflow.mode == "template_retarget"
+        ):
+            return self.page_by_name["template_renderer"]  # type: ignore[return-value]
         return self.page_by_name["model"]  # type: ignore[return-value]
 
     @property
@@ -1900,7 +1948,9 @@ class WorkflowShell(QWidget):
     def set_project(self, project):
         self.project = project
         self.steps = (
-            SAFE_EDIT_STEPS
+            TEMPLATE_RETARGET_STEPS
+            if project.workflow.mode == "template_retarget"
+            else SAFE_EDIT_STEPS
             if project.workflow.mode == "safe_edit"
             else REBUILD_STEPS
             if project.workflow.mode == "rebuild_imported"
@@ -1941,8 +1991,35 @@ class WorkflowShell(QWidget):
             button.setChecked(step_key == definition.key)
         page = self.page_by_name[definition.page]
         self.stack.setCurrentWidget(page)
+        self.workspace.update_inspector_context(definition.page)
+        self.workspace.update_step_context(definition.key, definition.page)
+        editor_tabs = getattr(self.workspace, "editor_tabs", None)
+        if editor_tabs is not None:
+            editor_tabs.setCurrentWidget(self)
         if hasattr(page, "refresh"):
             page.refresh()
+        if definition.page in {"template_material", "material"}:
+            self.workspace.ensure_texture_index_async()
+            bottom_dock = getattr(self.workspace, "bottom_dock", None)
+            bottom_tabs = getattr(self.workspace, "bottom_tabs", None)
+            texture_browser = getattr(self.workspace, "texture_browser", None)
+            if bottom_dock is not None:
+                bottom_dock.show()
+                bottom_dock.raise_()
+            if bottom_tabs is not None and texture_browser is not None:
+                bottom_tabs.setCurrentWidget(texture_browser)
+        elif definition.page in {"validation", "template_build", "build"}:
+            bottom_dock = getattr(self.workspace, "bottom_dock", None)
+            bottom_tabs = getattr(self.workspace, "bottom_tabs", None)
+            if bottom_dock is not None:
+                bottom_dock.show()
+                bottom_dock.raise_()
+            if bottom_tabs is not None:
+                bottom_tabs.setCurrentWidget(
+                    self.workspace.validation_table
+                    if definition.page == "validation"
+                    else self.workspace.build_page
+                )
         if self.project is not None and save:
             self.project.workflow.current_step = definition.key
             save_mod_project(self.project)
@@ -2001,16 +2078,22 @@ class WorkflowShell(QWidget):
             "new_build": "新建构建",
             "safe_edit": "安全编辑·兼容校验",
             "rebuild_imported": "Unity 重建",
+            "template_retarget": "模板换芯",
         }.get(project.workflow.mode, project.workflow.mode)
         self.mode_label.setText(
             f"{project.target_game.upper()} · {project.mod_type} · {mode}"
         )
         from core.koi_mod_studio import validate_unity_environment
 
-        needs_unity = project.workflow.mode != "safe_edit" and any(
-            asset.kind == "model" for asset in project.assets
+        needs_unity = project.workflow.mode == "template_retarget" or (
+            project.workflow.mode != "safe_edit"
+            and any(asset.kind == "model" for asset in project.assets)
         )
-        environment = validate_unity_environment(project) if needs_unity else None
+        environment = (
+            validate_unity_environment(project, probe_editor=False)
+            if needs_unity
+            else None
+        )
         self.unity_label.setText(
             "Unity ✓" if environment is None or environment.ok else "Unity 未就绪"
         )
@@ -2036,11 +2119,18 @@ class WorkflowShell(QWidget):
                 if step_errors
                 else (f"{base}  ~{step_warnings}" if step_warnings else f"{base}  ✓")
             )
-        build_page: WorkflowBuildPage = self.page_by_name["build"]  # type: ignore[assignment]
+        build_page = (
+            self.page_by_name["template_build"]
+            if project.workflow.mode == "template_retarget"
+            else self.page_by_name["build"]
+        )
         build_page.refresh()
+        update_status = getattr(self.workspace, "_update_workspace_status", None)
+        if callable(update_status):
+            update_status(diagnostics, environment)
 
     def show_task(self, message: str, *, running: bool = True):
-        self.drawer.show()
+        self.drawer.setVisible(running)
         self.task_status.setText(message)
         self.cancel_button.setEnabled(running)
         self.progress.setRange(0, 0 if running else 1)

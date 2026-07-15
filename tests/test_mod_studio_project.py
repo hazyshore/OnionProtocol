@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from core.koi_mod_studio import (
+    CURRENT_PROJECT_SCHEMA,
     ModAsset,
     ModListEntry,
     create_mod_project,
@@ -118,7 +119,7 @@ class ModStudioProjectTests(unittest.TestCase):
 
             loaded = load_mod_project(root)
 
-            self.assertEqual(loaded.schema_version, 3)
+            self.assertEqual(loaded.schema_version, CURRENT_PROJECT_SCHEMA)
             self.assertEqual(loaded.workflow.mode, "new_build")
             self.assertTrue(loaded.assets[0].resource_id)
             self.assertEqual(

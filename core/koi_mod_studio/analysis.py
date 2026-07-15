@@ -177,10 +177,35 @@ def _iter_pointers(value: Any):
         yield file_id, path_id
 
 
+def _typetree_pointers(value: Any, *, depth: int = 0):
+    """Yield PPtr pairs from a Unity typetree without retaining raw user data."""
+
+    if depth > 24:
+        return
+    if isinstance(value, dict):
+        path_value = value.get("m_PathID", value.get("path_id"))
+        file_value = value.get("m_FileID", value.get("file_id", 0))
+        if path_value is not None:
+            try:
+                path_id = int(path_value or 0)
+                file_id = int(file_value or 0)
+            except (TypeError, ValueError):
+                path_id = 0
+                file_id = 0
+            if path_id:
+                yield file_id, path_id
+        for child in value.values():
+            yield from _typetree_pointers(child, depth=depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _typetree_pointers(child, depth=depth + 1)
+
+
 def _known_references(type_name: str, data: Any) -> list[tuple[int, int]]:
     fields = {
         "GameObject": ("m_Component",),
         "Transform": ("m_GameObject", "m_Father", "m_Children"),
+        "Animator": ("m_GameObject", "m_Avatar", "m_Controller"),
         "SkinnedMeshRenderer": (
             "m_GameObject",
             "m_Mesh",
@@ -191,6 +216,7 @@ def _known_references(type_name: str, data: Any) -> list[tuple[int, int]]:
         "MeshRenderer": ("m_GameObject", "m_Materials"),
         "MeshFilter": ("m_GameObject", "m_Mesh"),
         "Material": ("m_Shader",),
+        "MonoBehaviour": ("m_GameObject", "m_Script"),
     }.get(type_name, ())
     result: list[tuple[int, int]] = []
     for field_name in fields:
@@ -253,12 +279,16 @@ def analyze_imported_bundle(
         interesting = {
             "GameObject",
             "Transform",
+            "Animator",
             "SkinnedMeshRenderer",
             "MeshRenderer",
             "MeshFilter",
             "Mesh",
             "Material",
             "Texture2D",
+            "MonoBehaviour",
+            "MonoScript",
+            "Shader",
         }
         loaded: dict[int, tuple[str, Any]] = {}
         for obj in env.objects:
@@ -286,6 +316,33 @@ def analyze_imported_bundle(
                     details = {
                         "material_slots": len(getattr(data, "m_Materials", []) or [])
                     }
+                elif type_name == "MonoBehaviour":
+                    try:
+                        tree = obj.read_typetree()
+                        details = {
+                            "serialized_references": [
+                                {"file_id": file_id, "path_id": reference}
+                                for file_id, reference in sorted(
+                                    set(_typetree_pointers(tree))
+                                )
+                            ]
+                        }
+                    except Exception:
+                        details = {}
+                elif type_name == "MonoScript":
+                    details = {
+                        "class_name": str(getattr(data, "m_ClassName", "") or ""),
+                        "namespace": str(getattr(data, "m_Namespace", "") or ""),
+                        "assembly_name": str(getattr(data, "m_AssemblyName", "") or ""),
+                    }
+                elif type_name == "Shader":
+                    details = {
+                        "shader_name": str(
+                            getattr(data, "m_ParsedForm", "")
+                            or getattr(data, "m_Name", "")
+                            or ""
+                        )
+                    }
                 result.objects.append(
                     ImportedObjectRecord(
                         type_name, path_id, _object_name(data), details
@@ -304,7 +361,18 @@ def analyze_imported_bundle(
         external: set[str] = set()
         for path_id, (type_name, data) in loaded.items():
             local_refs: set[int] = set()
-            for file_id, referenced in _known_references(type_name, data):
+            references = list(_known_references(type_name, data))
+            if path_id in records and type_name == "MonoBehaviour":
+                references.extend(
+                    (
+                        int(item.get("file_id", 0)),
+                        int(item.get("path_id", 0)),
+                    )
+                    for item in records[path_id].details.get(
+                        "serialized_references", []
+                    )
+                )
+            for file_id, referenced in references:
                 if file_id:
                     if 0 < file_id <= len(external_paths):
                         # Keep the dependency path separately; the object-level
@@ -357,6 +425,20 @@ def analyze_imported_bundle(
             _, game_object_id = _pointer_key(getattr(data, "m_GameObject", None))
             if game_object_id in records:
                 records[path_id].hierarchy_path = records[game_object_id].hierarchy_path
+        for path_id, (type_name, data) in loaded.items():
+            if type_name != "MonoBehaviour" or path_id not in records:
+                continue
+            _, script_id = _pointer_key(getattr(data, "m_Script", None))
+            script = records.get(script_id)
+            class_name = ""
+            if script is not None:
+                class_name = str(script.details.get("class_name") or script.name)
+            records[path_id].details.update(
+                {
+                    "component_type": class_name or "MonoBehaviour",
+                    "script_path_id": script_id,
+                }
+            )
         result.top_level_assets.sort()
         result.unresolved_references = sorted(external)
         if len(result.objects) >= 20_000:

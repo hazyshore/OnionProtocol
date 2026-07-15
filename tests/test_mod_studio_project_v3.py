@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from core.koi_mod_studio import (
+    CURRENT_PROJECT_SCHEMA,
     BundleAssetRef,
     ComponentDecision,
     MeshOperation,
@@ -15,7 +16,7 @@ from core.koi_mod_studio import (
 
 
 class ModStudioProjectV3Tests(unittest.TestCase):
-    def test_v2_migrates_to_v3_and_preserves_unknown_fields(self):
+    def test_v2_migrates_to_current_and_preserves_unknown_fields(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)
             project = create_mod_project(root, name="Legacy", author="A")
@@ -31,11 +32,11 @@ class ModStudioProjectV3Tests(unittest.TestCase):
 
             loaded = load_mod_project(root)
 
-            self.assertEqual(loaded.schema_version, 3)
+            self.assertEqual(loaded.schema_version, CURRENT_PROJECT_SCHEMA)
             self.assertEqual(loaded.unknown_fields["future_extension"], {"keep": True})
             self.assertTrue(list((root / ".backups").glob("project-*.json")))
             saved = json.loads(loaded.metadata_path.read_text(encoding="utf-8"))
-            self.assertEqual(saved["schema_version"], 3)
+            self.assertEqual(saved["schema_version"], CURRENT_PROJECT_SCHEMA)
             self.assertIn("rebuild_targets", saved)
 
     def test_v3_rebuild_types_roundtrip(self):

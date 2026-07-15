@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QToolBar,
     QStackedWidget,
     QTabWidget,
     QTableWidget,
@@ -44,6 +45,9 @@ from core.koi_mod_studio import (
     RebuildTarget,
     MeshOperation,
     BundleAssetRef,
+    TemplateRetargetOperation,
+    TemplateMaterialOverride,
+    ComponentReferenceBinding,
     build_zipmod,
     compare_rebuild_inventories,
     create_mod_project,
@@ -57,6 +61,7 @@ from core.koi_mod_studio import (
     run_unity_build,
     run_unity_analysis,
     run_unity_rebuild_command,
+    run_unity_template_command,
     run_blender_conversion,
     snapshot_rebuild_inputs,
     register_rebuild_output,
@@ -65,6 +70,25 @@ from core.koi_mod_studio import (
     validate_project,
     validate_sideloader_logs,
     validate_unity_environment,
+    import_template_source,
+    import_template_companions,
+    infer_template_contract,
+    validate_template_step,
+    safe_template_bundle_name,
+    TextureAssetRef,
+    TexturePreviewResult,
+    decode_texture_preview,
+    extract_bundle_texture_copy,
+    index_all_project_textures,
+    prune_texture_cache,
+    LowLevelEditOperation,
+    BoneMapping,
+    RendererReplacement,
+    SubmeshOperation,
+    inspect_bundle_document,
+    create_bundle_transaction,
+    apply_bundle_transaction,
+    export_bundle_asset,
 )
 from core.koi_mod_studio import (
     MaterialValueEdit,
@@ -79,6 +103,14 @@ from ui.preview_scene_view.viewer import Enhanced3DViewer
 from .dialogs import ModListEditorDialog, NewModProjectDialog, ThumbnailEditorDialog
 from .dark_style import MOD_STUDIO_FILE_DIALOG_OPTIONS, apply_mod_studio_dark_style
 from .workflow import WorkflowShell
+from .texture_widgets import (
+    StudioSelection,
+    StudioSelectionController,
+    TextureBrowserWidget,
+    TextureDropFilter,
+    TextureInspectorWidget,
+    TexturePreviewPanel,
+)
 
 
 class _CallableThread(QThread):
@@ -116,10 +148,12 @@ class ModStudioWorkspace(QMainWindow):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowTitle("Onion Mod 制作工作台")
         self.resize(1440, 900)
+        self.setMinimumSize(1180, 720)
         apply_mod_studio_dark_style(self)
         self.owner = owner
         self.project: ModProject | None = None
         self.task_thread: _CallableThread | None = None
+        self.texture_thumbnail_thread: _CallableThread | None = None
         self._undo_snapshots: list[dict] = []
         self._redo_snapshots: list[dict] = []
         self._last_validation_error_count: int | None = None
@@ -127,16 +161,36 @@ class ModStudioWorkspace(QMainWindow):
         self.last_diagnostics: list[BuildDiagnostic] = []
         self.current_analysis: dict = {}
         self.current_bundle_analysis = None
+        self.current_bundle_record = None
         self.current_rebuild_target_id = ""
+        self.current_template_target_id = ""
         self.current_preview_root_name = ""
+        self.current_preview_bundle_path: Path | None = None
+        self.current_list_entry_index: int | None = None
         self.current_review_mesh_key = ""
         self.advanced_mode = False
         self.show_internal_files = False
+        self._bottom_context_visible = True
+        self.texture_assets: list[TextureAssetRef] = []
+        self.texture_by_id: dict[str, TextureAssetRef] = {}
+        self.current_texture: TextureAssetRef | None = None
+        self.current_material_override_id = ""
+        self._selected_mod_asset_index: int | None = None
+        self._texture_index_ready = False
+        self._texture_index_running = False
+        self._texture_auto_open_requested = False
+        self._pending_texture_locator: tuple[str, int] | None = None
+        self._opening_texture = False
+        self._showing_texture_workspace = False
+        self.selection_controller = StudioSelectionController(self)
+        self.texture_drop_filter = TextureDropFilter(self)
+        self.texture_drop_filter.textureDropped.connect(self.bind_texture_to_scene)
         self.setObjectName("ModStudioWorkspace")
         self.setDockOptions(
             QMainWindow.DockOption.AllowNestedDocks
             | QMainWindow.DockOption.AllowTabbedDocks
             | QMainWindow.DockOption.AnimatedDocks
+            | QMainWindow.DockOption.GroupedDragging
         )
         self.setDockNestingEnabled(True)
         self._build_menu()
@@ -144,7 +198,6 @@ class ModStudioWorkspace(QMainWindow):
         self._build_central_workspace()
         self._build_docks()
         self._restore_layout_state()
-        self.set_advanced_mode(False)
         self._set_project_enabled(False)
         self._show_welcome()
 
@@ -192,23 +245,101 @@ class ModStudioWorkspace(QMainWindow):
         # editor, so the enhanced backend is safe once a preview is requested.
         self.workflow_shell = WorkflowShell(self, self.central_stack)
         self.viewer: Enhanced3DViewer | None = None
+        self.editor_tabs = QTabWidget(self.central_stack)
+        self.editor_tabs.setObjectName("ModStudioEditorTabs")
+        self.editor_tabs.setDocumentMode(True)
+        self.editor_tabs.addTab(self.workflow_shell, "场景 / 制作 Scene & Workflow")
+        self.texture_preview = TexturePreviewPanel(self.editor_tabs)
+        self.editor_tabs.addTab(self.texture_preview, "纹理 Texture Preview")
+        self.mapping_view = QTreeWidget(self.editor_tabs)
+        self.mapping_view.setHeaderLabels(
+            ["映射 Mapping", "来源 Source", "状态 Status"]
+        )
+        self.mapping_view.setAlternatingRowColors(True)
+        self.editor_tabs.addTab(self.mapping_view, "映射 Mapping")
+        self.diff_view = QTreeWidget(self.editor_tabs)
+        self.diff_view.setHeaderLabels(["对象 Object", "变更 Change", "确认 Confirmed"])
+        self.diff_view.setAlternatingRowColors(True)
+        self.editor_tabs.addTab(self.diff_view, "变更对照 Diff")
+        self.metadata_view = QTableWidget(0, 3, self.editor_tabs)
+        self.metadata_view.setHorizontalHeaderLabels(
+            ["字段 Field", "值 Value", "来源 Origin"]
+        )
+        self.metadata_view.setAlternatingRowColors(True)
+        self.editor_tabs.addTab(self.metadata_view, "元数据 Metadata")
         self.central_stack.addWidget(self.welcome_page)
-        self.central_stack.addWidget(self.workflow_shell)
+        self.central_stack.addWidget(self.editor_tabs)
         self.setCentralWidget(self.central_stack)
 
     def _ensure_viewer(self) -> Enhanced3DViewer:
         if self.viewer is None:
             self.viewer = Enhanced3DViewer(self.workflow_shell.model_page.scene_host)
             self.viewer.set_review_presentation(True)
+            self.viewer.setAcceptDrops(True)
+            self.viewer.installEventFilter(self.texture_drop_filter)
+            surface = getattr(self.viewer, "view", None)
+            if surface is not None:
+                surface.setAcceptDrops(True)
+                surface.installEventFilter(self.texture_drop_filter)
             self.workflow_shell.model_page.attach_viewer(self.viewer)
         return self.viewer
 
     def _show_viewer(self) -> Enhanced3DViewer:
         viewer = self._ensure_viewer()
-        self.central_stack.setCurrentWidget(self.workflow_shell)
-        self.workflow_shell.go_to_step("model")
+        self.central_stack.setCurrentWidget(self.editor_tabs)
+        self.editor_tabs.setCurrentWidget(self.workflow_shell)
+        self.workflow_shell.go_to_step(
+            "template_renderer"
+            if self.project is not None
+            and self.project.workflow.mode == "template_retarget"
+            else "model"
+        )
         self.workflow_shell.model_page.attach_viewer(viewer)
         return viewer
+
+    def _set_scene_display(self, mode: str):
+        viewer = self._show_viewer()
+        if mode == "textured":
+            viewer.set_display_mode("solid")
+            viewer.set_texture_preview_enabled(True)
+        elif mode == "uv_checker":
+            viewer.set_display_mode("solid")
+            viewer.set_texture_preview_enabled(False)
+            self.build_status.setText(
+                "UV Checker 为工作台近似检查；KK Shader 最终效果以匹配 Unity 和游戏为准。"
+            )
+        else:
+            viewer.set_texture_preview_enabled(False)
+            viewer.set_display_mode("solid" if mode == "shaded" else mode)
+
+    def _analyze_current_context(self):
+        if self.project is None:
+            return
+        mode = self.project.workflow.mode
+        if mode == "safe_edit":
+            self.analyze_current_bundle()
+            return
+        if mode == "template_retarget":
+            if self.workflow_shell.current_step == "template_fbx":
+                self.analyze_template_fbx()
+            else:
+                self.inspect_template_with_unity()
+        elif mode == "rebuild_imported" and self.current_rebuild_target() is not None:
+            self.analyze_rebuild_replacement()
+        else:
+            self.analyze_models()
+
+    def _refresh_current_preview(self):
+        if self.project is None:
+            return
+        if self.project.workflow.mode == "safe_edit":
+            self.preview_current_bundle()
+        elif self.project.workflow.mode == "template_retarget":
+            self.preview_template_retarget()
+        elif self.project.workflow.mode == "rebuild_imported":
+            self.analyze_rebuild_replacement()
+        else:
+            self._show_viewer()
 
     def _build_menu(self):
         bar = self.menuBar()
@@ -226,6 +357,9 @@ class ModStudioWorkspace(QMainWindow):
         self._refresh_recent_menu()
 
         asset_menu = bar.addMenu("资源")
+        self.import_template_action = self._action(
+            asset_menu, "导入模板来源...", self.import_template_source_dialog
+        )
         self.import_fbx_action = self._action(
             asset_menu, "导入 FBX...", self.import_fbx
         )
@@ -242,6 +376,26 @@ class ModStudioWorkspace(QMainWindow):
         asset_menu.addSeparator()
         self._action(asset_menu, "重新扫描项目资源", self.refresh_project_views)
         self._action(asset_menu, "导出选中资源...", self.export_selected_asset)
+        self._action(
+            asset_menu,
+            "深度索引当前 Bundle（SB3 Object Tree）",
+            self.inspect_current_bundle_document,
+        )
+        self._action(
+            asset_menu,
+            "导出选中 Bundle 对象...",
+            self.export_selected_bundle_object,
+        )
+        self._action(
+            asset_menu,
+            "暂存低层字段编辑...",
+            self.stage_low_level_edit,
+        )
+        self._action(
+            asset_menu,
+            "应用低层编辑副本",
+            self.apply_low_level_edits,
+        )
 
         mod_menu = bar.addMenu("Mod")
         self._action(mod_menu, "编辑 ChaListData...", self.edit_chalist)
@@ -270,19 +424,21 @@ class ModStudioWorkspace(QMainWindow):
         display_menu = view_menu.addMenu("Scene 显示模式")
         display_group = QActionGroup(self)
         display_group.setExclusive(True)
+        self.scene_display_actions = {}
         for label, mode, checked in (
-            ("实体", "solid", True),
-            ("线框", "wireframe", False),
-            ("实体与边线", "solid_wire", False),
+            ("着色 Shaded", "shaded", True),
+            ("纹理 Textured", "textured", False),
+            ("线框 Wireframe", "wireframe", False),
+            ("着色线框 Shaded Wire", "solid_wire", False),
+            ("UV 检查 UV Checker", "uv_checker", False),
         ):
             action = QAction(label, self, checkable=True, checked=checked)
             action.triggered.connect(
-                lambda _checked=False, value=mode: (
-                    self._ensure_viewer().set_display_mode(value)
-                )
+                lambda _checked=False, value=mode: self._set_scene_display(value)
             )
             display_group.addAction(action)
             display_menu.addAction(action)
+            self.scene_display_actions[mode] = action
         self.grid_action = QAction("显示网格", self, checkable=True, checked=False)
         self.grid_action.triggered.connect(
             lambda checked: self._ensure_viewer().set_grid_visible(bool(checked))
@@ -300,56 +456,154 @@ class ModStudioWorkspace(QMainWindow):
         self._action(help_menu, "导出诊断包...", self.export_diagnostics)
 
     def _build_toolbar(self):
-        # Workflow pages own their contextual actions.  Keep lightweight action
-        # objects for task-state compatibility without a permanently visible
-        # global toolbar.
-        self.primary_toolbar_actions = []
-        self.project_toolbar_actions = []
+        toolbar = QToolBar("项目工具 Project Tools", self)
+        toolbar.setObjectName("ModStudioUnityToolbar")
+        toolbar.setMovable(False)
+        toolbar.setFloatable(False)
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
+        self.primary_toolbar = toolbar
+        toolbar.addAction(self.save_action)
+        toolbar.addSeparator()
+        self.analyze_toolbar_action = QAction("分析 Analyze", self)
+        self.analyze_toolbar_action.triggered.connect(self._analyze_current_context)
+        toolbar.addAction(self.analyze_toolbar_action)
+        self.preview_toolbar_action = QAction("刷新预览 Preview", self)
+        self.preview_toolbar_action.triggered.connect(self._refresh_current_preview)
+        toolbar.addAction(self.preview_toolbar_action)
+        for key in ("shaded", "textured", "wireframe", "solid_wire", "uv_checker"):
+            toolbar.addAction(self.scene_display_actions[key])
+        toolbar.addSeparator()
+        self.scene_original_action = QAction("原始 Original", self, checkable=True)
+        self.scene_result_action = QAction("结果 Result", self, checkable=True)
+        self.scene_overlay_action = QAction("叠加 Overlay", self, checkable=True)
+        comparison_group = QActionGroup(self)
+        comparison_group.setExclusive(True)
+        for action, mode in (
+            (self.scene_original_action, "baseline"),
+            (self.scene_result_action, "generated"),
+            (self.scene_overlay_action, "overlay"),
+        ):
+            comparison_group.addAction(action)
+            action.triggered.connect(
+                lambda _checked=False, value=mode: self.show_rebuild_preview(value)
+            )
+            toolbar.addAction(action)
+        self.scene_original_action.setChecked(True)
+        toolbar.addSeparator()
+        toolbar.addAction(self.validate_action)
+        toolbar.addAction(self.build_action)
+        toolbar.addAction(self.install_action)
         self.cancel_action = QAction("取消任务", self)
         self.cancel_action.triggered.connect(self.cancel_task)
         self.cancel_action.setEnabled(False)
+        toolbar.addAction(self.cancel_action)
+        toolbar.addSeparator()
+        self.reset_layout_toolbar_action = QAction("面板归位", self)
+        self.reset_layout_toolbar_action.triggered.connect(self.reset_dock_layout)
+        toolbar.addAction(self.reset_layout_toolbar_action)
+        self.primary_toolbar_actions = [
+            self.analyze_toolbar_action,
+            self.preview_toolbar_action,
+        ]
+        self.project_toolbar_actions = [
+            self.analyze_toolbar_action,
+            self.preview_toolbar_action,
+        ]
+
+        status = self.statusBar()
+        status.setSizeGripEnabled(True)
+        self.status_selection = QLabel("选择 Selection：-")
+        self.status_step = QLabel("步骤 Step：-")
+        self.status_issues = QLabel("阻断 0 · 警告 0")
+        self.status_unity = QLabel("Unity：未检查")
+        self.status_task = QLabel("任务 Tasks：空闲")
+        status.addWidget(self.status_selection, 1)
+        status.addPermanentWidget(self.status_step)
+        status.addPermanentWidget(self.status_issues)
+        status.addPermanentWidget(self.status_unity)
+        status.addPermanentWidget(self.status_task)
 
     def _build_docks(self):
         self.project_tree = QTreeWidget()
-        self.project_tree.setHeaderLabels(["Project", "状态"])
+        self.project_tree.setHeaderLabels(["项目资源 Project", "状态 Status"])
+        self.project_tree.setAlternatingRowColors(True)
         self.project_tree.itemSelectionChanged.connect(self._project_selection_changed)
         self.resource_tabs = QTabWidget()
-        self.resource_tabs.addTab(self.project_tree, "Project")
+        self.resource_tabs.setDocumentMode(True)
+        self.resource_tabs.addTab(self.project_tree, "项目 Project")
         self.bundle_object_tree = QTreeWidget()
-        self.bundle_object_tree.setHeaderLabels(["Object Tree", "类型", "PathID"])
+        self.bundle_object_tree.setHeaderLabels(["对象 Object", "类型", "PathID"])
         self.bundle_mesh_tree = QTreeWidget()
-        self.bundle_mesh_tree.setHeaderLabels(["Mesh", "顶点", "子网格"])
+        self.bundle_mesh_tree.setHeaderLabels(["网格 Mesh", "顶点", "子网格"])
         self.bundle_material_tree = QTreeWidget()
-        self.bundle_material_tree.setHeaderLabels(["Material", "PathID"])
+        self.bundle_material_tree.setHeaderLabels(["材质 Material", "PathID"])
         self.bundle_texture_tree = QTreeWidget()
-        self.bundle_texture_tree.setHeaderLabels(["Texture", "尺寸", "格式"])
+        self.bundle_texture_tree.setHeaderLabels(["纹理 Texture", "尺寸", "格式"])
         self.bundle_reference_tree = QTreeWidget()
-        self.bundle_reference_tree.setHeaderLabels(["对象", "引用到", "被引用"])
+        self.bundle_reference_tree.setHeaderLabels(
+            ["对象 Object", "引用到 Outgoing", "被引用 Incoming"]
+        )
+        self.low_level_tree = QTableWidget(0, 6)
+        self.low_level_tree.setHorizontalHeaderLabels(
+            ["状态", "Bundle", "类型", "对象", "PathID", "Typetree 字段"]
+        )
+        self.low_level_tree.setAlternatingRowColors(True)
         for widget, label in (
-            (self.bundle_object_tree, "Object Tree"),
-            (self.bundle_mesh_tree, "Mesh"),
-            (self.bundle_material_tree, "Material"),
-            (self.bundle_texture_tree, "Texture"),
-            (self.bundle_reference_tree, "Cross References"),
+            (self.bundle_object_tree, "对象 Objects"),
+            (self.bundle_mesh_tree, "网格 Mesh"),
+            (self.bundle_material_tree, "材质 Materials"),
+            (self.bundle_texture_tree, "纹理 Texture2D"),
+            (self.bundle_reference_tree, "交叉引用 References"),
         ):
             self.resource_tabs.addTab(widget, label)
+            widget.setAlternatingRowColors(True)
             widget.itemSelectionChanged.connect(self._bundle_resource_selected)
-        self.project_dock = self._dock(
-            "Project", self.resource_tabs, Qt.DockWidgetArea.LeftDockWidgetArea
-        )
-
+        self.resource_tabs.addTab(self.low_level_tree, "低层编辑 Low-level")
         self.hierarchy_tree = QTreeWidget()
-        self.hierarchy_tree.setHeaderLabels(["Hierarchy", "类型"])
+        self.hierarchy_tree.setHeaderLabels(["层级 Hierarchy", "类型 Type"])
+        self.hierarchy_tree.setAlternatingRowColors(True)
         self.hierarchy_tree.itemSelectionChanged.connect(
             self._hierarchy_selection_changed
         )
-        self.hierarchy_dock = self._dock(
-            "Hierarchy", self.hierarchy_tree, Qt.DockWidgetArea.LeftDockWidgetArea
+        self.hierarchy_panel = QWidget()
+        hierarchy_layout = QVBoxLayout(self.hierarchy_panel)
+        hierarchy_layout.setContentsMargins(2, 2, 2, 2)
+        hierarchy_layout.setSpacing(3)
+        hierarchy_layout.addWidget(self.hierarchy_tree, 1)
+        self.mod_structure_tree = QTreeWidget()
+        self.mod_structure_tree.setHeaderLabels(
+            ["Mod 结构 Mod Structure", "状态 Status"]
         )
-        self.tabifyDockWidget(self.project_dock, self.hierarchy_dock)
+        self.mod_structure_tree.setAlternatingRowColors(True)
+        self.mod_structure_tree.itemSelectionChanged.connect(
+            self._mod_structure_selection_changed
+        )
+        self.mod_structure_panel = QWidget()
+        structure_layout = QVBoxLayout(self.mod_structure_panel)
+        structure_layout.setContentsMargins(2, 2, 2, 2)
+        structure_layout.setSpacing(3)
+        structure_layout.addWidget(self.mod_structure_tree, 1)
+        self.left_tabs = QTabWidget()
+        self.left_tabs.setDocumentMode(True)
+        self.left_tabs.addTab(self.hierarchy_panel, "层级 Hierarchy")
+        self.left_tabs.addTab(
+            self.workflow_shell.model_page.scene_objects_panel, "场景对象"
+        )
+        self.left_tabs.addTab(self.mod_structure_panel, "Mod 结构")
+        self.hierarchy_dock = self._dock(
+            "层级与结构 Hierarchy",
+            self.left_tabs,
+            Qt.DockWidgetArea.LeftDockWidgetArea,
+        )
+        self.hierarchy_dock.setMinimumWidth(260)
+        self.mod_structure_dock = self.hierarchy_dock
 
         inspector = QWidget()
         form = QFormLayout(inspector)
+        self.object_inspector_form = form
+        form.setContentsMargins(4, 4, 4, 4)
+        form.setSpacing(3)
         self.guid_edit = QLineEdit()
         self.name_edit = QLineEdit()
         self.author_edit = QLineEdit()
@@ -378,6 +632,8 @@ class ModStudioWorkspace(QMainWindow):
         form.addRow("目标游戏", self.game_label)
         form.addRow("Mod 类型", self.type_label)
         form.addRow("选中资源", self.selected_asset_label)
+        self.object_info_field = self.workflow_shell.model_page.detail
+        form.addRow("对象信息", self.object_info_field)
         form.addRow("Bundle 名称", self.asset_bundle_edit)
         form.addRow("Prefab 名称", self.asset_prefab_edit)
         form.addRow("Shader", self.asset_shader_edit)
@@ -385,49 +641,114 @@ class ModStudioWorkspace(QMainWindow):
         form.addRow("必需骨骼", self.asset_bones_edit)
         form.addRow("材质贴图映射", self.asset_materials_edit)
         form.addRow("", self.asset_apply_button)
-        self.inspector_dock = self._dock(
-            "Inspector", inspector, Qt.DockWidgetArea.RightDockWidgetArea
+        self.manifest_inspector_fields = (
+            self.guid_edit,
+            self.name_edit,
+            self.author_edit,
+            self.version_edit,
+            self.description_edit,
+            self.game_label,
+            self.type_label,
         )
+        self.asset_inspector_fields = (
+            self.asset_bundle_edit,
+            self.asset_prefab_edit,
+            self.asset_shader_edit,
+            self.asset_attachment_edit,
+            self.asset_bones_edit,
+            self.asset_materials_edit,
+            self.asset_apply_button,
+        )
+        self.texture_inspector = TextureInspectorWidget()
+        self.texture_inspector.extractRequested.connect(self.extract_texture_copy)
+        self.texture_inspector.bindRequested.connect(
+            self.bind_texture_to_current_material
+        )
+        self.inspector_tabs = QTabWidget()
+        self.inspector_tabs.setDocumentMode(True)
+        self.inspector_tabs.addTab(inspector, "对象 Object")
+        self.inspector_tabs.addTab(self.texture_inspector, "纹理 Texture")
+        self.diagnostics_tree = QTreeWidget()
+        self.diagnostics_tree.setHeaderLabels(
+            ["诊断范围 Scope", "数量 Count", "状态 Status"]
+        )
+        self.diagnostics_tree.setAlternatingRowColors(True)
+        self.diagnostics_tree.itemDoubleClicked.connect(self._diagnostic_item_activated)
+        self.inspector_tabs.addTab(self.diagnostics_tree, "诊断摘要")
+        self.inspector_dock = self._dock(
+            "检查器 Inspector",
+            self.inspector_tabs,
+            Qt.DockWidgetArea.RightDockWidgetArea,
+        )
+        self.inspector_dock.setMinimumWidth(340)
+        self.diagnostics_dock = self.inspector_dock
 
+        self.texture_browser = TextureBrowserWidget()
+        self.texture_browser.textureSelected.connect(self._texture_browser_selected)
+        self.texture_browser.textureActivated.connect(self.open_texture_asset)
+        self.texture_browser.scanRequested.connect(self.refresh_texture_index)
         bottom_tabs = QTabWidget()
+        bottom_tabs.setDocumentMode(True)
+        self.bottom_tabs = bottom_tabs
         self.validation_table = QTableWidget(0, 4)
         self.validation_table.setHorizontalHeaderLabels(
-            ["级别", "代码", "说明", "路径"]
+            ["级别", "代码 Code", "说明 Message", "路径 Path"]
         )
+        self.validation_table.setAlternatingRowColors(True)
+        self.validation_table.setSortingEnabled(True)
         self.console = QPlainTextEdit()
         self.console.setReadOnly(True)
+        self.tasks_table = QTableWidget(0, 4)
+        self.tasks_table.setHorizontalHeaderLabels(
+            ["任务 Task", "阶段 Stage", "进度 Progress", "状态 Status"]
+        )
+        self.tasks_table.setAlternatingRowColors(True)
         build_page = QWidget()
         build_layout = QVBoxLayout(build_page)
+        build_layout.setContentsMargins(4, 4, 4, 4)
         self.build_status = QLabel("未打开项目。")
         self.build_progress = QProgressBar()
         self.build_progress.setRange(0, 1)
         self.build_progress.setValue(0)
         build_layout.addWidget(self.build_status)
         build_layout.addWidget(self.build_progress)
-        bottom_tabs.addTab(build_page, "Build")
-        bottom_tabs.addTab(self.validation_table, "Validation")
-        bottom_tabs.addTab(self.console, "Console")
+        bottom_tabs.addTab(self.resource_tabs, "项目 Project")
+        bottom_tabs.addTab(self.texture_browser, "纹理 Textures")
+        bottom_tabs.addTab(self.validation_table, "问题 Problems")
+        bottom_tabs.addTab(self.console, "控制台 Console")
+        bottom_tabs.addTab(self.tasks_table, "任务 Tasks")
+        bottom_tabs.addTab(build_page, "构建 Build")
         self.bottom_dock = self._dock(
-            "Build / Validation / Console",
+            "输出 Output",
             bottom_tabs,
             Qt.DockWidgetArea.BottomDockWidgetArea,
         )
-        for dock in (
-            self.project_dock,
-            self.hierarchy_dock,
-            self.inspector_dock,
-            self.bottom_dock,
-        ):
+        self.bottom_dock.setMinimumHeight(180)
+        self.project_dock = self.bottom_dock
+        self.texture_dock = self.bottom_dock
+        self.build_page = build_page
+        self.editor_tabs.currentChanged.connect(self._editor_tab_changed)
+        self.inspector_tabs.currentChanged.connect(self._inspector_tab_changed)
+        self.bottom_tabs.currentChanged.connect(self._bottom_tab_changed)
+        for dock in self._studio_docks():
             self.view_menu.addAction(dock.toggleViewAction())
         self.view_menu.addSeparator()
-        self.advanced_action = QAction("高级资源工作台", self, checkable=True)
+        self.advanced_action = QAction(
+            "高级资源标签 Advanced Assets", self, checkable=True
+        )
         self.advanced_action.triggered.connect(self.set_advanced_mode)
         self.view_menu.addAction(self.advanced_action)
         self.internal_files_action = QAction("显示内部派生文件", self, checkable=True)
         self.internal_files_action.triggered.connect(self._set_internal_files_visible)
         self.view_menu.addAction(self.internal_files_action)
-        self._action(self.view_menu, "重置 Dock 布局", self.reset_dock_layout)
+        self.view_menu.addSeparator()
+        self.lock_layout_action = QAction("锁定面板布局", self, checkable=True)
+        self.lock_layout_action.setChecked(True)
+        self.lock_layout_action.triggered.connect(self.set_layout_locked)
+        self.view_menu.addAction(self.lock_layout_action)
+        self._action(self.view_menu, "全部面板归位", self.reset_dock_layout)
         self.reset_dock_layout()
+        self.update_inspector_context("")
 
     def _action(self, menu: QMenu, text: str, callback, shortcut: str = "") -> QAction:
         action = QAction(text, self)
@@ -444,11 +765,235 @@ class ModStudioWorkspace(QMainWindow):
         dock.setObjectName(f"ModStudioDock{title.split()[0]}")
         dock.setWidget(widget)
         dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
+        dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetClosable
+            | QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+        )
         self.addDockWidget(area, dock)
         return dock
 
     def _show_welcome(self):
         self.central_stack.setCurrentWidget(self.welcome_page)
+        for dock in self._studio_docks():
+            dock.hide()
+
+    def _studio_docks(self) -> tuple[QDockWidget, ...]:
+        return (
+            self.hierarchy_dock,
+            self.inspector_dock,
+            self.bottom_dock,
+        )
+
+    def set_layout_locked(self, locked: bool):
+        locked = bool(locked)
+        if hasattr(self, "lock_layout_action"):
+            self.lock_layout_action.blockSignals(True)
+            self.lock_layout_action.setChecked(locked)
+            self.lock_layout_action.blockSignals(False)
+        features = (
+            QDockWidget.DockWidgetFeature.NoDockWidgetFeatures
+            if locked
+            else QDockWidget.DockWidgetFeature.DockWidgetClosable
+            | QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+        )
+        for dock in self._studio_docks():
+            dock.setFeatures(features)
+
+    def _show_unity_workspace(self):
+        self.central_stack.setCurrentWidget(self.editor_tabs)
+        self.editor_tabs.setCurrentWidget(self.workflow_shell)
+        self.hierarchy_dock.show()
+        self.inspector_dock.show()
+        self.bottom_dock.setVisible(self._bottom_context_visible)
+
+    def _set_inspector_field_visible(self, field: QWidget, visible: bool):
+        field.setVisible(visible)
+        label = self.object_inspector_form.labelForField(field)
+        if label is not None:
+            label.setVisible(visible)
+
+    def update_inspector_context(self, page: str = ""):
+        """Show only properties that belong to the current workflow context."""
+
+        final_package_step = page in {"build", "template_build"}
+        for field in self.manifest_inspector_fields:
+            self._set_inspector_field_visible(field, final_package_step)
+        self._set_inspector_field_visible(
+            self.object_info_field, not final_package_step
+        )
+        show_asset_editor = self._selected_mod_asset_index is not None
+        for field in self.asset_inspector_fields:
+            self._set_inspector_field_visible(field, show_asset_editor)
+        if final_package_step:
+            self.inspector_tabs.setTabText(0, "包信息 Package")
+        elif show_asset_editor:
+            self.inspector_tabs.setTabText(0, "资源 Asset")
+        else:
+            self.inspector_tabs.setTabText(0, "对象 Object")
+
+    def _set_toolbar_button_visible(self, action: QAction, visible: bool):
+        button = self.primary_toolbar.widgetForAction(action)
+        if button is not None:
+            button.setVisible(bool(visible))
+
+    @staticmethod
+    def _set_tab_widget_visible(tabs: QTabWidget, widget: QWidget, visible: bool):
+        index = tabs.indexOf(widget)
+        if index >= 0:
+            tabs.setTabVisible(index, bool(visible))
+
+    def update_step_context(self, step_key: str, page: str):
+        """Reduce the editor to controls that belong to the active task."""
+
+        scene_context = step_key in {
+            "package",
+            "model",
+            "template_fbx",
+            "template_renderer",
+            "rebuild_mapping",
+            "rebuild_compare",
+        }
+        texture_context = step_key in {
+            "package",
+            "thumbnail",
+            "safe_resources",
+            "material",
+            "list",
+            "template_material",
+            "template_metadata",
+        }
+        mapping_context = step_key in {
+            "template_skeleton",
+            "template_renderer",
+            "rebuild_mapping",
+            "rebuild_transfer",
+        }
+        diff_context = step_key in {
+            "compare",
+            "rebuild_compare",
+            "template_build",
+        }
+        metadata_context = step_key in {
+            "metadata",
+            "list",
+            "template_metadata",
+            "build",
+            "template_build",
+        }
+        final_context = step_key in {"build", "template_build"}
+
+        self._set_tab_widget_visible(
+            self.editor_tabs, self.texture_preview, texture_context
+        )
+        self._set_tab_widget_visible(
+            self.editor_tabs, self.mapping_view, mapping_context
+        )
+        self._set_tab_widget_visible(self.editor_tabs, self.diff_view, diff_context)
+        self._set_tab_widget_visible(
+            self.editor_tabs, self.metadata_view, metadata_context
+        )
+
+        for mode, action in self.scene_display_actions.items():
+            self._set_toolbar_button_visible(
+                action,
+                scene_context and (mode != "uv_checker" or texture_context),
+            )
+        for action in (
+            self.scene_original_action,
+            self.scene_result_action,
+            self.scene_overlay_action,
+        ):
+            self._set_toolbar_button_visible(action, diff_context)
+        self._set_toolbar_button_visible(
+            self.analyze_toolbar_action, scene_context or step_key.endswith("source")
+        )
+        self._set_toolbar_button_visible(
+            self.preview_toolbar_action, scene_context or texture_context
+        )
+        self._set_toolbar_button_visible(self.build_action, final_context)
+        self._set_toolbar_button_visible(self.install_action, final_context)
+
+        hierarchy_visible = scene_context or mapping_context
+        self._set_tab_widget_visible(
+            self.left_tabs, self.hierarchy_panel, hierarchy_visible
+        )
+        self._set_tab_widget_visible(
+            self.left_tabs,
+            self.workflow_shell.page_by_name["model"].scene_objects_panel,
+            scene_context,
+        )
+        self._set_tab_widget_visible(
+            self.left_tabs,
+            self.mod_structure_panel,
+            step_key
+            in {
+                "package",
+                "project",
+                "source",
+                "metadata",
+                "list",
+                "validation",
+                "build",
+                "template_source",
+                "template_metadata",
+                "template_build",
+            },
+        )
+        if not self.left_tabs.isTabVisible(self.left_tabs.currentIndex()):
+            for index in range(self.left_tabs.count()):
+                if self.left_tabs.isTabVisible(index):
+                    self.left_tabs.setCurrentIndex(index)
+                    break
+
+        self._set_tab_widget_visible(
+            self.inspector_tabs, self.texture_inspector, texture_context
+        )
+        if not self.inspector_tabs.isTabVisible(self.inspector_tabs.currentIndex()):
+            self.inspector_tabs.setCurrentIndex(0)
+
+        self._bottom_context_visible = page in {
+            "material",
+            "list",
+            "safe_edit",
+            "validation",
+            "build",
+            "template_material",
+            "template_metadata",
+            "template_build",
+        }
+        if step_key == "package":
+            self._bottom_context_visible = False
+        if self.project is not None:
+            self.bottom_dock.setVisible(self._bottom_context_visible)
+        if self._bottom_context_visible:
+            self.bottom_tabs.blockSignals(True)
+            try:
+                if texture_context and page in {
+                    "material",
+                    "list",
+                    "safe_edit",
+                    "template_material",
+                    "template_metadata",
+                }:
+                    self.bottom_tabs.setCurrentWidget(self.texture_browser)
+                elif page == "validation":
+                    self.bottom_tabs.setCurrentWidget(self.validation_table)
+                elif final_context:
+                    self.bottom_tabs.setCurrentWidget(self.build_page)
+                else:
+                    self.bottom_tabs.setCurrentWidget(self.resource_tabs)
+            finally:
+                self.bottom_tabs.blockSignals(False)
+
+    def _refresh_inspector_visibility(self):
+        page = (
+            self.workflow_shell._current_page_name()
+            if self.project is not None and self.workflow_shell.steps
+            else ""
+        )
+        self.update_inspector_context(page)
 
     def set_advanced_mode(self, enabled: bool):
         self.advanced_mode = bool(enabled)
@@ -456,30 +1001,19 @@ class ModStudioWorkspace(QMainWindow):
             self.advanced_action.blockSignals(True)
             self.advanced_action.setChecked(self.advanced_mode)
             self.advanced_action.blockSignals(False)
-        docks = (
-            self.project_dock,
-            self.hierarchy_dock,
-            self.inspector_dock,
-            self.bottom_dock,
-        )
+        if self.project is None:
+            return
+        self._show_unity_workspace()
+        self.resource_tabs.tabBar().setVisible(self.advanced_mode)
         if self.advanced_mode:
-            for dock in docks:
-                dock.show()
-            if self.project is not None:
-                self.central_stack.setCurrentWidget(self.workflow_shell)
-                self.workflow_shell.go_to_step("model", save=False)
-                # Entering the resource workbench must stay cheap and must not
-                # initialize VTK/OpenGL merely because its docks became
-                # visible. The first actual preview action owns viewer
-                # creation through _show_viewer()/_ensure_viewer().
+            self.bottom_dock.show()
+            self.resource_tabs.setCurrentWidget(self.bundle_object_tree)
+            self.bottom_tabs.setCurrentWidget(self.resource_tabs)
         else:
-            for dock in docks:
-                dock.hide()
-            if self.project is not None:
-                self.central_stack.setCurrentWidget(self.workflow_shell)
-                self.workflow_shell.go_to_step(
-                    self.project.workflow.current_step, save=False
-                )
+            self.resource_tabs.setCurrentWidget(self.project_tree)
+            self.workflow_shell.go_to_step(
+                self.project.workflow.current_step, save=False
+            )
 
     def _set_internal_files_visible(self, visible: bool):
         self.show_internal_files = bool(visible)
@@ -492,6 +1026,7 @@ class ModStudioWorkspace(QMainWindow):
             self.import_fbx_action,
             self.import_texture_action,
             self.import_thumbnail_action,
+            self.import_template_action,
             self.validate_action,
             self.build_action,
             self.install_action,
@@ -537,6 +1072,8 @@ class ModStudioWorkspace(QMainWindow):
             self._apply_config_to_project(project)
             save_mod_project(project)
             self.set_project(project)
+            if project.workflow.mode == "template_retarget":
+                self.import_template_source_dialog()
         except Exception as exc:
             QMessageBox.warning(self, "新建项目失败", str(exc))
 
@@ -576,11 +1113,29 @@ class ModStudioWorkspace(QMainWindow):
         self.last_diagnostics = []
         self.current_analysis = self._load_latest_analysis(project)
         self.current_bundle_analysis = None
+        self.current_bundle_record = None
         self.current_rebuild_target_id = (
             project.rebuild_targets[0].target_id if project.rebuild_targets else ""
         )
+        self.current_template_target_id = (
+            project.template_targets[0].target_id if project.template_targets else ""
+        )
         self.current_preview_root_name = ""
+        self.current_preview_bundle_path = None
+        self.current_list_entry_index = None
         self.current_review_mesh_key = ""
+        self.texture_assets = []
+        self.texture_by_id = {}
+        self.current_texture = None
+        self.current_material_override_id = ""
+        self._selected_mod_asset_index = None
+        self._texture_index_ready = False
+        self._texture_index_running = False
+        self._texture_auto_open_requested = False
+        self._pending_texture_locator = None
+        self._opening_texture = False
+        self._showing_texture_workspace = False
+        self.texture_browser.set_assets([])
         self._undo_snapshots.clear()
         self._redo_snapshots.clear()
         self._update_undo_actions()
@@ -595,8 +1150,9 @@ class ModStudioWorkspace(QMainWindow):
         self.build_status.setText(f"项目：{project.root}")
         self.refresh_project_views()
         self.workflow_shell.set_project(project)
-        self.central_stack.setCurrentWidget(self.workflow_shell)
+        self._show_unity_workspace()
         self.set_advanced_mode(False)
+        self._update_workspace_status()
         self._remember_recent(project.root)
         self._log(f"已打开项目：{project.root}")
 
@@ -689,6 +1245,8 @@ class ModStudioWorkspace(QMainWindow):
         from core.koi_mod_studio.project import (
             AnalysisCacheRef,
             SafeEditOperation,
+            TemplateSourceRef,
+            TemplateBundleContract,
             WorkflowState,
         )
 
@@ -715,6 +1273,13 @@ class ModStudioWorkspace(QMainWindow):
         self.project.safe_edit_operations = [
             SafeEditOperation.from_dict(item)
             for item in data.get("safe_edit_operations", [])
+        ]
+        self.project.template_source = TemplateSourceRef.from_dict(
+            data.get("template_source")
+        )
+        self.project.template_targets = [
+            TemplateBundleContract.from_dict(item)
+            for item in data.get("template_targets", [])
         ]
         save_mod_project(self.project)
         self.guid_edit.setText(self.project.manifest.guid)
@@ -883,6 +1448,854 @@ class ModStudioWorkspace(QMainWindow):
 
         self._start_task("正在创建安全编辑项目...", task, finished)
 
+    def current_template_target(self):
+        if self.project is None:
+            return None
+        target = next(
+            (
+                item
+                for item in self.project.template_targets
+                if item.target_id == self.current_template_target_id
+            ),
+            None,
+        )
+        if target is None and self.project.template_targets:
+            target = self.project.template_targets[0]
+            self.current_template_target_id = target.target_id
+        return target
+
+    def import_template_source_dialog(self, folder: bool = False):
+        if self.project is None:
+            return
+        if self.project.workflow.mode != "template_retarget":
+            QMessageBox.information(
+                self, "当前路线不适用", "模板来源只用于“模板换芯”项目。"
+            )
+            return
+        if folder:
+            path = QFileDialog.getExistingDirectory(
+                self,
+                "选择已解包模板文件夹",
+                "",
+                options=MOD_STUDIO_FILE_DIALOG_OPTIONS,
+            )
+        else:
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                "选择模板来源",
+                "",
+                "模板来源 (*.rar *.zip *.zipmod *.unity3d *.assetbundle *.bundle *.assets);;所有文件 (*.*)",
+                options=MOD_STUDIO_FILE_DIALOG_OPTIONS,
+            )
+        if not path:
+            return
+        self._push_undo()
+
+        def task(status, cancel):
+            inspection = import_template_source(
+                self.project,
+                path,
+                status=status,
+                cancel_event=cancel,
+            )
+            target = None
+            if inspection.selected_bundle:
+                status("正在建立 MainData、对象树和组件引用契约...")
+                try:
+                    target = infer_template_contract(self.project)
+                except Exception as exc:
+                    inspection.warnings.append(f"模板契约需人工处理：{exc}")
+            return inspection, target
+
+        def finished(result):
+            inspection, target = result
+            self.project = load_mod_project(self.project.root)
+            self._apply_config_to_project(self.project)
+            self.current_template_target_id = target.target_id if target else ""
+            self.set_project(self.project)
+            if inspection.warnings:
+                self._log("模板导入提示：" + "；".join(inspection.warnings))
+            self.workflow_shell.go_to_step(
+                "template_contract" if target else "template_source"
+            )
+
+        self._start_task("正在安全导入模板来源...", task, finished)
+
+    def select_template_bundle(self, bundle_path: str, main_data: str = ""):
+        if self.project is None:
+            return
+        try:
+            self._push_undo()
+            self.project.template_source.bundle_path = bundle_path
+            target = infer_template_contract(
+                self.project, bundle_path=bundle_path, main_data=main_data
+            )
+            self.current_template_target_id = target.target_id
+            self.project_changed("模板 MainData 契约已重新生成。")
+        except Exception as exc:
+            QMessageBox.warning(self, "模板契约分析失败", str(exc))
+
+    def import_template_companions_dialog(self):
+        if self.project is None or self.project.workflow.mode != "template_retarget":
+            return
+        paths, _ = QFileDialog.getOpenFileNames(
+            self,
+            "选择配套 CSV / manifest / 缩略图",
+            "",
+            "模板配套文件 (*.csv *.xml *.png *.jpg *.jpeg *.webp *.bmp);;所有文件 (*.*)",
+            options=MOD_STUDIO_FILE_DIALOG_OPTIONS,
+        )
+        if not paths:
+            return
+        try:
+            self._push_undo()
+            imported = import_template_companions(self.project, paths)
+            target = self.current_template_target()
+            if target is not None and self.project.list_entries:
+                matching = self.project.list_entries[0]
+                matching.main_data = target.main_data
+                matching.main_ab = safe_template_bundle_name(target)
+                save_mod_project(self.project)
+            self.project_changed(f"已导入 {len(imported)} 个模板配套文件。")
+        except Exception as exc:
+            QMessageBox.warning(self, "导入配套文件失败", str(exc))
+
+    def inspect_template_with_unity(self):
+        target = self.current_template_target()
+        if self.project is None or target is None:
+            return
+        bridge = self._bridge_path()
+        environment = validate_unity_environment(self.project)
+        if bridge is None or not environment.ok:
+            self.show_unity_environment()
+            return
+
+        def task(status, cancel):
+            return run_unity_template_command(
+                self.project,
+                bridge,
+                "inspect_template",
+                target.target_id,
+                status_callback=status,
+                cancel_event=cancel,
+            )
+
+        def finished(result):
+            if not result.ok:
+                QMessageBox.warning(self, "模板检查失败", "；".join(result.errors))
+                return
+            replace_branches = [
+                item.hierarchy_path
+                for item in target.node_decisions
+                if item.action in {"replace", "delete"}
+            ]
+            authoritative = []
+            for reference in result.template.get("componentReferences", []) or []:
+                old_target = str(reference.get("targetPath") or "")
+                folded = old_target.casefold().strip("/")
+                if not any(
+                    folded == branch.casefold().strip("/")
+                    or folded.startswith(branch.casefold().strip("/") + "/")
+                    for branch in replace_branches
+                ):
+                    continue
+                existing = next(
+                    (
+                        item
+                        for item in target.component_bindings
+                        if item.component_path
+                        == str(reference.get("componentPath") or "")
+                        and item.property_path
+                        == str(reference.get("propertyPath") or "")
+                    ),
+                    None,
+                )
+                authoritative.append(
+                    existing
+                    or ComponentReferenceBinding(
+                        component_path=str(reference.get("componentPath") or ""),
+                        component_type=str(reference.get("componentType") or ""),
+                        property_path=str(reference.get("propertyPath") or ""),
+                        old_target_path=old_target,
+                    )
+                )
+            target.component_bindings = authoritative
+            target.required_components = sorted(
+                {
+                    *target.required_components,
+                    *(
+                        str(item.get("componentType") or "")
+                        for item in result.template.get("componentReferences", [])
+                        if str(item.get("componentType") or "")
+                    ),
+                },
+                key=str.casefold,
+            )
+            self.project.build_options.setdefault("template_inspections", {})[
+                target.target_id
+            ] = result.template
+            save_mod_project(self.project)
+            self.current_analysis = {"template": result.template}
+            self.project_changed("Unity 模板契约检查完成。")
+
+        self._start_task("正在使用匹配 Unity 检查模板...", task, finished)
+
+    def analyze_template_fbx(self):
+        target = self.current_template_target()
+        if self.project is None or target is None:
+            return
+        bridge = self._bridge_path()
+        if bridge is None or not validate_unity_environment(self.project).ok:
+            self.show_unity_environment()
+            return
+
+        def task(status, cancel):
+            return run_unity_template_command(
+                self.project,
+                bridge,
+                "analyze_template_fbx",
+                target.target_id,
+                status_callback=status,
+                cancel_event=cancel,
+            )
+
+        def finished(result):
+            if not result.ok:
+                QMessageBox.warning(self, "FBX 分析失败", "；".join(result.errors))
+                return
+            self.project.build_options.setdefault("template_fbx_analysis", {})[
+                target.target_id
+            ] = result.template
+            imported_bones = [
+                str(value)
+                for value in (result.template.get("importedBones") or [])
+                if str(value).strip()
+            ]
+            target_paths: dict[str, list[str]] = {}
+            for decision in target.node_decisions:
+                name = Path(decision.hierarchy_path).name.casefold()
+                target_paths.setdefault(name, []).append(decision.hierarchy_path)
+            target.bone_mappings = []
+            for bone in imported_bones:
+                matches = target_paths.get(bone.casefold(), [])
+                target.bone_mappings.append(
+                    BoneMapping(
+                        source_name=bone,
+                        target_path=matches[0] if len(matches) == 1 else "",
+                        target_name=Path(matches[0]).name if len(matches) == 1 else "",
+                        method="exact_name" if len(matches) == 1 else "pending",
+                        status="mapped" if len(matches) == 1 else "blocked",
+                    )
+                )
+            save_mod_project(self.project)
+            self.project_changed("FBX 骨骼与 Renderer 分析完成。")
+
+        self._start_task("正在使用匹配 Unity 分析 FBX...", task, finished)
+
+    def set_template_node_action(self, hierarchy_path: str, action: str):
+        target = self.current_template_target()
+        if target is None:
+            return
+        decision = next(
+            (
+                item
+                for item in target.node_decisions
+                if item.hierarchy_path == hierarchy_path
+            ),
+            None,
+        )
+        if decision is None:
+            return
+        if decision.protected and action != "protect":
+            QMessageBox.warning(
+                self, "保护节点", "MainData 根节点和 N_move 不可删除或替换。"
+            )
+            return
+        self._push_undo()
+        decision.action = action
+        self.project_changed(f"已更新模板节点：{hierarchy_path}")
+
+    def set_template_component_binding(self, binding_id: str, new_target_path: str):
+        target = self.current_template_target()
+        if target is None:
+            return
+        binding = next(
+            (
+                item
+                for item in target.component_bindings
+                if item.binding_id == binding_id
+            ),
+            None,
+        )
+        if binding is None:
+            return
+        self._push_undo()
+        binding.new_target_path = new_target_path.strip()
+        binding.status = "mapped" if binding.new_target_path else "pending"
+        self.project_changed("组件骨骼引用映射已更新。")
+
+    def add_template_operation(
+        self,
+        operation_type: str,
+        target_path: str,
+        source_asset_id: str,
+        source_renderer_path: str = "",
+        *,
+        confirmed: bool = True,
+        target_slot: int = -1,
+        source_slot: int = -1,
+    ):
+        target = self.current_template_target()
+        if target is None:
+            return
+        self._push_undo()
+        operation = TemplateRetargetOperation(
+            operation_type=operation_type,
+            target_path=target_path.strip(),
+            source_asset_id=source_asset_id,
+            source_renderer_path=source_renderer_path.strip(),
+            target_slot=target_slot,
+            source_slot=source_slot,
+            confirmed=confirmed,
+        )
+        target.operations.append(operation)
+        if operation_type in {"replace_renderer_mesh", "add_renderer"}:
+            target.renderer_replacements.append(
+                RendererReplacement(
+                    operation_type="replace_full"
+                    if operation_type == "replace_renderer_mesh"
+                    else "merge_renderer",
+                    target_renderer_path=target_path.strip(),
+                    source_asset_id=source_asset_id,
+                    source_renderer_path=source_renderer_path.strip(),
+                    confirmed=confirmed,
+                )
+            )
+        elif operation_type in {"replace_submesh", "merge_submeshes"}:
+            target.submesh_operations.append(
+                SubmeshOperation(
+                    operation_type=operation_type,
+                    target_renderer_path=target_path.strip(),
+                    target_submesh=target_slot,
+                    source_asset_id=source_asset_id,
+                    source_renderer_path=source_renderer_path.strip(),
+                    source_submesh=source_slot,
+                )
+            )
+        target.artifact.verified = False
+        self.project_changed("模板换芯操作已加入变更集。")
+
+    def remove_template_operation(self, operation_id: str):
+        target = self.current_template_target()
+        if target is None:
+            return
+        self._push_undo()
+        target.operations = [
+            item for item in target.operations if item.operation_id != operation_id
+        ]
+        self.project_changed("已移除模板换芯操作。")
+
+    def add_template_material_override(
+        self,
+        renderer_path: str,
+        slot_index: int,
+        template_material: str,
+        shader: str,
+    ):
+        target = self.current_template_target()
+        if target is None:
+            return
+        self._push_undo()
+        target.material_overrides.append(
+            TemplateMaterialOverride(
+                renderer_path=renderer_path.strip(),
+                slot_index=slot_index,
+                template_material=template_material.strip(),
+                shader=shader.strip(),
+            )
+        )
+        self.project_changed("模板材质克隆规则已添加。")
+
+    def ensure_template_list_entry(self):
+        project = self.project
+        target = self.current_template_target()
+        if project is None or target is None:
+            return
+        if project.list_entries:
+            QMessageBox.information(self, "已有列表", "项目已经包含 ChaListData 条目。")
+            return
+        self._push_undo()
+        category = {
+            "accessory": "accessory_head",
+            "hair": "hair_front",
+            "clothing": "top",
+        }[project.mod_type]
+        item_id = 100_000 + (int(project.project_id[:8], 16) % 800_000)
+        entry = ModListEntry(
+            category=category,
+            item_id=item_id,
+            name=project.manifest.name,
+            main_ab=safe_template_bundle_name(target),
+            main_data=target.main_data,
+            extra={"Parent": "a_n_headtop"} if project.mod_type == "accessory" else {},
+        )
+        if project.thumbnail_path:
+            entry.thumb_ab = str(project.build_options.get("thumbnail_bundle") or "")
+            entry.thumb_tex = Path(project.thumbnail_path).stem
+        project.list_entries = [entry]
+        self.project_changed("已创建模板换芯默认 ChaListData 条目。")
+
+    def set_template_material_texture(
+        self, override_id: str, property_name: str, texture_path: str
+    ):
+        target = self.current_template_target()
+        if target is None:
+            return
+        override = next(
+            (
+                item
+                for item in target.material_overrides
+                if item.override_id == override_id
+            ),
+            None,
+        )
+        if override is None or not property_name.strip() or not texture_path:
+            return
+        self._push_undo()
+        override.texture_slots[property_name.strip()] = texture_path
+        override_id = override.override_id
+        target.artifact.verified = False
+        target.artifact.preview_report = ""
+        self.project_changed(f"已绑定贴图属性 {property_name.strip()}。")
+        self.current_material_override_id = override_id
+        self.ensure_texture_index_async(force=True)
+
+    def ensure_texture_index_async(self, *, force: bool = False):
+        if self.project is None:
+            return
+        if self._texture_index_running:
+            return
+        if self._texture_index_ready and not force:
+            return
+        self.refresh_texture_index()
+
+    def refresh_texture_index(self):
+        project = self.project
+        if project is None or self._texture_index_running:
+            return
+        if self.task_thread is not None and self.task_thread.isRunning():
+            self._log("当前任务结束后可刷新纹理索引。")
+            return
+        self._texture_index_running = True
+
+        def task(status, cancel):
+            return index_all_project_textures(
+                project,
+                cancel_event=cancel,
+                status=status,
+            )
+
+        self._start_task("正在索引纹理 Textures...", task, self._texture_index_finished)
+
+    def _texture_index_finished(self, assets: list[TextureAssetRef]):
+        self._texture_index_running = False
+        self.texture_assets = list(assets)
+        self.texture_by_id = {item.resource_id: item for item in assets}
+        self.texture_browser.set_assets(assets)
+        self._texture_index_ready = True
+        self._log(f"纹理索引完成：{len(assets)} 项。")
+        self._start_texture_thumbnail_task(assets[:64])
+        pending = self._pending_texture_locator
+        self._pending_texture_locator = None
+        if pending is not None:
+            source_path, path_id = pending
+            texture = self._find_bundle_texture(source_path, path_id)
+            if texture is not None:
+                self._texture_auto_open_requested = False
+                self.open_texture_asset(texture)
+                return
+            self._log(f"未能在索引中找到所选 Texture2D：PathID {path_id}")
+        if self._texture_auto_open_requested:
+            self._texture_auto_open_requested = False
+            texture = self._preferred_texture_asset()
+            if texture is not None:
+                self.open_texture_asset(texture)
+
+    def _find_bundle_texture(
+        self, source_path: str, path_id: int
+    ) -> TextureAssetRef | None:
+        wanted = source_path.replace("\\", "/").casefold().lstrip("/")
+        return next(
+            (
+                item
+                for item in self.texture_assets
+                if item.path_id == path_id
+                and item.bundle_path.replace("\\", "/").casefold().endswith(wanted)
+            ),
+            None,
+        )
+
+    def _open_or_queue_bundle_texture(self, source_path: str, path_id: int):
+        """Open the exact Texture2D selected in a read-only Bundle tree."""
+
+        if not self._texture_index_ready:
+            self._pending_texture_locator = (source_path, path_id)
+        self.bottom_dock.show()
+        self.bottom_tabs.blockSignals(True)
+        try:
+            self.bottom_tabs.setCurrentWidget(self.texture_browser)
+        finally:
+            self.bottom_tabs.blockSignals(False)
+        if self._texture_index_ready:
+            texture = self._find_bundle_texture(source_path, path_id)
+            if texture is not None:
+                self.open_texture_asset(texture)
+            else:
+                self._log(f"Texture2D 索引中不存在 PathID {path_id}。")
+            return
+        self.ensure_texture_index_async()
+
+    def _preferred_texture_asset(self) -> TextureAssetRef | None:
+        if not self.texture_assets:
+            return None
+        target = self._current_bundle_target()
+        target_relative = ""
+        if target is not None and self.project is not None:
+            try:
+                target_relative = (
+                    target[0]
+                    .resolve()
+                    .relative_to(self.project.root.resolve())
+                    .as_posix()
+                    .casefold()
+                )
+            except ValueError:
+                target_relative = ""
+        candidates = [
+            item
+            for item in self.texture_assets
+            if not target_relative or item.source_path.casefold() == target_relative
+        ] or list(self.texture_assets)
+        return min(
+            candidates,
+            key=lambda item: (
+                not any(
+                    link.property_name.casefold() == "_maintex" for link in item.links
+                ),
+                item.name.casefold(),
+                item.path_id,
+            ),
+        )
+
+    def show_texture_workspace(self):
+        if (
+            self.project is None
+            or self._opening_texture
+            or self._showing_texture_workspace
+        ):
+            return
+        self._showing_texture_workspace = True
+        try:
+            self._texture_auto_open_requested = True
+            self.bottom_dock.show()
+            self.bottom_tabs.setCurrentWidget(self.texture_browser)
+            if not self._texture_index_ready:
+                self.ensure_texture_index_async()
+                return
+            self._texture_auto_open_requested = False
+            texture = self.current_texture or self._preferred_texture_asset()
+            if texture is None:
+                return
+            current_result = self.texture_preview.result
+            if (
+                current_result is None
+                or current_result.resource_id != texture.resource_id
+            ):
+                self.open_texture_asset(texture)
+            else:
+                self.editor_tabs.setCurrentWidget(self.texture_preview)
+        finally:
+            self._showing_texture_workspace = False
+
+    def _editor_tab_changed(self, _index: int):
+        if self.editor_tabs.currentWidget() is self.texture_preview:
+            self.show_texture_workspace()
+
+    def _inspector_tab_changed(self, _index: int):
+        if self.inspector_tabs.currentWidget() is self.texture_inspector:
+            self.show_texture_workspace()
+
+    def _bottom_tab_changed(self, _index: int):
+        if self.bottom_tabs.currentWidget() is self.texture_browser:
+            self.show_texture_workspace()
+
+    def _texture_browser_selected(self, texture: TextureAssetRef):
+        self._opening_texture = True
+        try:
+            self.select_texture_asset(texture)
+        finally:
+            self._opening_texture = False
+        current_result = self.texture_preview.result
+        if current_result is None or current_result.resource_id != texture.resource_id:
+            self.open_texture_asset(texture)
+
+    def _start_texture_thumbnail_task(self, assets: list[TextureAssetRef]):
+        if self.project is None or not assets:
+            return
+        running = getattr(self, "texture_thumbnail_thread", None)
+        if running is not None and running.isRunning():
+            running.cancel()
+        project = self.project
+
+        def task(_status, cancel):
+            previews = []
+            for texture in assets:
+                if cancel.is_set():
+                    break
+                result = decode_texture_preview(project, texture, cancel_event=cancel)
+                if result.ok:
+                    previews.append((texture.resource_id, result.thumbnail_path))
+            prune_texture_cache(project)
+            return previews
+
+        thread = _CallableThread(task, self)
+        self.texture_thumbnail_thread = thread
+        thread.succeeded.connect(self._texture_thumbnails_finished)
+        thread.failed.connect(lambda message: self._log(f"纹理缩略图任务：{message}"))
+        thread.finished.connect(
+            lambda value=thread: self._texture_thumbnail_cleanup(value)
+        )
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _texture_thumbnails_finished(self, previews):
+        for resource_id, thumbnail_path in previews:
+            self.texture_browser.set_thumbnail(resource_id, thumbnail_path)
+        self.texture_thumbnail_thread = None
+
+    def _texture_thumbnail_cleanup(self, thread):
+        if self.texture_thumbnail_thread is thread:
+            self.texture_thumbnail_thread = None
+
+    def select_texture_asset(self, texture: TextureAssetRef):
+        self.current_texture = texture
+        self.texture_inspector.set_texture(texture)
+        self.inspector_tabs.setCurrentWidget(self.texture_inspector)
+        self.selection_controller.select(
+            StudioSelection(
+                kind="texture",
+                resource_id=texture.resource_id,
+                texture_id=texture.resource_id,
+                renderer_path=texture.links[0].renderer_path if texture.links else "",
+                material_slot=texture.links[0].material_slot if texture.links else -1,
+                display_name=texture.name,
+            )
+        )
+        self.status_selection.setText(f"选择 Selection：Texture / {texture.name}")
+
+    def open_texture_asset(self, texture: TextureAssetRef):
+        if self.project is None:
+            return
+        if self._opening_texture:
+            return
+        self._opening_texture = True
+        try:
+            self.select_texture_asset(texture)
+        finally:
+            self._opening_texture = False
+        project = self.project
+
+        def task(_status, cancel):
+            return decode_texture_preview(project, texture, cancel_event=cancel)
+
+        self._start_task(
+            f"正在解码纹理：{texture.name}",
+            task,
+            lambda result: self._texture_preview_finished(texture, result),
+        )
+
+    def _texture_preview_finished(
+        self, texture: TextureAssetRef, result: TexturePreviewResult
+    ):
+        self.texture_preview.set_preview(texture, result)
+        if result.ok:
+            self.texture_browser.set_thumbnail(
+                texture.resource_id, result.thumbnail_path
+            )
+            self.editor_tabs.setCurrentWidget(self.texture_preview)
+            self._log(f"纹理预览已打开：{texture.name}")
+        else:
+            self.editor_tabs.setCurrentWidget(self.texture_preview)
+            self._log(f"纹理解码失败：{'；'.join(result.errors)}")
+
+    def extract_texture_copy(self, texture: TextureAssetRef):
+        if self.project is None:
+            return
+        if not texture.read_only:
+            QMessageBox.information(
+                self, "无需提取", "该纹理已经位于项目 Textures 中。"
+            )
+            return
+        project = self.project
+
+        def task(_status, cancel):
+            return extract_bundle_texture_copy(project, texture, cancel_event=cancel)
+
+        def finished(relative_path):
+            self._texture_index_ready = False
+            self._log(f"只读纹理已提取为项目副本：{relative_path}")
+            self.ensure_texture_index_async(force=True)
+
+        self._start_task(f"正在提取纹理副本：{texture.name}", task, finished)
+
+    def select_material_override(self, override_id: str):
+        target = self.current_template_target()
+        if target is None:
+            return
+        override = next(
+            (
+                item
+                for item in target.material_overrides
+                if item.override_id == override_id
+            ),
+            None,
+        )
+        if override is None:
+            return
+        self.current_material_override_id = override.override_id
+        self.texture_browser.filter_links(
+            renderer=override.renderer_path,
+            material=override.template_material,
+        )
+        self.selected_asset_label.setText(
+            f"Renderer：{override.renderer_path}\n槽位：{override.slot_index}\n"
+            f"Material：{override.template_material}\nShader：{override.shader or '待 Unity 确认'}"
+        )
+        self.inspector_tabs.setCurrentIndex(0)
+        self.status_selection.setText(
+            f"选择 Selection：{override.renderer_path}[{override.slot_index}] / "
+            f"{override.template_material or '-'}"
+        )
+
+    def bind_texture_to_current_material(
+        self, texture: TextureAssetRef, property_name: str = "_MainTex"
+    ):
+        target = self.current_template_target()
+        if target is None or not self.current_material_override_id:
+            QMessageBox.information(
+                self, "未选择材质", "请先在材质步骤或 Mod Structure 中选择材质槽。"
+            )
+            return
+        if texture.read_only or texture.bundle_path:
+            QMessageBox.information(
+                self,
+                "来源只读",
+                "Bundle Texture2D 不能直接绑定。请先执行“提取副本到 Textures”。",
+            )
+            return
+        override = next(
+            (
+                item
+                for item in target.material_overrides
+                if item.override_id == self.current_material_override_id
+            ),
+            None,
+        )
+        if override is None:
+            return
+        if not override.shader:
+            QMessageBox.warning(
+                self,
+                "Shader 未确认",
+                "当前材质槽尚未由模板或匹配 Unity 确认 Shader，不能猜测贴图属性。",
+            )
+            return
+        self.set_template_material_texture(
+            override.override_id, property_name, texture.source_path
+        )
+
+    def bind_texture_to_scene(self, resource_id: str):
+        texture = self.texture_by_id.get(resource_id)
+        target = self.current_template_target()
+        if texture is None or target is None:
+            return
+        if self.current_material_override_id:
+            self.bind_texture_to_current_material(texture)
+            return
+        renderer = self.selection_controller.current.renderer_path
+        candidates = [
+            item
+            for item in target.material_overrides
+            if not renderer or item.renderer_path == renderer
+        ]
+        if not candidates:
+            QMessageBox.information(
+                self,
+                "没有目标材质槽",
+                "请先建立并选择 Renderer / Material 覆盖规则。",
+            )
+            return
+        if len(candidates) > 1:
+            labels = [
+                f"{item.renderer_path}[{item.slot_index}] · {item.template_material}"
+                for item in candidates
+            ]
+            selected, ok = QInputDialog.getItem(
+                self, "选择材质槽", "绑定到：", labels, 0, False
+            )
+            if not ok:
+                return
+            chosen = candidates[labels.index(selected)]
+        else:
+            chosen = candidates[0]
+        self.current_material_override_id = chosen.override_id
+        self.bind_texture_to_current_material(texture)
+
+    def preview_template_retarget(self):
+        target = self.current_template_target()
+        if self.project is None or target is None:
+            return
+        preliminary = [
+            item
+            for item in validate_template_step(self.project)
+            if item.severity == "error"
+            and item.code not in {"template_preview_missing", "template_preview_stale"}
+        ]
+        if preliminary:
+            self.last_diagnostics = self.readiness_diagnostics(include_conflicts=False)
+            self.workflow_shell.validation_page.show_diagnostics(self.last_diagnostics)
+            QMessageBox.warning(
+                self, "无法生成预览", "请先修复模板、FBX 和映射阻断项。"
+            )
+            return
+        bridge = self._bridge_path()
+        if bridge is None or not validate_unity_environment(self.project).ok:
+            self.show_unity_environment()
+            return
+
+        def task(status, cancel):
+            return run_unity_template_command(
+                self.project,
+                bridge,
+                "preview_template_retarget",
+                target.target_id,
+                status_callback=status,
+                cancel_event=cancel,
+            )
+
+        def finished(result):
+            if not result.ok:
+                QMessageBox.warning(self, "换芯预览失败", "；".join(result.errors))
+                return
+            self.current_analysis = {"template": result.template}
+            self.project_changed("模板换芯差异预览已刷新。")
+            if result.preview_paths:
+                viewer = self._show_viewer()
+                viewer.set_review_presentation(True)
+                viewer.load_glb(Path(result.preview_paths[0]))
+
+        self._start_task("正在生成模板换芯差异预览...", task, finished)
+
     def import_fbx(self):
         if self.project is None:
             return
@@ -941,6 +2354,8 @@ class ModStudioWorkspace(QMainWindow):
             if paths:
                 save_mod_project(self.project)
                 self.refresh_project_views()
+                self._texture_index_ready = False
+                self.ensure_texture_index_async(force=True)
         except Exception as exc:
             QMessageBox.warning(self, "导入贴图失败", str(exc))
 
@@ -985,6 +2400,8 @@ class ModStudioWorkspace(QMainWindow):
                 entry.thumb_tex = target.stem
             save_mod_project(self.project)
             self.refresh_project_views()
+            self._texture_index_ready = False
+            self.ensure_texture_index_async(force=True)
             self.workflow_shell.refresh()
         except Exception as exc:
             if pending is not None:
@@ -1249,6 +2666,185 @@ class ModStudioWorkspace(QMainWindow):
         if target:
             shutil.copy2(source, target)
 
+    def _selected_bundle_target(self):
+        record = self.current_bundle_record
+        if record is None:
+            QMessageBox.information(
+                self,
+                "未选择 Bundle 对象",
+                "请先在高级资源模式的 Object Tree、Material 或 Texture 列表中选择对象。",
+            )
+            return None
+        bundle = str(getattr(record, "bundle_path", "") or "")
+        if not bundle and self.current_bundle_analysis is not None:
+            bundle = str(self.current_bundle_analysis.source_path or "")
+        if not bundle:
+            QMessageBox.warning(
+                self, "Bundle 路径缺失", "当前对象没有可用的 Bundle 来源。"
+            )
+            return None
+        return bundle, record
+
+    def inspect_current_bundle_document(self):
+        if self.project is None:
+            return
+        bundle = ""
+        if self.current_bundle_analysis is not None:
+            bundle = str(self.current_bundle_analysis.source_path or "")
+        if not bundle:
+            target = self._current_bundle_target()
+            if target is not None:
+                bundle = str(target[0])
+        if not bundle:
+            bundle = self._choose_imported_bundle()
+        if not bundle:
+            return
+        project = self.project
+        main_data = self.current_preview_root_name
+
+        def task(status, cancel):
+            status("正在建立 Bundle Object Tree、引用和 PathID 索引...")
+            if cancel.is_set():
+                raise RuntimeError("Bundle 索引已取消。")
+            return inspect_bundle_document(project, bundle, main_data=main_data)
+
+        def finished(document):
+            project.bundle_documents = [
+                item
+                for item in project.bundle_documents
+                if item.bundle_path != document.bundle_path
+            ] + document.objects
+            save_mod_project(project)
+            self._log(
+                f"Bundle Object Tree 完成：{document.bundle_path}，"
+                f"对象 {len(document.objects)}，未解析引用 {len(document.unresolved_references)}。"
+            )
+            # Reuse the existing rich analysis adapter so the Object Tree,
+            # Mesh/Material/Texture tabs and Inspector all receive the same
+            # record shape after the low-level index completes.
+            self.analyze_bundle(bundle)
+
+        self._start_task("正在深度索引 Bundle...", task, finished)
+
+    def export_selected_bundle_object(self):
+        selected = self._selected_bundle_target()
+        if self.project is None or selected is None:
+            return
+        bundle, record = selected
+        target, _ = QFileDialog.getSaveFileName(
+            self,
+            "导出 Bundle 对象",
+            record.name or f"object_{record.path_id}",
+            "PNG 图片 (*.png);;JSON 对象 (*.json);;所有文件 (*.*)",
+            options=MOD_STUDIO_FILE_DIALOG_OPTIONS,
+        )
+        if not target:
+            return
+        project = self.project
+
+        def task(status, cancel):
+            status(f"正在导出 {record.type_name}：{record.name or record.path_id}")
+            if cancel.is_set():
+                raise RuntimeError("Bundle 对象导出已取消。")
+            return export_bundle_asset(project, bundle, record.path_id, target)
+
+        self._start_task(
+            "正在导出 Bundle 对象...",
+            task,
+            lambda path: self._log(f"Bundle 对象已导出：{path}"),
+        )
+
+    def stage_low_level_edit(self):
+        selected = self._selected_bundle_target()
+        if self.project is None or selected is None:
+            return
+        bundle, record = selected
+        operation_type, ok = QInputDialog.getItem(
+            self,
+            "低层编辑类型",
+            "操作：",
+            ["set_property", "set_reference", "rename", "set_texture"],
+            0,
+            False,
+        )
+        if not ok:
+            return
+        path = "m_Name" if operation_type == "rename" else ""
+        if operation_type != "rename":
+            path, ok = QInputDialog.getText(
+                self,
+                "Typetree 属性路径",
+                "例如 m_SavedProperties.m_Floats[0].second：",
+            )
+            if not ok or not path.strip():
+                return
+        value, ok = QInputDialog.getText(
+            self,
+            "低层字段值",
+            "新值（JSON 字符串、数字、布尔或 PathID）：",
+        )
+        if not ok:
+            return
+        import json
+
+        try:
+            parsed = json.loads(value)
+        except Exception:
+            parsed = value
+        self._push_undo()
+        self.project.low_level_operations.append(
+            LowLevelEditOperation(
+                bundle_path=bundle,
+                operation_type=operation_type,
+                object_type=record.type_name,
+                object_name=record.name,
+                path_id=record.path_id,
+                typetree_path=path,
+                new_value=parsed,
+            )
+        )
+        self.project_changed(f"已暂存低层编辑：{record.name or record.path_id}/{path}")
+
+    def apply_low_level_edits(self):
+        if self.project is None:
+            return
+        pending = [
+            item
+            for item in self.project.low_level_operations
+            if item.enabled and not item.applied
+        ]
+        if not pending:
+            QMessageBox.information(
+                self, "没有待处理低层编辑", "请先暂存对象字段或引用编辑。"
+            )
+            return
+        project = self.project
+
+        def task(status, cancel):
+            grouped: dict[str, list[LowLevelEditOperation]] = {}
+            for operation in pending:
+                grouped.setdefault(operation.bundle_path, []).append(operation)
+            results = []
+            for index, (bundle, operations) in enumerate(grouped.items(), start=1):
+                if cancel.is_set():
+                    raise RuntimeError("低层编辑已取消。")
+                status(f"正在处理低层 Bundle {index}/{len(grouped)}：{bundle}")
+                transaction = create_bundle_transaction(
+                    project, bundle, operations, target_id=f"lowlevel_{index}"
+                )
+                results.append(apply_bundle_transaction(project, transaction))
+                if not results[-1].ok:
+                    raise RuntimeError(
+                        "；".join(results[-1].errors or ["低层 Bundle 编辑失败。"])
+                    )
+            return results
+
+        def finished(results):
+            self.refresh_project_views()
+            self._log(f"低层 Bundle 编辑完成：{len(results)} 个副本已回读验证。")
+
+        self._start_task("正在应用低层 Bundle 编辑...", task, finished)
+
     def edit_chalist(self):
         if self.project is None:
             return
@@ -1327,7 +2923,31 @@ class ModStudioWorkspace(QMainWindow):
         self._push_undo()
 
         def task(status, cancel):
-            if self.project.workflow.mode == "rebuild_imported":
+            if self.project.workflow.mode == "template_retarget":
+                self.project.build_options["bundle_outputs"] = {}
+                for index, target in enumerate(self.project.template_targets, start=1):
+                    status(
+                        f"正在构建模板目标 {index}/{len(self.project.template_targets)}：{target.main_data}"
+                    )
+                    unity_result = run_unity_template_command(
+                        self.project,
+                        bridge,
+                        "build_template_bundle",
+                        target.target_id,
+                        status_callback=status,
+                        cancel_event=cancel,
+                    )
+                    if not unity_result.ok or not target.artifact.verified:
+                        raise RuntimeError(
+                            "模板换芯构建或独立回读失败："
+                            + "；".join(
+                                unity_result.errors
+                                or [f"退出码 {unity_result.exit_code}"]
+                            )
+                        )
+                save_mod_project(self.project)
+                status("全部模板 Bundle 已独立回读，正在生成 zipmod...")
+            elif self.project.workflow.mode == "rebuild_imported":
                 # Each target registers its verified output after Unity returns.
                 # Start with a clean mapping so stale or removed targets cannot
                 # leak into the final zipmod, while preserving every target
@@ -1550,6 +3170,7 @@ class ModStudioWorkspace(QMainWindow):
     def refresh_project_views(self):
         self.project_tree.clear()
         self.hierarchy_tree.clear()
+        self.mod_structure_tree.clear()
         if self.project is None:
             return
         directory_labels = (
@@ -1608,30 +3229,321 @@ class ModStudioWorkspace(QMainWindow):
                     )
                     child.setData(0, Qt.ItemDataRole.UserRole, str(path))
                     derived_item.addChild(child)
-        scene_root = QTreeWidgetItem([self.project.manifest.name, "Mod"])
-        self.hierarchy_tree.addTopLevelItem(scene_root)
-        for asset_index, asset in enumerate(self.project.assets):
-            asset_item = QTreeWidgetItem(
-                [asset.name or Path(asset.source_path).stem, asset.kind]
+        self._refresh_hierarchy_tree()
+        self._refresh_mod_structure_tree()
+        self._refresh_low_level_tree()
+        self._refresh_central_context_views()
+
+    def _refresh_low_level_tree(self):
+        self.low_level_tree.setRowCount(0)
+        if self.project is None:
+            return
+        for operation in self.project.low_level_operations:
+            row = self.low_level_tree.rowCount()
+            self.low_level_tree.insertRow(row)
+            values = (
+                operation.status,
+                operation.bundle_path,
+                operation.object_type,
+                operation.object_name,
+                str(operation.path_id),
+                operation.typetree_path,
             )
-            asset_item.setData(0, Qt.ItemDataRole.UserRole, asset_index)
-            scene_root.addChild(asset_item)
-            if asset.kind == "model":
-                asset_item.addChild(
-                    QTreeWidgetItem([asset.prefab_name or asset.name, "Prefab"])
+            for column, value in enumerate(values):
+                self.low_level_tree.setItem(row, column, QTableWidgetItem(str(value)))
+        self.low_level_tree.resizeColumnsToContents()
+
+    def _refresh_hierarchy_tree(self):
+        analysis = self.current_bundle_analysis
+        if analysis is not None and analysis.objects:
+            root = QTreeWidgetItem([Path(analysis.source_path).name, "AssetBundle"])
+            self.hierarchy_tree.addTopLevelItem(root)
+            game_objects = {
+                record.hierarchy_path: record
+                for record in analysis.objects
+                if record.type_name == "GameObject" and record.hierarchy_path
+            }
+            wanted_root = str(self.current_preview_root_name or "").strip("/")
+            if wanted_root:
+                filtered = {
+                    path: record
+                    for path, record in game_objects.items()
+                    if path.casefold() == wanted_root.casefold()
+                    or path.casefold().startswith(wanted_root.casefold() + "/")
+                }
+                if filtered:
+                    game_objects = filtered
+            nodes: dict[str, QTreeWidgetItem] = {}
+            for path, record in sorted(
+                game_objects.items(),
+                key=lambda item: (item[0].count("/"), item[0].casefold()),
+            ):
+                node = QTreeWidgetItem([path.rsplit("/", 1)[-1], "GameObject"])
+                node.setData(
+                    0,
+                    Qt.ItemDataRole.UserRole,
+                    {"kind": "bundle_object", "path_id": record.path_id},
                 )
-                asset_item.addChild(QTreeWidgetItem([asset.bundle_name, "AssetBundle"]))
-                for bone in asset.required_bones:
-                    asset_item.addChild(QTreeWidgetItem([bone, "Required Bone"]))
-        if self.project.list_entries:
-            list_root = QTreeWidgetItem(["ChaListData", "列表条目"])
-            scene_root.addChild(list_root)
-            for entry_index, entry in enumerate(self.project.list_entries):
-                entry_item = QTreeWidgetItem([entry.name, entry.category])
-                entry_item.setData(0, Qt.ItemDataRole.UserRole + 1, entry_index)
-                list_root.addChild(entry_item)
-            list_root.setExpanded(True)
-        scene_root.setExpanded(True)
+                parent_path = path.rpartition("/")[0]
+                parent = nodes.get(parent_path, root)
+                parent.addChild(node)
+                nodes[path] = node
+            by_id = {record.path_id: record for record in analysis.objects}
+            component_types = {
+                "Animator",
+                "MeshFilter",
+                "MeshRenderer",
+                "SkinnedMeshRenderer",
+                "MonoBehaviour",
+            }
+            for record in sorted(
+                analysis.objects,
+                key=lambda item: (item.hierarchy_path.casefold(), item.type_name),
+            ):
+                if record.type_name not in component_types or not record.hierarchy_path:
+                    continue
+                parent = nodes.get(record.hierarchy_path)
+                if parent is None:
+                    continue
+                label = record.name or str(
+                    record.details.get("component_type") or record.type_name
+                )
+                component = QTreeWidgetItem([label, record.type_name])
+                component.setData(
+                    0,
+                    Qt.ItemDataRole.UserRole,
+                    {"kind": "bundle_object", "path_id": record.path_id},
+                )
+                parent.addChild(component)
+                if record.type_name in {
+                    "MeshFilter",
+                    "MeshRenderer",
+                    "SkinnedMeshRenderer",
+                }:
+                    for reference in record.references:
+                        resource = by_id.get(reference)
+                        if resource is None or resource.type_name not in {
+                            "Mesh",
+                            "Material",
+                        }:
+                            continue
+                        child = QTreeWidgetItem(
+                            [resource.name or str(resource.path_id), resource.type_name]
+                        )
+                        child.setData(
+                            0,
+                            Qt.ItemDataRole.UserRole,
+                            {"kind": "bundle_object", "path_id": resource.path_id},
+                        )
+                        component.addChild(child)
+            root.setExpanded(True)
+            self.hierarchy_tree.expandToDepth(1)
+            return
+        models = (self.current_analysis or {}).get("models") or []
+        if models:
+            root = QTreeWidgetItem(["Unity 模型分析", "Analysis"])
+            self.hierarchy_tree.addTopLevelItem(root)
+            for model in models:
+                model_item = QTreeWidgetItem(
+                    [str(model.get("assetName") or "模型"), "Model"]
+                )
+                root.addChild(model_item)
+                for renderer in model.get("renderers") or []:
+                    model_item.addChild(
+                        QTreeWidgetItem(
+                            [
+                                str(
+                                    renderer.get("path")
+                                    or renderer.get("meshName")
+                                    or "Renderer"
+                                ),
+                                str(renderer.get("rendererType") or "Renderer"),
+                            ]
+                        )
+                    )
+                for bone in model.get("bones") or []:
+                    model_item.addChild(QTreeWidgetItem([str(bone), "Bone"]))
+                model_item.setExpanded(True)
+            root.setExpanded(True)
+            return
+        empty = QTreeWidgetItem(["尚未获得 Unity 对象层级", "请深度分析当前 Bundle"])
+        empty.setDisabled(True)
+        self.hierarchy_tree.addTopLevelItem(empty)
+
+    def _refresh_central_context_views(self):
+        if self.project is None:
+            return
+        self.mapping_view.clear()
+        self.diff_view.clear()
+        target = self.current_template_target()
+        if target is not None:
+            for binding in target.component_bindings:
+                self.mapping_view.addTopLevelItem(
+                    QTreeWidgetItem(
+                        [
+                            binding.property_path,
+                            f"{binding.old_target_path} → {binding.new_target_path or '?'}",
+                            binding.status,
+                        ]
+                    )
+                )
+            for operation in target.operations:
+                self.mapping_view.addTopLevelItem(
+                    QTreeWidgetItem(
+                        [
+                            operation.target_path,
+                            operation.source_renderer_path or operation.source_asset_id,
+                            operation.operation_type,
+                        ]
+                    )
+                )
+            for decision in target.node_decisions:
+                if decision.action != "protect" or decision.protected:
+                    self.diff_view.addTopLevelItem(
+                        QTreeWidgetItem(
+                            [
+                                decision.hierarchy_path,
+                                decision.action,
+                                "锁定" if decision.protected else "待构建确认",
+                            ]
+                        )
+                    )
+        rows = [
+            ("GUID", self.project.manifest.guid, "manifest.xml"),
+            ("名称 Name", self.project.manifest.name, "manifest.xml"),
+            ("作者 Author", self.project.manifest.author, "manifest.xml"),
+            ("版本 Version", self.project.manifest.version, "manifest.xml"),
+            ("目标游戏 Game", self.project.target_game.upper(), "project.json"),
+            ("模式 Workflow", self.project.workflow.mode, "project.json"),
+        ]
+        for index, entry in enumerate(self.project.list_entries, start=1):
+            rows.extend(
+                (
+                    (f"列表 {index} / ID", str(entry.item_id), "ChaListData CSV"),
+                    (f"列表 {index} / MainAB", entry.main_ab, "ChaListData CSV"),
+                    (f"列表 {index} / MainData", entry.main_data, "ChaListData CSV"),
+                )
+            )
+        self.metadata_view.setRowCount(len(rows))
+        for row, values in enumerate(rows):
+            for column, value in enumerate(values):
+                self.metadata_view.setItem(row, column, QTableWidgetItem(str(value)))
+
+    def _refresh_mod_structure_tree(self):
+        if self.project is None:
+            return
+        project = self.project
+        main_root = QTreeWidgetItem(
+            [project.manifest.name or "未命名 Mod", project.workflow.mode]
+        )
+        self.mod_structure_tree.addTopLevelItem(main_root)
+        manifest = QTreeWidgetItem(
+            [
+                "manifest.xml",
+                "已有来源" if project.source_zipmod else "构建时生成",
+            ]
+        )
+        manifest.setData(0, Qt.ItemDataRole.UserRole, {"kind": "manifest"})
+        main_root.addChild(manifest)
+        if project.source_zipmod:
+            source = QTreeWidgetItem(
+                [Path(project.source_zipmod).name, "只读来源 Source"]
+            )
+            main_root.addChild(source)
+        lists = QTreeWidgetItem(["ChaListData", f"{len(project.list_entries)} 条目"])
+        main_root.addChild(lists)
+        bundles: dict[str, list[tuple[int, ModListEntry]]] = {}
+        for index, entry in enumerate(project.list_entries):
+            item = QTreeWidgetItem(
+                [
+                    entry.name or str(entry.item_id),
+                    f"{entry.category} · ID {entry.item_id}",
+                ]
+            )
+            item.setData(
+                0,
+                Qt.ItemDataRole.UserRole,
+                {"kind": "list_entry", "index": index},
+            )
+            lists.addChild(item)
+            bundles.setdefault(entry.main_ab or "(未设置 MainAB)", []).append(
+                (index, entry)
+            )
+        bundle_root = QTreeWidgetItem(["AssetBundles", f"{len(bundles)} 引用"])
+        main_root.addChild(bundle_root)
+        for bundle_path, entries in sorted(
+            bundles.items(), key=lambda item: item[0].casefold()
+        ):
+            bundle_item = QTreeWidgetItem([bundle_path, "MainAB"])
+            bundle_item.setData(
+                0,
+                Qt.ItemDataRole.UserRole,
+                {
+                    "kind": "bundle",
+                    "entry_index": entries[0][0],
+                    "path": bundle_path,
+                },
+            )
+            bundle_root.addChild(bundle_item)
+            for _index, entry in entries:
+                bundle_item.addChild(
+                    QTreeWidgetItem(
+                        [
+                            entry.main_data or "(未设置 MainData)",
+                            f"MainData · {entry.name}",
+                        ]
+                    )
+                )
+        thumbnail = QTreeWidgetItem(
+            [
+                "缩略图 Thumbnail",
+                project.thumbnail_path or "未设置",
+            ]
+        )
+        main_root.addChild(thumbnail)
+        outputs = sorted((project.root / "dist").glob("*.zipmod"))
+        output_root = QTreeWidgetItem(["最终包 Output", f"{len(outputs)} 个 zipmod"])
+        main_root.addChild(output_root)
+        for output in outputs:
+            output_root.addChild(QTreeWidgetItem([output.name, "dist"]))
+        lists.setExpanded(True)
+        bundle_root.setExpanded(True)
+        main_root.setExpanded(True)
+
+    def _mod_structure_selection_changed(self):
+        item = self.mod_structure_tree.currentItem()
+        payload = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        self._selected_mod_asset_index = None
+        self._refresh_inspector_visibility()
+        if not isinstance(payload, dict):
+            return
+        kind = str(payload.get("kind") or "")
+        path = str(payload.get("path") or "")
+        if kind == "list_entry":
+            try:
+                index = int(payload.get("index"))
+                entry = self.project.list_entries[index]
+            except (IndexError, TypeError, ValueError):
+                return
+            self.select_workflow_target(index)
+            path = entry.main_ab
+        elif kind == "bundle":
+            try:
+                self.select_workflow_target(int(payload.get("entry_index")))
+            except (TypeError, ValueError):
+                self.current_list_entry_index = None
+        self.selection_controller.select(
+            StudioSelection(
+                kind=kind,
+                resource_id=str(payload.get("id") or ""),
+                hierarchy_path=path,
+                renderer_path=str(payload.get("renderer") or path),
+                display_name=item.text(0) if item else "",
+            )
+        )
+        self.status_selection.setText(
+            f"选择 Selection：{path or (item.text(0) if item else '-')}"
+        )
 
     @staticmethod
     def _file_status(path: Path) -> str:
@@ -1640,13 +3552,63 @@ class ModStudioWorkspace(QMainWindow):
     def _project_selection_changed(self):
         item = self.project_tree.currentItem()
         value = item.data(0, Qt.ItemDataRole.UserRole) if item else ""
+        self._selected_mod_asset_index = None
+        self._refresh_inspector_visibility()
         self.selected_asset_label.setText(str(value or "未选择资源"))
+        self.status_selection.setText(
+            f"选择 Selection：{Path(str(value)).name if value else '-'}"
+        )
         if not value or self.project is None:
             return
         source = Path(str(value))
         if not source.is_file():
             return
+        try:
+            relative_source = (
+                source.resolve().relative_to(self.project.root.resolve()).as_posix()
+            )
+        except ValueError:
+            relative_source = ""
+        asset_match = next(
+            (
+                (index, asset)
+                for index, asset in enumerate(self.project.assets)
+                if asset.source_path == relative_source
+            ),
+            None,
+        )
+        if asset_match is not None:
+            asset_index, asset = asset_match
+            self._selected_mod_asset_index = asset_index
+            self._refresh_inspector_visibility()
+            self.asset_bundle_edit.setText(asset.bundle_name)
+            self.asset_prefab_edit.setText(asset.prefab_name)
+            self.asset_shader_edit.setText(asset.shader)
+            self.asset_attachment_edit.setText(asset.attachment_point)
+            self.asset_bones_edit.setText(", ".join(asset.required_bones))
+            self.asset_materials_edit.setText(
+                "; ".join(
+                    f"{key}={mapped}" for key, mapped in asset.material_slots.items()
+                )
+            )
         suffix = source.suffix.casefold()
+        if suffix in {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp", ".psd"}:
+            if not self._texture_index_ready:
+                self.ensure_texture_index_async()
+                return
+            try:
+                relative = (
+                    source.resolve().relative_to(self.project.root.resolve()).as_posix()
+                )
+            except ValueError:
+                return
+            texture = next(
+                (item for item in self.texture_assets if item.source_path == relative),
+                None,
+            )
+            if texture is not None:
+                self.select_texture_asset(texture)
+            return
         if suffix in {".obj", ".glb"}:
             try:
                 viewer = self._show_viewer()
@@ -1680,6 +3642,13 @@ class ModStudioWorkspace(QMainWindow):
         if suffix in {".unity3d", ".bundle", ".assetbundle", ".assets"}:
             matches = self._list_entries_for_bundle(source)
             root_name = matches[0].main_data if matches else ""
+            if matches:
+                try:
+                    self.current_list_entry_index = self.project.list_entries.index(
+                        matches[0]
+                    )
+                except ValueError:
+                    self.current_list_entry_index = None
             if len(matches) > 1:
                 self._log(
                     f"Bundle 对应 {len(matches)} 个 ChaListData 条目，默认预览 {matches[0].name}；"
@@ -1694,6 +3663,23 @@ class ModStudioWorkspace(QMainWindow):
             self.build_status.setText("当前任务结束后，请重新选择 Bundle 进行预览。")
             return
         self.current_preview_root_name = str(root_name or "")
+        self.current_preview_bundle_path = source.resolve()
+        if self.current_bundle_analysis is not None:
+            try:
+                relative = (
+                    source.resolve()
+                    .relative_to((self.project.root / "Imported").resolve())
+                    .as_posix()
+                )
+            except ValueError:
+                relative = ""
+            if (
+                not relative
+                or self.current_bundle_analysis.source_path.casefold()
+                != relative.casefold()
+            ):
+                self.current_bundle_analysis = None
+                self.refresh_project_views()
         self._log(f"已选择 Bundle，正在提取可预览 Mesh：{source.name}")
         self._start_task(
             "正在解析 Bundle Mesh...",
@@ -1735,6 +3721,9 @@ class ModStudioWorkspace(QMainWindow):
                 self.current_review_mesh_key = self._scene_mesh_key(primary)
                 viewer.isolate_mesh(primary)
             self.workflow_shell.model_page.refresh()
+            self.left_tabs.setCurrentWidget(
+                self.workflow_shell.model_page.scene_objects_panel
+            )
             cache_label = "（缓存）" if result.cached else ""
             target_label = f"MainData {result.root_name}，" if result.root_name else ""
             review_label = f" 默认审阅：{primary.name}。" if primary is not None else ""
@@ -1753,39 +3742,34 @@ class ModStudioWorkspace(QMainWindow):
         if self.project is None:
             return
         item = self.hierarchy_tree.currentItem()
-        entry_index = item.data(0, Qt.ItemDataRole.UserRole + 1) if item else None
-        if entry_index is not None:
-            try:
-                entry = self.project.list_entries[int(entry_index)]
-            except (IndexError, TypeError, ValueError):
-                return
-            bundle = self._bundle_path_for_list_entry(entry)
-            self.selected_asset_label.setText(
-                f"ChaListData：{entry.name}\nMainAB：{entry.main_ab}\nMainData：{entry.main_data}"
-            )
-            if bundle is None:
-                self.build_status.setText(
-                    f"未找到列表条目引用的 MainAB：{entry.main_ab}"
-                )
-                return
-            self._start_bundle_preview(bundle, root_name=entry.main_data)
+        self._selected_mod_asset_index = None
+        self._refresh_inspector_visibility()
+        payload = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if not isinstance(payload, dict) or payload.get("kind") != "bundle_object":
             return
-        value = item.data(0, Qt.ItemDataRole.UserRole) if item else None
-        if value is None:
+        analysis = self.current_bundle_analysis
+        if analysis is None:
             return
-        try:
-            asset = self.project.assets[int(value)]
-        except (IndexError, TypeError, ValueError):
-            return
-        self.selected_asset_label.setText(asset.source_path)
-        self.asset_bundle_edit.setText(asset.bundle_name)
-        self.asset_prefab_edit.setText(asset.prefab_name)
-        self.asset_shader_edit.setText(asset.shader)
-        self.asset_attachment_edit.setText(asset.attachment_point)
-        self.asset_bones_edit.setText(", ".join(asset.required_bones))
-        self.asset_materials_edit.setText(
-            "; ".join(f"{key}={value}" for key, value in asset.material_slots.items())
+        record = next(
+            (
+                value
+                for value in analysis.objects
+                if value.path_id == int(payload.get("path_id") or 0)
+            ),
+            None,
         )
+        if record is None:
+            return
+        self.selected_asset_label.setText(
+            f"{record.type_name} · {record.name or '(未命名)'}\n"
+            f"PathID {record.path_id}\n{record.hierarchy_path or analysis.source_path}"
+        )
+        self.status_selection.setText(
+            f"选择 Selection：{record.hierarchy_path or record.name or record.path_id}"
+        )
+        self.workflow_shell.model_page.show_object_record(record, analysis.source_path)
+        if self.viewer is not None:
+            self.viewer_focus_name(record.name or record.hierarchy_path)
 
     def _bundle_path_for_list_entry(self, entry: ModListEntry) -> Path | None:
         if self.project is None or not entry.main_ab:
@@ -1806,6 +3790,114 @@ class ModStudioWorkspace(QMainWindow):
             ),
             None,
         )
+
+    def _current_bundle_target(self) -> tuple[Path, str] | None:
+        if self.project is None:
+            return None
+        if self.current_list_entry_index is not None:
+            try:
+                entry = self.project.list_entries[self.current_list_entry_index]
+            except (IndexError, TypeError):
+                entry = None
+            if entry is not None:
+                bundle = self._bundle_path_for_list_entry(entry)
+                if bundle is not None:
+                    return bundle, entry.main_data
+        if (
+            self.current_preview_bundle_path is not None
+            and self.current_preview_bundle_path.is_file()
+        ):
+            return self.current_preview_bundle_path, self.current_preview_root_name
+        existing = []
+        for index, entry in enumerate(self.project.list_entries):
+            bundle = self._bundle_path_for_list_entry(entry)
+            if bundle is not None:
+                existing.append((index, bundle, entry.main_data))
+        if len(existing) == 1:
+            index, bundle, main_data = existing[0]
+            self.current_list_entry_index = index
+            return bundle, main_data
+        return None
+
+    def select_workflow_target(self, index: int, *, update_combo: bool = True):
+        if self.project is None:
+            return
+        try:
+            entry = self.project.list_entries[int(index)]
+        except (IndexError, TypeError, ValueError):
+            return
+        self.current_list_entry_index = int(index)
+        bundle = self._bundle_path_for_list_entry(entry)
+        if self.current_texture is not None and bundle is not None:
+            try:
+                relative_bundle = (
+                    bundle.resolve().relative_to(self.project.root.resolve()).as_posix()
+                )
+            except ValueError:
+                relative_bundle = ""
+            if self.current_texture.source_path != relative_bundle:
+                self.current_texture = None
+        self.selected_asset_label.setText(
+            f"ChaListData：{entry.name}\n类别：{entry.category}\n"
+            f"MainAB：{entry.main_ab}\nMainData：{entry.main_data}"
+        )
+        self.status_selection.setText(
+            f"选择 Selection：{entry.name} / {entry.main_data or '-'}"
+        )
+        page = self.workflow_shell.model_page
+        if hasattr(page, "target_status"):
+            page.target_status.setText(
+                f"{Path(entry.main_ab).name or 'MainAB 未设置'} · "
+                f"{'已找到' if bundle is not None else 'Imported 中缺失'}"
+            )
+            if update_combo:
+                combo_index = page.target_combo.findData(int(index))
+                if combo_index >= 0 and combo_index != page.target_combo.currentIndex():
+                    page.target_combo.blockSignals(True)
+                    page.target_combo.setCurrentIndex(combo_index)
+                    page.target_combo.blockSignals(False)
+
+    def _require_current_bundle_target(self, action: str) -> tuple[Path, str] | None:
+        target = self._current_bundle_target()
+        if target is not None:
+            return target
+        if self.project is not None and self.current_list_entry_index is not None:
+            try:
+                entry = self.project.list_entries[self.current_list_entry_index]
+            except (IndexError, TypeError):
+                entry = None
+            if entry is not None:
+                QMessageBox.warning(
+                    self,
+                    f"无法{action}",
+                    f"当前条目的 MainAB 在 Imported 中不存在：\n{entry.main_ab}\n\n"
+                    "请检查 zipmod 是否完整解包，或在上方“当前制作目标”中选择其他条目。",
+                )
+                return None
+        QMessageBox.information(
+            self,
+            f"无法{action}",
+            "请先在 Scene 上方的“当前制作目标”中选择一个 MainData。\n"
+            "如果包中有多个 MainData，工具不会静默猜测目标。",
+        )
+        self.editor_tabs.setCurrentWidget(self.workflow_shell)
+        return None
+
+    def preview_current_bundle(self):
+        target = self._require_current_bundle_target("加载预览")
+        if target is None:
+            return
+        bundle, main_data = target
+        self._start_bundle_preview(bundle, root_name=main_data)
+
+    def analyze_current_bundle(self):
+        target = self._require_current_bundle_target("解析 Unity 层级")
+        if target is None:
+            return
+        bundle, main_data = target
+        self.current_preview_bundle_path = bundle
+        self.current_preview_root_name = main_data
+        self.analyze_bundle(bundle)
 
     def _list_entries_for_bundle(self, source: Path) -> list[ModListEntry]:
         if self.project is None:
@@ -1842,13 +3934,11 @@ class ModStudioWorkspace(QMainWindow):
     def _apply_asset_inspector(self):
         if self.project is None:
             return
-        item = self.hierarchy_tree.currentItem()
-        value = item.data(0, Qt.ItemDataRole.UserRole) if item else None
         try:
-            asset = self.project.assets[int(value)]
+            asset = self.project.assets[int(self._selected_mod_asset_index)]
         except (IndexError, TypeError, ValueError):
             QMessageBox.information(
-                self, "未选择模型", "请在 Hierarchy 中选择模型或贴图资源。"
+                self, "未选择资源", "请在底部 Project 中选择模型或贴图资源。"
             )
             return
         material_slots: dict[str, str] = {}
@@ -1885,13 +3975,88 @@ class ModStudioWorkspace(QMainWindow):
         self._log(f"资源设置已更新：{asset.name}")
 
     def _show_diagnostics(self, diagnostics):
+        sorting = self.validation_table.isSortingEnabled()
+        self.validation_table.setSortingEnabled(False)
         self.validation_table.setRowCount(len(diagnostics))
+        self.diagnostics_tree.clear()
         for row, item in enumerate(diagnostics):
             for column, value in enumerate(
                 (item.severity, item.code, item.message, item.path)
             ):
                 self.validation_table.setItem(row, column, QTableWidgetItem(str(value)))
+        severity_labels = {
+            "error": "阻断 Errors",
+            "warning": "警告 Warnings",
+            "info": "信息 Info",
+        }
+        for severity in ("error", "warning", "info"):
+            values = [item for item in diagnostics if item.severity == severity]
+            if not values:
+                continue
+            root = QTreeWidgetItem(
+                [severity_labels[severity], str(len(values)), "双击查看完整问题"]
+            )
+            self.diagnostics_tree.addTopLevelItem(root)
+            steps: dict[str, list] = {}
+            for diagnostic in values:
+                steps.setdefault(diagnostic.step or "其他", []).append(diagnostic)
+            for step, step_values in sorted(steps.items(), key=lambda item: item[0]):
+                first = step_values[0]
+                child = QTreeWidgetItem([step, str(len(step_values)), first.code])
+                child.setData(
+                    0,
+                    Qt.ItemDataRole.UserRole,
+                    {
+                        "step": first.step,
+                        "fix_target": first.fix_target,
+                        "path": first.path,
+                    },
+                )
+                root.addChild(child)
+            root.setExpanded(True)
+        self.validation_table.setSortingEnabled(sorting)
         self.validation_table.resizeColumnsToContents()
+
+    def _diagnostic_item_activated(self, item, _column):
+        payload = item.data(0, Qt.ItemDataRole.UserRole)
+        if not isinstance(payload, dict):
+            self.bottom_dock.show()
+            self.bottom_tabs.setCurrentWidget(self.validation_table)
+            return
+        self.bottom_dock.show()
+        self.bottom_tabs.setCurrentWidget(self.validation_table)
+        target = str(payload.get("fix_target") or payload.get("step") or "")
+        if target:
+            self.workflow_shell.go_to_step(target)
+
+    def _update_workspace_status(self, diagnostics=None, environment=None):
+        if self.project is None:
+            self.status_step.setText("步骤 Step：-")
+            self.status_issues.setText("阻断 0 · 警告 0")
+            self.status_unity.setText("Unity：未检查")
+            return
+        if diagnostics is None:
+            diagnostics = self.readiness_diagnostics(include_conflicts=False)
+        errors = sum(item.severity == "error" for item in diagnostics)
+        warnings = sum(item.severity == "warning" for item in diagnostics)
+        self.status_step.setText(
+            f"步骤 Step：{self.workflow_shell.current_step or '-'}"
+        )
+        self.status_issues.setText(f"阻断 {errors} · 警告 {warnings}")
+        if environment is None:
+            needs_unity = self.project.workflow.mode != "safe_edit" and (
+                self.project.workflow.mode == "template_retarget"
+                or any(asset.kind == "model" for asset in self.project.assets)
+            )
+            environment = (
+                validate_unity_environment(self.project, probe_editor=False)
+                if needs_unity
+                else None
+            )
+        self.status_unity.setText(
+            "Unity：就绪" if environment is None or environment.ok else "Unity：未就绪"
+        )
+        self._show_diagnostics(diagnostics)
 
     def show_input_contract(self):
         QMessageBox.information(
@@ -1959,14 +4124,18 @@ class ModStudioWorkspace(QMainWindow):
             asset.kind == "model" for asset in self.project.assets
         )
         if needs_unity:
-            environment = validate_unity_environment(self.project)
+            environment = validate_unity_environment(self.project, probe_editor=False)
             diagnostics.extend(
                 BuildDiagnostic(
                     "error",
                     "unity_environment",
                     message,
-                    step="validation",
-                    fix_target="source",
+                    step="template_source"
+                    if self.project.workflow.mode == "template_retarget"
+                    else "validation",
+                    fix_target="template_source"
+                    if self.project.workflow.mode == "template_retarget"
+                    else "source",
                 )
                 for message in environment.messages
             )
@@ -2523,7 +4692,9 @@ class ModStudioWorkspace(QMainWindow):
             *(f"{key}: {value}" for key, value in result.object_counts.items()),
         ]
         self.workflow_shell.page_by_name["source"].detail.setText("\n".join(lines))
-        self.workflow_shell.model_page.detail.setPlainText("\n".join(lines))
+        self.refresh_project_views()
+        self.workflow_shell.model_page.refresh()
+        self.left_tabs.setCurrentWidget(self.hierarchy_panel)
         self.workflow_shell.page_by_name["safe_edit"].refresh()
         self._log(
             f"Bundle 深度分析完成：{result.source_path}，对象 {sum(result.object_counts.values())}。"
@@ -2613,6 +4784,10 @@ class ModStudioWorkspace(QMainWindow):
                 self.bundle_reference_tree.addTopLevelItem(reference_item)
         self.bundle_object_tree.expandToDepth(1)
 
+    def _refresh_bundle_resource_views(self):
+        if self.current_bundle_analysis is not None:
+            self._refresh_bundle_resource_tabs(self.current_bundle_analysis)
+
     @staticmethod
     def _tag_bundle_item(item: QTreeWidgetItem, record):
         item.setData(0, Qt.ItemDataRole.UserRole, record.path_id)
@@ -2631,10 +4806,35 @@ class ModStudioWorkspace(QMainWindow):
         )
         if record is None:
             return
+        self.current_bundle_record = record
+        self._selected_mod_asset_index = None
+        self._refresh_inspector_visibility()
         self.selected_asset_label.setText(
             f"{record.type_name} · {record.name or '(未命名)'}\n"
             f"PathID {record.path_id}\n{record.hierarchy_path or analysis.source_path}"
         )
+        self.status_selection.setText(
+            f"选择 Selection：{record.type_name} / {record.name or record.path_id}"
+        )
+        details = [
+            f"类型：{record.type_name}",
+            f"名称：{record.name or '(未命名)'}",
+            f"PathID：{record.path_id}",
+            f"层级：{record.hierarchy_path or '-'}",
+        ]
+        for key, value in sorted((record.details or {}).items()):
+            if isinstance(value, (str, int, float, bool)):
+                details.append(f"{key}：{value}")
+        self.workflow_shell.model_page.detail.setPlainText("\n".join(details))
+        if record.type_name == "Texture2D":
+            self._open_or_queue_bundle_texture(analysis.source_path, record.path_id)
+        elif record.type_name == "Material":
+            self.texture_browser.filter_links(material=record.name)
+            self.bottom_dock.show()
+            self.bottom_dock.raise_()
+            self.bottom_tabs.setCurrentWidget(self.texture_browser)
+        elif record.type_name in {"MeshRenderer", "SkinnedMeshRenderer"}:
+            self.texture_browser.filter_links(renderer=record.hierarchy_path)
         focus_name = record.name
         if record.type_name in {"Material", "Texture2D"}:
             by_id = {value.path_id: value for value in analysis.objects}
@@ -2785,51 +4985,51 @@ class ModStudioWorkspace(QMainWindow):
             self.viewer.focus_mesh(mesh)
 
     def reset_dock_layout(self):
-        for dock in (
-            self.project_dock,
-            self.hierarchy_dock,
-            self.inspector_dock,
-            self.bottom_dock,
-        ):
+        for dock in self._studio_docks():
+            if dock.isFloating():
+                dock.setFloating(False)
             dock.show()
-        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.project_dock)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.hierarchy_dock)
-        self.tabifyDockWidget(self.project_dock, self.hierarchy_dock)
-        self.project_dock.raise_()
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.inspector_dock)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.bottom_dock)
-        self.resizeDocks(
-            [self.project_dock, self.inspector_dock],
-            [280, 360],
-            Qt.Orientation.Horizontal,
-        )
+        self.resizeDocks([self.hierarchy_dock], [270], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.inspector_dock], [360], Qt.Orientation.Horizontal)
         self.resizeDocks([self.bottom_dock], [220], Qt.Orientation.Vertical)
-        if not self.advanced_mode:
-            for dock in (
-                self.project_dock,
-                self.hierarchy_dock,
-                self.inspector_dock,
-                self.bottom_dock,
-            ):
+        self.left_tabs.setCurrentWidget(self.hierarchy_panel)
+        self.bottom_tabs.setCurrentWidget(self.resource_tabs)
+        self.inspector_tabs.setCurrentIndex(0)
+        self.set_layout_locked(True)
+        if self.project is None:
+            for dock in self._studio_docks():
                 dock.hide()
 
     def _restore_layout_state(self):
         paths = getattr(self.owner, "koi_paths", {}) or {}
-        encoded = str(paths.get("mod_studio_layout_state") or "")
+        encoded = str(paths.get("mod_studio_unity_layout_v3") or "")
         if encoded:
             try:
-                self.restoreState(QByteArray.fromBase64(encoded.encode("ascii")))
+                self.restoreState(QByteArray.fromBase64(encoded.encode("ascii")), 3)
             except Exception:
-                pass
+                self.reset_dock_layout()
+        else:
+            # v2 had seven independently floating docks and could restore an
+            # unusable layout.  v3 intentionally starts from the compact
+            # three-region layout instead of importing those floating states.
+            self.reset_dock_layout()
+        self.set_layout_locked(True)
 
     def closeEvent(self, event):
         if self.task_thread is not None and self.task_thread.isRunning():
             self.task_thread.cancel()
             self.task_thread.wait(3000)
+        thumbnail_thread = getattr(self, "texture_thumbnail_thread", None)
+        if thumbnail_thread is not None and thumbnail_thread.isRunning():
+            thumbnail_thread.cancel()
+            thumbnail_thread.wait(3000)
         paths = getattr(self.owner, "koi_paths", {}) or {}
-        paths["mod_studio_layout_state"] = bytes(self.saveState().toBase64()).decode(
-            "ascii"
-        )
+        paths["mod_studio_unity_layout_v3"] = bytes(
+            self.saveState(3).toBase64()
+        ).decode("ascii")
         self.owner.koi_paths = paths
         save = getattr(self.owner, "save_config", None)
         if callable(save):
@@ -2864,6 +5064,13 @@ class ModStudioWorkspace(QMainWindow):
             return
         self.build_progress.setRange(0, 0)
         self.build_status.setText(label)
+        self.status_task.setText(f"任务 Tasks：{label}")
+        self._current_task_row = self.tasks_table.rowCount()
+        self.tasks_table.insertRow(self._current_task_row)
+        for column, value in enumerate((label, "启动", "-", "运行中")):
+            self.tasks_table.setItem(
+                self._current_task_row, column, QTableWidgetItem(value)
+            )
         self.workflow_shell.show_task(label, running=True)
         self.cancel_action.setEnabled(True)
         for action in (
@@ -2889,6 +5096,11 @@ class ModStudioWorkspace(QMainWindow):
         text = event.message
         self.build_status.setText(text)
         self.workflow_shell.show_task(text, running=True)
+        row = getattr(self, "_current_task_row", -1)
+        if 0 <= row < self.tasks_table.rowCount():
+            self.tasks_table.item(row, 1).setText(event.stage)
+            progress = f"{event.current}/{event.total}" if event.total > 0 else "进行中"
+            self.tasks_table.item(row, 2).setText(progress)
         if event.total > 0:
             self.workflow_shell.progress.setRange(0, event.total)
             self.workflow_shell.progress.setValue(event.current)
@@ -2904,7 +5116,13 @@ class ModStudioWorkspace(QMainWindow):
         self.cancel_action.setEnabled(False)
         self._set_project_enabled(self.project is not None)
         self.task_thread = None
+        self._texture_index_running = False
         self.workflow_shell.show_task("任务完成。", running=False)
+        self.status_task.setText("任务 Tasks：空闲")
+        row = getattr(self, "_current_task_row", -1)
+        if 0 <= row < self.tasks_table.rowCount():
+            self.tasks_table.item(row, 2).setText("完成")
+            self.tasks_table.item(row, 3).setText("已完成")
         if self.project is not None:
             self.workflow_shell.refresh_header()
 
@@ -2913,6 +5131,9 @@ class ModStudioWorkspace(QMainWindow):
         self.build_status.setText(message)
         self.workflow_shell.show_task(f"任务失败：{message}", running=False)
         self._log(f"任务失败：{message}")
+        row = getattr(self, "_current_task_row", -1)
+        if 0 <= row < self.tasks_table.rowCount():
+            self.tasks_table.item(row, 3).setText("失败")
         QMessageBox.warning(self, "任务失败", message)
 
     def _task_refresh_done(self, message: str):

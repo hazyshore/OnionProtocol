@@ -8,6 +8,9 @@ from core.koi_mod_studio import (
     MeshOperation,
     ModAsset,
     RebuildTarget,
+    TemplateBundleContract,
+    TemplateNodeDecision,
+    TemplateRetargetOperation,
     create_mod_project,
 )
 from core.koi_mod_studio.project import save_mod_project
@@ -368,6 +371,90 @@ class ModStudioUnityBridgeTests(unittest.TestCase):
             project = create_mod_project(Path(raw_tmp), name="x", author="a")
             with self.assertRaisesRegex(ValueError, "不是重建命令"):
                 run_unity_rebuild_command(project, "bridge.cs", "build", "target")
+
+    def test_v4_template_request_uses_isolated_snapshot_and_structured_contract(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            editor, template, bridge = self._fake_environment(root)
+            bridge.with_name("OnionTemplateRetargetBridge.cs").write_text(
+                "// template", encoding="utf-8"
+            )
+            project = create_mod_project(
+                root / "模板项目",
+                name="发饰",
+                author="A",
+                workflow_mode="template_retarget",
+            )
+            bundle = (
+                project.root
+                / "Imported"
+                / "TemplateSource"
+                / "abdata"
+                / "chara"
+                / "moban.unity3d"
+            )
+            bundle.parent.mkdir(parents=True)
+            bundle.write_bytes(b"template")
+            model = project.root / "Source" / "发饰.fbx"
+            model.write_bytes(b"fbx")
+            asset = ModAsset("model", "Source/发饰.fbx", name="发饰")
+            project.assets = [asset]
+            project.template_source.source_kind = "bundle"
+            project.template_source.source_path = str(bundle)
+            project.template_source.source_sha256 = (
+                __import__("hashlib").sha256(b"template").hexdigest()
+            )
+            project.template_source.bundle_path = (
+                "Imported/TemplateSource/abdata/chara/moban.unity3d"
+            )
+            target = TemplateBundleContract(
+                bundle_path=project.template_source.bundle_path,
+                main_data="hair",
+                root_path="hair",
+                merge_parent="hair/N_move",
+                node_decisions=[
+                    TemplateNodeDecision(
+                        hierarchy_path="hair", protected=True, action="protect"
+                    )
+                ],
+                operations=[
+                    TemplateRetargetOperation(
+                        operation_type="replace_renderer_mesh",
+                        target_path="hair/N_move/n_c",
+                        source_asset_id=asset.resource_id,
+                        source_renderer_path="发饰/Mesh",
+                        confirmed=True,
+                    )
+                ],
+            )
+            project.template_targets = [target]
+            project.unity_editor = str(editor)
+            project.unity_template = str(template)
+
+            prepared = prepare_unity_project(
+                project,
+                bridge,
+                command="preview_template_retarget",
+                target_id=target.target_id,
+            )
+
+            request = prepared["request"]
+            self.assertEqual(request["schemaVersion"], 5)
+            self.assertEqual(request["command"], "preview_template_retarget")
+            payload = request["templateTargets"][0]
+            self.assertEqual(payload["mainData"], "hair")
+            self.assertTrue(payload["nodeDecisions"][0]["protectedNode"])
+            self.assertEqual(payload["operations"][0]["sourcePath"], "发饰/Mesh")
+            self.assertTrue(Path(payload["bundleSnapshotPath"]).is_file())
+            self.assertTrue(
+                (
+                    project.root
+                    / "UnityProject"
+                    / "Assets"
+                    / "Editor"
+                    / "OnionTemplateRetargetBridge.cs"
+                ).is_file()
+            )
 
 
 if __name__ == "__main__":

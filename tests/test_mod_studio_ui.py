@@ -21,6 +21,8 @@ from core.koi_mod_studio import (
     BundlePreviewResult,
     ComponentDecision,
     ModListEntry,
+    TemplateBundleContract,
+    TemplateNodeDecision,
     create_mod_project,
 )
 from core.koi_preview_engine.scene import PreviewScene, PreviewSceneMesh
@@ -80,23 +82,31 @@ class ModStudioUiTests(unittest.TestCase):
         self.assertTrue(workspace.project_dock.isHidden())
         workspace.close()
 
-    def test_project_opens_in_fixed_workflow_and_advanced_mode_is_explicit(self):
+    def test_project_opens_in_unity_workspace_and_advanced_assets_are_integrated(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             workspace = ModStudioWorkspace(_Owner())
             project = create_mod_project(Path(raw_tmp), name="Workflow", author="A")
             workspace.set_project(project)
             self.assertIs(
-                workspace.central_stack.currentWidget(), workspace.workflow_shell
+                workspace.central_stack.currentWidget(), workspace.editor_tabs
+            )
+            self.assertIs(
+                workspace.editor_tabs.currentWidget(), workspace.workflow_shell
             )
             self.assertEqual(len(workspace.workflow_shell.step_buttons), 8)
             self.assertFalse(workspace.advanced_mode)
             self.assertTrue(workspace.project_dock.isHidden())
+            self.assertFalse(workspace.hierarchy_dock.isHidden())
+            self.assertFalse(workspace.inspector_dock.isHidden())
             self.assertIsNone(workspace.viewer)
 
             workspace.set_advanced_mode(True)
             self.app.processEvents()
             self.assertTrue(workspace.advanced_mode)
             self.assertFalse(workspace.project_dock.isHidden())
+            self.assertIs(
+                workspace.resource_tabs.currentWidget(), workspace.bundle_object_tree
+            )
             self.assertIsNone(workspace.viewer)
             workspace.close()
 
@@ -389,12 +399,55 @@ class ModStudioUiTests(unittest.TestCase):
         parent.setStyleSheet("QWidget { background: #ffffff; color: #000000; }")
         workspace = ModStudioWorkspace(_Owner(), parent)
         self.assertEqual(workspace.styleSheet(), MOD_STUDIO_DARK_STYLESHEET)
-        self.assertEqual(workspace.palette().window().color().name(), "#161a22")
+        self.assertEqual(workspace.palette().window().color().name(), "#2b2b2b")
         dialog = NewModProjectDialog(workspace)
         self.assertEqual(dialog.styleSheet(), MOD_STUDIO_DARK_STYLESHEET)
-        self.assertEqual(dialog.palette().window().color().name(), "#161a22")
+        self.assertEqual(dialog.palette().window().color().name(), "#2b2b2b")
         dialog.close()
         workspace.close()
+
+    def test_new_project_dialog_defaults_to_template_retarget(self):
+        dialog = NewModProjectDialog()
+        self.assertEqual(dialog.values()["workflow_mode"], "template_retarget")
+        self.assertIn("模板换芯", dialog.mode_combo.currentText())
+        dialog.close()
+
+    def test_template_project_has_eight_task_pages_and_lazy_viewer(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(
+                Path(raw_tmp), workflow_mode="template_retarget"
+            )
+            project.template_targets = [
+                TemplateBundleContract(
+                    main_data="hair",
+                    root_path="hair",
+                    merge_parent="hair/N_move",
+                    node_decisions=[
+                        TemplateNodeDecision(
+                            hierarchy_path="hair",
+                            action="protect",
+                            protected=True,
+                        ),
+                        TemplateNodeDecision(
+                            hierarchy_path="hair/N_move/n_c", action="replace"
+                        ),
+                    ],
+                )
+            ]
+            workspace.set_project(project)
+            self.assertEqual(len(workspace.workflow_shell.steps), 8)
+            self.assertEqual(workspace.workflow_shell.steps[0].key, "template_source")
+            self.assertEqual(workspace.workflow_shell.steps[-1].key, "template_build")
+            self.assertIsNone(workspace.viewer)
+            workspace.workflow_shell.go_to_step("template_contract")
+            page = workspace.workflow_shell.page_by_name["template_contract"]
+            root_item = page.tree.topLevelItem(0)
+            page.tree.setCurrentItem(root_item)
+            self.app.processEvents()
+            self.assertFalse(page.action.isEnabled())
+            self.assertIsNone(workspace.viewer)
+            workspace.close()
 
     def test_main_page_is_launcher_with_only_three_actions(self):
         class LauncherOwner(QWidget):
