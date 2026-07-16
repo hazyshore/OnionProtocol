@@ -88,19 +88,34 @@ def run_blender_conversion(
     status_callback: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
     timeout: float = 900.0,
+    direction: str = "gltf_to_fbx",
 ) -> BlenderConversionResult:
     environment = validate_blender_environment(project.blender_path)
     if not environment.ok:
         return BlenderConversionResult(False, errors=environment.messages)
     source = ensure_within_workspace(project.root, input_glb)
     target = ensure_within_workspace(project.root, output_fbx)
-    if not source.is_file() or source.suffix.casefold() not in {".glb", ".gltf"}:
+    if direction not in {"gltf_to_fbx", "fbx_to_glb"}:
+        return BlenderConversionResult(False, errors=["不支持的 Blender 转换方向。"])
+    source_suffixes = {".glb", ".gltf"} if direction == "gltf_to_fbx" else {".fbx"}
+    target_suffixes = {".fbx"} if direction == "gltf_to_fbx" else {".glb"}
+    if not source.is_file() or source.suffix.casefold() not in source_suffixes:
         return BlenderConversionResult(
-            False, errors=["Blender 转换输入必须是工作区内的 glTF/GLB。"]
+            False,
+            errors=[
+                "Blender 转换输入格式无效。"
+                if direction == "gltf_to_fbx"
+                else "FBX 导入输入必须是工作区内的 .fbx 文件。"
+            ],
         )
-    if target.suffix.casefold() != ".fbx":
+    if target.suffix.casefold() not in target_suffixes:
         return BlenderConversionResult(
-            False, errors=["Blender 转换输出必须是工作区内的 FBX。"]
+            False,
+            errors=[
+                "Blender 转换输出必须是工作区内的 FBX。"
+                if direction == "gltf_to_fbx"
+                else "FBX 导入中间产物必须是工作区内的 GLB。"
+            ],
         )
     target.parent.mkdir(parents=True, exist_ok=True)
     build_dir = project.root / "Build" / "Blender"
@@ -108,11 +123,14 @@ def run_blender_conversion(
     request_id = uuid.uuid4().hex
     request_path = build_dir / f"request-{request_id}.json"
     result_path = build_dir / f"result-{request_id}.json"
-    sidecar_path = target.with_suffix(".roundtrip.json")
+    sidecar_path = target.with_suffix(
+        ".roundtrip.json" if direction == "gltf_to_fbx" else ".import.json"
+    )
     source_sidecar = source.with_suffix(".onion.json")
     log_path = project.root / "reports" / "blender_conversion.log"
     request = {
         "schema_version": 1,
+        "command": direction,
         "request_id": request_id,
         "input_path": str(source),
         "output_path": str(target),
@@ -224,4 +242,26 @@ def run_blender_conversion(
         [str(item) for item in payload.get("errors", [])]
         or ([] if ok else ["Blender 未生成有效结果。"]),
         [str(item) for item in payload.get("warnings", [])],
+    )
+
+
+def run_blender_fbx_import(
+    project: ModProject,
+    input_fbx: str | Path,
+    output_glb: str | Path,
+    script_path: str | Path,
+    *,
+    status_callback: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    timeout: float = 900.0,
+) -> BlenderConversionResult:
+    return run_blender_conversion(
+        project,
+        input_fbx,
+        output_glb,
+        script_path,
+        status_callback=status_callback,
+        cancel_event=cancel_event,
+        timeout=timeout,
+        direction="fbx_to_glb",
     )

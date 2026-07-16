@@ -30,7 +30,6 @@ from core.koi_tools import (
     validate_mod_repository,
 )
 from core.koi_loader.cloud_mirror import get_cloud_member_status, normalize_cloud_config
-from core.koi_mod_studio.unity_bridge import UNITY_REQUIREMENTS, detect_unity_version
 from ui.themes import (
     DEFAULT_THEME_ID,
     LEGACY_DEFAULT_THEME_ID,
@@ -193,51 +192,16 @@ def setup_settings_page(window):
     )
     _apply_settings_card_layout(mod_studio_layout)
     mod_studio_hint = QLabel(
-        "正式构建必须使用与游戏一致的 Unity：KK 5.6.2f1、KKS 2019.4.9f1。模板工程需由用户合法取得，软件不会分发 Unity 或游戏资源。"
+        "新建 KK Mod 会自动复制并打开内置 Bundle 模板；FBX、GLB、glTF 均由 Onion 内置引擎直接处理，不需要 Unity 或 Blender。"
     )
     mod_studio_hint.setObjectName("ToolHintLabel")
     mod_studio_hint.setWordWrap(True)
     mod_studio_layout.addWidget(mod_studio_hint)
-    self.unity_kk_tool_line = _tool_path_row(
-        self,
-        mod_studio_layout,
-        "KK Unity 5.6.2f1",
-        lambda: choose_unity_editor(self, "kk"),
-        lambda: clear_mod_studio_path(self, "unity_kk", tool_path=True),
-        lambda: open_mod_studio_path(self, "unity_kk", tool_path=True),
-    )
-    self.unity_kks_tool_line = _tool_path_row(
-        self,
-        mod_studio_layout,
-        "KKS Unity 2019.4.9f1",
-        lambda: choose_unity_editor(self, "kks"),
-        lambda: clear_mod_studio_path(self, "unity_kks", tool_path=True),
-        lambda: open_mod_studio_path(self, "unity_kks", tool_path=True),
-    )
-    self.blender_tool_line = _tool_path_row(
-        self,
-        mod_studio_layout,
-        "Blender 3.6+（FBX 转换）",
-        lambda: choose_tool_exe(self, "blender", "Blender", "blender.exe"),
-        lambda: clear_mod_studio_path(self, "blender", tool_path=True),
-        lambda: open_mod_studio_path(self, "blender", tool_path=True),
-    )
-    self.kk_mod_template_line = _path_row(
-        self,
-        mod_studio_layout,
-        "KK Mod 模板",
-        lambda: choose_mod_studio_directory(self, "kk_mod_template", "KK Mod 模板工程"),
-        lambda: open_mod_studio_path(self, "kk_mod_template"),
-    )
-    self.kks_mod_template_line = _path_row(
-        self,
-        mod_studio_layout,
-        "KKS Mod 模板",
-        lambda: choose_mod_studio_directory(
-            self, "kks_mod_template", "KKS Mod 模板工程"
-        ),
-        lambda: open_mod_studio_path(self, "kks_mod_template"),
-    )
+    self.unity_kk_tool_line = None
+    self.unity_kks_tool_line = None
+    self.blender_tool_line = None
+    self.kk_mod_template_line = None
+    self.kks_mod_template_line = None
     self.mod_projects_root_line = _path_row(
         self,
         mod_studio_layout,
@@ -1325,7 +1289,6 @@ def refresh_mod_studio_settings(self):
     for key, line_name in (
         ("unity_kk", "unity_kk_tool_line"),
         ("unity_kks", "unity_kks_tool_line"),
-        ("blender", "blender_tool_line"),
     ):
         line = getattr(self, line_name, None)
         if line is not None:
@@ -1339,39 +1302,34 @@ def refresh_mod_studio_settings(self):
         if line is not None:
             line.setText(str(cfg.get(key, "") or ""))
     lines: list[str] = []
-    for game in ("kk", "kks"):
-        expected = UNITY_REQUIREMENTS[game]
-        editor = str(tools.get(f"unity_{game}", "") or "")
-        detected = detect_unity_version(editor) if editor else ""
-        template = str(cfg.get(f"{game}_mod_template", "") or "")
-        template_version = _template_version(template) if template else ""
-        editor_status = (
-            "可用"
-            if detected == expected
-            else f"需要 {expected}，当前 {detected or '未配置'}"
-        )
-        template_status = (
-            "可用"
-            if template_version == expected
-            else f"需要 {expected}，当前 {template_version or '未配置'}"
-        )
+    try:
+        from core.koi_mod_studio import builtin_template_status
+
+        template = builtin_template_status()
         lines.append(
-            f"{game.upper()} Unity：{editor_status} | 模板：{template_status} | 许可证：构建时由 Unity 验证"
+            f"内置 KK 模板：{'可用' if template.get('ok') else '损坏或缺失'} | "
+            f"{template.get('template_id', '')} v{template.get('version', '')} | "
+            f"Unity {template.get('unity_version', '')}"
         )
+        if not template.get("ok"):
+            lines.append(f"模板错误：{template.get('error', '')}")
+    except Exception as exc:
+        lines.append(f"内置 KK 模板：检查失败 | {exc}")
     projects_root = str(cfg.get("mod_projects_root", "") or "")
     lines.append(
         f"项目目录：{path_status(projects_root)} | {projects_root or '未设置'}"
     )
-    blender = str(tools.get("blender", "") or "")
     try:
-        from core.koi_mod_studio import validate_blender_environment
+        from core.koi_mod_studio import native_fbx_status
 
-        blender_status = validate_blender_environment(blender)
+        fbx = native_fbx_status()
         lines.append(
-            f"Blender：{'可用 ' + blender_status.version if blender_status.ok else '未就绪'} | {blender or '未配置'}"
+            f"内置 FBX 引擎：{'可用' if fbx.ok else '不可用'} | "
+            f"ufbx {fbx.version} | {fbx.native_sha256[:12] or '无哈希'}"
         )
-    except Exception:
-        lines.append(f"Blender：未就绪 | {blender or '未配置'}")
+        lines.extend(fbx.messages)
+    except Exception as exc:
+        lines.append(f"内置 FBX 引擎：检查失败 | {exc}")
     label = getattr(self, "mod_studio_environment_label", None)
     if label is not None:
         label.setText("\n".join(lines))

@@ -8,7 +8,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QWidget
 
 from app.main_window import (
     AutoUnpackerApp,
@@ -20,7 +20,9 @@ from core.koi_mod_studio import (
     BuildDiagnostic,
     BundlePreviewResult,
     ComponentDecision,
+    ImportedSceneDocument,
     ModListEntry,
+    RendererEditOperation,
     TemplateBundleContract,
     TemplateNodeDecision,
     create_mod_project,
@@ -105,7 +107,14 @@ class ModStudioUiTests(unittest.TestCase):
             self.assertTrue(workspace.advanced_mode)
             self.assertFalse(workspace.project_dock.isHidden())
             self.assertIs(
-                workspace.resource_tabs.currentWidget(), workspace.bundle_object_tree
+                workspace.resource_tabs.currentWidget(), workspace.low_level_tree
+            )
+            self.assertEqual(workspace.left_tabs.count(), 1)
+            self.assertIs(
+                workspace.left_tabs.currentWidget(), workspace.hierarchy_panel
+            )
+            self.assertEqual(
+                workspace.left_tabs.tabText(0), "对象树 Object Tree"
             )
             self.assertIsNone(workspace.viewer)
             workspace.close()
@@ -406,11 +415,35 @@ class ModStudioUiTests(unittest.TestCase):
         dialog.close()
         workspace.close()
 
-    def test_new_project_dialog_defaults_to_template_retarget(self):
+    def test_new_project_dialog_defaults_to_bundle_retarget(self):
         dialog = NewModProjectDialog()
-        self.assertEqual(dialog.values()["workflow_mode"], "template_retarget")
-        self.assertIn("模板换芯", dialog.mode_combo.currentText())
+        self.assertEqual(dialog.values()["workflow_mode"], "bundle_retarget")
+        self.assertIn("Bundle 换芯", dialog.mode_combo.currentText())
         dialog.close()
+
+    def test_bundle_retarget_has_eight_no_unity_steps(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(
+                Path(raw_tmp), workflow_mode="bundle_retarget"
+            )
+            workspace.set_project(project)
+            self.assertEqual(
+                [item.key for item in workspace.workflow_shell.steps],
+                [
+                    "builtin_template",
+                    "model_import",
+                    "object_mapping",
+                    "renderer_mesh",
+                    "material_texture",
+                    "patch_preview",
+                    "metadata",
+                    "bundle_output",
+                ],
+            )
+            self.assertFalse(workspace.import_template_action.isVisible())
+            self.assertIn("无需 Unity", workspace.workflow_shell.unity_label.text())
+            workspace.close()
 
     def test_template_project_has_eight_task_pages_and_lazy_viewer(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -471,11 +504,136 @@ class ModStudioUiTests(unittest.TestCase):
             workspace.set_project(project)
             workspace._push_undo()
             project.manifest.name = "After"
+            project.imported_scenes = [ImportedSceneDocument(resource_id="scene")]
+            project.renderer_operations = [
+                RendererEditOperation(source_scene_id="scene", confirmed=True)
+            ]
             workspace.name_edit.setText("After")
             workspace.undo_project_change()
             self.assertEqual(project.manifest.name, "Before")
+            self.assertEqual(project.imported_scenes, [])
+            self.assertEqual(project.renderer_operations, [])
             workspace.redo_project_change()
             self.assertEqual(project.manifest.name, "After")
+            self.assertEqual(project.imported_scenes[0].resource_id, "scene")
+            self.assertEqual(project.renderer_operations[0].source_scene_id, "scene")
+            workspace.close()
+
+    def test_bundle_editor_uses_one_categorized_object_tree_and_scene_tabs(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            workspace = ModStudioWorkspace(_Owner())
+            project = create_mod_project(
+                Path(raw_tmp), workflow_mode="bundle_retarget"
+            )
+            project.imported_scenes = [
+                ImportedSceneDocument(
+                    resource_id="scene",
+                    source_path="Imported/Models/model.fbx",
+                    nodes=[
+                        {"id": 1, "name": "Bone", "path": "Root/Bone"},
+                        {"id": 2, "name": "Body", "path": "Root/Body"},
+                    ],
+                    renderers=[
+                        {
+                            "id": "renderer:2",
+                            "name": "Body",
+                            "path": "Root/Body",
+                            "mesh_name": "BodyMesh",
+                        }
+                    ],
+                    skins=[
+                        {
+                            "renderer_id": "renderer:2",
+                            "joints": [1],
+                            "max_weights_per_vertex": 4,
+                        }
+                    ],
+                    morphs=[
+                        {
+                            "renderer_id": "renderer:2",
+                            "channels": [
+                                {
+                                    "id": "blend:1",
+                                    "name": "Smile",
+                                    "frames": [
+                                        {"name": "Smile_100", "full_weight": 100.0}
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                    materials=[{"id": 3, "name": "BodyMat"}],
+                    textures=[{"id": 4, "name": "MainTex"}],
+                    animations=[
+                        {
+                            "id": 5,
+                            "name": "Idle",
+                            "time_begin": 0.0,
+                            "time_end": 1.0,
+                            "layers": [],
+                        }
+                    ],
+                )
+            ]
+            workspace.set_project(project)
+            categories = {
+                workspace.hierarchy_tree.topLevelItem(index).text(0):
+                workspace.hierarchy_tree.topLevelItem(index).childCount()
+                for index in range(workspace.hierarchy_tree.topLevelItemCount())
+            }
+            self.assertGreater(categories["节点 Frames"], 0)
+            self.assertEqual(categories["渲染器 Renderers"], 1)
+            self.assertEqual(categories["骨骼 Bones"], 1)
+            self.assertEqual(categories["形变 Morphs"], 1)
+            self.assertEqual(categories["动画 Animations"], 1)
+            self.assertEqual(workspace.morph_view.rowCount(), 1)
+            self.assertEqual(workspace.animation_view.topLevelItemCount(), 1)
+            workspace.workflow_shell.go_to_step("renderer_mesh")
+            self.assertTrue(
+                workspace.editor_tabs.isTabVisible(
+                    workspace.editor_tabs.indexOf(workspace.bone_weight_view)
+                )
+            )
+            self.assertTrue(
+                workspace.editor_tabs.isTabVisible(
+                    workspace.editor_tabs.indexOf(workspace.morph_panel)
+                )
+            )
+            workspace.set_bundle_bone_mapping("Root/Bone", "hair/N_move")
+            self.assertEqual(project.bone_operations[0].source_bone_path, "Root/Bone")
+            self.assertTrue(project.bone_operations[0].confirmed)
+            workspace.morph_view.selectRow(0)
+            workspace._append_morph_operation(
+                "delete", workspace._selected_morph_payload()
+            )
+            self.assertEqual(project.morph_operations[0].channel_name, "Smile")
+            renderer_operation = RendererEditOperation(
+                source_scene_id="scene", confirmed=False
+            )
+            project.renderer_operations = [renderer_operation]
+            workspace.toggle_template_operation_confirmed(
+                renderer_operation.operation_id
+            )
+            self.assertTrue(renderer_operation.confirmed)
+            workspace.toggle_template_operation_enabled(
+                renderer_operation.operation_id
+            )
+            self.assertFalse(renderer_operation.enabled)
+            workspace.animation_view.setCurrentItem(
+                workspace.animation_view.topLevelItem(0)
+            )
+            workspace.current_bundle_record = types.SimpleNamespace(
+                type_name="AnimationClip", path_id=74
+            )
+            with patch.object(
+                QInputDialog, "getDouble", return_value=(30.0, True)
+            ):
+                workspace.import_selected_fbx_animation_to_clip()
+            self.assertEqual(
+                project.asset_operations[-1].operation_type,
+                "import_fbx_animation",
+            )
+            self.assertEqual(project.asset_operations[-1].target_path_id, 74)
             workspace.close()
 
     def test_selecting_imported_bundle_requests_scene_preview(self):

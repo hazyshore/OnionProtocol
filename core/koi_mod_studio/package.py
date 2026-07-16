@@ -215,6 +215,11 @@ def validate_project(
             for message in strict_manifest_errors
             if message not in structural_manifest_errors
         )
+    elif project.workflow.mode == "bundle_retarget" and phase == "readiness":
+        diagnostics = [
+            _diag("warning", "manifest_deferred", message, step="metadata")
+            for message in validate_manifest(project.manifest)
+        ]
     else:
         diagnostics = [
             _diag("error", "manifest", message)
@@ -235,6 +240,34 @@ def validate_project(
                 step="source",
             )
         )
+    if phase == "readiness" and project.workflow.mode == "bundle_retarget":
+        if not project.builtin_template.template_id:
+            diagnostics.append(
+                _diag("error", "builtin_template", "项目缺少内置模板记录。", step="builtin_template")
+            )
+        if not project.imported_models:
+            diagnostics.append(
+                _diag("error", "missing_model", "请导入 FBX、GLB 或 glTF 模型。", step="model_import")
+            )
+        if project.imported_scenes and not any(
+            item.enabled and item.confirmed
+            for item in project.renderer_operations
+        ):
+            diagnostics.append(
+                _diag(
+                    "error",
+                    "missing_renderer_operation",
+                    "请在 Renderer/Mesh 步骤明确确认至少一个 Replace/Merge 操作。",
+                    step="mesh_mapping",
+                )
+            )
+        if (
+            project.build_options.get("component_donor_required")
+            and not project.component_donor.bundle_path
+        ):
+            diagnostics.append(
+                _diag("error", "component_donor", "当前类型需要同类组件供体 Bundle。", step="component_donor")
+            )
     if phase == "readiness" and project.workflow.mode == "safe_edit":
         imported = project.root / "Imported"
         if (
@@ -594,6 +627,21 @@ def validate_project(
         from .template_retarget import validate_template_step
 
         diagnostics.extend(validate_template_step(project, phase=phase))
+    if project.workflow.mode == "bundle_retarget":
+        try:
+            from .builtin_template import builtin_project_sources_unchanged
+
+            builtin_project_sources_unchanged(project)
+        except Exception as exc:
+            diagnostics.append(
+                _diag("error", "builtin_template_changed", str(exc), step="builtin_template")
+            )
+        if phase == "package":
+            artifact = project.bundle_patch_artifact
+            if not artifact.verified or artifact.stale or not artifact.output_path:
+                diagnostics.append(
+                    _diag("error", "bundle_patch_stale", "Bundle 换芯产物不存在、未验证或已经过期。", step="build")
+                )
     pending_low_level = [
         item
         for item in project.low_level_operations
@@ -633,7 +681,11 @@ def validate_project(
                 "missing_bundle",
                 "未检测到当前工具识别的 AssetBundle；兼容模式仍可保留并重新打包原始内容。"
                 if compatibility
-                else "尚无 Unity 构建产物；请先运行 Unity 构建。",
+                else (
+                    "尚无 Bundle 换芯产物；请先保存并回读 Bundle。"
+                    if project.workflow.mode == "bundle_retarget"
+                    else "尚无 Unity 构建产物；请先运行 Unity 构建。"
+                ),
             )
         )
     elif phase == "package":
@@ -679,7 +731,7 @@ def validate_project(
                 )
             if (
                 not project.source_zipmod
-                and project.workflow.mode != "template_retarget"
+                and project.workflow.mode not in {"template_retarget", "bundle_retarget"}
                 and entry.main_data.casefold() not in available_prefabs
             ):
                 diagnostics.append(
@@ -736,6 +788,8 @@ def project_input_fingerprint(project: ModProject) -> str:
         target["artifact"] = {}
     for key in ("bundle_verification", "low_level_artifacts"):
         payload.pop(key, None)
+    payload["bundle_patch_artifact"] = {}
+    payload["expected_bundle_diff"] = {}
     for transaction in payload.get("bundle_transactions", []):
         transaction["status"] = ""
         transaction["report_path"] = ""
@@ -746,6 +800,18 @@ def project_input_fingerprint(project: ModProject) -> str:
         for asset in project.assets
         for binding in asset.material_bindings
         for texture in binding.texture_slots.values()
+    )
+    relative_paths.extend(
+        value
+        for model in project.imported_models
+        for value in (model.source_path, model.intermediate_path)
+        if value
+    )
+    relative_paths.extend(
+        value
+        for scene in project.imported_scenes
+        for value in (scene.source_path, scene.scene_cache_path)
+        if value
     )
     if project.thumbnail_path:
         relative_paths.append(project.thumbnail_path)
@@ -954,7 +1020,10 @@ def build_zipmod(
         if status:
             status("正在组装 zipmod 文件树...")
         imported = project.root / "Imported"
-        if imported.exists() and project.workflow.mode != "template_retarget":
+        if imported.exists() and project.workflow.mode not in {
+            "template_retarget",
+            "bundle_retarget",
+        }:
             shutil.copytree(imported, staging, dirs_exist_ok=True)
         identity_compatibility = project.workflow.mode == "safe_edit" or (
             project.workflow.mode == "template_retarget"
@@ -1047,6 +1116,13 @@ def build_zipmod(
                 and _source_digest(template_source, project.template_source.source_kind)
                 == template_hash_before
             )
+        if project.workflow.mode == "bundle_retarget":
+            try:
+                from .builtin_template import builtin_project_sources_unchanged
+
+                builtin_project_sources_unchanged(project)
+            except Exception:
+                report.source_unchanged = False
         if not report.source_unchanged:
             report.ok = False
             report.diagnostics.append(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -46,24 +47,23 @@ class TemplateSourcePage(QWidget):
         self.summary = QLabel("尚未导入模板")
         self.summary.setWordWrap(True)
         source.body.addWidget(self.summary)
-        source.body.addWidget(
-            _button(
-                "选择 RAR / ZIP / zipmod / Bundle",
-                workspace.import_template_source_dialog,
-            )
+        self.select_archive = _button(
+            "选择 RAR / ZIP / zipmod / Bundle",
+            workspace.import_template_source_dialog,
         )
-        source.body.addWidget(
-            _button(
-                "选择已解包文件夹",
-                lambda: workspace.import_template_source_dialog(True),
-            )
+        source.body.addWidget(self.select_archive)
+        self.select_folder = _button(
+            "选择已解包文件夹",
+            lambda: workspace.import_template_source_dialog(True),
         )
-        source.body.addWidget(
-            _button(
-                "追加配套 CSV / XML / 缩略图",
-                workspace.import_template_companions_dialog,
-            )
+        source.body.addWidget(self.select_folder)
+        self.companions = _button(
+            "追加配套 CSV / XML / 缩略图",
+            workspace.import_template_companions_dialog,
         )
+        source.body.addWidget(self.companions)
+        self.donor = _button("选择同类组件供体", workspace.import_component_donor_dialog)
+        source.body.addWidget(self.donor)
         source.body.addStretch(1)
         split.addWidget(source)
         files = _Panel("模板文件与选中资源")
@@ -89,12 +89,35 @@ class TemplateSourcePage(QWidget):
         if project is None:
             return
         source = project.template_source
-        self.summary.setText(
-            f"类型：{source.source_kind or '未选择'}\n"
-            f"来源：{source.source_path or '无'}\n"
-            f"SHA-256：{source.source_sha256 or '无'}\n"
-            f"Unity：{source.unity_version or '等待检测'}"
+        bundle_mode = project.workflow.mode == "bundle_retarget"
+        self.select_archive.setVisible(not bundle_mode)
+        self.select_folder.setVisible(not bundle_mode)
+        self.companions.setVisible(not bundle_mode)
+        self.donor.setVisible(
+            bundle_mode and bool(project.build_options.get("component_donor_required"))
         )
+        if bundle_mode:
+            builtin = project.builtin_template
+            donor = project.component_donor
+            self.summary.setText(
+                f"内置模板：{builtin.template_id} v{builtin.version}\n"
+                f"Bundle：{builtin.bundle_path}\n"
+                f"SHA-256：{builtin.bundle_sha256}\n"
+                f"组件供体：{donor.bundle_path or ('需要选择' if project.build_options.get('component_donor_required') else '饰品内置组件')}"
+            )
+            self.policy.setText(
+                "内置 template.zip、组件供体和 Imported 永远只读。预览与保存每次都从 Baseline 重新应用操作，不需要 Unity。"
+            )
+            self.environment.setText(
+                f"Unity：无需配置\nBlender：{project.blender_path or '未配置；可直接导入 GLB/glTF'}"
+            )
+        else:
+            self.summary.setText(
+                f"类型：{source.source_kind or '未选择'}\n"
+                f"来源：{source.source_path or '无'}\n"
+                f"SHA-256：{source.source_sha256 or '无'}\n"
+                f"Unity：{source.unity_version or '等待检测'}"
+            )
         self.tree.clear()
         roles = {
             source.bundle_path: "选中 Bundle",
@@ -110,14 +133,15 @@ class TemplateSourcePage(QWidget):
             if role == "选中 Bundle":
                 item.setForeground(0, QBrush(QColor("#65d58b")))
             self.tree.addTopLevelItem(item)
-        from core.koi_mod_studio import validate_unity_environment
+        if not bundle_mode:
+            from core.koi_mod_studio import validate_unity_environment
 
-        status = validate_unity_environment(project, probe_editor=False)
-        self.environment.setText(
-            "Unity 环境：已就绪"
-            if status.ok
-            else "Unity 环境：" + "；".join(status.messages)
-        )
+            status = validate_unity_environment(project, probe_editor=False)
+            self.environment.setText(
+                "Unity 环境：已就绪"
+                if status.ok
+                else "Unity 环境：" + "；".join(status.messages)
+            )
 
 
 class TemplateContractPage(QWidget):
@@ -238,14 +262,13 @@ class TemplateFbxPage(QWidget):
         super().__init__(parent)
         self.workspace = workspace
         layout = QHBoxLayout(self)
-        models = _Panel("已导入 FBX")
+        models = _Panel("已导入 FBX / GLB / glTF")
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["模型", "路径", "状态"])
         models.body.addWidget(self.tree)
-        models.body.addWidget(_button("导入已绑骨 FBX", workspace.import_fbx))
-        models.body.addWidget(
-            _button("使用匹配 Unity 分析", workspace.analyze_template_fbx)
-        )
+        models.body.addWidget(_button("导入 FBX / GLB / glTF", workspace.import_fbx))
+        self.unity_analysis = _button("使用匹配 Unity 分析", workspace.analyze_template_fbx)
+        models.body.addWidget(self.unity_analysis)
         layout.addWidget(models, 2)
         analysis = _Panel("Renderer / Mesh / 骨骼诊断")
         self.summary = QLabel()
@@ -267,6 +290,35 @@ class TemplateFbxPage(QWidget):
         if project is None:
             return
         self.tree.clear()
+        bundle_mode = project.workflow.mode == "bundle_retarget"
+        self.unity_analysis.setVisible(not bundle_mode)
+        if bundle_mode:
+            for document in project.imported_models:
+                path = project.owned_path(document.source_path)
+                self.tree.addTopLevelItem(
+                    QTreeWidgetItem(
+                        [
+                            Path(document.source_path).stem,
+                            document.source_path,
+                            "存在" if path.is_file() else "缺失",
+                        ]
+                    )
+                )
+            renderers = [
+                renderer
+                for document in project.imported_models
+                for renderer in document.renderers
+            ]
+            bones = [bone for document in project.imported_models for bone in document.bones]
+            self.summary.setText(
+                f"Renderer：{len(renderers)}\n骨骼：{len(bones)}\n\n"
+                + (
+                    "、".join(str(item.get('name') or '') for item in bones[:40])
+                    if bones
+                    else "静态模型或尚未导入骨骼。"
+                )
+            )
+            return
         for asset in project.assets:
             if asset.kind == "model":
                 path = project.owned_path(asset.source_path)
@@ -312,6 +364,11 @@ class TemplateSkeletonPage(QWidget):
         imported.body.addWidget(self.imported_tree)
         trees.addWidget(imported)
         layout.addWidget(trees, 2)
+        bone_buttons = QHBoxLayout()
+        bone_buttons.addWidget(_button("建立人工映射", self.map_selected_bone))
+        bone_buttons.addWidget(_button("移除人工映射", self.clear_selected_bone))
+        bone_buttons.addStretch(1)
+        layout.addLayout(bone_buttons)
         bindings = _Panel("组件引用迁移")
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
@@ -340,9 +397,9 @@ class TemplateSkeletonPage(QWidget):
                 token in decision.hierarchy_path.casefold()
                 for token in ("bone", "骨架", "armature", "n_move")
             ):
-                self.template_tree.addTopLevelItem(
-                    QTreeWidgetItem([decision.hierarchy_path, decision.action])
-                )
+                item = QTreeWidgetItem([decision.hierarchy_path, decision.action])
+                item.setData(0, Qt.ItemDataRole.UserRole, decision.hierarchy_path)
+                self.template_tree.addTopLevelItem(item)
         report = (project.build_options.get("template_fbx_analysis") or {}).get(
             target.target_id, {}
         )
@@ -359,6 +416,26 @@ class TemplateSkeletonPage(QWidget):
                         ]
                     )
                 )
+        elif project.workflow.mode == "bundle_retarget":
+            manual = {
+                item.source_bone_path.casefold(): item.target_bone_path
+                for item in project.bone_operations
+                if item.enabled and item.operation_type in {"map", "set_bone"}
+            }
+            for document in project.imported_models:
+                for bone in document.bones:
+                    source_path = str(bone.get("path") or bone.get("name") or "")
+                    mapped = manual.get(source_path.casefold(), "")
+                    item = QTreeWidgetItem(
+                        [
+                            source_path,
+                            mapped or f"{target.merge_parent}/{bone.get('name') or ''}",
+                            "人工" if mapped else "路径/名称",
+                            "manual" if mapped else "auto",
+                        ]
+                    )
+                    item.setData(0, Qt.ItemDataRole.UserRole, source_path)
+                    self.imported_tree.addTopLevelItem(item)
         else:
             for bone in report.get("importedBones", []) or []:
                 self.imported_tree.addTopLevelItem(
@@ -393,6 +470,27 @@ class TemplateSkeletonPage(QWidget):
             binding_id, self.new_target.text()
         )
 
+    def map_selected_bone(self):
+        source = self.imported_tree.currentItem()
+        target = self.template_tree.currentItem()
+        if source is None or target is None:
+            QMessageBox.information(
+                self, "骨骼映射", "请分别选择一个来源骨骼和模板目标节点。"
+            )
+            return
+        self.workspace.set_bundle_bone_mapping(
+            str(source.data(0, Qt.ItemDataRole.UserRole) or source.text(0)),
+            str(target.data(0, Qt.ItemDataRole.UserRole) or target.text(0)),
+        )
+
+    def clear_selected_bone(self):
+        source = self.imported_tree.currentItem()
+        if source is None:
+            return
+        self.workspace.clear_bundle_bone_mapping(
+            str(source.data(0, Qt.ItemDataRole.UserRole) or source.text(0))
+        )
+
 
 class TemplateRendererPage(QWidget):
     def __init__(self, workspace, parent=None):
@@ -400,16 +498,16 @@ class TemplateRendererPage(QWidget):
         self.workspace = workspace
         layout = QVBoxLayout(self)
         table_panel = _Panel("Renderer / Mesh 换芯操作")
-        self.table = QTableWidget(0, 7)
+        self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(
-            ["操作", "模板目标", "FBX", "源 Renderer", "目标槽", "来源槽", "确认"]
+            ["操作", "模板目标", "FBX", "源 Renderer", "目标槽", "来源槽", "确认", "启用"]
         )
         table_panel.body.addWidget(self.table)
         layout.addWidget(table_panel, 2)
         scene = _Panel("Scene · 原始 / 结果 / 半透明叠加")
         scene_bar = QHBoxLayout()
         scene_bar.addWidget(
-            _button("生成结果预览", workspace.preview_template_retarget)
+            _button("生成结果预览", workspace._refresh_current_preview)
         )
         scene_bar.addWidget(_button("显示全部", workspace.viewer_show_all))
         scene_bar.addWidget(_button("重置视角", workspace.viewer_reset))
@@ -430,8 +528,10 @@ class TemplateRendererPage(QWidget):
         self.operation.addItem("合并骨架到 N_move", "merge_skeleton")
         self.operation.addItem("替换模板 Renderer Mesh", "replace_renderer_mesh")
         self.operation.addItem("替换模板子网格", "replace_submesh")
+        self.operation.addItem("合并为额外 Renderer", "merge_renderer")
         self.operation.addItem("合并子网格", "merge_submeshes")
         self.operation.addItem("新增 Renderer", "add_renderer")
+        self.operation.addItem("删除 Renderer", "remove_renderer")
         self.target_path = QComboBox()
         self.target_path.setEditable(True)
         self.asset = QComboBox()
@@ -452,9 +552,11 @@ class TemplateRendererPage(QWidget):
         editor.body.addWidget(form_host)
         buttons = QHBoxLayout()
         buttons.addWidget(_button("加入并确认", self.add_operation))
+        buttons.addWidget(_button("确认/取消确认", self.toggle_confirmed))
+        buttons.addWidget(_button("启用/禁用", self.toggle_enabled))
         buttons.addWidget(_button("移除选中操作", self.remove_operation))
         buttons.addStretch(1)
-        buttons.addWidget(_button("生成差异预览", workspace.preview_template_retarget))
+        buttons.addWidget(_button("生成差异预览", workspace._refresh_current_preview))
         editor.body.addLayout(buttons)
         layout.addWidget(editor, 1)
 
@@ -479,6 +581,27 @@ class TemplateRendererPage(QWidget):
         for asset in project.assets:
             if asset.kind == "model":
                 self.asset.addItem(asset.name, asset.resource_id)
+        if project.workflow.mode == "bundle_retarget":
+            for document in project.imported_models:
+                self.asset.addItem(Path(document.source_path).stem, document.resource_id)
+            for operation in project.renderer_operations:
+                row = self.table.rowCount()
+                self.table.insertRow(row)
+                values = [
+                    operation.operation_type,
+                    operation.target_renderer_path,
+                    operation.source_scene_id,
+                    operation.source_renderer_id,
+                    operation.target_submesh,
+                    operation.source_submesh,
+                    "是" if operation.confirmed else "否",
+                    "是" if operation.enabled else "否",
+                ]
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(str(value))
+                    item.setData(Qt.ItemDataRole.UserRole, operation.operation_id)
+                    self.table.setItem(row, column, item)
+            return
         for operation in target.operations:
             row = self.table.rowCount()
             self.table.insertRow(row)
@@ -490,6 +613,7 @@ class TemplateRendererPage(QWidget):
                 operation.target_slot,
                 operation.source_slot,
                 "是" if operation.confirmed else "否",
+                "是" if operation.enabled else "否",
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
@@ -497,13 +621,16 @@ class TemplateRendererPage(QWidget):
                 self.table.setItem(row, column, item)
 
     def add_operation(self):
-        if self.asset.currentData() is None:
+        if (
+            self.operation.currentData() != "remove_renderer"
+            and self.asset.currentData() is None
+        ):
             QMessageBox.information(self, "缺少 FBX", "请先导入 FBX。")
             return
         self.workspace.add_template_operation(
             str(self.operation.currentData()),
             self.target_path.currentText(),
-            str(self.asset.currentData()),
+            str(self.asset.currentData() or ""),
             self.source_renderer.text(),
             confirmed=True,
             target_slot=self.target_slot.value(),
@@ -514,6 +641,20 @@ class TemplateRendererPage(QWidget):
         row = self.table.currentRow()
         if row >= 0:
             self.workspace.remove_template_operation(
+                str(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+            )
+
+    def toggle_confirmed(self):
+        row = self.table.currentRow()
+        if row >= 0:
+            self.workspace.toggle_template_operation_confirmed(
+                str(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+            )
+
+    def toggle_enabled(self):
+        row = self.table.currentRow()
+        if row >= 0:
+            self.workspace.toggle_template_operation_enabled(
                 str(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
             )
 
@@ -677,6 +818,7 @@ class TemplateMetadataPage(QWidget):
         manifest.body.addWidget(form_host)
         manifest.body.addWidget(self.legacy)
         manifest.body.addWidget(_button("应用 manifest", self.apply_manifest))
+        manifest.body.addWidget(_button("生成新的 Onion GUID", self.generate_guid))
         manifest.body.addStretch(1)
         layout.addWidget(manifest, 2)
         lists = _Panel("ChaListData")
@@ -735,6 +877,16 @@ class TemplateMetadataPage(QWidget):
         project.build_options["preserve_template_identity"] = self.legacy.isChecked()
         self.workspace.project_changed("模板 manifest 设置已更新。")
 
+    def generate_guid(self):
+        project = self.workspace.project
+        if project is None:
+            return
+        slug = "".join(
+            ch.lower() if ch.isalnum() else "."
+            for ch in (self.name.text().strip() or project.manifest.name or "mod")
+        ).strip(".")
+        self.guid.setText(f"onion.{slug or 'mod'}.{uuid.uuid4().hex[:8]}")
+
 
 class TemplateBuildPage(QWidget):
     def __init__(self, workspace, parent=None):
@@ -750,7 +902,7 @@ class TemplateBuildPage(QWidget):
         layout.addWidget(self.summary)
         buttons = QHBoxLayout()
         self.preview = _button(
-            "1. 刷新换芯差异预览", workspace.preview_template_retarget
+            "1. 刷新换芯差异预览", workspace._refresh_current_preview
         )
         self.build = _button(
             "2. 构建 Bundle 与 zipmod", workspace.build_current_project
@@ -775,18 +927,38 @@ class TemplateBuildPage(QWidget):
         diagnostics = self.workspace.readiness_diagnostics(include_conflicts=False)
         errors = [item for item in diagnostics if item.severity == "error"]
         warnings = [item for item in diagnostics if item.severity == "warning"]
+        bundle_mode = project.workflow.mode == "bundle_retarget"
+        output_bundle = (
+            str(project.build_options.get("bundle_retarget_output_main_ab") or "")
+            if bundle_mode
+            else safe_template_bundle_name(target)
+        )
+        verified = (
+            project.bundle_patch_artifact.verified
+            if bundle_mode
+            else target.artifact.verified
+        )
         self.summary.setText(
-            f"构建就绪：阻断 {len(errors)} · 警告 {len(warnings)}\n输出 Bundle：{safe_template_bundle_name(target)}\n独立回读：{'通过' if target.artifact.verified else '尚未通过'}"
+            f"构建就绪：阻断 {len(errors)} · 警告 {len(warnings)}\n"
+            f"输出 Bundle：{output_bundle}\n"
+            f"独立回读：{'通过' if verified else '尚未通过'}"
         )
         self.build.setEnabled(not errors and not self.workspace.task_running())
         last = project.build_options.get("last_successful_build") or {}
         self.install.setEnabled(
             bool(last.get("output_path"))
-            and target.artifact.verified
+            and verified
             and not self.workspace.task_running()
         )
-        protected = sum(item.protected for item in target.node_decisions)
-        deleted = sum(item.action == "delete" for item in target.node_decisions)
-        self.changes.setText(
-            f"保护节点 {protected} · 删除节点 {deleted} · 换芯操作 {len(target.operations)} · 组件引用映射 {sum(item.status == 'mapped' for item in target.component_bindings)}/{len(target.component_bindings)}"
-        )
+        if bundle_mode:
+            diff = project.expected_bundle_diff
+            self.changes.setText(
+                f"结构操作 {len(project.structural_operations)} · 新增对象 {len(diff.added_path_ids)} · "
+                f"删除对象 {len(diff.removed_path_ids)} · 修改对象 {len(diff.changed_path_ids)}"
+            )
+        else:
+            protected = sum(item.protected for item in target.node_decisions)
+            deleted = sum(item.action == "delete" for item in target.node_decisions)
+            self.changes.setText(
+                f"保护节点 {protected} · 删除节点 {deleted} · 换芯操作 {len(target.operations)} · 组件引用映射 {sum(item.status == 'mapped' for item in target.component_bindings)}/{len(target.component_bindings)}"
+            )

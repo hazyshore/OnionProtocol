@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 
-CURRENT_PROJECT_SCHEMA = 5
+CURRENT_PROJECT_SCHEMA = 7
 PROJECT_METADATA_DIR = ".onionmod"
 PROJECT_METADATA_FILE = "project.json"
 WORKSPACE_DIRS = (
@@ -32,12 +32,15 @@ SUPPORTED_WORKFLOW_MODES = {
     "safe_edit",
     "rebuild_imported",
     "template_retarget",
+    "bundle_retarget",
 }
 MESH_OPERATION_TYPES = {
     "replace_full",
     "replace_submesh",
     "merge_renderer",
     "merge_submeshes",
+    "add_renderer",
+    "remove_renderer",
 }
 NORMAL_STRATEGIES = {"source", "target_nearest", "target_order", "recalculate"}
 BONE_STRATEGIES = {"source_by_name", "target_nearest", "target_order"}
@@ -707,6 +710,452 @@ class TemplateSourceRef:
 
 
 @dataclass
+class BuiltinTemplateRef:
+    template_id: str = ""
+    version: int = 0
+    archive_sha256: str = ""
+    project_archive: str = ""
+    imported_root: str = ""
+    bundle_path: str = ""
+    bundle_sha256: str = ""
+    unity_version: str = ""
+    main_ab: str = ""
+    main_data: str = ""
+    merge_parent: str = ""
+    renderer_path: str = ""
+
+    def __post_init__(self) -> None:
+        for name in ("project_archive", "imported_root", "bundle_path"):
+            value = getattr(self, name)
+            if value:
+                setattr(self, name, normalize_relative_path(value))
+        self.version = int(self.version or 0)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "BuiltinTemplateRef":
+        source = data or {}
+        return cls(
+            template_id=_clean_text(source.get("template_id")),
+            version=int(source.get("version", 0) or 0),
+            archive_sha256=_clean_text(source.get("archive_sha256")),
+            project_archive=_clean_text(source.get("project_archive")),
+            imported_root=_clean_text(source.get("imported_root")),
+            bundle_path=_clean_text(source.get("bundle_path")),
+            bundle_sha256=_clean_text(source.get("bundle_sha256")),
+            unity_version=_clean_text(source.get("unity_version")),
+            main_ab=_clean_text(source.get("main_ab")),
+            main_data=_clean_text(source.get("main_data")),
+            merge_parent=_clean_text(source.get("merge_parent")),
+            renderer_path=_clean_text(source.get("renderer_path")),
+        )
+
+
+@dataclass
+class ComponentDonorRef:
+    source_kind: str = ""
+    source_path: str = ""
+    source_sha256: str = ""
+    imported_root: str = ""
+    bundle_path: str = ""
+    bundle_sha256: str = ""
+    main_data: str = ""
+    component_types: list[str] = field(default_factory=list)
+    compatible_mod_type: str = ""
+
+    def __post_init__(self) -> None:
+        for name in ("imported_root", "bundle_path"):
+            value = getattr(self, name)
+            if value:
+                setattr(self, name, normalize_relative_path(value))
+        self.component_types = sorted(
+            {_clean_text(item) for item in self.component_types if _clean_text(item)},
+            key=str.casefold,
+        )
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "ComponentDonorRef":
+        source = data or {}
+        return cls(
+            source_kind=_clean_text(source.get("source_kind")),
+            source_path=_clean_text(source.get("source_path")),
+            source_sha256=_clean_text(source.get("source_sha256")),
+            imported_root=_clean_text(source.get("imported_root")),
+            bundle_path=_clean_text(source.get("bundle_path")),
+            bundle_sha256=_clean_text(source.get("bundle_sha256")),
+            main_data=_clean_text(source.get("main_data")),
+            component_types=[str(item) for item in source.get("component_types", [])],
+            compatible_mod_type=_clean_text(source.get("compatible_mod_type")),
+        )
+
+
+@dataclass
+class ImportedModelDocument:
+    resource_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    source_path: str = ""
+    source_sha256: str = ""
+    intermediate_path: str = ""
+    renderers: list[dict[str, Any]] = field(default_factory=list)
+    bones: list[dict[str, Any]] = field(default_factory=list)
+    materials: list[dict[str, Any]] = field(default_factory=list)
+    textures: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        for name in ("source_path", "intermediate_path"):
+            value = getattr(self, name)
+            if value:
+                setattr(self, name, normalize_relative_path(value))
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "ImportedModelDocument":
+        source = data or {}
+        return cls(
+            resource_id=_clean_text(source.get("resource_id")) or uuid.uuid4().hex,
+            source_path=_clean_text(source.get("source_path")),
+            source_sha256=_clean_text(source.get("source_sha256")),
+            intermediate_path=_clean_text(source.get("intermediate_path")),
+            renderers=list(source.get("renderers") or []),
+            bones=list(source.get("bones") or []),
+            materials=list(source.get("materials") or []),
+            textures=[str(item) for item in source.get("textures", [])],
+            warnings=[str(item) for item in source.get("warnings", [])],
+        )
+
+
+@dataclass
+class ImportedSceneDocument:
+    """Versioned scene index produced by the built-in FBX/glTF engine.
+
+    Large vertex buffers live in ``scene_cache_path``.  The project file keeps
+    only stable identifiers and summaries so opening a project never decodes a
+    complete FBX on the UI thread.
+    """
+
+    resource_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    source_path: str = ""
+    source_sha256: str = ""
+    scene_cache_path: str = ""
+    scene_cache_sha256: str = ""
+    engine: str = "ufbx"
+    engine_version: str = ""
+    source_format: str = "fbx"
+    nodes: list[dict[str, Any]] = field(default_factory=list)
+    renderers: list[dict[str, Any]] = field(default_factory=list)
+    skins: list[dict[str, Any]] = field(default_factory=list)
+    morphs: list[dict[str, Any]] = field(default_factory=list)
+    materials: list[dict[str, Any]] = field(default_factory=list)
+    textures: list[dict[str, Any]] = field(default_factory=list)
+    animations: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        for name in ("source_path", "scene_cache_path"):
+            value = getattr(self, name)
+            if value:
+                setattr(self, name, normalize_relative_path(value))
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "ImportedSceneDocument":
+        source = data or {}
+        return cls(
+            resource_id=_clean_text(source.get("resource_id")) or uuid.uuid4().hex,
+            source_path=_clean_text(source.get("source_path")),
+            source_sha256=_clean_text(source.get("source_sha256")),
+            scene_cache_path=_clean_text(source.get("scene_cache_path")),
+            scene_cache_sha256=_clean_text(source.get("scene_cache_sha256")),
+            engine=_clean_text(source.get("engine")) or "ufbx",
+            engine_version=_clean_text(source.get("engine_version")),
+            source_format=_clean_text(source.get("source_format")) or "fbx",
+            nodes=list(source.get("nodes") or []),
+            renderers=list(source.get("renderers") or []),
+            skins=list(source.get("skins") or []),
+            morphs=list(source.get("morphs") or []),
+            materials=list(source.get("materials") or []),
+            textures=list(source.get("textures") or []),
+            animations=list(source.get("animations") or []),
+            warnings=[str(item) for item in source.get("warnings", [])],
+        )
+
+
+@dataclass
+class RendererEditOperation:
+    operation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    operation_type: str = "replace_full"
+    source_scene_id: str = ""
+    source_renderer_id: str = ""
+    target_renderer_path: str = ""
+    source_submesh: int = -1
+    target_submesh: int = -1
+    target_parent_path: str = ""
+    transfer: TransferPolicy = field(default_factory=TransferPolicy)
+    material_mapping: dict[str, str] = field(default_factory=dict)
+    enabled: bool = True
+    confirmed: bool = False
+
+    def __post_init__(self) -> None:
+        if self.operation_type not in MESH_OPERATION_TYPES:
+            self.operation_type = "replace_full"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "RendererEditOperation":
+        source = data or {}
+        return cls(
+            operation_id=_clean_text(source.get("operation_id")) or uuid.uuid4().hex,
+            operation_type=_clean_text(source.get("operation_type")) or "replace_full",
+            source_scene_id=_clean_text(source.get("source_scene_id")),
+            source_renderer_id=_clean_text(source.get("source_renderer_id")),
+            target_renderer_path=_clean_text(source.get("target_renderer_path")),
+            source_submesh=int(source.get("source_submesh", -1)),
+            target_submesh=int(source.get("target_submesh", -1)),
+            target_parent_path=_clean_text(source.get("target_parent_path")),
+            transfer=TransferPolicy.from_dict(source.get("transfer")),
+            material_mapping={
+                str(key): str(value)
+                for key, value in (source.get("material_mapping") or {}).items()
+            },
+            enabled=bool(source.get("enabled", True)),
+            confirmed=bool(source.get("confirmed", False)),
+        )
+
+
+@dataclass
+class FrameEditOperation:
+    operation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    operation_type: str = "rename"
+    target_path: str = ""
+    source_scene_id: str = ""
+    source_node_id: str = ""
+    parent_path: str = ""
+    payload: dict[str, Any] = field(default_factory=dict)
+    enabled: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "FrameEditOperation":
+        source = data or {}
+        return cls(
+            operation_id=_clean_text(source.get("operation_id")) or uuid.uuid4().hex,
+            operation_type=_clean_text(source.get("operation_type")) or "rename",
+            target_path=_clean_text(source.get("target_path")),
+            source_scene_id=_clean_text(source.get("source_scene_id")),
+            source_node_id=_clean_text(source.get("source_node_id")),
+            parent_path=_clean_text(source.get("parent_path")),
+            payload=dict(source.get("payload") or {}),
+            enabled=bool(source.get("enabled", True)),
+        )
+
+
+@dataclass
+class BoneEditOperation:
+    operation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    operation_type: str = "map"
+    renderer_path: str = ""
+    source_bone_path: str = ""
+    target_bone_path: str = ""
+    payload: dict[str, Any] = field(default_factory=dict)
+    enabled: bool = True
+    confirmed: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "BoneEditOperation":
+        source = data or {}
+        return cls(
+            operation_id=_clean_text(source.get("operation_id")) or uuid.uuid4().hex,
+            operation_type=_clean_text(source.get("operation_type")) or "map",
+            renderer_path=_clean_text(source.get("renderer_path")),
+            source_bone_path=_clean_text(source.get("source_bone_path")),
+            target_bone_path=_clean_text(source.get("target_bone_path")),
+            payload=dict(source.get("payload") or {}),
+            enabled=bool(source.get("enabled", True)),
+            confirmed=bool(source.get("confirmed", False)),
+        )
+
+
+@dataclass
+class MorphEditOperation:
+    operation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    operation_type: str = "import"
+    renderer_path: str = ""
+    channel_name: str = ""
+    frame_index: int = -1
+    source_scene_id: str = ""
+    source_morph_id: str = ""
+    payload: dict[str, Any] = field(default_factory=dict)
+    enabled: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "MorphEditOperation":
+        source = data or {}
+        return cls(
+            operation_id=_clean_text(source.get("operation_id")) or uuid.uuid4().hex,
+            operation_type=_clean_text(source.get("operation_type")) or "import",
+            renderer_path=_clean_text(source.get("renderer_path")),
+            channel_name=_clean_text(source.get("channel_name")),
+            frame_index=int(source.get("frame_index", -1)),
+            source_scene_id=_clean_text(source.get("source_scene_id")),
+            source_morph_id=_clean_text(source.get("source_morph_id")),
+            payload=dict(source.get("payload") or {}),
+            enabled=bool(source.get("enabled", True)),
+        )
+
+
+@dataclass
+class AssetEditOperation:
+    operation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    operation_type: str = "rename"
+    asset_type: str = ""
+    target_path_id: int = 0
+    source_bundle: str = ""
+    source_path_id: int = 0
+    payload: dict[str, Any] = field(default_factory=dict)
+    enabled: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "AssetEditOperation":
+        source = data or {}
+        return cls(
+            operation_id=_clean_text(source.get("operation_id")) or uuid.uuid4().hex,
+            operation_type=_clean_text(source.get("operation_type")) or "rename",
+            asset_type=_clean_text(source.get("asset_type")),
+            target_path_id=int(source.get("target_path_id", 0) or 0),
+            source_bundle=_clean_text(source.get("source_bundle")),
+            source_path_id=int(source.get("source_path_id", 0) or 0),
+            payload=dict(source.get("payload") or {}),
+            enabled=bool(source.get("enabled", True)),
+        )
+
+
+@dataclass
+class EditorTransaction:
+    transaction_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    name: str = ""
+    baseline_sha256: str = ""
+    input_fingerprint: str = ""
+    operation_ids: list[str] = field(default_factory=list)
+    preview_report: str = ""
+    output_path: str = ""
+    status: str = "pending"
+    applied_at: str = ""
+
+    def __post_init__(self) -> None:
+        for name in ("preview_report", "output_path"):
+            value = getattr(self, name)
+            if value:
+                setattr(self, name, normalize_relative_path(value))
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "EditorTransaction":
+        source = data or {}
+        return cls(
+            transaction_id=_clean_text(source.get("transaction_id")) or uuid.uuid4().hex,
+            name=_clean_text(source.get("name")),
+            baseline_sha256=_clean_text(source.get("baseline_sha256")),
+            input_fingerprint=_clean_text(source.get("input_fingerprint")),
+            operation_ids=[str(item) for item in source.get("operation_ids", [])],
+            preview_report=_clean_text(source.get("preview_report")),
+            output_path=_clean_text(source.get("output_path")),
+            status=_clean_text(source.get("status")) or "pending",
+            applied_at=_clean_text(source.get("applied_at")),
+        )
+
+
+@dataclass
+class MacroDocument:
+    macro_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    name: str = ""
+    baseline_sha256: str = ""
+    commands: list[dict[str, Any]] = field(default_factory=list)
+    created_at: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "MacroDocument":
+        source = data or {}
+        return cls(
+            macro_id=_clean_text(source.get("macro_id")) or uuid.uuid4().hex,
+            name=_clean_text(source.get("name")),
+            baseline_sha256=_clean_text(source.get("baseline_sha256")),
+            commands=[dict(item) for item in source.get("commands", [])],
+            created_at=_clean_text(source.get("created_at")),
+        )
+
+
+@dataclass
+class BundleStructuralOperation:
+    operation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    operation_type: str = "replace_mesh"
+    target_path_id: int = 0
+    target_path: str = ""
+    source_resource_id: str = ""
+    payload: dict[str, Any] = field(default_factory=dict)
+    enabled: bool = True
+    confirmed: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "BundleStructuralOperation":
+        source = data or {}
+        return cls(
+            operation_id=_clean_text(source.get("operation_id")) or uuid.uuid4().hex,
+            operation_type=_clean_text(source.get("operation_type")) or "replace_mesh",
+            target_path_id=int(source.get("target_path_id", 0) or 0),
+            target_path=_clean_text(source.get("target_path")),
+            source_resource_id=_clean_text(source.get("source_resource_id")),
+            payload=dict(source.get("payload") or {}),
+            enabled=bool(source.get("enabled", True)),
+            confirmed=bool(source.get("confirmed", False)),
+        )
+
+
+@dataclass
+class ExpectedBundleDiff:
+    added_path_ids: list[int] = field(default_factory=list)
+    removed_path_ids: list[int] = field(default_factory=list)
+    changed_path_ids: list[int] = field(default_factory=list)
+    changed_containers: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "ExpectedBundleDiff":
+        source = data or {}
+        return cls(
+            added_path_ids=sorted({int(item) for item in source.get("added_path_ids", [])}),
+            removed_path_ids=sorted({int(item) for item in source.get("removed_path_ids", [])}),
+            changed_path_ids=sorted({int(item) for item in source.get("changed_path_ids", [])}),
+            changed_containers=sorted(
+                {str(item) for item in source.get("changed_containers", [])},
+                key=str.casefold,
+            ),
+        )
+
+
+@dataclass
+class BundlePatchArtifact:
+    input_fingerprint: str = ""
+    baseline_path: str = ""
+    preview_path: str = ""
+    output_path: str = ""
+    report_path: str = ""
+    verified: bool = False
+    stale: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ("baseline_path", "preview_path", "output_path", "report_path"):
+            value = getattr(self, name)
+            if value:
+                setattr(self, name, normalize_relative_path(value))
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "BundlePatchArtifact":
+        source = data or {}
+        return cls(
+            input_fingerprint=_clean_text(source.get("input_fingerprint")),
+            baseline_path=_clean_text(source.get("baseline_path")),
+            preview_path=_clean_text(source.get("preview_path")),
+            output_path=_clean_text(source.get("output_path")),
+            report_path=_clean_text(source.get("report_path")),
+            verified=bool(source.get("verified", False)),
+            stale=bool(source.get("stale", False)),
+        )
+
+
+@dataclass
 class TemplateNodeDecision:
     node_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     hierarchy_path: str = ""
@@ -1249,6 +1698,20 @@ class ModProject:
     rebuild_targets: list[RebuildTarget] = field(default_factory=list)
     template_source: TemplateSourceRef = field(default_factory=TemplateSourceRef)
     template_targets: list[TemplateBundleContract] = field(default_factory=list)
+    builtin_template: BuiltinTemplateRef = field(default_factory=BuiltinTemplateRef)
+    component_donor: ComponentDonorRef = field(default_factory=ComponentDonorRef)
+    imported_models: list[ImportedModelDocument] = field(default_factory=list)
+    imported_scenes: list[ImportedSceneDocument] = field(default_factory=list)
+    structural_operations: list[BundleStructuralOperation] = field(default_factory=list)
+    renderer_operations: list[RendererEditOperation] = field(default_factory=list)
+    frame_operations: list[FrameEditOperation] = field(default_factory=list)
+    bone_operations: list[BoneEditOperation] = field(default_factory=list)
+    morph_operations: list[MorphEditOperation] = field(default_factory=list)
+    asset_operations: list[AssetEditOperation] = field(default_factory=list)
+    editor_transactions: list[EditorTransaction] = field(default_factory=list)
+    macro_documents: list[MacroDocument] = field(default_factory=list)
+    expected_bundle_diff: ExpectedBundleDiff = field(default_factory=ExpectedBundleDiff)
+    bundle_patch_artifact: BundlePatchArtifact = field(default_factory=BundlePatchArtifact)
     blender_path: str = ""
     unknown_fields: dict[str, Any] = field(default_factory=dict, repr=False)
 
@@ -1318,6 +1781,26 @@ class ModProject:
                 "rebuild_targets": [asdict(item) for item in self.rebuild_targets],
                 "template_source": asdict(self.template_source),
                 "template_targets": [asdict(item) for item in self.template_targets],
+                "builtin_template": asdict(self.builtin_template),
+                "component_donor": asdict(self.component_donor),
+                "imported_models": [asdict(item) for item in self.imported_models],
+                "imported_scenes": [asdict(item) for item in self.imported_scenes],
+                "structural_operations": [
+                    asdict(item) for item in self.structural_operations
+                ],
+                "renderer_operations": [
+                    asdict(item) for item in self.renderer_operations
+                ],
+                "frame_operations": [asdict(item) for item in self.frame_operations],
+                "bone_operations": [asdict(item) for item in self.bone_operations],
+                "morph_operations": [asdict(item) for item in self.morph_operations],
+                "asset_operations": [asdict(item) for item in self.asset_operations],
+                "editor_transactions": [
+                    asdict(item) for item in self.editor_transactions
+                ],
+                "macro_documents": [asdict(item) for item in self.macro_documents],
+                "expected_bundle_diff": asdict(self.expected_bundle_diff),
+                "bundle_patch_artifact": asdict(self.bundle_patch_artifact),
                 "blender_path": self.blender_path,
             }
         )
@@ -1351,6 +1834,20 @@ _KNOWN_PROJECT_FIELDS = {
     "rebuild_targets",
     "template_source",
     "template_targets",
+    "builtin_template",
+    "component_donor",
+    "imported_models",
+    "imported_scenes",
+    "structural_operations",
+    "renderer_operations",
+    "frame_operations",
+    "bone_operations",
+    "morph_operations",
+    "asset_operations",
+    "editor_transactions",
+    "macro_documents",
+    "expected_bundle_diff",
+    "bundle_patch_artifact",
     "blender_path",
 }
 
@@ -1392,6 +1889,7 @@ def create_mod_project(
         workflow=WorkflowState(
             mode=workflow_mode,
             current_step={
+                "bundle_retarget": "builtin_template",
                 "template_retarget": "template_source",
                 "safe_edit": "package",
                 "rebuild_imported": "rebuild_target",
@@ -1496,6 +1994,54 @@ def load_mod_project(path: str | Path) -> ModProject:
             TemplateBundleContract.from_dict(item)
             for item in data.get("template_targets", [])
         ],
+        builtin_template=BuiltinTemplateRef.from_dict(data.get("builtin_template")),
+        component_donor=ComponentDonorRef.from_dict(data.get("component_donor")),
+        imported_models=[
+            ImportedModelDocument.from_dict(item)
+            for item in data.get("imported_models", [])
+        ],
+        imported_scenes=[
+            ImportedSceneDocument.from_dict(item)
+            for item in data.get("imported_scenes", [])
+        ],
+        structural_operations=[
+            BundleStructuralOperation.from_dict(item)
+            for item in data.get("structural_operations", [])
+        ],
+        renderer_operations=[
+            RendererEditOperation.from_dict(item)
+            for item in data.get("renderer_operations", [])
+        ],
+        frame_operations=[
+            FrameEditOperation.from_dict(item)
+            for item in data.get("frame_operations", [])
+        ],
+        bone_operations=[
+            BoneEditOperation.from_dict(item)
+            for item in data.get("bone_operations", [])
+        ],
+        morph_operations=[
+            MorphEditOperation.from_dict(item)
+            for item in data.get("morph_operations", [])
+        ],
+        asset_operations=[
+            AssetEditOperation.from_dict(item)
+            for item in data.get("asset_operations", [])
+        ],
+        editor_transactions=[
+            EditorTransaction.from_dict(item)
+            for item in data.get("editor_transactions", [])
+        ],
+        macro_documents=[
+            MacroDocument.from_dict(item)
+            for item in data.get("macro_documents", [])
+        ],
+        expected_bundle_diff=ExpectedBundleDiff.from_dict(
+            data.get("expected_bundle_diff")
+        ),
+        bundle_patch_artifact=BundlePatchArtifact.from_dict(
+            data.get("bundle_patch_artifact")
+        ),
         blender_path=_clean_text(data.get("blender_path")),
         unknown_fields={
             k: v for k, v in data.items() if k not in _KNOWN_PROJECT_FIELDS
@@ -1511,6 +2057,59 @@ def load_mod_project(path: str | Path) -> ModProject:
                     operation.confirmed = False
                     if not operation.reason:
                         operation.reason = "v5 迁移后需要重新生成并确认骨骼映射"
+    if schema < 7 and not project.imported_scenes:
+        # Keep the Blender/GLB intermediate as a read-only fallback.  The
+        # built-in engine reindexes the original FBX only when the user starts
+        # a new edit, so migration never invalidates a previously built output.
+        project.imported_scenes = [
+            ImportedSceneDocument(
+                resource_id=item.resource_id,
+                source_path=item.source_path,
+                source_sha256=item.source_sha256,
+                scene_cache_path=item.intermediate_path,
+                engine="legacy_gltf",
+                source_format=Path(item.source_path).suffix.lstrip(".").casefold()
+                or "gltf",
+                nodes=[],
+                renderers=list(item.renderers),
+                skins=[{"bones": list(item.bones)}] if item.bones else [],
+                materials=list(item.materials),
+                textures=[{"name": value} for value in item.textures],
+                warnings=[
+                    *item.warnings,
+                    "旧模型缓存尚未由内置 FBX 引擎重新索引。",
+                ],
+            )
+            for item in project.imported_models
+        ]
+    if schema < 7 and not project.renderer_operations:
+        operation_map = {
+            "replace_renderer": "replace_full",
+            "replace_mesh": "replace_full",
+            "add_renderer": "add_renderer",
+            "replace_submesh": "replace_submesh",
+            "merge_renderer": "merge_renderer",
+            "merge_submeshes": "merge_submeshes",
+        }
+        project.renderer_operations = [
+            RendererEditOperation(
+                operation_id=item.operation_id,
+                operation_type=operation_map.get(item.operation_type, "replace_full"),
+                source_scene_id=item.source_resource_id,
+                source_renderer_id=str(
+                    item.payload.get("source_renderer_id")
+                    or item.payload.get("source_renderer_index", "")
+                ),
+                target_renderer_path=item.target_path,
+                source_submesh=int(item.payload.get("source_submesh", -1)),
+                target_submesh=int(item.payload.get("target_submesh", -1)),
+                target_parent_path=str(item.payload.get("target_parent_path") or ""),
+                enabled=item.enabled,
+                confirmed=item.confirmed,
+            )
+            for item in project.structural_operations
+            if item.operation_type in operation_map
+        ]
     if schema < CURRENT_PROJECT_SCHEMA:
         save_mod_project(project)
     return project

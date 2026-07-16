@@ -65,7 +65,7 @@ class UnityWorkspaceTests(unittest.TestCase):
             self.assertFalse(workspace.mod_structure_dock.isHidden())
             self.assertFalse(workspace.inspector_dock.isHidden())
             self.assertTrue(workspace.texture_dock.isHidden())
-            self.assertEqual(workspace.editor_tabs.count(), 5)
+            self.assertEqual(workspace.editor_tabs.count(), 8)
             self.assertEqual(len(set(workspace._studio_docks())), 3)
             self.assertTrue(workspace.lock_layout_action.isChecked())
             workspace.close()
@@ -195,7 +195,7 @@ class UnityWorkspaceTests(unittest.TestCase):
             )
             workspace.close()
 
-    def test_hierarchy_mod_structure_and_scene_objects_have_distinct_data(self):
+    def test_single_object_tree_replaces_duplicate_left_navigation(self):
         with tempfile.TemporaryDirectory() as raw:
             workspace = ModStudioWorkspace(_Owner())
             project = create_mod_project(Path(raw) / "project")
@@ -209,19 +209,14 @@ class UnityWorkspaceTests(unittest.TestCase):
                 )
             ]
             workspace.set_project(project)
-            self.assertIn(
-                "尚未获得 Unity 对象层级",
-                workspace.hierarchy_tree.topLevelItem(0).text(0),
+            self.assertEqual(workspace.left_tabs.count(), 1)
+            self.assertEqual(workspace.left_tabs.tabText(0), "对象树 Object Tree")
+            frames = workspace.hierarchy_tree.topLevelItem(0)
+            self.assertEqual(frames.text(0), "节点 Frames")
+            self.assertIn("尚未导入模型", frames.child(0).text(0))
+            self.assertEqual(
+                workspace.left_tabs.indexOf(workspace.mod_structure_panel), -1
             )
-            structure_labels = [
-                workspace.mod_structure_tree.topLevelItem(0).child(index).text(0)
-                for index in range(
-                    workspace.mod_structure_tree.topLevelItem(0).childCount()
-                )
-            ]
-            self.assertIn("manifest.xml", structure_labels)
-            self.assertIn("ChaListData", structure_labels)
-            self.assertIn("AssetBundles", structure_labels)
 
             mesh = PreviewSceneMesh(
                 "Body",
@@ -237,6 +232,7 @@ class UnityWorkspaceTests(unittest.TestCase):
             )
             workspace.current_preview_root_name = "p_gloves"
             page = workspace.workflow_shell.model_page
+            self.assertEqual(workspace.left_tabs.indexOf(page.scene_objects_panel), -1)
             page.refresh()
             self.assertEqual(page.tree.topLevelItemCount(), 1)
             self.assertEqual(page.tree.topLevelItem(0).child(0).text(0), "Body")
@@ -273,20 +269,20 @@ class UnityWorkspaceTests(unittest.TestCase):
                 ],
             )
             workspace.refresh_project_views()
-            bundle_root = workspace.hierarchy_tree.topLevelItem(0)
-            hair = bundle_root.child(0)
+            frames = workspace.hierarchy_tree.topLevelItem(0)
+            renderers = workspace.hierarchy_tree.topLevelItem(1)
+            meshes = workspace.hierarchy_tree.topLevelItem(2)
+            materials = workspace.hierarchy_tree.topLevelItem(5)
+            references = workspace.hierarchy_tree.topLevelItem(9)
+            hair = frames.child(0)
             move = hair.child(0)
-            renderer = move.child(0)
+            renderer = renderers.child(0)
             self.assertEqual(hair.text(0), "hair")
             self.assertEqual(move.text(0), "N_move")
             self.assertEqual(renderer.text(1), "SkinnedMeshRenderer")
-            self.assertEqual(
-                {
-                    renderer.child(index).text(1)
-                    for index in range(renderer.childCount())
-                },
-                {"Mesh", "Material"},
-            )
+            self.assertEqual(meshes.child(0).text(0), "HairMesh")
+            self.assertEqual(materials.child(0).text(0), "HairMat")
+            self.assertEqual(references.child(0).text(2), "3")
             workspace.hierarchy_tree.setCurrentItem(renderer)
             self.assertIn(
                 "PathID：3", workspace.workflow_shell.model_page.detail.toPlainText()
@@ -347,9 +343,8 @@ class UnityWorkspaceTests(unittest.TestCase):
     def test_scene_objects_and_object_info_are_moved_out_of_scene_canvas(self):
         workspace = ModStudioWorkspace(_Owner())
         page = workspace.workflow_shell.model_page
-        self.assertGreaterEqual(
-            workspace.left_tabs.indexOf(page.scene_objects_panel), 0
-        )
+        self.assertEqual(workspace.left_tabs.count(), 1)
+        self.assertEqual(workspace.left_tabs.indexOf(page.scene_objects_panel), -1)
         label = workspace.object_inspector_form.labelForField(page.detail)
         self.assertIs(label.parentWidget(), workspace.inspector_tabs.widget(0))
         self.assertEqual(page.layout().count(), 2)

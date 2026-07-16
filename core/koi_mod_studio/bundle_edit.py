@@ -679,23 +679,40 @@ def export_bundle_asset(
     )
     if obj is None:
         raise ValueError(f"Bundle 对象不存在：PathID {path_id}")
-    data = obj.read()
     type_name = _type_name(obj)
     target.parent.mkdir(parents=True, exist_ok=True)
-    if type_name == "Texture2D":
+    if type_name == "Shader":
+        target.write_bytes(bytes(obj.get_raw_data()))
+        return target
+    data = obj.read()
+    if type_name in {"Texture2D", "Cubemap"}:
         image = getattr(data, "image", None)
         if image is None:
-            raise ValueError("Texture2D 无法解码。")
+            raise ValueError(f"{type_name} 无法解码。")
         image.save(target)
+    elif type_name == "AudioClip":
+        samples = getattr(data, "samples", None)
+        if not isinstance(samples, dict) or len(samples) != 1:
+            raise ValueError("AudioClip 必须包含唯一可导出的音频样本。")
+        sample_name, raw = next(iter(samples.items()))
+        if not target.suffix:
+            target = target.with_suffix(Path(sample_name).suffix or ".wav")
+        target.write_bytes(bytes(raw))
     elif type_name == "TextAsset":
         raw = getattr(data, "m_Script", b"")
         target.write_bytes(raw.encode("utf-8") if isinstance(raw, str) else bytes(raw))
+    elif type_name == "MonoBehaviour" and target.suffix.casefold() == ".bin":
+        target.write_bytes(bytes(obj.get_raw_data()))
     else:
+        try:
+            serialized = obj.read_typetree()
+        except Exception:
+            serialized = getattr(data, "__dict__", {})
         payload = {
             "type": type_name,
             "path_id": int(path_id),
             "name": _object_name(data, type_name, int(path_id)),
-            "data": _json_value(getattr(data, "__dict__", {})),
+            "data": _json_value(serialized),
         }
         target.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -729,6 +746,22 @@ def run_bundle_command(
         if not destination:
             raise ValueError("导出 Bundle 对象需要 destination。")
         return export_bundle_asset(project, bundle_path, path_id, destination)
+    if command == "export_fbx":
+        if not destination:
+            raise ValueError("导出 FBX 需要 destination。")
+        from .bundle_patch import export_bundle_renderer_fbx
+
+        return export_bundle_renderer_fbx(
+            project, bundle_path, path_id, destination
+        )
+    if command == "export_gltf":
+        if not destination:
+            raise ValueError("导出 GLB 需要 destination。")
+        from .bundle_patch import export_bundle_renderer_glb
+
+        return export_bundle_renderer_glb(
+            project, bundle_path, path_id, destination
+        )
     if command == "save_bundle":
         if transaction is None:
             raise ValueError("保存 Bundle 需要 BundleEditTransaction。")
@@ -742,5 +775,5 @@ def run_bundle_command(
             expected_version="5.6.2f1" if project.target_game == "kk" else "2019.4.9f1",
         )
     raise ValueError(
-        f"Bundle 命令 {command} 需要匹配 Unity Bridge；Python 低层编辑不会替代 Unity FBX/Mesh 导入器。"
+        f"Bundle 命令 {command} 必须通过 Renderer/Frame/Bone 编辑事务执行。"
     )

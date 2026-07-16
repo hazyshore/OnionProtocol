@@ -41,26 +41,27 @@ class NewModProjectDialog(QDialog):
         root_row.addWidget(browse)
         form.addRow("项目目录", root_row)
         self.name_edit = QLineEdit("New Mod")
-        self.author_edit = QLineEdit()
-        self.guid_edit = QLineEdit()
-        self.game_combo = QComboBox()
-        self.game_combo.addItem("Koikatu / KK", "kk")
-        self.game_combo.addItem("Koikatsu Sunshine / KKS（实验）", "kks")
-        self.type_combo = QComboBox()
+        self.author_edit = QLineEdit(self)
+        self.author_edit.hide()
+        self.guid_edit = QLineEdit(self)
+        self.guid_edit.hide()
+        self.game_combo = QComboBox(self)
+        self.game_combo.addItem("Koikatu / KK（内置模板）", "kk")
+        self.type_combo = QComboBox(self)
         self.type_combo.addItem("饰品", "accessory")
         self.type_combo.addItem("服装 / 鞋袜", "clothing")
         self.type_combo.addItem("发型", "hair")
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItem("使用模板换芯（推荐）", "template_retarget")
-        self.mode_combo.addItem("从零 Unity 构建（高级）", "new_build")
+        self.mode_combo = QComboBox(self)
+        self.mode_combo.addItem("内置模板 Bundle 换芯", "bundle_retarget")
         form.addRow("名称", self.name_edit)
-        form.addRow("作者", self.author_edit)
-        form.addRow("GUID（可留空自动生成）", self.guid_edit)
         form.addRow("目标游戏", self.game_combo)
         form.addRow("Mod 类型", self.type_combo)
-        form.addRow("制作路线", self.mode_combo)
+        self.game_combo.setEnabled(False)
+        self.mode_combo.hide()
         layout.addLayout(form)
-        hint = QLabel("项目始终在独立工作区构建，不会修改游戏或来源 zipmod。")
+        hint = QLabel(
+            "程序会自动复制并打开内置 KK 模板。GUID、作者和版本在最终打包步骤填写；原模板和游戏文件不会被修改。"
+        )
         hint.setWordWrap(True)
         layout.addWidget(hint)
         buttons = QDialogButtonBox(
@@ -92,8 +93,6 @@ class NewModProjectDialog(QDialog):
         return {
             "root": self.root_edit.text().strip(),
             "name": self.name_edit.text().strip(),
-            "author": self.author_edit.text().strip(),
-            "guid": self.guid_edit.text().strip(),
             "target_game": str(self.game_combo.currentData()),
             "mod_type": str(self.type_combo.currentData()),
             "workflow_mode": str(self.mode_combo.currentData()),

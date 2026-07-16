@@ -7,6 +7,10 @@ msgpack>=1.1.2
 # Read Unity AssetBundle / zipmod internal assets.
 UnityPy>=1.10.0
 
+# Built-in native FBX reader used by Mod Studio.  This is bundled into release
+# builds; end users do not install Blender or Autodesk FBX SDK.
+ufbx==0.0.5
+
 # OnionProtocol专属加密伪装包：AES-GCM 流式加密容器。
 cryptography>=42.0.0
 

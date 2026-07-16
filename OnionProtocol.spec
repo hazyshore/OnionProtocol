@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
 
 datas = [
     ('icon.ico', '.'),
@@ -8,6 +9,9 @@ datas = [
     ('third_party/7zip', 'tools/7-Zip'),
     ('tools/unity_mod_bridge', 'tools/unity_mod_bridge'),
     ('tools/blender_bridge', 'tools/blender_bridge'),
+    ('resources/mod_templates', 'resources/mod_templates'),
+    ('resources/licenses', 'resources/licenses'),
+    ('resources/native_fbx', 'resources/native_fbx'),
 ]
 if os.path.isdir('third_party/winrar'):
     datas.append(('third_party/winrar', 'tools/WinRAR'))
@@ -15,9 +19,9 @@ if os.path.isdir('third_party/winrar'):
 a = Analysis(
     ['main.py'],
     pathex=[],
-    binaries=[],
+    binaries=collect_dynamic_libs('ufbx'),
     datas=datas,
-    hiddenimports=['msgpack', 'UnityPy', 'cryptography', 'requests', 'bs4', 'lxml'],
+    hiddenimports=['msgpack', 'UnityPy', 'cryptography', 'requests', 'bs4', 'lxml'] + collect_submodules('ufbx'),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

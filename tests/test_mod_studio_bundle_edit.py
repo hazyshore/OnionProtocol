@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +13,7 @@ from core.koi_mod_studio import (
     LowLevelArtifactState,
     LowLevelEditOperation,
     create_mod_project,
+    export_bundle_asset,
     load_mod_project,
     save_mod_project,
     validate_project,
@@ -18,6 +21,34 @@ from core.koi_mod_studio import (
 
 
 class BundleEditModelTests(unittest.TestCase):
+    @unittest.skipUnless(
+        Path(r"D:\Koikatu\abdata\sound\data\bgm\bgm_00.unity3d").is_file(),
+        "需要用户合法安装的 KK AudioClip 样例",
+    )
+    def test_real_kk_audioclip_exports_without_touching_game_bundle(self):
+        import UnityPy
+
+        source = Path(r"D:\Koikatu\abdata\sound\data\bgm\bgm_00.unity3d")
+        before = hashlib.sha256(source.read_bytes()).hexdigest()
+        with tempfile.TemporaryDirectory() as raw:
+            project = create_mod_project(Path(raw) / "project")
+            bundle = project.root / "Imported" / "audio.unity3d"
+            bundle.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, bundle)
+            environment = UnityPy.load(bundle.read_bytes())
+            clip = next(
+                obj for obj in environment.objects if obj.type.name == "AudioClip"
+            )
+            output = export_bundle_asset(
+                project,
+                bundle.relative_to(project.root).as_posix(),
+                clip.path_id,
+                project.root / "Build" / "audio.wav",
+            )
+            self.assertTrue(output.is_file())
+            self.assertGreater(output.stat().st_size, 44)
+        self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), before)
+
     def test_v5_low_level_models_round_trip_and_reject_escape_paths(self):
         with tempfile.TemporaryDirectory() as raw:
             project = create_mod_project(Path(raw) / "project")
@@ -59,7 +90,7 @@ class BundleEditModelTests(unittest.TestCase):
             )
             save_mod_project(project)
             loaded = load_mod_project(project.root)
-            self.assertEqual(loaded.schema_version, 5)
+            self.assertEqual(loaded.schema_version, 7)
             self.assertEqual(loaded.bundle_documents[0].path_id, 42)
             self.assertEqual(
                 loaded.low_level_operations[0].typetree_path, operation.typetree_path

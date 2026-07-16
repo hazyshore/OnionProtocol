@@ -514,7 +514,7 @@ def import_template_source(
     status: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> TemplateSourceInspection:
-    if project.workflow.mode != "template_retarget":
+    if project.workflow.mode not in {"template_retarget", "bundle_retarget"}:
         raise ValueError("当前项目不是模板换芯模式。")
     inspection = inspect_template_source(path, seven_zip=seven_zip)
     source = Path(inspection.path)

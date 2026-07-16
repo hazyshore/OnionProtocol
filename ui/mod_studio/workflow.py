@@ -88,6 +88,17 @@ TEMPLATE_RETARGET_STEPS = (
     StepDefinition("template_build", "预览/构建", "template_build"),
 )
 
+BUNDLE_RETARGET_STEPS = (
+    StepDefinition("builtin_template", "内置模板/供体", "template_source"),
+    StepDefinition("model_import", "导入 FBX/GLB", "template_fbx"),
+    StepDefinition("object_mapping", "对象/骨骼", "template_skeleton"),
+    StepDefinition("renderer_mesh", "Renderer/Mesh", "template_renderer"),
+    StepDefinition("material_texture", "材质/贴图", "template_material"),
+    StepDefinition("patch_preview", "预览/差异", "rebuild_compare"),
+    StepDefinition("metadata", "CSV/manifest", "template_metadata"),
+    StepDefinition("bundle_output", "保存/打包", "template_build"),
+)
+
 
 class _Panel(QFrame):
     def __init__(self, title: str, parent=None):
@@ -219,6 +230,7 @@ class WorkflowProjectPage(QWidget):
             "safe_edit": "既有 Mod 安全编辑（兼容校验）",
             "rebuild_imported": "既有 Mod Unity 重建",
             "template_retarget": "模板换芯式制作",
+            "bundle_retarget": "内置模板 Bundle 换芯",
         }.get(project.workflow.mode, project.workflow.mode)
         self.identity.setText(
             f"{manifest.name}\n\n{project.target_game.upper()} · {project.mod_type}\n{mode}"
@@ -1936,7 +1948,7 @@ class WorkflowShell(QWidget):
     def model_page(self) -> WorkflowModelPage:
         if (
             self.project is not None
-            and self.project.workflow.mode == "template_retarget"
+            and self.project.workflow.mode in {"template_retarget", "bundle_retarget"}
         ):
             return self.page_by_name["template_renderer"]  # type: ignore[return-value]
         return self.page_by_name["model"]  # type: ignore[return-value]
@@ -1950,6 +1962,8 @@ class WorkflowShell(QWidget):
         self.steps = (
             TEMPLATE_RETARGET_STEPS
             if project.workflow.mode == "template_retarget"
+            else BUNDLE_RETARGET_STEPS
+            if project.workflow.mode == "bundle_retarget"
             else SAFE_EDIT_STEPS
             if project.workflow.mode == "safe_edit"
             else REBUILD_STEPS
@@ -2079,6 +2093,7 @@ class WorkflowShell(QWidget):
             "safe_edit": "安全编辑·兼容校验",
             "rebuild_imported": "Unity 重建",
             "template_retarget": "模板换芯",
+            "bundle_retarget": "无 Unity Bundle 换芯",
         }.get(project.workflow.mode, project.workflow.mode)
         self.mode_label.setText(
             f"{project.target_game.upper()} · {project.mod_type} · {mode}"
@@ -2087,6 +2102,7 @@ class WorkflowShell(QWidget):
 
         needs_unity = project.workflow.mode == "template_retarget" or (
             project.workflow.mode != "safe_edit"
+            and project.workflow.mode != "bundle_retarget"
             and any(asset.kind == "model" for asset in project.assets)
         )
         environment = (
@@ -2095,7 +2111,9 @@ class WorkflowShell(QWidget):
             else None
         )
         self.unity_label.setText(
-            "Unity ✓" if environment is None or environment.ok else "Unity 未就绪"
+            "无需 Unity"
+            if project.workflow.mode == "bundle_retarget"
+            else ("Unity ✓" if environment is None or environment.ok else "Unity 未就绪")
         )
         self.issue_label.setText(f"阻断 {errors} · 警告 {warnings}")
         self.footer_issue.setText(f"阻断 {errors}")

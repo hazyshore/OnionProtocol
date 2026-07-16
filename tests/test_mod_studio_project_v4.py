@@ -18,7 +18,7 @@ class ModStudioProjectV4Tests(unittest.TestCase):
             project = create_mod_project(
                 Path(raw) / "project", workflow_mode="template_retarget"
             )
-            self.assertEqual(project.schema_version, 5)
+            self.assertEqual(project.schema_version, 7)
             self.assertEqual(project.workflow.mode, "template_retarget")
             self.assertEqual(project.workflow.current_step, "template_source")
 
