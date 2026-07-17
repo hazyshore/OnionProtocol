@@ -248,6 +248,70 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertFalse((final_dir / "grafko").exists())
             self.assertEqual(worker.summarize_failure_reasons(), [])
 
+    def test_nested_extensionless_archive_keeps_its_relative_parent(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            nested_dir = temp_dir / "package" / "UserData" / "coordinate"
+            nested_dir.mkdir(parents=True)
+            final_dir.mkdir()
+            inner_archive = nested_dir / "clothes"
+            inner_archive.write_bytes(b"7z\xbc\xaf\x27\x1c extensionless payload")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            def extract_extensionless(file_path, out_dir):
+                self.assertEqual(Path(out_dir).parent, nested_dir)
+                staging_dir = Path(out_dir)
+                (staging_dir / "expanded.txt").write_text("ok", encoding="utf-8")
+                return True, "pw"
+
+            worker.try_extract_with_passwords = extract_extensionless
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            expected = final_dir / "package" / "UserData" / "coordinate" / "expanded.txt"
+            self.assertTrue(expected.exists())
+            self.assertFalse((final_dir / "expanded.txt").exists())
+
+    def test_new_extensionless_archive_chain_continues_in_relative_parent(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            nested_dir = temp_dir / "5-6" / "UserData" / "coordinate"
+            nested_dir.mkdir(parents=True)
+            final_dir.mkdir()
+            outer = nested_dir / "服装包 不要在线解压"
+            outer.write_bytes(b"7z\xbc\xaf\x27\x1c outer")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+            extracted = []
+
+            def extract_chain(file_path, out_dir):
+                name = Path(file_path).name
+                extracted.append((name, Path(out_dir)))
+                if name == "服装包 不要在线解压":
+                    (Path(out_dir) / "服装包").write_bytes(b"7z\xbc\xaf\x27\x1c middle")
+                    return True, "pw"
+                if name == "服装包":
+                    (Path(out_dir) / "服装包.7z").write_bytes(b"7z\xbc\xaf\x27\x1c inner")
+                    return True, "pw"
+                if name == "服装包.7z":
+                    (Path(out_dir) / "服装卡.png").write_bytes(b"card")
+                    return True, "pw"
+                return False, None
+
+            worker.try_extract_with_passwords = extract_chain
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            expected_parent = final_dir / "5-6" / "UserData" / "coordinate"
+            self.assertTrue((expected_parent / "服装卡.png").exists())
+            self.assertFalse((final_dir / "服装包").exists())
+            self.assertEqual(
+                [name for name, _out_dir in extracted],
+                ["服装包 不要在线解压", "服装包", "服装包.7z"],
+            )
+            self.assertTrue(all(out_dir != temp_dir for _name, out_dir in extracted))
+
     def test_extensionless_inner_zip_failure_is_reported(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_path = Path(raw_tmp)

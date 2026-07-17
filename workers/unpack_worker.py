@@ -1137,7 +1137,7 @@ class UnpackWorker(QThread):
                 filepath_str = str(file_path)
                 if filepath_str in scanned_shells:
                     continue
-                onion_result = self.try_extract_onion_package(file_path, temp_dir)
+                onion_result = self.try_extract_onion_package(file_path, file_path.parent)
                 if onion_result is None:
                     continue
                 if onion_result:
@@ -1175,11 +1175,12 @@ class UnpackWorker(QThread):
 
                     self.log(f"    发现候选压缩壳：{file_path.name}")
                     split_info = self.split_volume_info(file_path)
+                    extract_dir = file_path.parent
                     failure_state = self.snapshot_failure_state()
                     if split_info:
-                        success, _ = self.try_extract_split_archive(file_path, temp_dir, split_info)
+                        success, _ = self.try_extract_split_archive(file_path, extract_dir, split_info)
                     else:
-                        success, _ = self.try_extract_with_passwords(file_path, temp_dir)
+                        success, _ = self.try_extract_with_passwords(file_path, extract_dir)
                     if not success:
                         self.restore_failure_state(failure_state)
                     if success:
@@ -1241,7 +1242,7 @@ class UnpackWorker(QThread):
                     f"（识别为 {probe_extension.lstrip('.').upper()}）"
                 )
                 failure_state = self.snapshot_failure_state()
-                success, _ = self.try_extract_extensionless_archive(file_path, temp_dir, probe_extension)
+                success, _ = self.try_extract_extensionless_archive(file_path, file_path.parent, probe_extension)
                 if not success:
                     self.restore_failure_state(failure_state)
                 if success:
@@ -1266,7 +1267,20 @@ class UnpackWorker(QThread):
                 if filepath_str in scanned_shells:
                     continue
                 ext = file_path.suffix.lower()
-                if ext not in media_exts or not self.might_be_archive(file_path):
+                if ext not in media_exts:
+                    # 本轮前面几个阶段可能刚解出新的内层压缩壳。不要把这些新文件
+                    # 提前标成“已扫描”，否则下一轮无法继续处理连续嵌套结构。
+                    if (
+                        ext in {'.001', '.7z', '.rar', '.zip'}
+                        or (not ext and self.extensionless_archive_probe_extension(file_path))
+                        or read_footer(file_path) is not None
+                    ):
+                        continue
+                    scanned_shells.add(filepath_str)
+                    continue
+                if read_footer(file_path) is not None:
+                    continue
+                if not self.might_be_archive(file_path):
                     scanned_shells.add(filepath_str)
                     continue
 
@@ -1275,7 +1289,7 @@ class UnpackWorker(QThread):
                 try:
                     shutil.copy2(file_path, test_zip)
                     failure_state = self.snapshot_failure_state()
-                    success, _ = self.try_extract_with_passwords(test_zip, temp_dir)
+                    success, _ = self.try_extract_with_passwords(test_zip, file_path.parent)
                     if not success:
                         self.restore_failure_state(failure_state)
                     test_zip.unlink(missing_ok=True)
