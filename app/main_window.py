@@ -5,6 +5,7 @@ import json
 import ctypes
 import ctypes.wintypes
 import hashlib
+import time
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -307,6 +308,7 @@ class AutoUnpackerApp(QMainWindow):
         self.anim_frame = 0
         self.active_btn = None
         self.anim_base_text = ""
+        self.task_progress_states = {}
 
         if os.name == 'nt':
             try: ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("my_auto_unpacker_re_v819")
@@ -2884,6 +2886,7 @@ class AutoUnpackerApp(QMainWindow):
             return fallback
 
     def update_btn_anim(self):
+        self.update_task_progress_watch()
         if not self.active_btn: return
         frames = ["⏳", "⌛"]; dots = ["", ".", "..", "..."]
         self.active_btn.setText(f"{frames[self.anim_frame % 2]} {self.anim_base_text}{dots[self.anim_frame % 4]}")
@@ -3230,11 +3233,90 @@ class AutoUnpackerApp(QMainWindow):
             value = max(0, min(100, int(value)))
         except Exception:
             value = 0
+        message = str(message or "正在处理")
+        state = getattr(self, "task_progress_states", {}).get(mode)
+        if state is not None:
+            now = time.monotonic()
+            if state.get("message") != message:
+                state["stage_started_at"] = now
+                state["notified_thresholds"] = set()
+            state["message"] = message
+            state["value"] = value
+            state["last_update_at"] = now
         if bar is not None:
             bar.setValue(value)
+            if state is not None:
+                elapsed = self.format_task_elapsed(time.monotonic() - state["started_at"])
+                bar.setFormat(f"{value}% · 已运行 {elapsed}")
         if label is not None:
             prefix = "解包进度" if mode == "unpack" else "伪装进度"
-            label.setText(f"{prefix}：{message or '正在处理'}")
+            label.setText(f"{prefix}：{message}")
+
+    @staticmethod
+    def format_task_elapsed(seconds):
+        total = max(0, int(seconds or 0))
+        hours, remainder = divmod(total, 3600)
+        minutes, secs = divmod(remainder, 60)
+        if hours:
+            return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+        return f"{minutes:02d}:{secs:02d}"
+
+    def begin_task_progress_watch(self, mode):
+        now = time.monotonic()
+        if not hasattr(self, "task_progress_states"):
+            self.task_progress_states = {}
+        self.task_progress_states[mode] = {
+            "started_at": now,
+            "stage_started_at": now,
+            "last_update_at": now,
+            "message": "正在准备任务",
+            "value": 0,
+            "notified_thresholds": set(),
+        }
+
+    def end_task_progress_watch(self, mode):
+        states = getattr(self, "task_progress_states", {})
+        states.pop(mode, None)
+        bar = getattr(self, f"{mode}_progress_bar", None)
+        if bar is not None:
+            bar.setFormat("%p%")
+
+    def update_task_progress_watch(self):
+        now = time.monotonic()
+        for mode, state in list(getattr(self, "task_progress_states", {}).items()):
+            total_elapsed = now - state["started_at"]
+            stage_elapsed = now - state["stage_started_at"]
+            idle_elapsed = now - state["last_update_at"]
+            value = int(state.get("value", 0) or 0)
+            message = str(state.get("message") or "正在处理")
+            total_text = self.format_task_elapsed(total_elapsed)
+            stage_text = self.format_task_elapsed(stage_elapsed)
+            bar = getattr(self, f"{mode}_progress_bar", None)
+            label = getattr(self, f"{mode}_progress_label", None)
+            prefix = "解包进度" if mode == "unpack" else "伪装进度"
+
+            if bar is not None:
+                bar.setFormat(f"{value}% · 已运行 {total_text}")
+
+            suffix = ""
+            if idle_elapsed >= 60:
+                suffix = f" · 正在处理大文件，本阶段已用 {stage_text}，程序仍在运行，请勿关闭"
+                threshold = 60
+            elif idle_elapsed >= 10:
+                suffix = f" · 仍在处理，本阶段已用 {stage_text}"
+                threshold = 10
+            else:
+                threshold = 0
+            if label is not None:
+                label.setText(f"{prefix}：{message}{suffix}")
+
+            notified = state.setdefault("notified_thresholds", set())
+            if threshold and threshold not in notified:
+                notified.add(threshold)
+                if threshold == 60:
+                    self.log(f"[进度] {prefix}长时间未变化：{message}；本阶段已用 {stage_text}，程序仍在运行。")
+                else:
+                    self.log(f"[进度] {prefix}仍在处理：{message}；本阶段已用 {stage_text}。")
 
     def set_task_ui_busy(self, busy, mode=""):
         widget_names = (
@@ -3507,6 +3589,7 @@ class AutoUnpackerApp(QMainWindow):
         unpack_image_key = self.unpack_image_key_line.text().strip() if hasattr(self, "unpack_image_key_line") else ""
         # 未输入密码时保持空列表，让 WinRAR 在遇到加密包时弹出密码输入窗口。
         self.ensure_output_dirs()
+        self.begin_task_progress_watch("unpack")
         self.set_task_progress("unpack", 0, "正在准备解包任务")
         self.set_task_progress("pack", 0, "等待任务")
         self.set_task_ui_busy(True, "unpack")
@@ -3541,6 +3624,7 @@ class AutoUnpackerApp(QMainWindow):
         self.set_task_ui_busy(False, "unpack")
         self.btn_start_unpack.setEnabled(True)
         self.set_task_progress("unpack", 100, getattr(self.unpack_worker, "result_message", "解包任务结束"))
+        self.end_task_progress_watch("unpack")
         self.apply_worker_result_to_button("unpack", self.unpack_worker)
         if (
             getattr(self, "cb_clear_unpack_queue_done", None) is not None
@@ -3584,6 +3668,7 @@ class AutoUnpackerApp(QMainWindow):
             if pack_key_mode == "无密码":
                 pack_password = ""
         self.ensure_output_dirs()
+        self.begin_task_progress_watch("pack")
         self.set_task_progress("pack", 0, "正在准备伪装任务")
         self.set_task_progress("unpack", 0, "等待任务")
         self.set_task_ui_busy(True, "pack")
@@ -3628,4 +3713,5 @@ class AutoUnpackerApp(QMainWindow):
         self.set_task_ui_busy(False, "pack")
         self.btn_start_pack.setEnabled(True)
         self.set_task_progress("pack", 100, getattr(self.pack_worker, "result_message", "伪装任务结束"))
+        self.end_task_progress_watch("pack")
         self.apply_worker_result_to_button("pack", self.pack_worker)
