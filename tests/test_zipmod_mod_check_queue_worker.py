@@ -2,6 +2,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor as NativeThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,6 +13,7 @@ from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast
 from ui.mod_repository import check_queue as koi_zipmod_page
 from ui.mod_repository import dependency_table, state
 from ui.mod_repository.check_queue import _MOD_CHECK_CARD_DEP_CACHE, _ZipmodModCheckQueueWorker
+from ui.mod_repository.settings import GIB, SystemMemoryInfo
 
 
 class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
@@ -25,15 +27,19 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
         worker = _ZipmodModCheckQueueWorker([])
 
         self.assertEqual(worker.parse_workers, 3)
+        self.assertEqual(worker.scene_parse_workers, 4)
         self.assertTrue(worker.use_process_parser)
         self.assertTrue(worker.use_structured_fast_fallback)
 
     def test_process_workers_are_clamped_to_setting_range(self):
         low = _ZipmodModCheckQueueWorker([], parse_workers=0)
-        high = _ZipmodModCheckQueueWorker([], parse_workers=99)
+        high = _ZipmodModCheckQueueWorker(
+            [], parse_workers=99, scene_parse_workers=99
+        )
 
         self.assertEqual(low.parse_workers, 1)
         self.assertEqual(high.parse_workers, 8)
+        self.assertEqual(high.scene_parse_workers, 16)
 
     def test_requirements_for_card_skips_plugin_records_by_default(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -292,12 +298,14 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
             self.assertEqual([index for index, _job in ordered], [1, 2, 3])
 
-    def test_scene_jobs_are_limited_to_four_parse_threads(self):
+    def test_process_failure_falls_back_to_at_most_four_scene_threads(self):
         jobs = [
             {"path": rf"D:\cards\scene_{index}.png", "file_type": "scene", "game": "kk", "mods": "", "repo": ""}
             for index in range(8)
         ]
-        worker = _ZipmodModCheckQueueWorker(jobs, parse_workers=8)
+        worker = _ZipmodModCheckQueueWorker(
+            jobs, parse_workers=8, scene_parse_workers=8
+        )
         active = 0
         max_active = 0
         active_lock = threading.Lock()
@@ -317,11 +325,127 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
         worker.progress.connect(lambda _current, _total, message: progress_messages.append(str(message)))
 
-        with patch.object(koi_zipmod_page, "extract_scene_zipmod_requirements", side_effect=slow_scene_extract):
+        with (
+            patch.object(
+                koi_zipmod_page,
+                "detect_system_memory",
+                return_value=SystemMemoryInfo(32 * GIB, 28 * GIB),
+            ),
+            patch.object(
+                koi_zipmod_page.ProcessPoolExecutor,
+                "__init__",
+                side_effect=RuntimeError("process unavailable"),
+            ),
+            patch.object(
+                koi_zipmod_page,
+                "extract_scene_zipmod_requirements",
+                side_effect=slow_scene_extract,
+            ),
+        ):
             worker.run()
 
         self.assertLessEqual(max_active, 4)
-        self.assertTrue(any("线程：4（场景卡限流）" in message for message in progress_messages))
+        self.assertGreater(max_active, 1)
+        self.assertTrue(
+            any("线程：普通卡 0 / 场景卡 4" in message for message in progress_messages)
+        )
+
+    def test_mixed_queue_uses_shared_process_pool_for_regular_and_scene_jobs(self):
+        jobs = [
+            {
+                "path": r"D:\cards\character.png",
+                "file_type": "character",
+                "game": "kk",
+                "mods": "",
+                "repo": "",
+            },
+            {
+                "path": r"D:\cards\scene.png",
+                "file_type": "scene",
+                "game": "kk",
+                "mods": "",
+                "repo": "",
+            },
+        ]
+        worker = _ZipmodModCheckQueueWorker(
+            jobs, parse_workers=3, scene_parse_workers=4
+        )
+        submitted = []
+        finished_payloads = []
+
+        class TrackingExecutor:
+            def __init__(self, max_workers):
+                self.pool = NativeThreadPoolExecutor(max_workers=max_workers)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                self.pool.shutdown(wait=True)
+
+            def submit(self, fn, *args, **kwargs):
+                submitted.append(fn.__name__)
+                return self.pool.submit(fn, *args, **kwargs)
+
+        def regular_batch(payloads):
+            return [
+                (
+                    index,
+                    path,
+                    [ModRequirement("com.example.character", source="queue_modid")],
+                    0.01,
+                    "",
+                )
+                for index, path, _fallback in payloads
+            ]
+
+        def scene_job(payload):
+            index, path = payload
+            return (
+                index,
+                path,
+                [ModRequirement("com.example.scene", source="scene_modid")],
+                0.01,
+                "",
+            )
+
+        worker.finished.connect(lambda payload: finished_payloads.append(payload))
+        with (
+            patch.object(koi_zipmod_page, "ProcessPoolExecutor", TrackingExecutor),
+            patch.object(
+                koi_zipmod_page,
+                "detect_system_memory",
+                return_value=SystemMemoryInfo(32 * GIB, 28 * GIB),
+            ),
+            patch.object(
+                koi_zipmod_page,
+                "parse_card_mod_requirements_fast_batch",
+                new=regular_batch,
+            ),
+            patch.object(
+                koi_zipmod_page,
+                "parse_scene_zipmod_requirements_job",
+                new=scene_job,
+            ),
+            patch.object(
+                koi_zipmod_page,
+                "extract_material_shader_requirements_from_card",
+                return_value=[],
+            ),
+        ):
+            worker.run()
+
+        self.assertEqual(len(finished_payloads), 1)
+        self.assertEqual(finished_payloads[0]["processed"], 2)
+        self.assertFalse(
+            any("进程解析不可用" in error for error in finished_payloads[0]["errors"])
+        )
+        self.assertIn("regular_batch", submitted)
+        self.assertIn("scene_job", submitted)
+        reports = list(finished_payloads[0]["reports"].values())
+        self.assertEqual(
+            {report.card_type for report in reports}, {"character", "scene"}
+        )
 
     def test_run_throttles_parse_progress_for_large_queues(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

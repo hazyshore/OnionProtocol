@@ -15,7 +15,7 @@ from .dependency_reader import (
 )
 from .models import DependencyCheckResult, DependencyResolution, ModRequirement, ZipmodInfo
 from .png_reader import read_png_payload
-from .zipmod_cache import load_global_zipmod_scan, lookup_zipmod_hit, lookup_zipmod_info, scan_zipmods_result_cached
+from .zipmod_cache import load_global_zipmod_scan, lookup_zipmod_hit, scan_zipmods_result_cached
 
 try:
     import msgpack  # type: ignore
@@ -170,7 +170,6 @@ DEPENDENCY_SOURCE_LABELS = {
 def _read_7bit_string(data: bytes, pos: int = 0) -> Tuple[str, int]:
     length = 0
     shift = 0
-    start = pos
     for _ in range(5):
         if pos >= len(data):
             raise ValueError("字符串长度读取越界")
@@ -542,7 +541,6 @@ class _SceneStream:
         return (self.f32("x"), self.f32("y"), self.f32("z"))
 
     def string(self, max_len: int = 1024 * 1024) -> str:
-        start = self.pos
         text, pos = _read_7bit_string_unbounded(self.data, self.pos, max_len=max_len)
         self.pos = pos
         return text
@@ -1449,6 +1447,21 @@ def extract_scene_zipmod_requirements(scene_path: str | Path) -> List[ModRequire
             if guid and not _is_scene_plugin_guid(guid):
                 by_guid.setdefault(guid, ModRequirement(guid=guid, source="scene_embedded_kkex"))
     return [by_guid[g] for g in sorted(by_guid)]
+
+
+def parse_scene_zipmod_requirements_job(
+    payload: tuple[int, str],
+) -> tuple[int, str, list[ModRequirement], float, str]:
+    """Picklable scene dependency task for ProcessPoolExecutor callers."""
+    import time
+
+    index, path = payload
+    started = time.perf_counter()
+    try:
+        required = list(extract_scene_zipmod_requirements(path))
+        return int(index), str(path), required, time.perf_counter() - started, ""
+    except Exception as exc:
+        return int(index), str(path), [], time.perf_counter() - started, str(exc)
 
 
 def _scan_scene_index(root: str | Path | None, source_key: str | None):

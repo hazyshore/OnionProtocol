@@ -31,8 +31,13 @@ from ui.resource_browser_v2.dependency_report import dependency_report_to_text
 from ui.resource_browser_v2.file_ops import _copy_files_skip_existing, _path_match_key
 
 from ui.mod_repository.settings import (
+    SceneWorkerLimit,
+    calculate_scene_worker_runtime_limit,
+    detect_system_memory,
     mod_check_queue_parse_workers,
+    mod_check_queue_scene_parse_workers,
     normalize_mod_check_queue_parse_workers,
+    normalize_mod_check_queue_scene_parse_workers,
 )
 
 from core.koi_tools import (
@@ -46,7 +51,11 @@ from core.koi_loader.dependency_reader import (
     extract_requirements_from_card,
 )
 
-from core.koi_loader.scene_data import extract_scene_zipmod_requirements
+from core.koi_loader.scene_data import (
+    extract_scene_zipmod_requirements,
+    parse_scene_zipmod_requirements_job,
+)
+from core.koi_loader.png_reader import read_png_payload
 
 from core.koi_loader.material_shader_resolver import (
     MaterialShaderResolver,
@@ -104,7 +113,7 @@ from ui.mod_repository.state import (
 )
 
 
-MOD_CHECK_SCENE_PARSE_WORKERS_MAX = 4
+MOD_CHECK_SCENE_THREAD_FALLBACK_MAX = 4
 
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 
@@ -515,7 +524,9 @@ def check_mod_check_queue(self) -> None:
 
     thread = QThread(self)
     worker = _ZipmodModCheckQueueWorker(
-        jobs, parse_workers=mod_check_queue_parse_workers(self)
+        jobs,
+        parse_workers=mod_check_queue_parse_workers(self),
+        scene_parse_workers=mod_check_queue_scene_parse_workers(self),
     )
     worker.moveToThread(thread)
     bridge = _ZipmodModCheckQueueUiBridge(self, progress, thread)
@@ -999,7 +1010,12 @@ class _ZipmodModCheckQueueWorker(QObject):
     finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, jobs: list[dict[str, str]], parse_workers: int | None = None):
+    def __init__(
+        self,
+        jobs: list[dict[str, str]],
+        parse_workers: int | None = None,
+        scene_parse_workers: int | None = None,
+    ):
         super().__init__()
         self.jobs = list(jobs or [])
         self.cancelled = False
@@ -1009,6 +1025,9 @@ class _ZipmodModCheckQueueWorker(QObject):
         self.use_structured_fast_fallback = True
         self.use_process_parser = True
         self.parse_workers = normalize_mod_check_queue_parse_workers(parse_workers)
+        self.scene_parse_workers = normalize_mod_check_queue_scene_parse_workers(
+            scene_parse_workers
+        )
         self.progress_emit_interval = 0.35
 
     def cancel(self) -> None:
@@ -1199,6 +1218,31 @@ class _ZipmodModCheckQueueWorker(QObject):
         ]
         weighted.sort(key=lambda item: (item[0], item[1], item[2]))
         return [(index, job) for _missing, _size, index, job in weighted]
+
+    def _scene_extra_size(self, job: dict[str, str]) -> int:
+        path = str(job.get("path", "") or "")
+        if not path:
+            return 0
+        try:
+            payload = read_png_payload(
+                Path(path), keep_png_bytes=False, extra_read_limit=0
+            )
+            return max(0, int(getattr(payload, "extra_size", 0) or 0))
+        except Exception:
+            return 0
+
+    def _scene_worker_limit(
+        self, scene_jobs: list[tuple[int, dict[str, str]]]
+    ) -> SceneWorkerLimit | None:
+        if not scene_jobs:
+            return None
+        largest_extra = max(self._scene_extra_size(job) for _index, job in scene_jobs)
+        return calculate_scene_worker_runtime_limit(
+            self.scene_parse_workers,
+            memory_info=detect_system_memory(),
+            largest_scene_extra_bytes=largest_extra,
+            scene_count=len(scene_jobs),
+        )
 
     def _progress_emit_step(self, total: int) -> int:
         total = max(0, int(total or 0))
@@ -1444,22 +1488,54 @@ class _ZipmodModCheckQueueWorker(QObject):
             source_guids: dict[tuple[str, str], set[str]] = {}
             source_needs_full: set[tuple[str, str]] = set()
             parse_wall_started = time.perf_counter()
-            parse_workers = min(max(1, int(self.parse_workers or 1)), max(total, 1))
-            has_scene_jobs = any(
-                str(job.get("file_type", "") or "").strip().lower() == "scene"
-                for job in self.jobs
+            ordered_jobs = self._parse_job_order()
+            regular_jobs = [
+                (index, job)
+                for index, job in ordered_jobs
+                if str(job.get("file_type", "") or "").strip().lower() != "scene"
+            ]
+            scene_jobs = [
+                (index, job)
+                for index, job in ordered_jobs
+                if str(job.get("file_type", "") or "").strip().lower() == "scene"
+            ]
+            regular_workers = (
+                min(self.parse_workers, len(regular_jobs)) if regular_jobs else 0
             )
-            if has_scene_jobs:
-                parse_workers = min(parse_workers, MOD_CHECK_SCENE_PARSE_WORKERS_MAX)
+            scene_limit = self._scene_worker_limit(scene_jobs)
+            scene_workers = scene_limit.actual if scene_limit is not None else 0
             parsed_by_index: dict[int, dict[str, object]] = {}
             progress_state: dict[str, tuple[int, float]] = {}
             progress_step = self._progress_emit_step(total)
             use_process_parser = bool(
-                self.use_process_parser
-                and self.use_fast_requirements
-                and not self.collect_plugin_records
-                and not has_scene_jobs
+                total
+                and self.use_process_parser
+                and (
+                    not regular_jobs
+                    or (
+                        self.use_fast_requirements
+                        and not self.collect_plugin_records
+                    )
+                )
             )
+            parse_execution_mode = "进程" if use_process_parser else "线程"
+
+            def format_memory(value: int) -> str:
+                if int(value or 0) <= 0:
+                    return "未知"
+                return f"{int(value) / (1024**3):.1f} GiB"
+
+            scene_limit_text = ""
+            if scene_limit is not None:
+                reason = "、".join(scene_limit.reasons) or "未触发限流"
+                scene_limit_text = (
+                    f"场景进程请求 {scene_limit.requested} / 实际 {scene_limit.actual}；"
+                    f"总内存 {format_memory(scene_limit.memory_info.total_bytes)}，"
+                    f"可用 {format_memory(scene_limit.memory_info.available_bytes)}；"
+                    f"最大场景附加数据 {scene_limit.largest_scene_extra_bytes / (1024**2):.1f} MiB，"
+                    f"单进程估算 {scene_limit.estimated_per_worker_bytes / (1024**2):.1f} MiB；"
+                    f"{reason}"
+                )
 
             def emit_progress(
                 current: int,
@@ -1488,58 +1564,85 @@ class _ZipmodModCheckQueueWorker(QObject):
             if total > 0:
                 if use_process_parser:
                     parse_label = "正在进程解析卡片依赖"
-                    parse_worker_text = f"进程：{parse_workers}"
+                    worker_parts = []
+                    if regular_workers:
+                        worker_parts.append(f"普通卡 {regular_workers}")
+                    if scene_workers:
+                        worker_parts.append(f"场景卡 {scene_workers}")
+                    parse_worker_text = "进程：" + " / ".join(worker_parts)
                 else:
                     parse_label = (
                         "正在并行解析卡片依赖"
-                        if parse_workers > 1
+                        if max(regular_workers, min(scene_workers, 4)) > 1
                         else "正在解析卡片依赖"
                     )
-                    parse_worker_text = f"线程：{parse_workers}"
-                    if has_scene_jobs:
-                        parse_worker_text += "（场景卡限流）"
+                    worker_parts = []
+                    if regular_workers:
+                        worker_parts.append(f"普通卡 {regular_workers}")
+                    if scene_workers:
+                        worker_parts.append(
+                            f"场景卡 {min(scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX)}"
+                        )
+                    parse_worker_text = "线程：" + " / ".join(worker_parts)
                 emit_progress(
                     0,
                     total,
-                    f"{parse_label}：0/{total}\n{parse_worker_text}",
+                    f"{parse_label}：0/{total}\n{parse_worker_text}"
+                    + (f"\n{scene_limit_text}" if scene_limit_text else ""),
                     "parse",
                     force=True,
                 )
             if use_process_parser:
                 completed_parses = 0
-                ordered_jobs = self._parse_job_order()
                 jobs_by_index = {index: job for index, job in ordered_jobs}
                 batch_size = 16
                 try:
-                    batches = [
+                    regular_batches = [
                         [
                             (
                                 index,
                                 str(job.get("path", "") or ""),
                                 bool(self.use_structured_fast_fallback),
                             )
-                            for index, job in ordered_jobs[offset : offset + batch_size]
+                            for index, job in regular_jobs[offset : offset + batch_size]
                         ]
-                        for offset in range(0, len(ordered_jobs), batch_size)
+                        for offset in range(0, len(regular_jobs), batch_size)
                     ]
-                    batch_iter = iter(batches)
-                    futures = {}
-                    with ProcessPoolExecutor(max_workers=parse_workers) as executor:
+                    regular_iter = iter(regular_batches)
+                    scene_iter = iter(scene_jobs)
+                    futures: dict[object, str] = {}
+                    pool_workers = max(regular_workers, scene_workers, 1)
+                    with ProcessPoolExecutor(max_workers=pool_workers) as executor:
 
-                        def submit_next_batch() -> bool:
+                        def submit_next_regular() -> bool:
                             try:
-                                batch = next(batch_iter)
+                                batch = next(regular_iter)
                             except StopIteration:
                                 return False
                             futures[
                                 executor.submit(
                                     parse_card_mod_requirements_fast_batch, batch
                                 )
-                            ] = batch
+                            ] = "regular"
                             return True
 
-                        for _ in range(min(parse_workers, len(batches))):
-                            submit_next_batch()
+                        def submit_next_scene() -> bool:
+                            try:
+                                index, job = next(scene_iter)
+                            except StopIteration:
+                                return False
+                            path = str(job.get("path", "") or "")
+                            futures[
+                                executor.submit(
+                                    parse_scene_zipmod_requirements_job, (index, path)
+                                )
+                            ] = "scene"
+                            return True
+
+                        for _ in range(min(regular_workers, len(regular_batches))):
+                            submit_next_regular()
+                        for _ in range(min(scene_workers, len(scene_jobs))):
+                            submit_next_scene()
 
                         while futures:
                             if self.cancelled:
@@ -1554,14 +1657,19 @@ class _ZipmodModCheckQueueWorker(QObject):
                             if not done:
                                 continue
                             for future in done:
-                                futures.pop(future, None)
+                                kind = futures.pop(future)
+                                results = (
+                                    future.result()
+                                    if kind == "regular"
+                                    else [future.result()]
+                                )
                                 for (
                                     index,
                                     path,
                                     required,
                                     elapsed,
                                     error,
-                                ) in future.result():
+                                ) in results:
                                     job = jobs_by_index.get(int(index), {"path": path})
                                     if error:
                                         errors.append(f"{Path(path).name}: {error}")
@@ -1584,6 +1692,9 @@ class _ZipmodModCheckQueueWorker(QObject):
                                         list(required or []),
                                         [],
                                         float(elapsed or 0.0),
+                                        shader_requirements=(
+                                            [] if job_file_type == "scene" else None
+                                        ),
                                     )
                                     completed_parses += 1
                                     parsed_by_index[int(index)] = parsed
@@ -1595,54 +1706,48 @@ class _ZipmodModCheckQueueWorker(QObject):
                                         "parse",
                                         force=completed_parses >= total,
                                     )
-                                submit_next_batch()
+                                if kind == "regular":
+                                    submit_next_regular()
+                                else:
+                                    submit_next_scene()
                                 time.sleep(0.001)
                 except Exception as exc:
                     errors.append(f"进程解析不可用，已回退到后台线程解析：{exc}")
                     parsed_by_index.clear()
                     parse_seconds = 0.0
                     use_process_parser = False
-
-            if (not use_process_parser) and parse_workers <= 1:
-                completed_parses = 0
-                for index, job in self._parse_job_order():
-                    if self.cancelled:
-                        break
-                    path = str(job.get("path", "") or "")
-                    try:
-                        parsed = self._parse_card_job(index, total, job)
-                    except Exception as exc:
-                        errors.append(f"{Path(path).name}: {exc}")
-                        completed_parses += 1
-                        emit_progress(
-                            completed_parses,
-                            total,
-                            f"解析失败：{completed_parses}/{total}\n{Path(path).name}",
-                            "parse",
-                            force=True,
-                        )
-                        continue
-                    completed_parses += 1
-                    parsed_by_index[int(index)] = parsed
-                    parse_seconds += float(parsed.get("parse_seconds") or 0.0)
-                    emit_progress(
-                        completed_parses,
-                        total,
-                        f"正在解析卡片依赖：{completed_parses}/{total}\n{Path(path).name}",
-                        "parse",
-                        force=completed_parses >= total,
+                    parse_execution_mode = "线程回退"
+                    regular_thread_workers = regular_workers
+                    scene_thread_workers = min(
+                        scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX
                     )
-                    if completed_parses % progress_step == 0:
-                        time.sleep(0.001)
-            elif not use_process_parser:
+                    emit_progress(
+                        0,
+                        total,
+                        "进程解析不可用，正在回退后台线程\n"
+                        f"线程：普通卡 {regular_thread_workers} / 场景卡 {scene_thread_workers}",
+                        "parse",
+                        force=True,
+                    )
+
+            if not use_process_parser and total > 0 and not self.cancelled:
+                regular_thread_workers = regular_workers
+                scene_thread_workers = min(
+                    scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX
+                )
+                thread_pool_workers = max(
+                    regular_thread_workers, scene_thread_workers, 1
+                )
                 with ThreadPoolExecutor(
-                    max_workers=parse_workers, thread_name_prefix="mod-card-parse"
+                    max_workers=thread_pool_workers, thread_name_prefix="mod-card-parse"
                 ) as executor:
-                    job_iter = iter(self._parse_job_order())
-                    futures: dict[object, tuple[int, dict[str, str]]] = {}
+                    regular_iter = iter(regular_jobs)
+                    scene_iter = iter(scene_jobs)
+                    futures: dict[object, tuple[str, int, dict[str, str]]] = {}
                     completed_parses = 0
 
-                    def submit_next() -> bool:
+                    def submit_next_thread(kind: str) -> bool:
+                        job_iter = scene_iter if kind == "scene" else regular_iter
                         try:
                             next_index, next_job = next(job_iter)
                         except StopIteration:
@@ -1650,11 +1755,13 @@ class _ZipmodModCheckQueueWorker(QObject):
                         future = executor.submit(
                             self._parse_card_job, next_index, total, next_job
                         )
-                        futures[future] = (next_index, next_job)
+                        futures[future] = (kind, next_index, next_job)
                         return True
 
-                    for _ in range(min(max(parse_workers * 2, 1), total)):
-                        submit_next()
+                    for _ in range(regular_thread_workers):
+                        submit_next_thread("regular")
+                    for _ in range(scene_thread_workers):
+                        submit_next_thread("scene")
 
                     while futures:
                         if self.cancelled:
@@ -1669,7 +1776,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                         if not done:
                             continue
                         for future in done:
-                            index, job = futures.pop(future)
+                            kind, index, job = futures.pop(future)
                             path = str(job.get("path", "") or "")
                             try:
                                 parsed = future.result()
@@ -1683,7 +1790,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                                     "parse",
                                     force=True,
                                 )
-                                submit_next()
+                                submit_next_thread(kind)
                                 continue
                             completed_parses += 1
                             parsed_by_index[int(index)] = parsed
@@ -1695,7 +1802,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                                 "parse",
                                 force=completed_parses >= total,
                             )
-                            submit_next()
+                            submit_next_thread(kind)
                             if completed_parses % progress_step == 0:
                                 time.sleep(0.001)
 
@@ -1902,19 +2009,28 @@ class _ZipmodModCheckQueueWorker(QObject):
                     force=index >= len(prepared_jobs),
                 )
             elapsed_seconds = time.perf_counter() - started_at
+            executor_parts = []
+            if regular_workers:
+                executor_parts.append(f"普通卡 {regular_workers}")
+            if scene_workers:
+                effective_scene_workers = (
+                    scene_workers
+                    if use_process_parser
+                    else min(scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX)
+                )
+                executor_parts.append(f"场景卡 {effective_scene_workers}")
             parse_executor_text = (
-                f"进程 {parse_workers}"
-                if use_process_parser
-                else f"线程 {parse_workers}"
-            )
+                f"{parse_execution_mode} " + " / ".join(executor_parts)
+            ).rstrip()
             lines.extend(
                 [
                     "耗时统计：",
                     f"- 总耗时：{elapsed_seconds:.2f} 秒",
                     f"- 解析卡片依赖：墙钟 {parse_wall_seconds:.2f} 秒 / 累计 {parse_seconds:.2f} 秒 / {parse_executor_text}",
+                    *([f"- 场景并行：{scene_limit_text}"] if scene_limit_text else []),
                     f"- 查询索引缓存：{index_seconds:.2f} 秒",
                     f"- 生成检查结果：{report_seconds:.2f} 秒",
-                    "- 快速模式：小文件优先解析卡片以尽快反馈进度，普通卡默认使用独立进程纯字节 ModID 扫描；场景卡会自动降低并发，已跳过 PluginListTool/BepInEx 插件诊断，未命中全局索引时不做实时全目录扫描。",
+                    "- 快速模式：小文件优先解析卡片以尽快反馈进度；普通卡按批次、场景卡按单张共享进程池，场景并发会按内存、CPU 与卡片数量自动降低；场景卡继续跳过 PluginListTool/BepInEx 插件诊断，未命中全局索引时不做实时全目录扫描。",
                     "",
                 ]
             )

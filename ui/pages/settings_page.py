@@ -47,9 +47,15 @@ from ui.resource_browser_v2.settings import (
 )
 from ui.mod_repository.settings import (
     MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT,
+    MOD_CHECK_QUEUE_SCENE_PARSE_WORKERS_DEFAULT,
+    calculate_scene_worker_ui_limit,
+    detect_system_memory,
     mod_check_queue_parse_worker_options,
     mod_check_queue_parse_workers,
+    mod_check_queue_scene_parse_worker_options,
+    mod_check_queue_scene_parse_workers,
     set_mod_check_queue_parse_workers,
+    set_mod_check_queue_scene_parse_workers,
 )
 
 
@@ -380,6 +386,7 @@ def setup_settings_page(window):
     (
         self.resource_browser_scan_workers_combo,
         self.mod_check_queue_parse_workers_combo,
+        self.mod_check_queue_scene_parse_workers_combo,
     ) = _scan_worker_settings_row(
         self,
         resource_cache_layout,
@@ -543,14 +550,14 @@ def _scan_worker_settings_row(self, parent_layout):
     scan_combo.currentIndexChanged.connect(
         lambda _index: save_resource_browser_scan_worker_settings(self)
     )
-    mod_check_label = QLabel("Mod 缺失检查线程数")
+    mod_check_label = QLabel("普通卡检查并发数")
     mod_check_label.setObjectName("FormLabel")
     mod_check_label.setMinimumWidth(132)
     mod_check_combo = _NoClosedWheelComboBox()
     mod_check_combo.setObjectName("ValueComboBox")
     mod_check_combo.setEditable(False)
     mod_check_combo.setToolTip(
-        "限制为 1-8；线程数越高不一定越快，场景卡较多或机械硬盘建议保持 2-4。修改后下次检查生效。"
+        "角色卡和服装卡的快速解析进程数，范围 1-8，默认 3。修改后下次检查生效。"
     )
     for value in mod_check_queue_parse_worker_options():
         suffix = "（默认）" if value == MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT else ""
@@ -558,14 +565,45 @@ def _scan_worker_settings_row(self, parent_layout):
     mod_check_combo.currentIndexChanged.connect(
         lambda _index: save_mod_check_queue_parse_worker_settings(self)
     )
+    memory_info = detect_system_memory()
+    scene_ui_limit = calculate_scene_worker_ui_limit(memory_info)
+    scene_label = QLabel(f"场景卡进程上限（系统上限 {scene_ui_limit}）")
+    scene_label.setObjectName("FormLabel")
+    scene_label.setMinimumWidth(194)
+    scene_combo = _NoClosedWheelComboBox()
+    scene_combo.setObjectName("ValueComboBox")
+    scene_combo.setEditable(False)
+    if memory_info.detected:
+        memory_text = f"{memory_info.total_bytes / (1024**3):.1f} GiB"
+    else:
+        memory_text = "未能检测（按保守上限处理）"
+    scene_combo.setToolTip(
+        f"检测到物理内存：{memory_text}；当前系统可选上限：{scene_ui_limit}。"
+        "运行时还会按可用内存、最大场景大小、逻辑 CPU 数和场景数量自动降低，"
+        "临时降低不会改写保存值。修改后下次检查生效。"
+    )
+    scene_combo.setProperty("sceneWorkerUiLimit", scene_ui_limit)
+    for value in mod_check_queue_scene_parse_worker_options(memory_info):
+        suffix = (
+            "（默认）"
+            if value == MOD_CHECK_QUEUE_SCENE_PARSE_WORKERS_DEFAULT
+            else ""
+        )
+        scene_combo.addItem(f"{value}{suffix}", value)
+    scene_combo.currentIndexChanged.connect(
+        lambda _index: save_mod_check_queue_scene_parse_worker_settings(self)
+    )
     row.addWidget(scan_label)
     row.addWidget(scan_combo, 0)
     row.addSpacing(14)
     row.addWidget(mod_check_label)
     row.addWidget(mod_check_combo, 0)
+    row.addSpacing(14)
+    row.addWidget(scene_label)
+    row.addWidget(scene_combo, 0)
     row.addStretch(1)
     parent_layout.addLayout(row)
-    return scan_combo, mod_check_combo
+    return scan_combo, mod_check_combo, scene_combo
 
 
 def _format_cloud_bytes(value: object) -> str:
@@ -1100,7 +1138,38 @@ def save_mod_check_queue_parse_worker_settings(self):
         self.save_config()
     refresh_koi_path_settings(self)
     if hasattr(self, "log"):
-        self.log(f"[Mod 仓库] Mod 缺失检查线程数已设置为 {workers}，下次检查生效。")
+        self.log(f"[Mod 仓库] 普通卡检查并发数已设置为 {workers}，下次检查生效。")
+
+
+def refresh_mod_check_queue_scene_parse_worker_settings(self):
+    combo = getattr(self, "mod_check_queue_scene_parse_workers_combo", None)
+    if combo is None:
+        return
+    saved_value = mod_check_queue_scene_parse_workers(self)
+    combo.blockSignals(True)
+    try:
+        index = combo.findData(saved_value)
+        if index < 0:
+            index = max(0, combo.count() - 1)
+        combo.setCurrentIndex(index)
+    finally:
+        combo.blockSignals(False)
+
+
+def save_mod_check_queue_scene_parse_worker_settings(self):
+    combo = getattr(self, "mod_check_queue_scene_parse_workers_combo", None)
+    if combo is None:
+        return
+    value = combo.currentData()
+    workers = set_mod_check_queue_scene_parse_workers(self, value)
+    if hasattr(self, "save_config"):
+        self.save_config()
+    refresh_koi_path_settings(self)
+    if hasattr(self, "log"):
+        self.log(
+            f"[Mod 仓库] 场景卡进程上限已设置为 {workers}，"
+            "运行时仍会按内存与场景大小自动调整。"
+        )
 
 
 def _tool_path_config(self) -> dict:
@@ -1353,6 +1422,7 @@ def refresh_koi_path_settings(self):
         )
     refresh_resource_browser_scan_worker_settings(self)
     refresh_mod_check_queue_parse_worker_settings(self)
+    refresh_mod_check_queue_scene_parse_worker_settings(self)
 
     lines = []
     for game_key, game_label in (("kk", "KK"), ("kks", "KKS")):
@@ -1398,7 +1468,12 @@ def refresh_koi_path_settings(self):
         f"资源浏览器扫描线程数：{resource_browser_scan_workers(self)} | 下次扫描生效"
     )
     lines.append(
-        f"Mod 缺失检查线程数：{mod_check_queue_parse_workers(self)} | 下次检查生效"
+        f"普通卡检查并发数：{mod_check_queue_parse_workers(self)} | 下次检查生效"
+    )
+    scene_ui_limit = calculate_scene_worker_ui_limit(detect_system_memory())
+    lines.append(
+        f"场景卡进程上限：{mod_check_queue_scene_parse_workers(self)} | "
+        f"本机系统上限 {scene_ui_limit}，运行时按可用内存复核"
     )
     scene_extract_dir = str(cfg.get("koi_scene_extract_dir", "") or "").strip()
     lines.append(
