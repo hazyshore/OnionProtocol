@@ -307,11 +307,11 @@ class PackWorker(QThread):
         fatal_error = None
         output_delta = {"file_count": 0, "dir_count": 0, "total_size": 0, "has_output": False}
         temp_pack_dir = None
+        final_out_dir = Path(self.output_dir)
 
         try:
             self.report_progress(0, "正在准备伪装任务")
-            temp_pack_dir = create_task_temp_dir("pack")
-            final_out_dir = Path(self.output_dir)
+            temp_pack_dir = create_task_temp_dir("pack", final_out_dir)
             media_dir = Path(self.media_pool_dir)
             if paths_overlap(temp_pack_dir, final_out_dir):
                 raise RuntimeError("输出目录不能与临时目录重叠，请选择普通输出目录。")
@@ -624,7 +624,7 @@ class PackWorker(QThread):
 
             self.log("[清理] 正在清理伪装临时目录。")
             self.report_progress(94, "正在清理伪装临时目录")
-            cleanup_task_temp_dir(temp_pack_dir)
+            cleanup_task_temp_dir(temp_pack_dir, final_out_dir)
             temp_pack_dir = None
             self.log("[清理] 伪装临时目录已清理。")
             self.report_progress(98, "正在验证伪装输出")
@@ -635,7 +635,7 @@ class PackWorker(QThread):
         finally:
             if temp_pack_dir is not None:
                 try:
-                    cleanup_task_temp_dir(temp_pack_dir)
+                    cleanup_task_temp_dir(temp_pack_dir, final_out_dir)
                 except Exception as e:
                     self.log(f"[警告] 兜底清理伪装临时目录失败：{e}")
             self.log("\n========== 伪装任务汇总 ==========")

@@ -88,24 +88,31 @@ def paths_overlap(path_a, path_b) -> bool:
         return False
     return a == b or path_is_relative_to(a, b) or path_is_relative_to(b, a)
 
-def get_onion_temp_root() -> Path:
-    """返回 OnionProtocol 专用临时目录根，避免任务目录落在当前工作目录。"""
+def get_onion_temp_root(output_dir=None) -> Path:
+    """返回 OnionProtocol 专用临时目录根。
+
+    任务提供输出目录时，临时根放在输出目录同级，使大型中间产物跟随
+    输出磁盘；未提供时保留 LOCALAPPDATA 作为兼容回退。
+    """
+    if output_dir is not None and str(output_dir).strip():
+        output = Path(output_dir).expanduser().resolve(strict=False)
+        return output.parent / ".OnionProtocol_Temp"
     base = os.environ.get("LOCALAPPDATA")
     if base:
         return Path(base).expanduser() / "OnionProtocol" / "tmp"
     return Path(tempfile.gettempdir()).expanduser() / "OnionProtocol" / "tmp"
 
-def create_task_temp_dir(prefix: str) -> Path:
+def create_task_temp_dir(prefix: str, output_dir=None) -> Path:
     """创建单次任务专用临时目录。"""
-    root = get_onion_temp_root()
+    root = get_onion_temp_root(output_dir)
     root.mkdir(parents=True, exist_ok=True)
     safe_prefix = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(prefix or "task")).strip("._-") or "task"
     return Path(tempfile.mkdtemp(prefix=f"{safe_prefix}_", dir=root))
 
-def cleanup_task_temp_dir(path: Path) -> None:
+def cleanup_task_temp_dir(path: Path, output_dir=None) -> None:
     """只允许删除 OnionProtocol 专用临时根目录下的任务目录。"""
     target = Path(path).expanduser().resolve(strict=False)
-    root = get_onion_temp_root().expanduser().resolve(strict=False)
+    root = get_onion_temp_root(output_dir).expanduser().resolve(strict=False)
     if target == root or not path_is_relative_to(target, root):
         raise RuntimeError(f"拒绝清理非 OnionProtocol 临时目录：{path}")
     shutil.rmtree(target, ignore_errors=True)

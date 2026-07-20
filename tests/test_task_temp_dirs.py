@@ -45,6 +45,41 @@ class TaskTempDirTests(unittest.TestCase):
 
             self.assertTrue(marker.exists())
 
+    def test_task_temp_dir_follows_output_drive_and_uses_sibling_root(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            base = Path(raw_tmp)
+            output_dir = base / "OnionProtocol" / "Unpacked_Output"
+            expected_root = output_dir.parent / ".OnionProtocol_Temp"
+
+            root = get_onion_temp_root(output_dir)
+            task_dir = create_task_temp_dir("unpack", output_dir)
+            marker = task_dir / "large-intermediate.bin"
+            marker.write_bytes(b"test")
+
+            self.assertEqual(root, expected_root.resolve(strict=False))
+            self.assertTrue(path_is_relative_to(task_dir, expected_root))
+            self.assertTrue(marker.exists())
+
+            cleanup_task_temp_dir(task_dir, output_dir)
+
+            self.assertFalse(task_dir.exists())
+
+    def test_output_scoped_cleanup_refuses_a_different_output_root(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            base = Path(raw_tmp)
+            output_a = base / "disk-a" / "Unpacked_Output"
+            output_b = base / "disk-b" / "Unpacked_Output"
+            task_dir = create_task_temp_dir("unpack", output_a)
+            marker = task_dir / "keep.txt"
+            marker.write_text("keep", encoding="utf-8")
+
+            with self.assertRaises(RuntimeError):
+                cleanup_task_temp_dir(task_dir, output_b)
+
+            self.assertTrue(marker.exists())
+            cleanup_task_temp_dir(task_dir, output_a)
+            self.assertFalse(task_dir.exists())
+
     def test_paths_overlap_detects_parent_child_relationships(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)

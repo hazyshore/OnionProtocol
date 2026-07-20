@@ -1418,13 +1418,13 @@ class UnpackWorker(QThread):
         fatal_error = None
         output_delta = {"file_count": 0, "dir_count": 0, "total_size": 0, "has_output": False}
         temp_task_dir = None
+        final_dir = Path(self.output_dir)
 
         try:
             self.report_progress(0, "正在准备解包任务")
-            temp_task_dir = create_task_temp_dir("unpack")
+            temp_task_dir = create_task_temp_dir("unpack", final_dir)
             temp_dir = temp_task_dir / "temp_extract"
             temp_repair_dir = temp_task_dir / "repaired_temp"
-            final_dir = Path(self.output_dir)
             if paths_overlap(temp_task_dir, final_dir):
                 raise RuntimeError("输出目录不能与临时目录重叠，请选择普通输出目录。")
             raw_total_files = len(self.file_queue)
@@ -1661,7 +1661,7 @@ class UnpackWorker(QThread):
             if not self.keep_temp:
                 self.log("[清理] 正在清理临时目录。")
                 self.report_progress(96, "正在清理解包临时目录")
-                cleanup_task_temp_dir(temp_task_dir)
+                cleanup_task_temp_dir(temp_task_dir, final_dir)
                 temp_task_dir = None
                 self.log("[清理] 临时目录已清理。")
             else:
@@ -1676,7 +1676,7 @@ class UnpackWorker(QThread):
         finally:
             if temp_task_dir is not None and not self.keep_temp:
                 try:
-                    cleanup_task_temp_dir(temp_task_dir)
+                    cleanup_task_temp_dir(temp_task_dir, final_dir)
                 except Exception as e:
                     self.log(f"[警告] 兜底清理解包临时目录失败：{e}")
             self.log("\n========== 解包任务汇总 ==========")
