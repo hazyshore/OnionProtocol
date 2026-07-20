@@ -1093,6 +1093,60 @@ class UnpackWorker(QThread):
                     self.log(f"  [分卷] 归拢附属分卷失败：{path.name} | {e}")
         return moved_count
 
+    def promote_embedded_split_group_outputs(self, root_dir):
+        """Remove internal split-isolation prefixes before final output.
+
+        Embedded split volumes are carved into
+        ``__embedded_split_groups/<source>_<digest>`` to keep same-named
+        batches isolated. Archives extracted inside those folders must retain
+        their own relative layout, but the two technical prefix levels must
+        never become part of the user-visible result.
+        """
+        root_dir = Path(root_dir)
+        isolation_root = root_dir / "__embedded_split_groups"
+        stats = {"groups": 0, "items": 0, "failures": 0}
+        if not isolation_root.is_dir():
+            return stats
+
+        for group_dir in sorted(isolation_root.iterdir(), key=lambda path: path.name.lower()):
+            if not group_dir.is_dir():
+                target = unique_path(root_dir / group_dir.name)
+                try:
+                    shutil.move(str(group_dir), str(target))
+                    stats["items"] += 1
+                    self.log(f"  [分卷整理] 内部散落文件已移出：{target.name}")
+                except Exception as e:
+                    stats["failures"] += 1
+                    self.log(f"  [警告] 内部散落文件整理失败：{group_dir.name} | {e}")
+                    self.mark_failure_reason(f"内嵌分卷内部文件整理失败：{group_dir.name} | {e}")
+                continue
+
+            stats["groups"] += 1
+            for item in sorted(group_dir.iterdir(), key=lambda path: path.name.lower()):
+                target = unique_path(root_dir / item.name)
+                try:
+                    shutil.move(str(item), str(target))
+                    stats["items"] += 1
+                    self.log(f"  [分卷整理] {group_dir.name} -> {target.name}")
+                except Exception as e:
+                    stats["failures"] += 1
+                    self.log(f"  [警告] 内嵌分卷结果整理失败：{item.name} | {e}")
+                    self.mark_failure_reason(f"内嵌分卷结果整理失败：{item.name} | {e}")
+            try:
+                if not any(group_dir.iterdir()):
+                    group_dir.rmdir()
+            except Exception as e:
+                stats["failures"] += 1
+                self.log(f"  [警告] 清理内嵌分卷分组目录失败：{group_dir.name} | {e}")
+
+        try:
+            if not any(isolation_root.iterdir()):
+                isolation_root.rmdir()
+        except Exception as e:
+            stats["failures"] += 1
+            self.log(f"  [警告] 清理内嵌分卷内部目录失败：{e}")
+        return stats
+
     def is_koi_zipmod_archive(self, file_path):
         if read_zipmod_manifest is None:
             return False
@@ -1320,6 +1374,13 @@ class UnpackWorker(QThread):
                 index_file.unlink(missing_ok=True)
             except Exception:
                 pass
+
+        promoted_split_outputs = self.promote_embedded_split_group_outputs(temp_dir)
+        if promoted_split_outputs["items"]:
+            self.log(
+                f"  [分卷整理] 已移除内部隔离路径：分组 {promoted_split_outputs['groups']} 个，"
+                f"提升顶层项目 {promoted_split_outputs['items']} 个。"
+            )
 
         for dir_path in sorted((p for p in temp_dir.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
             try:

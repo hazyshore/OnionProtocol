@@ -500,6 +500,70 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertTrue(nested_first.exists())
             self.assertTrue(nested_second.exists())
 
+    def test_embedded_split_group_outputs_drop_internal_prefix(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            root = tmp_path / "temp"
+            group = root / "__embedded_split_groups" / "man_9cd7abfa0e"
+            package = group / "5-6" / "UserData" / "coordinate"
+            package.mkdir(parents=True)
+            (package / "card.png").write_bytes(b"card")
+            worker = UnpackWorker("WinRAR.exe", [], str(tmp_path / "out"), ["pw"], False, False, "7z.exe")
+
+            stats = worker.promote_embedded_split_group_outputs(root)
+
+            self.assertEqual(stats, {"groups": 1, "items": 1, "failures": 0})
+            self.assertTrue((root / "5-6" / "UserData" / "coordinate" / "card.png").exists())
+            self.assertFalse((root / "__embedded_split_groups").exists())
+
+    def test_embedded_split_group_output_collision_is_renamed_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            root = tmp_path / "temp"
+            existing = root / "5-6"
+            incoming = root / "__embedded_split_groups" / "man_9cd7abfa0e" / "5-6"
+            existing.mkdir(parents=True)
+            incoming.mkdir(parents=True)
+            (existing / "existing.txt").write_text("existing", encoding="utf-8")
+            (incoming / "incoming.txt").write_text("incoming", encoding="utf-8")
+            worker = UnpackWorker("WinRAR.exe", [], str(tmp_path / "out"), ["pw"], False, False, "7z.exe")
+
+            stats = worker.promote_embedded_split_group_outputs(root)
+
+            self.assertEqual(stats["failures"], 0)
+            self.assertEqual((root / "5-6" / "existing.txt").read_text(encoding="utf-8"), "existing")
+            renamed = root / "5-6_提取保留_1" / "incoming.txt"
+            self.assertEqual(renamed.read_text(encoding="utf-8"), "incoming")
+            self.assertFalse((root / "__embedded_split_groups").exists())
+
+    def test_empty_embedded_split_group_directories_are_removed(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            root = tmp_path / "temp"
+            (root / "__embedded_split_groups" / "empty_123").mkdir(parents=True)
+            worker = UnpackWorker("WinRAR.exe", [], str(tmp_path / "out"), ["pw"], False, False, "7z.exe")
+
+            stats = worker.promote_embedded_split_group_outputs(root)
+
+            self.assertEqual(stats, {"groups": 1, "items": 0, "failures": 0})
+            self.assertFalse((root / "__embedded_split_groups").exists())
+
+    def test_process_inner_layer_never_exports_embedded_split_internal_directories(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            result_dir = temp_dir / "__embedded_split_groups" / "source_123" / "result"
+            result_dir.mkdir(parents=True)
+            final_dir.mkdir()
+            (result_dir / "payload.txt").write_text("ok", encoding="utf-8")
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertTrue((final_dir / "result" / "payload.txt").exists())
+            self.assertFalse((final_dir / "__embedded_split_groups").exists())
+
     def test_split_consolidation_keeps_case_distinct_archive_names_separate(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_path = Path(raw_tmp)
