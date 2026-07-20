@@ -39,7 +39,9 @@ SPECIAL_THANKS = [
     },
 ]
 
-SPONSOR_URL = "https://www.ifdian.net/a/hazyshore"
+AFDIAN_SPONSOR_URL = "https://www.ifdian.net/a/hazyshore"
+KOFI_SPONSOR_URL = "https://ko-fi.com/hazyshore"
+CLOUD_CLAIM_URL = "https://mod.hazyshore.com/claim"
 QQ_GROUP_URL = (
     "https://qm.qq.com/cgi-bin/qm/qr?"
     "k=KPzBbAVoMOy1HMuLOANEadpnD1evW9J5"
@@ -123,7 +125,7 @@ def refresh_about_theme_local_styles(window) -> None:
         if icon_exists(logo_path):
             pixmap = QPixmap(logo_path).scaled(
                 330,
-                88,
+                60,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
@@ -201,8 +203,8 @@ def _add_credit_section(layout, title: str, items: list[dict[str, str]]):
         layout.addWidget(row)
 
 
-def _open_sponsor_page() -> None:
-    QDesktopServices.openUrl(QUrl(SPONSOR_URL))
+def _open_external_page(url: str) -> None:
+    QDesktopServices.openUrl(QUrl(url))
 
 
 def refresh_about_update_status(window, *, checking: bool = False) -> None:
@@ -456,12 +458,26 @@ def setup_about_page(window):
     sponsor_body_layout.setContentsMargins(0, 0, 0, 0)
     sponsor_body_layout.setSpacing(16)
 
+    sponsor_channels_panel = QFrame()
+    sponsor_channels_panel.setObjectName("ToolStatusRow")
+    sponsor_channels_layout = QVBoxLayout(sponsor_channels_panel)
+    sponsor_channels_layout.setContentsMargins(0, 0, 0, 0)
+    sponsor_channels_layout.setSpacing(0)
+
     sponsor_logo = QLabel("爱发电")
     sponsor_logo.setObjectName("AboutSponsorLogo")
     sponsor_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
     sponsor_logo.setMinimumWidth(380)
-    sponsor_logo.setFixedHeight(94)
+    sponsor_logo.setFixedHeight(68)
     self.about_sponsor_logo_label = sponsor_logo
+
+    kofi_label = QLabel("Ko-fi（海外）")
+    kofi_label.setObjectName("SettingsTitle")
+    kofi_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    kofi_label.setFixedHeight(26)
+
+    sponsor_channels_layout.addWidget(sponsor_logo)
+    sponsor_channels_layout.addWidget(kofi_label)
 
     sponsor_text_panel = QFrame()
     sponsor_text_panel.setObjectName("ToolStatusRow")
@@ -469,34 +485,47 @@ def setup_about_page(window):
     sponsor_text_layout.setContentsMargins(0, 0, 0, 0)
     sponsor_text_layout.setSpacing(4)
 
-    sponsor_title = QLabel("在爱发电支持 OnionProtocol")
+    sponsor_title = QLabel("支持 OnionProtocol 云端 Mod 补全服务")
     sponsor_title.setObjectName("SettingsTitle")
     sponsor_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
     sponsor_desc = QLabel(
-        "你的赞助会用于云端 Mod 补全服务器、下载流量、索引维护与后续会员功能开发。"
-        "订阅后可在领取页获取会员 Key，用于解锁更高下载额度和未来会员功能。"
+        "用于补全 KK/KKS 角色卡缺失的 Mod。订阅费用将用于云端存储、下载流量、"
+        "索引维护和后续功能开发。会员可获得更高下载额度；云端资源库不保证包含所有缺失 Mod。"
     )
     sponsor_desc.setObjectName("ToolDetailLabel")
     sponsor_desc.setProperty("aboutToolDetail", True)
     _disable_theme_text_glow(sponsor_desc)
     sponsor_desc.setWordWrap(True)
 
-    sponsor_button = QPushButton("前往赞助主页")
-    sponsor_button.setObjectName("PrimaryActionButton")
-    sponsor_button.setFixedHeight(30)
-    sponsor_button.clicked.connect(_open_sponsor_page)
+    sponsor_buttons = QHBoxLayout()
+    sponsor_buttons.setContentsMargins(0, 0, 0, 0)
+    sponsor_buttons.setSpacing(8)
+    sponsor_buttons.addStretch(1)
 
-    sponsor_detail_row = QHBoxLayout()
-    sponsor_detail_row.setContentsMargins(0, 0, 0, 0)
-    sponsor_detail_row.setSpacing(12)
-    sponsor_detail_row.addWidget(sponsor_desc, 1)
-    sponsor_detail_row.addWidget(sponsor_button)
+    afdian_button = QPushButton("爱发电（国内）")
+    afdian_button.setObjectName("PrimaryActionButton")
+    afdian_button.clicked.connect(
+        lambda: _open_external_page(AFDIAN_SPONSOR_URL)
+    )
+
+    kofi_button = QPushButton("Ko-fi（海外）")
+    kofi_button.setObjectName("PrimaryActionButton")
+    kofi_button.clicked.connect(lambda: _open_external_page(KOFI_SPONSOR_URL))
+
+    claim_button = QPushButton("领取会员 Key")
+    claim_button.setObjectName("SettingsPathButton")
+    claim_button.clicked.connect(lambda: _open_external_page(CLOUD_CLAIM_URL))
+
+    for button in (afdian_button, kofi_button, claim_button):
+        button.setFixedHeight(30)
+        sponsor_buttons.addWidget(button)
 
     sponsor_text_layout.addWidget(sponsor_title)
-    sponsor_text_layout.addLayout(sponsor_detail_row)
+    sponsor_text_layout.addWidget(sponsor_desc)
+    sponsor_text_layout.addLayout(sponsor_buttons)
 
-    sponsor_body_layout.addWidget(sponsor_logo)
+    sponsor_body_layout.addWidget(sponsor_channels_panel)
     sponsor_body_layout.addWidget(sponsor_text_panel, 1)
     sponsor_layout.addWidget(sponsor_body)
     layout.addWidget(group_sponsor)

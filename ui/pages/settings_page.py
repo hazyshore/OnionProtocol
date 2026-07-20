@@ -60,7 +60,7 @@ from ui.mod_repository.settings import (
 
 
 DEFAULT_CLOUD_ENDPOINT = "https://mod.hazyshore.com/"
-CLOUD_CLAIM_URL = "https://mod.hazyshore.com/afdian/claim"
+CLOUD_CLAIM_URL = "https://mod.hazyshore.com/claim"
 
 
 class _CloudMemberStatusWorker(QObject):
@@ -288,7 +288,8 @@ def setup_settings_page(window):
     group_cloud, cloud_layout = self.create_card("云端补全服务", "KoiSharePanel")
     _apply_settings_card_layout(cloud_layout)
     cloud_hint = QLabel(
-        "用于补全角色卡缺失的 Mod。填写会员 Key 后，可按当前额度从云端下载可补资源。"
+        "用于补全 KK/KKS 角色卡缺失的 Mod。通过爱发电（国内）或 Ko-fi（海外）订阅后，"
+        "可在统一领取页获取会员 Key。填写并启用后，即可按会员额度下载可补资源。"
     )
     cloud_hint.setObjectName("ToolHintLabel")
     cloud_hint.setWordWrap(True)
@@ -312,33 +313,33 @@ def setup_settings_page(window):
         lambda: save_cloud_mirror_settings(self)
     )
     self.cloud_mirror_token_line.setEchoMode(QLineEdit.EchoMode.Password)
-    self.btn_cloud_claim_page = QPushButton("打开领取页")
-    self.btn_cloud_claim_page.setObjectName("SettingsPathButton")
-    self.btn_cloud_claim_page.clicked.connect(lambda: open_cloud_claim_page(self))
     self.btn_cloud_key_paste = QPushButton("粘贴")
     self.btn_cloud_key_paste.setObjectName("SettingsPathButton")
     self.btn_cloud_key_paste.clicked.connect(lambda: paste_cloud_mirror_key(self))
-    self.btn_cloud_member_status = QPushButton("检查状态")
+    self.btn_cloud_key_clear = QPushButton("清除")
+    self.btn_cloud_key_clear.setObjectName("SettingsPathButton")
+    self.btn_cloud_key_clear.clicked.connect(lambda: clear_cloud_mirror_key(self))
+    self.btn_cloud_claim_page = QPushButton("领取会员 Key")
+    self.btn_cloud_claim_page.setObjectName("SettingsPathButton")
+    self.btn_cloud_claim_page.clicked.connect(lambda: open_cloud_claim_page(self))
+    self.btn_cloud_member_status = QPushButton("检查会员状态")
     self.btn_cloud_member_status.setObjectName("PrimaryActionButton")
     self.btn_cloud_member_status.clicked.connect(
         lambda: check_cloud_member_status(self)
     )
-    self.btn_cloud_key_clear = QPushButton("清除")
-    self.btn_cloud_key_clear.setObjectName("SettingsPathButton")
-    self.btn_cloud_key_clear.clicked.connect(lambda: clear_cloud_mirror_key(self))
     for button in (
-        self.btn_cloud_claim_page,
         self.btn_cloud_key_paste,
-        self.btn_cloud_member_status,
         self.btn_cloud_key_clear,
+        self.btn_cloud_claim_page,
+        self.btn_cloud_member_status,
     ):
         button.setFixedHeight(30)
     key_row.addWidget(key_label)
     key_row.addWidget(self.cloud_mirror_token_line, 1)
-    key_row.addWidget(self.btn_cloud_claim_page)
     key_row.addWidget(self.btn_cloud_key_paste)
-    key_row.addWidget(self.btn_cloud_member_status)
     key_row.addWidget(self.btn_cloud_key_clear)
+    key_row.addWidget(self.btn_cloud_claim_page)
+    key_row.addWidget(self.btn_cloud_member_status)
     cloud_layout.addLayout(key_row)
 
     self.cloud_member_status_label = QLabel("会员状态：未检查")
@@ -737,7 +738,7 @@ def check_cloud_member_status(self):
                 label.setText(f"会员状态：检查失败\n{payload}")
         if button is not None:
             button.setEnabled(True)
-            button.setText("检查状态")
+            button.setText("检查会员状态")
         thread.quit()
 
     worker.finished.connect(finish)
