@@ -266,20 +266,40 @@ def _game_import_mod_check_jobs(self, plan: list[tuple[Path, Path, str, str]]) -
     fallback_game = str(getattr(self, "koi_manage_current_game", "") or "kk").strip().lower() or "kk"
     if fallback_game not in {"kk", "kks"}:
         fallback_game = "kk"
-    repo = str(cfg.get("mod_repository", "") or "")
+    repo_sources: list[dict[str, str]] = []
+    for source_key, source_label in (
+        ("mod_repository", "Mod 仓库"),
+        ("mod_repository_2", "Mod 仓库 2"),
+    ):
+        root = str(cfg.get(source_key, "") or "").strip()
+        if root:
+            repo_sources.append(
+                {
+                    "source_key": source_key,
+                    "source_label": source_label,
+                    "root": root,
+                    "game": "repository",
+                }
+            )
+    repo = str(repo_sources[0].get("root", "") or "") if repo_sources else ""
     kk_mods = str(cfg.get("kk_mods", "") or "")
     kks_mods = str(cfg.get("kks_mods", "") or "")
     jobs: list[dict[str, str]] = []
-    for path, _target_dir, _file_type, game in plan:
+    for path, _target_dir, file_type, game in plan:
         game = str(game or "").strip().lower()
+        file_type = str(file_type or "").strip().lower()
+        if file_type not in {"character", "coordinate", "scene"}:
+            file_type = ""
         jobs.append({
             "path": str(path),
             "game": game if game in {"kk", "kks"} else "",
+            "file_type": file_type,
             "fallback_game": fallback_game,
             "kk_mods": kk_mods,
             "kks_mods": kks_mods,
             "mods": kk_mods if (game or fallback_game) == "kk" else kks_mods,
             "repo": repo,
+            "repo_sources": list(repo_sources),
         })
     return jobs
 
@@ -409,7 +429,11 @@ def _start_game_import_mod_check(
     skipped_error: list[str],
 ) -> None:
     try:
-        from ui.mod_repository import ModCheckQueueWorker, global_zipmod_index_available, zipmod_repository_busy
+        from ui.mod_repository import (
+            create_mod_check_queue_worker,
+            global_zipmod_index_available,
+            zipmod_repository_busy,
+        )
     except Exception as exc:
         QMessageBox.warning(self, "\u68c0\u67e5\u5931\u8d25", f"Mod \u68c0\u67e5\u961f\u5217\u4e0d\u53ef\u7528\uff1a{exc}")
         return
@@ -435,7 +459,7 @@ def _start_game_import_mod_check(
     progress.show()
 
     thread = QThread(self)
-    worker = ModCheckQueueWorker(jobs)
+    worker = create_mod_check_queue_worker(self, jobs)
     worker.moveToThread(thread)
     bridge = _GameImportModCheckBridge(self, progress, thread, plan, skipped_target, skipped_unsupported, skipped_error)
     progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)

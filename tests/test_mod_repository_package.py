@@ -9,6 +9,7 @@ class ModRepositoryPackageTests(unittest.TestCase):
             "ModCheckQueueWorker",
             "add_cards_to_mod_check_queue",
             "auto_load_zipmod_index_on_startup",
+            "create_mod_check_queue_worker",
             "global_zipmod_index_available",
             "setup_koi_zipmod_page",
             "zipmod_repository_busy",

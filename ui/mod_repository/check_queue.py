@@ -526,11 +526,7 @@ def check_mod_check_queue(self) -> None:
     progress.show()
 
     thread = QThread(self)
-    worker = _ZipmodModCheckQueueWorker(
-        jobs,
-        parse_workers=mod_check_queue_parse_workers(self),
-        scene_parse_workers=mod_check_queue_scene_parse_workers(self),
-    )
+    worker = create_mod_check_queue_worker(self, jobs)
     worker.moveToThread(thread)
     bridge = _ZipmodModCheckQueueUiBridge(self, progress, thread)
     progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
@@ -2161,6 +2157,15 @@ class _ZipmodModCheckQueueUiBridge(QObject):
                 ),
             )
         self.deleteLater()
+
+
+def create_mod_check_queue_worker(source, jobs: list[dict[str, str]]):
+    """Create a queue worker with the concurrency settings owned by ``source``."""
+    return _ZipmodModCheckQueueWorker(
+        jobs,
+        parse_workers=mod_check_queue_parse_workers(source),
+        scene_parse_workers=mod_check_queue_scene_parse_workers(source),
+    )
 
 
 ModCheckQueueWorker = _ZipmodModCheckQueueWorker
