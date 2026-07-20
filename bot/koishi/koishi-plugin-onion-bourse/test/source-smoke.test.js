@@ -36,7 +36,7 @@ test('templates and bundled assets are present', () => {
 
 test('core config keys are retained', () => {
   const text = fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8')
-  for (const key of ['currency', 'stockName', 'initialPrice', 'stocks', 'stockNewsProfiles', 'precisionInteger', 'sellFeeTiers', 'tradingDayMode', 'manualControlMaxMovePercent', 'manualControlSettleToTarget', 'dealerEnabled', 'dealerIntervalHours', 'enableProfitTracking', 'profitRankLimit', 'baseVolume', 'enableTradeImpact', 'tradeImpactStrength']) {
+  for (const key of ['currency', 'stockName', 'initialPrice', 'stocks', 'stockNewsProfiles', 'precisionInteger', 'sellFeeTiers', 'tradingDayMode', 'freezeCostPerMinute', 'minFreezeTime', 'maxFreezeTime', 'maxPendingQueueMinutes', 'manualControlMaxMovePercent', 'manualControlSettleToTarget', 'priceStabilizerEnabled', 'priceAnchorPullStrength', 'maxPriceStabilizerReturn', 'maxAutoTickMovePercent', 'lowPriceProtectionRatio', 'dealerEnabled', 'dealerIntervalHours', 'enableProfitTracking', 'profitRankLimit', 'baseVolume', 'enableTradeImpact', 'tradeImpactStrength']) {
     assert.match(text, new RegExp(`${key}:`))
   }
 })
@@ -86,6 +86,13 @@ test('multi-stock runtime and system dealer are integrated', () => {
   assert.match(text, /getStockNewsProfile/)
   assert.match(text, /resolveStockNewsPool/)
   assert.match(text, /resolveDealerNewsText/)
+  assert.match(text, /getAnchorDeviation/)
+  assert.match(text, /shouldProtectLowPrice/)
+  assert.match(text, /selectDealerEvent/)
+  assert.match(text, /maxAutoTickMovePercent/)
+  assert.match(text, /resolveFreezeMinutes/)
+  assert.match(text, /resolveMaxPendingQueueMs/)
+  assert.match(text, /capLongPendingOrders/)
   assert.match(text, /stock\.buy <input:text>/)
   assert.match(text, /stock\.sell <input:text>/)
   assert.match(text, /stock\.control <input:text>/)

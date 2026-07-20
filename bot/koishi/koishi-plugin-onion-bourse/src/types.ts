@@ -91,6 +91,7 @@ export interface OnionBourseConfig {
   freezeCostPerMinute: number
   minFreezeTime: number
   maxFreezeTime: number
+  maxPendingQueueMinutes: number
   marketStatus: 'open' | 'close' | 'auto'
   tradingDayMode: 'daily' | 'weekday'
   enableDebug: boolean
@@ -101,6 +102,11 @@ export interface OnionBourseConfig {
   biasMax: number
   manualControlMaxMovePercent: number
   manualControlSettleToTarget: boolean
+  priceStabilizerEnabled: boolean
+  priceAnchorPullStrength: number
+  maxPriceStabilizerReturn: number
+  maxAutoTickMovePercent: number
+  lowPriceProtectionRatio: number
   baseVolume: number
   enableTradeImpact: boolean
   tradeImpactStrength: number

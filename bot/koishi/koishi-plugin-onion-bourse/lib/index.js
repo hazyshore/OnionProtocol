@@ -903,6 +903,20 @@ function resolveSellFeePercent(amount, tiers) {
     return Math.min(100, Math.max(0, percent));
 }
 __name(resolveSellFeePercent, "resolveSellFeePercent");
+function resolveFreezeMinutes(config, value) {
+    if (Number(config.maxFreezeTime || 0) <= 0)
+        return 0;
+    const costPerMinute = Math.max(1, Number(config.freezeCostPerMinute) || 1);
+    const minFreeze = Math.max(0, Number(config.minFreezeTime) || 0);
+    const maxFreeze = Math.max(0, Number(config.maxFreezeTime) || 0);
+    return Math.max(minFreeze, Math.min(maxFreeze, Number(value || 0) / costPerMinute));
+}
+__name(resolveFreezeMinutes, "resolveFreezeMinutes");
+function resolveMaxPendingQueueMs(config) {
+    const minutes = Math.max(0, Number(config.maxPendingQueueMinutes ?? 60) || 0);
+    return minutes > 0 ? minutes * 60 * 1e3 : 0;
+}
+__name(resolveMaxPendingQueueMs, "resolveMaxPendingQueueMs");
 function resolveManualControlMaxMoveRatio(config) {
     return Math.max(0.1, Math.min(0.99, Number(config.manualControlMaxMovePercent || 90) / 100));
 }
@@ -989,7 +1003,7 @@ function resolveStockNewsProfiles(config) {
 }
 __name(resolveStockNewsProfiles, "resolveStockNewsProfiles");
 function registerStockCommands(deps) {
-    const { ctx, config, logger: logger2, stockId, stocks, resolveStock, getStockName, getCurrentPrice, fmtPrice, fmtAmount, isMarketOpen, getPriceHistory, processPendingTransactions, renderStockImage: renderStockImage2, renderTradeResultImage: renderTradeResultImage2, renderHoldingImage: renderHoldingImage2, pay, applyTradeImpact } = deps;
+    const { ctx, config, logger: logger2, stockId, stocks, resolveStock, getStockName, getCurrentPrice, fmtPrice, fmtAmount, isMarketOpen, getPriceHistory, processPendingTransactions, capLongPendingOrders, renderStockImage: renderStockImage2, renderTradeResultImage: renderTradeResultImage2, renderHoldingImage: renderHoldingImage2, pay, applyTradeImpact } = deps;
     function parseStockToken(value) {
         const stock = resolveStock(value);
         return stock ? stock.id : null;
@@ -1181,14 +1195,7 @@ function registerStockCommands(deps) {
             logger2.warn(`stock.buy: 支付失败 user=${session.userId}, amount=${amount}, cost=${cost}, reason=${payResult.msg}`);
             return payResult.msg;
         }
-        let freezeMinutes = 0;
-        if (config.maxFreezeTime > 0) {
-            freezeMinutes = cost / config.freezeCostPerMinute;
-            if (freezeMinutes > config.maxFreezeTime)
-                freezeMinutes = config.maxFreezeTime;
-            if (freezeMinutes < config.minFreezeTime)
-                freezeMinutes = config.minFreezeTime;
-        }
+        let freezeMinutes = resolveFreezeMinutes(config, cost);
         const freezeMs = freezeMinutes * 60 * 1e3;
         const userPendingOrders = await ctx.database.get("bourse_pending", { userId: visibleUserId, type: "buy" }, { sort: { endTime: "desc" }, limit: 1 });
         let startTime = /* @__PURE__ */ new Date();
@@ -1198,7 +1205,14 @@ function registerStockCommands(deps) {
                 startTime = lastOrderEndTime;
             }
         }
-        const endTime = new Date(startTime.getTime() + freezeMs);
+        let endTime = new Date(startTime.getTime() + freezeMs);
+        const queueLimitMs = resolveMaxPendingQueueMs(config);
+        if (queueLimitMs > 0) {
+            const queueLimitEnd = new Date(Date.now() + queueLimitMs);
+            if (endTime > queueLimitEnd)
+                endTime = queueLimitEnd;
+        }
+        freezeMinutes = Math.max(0, (endTime.getTime() - Date.now()) / 6e4);
         await ctx.database.create("bourse_pending", {
             userId: visibleUserId,
             uid,
@@ -1297,14 +1311,7 @@ function registerStockCommands(deps) {
         const feePercent = resolveSellFeePercent(amount, config.sellFeeTiers);
         const fee = feePercent > 0 ? fmtAmount(gain * feePercent / 100) : 0;
         const netGain = fmtAmount(gain - fee);
-        let freezeMinutes = 0;
-        if (config.maxFreezeTime > 0) {
-            freezeMinutes = netGain / config.freezeCostPerMinute;
-            if (freezeMinutes > config.maxFreezeTime)
-                freezeMinutes = config.maxFreezeTime;
-            if (freezeMinutes < config.minFreezeTime)
-                freezeMinutes = config.minFreezeTime;
-        }
+        let freezeMinutes = resolveFreezeMinutes(config, netGain);
         const freezeMs = freezeMinutes * 60 * 1e3;
         const userPendingOrders = await ctx.database.get("bourse_pending", { userId: visibleUserId, type: "sell" }, { sort: { endTime: "desc" }, limit: 1 });
         let startTime = /* @__PURE__ */ new Date();
@@ -1314,7 +1321,14 @@ function registerStockCommands(deps) {
                 startTime = lastOrderEndTime;
             }
         }
-        const endTime = new Date(startTime.getTime() + freezeMs);
+        let endTime = new Date(startTime.getTime() + freezeMs);
+        const queueLimitMs = resolveMaxPendingQueueMs(config);
+        if (queueLimitMs > 0) {
+            const queueLimitEnd = new Date(Date.now() + queueLimitMs);
+            if (endTime > queueLimitEnd)
+                endTime = queueLimitEnd;
+        }
+        freezeMinutes = Math.max(0, (endTime.getTime() - Date.now()) / 6e4);
         await ctx.database.create("bourse_pending", {
             userId: visibleUserId,
             uid,
@@ -1368,6 +1382,7 @@ function registerStockCommands(deps) {
             return "无法获取用户ID，请稍后重试。";
         }
         const userId = session.userId;
+        await capLongPendingOrders({ userId });
         const holdings = await ctx.database.get("bourse_holding", { userId });
         const pending = await ctx.database.get("bourse_pending", { userId });
         if (!holdings.length && !pending.length)
@@ -1713,9 +1728,10 @@ var Config = import_koishi2.Schema.intersect([
         closeHour: import_koishi2.Schema.number().min(0).max(23).step(1).default(23).description("休市时间 (小时)")
     }).description("交易时间"),
     import_koishi2.Schema.object({
-        freezeCostPerMinute: import_koishi2.Schema.number().min(1).default(300).description("每多少货币计为1分钟冻结时间"),
-        minFreezeTime: import_koishi2.Schema.number().min(0).default(3).description("最小冻结时间(分钟)"),
-        maxFreezeTime: import_koishi2.Schema.number().min(0).default(120).description("最大交易冻结时间(分钟)")
+        freezeCostPerMinute: import_koishi2.Schema.number().min(1).default(1000).description("每多少货币计为1分钟冻结时间，数值越大到账越快"),
+        minFreezeTime: import_koishi2.Schema.number().min(0).default(1).description("最小冻结时间(分钟)"),
+        maxFreezeTime: import_koishi2.Schema.number().min(0).default(30).description("单笔最大交易冻结时间(分钟)"),
+        maxPendingQueueMinutes: import_koishi2.Schema.number().min(0).default(60).description("同一用户同类挂单最多排队等待分钟数，防止连续下单排到几小时后")
     }).description("冻结机制"),
     import_koishi2.Schema.object({
         sellFeeTiers: import_koishi2.Schema.array(import_koishi2.Schema.object({
@@ -1729,7 +1745,12 @@ var Config = import_koishi2.Schema.intersect([
         fixedUpdateHour: import_koishi2.Schema.number().min(0).max(23).step(1).default(9).description("固定更新时间（小时，仅 fixedUpdateTime 为 true 时生效）"),
         biasMax: import_koishi2.Schema.number().min(0.1).max(0.9).step(0.01).default(0.45).description("宏观期望上下偏倚的最大值"),
         manualControlMaxMovePercent: import_koishi2.Schema.number().min(10).max(99).step(1).default(90).description("管理员 stock.control 单次目标最大涨跌幅百分比"),
-        manualControlSettleToTarget: import_koishi2.Schema.boolean().default(true).description("手动调控到期时是否将价格结算到目标价")
+        manualControlSettleToTarget: import_koishi2.Schema.boolean().default(true).description("手动调控到期时是否将价格结算到目标价"),
+        priceStabilizerEnabled: import_koishi2.Schema.boolean().default(true).description("启用自动行情稳定器，减少无人互动时持续单边阴跌。"),
+        priceAnchorPullStrength: import_koishi2.Schema.number().min(0).max(0.2).step(1e-3).default(0.018).description("自动行情向股票初始价温和回归的强度。"),
+        maxPriceStabilizerReturn: import_koishi2.Schema.number().min(0).max(0.05).step(1e-3).default(0.006).description("稳定器单次最多影响涨跌幅。"),
+        maxAutoTickMovePercent: import_koishi2.Schema.number().min(0.5).max(20).step(0.1).default(3.5).description("非手动行情单次刷新最大涨跌幅百分比，防止 K 线突然跳崖。"),
+        lowPriceProtectionRatio: import_koishi2.Schema.number().min(0.1).max(1).step(0.01).default(0.72).description("股价低于初始价该比例时，自动事件会减少继续利空。")
     }).description("宏观调控高级设置"),
     import_koishi2.Schema.object({
         baseVolume: import_koishi2.Schema.number().min(0).step(1).default(1200).description("每次行情刷新生成的基础成交量"),
@@ -2219,6 +2240,29 @@ function apply(ctx, config) {
         return getRuntime(stockInput).dailyOpenPrice;
     }
     __name(getDailyOpenPrice, "getDailyOpenPrice");
+    function clampNumber(value, min, max) {
+        return Math.max(min, Math.min(max, Number(value) || 0));
+    }
+    __name(clampNumber, "clampNumber");
+    function getAnchorPrice(stockInput) {
+        const runtime = getRuntime(stockInput);
+        return Math.max(1, Number(runtime.stock.initialPrice || config.initialPrice || runtime.currentPrice || 1));
+    }
+    __name(getAnchorPrice, "getAnchorPrice");
+    function getAnchorDeviation(stockInput) {
+        const runtime = getRuntime(stockInput);
+        return (getAnchorPrice(stockInput) - runtime.currentPrice) / Math.max(1, runtime.currentPrice);
+    }
+    __name(getAnchorDeviation, "getAnchorDeviation");
+    function getLowPriceProtectionRatio() {
+        return clampNumber(config.lowPriceProtectionRatio ?? 0.72, 0.1, 1);
+    }
+    __name(getLowPriceProtectionRatio, "getLowPriceProtectionRatio");
+    function shouldProtectLowPrice(stockInput) {
+        const runtime = getRuntime(stockInput);
+        return runtime.currentPrice < getAnchorPrice(stockInput) * getLowPriceProtectionRatio();
+    }
+    __name(shouldProtectLowPrice, "shouldProtectLowPrice");
     function decayTradePressure(stockInput, now = /* @__PURE__ */ new Date()) {
         const runtime = getRuntime(stockInput);
         const elapsedMinutes = Math.max(0, (now.getTime() - runtime.lastTradePressureAt.getTime()) / 6e4);
@@ -2802,13 +2846,19 @@ function apply(ctx, config) {
         const volatileRate = Math.max(0, Math.min(1, Number(config.autoCompanyNewsVolatileRate) || 0.15));
         const newsRoll = Math.random();
         const neutral = newsRoll < volatileRate;
-        const positiveRate = Math.max(0, Math.min(1, Number(config.autoCompanyNewsPositiveRate) || 0.55));
-        const direction = neutral ? 0 : Math.random() < positiveRate ? 1 : -1;
+        const basePositiveRate = Math.max(0, Math.min(1, Number(config.autoCompanyNewsPositiveRate) || 0.55));
+        const anchorDeviation = config.priceStabilizerEnabled ? getAnchorDeviation(targetStockId) : 0;
+        const adjustedPositiveRate = clampNumber(basePositiveRate + clampNumber(anchorDeviation * 0.45, -0.3, 0.3), 0.15, 0.85);
+        let direction = neutral ? 0 : Math.random() < adjustedPositiveRate ? 1 : -1;
+        if (direction < 0 && config.priceStabilizerEnabled && shouldProtectLowPrice(targetStockId)) {
+            direction = Math.random() < 0.7 ? 1 : 0;
+        }
         const minPercent = Math.max(Number(config.newsDeviationThreshold || 0) * 100 + 1, Number(config.autoCompanyNewsMinMovePercent) || 16);
         const maxPercent = Math.max(minPercent, Number(config.autoCompanyNewsMaxMovePercent) || 28);
-        const movePercent = neutral ? Math.max(2, Math.min(8, minPercent / 2)) : minPercent + Math.random() * (maxPercent - minPercent);
+        const effectiveNeutral = neutral || direction === 0;
+        const movePercent = effectiveNeutral ? Math.max(2, Math.min(8, minPercent / 2)) : minPercent + Math.random() * (maxPercent - minPercent);
         const neutralDirection = Math.random() < 0.5 ? 1 : -1;
-        const rawTarget = currentPrice * (1 + (neutral ? neutralDirection : direction) * movePercent / 100);
+        const rawTarget = currentPrice * (1 + (effectiveNeutral ? neutralDirection : direction) * movePercent / 100);
         const dayBase = runtime.dailyOpenPrice ?? currentPrice;
         const upper = Math.min(currentPrice * 1.5, dayBase * 1.5);
         const lower = Math.max(currentPrice * 0.5, dayBase * 0.5);
@@ -2816,10 +2866,10 @@ function apply(ctx, config) {
         const durationHours = Math.max(1, Math.min(72, Number(config.autoCompanyNewsEffectHours) || 12));
         await applyNewsDrivenTrend(targetStockId, targetPrice, durationHours, "自动公司新闻", {
             autoNews: true,
-            newsType: neutral ? "neutral" : void 0,
-            forceCategory: neutral ? "neutral" : void 0
+            newsType: effectiveNeutral ? "neutral" : void 0,
+            forceCategory: effectiveNeutral ? "neutral" : void 0
         });
-        logger.info(`自动公司新闻触发: direction=${neutral ? "neutral" : direction > 0 ? "positive" : "negative"}, target=${targetPrice.toFixed(2)}, duration=${durationHours}h`);
+        logger.info(`自动公司新闻触发: direction=${effectiveNeutral ? "neutral" : direction > 0 ? "positive" : "negative"}, target=${targetPrice.toFixed(2)}, duration=${durationHours}h`);
     }
     __name(checkAndTriggerAutoCompanyNews, "checkAndTriggerAutoCompanyNews");
     const dealerEvents = [
@@ -2830,6 +2880,36 @@ function apply(ctx, config) {
         { type: "support", direction: 1, category: "bullish", text: "【盘口观察】{stockName} 下方疑似有资金护盘，跌势暂缓。" },
         { type: "distribution", direction: -1, category: "bearish", text: "【市场传闻】{stockName} 高位出现密集换手，疑似有资金正在出货。" }
     ];
+    function selectDealerEvent(stockInput) {
+        if (!config.priceStabilizerEnabled) {
+            return dealerEvents[Math.floor(Math.random() * dealerEvents.length)];
+        }
+        const anchorDeviation = getAnchorDeviation(stockInput);
+        const lowProtection = shouldProtectLowPrice(stockInput);
+        const weighted = dealerEvents.map((event) => {
+            let weight = 1;
+            if (event.direction < 0 && anchorDeviation > 0) {
+                weight *= lowProtection ? 0.12 : Math.max(0.35, 1 - anchorDeviation * 0.65);
+            }
+            if (event.direction > 0 && anchorDeviation < 0) {
+                weight *= Math.max(0.35, 1 + anchorDeviation * 0.45);
+            }
+            if (event.type === "support" && anchorDeviation > 0)
+                weight *= lowProtection ? 3 : 1.6;
+            if (event.type === "accumulate" && anchorDeviation > 0)
+                weight *= lowProtection ? 2.2 : 1.4;
+            return { event, weight };
+        });
+        const total = weighted.reduce((sum, item) => sum + item.weight, 0);
+        let roll = Math.random() * total;
+        for (const item of weighted) {
+            roll -= item.weight;
+            if (roll <= 0)
+                return item.event;
+        }
+        return weighted[weighted.length - 1].event;
+    }
+    __name(selectDealerEvent, "selectDealerEvent");
     async function checkAndTriggerDealer(stockInput) {
         if (!config.dealerEnabled)
             return;
@@ -2858,7 +2938,7 @@ function apply(ctx, config) {
         const lastDate = new Date(state.lastDealerDate);
         if (now.getTime() - lastDate.getTime() < intervalMs)
             return;
-        const event = dealerEvents[Math.floor(Math.random() * dealerEvents.length)];
+        const event = selectDealerEvent(targetStockId);
         const minPercent = Math.max(1, Number(config.dealerIntensityMinPercent) || 3);
         const maxPercent = Math.max(minPercent, Number(config.dealerIntensityMaxPercent) || 12);
         const movePercent = minPercent + Math.random() * (maxPercent - minPercent);
@@ -3009,8 +3089,10 @@ function apply(ctx, config) {
                 const durationHours = 7 * 24;
                 endTime = new Date(now.getTime() + durationHours * 3600 * 1e3);
             }
-            const fluctuation = 0.25;
-            const targetRatio = 1 + (Math.random() * 2 - 1) * fluctuation;
+            const fluctuation = 0.22;
+            const anchorDeviation = config.priceStabilizerEnabled ? getAnchorDeviation(targetStockId) : 0;
+            const anchorBias = clampNumber(anchorDeviation * 0.35, -0.18, 0.18);
+            const targetRatio = 1 + anchorBias + (Math.random() * 2 - 1) * fluctuation;
             let targetPrice2 = currentPrice * targetRatio;
             targetPrice2 = Math.max(currentPrice * 0.5, Math.min(currentPrice * 1.5, targetPrice2));
             const newState = {
@@ -3065,7 +3147,7 @@ function apply(ctx, config) {
         const endPhaseBoost = cycleProgress > 0.8 ? (cycleProgress - 0.8) / 0.2 * (isManualControl ? 0.12 : 0.05) : 0;
         const reversionStrength = (isManualControl ? 0.1 : 0.02) + endPhaseBoost;
         const reversionReturn = trackDeviation * reversionStrength;
-        const u1 = Math.random();
+        const u1 = Math.max(1e-6, Math.random());
         const u2 = Math.random();
         const normalRandom = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
         const dayStart = new Date(now);
@@ -3087,7 +3169,17 @@ function apply(ctx, config) {
         const impactStrength = Math.max(0, Math.min(2, Number(config.tradeImpactStrength) || 0));
         const maxImpactReturn = Math.max(0, Math.min(0.05, Number(config.maxTradeImpactReturn) || 0));
         const tradeImpactReturn = config.enableTradeImpact ? Math.tanh(pressure) * maxImpactReturn * impactStrength : 0;
-        const totalReturn = patternReturn + reversionReturn + randomReturn + tradeImpactReturn;
+        const anchorDeviation = getAnchorDeviation(targetStockId);
+        const stabilizerStrength = clampNumber(config.priceAnchorPullStrength ?? 0.018, 0, 0.2);
+        const stabilizerMax = clampNumber(config.maxPriceStabilizerReturn ?? 0.006, 0, 0.05);
+        const stabilizerReturn = config.priceStabilizerEnabled && !isManualControl
+            ? clampNumber(anchorDeviation * stabilizerStrength, -stabilizerMax, stabilizerMax)
+            : 0;
+        let totalReturn = patternReturn + reversionReturn + randomReturn + tradeImpactReturn + stabilizerReturn;
+        if (!isManualControl) {
+            const maxAutoTickReturn = clampNumber(config.maxAutoTickMovePercent ?? 3.5, 0.5, 20) / 100;
+            totalReturn = clampNumber(totalReturn, -maxAutoTickReturn, maxAutoTickReturn);
+        }
         let newPrice = currentPrice * (1 + totalReturn);
         if (isManualControl && controlDirection !== 0) {
             const pullStrength = cycleProgress > 0.95 ? 0.85 : cycleProgress > 0.85 ? 0.55 : 0.18 + cycleProgress * 0.22;
@@ -3139,8 +3231,24 @@ function apply(ctx, config) {
         });
     }
     __name(updatePrice, "updatePrice");
+    async function capLongPendingOrders(extraQuery = {}) {
+        const queueLimitMs = resolveMaxPendingQueueMs(config);
+        if (queueLimitMs <= 0)
+            return;
+        const now = /* @__PURE__ */ new Date();
+        const maxEndTime = new Date(now.getTime() + queueLimitMs);
+        const pending = await ctx.database.get("bourse_pending", extraQuery);
+        for (const order of pending) {
+            const endTime = order.endTime instanceof Date ? order.endTime : new Date(order.endTime);
+            if (endTime > maxEndTime) {
+                await ctx.database.set("bourse_pending", { id: order.id }, { endTime: maxEndTime });
+            }
+        }
+    }
+    __name(capLongPendingOrders, "capLongPendingOrders");
     async function processPendingTransactions() {
         const now = /* @__PURE__ */ new Date();
+        await capLongPendingOrders();
         const pending = await ctx.database.get("bourse_pending", {
             endTime: { $lte: now }
         });
@@ -3353,6 +3461,7 @@ function apply(ctx, config) {
         isMarketOpen,
         getPriceHistory,
         processPendingTransactions,
+        capLongPendingOrders,
         renderStockImage,
         renderTradeResultImage,
         renderHoldingImage,

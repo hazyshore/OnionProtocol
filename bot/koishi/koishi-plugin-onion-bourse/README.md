@@ -50,8 +50,11 @@ The local fork adds a lightweight market enrichment layer:
 - stock history now stores `volume` and charts render volume bars;
 - buy/sell orders create short-lived market pressure that gently affects the
   next price updates, with configurable strength and decay;
-- default trade settlement waits are tuned for group play: 300 currency per
-  minute, minimum 3 minutes, maximum 120 minutes;
+- default trade settlement waits are tuned for group play: 1000 currency per
+  minute, minimum 1 minute, maximum 30 minutes per order, and at most 60 minutes
+  total queue time per user and order type through `maxPendingQueueMinutes`.
+  Existing overlong pending orders are capped when the user checks `stock.my` or
+  when the settlement loop runs.
 - the K-line script library includes additional false-break, shakeout, panic,
   pin-bar and volume-pulse patterns.
 - manual `stock.control` now switches to a same-direction K-line pattern and
@@ -75,6 +78,10 @@ The local fork adds a lightweight market enrichment layer:
 - default stock-specific news pools include more playful finance-style events
   for Onion economy, DeepFunk AI/OCR, ZipMod logistics, and Mguawu community
   operations.
+- automatic price stabilization is enabled by default. When no players are
+  interacting, auto cycles, company news, and dealer events are gently biased
+  back toward each stock's initial anchor price, and non-manual ticks are
+  capped by `maxAutoTickMovePercent` to avoid sudden waterfall drops.
 - automatic company news events can fire on a real-time interval and write a
   matching macro trend so the following K-line movement reflects the news.
 - auto market hours now default to `daily`, so weekend trading stays open for
@@ -84,7 +91,7 @@ The local fork adds a lightweight market enrichment layer:
 
 - Package name: `koishi-plugin-onion-bourse`
 - Koishi plugin name: `onion-bourse`
-- Current local package version: `0.2.2`.
+- Current local package version: `0.2.5`.
 - User commands remain compatible with the original stock plugin.
 - Database table names remain compatible with the original stock plugin.
 - The fork keeps the original command surface while adding Onion-specific
@@ -95,14 +102,14 @@ The local fork adds a lightweight market enrichment layer:
 Upload the generated package to the Koishi data directory, for example:
 
 ```text
-/koishi/external/packages/koishi-plugin-onion-bourse-0.2.2.tgz
+/koishi/external/packages/koishi-plugin-onion-bourse-0.2.5.tgz
 ```
 
 Then install it inside the Koishi container:
 
 ```bash
 cd /koishi
-yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.2.2.tgz
+yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.2.5.tgz
 ```
 
 Enable the plugin as `onion-bourse`. Do not enable the original

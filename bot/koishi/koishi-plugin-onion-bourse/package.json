@@ -1,6 +1,6 @@
 {
   "name": "koishi-plugin-onion-bourse",
-  "version": "0.2.2",
+  "version": "0.2.5",
   "description": "Source-restored OnionProtocol fork of koishi-plugin-monetary-bourse.",
   "main": "lib/index.js",
   "typings": "lib/index.d.ts",
