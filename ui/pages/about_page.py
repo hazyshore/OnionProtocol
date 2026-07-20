@@ -41,7 +41,8 @@ SPECIAL_THANKS = [
 
 AFDIAN_SPONSOR_URL = "https://www.ifdian.net/a/hazyshore"
 KOFI_SPONSOR_URL = "https://ko-fi.com/hazyshore"
-CLOUD_CLAIM_URL = "https://mod.hazyshore.com/claim"
+AFDIAN_CLAIM_URL = "https://mod.hazyshore.com/afdian/claim"
+KOFI_CLAIM_URL = "https://mod.hazyshore.com/kofi/claim"
 QQ_GROUP_URL = (
     "https://qm.qq.com/cgi-bin/qm/qr?"
     "k=KPzBbAVoMOy1HMuLOANEadpnD1evW9J5"
@@ -503,21 +504,25 @@ def setup_about_page(window):
     sponsor_buttons.setSpacing(8)
     sponsor_buttons.addStretch(1)
 
-    afdian_button = QPushButton("爱发电（国内）")
+    afdian_button = QPushButton("爱发电订阅")
     afdian_button.setObjectName("PrimaryActionButton")
     afdian_button.clicked.connect(
         lambda: _open_external_page(AFDIAN_SPONSOR_URL)
     )
 
-    kofi_button = QPushButton("Ko-fi（海外）")
+    kofi_button = QPushButton("Ko-fi Subscribe")
     kofi_button.setObjectName("PrimaryActionButton")
     kofi_button.clicked.connect(lambda: _open_external_page(KOFI_SPONSOR_URL))
 
-    claim_button = QPushButton("领取会员 Key")
-    claim_button.setObjectName("SettingsPathButton")
-    claim_button.clicked.connect(lambda: _open_external_page(CLOUD_CLAIM_URL))
+    afdian_claim_button = QPushButton("爱发电领取")
+    afdian_claim_button.setObjectName("SettingsPathButton")
+    afdian_claim_button.clicked.connect(lambda: _open_external_page(AFDIAN_CLAIM_URL))
 
-    for button in (afdian_button, kofi_button, claim_button):
+    kofi_claim_button = QPushButton("Ko-fi Claim")
+    kofi_claim_button.setObjectName("SettingsPathButton")
+    kofi_claim_button.clicked.connect(lambda: _open_external_page(KOFI_CLAIM_URL))
+
+    for button in (afdian_button, kofi_button, afdian_claim_button, kofi_claim_button):
         button.setFixedHeight(30)
         sponsor_buttons.addWidget(button)
 

@@ -62,7 +62,8 @@ from ui.mod_repository.settings import (
 
 
 DEFAULT_CLOUD_ENDPOINT = "https://mod.hazyshore.com/"
-CLOUD_CLAIM_URL = "https://mod.hazyshore.com/claim"
+AFDIAN_CLAIM_URL = "https://mod.hazyshore.com/afdian/claim"
+KOFI_CLAIM_URL = "https://mod.hazyshore.com/kofi/claim"
 
 
 class _CloudMemberStatusWorker(QObject):
@@ -291,7 +292,7 @@ def setup_settings_page(window):
     _apply_settings_card_layout(cloud_layout)
     cloud_hint = QLabel(
         "用于补全 KK/KKS 角色卡缺失的 Mod。通过爱发电（国内）或 Ko-fi（海外）订阅后，"
-        "可在统一领取页获取会员 Key。填写并启用后，即可按会员额度下载可补资源。"
+        "请从对应平台的领取页获取会员 Key。填写并启用后，即可按会员额度下载可补资源。"
     )
     cloud_hint.setObjectName("ToolHintLabel")
     cloud_hint.setWordWrap(True)
@@ -321,9 +322,12 @@ def setup_settings_page(window):
     self.btn_cloud_key_clear = QPushButton("清除")
     self.btn_cloud_key_clear.setObjectName("SettingsPathButton")
     self.btn_cloud_key_clear.clicked.connect(lambda: clear_cloud_mirror_key(self))
-    self.btn_cloud_claim_page = QPushButton("领取会员 Key")
-    self.btn_cloud_claim_page.setObjectName("SettingsPathButton")
-    self.btn_cloud_claim_page.clicked.connect(lambda: open_cloud_claim_page(self))
+    self.btn_cloud_afdian_claim_page = QPushButton("爱发电领取")
+    self.btn_cloud_afdian_claim_page.setObjectName("SettingsPathButton")
+    self.btn_cloud_afdian_claim_page.clicked.connect(lambda: open_afdian_claim_page(self))
+    self.btn_cloud_kofi_claim_page = QPushButton("Ko-fi Claim")
+    self.btn_cloud_kofi_claim_page.setObjectName("SettingsPathButton")
+    self.btn_cloud_kofi_claim_page.clicked.connect(lambda: open_kofi_claim_page(self))
     self.btn_cloud_member_status = QPushButton("检查会员状态")
     self.btn_cloud_member_status.setObjectName("PrimaryActionButton")
     self.btn_cloud_member_status.clicked.connect(
@@ -332,7 +336,8 @@ def setup_settings_page(window):
     for button in (
         self.btn_cloud_key_paste,
         self.btn_cloud_key_clear,
-        self.btn_cloud_claim_page,
+        self.btn_cloud_afdian_claim_page,
+        self.btn_cloud_kofi_claim_page,
         self.btn_cloud_member_status,
     ):
         button.setFixedHeight(30)
@@ -340,7 +345,8 @@ def setup_settings_page(window):
     key_row.addWidget(self.cloud_mirror_token_line, 1)
     key_row.addWidget(self.btn_cloud_key_paste)
     key_row.addWidget(self.btn_cloud_key_clear)
-    key_row.addWidget(self.btn_cloud_claim_page)
+    key_row.addWidget(self.btn_cloud_afdian_claim_page)
+    key_row.addWidget(self.btn_cloud_kofi_claim_page)
     key_row.addWidget(self.btn_cloud_member_status)
     cloud_layout.addLayout(key_row)
 
@@ -708,8 +714,12 @@ def clear_cloud_mirror_key(self):
     save_cloud_mirror_settings(self)
 
 
-def open_cloud_claim_page(self):
-    webbrowser.open(CLOUD_CLAIM_URL)
+def open_afdian_claim_page(self):
+    webbrowser.open(AFDIAN_CLAIM_URL)
+
+
+def open_kofi_claim_page(self):
+    webbrowser.open(KOFI_CLAIM_URL)
 
 
 def _cloud_config_from_settings(self):
