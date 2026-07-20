@@ -31,7 +31,9 @@ from ui.resource_browser_v2.dependency_report import dependency_report_to_text
 from ui.resource_browser_v2.file_ops import _copy_files_skip_existing, _path_match_key
 
 from ui.mod_repository.settings import (
+    RegularWorkerLimit,
     SceneWorkerLimit,
+    calculate_regular_worker_runtime_limit,
     calculate_scene_worker_runtime_limit,
     detect_system_memory,
     mod_check_queue_parse_workers,
@@ -114,6 +116,7 @@ from ui.mod_repository.state import (
 
 
 MOD_CHECK_SCENE_THREAD_FALLBACK_MAX = 4
+MOD_CHECK_REGULAR_PARSE_BATCH_SIZE = 16
 
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 
@@ -1244,6 +1247,19 @@ class _ZipmodModCheckQueueWorker(QObject):
             scene_count=len(scene_jobs),
         )
 
+    def _regular_worker_limit(
+        self, regular_jobs: list[tuple[int, dict[str, str]]]
+    ) -> RegularWorkerLimit | None:
+        if not regular_jobs:
+            return None
+        batch_count = (
+            len(regular_jobs) + MOD_CHECK_REGULAR_PARSE_BATCH_SIZE - 1
+        ) // MOD_CHECK_REGULAR_PARSE_BATCH_SIZE
+        return calculate_regular_worker_runtime_limit(
+            self.parse_workers,
+            batch_count=batch_count,
+        )
+
     def _progress_emit_step(self, total: int) -> int:
         total = max(0, int(total or 0))
         if total <= 50:
@@ -1499,8 +1515,12 @@ class _ZipmodModCheckQueueWorker(QObject):
                 for index, job in ordered_jobs
                 if str(job.get("file_type", "") or "").strip().lower() == "scene"
             ]
-            regular_workers = (
-                min(self.parse_workers, len(regular_jobs)) if regular_jobs else 0
+            regular_limit = self._regular_worker_limit(regular_jobs)
+            regular_workers = regular_limit.actual if regular_limit is not None else 0
+            regular_thread_workers = (
+                min(self.parse_workers, regular_limit.cpu_limit, len(regular_jobs))
+                if regular_limit is not None
+                else 0
             )
             scene_limit = self._scene_worker_limit(scene_jobs)
             scene_workers = scene_limit.actual if scene_limit is not None else 0
@@ -1524,6 +1544,16 @@ class _ZipmodModCheckQueueWorker(QObject):
                 if int(value or 0) <= 0:
                     return "未知"
                 return f"{int(value) / (1024**3):.1f} GiB"
+
+            regular_limit_text = ""
+            if regular_limit is not None:
+                reason = "、".join(regular_limit.reasons) or "未触发限流"
+                regular_limit_text = (
+                    f"普通卡并发请求 {regular_limit.requested} / "
+                    f"批量进程实际 {regular_limit.actual}；"
+                    f"逻辑 CPU {regular_limit.cpu_limit}，"
+                    f"普通卡批次 {regular_limit.batch_count}；{reason}"
+                )
 
             scene_limit_text = ""
             if scene_limit is not None:
@@ -1573,12 +1603,12 @@ class _ZipmodModCheckQueueWorker(QObject):
                 else:
                     parse_label = (
                         "正在并行解析卡片依赖"
-                        if max(regular_workers, min(scene_workers, 4)) > 1
+                        if max(regular_thread_workers, min(scene_workers, 4)) > 1
                         else "正在解析卡片依赖"
                     )
                     worker_parts = []
-                    if regular_workers:
-                        worker_parts.append(f"普通卡 {regular_workers}")
+                    if regular_thread_workers:
+                        worker_parts.append(f"普通卡 {regular_thread_workers}")
                     if scene_workers:
                         worker_parts.append(
                             f"场景卡 {min(scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX)}"
@@ -1588,6 +1618,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     0,
                     total,
                     f"{parse_label}：0/{total}\n{parse_worker_text}"
+                    + (f"\n{regular_limit_text}" if regular_limit_text else "")
                     + (f"\n{scene_limit_text}" if scene_limit_text else ""),
                     "parse",
                     force=True,
@@ -1595,7 +1626,6 @@ class _ZipmodModCheckQueueWorker(QObject):
             if use_process_parser:
                 completed_parses = 0
                 jobs_by_index = {index: job for index, job in ordered_jobs}
-                batch_size = 16
                 try:
                     regular_batches = [
                         [
@@ -1604,9 +1634,15 @@ class _ZipmodModCheckQueueWorker(QObject):
                                 str(job.get("path", "") or ""),
                                 bool(self.use_structured_fast_fallback),
                             )
-                            for index, job in regular_jobs[offset : offset + batch_size]
+                            for index, job in regular_jobs[
+                                offset : offset + MOD_CHECK_REGULAR_PARSE_BATCH_SIZE
+                            ]
                         ]
-                        for offset in range(0, len(regular_jobs), batch_size)
+                        for offset in range(
+                            0,
+                            len(regular_jobs),
+                            MOD_CHECK_REGULAR_PARSE_BATCH_SIZE,
+                        )
                     ]
                     regular_iter = iter(regular_batches)
                     scene_iter = iter(scene_jobs)
@@ -1717,7 +1753,6 @@ class _ZipmodModCheckQueueWorker(QObject):
                     parse_seconds = 0.0
                     use_process_parser = False
                     parse_execution_mode = "线程回退"
-                    regular_thread_workers = regular_workers
                     scene_thread_workers = min(
                         scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX
                     )
@@ -1731,7 +1766,6 @@ class _ZipmodModCheckQueueWorker(QObject):
                     )
 
             if not use_process_parser and total > 0 and not self.cancelled:
-                regular_thread_workers = regular_workers
                 scene_thread_workers = min(
                     scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX
                 )
@@ -2010,8 +2044,11 @@ class _ZipmodModCheckQueueWorker(QObject):
                 )
             elapsed_seconds = time.perf_counter() - started_at
             executor_parts = []
-            if regular_workers:
-                executor_parts.append(f"普通卡 {regular_workers}")
+            effective_regular_workers = (
+                regular_workers if use_process_parser else regular_thread_workers
+            )
+            if effective_regular_workers:
+                executor_parts.append(f"普通卡 {effective_regular_workers}")
             if scene_workers:
                 effective_scene_workers = (
                     scene_workers
@@ -2027,10 +2064,15 @@ class _ZipmodModCheckQueueWorker(QObject):
                     "耗时统计：",
                     f"- 总耗时：{elapsed_seconds:.2f} 秒",
                     f"- 解析卡片依赖：墙钟 {parse_wall_seconds:.2f} 秒 / 累计 {parse_seconds:.2f} 秒 / {parse_executor_text}",
+                    *(
+                        [f"- 普通卡并行：{regular_limit_text}"]
+                        if regular_limit_text
+                        else []
+                    ),
                     *([f"- 场景并行：{scene_limit_text}"] if scene_limit_text else []),
                     f"- 查询索引缓存：{index_seconds:.2f} 秒",
                     f"- 生成检查结果：{report_seconds:.2f} 秒",
-                    "- 快速模式：小文件优先解析卡片以尽快反馈进度；普通卡按批次、场景卡按单张共享进程池，场景并发会按内存、CPU 与卡片数量自动降低；场景卡继续跳过 PluginListTool/BepInEx 插件诊断，未命中全局索引时不做实时全目录扫描。",
+                    "- 快速模式：小文件优先解析卡片以尽快反馈进度；普通卡按 CPU 与批次数、场景卡按内存、CPU 与卡片数量自动降低并发，两类任务共享进程池；场景卡继续跳过 PluginListTool/BepInEx 插件诊断，未命中全局索引时不做实时全目录扫描。",
                     "",
                 ]
             )

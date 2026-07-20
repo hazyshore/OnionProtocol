@@ -49,8 +49,8 @@ from core.koi_loader.unused_mod_archive import (
 from ui.dialogs import ThemedDialog
 from ui.floating_scrollbars import FloatingScrollBars
 from ui.mod_repository.settings import (
-    mod_check_queue_parse_worker_options,
-    mod_check_queue_parse_workers,
+    unused_mod_archive_parse_worker_options,
+    unused_mod_archive_parse_workers,
 )
 from ui.mod_repository.state import (
     _configured_mod_repositories,
@@ -337,7 +337,7 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.workers_combo = QComboBox(self)
         self.workers_combo.setObjectName("UnusedModArchiveComboBox")
         self.workers_combo.setFixedHeight(28)
-        for value in mod_check_queue_parse_worker_options():
+        for value in unused_mod_archive_parse_worker_options():
             self.workers_combo.addItem(str(value), value)
         index = self.workers_combo.findData(int(workers))
         self.workers_combo.setCurrentIndex(max(0, index))
@@ -904,7 +904,7 @@ def move_unused_zipmods_to_repository_ui(self):
         self,
         sources=usable,
         repository_path=repository_path,
-        workers=mod_check_queue_parse_workers(self),
+        workers=unused_mod_archive_parse_workers(self),
     )
     dialog.exec()
     _refresh_zipmod_preview_from_global_cache(self)

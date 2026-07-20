@@ -48,7 +48,9 @@ from ui.resource_browser_v2.settings import (
 from ui.mod_repository.settings import (
     MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT,
     MOD_CHECK_QUEUE_SCENE_PARSE_WORKERS_DEFAULT,
+    calculate_regular_worker_ui_limit,
     calculate_scene_worker_ui_limit,
+    detect_logical_cpu_count,
     detect_system_memory,
     mod_check_queue_parse_worker_options,
     mod_check_queue_parse_workers,
@@ -551,16 +553,21 @@ def _scan_worker_settings_row(self, parent_layout):
     scan_combo.currentIndexChanged.connect(
         lambda _index: save_resource_browser_scan_worker_settings(self)
     )
-    mod_check_label = QLabel("普通卡检查并发数")
+    logical_cpu_count = detect_logical_cpu_count()
+    regular_ui_limit = calculate_regular_worker_ui_limit(logical_cpu_count)
+    mod_check_label = QLabel(f"普通卡检查并发数（系统上限 {regular_ui_limit}）")
     mod_check_label.setObjectName("FormLabel")
-    mod_check_label.setMinimumWidth(132)
+    mod_check_label.setMinimumWidth(194)
     mod_check_combo = _NoClosedWheelComboBox()
     mod_check_combo.setObjectName("ValueComboBox")
     mod_check_combo.setEditable(False)
     mod_check_combo.setToolTip(
-        "角色卡和服装卡的快速解析进程数，范围 1-8，默认 3。修改后下次检查生效。"
+        f"检测到 {logical_cpu_count} 个逻辑 CPU；当前系统可选上限：{regular_ui_limit}。"
+        "运行时还会按普通卡批次数自动降低，临时降低不会改写保存值。"
+        "默认 3，修改后下次检查生效。"
     )
-    for value in mod_check_queue_parse_worker_options():
+    mod_check_combo.setProperty("regularWorkerUiLimit", regular_ui_limit)
+    for value in mod_check_queue_parse_worker_options(logical_cpu_count):
         suffix = "（默认）" if value == MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT else ""
         mod_check_combo.addItem(f"{value}{suffix}", value)
     mod_check_combo.currentIndexChanged.connect(
@@ -1120,11 +1127,9 @@ def refresh_mod_check_queue_parse_worker_settings(self):
     combo.blockSignals(True)
     try:
         index = combo.findData(value)
-        combo.setCurrentIndex(
-            index
-            if index >= 0
-            else combo.findData(MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT)
-        )
+        if index < 0:
+            index = max(0, combo.count() - 1)
+        combo.setCurrentIndex(index)
     finally:
         combo.blockSignals(False)
 
@@ -1469,7 +1474,9 @@ def refresh_koi_path_settings(self):
         f"资源浏览器扫描线程数：{resource_browser_scan_workers(self)} | 下次扫描生效"
     )
     lines.append(
-        f"普通卡检查并发数：{mod_check_queue_parse_workers(self)} | 下次检查生效"
+        f"普通卡检查并发数：{mod_check_queue_parse_workers(self)} | "
+        f"本机系统上限 {calculate_regular_worker_ui_limit(detect_logical_cpu_count())}，"
+        "运行时按普通卡批次数复核"
     )
     scene_ui_limit = calculate_scene_worker_ui_limit(detect_system_memory())
     lines.append(

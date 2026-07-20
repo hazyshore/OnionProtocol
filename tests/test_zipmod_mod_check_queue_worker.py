@@ -38,8 +38,24 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
         )
 
         self.assertEqual(low.parse_workers, 1)
-        self.assertEqual(high.parse_workers, 8)
+        self.assertEqual(high.parse_workers, 16)
         self.assertEqual(high.scene_parse_workers, 16)
+
+    def test_regular_process_limit_uses_batch_count(self):
+        jobs = [
+            {"path": rf"D:\cards\card_{index}.png", "file_type": "character"}
+            for index in range(33)
+        ]
+        worker = _ZipmodModCheckQueueWorker(jobs, parse_workers=16)
+
+        with patch(
+            "ui.mod_repository.settings.os.cpu_count", return_value=20
+        ):
+            limit = worker._regular_worker_limit(list(enumerate(jobs, 1)))
+
+        self.assertIsNotNone(limit)
+        self.assertEqual(limit.batch_count, 3)
+        self.assertEqual(limit.actual, 3)
 
     def test_requirements_for_card_skips_plugin_records_by_default(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

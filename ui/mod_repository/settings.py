@@ -12,7 +12,9 @@ GIB = 1024 * MIB
 MOD_CHECK_QUEUE_PARSE_WORKERS_KEY = "mod_check_queue_parse_workers"
 MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT = 3
 MOD_CHECK_QUEUE_PARSE_WORKERS_MIN = 1
-MOD_CHECK_QUEUE_PARSE_WORKERS_MAX = 8
+MOD_CHECK_QUEUE_PARSE_WORKERS_MAX = 16
+MOD_CHECK_QUEUE_PARSE_WORKERS_FALLBACK_MAX = 8
+UNUSED_MOD_ARCHIVE_PARSE_WORKERS_MAX = 8
 
 MOD_CHECK_QUEUE_SCENE_PARSE_WORKERS_KEY = "mod_check_queue_scene_parse_workers"
 MOD_CHECK_QUEUE_SCENE_PARSE_WORKERS_DEFAULT = 4
@@ -33,6 +35,16 @@ class SystemMemoryInfo:
 
 
 @dataclass(frozen=True)
+class RegularWorkerLimit:
+    requested: int
+    actual: int
+    ui_limit: int
+    cpu_limit: int
+    batch_count: int
+    reasons: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class SceneWorkerLimit:
     requested: int
     actual: int
@@ -49,6 +61,58 @@ class SceneWorkerLimit:
 
 def _clamp(value: int, minimum: int, maximum: int) -> int:
     return max(int(minimum), min(int(maximum), int(value)))
+
+
+def detect_logical_cpu_count() -> int:
+    try:
+        count = int(os.cpu_count() or 0)
+    except Exception:
+        count = 0
+    return count if count > 0 else MOD_CHECK_QUEUE_PARSE_WORKERS_FALLBACK_MAX
+
+
+def calculate_regular_worker_ui_limit(logical_cpu_count: int | None = None) -> int:
+    cpu_count = (
+        detect_logical_cpu_count()
+        if logical_cpu_count is None or int(logical_cpu_count or 0) <= 0
+        else int(logical_cpu_count)
+    )
+    return _clamp(
+        cpu_count,
+        MOD_CHECK_QUEUE_PARSE_WORKERS_MIN,
+        MOD_CHECK_QUEUE_PARSE_WORKERS_MAX,
+    )
+
+
+def calculate_regular_worker_runtime_limit(
+    requested: Any,
+    *,
+    logical_cpu_count: int | None = None,
+    batch_count: int = 1,
+) -> RegularWorkerLimit:
+    requested_workers = normalize_mod_check_queue_parse_workers(requested)
+    cpu_count = (
+        detect_logical_cpu_count()
+        if logical_cpu_count is None or int(logical_cpu_count or 0) <= 0
+        else max(1, int(logical_cpu_count))
+    )
+    ui_limit = calculate_regular_worker_ui_limit(cpu_count)
+    batches = max(0, int(batch_count or 0))
+    actual = min(requested_workers, ui_limit, cpu_count, batches) if batches else 0
+    reasons: list[str] = []
+    if actual < requested_workers:
+        if cpu_count < requested_workers or ui_limit < requested_workers:
+            reasons.append("逻辑 CPU 数")
+        if batches < requested_workers:
+            reasons.append("普通卡批次数")
+    return RegularWorkerLimit(
+        requested=requested_workers,
+        actual=max(0, int(actual)),
+        ui_limit=ui_limit,
+        cpu_limit=max(1, cpu_count),
+        batch_count=batches,
+        reasons=tuple(reasons),
+    )
 
 
 def detect_system_memory() -> SystemMemoryInfo:
@@ -195,9 +259,12 @@ def normalize_mod_check_queue_parse_workers(value: Any) -> int:
     )
 
 
-def mod_check_queue_parse_worker_options() -> list[int]:
+def mod_check_queue_parse_worker_options(
+    logical_cpu_count: int | None = None,
+) -> list[int]:
+    maximum = calculate_regular_worker_ui_limit(logical_cpu_count)
     return list(
-        range(MOD_CHECK_QUEUE_PARSE_WORKERS_MIN, MOD_CHECK_QUEUE_PARSE_WORKERS_MAX + 1)
+        range(MOD_CHECK_QUEUE_PARSE_WORKERS_MIN, maximum + 1)
     )
 
 
@@ -218,6 +285,22 @@ def set_mod_check_queue_parse_workers(owner: Any, value: Any) -> int:
         setattr(owner, "koi_paths", cfg)
     cfg[MOD_CHECK_QUEUE_PARSE_WORKERS_KEY] = workers
     return workers
+
+
+def unused_mod_archive_parse_worker_options() -> list[int]:
+    return list(
+        range(
+            MOD_CHECK_QUEUE_PARSE_WORKERS_MIN,
+            UNUSED_MOD_ARCHIVE_PARSE_WORKERS_MAX + 1,
+        )
+    )
+
+
+def unused_mod_archive_parse_workers(source: Any) -> int:
+    return min(
+        mod_check_queue_parse_workers(source),
+        UNUSED_MOD_ARCHIVE_PARSE_WORKERS_MAX,
+    )
 
 
 def normalize_mod_check_queue_scene_parse_workers(value: Any) -> int:

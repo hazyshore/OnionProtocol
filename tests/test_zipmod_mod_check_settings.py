@@ -8,6 +8,8 @@ from ui.mod_repository.settings import (
     MOD_CHECK_QUEUE_SCENE_PARSE_WORKERS_DEFAULT,
     MOD_CHECK_QUEUE_SCENE_PARSE_WORKERS_KEY,
     SystemMemoryInfo,
+    calculate_regular_worker_runtime_limit,
+    calculate_regular_worker_ui_limit,
     calculate_scene_worker_runtime_limit,
     calculate_scene_worker_ui_limit,
     estimate_scene_worker_memory,
@@ -19,25 +21,49 @@ from ui.mod_repository.settings import (
     normalize_mod_check_queue_scene_parse_workers,
     set_mod_check_queue_parse_workers,
     set_mod_check_queue_scene_parse_workers,
+    unused_mod_archive_parse_worker_options,
+    unused_mod_archive_parse_workers,
 )
 
 
 class ZipmodModCheckSettingsTests(unittest.TestCase):
-    def test_parse_worker_options_are_fixed_one_to_eight(self):
-        self.assertEqual(mod_check_queue_parse_worker_options(), list(range(1, 9)))
+    def test_parse_worker_options_follow_logical_cpu_with_hard_cap(self):
+        self.assertEqual(mod_check_queue_parse_worker_options(2), [1, 2])
+        self.assertEqual(mod_check_queue_parse_worker_options(8), list(range(1, 9)))
+        self.assertEqual(mod_check_queue_parse_worker_options(32), list(range(1, 17)))
+        self.assertEqual(calculate_regular_worker_ui_limit(4), 4)
 
     def test_parse_worker_value_is_clamped_to_safe_range(self):
         self.assertEqual(normalize_mod_check_queue_parse_workers(None), MOD_CHECK_QUEUE_PARSE_WORKERS_DEFAULT)
         self.assertEqual(normalize_mod_check_queue_parse_workers(0), 1)
         self.assertEqual(normalize_mod_check_queue_parse_workers("8"), 8)
-        self.assertEqual(normalize_mod_check_queue_parse_workers(99), 8)
+        self.assertEqual(normalize_mod_check_queue_parse_workers(99), 16)
 
     def test_parse_worker_setting_reads_and_writes_koi_paths(self):
         owner = SimpleNamespace(koi_paths={MOD_CHECK_QUEUE_PARSE_WORKERS_KEY: "4"})
 
         self.assertEqual(mod_check_queue_parse_workers(owner), 4)
-        self.assertEqual(set_mod_check_queue_parse_workers(owner, 99), 8)
-        self.assertEqual(owner.koi_paths[MOD_CHECK_QUEUE_PARSE_WORKERS_KEY], 8)
+        self.assertEqual(set_mod_check_queue_parse_workers(owner, 99), 16)
+        self.assertEqual(owner.koi_paths[MOD_CHECK_QUEUE_PARSE_WORKERS_KEY], 16)
+
+    def test_regular_runtime_limit_applies_cpu_and_batch_caps(self):
+        cpu_limited = calculate_regular_worker_runtime_limit(
+            16, logical_cpu_count=6, batch_count=20
+        )
+        self.assertEqual(cpu_limited.actual, 6)
+        self.assertIn("逻辑 CPU 数", cpu_limited.reasons)
+
+        batch_limited = calculate_regular_worker_runtime_limit(
+            12, logical_cpu_count=20, batch_count=3
+        )
+        self.assertEqual(batch_limited.actual, 3)
+        self.assertIn("普通卡批次数", batch_limited.reasons)
+
+    def test_unused_archive_keeps_conservative_eight_worker_cap(self):
+        owner = SimpleNamespace(koi_paths={MOD_CHECK_QUEUE_PARSE_WORKERS_KEY: 16})
+
+        self.assertEqual(unused_mod_archive_parse_worker_options(), list(range(1, 9)))
+        self.assertEqual(unused_mod_archive_parse_workers(owner), 8)
 
     def test_scene_ui_limit_scales_with_physical_memory(self):
         expected = {4: 2, 8: 4, 16: 8, 24: 12, 32: 16}
