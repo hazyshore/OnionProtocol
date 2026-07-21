@@ -198,6 +198,19 @@ def tr(key: str, **params: Any) -> str:
     return _format_value(key, value, params)
 
 
+def tr_for_locale(locale: Any, key: str, **params: Any) -> str:
+    """Translate one value for a supported locale without changing application state."""
+    key = str(key or "").strip()
+    target_locale, catalog = _catalog_for_locale(locale)
+    value = catalog.strings.get(key)
+    if value is None and target_locale != FALLBACK_LOCALE:
+        fallback = _catalogs.get(FALLBACK_LOCALE)
+        value = fallback.strings.get(key) if fallback else None
+    if value is None:
+        value = _missing_value(key, locale=target_locale)
+    return _format_value(key, value, params)
+
+
 def trn(key: str, count: int | float, **params: Any) -> str:
     key = str(key or "").strip()
     params = dict(params)
@@ -328,6 +341,17 @@ def _selected_catalog() -> _Catalog:
         return _catalogs[_current_locale]
 
 
+def _catalog_for_locale(locale: Any) -> tuple[str, _Catalog]:
+    _ensure_configured()
+    target = normalize_locale(locale)
+    with _lock:
+        catalog = _catalogs.get(target)
+        if catalog is None:
+            target = FALLBACK_LOCALE if FALLBACK_LOCALE in _catalogs else _current_locale
+            catalog = _catalogs[target]
+        return target, catalog
+
+
 def _lookup_string(key: str) -> str:
     catalog = _selected_catalog()
     value = catalog.strings.get(key)
@@ -355,13 +379,14 @@ def _lookup_plural(key: str) -> Mapping[str, str]:
     return value or {}
 
 
-def _missing_value(key: str) -> str:
+def _missing_value(key: str, *, locale: str | None = None) -> str:
     marker = f"[[{key}]]"
+    target_locale = normalize_locale(locale) if locale else current_locale()
     with _lock:
-        token = (_current_locale, key)
+        token = (target_locale, key)
         if token not in _missing_keys:
             _missing_keys.add(token)
-            _LOG.error("Missing translation key %s for %s", key, _current_locale)
+            _LOG.error("Missing translation key %s for %s", key, target_locale)
     return marker
 
 

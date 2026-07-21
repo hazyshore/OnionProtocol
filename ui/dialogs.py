@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Mapping
 
 from PySide6 import QtWidgets
 from PySide6.QtCore import QUrl, Qt, Signal
@@ -178,6 +178,7 @@ class ThemedMessageBox(_ThemedDialogBase):
         buttons=QMessageBox.StandardButton.Ok,
         default_button=QMessageBox.StandardButton.NoButton,
         highlight_default_button: bool = True,
+        button_texts: Mapping[QMessageBox.StandardButton, str] | None = None,
     ) -> None:
         super().__init__(parent, title=title)
         self.setObjectName("ThemedMessageBox")
@@ -185,6 +186,7 @@ class ThemedMessageBox(_ThemedDialogBase):
         self._clicked_button = QMessageBox.StandardButton.NoButton
         self._default_button = default_button or QMessageBox.StandardButton.NoButton
         self._highlight_default_button = bool(highlight_default_button)
+        self._button_texts = dict(button_texts or {})
         self._standard_buttons = _ordered_message_buttons(buttons)
         self._escape_button = self._resolve_escape_button(self._standard_buttons)
 
@@ -211,7 +213,11 @@ class ThemedMessageBox(_ThemedDialogBase):
         button_row.addStretch(1)
         self._buttons: dict[QPushButton, QMessageBox.StandardButton] = {}
         for standard_button in self._standard_buttons:
-            button = QPushButton(_message_button_text(standard_button), self)
+            button = QPushButton(
+                self._button_texts.get(standard_button)
+                or _message_button_text(standard_button),
+                self,
+            )
             if self._highlight_default_button and _is_primary_message_button(standard_button, default_button):
                 button.setObjectName("PrimaryActionButton")
             button.clicked.connect(lambda _checked=False, value=standard_button: self._finish(value))

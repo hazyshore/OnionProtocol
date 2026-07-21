@@ -1,6 +1,6 @@
 {
   "strings": {
-    "theme.mahiro_rust_pastel.name": "Махиро - тема по умолчанию",
+    "theme.mahiro_rust_pastel.name": "Тема по умолчанию",
     "theme.solid_dark_purple.name": "Тёмно-синий Синий",
     "theme.solid_dark_purple.description": "Оригинальная темная тема",
     "settings.language.card_title": "Язык и регион",
@@ -9,7 +9,7 @@
     "settings.language.current_pending": "Выбран язык: {language}. Он будет применён после перезапуска.",
     "settings.theme.external": "{name} (внешний файл)",
     "settings.theme.external_fallback": "Внешняя тема",
-    "theme.builtin_mahiro_rust_pastel.name": "Махиро Рост Пастель",
+    "theme.builtin_mahiro_rust_pastel.name": "Тема по умолчанию",
     "theme.builtin_solid_dark_purple.name": "Твердый темный фиолетовый",
     "theme.builtin_default_dark.name": "По умолчанию Тёмный",
     "settings.paths.title": "Пути Koikatsu",
@@ -87,7 +87,7 @@
     "settings.tools.status.invalid": "Недействительный путь",
     "settings.tools.status.invalid_fallback": "Недействительный путь; попытка автоматического обнаружения",
     "settings.tools.status_line": "{tool}: {status} ({mode}) | {path}",
-    "settings.theme.current_default": "Тема: Махиро - По умолчанию",
+    "settings.theme.current_default": "Текущая тема: Тема по умолчанию",
     "settings.theme.current": "Тема: {name}",
     "settings.theme.description": "Описание: {description}",
     "settings.theme.file": "Файл: {path}",

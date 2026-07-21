@@ -1,6 +1,6 @@
 {
   "strings": {
-    "theme.mahiro_rust_pastel.name": "Mahiro - 默认主题",
+    "theme.mahiro_rust_pastel.name": "默认主题",
     "theme.solid_dark_purple.name": "暗蓝灰",
     "theme.solid_dark_purple.description": "原默认深色主题",
     "settings.language.card_title": "语言与区域",
@@ -9,7 +9,7 @@
     "settings.language.current_pending": "已选择 {language}，重启后生效。",
     "settings.theme.external": "{name}（外部文件）",
     "settings.theme.external_fallback": "外部外观主题",
-    "theme.builtin_mahiro_rust_pastel.name": "真寻锈粉",
+    "theme.builtin_mahiro_rust_pastel.name": "默认主题",
     "theme.builtin_solid_dark_purple.name": "深紫纯色",
     "theme.builtin_default_dark.name": "默认暗色",
     "settings.paths.title": "恋活路径设置",
@@ -87,7 +87,7 @@
     "settings.tools.status.invalid": "路径失效",
     "settings.tools.status.invalid_fallback": "路径失效，已尝试自动检测",
     "settings.tools.status_line": "{tool}：{status}（{mode}） | {path}",
-    "settings.theme.current_default": "当前外观：Mahiro - 默认主题",
+    "settings.theme.current_default": "当前外观：默认主题",
     "settings.theme.current": "当前外观：{name}",
     "settings.theme.description": "描述：{description}",
     "settings.theme.file": "文件：{path}",

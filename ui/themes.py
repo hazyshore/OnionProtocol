@@ -1095,7 +1095,11 @@ def default_theme() -> LoadedTheme:
     colors["resource_browser_thumb_border"] = "#5796df"
     colors["resource_browser_thumb_hover_border"] = "#78b4f0"
     colors["resource_browser_thumb_selected_border"] = "#f48cac"
-    return replace(theme, colors=colors)
+    return replace(
+        theme,
+        name=tr("theme.mahiro_rust_pastel.name"),
+        colors=colors,
+    )
 
 
 def solid_dark_purple_theme(ref: str = SOLID_DARK_PURPLE_THEME_ID, errors: tuple[str, ...] = ()) -> LoadedTheme:

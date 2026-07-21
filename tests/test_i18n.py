@@ -2,6 +2,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from app.i18n import (
     CatalogError,
@@ -12,6 +14,7 @@ from app.i18n import (
     startup_locale_from_config,
     normalize_locale,
     tr,
+    tr_for_locale,
     tr_rich,
     trn,
 )
@@ -70,6 +73,61 @@ class I18nTests(unittest.TestCase):
         self.assertEqual(trn("common.files.count", 3), "3 files")
         self.assertIn("7", tr("settings.paths.scan_line", count=7))
 
+    def test_translates_for_target_locale_without_changing_current_locale(self):
+        configure_i18n("zh-CN", ROOT)
+        self.assertEqual(
+            tr_for_locale("en-US", "common.restart_required.title"),
+            "Restart Required",
+        )
+        self.assertEqual(
+            tr_for_locale("ja-JP", "common.restart_required.title"),
+            "再起動が必要です",
+        )
+        self.assertEqual(current_locale(), "zh-CN")
+
+    def test_language_restart_dialog_uses_newly_selected_locale(self):
+        from PySide6.QtWidgets import QMessageBox
+        from ui.pages import settings_page
+
+        expected = {
+            "en-US": ("English", "Restart Required", "OK"),
+            "ja-JP": ("日本語", "再起動が必要です", "確認"),
+        }
+        for locale, (name, title, button_text) in expected.items():
+            with self.subTest(locale=locale):
+                configure_i18n("zh-CN", ROOT)
+                captured = {}
+
+                class FakeDialog:
+                    def __init__(self, _parent, **kwargs):
+                        captured.update(kwargs)
+
+                    def exec(self):
+                        captured["executed"] = True
+
+                status = SimpleNamespace(setText=lambda text: captured.update(status=text))
+                window = SimpleNamespace(
+                    language="zh-CN",
+                    language_combo=SimpleNamespace(
+                        currentData=lambda: locale,
+                        currentText=lambda: name,
+                    ),
+                    language_status_label=status,
+                    save_config=lambda: captured.update(saved=True),
+                )
+                with patch.object(settings_page, "ThemedMessageBox", FakeDialog):
+                    settings_page.apply_selected_language(window)
+
+                self.assertTrue(captured["saved"])
+                self.assertTrue(captured["executed"])
+                self.assertEqual(captured["title"], title)
+                self.assertEqual(
+                    captured["button_texts"][QMessageBox.StandardButton.Ok],
+                    button_text,
+                )
+                self.assertIn(name, captured["status"])
+                self.assertEqual(current_locale(), "zh-CN")
+
     def test_rich_text_uses_language_specific_order_and_theme_roles(self):
         expected_titles = {
             "zh-CN": "卡片浏览器",
@@ -85,6 +143,23 @@ class I18nTests(unittest.TestCase):
                 segments = tr_rich("page.card_browser.title", theme_id="re_zero_isekai")
                 self.assertEqual("".join(item["text"] for item in segments), expected)
                 self.assertEqual(segments[0]["role"], "title_ice")
+
+    def test_default_theme_name_is_localized_consistently(self):
+        expected_names = {
+            "zh-CN": "默认主题",
+            "en-US": "Default Theme",
+            "zh-TW": "預設主題",
+            "ja-JP": "デフォルトテーマ",
+            "ko-KR": "기본 테마",
+            "ru-RU": "Тема по умолчанию",
+        }
+        for locale, expected in expected_names.items():
+            with self.subTest(locale=locale):
+                configure_i18n(locale, ROOT)
+                self.assertEqual(tr("theme.mahiro_rust_pastel.name"), expected)
+                self.assertEqual(
+                    tr("theme.builtin_mahiro_rust_pastel.name"), expected
+                )
 
     def test_russian_plural_rules(self):
         configure_i18n("ru-RU", ROOT)

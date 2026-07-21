@@ -1,6 +1,6 @@
 {
   "strings": {
-    "theme.mahiro_rust_pastel.name": "マヒロ - デフォルトテーマ",
+    "theme.mahiro_rust_pastel.name": "デフォルトテーマ",
     "theme.solid_dark_purple.name": "ダークブルー グレー",
     "theme.solid_dark_purple.description": "オリジナルダークテーマ",
     "settings.language.card_title": "言語と地域",
@@ -9,7 +9,7 @@
     "settings.language.current_pending": "{language} を選択しました。再起動後に適用されます。",
     "settings.theme.external": "{name} (外部ファイル)",
     "settings.theme.external_fallback": "外部テーマ",
-    "theme.builtin_mahiro_rust_pastel.name": "マヒロ・ルスト・パステル",
+    "theme.builtin_mahiro_rust_pastel.name": "デフォルトテーマ",
     "theme.builtin_solid_dark_purple.name": "濃い黒い紫",
     "theme.builtin_default_dark.name": "デフォルト ダーク",
     "settings.paths.title": "Koikatsu 経路",
@@ -87,7 +87,7 @@
     "settings.tools.status.invalid": "不正な経路",
     "settings.tools.status.invalid_fallback": "誤った経路;自動検出が試みられた",
     "settings.tools.status_line": "{tool}: {status} ({mode}) | {path}",
-    "settings.theme.current_default": "現在のテーマ:マヒロ - デフォルト",
+    "settings.theme.current_default": "現在のテーマ：デフォルトテーマ",
     "settings.theme.current": "テーマ: {name}",
     "settings.theme.description": "記述: {description}",
     "settings.theme.file": "ファイル: {path}",

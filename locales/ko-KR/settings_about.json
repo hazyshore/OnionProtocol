@@ -1,6 +1,6 @@
 {
   "strings": {
-    "theme.mahiro_rust_pastel.name": "마히로 - 기본 주제는",
+    "theme.mahiro_rust_pastel.name": "기본 테마",
     "theme.solid_dark_purple.name": "어두운 파란색 회색",
     "theme.solid_dark_purple.description": "오리지널 암흑 테마",
     "settings.language.card_title": "언어 및 지역",
@@ -9,7 +9,7 @@
     "settings.language.current_pending": "{language}을(를) 선택했습니다. 다시 시작한 후 적용됩니다.",
     "settings.theme.external": "{name} (외부 파일)",
     "settings.theme.external_fallback": "외부 주제는",
-    "theme.builtin_mahiro_rust_pastel.name": "마히로 러스트 패스텔",
+    "theme.builtin_mahiro_rust_pastel.name": "기본 테마",
     "theme.builtin_solid_dark_purple.name": "단단한 암흑 보라색",
     "theme.builtin_default_dark.name": "기본적으로 어두운",
     "settings.paths.title": "Koikatsu 경로",
@@ -87,7 +87,7 @@
     "settings.tools.status.invalid": "유효하지 않은 경로",
     "settings.tools.status.invalid_fallback": "유효하지 않은 경로; 자동 탐지 시도",
     "settings.tools.status_line": "{tool}: {status} ({mode}) | {path}",
-    "settings.theme.current_default": "현재 주제: 마히로 - 기본",
+    "settings.theme.current_default": "현재 테마: 기본 테마",
     "settings.theme.current": "현재 주제는: {name}",
     "settings.theme.description": "설명: {description}",
     "settings.theme.file": "파일: {path}",

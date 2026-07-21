@@ -1,6 +1,6 @@
 {
   "strings": {
-    "theme.mahiro_rust_pastel.name": "Mahiro - Default Theme",
+    "theme.mahiro_rust_pastel.name": "Default Theme",
     "theme.solid_dark_purple.name": "Dark Blue Gray",
     "theme.solid_dark_purple.description": "Original dark theme",
     "settings.language.card_title": "Language & Region",
@@ -9,7 +9,7 @@
     "settings.language.current_pending": "{language} is selected and will be applied after restart.",
     "settings.theme.external": "{name} (external file)",
     "settings.theme.external_fallback": "External theme",
-    "theme.builtin_mahiro_rust_pastel.name": "Mahiro Rust Pastel",
+    "theme.builtin_mahiro_rust_pastel.name": "Default Theme",
     "theme.builtin_solid_dark_purple.name": "Solid Dark Purple",
     "theme.builtin_default_dark.name": "Default Dark",
     "settings.paths.title": "Koikatsu Paths",
@@ -87,7 +87,7 @@
     "settings.tools.status.invalid": "Invalid path",
     "settings.tools.status.invalid_fallback": "Invalid path; auto-detection was attempted",
     "settings.tools.status_line": "{tool}: {status} ({mode}) | {path}",
-    "settings.theme.current_default": "Current theme: Mahiro - Default",
+    "settings.theme.current_default": "Current theme: Default Theme",
     "settings.theme.current": "Current theme: {name}",
     "settings.theme.description": "Description: {description}",
     "settings.theme.file": "File: {path}",

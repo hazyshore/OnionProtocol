@@ -36,7 +36,7 @@ class ThemeLoaderTests(unittest.TestCase):
         theme = load_theme(DEFAULT_THEME_ID, root)
         self.assertEqual(theme.ref, DEFAULT_THEME_ID)
         self.assertEqual(theme.theme_id, "mahiro_rust_pastel")
-        self.assertEqual(theme.name, "Mahiro - 默认主题")
+        self.assertEqual(theme.name, "默认主题")
         self.assertEqual(theme.description, "")
         self.assertFalse(theme.errors)
         self.assertEqual(theme.colors["app_bg"], "#fffafd")

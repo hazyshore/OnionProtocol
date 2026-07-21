@@ -25,6 +25,7 @@ from app.i18n import (
     localized_theme_name,
     normalize_locale,
     tr,
+    tr_for_locale,
 )
 from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_tools import (
@@ -37,6 +38,7 @@ from core.koi_tools import (
     validate_mod_repository,
 )
 from core.koi_loader.cloud_mirror import get_cloud_member_status, normalize_cloud_config
+from ui.dialogs import ThemedMessageBox
 from ui.themes import (
     DEFAULT_THEME_ID,
     LEGACY_DEFAULT_THEME_ID,
@@ -859,15 +861,28 @@ def apply_selected_language(self):
     self.language = selected
     if hasattr(self, "save_config"):
         self.save_config()
-    message = tr("settings.language.current_pending", language=combo.currentText())
+    message = tr_for_locale(
+        selected,
+        "settings.language.current_pending",
+        language=combo.currentText(),
+    )
     status = getattr(self, "language_status_label", None)
     if status is not None:
         status.setText(message)
-    QMessageBox.information(
+    dialog = ThemedMessageBox(
         self,
-        tr("common.restart_required.title"),
-        tr("common.restart_required.message"),
+        icon=QMessageBox.Icon.Information,
+        title=tr_for_locale(selected, "common.restart_required.title"),
+        text=tr_for_locale(selected, "common.restart_required.message"),
+        buttons=QMessageBox.StandardButton.Ok,
+        default_button=QMessageBox.StandardButton.Ok,
+        button_texts={
+            QMessageBox.StandardButton.Ok: tr_for_locale(
+                selected, "dialog.button.ok"
+            )
+        },
     )
+    dialog.exec()
 
 
 def refresh_theme_settings(self):
