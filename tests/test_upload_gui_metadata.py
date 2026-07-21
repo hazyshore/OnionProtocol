@@ -7,6 +7,7 @@ try:
         MAX_UPLOAD_CHALIST_METADATA_ENTRIES,
         UPLOADER_PROTOCOL_VERSION,
         UPLOAD_GUID_EXCLUSIONS_ENABLED,
+        UPLOAD_MAX_FILE_BYTES,
         ModUploadItem,
         apply_upload_history_skip,
         is_sha256_not_found_response,
@@ -28,6 +29,18 @@ class UploadGuiMetadataTests(unittest.TestCase):
             self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
 
         self.assertFalse(UPLOAD_GUID_EXCLUSIONS_ENABLED)
+
+    def test_upload_max_file_size_is_350_mb(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+
+        self.assertEqual(UPLOAD_MAX_FILE_BYTES, 350 * 1024 * 1024)
+        item = ModUploadItem(
+            path=Path("Large.zipmod"),
+            guid="com.test.large",
+            size=UPLOAD_MAX_FILE_BYTES,
+        )
+        self.assertTrue(should_use_multipart_upload(item, upload_metadata_for_item(item, "mods")))
 
     def test_metadata_contains_v2_shader_and_chalist_fields(self):
         if UPLOAD_GUI_IMPORT_ERROR is not None:
