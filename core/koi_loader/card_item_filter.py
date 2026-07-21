@@ -4,7 +4,6 @@ from typing import Any
 
 
 CARD_RESOURCE_FILE_TYPES = frozenset({"character", "coordinate", "scene"})
-ORDINARY_PNG_LABELS = frozenset({"普通 PNG", "\u93c5\ue1c0\u20ac?PNG"})
 
 
 def item_value(item: object, key: str, default: Any = "") -> Any:
@@ -42,7 +41,7 @@ def item_is_ordinary_png(item: object) -> bool:
     return (
         bool(item_value(item, "is_png", False))
         and not bool(item_value(item, "is_card", False))
-        and item_status_text(item) in ORDINARY_PNG_LABELS
+        and int(item_value(item, "extra_size", 0) or 0) <= 0
     )
 
 

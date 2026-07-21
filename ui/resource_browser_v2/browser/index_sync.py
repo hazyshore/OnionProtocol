@@ -1,6 +1,8 @@
 # 卡片浏览器索引同步：把磁盘扫描结果增量写入 resource_browser_cache。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from hashlib import sha1
 import time
 from dataclasses import dataclass
@@ -265,11 +267,11 @@ def default_card_item_for_index(path: Path) -> dict | None:
         "scene": "scene",
     }.get(str(card.card_type or ""), "png")
     game = "kks" if str(card.card_type or "") == "kks_character" else "kk"
-    status = "已识别"
+    status = tr("batch.status.identified")
     error = ""
     if not bool(card.is_png):
         file_type = "error"
-        status = "不是 PNG"
+        status = tr("batch.status.not_png")
         error = str(card.note or "")
     data = {
         "path": str(path.resolve(strict=False)),
@@ -277,7 +279,7 @@ def default_card_item_for_index(path: Path) -> dict | None:
         "game": game,
         "game_mods_path": "",
         "file_type": file_type,
-        "label": str(card.card_label or "未知"),
+        "label": str(card.card_label or tr("batch.label.unknown")),
         "marker": str(card.marker or ""),
         "is_card": bool(card.is_card),
         "is_png": bool(card.is_png),

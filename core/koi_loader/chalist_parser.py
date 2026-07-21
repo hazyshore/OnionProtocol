@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -45,6 +47,7 @@ class ChaListData:
         return asdict(self)
 
 
+# i18n: exclude-start - source field names from Japanese ChaListData payloads
 _FIELD_ALIASES: Dict[str, tuple[str, ...]] = {
     "id": ("id", "Id", "ID", "no", "No", "番号"),
     "category_no": ("categoryNo", "CategoryNo", "category", "Category", "category_no"),
@@ -54,6 +57,7 @@ _FIELD_ALIASES: Dict[str, tuple[str, ...]] = {
     "thumb_ab": ("ThumbAB", "thumbAB", "thumb_ab", "ThumbnailAB"),
     "thumb_tex": ("ThumbTex", "thumbTex", "thumb_tex", "ThumbnailTex"),
 }
+# i18n: exclude-end
 
 
 def _require_msgpack() -> None:
@@ -68,7 +72,7 @@ def _require_msgpack() -> None:
             HAS_MSGPACK = True
             return
     if not HAS_MSGPACK:
-        raise KoiLoaderError("缺少 msgpack 依赖，无法解析 ChaListData .bytes。")
+        raise KoiLoaderError(tr("report.require_msgpack.text_84ad6aec9d"))
 
 
 def _unpack(data: bytes) -> Any:
@@ -202,13 +206,13 @@ def parse_chalist_bytes(data: bytes, *, list_name: str = "", source_path: str = 
     """
 
     if not data:
-        raise KoiLoaderError("ChaListData 为空。")
+        raise KoiLoaderError(tr("report.parse_chalist_bytes.text_9084fab1ed"))
     try:
         root_obj = _unpack(data)
     except Exception as exc:
-        raise KoiLoaderError(f"ChaListData MessagePack 解析失败：{exc}") from exc
+        raise KoiLoaderError(tr("report.parse_chalist_bytes.text_94410493b2", value1=exc)) from exc
     if not isinstance(root_obj, Mapping):
-        raise KoiLoaderError(f"ChaListData 顶层结构不是 map：{type(root_obj).__name__}")
+        raise KoiLoaderError(tr("report.parse_chalist_bytes.text_fcede2cb08", value1=type(root_obj).__name__))
 
     root = _normalise_mapping(root_obj)
     category_no = _as_int(_get_any(root, "categoryNo", "CategoryNo", "category", default=-1), -1)
@@ -236,7 +240,7 @@ def parse_chalist_bytes(data: bytes, *, list_name: str = "", source_path: str = 
         result.entries.append(entry)
 
     if not result.entries:
-        result.warnings.append("未从 dictList 中解析到条目。")
+        result.warnings.append(tr("report.parse_chalist_bytes.text_0ebae41927"))
     return result
 
 

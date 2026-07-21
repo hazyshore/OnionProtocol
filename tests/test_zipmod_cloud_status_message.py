@@ -53,7 +53,7 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         self.assertIn("仓库可补：6 项", message)
         self.assertIn("仓库未找到：1 项", message)
         self.assertIn("本次云端检查 GUID / Shader：1 项", message)
-        self.assertEqual(harness.koi_zipmod_mod_usage_rows[-1]["cloud_status"], "未收录")
+        self.assertEqual(harness.koi_zipmod_mod_usage_rows[-1]["cloud_status"], "not_listed")
 
     def test_cloud_status_check_uses_selected_dependency_rows_when_present(self):
         harness = _Harness()
@@ -235,7 +235,7 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
             koi_zipmod_page._finish_cloud_status_check(harness, {"entries": [entry], "total_items": 1})
 
         row = harness.koi_zipmod_mod_usage_rows[0]
-        self.assertEqual(row["cloud_status"], "云端多候选需确认")
+        self.assertEqual(row["cloud_status"], "multi_candidate")
         self.assertEqual(len(row["_cloud_candidates"]), 2)
         self.assertIs(row["_cloud_multi_entry"], entry)
 
@@ -346,7 +346,7 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
             self.assertTrue(captured["started"])
             self.assertEqual(captured["jobs"][0]["entry"], chosen)
             self.assertEqual(captured["jobs"][0]["key"], "c" * 64)
-            self.assertEqual(row["cloud_status"], "云端可补")
+            self.assertEqual(row["cloud_status"], "available")
 
     def test_download_cloud_available_can_queue_all_multi_candidates(self):
         harness = _Harness()
@@ -415,7 +415,7 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
 
             self.assertTrue(captured["started"])
             self.assertEqual([job["key"] for job in captured["jobs"]], ["c" * 64, "d" * 64])
-            self.assertEqual(row["cloud_status"], "云端可补")
+            self.assertEqual(row["cloud_status"], "available")
             self.assertIn("已选择全部云端候选", row["diagnostic"])
 
 

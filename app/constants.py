@@ -43,19 +43,8 @@ PACK_DICTIONARY_OPTIONS = (
     "16 GB",
 )
 DEFAULT_PACK_DICTIONARY_SIZE = "32 MB"
-PACK_COMPRESSION_LEVEL_OPTIONS = (
-    "0 - 仅存储",
-    "1 - 极速压缩",
-    "2",
-    "3 - 快速压缩",
-    "4",
-    "5 - 标准压缩",
-    "6",
-    "7 - 最大压缩",
-    "8",
-    "9 - 极限压缩",
-)
-DEFAULT_PACK_COMPRESSION_LEVEL = "5 - 标准压缩"
+PACK_COMPRESSION_LEVEL_OPTIONS = tuple(str(value) for value in range(10))
+DEFAULT_PACK_COMPRESSION_LEVEL = "5"
 PACK_METHOD_OPTIONS = ("LZMA2", "LZMA", "PPMd", "BZip2")
 DEFAULT_PACK_METHOD = "LZMA2"
 PACK_THREAD_METHOD_LIMITS = {
@@ -67,7 +56,7 @@ PACK_THREAD_METHOD_LIMITS = {
 PACK_WORD_SIZE_OPTIONS = ("8", "12", "16", "24", "32", "48", "64", "96", "128", "192", "256", "273")
 DEFAULT_PACK_WORD_SIZE = "32"
 PACK_SOLID_BLOCK_OPTIONS = (
-    "非固实",
+    "non_solid",
     "1 MB",
     "2 MB",
     "4 MB",
@@ -85,7 +74,7 @@ PACK_SOLID_BLOCK_OPTIONS = (
     "16 GB",
     "32 GB",
     "64 GB",
-    "固实",
+    "solid",
 )
 DEFAULT_PACK_SOLID_BLOCK_SIZE = "8 GB"
 PACK_THREAD_OPTIONS = tuple(

@@ -1,6 +1,8 @@
 # 卡片浏览器 v2 嵌入宿主：承接旧管理页中的 embedded browser 容器和刷新逻辑。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QLabel, QFrame, QSizePolicy, QVBoxLayout
 
@@ -72,7 +74,7 @@ def setup_manage_resource_browser_host(self, body) -> None:
     self.koi_manage_resource_browser_layout.setContentsMargins(0, 0, 0, 0)
     self.koi_manage_resource_browser_layout.setSpacing(0)
 
-    self.koi_manage_resource_browser_placeholder = QLabel("选择文件夹并扫描后，这里会显示资源浏览器。")
+    self.koi_manage_resource_browser_placeholder = QLabel(tr("card_browser.setup_manage_resource_browser_host.text_12655eef93"))
     self.koi_manage_resource_browser_placeholder.setObjectName("ToolHintLabel")
     self.koi_manage_resource_browser_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
     self.koi_manage_resource_browser_placeholder.setMinimumHeight(360)
@@ -137,7 +139,7 @@ def _show_manage_resource_browser_placeholder(self, text: str = "") -> None:
     placeholder = getattr(self, "koi_manage_resource_browser_placeholder", None)
     if placeholder is None:
         return
-    placeholder.setText(text or "选择文件夹并扫描后，这里会显示资源浏览器。")
+    placeholder.setText(text or tr("card_browser.setup_manage_resource_browser_host.text_12655eef93"))
     placeholder.show()
 
 

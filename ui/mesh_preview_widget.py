@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -232,13 +235,13 @@ class MeshPreviewWidget(QWidget):
         self._draw_grid(painter)
         visible_items = self.visible_items()
         if not self.mesh_items or not visible_items:
-            self._draw_empty(painter, "未加载 OBJ。\n请先导出 Mesh OBJ，然后选择或添加一个 .obj 进行预览。")
+            self._draw_empty(painter, tr("ui.paintevent.text_5bad61c948"))
             painter.end()
             return
         try:
             self._draw_scene(painter, visible_items)
         except Exception as exc:
-            self._draw_empty(painter, f"预览渲染失败：{exc}")
+            self._draw_empty(painter, tr("ui.paintevent.text_5f5565e61a", value1=exc))
         painter.end()
 
     def _draw_empty(self, painter: QPainter, text: str):
@@ -412,15 +415,15 @@ class MeshPreviewWidget(QWidget):
         painter.setFont(font)
         summary = self.scene_summary()
         first_name = self.mesh_items[0].display_name if self.mesh_items else "OBJ Mesh"
-        title = first_name if summary["mesh_count"] == 1 else f"组合预览：{summary['visible_count']}/{summary['mesh_count']} 个 Mesh 可见"
+        title = first_name if summary["mesh_count"] == 1 else tr("ui.draw_overlay.text_881f6de681", value1=summary['visible_count'], value2=summary['mesh_count'])
         lines = [
             title,
-            f"顶点 {summary['visible_vertex_count']} / 总 {summary['vertex_count']} | 面 {summary['visible_face_count']} / 总 {summary['face_count']}",
-            f"旋转 X {self.rotation_x:.0f}° / Y {self.rotation_y:.0f}° | 缩放 {self.zoom:.2f}x",
-            "左键旋转，滚轮缩放，右键/中键平移",
+            tr("ui.draw_overlay.text_7897cb9f79", value1=summary['visible_vertex_count'], value2=summary['vertex_count'], value3=summary['visible_face_count'], value4=summary['face_count']),
+            tr("ui.draw_overlay.text_135340b089", value1=self.rotation_x, value2=self.rotation_y, value3=self.zoom),
+            tr("ui.draw_overlay.text_35d778f828"),
         ]
         if summary["visible_face_count"] > self._max_draw_faces:
-            lines.append(f"预览已截断：显示前 {self._max_draw_faces} 个面")
+            lines.append(tr("ui.draw_overlay.text_2167a4dc02", value1=self._max_draw_faces))
         text = "\n".join(lines)
         rect = self.rect().adjusted(12, 10, -12, -10)
         painter.setPen(QColor(0, 0, 0, 120))

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import struct
 import zipfile
@@ -144,7 +146,7 @@ def inspect_zipmod_resources(path: Path, max_items: int = 80) -> ZipmodResourceR
     target = Path(path)
     report = ZipmodResourceReport(path=str(target), file_name=target.name, file_size=target.stat().st_size if target.exists() else 0)
     if not target.is_file():
-        report.warnings.append(f"文件不存在：{target}")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_c5c84d23a1", value1=target))
         return report
     try:
         with zipfile.ZipFile(target, "r") as zf:
@@ -185,9 +187,9 @@ def inspect_zipmod_resources(path: Path, max_items: int = 80) -> ZipmodResourceR
             largest = sorted(infos, key=lambda item: item.file_size, reverse=True)[:max_items]
             report.largest_files = [_entry_summary(info, "largest") for info in largest]
     except zipfile.BadZipFile:
-        report.warnings.append("不是有效 zip 文件，或文件已损坏。")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_747108f4d8"))
     except Exception as exc:
-        report.warnings.append(f"资源扫描失败：{exc}")
+        report.warnings.append(tr("report.inspect_zipmod_resources.text_1ea18d82ce", value1=exc))
 
     return report
 
@@ -212,33 +214,33 @@ def _format_entries(title: str, entries: List[ZipEntrySummary], limit: int = 30)
             size += f" | {item.image_width}×{item.image_height}"
         lines.append(f"- {item.path} | {size}")
     if len(entries) > limit:
-        lines.append(f"... 还有 {len(entries) - limit} 项未显示")
+        lines.append(tr("report.format_entries.text_f3fc04a534", value1=len(entries) - limit))
     lines.append("")
     return lines
 
 
 def resource_report_to_text(report: ZipmodResourceReport) -> str:
     lines = [
-        "Zipmod 资源清单",
-        f"文件：{report.file_name}",
-        f"路径：{report.path}",
-        f"文件大小：{report.file_size / 1024 / 1024:.2f} MB" if report.file_size else "文件大小：未知",
-        f"条目总数：{report.total_entries}",
-        f"未压缩总量：{report.total_uncompressed_size / 1024 / 1024:.2f} MB",
-        f"压缩后总量：{report.total_compressed_size / 1024 / 1024:.2f} MB",
+        tr("report.resource_report_to_text.text_a738a7aa39"),
+        tr("report.material_preview_report_to_text.text_fdb2d62def", value1=report.file_name),
+        tr("report.character_smart_preview_report_to_text.text_417c47a3fd", value1=report.path),
+        tr("report.unity_asset_report_to_text.text_f38f99c574", value1=report.file_size / 1024 / 1024) if report.file_size else tr("report.unity_asset_report_to_text.text_f464b103d5"),
+        tr("report.resource_report_to_text.text_9cb1ee720e", value1=report.total_entries),
+        tr("report.resource_report_to_text.text_c561d9eb5f", value1=report.total_uncompressed_size / 1024 / 1024),
+        tr("report.resource_report_to_text.text_e589ccb10d", value1=report.total_compressed_size / 1024 / 1024),
         "",
-        "资源统计：",
+        tr("report.resource_report_to_text.text_8640f7d180"),
         f"- manifest.xml：{len(report.manifest_paths)}",
-        f"- AssetBundle 明确候选：{len(report.asset_bundles)}",
-        f"- AssetBundle 路径候选：{len(report.bundle_candidates)}",
-        f"- 贴图文件：{len(report.textures)}",
-        f"- 缩略图候选：{len(report.thumbnails)}",
-        f"- 文本/配置文件：{len(report.text_files)}",
-        f"- List 相关文件：{len(report.list_files)}",
-        f"- 模型文件：{len(report.model_files)}",
-        f"- 材质线索：{len(report.material_hints)}",
-        f"- 网格线索：{len(report.mesh_hints)}",
-        f"- 嵌套压缩包：{len(report.nested_archives)}",
+        tr("report.resource_report_to_text.text_72f8ac3219", value1=len(report.asset_bundles)),
+        tr("report.resource_report_to_text.text_48b9bd9c00", value1=len(report.bundle_candidates)),
+        tr("report.resource_report_to_text.text_a61b447adc", value1=len(report.textures)),
+        tr("report.resource_report_to_text.text_c5d05a4e55", value1=len(report.thumbnails)),
+        tr("report.resource_report_to_text.text_88628c583b", value1=len(report.text_files)),
+        tr("report.resource_report_to_text.text_673a10801a", value1=len(report.list_files)),
+        tr("report.resource_report_to_text.text_6a172a83a9", value1=len(report.model_files)),
+        tr("report.resource_report_to_text.text_8396535856", value1=len(report.material_hints)),
+        tr("report.resource_report_to_text.text_0af2398dd0", value1=len(report.mesh_hints)),
+        tr("report.resource_report_to_text.text_905cb88aba", value1=len(report.nested_archives)),
         "",
     ]
     if report.manifest_paths:
@@ -246,19 +248,19 @@ def resource_report_to_text(report: ZipmodResourceReport) -> str:
         for item in report.manifest_paths[:20]:
             lines.append(f"- {item}")
         lines.append("")
-    lines.extend(_format_entries("AssetBundle 明确候选：", report.asset_bundles))
-    lines.extend(_format_entries("AssetBundle 路径候选：", report.bundle_candidates))
-    lines.extend(_format_entries("贴图文件：", report.textures))
-    lines.extend(_format_entries("缩略图候选：", report.thumbnails))
-    lines.extend(_format_entries("List 相关文件：", report.list_files))
-    lines.extend(_format_entries("最大文件：", report.largest_files, limit=20))
+    lines.extend(_format_entries(tr("report.resource_report_to_text.text_67dcc656fe"), report.asset_bundles))
+    lines.extend(_format_entries(tr("report.resource_report_to_text.text_b1b6558809"), report.bundle_candidates))
+    lines.extend(_format_entries(tr("report.resource_report_to_text.text_48f704d8ee"), report.textures))
+    lines.extend(_format_entries(tr("report.resource_report_to_text.text_610d18d36f"), report.thumbnails))
+    lines.extend(_format_entries(tr("report.resource_report_to_text.text_108b746415"), report.list_files))
+    lines.extend(_format_entries(tr("report.resource_report_to_text.text_4ee1503945"), report.largest_files, limit=20))
     if report.suspicious_entries:
-        lines.append("可疑路径：")
+        lines.append(tr("report.resource_report_to_text.text_24e3966db9"))
         for item in report.suspicious_entries[:20]:
             lines.append(f"- {item}")
         lines.append("")
     if report.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         for item in report.warnings:
             lines.append(f"- {item}")
     return "\n".join(lines)

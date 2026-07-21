@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import os
 import shutil
@@ -380,8 +382,8 @@ def _zipmod_suspicious_path_warning(rel: str) -> str:
         return ""
     shown = ", ".join(chars[:6])
     if len(chars) > 6:
-        shown += f" 等 {len(chars)} 种"
-    return f"路径含不可见字符：{_visible_suspicious_path(rel)} | 字符：{shown}"
+        shown += tr("report.zipmod_suspicious_path_warning.text_eec344e632", value1=len(chars))
+    return tr("report.zipmod_suspicious_path_warning.text_32ff57993d", value1=_visible_suspicious_path(rel), value2=shown)
 
 
 def _json_list(value) -> str:
@@ -547,7 +549,7 @@ def scan_zipmods_result_cached(
     root = Path(root)
     result = ZipmodScanResult(root=str(root))
     if not root.is_dir():
-        result.bad_files.append(f"目录不存在：{root}")
+        result.bad_files.append(tr("report.scan_zipmods_result_cached.text_38218ad819", value1=root))
         return result
 
     root_key = _path_key(root)
@@ -555,7 +557,7 @@ def scan_zipmods_result_cached(
     zipmod_paths = [Path(path) for path in iter_zipmod_files(root)]
     total_paths = len(zipmod_paths)
     if progress_callback and total_paths <= 0:
-        progress_callback(0, 1, "未找到 zipmod 文件。")
+        progress_callback(0, 1, tr("report.scan_zipmods_result_cached.text_b43eb02c8c"))
     conn = _connect(cache_path)
     try:
         valid_paths: set[str] = set()
@@ -569,7 +571,7 @@ def scan_zipmods_result_cached(
             scanned += 1
             if progress_callback and progress_callback(scanned, total_paths, str(path)) is False:
                 cancelled = True
-                result.warnings.append("用户取消了 Mod 扫描。")
+                result.warnings.append(tr("report.scan_zipmods_result_cached.text_997926238e"))
                 break
             path_key = _path_key(path)
             valid_paths.add(path_key)
@@ -578,7 +580,7 @@ def scan_zipmods_result_cached(
                 mtime = float(stat.st_mtime)
                 size = int(stat.st_size)
             except Exception as exc:
-                result.bad_files.append(f"{rel} | stat失败：{exc}")
+                result.bad_files.append(tr("report.scan_zipmods_result_cached.text_0b5abf48f5", value1=rel, value2=exc))
                 continue
 
             cached = None if force_refresh else _cache_get(conn, root_key, path_key, mtime, size)
@@ -601,23 +603,23 @@ def scan_zipmods_result_cached(
                 else:
                     manifest = read_zipmod_manifest(path)
                     if manifest and not manifest.get("guid"):
-                        result.bad_files.append(f"GUID 为空：{rel}")
-                        _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": "GUID 为空"}, ensure_ascii=False))
+                        result.bad_files.append(tr("report.add_zipmods_to_global_index.text_5511d39349", value1=rel))
+                        _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": tr("report.scan_zipmods_result_cached.text_21d52e2307")}, ensure_ascii=False))
                     else:
-                        result.bad_files.append(f"manifest 不可用：{rel}")
-                        _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": "manifest 不可用"}, ensure_ascii=False))
+                        result.bad_files.append(tr("report.add_zipmods_to_global_index.text_aadbdc7432", value1=rel))
+                        _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": tr("report.scan_zipmods_result_cached.text_a3956cb8b0")}, ensure_ascii=False))
                     bad_reused += 1
                     continue
 
             manifest = read_zipmod_manifest(path)
             refreshed += 1
             if not manifest:
-                result.bad_files.append(f"manifest 不可用：{rel}")
-                _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": "manifest 不可用"}, ensure_ascii=False))
+                result.bad_files.append(tr("report.add_zipmods_to_global_index.text_aadbdc7432", value1=rel))
+                _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": tr("report.scan_zipmods_result_cached.text_a3956cb8b0")}, ensure_ascii=False))
                 continue
             if not manifest.get("guid"):
-                result.bad_files.append(f"GUID 为空：{rel}")
-                _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": "GUID 为空"}, ensure_ascii=False))
+                result.bad_files.append(tr("report.add_zipmods_to_global_index.text_5511d39349", value1=rel))
+                _cache_put(conn, root_key, path_key, rel, mtime, size, False, json.dumps({"reason": tr("report.scan_zipmods_result_cached.text_21d52e2307")}, ensure_ascii=False))
                 continue
             info = _zipmod_info_from_manifest(path, root, rel, manifest, with_hash=with_hash)
             _rebuild_index(result, info)
@@ -636,7 +638,7 @@ def scan_zipmods_result_cached(
     finally:
         conn.close()
 
-    result.warnings.append(f"缓存统计：复用 {reused}，重新读取 {refreshed}，缓存异常 {bad_reused}。")
+    result.warnings.append(tr("report.scan_zipmods_result_cached.text_00aa96784a", value1=reused, value2=refreshed, value3=bad_reused))
     return result
 
 
@@ -753,7 +755,7 @@ def build_global_zipmod_index(
     source_file_counts: dict[tuple[str, str], int] = {}
     total_file_count = 0
     if progress_callback:
-        progress_callback(0, 1, "正在统计 zipmod 文件数量...")
+        progress_callback(0, 1, tr("report.build_global_zipmod_index.text_1f8a3c26f3"))
         for raw in sources:
             source_key = str(raw.get("source_key") or raw.get("key") or "").strip()
             root_raw = str(raw.get("root") or "").strip()
@@ -771,15 +773,15 @@ def build_global_zipmod_index(
     processed_before = 0
     for raw in sources:
         source_key = str(raw.get("source_key") or raw.get("key") or "").strip()
-        source_label = str(raw.get("source_label") or raw.get("label") or source_key or "Zipmod 来源").strip()
+        source_label = str(raw.get("source_label") or raw.get("label") or source_key or tr("report.build_global_zipmod_index.text_9a25ff4a6d")).strip()
         game = str(raw.get("game") or "").strip().lower()
         root_raw = str(raw.get("root") or "").strip()
         if not source_key:
-            result.warnings.append(f"{source_label} 缺少 source_key，已跳过。")
-            result.sources.append(ZipmodGlobalSourceResult(source_key="", source_label=source_label, game=game, root=root_raw, skipped_reason="缺少 source_key"))
+            result.warnings.append(tr("report.build_global_zipmod_index.text_c844ac3eb4", value1=source_label))
+            result.sources.append(ZipmodGlobalSourceResult(source_key="", source_label=source_label, game=game, root=root_raw, skipped_reason=tr("report.build_global_zipmod_index.text_9e32acfa30")))
             continue
         if not root_raw:
-            reason = "目录未设置"
+            reason = tr("report.build_global_zipmod_index.text_30f3a468aa")
             result.sources.append(ZipmodGlobalSourceResult(source_key=source_key, source_label=source_label, game=game, root=root_raw, skipped_reason=reason))
             conn = _connect(cache_file)
             try:
@@ -791,7 +793,7 @@ def build_global_zipmod_index(
             continue
         root = Path(root_raw)
         if not root.is_dir():
-            reason = f"目录不存在：{root}"
+            reason = tr("report.scan_zipmods_result_cached.text_38218ad819", value1=root)
             result.warnings.append(f"{source_label}：{reason}")
             result.sources.append(ZipmodGlobalSourceResult(source_key=source_key, source_label=source_label, game=game, root=str(root), skipped_reason=reason))
             conn = _connect(cache_file)
@@ -836,7 +838,7 @@ def build_global_zipmod_index(
         if progress_callback:
             processed_before += int(source_file_counts.get((source_key, str(root)), 0) or 0)
     if result.scanned_sources == 0:
-        result.warnings.append("没有可用目录写入全局 Zipmod 索引。")
+        result.warnings.append(tr("report.build_global_zipmod_index.text_3200323a35"))
     try:
         seen: set[str] = set()
         for source in result.sources:
@@ -903,7 +905,7 @@ def load_global_zipmod_scan(
         except Exception:
             old_warnings = []
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(updated_at or 0)))
-        scan.warnings = [f"已使用全局 Zipmod 索引缓存（{stamp}），未重新遍历目录。", *old_warnings]
+        scan.warnings = [tr("report.load_global_zipmod_scan.text_d1f902113c", value1=stamp), *old_warnings]
         return scan
     finally:
         conn.close()
@@ -972,7 +974,7 @@ def load_global_zipmod_scan_for_guids(
         except Exception:
             old_warnings = []
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(updated_at or 0)))
-        scan.warnings = [f"已使用全局 Zipmod 索引缓存按需查询（{stamp}），未重新遍历目录。", *old_warnings]
+        scan.warnings = [tr("report.load_global_zipmod_scan_for_guids.text_bfa54b1675", value1=stamp), *old_warnings]
         return scan
     finally:
         conn.close()
@@ -1186,13 +1188,13 @@ def _scan_unused_move_card_dependencies(
             for future in done:
                 path, _kind, label = futures.pop(future)
                 completed += 1
-                if progress(completed, total, f"扫描卡片：{source_result.source_label}\n{label}\n{path}") is False:
+                if progress(completed, total, tr("report.scan_unused_move_card_dependencies.text_4d4c7f683c", value1=source_result.source_label, value2=label, value3=path)) is False:
                     cancelled = True
                     break
                 try:
                     _path, _kind, _label, requirements = future.result()
                 except Exception as exc:
-                    source_result.errors.append(f"{path} | 依赖提取失败：{exc}")
+                    source_result.errors.append(tr("report.scan_unused_move_card_dependencies.text_e1c6bc6223", value1=path, value2=exc))
                 else:
                     source_result.scanned_cards += 1
                     for req in requirements:
@@ -1251,7 +1253,7 @@ def _collect_card_scan_targets(
         kind = root.get("kind", "")
         label = root.get("label", "") or str(root_path)
         if not root_path.is_dir():
-            source_result.warnings.append(f"卡片目录不存在，已跳过：{root_path}")
+            source_result.warnings.append(tr("report.collect_card_scan_targets.text_c53176ec31", value1=root_path))
             continue
         source_result.card_roots.append(str(root_path))
         for path in _iter_card_png_files(root_path):
@@ -1344,7 +1346,7 @@ def _ensure_repository_global_source(conn, repository_root: Path, updated_at: fl
             SET source_label=?, game=?, source_root=?, source_root_key=?, updated_at=?
             WHERE source_key=?
             """,
-            ("Mod 仓库", "repository", str(repository_root), _path_key(repository_root), updated_at, "mod_repository"),
+            (tr("report.build_card_resource_link_report.text_2be34e432b"), "repository", str(repository_root), _path_key(repository_root), updated_at, "mod_repository"),
         )
         return
     conn.execute(
@@ -1354,7 +1356,7 @@ def _ensure_repository_global_source(conn, repository_root: Path, updated_at: fl
             total_valid, duplicate_count, bad_file_count, warnings, duplicates, bad_files, updated_at
         ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
         """,
-        ("mod_repository", "Mod 仓库", "repository", str(repository_root), _path_key(repository_root), 0, 0, 0, "[]", "[]", "[]", updated_at),
+        ("mod_repository", tr("report.build_card_resource_link_report.text_2be34e432b"), "repository", str(repository_root), _path_key(repository_root), 0, 0, 0, "[]", "[]", "[]", updated_at),
     )
 
 
@@ -1449,7 +1451,7 @@ def add_zipmods_to_global_index(
     files: Iterable[str | Path],
     *,
     source_key: str = "mod_repository",
-    source_label: str = "Mod 仓库",
+    source_label: str = tr("report.build_card_resource_link_report.text_2be34e432b"),
     game: str = "repository",
     root: str | Path,
     cache_path: str | Path | None = None,
@@ -1469,7 +1471,7 @@ def add_zipmods_to_global_index(
     for raw in files or []:
         path = Path(raw).expanduser()
         if not path.is_file():
-            bad_files.append(f"文件不存在：{path}")
+            bad_files.append(tr("report.export_zipmod_unity_previews.text_c5c84d23a1", value1=path))
             continue
         rel = _relative_path_text(path, root_path)
         suspicious_path_warning = _zipmod_suspicious_path_warning(rel)
@@ -1478,16 +1480,16 @@ def add_zipmods_to_global_index(
         try:
             stat = path.stat()
         except Exception as exc:
-            bad_files.append(f"状态读取失败：{rel} | {exc}")
+            bad_files.append(tr("report.add_zipmods_to_global_index.text_6ba75099c6", value1=rel, value2=exc))
             continue
         manifest = read_zipmod_manifest(path)
         if not manifest:
-            bad_files.append(f"manifest 不可用：{rel}")
-            cache_rows.append((_path_key(root_path), _path_key(path), rel, float(stat.st_mtime), int(stat.st_size), False, json.dumps({"reason": "manifest 不可用"}, ensure_ascii=False)))
+            bad_files.append(tr("report.add_zipmods_to_global_index.text_aadbdc7432", value1=rel))
+            cache_rows.append((_path_key(root_path), _path_key(path), rel, float(stat.st_mtime), int(stat.st_size), False, json.dumps({"reason": tr("report.scan_zipmods_result_cached.text_a3956cb8b0")}, ensure_ascii=False)))
             continue
         if not manifest.get("guid"):
-            bad_files.append(f"GUID 为空：{rel}")
-            cache_rows.append((_path_key(root_path), _path_key(path), rel, float(stat.st_mtime), int(stat.st_size), False, json.dumps({"reason": "GUID 为空"}, ensure_ascii=False)))
+            bad_files.append(tr("report.add_zipmods_to_global_index.text_5511d39349", value1=rel))
+            cache_rows.append((_path_key(root_path), _path_key(path), rel, float(stat.st_mtime), int(stat.st_size), False, json.dumps({"reason": tr("report.scan_zipmods_result_cached.text_21d52e2307")}, ensure_ascii=False)))
             continue
         info = _zipmod_info_from_manifest(path, root_path, rel, manifest, with_hash=False)
         _rebuild_index(scan, info)
@@ -1576,7 +1578,7 @@ def move_unused_zipmods_to_repository(
     repository_root = Path(repository_path).expanduser()
     result = ZipmodUnusedMoveResult(repository_path=str(repository_root))
     if not repository_root.is_dir():
-        raise ValueError(f"Mod 仓库目录不存在：{repository_root}")
+        raise ValueError(tr("report.move_unused_zipmods_to_repository.text_c49eee8bdd", value1=repository_root))
 
     prepared: list[tuple[dict[str, object], ZipmodUnusedMoveSourceResult, ZipmodScanResult, list[tuple[Path, str, str]]]] = []
     for raw in sources or []:
@@ -1592,30 +1594,30 @@ def move_unused_zipmods_to_repository(
         )
         result.sources.append(source_result)
         if not source_key:
-            source_result.errors.append("缺少 source_key，已跳过。")
+            source_result.errors.append(tr("report.move_unused_zipmods_to_repository.text_b027cf349c"))
             continue
         if not mods_root_text:
-            source_result.warnings.append("Mods 目录未设置，已跳过。")
+            source_result.warnings.append(tr("report.move_unused_zipmods_to_repository.text_7f5edf0965"))
             continue
         mods_root = Path(mods_root_text).expanduser()
         if not mods_root.is_dir():
-            source_result.warnings.append(f"Mods 目录不存在，已跳过：{mods_root}")
+            source_result.warnings.append(tr("report.move_unused_zipmods_to_repository.text_a8b0a89911", value1=mods_root))
             continue
         if (
             _path_key(mods_root) == _path_key(repository_root)
             or _is_relative_to(repository_root, mods_root)
             or _is_relative_to(mods_root, repository_root)
         ):
-            source_result.errors.append("Mods 目录与 Mod 仓库相同或互相嵌套，已跳过，避免自我移动。")
+            source_result.errors.append(tr("report.move_unused_zipmods_to_repository.text_1e5cf3f577"))
             continue
         scan = load_global_zipmod_scan(source_key, mods_root, cache_path=cache_path)
         if scan is None:
-            source_result.errors.append("未找到匹配的全局索引来源，请重新建立全局索引。")
+            source_result.errors.append(tr("report.move_unused_zipmods_to_repository.text_d70458a44f"))
             continue
         card_targets = _collect_card_scan_targets(raw.get("card_roots") or [], source_result)
         if not card_targets:
             source_result.skipped_no_cards = len(_unique_index_infos(scan))
-            source_result.warnings.append("未扫描到卡片，已跳过移动，避免误搬全部 Mod。")
+            source_result.warnings.append(tr("report.move_unused_zipmods_to_repository.text_7da9c68c7b"))
             continue
         prepared.append((raw, source_result, scan, card_targets))
 
@@ -1629,17 +1631,17 @@ def move_unused_zipmods_to_repository(
             progress,
         )
         if card_scan_cancelled:
-            source_result.warnings.append("用户取消了卡片扫描。")
+            source_result.warnings.append(tr("report.move_unused_zipmods_to_repository.text_1734457f1a"))
         source_result.used_guid_count = len(used_guids)
 
         infos = _unique_index_infos(scan)
         aliases_by_path = _index_info_aliases_by_path(scan)
         source_result.indexed_mods = len(infos)
         if card_scan_cancelled:
-            source_result.warnings.append("卡片扫描未完成，本次已跳过移动，避免误归档仍被引用的 Mod。")
+            source_result.warnings.append(tr("report.move_unused_zipmods_to_repository.text_bbe6ece639"))
             continue
         if source_result.errors:
-            source_result.warnings.append("存在卡片依赖提取异常，本次已跳过移动，避免误搬。")
+            source_result.warnings.append(tr("report.move_unused_zipmods_to_repository.text_da58d5f6d8"))
             continue
 
         conn = _connect(cache_path)
@@ -1649,8 +1651,8 @@ def move_unused_zipmods_to_repository(
             _ensure_repository_global_source(conn, repository_root, now)
             for index, info in enumerate(infos, 1):
                 source_path = Path(str(getattr(info, "path", "") or ""))
-                if progress(index, len(infos), f"移动无用 Mod：{source_result.source_label}\n{source_path}") is False:
-                    source_result.warnings.append("用户取消了 Mod 移动。")
+                if progress(index, len(infos), tr("report.move_unused_zipmods_to_repository.text_9db3e60063", value1=source_result.source_label, value2=source_path)) is False:
+                    source_result.warnings.append(tr("report.move_unused_zipmods_to_repository.text_1dcfa38ccf"))
                     break
                 if not source_path.exists() or not source_path.is_file():
                     source_result.skipped_missing += 1
@@ -1771,7 +1773,7 @@ def _unique_move_destination(path: Path) -> Path:
         candidate = parent / f"{stem} ({index}){suffix}"
         if not candidate.exists():
             return candidate
-    raise FileExistsError(f"无法生成不重名的目标文件名：{path}")
+    raise FileExistsError(tr("report.unique_move_destination.text_ad6ca96488", value1=path))
 
 
 def _path_file_size(path: Path) -> int:
@@ -1852,9 +1854,9 @@ def _recycle_duplicate_file(path: Path) -> None:
     if not target.exists():
         return
     if not _move_file_to_recycle_bin(target):
-        raise OSError("无法移入回收站")
+        raise OSError(tr("report.recycle_duplicate_file.text_5278550ed1"))
     if target.exists():
-        raise OSError("系统报告已移入回收站，但文件仍存在")
+        raise OSError(tr("report.recycle_duplicate_file.text_624a326d6d"))
 
 
 def _remove_global_index_path(conn, source_key: str, path: Path, root: Path) -> int:
@@ -2127,8 +2129,8 @@ def organize_zipmods_by_author_from_global_index(
             source_path = Path(row["path"])
             root = Path(root_text) if root_text else Path(row["path"]).parent
             indexed_row = str(row.get("indexed", "1") or "1") == "1"
-            if progress(index, len(rows), f"按作者整理 Mod：{row.get('source_label') or source_key}\n{source_path}") is False:
-                result.warnings.append("用户取消了按作者名整理。")
+            if progress(index, len(rows), tr("report.organize_zipmods_by_author_from_global_index.text_97aa0d74bf", value1=row.get('source_label') or source_key, value2=source_path)) is False:
+                result.warnings.append(tr("report.organize_zipmods_by_author_from_global_index.text_90871f4bcf"))
                 break
 
             if not source_path.exists() or not source_path.is_file():
@@ -2166,7 +2168,7 @@ def organize_zipmods_by_author_from_global_index(
                     result.recycled_duplicates += 1
                     continue
                 except Exception as exc:
-                    result.errors.append(f"回收重复文件失败：{source_path} | 同 SHA256：{duplicate_by_hash} | {exc}")
+                    result.errors.append(tr("report.organize_zipmods_by_author_from_global_index.text_85cfd99c6f", value1=source_path, value2=duplicate_by_hash, value3=exc))
                     continue
             if _path_key(source_path) == _path_key(destination):
                 result.skipped_existing += 1
@@ -2183,7 +2185,7 @@ def organize_zipmods_by_author_from_global_index(
                     destination_roots.add(str(destination_root))
                     continue
                 except Exception as exc:
-                    result.errors.append(f"回收重复文件失败：{source_path} | {exc}")
+                    result.errors.append(tr("report.organize_zipmods_by_author_from_global_index.text_7878082496", value1=source_path, value2=exc))
                     continue
 
             try:
@@ -2194,7 +2196,7 @@ def organize_zipmods_by_author_from_global_index(
                     index_updates.extend(_global_index_path_update_rows(conn, source_key, source_path, moved_path, root, updated_at))
                     updated_source_keys.add(source_key)
                 else:
-                    result.warnings.append(f"已整理索引遗漏文件，建议重新建立全局索引：{source_path.name}")
+                    result.warnings.append(tr("report.organize_zipmods_by_author_from_global_index.text_3468e0b95e", value1=source_path.name))
                 result.moved += 1
                 destination_roots.add(str(destination_root))
             except Exception as exc:

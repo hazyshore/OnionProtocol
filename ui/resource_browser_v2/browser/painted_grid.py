@@ -1,6 +1,8 @@
 # 卡片浏览器绘制网格：使用轻量绘制路径渲染大量卡片。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -263,7 +265,7 @@ class ResourcePaintedGridHost(QWidget):
                 painter.restore()
         else:
             painter.setPen(accent)
-            painter.drawText(item.thumb_rect, Qt.AlignmentFlag.AlignCenter, "读取中...")
+            painter.drawText(item.thumb_rect, Qt.AlignmentFlag.AlignCenter, tr("card_browser.show_entry_detail.text_ebb36ae2ca"))
 
         painter.setPen(QPen(thumb_border, 2))
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -303,7 +305,7 @@ class ResourcePaintedGridHost(QWidget):
         role = str(getattr(item.entry, "duplicate_role", "") or "").strip().lower()
         if role not in {"keep", "delete"}:
             return
-        text = "保留" if role == "keep" else "建议删除"
+        text = tr("card_browser.paint_duplicate_badge.text_d046ac70de") if role == "keep" else tr("card_browser.paint_duplicate_badge.text_3a45c3f0d2")
         if role == "keep":
             bg = _widget_color(self, "rb_duplicate_keep_bg", "#50fa7b")
             fg = _widget_color(self, "rb_duplicate_keep_text", "#151722")

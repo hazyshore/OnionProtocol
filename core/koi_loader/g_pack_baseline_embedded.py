@@ -1,13 +1,16 @@
 # Auto-generated from G大整合_guid_mod.json.
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import base64
 import gzip
 
-BUILTIN_G_PACK_BASELINE_NAME = "G大整合"
+BUILTIN_G_PACK_BASELINE_NAME = tr("report.baseline_hit_manifest.text_e6f0d7b85d")
 BUILTIN_G_PACK_BASELINE_VERSION = "2026.05.22"
 BUILTIN_G_PACK_BASELINE_SCHEMA = "onion.g_pack_mod.v1"
-BUILTIN_G_PACK_BASELINE_SOURCE = "G大整合_guid_mod.json"
+BUILTIN_G_PACK_BASELINE_SOURCE = tr("report.module.text_44d08ea7f1")
 
 _BUILTIN_G_PACK_BASELINE_GZ_B64 = """
 H4sIAAAAAAACCpS96ZLctrI/+CoV58s5Z+7tiq7qltqamIg773GigwGSqCKaC0pcqpo9X9ySbVmSLXk73iQfb5Ity9Ziy4tW

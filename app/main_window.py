@@ -23,15 +23,32 @@ from PySide6.QtGui import (
 )
 
 from app.card_browser_title_toolbar import CARD_BROWSER_PAGE_INDEX, CardBrowserTitleToolbarController
+from app.i18n import (
+    LANGUAGE_CONFIG_KEY,
+    configure_i18n,
+    detect_system_locale,
+    install_qt_translator,
+    normalize_locale,
+    tr,
+)
 from app.constants import (
     EXTRA_TOOL_SCAN_DRIVES, EXTRA_TOOL_SCAN_PARENT_DIRS,
     WINRAR_MIN_RECOMMENDED_VERSION, WINRAR_LATEST_REFERENCE_VERSION,
     SEVENZIP_MIN_RECOMMENDED_VERSION, SEVENZIP_LATEST_REFERENCE_VERSION,
 )
-from app.version import APP_DISPLAY_NAME, APP_VERSION_DISPLAY, release_channel_label
+from app.version import APP_VERSION_DISPLAY, app_display_name, release_channel_label
 from core.utils import *
 from core import forum_checkin
 from core.tool_versions import detect_tool_version, format_tool_version_log, build_environment_warnings
+from core.pack_options import (
+    normalize_pack_compression_level,
+    normalize_pack_dictionary_size,
+    normalize_pack_method,
+    normalize_pack_solid_block_size,
+    normalize_pack_thread_count,
+    normalize_pack_word_size,
+    pack_compression_level_value,
+)
 from core.update_checker import (
     UPDATE_CHECK_CONFIG_KEY,
     UPDATE_STATUS_AVAILABLE,
@@ -82,6 +99,7 @@ from ui.pages.checkin_page import setup_checkin_page
 from ui.pages.unpack_page import setup_unpack_page
 from ui.pages.pack_page import (
     combo_actual_text,
+    set_combo_value,
     set_combo_disabled_display,
     setup_pack_page,
     sync_pack_compression_detail_options,
@@ -288,7 +306,7 @@ def _hex_color_luma(value: str) -> float:
 class AutoUnpackerApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{APP_DISPLAY_NAME} V{APP_VERSION_DISPLAY}")
+        self.setWindowTitle(f"{app_display_name()} V{APP_VERSION_DISPLAY}")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.resize(*DEFAULT_WINDOW_SIZE)
         self.setMinimumSize(*MINIMUM_WINDOW_SIZE)
@@ -338,6 +356,11 @@ class AutoUnpackerApp(QMainWindow):
         self.config_file = str(self.app_dir / CONFIG_FILENAME)
         self._config_save_suspended = True
         self._config_save_requested_while_suspended = False
+        self.language = self.load_startup_language()
+        self.language = configure_i18n(self.language, resource_dir)
+        app = QApplication.instance()
+        if app is not None:
+            install_qt_translator(app)
         ensure_user_theme_dir()
         self.theme_ref = self.load_startup_theme_ref()
         self.current_theme = load_theme(self.theme_ref, self.app_dir)
@@ -1015,7 +1038,7 @@ class AutoUnpackerApp(QMainWindow):
             )
             if auto_info.status == "ok":
                 self.tool_path_switch_warnings.append(
-                    f"{name} 手动路径探测异常，已临时改用自动检测路径：{auto_path}"
+                    tr("shell.tool.manual_path_fallback", name=name, path=auto_path)
                 )
                 return auto_path, auto_info
         return chosen, info
@@ -1109,13 +1132,13 @@ class AutoUnpackerApp(QMainWindow):
     def setup_menubar(self):
         """保留帮助菜单逻辑，但在 PyDracula 风格布局中隐藏原生菜单栏。"""
         menubar = self.menuBar()
-        help_menu = menubar.addMenu("帮助")
+        help_menu = menubar.addMenu(tr("menu.help"))
         
-        action_mguawu = QAction("关于 麻瓜屋 mguawu.org", self)
+        action_mguawu = QAction(tr("menu.help.community"), self)
         action_mguawu.triggered.connect(lambda: QDesktopServices.openUrl(QUrl("https://mguawu.org")))
         help_menu.addAction(action_mguawu)
         
-        action_tool = QAction("关于 洋葱协议(Onion Protocol)", self)
+        action_tool = QAction(tr("menu.help.application"), self)
         action_tool.triggered.connect(self.show_about_dialog)
         help_menu.addAction(action_tool)
         menubar.hide()
@@ -1277,13 +1300,13 @@ class AutoUnpackerApp(QMainWindow):
         return button
 
     def create_sidebar_toggle_button(self):
-        button = QPushButton("Hide")
+        button = QPushButton(tr("nav.toggle"))
         button.setObjectName("SideMenuUtilityButton")
         button.setCheckable(False)
         button.setFixedHeight(44)
         button.setCursor(Qt.PointingHandCursor)
-        button.setToolTip("Hide / 展开菜单")
-        button.setProperty("fullText", "Hide")
+        button.setToolTip(tr("nav.toggle_tooltip"))
+        button.setProperty("fullText", tr("nav.toggle"))
         button.setProperty("collapsedText", "")
         button.setProperty("iconFile", "rightLeft.svg")
         button.installEventFilter(self)
@@ -1390,19 +1413,26 @@ class AutoUnpackerApp(QMainWindow):
             self.btn_nav_about.setChecked(index == ABOUT_PAGE_INDEX)
 
         if hasattr(self, 'page_title'):
+            def page_text(page_key):
+                return (
+                    tr(f"page.{page_key}.title"),
+                    tr(f"page.{page_key}.subtitle"),
+                    tr(f"page.{page_key}.status"),
+                )
+
             page_meta = {
-                0: ("解包 / 打包", "解包、伪装打包与分卷处理", "解包 / 打包\n左右双栏"),
-                1: ("解包 / 打包", "解包、伪装打包与分卷处理", "解包 / 打包\n左右双栏"),
-                CARD_BROWSER_PAGE_INDEX: ("卡片浏览器", "识别角色卡、检查缺失 Mod，并批量整理卡片资源", "卡片浏览器\n识别 / 检查 / 批量"),
-                3: ("角色卡编辑", "低风险字段安全写回，默认另存为并支持覆盖前自动备份", "角色卡编辑\n安全写回"),
-                4: ("分享整理导入", "生成分享包、整理文件、导入恢复", "分享整理导入\n分享 / 整理 / 导入"),
-                6: ("Mod 仓库", "扫描本地 Mod manifest，生成 GUID、版本和路径索引", "Mod 仓库\n本地资源索引"),
-                7: ("Mod 制作", "创建和编辑 KK/KKS zipmod，校验资源并通过匹配版本 Unity 构建", "Mod 制作\n项目 / 构建 / 校验"),
-                8: ("场景卡工具", "分析 KK/KKS Studio 场景卡、提取内嵌角色并检查依赖", "场景卡工具\n分析与提取"),
-                CHECKIN_PAGE_INDEX: ("签到助手", "运行论坛签到、水帖与通知配置", "签到助手\n每日签到"),
-                LOG_PAGE_INDEX: ("运行日志", "查看环境检测、目录变更、任务进度与输出验证记录", "日志面板\n实时查看任务输出"),
-                SETTINGS_PAGE_INDEX: ("软件设置", "恋活路径设置、输出路径与后续设置入口", "软件设置\n路径配置"),
-                ABOUT_PAGE_INDEX: ("关于", "压缩工具状态、软件信息与版本说明", "关于\n状态与信息"),
+                0: page_text("unpack_pack"),
+                1: page_text("unpack_pack"),
+                CARD_BROWSER_PAGE_INDEX: page_text("card_browser"),
+                3: page_text("koi_editor"),
+                4: page_text("koi_share"),
+                6: page_text("koi_zipmod"),
+                7: page_text("koi_mod_maker"),
+                8: page_text("koi_scene"),
+                CHECKIN_PAGE_INDEX: page_text("checkin"),
+                LOG_PAGE_INDEX: page_text("log"),
+                SETTINGS_PAGE_INDEX: page_text("settings"),
+                ABOUT_PAGE_INDEX: page_text("about"),
             }
             title, subtitle, status = page_meta.get(index, page_meta[0])
             self.apply_rich_page_titles(index, title, subtitle)
@@ -1415,7 +1445,7 @@ class AutoUnpackerApp(QMainWindow):
                 else:
                     self.top_bar.set_page_title(title, subtitle, enabled=enabled)
             elif hasattr(self, "top_bar") and hasattr(self.top_bar, "title_label"):
-                self.top_bar.title_label.setText("洋葱协议 - KK/KKS工具箱")
+                self.top_bar.title_label.setText(tr("window.fallback_title"))
             if hasattr(self, 'page_header_bar'):
                 self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX})
             self._apply_current_page_edge_mode()
@@ -1554,12 +1584,12 @@ class AutoUnpackerApp(QMainWindow):
         label = getattr(self, "card_browser_title_status_label", None)
         if label is not None:
             try:
-                value = str(text or "\u5361\u7247\u6d4f\u89c8\u5668").strip() or "\u5361\u7247\u6d4f\u89c8\u5668"
+                value = str(text or tr("card_browser.title_status.default")).strip() or tr("card_browser.title_status.default")
                 state_text = str(state or "normal").strip().lower()
                 if state_text == "thumbnail":
-                    value = "\u751f\u6210\u7f29\u7565\u56fe\u4e2d"
-                elif value.startswith("\u52a0\u8f7d\u8d44\u6e90") or value.startswith("\u626b\u63cf\u8d44\u6e90"):
-                    value = "\u52a0\u8f7d\u8d44\u6e90"
+                    value = tr("card_browser.title_status.thumbnail")
+                elif value.startswith(tr("card_browser.title_status.loading")) or value.startswith(tr("card_browser.title_status.scanning")):
+                    value = tr("card_browser.title_status.loading")
                 label.setText(value)
             except RuntimeError:
                 pass
@@ -1683,17 +1713,17 @@ class AutoUnpackerApp(QMainWindow):
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
-        self.btn_nav_unpack = self.create_nav_button("解包 / 打包", "unpack.svg")
-        self.btn_nav_koi_manage = self.create_nav_button("卡片浏览器", "koi.svg")
-        self.btn_nav_koi_editor = self.create_nav_button("角色卡编辑", "CardEdit.svg")
-        self.btn_nav_koi_share = self.create_nav_button("分享整理导入", "CardShare.svg")
-        self.btn_nav_koi_zipmod = self.create_nav_button("Mod 仓库", "Modcangku.svg")
-        self.btn_nav_koi_mod_maker = self.create_nav_button("Mod 制作", "koi.svg")
-        self.btn_nav_koi_scene = self.create_nav_button("场景卡工具", "CardScene.svg")
-        self.btn_nav_checkin = self.create_nav_button("签到助手", "checkin.svg")
-        self.btn_nav_log = self.create_nav_button("运行日志", "log.svg")
-        self.btn_nav_settings = self.create_nav_button("软件设置", "settings.svg")
-        self.btn_nav_about = self.create_nav_button("关于", "settings.svg")
+        self.btn_nav_unpack = self.create_nav_button(tr("nav.unpack_pack"), "unpack.svg")
+        self.btn_nav_koi_manage = self.create_nav_button(tr("nav.card_browser"), "koi.svg")
+        self.btn_nav_koi_editor = self.create_nav_button(tr("nav.card_editor"), "CardEdit.svg")
+        self.btn_nav_koi_share = self.create_nav_button(tr("nav.share"), "CardShare.svg")
+        self.btn_nav_koi_zipmod = self.create_nav_button(tr("nav.mod_repository"), "Modcangku.svg")
+        self.btn_nav_koi_mod_maker = self.create_nav_button(tr("nav.mod_maker"), "koi.svg")
+        self.btn_nav_koi_scene = self.create_nav_button(tr("nav.scene"), "CardScene.svg")
+        self.btn_nav_checkin = self.create_nav_button(tr("nav.checkin"), "checkin.svg")
+        self.btn_nav_log = self.create_nav_button(tr("nav.log"), "log.svg")
+        self.btn_nav_settings = self.create_nav_button(tr("nav.settings"), "settings.svg")
+        self.btn_nav_about = self.create_nav_button(tr("nav.about"), "settings.svg")
         self.nav_group.addButton(self.btn_nav_unpack, 0)
         self.nav_group.addButton(self.btn_nav_koi_manage, CARD_BROWSER_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_koi_editor, 3)
@@ -1762,9 +1792,9 @@ class AutoUnpackerApp(QMainWindow):
         page_text_layout = self.page_text_layout
         page_text_layout.setContentsMargins(0, 0, 0, 0)
         page_text_layout.setSpacing(2)
-        self.page_title = AnimatedRichTextLabel("自动解包")
+        self.page_title = AnimatedRichTextLabel(tr("page.unpack_pack.title"))
         self.page_title.setObjectName("CurrentPageTitle")
-        self.page_subtitle = AnimatedRichTextLabel("自动解包、修复与深度扫描伪装内容")
+        self.page_subtitle = AnimatedRichTextLabel(tr("page.unpack_pack.subtitle"))
         self.page_subtitle.setObjectName("CurrentPageSubtitle")
         page_text_layout.addWidget(self.page_title)
         page_text_layout.addWidget(self.page_subtitle)
@@ -1852,14 +1882,14 @@ class AutoUnpackerApp(QMainWindow):
             if info:
                 self.log(format_tool_version_log(info))
         if getattr(self, "tool_environment_warnings", None):
-            self.log("[环境] ⚠️ 检测到压缩工具版本风险，若修复、分卷或加密包处理异常，建议先更新压缩工具后重试。")
+            self.log(tr("shell.environment.compressor_risk"))
 
     def start_update_check(self, silent=True):
         """Start a non-blocking app update check."""
         worker = getattr(self, "_update_check_worker", None)
         if worker is not None and worker.isRunning():
             if not silent:
-                self.log("[更新] 正在检查更新，请稍候。")
+                self.log(tr("update.log.checking"))
                 refresh_about_update_status(self, checking=True)
             return
 
@@ -1889,7 +1919,7 @@ class AutoUnpackerApp(QMainWindow):
                 and not manifest.mandatory
             )
             if not skipped or not silent:
-                self.log(f"[更新] 发现新版本：{manifest.shown_version}，当前版本：{APP_VERSION_DISPLAY}。")
+                self.log(tr("update.log.available", latest=manifest.shown_version, current=APP_VERSION_DISPLAY))
             if not silent:
                 self.show_update_check_message(result)
             return
@@ -1903,7 +1933,7 @@ class AutoUnpackerApp(QMainWindow):
             if not silent:
                 self.show_update_check_message(result)
             elif result.status == UPDATE_STATUS_ERROR:
-                self.log(f"[更新] 检查更新失败：{result.error or '未知错误'}")
+                self.log(tr("update.log.failed", error=result.error or tr("common.unknown")))
 
     def refresh_version_update_alert(self):
         result = getattr(self, "update_check_result", None)
@@ -1915,7 +1945,7 @@ class AutoUnpackerApp(QMainWindow):
             and not manifest.mandatory
         )
         active = bool(result is not None and result.status == UPDATE_STATUS_AVAILABLE and manifest and not skipped)
-        tooltip = f"发现新版 {manifest.shown_version}，请到关于页查看软件更新。" if active else ""
+        tooltip = tr("update.alert.tooltip", version=manifest.shown_version) if active else ""
         top_bar = getattr(self, "top_bar", None)
         if top_bar is not None and hasattr(top_bar, "set_version_update_alert"):
             top_bar.set_version_update_alert(active, tooltip)
@@ -1924,23 +1954,23 @@ class AutoUnpackerApp(QMainWindow):
         if result.status == UPDATE_STATUS_AVAILABLE and result.manifest:
             manifest = result.manifest
             lines = [
-                f"发现新版本：{manifest.shown_version}",
-                f"当前版本：{APP_VERSION_DISPLAY}",
+                tr("update.message.latest", version=manifest.shown_version),
+                tr("update.message.current", version=APP_VERSION_DISPLAY),
             ]
             if manifest.release_date:
-                lines.append(f"发布日期：{manifest.release_date}")
+                lines.append(tr("update.message.release_date", date=manifest.release_date))
             if manifest.mandatory:
-                lines.append("这是必要更新，建议尽快安装。")
+                lines.append(tr("update.message.mandatory"))
             notes = update_notes_text(manifest, limit=6)
             if notes:
                 lines.append("")
                 lines.append(notes)
             if manifest.action_url:
                 lines.append("")
-                lines.append("是否打开下载页面？")
+                lines.append(tr("update.message.open_download"))
                 reply = QMessageBox.question(
                     self,
-                    "发现新版本",
+                    tr("update.title.available"),
                     "\n".join(lines),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.Yes,
@@ -1948,37 +1978,37 @@ class AutoUnpackerApp(QMainWindow):
                 if reply == QMessageBox.StandardButton.Yes:
                     self.open_update_download_page()
             else:
-                QMessageBox.information(self, "发现新版本", "\n".join(lines) + "\n\n此版本清单没有提供下载地址。")
+                QMessageBox.information(self, tr("update.title.available"), "\n".join(lines) + "\n\n" + tr("update.message.no_download"))
             return
 
         if result.status == UPDATE_STATUS_UP_TO_DATE:
             QMessageBox.information(
                 self,
-                "检查更新",
-                f"当前已是最新版本。\n当前版本：{APP_VERSION_DISPLAY}\n通道：{release_channel_label(result.channel)}",
+                tr("update.title.check"),
+                tr("update.message.up_to_date", version=APP_VERSION_DISPLAY, channel=release_channel_label(result.channel)),
             )
             return
 
         if result.status == UPDATE_STATUS_DISABLED:
-            QMessageBox.information(self, "检查更新", "配置中已关闭更新检查。")
+            QMessageBox.information(self, tr("update.title.check"), tr("update.message.disabled"))
             return
 
         if result.status == UPDATE_STATUS_UNCONFIGURED:
             QMessageBox.information(
                 self,
-                "检查更新",
-                "还没有配置更新清单地址。\n\n请在 OnionProtocol_config.json 中设置 update_check.manifest_url。",
+                tr("update.title.check"),
+                tr("update.message.unconfigured"),
             )
             return
 
-        QMessageBox.warning(self, "检查更新失败", result.error or "暂时无法检查更新。")
+        QMessageBox.warning(self, tr("update.title.failed"), result.error or tr("update.message.failed"))
 
     def open_update_download_page(self):
         result = getattr(self, "update_check_result", None)
         manifest = getattr(result, "manifest", None)
         url = manifest.action_url if manifest else ""
         if not url:
-            QMessageBox.information(self, "打开下载", "当前没有可打开的下载地址。")
+            QMessageBox.information(self, tr("update.title.open_download"), tr("update.message.no_download_url"))
             return
         QDesktopServices.openUrl(QUrl(url))
 
@@ -1988,7 +2018,7 @@ class AutoUnpackerApp(QMainWindow):
         if not manifest:
             return
         if manifest.mandatory:
-            QMessageBox.information(self, "忽略更新", "必要更新不能忽略。")
+            QMessageBox.information(self, tr("update.title.skip"), tr("update.message.cannot_skip"))
             return
         config = normalize_update_check_config(getattr(self, "update_check_config", {}))
         config["skipped_version"] = manifest.version
@@ -1996,7 +2026,7 @@ class AutoUnpackerApp(QMainWindow):
         self.save_config()
         refresh_about_update_status(self)
         self.refresh_version_update_alert()
-        self.log(f"[更新] 已忽略版本：{manifest.shown_version}")
+        self.log(tr("update.log.skipped", version=manifest.shown_version))
 
     def setup_log_tab(self):
         setup_log_page(self)
@@ -2776,7 +2806,7 @@ class AutoUnpackerApp(QMainWindow):
         self.apply_value_text_colors()
         if loaded.errors and hasattr(self, "log"):
             for error in loaded.errors:
-                self.log(f"⚠️ 外观主题：{error}")
+                self.log(tr("shell.theme.error", error=error))
         return loaded
 
     def _register_theme_fonts(self, loaded):
@@ -2788,7 +2818,7 @@ class AutoUnpackerApp(QMainWindow):
             families = FontRegistry.instance().switch(ref, font_files)
         except Exception as exc:
             if hasattr(self, "log"):
-                self.log(f"⚠️ 外观主题字体注册失败：{exc}")
+                self.log(tr("shell.theme.font_failed", error=exc))
             return loaded
         if not families:
             return loaded
@@ -2856,6 +2886,18 @@ class AutoUnpackerApp(QMainWindow):
         except Exception:
             return DEFAULT_USER_MODE
 
+    def load_startup_language(self):
+        source_config_file = self.existing_config_file()
+        if not source_config_file:
+            return detect_system_locale()
+        try:
+            with source_config_file.open('r', encoding='utf-8') as f:
+                config = json.load(f)
+            raw_language = config.get(LANGUAGE_CONFIG_KEY)
+            return normalize_locale(raw_language) if raw_language else detect_system_locale()
+        except Exception:
+            return detect_system_locale()
+
     def load_startup_theme_ref(self):
         source_config_file = self.existing_config_file()
         if not source_config_file:
@@ -2868,21 +2910,35 @@ class AutoUnpackerApp(QMainWindow):
             return DEFAULT_THEME_ID
 
     def write_config_file(self, config: dict):
+        def write_atomic(path: Path) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            backup = path.with_name(f"{path.name}.bak")
+            temporary = path.with_name(f"{path.name}.tmp")
+            if path.is_file():
+                shutil.copy2(path, backup)
+            try:
+                with temporary.open('w', encoding='utf-8') as f:
+                    json.dump(config, f, ensure_ascii=False, indent=4)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(temporary, path)
+            finally:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
         primary = Path(self.config_file)
         try:
-            primary.parent.mkdir(parents=True, exist_ok=True)
-            with primary.open('w', encoding='utf-8') as f:
-                json.dump(config, f, ensure_ascii=False, indent=4)
+            write_atomic(primary)
             return primary
         except Exception as primary_error:
             fallback = self.user_config_file()
             if is_same_path(primary, fallback):
                 raise primary_error
-            fallback.parent.mkdir(parents=True, exist_ok=True)
-            with fallback.open('w', encoding='utf-8') as f:
-                json.dump(config, f, ensure_ascii=False, indent=4)
+            write_atomic(fallback)
             self.config_file = str(fallback)
-            self.log(f"⚠️ 程序目录配置不可写，已改用用户配置目录：{fallback}")
+            self.log(tr("shell.config.fallback", path=fallback))
             return fallback
 
     def update_btn_anim(self):
@@ -2897,6 +2953,13 @@ class AutoUnpackerApp(QMainWindow):
         if source_config_file:
             try:
                 with source_config_file.open('r', encoding='utf-8') as f: config = json.load(f)
+                raw_language = config.get(LANGUAGE_CONFIG_KEY, getattr(self, "language", detect_system_locale()))
+                normalized_language = normalize_locale(raw_language)
+                if normalized_language != getattr(self, "language", normalized_language):
+                    normalized_language = getattr(self, "language", normalized_language)
+                self.language = normalized_language
+                if LANGUAGE_CONFIG_KEY not in config or raw_language != normalized_language:
+                    self._config_save_requested_while_suspended = True
                 raw_user_mode = config.get(USER_MODE_CONFIG_KEY, getattr(self, "user_mode", DEFAULT_USER_MODE))
                 self.user_mode = normalize_user_mode(raw_user_mode)
                 self._hide_mod_maker_page = should_hide_mod_maker_page(self.user_mode)
@@ -2928,16 +2991,19 @@ class AutoUnpackerApp(QMainWindow):
                 if "pack_export_plain_copy" in config:
                     self.cb_pack_export_plain_copy.setChecked(bool(config["pack_export_plain_copy"]))
                 if "pack_key_mode" in config and hasattr(self, "pack_key_mode"):
-                    self.pack_key_mode.setCurrentText(str(config["pack_key_mode"] or "密码"))
+                    set_combo_value(self.pack_key_mode, PackWorker.normalize_onion_key_mode(config["pack_key_mode"]))
                 if "pack_image_key" in config and hasattr(self, "pack_image_key_line"):
                     self.pack_image_key_line.setText(str(config["pack_image_key"] or ""))
                     self.update_image_key_preview(self.pack_image_key_line, self.pack_image_key_preview, self.pack_image_key_fingerprint)
-                if "pack_level" in config: self.pack_level.setCurrentText(normalize_pack_compression_level(config["pack_level"]))
+                if "pack_level" in config: set_combo_value(self.pack_level, str(pack_compression_level_value(config["pack_level"])))
                 if "pack_vol" in config: self.pack_vol.setCurrentText(config["pack_vol"])
                 if "pack_dict_size" in config: self.pack_dict_size.setCurrentText(normalize_pack_dictionary_size(config["pack_dict_size"]))
                 if "pack_method" in config: self.pack_method.setCurrentText(normalize_pack_method(config["pack_method"]))
                 if "pack_word_size" in config: self.pack_word_size.setCurrentText(normalize_pack_word_size(config["pack_word_size"]))
-                if "pack_solid_block" in config: self.pack_solid_block.setCurrentText(normalize_pack_solid_block_size(config["pack_solid_block"]))
+                if "pack_solid_block" in config:
+                    raw_solid = str(config["pack_solid_block"] or "")
+                    stable_solid = raw_solid if raw_solid in {"solid", "non_solid"} else normalize_pack_solid_block_size(raw_solid)
+                    set_combo_value(self.pack_solid_block, stable_solid)
                 if "pack_thread_count" in config: self.pack_thread_count.setCurrentText(normalize_pack_thread_count(config["pack_thread_count"], self.pack_method.currentText()))
                 if "pack_layers" in config: self.pack_layers.setCurrentText(config["pack_layers"])
                 if "pack_use_media_name" in config:
@@ -2988,7 +3054,7 @@ class AutoUnpackerApp(QMainWindow):
                     from core.koi_loader import resource_browser_cache as rb_cache
                     rb_cache.configure_resource_browser_cache_dir(self.koi_paths.get("resource_browser_cache_dir", ""))
                 except Exception as exc:
-                    self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
+                    self.log(tr("shell.config.mod_index_failed", error=exc))
                 try:
                     from ui.pages.settings_page import refresh_cloud_mirror_settings, refresh_koi_path_settings, refresh_theme_settings, refresh_tool_path_settings
                     refresh_theme_settings(self)
@@ -2999,13 +3065,13 @@ class AutoUnpackerApp(QMainWindow):
                     pass
                 self.apply_value_text_colors()
                 self.refresh_pack_key_mode_ui()
-                self.log(f"💡 已加载配置文件：{source_config_file}")
+                self.log(tr("shell.config.loaded", path=source_config_file))
                 if not is_same_path(source_config_file, self.config_file):
                     written_config_file = self.save_config()
                     if written_config_file:
-                        self.log(f"💡 已同步配置到稳定位置：{written_config_file}")
+                        self.log(tr("shell.config.synced", path=written_config_file))
             except Exception as e: 
-                self.log(f"⚠️ 读取配置文件失败: {e}")
+                self.log(tr("shell.config.read_failed", error=e))
         else:
             self.koi_paths = getattr(self, "koi_paths", {}) or {}
             self.tool_paths = getattr(self, "tool_paths", {}) or {}
@@ -3038,7 +3104,7 @@ class AutoUnpackerApp(QMainWindow):
                 from core.koi_loader import resource_browser_cache as rb_cache
                 rb_cache.configure_resource_browser_cache_dir(self.koi_paths.get("resource_browser_cache_dir", ""))
             except Exception as exc:
-                self.log(f"⚠️ 应用 Mod 索引目录失败: {exc}")
+                self.log(tr("shell.config.mod_index_failed", error=exc))
             self.save_config()
             try:
                 from ui.pages.settings_page import refresh_cloud_mirror_settings, refresh_koi_path_settings, refresh_theme_settings, refresh_tool_path_settings
@@ -3049,7 +3115,7 @@ class AutoUnpackerApp(QMainWindow):
             except Exception:
                 pass
             self.apply_value_text_colors()
-            self.log("💡 未检测到配置文件，已重新生成。")
+            self.log(tr("shell.config.created"))
 
     def save_config(self):
         if getattr(self, "_config_save_suspended", False):
@@ -3064,6 +3130,7 @@ class AutoUnpackerApp(QMainWindow):
         except Exception:
             pass
         config = {
+            LANGUAGE_CONFIG_KEY: normalize_locale(getattr(self, "language", detect_system_locale())),
             USER_MODE_CONFIG_KEY: normalize_user_mode(getattr(self, "user_mode", DEFAULT_USER_MODE)),
             CONFIG_THEME_KEY: getattr(self, "theme_ref", DEFAULT_THEME_ID) or DEFAULT_THEME_ID,
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False,
@@ -3073,9 +3140,9 @@ class AutoUnpackerApp(QMainWindow):
             "unpack_image_key": self.unpack_image_key_line.text() if hasattr(self, "unpack_image_key_line") else "",
             "pack_pwd": self.pack_pwd.text(), "pack_onion_encrypt": self.cb_onion_encrypt.isChecked(),
             "pack_export_plain_copy": self.cb_pack_export_plain_copy.isChecked(),
-            "pack_key_mode": combo_actual_text(self.pack_key_mode) if hasattr(self, "pack_key_mode") else "密码",
+            "pack_key_mode": combo_actual_text(self.pack_key_mode) if hasattr(self, "pack_key_mode") else "password",
             "pack_image_key": self.pack_image_key_line.text() if hasattr(self, "pack_image_key_line") else "",
-            "pack_level": self.pack_level.currentText(), "pack_vol": self.pack_vol.currentText(),
+            "pack_level": combo_actual_text(self.pack_level), "pack_vol": self.pack_vol.currentText(),
             "pack_dict_size": combo_actual_text(self.pack_dict_size), "pack_method": combo_actual_text(self.pack_method),
             "pack_word_size": combo_actual_text(self.pack_word_size), "pack_solid_block": combo_actual_text(self.pack_solid_block),
             "pack_thread_count": self.pack_thread_count.currentText(),
@@ -3091,13 +3158,13 @@ class AutoUnpackerApp(QMainWindow):
         try:
             return self.write_config_file(config)
         except Exception as e:
-            self.log(f"⚠️ 保存配置文件失败: {e}")
+            self.log(tr("shell.config.save_failed", error=e))
             return None
 
     def ensure_output_dirs(self, verbose=False):
         targets = [
-            (self.out_line.text().strip(), "解包输出目录"),
-            (self.out_pack_line.text().strip(), "伪装输出目录"),
+            (self.out_line.text().strip(), tr("unpack.output.context")),
+            (self.out_pack_line.text().strip(), tr("pack.output.context")),
         ]
         for path_text, label in targets:
             if not path_text:
@@ -3107,9 +3174,9 @@ class AutoUnpackerApp(QMainWindow):
                 existed_before = target.exists()
                 target.mkdir(parents=True, exist_ok=True)
                 if verbose and not existed_before:
-                    self.log(f"[设置] 已创建{label}：{target}")
+                    self.log(tr("shell.path.created", label=label, path=target))
             except Exception as e:
-                self.log(f"[错误] 创建{label}失败：{path_text} | {e}")
+                self.log(tr("shell.path.create_failed", label=label, path=path_text, error=e))
 
     def queue_paths(self, list_widget, want_dir=False):
         paths = []
@@ -3131,13 +3198,13 @@ class AutoUnpackerApp(QMainWindow):
     def clear_unpack_queue(self):
         removed_count = len(self.queue_paths(self.list_widget_unpack, want_dir=False))
         self.list_widget_unpack.clear_queue()
-        self.log(f"[操作] 已清空解包队列，移除 {removed_count} 个项目。")
+        self.log(tr("unpack.queue.cleared_manual", count=removed_count))
         self.reset_unpack_button_feedback()
 
     def clear_pack_queue(self):
         removed_count = len(self.queue_paths(self.list_widget_pack, want_dir=True))
         self.list_widget_pack.clear_queue()
-        self.log(f"[操作] 已清空伪装队列，移除 {removed_count} 个项目。")
+        self.log(tr("pack.queue.cleared_manual", count=removed_count))
         self.reset_pack_button_feedback()
 
     def set_button_visual_state(self, button, state="default"):
@@ -3168,13 +3235,13 @@ class AutoUnpackerApp(QMainWindow):
 
     def reset_unpack_button_feedback(self):
         if hasattr(self, "btn_start_unpack"):
-            self.btn_start_unpack.setText("开始解包")
+            self.btn_start_unpack.setText(tr("unpack.start"))
             self.btn_start_unpack.setIcon(getattr(self, "unpack_start_icon", QIcon()))
             self.set_button_visual_state(self.btn_start_unpack, "default")
 
     def reset_pack_button_feedback(self):
         if hasattr(self, "btn_start_pack"):
-            self.btn_start_pack.setText("开始伪装")
+            self.btn_start_pack.setText(tr("pack.start"))
             self.btn_start_pack.setIcon(getattr(self, "pack_start_icon", QIcon()))
             self.set_button_visual_state(self.btn_start_pack, "default")
 
@@ -3209,14 +3276,16 @@ class AutoUnpackerApp(QMainWindow):
 
     def apply_worker_result_to_button(self, mode, worker):
         status = getattr(worker, "result_status", "failed") or "failed"
-        message = getattr(worker, "result_message", "") or ("解包失败：请查看日志" if mode == "unpack" else "伪装失败：请查看日志")
+        message = getattr(worker, "result_message", "") or tr(
+            "task.result.unpack_failed" if mode == "unpack" else "task.result.pack_failed"
+        )
         if mode == "unpack":
             button = self.btn_start_unpack
-            default_text = "开始解包"
+            default_text = tr("unpack.start")
             default_icon = self.unpack_start_icon
         else:
             button = self.btn_start_pack
-            default_text = "开始伪装"
+            default_text = tr("pack.start")
             default_icon = self.pack_start_icon
 
         if status == "success":
@@ -3233,7 +3302,7 @@ class AutoUnpackerApp(QMainWindow):
             value = max(0, min(100, int(value)))
         except Exception:
             value = 0
-        message = str(message or "正在处理")
+        message = str(message or tr("task.progress.processing"))
         state = getattr(self, "task_progress_states", {}).get(mode)
         if state is not None:
             now = time.monotonic()
@@ -3247,10 +3316,10 @@ class AutoUnpackerApp(QMainWindow):
             bar.setValue(value)
             if state is not None:
                 elapsed = self.format_task_elapsed(time.monotonic() - state["started_at"])
-                bar.setFormat(f"{value}% · 已运行 {elapsed}")
+                bar.setFormat(tr("task.progress.elapsed", value=value, elapsed=elapsed))
         if label is not None:
-            prefix = "解包进度" if mode == "unpack" else "伪装进度"
-            label.setText(f"{prefix}：{message}")
+            prefix = tr("task.progress.unpack") if mode == "unpack" else tr("task.progress.pack")
+            label.setText(tr("task.progress.label", prefix=prefix, message=message))
 
     @staticmethod
     def format_task_elapsed(seconds):
@@ -3269,7 +3338,7 @@ class AutoUnpackerApp(QMainWindow):
             "started_at": now,
             "stage_started_at": now,
             "last_update_at": now,
-            "message": "正在准备任务",
+            "message": tr("task.progress.preparing"),
             "value": 0,
             "notified_thresholds": set(),
         }
@@ -3288,35 +3357,35 @@ class AutoUnpackerApp(QMainWindow):
             stage_elapsed = now - state["stage_started_at"]
             idle_elapsed = now - state["last_update_at"]
             value = int(state.get("value", 0) or 0)
-            message = str(state.get("message") or "正在处理")
+            message = str(state.get("message") or tr("task.progress.processing"))
             total_text = self.format_task_elapsed(total_elapsed)
             stage_text = self.format_task_elapsed(stage_elapsed)
             bar = getattr(self, f"{mode}_progress_bar", None)
             label = getattr(self, f"{mode}_progress_label", None)
-            prefix = "解包进度" if mode == "unpack" else "伪装进度"
+            prefix = tr("task.progress.unpack") if mode == "unpack" else tr("task.progress.pack")
 
             if bar is not None:
-                bar.setFormat(f"{value}% · 已运行 {total_text}")
+                bar.setFormat(tr("task.progress.elapsed", value=value, elapsed=total_text))
 
             suffix = ""
             if idle_elapsed >= 60:
-                suffix = f" · 正在处理大文件，本阶段已用 {stage_text}，程序仍在运行，请勿关闭"
+                suffix = tr("task.progress.large_file", elapsed=stage_text)
                 threshold = 60
             elif idle_elapsed >= 10:
-                suffix = f" · 仍在处理，本阶段已用 {stage_text}"
+                suffix = tr("task.progress.still_running", elapsed=stage_text)
                 threshold = 10
             else:
                 threshold = 0
             if label is not None:
-                label.setText(f"{prefix}：{message}{suffix}")
+                label.setText(tr("task.progress.label_with_suffix", prefix=prefix, message=message, suffix=suffix))
 
             notified = state.setdefault("notified_thresholds", set())
             if threshold and threshold not in notified:
                 notified.add(threshold)
                 if threshold == 60:
-                    self.log(f"[进度] {prefix}长时间未变化：{message}；本阶段已用 {stage_text}，程序仍在运行。")
+                    self.log(tr("task.progress.log_stalled", prefix=prefix, message=message, elapsed=stage_text))
                 else:
-                    self.log(f"[进度] {prefix}仍在处理：{message}；本阶段已用 {stage_text}。")
+                    self.log(tr("task.progress.log_running", prefix=prefix, message=message, elapsed=stage_text))
 
     def set_task_ui_busy(self, busy, mode=""):
         widget_names = (
@@ -3343,7 +3412,7 @@ class AutoUnpackerApp(QMainWindow):
             if button is not None:
                 button.setEnabled(not busy)
         if not busy and hasattr(self, "pack_level"):
-            sync_pack_compression_detail_options(self, self.pack_level.currentText())
+            sync_pack_compression_detail_options(self, combo_actual_text(self.pack_level))
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "pack_layers"):
             set_combo_disabled_display(self.pack_layers, self.cb_onion_encrypt.isChecked())
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "cb_pack_export_plain_copy"):
@@ -3361,7 +3430,7 @@ class AutoUnpackerApp(QMainWindow):
             (hasattr(self, 'unpack_worker') and self.unpack_worker.isRunning())
             or (hasattr(self, 'pack_worker') and self.pack_worker.isRunning())
         ):
-            QMessageBox.warning(self, "任务运行中", "当前解包/伪装任务仍在运行，请等待任务完成后再关闭。")
+            QMessageBox.warning(self, tr("task.running.title"), tr("task.running.close_blocked"))
             event.ignore()
             return
         self.save_config()
@@ -3369,7 +3438,7 @@ class AutoUnpackerApp(QMainWindow):
 
     def check_environment_startup(self):
         if not self.winrar_path and not self.sz_path: 
-            MissingToolDialog(self, "致命错误：未检测到压缩软件！").exec()
+            MissingToolDialog(self, tr("task.environment.no_compressor")).exec()
 
     def image_key_fingerprint(self, path_text):
         path = Path(str(path_text or "").strip())
@@ -3413,14 +3482,15 @@ class AutoUnpackerApp(QMainWindow):
             if path_text:
                 fingerprint_label.setToolTip(str(path_text))
 
-    def choose_image_key_file(self, line_edit, preview_label=None, fingerprint_label=None, label="图片密钥"):
+    def choose_image_key_file(self, line_edit, preview_label=None, fingerprint_label=None, label=None):
+        label = label or tr("pack.image_key.label")
         old_path = line_edit.text().strip() if line_edit else ""
         start_dir = str(Path(old_path).parent) if old_path else os.getcwd()
         path, _ = QFileDialog.getOpenFileName(
             self,
-            f"选择{label}",
+            tr("shell.image_key.choose", label=label),
             start_dir,
-            "图片文件 (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;所有文件 (*.*)",
+            tr("shell.image_filter"),
         )
         if not path or line_edit is None:
             return
@@ -3428,20 +3498,21 @@ class AutoUnpackerApp(QMainWindow):
         line_edit.setText(new_path)
         self.update_image_key_preview(line_edit, preview_label, fingerprint_label)
         self.apply_value_text_colors()
-        self.log(f"[设置] {label}已选择：{new_path}")
-        if "解包" in label:
+        self.log(tr("shell.setting.selected", label=label, value=new_path))
+        if line_edit is getattr(self, "unpack_image_key_line", None):
             self.reset_unpack_button_feedback()
         else:
             self.reset_pack_button_feedback()
 
-    def clear_image_key_file(self, line_edit, preview_label=None, fingerprint_label=None, label="图片密钥"):
+    def clear_image_key_file(self, line_edit, preview_label=None, fingerprint_label=None, label=None):
+        label = label or tr("pack.image_key.label")
         if line_edit is None:
             return
         old_path = line_edit.text().strip()
         line_edit.clear()
         self.update_image_key_preview(line_edit, preview_label, fingerprint_label)
-        self.log(f"[设置] {label}已清除：{old_path or '未设置'}")
-        if "解包" in label:
+        self.log(tr("shell.setting.cleared", label=label, value=old_path or tr("common.not_set")))
+        if line_edit is getattr(self, "unpack_image_key_line", None):
             self.reset_unpack_button_feedback()
         else:
             self.reset_pack_button_feedback()
@@ -3449,105 +3520,113 @@ class AutoUnpackerApp(QMainWindow):
     def refresh_pack_key_mode_ui(self):
         onion_enabled = bool(getattr(self, "cb_onion_encrypt", None) and self.cb_onion_encrypt.isChecked())
         key_mode = getattr(self, "pack_key_mode", None)
-        mode_text = combo_actual_text(key_mode) if key_mode is not None else "密码"
+        mode_text = combo_actual_text(key_mode) if key_mode is not None else "password"
         set_combo_disabled_display(key_mode, not onion_enabled)
         set_combo_disabled_display(getattr(self, "pack_layers", None), onion_enabled)
         password = getattr(self, "pack_pwd", None)
         if password is not None:
-            password_needed = (not onion_enabled) or mode_text in {"密码", "图片 + 密码"}
+            password_needed = (not onion_enabled) or mode_text in {"password", "image+password"}
             password.setEnabled(password_needed)
             if onion_enabled:
-                if mode_text == "图片":
-                    password.setPlaceholderText("图片密钥模式不使用文字密码")
-                elif mode_text == "图片 + 密码":
-                    password.setPlaceholderText("图片密钥之外的附加 Onion 密码")
-                elif mode_text == "无密码":
-                    password.setPlaceholderText("无用户密码，仅隐藏格式")
+                if mode_text == "image":
+                    password.setPlaceholderText(tr("pack.password.placeholder_image"))
+                elif mode_text == "image+password":
+                    password.setPlaceholderText(tr("pack.password.placeholder_image_password"))
+                elif mode_text == "builtin":
+                    password.setPlaceholderText(tr("pack.password.placeholder_builtin"))
                 else:
-                    password.setPlaceholderText("Onion 密码")
+                    password.setPlaceholderText(tr("pack.password.placeholder_onion"))
             else:
-                password.setPlaceholderText("普通模式为压缩密码；专属加密模式为 Onion 密码")
+                password.setPlaceholderText(tr("pack.password.placeholder"))
         image_row = getattr(self, "pack_image_key_row", None)
         if image_row is not None:
-            image_row.setVisible(onion_enabled and mode_text in {"图片", "图片 + 密码"})
+            image_row.setVisible(onion_enabled and mode_text in {"image", "image+password"})
 
-    def choose_dir(self, line_edit, label="目录"):
+    def choose_dir(self, line_edit, label=None):
+        label = label or tr("shell.path.directory")
         old_path = line_edit.text().strip()
-        d = QFileDialog.getExistingDirectory(self, "选择目录", old_path if old_path else os.getcwd())
+        d = QFileDialog.getExistingDirectory(self, tr("shell.path.choose"), old_path if old_path else os.getcwd())
         if d:
             new_path = str(Path(d))
             if old_path and is_same_path(old_path, new_path):
-                self.log(f"[设置] {label}未变更：{new_path}")
+                self.log(tr("shell.setting.unchanged", label=label, value=new_path))
             else:
-                self.log(f"[设置] {label}已变更：{old_path or '未设置'} -> {new_path}")
+                self.log(tr("shell.setting.changed", label=label, old=old_path or tr("common.not_set"), new=new_path))
             line_edit.setText(new_path)
             self.ensure_output_dirs(verbose=True)
             self.apply_value_text_colors()
-            if "解压" in label or "解包" in label:
+            if line_edit is getattr(self, "out_line", None):
                 self.reset_unpack_button_feedback()
-            if "打包" in label or "伪装" in label or "素材" in label:
+            if line_edit in {getattr(self, "out_pack_line", None), getattr(self, "media_line", None)}:
                 self.reset_pack_button_feedback()
 
-    def open_path_in_explorer(self, path_text, label="目录"):
+    def open_path_in_explorer(self, path_text, label=None):
         """打开指定目录；不存在时只提示，不擅自创建非输出目录。"""
+        label = label or tr("shell.path.directory")
         path_text = str(path_text or "").strip()
         if not path_text:
-            QMessageBox.information(self, "无法打开目录", f"{label}尚未设置。")
-            self.log(f"[操作] 打开{label}失败：目录尚未设置。")
+            QMessageBox.information(self, tr("shell.path.open_failed_title"), tr("shell.path.not_set", label=label))
+            self.log(tr("shell.path.log_not_set", label=label))
             return
         target = Path(path_text)
         if not target.exists():
-            QMessageBox.warning(self, "无法打开目录", f"{label}不存在：\n{target}")
-            self.log(f"[操作] 打开{label}失败：目录不存在：{target}")
+            QMessageBox.warning(self, tr("shell.path.open_failed_title"), tr("shell.path.missing", label=label, path=target))
+            self.log(tr("shell.path.log_missing", label=label, path=target))
             return
         if not target.is_dir():
-            QMessageBox.warning(self, "无法打开目录", f"{label}不是文件夹：\n{target}")
-            self.log(f"[操作] 打开{label}失败：目标不是文件夹：{target}")
+            QMessageBox.warning(self, tr("shell.path.open_failed_title"), tr("shell.path.not_directory", label=label, path=target))
+            self.log(tr("shell.path.log_not_directory", label=label, path=target))
             return
         ok = QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
         if ok:
-            self.log(f"[操作] 已打开{label}：{target}")
+            self.log(tr("shell.path.log_opened", label=label, path=target))
         else:
-            QMessageBox.warning(self, "无法打开目录", f"系统未能打开{label}：\n{target}")
-            self.log(f"[操作] 打开{label}失败：系统拒绝打开：{target}")
+            QMessageBox.warning(self, tr("shell.path.open_failed_title"), tr("shell.path.system_rejected", label=label, path=target))
+            self.log(tr("shell.path.log_rejected", label=label, path=target))
 
-    def open_dir_from_line(self, line_edit, label="目录"):
+    def open_dir_from_line(self, line_edit, label=None, *, create_if_missing=None):
         """打开路径输入框对应的目录。
 
         输出目录如果不存在，会先尝试创建；素材池等普通目录不存在时，只提示不创建。
         """
+        label = label or tr("shell.path.directory")
+        if create_if_missing is None:
+            create_if_missing = line_edit in {
+                getattr(self, "out_line", None),
+                getattr(self, "out_pack_line", None),
+            }
         path_text = line_edit.text().strip() if line_edit else ""
         if not path_text:
-            QMessageBox.information(self, "无法打开目录", f"{label}尚未设置。")
-            self.log(f"[操作] 打开{label}失败：目录尚未设置。")
+            QMessageBox.information(self, tr("shell.path.open_failed_title"), tr("shell.path.not_set", label=label))
+            self.log(tr("shell.path.log_not_set", label=label))
             return
 
         target = Path(path_text)
         if not target.exists():
-            if "输出目录" in label:
+            if create_if_missing:
                 try:
                     target.mkdir(parents=True, exist_ok=True)
-                    self.log(f"[操作] {label}不存在，已创建：{target}")
+                    self.log(tr("shell.path.created", label=label, path=target))
                 except Exception as e:
-                    QMessageBox.warning(self, "无法打开目录", f"{label}不存在，且创建失败：\n{target}\n\n{e}")
-                    self.log(f"[操作] 打开{label}失败：目录不存在且创建失败：{target} | {e}")
+                    QMessageBox.warning(self, tr("shell.path.open_failed_title"), tr("shell.path.missing_create_failed", label=label, path=target, error=e))
+                    self.log(tr("shell.path.log_create_failed", label=label, path=target, error=e))
                     return
             else:
-                QMessageBox.warning(self, "无法打开目录", f"{label}不存在：\n{target}")
-                self.log(f"[操作] 打开{label}失败：目录不存在：{target}")
+                QMessageBox.warning(self, tr("shell.path.open_failed_title"), tr("shell.path.missing", label=label, path=target))
+                self.log(tr("shell.path.log_missing", label=label, path=target))
                 return
 
         if not target.is_dir():
-            QMessageBox.warning(self, "无法打开目录", f"{label}不是文件夹：\n{target}")
-            self.log(f"[操作] 打开{label}失败：目标不是文件夹：{target}")
+            QMessageBox.warning(self, tr("shell.path.open_failed_title"), tr("shell.path.not_directory", label=label, path=target))
+            self.log(tr("shell.path.log_not_directory", label=label, path=target))
             return
 
         ok = QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
         if ok:
-            self.log(f"[操作] 已打开{label}：{target}")
+            self.log(tr("shell.path.log_opened", label=label, path=target))
         else:
-            QMessageBox.warning(self, "无法打开目录", f"系统未能打开{label}：\n{target}")
-            self.log(f"[操作] 打开{label}失败：系统拒绝打开：{target}")
+            QMessageBox.warning(self, tr("shell.path.open_failed_title"), tr("shell.path.system_rejected", label=label, path=target))
+            self.log(tr("shell.path.log_rejected", label=label, path=target))
 
     def log(self, message): 
         if not hasattr(self, "log_text") or self.log_text is None:
@@ -3578,27 +3657,27 @@ class AutoUnpackerApp(QMainWindow):
             return
         self.refresh_compression_tool_paths()
         if not self.winrar_path and not self.sz_path:
-            self.set_action_button_feedback(self.btn_start_unpack, "未检测到压缩工具", "blocked", QIcon(), 3000, "开始解包", self.unpack_start_icon)
-            MissingToolDialog(self, "未检测到 WinRAR.exe 或 7z.exe！").exec()
+            self.set_action_button_feedback(self.btn_start_unpack, tr("unpack.error.no_tool"), "blocked", QIcon(), 3000, tr("unpack.start"), self.unpack_start_icon)
+            MissingToolDialog(self, tr("unpack.error.no_tool_dialog")).exec()
             return
         q = [str(p) for p in self.queue_paths(self.list_widget_unpack, want_dir=False)]
         if not q:
-            self.set_action_button_feedback(self.btn_start_unpack, "请先添加文件", "blocked", QIcon(), 2500, "开始解包", self.unpack_start_icon)
+            self.set_action_button_feedback(self.btn_start_unpack, tr("unpack.error.no_files"), "blocked", QIcon(), 2500, tr("unpack.start"), self.unpack_start_icon)
             return
         pws = [p.strip() for p in self.pw_text.toPlainText().split('\n') if p.strip()]
         unpack_image_key = self.unpack_image_key_line.text().strip() if hasattr(self, "unpack_image_key_line") else ""
         # 未输入密码时保持空列表，让 WinRAR 在遇到加密包时弹出密码输入窗口。
         self.ensure_output_dirs()
         self.begin_task_progress_watch("unpack")
-        self.set_task_progress("unpack", 0, "正在准备解包任务")
-        self.set_task_progress("pack", 0, "等待任务")
+        self.set_task_progress("unpack", 0, tr("unpack.progress.preparing"))
+        self.set_task_progress("pack", 0, tr("task.progress.waiting"))
         self.set_task_ui_busy(True, "unpack")
         # 运行时隐藏 package-open 图标，只保留文字与沙漏动画，避免按钮视觉拥挤。
         self.set_button_visual_state(self.btn_start_unpack, "default")
         self.btn_start_unpack.setIcon(QIcon())
         self.btn_start_unpack.setEnabled(False)
         self.active_btn = self.btn_start_unpack
-        self.anim_base_text = "正在自动解包中，请稍候"
+        self.anim_base_text = tr("unpack.progress.running")
         self.anim_frame = 0
         self.anim_timer.start(500)
         self.unpack_worker = UnpackWorker(
@@ -3623,7 +3702,7 @@ class AutoUnpackerApp(QMainWindow):
         self.active_btn = None
         self.set_task_ui_busy(False, "unpack")
         self.btn_start_unpack.setEnabled(True)
-        self.set_task_progress("unpack", 100, getattr(self.unpack_worker, "result_message", "解包任务结束"))
+        self.set_task_progress("unpack", 100, getattr(self.unpack_worker, "result_message", tr("unpack.progress.finished")))
         self.end_task_progress_watch("unpack")
         self.apply_worker_result_to_button("unpack", self.unpack_worker)
         if (
@@ -3633,51 +3712,51 @@ class AutoUnpackerApp(QMainWindow):
         ):
             removed_count = len(self.queue_paths(self.list_widget_unpack, want_dir=False))
             self.list_widget_unpack.clear_queue()
-            self.log(f"[操作] 解包完成，已自动清空队列，移除 {removed_count} 个项目。")
+            self.log(tr("unpack.queue.cleared", count=removed_count))
 
     def start_packing(self):
         if hasattr(self, 'pack_worker') and self.pack_worker.isRunning():
             return
         self.refresh_compression_tool_paths()
         if not self.sz_path:
-            self.set_action_button_feedback(self.btn_start_pack, "未检测到 7-Zip", "blocked", QIcon(), 3000, "开始伪装", self.pack_start_icon)
-            MissingToolDialog(self, "未检测到 7-Zip！").exec()
+            self.set_action_button_feedback(self.btn_start_pack, tr("pack.error.no_7zip"), "blocked", QIcon(), 3000, tr("pack.start"), self.pack_start_icon)
+            MissingToolDialog(self, tr("pack.error.no_7zip_dialog")).exec()
             return
         q = [str(p) for p in self.queue_paths(self.list_widget_pack, want_dir=True)]
         if not q:
-            self.set_action_button_feedback(self.btn_start_pack, "请先添加待伪装文件夹", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+            self.set_action_button_feedback(self.btn_start_pack, tr("pack.error.no_folders"), "blocked", QIcon(), 2500, tr("pack.start"), self.pack_start_icon)
             return
         if not self.media_line.text():
-            self.set_action_button_feedback(self.btn_start_pack, "请选择素材池", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+            self.set_action_button_feedback(self.btn_start_pack, tr("pack.error.no_media_pool"), "blocked", QIcon(), 2500, tr("pack.start"), self.pack_start_icon)
             return
         pack_password = self.pack_pwd.text().strip()
-        pack_key_mode = combo_actual_text(self.pack_key_mode) if hasattr(self, "pack_key_mode") else "密码"
+        pack_key_mode = combo_actual_text(self.pack_key_mode) if hasattr(self, "pack_key_mode") else "password"
         if self.cb_onion_encrypt.isChecked():
-            if pack_key_mode in {"图片", "图片 + 密码"}:
+            if pack_key_mode in {"image", "image+password"}:
                 if not getattr(self, "pack_image_key_line", None) or not self.pack_image_key_line.text().strip():
-                    self.set_action_button_feedback(self.btn_start_pack, "请选择图片密钥", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+                    self.set_action_button_feedback(self.btn_start_pack, tr("pack.error.select_image_key"), "blocked", QIcon(), 2500, tr("pack.start"), self.pack_start_icon)
                     return
                 if not Path(self.pack_image_key_line.text().strip()).is_file():
-                    self.set_action_button_feedback(self.btn_start_pack, "图片密钥不存在", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+                    self.set_action_button_feedback(self.btn_start_pack, tr("pack.error.image_key_missing"), "blocked", QIcon(), 2500, tr("pack.start"), self.pack_start_icon)
                     return
-            if pack_key_mode == "图片 + 密码" and not pack_password:
-                self.set_action_button_feedback(self.btn_start_pack, "请填写附加密码", "blocked", QIcon(), 2500, "开始伪装", self.pack_start_icon)
+            if pack_key_mode == "image+password" and not pack_password:
+                self.set_action_button_feedback(self.btn_start_pack, tr("pack.error.password_required"), "blocked", QIcon(), 2500, tr("pack.start"), self.pack_start_icon)
                 return
-            if pack_key_mode == "图片":
+            if pack_key_mode == "image":
                 pack_password = ""
-            if pack_key_mode == "无密码":
+            if pack_key_mode == "builtin":
                 pack_password = ""
         self.ensure_output_dirs()
         self.begin_task_progress_watch("pack")
-        self.set_task_progress("pack", 0, "正在准备伪装任务")
-        self.set_task_progress("unpack", 0, "等待任务")
+        self.set_task_progress("pack", 0, tr("pack.progress.preparing"))
+        self.set_task_progress("unpack", 0, tr("task.progress.waiting"))
         self.set_task_ui_busy(True, "pack")
         # 运行时隐藏 package-closed 图标，只保留文字与沙漏动画，避免按钮视觉拥挤。
         self.set_button_visual_state(self.btn_start_pack, "default")
         self.btn_start_pack.setIcon(QIcon())
         self.btn_start_pack.setEnabled(False)
         self.active_btn = self.btn_start_pack
-        self.anim_base_text = "正在伪装打包中，请稍候"
+        self.anim_base_text = tr("pack.progress.running")
         self.anim_frame = 0
         self.anim_timer.start(500)
         self.pack_worker = PackWorker(
@@ -3687,7 +3766,7 @@ class AutoUnpackerApp(QMainWindow):
             self.media_line.text(),
             pack_password,
             self.pack_vol.currentText(),
-            self.pack_level.currentText(),
+            combo_actual_text(self.pack_level),
             combo_actual_text(self.pack_dict_size),
             combo_actual_text(self.pack_method),
             combo_actual_text(self.pack_word_size),
@@ -3712,6 +3791,6 @@ class AutoUnpackerApp(QMainWindow):
         self.active_btn = None
         self.set_task_ui_busy(False, "pack")
         self.btn_start_pack.setEnabled(True)
-        self.set_task_progress("pack", 100, getattr(self.pack_worker, "result_message", "伪装任务结束"))
+        self.set_task_progress("pack", 100, getattr(self.pack_worker, "result_message", tr("pack.progress.finished")))
         self.end_task_progress_watch("pack")
         self.apply_worker_result_to_button("pack", self.pack_worker)

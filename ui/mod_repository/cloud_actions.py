@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 import time
@@ -37,7 +39,21 @@ from core.koi_loader.cloud_mirror import (
 
 
 from ui.mod_repository.dependency_table import (
+    CLOUD_AVAILABLE,
+    CLOUD_DOWNLOADED,
+    CLOUD_MULTI_CANDIDATE,
+    CLOUD_NOT_LISTED,
+    CLOUD_SHADER_AVAILABLE,
+    LOCAL_DOWNLOADED,
+    LOCAL_DOWNLOADED_TO_REPOSITORY,
+    LOCAL_GUID_ONLY,
+    LOCAL_NOT_FOUND,
+    LOCAL_REPOSITORY_AVAILABLE,
+    LOCAL_SHADER_MISSING,
+    LOCAL_VERSION_MISMATCH,
     _mod_usage_rows_for_current_scope,
+    normalize_cloud_status,
+    normalize_local_status,
     refresh_mod_usage_table,
 )
 
@@ -51,13 +67,13 @@ from ui.mod_repository.state import (
 
 def check_mod_usage_cloud_status(self) -> None:
     if _zipmod_repository_busy(self):
-        QMessageBox.information(self, "提示", "当前 Mod 仓库任务执行中，请稍候。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.check_mod_usage_cloud_status.text_8ca77ffd36"))
         return
     rows, has_selection = _mod_usage_rows_for_current_scope(self)
     requirements: list[dict[str, str]] = []
     seen_reqs: set[tuple[str, str, str, str]] = set()
     for row in rows:
-        if row.get("local_status") != "仓库未找到":
+        if normalize_local_status(row.get("local_status")) != LOCAL_NOT_FOUND:
             continue
         guid = str(row.get("guid", "") or "").strip().lower()
         if not guid:
@@ -81,18 +97,18 @@ def check_mod_usage_cloud_status(self) -> None:
         {
             str(row.get("shader_name", "") or "").strip()
             for row in rows
-            if row.get("local_status") == "Shader缺失"
+            if normalize_local_status(row.get("local_status")) == LOCAL_SHADER_MISSING
             and str(row.get("card_type", "") or "").strip().lower() != "scene"
             and str(row.get("shader_name", "") or "").strip()
         },
         key=str.lower,
     )
     if not requirements and not shaders:
-        scope = "选中行里" if has_selection else "当前表格"
+        scope = tr("modrepo.check_mod_usage_cloud_status.text_5b0db25674") if has_selection else tr("modrepo.check_mod_usage_cloud_status.text_cf3d3e9e4e")
         QMessageBox.information(
             self,
-            "提示",
-            f"{scope}没有需要查询云端的缺失 GUID / Shader。\n\n本地可补的 Mod 请使用复制可补。",
+            tr("modrepo.check_mod_check_queue.text_ab3656a956"),
+            tr("modrepo.check_mod_usage_cloud_status.text_6fad2ef466", value1=scope),
         )
         return
     cfg = getattr(self, "koi_paths", {}) or {}
@@ -103,10 +119,10 @@ def check_mod_usage_cloud_status(self) -> None:
     )
     if not config.is_ready:
         QMessageBox.information(
-            self, "云端补全未启用", "请先到软件设置里启用云端 Mod 补全并填写 Endpoint。"
+            self, tr("modrepo.check_mod_usage_cloud_status.text_e412c4c65c"), tr("modrepo.check_mod_usage_cloud_status.text_499c9d788d")
         )
         return
-    scope_text = "选中" if has_selection else "全部"
+    scope_text = tr("modrepo.check_mod_usage_cloud_status.text_a85b0e899c") if has_selection else tr("modrepo.filter.all")
     total_targets = len(requirements) + len(shaders)
     _set_cloud_download_progress(
         self,
@@ -116,10 +132,10 @@ def check_mod_usage_cloud_status(self) -> None:
             (total_targets + max(1, int(config.max_guids_per_request or 80)) - 1)
             // max(1, int(config.max_guids_per_request or 80)),
         ),
-        f"准备检查{scope_text} {len(requirements)} 个 GUID / {len(shaders)} 个 Shader",
+        tr("modrepo.check_mod_usage_cloud_status.text_f20eee8067", value1=scope_text, value2=len(requirements), value3=len(shaders)),
     )
     _set_zipmod_repository_busy(
-        self, True, f"正在检查云端状态：{scope_text} {total_targets} 项"
+        self, True, tr("modrepo.check_mod_usage_cloud_status.text_c4322175a6", value1=scope_text, value2=total_targets)
     )
     worker = _CloudStatusCheckWorker(requirements, shaders, config)
     self.koi_zipmod_cloud_status_worker = worker
@@ -141,32 +157,32 @@ def _mod_usage_cloud_scope_summary(
     missing_rows = [
         row
         for row in rows
-        if row.get("local_status")
-        in {"仓库可补", "仓库未找到", "GUID命中需确认", "版本不匹配", "Shader缺失"}
+        if normalize_local_status(row.get("local_status"))
+        in {LOCAL_REPOSITORY_AVAILABLE, LOCAL_NOT_FOUND, LOCAL_GUID_ONLY, LOCAL_VERSION_MISMATCH, LOCAL_SHADER_MISSING}
     ]
-    repo_available_rows = [row for row in rows if row.get("local_status") == "仓库可补"]
+    repo_available_rows = [row for row in rows if normalize_local_status(row.get("local_status")) == LOCAL_REPOSITORY_AVAILABLE]
     repo_guid_only_rows = [
-        row for row in rows if row.get("local_status") == "GUID命中需确认"
+        row for row in rows if normalize_local_status(row.get("local_status")) == LOCAL_GUID_ONLY
     ]
     repo_mismatch_rows = [
-        row for row in rows if row.get("local_status") == "版本不匹配"
+        row for row in rows if normalize_local_status(row.get("local_status")) == LOCAL_VERSION_MISMATCH
     ]
     repo_not_found_rows = [
-        row for row in rows if row.get("local_status") == "仓库未找到"
+        row for row in rows if normalize_local_status(row.get("local_status")) == LOCAL_NOT_FOUND
     ]
     shader_not_found_rows = [
-        row for row in rows if row.get("local_status") == "Shader缺失"
+        row for row in rows if normalize_local_status(row.get("local_status")) == LOCAL_SHADER_MISSING
     ]
     lines = [
         "",
-        f"本地缺失表格项：{len(missing_rows)} 项",
-        f"- 仓库可补：{len(repo_available_rows)} 项",
-        f"- GUID 命中需确认：{len(repo_guid_only_rows)} 项",
-        f"- 版本不匹配：{len(repo_mismatch_rows)} 项",
-        f"- 仓库未找到：{len(repo_not_found_rows)} 项",
-        f"- Shader 缺失：{len(shader_not_found_rows)} 项",
+        tr("modrepo.mod_usage_cloud_scope_summary.text_e03d577417", value1=len(missing_rows)),
+        tr("modrepo.mod_usage_cloud_scope_summary.text_ac08512098", value1=len(repo_available_rows)),
+        tr("modrepo.mod_usage_cloud_scope_summary.text_8ace6867c8", value1=len(repo_guid_only_rows)),
+        tr("modrepo.mod_usage_cloud_scope_summary.text_a808f09e10", value1=len(repo_mismatch_rows)),
+        tr("modrepo.mod_usage_cloud_scope_summary.text_8b40b59250", value1=len(repo_not_found_rows)),
+        tr("modrepo.mod_usage_cloud_scope_summary.text_1fa6c0fd87", value1=len(shader_not_found_rows)),
     ]
-    lines.append(f"本次云端检查 GUID / Shader：{checked_items} 项")
+    lines.append(tr("modrepo.mod_usage_cloud_scope_summary.text_34c899b40f", value1=checked_items))
     return lines
 
 
@@ -306,9 +322,9 @@ def _dedupe_cloud_candidate_entries(
 
 def _row_cloud_available_label(row: dict[str, object]) -> str:
     return (
-        "云端Shader可补"
+        CLOUD_SHADER_AVAILABLE
         if str(row.get("shader_name", "") or "").strip()
-        else "云端可补"
+        else CLOUD_AVAILABLE
     )
 
 
@@ -327,14 +343,14 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
     }
     for row in rows:
         entry = None
-        if row.get("local_status") == "仓库未找到":
+        if normalize_local_status(row.get("local_status")) == LOCAL_NOT_FOUND:
             guid = str(row.get("guid", "") or "").strip().lower()
             entry = by_guid.get(guid)
-            available_label = "云端可补"
-        elif row.get("local_status") == "Shader缺失":
+            available_label = CLOUD_AVAILABLE
+        elif normalize_local_status(row.get("local_status")) == LOCAL_SHADER_MISSING:
             shader = str(row.get("shader_name", "") or "").strip().lower()
             entry = by_shader.get(shader)
-            available_label = "云端Shader可补"
+            available_label = CLOUD_SHADER_AVAILABLE
         else:
             continue
         if entry and getattr(entry, "available", False):
@@ -352,15 +368,15 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
             entry
             and str(getattr(entry, "status", "") or "").lower() == "multi_candidate"
         ):
-            row["cloud_status"] = "云端多候选需确认"
+            row["cloud_status"] = CLOUD_MULTI_CANDIDATE
             row["cloud_name"] = ""
             row["_cloud_entry"] = None
             row["_cloud_multi_entry"] = entry
             row["_cloud_candidates"] = list(getattr(entry, "candidates", []) or [])
             candidate_count = len(_cloud_candidate_entries_for_row(row))
-            row["diagnostic"] = f"云端候选 {candidate_count} 个，需要人工确认。"
+            row["diagnostic"] = tr("modrepo.finish_cloud_status_check.text_6b0af4fd35", value1=candidate_count)
         else:
-            row["cloud_status"] = "未收录"
+            row["cloud_status"] = CLOUD_NOT_LISTED
             row["_cloud_entry"] = None
             row["_cloud_multi_entry"] = None
             row["_cloud_candidates"] = []
@@ -369,18 +385,18 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
     available_count = sum(1 for item in entries if getattr(item, "available", False))
     total_items = int(result.get("total_items") or 0)
     errors = list(result.get("errors") or [])
-    _set_cloud_download_progress(self, 1, 1, "云端检查完成")
+    _set_cloud_download_progress(self, 1, 1, tr("modrepo.finish_cloud_status_check.text_685e99631e"))
     _set_zipmod_repository_busy(self, False)
     self.koi_zipmod_cloud_status_worker = None
-    message = f"云端状态检查完成：云端可补 {available_count} / {total_items}。"
+    message = tr("modrepo.finish_cloud_status_check.text_99777cffd4", value1=available_count, value2=total_items)
     if result.get("cancelled"):
-        message = f"云端状态检查已取消：云端可补 {available_count} / {total_items}。"
+        message = tr("modrepo.finish_cloud_status_check.text_37bf45486e", value1=available_count, value2=total_items)
     message += "\n".join(_mod_usage_cloud_scope_summary(rows, total_items))
     if errors:
-        message += "\n\n异常：\n" + "\n".join(str(item) for item in errors[:6])
+        message += tr("modrepo.finish_cloud_status_check.text_63f3facd6a") + "\n".join(str(item) for item in errors[:6])
     if hasattr(self, "log"):
-        self.log("[Mod 仓库] " + message.replace("\n", "\n  "))
-    QMessageBox.information(self, "云端状态", message)
+        self.log(tr("modrepo.finish_cloud_status_check.text_0caceaf74d") + message.replace("\n", "\n  "))
+    QMessageBox.information(self, tr("modrepo.column.cloud"), message)
 
 
 def _cloud_download_destination_for_usage_row(self, row: dict[str, str]) -> Path:
@@ -430,7 +446,7 @@ def _global_index_source_for_download_destination(
         repo = repos[0]
         return (
             str(repo.get("source_key", "") or "mod_repository"),
-            str(repo.get("source_label", "") or "Mod 仓库"),
+            str(repo.get("source_label", "") or tr("modrepo.parsed_card_job.text_2be34e432b")),
             "repository",
             Path(str(repo.get("root", "") or "")),
         )
@@ -450,14 +466,14 @@ def _choose_cloud_candidate_for_row(
     candidates = _cloud_candidate_entries_for_row(row)
     if not candidates:
         QMessageBox.information(
-            self, "云端候选", "这个多候选条目没有可展示的候选信息，请重新检查云端状态。"
+            self, tr("modrepo.choose_cloud_candidate_for_row.text_fd7fb46339"), tr("modrepo.choose_cloud_candidate_for_row.text_ac34c8a641")
         )
         return None
 
     target_name = str(
         row.get("guid") or row.get("shader_name") or row.get("mod_name") or ""
     ).strip()
-    dialog = ThemedDialog(self, title="选择云端候选")
+    dialog = ThemedDialog(self, title=tr("modrepo.choose_cloud_candidate_for_row.text_f65f8867e3"))
     dialog.setObjectName("CloudCandidateDialog")
     dialog.resize(860, 440)
 
@@ -465,12 +481,12 @@ def _choose_cloud_candidate_for_row(
     layout.setContentsMargins(16, 14, 16, 14)
     layout.setSpacing(10)
 
-    title = QLabel(f"为 {target_name or '当前依赖'} 选择一个云端候选")
+    title = QLabel(tr("modrepo.choose_cloud_candidate_for_row.text_4eb8319044", value1=target_name or tr("modrepo.choose_cloud_candidate_for_row.text_d67584ef18")))
     title.setObjectName("SectionTitleLabel")
     layout.addWidget(title)
 
     hint = QLabel(
-        "可选择一个候选，也可下载全部唯一候选；下载后仍会校验 SHA256、manifest GUID / Shader。"
+        tr("modrepo.choose_cloud_candidate_for_row.text_c0abff90ea")
     )
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
@@ -479,7 +495,7 @@ def _choose_cloud_candidate_for_row(
     table = QTableWidget(len(candidates), 7, dialog)
     table.setObjectName("CloudCandidateTable")
     table.setHorizontalHeaderLabels(
-        ["Mod 名称", "版本", "作者", "大小", "SHA256", "主 GUID", "置信"]
+        [tr("modrepo.column.name"), tr("modrepo.column.version"), tr("modrepo.column.author"), tr("modrepo.choose_cloud_candidate_for_row.text_fd20702c73"), "SHA256", tr("modrepo.choose_cloud_candidate_for_row.text_bcff8e1583"), tr("modrepo.choose_cloud_candidate_for_row.text_794df236e1")]
     )
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -511,13 +527,13 @@ def _choose_cloud_candidate_for_row(
         tip = "\n".join(
             part
             for part in [
-                f"名称：{entry.name or '-'}",
+                tr("modrepo.choose_cloud_candidate_for_row.text_c76f4b9104", value1=entry.name or '-'),
                 f"GUID：{entry.guid or '-'}",
-                f"主 GUID：{entry.primary_guid or '-'}",
+                tr("modrepo.choose_cloud_candidate_for_row.text_d2142df64a", value1=entry.primary_guid or '-'),
                 f"Shader：{entry.shader_name or '-'}",
                 f"SHA256：{entry.sha256 or '-'}",
-                f"大小：{_format_mod_size(entry.size)}",
-                f"状态：{'可下载' if entry.available else '缺少下载票据'}",
+                tr("modrepo.choose_cloud_candidate_for_row.text_b8ef6b06a0", value1=_format_mod_size(entry.size)),
+                tr("modrepo.choose_cloud_candidate_for_row.text_2bf0d2b2db", value1=tr("modrepo.choose_cloud_candidate_for_row.text_269cd52eaf") if entry.available else tr("modrepo.choose_cloud_candidate_for_row.text_7ec38d2d39")),
             ]
             if part
         )
@@ -531,9 +547,9 @@ def _choose_cloud_candidate_for_row(
 
     button_row = QHBoxLayout()
     button_row.addStretch(1)
-    cancel_button = QPushButton("取消")
-    all_button = QPushButton("下载全部候选")
-    choose_button = QPushButton("选择并下载")
+    cancel_button = QPushButton(tr("modrepo.check_mod_check_queue.text_4d0b4688c7"))
+    all_button = QPushButton(tr("modrepo.choose_cloud_candidate_for_row.text_9b3e535fca"))
+    choose_button = QPushButton(tr("modrepo.choose_cloud_candidate_for_row.text_8f684ebfd7"))
     choose_button.setObjectName("PrimaryActionButton")
     button_row.addWidget(cancel_button)
     button_row.addWidget(all_button)
@@ -555,7 +571,7 @@ def _choose_cloud_candidate_for_row(
         choose_button.setEnabled(bool(entry and entry.available))
         if entry and not entry.available:
             choose_button.setToolTip(
-                "这个候选没有下载票据，请重新检查云端状态或等待云端部署更新。"
+                tr("modrepo.refresh_choice_state.text_ab81b8b97c")
             )
         else:
             choose_button.setToolTip("")
@@ -567,8 +583,8 @@ def _choose_cloud_candidate_for_row(
         if not entry.available:
             QMessageBox.information(
                 dialog,
-                "云端候选",
-                "这个候选缺少下载票据，不能下载。请重新检查云端状态。",
+                tr("modrepo.choose_cloud_candidate_for_row.text_fd7fb46339"),
+                tr("modrepo.accept_choice.text_705fcb0e57"),
             )
             return
         selected["entry"] = entry
@@ -579,8 +595,8 @@ def _choose_cloud_candidate_for_row(
         if not available:
             QMessageBox.information(
                 dialog,
-                "云端候选",
-                "这些候选都缺少下载票据，不能下载。请重新检查云端状态。",
+                tr("modrepo.choose_cloud_candidate_for_row.text_fd7fb46339"),
+                tr("modrepo.accept_all.text_1346e269ae"),
             )
             return
         selected["entry"] = available
@@ -626,7 +642,7 @@ def _set_cloud_download_progress(
     current = max(0, min(int(current or 0), total if total else current))
     if label is not None:
         label.setVisible(True)
-        label.setText(f"云端任务：{current}/{total}" if total else "云端任务：准备中")
+        label.setText(tr("modrepo.set_cloud_download_progress.text_0ff68e8272", value1=current, value2=total) if total else tr("modrepo.set_cloud_download_progress.text_fadee25c56"))
         label.setToolTip(str(message or ""))
     if bar is not None:
         bar.setVisible(True)
@@ -650,15 +666,15 @@ def _set_cloud_transfer_progress(
     total_bytes = max(int(total_bytes or 0), 0)
     speed_text = f"{_format_mod_size(speed_bps)}/s" if speed_bps > 0 else "-/s"
     file_text = (
-        f"文件 {int(file_current or 0)}/{int(file_total or 0)} | "
+        tr("modrepo.set_cloud_transfer_progress.text_013b107242", value1=int(file_current or 0), value2=int(file_total or 0))
         if int(file_total or 0) > 0
         else ""
     )
     if label is not None:
         label.setVisible(True)
-        total_text = _format_mod_size(total_bytes) if total_bytes else "未知大小"
+        total_text = _format_mod_size(total_bytes) if total_bytes else tr("modrepo.set_cloud_transfer_progress.text_23165c3fc3")
         label.setText(
-            f"下载进度：{file_text}{_format_mod_size(downloaded_bytes)} / {total_text} | {speed_text}"
+            tr("modrepo.set_cloud_transfer_progress.text_18cd47ff42", value1=file_text, value2=_format_mod_size(downloaded_bytes), value3=total_text, value4=speed_text)
         )
         label.setToolTip(str(message or ""))
     if bar is not None:
@@ -698,13 +714,13 @@ def _finish_cloud_mod_download(self, result: dict[str, object]) -> None:
             .lower()
         )
         if key in downloaded:
-            row["local_status"] = "已下载到仓库" if repo else "已下载"
-            row["cloud_status"] = "已下载"
+            row["local_status"] = LOCAL_DOWNLOADED_TO_REPOSITORY if repo else LOCAL_DOWNLOADED
+            row["cloud_status"] = CLOUD_DOWNLOADED
             row["path"] = downloaded[key]
     self.koi_zipmod_mod_usage_rows = rows
     refresh_mod_usage_table(self)
     _set_cloud_download_progress(
-        self, int(result.get("total") or 0), int(result.get("total") or 0), "下载完成"
+        self, int(result.get("total") or 0), int(result.get("total") or 0), tr("modrepo.finish_cloud_mod_download.text_4bbcf94739")
     )
     _set_zipmod_repository_busy(self, False)
     self.koi_zipmod_cloud_download_worker = None
@@ -713,49 +729,49 @@ def _finish_cloud_mod_download(self, result: dict[str, object]) -> None:
     index_errors = list(result.get("index_errors") or [])
     ok = int(result.get("ok") or 0)
     total = int(result.get("total") or 0)
-    message = f"云端补全下载完成：成功 {ok} / {total}，失败 {len(errors)} 个。"
+    message = tr("modrepo.finish_cloud_mod_download.text_fc74fd44d9", value1=ok, value2=total, value3=len(errors))
     if result.get("cancelled"):
-        message = f"云端补全下载已取消：成功 {ok} / {total}，失败 {len(errors)} 个。"
+        message = tr("modrepo.finish_cloud_mod_download.text_06c4673268", value1=ok, value2=total, value3=len(errors))
     indexed_files = int(result.get("indexed_files") or 0)
     indexed_rows = int(result.get("indexed_rows") or 0)
     if indexed_files:
         message += (
-            f"\n已写入本地索引：文件 {indexed_files} 个，GUID 记录 {indexed_rows} 条。"
+            tr("modrepo.finish_cloud_mod_download.text_9b954330f7", value1=indexed_files, value2=indexed_rows)
         )
     if index_errors:
-        message += "\n\n索引异常：\n" + "\n".join(
+        message += tr("modrepo.finish_cloud_mod_download.text_5f0fda86da") + "\n".join(
             str(item) for item in index_errors[:8]
         )
     if errors:
-        message += "\n\n下载异常：\n" + "\n".join(str(item) for item in errors[:8])
+        message += tr("modrepo.finish_cloud_mod_download.text_8926b106d1") + "\n".join(str(item) for item in errors[:8])
     if hasattr(self, "log"):
-        self.log("[Mod 仓库] " + message.replace("\n", "\n  "))
-    QMessageBox.information(self, "云端补全", message)
+        self.log(tr("modrepo.finish_cloud_status_check.text_0caceaf74d") + message.replace("\n", "\n  "))
+    QMessageBox.information(self, tr("modrepo.finish_cloud_mod_download.text_19d6f4f107"), message)
 
 
 def download_mod_usage_cloud_available(self) -> None:
     if _zipmod_repository_busy(self):
-        QMessageBox.information(self, "提示", "当前 Mod 仓库任务执行中，请稍候。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.check_mod_usage_cloud_status.text_8ca77ffd36"))
         return
     rows, has_selection = _mod_usage_rows_for_current_scope(self)
     target_rows = [
         row
         for row in rows
         if (
-            row.get("cloud_status") in {"云端可补", "云端Shader可补"}
+            normalize_cloud_status(row.get("cloud_status")) in {CLOUD_AVAILABLE, CLOUD_SHADER_AVAILABLE}
             and row.get("_cloud_entry") is not None
         )
         or (
-            row.get("cloud_status") == "云端多候选需确认"
+            normalize_cloud_status(row.get("cloud_status")) == CLOUD_MULTI_CANDIDATE
             and bool(row.get("_cloud_candidates"))
         )
     ]
     if not target_rows:
-        scope = "选中的行里" if has_selection else ""
+        scope = tr("modrepo.download_mod_usage_cloud_available.text_569e398569") if has_selection else ""
         QMessageBox.information(
             self,
-            "提示",
-            f"{scope}没有云端可补的部件/Shader Mod。请先点击“检查选中/全部云端”。",
+            tr("modrepo.check_mod_check_queue.text_ab3656a956"),
+            tr("modrepo.download_mod_usage_cloud_available.text_060d406977", value1=scope),
         )
         return
     config = normalize_cloud_config(
@@ -763,12 +779,12 @@ def download_mod_usage_cloud_available(self) -> None:
     )
     if not config.is_ready:
         QMessageBox.information(
-            self, "云端补全未启用", "请先到软件设置里启用云端 Mod 补全并填写 Endpoint。"
+            self, tr("modrepo.check_mod_usage_cloud_status.text_e412c4c65c"), tr("modrepo.check_mod_usage_cloud_status.text_499c9d788d")
         )
         return
     available_rows: list[dict[str, object]] = []
     for row in target_rows:
-        if row.get("cloud_status") == "云端多候选需确认":
+        if normalize_cloud_status(row.get("cloud_status")) == CLOUD_MULTI_CANDIDATE:
             selected_entry = _choose_cloud_candidate_for_row(self, row)
             if selected_entry is None:
                 return
@@ -780,9 +796,9 @@ def download_mod_usage_cloud_available(self) -> None:
                     return
                 row["_cloud_entry"] = selected_entries[0]
                 row["cloud_status"] = _row_cloud_available_label(row)
-                row["cloud_name"] = f"已选择 {len(selected_entries)} 个候选"
+                row["cloud_name"] = tr("modrepo.download_mod_usage_cloud_available.text_a454b2e2ae", value1=len(selected_entries))
                 row["diagnostic"] = (
-                    f"已选择全部云端候选：{len(selected_entries)} 个唯一文件。"
+                    tr("modrepo.download_mod_usage_cloud_available.text_b6b0a9e342", value1=len(selected_entries))
                 )
                 for entry in selected_entries:
                     queued_row = dict(row)
@@ -796,7 +812,7 @@ def download_mod_usage_cloud_available(self) -> None:
             if selected_entry.name and not row.get("mod_name"):
                 row["mod_name"] = selected_entry.name
             row["diagnostic"] = (
-                f"已选择云端候选：{selected_entry.match_confidence or 'manual'} | sha256={_short_sha256(selected_entry.sha256)}"
+                tr("modrepo.download_mod_usage_cloud_available.text_e69e48c773", value1=selected_entry.match_confidence or 'manual', value2=_short_sha256(selected_entry.sha256))
             )
         available_rows.append(row)
     refresh_mod_usage_table(self)
@@ -823,19 +839,19 @@ def download_mod_usage_cloud_available(self) -> None:
             destination_counts.get(str(destination), 0) + 1
         )
         total_size += int(getattr(item.get("entry"), "size", 0) or 0)
-    scope = "选中的" if has_selection else "全部"
+    scope = tr("modrepo.download_mod_usage_cloud_available.text_2e88b20f46") if has_selection else tr("modrepo.filter.all")
     lines = [
-        f"将下载{scope} {len(by_file)} 个云端可补部件/Shader Mod。",
-        f"预计大小：{_format_mod_size(total_size)}",
+        tr("modrepo.download_mod_usage_cloud_available.text_33a08bec74", value1=scope, value2=len(by_file)),
+        tr("modrepo.download_mod_usage_cloud_available.text_b2fc314df1", value1=_format_mod_size(total_size)),
         "",
     ]
     for destination, count in destination_counts.items():
-        lines.append(f"- {count} 个 -> {destination}")
-    lines.extend(["", "下载后会校验 SHA256、manifest GUID / Shader。是否继续？"])
+        lines.append(tr("modrepo.download_mod_usage_cloud_available.text_bdcf52c6ab", value1=count, value2=destination))
+    lines.extend(["", tr("modrepo.download_mod_usage_cloud_available.text_1d60c37ced")])
     if (
         QMessageBox.question(
             self,
-            "确认云端补全下载",
+            tr("modrepo.download_mod_usage_cloud_available.text_e31691bf68"),
             "\n".join(lines),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -865,9 +881,9 @@ def download_mod_usage_cloud_available(self) -> None:
         )
 
     _set_cloud_download_progress(
-        self, 0, len(jobs), f"准备下载，预计大小 {_format_mod_size(total_size)}"
+        self, 0, len(jobs), tr("modrepo.download_mod_usage_cloud_available.text_c99667ecdf", value1=_format_mod_size(total_size))
     )
-    _set_zipmod_repository_busy(self, True, f"正在下载云端可补 Mod：0/{len(jobs)}")
+    _set_zipmod_repository_busy(self, True, tr("modrepo.download_mod_usage_cloud_available.text_330302ce94", value1=len(jobs)))
     worker = _CloudModDownloadWorker(jobs, config)
     self.koi_zipmod_cloud_download_worker = worker
     worker.progress.connect(
@@ -932,7 +948,7 @@ class _CloudModDownloadWorker(QThread):
             self.progress.emit(
                 index - 1,
                 total,
-                f"正在下载：{index}/{total}  {label}（{size_text} / 合计 {total_size_text}）",
+                tr("modrepo.run.text_14c5a87c89", value1=index, value2=total, value3=label, value4=size_text, value5=total_size_text),
             )
             file_progress = {"downloaded": 0}
 
@@ -947,7 +963,7 @@ class _CloudModDownloadWorker(QThread):
                     overall,
                     total_size,
                     speed,
-                    f"正在下载：{index}/{total}  {current_label}",
+                    tr("modrepo.on_progress.text_2d3e9304ed", value1=index, value2=total, value3=current_label),
                     index,
                     total,
                 )
@@ -973,14 +989,14 @@ class _CloudModDownloadWorker(QThread):
                     f"{guid or shader_name or job_key} | {label or '-'} | {result.error}"
                 )
             self.progress.emit(
-                index, total, f"已处理：{index}/{total}  {label}（{size_text}）"
+                index, total, tr("modrepo.run.text_2d5c1c4e1c", value1=index, value2=total, value3=label, value4=size_text)
             )
 
         indexed_files = 0
         indexed_rows = 0
         index_errors: list[str] = []
         if index_jobs and not cancelled:
-            self.progress.emit(total, total, "正在写入本地索引...")
+            self.progress.emit(total, total, tr("modrepo.run.text_aba6067740"))
         for (source_key, source_label, game, root), paths in index_jobs.items():
             if self.isInterruptionRequested():
                 cancelled = True
@@ -999,7 +1015,7 @@ class _CloudModDownloadWorker(QThread):
                     str(item) for item in result.get("bad_files", []) or []
                 )
             except Exception as exc:
-                index_errors.append(f"{source_label} 增量索引失败：{exc}")
+                index_errors.append(tr("modrepo.run.text_f6e36c8d1e", value1=source_label, value2=exc))
 
         self.finishedResult.emit(
             {
@@ -1046,12 +1062,12 @@ class _CloudStatusCheckWorker(QThread):
             self.progress.emit(
                 index - 1,
                 total,
-                f"正在检查云端：{index}/{total} 批，{len(req_chunk)} 个 GUID / {len(shader_chunk)} 个 Shader",
+                tr("modrepo.run.text_bc905f03e7", value1=index, value2=total, value3=len(req_chunk), value4=len(shader_chunk)),
             )
             result = resolve_cloud_mirror_v2(req_chunk, shader_chunk, self.config)
             entries.extend(result.entries)
             errors.extend(result.errors)
-            self.progress.emit(index, total, f"已检查云端：{index}/{total} 批")
+            self.progress.emit(index, total, tr("modrepo.run.text_24b5cbefe1", value1=index, value2=total))
         self.finishedResult.emit(
             {
                 "entries": entries,

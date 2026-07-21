@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Sequence
@@ -77,7 +79,7 @@ KK_PROFILE = KoiGameProfile(
     title="Koikatsu / Koikatu",
     card_markers=(b"KoiKatuChara", b"KoiKatuCharaS", b"KoiKatuCharaSP"),
     default_cache_name="koi_base_resource_index_kk.json",
-    hair_slot_labels=("前发/发型部件 0", "发型部件 1", "发型部件 2", "发型部件 3"),
+    hair_slot_labels=(tr("report.module.text_fd543a5515"), tr("report.module.text_41b6a99178"), tr("report.module.text_278ea09c26"), tr("report.module.text_619b5a8c4c")),
     hair_list_candidates={
         # Slot 0 is KK back hair. Keep back-hair lists first so IDs that also
         # exist in front-hair lists do not steal the rear hair mesh.
@@ -88,15 +90,15 @@ KK_PROFILE = KoiGameProfile(
         -1: _COMMON_HAIR_FALLBACKS,
     },
     clothing_slot_labels=(
-        "上衣",
-        "下装/裙裤",
-        "胸衣",
-        "内裤",
-        "手套",
-        "连裤袜",
-        "袜子",
-        "室内鞋",
-        "室外鞋",
+        tr("report.module.text_0a35768503"),
+        tr("report.candidate_priority.text_9dce48091f"),
+        tr("report.module.text_0d397d255e"),
+        tr("report.module.text_89e7180cc0"),
+        tr("report.module.text_77b1a53aa2"),
+        tr("report.module.text_b229a3958d"),
+        tr("report.module.text_b0953735e9"),
+        tr("report.module.text_dd8ca1f076"),
+        tr("report.module.text_609a684518"),
     ),
     clothing_list_candidates={
         0: ("co_top_00",),

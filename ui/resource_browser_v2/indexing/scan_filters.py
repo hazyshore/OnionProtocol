@@ -1,25 +1,25 @@
 # 卡片浏览器扫描过滤：过滤普通 PNG、缺失路径和扫描取消结果。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from core.koi_loader.card_item_filter import (
-    ORDINARY_PNG_LABELS,
     item_is_ordinary_png,
     item_should_show_in_card_browser,
-    item_status_text,
 )
 from core.koi_tools import BatchKoiItem, BatchKoiReport
 
 
 _CANCELLED_MARKERS = {
-    "用户取消了批量扫描",
-    "\u9422\u3126\u57db\u9359\u6828\u79f7\u6d5c\u55d8\u58d2\u95b2\u5fd4\u58c2\u93bb?",
+    tr("card_browser.module.text_8cf287425b"),
+    tr("card_browser.module.text_2bce3a70d9"),
 }
 _CARD_TYPE_LABELS = {
-    "character": "\u89d2\u8272\u5361",
-    "coordinate": "\u670d\u88c5\u5361",
-    "scene": "\u573a\u666f\u5361",
+    "character": tr("card_browser.organize_current_manage_folder.text_5faece5e08"),
+    "coordinate": tr("card_browser.organize_current_manage_folder.text_65bef0dc74"),
+    "scene": tr("card_browser.organize_current_manage_folder.text_f02fb4430f"),
 }
 
 
@@ -33,19 +33,13 @@ def _refresh_manage_report_counts(report: BatchKoiReport) -> None:
     report.character_cards = sum(1 for item in items if getattr(item, "file_type", "") == "character")
     report.coordinate_cards = sum(1 for item in items if getattr(item, "file_type", "") == "coordinate")
     report.scene_cards = sum(1 for item in items if getattr(item, "file_type", "") == "scene")
-    report.ordinary_png = sum(
-        1
-        for item in items
-        if getattr(item, "is_png", False)
-        and not getattr(item, "is_card", False)
-        and item_status_text(item) in _ORDINARY_PNG_LABELS
-    )
+    report.ordinary_png = sum(1 for item in items if item_is_ordinary_png(item))
     report.unknown_png = sum(
         1
         for item in items
         if getattr(item, "is_png", False)
         and not getattr(item, "is_card", False)
-        and item_status_text(item) not in _ORDINARY_PNG_LABELS
+        and not item_is_ordinary_png(item)
     )
     report.error_files = sum(1 for item in items if getattr(item, "file_type", "") == "error")
     report.total_required = sum(int(getattr(item, "required_count", 0) or 0) for item in items)
@@ -69,7 +63,7 @@ def _filter_manage_report_ordinary_png(report: BatchKoiReport) -> int:
         if not bool(getattr(report, "_report_items_limited", False)):
             _refresh_manage_report_counts(report)
         warnings = list(getattr(report, "warnings", []) or [])
-        warnings.append(f"\u5df2\u8fc7\u6ee4\u666e\u901a PNG\uff1a{removed} \u4e2a")
+        warnings.append(tr("card_browser.filter_manage_report_ordinary_png.text_c4f10a31ed", value1=removed))
         report.warnings = warnings
     return removed
 
@@ -84,14 +78,14 @@ def _filter_manage_report_non_card_resources(report: BatchKoiReport) -> int:
         if not bool(getattr(report, "_report_items_limited", False)):
             _refresh_manage_report_counts(report)
         warnings = list(getattr(report, "warnings", []) or [])
-        warnings.append(f"已过滤非卡片 PNG：{removed} 个")
+        warnings.append(tr("card_browser.filter_manage_report_non_card_resources.text_263c70d568", value1=removed))
         report.warnings = warnings
     return removed
 
 
 # 这个函数块负责处理UserData筛选mode标签文本，保持旧扫描数据和 v2 索引服务一致。
 def _userdata_filter_mode_label(mode: str) -> str:
-    return _CARD_TYPE_LABELS.get(str(mode or "all").strip().lower(), "\u5361\u7247")
+    return _CARD_TYPE_LABELS.get(str(mode or "all").strip().lower(), tr("card_browser.userdata_filter_mode_label.text_46b64b21f0"))
 
 
 # 这个函数块负责处理筛选管理页报告卡片type，保持旧扫描数据和 v2 索引服务一致。
@@ -108,7 +102,7 @@ def _filter_manage_report_card_type(report: BatchKoiReport, mode: str) -> int:
         if not bool(getattr(report, "_report_items_limited", False)):
             _refresh_manage_report_counts(report)
         warnings = list(getattr(report, "warnings", []) or [])
-        warnings.append(f"UserData \u626b\u63cf\u4ec5\u663e\u793a{label}\uff0c\u5df2\u8fc7\u6ee4\u5176\u4ed6\u6761\u76ee\uff1a{removed} \u4e2a")
+        warnings.append(tr("card_browser.filter_manage_report_card_type.text_676ced1e42", value1=label, value2=removed))
         report.warnings = warnings
     return removed
 
@@ -156,6 +150,6 @@ def _prune_missing_manage_report_items(report: BatchKoiReport) -> int:
         if not bool(getattr(report, "_report_items_limited", False)):
             _refresh_manage_report_counts(report)
         warnings = list(getattr(report, "warnings", []) or [])
-        warnings.append(f"\u5df2\u79fb\u9664\u4e0d\u5b58\u5728\u7684\u7f13\u5b58\u6761\u76ee\uff1a{removed} \u4e2a")
+        warnings.append(tr("card_browser.prune_missing_manage_report_items.text_ee16fdf15d", value1=removed))
         report.warnings = warnings
     return removed

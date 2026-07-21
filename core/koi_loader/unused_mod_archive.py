@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import os
 import shutil
@@ -32,7 +34,27 @@ from .zipmod_reader import read_zipmod_manifest
 ARCHIVE_FOLDER_NAME = "_UnusedArchive"
 CARD_DEPENDENCY_PARSER_VERSION = 1
 CONTENT_PROFILE_VERSION = 1
+UNUSED_STATUS_UNREFERENCED = "unreferenced"
+UNUSED_STATUS_REFERENCED = "referenced"
+UNUSED_STATUS_PROTECTED = "protected"
+UNUSED_STATUS_UNKNOWN = "unknown"
+UNUSED_STATUS_INDEX_ERROR = "index_error"
+
+# i18n: exclude-start - legacy persisted status labels remain readable
+_LEGACY_UNUSED_STATUS_IDS = {
+    "未发现引用": UNUSED_STATUS_UNREFERENCED,
+    "已发现引用": UNUSED_STATUS_REFERENCED,
+    "受保护": UNUSED_STATUS_PROTECTED,
+    "无法判断": UNUSED_STATUS_UNKNOWN,
+    "索引异常": UNUSED_STATUS_INDEX_ERROR,
+}
+# i18n: exclude-end
 ProgressCallback = Callable[[str, int, int, int, str], bool]
+
+
+def normalize_unused_mod_status(value: object) -> str:
+    text = str(value or "").strip()
+    return _LEGACY_UNUSED_STATUS_IDS.get(text, text)
 
 
 @dataclass
@@ -84,9 +106,12 @@ class UnusedModCandidate:
     status: str
     reason: str
 
+    def __post_init__(self) -> None:
+        self.status = normalize_unused_mod_status(self.status)
+
     @property
     def selectable(self) -> bool:
-        return self.status == "未发现引用"
+        return normalize_unused_mod_status(self.status) == UNUSED_STATUS_UNREFERENCED
 
 
 @dataclass
@@ -121,7 +146,12 @@ class UnusedModAnalysisResult:
         return [item for source in self.sources for item in source.candidates]
 
     def status_count(self, status: str) -> int:
-        return sum(1 for item in self.candidates if item.status == status)
+        expected = normalize_unused_mod_status(status)
+        return sum(
+            1
+            for item in self.candidates
+            if normalize_unused_mod_status(item.status) == expected
+        )
 
 
 @dataclass
@@ -405,11 +435,11 @@ def _collect_card_targets(
         normalized.append((path, kind, label, False))
     for raw in extra_roots or []:
         path = Path(raw)
-        normalized.append((path, "", f"附加目录：{path}", True))
+        normalized.append((path, "", tr("report.collect_card_targets.text_3fc3a44d06", value1=path), True))
 
     for root, kind, label, detect_type in normalized:
         if not root.is_dir():
-            source.warnings.append(f"卡片目录不存在，已跳过：{root}")
+            source.warnings.append(tr("report.collect_card_scan_targets.text_c53176ec31", value1=root))
             continue
         source.card_roots.append(str(root))
         for path in _iter_png_files(root):
@@ -449,15 +479,15 @@ def _path_protection(info: ZipmodInfo) -> tuple[list[str], list[str]]:
             evidence.append(reason)
 
     if top in {"additionalposes"}:
-        protect("pose_or_animation", f"目录：{top}")
+        protect("pose_or_animation", tr("report.batch_report_to_text.text_c75343a74e", value1=top))
     if top in {"basisandshaders"}:
-        protect("shader", f"目录：{top}")
+        protect("shader", tr("report.batch_report_to_text.text_c75343a74e", value1=top))
     if top == "forstudioscenesloading":
-        protect("map_or_studio", f"目录：{top}")
+        protect("map_or_studio", tr("report.batch_report_to_text.text_c75343a74e", value1=top))
     token_map = {
         "uncensor": "uncensor_or_base",
         "animation": "pose_or_animation",
-        "战斗动画": "pose_or_animation",
+        tr("report.path_protection.text_0682db1475"): "pose_or_animation",
         "materialeditor": "shader",
         "shader": "shader",
         "extramap": "map_or_studio",
@@ -468,7 +498,7 @@ def _path_protection(info: ZipmodInfo) -> tuple[list[str], list[str]]:
     }
     for token, flag in token_map.items():
         if token in top:
-            protect(flag, f"目录：{top}")
+            protect(flag, tr("report.batch_report_to_text.text_c75343a74e", value1=top))
     return sorted(flags), evidence
 
 
@@ -509,23 +539,23 @@ def _candidate_from_info(
         mtime_ns = 0
     aliases = _info_aliases(info)
     if not path.is_file():
-        status = "索引异常"
-        reason = "索引中的文件不存在"
+        status = UNUSED_STATUS_INDEX_ERROR
+        reason = tr("report.candidate_from_info.text_4d95b86bdb")
     elif profile.protected_flags:
-        status = "受保护"
-        reason = "受保护类型：" + "、".join(profile.protected_flags)
+        status = UNUSED_STATUS_PROTECTED
+        reason = tr("report.candidate_from_info.text_2aaed719c6") + "、".join(profile.protected_flags)
     elif aliases.intersection(used_guids):
-        status = "已发现引用"
-        reason = "卡片依赖命中：" + sorted(aliases.intersection(used_guids))[0]
+        status = UNUSED_STATUS_REFERENCED
+        reason = tr("report.candidate_from_info.text_716f6d8594") + sorted(aliases.intersection(used_guids))[0]
     elif not source.complete:
-        status = "无法判断"
-        reason = "卡片扫描未完整完成"
+        status = UNUSED_STATUS_UNKNOWN
+        reason = tr("report.candidate_from_info.text_5a746de46b")
     elif not profile.is_character_custom:
-        status = "无法判断"
-        reason = "未识别到明确的角色/服装 characustom 列表"
+        status = UNUSED_STATUS_UNKNOWN
+        reason = tr("report.candidate_from_info.text_047c53e70c")
     else:
-        status = "未发现引用"
-        reason = "完整扫描范围内未发现主 GUID 或 migration GUID 引用"
+        status = UNUSED_STATUS_UNREFERENCED
+        reason = tr("report.candidate_from_info.text_04f72e35a6")
     return UnusedModCandidate(
         source_key=source.source_key,
         source_label=source.source_label,
@@ -575,7 +605,7 @@ def _scan_source_cards(
     if any(record.parse_status != "ok" for record in records):
         source.complete = False
         source.errors.extend(
-            f"{record.path} | {record.diagnostic or '缓存中的依赖解析失败'}"
+            f"{record.path} | {record.diagnostic or tr("report.scan_source_cards.text_562f56edb4")}"
             for record in records
             if record.parse_status != "ok"
         )
@@ -633,7 +663,7 @@ def _scan_source_cards(
                 source.parsed_cards += 1
                 if record.parse_status != "ok":
                     source.complete = False
-                    source.errors.append(f"{record.path} | 依赖提取失败：{record.diagnostic}")
+                    source.errors.append(tr("report.scan_unused_move_card_dependencies.text_e1c6bc6223", value1=record.path, value2=record.diagnostic))
                 else:
                     used_guids.update(
                         str(req.guid or "").strip().lower()
@@ -670,7 +700,7 @@ def analyze_unused_zipmods(
 ) -> UnusedModAnalysisResult:
     repository = Path(repository_path).expanduser()
     if not repository.is_dir():
-        raise ValueError(f"Mod 仓库目录不存在：{repository}")
+        raise ValueError(tr("report.move_unused_zipmods_to_repository.text_c49eee8bdd", value1=repository))
     workers = max(1, min(8, int(workers or 3)))
     result = UnusedModAnalysisResult(repository_path=str(repository), workers=workers, started_at=time.time())
     extra_by_game: dict[str, list[str | Path]] = {"kk": [], "kks": []}
@@ -694,7 +724,7 @@ def analyze_unused_zipmods(
         root = Path(source.mods_root)
         if not source.source_key or not root.is_dir():
             source.complete = False
-            source.errors.append(f"Mods 目录不可用：{root}")
+            source.errors.append(tr("report.analyze_unused_zipmods.text_06e8f847ff", value1=root))
             continue
         if (
             _path_key(root) == _path_key(repository)
@@ -702,7 +732,7 @@ def analyze_unused_zipmods(
             or _path_key(root).startswith(_path_key(repository) + os.sep.lower())
         ):
             source.complete = False
-            source.errors.append("Mods 目录与 Mod 仓库相同或互相嵌套。")
+            source.errors.append(tr("report.analyze_unused_zipmods.text_e4462ac207"))
             continue
 
         index_cancelled = False
@@ -739,7 +769,7 @@ def analyze_unused_zipmods(
         targets = _collect_card_targets(raw.get("card_roots") or [], source_extra, source)
         if not targets:
             source.complete = False
-            source.warnings.append("未扫描到有效卡片，本来源不生成归档候选。")
+            source.warnings.append(tr("report.analyze_unused_zipmods.text_f97a842d26"))
         used_guids = _scan_source_cards(
             source,
             targets,
@@ -817,7 +847,7 @@ def _remove_index_path(
         removed_key = _path_key(path)
         rebuilt = ZipmodScanResult(
             root=str(root),
-            warnings=[item for item in existing.warnings if not str(item).startswith("已使用全局 Zipmod 索引缓存")],
+            warnings=[item for item in existing.warnings if not str(item).startswith(tr("report.remove_index_path.text_d3d148c54b"))],
             bad_files=list(existing.bad_files),
         )
         seen: set[str] = set()
@@ -909,10 +939,10 @@ def archive_selected_zipmods(
 ) -> UnusedModArchiveBatch:
     repository = Path(repository_path).expanduser()
     if not repository.is_dir():
-        raise ValueError(f"Mod 仓库目录不存在：{repository}")
+        raise ValueError(tr("report.move_unused_zipmods_to_repository.text_c49eee8bdd", value1=repository))
     chosen = [item for item in selected if item.selectable]
     if not chosen:
-        raise ValueError("没有可归档的已选高置信候选。")
+        raise ValueError(tr("report.archive_selected_zipmods.text_4a17ac8907"))
     batch_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
     batch = UnusedModArchiveBatch(batch_id=batch_id, repository_path=str(repository), created_at=time.time())
     for candidate in chosen:
@@ -943,9 +973,9 @@ def archive_selected_zipmods(
         root = Path(item.mods_root)
         try:
             if not source.is_file():
-                raise FileNotFoundError("源文件不存在")
+                raise FileNotFoundError(tr("report.archive_selected_zipmods.text_82b719d7d2"))
             if not (source.resolve(strict=False) == root.resolve(strict=False) or root.resolve(strict=False) in source.resolve(strict=False).parents):
-                raise ValueError("源文件已不在对应 Mods 目录内")
+                raise ValueError(tr("report.archive_selected_zipmods.text_9bede9ed65"))
             relative = source.resolve(strict=False).relative_to(root.resolve(strict=False))
             game_folder = "KKS" if item.game.lower() == "kks" else "KK" if item.game.lower() == "kk" else "Other"
             destination = _archive_root(repository) / game_folder / batch.batch_id / relative
@@ -953,11 +983,11 @@ def archive_selected_zipmods(
             item.destination_path = str(destination)
             stat = source.stat()
             if int(stat.st_size) != item.file_size or int(stat.st_mtime_ns) != item.mtime_ns:
-                raise ValueError("文件在审核后发生变化，已跳过")
+                raise ValueError(tr("report.archive_selected_zipmods.text_6abeb69faa"))
             item.sha256 = file_sha256(source)
             destination.parent.mkdir(parents=True, exist_ok=True)
             if destination.exists():
-                raise FileExistsError(f"归档目标已存在：{destination}")
+                raise FileExistsError(tr("report.archive_selected_zipmods.text_760442d5e3", value1=destination))
             moved = Path(shutil.move(str(source), str(destination)))
             item.destination_path = str(moved)
             item.status = "archived"
@@ -975,9 +1005,9 @@ def archive_selected_zipmods(
                     game=item.game,
                     cache_path=cache_path,
                 )
-                _add_index_path(moved, "mod_repository", "Mod 仓库", "repository", repository, cache_path=cache_path)
+                _add_index_path(moved, "mod_repository", tr("report.build_card_resource_link_report.text_2be34e432b"), "repository", repository, cache_path=cache_path)
             except Exception as exc:
-                item.error = f"文件已归档；索引同步失败：{exc}"
+                item.error = tr("report.archive_selected_zipmods.text_a3ede68f16", value1=exc)
                 batch.warnings.append(f"{moved} | {item.error}")
         _write_batch(batch)
         _emit(progress_callback, "archive", index, total, 0, item.source_path)
@@ -1011,22 +1041,22 @@ def restore_unused_archive_batch(
         source_root_raw = allowed_sources.get(item.source_key)
         try:
             if not source_root_raw:
-                raise ValueError("当前设置中没有对应的 Mods 来源")
+                raise ValueError(tr("report.restore_unused_archive_batch.text_fdb7c4da8d"))
             source_root = Path(source_root_raw).resolve(strict=False)
             original = Path(item.source_path).resolve(strict=False)
             if original != source_root and source_root not in original.parents:
-                raise ValueError("原路径不在当前配置的 Mods 目录内")
+                raise ValueError(tr("report.restore_unused_archive_batch.text_696cdbd5ac"))
             if not archived.is_file():
-                raise FileNotFoundError("归档文件不存在")
+                raise FileNotFoundError(tr("report.restore_unused_archive_batch.text_e701a8b67f"))
             if item.sha256 and file_sha256(archived).lower() != item.sha256.lower():
-                raise ValueError("归档文件 SHA256 已变化")
+                raise ValueError(tr("report.restore_unused_archive_batch.text_9ebb790668"))
             if original.exists():
                 if item.sha256 and original.is_file() and file_sha256(original).lower() == item.sha256.lower():
                     item.status = "already_present"
-                    item.error = "原路径已有同哈希文件，归档副本已保留"
+                    item.error = tr("report.restore_unused_archive_batch.text_cb57ee9813")
                 else:
                     item.status = "restore_conflict"
-                    item.error = "原路径已有不同文件，未覆盖"
+                    item.error = tr("report.restore_unused_archive_batch.text_9e0205b42d")
                 _write_batch(batch)
                 continue
             original.parent.mkdir(parents=True, exist_ok=True)
@@ -1044,13 +1074,13 @@ def restore_unused_archive_batch(
                     "mod_repository",
                     repository,
                     archived,
-                    source_label="Mod 仓库",
+                    source_label=tr("report.build_card_resource_link_report.text_2be34e432b"),
                     game="repository",
                     cache_path=cache_path,
                 )
                 _add_index_path(moved, item.source_key, item.source_label, item.game, source_root, cache_path=cache_path)
             except Exception as exc:
-                item.error = f"文件已恢复；索引同步失败：{exc}"
+                item.error = tr("report.restore_unused_archive_batch.text_4c8b6d66c9", value1=exc)
                 batch.warnings.append(f"{moved} | {item.error}")
         _write_batch(batch)
         _emit(progress_callback, "restore", index, total, 0, item.destination_path)

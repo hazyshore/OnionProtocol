@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import math
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
@@ -27,7 +30,7 @@ class _NativePreviewSurface(QWidget):
         self.setObjectName("NativeOpenGLPreviewSurface")
         self.setMinimumHeight(260)
         self.setMouseTracking(True)
-        self.scene = PreviewScene(title="鍘熺敓 3D 棰勮")
+        self.scene = PreviewScene(title=tr("ui.init.text_15606ce968"))
         self.rotation_x = 0.0
         self.rotation_y = 0.0
         self.rotation_z = 0.0
@@ -81,7 +84,7 @@ class _NativePreviewSurface(QWidget):
     # Scene API
     # ------------------------------------------------------------------
     def load_scene(self, scene: PreviewScene):
-        self.scene = scene or PreviewScene(title="鍘熺敓 3D 棰勮")
+        self.scene = scene or PreviewScene(title=tr("ui.init.text_15606ce968"))
         self.reset_view(update=False)
         self.update()
 

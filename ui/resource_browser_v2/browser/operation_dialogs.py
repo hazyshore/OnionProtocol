@@ -1,6 +1,8 @@
 # 卡片浏览器操作对话框：提供移动、复制、删除和重命名确认 UI。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -31,37 +33,37 @@ class BatchRenameOptionsDialog(QDialog):
     # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("批量重命名")
+        self.setWindowTitle(tr("card_browser.show_card_context_menu.text_ee0e3d62a1"))
         self.resize(520, 260)
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
         self.mode_combo = QComboBox(self)
-        self.mode_combo.addItem("模板命名", "template")
-        self.mode_combo.addItem("查找替换", "replace")
-        self.mode_combo.addItem("添加前缀/后缀", "affix")
-        self.mode_combo.addItem("大小写转换", "case")
-        form.addRow("模式：", self.mode_combo)
+        self.mode_combo.addItem(tr("card_browser.init.text_0e82727f11"), "template")
+        self.mode_combo.addItem(tr("card_browser.init.text_65ff74a61c"), "replace")
+        self.mode_combo.addItem(tr("card_browser.init.text_e27ea5418a"), "affix")
+        self.mode_combo.addItem(tr("card_browser.init.text_4e8c138cac"), "case")
+        form.addRow(tr("card_browser.init.text_04dc94e115"), self.mode_combo)
 
         self.template_edit = QLineEdit("{stem}_{n}", self)
-        form.addRow("模板：", self.template_edit)
+        form.addRow(tr("card_browser.init.text_0e82715c23"), self.template_edit)
 
         self.find_edit = QLineEdit(self)
         self.replace_edit = QLineEdit(self)
-        form.addRow("查找：", self.find_edit)
-        form.addRow("替换为：", self.replace_edit)
+        form.addRow(tr("card_browser.init.text_a59e1c3ee2"), self.find_edit)
+        form.addRow(tr("card_browser.init.text_5611c4660e"), self.replace_edit)
 
         self.prefix_edit = QLineEdit(self)
         self.suffix_edit = QLineEdit(self)
-        form.addRow("前缀：", self.prefix_edit)
-        form.addRow("后缀：", self.suffix_edit)
+        form.addRow(tr("card_browser.init.text_6cf25760b7"), self.prefix_edit)
+        form.addRow(tr("card_browser.init.text_c1df1fd14e"), self.suffix_edit)
 
         self.case_combo = QComboBox(self)
-        self.case_combo.addItem("转小写", "lower")
-        self.case_combo.addItem("转大写", "upper")
-        self.case_combo.addItem("首字母大写", "title")
-        form.addRow("转换：", self.case_combo)
+        self.case_combo.addItem(tr("card_browser.init.text_72e0f875d3"), "lower")
+        self.case_combo.addItem(tr("card_browser.init.text_70f90ca00b"), "upper")
+        self.case_combo.addItem(tr("card_browser.init.text_1045a427de"), "title")
+        form.addRow(tr("card_browser.init.text_3cd83297eb"), self.case_combo)
 
         counter_row = QWidget(self)
         counter_layout = QHBoxLayout(counter_row)
@@ -75,16 +77,16 @@ class BatchRenameOptionsDialog(QDialog):
         self.pad_spin = QSpinBox(self)
         self.pad_spin.setRange(0, 12)
         self.pad_spin.setValue(0)
-        counter_layout.addWidget(QLabel("起始"))
+        counter_layout.addWidget(QLabel(tr("card_browser.init.text_8a03f08a77")))
         counter_layout.addWidget(self.start_spin)
-        counter_layout.addWidget(QLabel("步长"))
+        counter_layout.addWidget(QLabel(tr("card_browser.init.text_ac69f5962f")))
         counter_layout.addWidget(self.step_spin)
-        counter_layout.addWidget(QLabel("补零"))
+        counter_layout.addWidget(QLabel(tr("card_browser.init.text_e8768e1e52")))
         counter_layout.addWidget(self.pad_spin)
-        form.addRow("序号：", counter_row)
+        form.addRow(tr("card_browser.init.text_10040f132e"), counter_row)
 
         layout.addLayout(form)
-        hint = QLabel("模板可用 {n}、{n:03}、{stem}、{name}。不输入扩展名时会保留原扩展名。")
+        hint = QLabel(tr("card_browser.init.text_f538da8844"))
         hint.setObjectName("ToolHintLabel")
         layout.addWidget(hint)
 
@@ -92,8 +94,8 @@ class BatchRenameOptionsDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             self,
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("预览")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("card_browser.init.text_de61aa8e1c"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -119,19 +121,19 @@ class BulkRenamePreviewDialog(QDialog):
     # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, rename_pairs: list[tuple[Path, Path]], parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("批量重命名预览")
+        self.setWindowTitle(tr("card_browser.init.text_5820e37512"))
         self.resize(760, 480)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
 
-        summary = QLabel(f"将重命名 {len(rename_pairs)} 个文件。")
+        summary = QLabel(tr("card_browser.init.text_49986d54ac", value1=len(rename_pairs)))
         summary.setObjectName("ToolHintLabel")
         layout.addWidget(summary)
 
         table = QTableWidget(len(rename_pairs), 3, self)
-        table.setHorizontalHeaderLabels(["原文件名", "新文件名", "文件夹"])
+        table.setHorizontalHeaderLabels([tr("card_browser.init.text_21d6754df0"), tr("card_browser.init.text_4584cd2cf1"), tr("card_browser.show_folder_detail.text_46ecac2910")])
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setAlternatingRowColors(True)
@@ -154,8 +156,8 @@ class BulkRenamePreviewDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             self,
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("开始重命名")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("card_browser.init.text_5355e77349"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -164,15 +166,15 @@ class BulkRenamePreviewDialog(QDialog):
 # 这个类块封装ConflictPolicy对话框，集中维护浏览器 UI 核心的状态和回调。
 class ConflictPolicyDialog(QDialog):
     _POLICIES = [
-        ("自动重命名", CONFLICT_AUTO_RENAME),
-        ("跳过", CONFLICT_SKIP),
-        ("覆盖", CONFLICT_OVERWRITE),
+        (tr("card_browser.conflictpolicydialog.text_6046a5e14a"), CONFLICT_AUTO_RENAME),
+        (tr("card_browser.conflictpolicydialog.text_31a98593f1"), CONFLICT_SKIP),
+        (tr("card_browser.conflictpolicydialog.text_a26056298a"), CONFLICT_OVERWRITE),
     ]
 
     # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。
     def __init__(self, conflict_pairs: list[tuple[Path, Path, Path]], parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("冲突处理")
+        self.setWindowTitle(tr("card_browser.init.text_4aeeacc808"))
         self.resize(820, 460)
         self._conflict_pairs = list(conflict_pairs)
         self._accepted = False
@@ -180,12 +182,12 @@ class ConflictPolicyDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
-        label = QLabel(f"发现 {len(conflict_pairs)} 个同名项目，可以逐项选择处理方式。")
+        label = QLabel(tr("card_browser.init.text_4f546ae775", value1=len(conflict_pairs)))
         label.setObjectName("ToolHintLabel")
         layout.addWidget(label)
 
         self.table = QTableWidget(len(conflict_pairs), 4, self)
-        self.table.setHorizontalHeaderLabels(["源项目", "目标已存在", "自动重命名预览", "处理"])
+        self.table.setHorizontalHeaderLabels([tr("card_browser.init.text_11694ce5fe"), tr("card_browser.init.text_4be99beaf0"), tr("card_browser.init.text_23e390af5b"), tr("card_browser.init.text_9263e46a01")])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -206,7 +208,7 @@ class ConflictPolicyDialog(QDialog):
 
         quick_row = QHBoxLayout()
         for text, policy in self._POLICIES:
-            button = QPushButton(f"全部{text}", self)
+            button = QPushButton(tr("card_browser.init.text_b11cf3f26c", value1=text), self)
             button.clicked.connect(lambda _checked=False, value=policy: self._set_all(value))
             quick_row.addWidget(button)
         quick_row.addStretch(1)
@@ -216,8 +218,8 @@ class ConflictPolicyDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             self,
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("继续")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("card_browser.init.text_1fc1afc5c5"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

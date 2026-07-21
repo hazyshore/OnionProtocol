@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -28,7 +31,7 @@ class Enhanced3DPreviewWindow(QMainWindow):
         self._closed = False
         self._owner_ref = None
         self.setObjectName("StandaloneEnhanced3DPreviewWindow")
-        self.setWindowTitle("OnionProtocol 增强 3D 预览")
+        self.setWindowTitle(tr("ui.init.text_1cf508b467"))
         self.resize(1120, 760)
         self.setMinimumSize(760, 520)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
@@ -53,11 +56,11 @@ class Enhanced3DPreviewWindow(QMainWindow):
         layout.addWidget(self.status_label)
 
         button_row = QHBoxLayout()
-        self.reset_button = QPushButton("重置视角")
+        self.reset_button = QPushButton(tr("ui.init.text_e5506038f3"))
         self.reset_button.clicked.connect(self.reset_view)
-        self.screenshot_button = QPushButton("保存截图")
+        self.screenshot_button = QPushButton(tr("ui.init.text_91450a6858"))
         self.screenshot_button.clicked.connect(self._save_screenshot_dialog)
-        self.close_button = QPushButton("关闭窗口")
+        self.close_button = QPushButton(tr("ui.init.text_51daeffe47"))
         self.close_button.clicked.connect(self.close)
         button_row.addWidget(self.reset_button)
         button_row.addWidget(self.screenshot_button)
@@ -89,9 +92,9 @@ class Enhanced3DPreviewWindow(QMainWindow):
     def _update_status(self, scene: PreviewScene | None = None):
         base = self.viewer.status_text()
         if scene is not None:
-            base += f"\n当前场景：{scene.title} | Mesh {scene.mesh_count} | 顶点 {scene.vertex_count} | 三角面 {scene.triangle_count}"
+            base += tr("ui.update_status.text_8c3051db2a", value1=scene.title, value2=scene.mesh_count, value3=scene.vertex_count, value4=scene.triangle_count)
             if scene.warnings:
-                base += "\n提示：" + "；".join(str(x) for x in scene.warnings[:3])
+                base += tr("ui.update_status.text_24475f1085") + "；".join(str(x) for x in scene.warnings[:3])
         self.status_label.setText(base)
 
     def load_scene(self, scene: PreviewScene):
@@ -100,7 +103,7 @@ class Enhanced3DPreviewWindow(QMainWindow):
         self._activate()
         return scene
 
-    def load_obj_paths(self, paths: list[str | Path], *, title: str = "OBJ 独立增强预览") -> PreviewScene:
+    def load_obj_paths(self, paths: list[str | Path], *, title: str = tr("ui.load_obj_paths.text_815f02e12e")) -> PreviewScene:
         scene = self.viewer.load_obj_paths(paths, title=title)
         self._update_status(scene)
         self._activate()
@@ -129,16 +132,16 @@ class Enhanced3DPreviewWindow(QMainWindow):
     def _save_screenshot_dialog(self):
         path, _ = QFileDialog.getSaveFileName(
             self,
-            "保存 3D 预览截图",
+            tr("ui.save_screenshot_dialog.text_7e2dcb4942"),
             str(Path.home() / "onion_koi_3d_preview.png"),
-            "PNG 图片 (*.png);;所有文件 (*.*)",
+            tr("ui.save_screenshot_dialog.text_51a255ab8a"),
         )
         if not path:
             return
         if not str(path).lower().endswith(".png"):
             path += ".png"
         ok = self.save_screenshot(path)
-        self.status_label.setText((self.status_label.text() + f"\n截图：{'已保存' if ok else '保存失败'} | {path}").strip())
+        self.status_label.setText((self.status_label.text() + tr("ui.save_screenshot_dialog.text_082ede1f74", value1=tr("ui.save_screenshot_dialog.text_cdfab96f75") if ok else tr("ui.save_screenshot_dialog.text_40525a7328"), value2=path)).strip())
 
 
 def get_or_create_enhanced_preview_window(owner) -> Enhanced3DPreviewWindow:

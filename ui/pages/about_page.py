@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPix
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from app.icon_resources import icon_exists, icon_file_path
+from app.i18n import tr
 from app.version import APP_RELEASE_DATE, APP_RELEASE_CHANNEL, APP_VERSION_DISPLAY, app_title_with_version, release_channel_label
 from core.update_checker import (
     UPDATE_STATUS_AVAILABLE,
@@ -20,21 +21,21 @@ from ui.themes import theme_color
 
 DEVELOPER_CREDITS = [
     {
-        "name": "朦胧の彼岸",
-        "role": "开发者",
+        "name": "朦胧の彼岸",  # i18n: ignore - contributor's chosen display name
+        "role_key": "about.credits.developer",
         "url": "https://space.bilibili.com/58672844",
     },
 ]
 
 SPECIAL_THANKS = [
     {
-        "name": "内部测试伙伴：KTCCOOOOO",
-        "role": "优化建议、功能构想与内测反馈",
+        "name_key": "about.credits.testing",
+        "role_key": "about.credits.testing_role",
         "url": "",
     },
     {
-        "name": "【哈基🧊 】",
-        "role": "提供签到助手源码",
+        "name": "【哈基🧊 】",  # i18n: ignore - contributor's chosen display name
+        "role_key": "about.credits.checkin_role",
         "url": "",
     },
 ]
@@ -54,13 +55,13 @@ QQ_GROUP_URL = (
 def _package_status(name: str) -> str:
     try:
         version = metadata.version(name)
-        return f"已安装 · {version}"
+        return tr("about.package.installed", version=version)
     except Exception:
-        return "未安装"
+        return tr("about.package.not_installed")
 
 
 def _credit_name_html(item: dict[str, str], link_color: str | None = None) -> str:
-    name = escape(item.get("name", ""))
+    name = escape(item.get("name", "") or tr(item.get("name_key", "")))
     url = escape(item.get("url", ""), quote=True)
     if url:
         style = "text-decoration: none;"
@@ -75,10 +76,10 @@ def _about_more_html(link_color: str | None = None) -> str:
     if link_color:
         link_style += f" color: {escape(str(link_color), quote=True)};"
     return (
-        "内测版本 禁止外传分享<br>"
+        f"{escape(tr('about.internal_warning'))}<br>"
         f"Release: {APP_RELEASE_DATE}<br>"
         f"©2026 {_credit_name_html(DEVELOPER_CREDITS[0], link_color)}<br>"
-        f'<a style="{link_style}" target="_blank" href="{escape(QQ_GROUP_URL, quote=True)}">加入QQ群</a>'
+        f'<a style="{link_style}" target="_blank" href="{escape(QQ_GROUP_URL, quote=True)}">{escape(tr("about.join_qq"))}</a>'
     )
 
 
@@ -134,7 +135,7 @@ def refresh_about_theme_local_styles(window) -> None:
             sponsor_logo.setText("")
         else:
             sponsor_logo.setPixmap(QPixmap())
-            sponsor_logo.setText("爱发电")
+            sponsor_logo.setText(tr("about.sponsor.afdian_brand"))
 
 
 def _disable_theme_text_glow(label: QLabel) -> QLabel:
@@ -194,7 +195,7 @@ def _add_credit_section(layout, title: str, items: list[dict[str, str]]):
         name_label.setOpenExternalLinks(True)
         name_label.setMinimumWidth(150)
 
-        role_label = QLabel(item.get("role", ""))
+        role_label = QLabel(item.get("role", "") or tr(item.get("role_key", "")))
         role_label.setObjectName("ToolDetailLabel")
         _disable_theme_text_glow(role_label)
         role_label.setWordWrap(True)
@@ -222,55 +223,55 @@ def refresh_about_update_status(window, *, checking: bool = False) -> None:
     skipped_version = str(config.get("skipped_version") or "").strip()
 
     state_name = "ToolStatusOk"
-    status_text = "当前版本"
+    status_text = tr("about.update.current")
     detail_text = f"{APP_VERSION_DISPLAY} · {release_channel_label(APP_RELEASE_CHANNEL)}"
     has_download = False
     can_skip = False
 
     if checking:
         state_name = "ToolStatusWarn"
-        status_text = "正在检查"
-        detail_text = "正在连接更新清单..."
+        status_text = tr("about.update.checking")
+        detail_text = tr("about.update.connecting")
     elif result is None:
-        detail_text = "启动后会自动静默检查，也可以手动检查。"
+        detail_text = tr("about.update.auto_hint")
     elif result.status == UPDATE_STATUS_DISABLED:
         state_name = "ToolStatusWarn"
-        status_text = "已关闭"
-        detail_text = "配置中已关闭自动更新检查。"
+        status_text = tr("about.update.disabled")
+        detail_text = tr("about.update.disabled_detail")
     elif result.status == UPDATE_STATUS_UNCONFIGURED:
         state_name = "ToolStatusWarn"
-        status_text = "未配置更新源"
-        detail_text = "在配置文件 update_check.manifest_url 填入 latest-alpha.json 地址后即可检查。"
+        status_text = tr("about.update.unconfigured")
+        detail_text = tr("about.update.unconfigured_detail")
     elif result.status == UPDATE_STATUS_ERROR:
         state_name = "ToolStatusWarn"
-        status_text = "检查失败"
-        detail_text = result.error or "暂时无法检查更新。"
+        status_text = tr("about.update.failed")
+        detail_text = result.error or tr("about.update.failed_detail")
     elif result.status == UPDATE_STATUS_UP_TO_DATE:
         state_name = "ToolStatusOk"
-        status_text = "已是最新"
-        detail_text = f"当前 {APP_VERSION_DISPLAY}，通道 {release_channel_label(result.channel)}。"
+        status_text = tr("about.update.latest")
+        detail_text = tr("about.update.current_channel", version=APP_VERSION_DISPLAY, channel=release_channel_label(result.channel))
     elif result.status == UPDATE_STATUS_AVAILABLE and result.manifest:
         manifest = result.manifest
         ignored = skipped_version and skipped_version == manifest.version and not manifest.mandatory
         state_name = "ToolStatusWarn" if not ignored else "ToolStatusOk"
-        status_text = f"发现新版 {manifest.shown_version}"
+        status_text = tr("about.update.available", version=manifest.shown_version)
         if ignored:
-            status_text = f"已忽略 {manifest.shown_version}"
+            status_text = tr("about.update.ignored", version=manifest.shown_version)
         parts = []
         if manifest.title:
             parts.append(manifest.title)
         if manifest.release_date:
-            parts.append(f"发布日期：{manifest.release_date}")
+            parts.append(tr("about.update.release_date", date=manifest.release_date))
         if manifest.mandatory:
-            parts.append("这是必要更新。")
+            parts.append(tr("about.update.mandatory"))
         notes = update_notes_text(manifest, limit=4)
         if notes:
             parts.append(notes)
         if manifest.sha256:
             parts.append(f"SHA256：{manifest.sha256}")
         if ignored:
-            parts.append("已设置为不再提醒这个版本，手动检查仍会显示。")
-        detail_text = "\n".join(parts) if parts else f"当前 {APP_VERSION_DISPLAY}，最新 {manifest.shown_version}。"
+            parts.append(tr("about.update.ignore_note"))
+        detail_text = "\n".join(parts) if parts else tr("about.update.version_pair", current=APP_VERSION_DISPLAY, latest=manifest.shown_version)
         has_download = bool(manifest.action_url)
         can_skip = bool(not manifest.mandatory)
 
@@ -287,7 +288,7 @@ def refresh_about_update_status(window, *, checking: bool = False) -> None:
 
     if check_button is not None:
         check_button.setEnabled(not checking)
-        check_button.setText("检查中..." if checking else "检查更新")
+        check_button.setText(tr("about.update.checking_button") if checking else tr("about.update.check"))
     if download_button is not None:
         download_button.setVisible(has_download and not checking)
     if skip_button is not None:
@@ -319,7 +320,7 @@ def setup_about_page(window):
     self.about_scroll_area.setWidget(about_content)
     page_layout.addWidget(self.about_scroll_area)
 
-    group_tools, tools_layout = self.create_card("压缩工具状态", "KoiSharePanel")
+    group_tools, tools_layout = self.create_card(tr("about.tools.title"), "KoiSharePanel")
     _apply_about_card_layout(tools_layout)
     group_tools.setSizePolicy(group_tools.sizePolicy().horizontalPolicy(), group_tools.sizePolicy().verticalPolicy())
 
@@ -330,25 +331,25 @@ def setup_about_page(window):
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(10)
 
-        name_label = QLabel(info.name if info else "未知工具")
+        name_label = QLabel(info.name if info else tr("about.tools.unknown"))
         name_label.setObjectName("ToolNameLabel")
         name_label.setProperty("aboutToolStatusGlow", True)
         name_label.setProperty("aboutToolStatusGlowToken", "report_text")
         name_label.setMinimumWidth(72)
 
         if not info or not info.found:
-            status_text = "未检测到"
-            detail_text = "功能受限，请安装后重启软件。"
+            status_text = tr("common.not_detected")
+            detail_text = tr("about.tools.restricted")
             state_name = "ToolStatusMissing"
         else:
-            version_text = info.version if info.version else "无法读取"
+            version_text = info.version if info.version else tr("about.tools.version_unknown")
             if info.status == "ok":
-                status_text = f"版本 {version_text} · 正常"
-                detail_text = f"路径：{info.path}"
+                status_text = tr("about.tools.version_ok", version=version_text)
+                detail_text = tr("about.tools.path", path=info.path)
                 state_name = "ToolStatusOk"
             else:
-                status_text = f"版本 {version_text} · 建议更新"
-                detail_text = f"{info.detail}\n路径：{info.path}"
+                status_text = tr("about.tools.version_update", version=version_text)
+                detail_text = f"{info.detail}\n{tr('about.tools.path', path=info.path)}"
                 state_name = "ToolStatusWarn"
 
         status_label = QLabel(status_text)
@@ -374,14 +375,14 @@ def setup_about_page(window):
     add_tool_status(getattr(self, "winrar_version_info", None))
     add_tool_status(getattr(self, "sz_version_info", None))
 
-    hint = QLabel("提示：旧版压缩工具可能导致修复、分卷或加密包处理异常。建议只从官方站点下载更新。")
+    hint = QLabel(tr("about.tools.hint"))
     hint.setObjectName("ToolHintLabel")
     _disable_theme_text_glow(hint)
     hint.setWordWrap(True)
     tools_layout.addWidget(hint)
     layout.addWidget(group_tools)
 
-    group_update, update_layout = self.create_card("软件更新", "KoiSharePanel")
+    group_update, update_layout = self.create_card(tr("about.update.title"), "KoiSharePanel")
     _apply_about_card_layout(update_layout)
 
     update_row = QFrame()
@@ -390,13 +391,13 @@ def setup_about_page(window):
     update_row_layout.setContentsMargins(0, 0, 0, 0)
     update_row_layout.setSpacing(10)
 
-    update_name = QLabel("当前软件")
+    update_name = QLabel(tr("about.update.application"))
     update_name.setObjectName("ToolNameLabel")
     update_name.setProperty("aboutToolStatusGlow", True)
     update_name.setProperty("aboutToolStatusGlowToken", "report_text")
     update_name.setMinimumWidth(72)
 
-    update_status = QLabel("当前版本")
+    update_status = QLabel(tr("about.update.current"))
     update_status.setObjectName("ToolStatusOk")
     update_status.setProperty("aboutToolStatusGlow", True)
     update_status.setProperty("aboutToolStatusGlowToken", "success")
@@ -420,20 +421,20 @@ def setup_about_page(window):
     update_buttons.setSpacing(8)
     update_buttons.addStretch(1)
 
-    check_button = QPushButton("检查更新")
+    check_button = QPushButton(tr("about.update.check"))
     check_button.setObjectName("PrimaryActionButton")
     check_button.setFixedHeight(30)
     check_button.clicked.connect(lambda: self.start_update_check(silent=False))
     self.about_update_check_button = check_button
 
-    download_button = QPushButton("打开下载")
+    download_button = QPushButton(tr("about.update.download"))
     download_button.setObjectName("PrimaryActionButton")
     download_button.setFixedHeight(30)
     download_button.clicked.connect(self.open_update_download_page)
     download_button.hide()
     self.about_update_download_button = download_button
 
-    skip_button = QPushButton("忽略此版本")
+    skip_button = QPushButton(tr("about.update.skip"))
     skip_button.setObjectName("SecondaryActionButton")
     skip_button.setFixedHeight(30)
     skip_button.clicked.connect(self.skip_current_update_version)
@@ -447,7 +448,7 @@ def setup_about_page(window):
     layout.addWidget(group_update)
     refresh_about_update_status(self)
 
-    group_sponsor, sponsor_layout = self.create_card("支持项目", "KoiSharePanel")
+    group_sponsor, sponsor_layout = self.create_card(tr("about.sponsor.title"), "KoiSharePanel")
     _apply_about_card_layout(sponsor_layout)
     sponsor_layout.setContentsMargins(18, 10, 18, 10)
     sponsor_layout.setSpacing(4)
@@ -465,14 +466,14 @@ def setup_about_page(window):
     sponsor_channels_layout.setContentsMargins(0, 0, 0, 0)
     sponsor_channels_layout.setSpacing(0)
 
-    sponsor_logo = QLabel("爱发电")
+    sponsor_logo = QLabel(tr("about.sponsor.afdian_brand"))
     sponsor_logo.setObjectName("AboutSponsorLogo")
     sponsor_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
     sponsor_logo.setMinimumWidth(380)
     sponsor_logo.setFixedHeight(68)
     self.about_sponsor_logo_label = sponsor_logo
 
-    kofi_label = QLabel("Ko-fi（海外）")
+    kofi_label = QLabel(tr("about.sponsor.kofi"))
     kofi_label.setObjectName("SettingsTitle")
     kofi_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
     kofi_label.setFixedHeight(26)
@@ -486,14 +487,11 @@ def setup_about_page(window):
     sponsor_text_layout.setContentsMargins(0, 0, 0, 0)
     sponsor_text_layout.setSpacing(4)
 
-    sponsor_title = QLabel("支持 OnionProtocol 云端 Mod 补全服务")
+    sponsor_title = QLabel(tr("about.sponsor.service_title"))
     sponsor_title.setObjectName("SettingsTitle")
     sponsor_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
-    sponsor_desc = QLabel(
-        "用于补全 KK/KKS 角色卡缺失的 Mod。订阅费用将用于云端存储、下载流量、"
-        "索引维护和后续功能开发。会员可获得更高下载额度；云端资源库不保证包含所有缺失 Mod。"
-    )
+    sponsor_desc = QLabel(tr("about.sponsor.description"))
     sponsor_desc.setObjectName("ToolDetailLabel")
     sponsor_desc.setProperty("aboutToolDetail", True)
     _disable_theme_text_glow(sponsor_desc)
@@ -504,7 +502,7 @@ def setup_about_page(window):
     sponsor_buttons.setSpacing(8)
     sponsor_buttons.addStretch(1)
 
-    afdian_button = QPushButton("爱发电订阅")
+    afdian_button = QPushButton(tr("about.sponsor.afdian_subscribe"))
     afdian_button.setObjectName("PrimaryActionButton")
     afdian_button.clicked.connect(
         lambda: _open_external_page(AFDIAN_SPONSOR_URL)
@@ -514,7 +512,7 @@ def setup_about_page(window):
     kofi_button.setObjectName("PrimaryActionButton")
     kofi_button.clicked.connect(lambda: _open_external_page(KOFI_SPONSOR_URL))
 
-    afdian_claim_button = QPushButton("爱发电领取")
+    afdian_claim_button = QPushButton(tr("about.sponsor.afdian_claim"))
     afdian_claim_button.setObjectName("SettingsPathButton")
     afdian_claim_button.clicked.connect(lambda: _open_external_page(AFDIAN_CLAIM_URL))
 
@@ -535,7 +533,7 @@ def setup_about_page(window):
     sponsor_layout.addWidget(sponsor_body)
     layout.addWidget(group_sponsor)
 
-    group_credits, credits_layout = self.create_card("开发者与特别感谢", "KoiSharePanel")
+    group_credits, credits_layout = self.create_card(tr("about.credits.title"), "KoiSharePanel")
     _apply_about_card_layout(credits_layout)
     credits_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
@@ -571,7 +569,7 @@ def setup_about_page(window):
     developer_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
     self.about_developer_name_label = developer_name
 
-    developer_role = QLabel(DEVELOPER_CREDITS[0].get("role", ""))
+    developer_role = QLabel(tr(DEVELOPER_CREDITS[0].get("role_key", "")))
     developer_role.setObjectName("SettingsText")
     developer_role.setProperty("aboutCreditRole", True)
     developer_role.setWordWrap(True)
@@ -592,7 +590,7 @@ def setup_about_page(window):
     thanks_layout = QVBoxLayout(thanks_panel)
     thanks_layout.setContentsMargins(0, 0, 0, 0)
     thanks_layout.setSpacing(6)
-    _add_credit_section(thanks_layout, "特别感谢", SPECIAL_THANKS)
+    _add_credit_section(thanks_layout, tr("about.credits.special_thanks"), SPECIAL_THANKS)
     thanks_layout.addStretch(1)
 
     credits_body_layout.addWidget(profile_panel, 5)
@@ -601,7 +599,7 @@ def setup_about_page(window):
     credits_layout.addWidget(credits_body)
     layout.addWidget(group_credits)
 
-    group_about, about_layout = self.create_card("关于", "KoiSharePanel")
+    group_about, about_layout = self.create_card(tr("about.info.title"), "KoiSharePanel")
     _apply_about_card_layout(about_layout)
     about_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
@@ -623,7 +621,7 @@ def setup_about_page(window):
     about_title.setObjectName("SettingsTitle")
     about_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-    about_desc = QLabel("内部测试版解压缩/恋活集成工具箱")
+    about_desc = QLabel(tr("about.info.description"))
     about_desc.setObjectName("SettingsText")
     about_desc.setProperty("aboutInfoText", True)
     about_desc.setWordWrap(True)

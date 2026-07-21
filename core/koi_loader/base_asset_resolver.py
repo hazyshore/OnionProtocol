@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -15,17 +17,17 @@ _COMPOSITE_TOP_RULES = {
     1: (
         "sailor",
         (
-            ("cpo_sailor_a", 200, "水手服 A"),
-            ("cpo_sailor_b", 201, "水手服 B"),
-            ("cpo_sailor_c", 202, "水手服 C"),
+            ("cpo_sailor_a", 200, tr("report.module.text_3e095a45c7")),
+            ("cpo_sailor_b", 201, tr("report.module.text_8f90bebedf")),
+            ("cpo_sailor_c", 202, tr("report.module.text_95871fa464")),
         ),
     ),
     2: (
         "jacket",
         (
-            ("cpo_jacket_a", 210, "夹克 A"),
-            ("cpo_jacket_b", 211, "夹克 B"),
-            ("cpo_jacket_c", 212, "夹克 C"),
+            ("cpo_jacket_a", 210, tr("report.module.text_3114f6667a")),
+            ("cpo_jacket_b", 211, tr("report.module.text_4779b54584")),
+            ("cpo_jacket_c", 212, tr("report.module.text_5d3c7339b5")),
         ),
     ),
 }
@@ -118,7 +120,7 @@ def _entry_to_resource(
             slot_name=slot_name,
             item_id=int(item_id),
             status="missing",
-            note=note or "未在 ChaListData 中找到该 ID。",
+            note=note or tr("report.entry_to_resource.text_7f92bdda92"),
             tried_lists=list(tried_lists),
             color_infos=list(color_infos),
         )
@@ -126,7 +128,7 @@ def _entry_to_resource(
     entry_note = note
     if entry.main_data.lower() == "p_dummy":
         status = "dummy"
-        entry_note = entry_note or "MainData 为 p_dummy，可能需要结合 subPartsId 或复合服装规则继续解析。"
+        entry_note = entry_note or tr("report.entry_to_resource.text_e206f9013e")
     return ResolvedKoiResource(
         group=group,
         slot_index=slot_index,
@@ -171,16 +173,16 @@ def resolve_parsed_character_resources(
     report.base_parts.append(_entry_to_resource(
         group="head",
         slot_index=0,
-        slot_name="头部",
+        slot_name=tr("report.module.text_60c0c8849b"),
         item_id=head_id,
         entry=head_entry,
         tried_lists=[f"category 100 headId {head_id}"],
-        note="" if head_entry is not None else f"未在 category 100 中找到 headId {head_id}。",
+        note="" if head_entry is not None else tr("report.resolve_parsed_character_resources.text_b1f0918b54", value1=head_id),
     ))
 
     report.hair_ids = hair_ids
     for slot, item_id in enumerate(hair_ids):
-        slot_name = _slot_label(profile.hair_slot_labels, slot, f"发型部件 {slot}")
+        slot_name = _slot_label(profile.hair_slot_labels, slot, tr("report.resolve_parsed_character_resources.text_59034db755", value1=slot))
         candidates = profile.hair_candidates_for_slot(slot)
         entry = index.find_first_by_lists(candidates, item_id)
         report.hair.append(_entry_to_resource(
@@ -195,14 +197,14 @@ def resolve_parsed_character_resources(
     coord_sets = parsed.coordinate.sets
     if coord_sets:
         if coordinate_index < 0 or coordinate_index >= len(coord_sets):
-            report.warnings.append(f"Coordinate 序号 {coordinate_index} 超出范围，已使用第 0 套。")
+            report.warnings.append(tr("report.resolve_parsed_character_resources.text_0fea5e0c3f", value1=coordinate_index))
             coordinate_index = 0
             report.coordinate_index = 0
         coord = coord_sets[coordinate_index]
         report.clothes_ids = list(coord.clothes_part_ids)
         report.sub_part_ids = list(coord.sub_part_ids)
         for slot, item_id in enumerate(coord.clothes_part_ids):
-            slot_name = _slot_label(profile.clothing_slot_labels, slot, f"服装部件 {slot}")
+            slot_name = _slot_label(profile.clothing_slot_labels, slot, tr("report.resolve_parsed_character_resources.text_24ffe9d114", value1=slot))
             candidates = profile.clothing_candidates_for_slot(slot)
             entry = index.find_first_by_lists(candidates, item_id)
             report.clothes.append(_entry_to_resource(
@@ -223,7 +225,7 @@ def resolve_parsed_character_resources(
                     color_infos=coord.clothes_colors[slot] if slot < len(coord.clothes_colors) else [],
                 ))
     else:
-        report.warnings.append("未解析到 Coordinate 坐标集，无法解析服装 ID。")
+        report.warnings.append(tr("report.resolve_parsed_character_resources.text_509863ff10"))
     return report
 
 
@@ -253,7 +255,7 @@ def _resolve_composite_top_resources(
             item_id=sub_id,
             entry=entry,
             tried_lists=[f"{list_prefix}_* category {category_no}"],
-            note="" if entry is not None else f"未在 category {category_no} 中找到 subPartsId {sub_id}。",
+            note="" if entry is not None else tr("report.resolve_composite_top_resources.text_48c739800b", value1=category_no, value2=sub_id),
             color_infos=color_infos,
         ))
     return out
@@ -317,37 +319,37 @@ def character_resource_report_to_json(report: CharacterResourceResolveReport) ->
 
 def character_resource_report_to_text(report: CharacterResourceResolveReport) -> str:
     lines: list[str] = []
-    lines.append("# 角色卡真实资源映射报告")
+    lines.append(tr("report.character_resource_report_to_text.text_686382925f"))
     lines.append("")
-    lines.append(f"角色卡：{report.card_path}")
-    lines.append(f"游戏类型：{report.game_title} ({report.game})")
-    lines.append(f"ChaListData 来源：{report.list_source or '未指定'}")
-    lines.append(f"解析坐标：第 {report.coordinate_index} 套")
-    lines.append(f"解析结果：resolved={report.resolved_count}, missing/dummy={report.missing_count}")
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_4a814c192b", value1=report.card_path))
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_3b2a54b6b3", value1=report.game_title, value2=report.game))
+    lines.append(tr("report.precise_bundle_locate_report_to_text.text_af546c7be8", value1=report.list_source or tr("report.character_resource_report_to_text.text_8c577dc72c")))
+    lines.append(tr("report.character_resource_report_to_text.text_b2b5896191", value1=report.coordinate_index))
+    lines.append(tr("report.character_resource_report_to_text.text_ef82d0f055", value1=report.resolved_count, value2=report.missing_count))
     lines.append("")
-    lines.append("## 基础身体 / 头部")
+    lines.append(tr("report.character_resource_report_to_text.text_4c1c72301a"))
     if not report.base_parts:
-        lines.append("未解析到基础部件。")
+        lines.append(tr("report.character_resource_report_to_text.text_061dac0c17"))
     for item in report.base_parts:
         lines.extend(_resource_lines(item))
     lines.append("")
-    lines.append("## 发型")
+    lines.append(tr("report.character_resource_report_to_text.text_f44f0fff87"))
     if not report.hair:
-        lines.append("未解析到发型部件。")
+        lines.append(tr("report.character_resource_report_to_text.text_4c3630cfa7"))
     for item in report.hair:
         lines.extend(_resource_lines(item))
     lines.append("")
-    lines.append("## 服装 / 鞋袜")
+    lines.append(tr("report.character_resource_report_to_text.text_e360e71bfc"))
     if report.sub_part_ids:
         lines.append("subPartsId：" + ", ".join(str(v) for v in report.sub_part_ids))
         lines.append("")
     if not report.clothes:
-        lines.append("未解析到服装部件。")
+        lines.append(tr("report.character_resource_report_to_text.text_da8f1cebe8"))
     for item in report.clothes:
         lines.extend(_resource_lines(item))
     if report.warnings:
         lines.append("")
-        lines.append("## 警告")
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_cda4950d84"))
         for warning in report.warnings[:80]:
             lines.append(f"- {warning}")
     return "\n".join(lines)
@@ -356,7 +358,7 @@ def character_resource_report_to_text(report: CharacterResourceResolveReport) ->
 def _resource_lines(item: ResolvedKoiResource) -> List[str]:
     lines = [f"### {item.slot_name}"]
     lines.append(f"- ID：{item.item_id}")
-    lines.append(f"- 状态：{item.status}")
+    lines.append(tr("report.precise_asset_export_report_to_text.text_b1f0a703e1", value1=item.status))
     if item.list_name:
         lines.append(f"- List：{item.list_name}")
     if item.name:
@@ -368,9 +370,9 @@ def _resource_lines(item: ResolvedKoiResource) -> List[str]:
     if item.thumb_ab or item.thumb_tex:
         lines.append(f"- Thumb：{item.thumb_ab} / {item.thumb_tex}")
     if item.note:
-        lines.append(f"- 备注：{item.note}")
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_3833cc1e5e", value1=item.note))
     if item.tried_lists and not item.list_name:
-        lines.append("- 已尝试列表：" + ", ".join(item.tried_lists))
+        lines.append(tr("report.resource_lines.text_4698ab888d") + ", ".join(item.tried_lists))
     lines.append("")
     return lines
 

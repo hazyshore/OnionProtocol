@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict
@@ -127,7 +129,7 @@ class ZipmodDependencyResolver:
                 status="not_found",
                 source="none",
                 validation_status="not_found",
-                diagnostic="未找到本地 GUID 候选。",
+                diagnostic=tr("report.resolve.text_cb2abcea06"),
             )
         if skip_structured_validation:
             first = candidates[0]
@@ -139,7 +141,7 @@ class ZipmodDependencyResolver:
                 confidence="guid_only",
                 validation_status="guid_only",
                 candidate_count=len(candidates),
-                diagnostic="为提高检查速度，游戏 Mods 已安装状态按 GUID 命中确认。",
+                diagnostic=tr("report.resolve.text_ce588db897"),
             )
         if len(candidates) == 1:
             first = candidates[0]
@@ -151,7 +153,7 @@ class ZipmodDependencyResolver:
                 confidence="guid_only",
                 validation_status="unique_guid",
                 candidate_count=1,
-                diagnostic="唯一 GUID 命中，按 GUID 允许补齐；category/slot 仅用于同 GUID 多候选消歧。",
+                diagnostic=tr("report.resolve.text_10b5c50998"),
             )
 
         req_category = _as_int(getattr(req, "category", ""))
@@ -160,9 +162,9 @@ class ZipmodDependencyResolver:
         if not has_structured_key:
             first = candidates[0]
             status = "installed" if allow_guid_only_installed else "guid_only"
-            diagnostic = "依赖缺少 category/slot，且存在多个 GUID 候选，需要人工确认。"
+            diagnostic = tr("report.resolve.text_5622877c2f")
             if status == "installed":
-                diagnostic = "依赖缺少 category/slot，游戏 Mods 已按 GUID 命中。"
+                diagnostic = tr("report.resolve.text_eda2550d45")
             return self._resolution_from_candidate(
                 first,
                 req_guid=req_guid,
@@ -195,20 +197,20 @@ class ZipmodDependencyResolver:
                         candidate_count=len(candidates),
                         confirmed_category=str(req_category),
                         confirmed_slot=str(req_slot),
-                        diagnostic=f"已确认 category={req_category} slot={req_slot}。",
+                        diagnostic=tr("report.resolve.text_bab02459e4", value1=req_category, value2=req_slot),
                     )
 
         first = candidates[0]
         if read_errors and not saw_chalist:
-            diagnostic = "GUID 命中多个候选，但无法读取候选 zipmod 的角色 list，需人工确认。"
+            diagnostic = tr("report.resolve.text_edf5c34a6a")
             status = "guid_only"
             validation_status = "unverified"
         else:
-            diagnostic = f"GUID 命中多个候选，但未找到 category={req_category} slot={req_slot}；可能是不同版本或 Outdated zipmod。"
+            diagnostic = tr("report.resolve.text_5e47852114", value1=req_category, value2=req_slot)
             status = "guid_only"
             validation_status = "multi_candidate_unverified"
         if read_errors:
-            diagnostic = f"{diagnostic} 读取提示：{read_errors[0]}"
+            diagnostic = tr("report.resolve.text_0cfab9b422", value1=diagnostic, value2=read_errors[0])
         return self._resolution_from_candidate(
             first,
             req_guid=req_guid,

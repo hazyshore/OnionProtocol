@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import json
 import os
 import re
@@ -1425,9 +1428,9 @@ def _resource_index_auto_tags(item: object) -> list[str]:
     game = _clean_index_text(_item_value(item, "game", "")).lower()
     file_type = _clean_index_text(_item_value(item, "file_type", "")).lower()
     type_tag = {
-        "character": "角色卡",
-        "coordinate": "服装卡",
-        "scene": "场景卡",
+        "character": tr("report.organized_card_subdir.text_5faece5e08"),
+        "coordinate": tr("report.organized_card_subdir.text_65bef0dc74"),
+        "scene": tr("report.resource_index_auto_tags.text_f02fb4430f"),
     }.get(file_type, "")
     if type_tag:
         if game in {"kk", "kks"}:
@@ -3651,7 +3654,7 @@ def report_snapshot_signature(report, folder: str | Path = "", progress_callback
         if progress_callback and (index == 1 or index % 100 == 0 or index == total):
             try:
                 path_text = str(getattr(item, "path", "") or "")
-                if progress_callback(index, max(total, 1), path_text or "正在检查资源缓存...") is False:
+                if progress_callback(index, max(total, 1), path_text or tr("report.report_snapshot_signature.text_a53797e15f")) is False:
                     return ""
             except Exception:
                 pass

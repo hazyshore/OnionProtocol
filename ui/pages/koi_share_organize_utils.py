@@ -4,6 +4,7 @@ import hashlib
 import zipfile
 from pathlib import Path
 
+from app.i18n import tr
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from ui.pages.koi_share_options import _detect_card_info
 
@@ -30,13 +31,13 @@ def share_organize_file_type(card_type: str) -> str:
 
 def share_organize_type_label(file_type: str, game: str) -> str:
     base = {
-        "character": "角色卡",
-        "coordinate": "服装卡",
-        "scene": "场景卡",
+        "character": tr("share.organize.type.character"),
+        "coordinate": tr("share.organize.type.coordinate"),
+        "scene": tr("share.organize.type.scene"),
         "png": "PNG",
-        "unknown": "未知",
-        "error": "错误",
-    }.get(str(file_type or ""), str(file_type or "未知"))
+        "unknown": tr("common.unknown"),
+        "error": tr("share.organize.type.error"),
+    }.get(str(file_type or ""), str(file_type or tr("common.unknown")))
     game = str(game or "").strip().lower()
     if game in {"kk", "kks"} and file_type in {"character", "coordinate", "scene"}:
         return f"{game.upper()}{base}"
@@ -92,7 +93,7 @@ def share_scene_author_for_card(path: str | Path, info=None) -> str:
         text = str(getattr(info, attr, "") or "").strip() if info is not None else ""
         if text:
             return mixed_safe_group_name(text)
-    return "未知作者"
+    return "未知作者"  # i18n: ignore - stable fallback used in generated folder paths.
 
 
 def mixed_centralized_subdir(kind: str, file_type: str = "", scene_author: str = "") -> str:
@@ -103,11 +104,11 @@ def mixed_centralized_subdir(kind: str, file_type: str = "", scene_author: str =
     if kind != "card":
         return ""
     if file_type == "scene":
-        author = mixed_safe_group_name(scene_author or "未知作者")
-        return f"场景卡/{author}"
+        author = mixed_safe_group_name(scene_author or "未知作者")  # i18n: ignore - stable generated path segment.
+        return f"场景卡/{author}"  # i18n: ignore - stable generated path segment.
     if file_type in {"coordinate", "clothes"}:
-        return "服装卡"
-    return "角色卡"
+        return "服装卡"  # i18n: ignore - stable generated path segment.
+    return "角色卡"  # i18n: ignore - stable generated path segment.
 
 
 def mixed_target_label(
@@ -126,17 +127,17 @@ def mixed_target_label(
             if layout_mode == "grouped"
             else mixed_centralized_subdir(kind, file_type, scene_author)
         )
-        target = str(Path(output_root) / target_subdir) if output_root else "未选择输出文件夹"
-        return (target, f"复制到 {target_subdir}/", target_subdir)
+        target = str(Path(output_root) / target_subdir) if output_root else tr("share.organize.output_not_selected")
+        return (target, tr("share.organize.copy_to", path=target_subdir), target_subdir)
     if kind == "mod":
         target_subdir = (
             f"{mixed_safe_group_name(group_name)}/mods"
             if layout_mode == "grouped"
             else mixed_centralized_subdir(kind, file_type, scene_author)
         )
-        target = str(Path(output_root) / target_subdir) if output_root else "未选择输出文件夹"
-        return (target, f"复制到 {target_subdir}/", target_subdir)
-    return ("跳过", "跳过", "")
+        target = str(Path(output_root) / target_subdir) if output_root else tr("share.organize.output_not_selected")
+        return (target, tr("share.organize.copy_to", path=target_subdir), target_subdir)
+    return (tr("share.organize.status.skip"), tr("share.organize.status.skip"), "")
 
 
 def classify_mixed_file(
@@ -153,9 +154,10 @@ def classify_mixed_file(
     file_type = ""
     game = ""
     scene_author = ""
-    type_label = "未识别"
+    type_label = tr("share.organize.type.unrecognized")
     name = path.stem
-    status = "跳过"
+    status_code = "skip"
+    status = tr("share.organize.status.skip")
 
     is_zip_like = magic.startswith(b"PK") or zipfile.is_zipfile(path)
     is_png_like = suffix == ".png" or is_png_magic(magic)
@@ -170,17 +172,21 @@ def classify_mixed_file(
                 name = str(getattr(info, "character_name", "") or path.stem)
                 if file_type == "scene":
                     scene_author = share_scene_author_for_card(path, info)
-                status = "待整理"
+                status_code = "pending"
+                status = tr("share.organize.status.pending")
             elif getattr(info, "is_png", False):
-                type_label = "普通 PNG 图片"
-                status = "跳过普通图片"
+                type_label = tr("share.organize.type.plain_png")
+                status_code = "skipped_plain_png"
+                status = tr("share.organize.status.skipped_plain_png")
             else:
                 type_label = "PNG"
-                status = "跳过 PNG"
+                status_code = "skipped_png"
+                status = tr("share.organize.status.skipped_png")
         except Exception as exc:
             if is_png_magic(magic):
                 type_label = "PNG"
-                status = f"PNG 识别异常：{exc}"
+                status_code = "png_detect_error"
+                status = tr("share.organize.status.png_error", error=exc)
             else:
                 return None
     elif is_zip_like:
@@ -192,22 +198,25 @@ def classify_mixed_file(
         if manifest and manifest.get("guid"):
             kind = "mod"
             file_type = "mod"
-            type_label = "伪装 zipmod" if suffix == ".png" else "zipmod"
+            type_label = tr("share.organize.type.disguised_zipmod") if suffix == ".png" else "zipmod"
             name = str(manifest.get("name") or path.stem)
-            status = "待整理"
+            status_code = "pending"
+            status = tr("share.organize.status.pending")
         else:
             if suffix == ".png":
-                type_label = "伪装成 PNG 的压缩包"
+                type_label = tr("share.organize.type.disguised_archive")
             elif suffix == ".zip":
                 type_label = "zip"
             elif suffix == ".zipmod":
                 type_label = "zipmod"
             else:
                 return None
-            status = "跳过压缩包"
+            status_code = "skipped_archive"
+            status = tr("share.organize.status.skipped_archive")
     elif suffix in {".zipmod", ".zip"}:
         type_label = "zipmod" if suffix == ".zipmod" else "zip"
-        status = "跳过压缩包"
+        status_code = "skipped_archive"
+        status = tr("share.organize.status.skipped_archive")
     else:
         return None
 
@@ -237,6 +246,7 @@ def classify_mixed_file(
         "size_label": mixed_size_label(path),
         "size_bytes": mixed_size_bytes(path),
         "status": status,
+        "status_code": status_code,
     }
 
 
@@ -287,16 +297,16 @@ def unique_organize_destination(target_dir: Path, source: Path) -> Path | None:
 def mixed_row_is_currently_actionable(row: dict[str, object]) -> tuple[bool, str]:
     source = Path(str(row.get("path") or ""))
     if not source.is_file():
-        return False, "源文件不存在，跳过"
+        return False, tr("share.organize.status.source_missing")
     if not share_organize_path_is_visible(source):
-        return False, "跳过外层压缩包"
+        return False, tr("share.organize.status.skipped_outer_archive")
     current = classify_mixed_file(source, source.parent, "", "centralized")
     if current is None or str(current.get("target_kind") or "") not in {"card", "mod"}:
-        return False, "跳过压缩包"
+        return False, tr("share.organize.status.skipped_archive")
     current_kind = str(current.get("target_kind") or "")
     row_kind = str(row.get("target_kind") or "")
     if row_kind != current_kind:
-        return False, "扫描结果已过期，跳过"
+        return False, tr("share.organize.status.stale_scan")
     if current_kind == "mod" and str(current.get("file_type") or "") != "mod":
-        return False, "跳过外层压缩包"
+        return False, tr("share.organize.status.skipped_outer_archive")
     return True, ""

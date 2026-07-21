@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import json
 import os
 import re
@@ -260,7 +263,7 @@ def scan_zipmods_result(root: Path, with_hash: bool = False) -> ZipmodScanResult
     root = Path(root)
     result = ZipmodScanResult(root=str(root))
     if not root.is_dir():
-        result.bad_files.append(f"目录不存在：{root}")
+        result.bad_files.append(tr("report.scan_zipmods_result_cached.text_38218ad819", value1=root))
         return result
 
     for path in iter_zipmod_files(root):

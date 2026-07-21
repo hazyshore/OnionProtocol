@@ -15,6 +15,7 @@ from app.constants import (
     PACK_WORD_SIZE_OPTIONS,
 )
 from app.icon_resources import icon_file_path
+from app.i18n import tr
 from core.pack_options import normalize_pack_thread_count, pack_compression_level_value, pack_level_preset, pack_thread_options
 from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
@@ -29,31 +30,36 @@ def setup_pack_page(window):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
-    group_params, lp = self.create_card("伪装打包规则设置", "KoiSharePanel")
+    group_params, lp = self.create_card(tr("pack.card.rules"), "KoiSharePanel")
     _apply_pack_card_layout(lp)
 
     h_row1 = QHBoxLayout()
     h_row1.setContentsMargins(0, 0, 0, 0)
     h_row1.setSpacing(10)
-    self.cb_onion_encrypt = QCheckBox("启用 Onion 专属加密")
-    self.cb_onion_encrypt.setToolTip("启用后压缩包结构会被 Onion 层加密隐藏，压缩软件无法直接识别或修复。")
+    self.cb_onion_encrypt = QCheckBox(tr("pack.onion.enable"))
+    self.cb_onion_encrypt.setToolTip(tr("pack.onion.enable_tooltip"))
     h_row1.addWidget(self.cb_onion_encrypt)
     h_row1.addSpacing(20)
-    self.cb_pack_export_plain_copy = QCheckBox("同时输出未加密版")
-    self.cb_pack_export_plain_copy.setToolTip("启用 Onion 专属加密或填写普通压缩密码时，额外输出一份未加密 7z 压缩包，文件名会带“未加密”标记。")
-    self.add_form_label(h_row1, "密钥方式:")
+    self.cb_pack_export_plain_copy = QCheckBox(tr("pack.plain_copy"))
+    self.cb_pack_export_plain_copy.setToolTip(tr("pack.plain_copy_tooltip"))
+    self.add_form_label(h_row1, tr("pack.key_mode.label"))
     self.pack_key_mode = QComboBox()
     self.pack_key_mode.setObjectName("ValueComboBox")
-    self.pack_key_mode.addItems(["密码", "图片", "图片 + 密码", "无密码"])
-    self.pack_key_mode.setCurrentText("密码")
+    _add_combo_options(self.pack_key_mode, (
+        ("password", tr("pack.key_mode.password")),
+        ("image", tr("pack.key_mode.image")),
+        ("image+password", tr("pack.key_mode.image_password")),
+        ("builtin", tr("pack.key_mode.builtin")),
+    ))
+    _set_combo_text(self.pack_key_mode, "password")
     self.pack_key_mode.setMinimumWidth(110)
-    self.pack_key_mode.setMaximumWidth(130)
-    self.pack_key_mode.setToolTip("仅在 Onion 专属加密开启时生效；普通模式仍使用压缩密码。")
+    self.pack_key_mode.setMaximumWidth(180)
+    self.pack_key_mode.setToolTip(tr("pack.key_mode.tooltip"))
     h_row1.addWidget(self.pack_key_mode)
-    self.add_form_label(h_row1, "密码:")
+    self.add_form_label(h_row1, tr("pack.password.label"))
     self.pack_pwd = QLineEdit()
     self.pack_pwd.setObjectName("ValueLineEdit")
-    self.pack_pwd.setPlaceholderText("普通模式为压缩密码；专属加密模式为 Onion 密码")
+    self.pack_pwd.setPlaceholderText(tr("pack.password.placeholder"))
     self.pack_pwd.setMinimumWidth(160)
     h_row1.addWidget(self.pack_pwd, 1)
     lp.addLayout(h_row1)
@@ -62,7 +68,7 @@ def setup_pack_page(window):
     pack_image_key_layout = QHBoxLayout(self.pack_image_key_row)
     pack_image_key_layout.setContentsMargins(0, 0, 0, 0)
     pack_image_key_layout.setSpacing(8)
-    pack_image_key_label = QLabel("图片密钥")
+    pack_image_key_label = QLabel(tr("pack.image_key.label"))
     pack_image_key_label.setObjectName("FormLabel")
     pack_image_key_label.setMinimumWidth(64)
     self.pack_image_key_preview = QLabel()
@@ -73,19 +79,19 @@ def setup_pack_page(window):
     self.pack_image_key_line = QLineEdit()
     self.pack_image_key_line.setObjectName("PathLineEdit")
     self.pack_image_key_line.setReadOnly(True)
-    self.pack_image_key_line.setPlaceholderText("未选择图片密钥")
-    self.pack_image_key_line.setToolTip("必须使用同一个原始图片文件；重新保存、压缩或裁剪后的图片无法解密。")
+    self.pack_image_key_line.setPlaceholderText(tr("pack.image_key.placeholder"))
+    self.pack_image_key_line.setToolTip(tr("pack.image_key.tooltip"))
     self.pack_image_key_fingerprint = QLabel("SHA256: -")
     self.pack_image_key_fingerprint.setObjectName("ToolDetailLabel")
     self.pack_image_key_fingerprint.setMinimumWidth(96)
-    self.btn_pack_choose_image_key = QPushButton("选择")
+    self.btn_pack_choose_image_key = QPushButton(tr("common.select"))
     self.btn_pack_choose_image_key.setObjectName("SettingsPathButton")
-    self.btn_pack_clear_image_key = QPushButton("清除")
+    self.btn_pack_clear_image_key = QPushButton(tr("common.clear"))
     self.btn_pack_clear_image_key.setObjectName("SettingsPathButton")
     for button in (self.btn_pack_choose_image_key, self.btn_pack_clear_image_key):
         button.setFixedHeight(28)
-    self.btn_pack_choose_image_key.clicked.connect(lambda: self.choose_image_key_file(self.pack_image_key_line, self.pack_image_key_preview, self.pack_image_key_fingerprint, "打包图片密钥"))
-    self.btn_pack_clear_image_key.clicked.connect(lambda: self.clear_image_key_file(self.pack_image_key_line, self.pack_image_key_preview, self.pack_image_key_fingerprint, "打包图片密钥"))
+    self.btn_pack_choose_image_key.clicked.connect(lambda: self.choose_image_key_file(self.pack_image_key_line, self.pack_image_key_preview, self.pack_image_key_fingerprint, tr("pack.image_key.context")))
+    self.btn_pack_clear_image_key.clicked.connect(lambda: self.clear_image_key_file(self.pack_image_key_line, self.pack_image_key_preview, self.pack_image_key_fingerprint, tr("pack.image_key.context")))
     pack_image_key_layout.addWidget(pack_image_key_label)
     pack_image_key_layout.addWidget(self.pack_image_key_preview)
     pack_image_key_layout.addWidget(self.pack_image_key_line, 1)
@@ -100,74 +106,89 @@ def setup_pack_page(window):
     options_grid.setVerticalSpacing(8)
     self.pack_layers = QComboBox()
     self.pack_layers.setObjectName("ValueComboBox")
-    self.pack_layers.addItems(["1层 (标准)", "2层", "3层", "4层"])
-    self.pack_layers.setCurrentText("1层 (标准)")
-    _add_pack_combo_field(options_grid, "伪装层数", self.pack_layers, 118, 0, 0)
+    _add_combo_options(self.pack_layers, (
+        ("1", tr("pack.layers.standard")),
+        ("2", tr("pack.layers.count", count=2)),
+        ("3", tr("pack.layers.count", count=3)),
+        ("4", tr("pack.layers.count", count=4)),
+    ))
+    _set_combo_text(self.pack_layers, "1")
+    _add_pack_combo_field(options_grid, tr("pack.layers.label"), self.pack_layers, 138, 0, 0)
 
     self.pack_format = QComboBox()
     self.pack_format.setObjectName("ValueComboBox")
     self.pack_format.addItems(["7z"])
     self.pack_format.setCurrentText("7z")
-    _add_pack_combo_field(options_grid, "压缩格式", self.pack_format, 82, 0, 1)
+    _add_pack_combo_field(options_grid, tr("pack.format.label"), self.pack_format, 100, 0, 1)
 
     self.pack_vol = QComboBox()
     self.pack_vol.setObjectName("ValueComboBox")
     self.pack_vol.addItems(["100M", "500M", "1G", "2G", "4G"])
     self.pack_vol.setCurrentText("4G") 
-    _add_pack_combo_field(options_grid, "单文件分卷", self.pack_vol, 90, 0, 2)
+    _add_pack_combo_field(options_grid, tr("pack.volume.label"), self.pack_vol, 110, 0, 2)
 
     self.pack_dict_size = QComboBox()
     self.pack_dict_size.setObjectName("ValueComboBox")
     self.pack_dict_size.addItems(list(PACK_DICTIONARY_OPTIONS))
     self.pack_dict_size.setCurrentText(DEFAULT_PACK_DICTIONARY_SIZE)
-    _add_pack_combo_field(options_grid, "压缩字典", self.pack_dict_size, 102, 0, 3)
+    _add_pack_combo_field(options_grid, tr("pack.dictionary.label"), self.pack_dict_size, 112, 0, 3)
 
     self.pack_method = QComboBox()
     self.pack_method.setObjectName("ValueComboBox")
     self.pack_method.addItems(list(PACK_METHOD_OPTIONS))
     self.pack_method.setCurrentText(DEFAULT_PACK_METHOD)
-    _add_pack_combo_field(options_grid, "压缩方法", self.pack_method, 102, 1, 0)
+    _add_pack_combo_field(options_grid, tr("pack.method.label"), self.pack_method, 112, 1, 0)
 
     self.pack_word_size = QComboBox()
     self.pack_word_size.setObjectName("ValueComboBox")
     self.pack_word_size.addItems(list(PACK_WORD_SIZE_OPTIONS))
     self.pack_word_size.setCurrentText(DEFAULT_PACK_WORD_SIZE)
-    _add_pack_combo_field(options_grid, "单词大小", self.pack_word_size, 82, 1, 1)
+    _add_pack_combo_field(options_grid, tr("pack.word_size.label"), self.pack_word_size, 100, 1, 1)
 
     self.pack_solid_block = QComboBox()
     self.pack_solid_block.setObjectName("ValueComboBox")
-    self.pack_solid_block.addItems(list(PACK_SOLID_BLOCK_OPTIONS))
-    self.pack_solid_block.setCurrentText(DEFAULT_PACK_SOLID_BLOCK_SIZE)
-    _add_pack_combo_field(options_grid, "固实数据", self.pack_solid_block, 102, 1, 2)
+    for option in PACK_SOLID_BLOCK_OPTIONS:
+        if option == "non_solid":
+            self.pack_solid_block.addItem(tr("pack.solid.non_solid"), "non_solid")
+        elif option == "solid":
+            self.pack_solid_block.addItem(tr("pack.solid.solid"), "solid")
+        else:
+            self.pack_solid_block.addItem(option, option)
+    _set_combo_text(self.pack_solid_block, DEFAULT_PACK_SOLID_BLOCK_SIZE)
+    _add_pack_combo_field(options_grid, tr("pack.solid.label"), self.pack_solid_block, 112, 1, 2)
 
     self.pack_thread_count = QComboBox()
     self.pack_thread_count.setObjectName("ValueComboBox")
     self.pack_thread_count.addItems(list(pack_thread_options(DEFAULT_PACK_METHOD)))
     self.pack_thread_count.setCurrentText(DEFAULT_PACK_THREAD_COUNT)
-    _add_pack_combo_field(options_grid, "CPU 线程数", self.pack_thread_count, 82, 1, 3)
+    _add_pack_combo_field(options_grid, tr("pack.threads.label"), self.pack_thread_count, 100, 1, 3)
 
     self.pack_level = QComboBox()
     self.pack_level.setObjectName("ValueComboBox")
-    self.pack_level.addItems(list(PACK_COMPRESSION_LEVEL_OPTIONS))
-    self.pack_level.setCurrentText(DEFAULT_PACK_COMPRESSION_LEVEL)
-    _add_pack_combo_field(options_grid, "压缩等级", self.pack_level, 148, 2, 0)
+    level_keys = {0: "store", 1: "fastest", 3: "fast", 5: "normal", 7: "maximum", 9: "ultra"}
+    for level in range(10):
+        key = level_keys.get(level)
+        label = tr(f"pack.level.{key}") if key else str(level)
+        self.pack_level.addItem(label, str(level))
+    _set_combo_text(self.pack_level, str(pack_compression_level_value(DEFAULT_PACK_COMPRESSION_LEVEL)))
+    _add_pack_combo_field(options_grid, tr("pack.level.label"), self.pack_level, 158, 2, 0)
 
-    self.cb_pack_use_media_name = QCheckBox("使用伪装媒体名字")
-    self.cb_pack_use_media_name.setToolTip("开启后输出文件名使用随机选中的媒体素材名；第 1 个分卷不追加 _part1，后续分卷仍用 _part2 区分。")
+    self.cb_pack_use_media_name = QCheckBox(tr("pack.use_media_name"))
+    self.cb_pack_use_media_name.setToolTip(tr("pack.use_media_name_tooltip"))
     _add_pack_check_field(options_grid, self.cb_pack_use_media_name, 2, 1)
     _add_pack_check_field(options_grid, self.cb_pack_export_plain_copy, 2, 2)
-    self.cb_pack_remove_used_media = QCheckBox("用后移除伪装素材")
-    self.cb_pack_remove_used_media.setToolTip("开启后，成功用于伪装输出的媒体素材会从素材池删除；建议先确认素材池已有备份。")
+    self.cb_pack_remove_used_media = QCheckBox(tr("pack.remove_media"))
+    self.cb_pack_remove_used_media.setToolTip(tr("pack.remove_media_tooltip"))
     _add_pack_check_field(options_grid, self.cb_pack_remove_used_media, 2, 3)
     lp.addLayout(options_grid)
     self.cb_onion_encrypt.toggled.connect(lambda _checked: _sync_pack_onion_options(self))
-    self.pack_key_mode.currentTextChanged.connect(lambda _text: _sync_pack_onion_options(self))
+    self.pack_key_mode.currentIndexChanged.connect(lambda _index: _sync_pack_onion_options(self))
     _sync_pack_onion_options(self)
     self.pack_method.currentTextChanged.connect(lambda _text: _sync_pack_thread_options(self))
     self.pack_method.currentTextChanged.connect(lambda _text: _sync_pack_method_detail_options(self))
-    self.pack_level.currentTextChanged.connect(lambda text: _apply_pack_level_preset(self, text))
-    self.pack_level.activated.connect(lambda _index: _apply_pack_level_preset(self, self.pack_level.currentText()))
-    _apply_pack_level_preset(self, self.pack_level.currentText())
+    self.pack_level.currentIndexChanged.connect(lambda _index: _apply_pack_level_preset(self, combo_actual_text(self.pack_level)))
+    self.pack_level.activated.connect(lambda _index: _apply_pack_level_preset(self, combo_actual_text(self.pack_level)))
+    _apply_pack_level_preset(self, combo_actual_text(self.pack_level))
     layout.addWidget(group_params)
 
     group_queue, lq = self.create_card("", "KoiShareQueuePanel")
@@ -177,12 +198,12 @@ def setup_pack_page(window):
     queue_header = QHBoxLayout()
     queue_header.setContentsMargins(0, 0, 0, 0)
     queue_header.setSpacing(8)
-    queue_title = QLabel("待伪装文件夹队列 (拖入需要伪装的文件夹)")
+    queue_title = QLabel(tr("pack.queue.title"))
     queue_title.setObjectName("CardTitle")
-    self.btn_open_pack_output_dir = QPushButton("打开输出目录")
+    self.btn_open_pack_output_dir = QPushButton(tr("pack.output.open"))
     self.btn_open_pack_output_dir.setObjectName("SettingsPathButton")
     self.btn_open_pack_output_dir.setFixedHeight(28)
-    self.btn_open_pack_output_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_pack_line, "伪装输出目录"))
+    self.btn_open_pack_output_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_pack_line, tr("pack.output.context")))
     queue_header.addWidget(queue_title)
     queue_header.addStretch(1)
     queue_header.addWidget(self.btn_open_pack_output_dir)
@@ -195,13 +216,13 @@ def setup_pack_page(window):
     self.list_widget_pack.setMinimumHeight(78)
     self.list_widget_pack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     lq.addWidget(self.list_widget_pack)
-    self.btn_clear_pack_queue = QPushButton("清空列表")
+    self.btn_clear_pack_queue = QPushButton(tr("pack.queue.clear"))
     self.btn_clear_pack_queue.setFixedHeight(30)
     self.btn_clear_pack_queue.clicked.connect(self.clear_pack_queue)
     lq.addWidget(self.btn_clear_pack_queue)
     layout.addWidget(group_queue, 1)
 
-    self.pack_progress_label = ElidedLabel("伪装进度：等待任务")
+    self.pack_progress_label = ElidedLabel(tr("pack.progress.waiting"))
     self.pack_progress_label.setObjectName("TaskProgressLabel")
     self.pack_progress_bar = QProgressBar()
     self.pack_progress_bar.setObjectName("TaskProgressBar")
@@ -211,9 +232,9 @@ def setup_pack_page(window):
     layout.addWidget(self.pack_progress_label)
     layout.addWidget(self.pack_progress_bar)
 
-    self.btn_start_pack = LongPressActionButton("开始伪装")
+    self.btn_start_pack = LongPressActionButton(tr("pack.start"))
     self.btn_start_pack.setObjectName("PrimaryActionButton")
-    self.btn_start_pack.setHintText("按住确认启动伪装任务")
+    self.btn_start_pack.setHintText(tr("pack.start_hint"))
     icon_pack_path = icon_file_path("package-closed.svg", self.icons_dir)
     self.pack_start_icon = QIcon(icon_pack_path)
     self.btn_start_pack.setIcon(self.pack_start_icon)
@@ -264,8 +285,21 @@ def _apply_pack_card_layout(card_layout):
 def _set_combo_text(combo, value):
     if combo is None or value is None:
         return
-    if combo.findText(value) >= 0:
-        combo.setCurrentText(value)
+    value = str(value)
+    index = combo.findData(value)
+    if index < 0:
+        index = combo.findText(value)
+    if index >= 0:
+        combo.setCurrentIndex(index)
+
+
+def set_combo_value(combo, value):
+    _set_combo_text(combo, value)
+
+
+def _add_combo_options(combo, options):
+    for value, label in options:
+        combo.addItem(str(label), str(value))
 
 
 def combo_actual_text(combo):
@@ -273,8 +307,9 @@ def combo_actual_text(combo):
         return ""
     current = combo.currentText()
     if current != DISABLED_COMBO_DISPLAY_TEXT:
-        return current
-    stored = combo.property("disabledDisplayStoredText")
+        data = combo.currentData()
+        return str(data) if data is not None else current
+    stored = combo.property("disabledDisplayStoredValue")
     return str(stored or "")
 
 
@@ -283,29 +318,29 @@ def set_combo_disabled_display(combo, disabled, placeholder=DISABLED_COMBO_DISPL
         return
     placeholder = str(placeholder)
     current = combo.currentText()
-    stored = combo.property("disabledDisplayStoredText")
+    stored = combo.property("disabledDisplayStoredValue")
     actual = str(stored or "")
     if current and current != placeholder:
-        actual = current
+        data = combo.currentData()
+        actual = str(data) if data is not None else current
 
     combo.blockSignals(True)
     try:
         if disabled:
             if actual:
-                combo.setProperty("disabledDisplayStoredText", actual)
+                combo.setProperty("disabledDisplayStoredValue", actual)
             if combo.findText(placeholder) < 0:
                 combo.insertItem(0, placeholder)
             combo.setCurrentText(placeholder)
             combo.setEnabled(False)
         else:
             combo.setEnabled(True)
-            restore_text = str(combo.property("disabledDisplayStoredText") or actual or "")
-            if restore_text and combo.findText(restore_text) >= 0:
-                combo.setCurrentText(restore_text)
+            restore_text = str(combo.property("disabledDisplayStoredValue") or actual or "")
+            _set_combo_text(combo, restore_text)
             placeholder_index = combo.findText(placeholder)
             if placeholder_index >= 0:
                 combo.removeItem(placeholder_index)
-            combo.setProperty("disabledDisplayStoredText", "")
+            combo.setProperty("disabledDisplayStoredValue", "")
     finally:
         combo.blockSignals(False)
 
@@ -323,7 +358,7 @@ def _apply_pack_level_preset(window, level_text):
 
 def _sync_pack_method_detail_options(window):
     level_combo = getattr(window, "pack_level", None)
-    level_enabled = pack_compression_level_value(level_combo.currentText()) > 0 if level_combo is not None else True
+    level_enabled = pack_compression_level_value(combo_actual_text(level_combo)) > 0 if level_combo is not None else True
     method = combo_actual_text(getattr(window, "pack_method", None))
     lzma_detail_enabled = level_enabled and method in {"LZMA", "LZMA2"}
     for name in ("pack_dict_size", "pack_word_size"):
@@ -355,27 +390,27 @@ def _sync_pack_thread_options(window):
 def _sync_pack_onion_options(window):
     onion_enabled = bool(getattr(window, "cb_onion_encrypt", None) and window.cb_onion_encrypt.isChecked())
     key_mode = getattr(window, "pack_key_mode", None)
-    mode_text = combo_actual_text(key_mode) if key_mode is not None else "密码"
+    mode_text = combo_actual_text(key_mode) if key_mode is not None else "password"
     layers = getattr(window, "pack_layers", None)
     set_combo_disabled_display(layers, onion_enabled)
     set_combo_disabled_display(key_mode, not onion_enabled)
     password = getattr(window, "pack_pwd", None)
     if password is not None:
-        password_needed = (not onion_enabled) or mode_text in {"密码", "图片 + 密码"}
+        password_needed = (not onion_enabled) or mode_text in {"password", "image+password"}
         password.setEnabled(password_needed)
         if onion_enabled:
-            if mode_text == "图片":
-                password.setPlaceholderText("图片密钥模式不使用文字密码")
-            elif mode_text == "图片 + 密码":
-                password.setPlaceholderText("图片密钥之外的附加 Onion 密码")
-            elif mode_text == "无密码":
-                password.setPlaceholderText("无用户密码，仅隐藏格式")
+            if mode_text == "image":
+                password.setPlaceholderText(tr("pack.password.placeholder_image"))
+            elif mode_text == "image+password":
+                password.setPlaceholderText(tr("pack.password.placeholder_image_password"))
+            elif mode_text == "builtin":
+                password.setPlaceholderText(tr("pack.password.placeholder_builtin"))
             else:
-                password.setPlaceholderText("Onion 密码")
+                password.setPlaceholderText(tr("pack.password.placeholder_onion"))
         else:
-            password.setPlaceholderText("普通模式为压缩密码；专属加密模式为 Onion 密码")
+            password.setPlaceholderText(tr("pack.password.placeholder"))
     image_row = getattr(window, "pack_image_key_row", None)
-    image_needed = onion_enabled and mode_text in {"图片", "图片 + 密码"}
+    image_needed = onion_enabled and mode_text in {"image", "image+password"}
     if image_row is not None:
         image_row.setVisible(image_needed)
     plain_copy = getattr(window, "cb_pack_export_plain_copy", None)

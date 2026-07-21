@@ -1,6 +1,8 @@
 # 卡片浏览器调色板：集中卡片、标签和选择状态颜色。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
@@ -175,7 +177,7 @@ class ResourceColorPalette(QWidget):
                 text = self._hex(self._colors[index])
                 QApplication.clipboard().setText(text)
                 global_pos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
-                QToolTip.showText(global_pos, f"\u5df2\u590d\u5236 {text}", self)
+                QToolTip.showText(global_pos, tr("card_browser.mousepressevent.text_7dc976141a", value1=text), self)
                 event.accept()
                 return
         super().mousePressEvent(event)
@@ -186,7 +188,7 @@ class ResourceColorPalette(QWidget):
         index = self._index_at(pos)
         self._set_hover_index(index)
         if index >= 0 and index < len(self._colors):
-            self.setToolTip(f"\u70b9\u51fb\u590d\u5236 {self._hex(self._colors[index]).upper()}")
+            self.setToolTip(tr("card_browser.mousemoveevent.text_d33636c4bf", value1=self._hex(self._colors[index]).upper()))
         else:
             self.setToolTip("")
         super().mouseMoveEvent(event)

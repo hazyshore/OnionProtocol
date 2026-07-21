@@ -1,6 +1,7 @@
 from PySide6.QtWidgets import QVBoxLayout, QTextEdit, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QLineEdit, QFileDialog, QMessageBox
 from PySide6.QtCore import Qt, QSize
 from app.icon_resources import icon_exists
+from app.i18n import tr
 
 
 def _clean_log_icon(self):
@@ -28,7 +29,7 @@ def setup_log_page(window):
     header_layout.setContentsMargins(0, 0, 0, 0)
     header_layout.setSpacing(8)
 
-    title_label = QLabel("系统运行日志")
+    title_label = QLabel(tr("log.title"))
     title_label.setObjectName("CardTitle")
     title_label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
     header_layout.addWidget(title_label, 1)
@@ -36,24 +37,24 @@ def setup_log_page(window):
     self.btn_clear_log = QPushButton()
     self.btn_clear_log.setObjectName("CleanLogButton")
     self.btn_clear_log.setFixedSize(30, 30)
-    self.btn_clear_log.setToolTip("清理日志")
+    self.btn_clear_log.setToolTip(tr("log.clear_tooltip"))
     clean_icon = _clean_log_icon(self)
     if clean_icon is not None and not clean_icon.isNull():
         self.btn_clear_log.setIcon(clean_icon)
         self.btn_clear_log.setIconSize(QSize(18, 18))
     else:
-        self.btn_clear_log.setText("清")
+        self.btn_clear_log.setText(tr("log.clear_fallback"))
     self.btn_clear_log.clicked.connect(self.clear_log_text)
     header_layout.addWidget(self.btn_clear_log, 0, Qt.AlignmentFlag.AlignVCenter)
 
     self.log_search_line = QLineEdit()
     self.log_search_line.setObjectName("PathLineEdit")
-    self.log_search_line.setPlaceholderText("搜索日志")
+    self.log_search_line.setPlaceholderText(tr("log.search"))
     self.log_search_line.setFixedWidth(180)
     self.log_search_line.returnPressed.connect(lambda: find_log_text(self))
     header_layout.addWidget(self.log_search_line)
 
-    self.btn_export_log = QPushButton("导出日志")
+    self.btn_export_log = QPushButton(tr("log.export"))
     self.btn_export_log.setObjectName("LogActionButton")
     self.btn_export_log.setFixedHeight(30)
     self.btn_export_log.clicked.connect(lambda: export_log_text(self))
@@ -73,17 +74,17 @@ def setup_log_page(window):
 def export_log_text(self):
     text = self.log_text.toPlainText() if hasattr(self, "log_text") else ""
     if not text.strip():
-        QMessageBox.information(self, "提示", "当前没有可导出的日志。")
+        QMessageBox.information(self, tr("log.empty.title"), tr("log.empty.message"))
         return
-    path, _ = QFileDialog.getSaveFileName(self, "导出运行日志", "OnionProtocol_log.txt", "文本文件 (*.txt);;所有文件 (*.*)")
+    path, _ = QFileDialog.getSaveFileName(self, tr("log.export.title"), "OnionProtocol_log.txt", tr("log.export.filter"))
     if not path:
         return
     try:
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
-        QMessageBox.information(self, "完成", f"日志已导出：\n{path}")
+        QMessageBox.information(self, tr("log.export.completed_title"), tr("log.export.completed", path=path))
     except Exception as exc:
-        QMessageBox.warning(self, "导出失败", str(exc))
+        QMessageBox.warning(self, tr("log.export.failed"), str(exc))
 
 
 def find_log_text(self):

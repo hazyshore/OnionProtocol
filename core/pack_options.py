@@ -47,11 +47,7 @@ def normalize_pack_compression_level(text):
     if not match:
         return DEFAULT_PACK_COMPRESSION_LEVEL
     value = max(0, min(9, int(match.group(0))))
-    for option in PACK_COMPRESSION_LEVEL_OPTIONS:
-        option_match = re.search(r"\d+", option)
-        if option_match and int(option_match.group(0)) == value:
-            return option
-    return DEFAULT_PACK_COMPRESSION_LEVEL
+    return str(value)
 
 
 def pack_compression_level_value(text):
@@ -105,6 +101,14 @@ def normalize_pack_solid_block_size(text):
     raw = str(text or "").strip().lstrip("*").strip()
     if not raw:
         return DEFAULT_PACK_SOLID_BLOCK_SIZE
+    stable_aliases = {"non_solid": "non_solid", "solid": "solid"}
+    # i18n: exclude-start - legacy persisted solid-mode aliases remain readable
+    legacy_aliases = {"非固实": "non_solid", "固实": "solid"}
+    # i18n: exclude-end
+    if raw in legacy_aliases:
+        return legacy_aliases[raw]
+    if raw.lower() in stable_aliases:
+        return stable_aliases[raw.lower()]
     if raw in PACK_SOLID_BLOCK_OPTIONS:
         return raw
     compact = re.sub(r"\s+", "", raw).upper()
@@ -141,9 +145,9 @@ def pack_7z_compression_switch(text=None):
 
 def pack_solid_block_7z_switch(text):
     normalized = normalize_pack_solid_block_size(text)
-    if normalized == "非固实":
+    if normalized == "non_solid":
         return "-ms=off"
-    if normalized == "固实":
+    if normalized == "solid":
         return "-ms=on"
     return f"-ms={pack_tool_size(normalized, default='8g')}"
 

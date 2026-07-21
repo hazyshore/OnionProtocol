@@ -1,6 +1,8 @@
 # 卡片浏览器树控件：定制目录树和标签树的绘制与交互。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEasingCurve, QModelIndex, QMimeData, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
@@ -25,7 +27,7 @@ from ui.resource_browser_v2.browser.widget_helpers import (
 )
 
 
-_FOLDER_ADD_ACTION_TEXT = "+ 添加文件夹或拖入文件夹"
+_FOLDER_ADD_ACTION_TEXT = tr("card_browser.module.text_46de1eafc1")
 
 
 # 这个类块封装资源文件夹树视图，集中维护浏览器 UI 核心的状态和回调。
@@ -273,10 +275,10 @@ class ResourceFolderTreeView(QTreeView):
         pos = event.position().toPoint() if event is not None and hasattr(event, "position") else (event.pos() if event is not None else self.rect().center())
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
-        copy_action = menu.addAction("\u590d\u5236\u5230\u8fd9\u91cc")
-        move_action = menu.addAction("\u79fb\u52a8\u5230\u8fd9\u91cc")
+        copy_action = menu.addAction(tr("card_browser.choose_drop_action.text_cfd2d91fc4"))
+        move_action = menu.addAction(tr("card_browser.choose_drop_action.text_d4457236d6"))
         menu.addSeparator()
-        cancel_action = menu.addAction("\u53d6\u6d88")
+        cancel_action = menu.addAction(tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"))
         if default_action == Qt.DropAction.MoveAction:
             menu.setDefaultAction(move_action)
         else:
@@ -339,7 +341,7 @@ class ResourceFolderTreeView(QTreeView):
                     return text
             except Exception:
                 pass
-        return "选择最近或最新的文件夹"
+        return tr("card_browser.folder_add_tooltip_text.text_66860d22f6")
 
     # 这个函数块负责同步floating滚动条value状态，保持浏览器视图和索引缓存一致。
     def _sync_floating_scrollbar_value(self, value: int) -> None:

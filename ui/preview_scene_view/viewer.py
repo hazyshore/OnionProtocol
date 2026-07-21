@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 from pathlib import Path
 
 from PySide6.QtWidgets import QVBoxLayout, QWidget
@@ -37,7 +40,7 @@ class Enhanced3DViewer(QWidget):
             self.view = _NativePreviewSurface(self)
         self.view.setMinimumHeight(320)
         layout.addWidget(self.view, 1)
-        self.set_status_scene("增强 3D 预览已就绪。请加载 OBJ 组合或 GLB。")
+        self.set_status_scene(tr("ui.init.text_4f97d5a67c"))
 
     @property
     def webengine_available(self) -> bool:
@@ -57,15 +60,15 @@ class Enhanced3DViewer(QWidget):
         if self._using_pyvista and hasattr(self.view, "status_text"):
             return self.view.status_text()
         if _PYVISTA_AVAILABLE:
-            return "增强 3D 预览：PyVistaQt 初始化失败，已回退到内置轻量预览。"
-        return f"增强 3D 预览：PyVistaQt / VTK 未安装，已回退到内置轻量预览。安装命令：pip install pyvista pyvistaqt vtk。错误：{_PYVISTA_ERROR}"
+            return tr("ui.status_text.text_f4ffdb4c32")
+        return tr("ui.status_text.text_9712bf3249", value1=_PYVISTA_ERROR)
 
     def set_status_scene(self, message: str):
-        scene = PreviewScene(title="增强 3D 预览")
+        scene = PreviewScene(title=tr("ui.set_status_scene.text_7a9595d884"))
         scene.warnings.append(message)
         self.load_scene(scene)
 
-    def load_obj_paths(self, paths: list[str | Path], *, title: str = "OBJ 增强预览") -> PreviewScene:
+    def load_obj_paths(self, paths: list[str | Path], *, title: str = tr("ui.load_obj_paths.text_ea91429e49")) -> PreviewScene:
         scene = preview_scene_from_obj_paths(paths, title=title)
         self.load_scene(scene)
         return scene

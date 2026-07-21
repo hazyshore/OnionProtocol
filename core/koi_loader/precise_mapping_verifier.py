@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -95,48 +97,48 @@ def _build_checks(parsed: ParsedCharacterIds, resources: CharacterResourceResolv
     checks: list[MappingCheckItem] = []
 
     if not parsed.custom.hair.part_ids:
-        checks.append(MappingCheckItem("error", "Custom.hair 没有解析出发型部件 ID。"))
+        checks.append(MappingCheckItem("error", tr("report.build_checks.text_0a9f4e67fc")))
     else:
-        checks.append(MappingCheckItem("ok", f"Custom.hair 发型 ID：{parsed.custom.hair.part_ids}"))
+        checks.append(MappingCheckItem("ok", tr("report.build_checks.text_a69927a59f", value1=parsed.custom.hair.part_ids)))
 
     if not parsed.coordinate.sets:
-        checks.append(MappingCheckItem("error", "Coordinate 没有解析出坐标/服装数据。"))
+        checks.append(MappingCheckItem("error", tr("report.build_checks.text_2370ae6500")))
     else:
         first = parsed.coordinate.sets[0]
         if not first.clothes_part_ids:
-            checks.append(MappingCheckItem("error", "Coordinate[0] 没有解析出 9 个服装部件 ID。"))
+            checks.append(MappingCheckItem("error", tr("report.build_checks.text_6f5f073d4e")))
         else:
-            checks.append(MappingCheckItem("ok", f"Coordinate[0] 服装 ID：{first.clothes_part_ids}"))
+            checks.append(MappingCheckItem("ok", tr("report.build_checks.text_f818b6f41f", value1=first.clothes_part_ids)))
         if first.sub_part_ids:
             checks.append(MappingCheckItem("ok", f"Coordinate[0] subPartsId：{first.sub_part_ids}"))
         else:
-            checks.append(MappingCheckItem("warning", "Coordinate[0] 未识别 subPartsId，复合服装 p_dummy 可能无法继续细分。"))
+            checks.append(MappingCheckItem("warning", tr("report.build_checks.text_97a1d04a1b")))
 
     if not resources.hair:
-        checks.append(MappingCheckItem("error", "没有生成发型资源映射结果。"))
+        checks.append(MappingCheckItem("error", tr("report.build_checks.text_44ab1d71a1")))
     else:
         resolved_hair = [item for item in resources.hair if item.status in {"resolved", "dummy"}]
         if resolved_hair:
-            checks.append(MappingCheckItem("ok", f"发型映射命中 {len(resolved_hair)}/{len(resources.hair)} 项。"))
+            checks.append(MappingCheckItem("ok", tr("report.build_checks.text_f84bd12152", value1=len(resolved_hair), value2=len(resources.hair))))
         else:
-            checks.append(MappingCheckItem("error", "发型 ID 未能在 ChaListData 中命中任何 MainAB/MainData。"))
+            checks.append(MappingCheckItem("error", tr("report.build_checks.text_f20e690124")))
 
     if not resources.clothes:
-        checks.append(MappingCheckItem("error", "没有生成服装资源映射结果。"))
+        checks.append(MappingCheckItem("error", tr("report.build_checks.text_63a2adf66c")))
     else:
         resolved_clothes = [item for item in resources.clothes if item.status in {"resolved", "dummy"}]
         if resolved_clothes:
-            checks.append(MappingCheckItem("ok", f"服装/鞋袜映射命中 {len(resolved_clothes)}/{len(resources.clothes)} 项。"))
+            checks.append(MappingCheckItem("ok", tr("report.build_checks.text_4219fe19e3", value1=len(resolved_clothes), value2=len(resources.clothes))))
         else:
-            checks.append(MappingCheckItem("error", "服装/鞋袜 ID 未能在 ChaListData 中命中任何 MainAB/MainData。"))
+            checks.append(MappingCheckItem("error", tr("report.build_checks.text_6e51a6793f")))
 
     dummy = [item for item in resources.hair + resources.clothes if item.status == "dummy"]
     if dummy:
-        checks.append(MappingCheckItem("warning", f"发现 {len(dummy)} 个 p_dummy 复合条目，需要后续结合 subPartsId 或复合服装规则。"))
+        checks.append(MappingCheckItem("warning", tr("report.build_checks.text_5542064656", value1=len(dummy))))
 
     missing = [item for item in resources.hair + resources.clothes if item.status == "missing"]
     if missing:
-        checks.append(MappingCheckItem("warning", f"仍有 {len(missing)} 个 ID 未命中，优先检查 ChaListData 是否完整或 slot → list 映射是否正确。"))
+        checks.append(MappingCheckItem("warning", tr("report.build_checks.text_ef97d57ff4", value1=len(missing))))
 
     for warning in (parsed.warnings + resources.warnings)[:12]:
         checks.append(MappingCheckItem("warning", str(warning)))
@@ -150,35 +152,35 @@ def precise_mapping_verification_to_json(report: PreciseMappingVerificationRepor
 
 def precise_mapping_verification_to_text(report: PreciseMappingVerificationReport) -> str:
     lines: list[str] = []
-    lines.append("# 角色卡真实 ID / ChaListData 映射验证报告")
+    lines.append(tr("report.precise_mapping_verification_to_text.text_f9b98a3e6b"))
     lines.append("")
-    lines.append("本报告只验证底层链路，不打开 AssetBundle、不导出 Mesh、不启动 3D 预览。")
+    lines.append(tr("report.precise_mapping_verification_to_text.text_f2355b7a91"))
     lines.append("")
-    lines.append(f"状态：{'通过' if report.ok else '需要修正'}")
-    lines.append(f"角色卡：{report.card_path}")
+    lines.append(tr("report.precise_mapping_verification_to_text.text_2bf0d2b2db", value1=tr("report.precise_mapping_verification_to_text.text_dcc4233255") if report.ok else tr("report.precise_mapping_verification_to_text.text_9c74a5aec6")))
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_4a814c192b", value1=report.card_path))
     lines.append(f"ChaListData：{report.list_source}")
-    lines.append(f"游戏类型：{report.resources.game_title} ({report.game})")
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_3b2a54b6b3", value1=report.resources.game_title, value2=report.game))
     lines.append("")
-    lines.append("## 核心检查")
+    lines.append(tr("report.precise_mapping_verification_to_text.text_6e55a8cb13"))
     for item in report.checks:
         mark = {"ok": "✅", "warning": "⚠️", "error": "❌"}.get(item.level, "•")
         lines.append(f"- {mark} {item.message}")
     lines.append("")
     lines.append("## Custom / Hair")
-    lines.append(f"- hair part IDs：{report.parsed.custom.hair.part_ids or '未识别'}")
+    lines.append(f"- hair part IDs：{report.parsed.custom.hair.part_ids or tr("report.module.text_face982a4a")}")
     lines.append(f"- Custom chunks：{report.parsed.custom.chunk_count}")
     if report.parsed.custom.hair.warnings:
         for warning in report.parsed.custom.hair.warnings:
-            lines.append(f"- 警告：{warning}")
+            lines.append(tr("report.precise_asset_export_report_to_text.text_546cdaa73e", value1=warning))
     lines.append("")
     lines.append("## Coordinate[0]")
     if report.parsed.coordinate.sets:
         coord = report.parsed.coordinate.sets[0]
-        lines.append(f"- clothes part IDs：{coord.clothes_part_ids or '未识别'}")
-        lines.append(f"- subPartsId：{coord.sub_part_ids or '未识别'}")
-        lines.append(f"- accessory IDs：{coord.accessory_ids or '未识别'}")
+        lines.append(f"- clothes part IDs：{coord.clothes_part_ids or tr("report.module.text_face982a4a")}")
+        lines.append(f"- subPartsId：{coord.sub_part_ids or tr("report.module.text_face982a4a")}")
+        lines.append(f"- accessory IDs：{coord.accessory_ids or tr("report.module.text_face982a4a")}")
     else:
-        lines.append("- 未解析到 Coordinate 坐标集。")
+        lines.append(tr("report.precise_mapping_verification_to_text.text_7edda628cb"))
     lines.append("")
     lines.append("## ID → MainAB / MainData")
     lines.append(character_resource_report_to_text(report.resources))

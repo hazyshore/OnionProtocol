@@ -7,6 +7,8 @@ import xml.etree.ElementTree as ET
 
 import msgpack
 
+from app.i18n import tr
+
 from .character_data import KoiCharacterData
 from .models import MaterialShaderRequirement, MaterialShaderResolution, ZipmodInfo, ZipmodScanResult
 
@@ -114,7 +116,8 @@ class MaterialShaderResolver:
                 shader_name=str(getattr(req, "shader_name", "") or ""),
                 status="not_found",
                 source="none",
-                diagnostic="未找到可用的 shader 扫描索引。",
+                diagnostic_code="index_unavailable",
+                diagnostic=tr("modrepo.shader.index_unavailable"),
             )
         infos = self._infos(scan)
         if len(infos) > 80 and not any(getattr(info, "material_editor_shaders", None) for info in infos):
@@ -122,7 +125,8 @@ class MaterialShaderResolver:
                 shader_name=req.shader_name,
                 status="not_found",
                 source="none",
-                diagnostic="全局索引缺少 MaterialEditor Shader 元数据，请重建全局索引后再检查。",
+                diagnostic_code="index_metadata_missing",
+                diagnostic=tr("modrepo.shader.index_metadata_missing"),
             )
         candidates = self._candidates_from_infos(infos, shader_key, allow_manifest_fallback=len(infos) <= 80)
         if not candidates:
@@ -130,7 +134,8 @@ class MaterialShaderResolver:
                 shader_name=req.shader_name,
                 status="not_found",
                 source="none",
-                diagnostic="未找到提供该 MaterialEditor Shader 的 zipmod。",
+                diagnostic_code="not_found",
+                diagnostic=tr("modrepo.shader.not_found"),
             )
         info = candidates[0]
         return MaterialShaderResolution(
@@ -142,7 +147,8 @@ class MaterialShaderResolver:
             relative_path=str(getattr(info, "relative_path", "") or ""),
             path=str(getattr(info, "path", "") or ""),
             candidate_count=len(candidates),
-            diagnostic=f"找到 MaterialEditor Shader：{req.shader_name}。",
+            diagnostic_code="found",
+            diagnostic=tr("modrepo.shader.found", shader=req.shader_name),
         )
 
     def _infos(self, scan: ZipmodScanResult) -> list[ZipmodInfo]:

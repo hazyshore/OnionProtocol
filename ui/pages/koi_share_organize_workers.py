@@ -6,6 +6,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, Signal, Slot
 
+from app.i18n import tr
 from core.koi_tools import build_multi_card_share_package
 
 
@@ -33,7 +34,7 @@ class ShareOrganizeScanWorker(QObject):
         self.recursive = bool(recursive)
         self.output_root = str(output_root or "")
         self.layout_mode = str(layout_mode or "centralized")
-        self.title = str(title or "扫描文件夹")
+        self.title = str(title or tr("share.organize.scan_folder"))
         self.mode = str(mode or "mixed")
         self.classify_file = classify_file
         self.safe_group_name = safe_group_name
@@ -50,11 +51,11 @@ class ShareOrganizeScanWorker(QObject):
         rows: list[dict[str, object]] = []
         scanned = 0
         try:
-            self.progress.emit(0, 1, f"正在统计{self.title}文件数量...")
+            self.progress.emit(0, 1, tr("share.organize.worker.counting", title=self.title))
             iterator = self.root.rglob("*") if self.recursive else self.root.iterdir()
             paths = [path for path in iterator if path.is_file()]
             total = max(len(paths), 1)
-            self.progress.emit(0, total, f"正在{self.title}...")
+            self.progress.emit(0, total, tr("share.organize.worker.running", title=self.title))
             for scanned, path in enumerate(paths, 1):
                 if self.cancelled:
                     break
@@ -64,25 +65,26 @@ class ShareOrganizeScanWorker(QObject):
                     row = {
                         "path": str(path),
                         "file_name": path.name,
-                        "type_label": "错误",
+                        "type_label": tr("share.organize.type.error"),
                         "name": "-",
                         "game": "",
                         "file_type": "error",
                         "scene_author": "",
                         "suffix": path.suffix.lower() or "-",
-                        "target_label": "跳过",
-                        "action_label": "跳过",
+                        "target_label": tr("share.organize.status.skip"),
+                        "action_label": tr("share.organize.status.skip"),
                         "target_kind": "skip",
                         "target_subdir": "",
                         "group_name": self.safe_group_name(path),
                         "size_label": self.size_label(path),
                         "size_bytes": self.size_bytes(path),
-                        "status": f"识别失败：{exc}",
+                        "status": tr("share.organize.status.detect_failed", error=exc),
+                        "status_code": "detect_failed",
                     }
                 if row is not None:
                     rows.append(row)
                 if scanned == 1 or scanned % 50 == 0:
-                    self.progress.emit(scanned, total, f"正在扫描：{scanned}/{len(paths)}\n{path.name}\n已识别 {len(rows)} 项")
+                    self.progress.emit(scanned, total, tr("share.organize.worker.scanning", current=scanned, total=len(paths), name=path.name, items=len(rows)))
             self.finished.emit({
                 "mode": self.mode,
                 "root": str(self.root),
@@ -141,17 +143,17 @@ class ShareMixedOrganizeWorker(QObject):
             "cancelled": False,
         }
         try:
-            finished_statuses = {"已复制", "已移动", "已存在，跳过", "跳过场景卡"}
+            finished_statuses = {"copied", "moved", "skipped_existing", "skipped_scene"}
             actionable = [
                 row
                 for row in self.rows
                 if str(row.get("target_kind") or "") in {"card", "mod"}
-                and str(row.get("status") or "").strip() not in finished_statuses
+                and str(row.get("status_code") or "").strip() not in finished_statuses
             ]
             total = max(len(actionable), 1)
             processed = 0
-            verb = "移动" if self.move_mode else "复制"
-            self.progress.emit(0, total, f"正在准备{verb}...")
+            verb = tr("common.move") if self.move_mode else tr("common.copy")
+            self.progress.emit(0, total, tr("share.organize.worker.preparing", action=verb))
             for row in actionable:
                 if self.cancelled:
                     result["cancelled"] = True
@@ -159,10 +161,11 @@ class ShareMixedOrganizeWorker(QObject):
                 processed += 1
                 source = Path(str(row.get("path") or ""))
                 if processed == 1 or processed % 10 == 0:
-                    self.progress.emit(processed - 1, total, f"正在{verb}：{processed}/{len(actionable)}\n{source.name}")
+                    self.progress.emit(processed - 1, total, tr("share.organize.worker.transferring", action=verb, current=processed, total=len(actionable), name=source.name))
                 if self.skip_scene_cards and str(row.get("file_type") or "").strip().lower() == "scene":
-                    row["status"] = "跳过场景卡"
-                    row["action_label"] = "跳过"
+                    row["status"] = tr("share.organize.status.skipped_scene")
+                    row["status_code"] = "skipped_scene"
+                    row["action_label"] = tr("share.organize.status.skip")
                     row["target_kind"] = "skip"
                     result["skipped"] += 1
                     result["skipped_scene_cards"] += 1
@@ -170,7 +173,8 @@ class ShareMixedOrganizeWorker(QObject):
                 ok, reason = self.is_actionable(row)
                 if not ok:
                     row["status"] = reason
-                    row["action_label"] = "跳过"
+                    row["status_code"] = "skipped_invalid"
+                    row["action_label"] = tr("share.organize.status.skip")
                     row["target_kind"] = "skip"
                     result["skipped"] += 1
                     continue
@@ -184,7 +188,7 @@ class ShareMixedOrganizeWorker(QObject):
                     except Exception:
                         same_size = False
                     if same_size:
-                        self.progress.emit(processed - 1, total, f"正在严格校验同名文件：{processed}/{len(actionable)}\n{source.name}")
+                        self.progress.emit(processed - 1, total, tr("share.organize.worker.hash_check", current=processed, total=len(actionable), name=source.name))
                 target, collision_status = self.resolve_destination(
                     target_root,
                     source,
@@ -192,33 +196,38 @@ class ShareMixedOrganizeWorker(QObject):
                 )
                 if target is None:
                     if collision_status == "skipped_same_hash":
-                        row["status"] = "同名同哈希，跳过"
+                        row["status"] = tr("share.organize.status.same_hash")
+                        row["status_code"] = "skipped_same_hash"
                         result["skipped_same_hash"] += 1
                     else:
-                        row["status"] = "同名同大小，跳过"
+                        row["status"] = tr("share.organize.status.same_size")
+                        row["status_code"] = "skipped_same_size"
                         result["skipped_same_size"] += 1
                     result["skipped"] += 1
                     continue
                 try:
                     if self.move_mode:
                         shutil.move(str(source), str(target))
-                        row["status"] = "已移动"
+                        row["status"] = tr("share.organize.status.moved")
+                        row["status_code"] = "moved"
                         result["moved"] += 1
                     else:
                         shutil.copy2(source, target)
-                        row["status"] = "已复制"
+                        row["status"] = tr("share.organize.status.copied")
+                        row["status_code"] = "copied"
                         result["copied"] += 1
                     if collision_status.startswith("renamed_"):
-                        row["status"] = f"{row['status']}（重名改名）"
+                        row["status"] = tr("share.organize.status.renamed", status=row["status"])
                         result["renamed_collisions"] += 1
                         if collision_status == "renamed_hash_error":
                             result["collision_hash_errors"] += 1
                     row["target_label"] = str(target)
-                    row["action_label"] = "已移动" if self.move_mode else "已复制"
+                    row["action_label"] = tr("share.organize.status.moved") if self.move_mode else tr("share.organize.status.copied")
                 except Exception as exc:
-                    row["status"] = f"失败：{exc}"
+                    row["status"] = tr("share.organize.status.failed", error=exc)
+                    row["status_code"] = "failed"
                     result["errors"] += 1
-            self.progress.emit(processed, total, "整理完成" if not result["cancelled"] else "已取消整理")
+            self.progress.emit(processed, total, tr("share.organize.worker.completed") if not result["cancelled"] else tr("share.organize.worker.cancelled"))
             self.finished.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -246,10 +255,10 @@ class SharePackageBuildWorker(QObject):
 
     @Slot()
     def run(self) -> None:
-        action_label = str(self.request.get("action_label") or "生成分享包")
+        action_label = str(self.request.get("action_label") or tr("share.package.generate"))
 
         def progress_callback(current: int, total: int, message: str) -> bool:
-            self.progress.emit(int(current or 0), int(total or 0), str(message or f"正在{action_label}..."))
+            self.progress.emit(int(current or 0), int(total or 0), str(message or tr("share.package.running", action=action_label)))
             return not bool(self.cancelled)
 
         try:
@@ -273,15 +282,15 @@ class SharePackageBuildWorker(QObject):
             moved_source_text = ""
             move_errors: list[str] = []
             if bool(self.request.get("folder_only")) and bool(self.request.get("move_source_after_success")) and not self.cancelled:
-                progress_callback(0, max(len(self.request.get("cards") or []), 1), "正在准备移动源文件...")
+                progress_callback(0, max(len(self.request.get("cards") or []), 1), tr("share.organize.move.preparing"))
                 moved, skipped, move_errors = self.remove_source_cards_after_organize(
                     list(self.request.get("cards") or []),
                     result.package_path,
                     progress_callback=progress_callback,
                 )
-                moved_source_text = f"\n源文件移动：已移动 {moved} 个，跳过 {skipped} 个"
+                moved_source_text = tr("share.organize.move.summary", moved=moved, skipped=skipped)
                 if move_errors:
-                    moved_source_text += f"，失败 {len(move_errors)} 个"
+                    moved_source_text += tr("share.organize.move.failed_count", count=len(move_errors))
             self.finished.emit({
                 "result": result,
                 "request": self.request,

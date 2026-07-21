@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from app.i18n import tr
 
 class CheckinError(RuntimeError):
     pass
@@ -19,7 +20,7 @@ class CheckinDependencyError(CheckinError):
     pass
 
 
-SOURCE_HELPER_DIR = Path("D:/签到")
+SOURCE_HELPER_DIR = Path("D:/签到")  # i18n: ignore - legacy default filesystem path
 ZOD_CONFIG_NAME = "config.json"
 MGUAWU_CONFIG_NAME = "mguawu_config.json"
 ZOD_LAST_RUN_NAME = ".zod_last_run"
@@ -45,30 +46,14 @@ HEADERS_MGUAWU = {
     "X-Requested-With": "XMLHttpRequest",
 }
 
-RANDOM_SAYS = [
-    "今天也是充满希望的一天~",
-    "签到打卡，加油！",
-    "每日一签，积少成多",
-    "今天心情不错~",
-    "又是元气满满的一天",
-    "坚持签到，积分多多",
-    "打卡成功！",
-    "早安，今天也要努力呀",
-    "签到啦~",
-    "新的一天，新的积分",
-    "日拱一卒，功不唐捐",
-    "签到使我快乐",
-    "又是摸鱼签到的一天",
-    "今天也要做个快乐的人",
-    "签到！冲冲冲！",
-]
+RANDOM_SAY_KEYS = tuple(f"checkin.random_message.{index}" for index in range(1, 16))
 
 
 def _require_requests():
     try:
         import requests
     except ImportError as exc:
-        raise CheckinDependencyError("缺少 requests，请安装可选依赖后再运行签到助手。") from exc
+        raise CheckinDependencyError(tr("checkin.dependency.requests")) from exc
     return requests
 
 
@@ -76,7 +61,7 @@ def _require_beautiful_soup():
     try:
         from bs4 import BeautifulSoup
     except ImportError as exc:
-        raise CheckinDependencyError("缺少 beautifulsoup4，请安装可选依赖后再运行 ZODGame 签到。") from exc
+        raise CheckinDependencyError(tr("checkin.dependency.beautifulsoup")) from exc
     return BeautifulSoup
 
 
@@ -111,7 +96,7 @@ def default_mguawu_config() -> dict[str, Any]:
     return {
         "site_url": "https://mguawu.org",
         "cookie": "",
-        "water_post": {"enabled": False, "url": "", "content": "水贴是每日的必要完成工作"},
+        "water_post": {"enabled": False, "url": "", "content": tr("checkin.water.default_content")},
         "notify": {"enabled": False, "serverchan_key": "", "bark_url": ""},
     }
 
@@ -271,17 +256,17 @@ def mark_ran(path: Path) -> None:
 
 def format_last_run(path: Path) -> str:
     if not path.exists():
-        return "从未运行"
+        return tr("checkin.last.never")
     try:
         value = path.read_text(encoding="utf-8").strip()
     except Exception:
-        return "读取失败"
-    return value or "从未运行"
+        return tr("checkin.last.read_failed")
+    return value or tr("checkin.last.never")
 
 
 def format_last_run_value(value: str) -> str:
     text = str(value or "").strip()
-    return text or "从未运行"
+    return text or tr("checkin.last.never")
 
 
 def notify(title: str, content: str, cfg: dict[str, Any]) -> None:
@@ -353,18 +338,18 @@ class ZodSigner:
         tag = soup.find("input", {"name": "formhash"})
         if tag and tag.get("value"):
             return str(tag["value"])
-        raise CheckinError("无法提取 formhash")
+        raise CheckinError(tr("checkin.error.formhash"))
 
     def sign(self) -> dict[str, Any]:
         try:
             formhash = self._get_formhash()
         except Exception as exc:
-            return {"success": False, "message": f"获取 formhash 失败: {exc}"}
+            return {"success": False, "message": tr("checkin.error.formhash_request", error=exc)}
 
         mood = str(self.cfg.get("mood", "kx") or "kx")
         todaysay = str(self.cfg.get("todaysay", "") or "")
         if todaysay == "random" or not todaysay.strip():
-            todaysay = random.choice(RANDOM_SAYS)
+            todaysay = tr(random.choice(RANDOM_SAY_KEYS))
 
         try:
             resp = self.session.post(
@@ -379,17 +364,22 @@ class ZodSigner:
                 timeout=30,
             )
         except Exception as exc:
-            return {"success": False, "message": f"签到请求失败: {exc}"}
+            return {"success": False, "message": tr("checkin.error.sign_request", error=exc)}
 
         text = resp.text
+        # i18n: ignore - Chinese phrases are protocol signatures in the ZODGame response.
         if any(ind in text for ind in ("您今日已经签到", "已经签到", "今日已签到", "已经签过了")):
-            return {"success": True, "message": "今日已签到"}
+            return {"success": True, "message": tr("checkin.result.already_signed")}
+        # i18n: ignore - Chinese phrases are protocol signatures in the ZODGame response.
         if any(ind in text for ind in ("签到成功", "恭喜你签到成功", "签到已得")):
-            score = re.search(r"(\d+)\s*个积分", text)
-            return {"success": True, "message": "签到成功" + (f"，获得 {score.group(1)} 积分" if score else "")}
+            score = re.search(r"(\d+)\s*个积分", text)  # i18n: ignore - forum response signature
+            return {
+                "success": True,
+                "message": tr("checkin.result.points", points=score.group(1)) if score else tr("checkin.result.signed"),
+            }
         if "succeedhandle" in text:
-            return {"success": True, "message": "签到请求已发送"}
-        return {"success": False, "message": f"签到结果不确定: {text[:200]}"}
+            return {"success": True, "message": tr("checkin.result.request_sent")}
+        return {"success": False, "message": tr("checkin.result.uncertain", response=text[:200])}
 
 
 class MguawuClient:
@@ -404,7 +394,7 @@ class MguawuClient:
     def check_login(self) -> bool:
         try:
             resp = self.session.get(self.site, timeout=20)
-            if "退出" in resp.text or "user-menu" in resp.text or "wp-admin-bar" in resp.text:
+            if "退出" in resp.text or "user-menu" in resp.text or "wp-admin-bar" in resp.text:  # i18n: ignore - forum login response signature
                 return True
             if "signin" in resp.url.lower() or "login" in resp.url.lower():
                 return False
@@ -417,24 +407,26 @@ class MguawuClient:
             resp = self.session.post(f"{self.site}/wp-admin/admin-ajax.php", data={"action": "user_checkin"}, timeout=30)
             result = resp.json()
         except Exception as exc:
-            return {"success": False, "message": f"签到请求失败: {exc}"}
+            return {"success": False, "message": tr("checkin.error.sign_request", error=exc)}
 
         msg = str(result.get("msg", "") or "")
+        # i18n: ignore - Chinese phrases are protocol signatures in the Mguawu response.
         if "已签到" in msg:
             return {"success": True, "message": msg}
+        # i18n: ignore - Chinese phrase is a protocol signature in the Mguawu response.
         if result.get("error") in (0, False) or "成功" in msg:
             return {"success": True, "message": msg}
-        return {"success": False, "message": f"签到异常: {msg}"}
+        return {"success": False, "message": tr("checkin.result.sign_error", message=msg)}
 
     def water_post(self) -> dict[str, Any]:
         wp_cfg = self.cfg.get("water_post", {})
         if not isinstance(wp_cfg, dict) or not wp_cfg.get("enabled"):
-            return {"success": True, "message": "水帖未启用"}
+            return {"success": True, "message": tr("checkin.water.disabled")}
 
         water_url = str(wp_cfg.get("url", "") or "").strip()
-        content = str(wp_cfg.get("content", "") or "水贴是每日的必要完成工作").strip()
+        content = str(wp_cfg.get("content", "") or tr("checkin.water.default_content")).strip()
         if not water_url:
-            return {"success": False, "message": "未配置水帖 URL"}
+            return {"success": False, "message": tr("checkin.water.url_missing")}
 
         today = today_text()
         if "{date}" in content:
@@ -445,13 +437,13 @@ class MguawuClient:
         try:
             page = self.session.get(water_url, timeout=30).text
         except Exception as exc:
-            return {"success": False, "message": f"访问水帖失败: {exc}"}
+            return {"success": False, "message": tr("checkin.water.open_failed", error=exc)}
 
         match = re.search(r"name=['\"]comment_post_ID['\"]\s+value=['\"](\d+)['\"]", page)
         if not match:
             match = re.search(r"comment_post_ID.*?value=['\"](\d+)['\"]", page)
         if not match:
-            return {"success": False, "message": "无法提取帖子 ID"}
+            return {"success": False, "message": tr("checkin.water.post_id_missing")}
         post_id = match.group(1)
 
         try:
@@ -459,7 +451,7 @@ class MguawuClient:
                 f"{self.site}/wp-comments-post.php",
                 data={
                     "comment": content,
-                    "submit": "发布评论",
+                    "submit": "发布评论",  # i18n: ignore - form value expected by the Chinese site.
                     "comment_post_ID": post_id,
                     "comment_parent": "0",
                 },
@@ -468,13 +460,18 @@ class MguawuClient:
                 headers={"Referer": water_url},
             )
         except Exception as exc:
-            return {"success": False, "message": f"提交评论失败: {exc}"}
+            return {"success": False, "message": tr("checkin.water.submit_failed", error=exc)}
 
         if resp.status_code == 302:
             cid = re.search(r"#comment-(\d+)", resp.headers.get("Location", ""))
-            return {"success": True, "message": f"水帖已发布 (comment-{cid.group(1)})" if cid else "水帖已发布"}
+            return {
+                "success": True,
+                "message": tr("checkin.water.published_id", id=cid.group(1)) if cid else tr("checkin.water.published"),
+            }
         if resp.status_code == 409:
             detail = re.sub(r"\s+", " ", resp.text).strip()[:120]
-            msg = "水帖内容重复或被站点拦截，请换一条内容"
-            return {"success": False, "message": f"{msg}: {detail}" if detail else msg}
-        return {"success": False, "message": f"水帖异常 (HTTP {resp.status_code})"}
+            return {
+                "success": False,
+                "message": tr("checkin.water.duplicate_detail", detail=detail) if detail else tr("checkin.water.duplicate"),
+            }
+        return {"success": False, "message": tr("checkin.water.http_error", status=resp.status_code)}

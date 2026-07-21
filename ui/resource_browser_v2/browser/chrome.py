@@ -1,6 +1,8 @@
 # 卡片浏览器标题栏控件：承接搜索框、缩略图滑条和外壳同步。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -34,7 +36,7 @@ class ResourceBrowserTitleBar(QFrame):
         menu_button.setEnabled(False)
         layout.addWidget(menu_button)
 
-        title = QLabel("卡片浏览器" if embedded else "资源浏览器")
+        title = QLabel(tr("card_browser.send_card_paths_to_share_center.text_fb54b56c3a") if embedded else tr("card_browser.send_selected_to_share_queue.text_4a28c95496"))
         title.setObjectName("ResourceBrowserChromeTitle")
         layout.addWidget(title)
 
@@ -43,7 +45,7 @@ class ResourceBrowserTitleBar(QFrame):
         separator.setFixedSize(1, 24)
         layout.addWidget(separator)
 
-        self.library_label = QLabel(Path(window.folder).name if window.folder else "当前扫描结果")
+        self.library_label = QLabel(Path(window.folder).name if window.folder else tr("card_browser.setup_ui.text_d0389885b0"))
         self.library_label.setObjectName("ResourceBrowserTitle")
         layout.addWidget(self.library_label)
 
@@ -52,7 +54,7 @@ class ResourceBrowserTitleBar(QFrame):
         thumb_minus = QPushButton("-")
         thumb_minus.setObjectName("ResourceBrowserThumbButton")
         thumb_minus.setFixedSize(24, 24)
-        thumb_minus.setToolTip("缩小缩略图")
+        thumb_minus.setToolTip(tr("card_browser.init.text_d22e3110bf"))
         layout.addWidget(thumb_minus)
         self.thumb_slider = QSlider(Qt.Orientation.Horizontal)
         self.thumb_slider.setObjectName("ResourceBrowserThumbSlider")
@@ -67,14 +69,14 @@ class ResourceBrowserTitleBar(QFrame):
         thumb_plus = QPushButton("+")
         thumb_plus.setObjectName("ResourceBrowserThumbButton")
         thumb_plus.setFixedSize(24, 24)
-        thumb_plus.setToolTip("放大缩略图")
+        thumb_plus.setToolTip(tr("card_browser.init.text_93e8eb7492"))
         layout.addWidget(thumb_plus)
         thumb_minus.clicked.connect(lambda: self.thumb_slider.setValue(max(self.thumb_slider.minimum(), self.thumb_slider.value() - 1)))
         thumb_plus.clicked.connect(lambda: self.thumb_slider.setValue(min(self.thumb_slider.maximum(), self.thumb_slider.value() + 1)))
 
         self.search_line = QLineEdit()
         self.search_line.setObjectName("ResourceBrowserSearch")
-        self.search_line.setPlaceholderText("搜索角色名 / 昵称 / 文件名 / 类型")
+        self.search_line.setPlaceholderText(tr("card_browser.setup_ui.text_0af8a5b1d4"))
         self.search_line.setClearButtonEnabled(True)
         self.search_line.setFixedWidth(270)
         layout.addWidget(self.search_line)
@@ -88,21 +90,21 @@ class ResourceBrowserTitleBar(QFrame):
         self.btn_min = QPushButton("−")
         self.btn_min.setObjectName("ResourceBrowserWindowButton")
         self.btn_min.setFixedSize(34, 30)
-        self.btn_min.setToolTip("最小化")
+        self.btn_min.setToolTip(tr("card_browser.init.text_ca8223c5fc"))
         self.btn_min.clicked.connect(window.showMinimized)
         layout.addWidget(self.btn_min)
 
         self.btn_max = QPushButton("□")
         self.btn_max.setObjectName("ResourceBrowserWindowButton")
         self.btn_max.setFixedSize(34, 30)
-        self.btn_max.setToolTip("最大化 / 还原")
+        self.btn_max.setToolTip(tr("card_browser.init.text_572113a0f6"))
         self.btn_max.clicked.connect(self.toggle_max_restore)
         layout.addWidget(self.btn_max)
 
         self.btn_close = QPushButton("×")
         self.btn_close.setObjectName("ResourceBrowserCloseButton")
         self.btn_close.setFixedSize(34, 30)
-        self.btn_close.setToolTip("关闭")
+        self.btn_close.setToolTip(tr("card_browser.show_detail_tag_picker.text_6c14bd7f6f"))
         self.btn_close.clicked.connect(window.close)
         layout.addWidget(self.btn_close)
 

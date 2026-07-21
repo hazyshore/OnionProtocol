@@ -1,6 +1,8 @@
 # 卡片浏览器选择 mixin：处理单选、Ctrl 多选、Shift 范围和全选。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from PySide6.QtCore import Qt
 
 from ui.resource_browser_v2.browser.image_utils import _path_key
@@ -33,9 +35,9 @@ class ResourceBrowserSelectionMixin:
         enabled = bool(getattr(self, "_folder_filter_recursive", False))
         button.setChecked(enabled)
         button.setToolTip(
-            "已开启：选择父文件夹时会显示所有子文件夹里的卡片"
+            tr("card_browser.update_folder_filter_recursive_button.text_a93495fef3")
             if enabled
-            else "已关闭：选择文件夹时只显示当前文件夹直属卡片"
+            else tr("card_browser.update_folder_filter_recursive_button.text_2c701c4908")
         )
 
     # 这个函数块负责处理togglemultiselectmode，服务浏览器网格、侧栏或详情的当前运行路径。
@@ -50,8 +52,8 @@ class ResourceBrowserSelectionMixin:
             return
         enabled = bool(getattr(self, "_multi_select_mode", False))
         button.setChecked(enabled)
-        button.setText("\u9000\u51fa\u591a\u9009" if enabled else "\u591a\u9009")
-        button.setToolTip("\u5df2\u5f00\u542f\uff1a\u5355\u51fb\u5361\u7247\u53ef\u52a0\u5165\u6216\u53d6\u6d88\u9009\u4e2d" if enabled else "\u5f00\u542f\u540e\uff0c\u5355\u51fb\u5361\u7247\u53ef\u8fdb\u884c\u591a\u9009")
+        button.setText(tr("card_browser.update_multi_select_button.text_c194fdd677") if enabled else tr("card_browser.setup_ui.text_83c68005f4"))
+        button.setToolTip(tr("card_browser.update_multi_select_button.text_add644d55e") if enabled else tr("card_browser.update_multi_select_button.text_fb5dc2fb0a"))
 
     # 这个函数块负责选择按路径目标，统一维护选择集合和视觉状态。
     def _select_by_path(self, path: str) -> None:

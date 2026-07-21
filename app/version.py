@@ -1,11 +1,17 @@
 APP_NAME = "OnionProtocol"
-APP_DISPLAY_NAME = "洋葱协议(Onion Protocol)"
+APP_DISPLAY_NAME = APP_NAME
 
 APP_VERSION = "2.2.3-alpha"
 APP_VERSION_DISPLAY = "2.2.3 Alpha"
 APP_VERSION_SHORT = "2.2.3"
 APP_RELEASE_DATE = "2026/7/20"
 APP_RELEASE_CHANNEL = "alpha"
+
+from app.i18n import tr
+
+
+def app_display_name() -> str:
+    return tr("app.display_name")
 
 UPDATE_MANIFEST_URLS = {
     "alpha": "https://onionprotocol-update.oss-cn-beijing.aliyuncs.com/updates/latest-alpha.json",
@@ -23,14 +29,14 @@ UPDATE_FALLBACK_MANIFEST_URLS = {
 
 
 def app_title_with_version() -> str:
-    return f"{APP_DISPLAY_NAME} V{APP_VERSION_DISPLAY}"
+    return f"{app_display_name()} V{APP_VERSION_DISPLAY}"
 
 
 def release_channel_label(channel: str | None = None) -> str:
     value = str(channel or APP_RELEASE_CHANNEL or "").strip().lower()
     labels = {
-        "alpha": "Alpha 内测",
-        "beta": "Beta 测试",
-        "stable": "正式版",
+        "alpha": tr("release.channel.alpha"),
+        "beta": tr("release.channel.beta"),
+        "stable": tr("release.channel.stable"),
     }
-    return labels.get(value, value or "未知通道")
+    return labels.get(value, value or tr("release.channel.unknown"))

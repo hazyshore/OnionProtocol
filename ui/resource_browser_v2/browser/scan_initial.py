@@ -1,6 +1,8 @@
 # 卡片浏览器初始扫描：启动时从缓存或报告恢复浏览器内容。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, QTimer, Qt, Slot
@@ -50,13 +52,13 @@ class ResourceBrowserInitialLoadMixin:
         if self._try_start_index_mode():
             return
         if self.report is None:
-            self.count_label.setText("\u672a\u627e\u5230\u53ef\u7528\u7f13\u5b58")
-            self._set_detail_name_text("\u9700\u8981\u626b\u63cf", editable=False)
-            self.detail_text.setText("\u8fd9\u4e2a\u6587\u4ef6\u5939\u8fd8\u6ca1\u6709\u5361\u7247\u7d22\u5f15\u3002\u62d6\u5165\u6587\u4ef6\u5939\u6216\u91cd\u65b0\u9009\u62e9\u6587\u4ef6\u5939\u5373\u53ef\u5efa\u7acb\u7f13\u5b58\u3002")
+            self.count_label.setText(tr("card_browser.start_initial_load.text_4b23172708"))
+            self._set_detail_name_text(tr("card_browser.start_initial_load.text_6775f03ecb"), editable=False)
+            self.detail_text.setText(tr("card_browser.start_initial_load.text_0af483331f"))
             self._populate_categories()
             self._apply_filters()
             return
-        self._show_scan_progress(0, 1, "\u6b63\u5728\u6253\u5f00\u8d44\u6e90\u6d4f\u89c8\u5668...")
+        self._show_scan_progress(0, 1, tr("card_browser.start_initial_load.text_5a10b7b442"))
 
         thread = QThread(self)
         worker = _ResourceBrowserInitialLoadWorker(report=self.report, folder=self.folder)
@@ -137,20 +139,20 @@ class ResourceBrowserInitialLoadMixin:
     def _on_initial_load_progress(self, current: int, total: int, path: str) -> None:
         total = max(int(total), 1)
         current = min(max(int(current), 0), total)
-        name = Path(path).name if path and Path(str(path)).suffix else str(path or "\u51c6\u5907\u4e2d...")
+        name = Path(path).name if path and Path(str(path)).suffix else str(path or tr("card_browser.scan_progress_display_text.text_abb2d4c496"))
         self._show_scan_progress(current, total, name)
         progress = self._initial_load_progress
         if progress is not None:
             progress.setMaximum(total)
             progress.setValue(current)
-            progress.setLabelText(f"\u6b63\u5728\u6253\u5f00\u8d44\u6e90\u6d4f\u89c8\u5668\uff1a{current}/{total}\n{name}")
+            progress.setLabelText(tr("card_browser.on_initial_load_progress.text_681517d674", value1=current, value2=total, value3=name))
 
     # 这个函数块负责处理初始加载完成事件或后台回调，把外部信号落到当前对象状态。
     @Slot(object)
     def _on_initial_load_finished(self, payload) -> None:
         try:
             if not isinstance(payload, dict):
-                raise RuntimeError("\u8d44\u6e90\u6d4f\u89c8\u5668\u7f13\u5b58\u7ed3\u679c\u65e0\u6548\u3002")
+                raise RuntimeError(tr("card_browser.on_initial_load_finished.text_9349d6b973"))
             self.entries = list(payload.get("entries") or [])
             self._category_counts = dict(payload.get("category_counts") or {})
             self._folder_paths_by_key = {
@@ -184,9 +186,9 @@ class ResourceBrowserInitialLoadMixin:
             self.scan_progress_frame.show()
             self.scan_progress_bar.setRange(0, 1)
             self.scan_progress_bar.setValue(0)
-            self.scan_progress_label.setText(f"\u6253\u5f00\u5931\u8d25\uff1a{str(error or '').strip()[:180]}")
+            self.scan_progress_label.setText(tr("card_browser.on_initial_load_failed.text_3cd2a0e19f", value1=str(error or '').strip()[:180]))
             return
-        QMessageBox.warning(self, "\u8d44\u6e90\u6d4f\u89c8\u5668\u6253\u5f00\u5931\u8d25", error)
+        QMessageBox.warning(self, tr("card_browser.on_initial_load_failed.text_4781363aae"), error)
         self.close()
 
     # 这个函数块负责处理初始加载cancelled事件或后台回调，把外部信号落到当前对象状态。
@@ -226,7 +228,7 @@ class ResourceBrowserInitialLoadMixin:
         if callable(start_task) and callable(finish_task):
             token = start_task(
                 "resource_browser_cache_load",
-                text="\u8bfb\u53d6\u7f13\u5b58",
+                text=tr("card_browser.try_start_index_mode.text_1c690a54fc"),
                 state="cache",
                 priority=60,
                 role="foreground",
@@ -237,7 +239,7 @@ class ResourceBrowserInitialLoadMixin:
             status = getattr(self, "_set_browser_title_status", None)
             clear_status = getattr(self, "_clear_browser_title_status", None)
             if callable(status):
-                status("\u8bfb\u53d6\u7f13\u5b58", "cache", source="browser", priority=60)
+                status(tr("card_browser.try_start_index_mode.text_1c690a54fc"), "cache", source="browser", priority=60)
                 if callable(clear_status):
                     QTimer.singleShot(1200, lambda: clear_status(source="browser"))
         self._index_mode = True

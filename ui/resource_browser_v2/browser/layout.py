@@ -1,6 +1,8 @@
 # 卡片浏览器布局 mixin：组装侧栏、网格、详情和窗口区域。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -124,7 +126,7 @@ class ResourceBrowserLayoutMixin:
         toolbar = QHBoxLayout()
         toolbar.setContentsMargins(0, 0, 0, 0)
         toolbar.setSpacing(8)
-        self.library_label = QLabel(Path(self.folder).name if self.folder else "\u5f53\u524d\u626b\u63cf\u7ed3\u679c")
+        self.library_label = QLabel(Path(self.folder).name if self.folder else tr("card_browser.setup_ui.text_d0389885b0"))
         self.library_label.setObjectName("ResourceBrowserTitle")
         toolbar.addWidget(self.library_label)
         toolbar.addStretch(1)
@@ -148,7 +150,7 @@ class ResourceBrowserLayoutMixin:
         toolbar.addStretch(1)
         self.search_line = QLineEdit()
         self.search_line.setObjectName("ResourceBrowserSearch")
-        self.search_line.setPlaceholderText("\u641c\u7d22\u89d2\u8272\u540d / \u6635\u79f0 / \u6587\u4ef6\u540d / \u7c7b\u578b")
+        self.search_line.setPlaceholderText(tr("card_browser.setup_ui.text_0af8a5b1d4"))
         self.search_line.setClearButtonEnabled(True)
         self.search_line.setFixedWidth(270)
         self.search_line.textChanged.connect(lambda *_: self._apply_filters())
@@ -167,18 +169,18 @@ class ResourceBrowserLayoutMixin:
         action_layout = QHBoxLayout(self.action_toolbar)
         action_layout.setContentsMargins(0, 0, 0, 0)
         action_layout.setSpacing(8)
-        self.resource_btn_clear = self._make_action_toolbar_button("\u6e05\u7a7a\u9009\u62e9", self._clear_resource_selection)
-        self.resource_btn_refresh = self._make_action_toolbar_button("\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939", self._refresh_current_folder)
-        self.resource_btn_import = self._make_action_toolbar_button("\u5bfc\u5165\u5230\u6e38\u620f", self._run_import_selected_to_game)
-        self.resource_btn_multi_select = self._make_action_toolbar_button("\u591a\u9009", self._toggle_multi_select_mode)
+        self.resource_btn_clear = self._make_action_toolbar_button(tr("card_browser.setup_ui.text_a6d3de0e86"), self._clear_resource_selection)
+        self.resource_btn_refresh = self._make_action_toolbar_button(tr("card_browser.refresh_current_folder.text_e72b682bc0"), self._refresh_current_folder)
+        self.resource_btn_import = self._make_action_toolbar_button(tr("card_browser.build_game_import_plan.text_212eaa9464"), self._run_import_selected_to_game)
+        self.resource_btn_multi_select = self._make_action_toolbar_button(tr("card_browser.setup_ui.text_83c68005f4"), self._toggle_multi_select_mode)
         self.resource_btn_multi_select.setCheckable(True)
         self.resource_btn_multi_select.setFixedWidth(86)
-        self.resource_btn_folder_recursive = self._make_action_toolbar_button("\u542b\u5b50\u6587\u4ef6\u5939", self._toggle_folder_filter_recursive)
+        self.resource_btn_folder_recursive = self._make_action_toolbar_button(tr("card_browser.setup_ui.text_e11aa0f43c"), self._toggle_folder_filter_recursive)
         self.resource_btn_folder_recursive.setCheckable(True)
         self.resource_btn_folder_recursive.setFixedWidth(112)
-        self.resource_btn_cleanup = self._make_action_toolbar_button("\u6e05\u7406 \u25be", self._show_cleanup_menu)
+        self.resource_btn_cleanup = self._make_action_toolbar_button(tr("card_browser.setup_ui.text_a9678228d8"), self._show_cleanup_menu)
         self.resource_btn_cleanup.setFixedWidth(86)
-        self.resource_btn_cleanup.setToolTip("\u67e5\u627e\u5f53\u524d\u89c6\u56fe\u4e2d\u7684\u91cd\u590d\u5361\u7247")
+        self.resource_btn_cleanup.setToolTip(tr("card_browser.setup_ui.text_26f9c3fbf1"))
         for button in (
             self.resource_btn_clear,
             self.resource_btn_refresh,
@@ -201,14 +203,14 @@ class ResourceBrowserLayoutMixin:
         duplicate_layout = QHBoxLayout(self.duplicate_bar)
         duplicate_layout.setContentsMargins(8, 5, 8, 5)
         duplicate_layout.setSpacing(8)
-        self.duplicate_label = QLabel("\u91cd\u590d\u5361\u7247\uff1a0 \u7ec4 / 0 \u5f20 \u00b7 \u5efa\u8bae\u5220\u9664 0 \u5f20")
+        self.duplicate_label = QLabel(tr("card_browser.setup_ui.text_725d914855"))
         self.duplicate_label.setObjectName("ResourceBrowserDuplicateLabel")
         duplicate_layout.addWidget(self.duplicate_label, 1)
-        self.duplicate_btn_delete = self._make_action_toolbar_button("\u4e00\u952e\u79fb\u5165\u56de\u6536\u7ad9", self._delete_suggested_duplicate_cards)
-        self.duplicate_btn_delete.setToolTip("\u5c06\u6807\u8bb0\u4e3a\u5efa\u8bae\u5220\u9664\u7684\u91cd\u590d\u5361\u7247\u79fb\u5165\u56de\u6536\u7ad9")
-        self.duplicate_btn_only_delete = self._make_action_toolbar_button("\u4ec5\u770b\u5efa\u8bae\u5220\u9664", self._toggle_duplicate_only_delete)
+        self.duplicate_btn_delete = self._make_action_toolbar_button(tr("card_browser.setup_ui.text_1456592572"), self._delete_suggested_duplicate_cards)
+        self.duplicate_btn_delete.setToolTip(tr("card_browser.setup_ui.text_9dd8fa9824"))
+        self.duplicate_btn_only_delete = self._make_action_toolbar_button(tr("card_browser.enter_duplicate_view.text_e64b867ed1"), self._toggle_duplicate_only_delete)
         self.duplicate_btn_only_delete.setCheckable(True)
-        self.duplicate_btn_exit = self._make_action_toolbar_button("\u9000\u51fa\u91cd\u590d\u89c6\u56fe", lambda *_: self._exit_duplicate_view())
+        self.duplicate_btn_exit = self._make_action_toolbar_button(tr("card_browser.show_cleanup_menu.text_d21be418b4"), lambda *_: self._exit_duplicate_view())
         for button in (
             self.duplicate_btn_delete,
             self.duplicate_btn_only_delete,
@@ -256,7 +258,7 @@ class ResourceBrowserLayoutMixin:
         self.scan_progress_cancel = QPushButton("X")
         self.scan_progress_cancel.setObjectName("ResourceBrowserScanCancelButton")
         self.scan_progress_cancel.setFixedSize(26, 24)
-        self.scan_progress_cancel.setToolTip("\u53d6\u6d88\u626b\u63cf")
+        self.scan_progress_cancel.setToolTip(tr("card_browser.setup_ui.text_a0e98fb6bb"))
         self.scan_progress_cancel.clicked.connect(self._cancel_stream_scan)
         scan_progress_layout.addWidget(self.scan_progress_cancel)
         self.scan_progress_frame.hide()
@@ -302,7 +304,7 @@ class ResourceBrowserLayoutMixin:
         preview_palette_layout.setContentsMargins(0, 0, 0, 0)
         preview_palette_layout.setSpacing(14)
 
-        self.detail_preview = ResourceStackPreviewLabel("\u9009\u62e9\u8d44\u6e90")
+        self.detail_preview = ResourceStackPreviewLabel(tr("card_browser.show_empty_detail.text_291a5c63e6"))
         self.detail_preview.setObjectName("ResourceBrowserDetailPreview")
         self.detail_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.detail_preview.setFixedSize(216, 302)
@@ -317,7 +319,7 @@ class ResourceBrowserLayoutMixin:
         self.detail_title.setObjectName("ResourceBrowserDetailTitle")
         self.detail_title.setReadOnly(True)
         self.detail_title.setClearButtonEnabled(False)
-        self.detail_title.setToolTip("\u9009\u62e9\u5355\u4e2a\u8d44\u6e90\u540e\u53ef\u5728\u8fd9\u91cc\u4fee\u6539\u6587\u4ef6\u540d\uff0c\u6309 Enter \u6216\u79bb\u5f00\u8f93\u5165\u6846\u751f\u6548\u3002")
+        self.detail_title.setToolTip(tr("card_browser.setup_ui.text_bd50def436"))
         self.detail_title.editingFinished.connect(self._commit_detail_name_edit)
         detail_layout.addWidget(self.detail_title)
 
@@ -326,7 +328,7 @@ class ResourceBrowserLayoutMixin:
         self.detail_separator.setFrameShape(QFrame.Shape.HLine)
         detail_layout.addWidget(self.detail_separator)
 
-        self.detail_tag_title = QLabel("\u6807\u7b7e")
+        self.detail_tag_title = QLabel(tr("card_browser.setup_ui.text_ae0a7afece"))
         self.detail_tag_title.setObjectName("ResourceBrowserDetailSection")
         detail_layout.addWidget(self.detail_tag_title)
 
@@ -357,7 +359,7 @@ class ResourceBrowserLayoutMixin:
         detail_layout.addWidget(self.detail_text)
 
         btn_row = QHBoxLayout()
-        self.btn_open = QPushButton("\u6253\u5f00\u6587\u4ef6\u5939")
+        self.btn_open = QPushButton(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_3120403417"))
         self.btn_open.clicked.connect(self._open_selected_folder)
         btn_row.addWidget(self.btn_open)
         detail_layout.addLayout(btn_row)
@@ -374,11 +376,11 @@ class ResourceBrowserLayoutMixin:
         single_action_layout.setColumnStretch(1, 1)
         self.detail_single_action_grid = single_action_layout
         self.detail_btn_info = self._make_detail_action_button(
-            "\u89d2\u8272\u5361\u8be6\u7ec6\u4fe1\u606f",
+            tr("card_browser.log_card_path_detail.text_dfb4ba15d1"),
             lambda: self._run_owner_single_card_action("log_selected_card_detail"),
         )
         self.detail_btn_edit = self._make_detail_action_button(
-            "\u89d2\u8272\u5361\u7f16\u8f91",
+            tr("card_browser.setup_ui.text_06831c6fcd"),
             lambda: self._run_owner_single_card_action("open_selected_card_in_editor"),
         )
         single_action_layout.addWidget(self.detail_btn_info, 0, 0)
@@ -402,19 +404,19 @@ class ResourceBrowserLayoutMixin:
         self.detail_selection_action_layout = selection_action_layout
         self.detail_selection_action_grid = selection_action_layout
         self.detail_btn_scene = self._make_detail_action_button(
-            "\u53d1\u9001\u5230\u573a\u666f\u5361\u5de5\u5177",
+            tr("card_browser.setup_ui.text_bc6afde586"),
             lambda: self._run_owner_single_card_action("send_selected_scene_to_scene_tool"),
         )
         self.detail_btn_share = self._make_detail_action_button(
-            "\u53d1\u9001\u81f3\u5206\u4eab\u961f\u5217",
+            tr("card_browser.setup_ui.text_76eda39e26"),
             self._run_send_selected_to_share_center,
         )
         self.detail_btn_editor_queue = self._make_detail_action_button(
-            "\u53d1\u9001\u81f3\u7f16\u8f91\u961f\u5217",
+            tr("card_browser.setup_ui.text_8869139ff6"),
             self._run_send_selected_to_editor_queue,
         )
         self.detail_btn_mod_queue = self._make_detail_action_button(
-            "\u53d1\u9001\u81f3\u68c0\u67e5\u961f\u5217",
+            tr("card_browser.setup_ui.text_ecd6467cc5"),
             self._run_send_selected_to_mod_check_queue,
         )
         for button in (

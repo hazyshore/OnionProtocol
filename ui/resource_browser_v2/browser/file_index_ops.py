@@ -1,6 +1,8 @@
 # 卡片浏览器索引文件操作：把文件变更同步到缓存索引。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QThread, QTimer
@@ -237,7 +239,7 @@ class ResourceBrowserFileIndexOpsMixin:
             self._set_current_filter((str(current_filter[0]), current_filter[1]))
         if getattr(self, "_index_mode", False) and getattr(self, "_index_cache_conn", None) is not None:
             if self._load_index_entries(reset_selection=False):
-                self.count_label.setText(f"显示 {self._index_loaded_count} / {self._index_total_count} 项")
+                self.count_label.setText(tr("card_browser.folder_ops.refresh_optimistic_delete_view.text_ef89d81cfd", value1=self._index_loaded_count, value2=self._index_total_count))
                 rebuild = getattr(self, "_rebuild_grid_preserving_anchor", None)
                 if callable(rebuild):
                     rebuild(anchor)

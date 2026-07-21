@@ -1,6 +1,8 @@
 # 卡片浏览器卡片控件：定义单个资源卡片的缩略图、标题和选中呈现。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
@@ -343,7 +345,7 @@ class ResourceStackPreviewLabel(QLabel):
             painter.drawRoundedRect(local, 7, 7)
             painter.restore()
 
-        badge = f"{self._stack_count} 张"
+        badge = tr("card_browser.paintevent.text_f0673c80fe", value1=self._stack_count)
         metrics = painter.fontMetrics()
         badge_width = max(44, metrics.horizontalAdvance(badge) + 18)
         badge_rect = QRectF(self.width() - badge_width - 12, 12, badge_width, 26)
@@ -411,7 +413,7 @@ class ResourceCard(QFrame):
         self.preview.setObjectName("ResourceBrowserThumb")
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setFixedSize(thumb_size)
-        self.preview.setText("读取中...")
+        self.preview.setText(tr("card_browser.show_entry_detail.text_ebb36ae2ca"))
         layout.addWidget(self.preview)
 
         title = ResourceTitleLabel(entry.title)
@@ -465,7 +467,7 @@ class ResourceCard(QFrame):
         else:
             thumb_size = _resource_thumb_size(entry, thumb_width)
         self._apply_thumb_geometry(thumb_size)
-        self.preview.setText("读取中...")
+        self.preview.setText(tr("card_browser.show_entry_detail.text_ebb36ae2ca"))
         self.title_label.setText(entry.title)
         self.title_label.setToolTip(entry.title)
         self.size_label.setText(entry.image_size or " ")
@@ -479,7 +481,7 @@ class ResourceCard(QFrame):
         base = str(entry.subtitle or "").strip()
         if str(entry.file_type or "").strip().lower() != "character":
             return base
-        blocked = {"KK", "KKS", "角色卡", "服装卡", "场景卡"}
+        blocked = {"KK", "KKS", tr("card_browser.organize_current_manage_folder.text_5faece5e08"), tr("card_browser.organize_current_manage_folder.text_65bef0dc74"), tr("card_browser.organize_current_manage_folder.text_f02fb4430f")}
         personality = next(
             (
                 str(tag).strip()
@@ -496,7 +498,7 @@ class ResourceCard(QFrame):
     def set_thumbnail(self, pix: QPixmap) -> None:
         if pix.isNull():
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("无预览")
+            self.preview.setText(tr("card_browser.apply_loaded_entry_detail.text_6fd0592e68"))
             return
         self.preview.setText("")
         self.preview.setPixmap(pix)
@@ -612,7 +614,7 @@ class ResourcePlaceholderCard(QFrame):
         preview.setObjectName("ResourceBrowserThumb")
         preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview.setFixedSize(thumb_size)
-        preview.setText("加载中...")
+        preview.setText(tr("card_browser.init.text_514c33af5c"))
         self.preview = preview
         layout.addWidget(preview)
 
@@ -636,7 +638,7 @@ class ResourcePlaceholderCard(QFrame):
     def rebind(self, thumb_size: QSize) -> None:
         thumb_size = QSize(max(1, int(thumb_size.width())), max(1, int(thumb_size.height())))
         self.preview.setFixedSize(thumb_size)
-        self.preview.setText("加载中...")
+        self.preview.setText(tr("card_browser.init.text_514c33af5c"))
         self.title_label.setFixedWidth(thumb_size.width())
         self.subtitle_label.setFixedWidth(thumb_size.width())
         self.setFixedSize(

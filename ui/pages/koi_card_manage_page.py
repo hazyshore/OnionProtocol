@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt
@@ -126,8 +129,8 @@ def setup_koi_card_manage_page(window):
     )
 
     self.koi_manage_folder_line = _ManageFolderComboBox()
-    _set_path_line(self.koi_manage_folder_line, "请选择卡片所在文件夹")
-    self.koi_manage_folder_line.setToolTip("显示最近选择过的 10 个卡片文件夹")
+    _set_path_line(self.koi_manage_folder_line, tr("ui.setup_koi_card_manage_page.text_7d9e02c0ad"))
+    self.koi_manage_folder_line.setToolTip(tr("ui.setup_koi_card_manage_page.text_706e4ab236"))
     self.koi_manage_folder_line.activated[int].connect(
         lambda index: _activate_recent_manage_folder(
             self, self.koi_manage_folder_line.itemText(index)
@@ -136,32 +139,32 @@ def setup_koi_card_manage_page(window):
     _refresh_manage_recent_folder_combo(self)
     self.koi_manage_organize_folder_button = None
     self.koi_manage_current_game = "kk"
-    self.koi_manage_recursive_check = QCheckBox("递归扫描子目录")
+    self.koi_manage_recursive_check = QCheckBox(tr("ui.setup_koi_card_manage_page.text_793b43b660"))
     self.koi_manage_recursive_check.setChecked(True)
-    self.koi_manage_organize_fill_mods_check = QCheckBox("整理时补齐 Mod")
+    self.koi_manage_organize_fill_mods_check = QCheckBox(tr("ui.setup_koi_card_manage_page.text_cabb96346d"))
     self.koi_manage_organize_fill_mods_check.setToolTip(
-        "勾选后，整理当前文件夹时会尝试从游戏 Mods / Mod 仓库补齐角色依赖；默认会排除 G大整合中已有的 Mod。"
+        tr("ui.setup_koi_card_manage_page.text_b9882b82ed")
     )
-    self.koi_manage_organize_move_sources_check = QCheckBox("整理时移动源文件")
+    self.koi_manage_organize_move_sources_check = QCheckBox(tr("ui.setup_koi_card_manage_page.text_523e16f85b"))
     self.koi_manage_organize_move_sources_check.setChecked(False)
     self.koi_manage_organize_move_sources_check.setToolTip(
-        "勾选后，整理成功的角色卡、服装卡、场景卡会移动到输出目录；zipmod 仍复制不移动，避免多角色共用时破坏 Mod 仓库。"
+        tr("ui.setup_koi_card_manage_page.text_ef5fb4018f")
     )
     self.koi_manage_filter_combo = QComboBox()
     self.koi_manage_filter_combo.setObjectName("ValueComboBox")
-    self.koi_manage_filter_combo.addItem("全部", "all")
-    self.koi_manage_filter_combo.addItem("角色卡", "character")
-    self.koi_manage_filter_combo.addItem("服装卡", "coordinate")
-    self.koi_manage_filter_combo.addItem("场景卡", "scene")
-    self.koi_manage_filter_combo.addItem("只看缺失 Mod", "missing")
-    self.koi_manage_filter_combo.addItem("只看仓库可补", "available")
-    self.koi_manage_filter_combo.addItem("只看仓库未找到", "not_found")
+    self.koi_manage_filter_combo.addItem(tr("card_browser.make_tag_manager_tree.text_778fc8f994"), "all")
+    self.koi_manage_filter_combo.addItem(tr("card_browser.organize_current_manage_folder.text_5faece5e08"), "character")
+    self.koi_manage_filter_combo.addItem(tr("card_browser.organize_current_manage_folder.text_65bef0dc74"), "coordinate")
+    self.koi_manage_filter_combo.addItem(tr("card_browser.organize_current_manage_folder.text_f02fb4430f"), "scene")
+    self.koi_manage_filter_combo.addItem(tr("ui.setup_koi_card_manage_page.text_dbb647fddb"), "missing")
+    self.koi_manage_filter_combo.addItem(tr("ui.setup_koi_card_manage_page.text_006946c9c5"), "available")
+    self.koi_manage_filter_combo.addItem(tr("ui.setup_koi_card_manage_page.text_7ddff69eda"), "not_found")
     self.koi_manage_filter_combo.currentIndexChanged.connect(
         lambda *_: _on_manage_visible_filter_changed(self)
     )
     self.koi_manage_search_line = QLineEdit()
     self.koi_manage_search_line.setObjectName("PathLineEdit")
-    self.koi_manage_search_line.setPlaceholderText("搜索文件名 / 角色名 / 昵称 / 性格")
+    self.koi_manage_search_line.setPlaceholderText(tr("ui.setup_koi_card_manage_page.text_ff73383c1c"))
     self.koi_manage_search_line.setMinimumWidth(180)
     self.koi_manage_search_line.setMaximumWidth(280)
     self.koi_manage_search_line.setSizePolicy(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 import json
@@ -76,21 +78,21 @@ def _missing_list_records_from_reports(
 def export_missing_mod_list_from_queue(self) -> None:
     paths, reports = _current_mod_check_reports_for_queue(self)
     if not paths:
-        QMessageBox.information(self, "提示", "请先把卡片加入卡片依赖检查队列。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.check_mod_check_queue.text_5a80e0f57f"))
         return
     if not reports:
-        QMessageBox.information(self, "提示", "请先检查当前队列，再导出缺失清单。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.export_missing_mod_list_from_queue.text_2285fc26ca"))
         return
     records = _missing_list_records_from_reports(self, paths, reports)
     if not records:
-        QMessageBox.information(self, "提示", "当前队列没有“仓库未找到”的 Mod。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.export_missing_mod_list_from_queue.text_a8db26fac5"))
         return
 
     path, _ = QFileDialog.getSaveFileName(
         self,
-        "导出缺失 Mod 清单",
+        tr("modrepo.export_missing_mod_list_from_queue.text_f5b2052810"),
         "missing_mod_guid_list.json",
-        "JSON 文件 (*.json);;所有文件 (*.*)",
+        tr("modrepo.export_zipmod_index.text_151c072032"),
     )
     if not path:
         return
@@ -102,59 +104,59 @@ def export_missing_mod_list_from_queue(self) -> None:
             json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8"
         )
     except Exception as exc:
-        QMessageBox.warning(self, "导出失败", f"无法写入缺失清单：\n{target}\n\n{exc}")
+        QMessageBox.warning(self, tr("modrepo.export_missing_mod_list_from_queue.text_6753381261"), tr("modrepo.export_missing_mod_list_from_queue.text_af242f2904", value1=target, value2=exc))
         return
 
     lines = [
-        "缺失 Mod 清单已导出",
+        tr("modrepo.export_missing_mod_list_from_queue.text_74826c2287"),
         "=" * 48,
-        f"文件：{target}",
-        f"记录：{len(records)} 条",
+        tr("modrepo.export_missing_mod_list_from_queue.text_fdb2d62def", value1=target),
+        tr("modrepo.export_missing_mod_list_from_queue.text_7488d83fec", value1=len(records)),
         "",
-        "字段：guid / card_name / game",
+        tr("modrepo.export_missing_mod_list_from_queue.text_30ac67488e"),
     ]
     for item in records[:40]:
         lines.append(f"- [{item['game']}] {item['guid']} | {item['card_name']}")
     if len(records) > 40:
-        lines.append(f"... 剩余 {len(records) - 40} 条已写入文件")
+        lines.append(tr("modrepo.export_missing_mod_list_from_queue.text_982c1c2e3a", value1=len(records) - 40))
     _log_zipmod_report(self, lines)
     if hasattr(self, "log"):
-        self.log(f"[Mod 仓库] 已导出缺失 Mod 清单：{target}，记录 {len(records)} 条。")
-    QMessageBox.information(self, "导出完成", f"已导出 {len(records)} 条缺失 GUID。")
+        self.log(tr("modrepo.export_missing_mod_list_from_queue.text_addb984b7e", value1=target, value2=len(records)))
+    QMessageBox.information(self, tr("modrepo.export_missing_mod_list_from_queue.text_a117aacf82"), tr("modrepo.export_missing_mod_list_from_queue.text_fa2425c972", value1=len(records)))
 
 
 def _load_missing_mod_list(path: str | Path) -> tuple[list[dict[str, str]], list[str]]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except Exception as exc:
-        return [], [f"读取清单失败：{exc}"]
+        return [], [tr("modrepo.load_missing_mod_list.text_427ae721ff", value1=exc)]
     if isinstance(data, dict):
         if isinstance(data.get("items"), list):
             data = data.get("items")
         elif isinstance(data.get("missing"), list):
             data = data.get("missing")
     if not isinstance(data, list):
-        return [], ["清单格式不正确，应为 JSON 数组。"]
+        return [], [tr("modrepo.load_missing_mod_list.text_c1eaa55de2")]
 
     records: list[dict[str, str]] = []
     errors: list[str] = []
     seen: set[tuple[str, str, str]] = set()
     for index, item in enumerate(data, 1):
         if not isinstance(item, dict):
-            errors.append(f"第 {index} 项不是对象，已跳过。")
+            errors.append(tr("modrepo.load_missing_mod_list.text_3cace1342a", value1=index))
             continue
         guid = str(item.get("guid", "") or "").strip().lower()
         card_name = str(
-            item.get("card_name", "") or item.get("来源卡片名", "") or ""
+            item.get("card_name", "") or item.get(tr("modrepo.load_missing_mod_list.text_8f0b909ace"), "") or ""
         ).strip()
-        game = str(item.get("game", "") or item.get("游戏", "") or "").strip().upper()
+        game = str(item.get("game", "") or item.get(tr("modrepo.column.game"), "") or "").strip().upper()
         if game not in {"KK", "KKS"}:
             game = "KK" if game in {"", "KOIKATSU"} else game
         if not guid:
-            errors.append(f"第 {index} 项缺少 guid，已跳过。")
+            errors.append(tr("modrepo.load_missing_mod_list.text_1fd25fe98a", value1=index))
             continue
         if game not in {"KK", "KKS"}:
-            errors.append(f"第 {index} 项游戏不是 KK/KKS，已跳过：{game}")
+            errors.append(tr("modrepo.load_missing_mod_list.text_2e4e55ef37", value1=index, value2=game))
             continue
         key = (guid, card_name, game)
         if key in seen:
@@ -185,14 +187,14 @@ def _lookup_mod_paths_for_missing_records(
         root_path = Path(root)
         if not root_path.is_dir():
             warnings.append(
-                f"{source.get('source_label') or source_key} 目录不可用：{root}"
+                tr("modrepo.lookup_mod_paths_for_missing_records.text_a9757d2c68", value1=source.get('source_label') or source_key, value2=root)
             )
             continue
         try:
             scan = load_global_zipmod_scan_for_guids(source_key, guids, root_path)
         except Exception as exc:
             warnings.append(
-                f"{source.get('source_label') or source_key} 查询失败：{exc}"
+                tr("modrepo.lookup_mod_paths_for_missing_records.text_b5972c2ba0", value1=source.get('source_label') or source_key, value2=exc)
             )
             continue
         if scan is not None:
@@ -248,7 +250,7 @@ def _zip_entry_name_for_mod(path: Path, used_names: set[str]) -> str:
         if key not in used_names:
             used_names.add(key)
             return candidate
-    raise RuntimeError(f"无法生成压缩包内不冲突的文件名：{safe_name}")
+    raise RuntimeError(tr("modrepo.zip_entry_name_for_mod.text_4160a4f726", value1=safe_name))
 
 
 def _write_mod_export_zip(
@@ -272,7 +274,7 @@ def _write_mod_export_zip(
         for path in mod_paths:
             src = Path(path)
             if not src.is_file():
-                errors.append(f"文件不存在：{src}")
+                errors.append(tr("modrepo.write_mod_export_zip.text_c5c84d23a1", value1=src))
                 continue
             try:
                 arcname = _zip_entry_name_for_mod(src, used_names)
@@ -314,33 +316,33 @@ def _write_mod_export_zip(
 
 def export_mods_from_missing_mod_list(self) -> None:
     if _zipmod_repository_busy(self):
-        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.add_game_character_cards_to_mod_check_queue.text_36f372546a"))
         return
     if not _global_zipmod_index_available(self):
-        QMessageBox.information(self, "提示", "请先建立全局索引，再按清单导出压缩包。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.export_mods_from_missing_mod_list.text_5cbf81c069"))
         return
     list_path, _ = QFileDialog.getOpenFileName(
         self,
-        "导入缺失 Mod 清单",
+        tr("modrepo.export_mods_from_missing_mod_list.text_d712ac898c"),
         "",
-        "JSON 文件 (*.json);;所有文件 (*.*)",
+        tr("modrepo.export_zipmod_index.text_151c072032"),
     )
     if not list_path:
         return
     records, load_errors = _load_missing_mod_list(list_path)
     if not records:
-        message = "清单中没有可用 GUID。"
+        message = tr("modrepo.export_mods_from_missing_mod_list.text_2a1b84dc6c")
         if load_errors:
             message += "\n\n" + "\n".join(load_errors[:8])
-        QMessageBox.warning(self, "导入失败", message)
+        QMessageBox.warning(self, tr("modrepo.export_mods_from_missing_mod_list.text_a01a8d5393"), message)
         return
 
     default_zip = Path(list_path).with_name(f"{Path(list_path).stem}_mods.zip")
     target_zip, _ = QFileDialog.getSaveFileName(
         self,
-        "保存 Mod 压缩包",
+        tr("modrepo.export_mods_from_missing_mod_list.text_453e5dc49d"),
         str(default_zip),
-        "ZIP 压缩包 (*.zip);;所有文件 (*.*)",
+        tr("modrepo.export_mods_from_missing_mod_list.text_439b64395d"),
     )
     if not target_zip:
         return
@@ -352,17 +354,17 @@ def export_mods_from_missing_mod_list(self) -> None:
         self, records
     )
     if not found_paths:
-        lines = ["按清单导出压缩包", "=" * 48, "当前全局索引没有找到可打包的 Mod。"]
+        lines = [tr("modrepo.scan.export_list"), "=" * 48, tr("modrepo.export_mods_from_missing_mod_list.text_4385e37124")]
         if unresolved:
-            lines.extend(["", f"仍未找到：{len(unresolved)} 条"])
+            lines.extend(["", tr("modrepo.export_mods_from_missing_mod_list.text_b97769806f", value1=len(unresolved))])
             lines.extend(
                 f"- [{item['game']}] {item['guid']} | {item['card_name']}"
                 for item in unresolved[:40]
             )
         if warnings:
-            lines.extend(["", "提示：", *[f"- {item}" for item in warnings[:12]]])
+            lines.extend(["", tr("modrepo.render_zipmod_author_organize_result.text_3857afe0ca"), *[f"- {item}" for item in warnings[:12]]])
         _log_zipmod_report(self, lines)
-        QMessageBox.information(self, "未找到", "当前全局索引没有找到清单中的 Mod。")
+        QMessageBox.information(self, tr("modrepo.export_mods_from_missing_mod_list.text_df5ccaf092"), tr("modrepo.export_mods_from_missing_mod_list.text_48f41d08ed"))
         return
 
     try:
@@ -376,37 +378,37 @@ def export_mods_from_missing_mod_list(self) -> None:
         )
     except Exception as exc:
         QMessageBox.warning(
-            self, "导出失败", f"无法写入 Mod 压缩包：\n{zip_target}\n\n{exc}"
+            self, tr("modrepo.export_missing_mod_list_from_queue.text_6753381261"), tr("modrepo.export_mods_from_missing_mod_list.text_a1f5832c35", value1=zip_target, value2=exc)
         )
         return
 
     lines = [
-        "按清单导出压缩包完成",
+        tr("modrepo.export_mods_from_missing_mod_list.text_12c3f50e1b"),
         "=" * 48,
-        f"清单：{list_path}",
-        f"压缩包：{zip_target}",
-        f"清单记录：{len(records)}",
-        f"找到唯一 Mod 文件：{len(found_paths)}",
-        f"已打包：{packed}",
-        f"仍未找到：{len(unresolved)}",
-        "压缩包内报告：export_report.json",
+        tr("modrepo.export_mods_from_missing_mod_list.text_19802fbc1c", value1=list_path),
+        tr("modrepo.export_mods_from_missing_mod_list.text_2a4652916c", value1=zip_target),
+        tr("modrepo.export_mods_from_missing_mod_list.text_76b479bd34", value1=len(records)),
+        tr("modrepo.export_mods_from_missing_mod_list.text_b5445ed0c3", value1=len(found_paths)),
+        tr("modrepo.export_mods_from_missing_mod_list.text_513ffd7c0a", value1=packed),
+        tr("modrepo.export_mods_from_missing_mod_list.text_30ede00ed5", value1=len(unresolved)),
+        tr("modrepo.export_mods_from_missing_mod_list.text_2b5c6b13f4"),
     ]
     if unresolved:
-        lines.append("压缩包内仍缺失清单：still_missing_mod_guid_list.json")
+        lines.append(tr("modrepo.export_mods_from_missing_mod_list.text_dc79640dc2"))
     if warnings:
-        lines.extend(["", "提示：", *[f"- {item}" for item in warnings[:12]]])
+        lines.extend(["", tr("modrepo.render_zipmod_author_organize_result.text_3857afe0ca"), *[f"- {item}" for item in warnings[:12]]])
     if errors:
-        lines.extend(["", "异常：", *[f"- {item}" for item in errors[:12]]])
+        lines.extend(["", tr("modrepo.copy_available_mods_from_mod_check_queue.text_60c44c4287"), *[f"- {item}" for item in errors[:12]]])
     if zip_entries:
-        lines.extend(["", "打包文件："])
+        lines.extend(["", tr("modrepo.export_mods_from_missing_mod_list.text_6afe3197b4")])
         lines.extend(f"- {entry}" for entry in zip_entries[:80])
         if len(zip_entries) > 80:
-            lines.append(f"... 剩余 {len(zip_entries) - 80} 个文件已省略")
+            lines.append(tr("modrepo.export_mods_from_missing_mod_list.text_c5e6cf142a", value1=len(zip_entries) - 80))
     _log_zipmod_report(self, lines)
     if hasattr(self, "log"):
         self.log(
-            f"[Mod 仓库] 按清单导出压缩包完成：打包 {packed}，仍缺失 {len(unresolved)}。"
+            tr("modrepo.export_mods_from_missing_mod_list.text_0974b8fbbf", value1=packed, value2=len(unresolved))
         )
     QMessageBox.information(
-        self, "完成", f"已打包 {packed} 个 Mod。\n仍未找到 {len(unresolved)} 条。"
+        self, tr("modrepo.copy_available_mods_from_mod_check_queue.text_33246f6a5e"), tr("modrepo.export_mods_from_missing_mod_list.text_040631975d", value1=packed, value2=len(unresolved))
     )

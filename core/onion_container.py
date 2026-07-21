@@ -1,3 +1,6 @@
+
+
+from app.i18n import tr
 import base64
 import hashlib
 import hmac
@@ -44,7 +47,7 @@ def _require_crypto():
     try:
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     except Exception as exc:
-        raise OnionCryptoUnavailable("缺少 cryptography，无法处理 Onion 专属加密包") from exc
+        raise OnionCryptoUnavailable(tr("report.require_crypto.text_4cf2aed676")) from exc
     return Cipher, algorithms, modes
 
 
@@ -86,10 +89,10 @@ def _aad_dict(footer: dict) -> dict:
 
 def _image_key_material(image_key_path: str | Path | None, chunk_size: int = DEFAULT_CHUNK_SIZE) -> tuple[bytes, str]:
     if not image_key_path:
-        raise OnionImageKeyRequired("该 Onion 包需要图片密钥")
+        raise OnionImageKeyRequired(tr("report.image_key_material.text_b2bc29c9ee"))
     path = Path(image_key_path)
     if not path.is_file():
-        raise OnionImageKeyRequired("图片密钥文件不存在")
+        raise OnionImageKeyRequired(tr("report.image_key_material.text_bd3df5bba1"))
 
     raw_digest = hashlib.sha256()
     secret_digest = hashlib.sha256(IMAGE_KEY_DOMAIN)
@@ -105,6 +108,7 @@ def _image_key_material(image_key_path: str | Path | None, chunk_size: int = DEF
 
 def _normalize_key_mode(key_mode: str | None, password: str | None) -> str:
     text = str(key_mode or "").strip().lower().replace(" ", "")
+    # i18n: exclude-start - legacy persisted key-mode aliases must remain readable
     aliases = {
         "": "password" if password else "builtin",
         "密码": "password",
@@ -118,15 +122,16 @@ def _normalize_key_mode(key_mode: str | None, password: str | None) -> str:
         "builtin": "builtin",
         "none": "builtin",
     }
+    # i18n: exclude-end
     if text in aliases:
         return aliases[text]
-    raise OnionDecryptError(f"不支持的 Onion 密钥模式：{key_mode}")
+    raise OnionDecryptError(tr("report.normalize_key_mode.text_cc2fc95f59", value1=key_mode))
 
 
 def _derive_secret(password: str | None, mode: str, image_key_path: str | Path | None = None) -> tuple[bytes, str]:
     if mode == "password":
         if not password:
-            raise OnionPasswordRequired("该 Onion 包需要密码")
+            raise OnionPasswordRequired(tr("report.derive_secret.text_74c29de804"))
         return str(password).encode("utf-8"), ""
     elif mode == "builtin":
         return BUILTIN_SECRET, ""
@@ -135,14 +140,14 @@ def _derive_secret(password: str | None, mode: str, image_key_path: str | Path |
         return image_secret, fingerprint
     elif mode == "image+password":
         if not password:
-            raise OnionPasswordRequired("该 Onion 包需要密码")
+            raise OnionPasswordRequired(tr("report.derive_secret.text_74c29de804"))
         image_secret, fingerprint = _image_key_material(image_key_path)
         secret = hashlib.sha256(
             IMAGE_PASSWORD_KEY_DOMAIN + image_secret + b"\0" + str(password).encode("utf-8")
         ).digest()
         return secret, fingerprint
     else:
-        raise OnionDecryptError(f"不支持的 Onion 密钥模式：{mode}")
+        raise OnionDecryptError(tr("report.normalize_key_mode.text_cc2fc95f59", value1=mode))
 
 
 def _derive_key(
@@ -331,7 +336,7 @@ def open_onion_package(
     output_dir = Path(output_dir)
     footer = read_footer(source)
     if not footer:
-        raise OnionContainerError("未检测到 Onion 专属包 footer")
+        raise OnionContainerError(tr("report.open_onion_package.text_a04812d7b5"))
 
     salt = _b64d(footer.get("salt", ""))
     nonce = _b64d(footer.get("nonce", ""))
@@ -367,10 +372,10 @@ def open_onion_package(
             if len(header) < 8:
                 return
             if bytes(header[:4]) != PLAINTEXT_MAGIC:
-                raise OnionDecryptError("Onion 明文头校验失败")
+                raise OnionDecryptError(tr("report.consume_plaintext.text_875cdb9c22"))
             manifest_len = struct.unpack("<I", bytes(header[4:8]))[0]
             if manifest_len <= 0 or manifest_len > 1024 * 1024:
-                raise OnionDecryptError("Onion manifest 长度异常")
+                raise OnionDecryptError(tr("report.consume_plaintext.text_29ac11bf9b"))
             total_header = 8 + manifest_len
             if len(header) < total_header:
                 return
@@ -396,7 +401,7 @@ def open_onion_package(
             while remaining > 0:
                 chunk = src.read(min(chunk_size, remaining))
                 if not chunk:
-                    raise OnionDecryptError("Onion 密文数据不完整")
+                    raise OnionDecryptError(tr("report.open_onion_package.text_fe74ff2a4b"))
                 remaining -= len(chunk)
                 consume_plaintext(decryptor.update(chunk))
             consume_plaintext(decryptor.finalize())
@@ -406,16 +411,16 @@ def open_onion_package(
         raise
 
     if manifest is None or target_tmp is None or target is None:
-        raise OnionDecryptError("Onion manifest 缺失或解密结果为空")
+        raise OnionDecryptError(tr("report.open_onion_package.text_66b9d78662"))
 
     expected_size = int(manifest.get("payload_size", -1))
     expected_sha = str(manifest.get("payload_sha256", ""))
     if payload_written != expected_size:
         target_tmp.unlink(missing_ok=True)
-        raise OnionDecryptError("Onion payload 大小校验失败")
+        raise OnionDecryptError(tr("report.open_onion_package.text_8932f41b04"))
     if expected_sha and not hmac.compare_digest(payload_digest.hexdigest(), expected_sha):
         target_tmp.unlink(missing_ok=True)
-        raise OnionDecryptError("Onion payload SHA-256 校验失败")
+        raise OnionDecryptError(tr("report.open_onion_package.text_c8c71dad29"))
 
     target.unlink(missing_ok=True)
     target_tmp.replace(target)

@@ -85,7 +85,7 @@ class UnusedModArchiveTests(unittest.TestCase):
             item = _candidate_from_info(
                 _info(path, flags=["character_custom", "shader"]), source, set()
             )
-            self.assertEqual(item.status, "受保护")
+            self.assertEqual(item.status, "protected")
             self.assertFalse(item.selectable)
 
     def test_sideloader_main_folder_character_mod_remains_candidate(self):
@@ -100,7 +100,7 @@ class UnusedModArchiveTests(unittest.TestCase):
             item = _candidate_from_info(
                 _info(path, flags=["character_custom"], relative_path=str(path.relative_to(root))), source, set()
             )
-            self.assertEqual(item.status, "未发现引用")
+            self.assertEqual(item.status, "unreferenced")
             self.assertTrue(item.selectable)
 
     def test_guid_or_migration_reference_protects_every_matching_file(self):
@@ -113,7 +113,7 @@ class UnusedModArchiveTests(unittest.TestCase):
                 source_key="kk_mods", source_label="KK Mods", game="kk", mods_root=raw_tmp
             )
             item = _candidate_from_info(info, source, {"com.example.old"})
-            self.assertEqual(item.status, "已发现引用")
+            self.assertEqual(item.status, "referenced")
 
     def test_dependency_cache_reuses_only_exact_signature(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

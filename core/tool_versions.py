@@ -1,3 +1,6 @@
+
+
+from app.i18n import tr
 import os
 import re
 import subprocess
@@ -146,7 +149,7 @@ def detect_tool_version(name, exe_path, min_recommended="", latest_reference="",
             name=name,
             path="",
             status="missing",
-            detail=f"未检测到 {name}",
+            detail=tr("report.detect_tool_version.text_fcea792624", value1=name),
             latest_reference=latest_reference,
             min_recommended=min_recommended,
         )
@@ -163,7 +166,7 @@ def detect_tool_version(name, exe_path, min_recommended="", latest_reference="",
             path=exe_path,
             version="",
             status="warn",
-            detail=f"无法读取 {name} 版本；如修复、分卷或加密包处理异常，建议更新后重试",
+            detail=tr("report.detect_tool_version.text_1c87b75114", value1=name),
             latest_reference=latest_reference,
             min_recommended=min_recommended,
         )
@@ -175,7 +178,7 @@ def detect_tool_version(name, exe_path, min_recommended="", latest_reference="",
             path=exe_path,
             version=version,
             status="warn",
-            detail=f"{name} 版本偏旧：{version}，建议至少更新到 {min_recommended} 或更新版本",
+            detail=tr("report.detect_tool_version.text_3f26602c0a", value1=name, value2=version, value3=min_recommended),
             latest_reference=latest_reference,
             min_recommended=min_recommended,
         )
@@ -185,7 +188,7 @@ def detect_tool_version(name, exe_path, min_recommended="", latest_reference="",
         path=exe_path,
         version=version,
         status="ok",
-        detail=f"{name} 版本检测通过：{version}",
+        detail=tr("report.detect_tool_version.text_1a540531c1", value1=name, value2=version),
         latest_reference=latest_reference,
         min_recommended=min_recommended,
     )
@@ -199,13 +202,13 @@ def format_tool_version_log(info):
     仅用于内部判断或设置页展示。
     """
     if not info or not info.found:
-        return f"⚠️ 警告：未找到 {info.name if info else '压缩工具'}，功能受限！"
+        return tr("report.format_tool_version_log.text_69ebff9d40", value1=info.name if info else tr("report.format_tool_version_log.text_48d49f26ef"))
 
-    lines = [f"✅ {info.name}软件就绪: {info.path}"]
+    lines = [tr("report.format_tool_version_log.text_986e5dd8a0", value1=info.name, value2=info.path)]
     if info.version:
-        lines.append(f"   版本：{info.version}")
+        lines.append(tr("report.format_tool_version_log.text_016d0bf68f", value1=info.version))
     else:
-        lines.append("   版本：无法读取")
+        lines.append(tr("report.format_tool_version_log.text_fd966ec01d"))
 
     if info.status == "warn":
         lines.append(f"   ⚠️ {info.detail}")

@@ -1,6 +1,8 @@
 # 卡片浏览器扫描 worker：后台解析卡片、依赖和缩略图写入。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import os
 import queue
 import threading
@@ -230,7 +232,7 @@ def _prewarm_thumbnail_cache_background(
         total = rb_cache.count_resource_index(index_ctx.conn, root=folder)
         if total <= 0:
             return
-        _emit_thumbnail_status(status_callback, "\u751f\u6210\u7f29\u7565\u56fe\u4e2d", "thumbnail", 0, total)
+        _emit_thumbnail_status(status_callback, tr("card_browser.prewarm_thumbnail_cache_background.text_6c47f2df55"), "thumbnail", 0, total)
         while done < total:
             page = rb_cache.query_resource_index_page(
                 index_ctx.conn,
@@ -259,7 +261,7 @@ def _prewarm_thumbnail_cache_background(
                     generated += 1
                     _emit_thumbnail_status(
                         status_callback,
-                        "\u751f\u6210\u7f29\u7565\u56fe\u4e2d",
+                        tr("card_browser.prewarm_thumbnail_cache_background.text_6c47f2df55"),
                         "thumbnail",
                         done,
                         total,
@@ -271,7 +273,7 @@ def _prewarm_thumbnail_cache_background(
                 if generated > 0 and (done == total or done % 25 == 0):
                     _emit_thumbnail_status(
                         status_callback,
-                        "\u751f\u6210\u7f29\u7565\u56fe\u4e2d",
+                        tr("card_browser.prewarm_thumbnail_cache_background.text_6c47f2df55"),
                         "thumbnail",
                         done,
                         total,
@@ -287,7 +289,7 @@ def _prewarm_thumbnail_cache_background(
                 cache_base=cache_base or None,
             )
     except Exception:
-        _emit_thumbnail_status(status_callback, "\u7f29\u7565\u56fe\u5931\u8d25", "warning", done, total)
+        _emit_thumbnail_status(status_callback, tr("card_browser.prewarm_thumbnail_cache_background.text_578c0fa408"), "warning", done, total)
         return
     finally:
         for ctx in (cache_ctx, index_ctx):
@@ -298,9 +300,9 @@ def _prewarm_thumbnail_cache_background(
                     pass
         if total > 0:
             if failed > 0:
-                _emit_thumbnail_status(status_callback, f"\u7f29\u7565\u56fe\u672a\u5b8c\u6210 {failed} \u9879", "warning", done, total)
+                _emit_thumbnail_status(status_callback, tr("card_browser.prewarm_thumbnail_cache_background.text_30a07f39fe", value1=failed), "warning", done, total)
             else:
-                text = "\u7f29\u7565\u56fe\u5df2\u5b8c\u6210" if generated else "\u7f29\u7565\u56fe\u5df2\u68c0\u67e5"
+                text = tr("card_browser.prewarm_thumbnail_cache_background.text_a6554b7bd6") if generated else tr("card_browser.prewarm_thumbnail_cache_background.text_4d63bc12a9")
                 _emit_thumbnail_status(status_callback, text, "normal", done, total)
 
 
@@ -449,7 +451,7 @@ class _BatchScanWorker(QObject):
         if thread is not None:
             thread.join(timeout=30)
             if thread.is_alive():
-                self._index_writer_error = self._index_writer_error or "\u8d44\u6e90\u7d22\u5f15\u5199\u5165\u7ebf\u7a0b\u672a\u80fd\u53ca\u65f6\u7ed3\u675f\u3002"
+                self._index_writer_error = self._index_writer_error or tr("card_browser.stop_index_writer.text_7efbd99859")
         self._index_queue = None
         self._index_writer_thread = None
         if self._index_writer_error:
@@ -481,7 +483,7 @@ class _BatchScanWorker(QObject):
         if self._index_count > _MANAGE_THUMB_AUTO_PREWARM_LIMIT:
             _emit_thumbnail_status(
                 self.thumbnail_status_callback,
-                "\u7f29\u7565\u56fe\u5df2\u6539\u4e3a\u6309\u9700\u751f\u6210",
+                tr("card_browser.start_thumbnail_prewarm_background.text_422fbb57ab"),
                 "normal",
                 0,
                 self._index_count,
@@ -527,7 +529,7 @@ class _BatchScanWorker(QObject):
             return not self._cancelled
 
         try:
-            self.progress.emit(0, 1, "\u6b63\u5728\u5efa\u7acb\u8d44\u6e90\u7d22\u5f15...")
+            self.progress.emit(0, 1, tr("card_browser.run.text_9985ebea53"))
             self._start_index_writer()
             report = build_batch_koi_report(
                 self.folder,
@@ -547,7 +549,7 @@ class _BatchScanWorker(QObject):
             self.progress.emit(
                 int(getattr(report, "scanned_files", 0) or 0),
                 max(int(getattr(report, "scanned_files", 0) or 0), 1),
-                "\u6b63\u5728\u5199\u5165\u8d44\u6e90\u7d22\u5f15...",
+                tr("card_browser.run.text_f81c46233e"),
             )
             self._stop_index_writer()
             if not self._cancelled:
@@ -566,7 +568,7 @@ class _BatchScanWorker(QObject):
             self.progress.emit(
                 int(getattr(report, "scanned_files", 0) or 0),
                 max(int(getattr(report, "scanned_files", 0) or 0), 1),
-                "\u6b63\u5728\u5b8c\u6210\u626b\u63cf...",
+                tr("card_browser.run.text_086ac952c7"),
             )
             setattr(report, "_manage_stream_index_count", self._index_count)
             self.finished.emit(report)

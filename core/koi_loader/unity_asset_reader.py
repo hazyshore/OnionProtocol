@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import importlib.util
 import json
 import tempfile
@@ -87,12 +89,12 @@ class UnityZipmodAssetReport:
 def unitypy_status() -> Tuple[bool, str]:
     """Return whether UnityPy can be imported without importing it eagerly."""
     if importlib.util.find_spec("UnityPy") is None:
-        return False, "未安装 UnityPy。可选安装：pip install UnityPy"
+        return False, tr("report.unitypy_status.text_2e845a2b6f")
     try:
         import UnityPy  # type: ignore  # noqa: F401
-        return True, "UnityPy 可用"
+        return True, tr("report.unitypy_status.text_a6e7c060c9")
     except Exception as exc:
-        return False, f"UnityPy 导入失败：{exc}"
+        return False, tr("report.unitypy_status.text_ab49a1b83e", value1=exc)
 
 
 def _is_assetbundle_name(name: str) -> bool:
@@ -245,15 +247,15 @@ def inspect_zipmod_unity_assets(
         max_bundle_size_mb=max_bundle_size_mb,
     )
     if not target.is_file():
-        report.warnings.append(f"文件不存在：{target}")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_c5c84d23a1", value1=target))
         return report
     try:
         bundle_infos = _bundle_names_from_zip(target)
     except zipfile.BadZipFile:
-        report.warnings.append("不是有效 zip 文件，或文件已损坏。")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_747108f4d8"))
         return report
     except Exception as exc:
-        report.warnings.append(f"读取 zipmod 失败：{exc}")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_afed87984a", value1=exc))
         return report
 
     report.bundle_count = len(bundle_infos)
@@ -270,7 +272,7 @@ def inspect_zipmod_unity_assets(
                 bundle = UnityBundleSummary(path=info.filename, size=int(info.file_size))
                 if int(info.file_size) > max_bytes:
                     bundle.skipped = True
-                    bundle.skip_reason = f"资源包过大，已跳过：{info.file_size / 1024 / 1024:.2f} MB > {max_bundle_size_mb} MB"
+                    bundle.skip_reason = tr("report.inspect_zipmod_unity_assets.text_bf250798f7", value1=info.file_size / 1024 / 1024, value2=max_bundle_size_mb)
                     report.skipped_bundle_count += 1
                     report.bundles.append(bundle)
                     continue
@@ -290,15 +292,15 @@ def inspect_zipmod_unity_assets(
                                 bundle.objects.append(_summarize_object(info.filename, obj, max_objects_per_bundle))
                                 read_count += 1
                     if len(bundle.objects) >= max_objects_per_bundle:
-                        bundle.warnings.append(f"对象较多，仅读取前 {max_objects_per_bundle} 个重点对象。")
+                        bundle.warnings.append(tr("report.inspect_zipmod_unity_assets.text_2afc41f423", value1=max_objects_per_bundle))
                     report.analyzed_bundle_count += 1
                 except Exception as exc:
                     bundle.skipped = True
-                    bundle.skip_reason = f"Unity 资源读取失败：{exc}"
+                    bundle.skip_reason = tr("report.export_zipmod_unity_previews.text_e2ae8e4e14", value1=exc)
                     report.skipped_bundle_count += 1
                 report.bundles.append(bundle)
     except Exception as exc:
-        report.warnings.append(f"Unity 资源扫描失败：{exc}")
+        report.warnings.append(tr("report.inspect_zipmod_unity_assets.text_d6ade80716", value1=exc))
     return report
 
 
@@ -314,19 +316,19 @@ def save_unity_asset_report(path: Path, report: UnityZipmodAssetReport) -> None:
 
 def _format_type_counts(type_counts: Dict[str, int], limit: int = 40) -> List[str]:
     if not type_counts:
-        return ["- 暂无对象类型统计"]
+        return [tr("report.format_type_counts.text_3c89db80eb")]
     lines = []
     for type_name, count in sorted(type_counts.items(), key=lambda item: (-item[1], item[0]))[:limit]:
         lines.append(f"- {type_name}: {count}")
     if len(type_counts) > limit:
-        lines.append(f"... 还有 {len(type_counts) - limit} 种类型未显示")
+        lines.append(tr("report.format_type_counts.text_5918ac5cc4", value1=len(type_counts) - limit))
     return lines
 
 
 def _format_objects(objects: List[UnityObjectSummary], limit: int = 80) -> List[str]:
     if not objects:
         return []
-    lines = ["重点对象："]
+    lines = [tr("report.format_objects.text_33f2d38eb8")]
     for item in objects[:limit]:
         extra = []
         if item.name:
@@ -340,58 +342,58 @@ def _format_objects(objects: List[UnityObjectSummary], limit: int = 80) -> List[
         if item.text_size:
             extra.append(f"text={item.text_size} bytes")
         if not item.readable:
-            extra.append(f"读取失败={item.error}")
+            extra.append(tr("report.format_objects.text_d6c19e5cf8", value1=item.error))
         suffix = " | " + " | ".join(extra) if extra else ""
         lines.append(f"- {item.type_name} | {item.path_id}{suffix}")
     if len(objects) > limit:
-        lines.append(f"... 还有 {len(objects) - limit} 个对象未显示")
+        lines.append(tr("report.format_objects.text_72f8ad2b7b", value1=len(objects) - limit))
     return lines
 
 
 def unity_asset_report_to_text(report: UnityZipmodAssetReport) -> str:
     lines = [
-        "Unity 资源读取报告",
-        f"文件：{report.file_name}",
-        f"路径：{report.path}",
-        f"文件大小：{report.file_size / 1024 / 1024:.2f} MB" if report.file_size else "文件大小：未知",
-        f"UnityPy：{'可用' if report.unitypy_available else '不可用'}",
+        tr("report.unity_asset_report_to_text.text_0b206fbcad"),
+        tr("report.material_preview_report_to_text.text_fdb2d62def", value1=report.file_name),
+        tr("report.character_smart_preview_report_to_text.text_417c47a3fd", value1=report.path),
+        tr("report.unity_asset_report_to_text.text_f38f99c574", value1=report.file_size / 1024 / 1024) if report.file_size else tr("report.unity_asset_report_to_text.text_f464b103d5"),
+        f"UnityPy：{tr("report.material_preview_report_to_text.text_e91365cf9e") if report.unitypy_available else tr("report.material_preview_report_to_text.text_beff4a1cd1")}",
     ]
     if report.unitypy_error:
-        lines.append(f"UnityPy 状态：{report.unitypy_error}")
+        lines.append(tr("report.material_preview_report_to_text.text_9f06f9e6f6", value1=report.unitypy_error))
     lines.extend([
         "",
-        "资源包统计：",
-        f"- 候选 AssetBundle：{report.bundle_count}",
-        f"- 已分析：{report.analyzed_bundle_count}",
-        f"- 已跳过：{report.skipped_bundle_count}",
-        f"- Unity 对象总数：{report.total_object_count}",
+        tr("report.unity_asset_report_to_text.text_089f8c13c3"),
+        tr("report.unity_asset_report_to_text.text_f6a061f4ba", value1=report.bundle_count),
+        tr("report.unity_asset_report_to_text.text_f1905b1e9f", value1=report.analyzed_bundle_count),
+        tr("report.unity_asset_report_to_text.text_1605f46bda", value1=report.skipped_bundle_count),
+        tr("report.unity_asset_report_to_text.text_1944a67ece", value1=report.total_object_count),
         "",
-        "对象类型统计：",
+        tr("report.unity_asset_report_to_text.text_46d4bfdd39"),
     ])
     lines.extend(_format_type_counts(report.type_counts))
     lines.append("")
     if report.bundles:
-        lines.append("资源包明细：")
+        lines.append(tr("report.unity_asset_report_to_text.text_ee2aeb2939"))
         for bundle in report.bundles[:30]:
-            size = f"{bundle.size / 1024 / 1024:.2f} MB" if bundle.size else "未知大小"
-            state = "跳过" if bundle.skipped else "已分析"
+            size = f"{bundle.size / 1024 / 1024:.2f} MB" if bundle.size else tr("report.unity_asset_report_to_text.text_23165c3fc3")
+            state = tr("report.unity_asset_report_to_text.text_31a98593f1") if bundle.skipped else tr("report.unity_asset_report_to_text.text_38d69c8d20")
             reason = f" | {bundle.skip_reason}" if bundle.skip_reason else ""
             lines.append(f"- {bundle.path} | {size} | {state} | objects={bundle.object_count}{reason}")
             if bundle.type_counts and not bundle.skipped:
                 top_types = ", ".join(f"{k}:{v}" for k, v in sorted(bundle.type_counts.items(), key=lambda item: (-item[1], item[0]))[:8])
-                lines.append(f"  类型：{top_types}")
+                lines.append(tr("report.unity_asset_report_to_text.text_36bf8addcf", value1=top_types))
             if bundle.objects and not bundle.skipped:
                 for obj_line in _format_objects(bundle.objects, limit=20):
                     lines.append("  " + obj_line)
             if bundle.warnings:
                 for warning in bundle.warnings:
-                    lines.append(f"  提示：{warning}")
+                    lines.append(tr("report.batch_report_to_text.text_c941eaf80d", value1=warning))
             lines.append("")
         if len(report.bundles) > 30:
-            lines.append(f"... 还有 {len(report.bundles) - 30} 个资源包未显示")
+            lines.append(tr("report.unity_asset_report_to_text.text_6fb60da31d", value1=len(report.bundles) - 30))
             lines.append("")
     if report.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         for item in report.warnings:
             lines.append(f"- {item}")
     return "\n".join(lines)

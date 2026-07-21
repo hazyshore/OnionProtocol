@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from concurrent.futures import (
@@ -103,6 +105,7 @@ from ui.mod_repository.dependency_table import (
     _mod_check_queue_card_type_label,
     _mod_usage_rows_for_current_scope,
     _target_folder_for_mod_requirement,
+    normalize_local_status,
     refresh_mod_usage_table,
 )
 
@@ -226,9 +229,9 @@ def _mod_check_queue_card_metadata(
 ) -> tuple[bool, str, dict[str, str]]:
     p = Path(str(path or ""))
     if not p.is_file():
-        return False, "文件不存在", {}
+        return False, tr("modrepo.mod_check_queue_card_metadata.text_ffcf0a1eb0"), {}
     if p.suffix.lower() != ".png":
-        return False, "只支持 PNG 卡片", {}
+        return False, tr("modrepo.mod_check_queue_card_metadata.text_e26c75134e"), {}
     try:
         info = detect_card(
             p,
@@ -237,12 +240,12 @@ def _mod_check_queue_card_metadata(
             extract_dependencies=False,
         )
     except Exception as exc:
-        return False, f"卡片识别失败：{exc}", {}
+        return False, tr("modrepo.mod_check_queue_card_metadata.text_405db6c869", value1=exc), {}
     if not bool(getattr(info, "is_card", False)):
-        return False, "不是 KK/KKS 卡片", {}
+        return False, tr("modrepo.mod_check_queue_card_metadata.text_a08d9ba056"), {}
     card_type = str(getattr(info, "card_type", "") or "").strip().lower()
     if card_type not in _MOD_CHECK_QUEUE_ALLOWED_CARD_TYPES:
-        return False, "不是角色卡、服装卡或场景卡", {}
+        return False, tr("modrepo.mod_check_queue_card_metadata.text_cd75350175"), {}
     return (
         True,
         "",
@@ -261,13 +264,13 @@ def _mod_check_queue_card_is_valid(path: str | Path) -> tuple[bool, str]:
 def add_cards_to_mod_check_queue(
     self,
     paths,
-    source_label: str = "外部",
+    source_label: str = tr("modrepo.add_cards_to_mod_check_queue.text_2ffba3c5d3"),
     card_metadata: dict[str, dict[str, object]] | None = None,
     trusted_existing: bool = False,
 ) -> tuple[list[str], list[str]]:
     queue = getattr(self, "koi_zipmod_mod_check_queue", None)
     if queue is None:
-        return [], ["卡片依赖检查队列尚未初始化"]
+        return [], [tr("modrepo.add_cards_to_mod_check_queue.text_369dc05e12")]
 
     accepted: list[str] = []
     rejected: list[str] = []
@@ -294,10 +297,10 @@ def add_cards_to_mod_check_queue(
             )
         if bool(trusted_existing):
             if Path(path).suffix.lower() != ".png":
-                rejected.append(f"{Path(path).name}: 只支持 PNG 卡片")
+                rejected.append(tr("modrepo.add_cards_to_mod_check_queue.text_e4bea8a39e", value1=Path(path).name))
                 continue
             if not _mod_check_queue_metadata_is_allowed(metadata):
-                rejected.append(f"{Path(path).name}: 不是角色卡、服装卡或场景卡")
+                rejected.append(tr("modrepo.add_cards_to_mod_check_queue.text_7daac2c302", value1=Path(path).name))
                 continue
         else:
             ok, reason, detected_metadata = _mod_check_queue_card_metadata(path)
@@ -326,20 +329,20 @@ def add_cards_to_mod_check_queue(
     update_mod_check_queue_status(self)
 
     if accepted or rejected:
-        lines = [f"来自{source_label}的卡片已发送到卡片依赖检查队列："]
+        lines = [tr("modrepo.add_cards_to_mod_check_queue.text_2d1948dbf0", value1=source_label)]
         lines.append(
-            f"新增：{len(added)} 张 | 已在队列：{len(already)} 张 | 未加入：{len(rejected)} 项"
+            tr("modrepo.add_cards_to_mod_check_queue.text_fd3904a750", value1=len(added), value2=len(already), value3=len(rejected))
         )
         if added:
-            lines.extend(["", "新增卡片："])
+            lines.extend(["", tr("modrepo.add_cards_to_mod_check_queue.text_c30023821b")])
             lines.extend(f"- {Path(path).name}" for path in added[:40])
         if already:
-            lines.extend(["", "已在队列："])
+            lines.extend(["", tr("modrepo.add_cards_to_mod_check_queue.text_45adaed3f0")])
             lines.extend(f"- {Path(path).name}" for path in already[:20])
         if rejected:
-            lines.extend(["", "未加入："])
+            lines.extend(["", tr("modrepo.add_cards_to_mod_check_queue.text_4810ac38ad")])
             lines.extend(f"- {item}" for item in rejected[:20])
-        _log_zipmod_report(self, lines, "[卡片依赖检查队列]")
+        _log_zipmod_report(self, lines, tr("modrepo.clear_mod_check_queue.text_c08849697d"))
     return accepted, rejected
 
 
@@ -347,7 +350,7 @@ def update_mod_check_queue_status(self) -> None:
     paths = mod_check_queue_paths(self)
     label = getattr(self, "koi_zipmod_mod_check_queue_status", None)
     if label is not None:
-        label.setText(f"队列：{len(paths)} 张卡片")
+        label.setText(tr("modrepo.update_mod_check_queue_status.text_4d0a974abd", value1=len(paths)))
         _fit_zipmod_badge_label(label)
     busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
     has_items = bool(paths)
@@ -363,11 +366,11 @@ def update_mod_check_queue_status(self) -> None:
         check_enabled = (not busy) and has_items and has_global_index
         check_button.setEnabled(check_enabled)
         if busy:
-            check_button.setToolTip("当前 Mod 仓库任务执行中")
+            check_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_bf15dd3066"))
         elif not has_items:
-            check_button.setToolTip("请先把卡片加入队列")
+            check_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_966bb368e9"))
         elif not has_global_index:
-            check_button.setToolTip("请先建立全局索引")
+            check_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_fdfd226d24"))
         else:
             check_button.setToolTip("")
 
@@ -376,11 +379,11 @@ def update_mod_check_queue_status(self) -> None:
         copy_enabled = (not busy) and has_items and has_current_reports
         copy_button.setEnabled(copy_enabled)
         if busy:
-            copy_button.setToolTip("当前 Mod 仓库任务执行中")
+            copy_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_bf15dd3066"))
         elif not has_items:
-            copy_button.setToolTip("请先把卡片加入队列")
+            copy_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_966bb368e9"))
         elif not has_current_reports:
-            copy_button.setToolTip("请先检查当前队列")
+            copy_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_c5b1ff6fcf"))
         else:
             copy_button.setToolTip("")
 
@@ -395,13 +398,13 @@ def update_mod_check_queue_status(self) -> None:
         roots = _configured_character_card_roots(self, game)
         button.setEnabled((not busy) and bool(roots))
         if busy:
-            button.setToolTip("当前 Mod 仓库任务执行中")
+            button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_bf15dd3066"))
         elif roots:
             button.setToolTip(
-                f"加入已配置的 {game.upper()} 女性/男性角色卡目录中的 PNG。"
+                tr("modrepo.update_mod_check_queue_status.text_187a96fa55", value1=game.upper())
             )
         else:
-            button.setToolTip(f"请先到软件设置里配置 {game.upper()} 游戏根目录。")
+            button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_e235161dad", value1=game.upper()))
 
     export_missing_button = getattr(self, "koi_zipmod_export_missing_list_button", None)
     if export_missing_button is not None:
@@ -409,24 +412,24 @@ def update_mod_check_queue_status(self) -> None:
             (not busy) and has_items and has_current_reports
         )
         if busy:
-            export_missing_button.setToolTip("当前 Mod 仓库任务执行中")
+            export_missing_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_bf15dd3066"))
         elif not has_items:
-            export_missing_button.setToolTip("请先把卡片加入队列")
+            export_missing_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_966bb368e9"))
         elif not has_current_reports:
-            export_missing_button.setToolTip("请先检查当前队列")
+            export_missing_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_c5b1ff6fcf"))
         else:
-            export_missing_button.setToolTip("导出当前队列检查后仍未找到的 GUID 清单。")
+            export_missing_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_2b885bdcc0"))
 
     import_missing_button = getattr(self, "koi_zipmod_import_missing_list_button", None)
     if import_missing_button is not None:
         import_missing_button.setEnabled((not busy) and has_global_index)
         if busy:
-            import_missing_button.setToolTip("当前 Mod 仓库任务执行中")
+            import_missing_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_bf15dd3066"))
         elif not has_global_index:
-            import_missing_button.setToolTip("请先建立全局索引")
+            import_missing_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_fdfd226d24"))
         else:
             import_missing_button.setToolTip(
-                "先导入缺失清单，再从当前电脑的全局索引导出可提供 Mod。"
+                tr("modrepo.update_mod_check_queue_status.text_1ea9e1ed48")
             )
 
 
@@ -441,7 +444,7 @@ def clear_mod_check_queue(self) -> None:
     self.koi_zipmod_mod_usage_rows = []
     refresh_mod_usage_table(self)
     update_mod_check_queue_status(self)
-    _log_zipmod_report(self, "卡片依赖检查队列已清空。", "[卡片依赖检查队列]")
+    _log_zipmod_report(self, tr("modrepo.clear_mod_check_queue.text_e9f5e7d644"), tr("modrepo.clear_mod_check_queue.text_c08849697d"))
 
 
 def _queue_card_game(self, path: str | Path) -> str:
@@ -472,15 +475,15 @@ def _preferred_mod_target_game(self) -> str:
 def check_mod_check_queue(self) -> None:
     paths = mod_check_queue_paths(self)
     if not paths:
-        QMessageBox.information(self, "提示", "请先把卡片加入卡片依赖检查队列。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.check_mod_check_queue.text_5a80e0f57f"))
         return
     if not _global_zipmod_index_available(self):
         update_mod_check_queue_status(self)
-        QMessageBox.information(self, "提示", "请先建立全局索引，再检查 Mod 队列。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.check_mod_check_queue.text_aae47e9be4"))
         return
     if _zipmod_repository_busy(self):
         QMessageBox.information(
-            self, "提示", "当前 Mod 仓库还有任务正在执行，请稍后再检查队列。"
+            self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.check_mod_check_queue.text_bd6f3a2416")
         )
         return
 
@@ -515,8 +518,8 @@ def check_mod_check_queue(self) -> None:
             }
         )
 
-    progress = QProgressDialog("准备检查 Mod 缺失...", "取消", 0, len(jobs), self)
-    progress.setWindowTitle("卡片依赖检查队列")
+    progress = QProgressDialog(tr("modrepo.check_mod_check_queue.text_52e841b538"), tr("modrepo.check_mod_check_queue.text_4d0b4688c7"), 0, len(jobs), self)
+    progress.setWindowTitle(tr("modrepo.workbench.queue"))
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
@@ -542,7 +545,7 @@ def check_mod_check_queue(self) -> None:
     self.koi_zipmod_mod_check_worker = worker
     self.koi_zipmod_mod_check_bridge = bridge
     self.koi_zipmod_mod_check_progress = progress
-    _set_zipmod_repository_busy(self, True, "正在检查 Mod 队列，请稍候...")
+    _set_zipmod_repository_busy(self, True, tr("modrepo.check_mod_check_queue.text_f621c33564"))
     QTimer.singleShot(50, thread.start)
 
 
@@ -565,18 +568,18 @@ def _apply_mod_check_queue_result(self, payload) -> None:
     total_missing = int(data.get("total_missing") or 0)
     total_available = int(data.get("total_available") or 0)
     total_not_found = int(data.get("total_not_found") or 0)
-    lines = list(data.get("lines") or ["卡片依赖检查队列报告", ""])
+    lines = list(data.get("lines") or [tr("modrepo.run.text_0a538338fc"), ""])
     self.koi_zipmod_mod_check_reports = reports
     summary = [
-        f"已检查 {processed} / {total} 张卡片。"
+        tr("modrepo.apply_mod_check_queue_result.text_02a55d0c8b", value1=processed, value2=total)
         if not cancelled
-        else f"已取消，已检查 {processed} / {total} 张卡片。",
-        f"所需 {total_required}，缺失 {total_missing}，仓库可补 {total_available}，未确认/未找到 {total_not_found}。",
+        else tr("modrepo.apply_mod_check_queue_result.text_0842b5c97d", value1=processed, value2=total),
+        tr("modrepo.apply_mod_check_queue_result.text_58484933fe", value1=total_required, value2=total_missing, value3=total_available, value4=total_not_found),
     ]
     if errors:
-        summary.append(f"失败 {len(errors)} 项：")
+        summary.append(tr("modrepo.apply_mod_check_queue_result.text_432e1a9cc9", value1=len(errors)))
         summary.extend(f"- {line}" for line in errors[:12])
-    _log_zipmod_report(self, [*summary, "", *lines], "[卡片依赖检查队列]")
+    _log_zipmod_report(self, [*summary, "", *lines], tr("modrepo.clear_mod_check_queue.text_c08849697d"))
     paths = mod_check_queue_paths(self)
     self.koi_zipmod_mod_usage_rows = _build_mod_usage_rows_from_reports(
         self, paths, reports
@@ -588,7 +591,7 @@ def _apply_mod_check_queue_result(self, payload) -> None:
         for text in list(data.get("report_logs") or []):
             logger(str(text))
     QMessageBox.information(
-        self, "完成" if not cancelled else "已取消", "\n".join(summary[:4])
+        self, tr("modrepo.copy_available_mods_from_mod_check_queue.text_33246f6a5e") if not cancelled else tr("modrepo.apply_mod_check_queue_result.text_a5ffdc95ee"), "\n".join(summary[:4])
     )
     update_mod_check_queue_status(self)
 
@@ -719,11 +722,11 @@ def _format_copy_available_groups(
     values = list(groups.values())
     for group in values[:limit]:
         lines.append(
-            f"- {group['label']}: {len(group['sources'])} 个 -> {group['target']}"
+            tr("modrepo.format_copy_available_groups.text_d05ccabe7a", value1=group['label'], value2=len(group['sources']), value3=group['target'])
         )
     remaining = len(values) - limit
     if remaining > 0:
-        lines.append(f"- 其余 {remaining} 个作者目录已省略")
+        lines.append(tr("modrepo.format_copy_available_groups.text_f3703f6a53", value1=remaining))
     return lines
 
 
@@ -731,22 +734,22 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
     paths = mod_check_queue_paths(self)
     reports = getattr(self, "koi_zipmod_mod_check_reports", {}) or {}
     if not paths:
-        QMessageBox.information(self, "提示", "请先把卡片加入卡片依赖检查队列。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.check_mod_check_queue.text_5a80e0f57f"))
         return
     if not reports:
-        QMessageBox.information(self, "提示", "请先执行“检查队列”，再复制可补 Mod。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.copy_available_mods_from_mod_check_queue.text_1e96bf6e0e"))
         return
     current_keys = {_path_match_key(path) for path in paths}
     if not current_keys or not all(key in reports for key in current_keys):
         update_mod_check_queue_status(self)
-        QMessageBox.information(self, "提示", "请先检查当前队列，再复制可补 Mod。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.copy_available_mods_from_mod_check_queue.text_156595492b"))
         return
 
     scoped_rows, has_selection = _mod_usage_rows_for_current_scope(self)
     selected_copy_items_by_card: dict[str, set[tuple[str, str, str]]] = {}
     if has_selection:
         for row in scoped_rows:
-            if row.get("local_status") not in COPYABLE_LOCAL_STATUSES:
+            if normalize_local_status(row.get("local_status")) not in COPYABLE_LOCAL_STATUSES:
                 continue
             card_key = _path_match_key(row.get("card_path", ""))
             guid = str(row.get("guid", "") or "").strip().lower()
@@ -765,7 +768,7 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
                 )
         if not selected_copy_items_by_card:
             QMessageBox.information(
-                self, "提示", "选中行里没有可复制的部件/Shader Mod。"
+                self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.copy_available_mods_from_mod_check_queue.text_5d57d1387b")
             )
             return
 
@@ -784,7 +787,7 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
             report, allowed_items
         )
         if not available_sources:
-            skipped.append(f"{Path(path).name}: 没有可补 Mod")
+            skipped.append(tr("modrepo.copy_available_mods_from_mod_check_queue.text_b80890918f", value1=Path(path).name))
             continue
         game = (
             str(getattr(report, "game", "") or _queue_card_game(self, path))
@@ -794,10 +797,10 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
         mods, _repo = _paths_for_game(self, game)
         if not mods:
             missing_mods_games.add(
-                game.upper() if game in {"kk", "kks"} else (game or "未知游戏")
+                game.upper() if game in {"kk", "kks"} else (game or tr("modrepo.copy_available_mods_from_mod_check_queue.text_7e390df7b7"))
             )
             skipped.append(
-                f"{Path(path).name}: 未设置 {game.upper() if game else '对应游戏'} Mods 路径"
+                tr("modrepo.copy_available_mods_from_mod_check_queue.text_f47347ebaf", value1=Path(path).name, value2=game.upper() if game else tr("modrepo.copy_available_mods_from_mod_check_queue.text_c8093ed64a"))
             )
             continue
         for src, author, target_folder in available_sources:
@@ -816,22 +819,22 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
 
     if not groups:
         message = (
-            "选中行里没有可复制的部件/Shader Mod。"
+            tr("modrepo.copy_available_mods_from_mod_check_queue.text_5d57d1387b")
             if has_selection
-            else "队列里没有可复制的部件/Shader Mod。"
+            else tr("modrepo.copy_available_mods_from_mod_check_queue.text_6d37191c3b")
         )
         if missing_mods_games:
             message = (
-                "游戏 Mods 路径未配置，无法复制可补 Mod。\n\n请先到设置里配置：\n"
+                tr("modrepo.copy_available_mods_from_mod_check_queue.text_e651a6d0be")
                 + "\n".join(f"- {name} Mods" for name in sorted(missing_mods_games))
             )
         if skipped:
             message += "\n\n" + "\n".join(skipped[:12])
-        QMessageBox.information(self, "提示", message)
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), message)
         return
 
-    scope_text = "选中行" if has_selection else "队列卡片"
-    lines = [f"将复制{scope_text}的可补部件/Shader Mod：", ""]
+    scope_text = tr("modrepo.copy_available_mods_from_mod_check_queue.text_0a6f93e18b") if has_selection else tr("modrepo.copy_available_mods_from_mod_check_queue.text_e75c5d6b25")
+    lines = [tr("modrepo.copy_available_mods_from_mod_check_queue.text_55a4c6b759", value1=scope_text), ""]
     total_sources = 0
     for group in groups.values():
         total_sources += len(group["sources"])
@@ -840,32 +843,32 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
         lines.extend(
             [
                 "",
-                "未复制：",
-                *[f"- 未设置 {name} Mods 路径" for name in sorted(missing_mods_games)],
+                tr("modrepo.copy_available_mods_from_mod_check_queue.text_261621fe63"),
+                *[tr("modrepo.copy_available_mods_from_mod_check_queue.text_a0dec1bf86", value1=name) for name in sorted(missing_mods_games)],
             ]
         )
     if skipped:
         lines.extend(
             [
                 "",
-                f"无可补 / 跳过：{len(skipped)} 项",
+                tr("modrepo.copy_available_mods_from_mod_check_queue.text_3834f714ed", value1=len(skipped)),
                 *[f"- {line}" for line in skipped[:8]],
             ]
         )
     lines.extend(
         [
             "",
-            f"待复制 Mod：{total_sources} 个",
-            f"目标规则：角色/服装与场景内嵌角色 -> Mods/{AUTHOR_ORGANIZE_FOLDER}/作者名；场景本体 -> Mods/{SCENE_AUTHOR_ORGANIZE_FOLDER}/作者名",
-            "同名文件已存在时会跳过，不覆盖。",
+            tr("modrepo.copy_available_mods_from_mod_check_queue.text_81ee4e1894", value1=total_sources),
+            tr("modrepo.copy_available_mods_from_mod_check_queue.text_d445a65e15", value1=AUTHOR_ORGANIZE_FOLDER, value2=SCENE_AUTHOR_ORGANIZE_FOLDER),
+            tr("modrepo.copy_available_mods_from_mod_check_queue.text_a31e3f2935"),
             "",
-            "是否继续？",
+            tr("modrepo.copy_available_mods_from_mod_check_queue.text_9bc048ac21"),
         ]
     )
     if (
         QMessageBox.question(
             self,
-            "确认复制可补 Mod",
+            tr("modrepo.copy_available_mods_from_mod_check_queue.text_3c897659a0"),
             "\n".join(lines),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -877,7 +880,7 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
     copied = 0
     skipped_existing = 0
     errors: list[str] = []
-    result_lines = ["复制可补 Mod 完成", ""]
+    result_lines = [tr("modrepo.copy_available_mods_from_mod_check_queue.text_23a28ad0bd"), ""]
     for group in groups.values():
         group_copied, group_skipped, group_errors = _copy_files_skip_existing(
             group["sources"], group["target"]
@@ -886,25 +889,25 @@ def copy_available_mods_from_mod_check_queue(self) -> None:
         skipped_existing += len(group_skipped)
         errors.extend(group_errors)
         result_lines.append(
-            f"- {group['label']}: 复制 {group_copied}，同名跳过 {len(group_skipped)} -> {group['target']}"
+            tr("modrepo.copy_available_mods_from_mod_check_queue.text_de15ebb468", value1=group['label'], value2=group_copied, value3=len(group_skipped), value4=group['target'])
         )
     if missing_mods_games:
         result_lines.extend(
             [
                 "",
-                "未复制：",
-                *[f"- 未设置 {name} Mods 路径" for name in sorted(missing_mods_games)],
+                tr("modrepo.copy_available_mods_from_mod_check_queue.text_261621fe63"),
+                *[tr("modrepo.copy_available_mods_from_mod_check_queue.text_a0dec1bf86", value1=name) for name in sorted(missing_mods_games)],
             ]
         )
     if skipped:
         result_lines.extend(
-            ["", "无可补 / 跳过：", *[f"- {line}" for line in skipped[:12]]]
+            ["", tr("modrepo.copy_available_mods_from_mod_check_queue.text_547495980e"), *[f"- {line}" for line in skipped[:12]]]
         )
     if errors:
-        result_lines.extend(["", "异常：", *[f"- {line}" for line in errors[:12]]])
+        result_lines.extend(["", tr("modrepo.copy_available_mods_from_mod_check_queue.text_60c44c4287"), *[f"- {line}" for line in errors[:12]]])
     _log_zipmod_report(self, result_lines)
     QMessageBox.information(
-        self, "完成", f"已复制 {copied} 个 Mod，同名跳过 {skipped_existing} 个。"
+        self, tr("modrepo.copy_available_mods_from_mod_check_queue.text_33246f6a5e"), tr("modrepo.copy_available_mods_from_mod_check_queue.text_ec0c3b98bc", value1=copied, value2=skipped_existing)
     )
 
 
@@ -955,30 +958,30 @@ def add_game_character_cards_to_mod_check_queue(self, game: str) -> None:
     if game_key not in {"kk", "kks"}:
         game_key = "kk"
     if _zipmod_repository_busy(self):
-        QMessageBox.information(self, "提示", "Mod 仓库正在执行其他操作，请等待完成。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.add_game_character_cards_to_mod_check_queue.text_36f372546a"))
         return
 
     roots = _configured_character_card_roots(self, game_key)
     if not roots:
         QMessageBox.information(
             self,
-            "提示",
-            f"未找到已配置的 {game_key.upper()} 角色卡目录，请先到软件设置里配置游戏根目录。",
+            tr("modrepo.check_mod_check_queue.text_ab3656a956"),
+            tr("modrepo.add_game_character_cards_to_mod_check_queue.text_9ef706a5fb", value1=game_key.upper()),
         )
         return
 
     paths = _character_png_paths_from_roots(roots)
     if not paths:
         QMessageBox.information(
-            self, "提示", f"已配置的 {game_key.upper()} 角色卡目录中没有 PNG 卡片。"
+            self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.add_game_character_cards_to_mod_check_queue.text_b0c1a2b006", value1=game_key.upper())
         )
         return
     if len(paths) >= 500:
         if (
             QMessageBox.question(
                 self,
-                "确认加入角色卡",
-                f"将把 {len(paths)} 张 {game_key.upper()} 角色卡加入检查队列。\n\n是否继续？",
+                tr("modrepo.add_game_character_cards_to_mod_check_queue.text_cd2bfb66b7"),
+                tr("modrepo.add_game_character_cards_to_mod_check_queue.text_f84474f1b3", value1=len(paths), value2=game_key.upper()),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -990,7 +993,7 @@ def add_game_character_cards_to_mod_check_queue(self, game: str) -> None:
     accepted, rejected = add_cards_to_mod_check_queue(
         self,
         paths,
-        source_label=f"{game_key.upper()} 角色卡目录",
+        source_label=tr("modrepo.add_game_character_cards_to_mod_check_queue.text_2a8290ee07", value1=game_key.upper()),
         card_metadata=metadata,
     )
     set_workbench_face = getattr(self, "koi_zipmod_set_workbench_face", None)
@@ -999,8 +1002,8 @@ def add_game_character_cards_to_mod_check_queue(self, game: str) -> None:
     update_mod_check_queue_status(self)
     QMessageBox.information(
         self,
-        "已加入队列",
-        f"已处理 {len(paths)} 张角色卡。\n加入/已存在：{len(accepted)} 张\n未加入：{len(rejected)} 项",
+        tr("modrepo.add_game_character_cards_to_mod_check_queue.text_e66e348ccc"),
+        tr("modrepo.add_game_character_cards_to_mod_check_queue.text_fe9e0fa90d", value1=len(paths), value2=len(accepted), value3=len(rejected)),
     )
 
 
@@ -1177,7 +1180,7 @@ class _ZipmodModCheckQueueWorker(QObject):
             repo_sources = [
                 {
                     "source_key": "mod_repository",
-                    "source_label": "Mod 仓库",
+                    "source_label": tr("modrepo.parsed_card_job.text_2be34e432b"),
                     "root": repo,
                     "game": "repository",
                 }
@@ -1288,10 +1291,10 @@ class _ZipmodModCheckQueueWorker(QObject):
             scan = ZipmodScanResult(root=raw)
             if path.is_dir() and source_key:
                 scan.warnings.append(
-                    "未找到匹配的全局 Zipmod 索引，已跳过实时目录扫描。请重新建立全局索引。"
+                    tr("modrepo.scan_for_guids.text_920c31844c")
                 )
             elif not path.is_dir():
-                scan.warnings.append(f"目录不存在或不可访问，已跳过：{raw}")
+                scan.warnings.append(tr("modrepo.scan_for_guids.text_4978f14189", value1=raw))
         setattr(scan, "_partial_guid_scan", True)
         cache[cache_key] = scan
         return scan
@@ -1318,10 +1321,10 @@ class _ZipmodModCheckQueueWorker(QObject):
             scan = ZipmodScanResult(root=raw)
             if path.is_dir() and source_key:
                 scan.warnings.append(
-                    "未找到匹配的全局 Zipmod 索引，Shader 检查已跳过实时目录扫描。请重新建立全局索引。"
+                    tr("modrepo.scan_full_source.text_f7a84d5ae4")
                 )
             elif not path.is_dir():
-                scan.warnings.append(f"目录不存在或不可访问，已跳过：{raw}")
+                scan.warnings.append(tr("modrepo.scan_for_guids.text_4978f14189", value1=raw))
         setattr(scan, "_partial_guid_scan", False)
         cache[cache_key] = scan
         return scan
@@ -1392,8 +1395,10 @@ class _ZipmodModCheckQueueWorker(QObject):
             repo_shader = shader_resolver.resolve(
                 repo_scan, shader_req, source="repository", confirmed_status="available"
             )
-            if repo_shader.status == "not_found" and "重建全局索引" in str(
-                getattr(game_shader, "diagnostic", "") or ""
+            if (
+                repo_shader.status == "not_found"
+                and str(getattr(game_shader, "diagnostic_code", "") or "")
+                == "index_metadata_missing"
             ):
                 shader_resolutions[shader_key] = game_shader
             else:
@@ -1401,31 +1406,30 @@ class _ZipmodModCheckQueueWorker(QObject):
         warnings: list[str] = []
         if plugin_records:
             warnings.append(
-                f"检测到 PluginListTool/BepInEx 插件记录 {len(plugin_records)} 项，已从 zipmod 缺失统计中排除。"
+                tr("modrepo.build_report.text_58947a37f8", value1=len(plugin_records))
             )
         if not required:
             if plugin_records:
                 warnings.append(
-                    "未检测到可用于 zipmod 检查的 UAR/ModID 依赖，本次只发现插件列表记录。"
+                    tr("modrepo.build_report.text_92f59dc327")
                 )
             else:
-                warnings.append("未提取到 Mod GUID。")
+                warnings.append(tr("modrepo.build_report.text_71c6f9d466"))
         if not str(mods or "").strip():
-            warnings.append("未设置游戏 Mods 目录，无法判断该游戏已安装 Mod。")
+            warnings.append(tr("modrepo.build_report.text_4f8e4d1b39"))
         if not str(repo or "").strip():
-            warnings.append("未设置 Mod 仓库目录，只能判断游戏 Mods 是否已安装。")
+            warnings.append(tr("modrepo.build_report.text_1e2033d529"))
         for item in getattr(game_scan, "warnings", []) or []:
-            warnings.append(f"游戏 Mods：{item}")
+            warnings.append(tr("modrepo.build_report.text_cc91c48e01", value1=item))
         if repo_scan:
             for item in getattr(repo_scan, "warnings", []) or []:
-                warnings.append(f"Mod 仓库：{item}")
+                warnings.append(tr("modrepo.build_report.text_e4b5ffb6e5", value1=item))
         if shader_requirements:
             missing_shader_count = sum(
                 1 for item in shader_resolutions.values() if item.status == "not_found"
             )
             warnings.append(
-                f"检测到 MaterialEditor Shader 记录 {len(shader_requirements)} 项，缺失 {missing_shader_count} 项；"
-                "shader 依赖本轮只扫描提示，不参与自动复制。"
+                tr("modrepo.build_report.text_35b88a079b", value1=len(shader_requirements), value2=missing_shader_count)
             )
         return DependencyCheckResult(
             card_path=str(path),
@@ -1459,7 +1463,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         report_logs: list[str] = []
         errors: list[str] = []
         total_required = total_missing = total_available = total_not_found = 0
-        lines = ["卡片依赖检查队列报告", ""]
+        lines = [tr("modrepo.run.text_0a538338fc"), ""]
         processed = 0
         parse_seconds = 0.0
         index_seconds = 0.0
@@ -1534,33 +1538,25 @@ class _ZipmodModCheckQueueWorker(QObject):
                     )
                 )
             )
-            parse_execution_mode = "进程" if use_process_parser else "线程"
+            parse_execution_mode = tr("modrepo.run.text_4eb4768d27") if use_process_parser else tr("modrepo.run.text_ab8112670f")
 
             def format_memory(value: int) -> str:
                 if int(value or 0) <= 0:
-                    return "未知"
+                    return tr("modrepo.format_memory.text_d9c32a4c3d")
                 return f"{int(value) / (1024**3):.1f} GiB"
 
             regular_limit_text = ""
             if regular_limit is not None:
-                reason = "、".join(regular_limit.reasons) or "未触发限流"
+                reason = "、".join(regular_limit.reasons) or tr("modrepo.run.text_b72b374bf3")
                 regular_limit_text = (
-                    f"普通卡并发请求 {regular_limit.requested} / "
-                    f"批量进程实际 {regular_limit.actual}；"
-                    f"逻辑 CPU {regular_limit.cpu_limit}，"
-                    f"普通卡批次 {regular_limit.batch_count}；{reason}"
+                    tr("modrepo.run.text_8a2d1b502e", value1=regular_limit.requested, value2=regular_limit.actual, value3=regular_limit.cpu_limit, value4=regular_limit.batch_count, value5=reason)
                 )
 
             scene_limit_text = ""
             if scene_limit is not None:
-                reason = "、".join(scene_limit.reasons) or "未触发限流"
+                reason = "、".join(scene_limit.reasons) or tr("modrepo.run.text_b72b374bf3")
                 scene_limit_text = (
-                    f"场景进程请求 {scene_limit.requested} / 实际 {scene_limit.actual}；"
-                    f"总内存 {format_memory(scene_limit.memory_info.total_bytes)}，"
-                    f"可用 {format_memory(scene_limit.memory_info.available_bytes)}；"
-                    f"最大场景附加数据 {scene_limit.largest_scene_extra_bytes / (1024**2):.1f} MiB，"
-                    f"单进程估算 {scene_limit.estimated_per_worker_bytes / (1024**2):.1f} MiB；"
-                    f"{reason}"
+                    tr("modrepo.run.text_c5f3e3cce0", value1=scene_limit.requested, value2=scene_limit.actual, value3=format_memory(scene_limit.memory_info.total_bytes), value4=format_memory(scene_limit.memory_info.available_bytes), value5=scene_limit.largest_scene_extra_bytes / 1024 ** 2, value6=scene_limit.estimated_per_worker_bytes / 1024 ** 2, value7=reason)
                 )
 
             def emit_progress(
@@ -1589,27 +1585,27 @@ class _ZipmodModCheckQueueWorker(QObject):
 
             if total > 0:
                 if use_process_parser:
-                    parse_label = "正在进程解析卡片依赖"
+                    parse_label = tr("modrepo.run.text_457b741178")
                     worker_parts = []
                     if regular_workers:
-                        worker_parts.append(f"普通卡 {regular_workers}")
+                        worker_parts.append(tr("modrepo.run.text_6c08d881c6", value1=regular_workers))
                     if scene_workers:
-                        worker_parts.append(f"场景卡 {scene_workers}")
-                    parse_worker_text = "进程：" + " / ".join(worker_parts)
+                        worker_parts.append(tr("modrepo.run.text_053e4f226b", value1=scene_workers))
+                    parse_worker_text = tr("modrepo.run.text_5b1789db61") + " / ".join(worker_parts)
                 else:
                     parse_label = (
-                        "正在并行解析卡片依赖"
+                        tr("modrepo.run.text_26532c8d03")
                         if max(regular_thread_workers, min(scene_workers, 4)) > 1
-                        else "正在解析卡片依赖"
+                        else tr("modrepo.run.text_7e5419117c")
                     )
                     worker_parts = []
                     if regular_thread_workers:
-                        worker_parts.append(f"普通卡 {regular_thread_workers}")
+                        worker_parts.append(tr("modrepo.run.text_6c08d881c6", value1=regular_thread_workers))
                     if scene_workers:
                         worker_parts.append(
-                            f"场景卡 {min(scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX)}"
+                            tr("modrepo.run.text_053e4f226b", value1=min(scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX))
                         )
-                    parse_worker_text = "线程：" + " / ".join(worker_parts)
+                    parse_worker_text = tr("modrepo.run.text_d59c80d4a8") + " / ".join(worker_parts)
                 emit_progress(
                     0,
                     total,
@@ -1734,7 +1730,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                                     emit_progress(
                                         completed_parses,
                                         total,
-                                        f"正在进程解析卡片依赖：{completed_parses}/{total}\n{Path(path).name}",
+                                        tr("modrepo.run.text_9d619bc45e", value1=completed_parses, value2=total, value3=Path(path).name),
                                         "parse",
                                         force=completed_parses >= total,
                                     )
@@ -1744,19 +1740,18 @@ class _ZipmodModCheckQueueWorker(QObject):
                                     submit_next_scene()
                                 time.sleep(0.001)
                 except Exception as exc:
-                    errors.append(f"进程解析不可用，已回退到后台线程解析：{exc}")
+                    errors.append(tr("modrepo.run.text_03290f4965", value1=exc))
                     parsed_by_index.clear()
                     parse_seconds = 0.0
                     use_process_parser = False
-                    parse_execution_mode = "线程回退"
+                    parse_execution_mode = tr("modrepo.run.text_5c10d3edcc")
                     scene_thread_workers = min(
                         scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX
                     )
                     emit_progress(
                         0,
                         total,
-                        "进程解析不可用，正在回退后台线程\n"
-                        f"线程：普通卡 {regular_thread_workers} / 场景卡 {scene_thread_workers}",
+                        tr("modrepo.run.text_8e91719623", value1=regular_thread_workers, value2=scene_thread_workers),
                         "parse",
                         force=True,
                     )
@@ -1816,7 +1811,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                                 emit_progress(
                                     completed_parses,
                                     total,
-                                    f"解析失败：{completed_parses}/{total}\n{Path(path).name}",
+                                    tr("modrepo.run.text_e044aede61", value1=completed_parses, value2=total, value3=Path(path).name),
                                     "parse",
                                     force=True,
                                 )
@@ -1828,7 +1823,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                             emit_progress(
                                 completed_parses,
                                 total,
-                                f"正在并行解析卡片依赖：{completed_parses}/{total}\n{Path(path).name}",
+                                tr("modrepo.run.text_24a25b793d", value1=completed_parses, value2=total, value3=Path(path).name),
                                 "parse",
                                 force=completed_parses >= total,
                             )
@@ -1856,7 +1851,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     repo_sources = [
                         {
                             "source_key": "mod_repository",
-                            "source_label": "Mod 仓库",
+                            "source_label": tr("modrepo.parsed_card_job.text_2be34e432b"),
                             "root": repo,
                         }
                     ]
@@ -1890,7 +1885,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     )
                     full_scan = (source_key, root) in source_needs_full
                     action = (
-                        "正在查询完整索引缓存" if full_scan else "正在按需查询索引缓存"
+                        tr("modrepo.run.text_d86793757e") if full_scan else tr("modrepo.run.text_2032f4335f")
                     )
                     self.progress.emit(
                         source_index - 1,
@@ -1917,14 +1912,14 @@ class _ZipmodModCheckQueueWorker(QObject):
                     repo_sources = [
                         {
                             "source_key": "mod_repository",
-                            "source_label": "Mod 仓库",
+                            "source_label": tr("modrepo.parsed_card_job.text_2be34e432b"),
                             "root": repo,
                         }
                     ]
                 emit_progress(
                     index - 1,
                     total,
-                    f"正在检查：{index}/{total}\n{Path(path).name}",
+                    tr("modrepo.run.text_0cd2b250e1", value1=index, value2=total, value3=Path(path).name),
                     "check",
                     force=index == 1,
                 )
@@ -2014,16 +2009,13 @@ class _ZipmodModCheckQueueWorker(QObject):
                     f"[{game.upper()}][{_mod_check_queue_card_type_label(card_type)}] {Path(path).name}"
                 )
                 lines.append(
-                    f"  所需 {len(report.required)} | 缺失 {len(report.missing)} | "
-                    f"仓库可补 {len(report.available)} | 需确认 {guid_only_count} | "
-                    f"版本不匹配 {mismatch_count} | 未找到 {missing_count} | "
-                    f"Shader {len(getattr(report, 'shader_required', []) or [])}/{shader_missing} 缺失"
+                    tr("modrepo.run.text_340e90db83", value1=len(report.required), value2=len(report.missing), value3=len(report.available), value4=guid_only_count, value5=mismatch_count, value6=missing_count, value7=len(getattr(report, 'shader_required', []) or []), value8=shader_missing)
                 )
                 _append_mod_check_queue_guid_section(
-                    lines, "仓库可补 GUID", list(report.available), report
+                    lines, tr("modrepo.run.text_aab67e3418"), list(report.available), report
                 )
                 _append_mod_check_queue_guid_section(
-                    lines, "未确认/未找到 GUID", list(report.not_found), report
+                    lines, tr("modrepo.run.text_ddfc07f821"), list(report.not_found), report
                 )
                 if getattr(report, "warnings", None):
                     lines.extend(
@@ -2034,7 +2026,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                 emit_progress(
                     index,
                     total,
-                    f"已检查：{index}/{total}\n{Path(path).name}",
+                    tr("modrepo.run.text_3653bc5c1b", value1=index, value2=total, value3=Path(path).name),
                     "check",
                     force=index >= len(prepared_jobs),
                 )
@@ -2044,31 +2036,31 @@ class _ZipmodModCheckQueueWorker(QObject):
                 regular_workers if use_process_parser else regular_thread_workers
             )
             if effective_regular_workers:
-                executor_parts.append(f"普通卡 {effective_regular_workers}")
+                executor_parts.append(tr("modrepo.run.text_6c08d881c6", value1=effective_regular_workers))
             if scene_workers:
                 effective_scene_workers = (
                     scene_workers
                     if use_process_parser
                     else min(scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX)
                 )
-                executor_parts.append(f"场景卡 {effective_scene_workers}")
+                executor_parts.append(tr("modrepo.run.text_053e4f226b", value1=effective_scene_workers))
             parse_executor_text = (
                 f"{parse_execution_mode} " + " / ".join(executor_parts)
             ).rstrip()
             lines.extend(
                 [
-                    "耗时统计：",
-                    f"- 总耗时：{elapsed_seconds:.2f} 秒",
-                    f"- 解析卡片依赖：墙钟 {parse_wall_seconds:.2f} 秒 / 累计 {parse_seconds:.2f} 秒 / {parse_executor_text}",
+                    tr("modrepo.run.text_d5e41dc6cb"),
+                    tr("modrepo.run.text_30efbc7245", value1=elapsed_seconds),
+                    tr("modrepo.run.text_bb4a2fada5", value1=parse_wall_seconds, value2=parse_seconds, value3=parse_executor_text),
                     *(
-                        [f"- 普通卡并行：{regular_limit_text}"]
+                        [tr("modrepo.run.text_e0a6932022", value1=regular_limit_text)]
                         if regular_limit_text
                         else []
                     ),
-                    *([f"- 场景并行：{scene_limit_text}"] if scene_limit_text else []),
-                    f"- 查询索引缓存：{index_seconds:.2f} 秒",
-                    f"- 生成检查结果：{report_seconds:.2f} 秒",
-                    "- 快速模式：小文件优先解析卡片以尽快反馈进度；普通卡按 CPU 与批次数、场景卡按内存、CPU 与卡片数量自动降低并发，两类任务共享进程池；场景卡继续跳过 PluginListTool/BepInEx 插件诊断，未命中全局索引时不做实时全目录扫描。",
+                    *([tr("modrepo.run.text_678d4c09b3", value1=scene_limit_text)] if scene_limit_text else []),
+                    tr("modrepo.run.text_cbd6c904bf", value1=index_seconds),
+                    tr("modrepo.run.text_3158818a1c", value1=report_seconds),
+                    tr("modrepo.run.text_bdd7623867"),
                     "",
                 ]
             )
@@ -2111,7 +2103,7 @@ class _ZipmodModCheckQueueUiBridge(QObject):
         self._last_progress_ui_at = now
         self.progress.setRange(0, total)
         self.progress.setValue(current)
-        self.progress.setLabelText(str(message or "正在检查 Mod 缺失..."))
+        self.progress.setLabelText(str(message or tr("modrepo.on_progress.text_9fa0843c85")))
 
     @Slot(object)
     def on_finished(self, payload):
@@ -2127,7 +2119,7 @@ class _ZipmodModCheckQueueUiBridge(QObject):
         try:
             self.progress.close()
             _set_zipmod_repository_busy(self.page, False)
-            self.pending_error = str(error or "卡片依赖检查队列执行失败。")
+            self.pending_error = str(error or tr("modrepo.on_failed.text_daf4d45b03"))
         finally:
             self.thread.quit()
 
@@ -2146,7 +2138,7 @@ class _ZipmodModCheckQueueUiBridge(QObject):
             QTimer.singleShot(
                 0,
                 lambda target=page, message=error: QMessageBox.warning(
-                    target, "检查失败", message
+                    target, tr("modrepo.on_thread_finished.text_9fe494e79c"), message
                 ),
             )
         elif result is not None:

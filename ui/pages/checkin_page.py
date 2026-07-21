@@ -23,17 +23,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.i18n import tr
 from core import forum_checkin
 from ui.tab_utils import make_tool_tabs_transparent
 
 
-ZOD_MOOD_OPTIONS = (
-    ("开心", "kx"),
-    ("难过", "ng"),
-    ("郁闷", "yl"),
-    ("无聊", "wl"),
-    ("奋斗", "fd"),
-)
+ZOD_MOOD_CODES = ("kx", "ng", "yl", "wl", "fd")
 
 def _now_text() -> str:
     return datetime.now().strftime("%H:%M:%S")
@@ -67,90 +62,91 @@ class CheckinWorker(QObject):
 
     def _run_zod(self) -> dict[str, Any]:
         name = "ZODGame"
-        self.site_status.emit("zod", "running", "正在签到")
-        self.log.emit(f"[{_now_text()}] {name}: 开始")
+        self.site_status.emit("zod", "running", tr("checkin.status.signing"))
+        self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=tr("checkin.action.start")))
         cfg: dict[str, Any] = {}
         try:
             if not self.force and forum_checkin.already_ran_date(self.last_run.get("zod", "")):
-                message = "今天已经运行过，已跳过"
-                self.log.emit(f"[{_now_text()}] {name}: {message}")
+                message = tr("checkin.result.already_ran")
+                self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=message))
                 self.site_status.emit("zod", "success", message)
                 return {"success": True, "message": message, "skipped": True}
 
             cfg = dict(self.zod_config)
             if not str(cfg.get("cookie", "") or "").strip():
-                raise forum_checkin.CheckinError("Cookie 未配置，请先保存 ZODGame Cookie")
+                raise forum_checkin.CheckinError(tr("checkin.error.cookie_missing", site=name))
 
-            self.log.emit(f"[{_now_text()}] {name}: 验证登录状态")
+            self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=tr("checkin.action.verify_login")))
             signer = forum_checkin.ZodSigner(cfg)
             if not signer.verify_login():
                 if signer.last_error:
-                    raise forum_checkin.CheckinError(f"无法连接 zodgame.xyz: {signer.last_error}")
-                raise forum_checkin.CheckinError("Cookie 已过期或登录状态无效")
+                    raise forum_checkin.CheckinError(tr("checkin.error.connect", host="zodgame.xyz", error=signer.last_error))
+                raise forum_checkin.CheckinError(tr("checkin.error.login_invalid"))
 
-            self.log.emit(f"[{_now_text()}] {name}: 提交签到")
+            self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=tr("checkin.action.submit")))
             result = signer.sign()
             if result.get("success"):
-                message = str(result.get("message", "签到完成"))
-                self.log.emit(f"[{_now_text()}] {name}: {message}")
+                message = str(result.get("message", tr("checkin.result.completed")))
+                self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=message))
                 self.site_status.emit("zod", "success", message)
                 return {"success": True, "message": message, "mark_ran": True}
-            raise forum_checkin.CheckinError(str(result.get("message", "签到失败")))
+            raise forum_checkin.CheckinError(str(result.get("message", tr("checkin.result.failed"))))
         except Exception as exc:
             message = str(exc)
             try:
-                forum_checkin.notify("ZODGame 签到失败", message, cfg)
+                forum_checkin.notify(tr("checkin.notify.failed", site=name), message, cfg)
             except Exception:
                 pass
-            self.log.emit(f"[{_now_text()}] {name}: 失败 - {message}")
+            self.log.emit(tr("checkin.log.failure", time=_now_text(), site=name, message=message))
             self.site_status.emit("zod", "error", message)
             return {"success": False, "message": message}
 
     def _run_mguawu(self) -> dict[str, Any]:
-        name = "麻瓜屋"
-        self.site_status.emit("mguawu", "running", "正在签到")
-        self.log.emit(f"[{_now_text()}] {name}: 开始")
+        name = tr("checkin.site.mguawu")
+        self.site_status.emit("mguawu", "running", tr("checkin.status.signing"))
+        self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=tr("checkin.action.start")))
         cfg: dict[str, Any] = {}
         try:
             if not self.force and forum_checkin.already_ran_date(self.last_run.get("mguawu", "")):
-                message = "今天已经运行过，已跳过"
-                self.log.emit(f"[{_now_text()}] {name}: {message}")
+                message = tr("checkin.result.already_ran")
+                self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=message))
                 self.site_status.emit("mguawu", "success", message)
                 return {"success": True, "message": message, "skipped": True}
 
             cfg = dict(self.mguawu_config)
             if not str(cfg.get("cookie", "") or "").strip():
-                raise forum_checkin.CheckinError("Cookie 未配置，请先保存麻瓜屋 Cookie")
+                raise forum_checkin.CheckinError(tr("checkin.error.cookie_missing", site=name))
 
             client = forum_checkin.MguawuClient(cfg)
-            self.log.emit(f"[{_now_text()}] {name}: 验证登录状态")
+            self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=tr("checkin.action.verify_login")))
             if not client.check_login():
-                raise forum_checkin.CheckinError("Cookie 已过期或登录状态无效")
+                raise forum_checkin.CheckinError(tr("checkin.error.login_invalid"))
 
-            self.log.emit(f"[{_now_text()}] {name}: 提交签到")
+            self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=tr("checkin.action.submit")))
             sign_result = client.sign()
             water_cfg = cfg.get("water_post", {}) if isinstance(cfg.get("water_post", {}), dict) else {}
             if water_cfg.get("enabled"):
-                self.log.emit(f"[{_now_text()}] {name}: 执行水帖")
+                self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=tr("checkin.action.water_post")))
             water_result = client.water_post()
 
             parts = [str(sign_result.get("message", "") or "")]
             if water_result.get("message"):
-                parts.append("水帖: " + str(water_result["message"]))
+                parts.append(tr("checkin.result.water_post", message=water_result["message"]))
             message = " | ".join(part for part in parts if part)
 
             if sign_result.get("success") and water_result.get("success"):
-                self.log.emit(f"[{_now_text()}] {name}: {message or '全部完成'}")
-                self.site_status.emit("mguawu", "success", message or "全部完成")
+                completed = message or tr("checkin.result.all_completed")
+                self.log.emit(tr("checkin.log.site", time=_now_text(), site=name, message=completed))
+                self.site_status.emit("mguawu", "success", completed)
                 return {"success": True, "message": message, "mark_ran": True}
-            raise forum_checkin.CheckinError(message or "部分任务失败")
+            raise forum_checkin.CheckinError(message or tr("checkin.result.partial_failure"))
         except Exception as exc:
             message = str(exc)
             try:
-                forum_checkin.notify("麻瓜屋签到失败", message, cfg)
+                forum_checkin.notify(tr("checkin.notify.failed", site=name), message, cfg)
             except Exception:
                 pass
-            self.log.emit(f"[{_now_text()}] {name}: 失败 - {message}")
+            self.log.emit(tr("checkin.log.failure", time=_now_text(), site=name, message=message))
             self.site_status.emit("mguawu", "error", message)
             return {"success": False, "message": message}
 
@@ -180,8 +176,8 @@ def setup_checkin_page(window):
     group_mguawu.setMinimumHeight(150)
     _apply_checkin_card_layout(zod_layout)
     _apply_checkin_card_layout(mguawu_layout)
-    _build_status_card(self, zod_layout, "zod", "ZODGame", "每日签到")
-    _build_status_card(self, mguawu_layout, "mguawu", "麻瓜屋", "签到 · 水帖关闭")
+    _build_status_card(self, zod_layout, "zod", "ZODGame", tr("checkin.feature.daily"))
+    _build_status_card(self, mguawu_layout, "mguawu", tr("checkin.site.mguawu"), tr("checkin.feature.water_disabled"))
     status_row.addWidget(group_zod)
     status_row.addWidget(group_mguawu)
     layout.addLayout(status_row)
@@ -190,24 +186,24 @@ def setup_checkin_page(window):
     middle_row.setContentsMargins(0, 0, 0, 0)
     middle_row.setSpacing(8)
 
-    group_config, config_layout = self.create_card("签到配置", "KoiSharePanel")
+    group_config, config_layout = self.create_card(tr("checkin.config.title"), "KoiSharePanel")
     _apply_checkin_card_layout(config_layout)
     group_config.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.checkin_tabs = QTabWidget()
     self.checkin_tabs.setObjectName("KoiShareTabs")
     make_tool_tabs_transparent(self.checkin_tabs)
     self.checkin_tabs.addTab(_scroll_page(_build_zod_config_page(self)), "ZODGame")
-    self.checkin_tabs.addTab(_scroll_page(_build_mguawu_config_page(self)), "麻瓜屋")
+    self.checkin_tabs.addTab(_scroll_page(_build_mguawu_config_page(self)), tr("checkin.site.mguawu"))
     config_layout.addWidget(self.checkin_tabs, 1)
     middle_row.addWidget(group_config, 3)
 
-    group_log, log_layout = self.create_card("签到运行日志", "KoiShareQueuePanel")
+    group_log, log_layout = self.create_card(tr("checkin.log.title"), "KoiShareQueuePanel")
     _apply_checkin_card_layout(log_layout)
     group_log.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.checkin_log_text = QTextEdit()
     self.checkin_log_text.setObjectName("LogConsole")
     self.checkin_log_text.setReadOnly(True)
-    self.checkin_log_text.setPlaceholderText("签到任务输出会显示在这里。")
+    self.checkin_log_text.setPlaceholderText(tr("checkin.log.placeholder"))
     self.checkin_log_text.setMinimumWidth(320)
     self.checkin_log_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     log_layout.addWidget(self.checkin_log_text, 1)
@@ -217,20 +213,20 @@ def setup_checkin_page(window):
     bottom_row = QHBoxLayout()
     bottom_row.setContentsMargins(0, 0, 0, 0)
     bottom_row.setSpacing(8)
-    self.checkin_force_check = QCheckBox("忽略今日已运行标记")
+    self.checkin_force_check = QCheckBox(tr("checkin.force"))
     self.checkin_progress = QProgressBar()
     self.checkin_progress.setObjectName("TaskProgressBar")
     self.checkin_progress.setRange(0, 100)
     self.checkin_progress.setValue(0)
     self.checkin_progress.setTextVisible(False)
     self.checkin_progress.setVisible(False)
-    self.btn_checkin_cookie_help = QPushButton("如何获取Cookie")
+    self.btn_checkin_cookie_help = QPushButton(tr("checkin.cookie_help.button"))
     self.btn_checkin_cookie_help.clicked.connect(lambda: show_cookie_help(self))
-    self.btn_checkin_clear_log = QPushButton("清空日志")
+    self.btn_checkin_clear_log = QPushButton(tr("checkin.clear_log"))
     self.btn_checkin_clear_log.clicked.connect(self.checkin_log_text.clear)
-    self.btn_checkin_save = QPushButton("保存配置")
+    self.btn_checkin_save = QPushButton(tr("checkin.save"))
     self.btn_checkin_save.clicked.connect(lambda: save_checkin_configs(self, show_message=True))
-    self.btn_checkin_run = QPushButton("运行选中站点")
+    self.btn_checkin_run = QPushButton(tr("checkin.run"))
     self.btn_checkin_run.setObjectName("PrimaryActionButton")
     self.btn_checkin_run.clicked.connect(lambda: run_selected_checkin(self))
     for button in (self.btn_checkin_cookie_help, self.btn_checkin_clear_log, self.btn_checkin_save, self.btn_checkin_run):
@@ -262,7 +258,7 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
     title_row.setSpacing(8)
     title_label = QLabel(title)
     title_label.setObjectName("CheckinSiteTitle")
-    status = QLabel("待命")
+    status = QLabel(tr("checkin.status.idle"))
     status.setObjectName("QueueCountBadge")
     status.setAlignment(Qt.AlignmentFlag.AlignCenter)
     status.setMinimumWidth(76)
@@ -282,7 +278,7 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
     condition_row = QHBoxLayout()
     condition_row.setContentsMargins(0, 4, 0, 0)
     condition_row.setSpacing(12)
-    enabled = QCheckBox("参与运行")
+    enabled = QCheckBox(tr("checkin.enabled"))
     enabled.setChecked(True)
     enabled.setFixedHeight(24)
     condition_row.addWidget(enabled)
@@ -291,7 +287,7 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
 
     layout.addStretch(1)
 
-    last = QLabel("上次：-")
+    last = QLabel(tr("checkin.last_run", value="-"))
     last.setObjectName("CheckinLastRunLabel")
     last.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     layout.addWidget(last)
@@ -318,19 +314,23 @@ def _build_zod_config_page(self) -> QWidget:
     grid = _form_grid(page)
 
     self.checkin_zod_site = _line_edit("https://zodgame.xyz")
-    self.checkin_zod_cookie = _text_edit("粘贴新的 Cookie；留空保存时会保留当前已保存 Cookie", 92)
+    self.checkin_zod_cookie = _text_edit(tr("checkin.cookie.placeholder"), 92)
     self.checkin_zod_mood = QComboBox()
     self.checkin_zod_mood.setObjectName("ValueComboBox")
     self.checkin_zod_mood.setMinimumHeight(38)
-    for label, code in ZOD_MOOD_OPTIONS:
-        self.checkin_zod_mood.addItem(label, code)
-        self.checkin_zod_mood.setItemData(self.checkin_zod_mood.count() - 1, f"提交给网站的心情代码：{code}", Qt.ItemDataRole.ToolTipRole)
+    for code in ZOD_MOOD_CODES:
+        self.checkin_zod_mood.addItem(tr(f"checkin.mood.{code}"), code)
+        self.checkin_zod_mood.setItemData(
+            self.checkin_zod_mood.count() - 1,
+            tr("checkin.mood.tooltip", code=code),
+            Qt.ItemDataRole.ToolTipRole,
+        )
     self.checkin_zod_todaysay = _line_edit("random")
 
-    _add_form_row(grid, 0, "站点地址", self.checkin_zod_site)
+    _add_form_row(grid, 0, tr("checkin.field.site_url"), self.checkin_zod_site)
     _add_form_row(grid, 1, "Cookie", self.checkin_zod_cookie)
-    _add_form_row(grid, 2, "心情", self.checkin_zod_mood)
-    _add_form_row(grid, 3, "签到文字", self.checkin_zod_todaysay)
+    _add_form_row(grid, 2, tr("checkin.field.mood"), self.checkin_zod_mood)
+    _add_form_row(grid, 3, tr("checkin.field.message"), self.checkin_zod_todaysay)
     grid.setRowStretch(4, 1)
     return page
 
@@ -341,18 +341,18 @@ def _build_mguawu_config_page(self) -> QWidget:
     grid = _form_grid(page)
 
     self.checkin_mguawu_site = _line_edit("https://mguawu.org")
-    self.checkin_mguawu_cookie = _text_edit("粘贴新的 Cookie；留空保存时会保留当前已保存 Cookie", 92)
-    self.checkin_water_enabled = QCheckBox("启用水帖")
+    self.checkin_mguawu_cookie = _text_edit(tr("checkin.cookie.placeholder"), 92)
+    self.checkin_water_enabled = QCheckBox(tr("checkin.water.enabled"))
     self.checkin_water_enabled.setMinimumHeight(34)
     self.checkin_water_enabled.toggled.connect(lambda checked: _set_mguawu_water_state(self, checked))
     self.checkin_water_url = _line_edit("")
-    self.checkin_water_content = _text_edit("支持 {date} 占位符", 92)
+    self.checkin_water_content = _text_edit(tr("checkin.water.content_placeholder"), 92)
 
-    _add_form_row(grid, 0, "站点地址", self.checkin_mguawu_site)
+    _add_form_row(grid, 0, tr("checkin.field.site_url"), self.checkin_mguawu_site)
     _add_form_row(grid, 1, "Cookie", self.checkin_mguawu_cookie)
-    _add_form_row(grid, 2, "水帖", self.checkin_water_enabled)
-    _add_form_row(grid, 3, "水帖 URL", self.checkin_water_url)
-    _add_form_row(grid, 4, "水帖内容", self.checkin_water_content)
+    _add_form_row(grid, 2, tr("checkin.field.water_post"), self.checkin_water_enabled)
+    _add_form_row(grid, 3, tr("checkin.field.water_url"), self.checkin_water_url)
+    _add_form_row(grid, 4, tr("checkin.field.water_content"), self.checkin_water_content)
     grid.setRowStretch(5, 1)
     return page
 
@@ -464,13 +464,13 @@ def save_checkin_configs(self, show_message: bool = False) -> bool:
 
         self.checkin_zod_cookie.clear()
         self.checkin_mguawu_cookie.clear()
-        append_checkin_log(self, f"[{_now_text()}] 配置已保存。")
+        append_checkin_log(self, tr("checkin.log.config_saved", time=_now_text()))
         _refresh_cookie_state_labels(self, zod, mguawu)
         if show_message:
-            QMessageBox.information(self, "完成", "签到配置已保存。")
+            QMessageBox.information(self, tr("common.completed"), tr("checkin.config.saved"))
         return True
     except Exception as exc:
-        append_checkin_log(self, f"[{_now_text()}] 配置保存失败：{exc}")
+        append_checkin_log(self, tr("checkin.log.config_save_failed", time=_now_text(), error=exc))
         return False
 
 
@@ -483,7 +483,7 @@ def _set_cookie_state_label(self, site: str, cookie: str) -> None:
     label = getattr(self, f"checkin_{site}_cookie_state", None)
     saved = bool(str(cookie or "").strip())
     if label is not None:
-        label.setText("Cookie 已保存" if saved else "Cookie 未保存")
+        label.setText(tr("checkin.cookie.saved") if saved else tr("checkin.cookie.not_saved"))
         label.setProperty("cookieSaved", saved)
         label.style().unpolish(label)
         label.style().polish(label)
@@ -495,7 +495,7 @@ def _set_ready_hint(self, site: str, ready: bool) -> None:
     label = getattr(self, f"checkin_{site}_ready_hint", None)
     if label is None:
         return
-    label.setText("配置就绪" if ready else "先保存 Cookie 后运行")
+    label.setText(tr("checkin.ready") if ready else tr("checkin.ready.save_cookie"))
     label.setProperty("ready", bool(ready))
     label.style().unpolish(label)
     label.style().polish(label)
@@ -506,7 +506,7 @@ def _set_mguawu_water_state(self, enabled: bool) -> None:
     label = getattr(self, "checkin_mguawu_feature_summary", None)
     if label is None:
         return
-    label.setText("签到 · 水帖已启用" if enabled else "签到 · 水帖关闭")
+    label.setText(tr("checkin.feature.water_enabled") if enabled else tr("checkin.feature.water_disabled"))
     label.setProperty("waterEnabled", bool(enabled))
     label.style().unpolish(label)
     label.style().polish(label)
@@ -516,8 +516,8 @@ def _set_mguawu_water_state(self, enabled: bool) -> None:
 def refresh_checkin_last_run(self) -> None:
     config = forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {}))
     last_run = config.get("last_run", {})
-    self.checkin_zod_last_run.setText(f"上次：{forum_checkin.format_last_run_value(last_run.get('zod', ''))}")
-    self.checkin_mguawu_last_run.setText(f"上次：{forum_checkin.format_last_run_value(last_run.get('mguawu', ''))}")
+    self.checkin_zod_last_run.setText(tr("checkin.last_run", value=forum_checkin.format_last_run_value(last_run.get("zod", ""))))
+    self.checkin_mguawu_last_run.setText(tr("checkin.last_run", value=forum_checkin.format_last_run_value(last_run.get("mguawu", ""))))
 
 
 def run_selected_checkin(self) -> None:
@@ -531,13 +531,13 @@ def run_selected_checkin(self) -> None:
     if self.checkin_mguawu_enabled.isChecked():
         sites.append("mguawu")
     if not sites:
-        QMessageBox.information(self, "提示", "请至少选择一个要运行的站点。")
+        QMessageBox.information(self, tr("common.information"), tr("checkin.error.no_site"))
         return
     if not save_checkin_configs(self):
         return
 
-    update_checkin_site_status(self, "zod", "idle", "等待任务")
-    update_checkin_site_status(self, "mguawu", "idle", "等待任务")
+    update_checkin_site_status(self, "zod", "idle", tr("checkin.status.waiting"))
+    update_checkin_site_status(self, "mguawu", "idle", tr("checkin.status.waiting"))
     self.checkin_progress.setValue(0)
     _set_checkin_busy(self, True)
 
@@ -567,33 +567,20 @@ def append_checkin_log(self, message: str) -> None:
     if hasattr(self, "checkin_log_text"):
         self.checkin_log_text.append(str(message))
     if hasattr(self, "log"):
-        self.log(f"[签到助手] {message}")
+        self.log(tr("checkin.log.app", message=message))
 
 
 def show_cookie_help(self) -> None:
     site_index = self.checkin_tabs.currentIndex() if hasattr(self, "checkin_tabs") else 0
-    site_name = "麻瓜屋" if site_index == 1 else "ZODGame"
+    site_name = tr("checkin.site.mguawu") if site_index == 1 else "ZODGame"
     site_url = "https://mguawu.org" if site_index == 1 else "https://zodgame.xyz"
     request_name = "mguawu.org" if site_index == 1 else "zodgame.xyz"
-    guide = (
-        f"[{_now_text()}] 如何获取 {site_name} Cookie\n"
-        f"适用于 Chrome / Edge 浏览器。\n\n"
-        f"1. 打开网站并确认已经登录：{site_url}\n"
-        "2. 打开开发者工具：按 F12；如果 F12 没反应，可以右键网页空白处，选择“检查”。\n"
-        "3. 在开发者工具顶部切到“网络”或“Network”标签页。\n"
-        "4. 保持开发者工具打开，按 F5 刷新网页。刷新后，网络请求列表会出现很多条记录。\n"
-        f"5. 在请求列表里选择主页请求，名称通常是 `{request_name}`，类型通常是“文档 / document”。\n"
-        "   不要选择 js、css、png、svg、字体、thumbnail 等静态资源请求。\n"
-        "6. 点中这条主页请求后，在右侧详情区域打开“标头”或“Headers”。\n"
-        "7. 在“标头 / Headers”里面找到“请求标头 / Request Headers”。\n"
-        "8. 在“请求标头 / Request Headers”中找到 `Cookie` 字段。\n"
-        "9. 复制 `Cookie` 右侧的完整内容。只复制值，不要复制 `Cookie:` 这个字段名。\n"
-        "10. 回到签到助手，把复制的内容粘贴到 Cookie 输入框，然后点击“保存配置”。\n\n"
-        "如果找不到 Cookie：\n"
-        "- 先确认网页右上角已经是登录状态。\n"
-        "- 回到“网络 / Network”页后再刷新一次网页。\n"
-        "- 优先选择名称是站点域名、类型是“文档 / document”的请求。\n\n"
-        "安全提醒：Cookie 等同登录凭证，不要发给别人，不要公开展示。"
+    guide = tr(
+        "checkin.cookie_help.guide",
+        time=_now_text(),
+        site=site_name,
+        url=site_url,
+        request=request_name,
     )
     append_checkin_log(self, guide)
     if hasattr(self, "checkin_log_text"):
@@ -603,7 +590,12 @@ def show_cookie_help(self) -> None:
 def update_checkin_site_status(self, site: str, state: str, message: str) -> None:
     status = getattr(self, f"checkin_{site}_status", None)
     if status is not None:
-        status_text = {"idle": "待命", "running": "运行中", "success": "完成", "error": "失败"}.get(state, "待命")
+        status_text = {
+            "idle": tr("checkin.status.idle"),
+            "running": tr("checkin.status.running"),
+            "success": tr("checkin.status.success"),
+            "error": tr("checkin.status.error"),
+        }.get(state, tr("checkin.status.idle"))
         status.setText(status_text)
         status.setProperty("checkinState", state)
         status.style().unpolish(status)
@@ -625,7 +617,8 @@ def on_checkin_finished(self, results: dict[str, dict[str, Any]]) -> None:
     _set_checkin_busy(self, False)
     refresh_checkin_last_run(self)
     failed = [site for site, result in results.items() if not result.get("success")]
-    append_checkin_log(self, f"[{_now_text()}] 任务结束：{'存在失败项' if failed else '全部完成'}")
+    result = tr("checkin.result.has_failures") if failed else tr("checkin.result.all_completed")
+    append_checkin_log(self, tr("checkin.log.task_finished", time=_now_text(), result=result))
 
 
 def _set_checkin_busy(self, busy: bool) -> None:

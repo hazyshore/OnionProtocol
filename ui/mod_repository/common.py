@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject
@@ -90,7 +92,7 @@ def _append_mod_check_queue_guid_section(
 def _zipmod_progress_file_name(path: str) -> str:
     text = str(path or "").strip()
     if not text:
-        return "正在准备..."
+        return tr("modrepo.zipmod_progress_file_name.text_90ae404e4f")
     try:
         return Path(text).name or text
     except Exception:
@@ -111,7 +113,7 @@ def _zipmod_progress_text(
     count = (
         f"{max(int(current), 0)}/{max(int(total), 1)}"
         if int(total or 0) > 0
-        else f"已处理 {max(int(current), 0)} 个"
+        else tr("modrepo.zipmod_progress_text.text_9f2c9afa40", value1=max(int(current), 0))
     )
     name = _zipmod_progress_file_name(path)
     if source:
@@ -121,18 +123,18 @@ def _zipmod_progress_text(
 
 def _zipmod_author_progress_text(current: int, total: int, message: str) -> str:
     lines = [line.strip() for line in str(message or "").splitlines() if line.strip()]
-    source = lines[0] if lines else "按作者整理"
+    source = lines[0] if lines else tr("modrepo.zipmod_author_progress_text.text_05f72d3b4f")
     path = lines[-1] if len(lines) >= 2 else ""
     count = (
         f"{max(int(current), 0)}/{max(int(total), 1)}"
         if int(total or 0) > 0
-        else f"已处理 {max(int(current), 0)} 项"
+        else tr("modrepo.zipmod_author_progress_text.text_d57da628f3", value1=max(int(current), 0))
     )
     try:
         name = Path(path).name if path else ""
     except Exception:
         name = path
-    return f"{source}\n{count}\n{name or '准备中...'}"
+    return f"{source}\n{count}\n{name or tr("modrepo.zipmod_author_progress_text.text_abb2d4c496")}"
 
 
 def _set_zipmod_preview_info(self, text: str, compact: str | None = None) -> None:
@@ -145,7 +147,7 @@ def _set_zipmod_preview_info(self, text: str, compact: str | None = None) -> Non
     label.setToolTip(full_text if full_text and full_text != display_text else "")
 
 
-def _log_zipmod_report(self, lines, prefix: str = "[Mod 仓库]") -> None:
+def _log_zipmod_report(self, lines, prefix: str = tr("modrepo.log_zipmod_report.text_3e5f71689a")) -> None:
     logger = getattr(self, "log", None)
     if not callable(logger):
         return

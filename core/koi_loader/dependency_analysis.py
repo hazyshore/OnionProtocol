@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 from typing import Dict, Iterable, List
 
@@ -31,7 +33,7 @@ def _scan_with_global_index(root: str | Path | None, source_key: str | None):
         if scan is not None:
             return scan
     scan = scan_zipmods_result_cached(path)
-    scan.warnings.append("未找到匹配的全局 Zipmod 索引，已回退为实时目录扫描。")
+    scan.warnings.append(tr("report.scan_index.text_26e3b0f467"))
     return scan
 
 
@@ -104,7 +106,7 @@ def analyze_card_mod_dependencies(
     warnings: list[str] = []
     if plugin_records:
         warnings.append(
-            f"检测到 PluginListTool/BepInEx 插件记录 {len(plugin_records)} 项，已从 zipmod 缺失统计中排除。"
+            tr("report.analyze_card_mod_dependencies.text_58947a37f8", value1=len(plugin_records))
         )
     for shader_req in shader_required:
         shader_key = str(shader_req.shader_name or "").strip().lower()
@@ -113,33 +115,35 @@ def analyze_card_mod_dependencies(
             shader_resolutions[shader_key] = game_shader
             continue
         repo_shader = shader_resolver.resolve(repo_scan, shader_req, source="repository", confirmed_status="available")
-        if repo_shader.status == "not_found" and "重建全局索引" in str(getattr(game_shader, "diagnostic", "") or ""):
+        if (
+            repo_shader.status == "not_found"
+            and str(getattr(game_shader, "diagnostic_code", "") or "")
+            == "index_metadata_missing"
+        ):
             shader_resolutions[shader_key] = game_shader
         else:
             shader_resolutions[shader_key] = repo_shader
     if shader_required:
         missing_shader_count = sum(1 for item in shader_resolutions.values() if item.status == "not_found")
         warnings.append(
-            f"检测到 MaterialEditor Shader 记录 {len(shader_required)} 项，缺失 {missing_shader_count} 项；"
-            "shader 依赖不会参与 zipmod GUID 自动复制。"
+            tr("report.analyze_card_mod_dependencies.text_86f7b2cacd", value1=len(shader_required), value2=missing_shader_count)
         )
     if not required:
         if plugin_records:
             warnings.append(
-                "未检测到可用于 zipmod 检查的 Universal Auto Resolver / ModID 依赖；"
-                "本次只发现插件列表记录，因此不会判定为 zipmod 缺失。"
+                tr("report.analyze_card_mod_dependencies.text_bc939c320d")
             )
         else:
-            warnings.append("未提取到 Mod GUID。可能是卡片未记录 Universal Auto Resolver 数据，或当前解析器暂不支持该插件数据格式。")
+            warnings.append(tr("report.analyze_card_mod_dependencies.text_f8127f646d"))
     if not raw_game_mods_path:
-        warnings.append("未设置游戏 Mods 目录，无法判断该游戏已安装 Mod。")
+        warnings.append(tr("report.analyze_card_mod_dependencies.text_4f8e4d1b39"))
     if repo is None or not str(repo).strip():
-        warnings.append("未设置 Mod 仓库目录，只能判断游戏 Mods 是否已安装。")
+        warnings.append(tr("report.analyze_scene_mod_dependencies.text_1e2033d529"))
     for item in getattr(game_scan, "warnings", []) or []:
-        warnings.append(f"游戏 Mods：{item}")
+        warnings.append(tr("report.scene_dependency_report_to_text.text_cc91c48e01", value1=item))
     if repo_scan:
         for item in getattr(repo_scan, "warnings", []) or []:
-            warnings.append(f"Mod 仓库：{item}")
+            warnings.append(tr("report.batch_report_to_text.text_e4b5ffb6e5", value1=item))
 
     return DependencyCheckResult(
         card_path=str(card),
@@ -166,14 +170,14 @@ def analyze_card_mod_dependencies(
 
 
 _MATCH_METHOD_LABELS = {
-    "exact": "原始 GUID 命中",
-    "strip_known_marker": "去掉前导 !/& 后命中",
-    "trim_first": "去掉首位后命中",
-    "trim_first_after_marker": "去掉标记后再去掉首位命中",
-    "migration_info": "migrationInfo 迁移命中",
-    "strip_known_marker+migration_info": "去掉前导 !/& + migrationInfo 命中",
-    "trim_first+migration_info": "去掉首位 + migrationInfo 命中",
-    "trim_first_after_marker+migration_info": "去掉标记/首位 + migrationInfo 命中",
+    "exact": tr("report.module.text_0a3c2fb2a4"),
+    "strip_known_marker": tr("report.module.text_eedbe5f262"),
+    "trim_first": tr("report.module.text_25a0d27a1d"),
+    "trim_first_after_marker": tr("report.module.text_4a04a23bcd"),
+    "migration_info": tr("report.module.text_5fcf22a1fa"),
+    "strip_known_marker+migration_info": tr("report.module.text_480d8d3cf3"),
+    "trim_first+migration_info": tr("report.module.text_4a5d3aa542"),
+    "trim_first_after_marker+migration_info": tr("report.module.text_b1d96e1b23"),
 }
 
 
@@ -182,12 +186,12 @@ def dependency_resolution_label(method: str) -> str:
     return _MATCH_METHOD_LABELS.get(method, method or "-")
 
 _SOURCE_LABELS = {
-    "uar_modid": "UAR ModID 正式记录",
-    "uar_modid_binary": "UAR ModID 二进制兜底",
-    "uar_binary": "UAR 二进制兜底",
-    "clothes_modid": "坐标卡 ModID",
-    "png_extra_modid": "PNG 附加数据 ModID",
-    "coordinate_modid": "坐标卡 ModID",
+    "uar_modid": tr("report.module.text_d9f40b7c95"),
+    "uar_modid_binary": tr("report.module.text_d5762068b9"),
+    "uar_binary": tr("report.module.text_ba53304d5f"),
+    "clothes_modid": tr("report.module.text_4fb319e713"),
+    "png_extra_modid": tr("report.module.text_2728ec1918"),
+    "coordinate_modid": tr("report.module.text_4fb319e713"),
 }
 
 
@@ -203,18 +207,18 @@ def dependency_resolution_note(report: DependencyCheckResult, req: ModRequiremen
     parts: list[str] = []
     source_label = dependency_source_label(getattr(req, "source", ""))
     if source_label and source_label != "-":
-        parts.append(f"依赖来源：{source_label}")
+        parts.append(tr("report.dependency_resolution_note.text_4996693a9b", value1=source_label))
     if getattr(req, "local_slot", ""):
         parts.append(f"LocalSlot：{getattr(req, 'local_slot', '')}")
     if resolution.matched_guid and resolution.matched_guid != resolution.guid:
-        parts.append(f"匹配 GUID：{resolution.matched_guid}")
+        parts.append(tr("report.add_section.text_bf154f552f", value1=resolution.matched_guid))
     if resolution.primary_guid and resolution.primary_guid not in {resolution.guid, resolution.matched_guid}:
-        parts.append(f"实际 zipmod：{resolution.primary_guid}")
+        parts.append(tr("report.add_section.text_975e7460ac", value1=resolution.primary_guid))
     method_label = dependency_resolution_label(resolution.match_method)
-    if method_label and method_label != "原始 GUID 命中":
-        parts.append(f"命中方式：{method_label}")
+    if method_label and method_label != tr("report.module.text_0a3c2fb2a4"):
+        parts.append(tr("report.add_section.text_0d3dd76e2b", value1=method_label))
     if getattr(resolution, "candidate_count", 0):
-        parts.append(f"候选：{getattr(resolution, 'candidate_count', 0)}")
+        parts.append(tr("report.dependency_resolution_note.text_7a2f7d02c4", value1=getattr(resolution, 'candidate_count', 0)))
     if getattr(resolution, "validation_status", "") == "confirmed":
         confirmed = []
         if getattr(resolution, "confirmed_category", ""):
@@ -222,7 +226,7 @@ def dependency_resolution_note(report: DependencyCheckResult, req: ModRequiremen
         if getattr(resolution, "confirmed_slot", ""):
             confirmed.append(f"Slot={getattr(resolution, 'confirmed_slot', '')}")
         if confirmed:
-            parts.append("已确认 " + " ".join(confirmed))
+            parts.append(tr("report.dependency_resolution_note.text_027da70b02") + " ".join(confirmed))
     diagnostic = str(getattr(resolution, "diagnostic", "") or "").strip()
     if diagnostic:
         parts.append(diagnostic)

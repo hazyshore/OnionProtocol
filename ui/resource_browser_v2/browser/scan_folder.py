@@ -1,6 +1,8 @@
 # 卡片浏览器文件夹扫描：处理添加目录、预检结果和扫描进度回调。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import time
 from pathlib import Path
 
@@ -23,8 +25,8 @@ class _ResourceBrowserAddFolderPreflightUiBridge(QObject):
         super().__init__(page)
         self.page = page
         self.thread = thread
-        self.title = str(title or "\u6dfb\u52a0\u6587\u4ef6\u5939")
-        self.initial_label = str(initial_label or "\u51c6\u5907\u6dfb\u52a0\u6587\u4ef6\u5939...")
+        self.title = str(title or tr("card_browser.start_add_folder_preflight.text_bb9468995e"))
+        self.initial_label = str(initial_label or tr("card_browser.start_add_folder_preflight.text_c575be8c2e"))
         self.result = None
         self.error = ""
 
@@ -115,8 +117,8 @@ class ResourceBrowserScanFolderMixin:
         *,
         recursive: bool,
         options: dict,
-        title: str = "\u6dfb\u52a0\u6587\u4ef6\u5939",
-        initial_label: str = "\u51c6\u5907\u6dfb\u52a0\u6587\u4ef6\u5939...",
+        title: str = tr("card_browser.start_add_folder_preflight.text_bb9468995e"),
+        initial_label: str = tr("card_browser.start_add_folder_preflight.text_c575be8c2e"),
         detect_moved_folder: bool = True,
     ) -> None:
         thread = QThread(self)
@@ -172,14 +174,14 @@ class ResourceBrowserScanFolderMixin:
             if str(error or "") == "cancelled":
                 self._hide_scan_progress()
                 return
-            self._show_scan_progress_error(f"{title}\u5931\u8d25\uff1a{str(error or '').strip()[:180]}")
+            self._show_scan_progress_error(tr("card_browser.finish_add_folder_preflight_thread.text_4b03f96c1f", value1=title, value2=str(error or '').strip()[:180]))
             return
         if not isinstance(result, AddFolderPreflightResult):
             self._folder_add_pending_folder = ""
             self._folder_add_pending_select_folder = ""
             self._folder_add_refresh_mode = False
             self._folder_add_auto_refresh = False
-            self._show_scan_progress_error(f"{title}\u5931\u8d25\uff1a\u9884\u68c0\u7ed3\u679c\u65e0\u6548")
+            self._show_scan_progress_error(tr("card_browser.finish_add_folder_preflight_thread.text_8b343b8394", value1=title))
             return
         self._continue_add_folder_after_preflight(result, title=title, initial_label=initial_label)
 
@@ -252,8 +254,8 @@ class ResourceBrowserScanFolderMixin:
         self,
         folder: str,
         *,
-        title: str = "\u6dfb\u52a0\u6587\u4ef6\u5939",
-        initial_label: str = "\u51c6\u5907\u6dfb\u52a0\u6587\u4ef6\u5939...",
+        title: str = tr("card_browser.start_add_folder_preflight.text_bb9468995e"),
+        initial_label: str = tr("card_browser.start_add_folder_preflight.text_c575be8c2e"),
         prepared_options: dict | None = None,
         reusable_items: dict | None = None,
     ) -> None:
@@ -262,7 +264,7 @@ class ResourceBrowserScanFolderMixin:
             self._folder_add_pending_select_folder = ""
             self._folder_add_refresh_mode = False
             self._folder_add_auto_refresh = False
-            QMessageBox.warning(self, f"{title}\u5931\u8d25", "\u672a\u627e\u5230\u5361\u7247\u6d4f\u89c8\u5668\u5165\u53e3\uff0c\u8bf7\u4ece\u4e3b\u7a97\u53e3\u91cd\u65b0\u6253\u5f00\u5361\u7247\u6d4f\u89c8\u5668\u3002")
+            QMessageBox.warning(self, tr("card_browser.start_add_folder_scan.text_1503255801", value1=title), tr("card_browser.start_add_folder_scan.text_7e3985c287"))
             return
         try:
             from ui.resource_browser_v2.indexing.scan import (
@@ -277,7 +279,7 @@ class ResourceBrowserScanFolderMixin:
             self._folder_add_pending_select_folder = ""
             self._folder_add_refresh_mode = False
             self._folder_add_auto_refresh = False
-            QMessageBox.warning(self, f"{title}\u5931\u8d25", f"\u5361\u7247\u6d4f\u89c8\u5668\u626b\u63cf\u6a21\u5757\u4e0d\u53ef\u7528\uff1a{exc}")
+            QMessageBox.warning(self, tr("card_browser.start_add_folder_scan.text_1503255801", value1=title), tr("card_browser.start_add_folder_scan.text_7c5383384f", value1=exc))
             return
 
         if prepared_options is None:
@@ -294,7 +296,7 @@ class ResourceBrowserScanFolderMixin:
                 self._folder_add_pending_select_folder = ""
                 self._folder_add_refresh_mode = False
                 self._folder_add_auto_refresh = False
-                QMessageBox.warning(self, f"{title}\u5931\u8d25", f"\u65e0\u6cd5\u51c6\u5907\u626b\u63cf\u53c2\u6570\uff1a{exc}")
+                QMessageBox.warning(self, tr("card_browser.start_add_folder_scan.text_1503255801", value1=title), tr("card_browser.perform_scan_folder_from_sidebar.text_6a761040e2", value1=exc))
                 return
         else:
             options = dict(prepared_options or {})
@@ -310,12 +312,7 @@ class ResourceBrowserScanFolderMixin:
         watcher_log = getattr(self, "_log_watcher_debug", None)
         if callable(watcher_log):
             watcher_log(
-                "启动流式扫描："
-                f"title={title} folder={folder} select_folder={select_folder} "
-                f"refresh_mode={bool(getattr(self, '_folder_add_refresh_mode', False))} "
-                f"auto_refresh={bool(getattr(self, '_folder_add_auto_refresh', False))} "
-                f"recursive={recursive} index_mode={bool(getattr(self, '_index_mode', False))} "
-                f"index_conn={getattr(self, '_index_cache_conn', None) is not None}"
+                tr("card_browser.start_add_folder_scan.text_3c97079387", value1=title, value2=folder, value3=select_folder, value4=bool(getattr(self, '_folder_add_refresh_mode', False)), value5=bool(getattr(self, '_folder_add_auto_refresh', False)), value6=recursive, value7=bool(getattr(self, '_index_mode', False)), value8=getattr(self, '_index_cache_conn', None) is not None)
             )
         self._begin_stream_scan_view(folder, select_folder=select_folder)
         self._show_scan_progress(0, 1, initial_label)
@@ -341,8 +338,8 @@ class ResourceBrowserScanFolderMixin:
                 worker.request_cancel()
             except RuntimeError:
                 pass
-            self.scan_progress_bar.setFormat("\u6b63\u5728\u53d6\u6d88\u626b\u63cf...")
-            self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88")
+            self.scan_progress_bar.setFormat(tr("card_browser.request_cancel_scan.text_42a35ee83f"))
+            self.scan_progress_label.setText(tr("card_browser.cancel_stream_scan.text_767b8412e9"))
 
         thread.started.connect(worker.run)
         worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
@@ -371,11 +368,11 @@ class ResourceBrowserScanFolderMixin:
         if current not in {0, total} and now - last < 0.08:
             return
         self._folder_add_last_progress_ui_at = now
-        name = Path(path).name if path and Path(str(path)).suffix else str(path or "\u6b63\u5728\u626b\u63cf...")
+        name = Path(path).name if path and Path(str(path)).suffix else str(path or tr("card_browser.on_stream_scan_item.text_f94247818e"))
         self._show_scan_progress(current, total, name)
         progress = self._folder_add_progress
         if progress is not None:
-            action = "\u6b63\u5728\u5237\u65b0\u5f53\u524d\u6587\u4ef6\u5939" if getattr(self, "_folder_add_refresh_mode", False) else "\u6b63\u5728\u6dfb\u52a0\u6587\u4ef6\u5939"
+            action = tr("card_browser.on_add_folder_progress.text_2c0e166952") if getattr(self, "_folder_add_refresh_mode", False) else tr("card_browser.on_add_folder_progress.text_bde26258cd")
             progress.setMaximum(total)
             progress.setValue(current)
             progress.setLabelText(f"{action}\uff1a{current}/{total}\n{name}")
@@ -397,7 +394,7 @@ class ResourceBrowserScanFolderMixin:
         self._stream_scan_view_dirty = True
         if hasattr(self, "_stream_ui_update_timer") and not self._stream_ui_update_timer.isActive():
             self._stream_ui_update_timer.start()
-        self._on_add_folder_progress(current, total, Path(str(getattr(item, "path", "") or "")).name or "\u6b63\u5728\u626b\u63cf...")
+        self._on_add_folder_progress(current, total, Path(str(getattr(item, "path", "") or "")).name or tr("card_browser.on_stream_scan_item.text_f94247818e"))
 
     # 这个函数块负责收尾添加文件夹线程流程，释放临时状态并触发后续刷新。
     def _finish_add_folder_thread(self) -> None:
@@ -460,8 +457,8 @@ class ResourceBrowserScanFolderMixin:
     # 这个函数块负责处理添加文件夹报告wascancelled，服务浏览器网格、侧栏或详情的当前运行路径。
     def _add_folder_report_was_cancelled(self, report) -> bool:
         warnings = [str(item) for item in list(getattr(report, "warnings", []) or [])]
-        legacy_cancel_marker = "\u9359\u6828\u79f7"
-        return any("取消" in item or legacy_cancel_marker in item or "cancel" in item.lower() for item in warnings)
+        legacy_cancel_marker = tr("card_browser.add_folder_report_was_cancelled.text_43d9f9bbf4")
+        return any(tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7") in item or legacy_cancel_marker in item or "cancel" in item.lower() for item in warnings)
 
     # 这个函数块负责停止流式扫描视图流程，确保后续刷新不会继续使用旧状态。
     def _stop_stream_scan_view(self) -> None:
@@ -502,7 +499,7 @@ class ResourceBrowserScanFolderMixin:
     # 这个函数块负责收尾添加文件夹扫描流程，释放临时状态并触发后续刷新。
     def _finish_add_folder_scan(self, folder: str, report) -> None:
         try:
-            self._set_add_folder_progress_label("\u6b63\u5728\u5237\u65b0\u6587\u4ef6\u5939\u7d22\u5f15...")
+            self._set_add_folder_progress_label(tr("card_browser.finish_add_folder_scan.text_1b83e22ec2"))
             select_folder = str(getattr(self, "_folder_add_pending_select_folder", "") or "")
             if self._add_folder_report_was_cancelled(report):
                 self._stream_scan_active = False
@@ -529,9 +526,9 @@ class ResourceBrowserScanFolderMixin:
         try:
             self._stream_scan_active = False
             self._close_add_folder_progress()
-            text = "\u5237\u65b0\u5931\u8d25" if getattr(self, "_folder_add_refresh_mode", False) else "\u626b\u63cf\u5931\u8d25"
+            text = tr("card_browser.refresh_current_folder.text_be6ff1fbf8") if getattr(self, "_folder_add_refresh_mode", False) else tr("card_browser.show_scan_progress_error.text_978790d9a1")
             if automatic:
-                text = "\u81ea\u52a8\u5237\u65b0\u5931\u8d25"
+                text = tr("card_browser.on_add_folder_failed.text_f4a860ab7b")
             self._show_scan_progress_error(f"{text}\uff1a{str(error or '').strip()[:180]}")
         finally:
             QTimer.singleShot(0, self._finish_add_folder_thread)

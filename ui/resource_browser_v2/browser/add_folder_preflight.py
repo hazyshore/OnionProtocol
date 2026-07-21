@@ -1,6 +1,8 @@
 # 卡片浏览器加文件夹预检：扫描前判断缓存、父索引和移动目录复用。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -158,11 +160,11 @@ def prepare_add_folder_preflight(
 ) -> AddFolderPreflightResult:
     folder_text = str(folder or "").strip()
     if not folder_text:
-        raise ValueError("文件夹路径为空。")
+        raise ValueError(tr("card_browser.prepare_add_folder_preflight.text_bdc9c258bc"))
     if not Path(folder_text).is_dir():
-        raise ValueError("选择的文件夹不存在。")
+        raise ValueError(tr("card_browser.perform_scan_folder_from_sidebar.text_fd0596055a"))
 
-    _emit_progress(progress_callback, "cache", "正在检查缓存索引...")
+    _emit_progress(progress_callback, "cache", tr("card_browser.prepare_add_folder_preflight.text_946d4b1fe7"))
     usable_cache, stale_cache, stale_reason = _cached_folder_manifest_state(
         folder_text,
         recursive=bool(recursive),
@@ -198,7 +200,7 @@ def prepare_add_folder_preflight(
             and usable_cache
             and not _cancelled(should_cancel)
         ):
-            _emit_progress(progress_callback, "move", "正在检测移动后的文件夹...")
+            _emit_progress(progress_callback, "move", tr("card_browser.prepare_add_folder_preflight.text_1dbb7b8167"))
             moved_candidate = find_moved_folder_candidate(ctx.conn, new_root=folder_text, recursive=bool(recursive))
     finally:
         if ctx is not None:
@@ -224,7 +226,7 @@ def prepare_add_folder_preflight(
                 _streaming_scan_cache_keys,
             )
 
-            _emit_progress(progress_callback, "scan", "正在准备扫描缓存...")
+            _emit_progress(progress_callback, "scan", tr("card_browser.prepare_add_folder_preflight.text_405d98f37d"))
             options_key, signature = _streaming_scan_cache_keys(scan_options)
             scan_options["options_key"] = options_key
             scan_options["signature"] = signature
@@ -232,7 +234,7 @@ def prepare_add_folder_preflight(
             if load_reusable_items and not _cancelled(should_cancel):
                 reusable_items = _load_manage_incremental_reusable_items(scan_options)
         except Exception as exc:
-            raise RuntimeError(f"无法准备扫描参数：{exc}") from exc
+            raise RuntimeError(tr("card_browser.perform_scan_folder_from_sidebar.text_6a761040e2", value1=exc)) from exc
 
     return AddFolderPreflightResult(
         folder=folder_text,

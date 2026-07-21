@@ -1,3 +1,6 @@
+
+
+from app.i18n import tr
 import os
 import os
 from pathlib import Path
@@ -108,7 +111,7 @@ class DraculaTitleBar(QFrame):
         brand_text_layout.setSpacing(0)
         self.brand_title = QLabel("Onion Protocol")
         self.brand_title.setObjectName("BrandTitleLabel")
-        self.brand_subtitle = QLabel(f"洋葱协议 / {APP_VERSION_SHORT}")
+        self.brand_subtitle = QLabel(tr("ui.init.text_ee3ce07c4c", value1=APP_VERSION_SHORT))
         self.brand_subtitle.setObjectName("BrandSubtitleLabel")
         self.brand_subtitle.setProperty("updateAlert", False)
         self.brand_subtitle.setProperty("updateAlertPhase", "off")
@@ -124,7 +127,7 @@ class DraculaTitleBar(QFrame):
         title_area_layout.setContentsMargins(14, 0, 0, 0)
         title_area_layout.setSpacing(8)
 
-        self.title_label = QLabel("洋葱协议 - KK/KKS工具箱")
+        self.title_label = QLabel(tr("ui.init.text_d18edc09a5"))
         self.title_label.setObjectName("WindowTitleLabel")
         self.title_label.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
         title_area_layout.addWidget(self.title_label, 1)
@@ -157,20 +160,20 @@ class DraculaTitleBar(QFrame):
         title_area_layout.addWidget(self.page_title_group, 1)
         self._apply_page_title_scale()
 
-        self.btn_min = self.create_title_button("line.svg", "—", "最小化")
+        self.btn_min = self.create_title_button("line.svg", "—", tr("card_browser.init.text_ca8223c5fc"))
         if parent is not None:
             self.btn_min.installEventFilter(parent)
             self.btn_min.clicked.connect(parent.showMinimized)
         title_area_layout.addWidget(self.btn_min)
 
-        self.btn_max = self.create_title_button("zuidahua.svg", "□", "最大化 / 还原")
+        self.btn_max = self.create_title_button("zuidahua.svg", "□", tr("card_browser.init.text_572113a0f6"))
         self._max_icon_loaded = not self.btn_max.icon().isNull()
         if parent is not None:
             self.btn_max.installEventFilter(parent)
             self.btn_max.clicked.connect(self.toggle_max_restore)
         title_area_layout.addWidget(self.btn_max)
 
-        self.btn_close = self.create_title_button("X.svg", "×", "关闭", close=True)
+        self.btn_close = self.create_title_button("X.svg", "×", tr("card_browser.show_detail_tag_picker.text_6c14bd7f6f"), close=True)
         if parent is not None:
             self.btn_close.installEventFilter(parent)
             self.btn_close.clicked.connect(parent.close)

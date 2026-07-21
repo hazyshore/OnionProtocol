@@ -1,3 +1,6 @@
+
+
+from app.i18n import tr
 import re
 from pathlib import Path
 
@@ -14,7 +17,7 @@ def split_volume_info(file_path):
         num_text = match.group("num")
         return {
             "type": "7z",
-            "label": "7-Zip 分卷",
+            "label": tr("report.split_volume_info.text_65b3b30c20"),
             "base_name": base_name,
             "num": int(num_text),
             "num_text": num_text,
@@ -28,7 +31,7 @@ def split_volume_info(file_path):
         num_text = match.group("num")
         return {
             "type": "rar_part",
-            "label": "RAR 分卷",
+            "label": tr("report.split_volume_info.text_a3dd1d079b"),
             "base_name": base_name,
             "num": int(num_text),
             "num_text": num_text,
@@ -42,7 +45,7 @@ def split_volume_info(file_path):
         num_text = match.group("num")
         return {
             "type": "rar_old",
-            "label": "RAR 老式分卷",
+            "label": tr("report.split_volume_info.text_b9f0721392"),
             "base_name": base_name,
             "num": int(num_text) + 2,
             "num_text": num_text,
@@ -56,7 +59,7 @@ def split_volume_info(file_path):
         num_text = match.group("num")
         return {
             "type": "zip_split",
-            "label": "ZIP 分卷",
+            "label": tr("report.split_volume_info.text_aadbb1ef23"),
             "base_name": base_name,
             "num": int(num_text),
             "num_text": num_text,
@@ -70,7 +73,7 @@ def split_volume_info(file_path):
             if any(re.fullmatch(re.escape(base_name) + r"\.r\d{2,3}", item.name, re.IGNORECASE) for item in path.parent.iterdir()):
                 return {
                     "type": "rar_old",
-                    "label": "RAR 老式分卷",
+                    "label": tr("report.split_volume_info.text_b9f0721392"),
                     "base_name": base_name,
                     "num": 1,
                     "num_text": "rar",
@@ -86,7 +89,7 @@ def split_volume_info(file_path):
             if any(re.fullmatch(re.escape(base_name) + r"\.z\d{2,3}", item.name, re.IGNORECASE) for item in path.parent.iterdir()):
                 return {
                     "type": "zip_split",
-                    "label": "ZIP 分卷",
+                    "label": tr("report.split_volume_info.text_aadbb1ef23"),
                     "base_name": base_name,
                     "num": 999999,
                     "num_text": "zip",
@@ -109,7 +112,7 @@ def discover_split_parts(first_path, info):
     try:
         siblings = list(first_path.parent.iterdir())
     except Exception as e:
-        return [], [f"无法读取分卷所在目录：{e}"]
+        return [], [tr("report.discover_split_parts.text_51b60edf15", value1=e)]
 
     for item in siblings:
         if not item.is_file():
@@ -146,6 +149,6 @@ def discover_split_parts(first_path, info):
                     missing_names.append(f"{info['base_name']}.r{n - 2:02d}" if n > 1 else f"{info['base_name']}.rar")
                 elif info["type"] == "zip_split":
                     missing_names.append(f"{info['base_name']}.z{n:02d}")
-            errors.append("分卷不连续，缺少：" + "、".join(missing_names))
+            errors.append(tr("report.discover_split_parts.text_2438e03cac") + "、".join(missing_names))
 
     return [parts[n] for n in sorted(parts)], errors

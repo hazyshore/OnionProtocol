@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -56,7 +59,7 @@ def restore_backup_to_target(backup_path: str | Path, target_path: str | Path) -
     backup = Path(backup_path)
     target = Path(target_path)
     if not backup.is_file():
-        raise SafeWriteError(f"备份文件不存在：{backup}")
+        raise SafeWriteError(tr("report.restore_backup_to_target.text_d6a36f6126", value1=backup))
     if not target.parent.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():

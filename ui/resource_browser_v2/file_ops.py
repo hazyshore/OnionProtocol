@@ -1,6 +1,8 @@
 # 卡片浏览器 v2 文件 helper：提供复制、重命名和路径去重等无 UI 文件工具。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import re
 import shutil
 from pathlib import Path
@@ -52,7 +54,7 @@ def _rename_unique_target(source: Path, desired: Path, reserved: set[str]) -> Pa
             return candidate
         if key not in reserved and not candidate.exists():
             return candidate
-    raise RuntimeError(f"无法生成不冲突的文件名：{desired.name}")
+    raise RuntimeError(tr("card_browser.rename_unique_target.text_f17cbc518f", value1=desired.name))
 
 
 
@@ -65,11 +67,11 @@ def _copy_one_unique(source: str | Path, target_dir: str | Path, preferred_name:
     src = Path(source)
     target = Path(target_dir)
     if not src.is_file():
-        return False, "", f"文件不存在：{src}"
+        return False, "", tr("card_browser.copy_one_unique.text_c5c84d23a1", value1=src)
     try:
         target.mkdir(parents=True, exist_ok=True)
     except Exception as exc:
-        return False, "", f"创建目录失败：{target} | {exc}"
+        return False, "", tr("card_browser.copy_one_unique.text_4522a159bf", value1=target, value2=exc)
 
     name = preferred_name or src.name
     name = _INVALID_FILENAME_CHARS_RE.sub("_", str(name)).strip(" ._") or src.name
@@ -101,11 +103,11 @@ def _copy_or_move_one_unique(
     src = Path(source)
     target = Path(target_dir)
     if not src.is_file():
-        return False, "", f"文件不存在：{src}"
+        return False, "", tr("card_browser.copy_one_unique.text_c5c84d23a1", value1=src)
     try:
         target.mkdir(parents=True, exist_ok=True)
     except Exception as exc:
-        return False, "", f"创建目录失败：{target} | {exc}"
+        return False, "", tr("card_browser.copy_one_unique.text_4522a159bf", value1=target, value2=exc)
 
     name = preferred_name or src.name
     name = _INVALID_FILENAME_CHARS_RE.sub("_", str(name)).strip(" ._") or src.name
@@ -125,8 +127,8 @@ def _copy_or_move_one_unique(
             shutil.copy2(src, dst)
         return True, str(dst), ""
     except Exception as exc:
-        action = "移动" if move else "复制"
-        return False, "", f"{src.name}：{action}失败：{exc}"
+        action = tr("card_browser.folder_ops.finish_file_operation.text_591f3aa55f") if move else tr("card_browser.folder_ops.show_folder_tree_context_menu.text_4edd1d0087")
+        return False, "", tr("card_browser.copy_or_move_one_unique.text_c789317600", value1=src.name, value2=action, value3=exc)
 
 
 # 这个函数块负责处理复制oneskipexisting，供卡片浏览器 v2 调用链复用。
@@ -137,14 +139,14 @@ def _copy_one_skip_existing(source: str | Path, target_dir: str | Path) -> tuple
     src = Path(source)
     target = Path(target_dir)
     if not src.is_file():
-        return "error", "", f"文件不存在：{src}"
+        return "error", "", tr("card_browser.copy_one_unique.text_c5c84d23a1", value1=src)
     try:
         target.mkdir(parents=True, exist_ok=True)
     except Exception as exc:
-        return "error", "", f"创建目录失败：{target} | {exc}"
+        return "error", "", tr("card_browser.copy_one_unique.text_4522a159bf", value1=target, value2=exc)
     dst = target / src.name
     if dst.exists():
-        return "skipped", str(dst), "同名文件已存在"
+        return "skipped", str(dst), tr("card_browser.copy_one_skip_existing.text_19c091cec7")
     try:
         shutil.copy2(src, dst)
         return "copied", str(dst), ""
@@ -166,7 +168,7 @@ def _copy_files_skip_existing(paths, target_dir):
     for raw in paths:
         src = Path(raw)
         if not src.is_file():
-            errors.append(f"文件不存在：{src}")
+            errors.append(tr("card_browser.copy_one_unique.text_c5c84d23a1", value1=src))
             continue
         key = str(src.resolve(strict=False)).lower()
         if key in seen_sources:

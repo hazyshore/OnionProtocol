@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import time
 import uuid
 
@@ -12,7 +15,7 @@ from ui.themes import default_theme, theme_color
 
 CARD_BROWSER_PAGE_INDEX = 2
 
-_DEFAULT_STATUS_TEXT = "\u5361\u7247\u6d4f\u89c8\u5668"
+_DEFAULT_STATUS_TEXT = tr("card_browser.send_card_paths_to_share_center.text_fb54b56c3a")
 _STATUS_STYLES = {
     "normal": "#50fa7b",
     "empty": "#f1fa8c",
@@ -75,7 +78,7 @@ class CardBrowserTitleToolbarController:
         menu_button.setEnabled(False)
         toolbar_layout.addWidget(menu_button)
 
-        title = QLabel("卡片浏览器")
+        title = QLabel(tr("card_browser.send_card_paths_to_share_center.text_fb54b56c3a"))
         title.setObjectName("CardBrowserTitleText")
         title.setMinimumWidth(96)
         toolbar_layout.addWidget(title)
@@ -115,7 +118,7 @@ class CardBrowserTitleToolbarController:
 
         self.search = QLineEdit()
         self.search.setObjectName("CardBrowserTitleSearch")
-        self.search.setPlaceholderText("搜索角色名 / 昵称 / 文件名 / 类型")
+        self.search.setPlaceholderText(tr("card_browser.setup_ui.text_0af8a5b1d4"))
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(300)
         self.search.textChanged.connect(self.on_search_changed)
@@ -177,9 +180,9 @@ class CardBrowserTitleToolbarController:
         value = str(text or _DEFAULT_STATUS_TEXT).strip() or _DEFAULT_STATUS_TEXT
         state_text = str(state or "normal").strip().lower()
         if state_text == "thumbnail":
-            return "\u751f\u6210\u7f29\u7565\u56fe\u4e2d"
-        if value.startswith("\u52a0\u8f7d\u8d44\u6e90") or value.startswith("\u626b\u63cf\u8d44\u6e90"):
-            return "\u52a0\u8f7d\u8d44\u6e90"
+            return tr("card_browser.prewarm_thumbnail_cache_background.text_6c47f2df55")
+        if value.startswith(tr("card_browser.show_scan_progress.text_b37d3cfc62")) or value.startswith(tr("ui.normalize_status_text.text_9d4fe916c9")):
+            return tr("card_browser.show_scan_progress.text_b37d3cfc62")
         return value
 
     def _status_role_for(self, source: str, state: str, role: str = "") -> str:
@@ -330,7 +333,7 @@ class CardBrowserTitleToolbarController:
         source = self._background_task_source(key)
         if active:
             self.set_status(
-                text or "\u751f\u6210\u7f29\u7565\u56fe\u4e2d",
+                text or tr("card_browser.prewarm_thumbnail_cache_background.text_6c47f2df55"),
                 state,
                 source=source,
                 priority=priority,
@@ -367,7 +370,7 @@ class CardBrowserTitleToolbarController:
         elif browser is None or self._window_has_recent_folder():
             self.clear_status("empty")
         else:
-            self.set_status("\u65e0\u6587\u4ef6\u5939", "empty", source="empty", priority=1)
+            self.set_status(tr("ui.sync_empty_folder_status.text_1360587dd6"), "empty", source="empty", priority=1)
 
     def _window_has_recent_folder(self) -> bool:
         combo = getattr(self.window, "koi_manage_folder_line", None)

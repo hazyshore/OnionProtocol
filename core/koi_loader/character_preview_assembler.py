@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import math
 import shutil
@@ -123,29 +125,29 @@ _ROLE_VISIBILITY_DEFAULT = {
 }
 
 _ROLE_GROUP_LABELS = {
-    "body": "身体",
-    "face": "脸部",
-    "head": "头部",
-    "hair_front": "头发/前发",
-    "hair_back": "头发/后发",
-    "hair_side": "头发/侧发",
-    "hair": "头发",
-    "clothes_top": "服装/上衣",
-    "clothes_bottom": "服装/下装",
-    "underwear": "服装/内衣",
-    "gloves": "手套",
-    "legwear": "袜裤",
-    "shoes": "鞋子",
-    "accessory": "饰品",
-    "unknown": "未识别",
+    "body": tr("report.module.text_720c230fe9"),
+    "face": tr("report.module.text_6d0c59efa9"),
+    "head": tr("report.module.text_60c0c8849b"),
+    "hair_front": tr("report.module.text_51a5ade303"),
+    "hair_back": tr("report.module.text_0fd04a12d8"),
+    "hair_side": tr("report.module.text_b53bc444af"),
+    "hair": tr("report.candidate_priority.text_14705f3192"),
+    "clothes_top": tr("report.module.text_95ffea3008"),
+    "clothes_bottom": tr("report.module.text_78e5fee7c4"),
+    "underwear": tr("report.module.text_03317f23e7"),
+    "gloves": tr("report.module.text_77b1a53aa2"),
+    "legwear": tr("report.module.text_01b3538725"),
+    "shoes": tr("report.module.text_6ff5d6338c"),
+    "accessory": tr("report.candidate_priority.text_2074803eff"),
+    "unknown": tr("report.module.text_face982a4a"),
 }
 
 _ROLE_GROUP_LABELS.update(
     {
-        "eye": "眼睛",
-        "eyeline": "眼线",
-        "eyebrow": "眉毛",
-        "noseline": "鼻线",
+        "eye": tr("report.scan_game_base_resources.text_f3a75d548d"),
+        "eyeline": tr("report.module.text_678622ac9b"),
+        "eyebrow": tr("report.module.text_5c77079d7e"),
+        "noseline": tr("report.module.text_498402cd91"),
         "accessory_hair_pin": "??/??",
         "accessory_headtop": "??/??",
         "accessory_face": "??/??",
@@ -225,7 +227,7 @@ def assemble_character_preview_scene(
     if max_meshes is not None:
         source_parts = source_parts[: max(0, int(max_meshes))]
     if not source_parts:
-        report.warnings.append("预览清单中没有可装配的 OBJ。")
+        report.warnings.append(tr("report.assemble_character_preview_scene.text_ca6c95c392"))
         _write_assembly_manifest(report, out_dir)
         return report
 
@@ -233,16 +235,16 @@ def assemble_character_preview_scene(
     for part in source_parts:
         path = Path(part.obj_path)
         if not path.exists():
-            report.warnings.append(f"装配跳过：OBJ 不存在：{path}")
+            report.warnings.append(tr("report.assemble_character_preview_scene.text_05b98adb29", value1=path))
             continue
         mesh = load_obj_mesh(path)
         if mesh.is_empty:
-            report.warnings.append(f"装配跳过：OBJ 无顶点：{path}")
+            report.warnings.append(tr("report.assemble_character_preview_scene.text_29c6f723b9", value1=path))
             continue
         meshes.append((part, mesh))
 
     if not meshes:
-        report.warnings.append("所有 OBJ 都无法读取，未生成装配场景。")
+        report.warnings.append(tr("report.assemble_character_preview_scene.text_6fe976ba29"))
         _write_assembly_manifest(report, out_dir)
         return report
 
@@ -295,7 +297,7 @@ def assemble_character_preview_scene(
                 warnings=report.warnings,
             )
         except Exception as exc:
-            report.warnings.append(f"装配 OBJ 失败：{source_path} | {exc}")
+            report.warnings.append(tr("report.assemble_character_preview_scene.text_87fa7bcbf7", value1=source_path, value2=exc))
             continue
 
         assembled_mesh = load_obj_mesh(out_path)
@@ -373,15 +375,15 @@ def assemble_character_preview_scene(
     report.visibility_groups = dict(grouped)
 
     if hide_unknown and report.role_counts.get("unknown"):
-        report.diagnostics.append(f"未识别部件默认隐藏：{report.role_counts['unknown']} 个。")
+        report.diagnostics.append(tr("report.assemble_character_preview_scene.text_8827f37366", value1=report.role_counts['unknown']))
     if any(_has_nonzero_offset(part.placement_offset) for part in assembled_parts):
-        report.diagnostics.append("已应用 V2 粗略挂点偏移：保留原始 OBJ 坐标，对饰品和过低的头部/发型做小范围锚点校正。")
+        report.diagnostics.append(tr("report.assemble_character_preview_scene.text_70b79335e0"))
     if normalize:
         report.diagnostics.append(
-            f"已应用全局归一：scale={transform.scale:.6g}, offset={tuple(round(v, 6) for v in transform.offset)}。"
+            tr("report.assemble_character_preview_scene.text_b91d87fae2", value1=transform.scale, value2=tuple((round(v, 6) for v in transform.offset)))
         )
     else:
-        report.diagnostics.append("未应用几何归一，仅复制/重写 OBJ。")
+        report.diagnostics.append(tr("report.assemble_character_preview_scene.text_c0bbace735"))
 
     _write_assembly_manifest(report, out_dir)
     return report
@@ -1146,33 +1148,30 @@ def character_preview_assembly_report_to_json(report: CharacterPreviewAssemblyRe
 
 def character_preview_assembly_report_to_text(report: CharacterPreviewAssemblyReport) -> str:
     lines: List[str] = []
-    lines.append("# 角色卡真实部件装配预览报告")
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_6574d4c515"))
     lines.append("")
-    lines.append(f"角色卡：{report.card_path}")
-    lines.append(f"游戏类型：{report.game_title} ({report.game})")
-    lines.append(f"预览目录：{report.preview_dir}")
-    lines.append(f"装配目录：{report.assembly_dir}")
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_4a814c192b", value1=report.card_path))
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_3b2a54b6b3", value1=report.game_title, value2=report.game))
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_ad1f720fd5", value1=report.preview_dir))
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_f5ceb71b8a", value1=report.assembly_dir))
     lines.append(
-        f"统计：assembled={report.assembled_count}, visible={report.visible_count}, vertices={report.vertex_count}, triangles={report.triangle_count}"
+        tr("report.character_preview_assembly_report_to_text.text_7b230d9505", value1=report.assembled_count, value2=report.visible_count, value3=report.vertex_count, value4=report.triangle_count)
     )
     lines.append(
-        "全局变换："
-        f" scale={report.transform.scale:.6g}, offset={tuple(round(v, 6) for v in report.transform.offset)}, "
-        f"source_min={tuple(round(v, 6) for v in report.transform.source_bounds_min)}, "
-        f"source_max={tuple(round(v, 6) for v in report.transform.source_bounds_max)}"
+        tr("report.character_preview_assembly_report_to_text.text_0f9a549930", value1=report.transform.scale, value2=tuple((round(v, 6) for v in report.transform.offset)), value3=tuple((round(v, 6) for v in report.transform.source_bounds_min)), value4=tuple((round(v, 6) for v in report.transform.source_bounds_max)))
     )
     if report.group_counts:
-        lines.append("分组：" + ", ".join(f"{k}={v}" for k, v in sorted(report.group_counts.items())))
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_e14c2915ed") + ", ".join(f"{k}={v}" for k, v in sorted(report.group_counts.items())))
     if report.role_counts:
-        lines.append("角色部件：" + ", ".join(f"{k}={v}" for k, v in sorted(report.role_counts.items())))
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_45f7ed4341") + ", ".join(f"{k}={v}" for k, v in sorted(report.role_counts.items())))
     lines.append("")
     if report.parts:
-        lines.append("## 装配部件")
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_d40380acc3"))
         for part in report.parts:
-            visible = "显示" if part.visible else "隐藏"
+            visible = tr("report.character_preview_assembly_report_to_text.text_71b6771bc7") if part.visible else tr("report.scene_info_to_text.text_bb0e7e01aa")
             label = _ROLE_GROUP_LABELS.get(part.role, part.role)
             lines.append(f"### {part.index + 1}. {part.display_name}")
-            lines.append(f"- 角色部件：{label} ({part.role}) / {visible} / load_order={part.load_order}")
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_362e7511fd", value1=label, value2=part.role, value3=visible, value4=part.load_order))
             lines.append(f"- ID：{part.item_id} | List：{part.list_name or '-'}")
             if part.parent_key:
                 lines.append(f"- ParentKey：{part.parent_key}")
@@ -1185,29 +1184,29 @@ def character_preview_assembly_report_to_text(report: CharacterPreviewAssemblyRe
                 lines.append(f"- MainAB：{part.main_ab}")
             if part.main_data:
                 lines.append(f"- MainData：{part.main_data}")
-            lines.append(f"- 源 OBJ：{part.source_obj_path}")
-            lines.append(f"- 装配 OBJ：{part.assembled_obj_path}")
-            lines.append(f"- 顶点/面：{part.vertex_count} / {part.triangle_count}")
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_f88286f862", value1=part.source_obj_path))
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_426f47e2ec", value1=part.assembled_obj_path))
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_ce3fcc9338", value1=part.vertex_count, value2=part.triangle_count))
             if part.placement_role:
-                lines.append(f"- V1 挂点：{part.placement_role} / offset={tuple(round(v, 6) for v in part.placement_offset)}")
-            lines.append(f"- 原始范围：{tuple(round(v, 6) for v in part.original_bounds_min)} → {tuple(round(v, 6) for v in part.original_bounds_max)}")
-            lines.append(f"- 装配范围：{tuple(round(v, 6) for v in part.assembled_bounds_min)} → {tuple(round(v, 6) for v in part.assembled_bounds_max)}")
-            lines.append(f"- 置信：{part.match_kind} / score={part.score:.1f}")
+                lines.append(tr("report.character_preview_assembly_report_to_text.text_87557d30d5", value1=part.placement_role, value2=tuple((round(v, 6) for v in part.placement_offset))))
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_d0502e6c7d", value1=tuple((round(v, 6) for v in part.original_bounds_min)), value2=tuple((round(v, 6) for v in part.original_bounds_max))))
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_76ac4411fd", value1=tuple((round(v, 6) for v in part.assembled_bounds_min)), value2=tuple((round(v, 6) for v in part.assembled_bounds_max))))
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_5a1c7146c9", value1=part.match_kind, value2=part.score))
             if part.note:
-                lines.append(f"- 备注：{part.note}")
+                lines.append(tr("report.character_preview_assembly_report_to_text.text_3833cc1e5e", value1=part.note))
             lines.append("")
     if report.visible_obj_paths:
-        lines.append("## 默认加载 OBJ")
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_40e810b575"))
         for path in report.visible_obj_paths:
             lines.append(f"- {path}")
         lines.append("")
     if report.diagnostics:
-        lines.append("## 诊断")
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_91b4a12c51"))
         for item in report.diagnostics[:100]:
             lines.append(f"- {item}")
         lines.append("")
     if report.warnings:
-        lines.append("## 警告")
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_cda4950d84"))
         for item in report.warnings[:100]:
             lines.append(f"- {item}")
     return "\n".join(lines)

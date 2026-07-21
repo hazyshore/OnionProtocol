@@ -1,6 +1,8 @@
 # 卡片浏览器管理扫描：迁移旧卡片管理扫描、最近路径和缓存命中逻辑。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 from pathlib import Path
 
@@ -43,10 +45,10 @@ from ui.resource_browser_v2.settings import resource_browser_scan_workers
 
 
 _USERDATA_CARD_FILTERS = {
-    "\u5168\u90e8": "all",
-    "\u89d2\u8272\u5361": "character",
-    "\u670d\u88c5\u5361": "coordinate",
-    "\u573a\u666f\u5361": "scene",
+    tr("card_browser.make_tag_manager_tree.text_778fc8f994"): "all",
+    tr("card_browser.organize_current_manage_folder.text_5faece5e08"): "character",
+    tr("card_browser.organize_current_manage_folder.text_65bef0dc74"): "coordinate",
+    tr("card_browser.organize_current_manage_folder.text_f02fb4430f"): "scene",
 }
 _MANAGE_RECENT_FOLDERS_LIMIT = 10
 
@@ -259,7 +261,7 @@ def _reuse_current_manage_scan_if_possible(self, options: dict, check_dependenci
     populate_card_table(self, report)
     _refresh_manage_embedded_resource_browser(self)
     if hasattr(self, "log"):
-        self.log(f"[\u5361\u7247\u6d4f\u89c8\u5668] \u5df2\u590d\u7528\u5f53\u524d\u626b\u63cf\u7ed3\u679c\uff1a{getattr(report, 'root', options.get('folder', ''))}")
+        self.log(tr("card_browser.reuse_current_manage_scan_if_possible.text_394d98acd2", value1=getattr(report, 'root', options.get('folder', ''))))
     log_manage_batch_summary(self, report, bool(check_dependencies))
     return True
 
@@ -283,7 +285,7 @@ def _try_apply_manage_resource_index_cache(self, options: dict, check_dependenci
     if callable(start_task) and callable(finish_task):
         token = start_task(
             "resource_cache_load",
-            text="\u8bfb\u53d6\u7f13\u5b58",
+            text=tr("card_browser.try_start_index_mode.text_1c690a54fc"),
             state="cache",
             priority=80,
             role="foreground",
@@ -294,7 +296,7 @@ def _try_apply_manage_resource_index_cache(self, options: dict, check_dependenci
         status = getattr(self, "set_card_browser_title_status", None)
         clear_status = getattr(self, "clear_card_browser_title_status", None)
         if callable(status):
-            status("\u8bfb\u53d6\u7f13\u5b58", "cache", source="scan", priority=80)
+            status(tr("card_browser.try_start_index_mode.text_1c690a54fc"), "cache", source="scan", priority=80)
             if callable(clear_status):
                 QTimer.singleShot(1600, lambda: clear_status(source="scan"))
 
@@ -306,11 +308,7 @@ def _try_apply_manage_resource_index_cache(self, options: dict, check_dependenci
     _refresh_manage_embedded_resource_browser(self)
     if hasattr(self, "log"):
         self.log(
-            "[\u5361\u7247\u6d4f\u89c8\u5668] \u5df2\u76f4\u63a5\u8bfb\u53d6\u5361\u7247\u7d22\u5f15\u7f13\u5b58\uff1a"
-            f"{options.get('folder', '')}\n"
-            f"  \u7f13\u5b58\u6761\u76ee\uff1a{total} | \u89d2\u8272\u5361\uff1a{int(stats.get('character', 0) or 0)} | "
-            f"\u670d\u88c5\u5361\uff1a{int(stats.get('coordinate', 0) or 0)} | \u573a\u666f\u5361\uff1a{int(stats.get('scene', 0) or 0)}\n"
-            "  \u5982\u9700\u53d1\u73b0\u65b0\u589e\u6587\u4ef6\uff0c\u8bf7\u6267\u884c\u91cd\u65b0\u626b\u63cf\u3002"
+            tr("card_browser.try_apply_manage_resource_index_cache.text_6d31b4755e", value1=options.get('folder', ''), value2=total, value3=int(stats.get('character', 0) or 0), value4=int(stats.get('coordinate', 0) or 0), value5=int(stats.get('scene', 0) or 0))
         )
     return True
 
@@ -329,7 +327,7 @@ def _apply_cached_manage_scan_report(self, report: BatchKoiReport, check_depende
     populate_card_table(self, report)
     _refresh_manage_embedded_resource_browser(self)
     if hasattr(self, "log"):
-        self.log(f"[\u5361\u7247\u6d4f\u89c8\u5668] \u5df2\u4ece\u7f13\u5b58\u6062\u590d\u626b\u63cf\u7ed3\u679c\uff1a{report.root}")
+        self.log(tr("card_browser.apply_cached_manage_scan_report.text_899b57bea9", value1=report.root))
     log_manage_batch_summary(self, report, bool(check_dependencies))
     _notify_empty_manage_scan(self, report)
 
@@ -345,15 +343,15 @@ def _notify_empty_manage_scan(parent, report: BatchKoiReport) -> None:
         if raw_card_count <= 0:
             _show_manage_scan_message(
                 parent,
-                "扫描完成",
-                "当前 UserData 没有找到任何卡片。\n\n已检查角色卡、服装卡和场景卡；普通 PNG 不会显示在 UserData 扫描结果里。",
+                tr("card_browser.notify_empty_manage_scan.text_936420feb0"),
+                tr("card_browser.notify_empty_manage_scan.text_c6c08af640"),
             )
             return
         if type_filter != "all" and not getattr(report, "items", None):
             _show_manage_scan_message(
                 parent,
-                "扫描完成",
-                f"当前 UserData 没有找到{_userdata_filter_mode_label(type_filter)}。\n\n可以重新点击 UserData 按钮，选择“全部”或其他卡片类型。",
+                tr("card_browser.notify_empty_manage_scan.text_936420feb0"),
+                tr("card_browser.notify_empty_manage_scan.text_b69efeb6b7", value1=_userdata_filter_mode_label(type_filter)),
             )
             return
 
@@ -361,18 +359,18 @@ def _notify_empty_manage_scan(parent, report: BatchKoiReport) -> None:
         if raw_png_count > 0:
             _show_manage_scan_message(
                 parent,
-                "扫描完成",
-                "扫描到了 PNG 文件，但没有找到可显示的卡片。\n\n普通 PNG 已过滤，不会显示在卡片浏览器里。",
+                tr("card_browser.notify_empty_manage_scan.text_936420feb0"),
+                tr("card_browser.notify_empty_manage_scan.text_fa5c75a037"),
             )
             return
         _show_manage_scan_message(
             parent,
-            "扫描完成",
-            "当前文件夹没有找到 PNG 文件。\n\n卡片浏览器只扫描 .png 角色卡、服装卡、场景卡；如果选择的是游戏目录或其他资源目录，请改选实际存放卡片 PNG 的文件夹。",
+            tr("card_browser.notify_empty_manage_scan.text_936420feb0"),
+            tr("card_browser.notify_empty_manage_scan.text_cf9a49d1ef"),
         )
         return
     if not getattr(report, "items", None):
-        _show_manage_scan_message(parent, "扫描完成", "扫描到了 PNG 文件，但没有找到可显示的卡片。\n\n普通 PNG 已过滤，不会显示在卡片浏览器里。")
+        _show_manage_scan_message(parent, tr("card_browser.notify_empty_manage_scan.text_936420feb0"), tr("card_browser.notify_empty_manage_scan.text_fa5c75a037"))
 
 
 # 这个函数块负责应用completed管理页扫描报告结果，把后台数据转换为当前 UI 状态。 这里兼容旧卡片管理扫描入口。
@@ -510,7 +508,7 @@ def _scan_manage_dropped_folder(self, folder: str) -> None:
 
 # 这个函数块负责处理choose管理页文件夹，保持旧扫描数据和 v2 索引服务一致。
 def choose_manage_folder(self):
-    folder = QFileDialog.getExistingDirectory(self, "\u9009\u62e9\u5361\u7247\u6587\u4ef6\u5939", str(Path.home()))
+    folder = QFileDialog.getExistingDirectory(self, tr("card_browser.choose_manage_folder.text_73d6411f2c"), str(Path.home()))
     if not folder:
         return
     self._koi_manage_filter_ordinary_png = True
@@ -546,15 +544,15 @@ def choose_game_userdata_folder(self, game: str):
     if not userdata:
         QMessageBox.information(
             self,
-            "\u63d0\u793a",
-            f"\u672a\u627e\u5230 {game.upper()} UserData \u76ee\u5f55\uff0c\u8bf7\u5148\u5728\u8f6f\u4ef6\u8bbe\u7f6e\u91cc\u9009\u62e9\u6e38\u620f\u6839\u76ee\u5f55\u3002",
+            tr("card_browser.organize_current_manage_folder.text_ab3656a956"),
+            tr("card_browser.choose_game_userdata_folder.text_99fa2e3ddd", value1=game.upper()),
         )
         return
     labels = list(_USERDATA_CARD_FILTERS.keys())
     selected, ok = QInputDialog.getItem(
         self,
-        f"\u9009\u62e9 {game.upper()} UserData \u626b\u63cf\u8303\u56f4",
-        "\u626b\u63cf\u5185\u5bb9\uff1a",
+        tr("card_browser.choose_game_userdata_folder.text_310a7ac399", value1=game.upper()),
+        tr("card_browser.choose_game_userdata_folder.text_4ff067db0f"),
         labels,
         0,
         False,
@@ -564,7 +562,7 @@ def choose_game_userdata_folder(self, game: str):
     self.koi_manage_current_game = game
     self._koi_manage_filter_ordinary_png = True
     self._koi_manage_card_type_filter = _USERDATA_CARD_FILTERS.get(selected, "all")
-    _set_auto_game_label(self, game, "\u914d\u7f6e\u8def\u5f84")
+    _set_auto_game_label(self, game, tr("card_browser.choose_game_userdata_folder.text_3902cc6a40"))
     _set_manage_folder_text(self, userdata)
     _remember_manage_recent_folder(self, userdata)
     self.koi_manage_recursive_check.setChecked(True)
@@ -576,10 +574,10 @@ def choose_game_userdata_folder(self, game: str):
 def scan_manage_folder(self, check_dependencies: bool, force_refresh: bool = False):
     folder = _manage_folder_text(self)
     if not folder:
-        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u9009\u62e9\u4e00\u4e2a\u6587\u4ef6\u5939\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.scan_manage_folder.text_d4dcdcb76e"))
         return
     if not Path(folder).is_dir():
-        QMessageBox.warning(self, "\u63d0\u793a", "\u9009\u62e9\u7684\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\u3002")
+        QMessageBox.warning(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.perform_scan_folder_from_sidebar.text_fd0596055a"))
         update_manage_organize_button_state(self)
         return
     _remember_manage_recent_folder(self, folder)
@@ -597,8 +595,8 @@ def scan_manage_folder(self, check_dependencies: bool, force_refresh: bool = Fal
     if check_dependencies and not mods:
         ret = QMessageBox.question(
             self,
-            "Mods \u76ee\u5f55\u672a\u8bbe\u7f6e",
-            "\u5f53\u524d\u76ee\u6807\u6e38\u620f Mods \u76ee\u5f55\u672a\u8bbe\u7f6e\u3002\u4ecd\u7136\u53ef\u4ee5\u63d0\u53d6 GUID\uff0c\u4f46\u65e0\u6cd5\u5224\u65ad\u5df2\u5b89\u88c5 / \u7f3a\u5931\u3002\u662f\u5426\u7ee7\u7eed\uff1f",
+            tr("card_browser.scan_manage_folder.text_37b5ec3078"),
+            tr("card_browser.scan_manage_folder.text_367121d820"),
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
@@ -608,7 +606,7 @@ def scan_manage_folder(self, check_dependencies: bool, force_refresh: bool = Fal
 
     reusable_items: dict[str, BatchKoiItem] = _load_manage_incremental_reusable_items(cache_options)
 
-    _set_manage_scan_progress(self, 0, 1, "\u51c6\u5907\u626b\u63cf...")
+    _set_manage_scan_progress(self, 0, 1, tr("card_browser.scan_manage_folder.text_e19c0569b1"))
 
     thread = QThread(self)
     bridge = _BatchScanUiBridge(
@@ -652,13 +650,13 @@ def scan_manage_folder(self, check_dependencies: bool, force_refresh: bool = Fal
 # 这个函数块负责处理log管理页batchsummary，保持旧扫描数据和 v2 索引服务一致。
 def log_manage_batch_summary(self, report, check_dependencies: bool):
     lines = [
-        f"[\u5361\u7247\u6d4f\u89c8\u5668] \u626b\u63cf\u5b8c\u6210\uff1a{report.root}",
-        f"  \u76ee\u6807\u6e38\u620f\uff1a{report.game.upper()} | \u9012\u5f52\uff1a{'\u662f' if report.recursive else '\u5426'} | \u4f9d\u8d56\u68c0\u67e5\uff1a{'\u662f' if check_dependencies else '\u5426'}",
-        f"  \u626b\u63cf PNG\uff1a{report.scanned_files} | \u8bc6\u522b\u5361\u7247\uff1a{report.card_files} | \u89d2\u8272\u5361\uff1a{report.character_cards} | \u670d\u88c5\u5361\uff1a{report.coordinate_cards} | \u573a\u666f\u5361\uff1a{report.scene_cards}",
-        f"  \u6240\u9700 Mod\uff1a{report.total_required} | \u7f3a\u5931\uff1a{report.total_missing} | \u4ed3\u5e93\u53ef\u8865\uff1a{report.total_available} | \u4ed3\u5e93\u672a\u627e\u5230\uff1a{report.total_not_found}",
+        tr("card_browser.log_manage_batch_summary.text_f663740ecd", value1=report.root),
+        tr("card_browser.log_manage_batch_summary.text_348cd11d08", value1=report.game.upper(), value2=tr("card_browser.log_card_path_detail.text_30160a21b9") if report.recursive else tr("card_browser.log_card_path_detail.text_8bf5c10ad9"), value3=tr("card_browser.log_card_path_detail.text_30160a21b9") if check_dependencies else tr("card_browser.log_card_path_detail.text_8bf5c10ad9")),
+        tr("card_browser.log_manage_batch_summary.text_86d4e8b234", value1=report.scanned_files, value2=report.card_files, value3=report.character_cards, value4=report.coordinate_cards, value5=report.scene_cards),
+        tr("card_browser.log_manage_batch_summary.text_3cb5b4b1bd", value1=report.total_required, value2=report.total_missing, value3=report.total_available, value4=report.total_not_found),
     ]
     if report.warnings:
-        lines.append("  \u8b66\u544a\uff1a")
+        lines.append(tr("card_browser.log_manage_batch_summary.text_5a1327e3b5"))
         lines.extend(f"  - {w}" for w in report.warnings[:10])
     if hasattr(self, "log"):
         self.log("\n".join(lines))

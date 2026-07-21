@@ -1,6 +1,8 @@
 # 卡片浏览器详情视图：构建资源详情面板的具体 Qt 控件。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
@@ -95,7 +97,7 @@ class ResourceBrowserDetailViewMixin:
         self.selected_folder_path = None
         self.selected_folder_key = None
         self.detail_preview.setPixmap(QPixmap())
-        self.detail_preview.setText("选择资源")
+        self.detail_preview.setText(tr("card_browser.show_empty_detail.text_291a5c63e6"))
         self.detail_palette.set_colors([])
         self._set_detail_tag_panel_visible(False)
         self._set_detail_name_text("-", editable=False)
@@ -127,14 +129,14 @@ class ResourceBrowserDetailViewMixin:
         self.selected_folder_key = None
         self.detail_preview.clear_stack()
         self.detail_preview.setPixmap(QPixmap())
-        self.detail_preview.setText("已多选")
+        self.detail_preview.setText(tr("card_browser.show_large_index_selection_detail.text_0ad7675536"))
         self.detail_palette.set_colors([])
-        self._set_detail_name_text(f"已选择 {int(count)} 项", editable=False)
+        self._set_detail_name_text(tr("card_browser.show_large_index_selection_detail.text_7d51d3e12f", value1=int(count)), editable=False)
         self._set_detail_tag_panel_visible(False)
         self.detail_text.setVisible(False)
         self.detail_multi_panel.setVisible(True)
         self._populate_multi_detail_rows([
-            ("选择数量", str(int(count))),
+            (tr("card_browser.show_large_index_selection_detail.text_c7160f8730"), str(int(count))),
         ])
         self.detail_text.setText("")
         if hasattr(self, "_update_action_toolbar_state"):
@@ -159,9 +161,9 @@ class ResourceBrowserDetailViewMixin:
             except Exception:
                 pass
         multi_rows = [
-            ("占用空间", _format_bytes(total_size)),
+            (tr("card_browser.show_multi_selection_detail.text_b498db17f2"), _format_bytes(total_size)),
         ]
-        self._set_detail_name_text(f"已选择 {len(entries)} 项", editable=False)
+        self._set_detail_name_text(tr("card_browser.show_large_index_selection_detail.text_7d51d3e12f", value1=len(entries)), editable=False)
         self._set_detail_tag_panel_visible(True)
         self._update_detail_tags(entries)
         self.detail_text.setVisible(False)
@@ -174,7 +176,7 @@ class ResourceBrowserDetailViewMixin:
     # 这个函数块负责处理populatemulti详情行，服务浏览器网格、侧栏或详情的当前运行路径。
     def _populate_multi_detail_rows(self, rows: list[tuple[str, str]]) -> None:
         self._clear_layout(self.detail_multi_layout)
-        title = QLabel("\u57fa\u672c\u4fe1\u606f")
+        title = QLabel(tr("card_browser.populate_multi_detail_rows.text_b122f813d5"))
         title.setObjectName("ResourceBrowserDetailSection")
         self.detail_multi_layout.addWidget(title, 0, 0, 1, 2)
         for row, (label, value) in enumerate(rows, start=1):
@@ -195,7 +197,7 @@ class ResourceBrowserDetailViewMixin:
         self.detail_palette.setVisible(not folder)
         self.btn_open.setVisible(True)
         self._set_detail_tag_panel_visible(False)
-        self.btn_open.setText("\u6253\u5f00\u6587\u4ef6\u5939")
+        self.btn_open.setText(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_3120403417"))
         self.detail_title.setStyleSheet("")
         self.detail_multi_panel.setVisible(False)
         self.detail_text.setVisible(True)
@@ -217,9 +219,9 @@ class ResourceBrowserDetailViewMixin:
         remember_recent = getattr(self, "_remember_recent_folder", None)
         if callable(remember_recent) and folder_path:
             remember_recent(folder_path)
-        title = folder_path.name if str(folder_path) else "\u6587\u4ef6\u5939"
+        title = folder_path.name if str(folder_path) else tr("card_browser.show_folder_detail.text_46ecac2910")
         if not title and self.folder:
-            title = Path(self.folder).name or "\u6587\u4ef6\u5939"
+            title = Path(self.folder).name or tr("card_browser.show_folder_detail.text_46ecac2910")
         total_size = 0
         if not getattr(self, "_index_mode", False):
             for entry in entries:
@@ -232,11 +234,11 @@ class ResourceBrowserDetailViewMixin:
         self.detail_palette.set_colors([])
         entry_count = max(0, int(getattr(self, "_index_total_count", 0) or 0)) if getattr(self, "_index_mode", False) else len(entries)
         rows = [
-            ("\u6587\u4ef6\u6570", str(entry_count)),
+            (tr("card_browser.show_folder_detail.text_6aadb2e37a"), str(entry_count)),
         ]
         if not getattr(self, "_index_mode", False):
-            rows.append(("\u5360\u7528\u7a7a\u95f4", _format_bytes(total_size)))
-        rows.append(("\u6dfb\u52a0\u65e5\u671f", _format_mtime(folder_path)))
+            rows.append((tr("card_browser.show_multi_selection_detail.text_b498db17f2"), _format_bytes(total_size)))
+        rows.append((tr("card_browser.show_folder_detail.text_e92f489432"), _format_mtime(folder_path)))
         self.detail_text.setText(self._detail_info_theme_html(rows))
         if hasattr(self, "_update_action_toolbar_state"):
             self._update_action_toolbar_state()
@@ -288,10 +290,10 @@ class ResourceBrowserDetailViewMixin:
         file_size_text = _format_bytes(int(file_size)) if file_size is not None else "-"
         mtime_text = modified_text or "-"
         self.detail_text.setText(self._detail_info_theme_html([
-            ("\u7c7b\u578b", resource_type),
-            ("\u5c3a\u5bf8", size_text),
-            ("\u6587\u4ef6\u5927\u5c0f", file_size_text),
-            ("\u4fee\u6539\u65e5\u671f", mtime_text),
+            (tr("card_browser.set_entry_detail_info_rows.text_e4e46c7235"), resource_type),
+            (tr("card_browser.set_entry_detail_info_rows.text_94a6711f24"), size_text),
+            (tr("card_browser.set_entry_detail_info_rows.text_2ad8b0b96f"), file_size_text),
+            (tr("card_browser.set_entry_detail_info_rows.text_f1ec63ea51"), mtime_text),
         ]))
 
     # 这个函数块负责处理show条目详情，服务浏览器网格、侧栏或详情的当前运行路径。
@@ -303,7 +305,7 @@ class ResourceBrowserDetailViewMixin:
         self.selected_folder_path = None
         self.selected_folder_key = None
         self.detail_preview.setPixmap(QPixmap())
-        self.detail_preview.setText("读取中...")
+        self.detail_preview.setText(tr("card_browser.show_entry_detail.text_ebb36ae2ca"))
         self._set_detail_name_text(self._detail_filename_text(entry), editable=True)
         self._set_detail_tag_panel_visible(True)
         self._update_detail_tags(entry)
@@ -335,7 +337,7 @@ class ResourceBrowserDetailViewMixin:
         image = getattr(result, "image", None)
         if image is None or image.isNull():
             self.detail_preview.setPixmap(QPixmap())
-            self.detail_preview.setText("无预览")
+            self.detail_preview.setText(tr("card_browser.apply_loaded_entry_detail.text_6fd0592e68"))
         else:
             self.detail_preview.setText("")
             self.detail_preview.setPixmap(QPixmap.fromImage(image))
@@ -379,13 +381,13 @@ class ResourceBrowserDetailViewMixin:
                 return
             if _open_path_parent_in_explorer(path):
                 return
-            QMessageBox.warning(self, "打开文件夹失败", f"无法打开文件所在文件夹：\n{native}")
+            QMessageBox.warning(self, tr("card_browser.open_selected_folder.text_6cfc43eedd"), tr("card_browser.open_selected_folder.text_0cb435409a", value1=native))
         elif path.exists():
             if _open_path_parent_in_explorer(path):
                 return
-            QMessageBox.warning(self, "打开文件夹失败", f"无法打开文件夹：\n{path}")
+            QMessageBox.warning(self, tr("card_browser.open_selected_folder.text_6cfc43eedd"), tr("card_browser.folder_ops.open_folder_from_tree.text_c274eb0c7b", value1=path))
         else:
-            QMessageBox.warning(self, "打开文件夹失败", f"路径不存在：\n{path}")
+            QMessageBox.warning(self, tr("card_browser.open_selected_folder.text_6cfc43eedd"), tr("card_browser.open_selected_folder.text_c311fefb89", value1=path))
 
     # 这个函数块负责处理send已选到分享队列，服务浏览器网格、侧栏或详情的当前运行路径。
     def _send_selected_to_share_queue(self) -> None:
@@ -393,18 +395,18 @@ class ResourceBrowserDetailViewMixin:
         if not entries and self.selected_entry is not None:
             entries = [self.selected_entry]
         if not entries:
-            QMessageBox.information(self, "提示", "请先选择要发送至分享队列的资源。")
+            QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.send_selected_to_share_queue.text_46b8c10b4c"))
             return
 
         owner = self.owner_window
         if owner is None:
-            QMessageBox.warning(self, "发送失败", "未找到分享队列入口。请从主窗口重新打开资源浏览器。")
+            QMessageBox.warning(self, tr("card_browser.send_card_paths_to_share_center.text_e767d34c78"), tr("card_browser.send_selected_to_share_queue.text_7cc26daee1"))
             return
 
         try:
             from ui.pages.koi_share_page import add_cards_to_share_queue
         except Exception as exc:
-            QMessageBox.warning(self, "发送失败", f"分享整理导入入口不可用：{exc}")
+            QMessageBox.warning(self, tr("card_browser.send_card_paths_to_share_center.text_e767d34c78"), tr("card_browser.send_selected_to_share_queue.text_e2b3e98219", value1=exc))
             return
 
         paths = [entry.path for entry in entries]
@@ -422,19 +424,19 @@ class ResourceBrowserDetailViewMixin:
         accepted, rejected = add_cards_to_share_queue(
             owner,
             paths,
-            source_label="资源浏览器",
+            source_label=tr("card_browser.send_selected_to_share_queue.text_4a28c95496"),
             card_metadata=card_metadata,
         )
         if accepted and hasattr(owner, "switch_page"):
             owner.switch_page(4)
         if accepted:
             if rejected:
-                QMessageBox.information(self, "已发送", f"已加入分享队列：{len(accepted)} 张。\n\n未加入：{len(rejected)} 项，详情已显示在分享整理导入报告区。")
+                QMessageBox.information(self, tr("card_browser.send_card_paths_to_share_center.text_afb62932a7"), tr("card_browser.send_selected_to_share_queue.text_db10d7ccb5", value1=len(accepted), value2=len(rejected)))
             else:
-                QMessageBox.information(self, "已发送", f"已加入分享队列：{len(accepted)} 张。")
+                QMessageBox.information(self, tr("card_browser.send_card_paths_to_share_center.text_afb62932a7"), tr("card_browser.send_selected_to_share_queue.text_dc7ed63a70", value1=len(accepted)))
             return
 
-        message = "所选项目没有可加入分享队列的 PNG 角色卡、服装卡或场景卡。"
+        message = tr("card_browser.send_card_paths_to_share_center.text_21a4205f59")
         if rejected:
             message += "\n\n" + "\n".join(rejected[:12])
-        QMessageBox.information(self, "未发送", message)
+        QMessageBox.information(self, tr("card_browser.send_card_paths_to_share_center.text_1701af83bd"), message)

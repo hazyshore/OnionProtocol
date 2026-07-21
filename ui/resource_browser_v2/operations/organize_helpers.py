@@ -1,24 +1,26 @@
 # 卡片浏览器整理 helper：提供当前文件夹整理所需的角色/服装关联和 Mod 查找工具。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 from types import SimpleNamespace
 
 from core.koi_loader.zipmod_cache import lookup_zipmod_info
 
-_G_PACK_BASELINE_JSON_NAME = "G大整合_guid_mod.json"
+_G_PACK_BASELINE_JSON_NAME = tr("card_browser.module.text_44d08ea7f1")
 
 _COORDINATE_FOLDER_NAMES = {
     "coordinate",
     "coordinates",
     "coord",
     "coords",
-    "服装",
-    "服装卡",
-    "衣装",
-    "衣服",
-    "坐标",
-    "坐标卡",
+    tr("card_browser.module.text_931a5af2cc"),
+    tr("card_browser.organize_current_manage_folder.text_65bef0dc74"),
+    tr("card_browser.module.text_8cb46dad40"),
+    tr("card_browser.module.text_2e34963bf8"),
+    tr("card_browser.module.text_be459dadf1"),
+    tr("card_browser.module.text_c8619fd37e"),
 }
 _COORDINATE_NAME_HINTS = (
     "coordinate",
@@ -28,12 +30,12 @@ _COORDINATE_NAME_HINTS = (
     "outfit",
     "clothes",
     "costume",
-    "服装",
-    "服装卡",
-    "衣装",
-    "衣服",
-    "坐标",
-    "坐标卡",
+    tr("card_browser.module.text_931a5af2cc"),
+    tr("card_browser.organize_current_manage_folder.text_65bef0dc74"),
+    tr("card_browser.module.text_8cb46dad40"),
+    tr("card_browser.module.text_2e34963bf8"),
+    tr("card_browser.module.text_be459dadf1"),
+    tr("card_browser.module.text_c8619fd37e"),
 )
 
 
@@ -153,22 +155,22 @@ def _coordinate_link_score(coord_item, char_item) -> tuple[int, str]:
     if coord_parent.name.lower() in _COORDINATE_FOLDER_NAMES:
         package_root = coord_parent.parent
         if _is_under(char_path, package_root / "card"):
-            return 98, "同一角色包结构：card/ + coordinate/"
+            return 98, tr("card_browser.coordinate_link_score.text_d25d0c049b")
         if _is_under(char_path, package_root) and role_root == package_root:
-            return 90, "同一角色包结构：coordinate/ 与角色卡同目录"
+            return 90, tr("card_browser.coordinate_link_score.text_a4a9746c1d")
 
     coord_root_name = _norm_name(coord_root.name)
     role_root_name = _norm_name(role_root.name)
     if coord_root.parent == role_root.parent and coord_root_name and role_root_name:
         if coord_root_name == role_root_name:
-            return 90, "同级目录名称一致"
+            return 90, tr("card_browser.coordinate_link_score.text_d974fe283d")
         if coord_root_name.startswith(role_root_name) or role_root_name.startswith(coord_root_name):
-            return 84, "同级目录名称高度相似"
+            return 84, tr("card_browser.coordinate_link_score.text_ad7d040441")
 
     role_name = _norm_name(_role_name_from_item(char_item))
     coord_name = _norm_name(coord_path.stem)
     if role_name and coord_name and role_name in coord_name:
-        return 72, "服装卡文件名包含角色名"
+        return 72, tr("card_browser.coordinate_link_score.text_54ca18abe5")
     return 0, ""
 
 

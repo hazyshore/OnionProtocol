@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app.i18n import tr
 from core.koi_tools import (
     batch_available_mod_paths,
     copy_batch_available_mods,
@@ -28,27 +29,14 @@ from core.koi_tools import (
     save_batch_report_json,
     save_batch_report_text,
 )
+from core.koi_loader.batch_tools import batch_status_label
 
 
-_COLUMNS = [
-    "文件名",
-    "类型",
-    "名称",
-    "依赖",
-    "缺失",
-    "可补",
-    "未找到",
-    "状态",
-]
+def _batch_columns() -> list[str]:
+    return [tr(f"batch.column.{key}") for key in ("file", "type", "name", "required", "missing", "available", "not_found", "status")]
 
-_TYPE_LABELS = {
-    "character": "人物卡",
-    "coordinate": "坐标/服装卡",
-    "scene": "场景卡",
-    "png": "PNG",
-    "unknown": "未知",
-    "error": "错误",
-}
+def _batch_type_label(value: str) -> str:
+    return tr(f"batch.type.{value}") if value in {"character", "coordinate", "scene", "png", "unknown", "error"} else value
 
 
 def setup_koi_batch_page(window):
@@ -57,21 +45,19 @@ def setup_koi_batch_page(window):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(10)
 
-    group_actions, actions_layout = self.create_card("批处理中心")
-    hint = QLabel(
-        "批量扫描文件夹中的 KK/KKS 人物卡、坐标卡和场景卡，生成识别摘要与本地 Mod 缺失统计。当前阶段只读分析，不做批量写回，不修改卡片或 zipmod。"
-    )
+    group_actions, actions_layout = self.create_card(tr("batch.title"))
+    hint = QLabel(tr("batch.hint"))
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     actions_layout.addWidget(hint)
 
     row = QHBoxLayout()
-    btn_select = QPushButton("选择扫描目录")
+    btn_select = QPushButton(tr("batch.select_folder"))
     btn_select.setObjectName("PrimaryActionButton")
     btn_select.clicked.connect(lambda: select_batch_folder(self))
-    btn_scan = QPushButton("开始批量扫描")
+    btn_scan = QPushButton(tr("batch.scan"))
     btn_scan.clicked.connect(lambda: run_batch_scan(self))
-    btn_open = QPushButton("打开目录")
+    btn_open = QPushButton(tr("batch.open_folder"))
     btn_open.clicked.connect(lambda: open_batch_folder(self))
     row.addWidget(btn_select)
     row.addWidget(btn_scan)
@@ -83,46 +69,41 @@ def setup_koi_batch_page(window):
     self.koi_batch_game_combo = QComboBox()
     self.koi_batch_game_combo.addItem("KK", "kk")
     self.koi_batch_game_combo.addItem("KKS", "kks")
-    self.koi_batch_recursive_check = QCheckBox("递归扫描子目录")
+    self.koi_batch_recursive_check = QCheckBox(tr("batch.recursive"))
     self.koi_batch_recursive_check.setChecked(True)
-    self.koi_batch_dependency_check = QCheckBox("同时检查本地 Mod 缺失")
+    self.koi_batch_dependency_check = QCheckBox(tr("batch.check_dependencies"))
     self.koi_batch_dependency_check.setChecked(True)
-    option_row.addWidget(QLabel("目标游戏："))
+    option_row.addWidget(QLabel(tr("batch.target_game")))
     option_row.addWidget(self.koi_batch_game_combo)
     option_row.addWidget(self.koi_batch_recursive_check)
     option_row.addWidget(self.koi_batch_dependency_check)
     self.koi_batch_filter_combo = QComboBox()
-    self.koi_batch_filter_combo.addItem("全部", "all")
-    self.koi_batch_filter_combo.addItem("只看缺失 Mod", "missing")
-    self.koi_batch_filter_combo.addItem("只看仓库可补", "available")
-    self.koi_batch_filter_combo.addItem("只看仓库未找到", "not_found")
-    self.koi_batch_filter_combo.addItem("人物卡", "character")
-    self.koi_batch_filter_combo.addItem("坐标/服装卡", "coordinate")
-    self.koi_batch_filter_combo.addItem("场景卡", "scene")
+    for key in ("all", "missing", "available", "not_found", "character", "coordinate", "scene"):
+        self.koi_batch_filter_combo.addItem(tr(f"batch.filter.{key}"), key)
     self.koi_batch_filter_combo.currentIndexChanged.connect(lambda *_: populate_batch_table(self, getattr(self, "koi_batch_last_report", None)))
-    option_row.addWidget(QLabel("筛选："))
+    option_row.addWidget(QLabel(tr("batch.filter.label")))
     option_row.addWidget(self.koi_batch_filter_combo)
     option_row.addStretch(1)
     actions_layout.addLayout(option_row)
 
-    self.koi_batch_folder_label = QLabel("未选择扫描目录。")
+    self.koi_batch_folder_label = QLabel(tr("batch.folder.none"))
     self.koi_batch_folder_label.setObjectName("ToolHintLabel")
     self.koi_batch_folder_label.setWordWrap(True)
     actions_layout.addWidget(self.koi_batch_folder_label)
     layout.addWidget(group_actions)
 
-    group_exports, exports_layout = self.create_card("报告导出")
+    group_exports, exports_layout = self.create_card(tr("batch.export.title"))
     export_row = QHBoxLayout()
-    btn_txt = QPushButton("导出 TXT")
+    btn_txt = QPushButton(tr("batch.export.txt"))
     btn_txt.clicked.connect(lambda: export_batch_report(self, "txt"))
-    btn_json = QPushButton("导出 JSON")
+    btn_json = QPushButton(tr("batch.export.json"))
     btn_json.clicked.connect(lambda: export_batch_report(self, "json"))
-    btn_csv = QPushButton("导出 CSV")
+    btn_csv = QPushButton(tr("batch.export.csv"))
     btn_csv.clicked.connect(lambda: export_batch_report(self, "csv"))
-    btn_copy_mods = QPushButton("批量复制可补齐 Mod")
+    btn_copy_mods = QPushButton(tr("batch.copy_mods"))
     btn_copy_mods.setObjectName("PrimaryActionButton")
     btn_copy_mods.clicked.connect(lambda: copy_batch_available_mods_ui(self))
-    btn_open_selected = QPushButton("打开选中文件位置")
+    btn_open_selected = QPushButton(tr("batch.open_selected"))
     btn_open_selected.clicked.connect(lambda: open_selected_batch_item(self))
     export_row.addWidget(btn_txt)
     export_row.addWidget(btn_json)
@@ -133,22 +114,23 @@ def setup_koi_batch_page(window):
     exports_layout.addLayout(export_row)
     layout.addWidget(group_exports)
 
-    group_result, result_layout = self.create_card("批处理结果")
+    group_result, result_layout = self.create_card(tr("batch.result.title"))
     group_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.koi_batch_summary = QTextEdit()
     self.koi_batch_summary.setReadOnly(True)
     self.koi_batch_summary.setMinimumHeight(120)
-    self.koi_batch_summary.setPlaceholderText("批量扫描摘要会显示在这里。")
+    self.koi_batch_summary.setPlaceholderText(tr("batch.result.placeholder"))
     result_layout.addWidget(self.koi_batch_summary, 1)
 
-    self.koi_batch_table = QTableWidget(0, len(_COLUMNS))
-    self.koi_batch_table.setHorizontalHeaderLabels(_COLUMNS)
+    columns = _batch_columns()
+    self.koi_batch_table = QTableWidget(0, len(columns))
+    self.koi_batch_table.setHorizontalHeaderLabels(columns)
     self.koi_batch_table.setAlternatingRowColors(True)
     self.koi_batch_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     self.koi_batch_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     self.koi_batch_table.verticalHeader().setVisible(False)
     self.koi_batch_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-    for i in range(1, len(_COLUMNS)):
+    for i in range(1, len(columns)):
         self.koi_batch_table.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
     self.koi_batch_table.setMinimumHeight(230)
     self.koi_batch_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -157,19 +139,19 @@ def setup_koi_batch_page(window):
 
 
 def select_batch_folder(self):
-    folder = QFileDialog.getExistingDirectory(self, "选择批量扫描目录", str(Path.home()))
+    folder = QFileDialog.getExistingDirectory(self, tr("batch.file.choose_folder"), str(Path.home()))
     if not folder:
         return
     self.koi_batch_folder = folder
     self.koi_batch_folder_label.setText(folder)
     if hasattr(self, "log"):
-        self.log(f"[批处理中心] 已选择扫描目录：{folder}")
+        self.log(tr("batch.log.folder_selected", path=folder))
 
 
 def open_batch_folder(self):
     folder = str(getattr(self, "koi_batch_folder", "") or "")
     if not folder:
-        QMessageBox.information(self, "提示", "请先选择扫描目录。")
+        QMessageBox.information(self, tr("common.information"), tr("batch.folder.select_first"))
         return
     QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
@@ -199,7 +181,7 @@ def _all_mod_paths_from_settings(self) -> dict[str, str]:
 def run_batch_scan(self):
     folder = str(getattr(self, "koi_batch_folder", "") or "")
     if not folder:
-        QMessageBox.information(self, "提示", "请先选择扫描目录。")
+        QMessageBox.information(self, tr("common.information"), tr("batch.folder.select_first"))
         return
     game = _selected_game(self)
     mods, repo = _paths_from_settings(self, game)
@@ -207,8 +189,8 @@ def run_batch_scan(self):
     if check_dependencies and not mods:
         ret = QMessageBox.question(
             self,
-            "Mods 目录未设置",
-            "当前目标游戏 Mods 目录未设置，仍然可以批量识别卡片，但无法判断已安装/缺失 Mod。是否继续？",
+            tr("batch.mods_missing_title"),
+            tr("batch.mods_missing_confirm"),
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
@@ -227,26 +209,26 @@ def run_batch_scan(self):
         self.koi_batch_summary.setPlainText(_summary_text(report))
         populate_batch_table(self, report)
         if hasattr(self, "log"):
-            self.log(f"[批处理中心] 扫描完成：PNG {report.scanned_files}，卡片 {report.card_files}，缺失 Mod {report.total_missing}。")
+            self.log(tr("batch.log.scan_completed", png=report.scanned_files, cards=report.card_files, missing=report.total_missing))
     except Exception as exc:
-        QMessageBox.warning(self, "批量扫描失败", str(exc))
+        QMessageBox.warning(self, tr("batch.scan_failed_title"), str(exc))
     finally:
         QApplication.restoreOverrideCursor()
 
 
 def _summary_text(report) -> str:
     lines = [
-        f"目录：{report.root}",
-        f"目标游戏：{report.game.upper()} | 递归：{'是' if report.recursive else '否'}",
-        f"扫描 PNG：{report.scanned_files}",
-        f"识别卡片：{report.card_files} | 人物卡：{report.character_cards} | 坐标/服装卡：{report.coordinate_cards} | 场景卡：{report.scene_cards}",
-        f"普通 PNG：{report.ordinary_png} | 未知附加数据：{report.unknown_png} | 错误：{report.error_files}",
-        f"所需 Mod：{report.total_required} | 缺失：{report.total_missing} | 仓库可补：{report.total_available} | 仓库未找到：{report.total_not_found}",
-        f"游戏 Zipmod 索引：{report.game_zipmod_count} | 仓库 Zipmod 索引：{report.repo_zipmod_count}",
+        tr("batch.summary.root", value=report.root),
+        tr("batch.summary.mode", game=report.game.upper(), recursive=tr("common.yes") if report.recursive else tr("common.no")),
+        tr("batch.summary.png", count=report.scanned_files),
+        tr("batch.summary.cards", cards=report.card_files, characters=report.character_cards, coordinates=report.coordinate_cards, scenes=report.scene_cards),
+        tr("batch.summary.other", ordinary=report.ordinary_png, unknown=report.unknown_png, errors=report.error_files),
+        tr("batch.summary.dependencies", required=report.total_required, missing=report.total_missing, available=report.total_available, not_found=report.total_not_found),
+        tr("batch.summary.indexes", game=report.game_zipmod_count, repo=report.repo_zipmod_count),
     ]
     if report.warnings:
         lines.append("")
-        lines.append("警告：")
+        lines.append(tr("editor.report.warnings"))
         lines.extend([f"- {warning}" for warning in report.warnings[:20]])
     return "\n".join(lines)
 
@@ -279,13 +261,13 @@ def populate_batch_table(self, report):
         table.insertRow(row)
         values = [
             item.file_name,
-            _TYPE_LABELS.get(item.file_type, item.file_type),
+            _batch_type_label(item.file_type),
             item.name or item.nickname or "-",
             str(item.required_count),
             str(item.missing_count),
             str(item.available_count),
             str(item.not_found_count),
-            item.status,
+            batch_status_label(item.status),
         ]
         for col, value in enumerate(values):
             cell = QTableWidgetItem(value)
@@ -301,7 +283,7 @@ def populate_batch_table(self, report):
 def open_selected_batch_item(self):
     table = getattr(self, "koi_batch_table", None)
     if not table or table.currentRow() < 0:
-        QMessageBox.information(self, "提示", "请先在批处理结果里选择一行。")
+        QMessageBox.information(self, tr("common.information"), tr("batch.select_row"))
         return
     cell = table.item(table.currentRow(), 0)
     path = cell.data(Qt.ItemDataRole.UserRole) if cell else ""
@@ -315,49 +297,49 @@ def open_selected_batch_item(self):
 def copy_batch_available_mods_ui(self):
     report = getattr(self, "koi_batch_last_report", None)
     if report is None:
-        QMessageBox.information(self, "提示", "请先执行批量扫描。")
+        QMessageBox.information(self, tr("common.information"), tr("batch.scan_first"))
         return
     paths = batch_available_mod_paths(report)
     if not paths:
-        QMessageBox.information(self, "提示", "当前批处理报告里没有仓库可补齐的 Mod。")
+        QMessageBox.information(self, tr("common.information"), tr("batch.no_available_mods"))
         return
     game = _selected_game(self)
     mods, _repo = _paths_from_settings(self, game)
     if not mods:
-        QMessageBox.warning(self, "目标目录未设置", "当前目标游戏 Mods 目录未设置，请先到软件设置里配置 KK/KKS 游戏根目录。")
+        QMessageBox.warning(self, tr("batch.target_missing_title"), tr("batch.target_missing"))
         return
     reply = QMessageBox.question(
         self,
-        "批量复制可补齐 Mod",
-        f"将从本地 Mod 仓库复制 {len(paths)} 个唯一 zipmod 到：\n{mods}\n\n不会覆盖同名文件，重名会自动改名。继续吗？",
+        tr("batch.copy_mods"),
+        tr("batch.copy_confirm", count=len(paths), path=mods),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
     if reply != QMessageBox.StandardButton.Yes:
         return
     copied, errors = copy_batch_available_mods(report, mods)
-    lines = [f"批量复制完成：{copied} 个。", f"目标目录：{mods}"]
+    lines = [tr("batch.copy_completed", count=copied), tr("batch.target_path", path=mods)]
     if errors:
         lines.append("")
-        lines.append("异常：")
+        lines.append(tr("batch.errors"))
         lines.extend(f"- {err}" for err in errors[:40])
     self.koi_batch_summary.setPlainText("\n".join(lines))
     if hasattr(self, "log"):
-        self.log(f"[批处理中心] 批量复制可补齐 Mod 完成：{copied} 个，异常 {len(errors)} 个。")
+        self.log(tr("batch.log.copy_completed", copied=copied, errors=len(errors)))
     if errors:
-        QMessageBox.warning(self, "复制完成但有异常", "\n".join(errors[:10]))
+        QMessageBox.warning(self, tr("batch.copy_issues_title"), "\n".join(errors[:10]))
     else:
-        QMessageBox.information(self, "完成", f"已复制 {copied} 个 Mod。")
+        QMessageBox.information(self, tr("common.completed"), tr("batch.copied", count=copied))
 
 def export_batch_report(self, kind: str):
     report = getattr(self, "koi_batch_last_report", None)
     if report is None:
-        QMessageBox.information(self, "提示", "请先执行批量扫描。")
+        QMessageBox.information(self, tr("common.information"), tr("batch.scan_first"))
         return
     suffix = {"txt": ".koi_batch_report.txt", "json": ".koi_batch_report.json", "csv": ".koi_batch_report.csv"}.get(kind, ".txt")
-    filter_text = {"txt": "文本文件 (*.txt)", "json": "JSON 文件 (*.json)", "csv": "CSV 文件 (*.csv)"}.get(kind, "所有文件 (*.*)")
+    filter_text = tr(f"batch.file.{kind}_filter") if kind in {"txt", "json", "csv"} else tr("common.all_files_filter")
     default = str(Path(report.root) / (Path(report.root).name + suffix))
-    target, _ = QFileDialog.getSaveFileName(self, "导出批处理报告", default, f"{filter_text};;所有文件 (*.*)")
+    target, _ = QFileDialog.getSaveFileName(self, tr("batch.export.dialog_title"), default, f"{filter_text};;{tr('common.all_files_filter')}")
     if not target:
         return
     try:
@@ -368,7 +350,7 @@ def export_batch_report(self, kind: str):
         else:
             save_batch_report_text(target, report)
         if hasattr(self, "log"):
-            self.log(f"[批处理中心] 已导出批处理报告：{target}")
-        QMessageBox.information(self, "完成", f"已导出：\n{target}")
+            self.log(tr("batch.log.exported", path=target))
+        QMessageBox.information(self, tr("common.completed"), tr("batch.exported", path=target))
     except Exception as exc:
-        QMessageBox.warning(self, "导出失败", str(exc))
+        QMessageBox.warning(self, tr("editor.export.failed_title"), str(exc))

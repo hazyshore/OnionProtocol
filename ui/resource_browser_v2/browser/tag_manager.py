@@ -1,6 +1,8 @@
 # 卡片浏览器标签管理：管理标签树、选择状态和标签计数。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from PySide6.QtCore import QEvent, QPoint, QModelIndex, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
@@ -23,6 +25,10 @@ from PySide6.QtWidgets import (
 )
 
 from core.koi_loader import resource_browser_cache as rb_cache
+from ui.resource_browser_v2.browser.auto_tags import (
+    BUILTIN_PERSONALITY_GROUP_NAME,
+    builtin_auto_tag_label,
+)
 from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.models import _TREE_COUNT_ROLE
 from ui.resource_browser_v2.browser.scroll import ResourceFloatingScrollArea
@@ -33,6 +39,10 @@ _TAG_TREE_KIND_ROLE = Qt.ItemDataRole.UserRole + 80
 _TAG_TREE_VALUE_ROLE = Qt.ItemDataRole.UserRole + 81
 _TAG_TREE_COUNT_ROLE = Qt.ItemDataRole.UserRole + 82
 _TAG_TREE_GROUP_ROLE = Qt.ItemDataRole.UserRole + 83
+
+# i18n: exclude-start - persisted automatic tag values from existing browser metadata
+BUILTIN_AUTO_TAGS = {"KK", "KKS", "角色卡", "服装卡", "场景卡"}
+# i18n: exclude-end
 
 _GBK_INITIAL_RANGES: tuple[tuple[int, str], ...] = (
     (0xB0A1, "A"),
@@ -263,7 +273,7 @@ class ResourceBrowserTagManagerMixin:
         groups = self._normalized_tag_groups()
         total_count, tagged_count = self._tag_management_resource_counts()
         mode = self._tag_manager_mode()
-        self.library_label.setText(f"\u6807\u7b7e\u7ba1\u7406 ({len(tags)})")
+        self.library_label.setText(tr("card_browser.show_tag_management.text_7c5caf11ab", value1=len(tags)))
         self._sync_tag_management_sidebar_count(len(tags))
         self.count_label.setVisible(False)
         self._clear_layout(self.tag_manager_layout)
@@ -310,7 +320,7 @@ class ResourceBrowserTagManagerMixin:
         layout = QHBoxLayout(header)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        label = QLabel(f"\u6807\u7b7e\u6811 ({group_count})")
+        label = QLabel(tr("card_browser.make_tag_manager_tree_header.text_c00e912b2d", value1=group_count))
         label.setObjectName("ResourceBrowserTagManagerSectionInline")
         layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addStretch(1)
@@ -318,7 +328,7 @@ class ResourceBrowserTagManagerMixin:
         add_button.setObjectName("ResourceBrowserTagManagerAddButton")
         add_button.setProperty("compact", "true")
         add_button.setFixedSize(18, 18)
-        add_button.setToolTip("\u6dfb\u52a0\u7fa4\u7ec4")
+        add_button.setToolTip(tr("card_browser.make_tag_manager_tree_header.text_baa5cf0be7"))
         add_button.clicked.connect(self._create_tag_group)
         layout.addWidget(add_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return header
@@ -340,10 +350,10 @@ class ResourceBrowserTagManagerMixin:
             tag for tag in tags
             if tag in getattr(self, "_favorite_tags", set())
         ]
-        root.appendRow(self._tag_manager_tree_item("\u5168\u90e8", "all", "", len(tags)))
-        favorite_item = self._tag_manager_tree_item("\u5e38\u7528\u6807\u7b7e", "favorite", "", len(favorite_tags))
+        root.appendRow(self._tag_manager_tree_item(tr("card_browser.make_tag_manager_tree.text_778fc8f994"), "all", "", len(tags)))
+        favorite_item = self._tag_manager_tree_item(tr("card_browser.make_tag_manager_tree.text_f2f4b70390"), "favorite", "", len(favorite_tags))
         for tag in favorite_tags:
-            favorite_item.appendRow(self._tag_manager_tree_item(tag, "favorite_tag", tag, counts.get(tag, 0)))
+            favorite_item.appendRow(self._tag_manager_tree_item(builtin_auto_tag_label(tag), "favorite_tag", tag, counts.get(tag, 0)))
         root.appendRow(favorite_item)
 
         grouped_tags: set[str] = set()
@@ -357,13 +367,18 @@ class ResourceBrowserTagManagerMixin:
                 if str(tag or "").strip() and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
             ]
             grouped_tags.update(visible_group_tags)
-            group_item = self._tag_manager_tree_item(name, "group", name, len(visible_group_tags))
+            display_name = (
+                tr("card_browser.ensure_builtin_tag_groups.text_492e0da986")
+                if name == BUILTIN_PERSONALITY_GROUP_NAME
+                else name
+            )
+            group_item = self._tag_manager_tree_item(display_name, "group", name, len(visible_group_tags))
             for tag in visible_group_tags:
-                group_item.appendRow(self._tag_manager_tree_item(tag, "tag", tag, counts.get(tag, 0), group_name=name))
+                group_item.appendRow(self._tag_manager_tree_item(builtin_auto_tag_label(tag), "tag", tag, counts.get(tag, 0), group_name=name))
             root.appendRow(group_item)
 
         for tag in self._tag_manager_ungrouped_tags(tags, grouped_tags):
-            root.appendRow(self._tag_manager_tree_item(tag, "ungrouped_tag", tag, counts.get(tag, 0)))
+            root.appendRow(self._tag_manager_tree_item(builtin_auto_tag_label(tag), "ungrouped_tag", tag, counts.get(tag, 0)))
 
         tree.setModel(model)
         tree.clicked.connect(self._on_tag_manager_tree_clicked)
@@ -513,7 +528,7 @@ class ResourceBrowserTagManagerMixin:
     def _populate_tag_catalog_panel(self, list_layout: QVBoxLayout, tags: list[str], counts: dict[str, int]) -> None:
         search = QLineEdit()
         search.setObjectName("ResourceBrowserTagManagerSearch")
-        search.setPlaceholderText("\u641c\u7d22")
+        search.setPlaceholderText(tr("card_browser.populate_tag_catalog_panel.text_f04090805c"))
         search.setClearButtonEnabled(True)
         search_text = str(getattr(self, "_tag_manager_search_text", "") or "")
         search.setText(search_text)
@@ -535,7 +550,7 @@ class ResourceBrowserTagManagerMixin:
         filtered_tags = self._tag_manager_filtered_tags(tags, search_text)
         self._tag_manager_selected_tag = self._tag_manager_current_tag(filtered_tags)
         if not filtered_tags:
-            empty = QLabel("\u8fd8\u6ca1\u6709\u6807\u7b7e\u3002\u9009\u4e2d\u8d44\u6e90\u540e\uff0c\u5728\u8be6\u60c5\u6807\u7b7e\u533a\u57df\u6dfb\u52a0\u6807\u7b7e\u3002")
+            empty = QLabel(tr("card_browser.populate_tag_catalog_panel.text_32a6ea9749"))
             empty.setObjectName("ResourceBrowserTagManagerHint")
             empty.setWordWrap(True)
             tag_list_layout.addWidget(empty)
@@ -569,13 +584,18 @@ class ResourceBrowserTagManagerMixin:
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(8)
-        title = QLabel(f"{name} ({len(group_tags)})")
+        display_name = (
+            tr("card_browser.ensure_builtin_tag_groups.text_492e0da986")
+            if name == BUILTIN_PERSONALITY_GROUP_NAME
+            else name
+        )
+        title = QLabel(f"{display_name} ({len(group_tags)})")
         title.setObjectName("ResourceBrowserTagGroupTitle")
         header_layout.addWidget(title)
         add_button = QPushButton("+")
         add_button.setObjectName("ResourceBrowserTagManagerAddButton")
         add_button.setFixedSize(26, 26)
-        add_button.setToolTip("\u6dfb\u52a0\u6807\u7b7e")
+        add_button.setToolTip(tr("card_browser.populate_tag_group_panel.text_df06c7a718"))
         add_button.clicked.connect(
             lambda _checked=False, value=name, anchor=add_button: self._show_tag_group_tag_picker(value, anchor)
         )
@@ -583,7 +603,7 @@ class ResourceBrowserTagManagerMixin:
         header_layout.addStretch(1)
         list_layout.addWidget(header)
 
-        description = QPushButton(str(group.get("description", "") or "\u6dfb\u52a0\u63cf\u8ff0..."))
+        description = QPushButton(str(group.get("description", "") or tr("card_browser.populate_tag_group_panel.text_da42a0ef8a")))
         description.setObjectName("ResourceBrowserTagGroupDescription")
         description.setCursor(Qt.CursorShape.PointingHandCursor)
         description.clicked.connect(lambda _checked=False, value=name: self._edit_tag_group_description(value))
@@ -605,7 +625,7 @@ class ResourceBrowserTagManagerMixin:
         if group_tags:
             tag_list_layout.addWidget(self._make_tag_grid(group_tags, counts, group_name=name))
         else:
-            empty = QLabel("\u8fd8\u6ca1\u6709\u7fa4\u7ec4\u6807\u7b7e\u3002\u70b9\u51fb\u4e0a\u65b9 + \u6dfb\u52a0\u3002")
+            empty = QLabel(tr("card_browser.populate_tag_group_panel.text_824ad947b0"))
             empty.setObjectName("ResourceBrowserTagManagerHint")
             tag_list_layout.addWidget(empty)
         tag_list_layout.addStretch(1)
@@ -766,11 +786,11 @@ class ResourceBrowserTagManagerMixin:
         groups = self._normalized_tag_groups()
         target_index = -1
         for index, group in enumerate(groups):
-            if str(group.get("name", "") or "").strip() == "\u6027\u683c":
+            if str(group.get("name", "") or "").strip() == BUILTIN_PERSONALITY_GROUP_NAME:
                 target_index = index
                 break
         if target_index < 0:
-            groups.append({"name": "\u6027\u683c", "description": "", "tags": personality_tags})
+            groups.append({"name": BUILTIN_PERSONALITY_GROUP_NAME, "description": "", "tags": personality_tags})
             self._tag_groups = groups
             self._save_tag_metadata()
             return
@@ -791,7 +811,7 @@ class ResourceBrowserTagManagerMixin:
 
     # 这个函数块负责处理personality标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _personality_tags(self) -> list[str]:
-        excluded = {"KK", "KKS", "\u89d2\u8272\u5361", "\u670d\u88c5\u5361", "\u573a\u666f\u5361"}
+        excluded = set(BUILTIN_AUTO_TAGS)
         index_counts = self._index_tag_counts(file_type="character", source="auto")
         if index_counts:
             return [
@@ -811,7 +831,7 @@ class ResourceBrowserTagManagerMixin:
 
     # 这个函数块负责处理builtinauto标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _builtin_auto_tags(self) -> set[str]:
-        return {"KK", "KKS", "\u89d2\u8272\u5361", "\u670d\u88c5\u5361", "\u573a\u666f\u5361", *self._personality_tags()}
+        return {*BUILTIN_AUTO_TAGS, *self._personality_tags()}
 
     # 这个函数块负责处理标签can删除，服务浏览器网格、侧栏或详情的当前运行路径。
     def _tag_can_delete(self, tag: str) -> bool:
@@ -862,14 +882,14 @@ class ResourceBrowserTagManagerMixin:
 
     # 这个函数块负责创建标签group对象，并把初始化细节留在当前模块内。
     def _create_tag_group(self) -> None:
-        name, ok = QInputDialog.getText(self, "\u6dfb\u52a0\u7fa4\u7ec4", "\u7fa4\u7ec4\u540d\uff1a")
+        name, ok = QInputDialog.getText(self, tr("card_browser.make_tag_manager_tree_header.text_baa5cf0be7"), tr("card_browser.create_tag_group.text_37da00f370"))
         if not ok:
             return
         name = str(name or "").strip()
         if not name:
             return
         if self._tag_group_index(name) >= 0:
-            QMessageBox.warning(self, "\u6dfb\u52a0\u7fa4\u7ec4\u5931\u8d25", "\u8fd9\u4e2a\u7fa4\u7ec4\u5df2\u7ecf\u5b58\u5728\u3002")
+            QMessageBox.warning(self, tr("card_browser.create_tag_group.text_3aa581451e"), tr("card_browser.create_tag_group.text_7a37bcbeb5"))
             return
         groups = self._normalized_tag_groups()
         groups.append({"name": name, "description": "", "tags": []})
@@ -884,7 +904,7 @@ class ResourceBrowserTagManagerMixin:
         index = self._tag_group_index(name)
         if index < 0:
             return
-        new_name, ok = QInputDialog.getText(self, "\u91cd\u547d\u540d\u7fa4\u7ec4", "\u65b0\u7fa4\u7ec4\u540d\uff1a", text=name)
+        new_name, ok = QInputDialog.getText(self, tr("card_browser.rename_tag_group.text_328bd36796"), tr("card_browser.rename_tag_group.text_80f6cd1e78"), text=name)
         if not ok:
             return
         new_name = str(new_name or "").strip()
@@ -895,7 +915,7 @@ class ResourceBrowserTagManagerMixin:
             for other_index, group in enumerate(groups)
             if other_index != index
         ):
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u7fa4\u7ec4\u5931\u8d25", "\u8fd9\u4e2a\u7fa4\u7ec4\u5df2\u7ecf\u5b58\u5728\u3002")
+            QMessageBox.warning(self, tr("card_browser.rename_tag_group.text_cacbbdb813"), tr("card_browser.create_tag_group.text_7a37bcbeb5"))
             return
         groups[index]["name"] = new_name
         self._tag_groups = groups
@@ -911,8 +931,8 @@ class ResourceBrowserTagManagerMixin:
             return
         reply = QMessageBox.question(
             self,
-            "\u5220\u9664\u7fa4\u7ec4",
-            f"\u5220\u9664\u6807\u7b7e\u7fa4\u7ec4\u201c{name}\u201d\uff1f\u6807\u7b7e\u672c\u8eab\u4e0d\u4f1a\u88ab\u5220\u9664\u3002",
+            tr("card_browser.delete_tag_group.text_98ccb96830"),
+            tr("card_browser.delete_tag_group.text_e47c1400be", value1=name),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -934,8 +954,8 @@ class ResourceBrowserTagManagerMixin:
             return
         text, ok = QInputDialog.getText(
             self,
-            "\u7fa4\u7ec4\u63cf\u8ff0",
-            "\u63cf\u8ff0\uff1a",
+            tr("card_browser.edit_tag_group_description.text_e636442a5d"),
+            tr("card_browser.edit_tag_group_description.text_8390a0c003"),
             text=str(group.get("description", "") or ""),
         )
         if not ok:
@@ -961,7 +981,7 @@ class ResourceBrowserTagManagerMixin:
 
             search = QLineEdit()
             search.setObjectName("ResourceBrowserTagGroupPickerSearch")
-            search.setPlaceholderText("\u641c\u7d22...")
+            search.setPlaceholderText(tr("card_browser.show_tag_group_tag_picker.text_16ad6d3cd0"))
             search.setClearButtonEnabled(True)
             search.textChanged.connect(lambda *_: self._refresh_tag_group_tag_picker())
             search.installEventFilter(self)
@@ -978,7 +998,7 @@ class ResourceBrowserTagManagerMixin:
             scroll.setWidget(list_host)
             popup_layout.addWidget(scroll, 1)
 
-            footer = QLabel("\u70b9\u51fb\u6807\u7b7e\u52a0\u5165 / \u79fb\u9664    ESC \u5173\u95ed")
+            footer = QLabel(tr("card_browser.show_tag_group_tag_picker.text_49dfe336c3"))
             footer.setObjectName("ResourceBrowserTagGroupPickerFooter")
             popup_layout.addWidget(footer)
 
@@ -1064,10 +1084,10 @@ class ResourceBrowserTagManagerMixin:
             separator.setFrameShape(QFrame.Shape.HLine)
             layout.addWidget(separator)
         if others:
-            self._add_tag_group_picker_section(f"\u5176\u5b83 ({len(others)})")
+            self._add_tag_group_picker_section(tr("card_browser.refresh_tag_group_tag_picker.text_7794dc7f4a", value1=len(others)))
             layout.addWidget(self._make_tag_group_picker_grid(group_name, others, counts, selected=False))
         if not selected and not others:
-            empty = QLabel("\u6ca1\u6709\u5339\u914d\u7684\u6807\u7b7e")
+            empty = QLabel(tr("card_browser.refresh_tag_group_tag_picker.text_f5d5de26db"))
             empty.setObjectName("ResourceBrowserTagGroupPickerEmpty")
             layout.addWidget(empty)
         layout.addStretch(1)
@@ -1112,7 +1132,7 @@ class ResourceBrowserTagManagerMixin:
     def _make_tag_group_picker_row(self, group_name: str, tag: str, count: int, *, selected: bool) -> QPushButton:
         prefix = "\u2713 " if selected else "\u2022 "
         suffix = f" ({count})" if count > 0 else ""
-        button = QPushButton(f"{prefix}{tag}{suffix}")
+        button = QPushButton(f"{prefix}{builtin_auto_tag_label(tag)}{suffix}")
         button.setObjectName("ResourceBrowserTagGroupPickerRow")
         button.setProperty("selected", "true" if selected else "false")
         button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1195,7 +1215,7 @@ class ResourceBrowserTagManagerMixin:
         layout = QHBoxLayout(header)
         layout.setContentsMargins(0, 8, 0, 0)
         layout.setSpacing(6)
-        label = QLabel(f"\u6807\u7b7e\u7fa4\u7ec4({count})" if count else "\u6807\u7b7e\u7fa4\u7ec4")
+        label = QLabel(tr("card_browser.make_tag_manager_group_header.text_3e4ee8cf09", value1=count) if count else tr("card_browser.make_tag_manager_group_header.text_1cd262d131"))
         label.setObjectName("ResourceBrowserTagManagerSectionInline")
         layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addStretch(1)
@@ -1203,7 +1223,7 @@ class ResourceBrowserTagManagerMixin:
         add_button.setObjectName("ResourceBrowserTagManagerAddButton")
         add_button.setProperty("compact", "true")
         add_button.setFixedSize(16, 16)
-        add_button.setToolTip("\u6dfb\u52a0\u7fa4\u7ec4")
+        add_button.setToolTip(tr("card_browser.make_tag_manager_tree_header.text_baa5cf0be7"))
         add_button.clicked.connect(self._create_tag_group)
         layout.addWidget(add_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return header
@@ -1233,14 +1253,15 @@ class ResourceBrowserTagManagerMixin:
         group_name: str = "",
     ) -> QPushButton:
         prefix = "\u2605 " if favorite else ""
-        button = _TagManagerTagButton(tag, f"{prefix}{tag}  {count}")
+        display_tag = builtin_auto_tag_label(tag)
+        button = _TagManagerTagButton(tag, f"{prefix}{display_tag}  {count}")
         button.setObjectName("ResourceBrowserTagManagerTagRow")
         button.setProperty("selected", "true" if selected else "false")
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.setMinimumHeight(30)
         button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         button.setStyleSheet(self._tag_manager_chip_stylesheet(tag))
-        button.setToolTip(f"{tag}  ({count})")
+        button.setToolTip(f"{display_tag}  ({count})")
         button.clicked.connect(lambda _checked=False, value=tag: self._select_tag_for_management(value))
         button.doubleClicked.connect(lambda value: self._select_tag_for_management(value))
         button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1289,14 +1310,14 @@ class ResourceBrowserTagManagerMixin:
         menu.setObjectName("ResourceBrowserTagContextMenu")
         remove_from_group_action = None
         if group_name:
-            remove_from_group_action = menu.addAction("\u4ece\u7fa4\u7ec4\u79fb\u9664")
+            remove_from_group_action = menu.addAction(tr("card_browser.show_tag_context_menu.text_753f2e7d8c"))
             menu.addSeparator()
         favorite_tags = getattr(self, "_favorite_tags", set())
-        favorite_action = menu.addAction("\u53d6\u6d88\u5e38\u7528\u6807\u7b7e" if tag in favorite_tags else "\u8bbe\u4e3a\u5e38\u7528\u6807\u7b7e")
-        rename_action = menu.addAction("\u91cd\u547d\u540d")
+        favorite_action = menu.addAction(tr("card_browser.show_tag_context_menu.text_fcd0c9e5b8") if tag in favorite_tags else tr("card_browser.show_tag_context_menu.text_5553205c02"))
+        rename_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_1cd80fd7a8"))
         rename_action.setEnabled(self._tag_has_manual_usage(tag))
         menu.addSeparator()
-        delete_action = menu.addAction("\u5220\u9664\u6807\u7b7e")
+        delete_action = menu.addAction(tr("card_browser.show_tag_context_menu.text_ff6fe44cc4"))
         delete_action.setEnabled(self._tag_can_delete(tag))
 
         action = menu.exec(global_pos)
@@ -1316,9 +1337,9 @@ class ResourceBrowserTagManagerMixin:
             return
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
-        rename_action = menu.addAction("\u91cd\u547d\u540d")
+        rename_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_1cd80fd7a8"))
         menu.addSeparator()
-        delete_action = menu.addAction("\u5220\u9664\u7fa4\u7ec4")
+        delete_action = menu.addAction(tr("card_browser.delete_tag_group.text_98ccb96830"))
         action = menu.exec(global_pos)
         if action == rename_action:
             self._rename_tag_group(name)
@@ -1338,7 +1359,7 @@ class ResourceBrowserTagManagerMixin:
 
     # 这个函数块负责处理重命名标签，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rename_tag(self, tag: str) -> None:
-        new_tag, ok = QInputDialog.getText(self, "\u91cd\u547d\u540d\u6807\u7b7e", "\u65b0\u6807\u7b7e\u540d\uff1a", text=tag)
+        new_tag, ok = QInputDialog.getText(self, tr("card_browser.rename_tag.text_190d93375e"), tr("card_browser.rename_tag.text_6e4c72bba8"), text=tag)
         if not ok:
             return
         new_tag = str(new_tag or "").strip()
@@ -1347,7 +1368,7 @@ class ResourceBrowserTagManagerMixin:
         if new_tag == tag:
             return
         if new_tag in self._all_tags():
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u6807\u7b7e\u5931\u8d25", "\u8fd9\u4e2a\u6807\u7b7e\u5df2\u7ecf\u5b58\u5728\u3002")
+            QMessageBox.warning(self, tr("card_browser.rename_tag.text_51e6f3e033"), tr("card_browser.rename_tag.text_1e77036939"))
             return
         use_json_tags = self._index_cache_conn is None
         if use_json_tags:
@@ -1397,8 +1418,8 @@ class ResourceBrowserTagManagerMixin:
     def _delete_tag(self, tag: str) -> None:
         reply = QMessageBox.question(
             self,
-            "\u5220\u9664\u6807\u7b7e",
-            f"\u4ece\u6240\u6709\u8d44\u6e90\u4e2d\u5220\u9664\u6807\u7b7e\u201c{tag}\u201d\uff1f",
+            tr("card_browser.show_tag_context_menu.text_ff6fe44cc4"),
+            tr("card_browser.delete_tag.text_1d34d74ad6", value1=tag),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1459,12 +1480,12 @@ class ResourceBrowserTagManagerMixin:
         self.detail_preview.setVisible(False)
         self.detail_palette.setVisible(False)
         self._set_detail_tag_panel_visible(False)
-        self._set_detail_name_text(f"标签管理 ({len(tags)})", editable=False)
+        self._set_detail_name_text(tr("card_browser.show_tag_management.text_7c5caf11ab", value1=len(tags)), editable=False)
         total = len(self.entries) if total_count is None else int(total_count)
         self.detail_text.setText(self._detail_info_theme_html([
-            ("标签数", str(len(tags))),
-            ("已标记资源", str(tagged_count)),
-            ("未标记资源", str(max(0, total - tagged_count))),
+            (tr("card_browser.show_tag_management_detail.text_c6b1cac6c0"), str(len(tags))),
+            (tr("card_browser.show_tag_management_detail.text_eeff3c75c4"), str(tagged_count)),
+            (tr("card_browser.show_tag_management_detail.text_0ea1d7b06a"), str(max(0, total - tagged_count))),
         ]))
         self.btn_open.setVisible(False)
         single_actions = getattr(self, "detail_single_actions", None)

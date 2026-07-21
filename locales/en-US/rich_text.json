@@ -1,0 +1,50 @@
+{
+  "strings": {},
+  "plurals": {},
+  "rich_text": {
+    "page.unpack_pack.title": [{"text": "Unpack / Pack", "role": "title_plain"}],
+    "page.unpack_pack.subtitle": [{"text": "Unpack archives, create disguised packages, and process split volumes", "role": "subtitle_plain"}],
+    "page.card_browser.title": [{"text": "Card", "role": "title_emphasis"}, {"text": " Browser", "role": "title_plain"}],
+    "page.card_browser.subtitle": [{"text": "Identify character cards, check missing Mods, and organize card resources in batches", "role": "subtitle_plain"}],
+    "page.koi_editor.title": [{"text": "Card", "role": "title_emphasis"}, {"text": " Editor", "role": "title_plain"}],
+    "page.koi_editor.subtitle": [{"text": "Safely write low-risk fields, save copies by default, and back up before overwriting", "role": "subtitle_plain"}],
+    "page.koi_share.title": [{"text": "Share", "role": "title_emphasis"}, {"text": " & Import", "role": "title_plain"}],
+    "page.koi_share.subtitle": [{"text": "Build share packages, organize files, and restore imports", "role": "subtitle_plain"}],
+    "page.koi_zipmod.title": [{"text": "Mod", "role": "title_emphasis"}, {"text": " Repository", "role": "title_plain"}],
+    "page.koi_zipmod.subtitle": [{"text": "Scan local Mod manifests and index GUIDs, versions, and paths", "role": "subtitle_plain"}],
+    "page.koi_scene.title": [{"text": "Scene Card", "role": "title_emphasis"}, {"text": " Tools", "role": "title_plain"}],
+    "page.koi_scene.subtitle": [{"text": "Analyze KK/KKS Studio scene cards, extract embedded characters, and check dependencies", "role": "subtitle_plain"}],
+    "page.checkin.title": [{"text": "Check-in", "role": "title_emphasis"}, {"text": " Assistant", "role": "title_plain"}],
+    "page.checkin.subtitle": [{"text": "Configure forum check-ins, activity posts, and notifications", "role": "subtitle_plain"}],
+    "page.log.title": [{"text": "Activity", "role": "title_emphasis"}, {"text": " Log", "role": "title_plain"}],
+    "page.log.subtitle": [{"text": "Review environment checks, directory changes, task progress, and output validation", "role": "subtitle_plain"}],
+    "page.settings.title": [{"text": "Application", "role": "title_emphasis"}, {"text": " Settings", "role": "title_plain"}],
+    "page.settings.subtitle": [{"text": "Configure Koikatsu paths, output folders, and application preferences", "role": "subtitle_plain"}],
+    "page.about.title": [{"text": "About", "role": "title_emphasis"}],
+    "page.about.subtitle": [{"text": "Compression tool status, application information, and release details", "role": "subtitle_plain"}]
+  },
+  "theme_rich_text": {
+    "re_zero_isekai": {
+      "page.unpack_pack.title": [{"text": "Unpack / Pack", "role": "re_zero_title_plain"}],
+      "page.unpack_pack.subtitle": [{"text": "Unpack archives, create disguised packages, and process split volumes", "role": "page_subtitle_parchment"}],
+      "page.card_browser.title": [{"text": "Card", "role": "title_ice"}, {"text": " Browser", "role": "re_zero_title_plain"}],
+      "page.card_browser.subtitle": [{"text": "Identify character cards, check missing Mods, and organize card resources in batches", "role": "page_subtitle_parchment"}],
+      "page.koi_editor.title": [{"text": "Card", "role": "title_memory"}, {"text": " Editor", "role": "re_zero_title_plain"}],
+      "page.koi_editor.subtitle": [{"text": "Safely write low-risk fields, save copies by default, and back up before overwriting", "role": "page_subtitle_parchment"}],
+      "page.koi_share.title": [{"text": "Share", "role": "title_memory"}, {"text": " & Import", "role": "re_zero_title_plain"}],
+      "page.koi_share.subtitle": [{"text": "Build share packages, organize files, and restore imports", "role": "page_subtitle_parchment"}],
+      "page.koi_zipmod.title": [{"text": "Mod", "role": "title_ice"}, {"text": " Repository", "role": "re_zero_title_plain"}],
+      "page.koi_zipmod.subtitle": [{"text": "Scan local Mod manifests and index GUIDs, versions, and paths", "role": "page_subtitle_parchment"}],
+      "page.koi_scene.title": [{"text": "Scene Card", "role": "title_memory"}, {"text": " Tools", "role": "re_zero_title_plain"}],
+      "page.koi_scene.subtitle": [{"text": "Analyze KK/KKS Studio scene cards, extract embedded characters, and check dependencies", "role": "page_subtitle_parchment"}],
+      "page.checkin.title": [{"text": "Check-in", "role": "title_spirit"}, {"text": " Assistant", "role": "re_zero_title_plain"}],
+      "page.checkin.subtitle": [{"text": "Configure forum check-ins, activity posts, and notifications", "role": "page_subtitle_parchment"}],
+      "page.log.title": [{"text": "Activity", "role": "title_spirit"}, {"text": " Log", "role": "re_zero_title_plain"}],
+      "page.log.subtitle": [{"text": "Review environment checks, directory changes, task progress, and output validation", "role": "page_subtitle_parchment"}],
+      "page.settings.title": [{"text": "Application", "role": "title_beatrice"}, {"text": " Settings", "role": "re_zero_title_plain"}],
+      "page.settings.subtitle": [{"text": "Configure Koikatsu paths, output folders, and application preferences", "role": "page_subtitle_parchment"}],
+      "page.about.title": [{"text": "About", "role": "title_beatrice"}],
+      "page.about.subtitle": [{"text": "Compression tool status, application information, and release details", "role": "page_subtitle_parchment"}]
+    }
+  }
+}

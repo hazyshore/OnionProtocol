@@ -1,3 +1,6 @@
+from app.i18n import tr
+
+
 def with_environment_hint(detail, warnings):
     detail = str(detail or "").strip()
     warnings = list(warnings or [])
@@ -8,72 +11,46 @@ def with_environment_hint(detail, warnings):
         return detail
     if hint in detail:
         return detail
-    return f"{detail}；环境提示：{hint}" if detail else f"环境提示：{hint}"
+    return tr("task.detail_with_environment_hint", detail=detail, hint=hint) if detail else tr("task.environment_hint", hint=hint)
 
 
-def classify_pack_result_message(status, reason_text=""):
+def classify_pack_result_message(status, reason_code=""):
     if status == "success":
-        return "伪装完成：已生成输出"
+        return tr("task.result.pack_success")
     if status == "partial":
-        return "部分完成：请查看日志"
-    text = str(reason_text or "")
-    if "素材池" in text:
-        return "伪装失败：素材池异常"
-    if "文件夹不存在" in text:
-        return "伪装失败：文件夹不存在"
-    if "核心压缩" in text or "压缩包生成" in text:
-        return "伪装失败：压缩失败"
-    if "ZIP" in text:
-        return "伪装失败：ZIP包装失败"
-    if "Onion" in text or "cryptography" in text:
-        return "伪装失败：Onion封装失败"
-    if "媒体注入" in text or "体积校验" in text:
-        return "伪装失败：媒体注入失败"
-    if "超时" in text:
-        return "伪装失败：命令超时"
-    if "异常" in text:
-        return "伪装失败：任务异常"
-    if "输出" in text or "新增" in text:
-        return "伪装失败：无有效输出"
-    return "伪装失败：请查看日志"
+        return tr("task.result.partial")
+    key = {
+        "media_pool": "task.result.pack_media_pool",
+        "folder_missing": "task.result.pack_folder_missing",
+        "compression": "task.result.pack_compression",
+        "zip": "task.result.pack_zip",
+        "onion": "task.result.pack_onion",
+        "media": "task.result.pack_media",
+        "timeout": "task.result.pack_timeout",
+        "exception": "task.result.pack_exception",
+        "no_output": "task.result.pack_no_output",
+    }.get(str(reason_code or "").strip().lower())
+    if key:
+        return tr(key)
+    return tr("task.result.pack_failed")
 
 
-def classify_unpack_result_message(status, reason_text=""):
+def classify_unpack_result_message(status, reason_code=""):
     if status == "success":
-        return "解包完成：已检测到输出"
+        return tr("task.result.unpack_success")
     if status == "partial":
-        return "部分完成：请查看日志"
+        return tr("task.result.partial")
 
-    text = str(reason_text or "")
-    password_error_keywords = (
-        "密码错误",
-        "密码不正确",
-        "不正确",
-        "解密失败",
-        "未完成解密",
-        "CRC",
-        "校验失败",
-        "返回码 3",
-        "返回码3",
-        "Wrong password",
-        "Data Error",
-    )
-    if any(keyword in text for keyword in password_error_keywords):
-        return "解包失败：密码错误"
-    if "取消" in text or "未完成" in text or "交互式" in text:
-        return "解包未完成：密码输入取消"
-    if "密码" in text:
-        return "解包失败：密码错误"
-    if "Onion" in text:
-        return "解包失败：Onion 包无法解封"
-    if "分卷" in text or "首卷" in text or "不连续" in text:
-        return "解包失败：分卷不完整"
-    if "源文件不存在" in text:
-        return "解包失败：源文件不存在"
-    if "超时" in text:
-        return "解包失败：命令超时"
-    if "异常" in text:
-        return "解包失败：任务异常"
-    if "输出" in text or "新增" in text:
-        return "解包失败：无有效输出"
-    return "解包失败：请查看日志"
+    key = {
+        "password": "task.result.unpack_password",
+        "cancelled": "task.result.unpack_cancelled",
+        "onion": "task.result.unpack_onion",
+        "volumes": "task.result.unpack_volumes",
+        "source_missing": "task.result.unpack_source_missing",
+        "timeout": "task.result.unpack_timeout",
+        "exception": "task.result.unpack_exception",
+        "no_output": "task.result.unpack_no_output",
+    }.get(str(reason_code or "").strip().lower())
+    if key:
+        return tr(key)
+    return tr("task.result.unpack_failed")

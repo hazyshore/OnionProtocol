@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app.i18n import tr
 from ui.elided_label import ElidedLabel
 
 
@@ -56,7 +57,7 @@ class ThemedDialogTitleBar(QFrame):
 
         self.close_button = QPushButton("×", self)
         self.close_button.setObjectName("TitleBarCloseButton")
-        self.close_button.setToolTip("关闭")
+        self.close_button.setToolTip(tr("card_browser.show_detail_tag_picker.text_6c14bd7f6f"))
         self.close_button.setFixedSize(18, 18)
         self.close_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.close_button.clicked.connect(self._close_callback)
@@ -280,7 +281,7 @@ class ThemedProgressDialog(_ThemedDialogBase):
         self.button_row = QHBoxLayout()
         self.button_row.setContentsMargins(0, 0, 0, 0)
         self.button_row.addStretch(1)
-        self.cancel_button = QPushButton(self._cancel_button_text or "取消", self)
+        self.cancel_button = QPushButton(self._cancel_button_text or tr("dialog.progress.cancel"), self)
         self.cancel_button.clicked.connect(self.cancel)
         self.button_row.addWidget(self.cancel_button)
         self.content_layout.addLayout(self.button_row)
@@ -299,7 +300,7 @@ class ThemedProgressDialog(_ThemedDialogBase):
 
     def setCancelButtonText(self, text: str) -> None:
         self._cancel_button_text = str(text or "")
-        self.cancel_button.setText(self._cancel_button_text or "取消")
+        self.cancel_button.setText(self._cancel_button_text or tr("dialog.progress.cancel"))
         self._sync_cancel_button()
 
     def setCancelButton(self, button) -> None:
@@ -386,17 +387,17 @@ def _progress_label_display_text(text: str) -> str:
 
 def _message_button_text(button: QMessageBox.StandardButton) -> str:
     labels = {
-        QMessageBox.StandardButton.Ok: "确定",
-        QMessageBox.StandardButton.Cancel: "取消",
-        QMessageBox.StandardButton.Yes: "是",
-        QMessageBox.StandardButton.No: "否",
-        QMessageBox.StandardButton.Apply: "应用",
-        QMessageBox.StandardButton.Close: "关闭",
-        QMessageBox.StandardButton.Save: "保存",
-        QMessageBox.StandardButton.Discard: "丢弃",
-        QMessageBox.StandardButton.Abort: "中止",
-        QMessageBox.StandardButton.Retry: "重试",
-        QMessageBox.StandardButton.Ignore: "忽略",
+        QMessageBox.StandardButton.Ok: tr("dialog.button.ok"),
+        QMessageBox.StandardButton.Cancel: tr("dialog.button.cancel"),
+        QMessageBox.StandardButton.Yes: tr("dialog.button.yes"),
+        QMessageBox.StandardButton.No: tr("dialog.button.no"),
+        QMessageBox.StandardButton.Apply: tr("dialog.button.apply"),
+        QMessageBox.StandardButton.Close: tr("dialog.button.close"),
+        QMessageBox.StandardButton.Save: tr("dialog.button.save"),
+        QMessageBox.StandardButton.Discard: tr("dialog.button.discard"),
+        QMessageBox.StandardButton.Abort: tr("dialog.button.abort"),
+        QMessageBox.StandardButton.Retry: tr("dialog.button.retry"),
+        QMessageBox.StandardButton.Ignore: tr("dialog.button.ignore"),
     }
     return labels.get(button, str(button).split(".")[-1])
 
@@ -493,7 +494,7 @@ def install_themed_dialog_chrome() -> None:
 class MissingToolDialog(QDialog):
     def __init__(self, parent, msg):
         super().__init__(parent)
-        self.setWindowTitle("系统环境缺失提示")
+        self.setWindowTitle(tr("ui.init.text_a6aa129bbe"))
         self.setMinimumWidth(450)
         
         if parent:
@@ -508,7 +509,7 @@ class MissingToolDialog(QDialog):
         label.setStyleSheet("font-size: 14px; font-weight: bold; color: #f38ba8;")
         layout.addWidget(label)
         
-        path_warning = QLabel("⚠️ 可在“软件设置 → 压缩工具路径”中手动指定 WinRAR.exe 与 7z.exe；未指定时会自动检测常见位置。")
+        path_warning = QLabel(tr("ui.init.text_6d5fe871a7"))
         path_warning.setWordWrap(True)
         path_warning.setStyleSheet("font-size: 13px; font-weight: bold; color: #f9e2af;") 
         layout.addWidget(path_warning)
@@ -516,12 +517,12 @@ class MissingToolDialog(QDialog):
         layout.addSpacing(5) 
         
         btn_layout = QHBoxLayout()
-        btn_winrar = QPushButton("🌐 WinRAR 官网")
+        btn_winrar = QPushButton(tr("ui.init.text_aba01cbf77"))
         btn_winrar.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://www.winrar.com.cn")))
-        btn_7zip = QPushButton("🌐 7-Zip 官网")
+        btn_7zip = QPushButton(tr("ui.init.text_03c456250b"))
         btn_7zip.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://www.7-zip.org/")))
         
-        btn_ok = QPushButton("确定")
+        btn_ok = QPushButton(tr("ui.init.text_f526c89937"))
         btn_ok.clicked.connect(self.accept)
         
         btn_layout.addWidget(btn_winrar)
@@ -551,7 +552,7 @@ def fix_progress_dialog_width(progress, width: int = 520):
     return progress
 
 
-def configure_total_progress_dialog(progress, format_text: str = "总进度 %p%"):
+def configure_total_progress_dialog(progress, format_text: str = tr("ui.configure_total_progress_dialog.text_408766ad39")):
     """Make a QProgressDialog use the same determinate total-progress bar style as task pages."""
     try:
         if progress.minimum() == 0 and progress.maximum() == 0:

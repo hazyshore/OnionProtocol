@@ -516,7 +516,7 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertTrue((root / "5-6" / "UserData" / "coordinate" / "card.png").exists())
             self.assertFalse((root / "__embedded_split_groups").exists())
 
-    def test_embedded_split_group_output_collision_is_renamed_without_overwrite(self):
+    def test_embedded_split_group_output_collision_uses_group_source_label(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_path = Path(raw_tmp)
             root = tmp_path / "temp"
@@ -532,9 +532,48 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
 
             self.assertEqual(stats["failures"], 0)
             self.assertEqual((root / "5-6" / "existing.txt").read_text(encoding="utf-8"), "existing")
-            renamed = root / "5-6_提取保留_1" / "incoming.txt"
+            renamed = root / "5-6_来自_man" / "incoming.txt"
             self.assertEqual(renamed.read_text(encoding="utf-8"), "incoming")
             self.assertFalse((root / "__embedded_split_groups").exists())
+
+    def test_embedded_split_collision_uses_parent_source_when_item_matches_source_folder(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            root = tmp_path / "temp"
+            source = tmp_path / "Downloads" / "26rnk(1)" / "7" / "video.mp4"
+            existing = root / "7"
+            existing.mkdir(parents=True)
+            (existing / "first.txt").write_text("first", encoding="utf-8")
+            worker = UnpackWorker("WinRAR.exe", [], str(tmp_path / "out"), ["pw"], False, False, "7z.exe")
+            group = worker.embedded_split_group_dir(source, root)
+            incoming = group / "7"
+            incoming.mkdir(parents=True)
+            (incoming / "second.txt").write_text("second", encoding="utf-8")
+
+            stats = worker.promote_embedded_split_group_outputs(root)
+
+            self.assertEqual(stats["failures"], 0)
+            self.assertTrue((root / "7" / "first.txt").exists())
+            named = root / "7_来自_26rnk(1)" / "second.txt"
+            self.assertEqual(named.read_text(encoding="utf-8"), "second")
+            self.assertFalse((root / "__embedded_split_groups").exists())
+
+    def test_source_named_collision_still_uses_safe_numeric_fallback(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            root = tmp_path / "temp"
+            group = root / "__embedded_split_groups" / "man_9cd7abfa0e"
+            (root / "7").mkdir(parents=True)
+            (root / "7_来自_man").mkdir(parents=True)
+            incoming = group / "7"
+            incoming.mkdir(parents=True)
+            (incoming / "payload.txt").write_text("payload", encoding="utf-8")
+            worker = UnpackWorker("WinRAR.exe", [], str(tmp_path / "out"), ["pw"], False, False, "7z.exe")
+
+            worker.promote_embedded_split_group_outputs(root)
+
+            fallback = root / "7_来自_man_提取保留_1" / "payload.txt"
+            self.assertEqual(fallback.read_text(encoding="utf-8"), "payload")
 
     def test_empty_embedded_split_group_directories_are_removed(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

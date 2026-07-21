@@ -1,3 +1,6 @@
+
+
+from app.i18n import tr
 from PySide6.QtWidgets import QPushButton
 from PySide6.QtCore import Qt, QTimer, Signal, QElapsedTimer, QRectF
 from PySide6.QtGui import QIcon, QPainter, QColor, QLinearGradient, QPainterPath, QFontMetrics, QPen
@@ -15,7 +18,7 @@ class LongPressActionButton(QPushButton):
         self._hold_duration_ms = max(300, int(hold_duration_ms))
         self._progress = 0.0
         self._confirmed = False
-        self._hint_text = "按住确认启动"
+        self._hint_text = tr("ui.init.text_25e61bb9b5")
         self._visual_state = "default"
         self._theme_colors = {
             "primary_button_text": "#151722",
@@ -336,7 +339,7 @@ class LongPressActionButton(QPushButton):
         icon = self.icon()
         icon_size = self.iconSize()
         has_icon = not icon.isNull() and icon_size.width() > 0 and icon_size.height() > 0
-        show_hint = self.isEnabled() and self._hint_text and self._progress < 1.0 and text.startswith("开始")
+        show_hint = self.isEnabled() and self._hint_text and self._progress < 1.0 and text.startswith(tr("ui.draw_icon_and_text.text_79cc871ca9"))
 
         painter.setFont(self.font())
         fm = QFontMetrics(self.font())
@@ -367,7 +370,7 @@ class LongPressActionButton(QPushButton):
         painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, text)
 
         if show_hint:
-            hint = self._hint_text if self._progress <= 0.02 else f"确认进度 {int(self._progress * 100):02d}%"
+            hint = self._hint_text if self._progress <= 0.02 else tr("ui.draw_icon_and_text.text_d34e118c4f", value1=int(self._progress * 100))
             hint_font = painter.font()
             hint_font.setPointSize(max(8, hint_font.pointSize() - 2))
             hint_font.setBold(False)

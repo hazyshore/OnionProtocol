@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import zipfile
 from dataclasses import asdict, dataclass, field
@@ -136,7 +138,7 @@ def build_base_resource_index(source: str | Path, *, game: str = "kk", max_files
     index = BaseResourceIndex(game=game, source=str(source_path))
     result = BaseResourceIndexBuildResult(index=index)
     if not source_path.exists():
-        raise KoiLoaderError(f"ChaListData 来源不存在：{source_path}")
+        raise KoiLoaderError(tr("report.build_base_resource_index.text_e0bf378577", value1=source_path))
 
     if source_path.is_file() and source_path.suffix.lower() == ".zip":
         _build_from_zip(source_path, result, max_files=max_files)
@@ -183,17 +185,17 @@ def save_base_resource_index(index: BaseResourceIndex, target: str | Path) -> No
 
 def base_resource_index_to_text(index: BaseResourceIndex, *, limit: int = 120) -> str:
     lines: list[str] = []
-    lines.append(f"游戏类型：{index.game}")
-    lines.append(f"来源：{index.source}")
-    lines.append(f"ChaListData：{len(index.lists)} 个")
-    lines.append(f"资源条目：{len(index.entries)} 条")
+    lines.append(tr("report.base_resource_index_to_text.text_bfdbf41ab7", value1=index.game))
+    lines.append(tr("report.base_resource_index_to_text.text_9e56d01671", value1=index.source))
+    lines.append(tr("report.base_resource_index_to_text.text_c10ded5441", value1=len(index.lists)))
+    lines.append(tr("report.base_resource_index_to_text.text_2beb10aefe", value1=len(index.entries)))
     if index.warnings:
         lines.append("")
-        lines.append("警告：")
+        lines.append(tr("report.batch_report_to_text.text_b4ac534977"))
         for warning in index.warnings[:20]:
             lines.append(f"- {warning}")
     lines.append("")
-    lines.append("列表摘要：")
+    lines.append(tr("report.base_resource_index_to_text.text_37afa4ff1a"))
     for name, data in sorted(index.lists.items())[:limit]:
         lines.append(f"- {name}: categoryNo={data.category_no}, entries={len(data.entries)}")
     return "\n".join(lines)

@@ -1,6 +1,8 @@
 # 卡片浏览器扫描桥接：把批量扫描 worker 的事件转回管理页状态。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal, Slot
@@ -134,7 +136,7 @@ class _BatchScanUiBridge(QObject):
             self._close_progress()
             if _manage_report_was_cancelled(report):
                 if hasattr(page, "log"):
-                    page.log("[\u5361\u7247\u6d4f\u89c8\u5668] \u626b\u63cf\u5df2\u53d6\u6d88\u3002")
+                    page.log(tr("card_browser.finish_report.text_ef078adb81"))
                 return
             if self.complete_callback is not None:
                 self.complete_callback(page, report, self.cache_options)
@@ -150,6 +152,6 @@ class _BatchScanUiBridge(QObject):
     def _fail_report(self, error: str) -> None:
         try:
             self._close_progress()
-            _show_manage_scan_message(self.page, "\u6279\u91cf\u626b\u63cf\u5931\u8d25", error, warning=True)
+            _show_manage_scan_message(self.page, tr("card_browser.fail_report.text_34e497582c"), error, warning=True)
         finally:
             self._finish_thread()

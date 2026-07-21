@@ -27,6 +27,8 @@ tfm _reference/
 
 # Local configuration and generated local data
 OnionProtocol_config.json
+OnionProtocol_config.json.bak
+OnionProtocol_config.reset-*.json
 tools/qwen_vision_test_gui_config.json
 *.local.json
 chara.xml

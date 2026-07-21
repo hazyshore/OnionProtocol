@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib import error, request
 
+from app.i18n import current_locale, tr
 from app.version import APP_NAME, APP_RELEASE_CHANNEL, APP_VERSION, UPDATE_FALLBACK_MANIFEST_URLS, UPDATE_MANIFEST_URLS
 
 
@@ -128,19 +129,23 @@ def is_newer_version(remote_version: str, current_version: str = APP_VERSION) ->
     return bool(cmp_result is not None and cmp_result > 0)
 
 
-def load_update_manifest(data: dict[str, Any], channel: str = APP_RELEASE_CHANNEL) -> UpdateManifest:
+def load_update_manifest(data: dict[str, Any], channel: str = APP_RELEASE_CHANNEL, locale: str | None = None) -> UpdateManifest:
     payload = _select_manifest_payload(data, channel)
     version = str(payload.get("version") or "").strip()
     if not version:
-        raise ValueError("版本清单缺少 version 字段")
+        raise ValueError(tr("update.error.version_missing"))
+
+    locale = locale or current_locale()
+    title = _localized_manifest_value(payload.get("title"), locale)
+    notes_value = _localized_manifest_value(payload.get("notes") or payload.get("changelog"), locale)
 
     return UpdateManifest(
         version=version,
         display_version=str(payload.get("display_version") or payload.get("version_name") or "").strip(),
         channel=str(payload.get("channel") or channel or "").strip().lower(),
         release_date=str(payload.get("release_date") or payload.get("date") or "").strip(),
-        title=str(payload.get("title") or "").strip(),
-        notes=_normalize_notes(payload.get("notes") or payload.get("changelog")),
+        title=str(title or "").strip(),
+        notes=_normalize_notes(notes_value),
         download_url=str(payload.get("download_url") or "").strip(),
         page_url=str(payload.get("page_url") or payload.get("release_url") or "").strip(),
         mandatory=bool(payload.get("mandatory") or payload.get("required")),
@@ -158,7 +163,7 @@ def fetch_update_manifest(
 ) -> UpdateManifest:
     url = str(manifest_url or "").strip()
     if not url:
-        raise ValueError("未配置更新清单地址")
+        raise ValueError(tr("update.error.url_missing"))
 
     opener = urlopen or request.urlopen
     req = request.Request(
@@ -172,7 +177,7 @@ def fetch_update_manifest(
         raw = response.read(1024 * 1024)
     payload = json.loads(raw.decode("utf-8-sig"))
     if not isinstance(payload, dict):
-        raise ValueError("更新清单必须是 JSON 对象")
+        raise ValueError(tr("update.error.invalid_json"))
     return load_update_manifest(payload, channel)
 
 
@@ -207,7 +212,7 @@ def check_for_updates(
             checked_url="",
             checked_at=checked_at,
             attempted_urls=[],
-            error="未配置更新清单地址",
+            error=tr("update.error.url_missing"),
         )
 
     errors = []
@@ -222,7 +227,7 @@ def check_for_updates(
             except (ValueError, json.JSONDecodeError, error.URLError, OSError) as exc:
                 errors.append(f"{candidate_url}: {exc}")
         if manifest is None:
-            raise ValueError("；".join(errors) if errors else "未能读取更新清单")
+            raise ValueError("; ".join(errors) if errors else tr("update.error.unreadable"))
     except ValueError as exc:
         return UpdateCheckResult(
             status=UPDATE_STATUS_ERROR,
@@ -329,7 +334,7 @@ def _select_manifest_payload(data: dict[str, Any], channel: str) -> dict[str, An
     if not isinstance(selected, dict):
         selected = channels.get("stable")
     if not isinstance(selected, dict):
-        raise ValueError(f"更新清单中没有 {channel} 通道")
+        raise ValueError(tr("report.select_manifest_payload.text_2bce94b193", value1=channel))
 
     merged = {key: value for key, value in data.items() if key != "channels"}
     merged.update(selected)
@@ -342,6 +347,24 @@ def _normalize_notes(value: Any) -> list[str]:
     if isinstance(value, str):
         return [line.strip("- \t") for line in value.splitlines() if line.strip("- \t")]
     return []
+
+
+def _localized_manifest_value(value: Any, locale: str) -> Any:
+    if not isinstance(value, dict):
+        return value
+    candidates = (
+        str(locale or ""),
+        str(locale or "").replace("-", "_"),
+        "default",
+        "zh-CN",
+        "zh_CN",
+        "en-US",
+        "en_US",
+    )
+    for candidate in candidates:
+        if candidate and candidate in value:
+            return value[candidate]
+    return next(iter(value.values()), "")
 
 
 def _candidate_manifest_urls(config: dict[str, Any]) -> list[str]:
@@ -377,8 +400,8 @@ def _parse_bool(value: Any, default: bool) -> bool:
     if value is None:
         return bool(default)
     text = str(value).strip().lower()
-    if text in {"1", "true", "yes", "y", "on", "启用", "是"}:
+    if text in {"1", "true", "yes", "y", "on", tr("report.parse_bool.text_d4e9ca3dd4"), tr("report.scene_info_to_text.text_30160a21b9")}:
         return True
-    if text in {"0", "false", "no", "n", "off", "disabled", "关闭", "否"}:
+    if text in {"0", "false", "no", "n", "off", "disabled", tr("report.parse_bool.text_6c14bd7f6f"), tr("report.scene_info_to_text.text_8bf5c10ad9")}:
         return False
     return bool(default)

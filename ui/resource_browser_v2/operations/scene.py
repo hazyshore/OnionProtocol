@@ -1,6 +1,8 @@
 # 卡片浏览器场景操作：处理场景卡片相关动作入口。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from PySide6.QtWidgets import QMessageBox
 
 from ui.resource_browser_v2.shared import find_item_by_path, selected_card_path, selected_card_paths
@@ -22,7 +24,7 @@ def send_scene_path_to_scene_tool(owner, path: str) -> None:
     path = str(path or "").strip()
     item = find_item_by_path(owner, path) if path else None
     if not path or item is None or str(getattr(item, "file_type", "") or "").strip().lower() != "scene":
-        QMessageBox.information(owner, "提示", "请选择卡片浏览器中的单张场景卡。")
+        QMessageBox.information(owner, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.send_scene_path_to_scene_tool.text_6ffc6a4620"))
         return
 
     owner.koi_scene_path = path
@@ -31,7 +33,7 @@ def send_scene_path_to_scene_tool(owner, path: str) -> None:
     if hasattr(owner, "koi_scene_path_label"):
         owner.koi_scene_path_label.setText(path)
     if hasattr(owner, "koi_scene_result"):
-        owner.koi_scene_result.setPlainText("已从卡片浏览器接收场景卡。\n\n点击“分析场景”可查看场景结构、内嵌角色和依赖线索。")
+        owner.koi_scene_result.setPlainText(tr("card_browser.send_scene_path_to_scene_tool.text_d0b28cddf3"))
 
     game = str(getattr(item, "game", "") or "").strip().lower()
     if game in {"kk", "kks"}:
@@ -40,7 +42,7 @@ def send_scene_path_to_scene_tool(owner, path: str) -> None:
     if hasattr(owner, "switch_page"):
         owner.switch_page(8)
     if hasattr(owner, "log"):
-        owner.log(f"[卡片浏览器] 已发送场景卡到场景卡工具：{path}")
+        owner.log(tr("card_browser.send_scene_path_to_scene_tool.text_2683f33f1f", value1=path))
 
 
 # 这个函数块负责处理send已选场景到场景tool，保持旧动作入口统一走 v2 operations。

@@ -112,7 +112,8 @@ class PackDictionarySizeTests(unittest.TestCase):
         self.assertEqual(pack_dictionary_7z_switch("32 MB"), "-md=32m")
 
     def test_pack_compression_level_normalizes_and_builds_7z_switches(self):
-        self.assertEqual(normalize_pack_compression_level("7"), "7 - 最大压缩")
+        self.assertEqual(normalize_pack_compression_level("7"), "7")
+        self.assertEqual(normalize_pack_compression_level("7 - 最大压缩"), "7")
         self.assertEqual(pack_compression_level_value("9 - 极限压缩"), 9)
         self.assertEqual(pack_7z_compression_switch("5 - 标准压缩"), "-mx=5")
         self.assertEqual(
@@ -139,7 +140,8 @@ class PackDictionarySizeTests(unittest.TestCase):
         self.assertEqual(normalize_pack_method("* PPMd"), "PPMd")
         self.assertEqual(normalize_pack_word_size("64"), "64")
         self.assertEqual(normalize_pack_word_size("* 273"), "273")
-        self.assertEqual(normalize_pack_solid_block_size("非固实"), "非固实")
+        self.assertEqual(normalize_pack_solid_block_size("非固实"), "non_solid")
+        self.assertEqual(normalize_pack_solid_block_size("固实"), "solid")
         self.assertEqual(normalize_pack_solid_block_size("16G"), "16 GB")
         self.assertEqual(pack_solid_block_7z_switch("非固实"), "-ms=off")
         self.assertEqual(pack_solid_block_7z_switch("固实"), "-ms=on")

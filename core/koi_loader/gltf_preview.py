@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import base64
 import math
@@ -40,7 +42,7 @@ class PreviewSceneMesh:
 @dataclass
 class PreviewScene:
     meshes: list[PreviewSceneMesh] = field(default_factory=list)
-    title: str = "增强 3D 预览"
+    title: str = tr("report.previewscene.text_7a9595d884")
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -104,7 +106,7 @@ class PreviewScene:
                 indices = indices[:max_indices_per_mesh]
                 truncated = True
             if truncated:
-                warnings.append(f"{mesh.name} 预览数据已截断，以保持增强视窗流畅。")
+                warnings.append(tr("report.to_dict.text_1efb0ee19d", value1=mesh.name))
             meshes.append(
                 {
                     "name": mesh.name,
@@ -231,7 +233,7 @@ def _build_preview_geometry(
 
 
 def preview_scene_from_obj_paths(
-    paths: Sequence[str | Path], *, title: str = "OBJ 增强预览"
+    paths: Sequence[str | Path], *, title: str = tr("report.preview_scene_from_obj_paths.text_ea91429e49")
 ) -> PreviewScene:
     scene = PreviewScene(title=title)
     for index, raw in enumerate(paths):
@@ -239,7 +241,7 @@ def preview_scene_from_obj_paths(
         try:
             mesh = load_obj_mesh(path)
             if mesh.is_empty:
-                scene.warnings.append(f"OBJ 没有可预览顶点：{path}")
+                scene.warnings.append(tr("report.preview_scene_from_obj_paths.text_a26c2858fb", value1=path))
                 continue
             positions, indices, texture_coordinates = _build_preview_geometry(mesh)
             scene.meshes.append(
@@ -261,7 +263,7 @@ def preview_scene_from_obj_paths(
             )
             scene.warnings.extend(mesh.warnings[:5])
         except Exception as exc:
-            scene.warnings.append(f"读取 OBJ 失败：{path} | {exc}")
+            scene.warnings.append(tr("report.preview_scene_from_obj_paths.text_0fb01cbc35", value1=path, value2=exc))
     return scene
 
 
@@ -295,7 +297,7 @@ def export_obj_paths_to_glb(
     """
     scene = preview_scene_from_obj_paths(paths, title=title)
     if not scene.meshes:
-        raise ValueError("没有可导出的 OBJ Mesh。")
+        raise ValueError(tr("report.export_obj_paths_to_glb.text_817a34575b"))
 
     bin_blob = bytearray()
     buffer_views = []
@@ -422,14 +424,14 @@ def export_obj_paths_to_glb(
 def _read_glb_chunks(path: Path) -> tuple[dict, bytes]:
     raw = path.read_bytes()
     if len(raw) < 20:
-        raise ValueError("GLB 文件过小。")
+        raise ValueError(tr("report.read_glb_chunks.text_ebc19a28bf"))
     magic, version, length = struct.unpack_from("<III", raw, 0)
     if magic != 0x46546C67:
-        raise ValueError("不是 GLB 文件。")
+        raise ValueError(tr("report.read_glb_chunks.text_346569b3c8"))
     if version != 2:
-        raise ValueError(f"不支持的 GLB 版本：{version}")
+        raise ValueError(tr("report.read_glb_chunks.text_b73a5940b2", value1=version))
     if length > len(raw):
-        raise ValueError("GLB 长度信息异常。")
+        raise ValueError(tr("report.read_glb_chunks.text_c7a039c8bc"))
     offset = 12
     json_data: dict | None = None
     bin_blob = b""
@@ -443,7 +445,7 @@ def _read_glb_chunks(path: Path) -> tuple[dict, bytes]:
         elif chunk_type == b"BIN\x00":
             bin_blob = payload
     if json_data is None:
-        raise ValueError("GLB 缺少 JSON chunk。")
+        raise ValueError(tr("report.read_glb_chunks.text_a245238a55"))
     return json_data, bin_blob
 
 
@@ -613,7 +615,7 @@ def _material_texture_path(gltf: dict, material: dict, target: Path) -> str:
     try:
         texture_path.relative_to(target.parent.resolve())
     except ValueError as exc:
-        raise ValueError("glTF 贴图路径逃逸模型目录。") from exc
+        raise ValueError(tr("report.material_texture_path.text_1c16ac24fc")) from exc
     return str(texture_path) if texture_path.is_file() else ""
 
 
@@ -630,7 +632,7 @@ def load_glb_preview_scene(path: str | Path) -> PreviewScene:
             try:
                 buffer_path.relative_to(target.parent.resolve())
             except ValueError as exc:
-                raise ValueError("glTF Buffer 路径逃逸模型目录。") from exc
+                raise ValueError(tr("report.load_glb_preview_scene.text_c8650c3981")) from exc
             bin_blob = buffer_path.read_bytes()
         else:
             bin_blob = b""
@@ -641,14 +643,14 @@ def load_glb_preview_scene(path: str | Path) -> PreviewScene:
     meshes = gltf.get("meshes") or []
     for mesh_index, node_name, node_matrix in _mesh_instances(gltf):
         if not (0 <= mesh_index < len(meshes)):
-            scene.warnings.append(f"节点引用了不存在的 Mesh：{mesh_index}")
+            scene.warnings.append(tr("report.load_glb_preview_scene.text_5c70ca9bed", value1=mesh_index))
             continue
         mesh_data = meshes[mesh_index]
         mesh_name = mesh_data.get("name") or f"mesh_{mesh_index}"
         for prim_index, primitive in enumerate(mesh_data.get("primitives") or []):
             attrs = primitive.get("attributes") or {}
             if "POSITION" not in attrs:
-                scene.warnings.append(f"{mesh_name} 缺少 POSITION 属性，已跳过。")
+                scene.warnings.append(tr("report.load_glb_preview_scene.text_c6ce7cad55", value1=mesh_name))
                 continue
             try:
                 position_values = _read_accessor(gltf, bin_blob, int(attrs["POSITION"]))
@@ -718,9 +720,9 @@ def load_glb_preview_scene(path: str | Path) -> PreviewScene:
                     )
                 )
             except Exception as exc:
-                scene.warnings.append(f"读取 GLB Mesh 失败：{mesh_name} | {exc}")
+                scene.warnings.append(tr("report.load_glb_preview_scene.text_07e408e24f", value1=mesh_name, value2=exc))
     if not scene.meshes:
         scene.warnings.append(
-            "没有从 GLB 中读取到可预览 Mesh。仅支持未压缩 POSITION/indices 的 GLB。"
+            tr("report.load_glb_preview_scene.text_db6849f6a3")
         )
     return scene

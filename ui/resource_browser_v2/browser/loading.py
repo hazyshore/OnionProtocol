@@ -1,6 +1,8 @@
 # 卡片浏览器加载流程：从报告或缓存构造初始条目集合。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -110,7 +112,7 @@ def _resource_browser_load_snapshot(report, folder: str, conn, signature: str, p
             return None
         path = str(raw.get("path", "") or "")
         if progress_callback and (index == 1 or index % 100 == 0 or index == total):
-            if progress_callback(index, max(total, 1), path or "\u6b63\u5728\u8bfb\u53d6\u8d44\u6e90\u7f13\u5b58...") is False:
+            if progress_callback(index, max(total, 1), path or tr("card_browser.resource_browser_load_snapshot.text_63db762270")) is False:
                 return {"cancelled": True}
         if not path or not Path(path).is_file():
             return None
@@ -179,7 +181,7 @@ def _resource_browser_build_entries(report, conn, progress_callback=None) -> lis
     for index, item in enumerate(items, 1):
         path = str(getattr(item, "path", "") or "")
         if progress_callback and (index == 1 or index % 100 == 0 or index == total):
-            if progress_callback(index, max(total, 1), path or "\u6b63\u5728\u5efa\u7acb\u8d44\u6e90\u5217\u8868...") is False:
+            if progress_callback(index, max(total, 1), path or tr("card_browser.resource_browser_build_entries.text_b85e433f9f")) is False:
                 return None
         entry = _resource_browser_entry_from_item(item, conn)
         if entry is not None:
@@ -210,7 +212,7 @@ def _resource_browser_build_fast_indexes(entries: list[ResourceBrowserEntry], fo
     total = len(entries)
     for index, entry in enumerate(entries, 1):
         if progress_callback and (index == 1 or index % 100 == 0 or index == total):
-            if progress_callback(index, max(total, 1), entry.path or "\u6b63\u5728\u5efa\u7acb\u6587\u4ef6\u5939\u6811...") is False:
+            if progress_callback(index, max(total, 1), entry.path or tr("card_browser.resource_browser_build_fast_indexes.text_d95c129bbd")) is False:
                 return None
         if entry.game in {"kk", "kks"}:
             category_counts[entry.game] = category_counts.get(entry.game, 0) + 1
@@ -289,7 +291,7 @@ class _ResourceBrowserInitialLoadWorker(QObject):
                 self.cancelled.emit()
                 return
 
-            self._progress(0, 1, "\u6b63\u5728\u8bfb\u53d6\u8d44\u6e90\u6d4f\u89c8\u5668\u7f13\u5b58...")
+            self._progress(0, 1, tr("card_browser.run.text_7afa233b99"))
             payload = _resource_browser_load_snapshot(
                 self.report,
                 self.folder,

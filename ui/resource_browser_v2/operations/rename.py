@@ -1,6 +1,8 @@
 # 卡片浏览器重命名操作：迁移旧管理页重命名和选中恢复逻辑。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtWidgets import QMessageBox
@@ -36,7 +38,7 @@ def _rename_target_card_paths(self) -> list[str]:
 def rename_selected_cards_by_card_name(self):
     paths = _rename_target_card_paths(self)
     if not paths:
-        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u91cd\u547d\u540d\u7684\u89d2\u8272\u5361\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.rename_selected_cards_by_card_name.text_62a0d2e286"))
         return
 
     plan: list[tuple[Path, Path, object | None]] = []
@@ -56,7 +58,7 @@ def rename_selected_cards_by_card_name(self):
             continue
         seen_sources.add(source_key)
         if not source.is_file():
-            skipped_other.append(f"{source.name or raw_path}\uff1a\u6587\u4ef6\u4e0d\u5b58\u5728")
+            skipped_other.append(tr("card_browser.organize_current_manage_folder.text_4312137d73", value1=source.name or raw_path))
             continue
 
         item, file_type, game, name = _rename_card_metadata(self, source)
@@ -64,10 +66,10 @@ def rename_selected_cards_by_card_name(self):
             skipped_clothes.append(source.name)
             continue
         if file_type != "character":
-            skipped_other.append(f"{source.name}\uff1a\u4e0d\u662f\u89d2\u8272\u5361")
+            skipped_other.append(tr("card_browser.rename_selected_cards_by_card_name.text_3ac03c5dd1", value1=source.name))
             continue
         if game not in {"kk", "kks"}:
-            skipped_other.append(f"{source.name}\uff1a\u65e0\u6cd5\u8bc6\u522b KK/KKS")
+            skipped_other.append(tr("card_browser.rename_selected_cards_by_card_name.text_03858f8ee4", value1=source.name))
             continue
 
         safe_name = _sanitize_card_filename_part(name)
@@ -91,52 +93,52 @@ def rename_selected_cards_by_card_name(self):
         plan.append((source, target, item))
 
     if not plan and not skipped_clothes and not skipped_other and not skipped_empty_name and not skipped_invalid_name and not skipped_same_name and not errors:
-        QMessageBox.information(self, "\u63d0\u793a", "\u6ca1\u6709\u9700\u8981\u91cd\u547d\u540d\u7684\u6587\u4ef6\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.rename_selected_cards_by_card_name.text_b33ad81f83"))
         return
 
     preview_lines = [
-        f"\u5c06\u91cd\u547d\u540d\u89d2\u8272\u5361\uff1a{len(plan)} \u4e2a",
-        f"\u5c06\u8df3\u8fc7\u670d\u88c5\u5361\uff1a{len(skipped_clothes)} \u4e2a",
-        f"\u5c06\u8df3\u8fc7\u5176\u4ed6\u7c7b\u578b / \u65e0\u6cd5\u8bc6\u522b\uff1a{len(skipped_other)} \u4e2a",
-        f"\u5c06\u8df3\u8fc7\u540d\u79f0\u4e3a\u7a7a\uff1a{len(skipped_empty_name)} \u4e2a",
-        f"\u5c06\u8df3\u8fc7\u65e0\u6548\u89d2\u8272\u540d\uff1a{len(skipped_invalid_name)} \u4e2a",
-        f"\u5df2\u7b26\u5408\u547d\u540d\u89c4\u5219\uff1a{len(skipped_same_name)} \u4e2a",
+        tr("card_browser.rename_selected_cards_by_card_name.text_8476292327", value1=len(plan)),
+        tr("card_browser.rename_selected_cards_by_card_name.text_175668626b", value1=len(skipped_clothes)),
+        tr("card_browser.rename_selected_cards_by_card_name.text_4767a59c7b", value1=len(skipped_other)),
+        tr("card_browser.rename_selected_cards_by_card_name.text_a45f67f893", value1=len(skipped_empty_name)),
+        tr("card_browser.rename_selected_cards_by_card_name.text_833d2c5e75", value1=len(skipped_invalid_name)),
+        tr("card_browser.rename_selected_cards_by_card_name.text_88dad55fe1", value1=len(skipped_same_name)),
     ]
     if errors:
-        preview_lines.append(f"\u8ba1\u5212\u9636\u6bb5\u5f02\u5e38\uff1a{len(errors)} \u4e2a")
+        preview_lines.append(tr("card_browser.rename_selected_cards_by_card_name.text_74cc41e9cd", value1=len(errors)))
     preview_lines.append("")
     if plan:
-        preview_lines.append("\u91cd\u547d\u540d\u9884\u89c8\uff1a")
+        preview_lines.append(tr("card_browser.rename_selected_cards_by_card_name.text_ccc34ded03"))
         for source, target, _item in plan[:10]:
             preview_lines.append(f"{source.name}  ->  {target.name}")
         if len(plan) > 10:
-            preview_lines.append(f"... \u5176\u4f59 {len(plan) - 10} \u4e2a\u5df2\u7701\u7565")
+            preview_lines.append(tr("card_browser.confirm_and_copy_game_import_plan.text_8d36e67185", value1=len(plan) - 10))
         preview_lines.append("")
     if skipped_clothes:
-        preview_lines.append("\u670d\u88c5\u5361\u5c06\u8df3\u8fc7\uff1a")
+        preview_lines.append(tr("card_browser.rename_selected_cards_by_card_name.text_054e48d8e7"))
         preview_lines.extend(f"- {name}" for name in skipped_clothes[:8])
         if len(skipped_clothes) > 8:
-            preview_lines.append(f"... \u5176\u4f59 {len(skipped_clothes) - 8} \u4e2a\u5df2\u7701\u7565")
+            preview_lines.append(tr("card_browser.confirm_and_copy_game_import_plan.text_8d36e67185", value1=len(skipped_clothes) - 8))
         preview_lines.append("")
     if skipped_other or skipped_empty_name or skipped_invalid_name or errors:
-        preview_lines.append("\u5176\u4ed6\u8df3\u8fc7 / \u5f02\u5e38\u793a\u4f8b\uff1a")
+        preview_lines.append(tr("card_browser.rename_selected_cards_by_card_name.text_230b8862dc"))
         combined = (
             skipped_other[:5]
-            + [f"{name}\uff1a\u540d\u79f0\u4e3a\u7a7a" for name in skipped_empty_name[:5]]
-            + [f"{line}\uff1a\u65e0\u6548\u89d2\u8272\u540d" for line in skipped_invalid_name[:5]]
+            + [tr("card_browser.rename_selected_cards_by_card_name.text_a551662026", value1=name) for name in skipped_empty_name[:5]]
+            + [tr("card_browser.rename_selected_cards_by_card_name.text_3cf9ce89ab", value1=line) for line in skipped_invalid_name[:5]]
             + errors[:5]
         )
         preview_lines.extend(f"- {line}" for line in combined[:10])
         preview_lines.append("")
-    preview_lines.append("\u662f\u5426\u7ee7\u7eed\uff1f")
+    preview_lines.append(tr("card_browser.confirm_copy_available_group_plan.text_9bc048ac21"))
 
     if not plan:
-        QMessageBox.information(self, "\u6ca1\u6709\u53ef\u91cd\u547d\u540d\u7684\u89d2\u8272\u5361", "\n".join(preview_lines[:-1]))
+        QMessageBox.information(self, tr("card_browser.rename_selected_cards_by_card_name.text_d108a7cf39"), "\n".join(preview_lines[:-1]))
         return
 
     ret = QMessageBox.question(
         self,
-        "\u786e\u8ba4\u6309\u5361\u7247\u540d\u91cd\u547d\u540d",
+        tr("card_browser.rename_selected_cards_by_card_name.text_7bc962eda6"),
         "\n".join(preview_lines),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
@@ -174,22 +176,17 @@ def rename_selected_cards_by_card_name(self):
 
     if hasattr(self, "log"):
         lines = [
-            f"[\u5361\u7247\u6d4f\u89c8\u5668] \u6309\u5361\u7247\u540d\u91cd\u547d\u540d\u5b8c\u6210\uff1a\u6210\u529f {renamed} \u4e2a\uff0c\u5931\u8d25 {len(failed)} \u4e2a\u3002",
-            f"  \u8df3\u8fc7\u670d\u88c5\u5361\uff1a{len(skipped_clothes)} \u4e2a\uff1b\u8df3\u8fc7\u5176\u4ed6\uff1a{len(skipped_other)} \u4e2a\uff1b\u540d\u79f0\u4e3a\u7a7a\uff1a{len(skipped_empty_name)} \u4e2a\uff1b\u65e0\u6548\u89d2\u8272\u540d\uff1a{len(skipped_invalid_name)} \u4e2a\uff1b\u5df2\u7b26\u5408\u547d\u540d\uff1a{len(skipped_same_name)} \u4e2a\u3002",
+            tr("card_browser.rename_selected_cards_by_card_name.text_873f0b9019", value1=renamed, value2=len(failed)),
+            tr("card_browser.rename_selected_cards_by_card_name.text_6f71f6ccc1", value1=len(skipped_clothes), value2=len(skipped_other), value3=len(skipped_empty_name), value4=len(skipped_invalid_name), value5=len(skipped_same_name)),
         ]
         if failed:
-            lines.append("  \u5931\u8d25\u793a\u4f8b\uff1a")
+            lines.append(tr("card_browser.rename_selected_cards_by_card_name.text_ebb72a557c"))
             lines.extend(f"  - {line}" for line in failed[:10])
         self.log("\n".join(lines))
 
     message = (
-        f"\u6210\u529f\u91cd\u547d\u540d\uff1a{renamed} \u4e2a\n"
-        f"\u8df3\u8fc7\u670d\u88c5\u5361\uff1a{len(skipped_clothes)} \u4e2a\n"
-        f"\u8df3\u8fc7\u5176\u4ed6 / \u65e0\u6cd5\u8bc6\u522b\uff1a{len(skipped_other)} \u4e2a\n"
-        f"\u8df3\u8fc7\u540d\u79f0\u4e3a\u7a7a\uff1a{len(skipped_empty_name)} \u4e2a\n"
-        f"\u8df3\u8fc7\u65e0\u6548\u89d2\u8272\u540d\uff1a{len(skipped_invalid_name)} \u4e2a\n"
-        f"\u5df2\u7b26\u5408\u547d\u540d\u89c4\u5219\uff1a{len(skipped_same_name)} \u4e2a"
+        tr("card_browser.rename_selected_cards_by_card_name.text_96493c9a5d", value1=renamed, value2=len(skipped_clothes), value3=len(skipped_other), value4=len(skipped_empty_name), value5=len(skipped_invalid_name), value6=len(skipped_same_name))
     )
     if failed:
-        message += f"\n\n\u5931\u8d25 {len(failed)} \u4e2a\uff1a\n" + "\n".join(failed[:8])
-    QMessageBox.information(self, "\u91cd\u547d\u540d\u5b8c\u6210", message)
+        message += tr("card_browser.rename_selected_cards_by_card_name.text_b90da21d80", value1=len(failed)) + "\n".join(failed[:8])
+    QMessageBox.information(self, tr("card_browser.rename_selected_cards_by_card_name.text_b0efd19205"), message)

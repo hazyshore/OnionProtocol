@@ -1,6 +1,8 @@
 # 卡片浏览器图像工具：读取尺寸、生成标题并处理路径键。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -13,6 +15,7 @@ from ui.resource_browser_v2.browser.path_utils import path_key
 
 MAX_PREVIEW_SOURCE_PIXELS = 80_000_000
 MAX_PREVIEW_FALLBACK_BYTES = 16 * 1024 * 1024
+APPENDED_DATA_MARKER = "附加"  # i18n: ignore - parser-owned status marker used for classification
 
 
 # 这个函数块负责处理路径键，服务浏览器网格、侧栏或详情的当前运行路径。
@@ -255,7 +258,7 @@ def _detail_info_html(
             "</tr>"
         )
     return (
-        f"<div style='color:{escape(heading_color)}; font-weight:800; margin-bottom:7px;'>\u57fa\u672c\u4fe1\u606f</div>"
+        f"<div style='color:{escape(heading_color)}; font-weight:800; margin-bottom:7px;'>{escape(tr('card_browser.info.basic'))}</div>"
         "<table width='100%' cellspacing='0' cellpadding='0' style='line-height:1.45;'>"
         + "".join(row_html)
         + "</table>"
@@ -266,7 +269,7 @@ def _detail_info_html(
 def _resource_type_text(entry: ResourceBrowserEntry) -> str:
     file_type = str(entry.file_type or "")
     if file_type in {"character", "coordinate", "scene"}:
-        return entry.subtitle or "\u672a\u77e5"
+        return entry.subtitle or tr("batch.label.unknown")
     if entry.cached_resource_type:
         return entry.cached_resource_type
     item = entry.item
@@ -274,9 +277,9 @@ def _resource_type_text(entry: ResourceBrowserEntry) -> str:
     status = str(getattr(item, "status", "") or "")
     label = str(getattr(item, "label", "") or "")
     if file_type == "unknown" or (extra_size > 0 and not getattr(item, "is_card", False)):
-        if extra_size > 0 or "\u9644\u52a0" in status or "\u9644\u52a0" in label:
-            return "\u4f2a\u88c5\u538b\u7f29\u5305"
-    return "\u666e\u901a\u56fe\u50cf"
+        if extra_size > 0 or APPENDED_DATA_MARKER in status or APPENDED_DATA_MARKER in label:
+            return tr("card_browser.resource_type_text.text_146ac2f66d")
+    return tr("card_browser.resource_type_text.text_9698d03b9b")
 
 
 # 这个函数块负责处理extract图片调色板，服务浏览器网格、侧栏或详情的当前运行路径。

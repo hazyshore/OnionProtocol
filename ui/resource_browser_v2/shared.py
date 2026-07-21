@@ -1,7 +1,11 @@
 # 卡片浏览器 v2 共享 helper：提供选择、路径、标签和旧管理页兼容查询。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
+
+from core.koi_loader.batch_tools import BATCH_STATUS_COMPLETE, BATCH_STATUS_MISSING, BATCH_STATUS_NO_DEPENDENCIES
 
 from PySide6.QtWidgets import QComboBox
 
@@ -9,12 +13,12 @@ from core.koi_tools import detect_card
 
 
 _TYPE_LABELS = {
-    "character": "角色卡",
-    "coordinate": "服装卡",
-    "scene": "场景卡",
+    "character": tr("card_browser.organize_current_manage_folder.text_5faece5e08"),
+    "coordinate": tr("card_browser.organize_current_manage_folder.text_65bef0dc74"),
+    "scene": tr("card_browser.organize_current_manage_folder.text_f02fb4430f"),
     "png": "PNG",
-    "unknown": "未知",
-    "error": "错误",
+    "unknown": tr("batch.label.unknown"),
+    "error": tr("batch.label.error"),
 }
 
 
@@ -146,19 +150,19 @@ def update_manage_organize_button_state(self) -> None:
         enabled = bool(folder and Path(folder).is_dir() and not is_game_folder)
         button.setEnabled(enabled)
         if enabled:
-            button.setToolTip("将当前非游戏文件夹整理为 KK/KKS 分类包，只复制不移动源文件")
+            button.setToolTip(tr("card_browser.update_manage_organize_button_state.text_caeea778b7"))
         else:
-            button.setToolTip("整理当前文件夹只对非游戏文件夹可用；选择游戏目录时不可使用")
+            button.setToolTip(tr("card_browser.update_manage_organize_button_state.text_443335f0c7"))
 
     import_button = getattr(self, "koi_manage_import_game_button", None)
     if import_button is not None:
         import_button.setEnabled(selected_count > 0 and not is_game_folder)
         if is_game_folder:
-            import_button.setToolTip("当前选择的是游戏目录或其子目录，不能重复导入到游戏")
+            import_button.setToolTip(tr("card_browser.update_manage_organize_button_state.text_b19d73cde7"))
         elif selected_count <= 0:
-            import_button.setToolTip("请先在表格中选择要导入到游戏的卡片")
+            import_button.setToolTip(tr("card_browser.update_manage_organize_button_state.text_61a640ff24"))
         else:
-            import_button.setToolTip("将表格中选中的卡片导入到对应游戏目录")
+            import_button.setToolTip(tr("card_browser.update_manage_organize_button_state.text_cc535c8d54"))
 
 
 # 这个函数块负责处理游戏来源配置路径，供卡片浏览器 v2 调用链复用。
@@ -218,15 +222,15 @@ def _selected_game(self, path: str = "", folder: str = "") -> str:
     if path:
         game = _game_from_card_marker(path)
         if game:
-            source = "卡片标记"
+            source = tr("card_browser.selected_game.text_5b64b707db")
     if not game and path:
         game = _game_from_configured_path(self, path)
         if game:
-            source = "配置路径"
+            source = tr("card_browser.choose_game_userdata_folder.text_3902cc6a40")
     if not game and folder:
         game = _game_from_configured_path(self, folder)
         if game:
-            source = "配置路径"
+            source = tr("card_browser.choose_game_userdata_folder.text_3902cc6a40")
     # 不再在主线程里递归翻文件夹来猜 KK/KKS。
     # 混合文件夹可能同时包含 KK/KKS 卡片，真正的游戏归属由后台扫描时逐卡识别。
     if not game:
@@ -236,16 +240,16 @@ def _selected_game(self, path: str = "", folder: str = "") -> str:
         kks_mods = str(cfg.get("kks_mods", "") or "").strip()
         if current in {"kk", "kks"} and str(cfg.get(f"{current}_mods", "") or "").strip():
             game = current
-            source = "上次选择"
+            source = tr("card_browser.selected_game.text_68ed0e38c1")
         elif kks_mods and not kk_mods:
             game = "kks"
-            source = "仅配置 KKS Mods"
+            source = tr("card_browser.selected_game.text_a6ef7c578b")
         elif kk_mods and not kks_mods:
             game = "kk"
-            source = "仅配置 KK Mods"
+            source = tr("card_browser.selected_game.text_2ea89ed7bc")
         else:
             game = current if current in {"kk", "kks"} else "kk"
-            source = "默认 KK" if game == "kk" else "上次选择"
+            source = tr("card_browser.selected_game.text_cb8a239c1a") if game == "kk" else tr("card_browser.selected_game.text_68ed0e38c1")
     self.koi_manage_current_game = game
     _set_auto_game_label(self, game, source)
     return game
@@ -280,17 +284,17 @@ def _path_match_key(path: str | Path) -> str:
 # 这个函数块负责处理type标签文本用于条目，供卡片浏览器 v2 调用链复用。
 def _type_label_for_item(item) -> str:
     file_type = str(getattr(item, "file_type", "") or "")
-    base = _TYPE_LABELS.get(file_type, file_type or "未知")
+    base = _TYPE_LABELS.get(file_type, file_type or tr("batch.label.unknown"))
     game = str(getattr(item, "game", "") or "").strip().lower()
     if game not in {"kk", "kks"}:
         return base
     prefix = game.upper()
     if file_type == "character":
-        return f"{prefix}角色卡"
+        return tr("card_browser.type_label_for_item.text_4df17d5be0", value1=prefix)
     if file_type == "coordinate":
-        return f"{prefix}服装卡"
+        return tr("card_browser.type_label_for_item.text_7adcd34471", value1=prefix)
     if file_type == "scene":
-        return f"{prefix}场景卡"
+        return tr("card_browser.type_label_for_item.text_941732619b", value1=prefix)
     return base
 
 
@@ -441,7 +445,7 @@ def update_path_dependency_counts(owner, path: str | Path, report) -> None:
         item.missing_count = len(getattr(report, "missing", []) or [])
         item.available_count = len(getattr(report, "available", []) or [])
         item.not_found_count = len(getattr(report, "not_found", []) or [])
-        item.status = "缺失" if item.missing_count else ("依赖完整" if item.required_count else "无依赖线索")
+        item.status = BATCH_STATUS_MISSING if item.missing_count else (BATCH_STATUS_COMPLETE if item.required_count else BATCH_STATUS_NO_DEPENDENCIES)
         sync_item_to_index(owner, item)
     except Exception:
         return

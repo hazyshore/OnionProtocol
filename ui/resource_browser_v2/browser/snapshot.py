@@ -1,6 +1,8 @@
 # 卡片浏览器快照：把当前条目集合转换为侧栏和筛选可用的数据。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from collections import deque
 from pathlib import Path
 
@@ -282,9 +284,9 @@ class ResourceBrowserSnapshotMixin:
                 self.selected_entry_keys.difference_update(missing_keys)
                 self.selected_entry_order = [key for key in self.selected_entry_order if key not in missing_keys]
                 self.detail_preview.setPixmap(QPixmap())
-                self.detail_preview.setText("\u6587\u4ef6\u5df2\u5220\u9664")
-            self._set_detail_name_text("\u6587\u4ef6\u5df2\u5220\u9664", editable=False)
-            self.detail_text.setText("\u5f53\u524d\u56fe\u7247\u6587\u4ef6\u5df2\u7ecf\u4e0d\u5b58\u5728\uff0c\u5df2\u4ece\u8d44\u6e90\u6d4f\u89c8\u5668\u4e2d\u79fb\u9664\u3002")
+                self.detail_preview.setText(tr("card_browser.prune_missing_entries.text_f87519fe01"))
+            self._set_detail_name_text(tr("card_browser.prune_missing_entries.text_f87519fe01"), editable=False)
+            self.detail_text.setText(tr("card_browser.prune_missing_entries.text_42ff998c71"))
             self.detail_palette.set_colors([])
             self._update_visible_card_selection()
             self._clear_report_index_cache()

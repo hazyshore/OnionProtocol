@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
@@ -13,55 +15,55 @@ class PersonalityOption:
 
     @property
     def display(self) -> str:
-        suffix = " · 剧情专用" if self.story_only else ""
+        suffix = tr("card_editor.display.text_6ae84d332b") if self.story_only else ""
         return f"{self.id:02d} - {self.name}{suffix}"
 
 
 # Personality names copied from KKManager 1.10 source:
 # KKManager.Core/Data/Cards/KK/KoiCard.cs and KKS/KoiSunCard.cs.
 KK_PERSONALITY_NAMES: tuple[str, ...] = (
-    "性感",
-    "贵族气质",
-    "高傲",
-    "后辈系",
-    "难以捉摸",
-    "电波系",
-    "淑女",
-    "男孩子气",
-    "天真无邪",
-    "单纯",
-    "中二病",
-    "母性特质",
-    "御姐",
-    "时尚达人",
-    "不良少女",
-    "野性的",
-    "高冷的",
-    "乖僻的",
-    "不幸少女",
-    "文艺少女",
-    "内向胆怯",
-    "传统女主角",
-    "追星族",
-    "宅女",
-    "病娇",
-    "懒散的",
-    "沉默寡言",
-    "固执的",
-    "说话老气",
-    "理性的",
-    "随和的",
-    "好胜的",
-    "诚实的",
-    "娇艳的",
-    "海归少女",
-    "爱好方言",
-    "抖S",
-    "无感情的",
-    "一丝不苟",
+    tr("card_editor.module.text_0e56216fe6"),
+    tr("card_editor.module.text_703c49d035"),
+    tr("card_editor.module.text_5f93b67a03"),
+    tr("card_editor.module.text_c9f210a45e"),
+    tr("card_editor.module.text_274843bc99"),
+    tr("card_editor.module.text_51b7644aa9"),
+    tr("card_editor.module.text_ffb54cc46d"),
+    tr("card_editor.module.text_f74e3256a7"),
+    tr("card_editor.module.text_b95a12d84e"),
+    tr("card_editor.module.text_2f698c4483"),
+    tr("card_editor.module.text_554539438c"),
+    tr("card_editor.module.text_b2093ea786"),
+    tr("card_editor.module.text_b0684a167c"),
+    tr("card_editor.module.text_7361f0097a"),
+    tr("card_editor.module.text_8d215e75ab"),
+    tr("card_editor.module.text_d81d81d8e8"),
+    tr("card_editor.module.text_5c32b96070"),
+    tr("card_editor.module.text_ede8aeb06a"),
+    tr("card_editor.module.text_ec123f126e"),
+    tr("card_editor.module.text_9ceef37b6c"),
+    tr("card_editor.module.text_96400ce0c7"),
+    tr("card_editor.module.text_a0ddefcb05"),
+    tr("card_editor.module.text_ae1cf09a48"),
+    tr("card_editor.module.text_92710efae8"),
+    tr("card_editor.module.text_b230376cae"),
+    tr("card_editor.module.text_b8067b488e"),
+    tr("card_editor.module.text_30f44ea957"),
+    tr("card_editor.module.text_c644a46bf2"),
+    tr("card_editor.module.text_8ca6d534fe"),
+    tr("card_editor.module.text_fb43a060c0"),
+    tr("card_editor.module.text_299ba5311d"),
+    tr("card_editor.module.text_230a0e1f12"),
+    tr("card_editor.module.text_25bb251fa4"),
+    tr("card_editor.module.text_08754c74da"),
+    tr("card_editor.module.text_f525b862b0"),
+    tr("card_editor.module.text_4fb5bd9fd2"),
+    tr("card_editor.module.text_df85d2ac50"),
+    tr("card_editor.module.text_8ade7c1b46"),
+    tr("card_editor.module.text_fe37e0891b"),
 )
 
-KKS_PERSONALITY_NAMES: tuple[str, ...] = KK_PERSONALITY_NAMES + ("海岛少女",)
+KKS_PERSONALITY_NAMES: tuple[str, ...] = KK_PERSONALITY_NAMES + (tr("card_editor.module.text_cd530868a4"),)
 
 STORY_ONLY_IDS: tuple[int, ...] = tuple(range(80, 87))
 
@@ -102,7 +104,7 @@ def personality_options(game: str | None = None, header: str | None = None, *, i
     names = KKS_PERSONALITY_NAMES if key == "kks" else KK_PERSONALITY_NAMES
     items = [PersonalityOption(i, name, game=key) for i, name in enumerate(names)]
     if include_story_only:
-        items.extend(PersonalityOption(i, f"剧情专用 {i}", game=key, story_only=True) for i in STORY_ONLY_IDS)
+        items.extend(PersonalityOption(i, tr("card_editor.personality_name.text_3efd251244", value1=i), game=key, story_only=True) for i in STORY_ONLY_IDS)
     return items
 
 
@@ -114,7 +116,7 @@ def personality_name(personality_id: int | None, game: str | None = None, header
     if 0 <= int(personality_id) < len(names):
         return names[int(personality_id)]
     if int(personality_id) in STORY_ONLY_IDS:
-        return f"剧情专用 {int(personality_id)}"
+        return tr("card_editor.personality_name.text_3efd251244", value1=int(personality_id))
     if int(personality_id) < 0 or int(personality_id) > 90:
         return "Invalid"
     return "Unknown"

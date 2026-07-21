@@ -1,6 +1,8 @@
 # 卡片浏览器文件夹操作：处理添加文件夹、打开目录和目录级刷新。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import subprocess
 from pathlib import Path
 from queue import Empty, Queue
@@ -199,7 +201,7 @@ class _PlainDeleteOperationHandle:
         ]
         result["mutation"] = OperationMutation.from_deleted(deleted_paths, deleted_folders)
         if self._sync_config is not None and deleted_paths:
-            self._post("progress", done, total, "同步索引")
+            self._post("progress", done, total, tr("card_browser.folder_ops.run.text_c0e4692dc8"))
             result["storage"] = sync_deleted_paths_storage(self._sync_config, deleted_paths, folders=deleted_folders)
             result["errors"].extend(result["storage"].errors)
         self._post("finished", result)
@@ -656,7 +658,7 @@ class ResourceBrowserFolderOpsMixin:
             if not self._path_is_pending_delete(getattr(entry, "path", ""))
         )
         try:
-            self.count_label.setText(f"显示 {len(self.filtered_entries)} / {total} 项")
+            self.count_label.setText(tr("card_browser.folder_ops.refresh_optimistic_delete_view.text_ef89d81cfd", value1=len(self.filtered_entries), value2=total))
         except RuntimeError:
             pass
         self._rebuild_grid_preserving_anchor(anchor)
@@ -726,7 +728,7 @@ class ResourceBrowserFolderOpsMixin:
             if not self._set_current_filter((str(filter_data[0]), filter_data[1])):
                 self._set_current_filter(("category", "all"))
             if self._load_index_entries(reset_selection=False):
-                self.count_label.setText(f"\u663e\u793a {self._index_loaded_count} / {self._index_total_count} \u9879")
+                self.count_label.setText(tr("card_browser.folder_ops.refresh_optimistic_delete_view.text_ef89d81cfd", value1=self._index_loaded_count, value2=self._index_total_count))
                 if restore_anchor is not None:
                     self._rebuild_grid_preserving_anchor(restore_anchor)
                 else:
@@ -782,11 +784,11 @@ class ResourceBrowserFolderOpsMixin:
         try:
             if getattr(self, "_index_mode", False):
                 total = max(0, int(getattr(self, "_index_total_count", 0) or 0))
-                self.count_label.setText(f"显示 {total} / {total} 项")
+                self.count_label.setText(tr("card_browser.folder_ops.refresh_optimistic_delete_view.text_ef89d81cfd", value1=total, value2=total))
                 return
             visible = len(getattr(self, "filtered_entries", []) or [])
             total = len(getattr(self, "entries", []) or [])
-            self.count_label.setText(f"显示 {visible} / {total} 项")
+            self.count_label.setText(tr("card_browser.folder_ops.refresh_optimistic_delete_view.text_ef89d81cfd", value1=visible, value2=total))
         except RuntimeError:
             pass
 
@@ -878,20 +880,20 @@ class ResourceBrowserFolderOpsMixin:
         is_root = self._is_folder_tree_root_key(folder_key)
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
-        open_action = menu.addAction("\u6253\u5f00\u6587\u4ef6\u5939")
-        copy_path_action = menu.addAction("\u590d\u5236\u8def\u5f84")
-        refresh_action = menu.addAction("\u5237\u65b0\u6b64\u6587\u4ef6\u5939")
-        history_action = menu.addAction("\u6700\u8fd1\u64cd\u4f5c")
+        open_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_3120403417"))
+        copy_path_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_e0c29eaeb3"))
+        refresh_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_f485a64b2e"))
+        history_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_5995e6480c"))
         favorite_key = resolved_path_key(folder)
         favorites = self._favorite_folder_paths()
         favorite_keys = {resolved_path_key(raw) for raw in favorites}
         is_favorite = favorite_key in favorite_keys or bool(self._folder_mark_for_path(folder).get("favorite"))
-        favorite_action = menu.addAction("\u66f4\u6539\u6536\u85cf\u6587\u5b57\u989c\u8272..." if is_favorite else "\u6536\u85cf\u5e76\u9009\u62e9\u6587\u5b57\u989c\u8272...")
-        unfavorite_action = menu.addAction("\u53d6\u6d88\u6536\u85cf") if is_favorite else None
-        background_color_action = menu.addAction("\u8bbe\u7f6e\u80cc\u666f\u989c\u8272...")
-        clear_folder_mark_action = menu.addAction("\u6e05\u9664\u6587\u4ef6\u5939\u989c\u8272")
+        favorite_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_50dfc89a0b") if is_favorite else tr("card_browser.folder_ops.show_folder_tree_context_menu.text_5d934f3e5e"))
+        unfavorite_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_26acae04cf")) if is_favorite else None
+        background_color_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_981c97d35e"))
+        clear_folder_mark_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_8450415e71"))
         favorite_menu_actions: dict[object, Path] = {}
-        favorite_menu = menu.addMenu("\u6536\u85cf\u5939")
+        favorite_menu = menu.addMenu(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_e6f497d8b4"))
         favorite_menu.setObjectName("ResourceBrowserTagContextMenu")
         for raw in favorites[:12]:
             path = Path(raw)
@@ -900,7 +902,7 @@ class ResourceBrowserFolderOpsMixin:
             favorite_menu_actions[action_item] = path
         favorite_menu.setEnabled(bool(favorite_menu_actions))
         recent_menu_actions: dict[object, Path] = {}
-        recent_menu = menu.addMenu("\u6700\u8fd1\u4f4d\u7f6e")
+        recent_menu = menu.addMenu(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_ee23bbd5c8"))
         recent_menu.setObjectName("ResourceBrowserTagContextMenu")
         for raw in list(getattr(self, "_resource_recent_folders", []) or [])[:12]:
             path = Path(raw)
@@ -909,24 +911,24 @@ class ResourceBrowserFolderOpsMixin:
             recent_menu_actions[action_item] = path
         recent_menu.setEnabled(bool(recent_menu_actions))
         menu.addSeparator()
-        rename_action = menu.addAction("\u91cd\u547d\u540d")
-        create_action = menu.addAction("\u521b\u5efa\u6587\u4ef6\u5939")
-        create_sibling_action = menu.addAction("\u521b\u5efa\u540c\u7ea7\u6587\u4ef6\u5939")
-        paste_action = menu.addAction("\u7c98\u8d34\u5230\u8fd9\u91cc")
+        rename_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_1cd80fd7a8"))
+        create_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_b7cba1719a"))
+        create_sibling_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_4b8a87b4d5"))
+        paste_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_883cd7e11b"))
         paste_action.setEnabled(bool(self._clipboard_paths_for_paste()[0]))
         rename_action.setEnabled(not is_root)
         create_sibling_action.setEnabled(bool(folder.parent) and not is_root)
         menu.addSeparator()
-        copy_action = menu.addAction("\u590d\u5236")
-        cut_action = menu.addAction("\u526a\u5207")
-        delete_action = menu.addAction("\u5220\u9664")
+        copy_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_4edd1d0087"))
+        cut_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_29b653b40e"))
+        delete_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_3755f56f2f"))
         copy_action.setEnabled(not is_root)
         cut_action.setEnabled(not is_root)
         delete_action.setEnabled(not is_root)
         remove_action = None
         if is_root:
             menu.addSeparator()
-            remove_action = menu.addAction("\u79fb\u51fa\u6d4f\u89c8\u5668")
+            remove_action = menu.addAction(tr("card_browser.folder_ops.remove_root_folder_from_browser.text_7512ce5484"))
         action = menu.exec(self.category_tree.viewport().mapToGlobal(pos))
         if action is None:
             return
@@ -970,11 +972,11 @@ class ResourceBrowserFolderOpsMixin:
     # 这个函数块负责处理打开文件夹来源树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _open_folder_from_tree(self, folder: Path) -> None:
         if not folder.exists():
-            QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.open_folder_from_tree.text_e1ae8ece41"), tr("card_browser.folder_ops.open_folder_from_tree.text_ae1df07bef", value1=folder))
             return
         self._remember_recent_folder(folder)
         if not _open_path_parent_in_explorer(folder):
-            QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u65e0\u6cd5\u6253\u5f00\u6587\u4ef6\u5939\uff1a\n{folder}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.open_folder_from_tree.text_e1ae8ece41"), tr("card_browser.folder_ops.open_folder_from_tree.text_c274eb0c7b", value1=folder))
 
     # 这个函数块负责处理复制文件夹路径到clipboard，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_folder_path_to_clipboard(self, folder: Path) -> None:
@@ -983,7 +985,7 @@ class ResourceBrowserFolderOpsMixin:
         except Exception:
             text = str(folder)
         QApplication.clipboard().setText(text)
-        self._show_folder_operation_status("\u5df2\u590d\u5236\u8def\u5f84")
+        self._show_folder_operation_status(tr("card_browser.folder_ops.copy_folder_path_to_clipboard.text_a1143288a2"))
 
     # 这个函数块负责处理show文件夹操作状态，服务浏览器网格、侧栏或详情的当前运行路径。
     def _show_folder_operation_status(self, text: str, visible_ms: int = 3000) -> None:
@@ -1132,27 +1134,27 @@ class ResourceBrowserFolderOpsMixin:
     # 这个函数块负责设置文件夹favorite状态，确保相关控件和缓存同步变化。
     def _set_folder_favorite(self, folder: str | Path, favorite: bool) -> None:
         self._update_folder_mark(folder, favorite=bool(favorite))
-        self._show_folder_operation_status("\u5df2\u6536\u85cf\u6587\u4ef6\u5939" if favorite else "\u5df2\u53d6\u6d88\u6536\u85cf")
+        self._show_folder_operation_status(tr("card_browser.folder_ops.set_folder_favorite.text_1b2b5037bd") if favorite else tr("card_browser.folder_ops.set_folder_favorite.text_0fc87e8309"))
 
     # 这个函数块负责处理choosefavorite文件夹文本颜色，服务浏览器网格、侧栏或详情的当前运行路径。
     def _choose_favorite_folder_text_color(self, folder: str | Path) -> None:
         mark = self._folder_mark_for_path(folder)
         current = QColor(str(mark.get("text_color") or "#f6c85f"))
-        color = QColorDialog.getColor(current, self, "\u9009\u62e9\u6536\u85cf\u6587\u4ef6\u5939\u6587\u5b57\u989c\u8272")
+        color = QColorDialog.getColor(current, self, tr("card_browser.folder_ops.choose_favorite_folder_text_color.text_c854c661c1"))
         if not color.isValid():
             return
         self._update_folder_mark(folder, favorite=True, text_color=color.name())
-        self._show_folder_operation_status("\u5df2\u6536\u85cf\u5e76\u8bbe\u7f6e\u6587\u5b57\u989c\u8272")
+        self._show_folder_operation_status(tr("card_browser.folder_ops.choose_favorite_folder_text_color.text_d993ff5065"))
 
     # 这个函数块负责处理choose文件夹background颜色，服务浏览器网格、侧栏或详情的当前运行路径。
     def _choose_folder_background_color(self, folder: str | Path) -> None:
         mark = self._folder_mark_for_path(folder)
         current = QColor(str(mark.get("bg_color") or "#314259"))
-        color = QColorDialog.getColor(current, self, "\u9009\u62e9\u6587\u4ef6\u5939\u80cc\u666f\u989c\u8272")
+        color = QColorDialog.getColor(current, self, tr("card_browser.folder_ops.choose_folder_background_color.text_508dcb5d4c"))
         if not color.isValid():
             return
         self._update_folder_mark(folder, bg_color=color.name())
-        self._show_folder_operation_status("\u5df2\u8bbe\u7f6e\u6587\u4ef6\u5939\u80cc\u666f\u989c\u8272")
+        self._show_folder_operation_status(tr("card_browser.folder_ops.choose_folder_background_color.text_103b60e834"))
 
     # 这个函数块负责处理choose文件夹background颜色来源键，服务浏览器网格、侧栏或详情的当前运行路径。
     def _choose_folder_background_color_from_key(self, folder_key: str) -> None:
@@ -1163,7 +1165,7 @@ class ResourceBrowserFolderOpsMixin:
     # 这个函数块负责清理文件夹markcolors状态，避免旧数据影响下一次渲染。
     def _clear_folder_mark_colors(self, folder: str | Path) -> None:
         self._update_folder_mark(folder, clear_text=True, clear_bg=True)
-        self._show_folder_operation_status("\u5df2\u6e05\u9664\u6587\u4ef6\u5939\u989c\u8272")
+        self._show_folder_operation_status(tr("card_browser.folder_ops.clear_folder_mark_colors.text_913ff765c3"))
 
     # 这个函数块负责处理togglefavorite文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _toggle_favorite_folder(self, folder: str | Path) -> None:
@@ -1174,7 +1176,7 @@ class ResourceBrowserFolderOpsMixin:
     def _jump_to_folder_path(self, folder: str | Path) -> None:
         path = Path(folder)
         if not path.is_dir():
-            QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{path}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.open_folder_from_tree.text_e1ae8ece41"), tr("card_browser.folder_ops.open_folder_from_tree.text_ae1df07bef", value1=path))
             return
         self._manual_folder_paths.add(str(path.resolve(strict=False)))
         self._remember_recent_folder(path)
@@ -1249,7 +1251,7 @@ class ResourceBrowserFolderOpsMixin:
         queue = list(getattr(self, "_resource_operation_queue", []) or [])
         queue.append({"kind": str(kind or ""), "payload": dict(payload or {})})
         self._resource_operation_queue = queue
-        self._show_folder_operation_status(f"\u5df2\u52a0\u5165\u64cd\u4f5c\u961f\u5217\uff08{len(queue)}\uff09")
+        self._show_folder_operation_status(tr("card_browser.folder_ops.queue_operation.text_bf11700cf5", value1=len(queue)))
 
     # 这个函数块负责启动nextqueued操作流程，准备线程、信号或临时状态。
     def _start_next_queued_operation(self) -> None:
@@ -1292,19 +1294,19 @@ class ResourceBrowserFolderOpsMixin:
         completed_count = len(completed or [])
         skipped_count = len(skipped or [])
         error_count = len(errors or [])
-        parts = [f"\u5b8c\u6210 {completed_count}"]
+        parts = [tr("card_browser.folder_ops.record_operation_history.text_3f9f36335b", value1=completed_count)]
         if skipped_count:
-            parts.append(f"\u8df3\u8fc7 {skipped_count}")
+            parts.append(tr("card_browser.folder_ops.record_operation_history.text_72e320a3b5", value1=skipped_count))
         if error_count:
-            parts.append(f"\u5931\u8d25 {error_count}")
+            parts.append(tr("card_browser.folder_ops.record_operation_history.text_10a87232ec", value1=error_count))
         if canceled:
-            parts.append("\u5df2\u53d6\u6d88")
+            parts.append(tr("card_browser.folder_ops.record_operation_history.text_a5ffdc95ee"))
         summary = f"{title}\uff1a" + "\uff0c".join(parts)
         details = [summary]
         for error in list(errors or [])[:8]:
             details.append(f"  - {error}")
         if error_count > 8:
-            details.append(f"  - ... \u5171 {error_count} \u9879\u5931\u8d25")
+            details.append(tr("card_browser.folder_ops.record_operation_history.text_3bfda9666e", value1=error_count))
 
         history = list(getattr(self, "_resource_operation_history", []) or [])
         history.append({
@@ -1323,7 +1325,7 @@ class ResourceBrowserFolderOpsMixin:
             logger = getattr(self, "log", None)
         if callable(logger):
             try:
-                logger("[\u8d44\u6e90\u6d4f\u89c8\u5668] " + "\n".join(details))
+                logger(tr("card_browser.folder_ops.record_operation_history.text_0e358b331c") + "\n".join(details))
             except Exception:
                 pass
 
@@ -1331,28 +1333,28 @@ class ResourceBrowserFolderOpsMixin:
     def _show_operation_history_dialog(self) -> None:
         history = list(getattr(self, "_resource_operation_history", []) or [])
         if not history:
-            QMessageBox.information(self, "\u6700\u8fd1\u64cd\u4f5c", "\u6682\u65e0\u6587\u4ef6\u64cd\u4f5c\u8bb0\u5f55\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.show_folder_tree_context_menu.text_5995e6480c"), tr("card_browser.folder_ops.show_operation_history_dialog.text_331fa1c01c"))
             return
         text = "\n\n".join(str(item.get("details") or item.get("summary") or "") for item in history[-12:])
-        QMessageBox.information(self, "\u6700\u8fd1\u64cd\u4f5c", text)
+        QMessageBox.information(self, tr("card_browser.folder_ops.show_folder_tree_context_menu.text_5995e6480c"), text)
 
     # 这个函数块负责处理操作payload标签文本，服务浏览器网格、侧栏或详情的当前运行路径。
     def _operation_payload_label(self, kind: str, payload: dict) -> str:
         title = str(payload.get("title") or "").strip()
         if not title:
-            title = {"file": "\u6587\u4ef6\u64cd\u4f5c", "delete": "\u5220\u9664", "rename": "\u91cd\u547d\u540d"}.get(kind, "\u6587\u4ef6\u64cd\u4f5c")
+            title = {"file": tr("card_browser.folder_ops.operation_payload_label.text_fd1cf915d2"), "delete": tr("card_browser.folder_ops.show_folder_tree_context_menu.text_3755f56f2f"), "rename": tr("card_browser.folder_ops.show_folder_tree_context_menu.text_1cd80fd7a8")}.get(kind, tr("card_browser.folder_ops.operation_payload_label.text_fd1cf915d2"))
         if kind == "file":
             sources = list(payload.get("sources") or [])
             target = payload.get("target_folder")
-            mode = "\u79fb\u52a8" if str(payload.get("mode") or "").lower() == "move" else "\u590d\u5236"
-            return f"{title}（{mode} {len(sources)} 项）\n目标：{Path(target) if target else ''}"
+            mode = tr("card_browser.folder_ops.finish_file_operation.text_591f3aa55f") if str(payload.get("mode") or "").lower() == "move" else tr("card_browser.folder_ops.show_folder_tree_context_menu.text_4edd1d0087")
+            return tr("card_browser.folder_ops.operation_payload_label.text_3dc0a197d6", value1=title, value2=mode, value3=len(sources), value4=Path(target) if target else '')
         if kind == "delete":
             paths = list(payload.get("paths") or [])
-            return f"{title}（{len(paths)} 项）"
+            return tr("card_browser.folder_ops.operation_payload_label.text_0009a6f9cb", value1=title, value2=len(paths))
         if kind == "rename":
             operations = list(payload.get("operations") or [])
             count = len(operations) if operations else (1 if payload.get("source") and payload.get("target") else 0)
-            return f"{title}（{count} 项）"
+            return tr("card_browser.folder_ops.operation_payload_label.text_0009a6f9cb", value1=title, value2=count)
         return title
 
     # 这个函数块负责处理当前操作labels，服务浏览器网格、侧栏或详情的当前运行路径。
@@ -1362,17 +1364,40 @@ class ResourceBrowserFolderOpsMixin:
         if file_thread is not None and file_thread.isRunning():
             context = getattr(self, "_file_operation_context", {}) or {}
             labels.append(
-                f"{context.get('title') or ('移动' if context.get('mode') == 'move' else '复制')}（{int(context.get('count') or 0)} 项）\n"
-                f"目标：{context.get('target_folder') or ''}"
+                tr(
+                    "card_browser.folder_ops.current_operation_labels.text_a9b4993bf5",
+                    value1=context.get("title")
+                    or (
+                        tr("card_browser.folder_ops.finish_file_operation.text_591f3aa55f")
+                        if context.get("mode") == "move"
+                        else tr("card_browser.folder_ops.show_folder_tree_context_menu.text_4edd1d0087")
+                    ),
+                    value2=int(context.get("count") or 0),
+                    value3=context.get("target_folder") or "",
+                )
             )
         delete_thread = getattr(self, "_delete_operation_thread", None)
         if delete_thread is not None and delete_thread.isRunning():
             context = getattr(self, "_delete_operation_context", {}) or {}
-            labels.append(f"{context.get('title') or '删除'}（{int(context.get('count') or 0)} 项）")
+            labels.append(
+                tr(
+                    "card_browser.folder_ops.operation_payload_label.text_0009a6f9cb",
+                    value1=context.get("title")
+                    or tr("card_browser.folder_ops.show_folder_tree_context_menu.text_3755f56f2f"),
+                    value2=int(context.get("count") or 0),
+                )
+            )
         rename_thread = getattr(self, "_rename_operation_thread", None)
         if rename_thread is not None and rename_thread.isRunning():
             context = getattr(self, "_rename_operation_context", {}) or {}
-            labels.append(f"{context.get('title') or '重命名'}（{int(context.get('count') or 0)} 项）")
+            labels.append(
+                tr(
+                    "card_browser.folder_ops.operation_payload_label.text_0009a6f9cb",
+                    value1=context.get("title")
+                    or tr("card_browser.folder_ops.show_folder_tree_context_menu.text_1cd80fd7a8"),
+                    value2=int(context.get("count") or 0),
+                )
+            )
         return labels
 
     # 这个函数块负责处理queued操作labels，服务浏览器网格、侧栏或详情的当前运行路径。
@@ -1410,7 +1435,7 @@ class ResourceBrowserFolderOpsMixin:
             if callable(cancel):
                 try:
                     cancel()
-                    self._show_folder_operation_status("\u6b63\u5728\u53d6\u6d88\u5f53\u524d\u64cd\u4f5c")
+                    self._show_folder_operation_status(tr("card_browser.folder_ops.cancel_current_operation.text_b823d5a2bb"))
                     return
                 except Exception:
                     pass
@@ -1422,7 +1447,7 @@ class ResourceBrowserFolderOpsMixin:
             return
         queue.pop(index)
         self._resource_operation_queue = queue
-        self._show_folder_operation_status(f"\u5df2\u79fb\u9664\u7b49\u5f85\u9879\uff08\u5269\u4f59 {len(queue)}\uff09")
+        self._show_folder_operation_status(tr("card_browser.folder_ops.remove_queued_operation.text_f77a41fadc", value1=len(queue)))
 
     # 这个函数块负责执行操作payload动作，集中处理选择来源和刷新收尾。
     def _run_operation_payload(self, payload: dict) -> None:
@@ -1442,7 +1467,7 @@ class ResourceBrowserFolderOpsMixin:
         item = self._history_item_by_dialog_index(index)
         undo = dict(item.get("undo_operation") or {})
         if not undo:
-            QMessageBox.information(self, "\u65e0\u6cd5\u64a4\u9500", "\u8fd9\u6761\u8bb0\u5f55\u6ca1\u6709\u53ef\u64a4\u9500\u7684\u64cd\u4f5c\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.undo_history_operation.text_a75b2686d7"), tr("card_browser.folder_ops.undo_history_operation.text_048a5936e3"))
             return
         self._run_operation_payload(undo)
 
@@ -1451,7 +1476,7 @@ class ResourceBrowserFolderOpsMixin:
         item = self._history_item_by_dialog_index(index)
         retry = dict(item.get("retry_operation") or {})
         if not retry:
-            QMessageBox.information(self, "\u65e0\u6cd5\u91cd\u8bd5", "\u8fd9\u6761\u8bb0\u5f55\u6ca1\u6709\u53ef\u91cd\u8bd5\u7684\u5931\u8d25\u9879\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.retry_history_operation.text_5864e38d66"), tr("card_browser.folder_ops.retry_history_operation.text_4833fbcea1"))
             return
         self._run_operation_payload(retry)
 
@@ -1460,64 +1485,64 @@ class ResourceBrowserFolderOpsMixin:
         item = self._history_item_by_dialog_index(index)
         errors = [str(error) for error in list(item.get("errors") or []) if str(error).strip()]
         if not errors:
-            QMessageBox.information(self, "\u5931\u8d25\u8be6\u60c5", "\u8fd9\u6761\u8bb0\u5f55\u6ca1\u6709\u5931\u8d25\u8be6\u60c5\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.copy_history_errors.text_da5fb1a6f2"), tr("card_browser.folder_ops.copy_history_errors.text_db3dfcf6e0"))
             return
         QApplication.clipboard().setText("\n".join(errors))
-        self._show_folder_operation_status("\u5df2\u590d\u5236\u5931\u8d25\u8be6\u60c5")
+        self._show_folder_operation_status(tr("card_browser.folder_ops.copy_history_errors.text_bf75173ee0"))
 
     # 这个函数块负责处理导出historyerrors，服务浏览器网格、侧栏或详情的当前运行路径。
     def _export_history_errors(self, index: int) -> None:
         item = self._history_item_by_dialog_index(index)
         errors = [str(error) for error in list(item.get("errors") or []) if str(error).strip()]
         if not errors:
-            QMessageBox.information(self, "\u5931\u8d25\u8be6\u60c5", "\u8fd9\u6761\u8bb0\u5f55\u6ca1\u6709\u5931\u8d25\u8be6\u60c5\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.copy_history_errors.text_da5fb1a6f2"), tr("card_browser.folder_ops.copy_history_errors.text_db3dfcf6e0"))
             return
-        path, _selected = QFileDialog.getSaveFileName(self, "\u5bfc\u51fa\u5931\u8d25\u8be6\u60c5", "resource_operation_errors.txt", "Text Files (*.txt)")
+        path, _selected = QFileDialog.getSaveFileName(self, tr("card_browser.folder_ops.export_history_errors.text_aa37465f9c"), "resource_operation_errors.txt", "Text Files (*.txt)")
         if not path:
             return
         try:
             Path(path).write_text("\n".join(errors), encoding="utf-8")
-            self._show_folder_operation_status("\u5df2\u5bfc\u51fa\u5931\u8d25\u8be6\u60c5")
+            self._show_folder_operation_status(tr("card_browser.folder_ops.export_history_errors.text_b8be032fe5"))
         except Exception as exc:
-            QMessageBox.warning(self, "\u5bfc\u51fa\u5931\u8d25", f"\u65e0\u6cd5\u5199\u5165\u6587\u4ef6\uff1a\n{exc}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.export_history_errors.text_6753381261"), tr("card_browser.folder_ops.export_history_errors.text_e901a6fabc", value1=exc))
 
     # 这个函数块负责处理打开recyclebin，服务浏览器网格、侧栏或详情的当前运行路径。
     def _open_recycle_bin(self) -> None:
         try:
             subprocess.Popen(["explorer.exe", "shell:RecycleBinFolder"])
         except Exception as exc:
-            QMessageBox.warning(self, "\u6253\u5f00\u5931\u8d25", f"\u65e0\u6cd5\u6253\u5f00\u56de\u6536\u7ad9\uff1a\n{exc}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.open_folder_from_tree.text_e1ae8ece41"), tr("card_browser.folder_ops.open_recycle_bin.text_88dd6e5539", value1=exc))
 
     # 这个函数块负责创建child文件夹来源树对象，并把初始化细节留在当前模块内。
     def _create_child_folder_from_tree(self, folder: Path) -> None:
         if not folder.exists():
-            QMessageBox.warning(self, "\u521b\u5efa\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.create_child_folder_from_tree.text_deb3990191"), tr("card_browser.folder_ops.open_folder_from_tree.text_ae1df07bef", value1=folder))
             return
-        name, ok = QInputDialog.getText(self, "\u521b\u5efa\u6587\u4ef6\u5939", "\u65b0\u6587\u4ef6\u5939\u540d\uff1a")
+        name, ok = QInputDialog.getText(self, tr("card_browser.folder_ops.show_folder_tree_context_menu.text_b7cba1719a"), tr("card_browser.folder_ops.create_child_folder_from_tree.text_02f996e999"))
         if not ok:
             return
         name, error = _safe_detail_folder_name(name)
         if error:
-            QMessageBox.warning(self, "\u521b\u5efa\u5931\u8d25", error)
+            QMessageBox.warning(self, tr("card_browser.folder_ops.create_child_folder_from_tree.text_deb3990191"), error)
             return
         target = folder / name
         if target.exists():
-            QMessageBox.warning(self, "\u521b\u5efa\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u5df2\u5b58\u5728\uff1a\n{target}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.create_child_folder_from_tree.text_deb3990191"), tr("card_browser.folder_ops.create_child_folder_from_tree.text_f298133b0d", value1=target))
             return
         try:
             target.mkdir(parents=False, exist_ok=False)
             self._manual_folder_paths.add(str(target.resolve(strict=False)))
             self._refresh_after_folder_tree_operation(select_folder=target, repair_missing=False)
         except Exception as exc:
-            QMessageBox.warning(self, "\u521b\u5efa\u5931\u8d25", f"\u65e0\u6cd5\u521b\u5efa\u6587\u4ef6\u5939\uff1a\n{exc}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.create_child_folder_from_tree.text_deb3990191"), tr("card_browser.folder_ops.create_child_folder_from_tree.text_707f7064e5", value1=exc))
 
     # 这个函数块负责处理复制文件夹到clipboard，服务浏览器网格、侧栏或详情的当前运行路径。
     def _copy_folder_to_clipboard(self, folder: Path, *, cut: bool) -> None:
         if not folder.exists():
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.copy_folder_to_clipboard.text_09e424b5e8"), tr("card_browser.folder_ops.open_folder_from_tree.text_ae1df07bef", value1=folder))
             return
         if self._folder_source_is_protected_root(folder):
-            QMessageBox.information(self, "\u65e0\u6cd5\u64cd\u4f5c", "\u6839\u6587\u4ef6\u5939\u53ea\u80fd\u4f5c\u4e3a\u76ee\u6807\uff0c\u4e0d\u80fd\u88ab\u590d\u5236\u6216\u79fb\u52a8\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.copy_folder_to_clipboard.text_cdbc17d10b"), tr("card_browser.folder_ops.copy_folder_to_clipboard.text_dc4a4a4170"))
             return
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(str(folder))])
@@ -1528,7 +1553,7 @@ class ResourceBrowserFolderOpsMixin:
             QByteArray(int(effect).to_bytes(4, "little")),
         )
         QApplication.clipboard().setMimeData(mime)
-        self._show_folder_operation_status("\u5df2\u526a\u5207\u6587\u4ef6\u5939" if cut else "\u5df2\u590d\u5236\u6587\u4ef6\u5939")
+        self._show_folder_operation_status(tr("card_browser.folder_ops.copy_folder_to_clipboard.text_318fffd570") if cut else tr("card_browser.folder_ops.copy_folder_to_clipboard.text_17af47bc82"))
 
     # 这个函数块负责处理clipboard路径用于paste，服务浏览器网格、侧栏或详情的当前运行路径。
     def _clipboard_paths_for_paste(self) -> tuple[list[str], bool]:
@@ -1594,19 +1619,19 @@ class ResourceBrowserFolderOpsMixin:
         source = self._folder_path_from_key(str(source_key or ""))
         target_folder = self._folder_path_from_key(str(target_key or ""))
         if not source.is_dir() or not target_folder.is_dir():
-            QMessageBox.warning(self, "\u79fb\u52a8\u5931\u8d25", "\u6e90\u6587\u4ef6\u5939\u6216\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\u3002")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.move_folder_to_folder_from_tree.text_5ff5a6803e"), tr("card_browser.folder_ops.move_folder_to_folder_from_tree.text_d12c894947"))
             return
         if self._folder_source_is_protected_root(source, source_key):
-            QMessageBox.information(self, "\u65e0\u6cd5\u79fb\u52a8", "\u6839\u6587\u4ef6\u5939\u4e0d\u80fd\u88ab\u79fb\u52a8\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.move_folder_to_folder_from_tree.text_83c97c4a20"), tr("card_browser.folder_ops.move_folder_to_folder_from_tree.text_12138c67f2"))
             return
         try:
             source_resolved = source.resolve(strict=False)
             target_folder_resolved = target_folder.resolve(strict=False)
             if source_resolved == target_folder_resolved or source_resolved.parent == target_folder_resolved:
-                self._show_folder_operation_status("\u5df2\u5728\u76ee\u6807\u4f4d\u7f6e")
+                self._show_folder_operation_status(tr("card_browser.folder_ops.move_folder_to_folder_from_tree.text_d88054c536"))
                 return
             if path_is_inside(target_folder_resolved, source_resolved):
-                QMessageBox.warning(self, "\u79fb\u52a8\u5931\u8d25", "\u4e0d\u80fd\u628a\u6587\u4ef6\u5939\u79fb\u5230\u81ea\u5df1\u6216\u5b50\u6587\u4ef6\u5939\u91cc\u3002")
+                QMessageBox.warning(self, tr("card_browser.folder_ops.move_folder_to_folder_from_tree.text_5ff5a6803e"), tr("card_browser.folder_ops.move_folder_to_folder_from_tree.text_ba657f2179"))
                 return
         except Exception:
             pass
@@ -1614,7 +1639,7 @@ class ResourceBrowserFolderOpsMixin:
             [source],
             target_folder,
             mode="move",
-            title="\u79fb\u52a8\u6587\u4ef6\u5939",
+            title=tr("card_browser.folder_ops.move_folder_to_folder_from_tree.text_4d343927cc"),
         )
 
     # 这个函数块负责处理复制文件夹到文件夹来源树，服务浏览器网格、侧栏或详情的当前运行路径。
@@ -1624,16 +1649,16 @@ class ResourceBrowserFolderOpsMixin:
         source = self._folder_path_from_key(str(source_key or ""))
         target_folder = self._folder_path_from_key(str(target_key or ""))
         if not source.is_dir() or not target_folder.is_dir():
-            QMessageBox.warning(self, "\u590d\u5236\u5931\u8d25", "\u6e90\u6587\u4ef6\u5939\u6216\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\u3002")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.copy_folder_to_folder_from_tree.text_f2c6b5167b"), tr("card_browser.folder_ops.move_folder_to_folder_from_tree.text_d12c894947"))
             return
         if self._folder_source_is_protected_root(source, source_key):
-            QMessageBox.information(self, "\u65e0\u6cd5\u590d\u5236", "\u6839\u6587\u4ef6\u5939\u4e0d\u80fd\u88ab\u590d\u5236\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.copy_folder_to_folder_from_tree.text_e7ac15ced3"), tr("card_browser.folder_ops.copy_folder_to_folder_from_tree.text_41e6f825f1"))
             return
         try:
             source_resolved = source.resolve(strict=False)
             target_folder_resolved = target_folder.resolve(strict=False)
             if source_resolved == target_folder_resolved or path_is_inside(target_folder_resolved, source_resolved):
-                QMessageBox.warning(self, "\u590d\u5236\u5931\u8d25", "\u4e0d\u80fd\u628a\u6587\u4ef6\u5939\u590d\u5236\u5230\u81ea\u5df1\u6216\u5b50\u6587\u4ef6\u5939\u91cc\u3002")
+                QMessageBox.warning(self, tr("card_browser.folder_ops.copy_folder_to_folder_from_tree.text_f2c6b5167b"), tr("card_browser.folder_ops.copy_folder_to_folder_from_tree.text_86829c6e46"))
                 return
         except Exception:
             pass
@@ -1641,19 +1666,19 @@ class ResourceBrowserFolderOpsMixin:
             [source],
             target_folder,
             mode="copy",
-            title="\u590d\u5236\u6587\u4ef6\u5939",
+            title=tr("card_browser.folder_ops.copy_folder_to_folder_from_tree.text_d21d6cfc8a"),
         )
 
     # 这个函数块负责处理pasteclipboard到文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     def _paste_clipboard_to_folder(self, target_folder: Path) -> None:
         if not target_folder.is_dir():
-            QMessageBox.warning(self, "\u7c98\u8d34\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{target_folder}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.paste_clipboard_to_folder.text_13902ae684"), tr("card_browser.folder_ops.paste_clipboard_to_folder.text_62bb20e228", value1=target_folder))
             return
         paths, cut = self._clipboard_paths_for_paste()
         sources = [Path(path) for path in paths]
         sources = [path for path in sources if path.exists()]
         if not sources:
-            QMessageBox.information(self, "\u7c98\u8d34", "\u526a\u8d34\u677f\u91cc\u6ca1\u6709\u53ef\u7c98\u8d34\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.paste_clipboard_to_folder.text_de7fb7d3cf"), tr("card_browser.folder_ops.paste_clipboard_to_folder.text_5044303dea"))
             return
 
         self._paste_sources_to_folder(sources, target_folder, cut=cut, clear_clipboard=cut)
@@ -1662,12 +1687,12 @@ class ResourceBrowserFolderOpsMixin:
     def _paste_external_paths_to_folder(self, paths: list[str], folder_key: str, cut: bool = False) -> None:
         target_folder = self._folder_path_from_key(str(folder_key or ""))
         if not target_folder.is_dir():
-            QMessageBox.warning(self, "\u62d6\u653e\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{target_folder}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.paste_external_paths_to_folder.text_7ac0b7cd02"), tr("card_browser.folder_ops.paste_clipboard_to_folder.text_62bb20e228", value1=target_folder))
             return
         sources = [Path(path) for path in list(paths or [])]
         sources = [path for path in sources if path.exists()]
         if not sources:
-            QMessageBox.information(self, "\u62d6\u653e", "\u6ca1\u6709\u53ef\u5904\u7406\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.paste_external_paths_to_folder.text_0ae0214d9c"), tr("card_browser.folder_ops.paste_external_paths_to_folder.text_cf0be72bdd"))
             return
         self._paste_sources_to_folder(sources, target_folder, cut=bool(cut), clear_clipboard=False)
 
@@ -1684,7 +1709,7 @@ class ResourceBrowserFolderOpsMixin:
             sources,
             target_folder,
             mode="move" if cut else "copy",
-            title="\u79fb\u52a8\u9879\u76ee" if cut else "\u590d\u5236\u9879\u76ee",
+            title=tr("card_browser.folder_ops.paste_sources_to_folder.text_60d8e72ae4") if cut else tr("card_browser.folder_ops.paste_sources_to_folder.text_d6ba3a9ab8"),
             clear_clipboard_on_finish=clear_clipboard,
         )
 
@@ -1706,8 +1731,8 @@ class ResourceBrowserFolderOpsMixin:
         if any(policy == CONFLICT_OVERWRITE for policy in policies.values()):
             confirm = QMessageBox.question(
                 self,
-                "\u786e\u8ba4\u8986\u76d6",
-                "\u8986\u76d6\u4f1a\u5148\u5220\u9664\u76ee\u6807\u4f4d\u7f6e\u7684\u540c\u540d\u9879\uff0c\u518d\u6267\u884c\u590d\u5236\u6216\u79fb\u52a8\u3002\u786e\u5b9a\u8981\u8986\u76d6\u5417\uff1f",
+                tr("card_browser.folder_ops.file_operation_conflict_policy.text_c54d0ff72d"),
+                tr("card_browser.folder_ops.file_operation_conflict_policy.text_2538d9d398"),
             )
             if confirm != QMessageBox.StandardButton.Yes:
                 return "", {}
@@ -1742,7 +1767,7 @@ class ResourceBrowserFolderOpsMixin:
             return
         target = Path(target_folder)
         if not target.is_dir():
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{target}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.copy_folder_to_clipboard.text_09e424b5e8"), tr("card_browser.folder_ops.paste_clipboard_to_folder.text_62bb20e228", value1=target))
             self._continue_queue_after_skipped_operation(queue_if_busy)
             return
         source_paths = [Path(path) for path in list(sources or []) if Path(path).exists()]
@@ -1751,12 +1776,12 @@ class ResourceBrowserFolderOpsMixin:
             protected_keys = {resolved_path_key(path) for path in protected_roots}
             source_paths = [path for path in source_paths if resolved_path_key(path) not in protected_keys]
             if not source_paths:
-                QMessageBox.information(self, "\u65e0\u6cd5\u64cd\u4f5c", "\u6839\u6587\u4ef6\u5939\u53ea\u80fd\u4f5c\u4e3a\u76ee\u6807\uff0c\u4e0d\u80fd\u88ab\u79fb\u52a8\u6216\u590d\u5236\u3002")
+                QMessageBox.information(self, tr("card_browser.folder_ops.copy_folder_to_clipboard.text_cdbc17d10b"), tr("card_browser.folder_ops.start_file_operation_to_folder.text_0dbf412410"))
                 self._continue_queue_after_skipped_operation(queue_if_busy)
                 return
-            self._show_folder_operation_status("\u5df2\u8df3\u8fc7\u6839\u6587\u4ef6\u5939")
+            self._show_folder_operation_status(tr("card_browser.folder_ops.start_file_operation_to_folder.text_89a8fc6739"))
         if not source_paths:
-            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u53ef\u5904\u7406\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.start_file_operation_to_folder.text_e0fa9406cd"), tr("card_browser.folder_ops.paste_external_paths_to_folder.text_cf0be72bdd"))
             self._continue_queue_after_skipped_operation(queue_if_busy)
             return
         conflict_policy, conflict_policy_by_source = self._file_operation_conflict_policy(source_paths, target)
@@ -1769,7 +1794,7 @@ class ResourceBrowserFolderOpsMixin:
             if source.is_dir():
                 self._remove_folder_watch_paths(source)
 
-        progress = QProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
+        progress = QProgressDialog(f"{title}...", tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"), 0, 0, self)
         progress.setWindowTitle(title)
         # 原生 QProgressDialog 的延迟显示会启 QBasicTimer；连续短操作收尾时容易触发跨线程 stop 警告。
         progress.setMinimumDuration(0)
@@ -1839,7 +1864,7 @@ class ResourceBrowserFolderOpsMixin:
         try:
             progress.setRange(0, max(1, int(total or 1)))
             progress.setValue(max(0, min(int(done or 0), progress.maximum())))
-            progress.setLabelText(f"\u6b63\u5728\u5904\u7406\uff1a{text}")
+            progress.setLabelText(tr("card_browser.folder_ops.on_file_operation_progress.text_1786bb2320", value1=text))
         except RuntimeError:
             pass
 
@@ -1855,7 +1880,7 @@ class ResourceBrowserFolderOpsMixin:
         errors = list(data.get("errors") or [])
         failed = [item for item in list(data.get("failed") or []) if isinstance(item, dict)]
         canceled = bool(data.get("canceled"))
-        title = "\u79fb\u52a8" if mode == "move" else "\u590d\u5236"
+        title = tr("card_browser.folder_ops.finish_file_operation.text_591f3aa55f") if mode == "move" else tr("card_browser.folder_ops.show_folder_tree_context_menu.text_4edd1d0087")
         self._enqueue_manifest_refresh_from_storage(data.get("storage"))
 
         operation_sync = ResourceBrowserOperationSync(self, sync_storage=False)
@@ -1890,11 +1915,11 @@ class ResourceBrowserFolderOpsMixin:
         self._disconnect_operation_progress_cancel(progress, getattr(self, "_file_operation_bridge", None))
         self._close_operation_progress(progress)
         if canceled:
-            self._show_folder_operation_status("\u5df2\u53d6\u6d88")
+            self._show_folder_operation_status(tr("card_browser.folder_ops.record_operation_history.text_a5ffdc95ee"))
         elif completed:
-            self._show_folder_operation_status("\u5df2\u79fb\u52a8" if mode == "move" else "\u5df2\u590d\u5236")
+            self._show_folder_operation_status(tr("card_browser.folder_ops.finish_file_operation.text_3bf6e46e2d") if mode == "move" else tr("card_browser.folder_ops.finish_file_operation.text_e381a5763d"))
         elif not errors:
-            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u79fb\u52a8\u6216\u590d\u5236\u7684\u9879\u76ee\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.start_file_operation_to_folder.text_e0fa9406cd"), tr("card_browser.folder_ops.finish_file_operation.text_b634456209"))
         completed_items = [item for item in completed if isinstance(item, dict)]
         undo_operation: dict = {}
         undo_label = ""
@@ -1903,16 +1928,16 @@ class ResourceBrowserFolderOpsMixin:
                 "kind": "delete",
                 "payload": {
                     "paths": [str(item.get("target") or "") for item in completed_items if str(item.get("target") or "").strip()],
-                    "title": "\u64a4\u9500\u590d\u5236",
+                    "title": tr("card_browser.folder_ops.finish_file_operation.text_bee6ddbc5a"),
                     "select_folder": target_folder,
                 },
             }
-            undo_label = "\u5220\u9664\u526f\u672c"
+            undo_label = tr("card_browser.folder_ops.finish_file_operation.text_f4214daabf")
         elif completed_items and mode == "move":
             undo_operation = {
                 "kind": "rename",
                 "payload": {
-                    "title": "\u64a4\u9500\u79fb\u52a8",
+                    "title": tr("card_browser.folder_ops.finish_file_operation.text_08abe193d6"),
                     "select_folder": Path(str(completed_items[0].get("source") or "")).parent,
                     "operations": [
                         {
@@ -1925,7 +1950,7 @@ class ResourceBrowserFolderOpsMixin:
                     ],
                 },
             }
-            undo_label = "\u79fb\u56de\u539f\u4f4d"
+            undo_label = tr("card_browser.folder_ops.finish_file_operation.text_66d8226afa")
         retry_operation = {}
         if failed:
             retry_operation = {
@@ -1934,7 +1959,7 @@ class ResourceBrowserFolderOpsMixin:
                     "sources": [str(item.get("source") or "") for item in failed if str(item.get("source") or "").strip()],
                     "target_folder": target_folder,
                     "mode": mode,
-                    "title": f"\u91cd\u8bd5{title}",
+                    "title": tr("card_browser.folder_ops.finish_file_operation.text_ff8f8dafc1", value1=title),
                     "clear_clipboard_on_finish": False,
                 },
             }
@@ -1949,9 +1974,9 @@ class ResourceBrowserFolderOpsMixin:
             retry_operation=retry_operation,
         )
         if errors:
-            QMessageBox.warning(self, "\u64cd\u4f5c\u90e8\u5206\u5931\u8d25", "\n".join(str(error) for error in errors[:10]))
+            QMessageBox.warning(self, tr("card_browser.folder_ops.finish_file_operation.text_15e9e076b5"), "\n".join(str(error) for error in errors[:10]))
         elif skipped and not completed:
-            QMessageBox.information(self, "\u5df2\u8df3\u8fc7", "\n".join(str(item) for item in skipped[:10]))
+            QMessageBox.information(self, tr("card_browser.folder_ops.finish_file_operation.text_9f38afd41e"), "\n".join(str(item) for item in skipped[:10]))
 
         if getattr(self, "_file_operation_thread", None) is thread:
             self._file_operation_thread = None
@@ -1981,7 +2006,7 @@ class ResourceBrowserFolderOpsMixin:
         ]
         if not source_paths:
             if not self._operation_is_running():
-                QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u53ef\u5220\u9664\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
+                QMessageBox.information(self, tr("card_browser.folder_ops.start_file_operation_to_folder.text_e0fa9406cd"), tr("card_browser.folder_ops.start_delete_operation.text_adf5b8ed57"))
                 self._continue_queue_after_skipped_operation(queue_if_busy)
             return
         if self._operation_is_running():
@@ -2005,12 +2030,12 @@ class ResourceBrowserFolderOpsMixin:
             protected_keys = {resolved_path_key(path) for path in protected_roots}
             source_paths = [path for path in source_paths if resolved_path_key(path) not in protected_keys]
             if not source_paths:
-                QMessageBox.information(self, "\u65e0\u6cd5\u5220\u9664", "\u6839\u6587\u4ef6\u5939\u4e0d\u80fd\u5728\u5361\u7247\u6d4f\u89c8\u5668\u91cc\u5220\u9664\u3002")
+                QMessageBox.information(self, tr("card_browser.folder_ops.delete_folder_from_tree.text_d42a1d1d29"), tr("card_browser.folder_ops.delete_folder_from_tree.text_aadc5b2e08"))
                 self._continue_queue_after_skipped_operation(queue_if_busy)
                 return
-            self._show_folder_operation_status("\u5df2\u8df3\u8fc7\u6839\u6587\u4ef6\u5939")
+            self._show_folder_operation_status(tr("card_browser.folder_ops.start_file_operation_to_folder.text_89a8fc6739"))
         if not source_paths:
-            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u53ef\u5220\u9664\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.start_file_operation_to_folder.text_e0fa9406cd"), tr("card_browser.folder_ops.start_delete_operation.text_adf5b8ed57"))
             self._continue_queue_after_skipped_operation(queue_if_busy)
             return
 
@@ -2030,7 +2055,7 @@ class ResourceBrowserFolderOpsMixin:
             discard_thumbs([str(path) for path in source_paths], folder_paths=folder_paths)
 
         # 删除路径使用应用自绘进度框，避开原生 QProgressDialog 内部 QBasicTimer。
-        progress = ThemedProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
+        progress = ThemedProgressDialog(f"{title}...", tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"), 0, 0, self)
         progress.setWindowTitle(title)
         progress.setMinimumDuration(0)
         progress.setAutoClose(False)
@@ -2123,7 +2148,7 @@ class ResourceBrowserFolderOpsMixin:
         try:
             progress.setRange(0, max(1, int(total or 1)))
             progress.setValue(max(0, min(int(done or 0), progress.maximum())))
-            progress.setLabelText(f"\u6b63\u5728\u5220\u9664\uff1a{text}")
+            progress.setLabelText(tr("card_browser.folder_ops.on_delete_operation_progress.text_56062b78c8", value1=text))
         except RuntimeError:
             pass
 
@@ -2198,35 +2223,35 @@ class ResourceBrowserFolderOpsMixin:
             else:
                 self._apply_filters_preserving_anchor(anchor)
         if canceled:
-            self._show_folder_operation_status("\u5220\u9664\u5df2\u53d6\u6d88")
+            self._show_folder_operation_status(tr("card_browser.folder_ops.finish_delete_operation.text_0b5b91374b"))
         elif deleted_paths:
-            self._show_folder_operation_status("\u5df2\u5220\u9664")
+            self._show_folder_operation_status(tr("card_browser.folder_ops.finish_delete_operation.text_fb5fe1e266"))
         elif not errors:
-            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u5220\u9664\u7684\u9879\u76ee\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.start_file_operation_to_folder.text_e0fa9406cd"), tr("card_browser.folder_ops.finish_delete_operation.text_dbe2acad62"))
         retry_operation = {}
         if failed:
             retry_operation = {
                 "kind": "delete",
                 "payload": {
                     "paths": [str(item.get("source") or "") for item in failed if str(item.get("source") or "").strip()],
-                    "title": "\u91cd\u8bd5\u5220\u9664",
+                    "title": tr("card_browser.folder_ops.finish_delete_operation.text_a3167d8165"),
                     "select_folder": select_folder,
                 },
             }
         self._record_operation_history(
-            "\u5220\u9664",
+            tr("card_browser.folder_ops.show_folder_tree_context_menu.text_3755f56f2f"),
             completed=completed,
             skipped=skipped,
             errors=errors,
             canceled=canceled,
-            undo_label="\u6253\u5f00\u56de\u6536\u7ad9" if completed else "",
+            undo_label=tr("card_browser.folder_ops.finish_delete_operation.text_8cbba4e360") if completed else "",
             undo_operation={"kind": "open_recycle_bin"} if completed else {},
             retry_operation=retry_operation,
         )
         if errors:
-            QMessageBox.warning(self, "\u5220\u9664\u90e8\u5206\u5931\u8d25", "\n".join(str(error) for error in errors[:10]))
+            QMessageBox.warning(self, tr("card_browser.folder_ops.finish_delete_operation.text_e96a5ea533"), "\n".join(str(error) for error in errors[:10]))
         elif skipped and not deleted_paths:
-            QMessageBox.information(self, "\u5df2\u8df3\u8fc7", "\n".join(str(item) for item in skipped[:10]))
+            QMessageBox.information(self, tr("card_browser.folder_ops.finish_file_operation.text_9f38afd41e"), "\n".join(str(item) for item in skipped[:10]))
 
         if getattr(self, "_delete_operation_thread", None) is thread:
             self._delete_operation_thread = None
@@ -2272,18 +2297,18 @@ class ResourceBrowserFolderOpsMixin:
         if not rename_operations and source is not None and target is not None:
             rename_operations = [{"source": source, "target": target, "is_dir": is_dir}]
         if not rename_operations:
-            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u91cd\u547d\u540d\u7684\u9879\u76ee\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.start_file_operation_to_folder.text_e0fa9406cd"), tr("card_browser.folder_ops.start_rename_operation.text_6fe9c4d26b"))
             self._continue_queue_after_skipped_operation(queue_if_busy)
             return
 
         source_paths = [Path(item.get("source")) for item in rename_operations if isinstance(item, dict) and item.get("source") is not None]
         if any(path.is_dir() and self._folder_source_is_protected_root(path) for path in source_paths):
-            QMessageBox.information(self, "\u65e0\u6cd5\u91cd\u547d\u540d", "\u6839\u6587\u4ef6\u5939\u4e0d\u80fd\u5728\u5361\u7247\u6d4f\u89c8\u5668\u91cc\u91cd\u547d\u540d\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.start_rename_operation.text_5ea5284ef8"), tr("card_browser.folder_ops.start_rename_operation.text_a31e9e245c"))
             self._continue_queue_after_skipped_operation(queue_if_busy)
             return
         missing_sources = [path for path in source_paths if not path.exists()]
         if len(rename_operations) == 1 and missing_sources:
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u6e90\u8def\u5f84\u4e0d\u5b58\u5728\uff1a\n{missing_sources[0]}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.folder_ops.start_rename_operation.text_3270ec3830", value1=missing_sources[0]))
             self._continue_queue_after_skipped_operation(queue_if_busy)
             return
 
@@ -2292,7 +2317,7 @@ class ResourceBrowserFolderOpsMixin:
             if isinstance(item, dict) and bool(item.get("is_dir")) and item.get("source") is not None:
                 self._remove_folder_watch_paths(Path(item.get("source")))
 
-        progress = QProgressDialog(f"{title}...", "\u53d6\u6d88", 0, 0, self)
+        progress = QProgressDialog(f"{title}...", tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"), 0, 0, self)
         progress.setWindowTitle(title)
         # 原生 QProgressDialog 的延迟显示会启 QBasicTimer；连续短操作收尾时容易触发跨线程 stop 警告。
         progress.setMinimumDuration(0)
@@ -2355,7 +2380,7 @@ class ResourceBrowserFolderOpsMixin:
         try:
             progress.setRange(0, max(1, int(total or 1)))
             progress.setValue(max(0, min(int(done or 0), progress.maximum())))
-            progress.setLabelText(f"\u6b63\u5728\u91cd\u547d\u540d\uff1a{text}")
+            progress.setLabelText(tr("card_browser.folder_ops.on_rename_operation_progress.text_20aa98454f", value1=text))
         except RuntimeError:
             pass
 
@@ -2363,7 +2388,7 @@ class ResourceBrowserFolderOpsMixin:
     def _finish_rename_operation(self, result: object, thread: QThread, progress: QProgressDialog) -> None:
         context = getattr(self, "_rename_operation_context", {}) or {}
         select_folder = context.get("select_folder")
-        title = str(context.get("title") or "\u91cd\u547d\u540d")
+        title = str(context.get("title") or tr("card_browser.folder_ops.show_folder_tree_context_menu.text_1cd80fd7a8"))
         data = dict(result or {}) if isinstance(result, dict) else {}
         completed = [item for item in list(data.get("completed") or []) if isinstance(item, dict)]
         skipped = list(data.get("skipped") or [])
@@ -2394,11 +2419,11 @@ class ResourceBrowserFolderOpsMixin:
                 policy,
                 anchor=getattr(transaction, "anchor", None) if transaction is not None else None,
             )
-            self._show_folder_operation_status("\u5df2\u91cd\u547d\u540d")
+            self._show_folder_operation_status(tr("card_browser.folder_ops.finish_rename_operation.text_dc9fe43fb7"))
         elif canceled:
-            self._show_folder_operation_status("\u91cd\u547d\u540d\u5df2\u53d6\u6d88")
+            self._show_folder_operation_status(tr("card_browser.folder_ops.finish_rename_operation.text_9111e0a44a"))
         elif not errors:
-            QMessageBox.information(self, "\u65e0\u53ef\u5904\u7406\u9879", "\u6ca1\u6709\u9700\u8981\u91cd\u547d\u540d\u7684\u9879\u76ee\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.start_file_operation_to_folder.text_e0fa9406cd"), tr("card_browser.folder_ops.start_rename_operation.text_6fe9c4d26b"))
         self._disconnect_operation_progress_cancel(progress, getattr(self, "_rename_operation_bridge", None))
         self._close_operation_progress(progress)
         undo_operation = {}
@@ -2406,7 +2431,7 @@ class ResourceBrowserFolderOpsMixin:
             undo_operation = {
                 "kind": "rename",
                 "payload": {
-                    "title": f"\u64a4\u9500{title}",
+                    "title": tr("card_browser.folder_ops.finish_rename_operation.text_4c22f07803", value1=title),
                     "select_folder": Path(str(completed[0].get("source") or "")).parent,
                     "operations": [
                         {
@@ -2424,7 +2449,7 @@ class ResourceBrowserFolderOpsMixin:
             retry_operation = {
                 "kind": "rename",
                 "payload": {
-                    "title": f"\u91cd\u8bd5{title}",
+                    "title": tr("card_browser.folder_ops.finish_file_operation.text_ff8f8dafc1", value1=title),
                     "select_folder": select_folder,
                     "operations": [
                         {
@@ -2443,12 +2468,12 @@ class ResourceBrowserFolderOpsMixin:
             skipped=skipped,
             errors=errors,
             canceled=canceled,
-            undo_label="\u53cd\u5411\u91cd\u547d\u540d" if completed else "",
+            undo_label=tr("card_browser.folder_ops.finish_rename_operation.text_4f88d3f772") if completed else "",
             undo_operation=undo_operation,
             retry_operation=retry_operation,
         )
         if errors:
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", "\n".join(str(error) for error in errors[:10]))
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), "\n".join(str(error) for error in errors[:10]))
 
         if getattr(self, "_rename_operation_thread", None) is thread:
             self._rename_operation_thread = None
@@ -2461,26 +2486,26 @@ class ResourceBrowserFolderOpsMixin:
     # 这个函数块负责处理重命名文件夹来源树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _rename_folder_from_tree(self, folder: Path, folder_key: str) -> None:
         if not folder.exists():
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.folder_ops.open_folder_from_tree.text_ae1df07bef", value1=folder))
             return
         if self._folder_source_is_protected_root(folder, folder_key):
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", "\u8fd9\u4e2a\u6839\u76ee\u5f55\u4e0d\u80fd\u5728\u6d4f\u89c8\u5668\u91cc\u91cd\u547d\u540d\u3002")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.folder_ops.rename_folder_from_tree.text_f5dd0a7072"))
             return
-        new_name, ok = QInputDialog.getText(self, "\u91cd\u547d\u540d\u6587\u4ef6\u5939", "\u65b0\u6587\u4ef6\u5939\u540d\uff1a", text=folder.name)
+        new_name, ok = QInputDialog.getText(self, tr("card_browser.folder_ops.rename_folder_from_tree.text_0ccb156d90"), tr("card_browser.folder_ops.create_child_folder_from_tree.text_02f996e999"), text=folder.name)
         if not ok:
             return
         new_name, error = _safe_detail_folder_name(new_name)
         if error:
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", error)
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), error)
             return
         target = folder.with_name(new_name)
         if _path_key(target) != _path_key(folder) and target.exists():
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5939\u5df2\u5b58\u5728\uff1a\n{target}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.folder_ops.create_child_folder_from_tree.text_f298133b0d", value1=target))
             return
         self._start_rename_operation(
             folder,
             target,
-            title="\u91cd\u547d\u540d\u6587\u4ef6\u5939",
+            title=tr("card_browser.folder_ops.rename_folder_from_tree.text_0ccb156d90"),
             is_dir=True,
             select_folder=target,
         )
@@ -2488,26 +2513,26 @@ class ResourceBrowserFolderOpsMixin:
     # 这个函数块负责处理删除文件夹来源树，服务浏览器网格、侧栏或详情的当前运行路径。
     def _delete_folder_from_tree(self, folder: Path, folder_key: str) -> None:
         if not folder.exists():
-            QMessageBox.warning(self, "\u5220\u9664\u5931\u8d25", f"\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff1a\n{folder}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.delete_folder_from_tree.text_72250c5922"), tr("card_browser.folder_ops.open_folder_from_tree.text_ae1df07bef", value1=folder))
             return
         if self._folder_source_is_protected_root(folder, folder_key):
-            QMessageBox.information(self, "\u65e0\u6cd5\u5220\u9664", "\u6839\u6587\u4ef6\u5939\u4e0d\u80fd\u5728\u5361\u7247\u6d4f\u89c8\u5668\u91cc\u5220\u9664\u3002")
+            QMessageBox.information(self, tr("card_browser.folder_ops.delete_folder_from_tree.text_d42a1d1d29"), tr("card_browser.folder_ops.delete_folder_from_tree.text_aadc5b2e08"))
             return
         ret = QMessageBox.question(
             self,
-            "\u5220\u9664\u6587\u4ef6\u5939",
-            f"\u786e\u5b9a\u8981\u5220\u9664\u8fd9\u4e2a\u6587\u4ef6\u5939\u5417\uff1f\n\n{folder}\n\n\u4f1a\u4f18\u5148\u79fb\u5165\u56de\u6536\u7ad9\uff0c\u5e76\u4ece\u6d4f\u89c8\u5668\u7d22\u5f15\u4e2d\u79fb\u9664\u3002",
+            tr("card_browser.folder_ops.delete_folder_from_tree.text_0bc1638f0c"),
+            tr("card_browser.folder_ops.delete_folder_from_tree.text_a85ff6dde2", value1=folder),
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
-        self._start_delete_operation([folder], title="\u5220\u9664\u6587\u4ef6\u5939", select_folder=folder.parent)
+        self._start_delete_operation([folder], title=tr("card_browser.folder_ops.delete_folder_from_tree.text_0bc1638f0c"), select_folder=folder.parent)
 
     # 这个函数块负责处理移除根目录文件夹来源浏览器，服务浏览器网格、侧栏或详情的当前运行路径。
     def _remove_root_folder_from_browser(self, folder: Path) -> None:
         ret = QMessageBox.question(
             self,
-            "\u79fb\u51fa\u6d4f\u89c8\u5668",
-            f"\u5c06\u8fd9\u4e2a\u6839\u6587\u4ef6\u5939\u79fb\u51fa\u5361\u7247\u6d4f\u89c8\u5668\uff1a\n\n{folder}\n\n\u6587\u4ef6\u4e0d\u4f1a\u88ab\u5220\u9664\u3002",
+            tr("card_browser.folder_ops.remove_root_folder_from_browser.text_7512ce5484"),
+            tr("card_browser.folder_ops.remove_root_folder_from_browser.text_5a7c0a220b", value1=folder),
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
@@ -2517,4 +2542,4 @@ class ResourceBrowserFolderOpsMixin:
             self._remove_index_root_from_view(folder)
             self._refresh_after_folder_tree_operation()
         except Exception as exc:
-            QMessageBox.warning(self, "\u79fb\u51fa\u5931\u8d25", f"\u65e0\u6cd5\u79fb\u51fa\u6587\u4ef6\u5939\uff1a\n{exc}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.remove_root_folder_from_browser.text_f539864244"), tr("card_browser.folder_ops.remove_root_folder_from_browser.text_d2cee9fbd2", value1=exc))

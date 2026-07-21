@@ -1,6 +1,8 @@
 # 卡片浏览器扫描进度：维护扫描进度条文本和取消状态。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtWidgets import QMessageBox
@@ -27,17 +29,17 @@ def _current_manage_resource_browser(page):
 def _set_manage_scan_progress(page, current: int, total: int, path: str) -> None:
     total = max(int(total), 1)
     current = min(max(int(current), 0), total)
-    name = Path(path).name if path and path != "\u6b63\u5728\u5efa\u7acb Mod \u7d22\u5f15..." else str(path or "\u51c6\u5907\u4e2d...")
-    text = f"\u6b63\u5728\u626b\u63cf\uff1a{current}/{total}  {name}"
+    name = Path(path).name if path and path != tr("card_browser.set_manage_scan_progress.text_9b1dc2e396") else str(path or tr("card_browser.scan_progress_display_text.text_abb2d4c496"))
+    text = tr("card_browser.set_manage_scan_progress.text_6aca7a9c98", value1=current, value2=total, value3=name)
     status = getattr(page, "set_card_browser_title_status", None)
     if callable(status):
         raw = str(path or "")
-        if "\u7d22\u5f15" in raw:
-            status("\u5199\u5165\u7d22\u5f15", "scan", source="scan", priority=80)
-        elif "\u5b8c\u6210" in raw:
-            status("\u5b8c\u6210\u626b\u63cf", "scan", source="scan", priority=80)
+        if tr("card_browser.set_manage_scan_progress.text_79f9110607") in raw:
+            status(tr("card_browser.on_cached_index_sync_progress.text_f798d6a028"), "scan", source="scan", priority=80)
+        elif tr("card_browser.export_manage_batch_report.text_33246f6a5e") in raw:
+            status(tr("card_browser.set_manage_scan_progress.text_53f09a279c"), "scan", source="scan", priority=80)
         else:
-            status("\u52a0\u8f7d\u8d44\u6e90", "scan", source="scan", priority=80)
+            status(tr("card_browser.show_scan_progress.text_b37d3cfc62"), "scan", source="scan", priority=80)
     browser = _current_manage_resource_browser(page)
     if browser is not None and hasattr(browser, "_show_scan_progress"):
         try:
@@ -73,7 +75,7 @@ def _show_manage_scan_message(parent, title: str, message: str, *, warning: bool
     browser = _current_manage_resource_browser(parent)
     if placeholder is not None or browser is not None:
         if hasattr(parent, "log"):
-            parent.log(f"[\u5361\u7247\u6d4f\u89c8\u5668] {title}\uff1a{text}")
+            parent.log(tr("card_browser.show_manage_scan_message.text_2068617696", value1=title, value2=text))
         if placeholder is not None:
             try:
                 placeholder.setText(text)

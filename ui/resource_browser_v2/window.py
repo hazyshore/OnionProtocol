@@ -1,6 +1,8 @@
 # 卡片浏览器 v2 主窗口：组合旧外壳兼容入口和新的浏览器核心 mixin。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import ctypes
 import ctypes.wintypes
 import os
@@ -151,7 +153,7 @@ class ResourceBrowserWindow(
         else:
             self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setWindowTitle("\u8d44\u6e90\u6d4f\u89c8\u5668")
+        self.setWindowTitle(tr("card_browser.send_selected_to_share_queue.text_4a28c95496"))
         if self._embedded:
             self.setMinimumHeight(420)
         else:
@@ -369,15 +371,15 @@ class ResourceBrowserWindow(
         if self._embedded:
             self._install_embedded_drop_targets()
         if self.report is None and self._embedded and not self.folder:
-            self.count_label.setText("\u62d6\u5165\u6587\u4ef6\u5939\u5f00\u59cb\u6d4f\u89c8")
-            self._set_detail_name_text("\u7b49\u5f85\u6587\u4ef6\u5939", editable=False)
-            self.detail_text.setText("\u628a\u5361\u7247\u6587\u4ef6\u5939\u62d6\u5230\u8fd9\u4e2a\u7a97\u53e3\u5373\u53ef\u81ea\u52a8\u626b\u63cf\u3002")
+            self.count_label.setText(tr("card_browser.init.text_563190085c"))
+            self._set_detail_name_text(tr("card_browser.init.text_f798eb3e2a"), editable=False)
+            self.detail_text.setText(tr("card_browser.init.text_37313ca112"))
             self._populate_categories()
             self._apply_filters()
         else:
-            self.count_label.setText("\u6b63\u5728\u52a0\u8f7d\u8d44\u6e90...")
-            self._set_detail_name_text("\u6b63\u5728\u52a0\u8f7d", editable=False)
-            self.detail_text.setText("\u6b63\u5728\u51c6\u5907\u6587\u4ef6\u5939\u6811\u548c\u7f29\u7565\u56fe...")
+            self.count_label.setText(tr("card_browser.init.text_b493a81d47"))
+            self._set_detail_name_text(tr("card_browser.init.text_3667cb105a"), editable=False)
+            self.detail_text.setText(tr("card_browser.init.text_96f2e429ea"))
             QTimer.singleShot(30, self._start_initial_load)
 
     # 这个函数块负责处理激活with选择，供卡片浏览器 v2 调用链复用。
@@ -409,7 +411,7 @@ class ResourceBrowserWindow(
             action.triggered.connect(lambda _checked=False, value=game: self._request_userdata_scan(value))
             return
         action.setEnabled(False)
-        action.setToolTip(f"未配置 {label} 路径，请先到软件设置里选择游戏根目录。")
+        action.setToolTip(tr("card_browser.add_userdata_folder_action.text_754c90ba00", value1=label))
 
     # 这个函数块负责处理最近路径文件夹路径，供卡片浏览器 v2 调用链复用。
     def _recent_folder_paths(self) -> list[str]:
@@ -422,14 +424,14 @@ class ResourceBrowserWindow(
 
     # 这个函数块负责处理最近路径文件夹提示文本，供卡片浏览器 v2 调用链复用。
     def _recent_folder_tooltip_text(self) -> str:
-        return "\u9009\u62e9\u6700\u8fd1\u6216\u65b0\u7684\u6587\u4ef6\u5939"
+        return tr("card_browser.recent_folder_tooltip_text.text_f233efb24e")
 
     # 这个函数块负责请求添加文件夹来源侧栏动作，把 UI 入口转换为宿主或后台调用。
     def _request_add_folder_from_sidebar(self) -> None:
         recent = self._recent_folder_paths()
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
-        title = menu.addAction("\u6700\u8fd1\u9009\u62e9\u8fc7\u7684\u8def\u5f84")
+        title = menu.addAction(tr("card_browser.request_add_folder_from_sidebar.text_a567661626"))
         title.setEnabled(False)
         menu.addSeparator()
         self._add_userdata_folder_action(menu, "kk", "KK UserData")
@@ -441,17 +443,17 @@ class ResourceBrowserWindow(
                 action.triggered.connect(lambda _checked=False, value=path: self._scan_folder_from_sidebar(value))
             menu.addSeparator()
         else:
-            empty = menu.addAction("\u6682\u65e0\u6700\u8fd1\u8def\u5f84")
+            empty = menu.addAction(tr("card_browser.request_add_folder_from_sidebar.text_e33f6cf5e6"))
             empty.setEnabled(False)
             menu.addSeparator()
-        delete_menu = menu.addMenu("\u5220\u9664\u6700\u8fd1\u8def\u5f84")
+        delete_menu = menu.addMenu(tr("card_browser.request_add_folder_from_sidebar.text_944a560ab3"))
         delete_menu.setObjectName("ResourceBrowserTagContextMenu")
         delete_menu.setEnabled(bool(recent))
         for path in recent:
             action = delete_menu.addAction(path)
             action.triggered.connect(lambda _checked=False, value=path: self._forget_recent_folder_from_sidebar(value))
         menu.addSeparator()
-        browse_action = menu.addAction("\u9009\u62e9\u65b0\u6587\u4ef6\u5939...")
+        browse_action = menu.addAction(tr("card_browser.request_add_folder_from_sidebar.text_89861b0941"))
         browse_action.triggered.connect(self._choose_folder_from_sidebar)
         menu.exec(QCursor.pos())
 
@@ -459,7 +461,7 @@ class ResourceBrowserWindow(
     def _choose_folder_from_sidebar(self) -> None:
         recent = self._recent_folder_paths()
         start = recent[0] if recent else (self.folder or str(Path.home()))
-        folder = QFileDialog.getExistingDirectory(self, "\u9009\u62e9\u5361\u7247\u6587\u4ef6\u5939", start)
+        folder = QFileDialog.getExistingDirectory(self, tr("card_browser.choose_manage_folder.text_73d6411f2c"), start)
         if not folder:
             return
         self._scan_folder_from_sidebar(folder)
@@ -625,9 +627,9 @@ class ResourceBrowserWindow(
                     worker.request_cancel()
                 progress = self._initial_load_progress
                 if progress is not None:
-                    progress.setLabelText("\u6b63\u5728\u53d6\u6d88\u6253\u5f00\uff0c\u8bf7\u7a0d\u5019...")
+                    progress.setLabelText(tr("card_browser.closeevent.text_46aa7a6b48"))
                 elif hasattr(self, "scan_progress_label"):
-                    self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88\u6253\u5f00\uff0c\u8bf7\u7a0d\u5019...")
+                    self.scan_progress_label.setText(tr("card_browser.closeevent.text_46aa7a6b48"))
                 event.ignore()
                 return
         except RuntimeError:
@@ -640,9 +642,9 @@ class ResourceBrowserWindow(
                     worker.request_cancel()
                 progress = self._folder_add_progress
                 if progress is not None:
-                    progress.setLabelText("\u6b63\u5728\u53d6\u6d88\u6dfb\u52a0\uff0c\u8bf7\u7a0d\u5019...")
+                    progress.setLabelText(tr("card_browser.closeevent.text_bb8e0e8294"))
                 elif hasattr(self, "scan_progress_label"):
-                    self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88\u6dfb\u52a0\uff0c\u8bf7\u7a0d\u5019...")
+                    self.scan_progress_label.setText(tr("card_browser.closeevent.text_bb8e0e8294"))
                 event.ignore()
                 return
         except RuntimeError:
@@ -654,7 +656,7 @@ class ResourceBrowserWindow(
                 if worker is not None and hasattr(worker, "request_cancel"):
                     worker.request_cancel()
                 if hasattr(self, "scan_progress_label"):
-                    self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88\u7ef4\u62a4\uff0c\u8bf7\u7a0d\u5019...")
+                    self.scan_progress_label.setText(tr("card_browser.closeevent.text_6cc41aeed6"))
                 event.ignore()
                 return
         except RuntimeError:
@@ -664,7 +666,7 @@ class ResourceBrowserWindow(
             if thread is not None and thread.isRunning():
                 self._stale_index_close_pending = True
                 self._show_stale_index_sync_status(
-                    "\u6b63\u5728\u540c\u6b65\u7d22\u5f15\uff0c\u7a0d\u540e\u5173\u95ed...",
+                    tr("card_browser.closeevent.text_ec1a4b308e"),
                     state="cache",
                     priority=80,
                     visible_ms=0,

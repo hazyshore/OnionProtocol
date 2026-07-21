@@ -1,6 +1,8 @@
 # 卡片浏览器删除 worker：在线程中执行删除并返回索引同步结果。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import ctypes
 import ctypes.wintypes
 import os
@@ -152,7 +154,7 @@ class DeleteOperationWorker(QObject):
         ]
         result["mutation"] = OperationMutation.from_deleted(deleted_paths, deleted_folders)
         if self.sync_config is not None and deleted_paths:
-            self.progress.emit(done, total, "同步索引")
+            self.progress.emit(done, total, tr("card_browser.folder_ops.run.text_c0e4692dc8"))
             result["storage"] = sync_deleted_paths_storage(self.sync_config, deleted_paths, folders=deleted_folders)
             result["errors"].extend(result["storage"].errors)
         self.finished.emit(result)

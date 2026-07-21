@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import hashlib
 import json
 import shutil
@@ -80,11 +82,11 @@ def _organized_card_type(meta: Mapping[str, object] | None) -> str:
 def _organized_card_subdir(meta: Mapping[str, object] | None) -> str:
     card_type = _organized_card_type(meta)
     if card_type == "scene":
-        author = _safe_name(str((meta or {}).get("scene_author") or "未知作者")).strip() or "未知作者"
-        return f"场景卡/{author}"
+        author = _safe_name(str((meta or {}).get("scene_author") or tr("report.organized_card_subdir.text_9c5bde2a9e"))).strip() or tr("report.organized_card_subdir.text_9c5bde2a9e")
+        return tr("report.organized_card_subdir.text_6c01e11937", value1=author)
     if card_type == "coordinate":
-        return "服装卡"
-    return "角色卡"
+        return tr("report.organized_card_subdir.text_65bef0dc74")
+    return tr("report.organized_card_subdir.text_5faece5e08")
 
 
 def _card_archive_path(card: Path, card_folder: str, package_layout: str, meta: Mapping[str, object] | None = None) -> str:
@@ -214,13 +216,13 @@ def _collision_report_lines(package: SharePackageResult) -> list[str]:
     )):
         return []
     lines = [
-        "同名文件处理：",
-        f"- 同名不同内容/大小改名保留：{package.collision_renamed}",
-        f"- 同名同大小跳过：{package.collision_skipped_same_size}",
-        f"- 同名同哈希跳过：{package.collision_skipped_same_hash}",
+        tr("report.collision_report_lines.text_ca20b510f5"),
+        tr("report.collision_report_lines.text_d995f55280", value1=package.collision_renamed),
+        tr("report.collision_report_lines.text_d5ead33d62", value1=package.collision_skipped_same_size),
+        tr("report.collision_report_lines.text_4e7db7a4f9", value1=package.collision_skipped_same_hash),
     ]
     if package.collision_hash_errors:
-        lines.append(f"- 哈希校验失败后改名保留：{package.collision_hash_errors}")
+        lines.append(tr("report.collision_report_lines.text_60cbcd89ba", value1=package.collision_hash_errors))
     return lines
 
 
@@ -229,7 +231,7 @@ ProgressCallback = Callable[[int, int, str], bool]
 
 def _emit_progress(callback: ProgressCallback | None, current: int, total: int, message: str) -> None:
     if callback is not None and callback(current, total, message) is False:
-        raise RuntimeError("用户取消生成分享包。")
+        raise RuntimeError(tr("report.emit_progress.text_83db8cb663"))
 
 
 def _zipmod_path_for_req(req: ModRequirement, report: DependencyCheckResult, include_installed: bool, include_repository: bool) -> Tuple[Path | None, str]:
@@ -254,7 +256,7 @@ def _baseline_hit_manifest(req: ModRequirement, hit: GuidBaselineHit) -> dict[st
     return {
         "guid": req.guid,
         "status": "excluded_g_pack",
-        "baseline": "G大整合",
+        "baseline": tr("report.baseline_hit_manifest.text_e6f0d7b85d"),
         "matched_guid": hit.matched_guid,
         "primary_guid": hit.primary_guid,
         "match_method": hit.match_method,
@@ -270,16 +272,16 @@ def _baseline_report_text(baseline: GuidBaseline | None, hits: list[tuple[ModReq
         return ""
     lines = [
         "",
-        "G大整合已排除：",
-        f"- 基准：{baseline.name}{(' ' + baseline.version) if baseline.version else ''}",
-        f"- 排除数量：{len(hits)}",
+        tr("report.baseline_report_text.text_5f87930954"),
+        tr("report.baseline_report_text.text_445bf7b70f", value1=baseline.name, value2=' ' + baseline.version if baseline.version else ''),
+        tr("report.baseline_report_text.text_348659a312", value1=len(hits)),
     ]
     for req, hit in hits:
         detail = hit.file_name or hit.name or "-"
         if hit.primary_guid and hit.primary_guid != hit.matched_guid:
-            lines.append(f"- {req.guid} | 命中 {hit.matched_guid} -> {hit.primary_guid} | {detail}")
+            lines.append(tr("report.baseline_report_text.text_331e7ee29f", value1=req.guid, value2=hit.matched_guid, value3=hit.primary_guid, value4=detail))
         elif hit.matched_guid and hit.matched_guid != normalize_guid(req.guid):
-            lines.append(f"- {req.guid} | 命中 {hit.matched_guid} | {detail}")
+            lines.append(tr("report.baseline_report_text.text_a018ee3499", value1=req.guid, value2=hit.matched_guid, value3=detail))
         else:
             lines.append(f"- {req.guid} | {detail}")
     return "\n".join(lines)
@@ -294,34 +296,34 @@ def _share_readme_text(
     missing_count: int,
 ) -> str:
     lines = [
-        "OnionProtocol 卡片分享包",
+        tr("report.share_readme_text.text_353c7b17a1"),
         "=" * 32,
         "",
-        "目录结构：",
-        "- 每张卡片一个独立文件夹。",
-        "- card/：卡片 PNG。",
-        "- mods/：本次实际打包的 zipmod。",
+        tr("report.share_readme_text.text_c5d19853c3"),
+        tr("report.share_readme_text.text_7db97eaf5d"),
+        tr("report.share_readme_text.text_f7ee387bb7"),
+        tr("report.share_readme_text.text_c4892bd416"),
         "",
-        f"卡片数量：{card_count}",
-        f"已打包 zipmod：{included_mod_count}",
-        f"未找到 GUID：{missing_count}",
+        tr("report.share_readme_text.text_cb98d16457", value1=card_count),
+        tr("report.share_readme_text.text_6dbf21d021", value1=included_mod_count),
+        tr("report.share_readme_text.text_923454881d", value1=missing_count),
     ]
     if baseline:
-        name = baseline.name or "G大整合"
+        name = baseline.name or tr("report.baseline_hit_manifest.text_e6f0d7b85d")
         version = f" {baseline.version}" if baseline.version else ""
         lines.extend([
-            f"G大整合已排除：{excluded_count}",
+            tr("report.share_package_summary.text_df1a9d3699", value1=excluded_count),
             "",
-            f"已启用【排除 G大整合中已有的 Mod】：{name}{version}",
-            "命中 G大整合 JSON 的依赖不会放入 mods/ 文件夹。",
-            "接收方需要已经拥有对应的 G大整合资源；如果没有，请进行下载补全后重试。",
+            tr("report.share_readme_text.text_16ec182f5f", value1=name, value2=version),
+            tr("report.share_readme_text.text_a275394ab1"),
+            tr("report.share_readme_text.text_ad52547a63"),
         ])
     else:
-        lines.append("G大整合排除：未启用")
+        lines.append(tr("report.share_readme_text.text_068277fea4"))
     lines.extend([
         "",
-        "详细依赖检查结果已显示在 OnionProtocol 运行日志中。",
-        "请自行确认资源来源与分享许可。",
+        tr("report.share_readme_text.text_942a660032"),
+        tr("report.share_readme_text.text_f216fd3b72"),
         "",
     ])
     return "\n".join(lines)
@@ -338,52 +340,52 @@ def _share_readme_text_for_output(
     missing_count: int,
 ) -> str:
     lines = [
-        "OnionProtocol 卡片分享包",
+        tr("report.share_readme_text.text_353c7b17a1"),
         "=" * 32,
         "",
-        "目录结构：",
+        tr("report.share_readme_text.text_c5d19853c3"),
     ]
     if package_layout == "centralized":
         lines.extend([
-            "- cards/：全部卡片 PNG。",
-            "- mods/：本次实际打包的 zipmod。",
+            tr("report.share_readme_text_for_output.text_ded4dd0e82"),
+            tr("report.share_readme_text.text_c4892bd416"),
         ])
     elif package_layout == "organized_categories":
         lines.extend([
-            "- Mods/：本次实际打包的 zipmod。",
-            "- 角色卡/：角色卡 PNG。",
-            "- 场景卡/作者名/：场景卡 PNG。",
-            "- 服装卡/：服装卡 PNG。",
+            tr("report.share_readme_text_for_output.text_74ef761aec"),
+            tr("report.share_readme_text_for_output.text_ff15e3a844"),
+            tr("report.share_readme_text_for_output.text_7f38fb8c11"),
+            tr("report.share_readme_text_for_output.text_891f0cd87b"),
         ])
     else:
         lines.extend([
-            "- 每张卡片一个独立文件夹。",
-            "- card/：卡片 PNG。",
-            "- mods/：本次实际打包的 zipmod。",
+            tr("report.share_readme_text.text_7db97eaf5d"),
+            tr("report.share_readme_text.text_f7ee387bb7"),
+            tr("report.share_readme_text.text_c4892bd416"),
         ])
     lines.extend([
         "",
-        f"输出方式：{'仅分类文件夹' if output_as_folder else 'Zip 压缩包'}",
-        f"卡片数量：{card_count}",
-        f"已打包 zipmod：{included_mod_count}",
-        f"未找到 GUID：{missing_count}",
+        tr("report.share_readme_text_for_output.text_db795e5ce7", value1=tr("report.share_readme_text_for_output.text_fe51cfdcc1") if output_as_folder else tr("report.share_readme_text_for_output.text_21a041fbdb")),
+        tr("report.share_readme_text.text_cb98d16457", value1=card_count),
+        tr("report.share_readme_text.text_6dbf21d021", value1=included_mod_count),
+        tr("report.share_readme_text.text_923454881d", value1=missing_count),
     ])
     if baseline:
-        name = baseline.name or "G大整合"
+        name = baseline.name or tr("report.baseline_hit_manifest.text_e6f0d7b85d")
         version = f" {baseline.version}" if baseline.version else ""
         lines.extend([
-            f"G大整合已排除：{excluded_count}",
+            tr("report.share_package_summary.text_df1a9d3699", value1=excluded_count),
             "",
-            f"已启用【排除 G大整合中已有的 Mod】：{name}{version}",
-            f"命中 G大整合 JSON 的依赖不会放入 {'Mods/' if package_layout == 'organized_categories' else 'mods/'} 文件夹。",
-            "接收方需要已经拥有对应的 G大整合资源；如果没有，请进行下载补全后重试。",
+            tr("report.share_readme_text.text_16ec182f5f", value1=name, value2=version),
+            tr("report.share_readme_text_for_output.text_0648802dcd", value1='Mods/' if package_layout == 'organized_categories' else 'mods/'),
+            tr("report.share_readme_text.text_ad52547a63"),
         ])
     else:
-        lines.append("G大整合排除：未启用")
+        lines.append(tr("report.share_readme_text.text_068277fea4"))
     lines.extend([
         "",
-        "详细依赖检查结果已显示在 OnionProtocol 运行日志中。",
-        "请自行确认资源来源与分享许可。",
+        tr("report.share_readme_text.text_942a660032"),
+        tr("report.share_readme_text.text_f216fd3b72"),
         "",
     ])
     return "\n".join(lines)
@@ -402,49 +404,49 @@ def _card_metadata_lookup(card_metadata: Mapping[str, Mapping[str, object]] | No
 
 def dependency_report_text(report: DependencyCheckResult) -> str:
     lines: list[str] = [
-        "卡片分享包依赖报告",
+        tr("report.dependency_report_text.text_63cf771c91"),
         "=" * 48,
-        f"卡片：{report.card_path}",
-        f"目标游戏：{report.game.upper()}",
-        f"游戏 Mods：{report.game_mods_path or '-'}",
-        f"Mod 仓库：{report.repository_path or '-'}",
+        tr("report.character_smart_preview_report_to_text.text_fc889159aa", value1=report.card_path),
+        tr("report.scene_dependency_report_to_text.text_6d9e4bca24", value1=report.game.upper()),
+        tr("report.scene_dependency_report_to_text.text_cc91c48e01", value1=report.game_mods_path or '-'),
+        tr("report.batch_report_to_text.text_e4b5ffb6e5", value1=report.repository_path or '-'),
         "",
-        f"所需 GUID：{len(report.required)}",
-        f"游戏已安装：{len(report.installed)}",
-        f"游戏缺失：{len(report.missing)}",
-        f"仓库可补齐：{len(report.available)}",
-        f"仓库未找到：{len(report.not_found)}",
+        tr("report.dependency_report_text.text_0c3d206b75", value1=len(report.required)),
+        tr("report.scene_dependency_report_to_text.text_abe0edbd95", value1=len(report.installed)),
+        tr("report.scene_dependency_report_to_text.text_7ece682fd2", value1=len(report.missing)),
+        tr("report.scene_dependency_report_to_text.text_b34292347a", value1=len(report.available)),
+        tr("report.scene_dependency_report_to_text.text_f7e9b65141", value1=len(report.not_found)),
         "",
     ]
     if report.required:
-        lines.append("依赖列表：")
+        lines.append(tr("report.dependency_report_text.text_1552a15fcc"))
         for req in report.required:
-            status = "未找到"
+            status = tr("report.dependency_report_text.text_df5ccaf092")
             name = ""
             rel = ""
             info, _matched_guid = lookup_zipmod_info(report.game_index, req.guid)
             if info is not None:
-                status = "游戏已安装"
+                status = tr("report.dependency_report_text.text_f0c90ae1ec")
                 name, rel = info.name, info.relative_path
             else:
                 info, _matched_guid = lookup_zipmod_info(report.repo_index, req.guid)
                 if info is not None:
-                    status = "仓库可补"
+                    status = tr("report.dependency_report_text.text_f96090f71a")
                     name, rel = info.name, info.relative_path
             note = dependency_resolution_note(report, req)
             note_text = f" | {note}" if note else ""
             lines.append(f"- {req.guid} | {status} | {name or '-'} | {rel or '-'}{note_text}")
         lines.append("")
     if report.game_duplicates or report.repo_duplicates or report.game_bad_files or report.repo_bad_files or report.warnings:
-        lines.append("扫描提示：")
+        lines.append(tr("report.dependency_report_text.text_fd2455c3c0"))
         if report.game_duplicates:
-            lines.append(f"- 游戏 Mods 重复 GUID：{len(report.game_duplicates)}")
+            lines.append(tr("report.dependency_report_text.text_3863d902d3", value1=len(report.game_duplicates)))
         if report.repo_duplicates:
-            lines.append(f"- Mod 仓库重复 GUID：{len(report.repo_duplicates)}")
+            lines.append(tr("report.dependency_report_text.text_3318e56b6b", value1=len(report.repo_duplicates)))
         if report.game_bad_files:
-            lines.append(f"- 游戏 Mods 无法读取 manifest：{len(report.game_bad_files)}")
+            lines.append(tr("report.dependency_report_text.text_46204a398d", value1=len(report.game_bad_files)))
         if report.repo_bad_files:
-            lines.append(f"- Mod 仓库无法读取 manifest：{len(report.repo_bad_files)}")
+            lines.append(tr("report.dependency_report_text.text_d70baf20f1", value1=len(report.repo_bad_files)))
         for warning in report.warnings:
             lines.append(f"- {warning}")
     return "\n".join(lines)
@@ -469,7 +471,7 @@ def build_share_package(
 ) -> SharePackageResult:
     card = Path(card_path)
     if not card.is_file():
-        raise FileNotFoundError(f"卡片不存在：{card}")
+        raise FileNotFoundError(tr("report.build_share_package.text_cd77a295e4", value1=card))
     output = Path(output_path)
     package_layout = _normalize_package_layout(package_layout)
     if output_as_folder:
@@ -478,9 +480,9 @@ def build_share_package(
         output = output.with_suffix(".zip")
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    _emit_progress(progress_callback, 0, 3, "正在准备分享包...")
+    _emit_progress(progress_callback, 0, 3, tr("report.build_share_package.text_b94ef52148"))
     baseline = load_guid_baseline(guid_baseline_path) if exclude_guid_baseline and str(guid_baseline_path or "").strip() else None
-    _emit_progress(progress_callback, 1, 3, f"正在分析卡片：{card.name}")
+    _emit_progress(progress_callback, 1, 3, tr("report.build_share_package.text_def1083879", value1=card.name))
     dep_report = analyze_card_mod_dependencies(
         card,
         game_mods_path if include_installed else "",
@@ -521,7 +523,7 @@ def build_share_package(
     }
 
     with _ShareOutputWriter(output, as_folder=output_as_folder, strict_duplicate_check=strict_duplicate_check) as zf:
-        _emit_progress(progress_callback, 2, 3, f"正在写入分享包：{card.name}")
+        _emit_progress(progress_callback, 2, 3, tr("report.build_share_package.text_20996ce3e5", value1=card.name))
         card_folder = _unique_arcname(_safe_name(card.stem), used)
         card_arc = _unique_arcname(_card_archive_path(card, card_folder, package_layout, meta), used)
         card_arc = zf.write_file(card, card_arc)
@@ -597,7 +599,7 @@ def build_share_package(
                 missing_count=len(package.missing_guids),
             ),
         )
-    _emit_progress(progress_callback, 3, 3, "分享包生成完成")
+    _emit_progress(progress_callback, 3, 3, tr("report.build_share_package.text_c67e2c1d65"))
     return package
 
 
@@ -627,13 +629,13 @@ def build_multi_card_share_package(
         card = Path(raw)
         key = _file_match_key(card)
         if not card.is_file():
-            raise FileNotFoundError(f"卡片不存在：{card}")
+            raise FileNotFoundError(tr("report.build_share_package.text_cd77a295e4", value1=card))
         if key in seen_cards:
             continue
         seen_cards.add(key)
         cards.append(card)
     if not cards:
-        raise ValueError("分享队列为空。")
+        raise ValueError(tr("report.build_multi_card_share_package.text_e3f3d9125b"))
 
     output = Path(output_path)
     package_layout = _normalize_package_layout(package_layout)
@@ -651,12 +653,12 @@ def build_multi_card_share_package(
     )
     exclude_guid_set = {str(guid or "").strip().lower() for guid in exclude_guids or [] if str(guid or "").strip()}
     total_progress = max(len(cards), 1) + 2
-    _emit_progress(progress_callback, 0, total_progress, "正在准备分享包...")
+    _emit_progress(progress_callback, 0, total_progress, tr("report.build_share_package.text_b94ef52148"))
     baseline = load_guid_baseline(guid_baseline_path) if exclude_guid_baseline and str(guid_baseline_path or "").strip() else None
 
     package = SharePackageResult(
         package_path=str(output),
-        card_path=str(cards[0]) if len(cards) == 1 else f"{len(cards)} 张卡片",
+        card_path=str(cards[0]) if len(cards) == 1 else tr("report.build_multi_card_share_package.text_2aed626f8a", value1=len(cards)),
         card_paths=[str(card) for card in cards],
         game="mixed" if len({str(card_games.get(str(card), card_games.get(_file_match_key(card), "kk"))).lower() for card in cards}) > 1 else str(card_games.get(str(cards[0]), card_games.get(_file_match_key(cards[0]), "kk"))).lower(),
     )
@@ -691,7 +693,7 @@ def build_multi_card_share_package(
     }
 
     with _ShareOutputWriter(output, as_folder=output_as_folder, strict_duplicate_check=strict_duplicate_check) as zf:
-        _emit_progress(progress_callback, 1, total_progress, "正在加载 Mod 索引...")
+        _emit_progress(progress_callback, 1, total_progress, tr("report.build_multi_card_share_package.text_8a06d96b52"))
         game_scan_cache = {}
         repo_scan = None
         if include_installed:
@@ -706,7 +708,7 @@ def build_multi_card_share_package(
             repo_scan = _scan_with_global_index(repository_path, "mod_repository")
 
         for index, card in enumerate(cards, 1):
-            _emit_progress(progress_callback, index + 1, total_progress, f"正在处理：{index}/{len(cards)}\n{card.name}")
+            _emit_progress(progress_callback, index + 1, total_progress, tr("report.build_multi_card_share_package.text_e7c8cfdd23", value1=index, value2=len(cards), value3=card.name))
             card_key = _file_match_key(card)
             game = str(card_games.get(str(card), card_games.get(card_key, "kk")) or "kk").lower()
             if game not in {"kk", "kks"}:
@@ -844,29 +846,29 @@ def build_multi_card_share_package(
         manifest["excluded_g_pack_guids"] = list(package.excluded_baseline_guids)
         manifest["excluded_reconcile_guids"] = list(package.excluded_reconcile_guids)
         aggregate_lines = [
-            "OnionProtocol 卡片+Mod 分享包报告",
+            tr("report.build_multi_card_share_package.text_f71fe03ad3"),
             "=" * 48,
-            f"卡片数量：{len(cards)}",
-            f"已包含 zipmod：{len(package.included_mods)}",
-            f"未找到 GUID：{len(package.missing_guids)}",
-            f"复制失败：{len(package.skipped_mods)}",
+            tr("report.share_readme_text.text_cb98d16457", value1=len(cards)),
+            tr("report.share_package_summary.text_c64e9aa5ed", value1=len(package.included_mods)),
+            tr("report.share_readme_text.text_923454881d", value1=len(package.missing_guids)),
+            tr("report.share_package_summary.text_a233996c84", value1=len(package.skipped_mods)),
             "",
-            "说明：分享包只复制队列卡片实际依赖且本地可找到的 zipmod；多个卡片共用同一 zipmod 时只打包一份。",
+            tr("report.build_multi_card_share_package.text_3d97d8de9e"),
             "",
         ]
         if len(aggregate_lines) > 7:
             if package_layout == "centralized":
-                aggregate_lines[7] = "说明：分享包使用集中分类结构，cards/ 放卡片，mods/ 放 zipmod。"
+                aggregate_lines[7] = tr("report.build_multi_card_share_package.text_a6dbd25c88")
             elif package_layout == "organized_categories":
-                aggregate_lines[7] = "说明：整理输出使用分类结构，Mods/ 放 zipmod，角色卡/、场景卡/作者名/、服装卡/ 分别放卡片。"
+                aggregate_lines[7] = tr("report.build_multi_card_share_package.text_50f32f9c77")
             else:
-                aggregate_lines[7] = "说明：分享包按卡片名创建文件夹；每个卡片文件夹内包含 card/ 和 mods/。"
-        aggregate_lines.insert(5, f"G大整合已排除：{len(package.excluded_baseline_guids)}")
-        aggregate_lines.insert(6, f"对账账本已排除：{len(package.excluded_reconcile_guids)}")
+                aggregate_lines[7] = tr("report.build_multi_card_share_package.text_e718937400")
+        aggregate_lines.insert(5, tr("report.share_package_summary.text_df1a9d3699", value1=len(package.excluded_baseline_guids)))
+        aggregate_lines.insert(6, tr("report.share_package_summary.text_1d49e7c67b", value1=len(package.excluded_reconcile_guids)))
         if baseline:
             aggregate_lines.extend([
-                f"G大整合基准：{baseline.name}{(' ' + baseline.version) if baseline.version else ''}",
-                f"G大整合 JSON：{baseline.path}",
+                tr("report.build_multi_card_share_package.text_bad4626f02", value1=baseline.name, value2=' ' + baseline.version if baseline.version else ''),
+                tr("report.build_multi_card_share_package.text_08ed7358a1", value1=baseline.path),
                 "",
             ])
         _apply_collision_stats(package, zf)
@@ -903,28 +905,28 @@ def build_multi_card_share_package(
                 missing_count=len(package.missing_guids),
             ),
         )
-    _emit_progress(progress_callback, total_progress, total_progress, "分享包生成完成")
+    _emit_progress(progress_callback, total_progress, total_progress, tr("report.build_share_package.text_c67e2c1d65"))
     return package
 
 def share_package_summary(result: SharePackageResult) -> str:
     lines = [
-        "卡片分享包已生成",
+        tr("report.share_package_summary.text_cfad70b120"),
         "=" * 42,
-        f"输出：{result.package_path}",
-        f"卡片：{len(result.card_paths) if result.card_paths else 1} 张" if result.card_paths else f"卡片：{result.card_path}",
-        f"目标游戏：{result.game.upper()}",
-        f"已包含 zipmod：{len(result.included_mods)}",
-        f"未找到 GUID：{len(result.missing_guids)}",
-        f"复制失败：{len(result.skipped_mods)}",
+        tr("report.share_package_summary.text_2428d20ab1", value1=result.package_path),
+        tr("report.share_package_summary.text_eb7a470d08", value1=len(result.card_paths) if result.card_paths else 1) if result.card_paths else tr("report.character_smart_preview_report_to_text.text_fc889159aa", value1=result.card_path),
+        tr("report.scene_dependency_report_to_text.text_6d9e4bca24", value1=result.game.upper()),
+        tr("report.share_package_summary.text_c64e9aa5ed", value1=len(result.included_mods)),
+        tr("report.share_readme_text.text_923454881d", value1=len(result.missing_guids)),
+        tr("report.share_package_summary.text_a233996c84", value1=len(result.skipped_mods)),
     ]
-    lines.insert(6, f"G大整合已排除：{len(result.excluded_baseline_guids)}")
-    lines.insert(7, f"对账账本已排除：{len(result.excluded_reconcile_guids)}")
+    lines.insert(6, tr("report.share_package_summary.text_df1a9d3699", value1=len(result.excluded_baseline_guids)))
+    lines.insert(7, tr("report.share_package_summary.text_1d49e7c67b", value1=len(result.excluded_reconcile_guids)))
     if result.missing_guids:
         lines.append("")
-        lines.append("未找到 GUID：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_61a1708112"))
         lines.extend(f"- {guid}" for guid in result.missing_guids[:80])
     if result.skipped_mods:
         lines.append("")
-        lines.append("复制失败：")
+        lines.append(tr("report.share_package_summary.text_db4f6b3a4c"))
         lines.extend(f"- {item}" for item in result.skipped_mods[:30])
     return "\n".join(lines)

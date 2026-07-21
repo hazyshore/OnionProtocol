@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import struct
 from dataclasses import asdict, dataclass, field
@@ -62,7 +64,7 @@ class EmbeddedSceneCharacter:
     @property
     def display_name(self) -> str:
         name = " ".join(part for part in (self.lastname, self.firstname) if part).strip()
-        return name or self.nickname or f"内嵌角色 {self.index + 1}"
+        return name or self.nickname or tr("report.display_name.text_19d0b4c1f6", value1=self.index + 1)
 
 
 @dataclass
@@ -150,20 +152,20 @@ class KoiSceneInfo:
 
 
 OBJECT_TYPE_LABELS = {
-    0: "Character / 角色",
-    1: "Item / 物件",
-    2: "Light / 灯光",
-    3: "Folder / 文件夹",
-    4: "Route / 路径",
-    5: "Camera / 相机",
-    7: "Text / 文本",
+    0: tr("report.module.text_a9c79c81c3"),
+    1: tr("report.module.text_2cce7328c1"),
+    2: tr("report.module.text_ea7e6aecd2"),
+    3: tr("report.module.text_e11d8ef05f"),
+    4: tr("report.module.text_8feb3c8ff3"),
+    5: tr("report.module.text_733383f297"),
+    7: tr("report.module.text_51d9e77812"),
 }
 
 DEPENDENCY_SOURCE_LABELS = {
-    "clothes_modid": "ModID / Slot 记录",
-    "scene_extra": "场景附加数据扫描",
-    "scene_extra:utf16": "场景 UTF-16 文本扫描",
-    "scene_embedded_kkex": "内嵌角色 KKEx",
+    "clothes_modid": tr("report.module.text_26a3019046"),
+    "scene_extra": tr("report.module.text_33d2d89f4f"),
+    "scene_extra:utf16": tr("report.module.text_8101e88868"),
+    "scene_embedded_kkex": tr("report.module.text_5757c664dd"),
 }
 
 
@@ -172,7 +174,7 @@ def _read_7bit_string(data: bytes, pos: int = 0) -> Tuple[str, int]:
     shift = 0
     for _ in range(5):
         if pos >= len(data):
-            raise ValueError("字符串长度读取越界")
+            raise ValueError(tr("report.read_7bit_string.text_528a9542ea"))
         b = data[pos]
         pos += 1
         length |= (b & 0x7F) << shift
@@ -180,9 +182,9 @@ def _read_7bit_string(data: bytes, pos: int = 0) -> Tuple[str, int]:
             break
         shift += 7
     else:
-        raise ValueError("字符串长度 VarInt 异常")
+        raise ValueError(tr("report.read_7bit_string.text_53c67d3823"))
     if length < 0 or length > 32 or pos + length > len(data):
-        raise ValueError(f"场景版本字符串长度异常：{length}")
+        raise ValueError(tr("report.read_7bit_string.text_bbd02fb50c", value1=length))
     raw = data[pos:pos + length]
     pos += length
     text = raw.decode("utf-8", errors="replace")
@@ -191,27 +193,27 @@ def _read_7bit_string(data: bytes, pos: int = 0) -> Tuple[str, int]:
 
 def _read_i32(data: bytes, pos: int) -> Tuple[int, int]:
     if pos + 4 > len(data):
-        raise ValueError("int32 越界")
+        raise ValueError(tr("report.read_i32.text_6cb6c66462"))
     return struct.unpack_from("<i", data, pos)[0], pos + 4
 
 
 def _read_i64(data: bytes, pos: int) -> Tuple[int, int]:
     if pos + 8 > len(data):
-        raise ValueError("int64 越界")
+        raise ValueError(tr("report.read_i64.text_90ce585bc6"))
     return struct.unpack_from("<q", data, pos)[0], pos + 8
 
 
 def _read_len_i32(data: bytes, pos: int, label: str) -> Tuple[bytes, int]:
     length, pos = _read_i32(data, pos)
     if length < 0 or pos + length > len(data):
-        raise ValueError(f"{label} 长度异常：{length}")
+        raise ValueError(tr("report.read_len_i32.text_b7cff43405", value1=label, value2=length))
     return data[pos:pos + length], pos + length
 
 
 def _read_len_i64(data: bytes, pos: int, label: str) -> Tuple[bytes, int]:
     length, pos = _read_i64(data, pos)
     if length < 0 or pos + length > len(data):
-        raise ValueError(f"{label} 长度异常：{length}")
+        raise ValueError(tr("report.read_len_i32.text_b7cff43405", value1=label, value2=length))
     return data[pos:pos + length], pos + length
 
 
@@ -248,10 +250,10 @@ def parse_scene_header(extra: bytes) -> SceneHeaderInfo:
     try:
         version, pos = _read_7bit_string(extra, 0)
         if not version or any(ch not in _SCENE_VERSION_CHARS for ch in version) or "." not in version:
-            raise ValueError("不像场景版本号")
+            raise ValueError(tr("report.parse_scene_header.text_45f51c8900"))
         object_count, pos = _read_i32(extra, pos)
         if object_count < 0 or object_count > 200000:
-            raise ValueError(f"对象数量异常：{object_count}")
+            raise ValueError(tr("report.parse_scene_header.text_7bf738a48e", value1=object_count))
         info.version = version
         info.object_count = object_count
         info.header_size = pos
@@ -260,7 +262,7 @@ def parse_scene_header(extra: bytes) -> SceneHeaderInfo:
             obj_type, _ = _read_i32(extra, pos2)
             info.first_object_key = key
             info.first_object_type = obj_type
-            info.first_object_type_label = OBJECT_TYPE_LABELS.get(obj_type, f"未知类型 {obj_type}")
+            info.first_object_type_label = OBJECT_TYPE_LABELS.get(obj_type, tr("report.scene_object_type_counts.text_422e59cef9", value1=obj_type))
     except Exception as exc:
         info.parse_error = str(exc)
     return info
@@ -299,22 +301,22 @@ def _dependency_source_label(source: str) -> str:
 def _scene_game_hint(embedded: List[EmbeddedSceneCharacter]) -> str:
     headers = " ".join(item.header for item in embedded)
     if "KoiKatuCharaSun" in headers:
-        return "KKS / Sunshine 场景倾向（来自内嵌角色头）"
+        return tr("report.scene_game_hint.text_2bceac1692")
     if "KoiKatuCharaSP" in headers:
-        return "KK Special Patch 场景倾向（来自内嵌角色头）"
+        return tr("report.scene_game_hint.text_677df0412c")
     if "KoiKatuCharaS" in headers:
-        return "KK Steam 场景倾向（来自内嵌角色头）"
+        return tr("report.scene_game_hint.text_481dc1aaf3")
     if "KoiKatuChara" in headers:
-        return "KK 场景倾向（来自内嵌角色头）"
-    return "未知（场景头本身不直接标明 KK/KKS）"
+        return tr("report.scene_game_hint.text_c348fdc7aa")
+    return tr("report.scene_game_hint.text_80f04d13c4")
 
 
 def _scene_object_line_counts(header: SceneHeaderInfo, embedded: List[EmbeddedSceneCharacter]) -> Dict[str, int]:
     counts: Dict[str, int] = {}
     if header.first_object_type_label:
-        counts[f"首个对象：{header.first_object_type_label}"] = 1
+        counts[tr("report.scene_object_line_counts.text_88d02f5a5f", value1=header.first_object_type_label)] = 1
     if header.object_count > 1:
-        counts["未展开对象"] = header.object_count - 1
+        counts[tr("report.scene_object_line_counts.text_7932ecd75e")] = header.object_count - 1
     return counts
 
 
@@ -327,17 +329,17 @@ def _scene_analysis_notes(
 ) -> List[str]:
     notes: list[str] = []
     if scene_objects:
-        notes.append("已递归读取 Studio 对象树与原生字段：层级、基础变换、角色状态、物件颜色/Pattern/骨骼、灯光、路径、镜头和文本字段。")
-        notes.append("文本报告只显示摘要；完整字段请导出 JSON 查看 scene_objects[].fields 与 environment。解析过程只读，不会修改场景卡。")
-        notes.append("插件私有数据会尽量 MessagePack 解包；无法解释的二进制块以大小和 hex 预览保留。")
+        notes.append(tr("report.scene_analysis_notes.text_6f820fc165"))
+        notes.append(tr("report.scene_analysis_notes.text_3088401128"))
+        notes.append(tr("report.scene_analysis_notes.text_ad38fc4627"))
     elif header.object_count > 0:
-        notes.append("当前仅读取到场景头，Studio 对象树解析未成功展开。")
+        notes.append(tr("report.scene_analysis_notes.text_2c57141c45"))
     if embedded:
-        notes.append("内嵌角色数量来自场景二进制中的角色卡结构扫描，可能包含文件夹/子对象中的角色。")
+        notes.append(tr("report.scene_analysis_notes.text_61550b134d"))
     if requirements:
-        notes.append("疑似 Mod 依赖来自场景附加数据扫描，报告用于排查线索；最终补齐仍以依赖检查结果为准。")
+        notes.append(tr("report.scene_analysis_notes.text_405d251eb3"))
     if environment.parse_error:
-        notes.append(f"场景全局设置摘要未完全读取：{environment.parse_error}")
+        notes.append(tr("report.scene_analysis_notes.text_5aba1878ab", value1=environment.parse_error))
     return notes
 
 
@@ -510,7 +512,7 @@ class _SceneStream:
 
     def read(self, size: int, label: str = "data") -> bytes:
         if size < 0 or self.pos + size > len(self.data):
-            raise ValueError(f"{label} 读取越界：pos={self.pos}, size={size}")
+            raise ValueError(tr("report.read.text_1f71698f94", value1=label, value2=self.pos, value3=size))
         out = self.data[self.pos:self.pos + size]
         self.pos += size
         return out
@@ -525,14 +527,14 @@ class _SceneStream:
 
     def f32(self, label: str = "float") -> float:
         if self.pos + 4 > len(self.data):
-            raise ValueError(f"{label} 越界")
+            raise ValueError(tr("report.f32.text_719fe1196e", value1=label))
         value = struct.unpack_from("<f", self.data, self.pos)[0]
         self.pos += 4
         return float(value)
 
     def bool(self, label: str = "bool") -> bool:
         if self.pos >= len(self.data):
-            raise ValueError(f"{label} 越界")
+            raise ValueError(tr("report.f32.text_719fe1196e", value1=label))
         value = self.data[self.pos]
         self.pos += 1
         return bool(value)
@@ -548,7 +550,7 @@ class _SceneStream:
     def len_bytes(self, len_kind: str, label: str, max_len: int = 128 * 1024 * 1024) -> bytes:
         if len_kind == "b":
             if self.pos >= len(self.data):
-                raise ValueError(f"{label} 长度越界")
+                raise ValueError(tr("report.len_bytes.text_7777cf0c1b", value1=label))
             length = self.data[self.pos]
             self.pos += 1
         elif len_kind == "i":
@@ -556,9 +558,9 @@ class _SceneStream:
         elif len_kind == "q":
             length = self.i64(f"{label} length")
         else:
-            raise ValueError(f"未知长度类型：{len_kind}")
+            raise ValueError(tr("report.len_bytes.text_a82abd75b4", value1=len_kind))
         if length < 0 or length > max_len or self.pos + length > len(self.data):
-            raise ValueError(f"{label} 长度异常：{length}")
+            raise ValueError(tr("report.read_len_i32.text_b7cff43405", value1=label, value2=length))
         return self.read(length, label)
 
 
@@ -567,7 +569,7 @@ def _read_7bit_string_unbounded(data: bytes, pos: int = 0, *, max_len: int = 102
     shift = 0
     for _ in range(5):
         if pos >= len(data):
-            raise ValueError("字符串长度读取越界")
+            raise ValueError(tr("report.read_7bit_string.text_528a9542ea"))
         b = data[pos]
         pos += 1
         length |= (b & 0x7F) << shift
@@ -575,9 +577,9 @@ def _read_7bit_string_unbounded(data: bytes, pos: int = 0, *, max_len: int = 102
             break
         shift += 7
     else:
-        raise ValueError("字符串长度 VarInt 异常")
+        raise ValueError(tr("report.read_7bit_string.text_53c67d3823"))
     if length < 0 or length > max_len or pos + length > len(data):
-        raise ValueError(f"字符串长度异常：{length}")
+        raise ValueError(tr("report.read_7bit_string_unbounded.text_efa1dd8a39", value1=length))
     raw = data[pos:pos + length]
     pos += length
     return raw.decode("utf-8", errors="replace"), pos
@@ -743,7 +745,7 @@ def _read_light_info_base(stream: _SceneStream) -> Dict[str, Any]:
 
 def _safe_count(value: int, label: str, max_count: int = 200000) -> int:
     if value < 0 or value > max_count:
-        raise ValueError(f"{label} 数量异常：{value}")
+        raise ValueError(tr("report.safe_count.text_c067f24da0", value1=label, value2=value))
     return value
 
 
@@ -775,7 +777,7 @@ def _make_scene_node(
         key=key,
         dic_key=int(base.get("dic_key", 0)),
         object_type=obj_type,
-        type_label=OBJECT_TYPE_LABELS.get(obj_type, f"未知类型 {obj_type}"),
+        type_label=OBJECT_TYPE_LABELS.get(obj_type, tr("report.scene_object_type_counts.text_422e59cef9", value1=obj_type)),
         depth=depth,
         visible=bool(base.get("visible", True)),
         tree_state=int(base.get("tree_state", 0)),
@@ -796,7 +798,7 @@ def _make_scene_node(
 
 
 def _parse_child_objects(stream: _SceneStream, version: str, depth: int, path: str) -> list[SceneObjectSummary]:
-    count = _safe_count(stream.i32("child count"), "子对象", 50000)
+    count = _safe_count(stream.i32("child count"), tr("report.parse_child_objects.text_ee9b596f9f"), 50000)
     out: list[SceneObjectSummary] = []
     for idx in range(count):
         child_type = stream.i32("child type")
@@ -808,7 +810,7 @@ def _parse_child_objects(stream: _SceneStream, version: str, depth: int, path: s
 def _parse_char_object_after_card(stream: _SceneStream, version: str, node: SceneObjectSummary, path: str, depth: int) -> list[SceneObjectSummary]:
     children: list[SceneObjectSummary] = []
     char_fields = node.fields.setdefault("character", {})
-    bones_count = _safe_count(stream.i32("bones count"), "骨骼", 200000)
+    bones_count = _safe_count(stream.i32("bones count"), tr("report.parse_char_object_after_card.text_64a6abed21"), 200000)
     bones: Dict[str, Any] = {}
     for _ in range(bones_count):
         bones[str(stream.i32("bone key"))] = _read_bone_info(stream)
@@ -818,7 +820,7 @@ def _parse_char_object_after_card(stream: _SceneStream, version: str, node: Scen
     for _ in range(ik_count):
         ik_targets[str(stream.i32("ik key"))] = _read_bone_info(stream)
     char_fields["ik_targets"] = ik_targets
-    child_group_count = _safe_count(stream.i32("character child group count"), "角色子对象组", 50000)
+    child_group_count = _safe_count(stream.i32("character child group count"), tr("report.parse_char_object_after_card.text_c01ba70597"), 50000)
     total_child_count = 0
     child_groups: Dict[str, int] = {}
     for _ in range(child_group_count):
@@ -856,7 +858,7 @@ def _parse_char_object_after_card(stream: _SceneStream, version: str, node: Scen
     char_fields["anime_pattern"] = stream.f32("anime pattern")
     char_fields["anime_option_visible"] = stream.bool("anime option visible")
     char_fields["is_anime_force_loop"] = stream.bool("anime force loop")
-    voice_count = _safe_count(stream.i32("voice count"), "语音", 200000)
+    voice_count = _safe_count(stream.i32("voice count"), tr("report.parse_char_object_after_card.text_7a73e125c1"), 200000)
     voices: list[dict[str, int]] = []
     for _ in range(voice_count):
         voices.append({
@@ -889,7 +891,7 @@ def _parse_scene_object(stream: _SceneStream, version: str, obj_type: int, *, de
             node.fields.setdefault("character", {})["sex"] = node.sex
             parsed = _parse_embedded_character(stream.data, stream.pos, len(nodes) - 1)
             if parsed is None:
-                raise ValueError(f"角色卡数据解析失败：offset={stream.pos}")
+                raise ValueError(tr("report.parse_scene_object.text_f1ff0ffcec", value1=stream.pos))
             char_info, _card_bytes = parsed
             node.character_name = char_info.display_name
             node.name = node.character_name
@@ -952,7 +954,7 @@ def _parse_scene_object(stream: _SceneStream, version: str, obj_type: int, *, de
             else:
                 item_fields["panel"] = {"key": 0, "file_path": "", "clamp": True, "uv": {"x": 0.0, "y": 0.0, "z": 1.0, "w": 1.0}, "rot": 0.0}
             item_fields["enable_fk"] = stream.bool("item enable fk")
-            bones_count = _safe_count(stream.i32("item bones count"), "物件骨骼", 200000)
+            bones_count = _safe_count(stream.i32("item bones count"), tr("report.parse_scene_object.text_d80152bf10"), 200000)
             bones: Dict[str, Any] = {}
             for _ in range(bones_count):
                 bone_key = stream.string()
@@ -999,7 +1001,7 @@ def _parse_scene_object(stream: _SceneStream, version: str, obj_type: int, *, de
             node.child_count = len([item for item in children if item.depth == depth + 1])
             route_fields["child_count"] = node.child_count
             nodes.extend(children)
-            route_count = _safe_count(stream.i32("route point count"), "路径点", 200000)
+            route_count = _safe_count(stream.i32("route point count"), tr("report.parse_scene_object.text_59b0d24652"), 200000)
             route_fields["route_points"] = [_read_route_point_info(stream, version) for _ in range(route_count)]
             if _version_cmp(version, "1.0.3") >= 0:
                 route_fields["active"] = stream.bool("route active")
@@ -1023,7 +1025,7 @@ def _parse_scene_object(stream: _SceneStream, version: str, obj_type: int, *, de
             text_raw = stream.len_bytes("i", "text msgpack")
             text_fields["textInfos"] = _msgpack_or_bytes_summary(text_raw)
         else:
-            raise ValueError(f"未知对象类型：{obj_type}")
+            raise ValueError(tr("report.parse_scene_object.text_fdf6d00bd6", value1=obj_type))
     except Exception as exc:
         node.parse_error = f"{exc} (start={start}, pos={stream.pos})"
         raise
@@ -1151,7 +1153,7 @@ def parse_scene_object_tree(extra: bytes, header: SceneHeaderInfo) -> tuple[list
         return [], SceneEnvironmentSummary(parse_error=header.parse_error)
     stream = _SceneStream(extra, 0)
     version = stream.string(max_len=64)
-    count = _safe_count(stream.i32("top object count"), "顶层对象", 50000)
+    count = _safe_count(stream.i32("top object count"), tr("report.parse_scene_object_tree.text_2eb7478817"), 50000)
     objects: list[SceneObjectSummary] = []
     try:
         for idx in range(count):
@@ -1169,7 +1171,7 @@ def parse_scene_object_tree(extra: bytes, header: SceneHeaderInfo) -> tuple[list
 def _scene_object_type_counts(objects: List[SceneObjectSummary]) -> Dict[str, int]:
     counts: Dict[str, int] = {}
     for obj in objects:
-        key = obj.type_label or f"未知类型 {obj.object_type}"
+        key = obj.type_label or tr("report.scene_object_type_counts.text_422e59cef9", value1=obj.object_type)
         counts[key] = counts.get(key, 0) + 1
     return dict(sorted(counts.items(), key=lambda item: item[0].lower()))
 
@@ -1179,12 +1181,12 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
     payload = read_png_payload(path)
     warnings: list[str] = []
     if not payload.is_png:
-        return KoiSceneInfo(path=str(path), file_name=path.name, is_png=False, is_scene=False, file_size=path.stat().st_size if path.exists() else 0, warnings=[payload.error or "不是 PNG 文件"])
+        return KoiSceneInfo(path=str(path), file_name=path.name, is_png=False, is_scene=False, file_size=path.stat().st_size if path.exists() else 0, warnings=[payload.error or tr("report.inspect_scene_card.text_edeb0a2677")])
     extra = payload.extra_bytes or b""
     header = parse_scene_header(extra)
     is_scene = not bool(header.parse_error)
     if header.parse_error:
-        warnings.append(f"场景头解析失败：{header.parse_error}")
+        warnings.append(tr("report.inspect_scene_card.text_78142333d9", value1=header.parse_error))
     embedded_pairs = find_embedded_scene_characters(extra) if is_scene else []
     embedded = [item for item, _ in embedded_pairs]
     scene_objects: list[SceneObjectSummary] = []
@@ -1192,7 +1194,7 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
     if is_scene:
         scene_objects, environment = parse_scene_object_tree(extra, header)
         if environment.parse_error and not scene_objects:
-            warnings.append(f"场景对象树解析失败：{environment.parse_error}")
+            warnings.append(tr("report.inspect_scene_card.text_0abaa4216e", value1=environment.parse_error))
     requirements = filter_zipmod_requirements(extract_requirements_from_bytes(extra, source="scene_extra")) if is_scene else []
     embedded_requirements = [
         ModRequirement(guid=guid, source="scene_embedded_kkex")
@@ -1202,7 +1204,7 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
     all_requirements = requirements + embedded_requirements
     required_mod_guids = _unique_requirement_guids(all_requirements)
     if is_scene and header.object_count >= 0 and not embedded:
-        warnings.append("未发现可提取的内嵌角色卡。该场景可能没有角色，或当前解析器暂不支持该结构。")
+        warnings.append(tr("report.inspect_scene_card.text_df595cae0f"))
     return KoiSceneInfo(
         path=str(path),
         file_name=path.name,
@@ -1246,41 +1248,41 @@ def export_scene_info_json(info: KoiSceneInfo, target: str | Path) -> str:
 
 def scene_info_to_text(info: KoiSceneInfo) -> str:
     lines: list[str] = []
-    lines.append("场景卡分析结果")
+    lines.append(tr("report.scene_info_to_text.text_4e946c0f96"))
     lines.append("")
-    lines.append("基础信息：")
-    lines.append(f"  文件：{info.path}")
-    lines.append(f"  PNG：{'是' if info.is_png else '否'}")
-    lines.append(f"  场景卡：{'是' if info.is_scene else '否'}")
-    lines.append(f"  游戏倾向：{info.game_hint or '-'}")
-    lines.append(f"  版本：{info.version or '-'}")
-    lines.append(f"  PNG 图像段：{info.png_size} bytes")
-    lines.append(f"  附加数据段：{info.extra_size} bytes")
+    lines.append(tr("report.scene_info_to_text.text_4eb1f70d70"))
+    lines.append(tr("report.scene_info_to_text.text_0f19a91ad0", value1=info.path))
+    lines.append(f"  PNG：{tr("report.scene_info_to_text.text_30160a21b9") if info.is_png else tr("report.scene_info_to_text.text_8bf5c10ad9")}")
+    lines.append(tr("report.scene_info_to_text.text_f98ca985df", value1=tr("report.scene_info_to_text.text_30160a21b9") if info.is_scene else tr("report.scene_info_to_text.text_8bf5c10ad9")))
+    lines.append(tr("report.scene_info_to_text.text_de0a391c48", value1=info.game_hint or '-'))
+    lines.append(tr("report.scene_info_to_text.text_49a960cb0e", value1=info.version or '-'))
+    lines.append(tr("report.scene_info_to_text.text_ac84bdf21e", value1=info.png_size))
+    lines.append(tr("report.scene_info_to_text.text_f84bbe18ee", value1=info.extra_size))
     lines.append("")
-    lines.append("场景结构线索：")
-    lines.append(f"  声明对象数：{info.object_count if info.object_count >= 0 else '-'}")
-    lines.append(f"  首个对象类型：{info.first_object_type_label or '-'}")
+    lines.append(tr("report.scene_info_to_text.text_4f6e03f641"))
+    lines.append(tr("report.scene_info_to_text.text_91af955cc7", value1=info.object_count if info.object_count >= 0 else '-'))
+    lines.append(tr("report.scene_info_to_text.text_38891f8a6d", value1=info.first_object_type_label or '-'))
     if info.object_type_counts:
         for key, value in info.object_type_counts.items():
             lines.append(f"  {key}：{value}")
-    lines.append(f"  内嵌角色线索：{info.embedded_character_count}")
-    lines.append(f"  疑似 Mod 依赖：{info.required_mod_count}")
+    lines.append(tr("report.scene_info_to_text.text_33fb069e07", value1=info.embedded_character_count))
+    lines.append(tr("report.scene_info_to_text.text_26bf0cefc5", value1=info.required_mod_count))
     if info.environment and (info.environment.map_id >= 0 or info.environment.tail or info.environment.mod_header):
         lines.append("")
-        lines.append("场景全局设置摘要：")
-        lines.append(f"  地图 ID：{info.environment.map_id if info.environment.map_id >= 0 else '-'}")
-        lines.append(f"  背景：{info.environment.background or '-'}")
-        lines.append(f"  画框：{info.environment.frame or '-'}")
-        lines.append(f"  尾标：{info.environment.tail or '-'}")
-        lines.append(f"  插件数据：{info.environment.mod_header or '-'}")
+        lines.append(tr("report.scene_info_to_text.text_6d5da5efb3"))
+        lines.append(tr("report.scene_info_to_text.text_c868bd5cd8", value1=info.environment.map_id if info.environment.map_id >= 0 else '-'))
+        lines.append(tr("report.scene_info_to_text.text_f231112c74", value1=info.environment.background or '-'))
+        lines.append(tr("report.scene_info_to_text.text_cfa9668d1e", value1=info.environment.frame or '-'))
+        lines.append(tr("report.scene_info_to_text.text_69e228397d", value1=info.environment.tail or '-'))
+        lines.append(tr("report.scene_info_to_text.text_80fe5be20f", value1=info.environment.mod_header or '-'))
     if info.scene_objects:
         lines.append("")
-        lines.append("Studio 对象树：")
+        lines.append(tr("report.scene_info_to_text.text_6c259752a2"))
         max_objects = 120
         for obj in info.scene_objects[:max_objects]:
             indent = "  " + "  " * obj.depth
             name = obj.display_name
-            state = "可见" if obj.visible else "隐藏"
+            state = tr("report.scene_info_to_text.text_fcafc66aea") if obj.visible else tr("report.scene_info_to_text.text_bb0e7e01aa")
             details: list[str] = []
             if obj.object_type == 0 and obj.sex >= 0:
                 details.append(f"sex={obj.sex}")
@@ -1296,47 +1298,47 @@ def scene_info_to_text(info: KoiSceneInfo) -> str:
             detail_text = f" | {'; '.join(details)}" if details else ""
             lines.append(f"{indent}- {obj.type_label} #{obj.dic_key}：{name} [{state}] pos=({pos}){detail_text}")
             if obj.parse_error:
-                lines.append(f"{indent}  解析提示：{obj.parse_error}")
+                lines.append(tr("report.scene_info_to_text.text_e5c9a97d5b", value1=indent, value2=obj.parse_error))
         if len(info.scene_objects) > max_objects:
-            lines.append(f"  ... 另有 {len(info.scene_objects) - max_objects} 个对象未显示，可导出 JSON 查看完整列表。")
+            lines.append(tr("report.scene_info_to_text.text_ceb73248bd", value1=len(info.scene_objects) - max_objects))
     if info.embedded_characters:
         lines.append("")
-        lines.append("内嵌角色：")
+        lines.append(tr("report.scene_info_to_text.text_07258a39a1"))
         for item in info.embedded_characters:
             blocks = ", ".join(item.block_names[:8]) if item.block_names else "-"
             if len(item.block_names) > 8:
                 blocks += f" ... +{len(item.block_names) - 8}"
             lines.append(f"  #{item.index + 1} {item.display_name}")
-            lines.append(f"     头信息：{item.header} | version={item.version}")
-            lines.append(f"     偏移：{item.offset} - {item.end_offset} | 脸图：{item.face_image_size} bytes")
-            lines.append(f"     块：{blocks}")
-            lines.append(f"     角色 KKEx 依赖线索：{item.required_mod_count}")
+            lines.append(tr("report.scene_info_to_text.text_ddd76c3267", value1=item.header, value2=item.version))
+            lines.append(tr("report.scene_info_to_text.text_7cc2a5e972", value1=item.offset, value2=item.end_offset, value3=item.face_image_size))
+            lines.append(tr("report.scene_info_to_text.text_c1d4048229", value1=blocks))
+            lines.append(tr("report.scene_info_to_text.text_b418d6a6c3", value1=item.required_mod_count))
             if item.required_mod_guids:
                 sample = ", ".join(item.required_mod_guids[:8])
                 if len(item.required_mod_guids) > 8:
                     sample += f" ... +{len(item.required_mod_guids) - 8}"
-                lines.append(f"     角色依赖 GUID：{sample}")
+                lines.append(tr("report.scene_info_to_text.text_53d9a759ce", value1=sample))
     if info.dependency_source_counts:
         lines.append("")
-        lines.append("依赖来源统计：")
+        lines.append(tr("report.scene_info_to_text.text_efa4cb443d"))
         for source, count in info.dependency_source_counts.items():
             lines.append(f"  {_dependency_source_label(source)}：{count}")
     if info.required_mod_guids:
         lines.append("")
-        lines.append("疑似依赖 GUID：")
+        lines.append(tr("report.scene_info_to_text.text_23ad5dfcaf"))
         max_items = 80
         for guid in info.required_mod_guids[:max_items]:
             lines.append(f"  - {guid}")
         if len(info.required_mod_guids) > max_items:
-            lines.append(f"  ... 另有 {len(info.required_mod_guids) - max_items} 个未显示，可导出 JSON 查看完整列表。")
+            lines.append(tr("report.scene_info_to_text.text_0501d86cce", value1=len(info.required_mod_guids) - max_items))
     if info.analysis_notes:
         lines.append("")
-        lines.append("解析说明：")
+        lines.append(tr("report.scene_info_to_text.text_34de12ce43"))
         for item in info.analysis_notes:
             lines.append(f"  - {item}")
     if info.warnings:
         lines.append("")
-        lines.append("提示 / 警告：")
+        lines.append(tr("report.scene_info_to_text.text_69fe6d3160"))
         for item in info.warnings:
             lines.append(f"  - {item}")
     return "\n".join(lines)
@@ -1347,10 +1349,10 @@ def extract_scene_characters(scene_path: str | Path, output_dir: str | Path) -> 
     output_dir = Path(output_dir)
     payload = read_png_payload(scene_path)
     if not payload.is_png or not payload.extra_bytes:
-        raise ValueError("不是有效的 PNG 场景卡。")
+        raise ValueError(tr("report.extract_scene_characters.text_f8499e0446"))
     header = parse_scene_header(payload.extra_bytes)
     if header.parse_error:
-        raise ValueError(f"当前文件未识别为 KK/KKS Studio 场景卡：{header.parse_error}")
+        raise ValueError(tr("report.extract_scene_characters.text_e611ce0660", value1=header.parse_error))
     pairs = find_embedded_scene_characters(payload.extra_bytes)
     if not pairs:
         return []
@@ -1475,7 +1477,7 @@ def _scan_scene_index(root: str | Path | None, source_key: str | None):
         if scan is not None:
             return scan
     scan = scan_zipmods_result_cached(path)
-    scan.warnings.append("未找到匹配的全局 Zipmod 索引，已回退为实时目录扫描。")
+    scan.warnings.append(tr("report.scan_index.text_26e3b0f467"))
     return scan
 
 
@@ -1545,15 +1547,15 @@ def analyze_scene_mod_dependencies(
 
     warnings: list[str] = []
     if not required:
-        warnings.append("未从场景附加数据中提取到 Mod GUID。场景可能不含 Sideloader 依赖，或当前解析器暂不支持该数据格式。")
-    warnings.append("场景卡依赖检查为只读启发式分析，不会修改场景卡。")
+        warnings.append(tr("report.analyze_scene_mod_dependencies.text_74b37bbe58"))
+    warnings.append(tr("report.analyze_scene_mod_dependencies.text_b58c1bd782"))
     if not repo or not str(repo).strip():
-        warnings.append("未设置 Mod 仓库目录，只能判断游戏 Mods 是否已安装。")
+        warnings.append(tr("report.analyze_scene_mod_dependencies.text_1e2033d529"))
     for item in getattr(game_scan, "warnings", []) or []:
-        warnings.append(f"游戏 Mods：{item}")
+        warnings.append(tr("report.scene_dependency_report_to_text.text_cc91c48e01", value1=item))
     if repo_scan:
         for item in getattr(repo_scan, "warnings", []) or []:
-            warnings.append(f"Mod 仓库：{item}")
+            warnings.append(tr("report.batch_report_to_text.text_e4b5ffb6e5", value1=item))
 
     return DependencyCheckResult(
         card_path=str(scene),
@@ -1579,23 +1581,23 @@ def analyze_scene_mod_dependencies(
 
 def scene_dependency_report_to_text(result: DependencyCheckResult) -> str:
     lines = [
-        "场景卡 Mod 依赖检查",
-        f"场景卡：{result.card_path}",
-        f"目标游戏：{result.game.upper()}",
-        f"游戏 Mods：{result.game_mods_path or '未设置'}",
-        f"Mod 仓库：{result.repository_path or '未设置'}",
+        tr("report.scene_dependency_report_to_text.text_5b3e6d99d5"),
+        tr("report.scene_dependency_report_to_text.text_0188ed4abc", value1=result.card_path),
+        tr("report.scene_dependency_report_to_text.text_6d9e4bca24", value1=result.game.upper()),
+        tr("report.scene_dependency_report_to_text.text_cc91c48e01", value1=result.game_mods_path or tr("report.scene_dependency_report_to_text.text_55a04b58cd")),
+        tr("report.batch_report_to_text.text_e4b5ffb6e5", value1=result.repository_path or tr("report.scene_dependency_report_to_text.text_55a04b58cd")),
         "",
-        f"疑似所需 Mod：{len(result.required)}",
-        f"游戏已安装：{len(result.installed)}",
-        f"游戏缺失：{len(result.missing)}",
-        f"仓库可补齐：{len(result.available)}",
-        f"仓库未找到：{len(result.not_found)}",
+        tr("report.scene_dependency_report_to_text.text_c1d840cb7b", value1=len(result.required)),
+        tr("report.scene_dependency_report_to_text.text_abe0edbd95", value1=len(result.installed)),
+        tr("report.scene_dependency_report_to_text.text_7ece682fd2", value1=len(result.missing)),
+        tr("report.scene_dependency_report_to_text.text_b34292347a", value1=len(result.available)),
+        tr("report.scene_dependency_report_to_text.text_f7e9b65141", value1=len(result.not_found)),
     ]
     def add_section(title: str, items: List[ModRequirement]) -> None:
         lines.append("")
         lines.append(title)
         if not items:
-            lines.append("  - 无")
+            lines.append(tr("report.add_section.text_bffa3fc145"))
             return
         for item in items[:200]:
             suffix = f" | {item.source}" if item.source else ""
@@ -1603,26 +1605,26 @@ def scene_dependency_report_to_text(result: DependencyCheckResult) -> str:
             note_parts: list[str] = []
             if resolution is not None:
                 if resolution.matched_guid and resolution.matched_guid != resolution.guid:
-                    note_parts.append(f"匹配 GUID：{resolution.matched_guid}")
+                    note_parts.append(tr("report.add_section.text_bf154f552f", value1=resolution.matched_guid))
                 if resolution.primary_guid and resolution.primary_guid not in {resolution.guid, resolution.matched_guid}:
-                    note_parts.append(f"实际 zipmod：{resolution.primary_guid}")
+                    note_parts.append(tr("report.add_section.text_975e7460ac", value1=resolution.primary_guid))
                 if resolution.match_method and resolution.match_method != "exact":
-                    note_parts.append(f"命中方式：{resolution.match_method}")
+                    note_parts.append(tr("report.add_section.text_0d3dd76e2b", value1=resolution.match_method))
             note = f" | {' | '.join(note_parts)}" if note_parts else ""
             lines.append(f"  - {item.guid}{suffix}{note}")
         if len(items) > 200:
-            lines.append(f"  ... 还有 {len(items) - 200} 项")
-    add_section("游戏缺失", result.missing)
-    add_section("仓库可补齐", result.available)
-    add_section("仓库未找到", result.not_found)
+            lines.append(tr("report.add_section.text_3e828976c2", value1=len(items) - 200))
+    add_section(tr("report.scene_dependency_report_to_text.text_fcbcc79da6"), result.missing)
+    add_section(tr("report.scene_dependency_report_to_text.text_4999ff25a1"), result.available)
+    add_section(tr("report.scene_dependency_report_to_text.text_23cf9137b4"), result.not_found)
     if result.warnings:
         lines.append("")
-        lines.append("提示 / 警告")
+        lines.append(tr("report.scene_dependency_report_to_text.text_ed00fc7f20"))
         for item in result.warnings:
             lines.append(f"  - {item}")
     if result.game_bad_files or result.repo_bad_files:
         lines.append("")
-        lines.append("无法读取的 zipmod")
+        lines.append(tr("report.scene_dependency_report_to_text.text_17aa055281"))
         for item in (result.game_bad_files + result.repo_bad_files)[:100]:
             lines.append(f"  - {item}")
     return "\n".join(lines)

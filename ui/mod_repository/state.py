@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from app.i18n import tr
 from ui.resource_browser_v2.file_ops import _path_match_key
 
 from core.koi_tools import (
@@ -13,8 +15,8 @@ from ui.mod_repository.common import _set_zipmod_preview_info
 
 
 MOD_REPOSITORY_CONFIGS = (
-    ("mod_repository", "Mod 仓库"),
-    ("mod_repository_2", "Mod 仓库 2"),
+    ("mod_repository", tr("modrepo.parsed_card_job.text_2be34e432b")),
+    ("mod_repository_2", tr("modrepo.module.text_c0f7da6b9d")),
 )
 
 
@@ -46,13 +48,13 @@ def _repository_source_label(source_key: str) -> str:
     for candidate_key, label in MOD_REPOSITORY_CONFIGS:
         if candidate_key == key:
             return label
-    return key or "Mod 仓库"
+    return key or tr("modrepo.parsed_card_job.text_2be34e432b")
 
 
 def _source_path(self, source: str):
     cfg = getattr(self, "koi_paths", {}) or {}
     if source == "repository":
-        return cfg.get("mod_repository", ""), "Mod 仓库"
+        return cfg.get("mod_repository", ""), tr("modrepo.parsed_card_job.text_2be34e432b")
     if source == "kk":
         return cfg.get("kk_mods", ""), "KK Mods"
     return cfg.get("kks_mods", ""), "KKS Mods"
@@ -140,16 +142,16 @@ def _update_zipmod_author_organize_button_state(self):
         return
     if _zipmod_repository_busy(self):
         button.setEnabled(False)
-        button.setToolTip("当前 Mod 仓库任务执行中，完成后才能按作者名整理。")
+        button.setToolTip(tr("modrepo.update_zipmod_author_organize_button_state.text_2ecc5ec296"))
         _update_zipmod_move_unused_button_state(self)
         return
     available = _global_zipmod_index_available(self)
     button.setEnabled(available)
     _update_zipmod_move_unused_button_state(self)
     if available:
-        button.setToolTip("按作者名整理mod，同哈希重复文件会移动到回收站。")
+        button.setToolTip(tr("modrepo.update_zipmod_author_organize_button_state.text_96be4704f0"))
     else:
-        button.setToolTip("需要先建立全局索引后才能按作者整理。")
+        button.setToolTip(tr("modrepo.update_zipmod_author_organize_button_state.text_3f1bc8374e"))
 
 
 def _update_zipmod_move_unused_button_state(self):
@@ -163,10 +165,10 @@ def _update_zipmod_move_unused_button_state(self):
     button.setEnabled(available)
     if available:
         button.setToolTip(
-            "扫描游戏内角色卡、服装卡、场景卡，将未被任何卡片引用的游戏 Mods 移动到 Mod 仓库。"
+            tr("modrepo.update_zipmod_move_unused_button_state.text_2e470d4f76")
         )
     else:
-        button.setToolTip("需要先建立全局索引后才能移动无用 Mod。")
+        button.setToolTip(tr("modrepo.update_zipmod_move_unused_button_state.text_3243c13723"))
 
 
 def _set_zipmod_repository_busy(self, busy: bool, message: str = ""):
@@ -191,13 +193,13 @@ def _set_zipmod_repository_busy(self, busy: bool, message: str = ""):
     if label is not None:
         if busy:
             _set_zipmod_preview_info(
-                self, message or "正在执行 Mod 仓库操作，请稍候……", "正在执行..."
+                self, message or tr("modrepo.set_zipmod_repository_busy.text_4375d15345"), tr("modrepo.set_zipmod_repository_busy.text_0e953f0581")
             )
         elif not getattr(self, "koi_zipmod_preview_rows", None):
             _set_zipmod_preview_info(
                 self,
-                "暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。",
-                "暂无索引预览",
+                tr("modrepo.preview.empty"),
+                tr("modrepo.apply_zipmod_preview_filter.text_f268531140"),
             )
     _update_zipmod_author_organize_button_state(self)
     _update_zipmod_reveal_button_state(self)

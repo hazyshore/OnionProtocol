@@ -8,6 +8,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Sequence, Tuple
 
+from app.i18n import tr
+
 from .asset_exporter import _save_mesh_obj, _safe_filename, _unique_path
 from .unity_asset_reader import _load_unity_env_from_bytes, _mesh_stats, _safe_obj_name, _safe_type_name, unitypy_status
 
@@ -29,19 +31,73 @@ GAME_ASSET_EXTS = {
 BUNDLE_EXTS = {".unity3d", ".bundle", ".assetbundle", ".assets", ".sharedassets"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tga", ".tex"}
 
-CATEGORY_HINTS: Dict[str, Sequence[str]] = {
-    "身体": ("body", "cf_body", "cm_body", "n_body", "skin", "torso", "bodytop", "bodybot", "身体", "胴"),
-    "头部/脸": ("head", "face", "cf_head", "cm_head", "kao", "faceline", "顔", "脸", "頭", "头"),
-    "眼睛": ("eye", "eyes", "hitomi", "pupil", "eyeline", "eyehi", "眼"),
-    "头发": ("hair", "kami", "front", "backhair", "sidehair", "髪", "发"),
-    "服装": ("cloth", "clothes", "tops", "top", "bottom", "skirt", "pants", "bra", "shorts", "dress", "costume", "服", "衣"),
-    "鞋袜": ("shoe", "shoes", "socks", "stocking", "boot", "legwear", "靴", "袜"),
-    "饰品": ("accessory", "accessories", "acc", "acs", "ribbon", "hat", "glasses", "饰", "飾"),
-    "材质": ("mat", "material", "shader", "mtoon", "材质"),
-    "贴图": ("tex", "texture", "diffuse", "albedo", "maintex", "normal", "mask", "贴图"),
+CATEGORY_BODY = "body"
+CATEGORY_HEAD_FACE = "head_face"
+CATEGORY_EYES = "eyes"
+CATEGORY_HAIR = "hair"
+CATEGORY_CLOTHING = "clothing"
+CATEGORY_FOOTWEAR = "footwear"
+CATEGORY_ACCESSORY = "accessory"
+CATEGORY_MATERIAL = "material"
+CATEGORY_TEXTURE = "texture"
+CATEGORY_UNKNOWN = "unknown"
+
+CATEGORY_LABEL_KEYS = {
+    CATEGORY_BODY: "report.game_category.body",
+    CATEGORY_HEAD_FACE: "report.game_category.head_face",
+    CATEGORY_EYES: "report.game_category.eyes",
+    CATEGORY_HAIR: "report.game_category.hair",
+    CATEGORY_CLOTHING: "report.game_category.clothing",
+    CATEGORY_FOOTWEAR: "report.game_category.footwear",
+    CATEGORY_ACCESSORY: "report.game_category.accessory",
+    CATEGORY_MATERIAL: "report.game_category.material",
+    CATEGORY_TEXTURE: "report.game_category.texture",
+    CATEGORY_UNKNOWN: "report.game_category.unknown",
 }
 
-PREVIEW_CATEGORY_ORDER = ("身体", "头部/脸", "眼睛", "头发", "服装", "鞋袜", "饰品")
+# i18n: exclude-start - legacy cache category values and canonical generated file names
+_LEGACY_CATEGORY_IDS = {
+    "身体": CATEGORY_BODY,
+    "头部/脸": CATEGORY_HEAD_FACE,
+    "眼睛": CATEGORY_EYES,
+    "头发": CATEGORY_HAIR,
+    "服装": CATEGORY_CLOTHING,
+    "鞋袜": CATEGORY_FOOTWEAR,
+    "饰品": CATEGORY_ACCESSORY,
+    "材质": CATEGORY_MATERIAL,
+    "贴图": CATEGORY_TEXTURE,
+    "未知": CATEGORY_UNKNOWN,
+}
+_CATEGORY_FILE_NAMES = {code: name for name, code in _LEGACY_CATEGORY_IDS.items()}
+# i18n: exclude-end
+
+
+def normalize_game_category(value: object) -> str:
+    text = str(value or CATEGORY_UNKNOWN)
+    return _LEGACY_CATEGORY_IDS.get(text, text)
+
+
+def game_category_label(value: object) -> str:
+    code = normalize_game_category(value)
+    key = CATEGORY_LABEL_KEYS.get(code)
+    return tr(key) if key else code
+
+
+# i18n: exclude-start - multilingual game asset path signatures used for classification
+CATEGORY_HINTS: Dict[str, Sequence[str]] = {
+    CATEGORY_BODY: ("body", "cf_body", "cm_body", "n_body", "skin", "torso", "bodytop", "bodybot", "身体", "胴"),
+    CATEGORY_HEAD_FACE: ("head", "face", "cf_head", "cm_head", "kao", "faceline", "顔", "脸", "頭", "头"),
+    CATEGORY_EYES: ("eye", "eyes", "hitomi", "pupil", "eyeline", "eyehi", "眼"),
+    CATEGORY_HAIR: ("hair", "kami", "front", "backhair", "sidehair", "髪", "发"),
+    CATEGORY_CLOTHING: ("cloth", "clothes", "tops", "top", "bottom", "skirt", "pants", "bra", "shorts", "dress", "costume", "服", "衣"),
+    CATEGORY_FOOTWEAR: ("shoe", "shoes", "socks", "stocking", "boot", "legwear", "靴", "袜"),
+    CATEGORY_ACCESSORY: ("accessory", "accessories", "acc", "acs", "ribbon", "hat", "glasses", "饰", "飾"),
+    CATEGORY_MATERIAL: ("mat", "material", "shader", "mtoon", "材质"),
+    CATEGORY_TEXTURE: ("tex", "texture", "diffuse", "albedo", "maintex", "normal", "mask", "贴图"),
+}
+# i18n: exclude-end
+
+PREVIEW_CATEGORY_ORDER = (CATEGORY_BODY, CATEGORY_HEAD_FACE, CATEGORY_EYES, CATEGORY_HAIR, CATEGORY_CLOTHING, CATEGORY_FOOTWEAR, CATEGORY_ACCESSORY)
 
 
 @dataclass
@@ -215,16 +271,16 @@ def _bundle_candidate(path: Path, root: Path) -> GameBaseBundleCandidate:
 def _object_category(type_name: str, name: str, bundle_rel: str) -> tuple[str, int]:
     text = f"{bundle_rel}/{name}/{type_name}"
     score, categories, _ = _path_categories(text)
-    if type_name in {"Texture2D", "Sprite"} and "贴图" not in categories:
-        categories.append("贴图")
+    if type_name in {"Texture2D", "Sprite"} and CATEGORY_TEXTURE not in categories:
+        categories.append(CATEGORY_TEXTURE)
         score += 5
-    if type_name == "Material" and "材质" not in categories:
-        categories.append("材质")
+    if type_name == "Material" and CATEGORY_MATERIAL not in categories:
+        categories.append(CATEGORY_MATERIAL)
         score += 5
     if type_name in {"Mesh", "SkinnedMeshRenderer", "MeshRenderer"} and not categories:
-        categories.append("未知")
+        categories.append(CATEGORY_UNKNOWN)
     if not categories:
-        return "未知", score
+        return CATEGORY_UNKNOWN, score
     # Prefer visual body-part categories over generic texture/material when possible.
     for category in PREVIEW_CATEGORY_ORDER:
         if category in categories:
@@ -240,7 +296,7 @@ def _readable_object_summary(obj, bundle: GameBaseBundleCandidate) -> GameBaseAs
     except Exception:
         pass
     item = GameBaseAssetObject(
-        category="未知",
+        category=CATEGORY_UNKNOWN,
         object_type=type_name,
         path_id=path_id,
         bundle_path=bundle.path,
@@ -306,7 +362,7 @@ def scan_game_resource_library(
         deep_unity=bool(deep_unity),
     )
     if not root.exists() or not root.is_dir():
-        index.warnings.append(f"游戏根目录不存在或未配置：{root}")
+        index.warnings.append(tr("report.scan_game_base_resources.text_75693bafae", value1=root))
         return index
 
     bundle_candidates: list[GameBaseBundleCandidate] = []
@@ -314,7 +370,7 @@ def scan_game_resource_library(
     try:
         for path in root.rglob("*"):
             if index.scanned_files >= max_files:
-                index.warnings.append(f"扫描达到上限 {max_files}，已停止。")
+                index.warnings.append(tr("report.scan_game_base_resources.text_031ed58202", value1=max_files))
                 break
             if not path.is_file():
                 continue
@@ -338,13 +394,13 @@ def scan_game_resource_library(
                 continue
             bundle_candidates.append(cand)
     except Exception as exc:
-        index.warnings.append(f"扫描游戏资源路径失败：{exc}")
+        index.warnings.append(tr("report.scan_game_resource_library.text_464f507708", value1=exc))
 
     bundle_candidates.sort(key=lambda c: (-c.score, c.file_size, c.relative_path))
     index.bundles = bundle_candidates[:max_bundles]
     index.candidate_bundle_count = len(bundle_candidates)
     if len(bundle_candidates) > max_bundles:
-        index.warnings.append(f"候选资源包 {len(bundle_candidates)} 个，已优先分析前 {max_bundles} 个。")
+        index.warnings.append(tr("report.scan_game_resource_library.text_09a88216a1", value1=len(bundle_candidates), value2=max_bundles))
 
     if not deep_unity:
         _finalize_index_counts(index)
@@ -357,7 +413,7 @@ def scan_game_resource_library(
     for bundle in index.bundles:
         if bundle.file_size > max_bytes:
             bundle.skipped = True
-            bundle.skip_reason = f"资源包过大，已跳过：{bundle.file_size / 1024 / 1024:.2f} MB > {max_bundle_size_mb} MB"
+            bundle.skip_reason = tr("report.inspect_zipmod_unity_assets.text_bf250798f7", value1=bundle.file_size / 1024 / 1024, value2=max_bundle_size_mb)
             index.skipped_bundle_count += 1
             continue
         try:
@@ -388,7 +444,7 @@ def scan_game_resource_library(
             index.analyzed_bundle_count += 1
         except Exception as exc:
             bundle.skipped = True
-            bundle.skip_reason = f"Unity 资源读取失败：{exc}"
+            bundle.skip_reason = tr("report.export_zipmod_unity_previews.text_e2ae8e4e14", value1=exc)
             index.skipped_bundle_count += 1
     _finalize_index_counts(index)
     return index
@@ -407,7 +463,7 @@ def _finalize_index_counts(index: GameBaseResourceLibrary) -> None:
         bundle.objects.sort(key=lambda o: (-o.score, o.category, o.object_type, o.name or o.path_id))
         del bundle.objects[160:]
     if not index.bundles and not index.image_candidates:
-        index.warnings.append("没有找到明显的游戏本体资源候选。请确认已选择 KK/KKS 游戏根目录。")
+        index.warnings.append(tr("report.finalize_index_counts.text_00ed3c6fff"))
 
 
 def save_game_resource_library(path: str | Path, index: GameBaseResourceLibrary) -> None:
@@ -423,48 +479,57 @@ def load_game_resource_library(path: str | Path) -> GameBaseResourceLibrary:
     data = json.loads(target.read_text(encoding="utf-8"))
     bundles = []
     for b in data.get("bundles") or []:
-        objects = [GameBaseAssetObject(**o) for o in b.get("objects") or []]
+        objects = []
+        for raw_object in b.get("objects") or []:
+            raw_object = dict(raw_object)
+            raw_object["category"] = normalize_game_category(raw_object.get("category"))
+            objects.append(GameBaseAssetObject(**raw_object))
         b = dict(b)
+        b["categories"] = [normalize_game_category(value) for value in b.get("categories") or []]
         b["objects"] = objects
         bundles.append(GameBaseBundleCandidate(**b))
     data = dict(data)
     data["bundles"] = bundles
+    data["category_counts"] = {
+        normalize_game_category(key): int(value)
+        for key, value in dict(data.get("category_counts") or {}).items()
+    }
     return GameBaseResourceLibrary(**data)
 
 
 def game_resource_library_to_text(index: GameBaseResourceLibrary) -> str:
     lines = [
-        "游戏本体资源索引",
-        f"游戏：{index.game.upper()}",
-        f"根目录：{index.root}",
-        f"UnityPy：{'可用' if index.unitypy_available else '不可用'} | {index.unitypy_status}",
-        f"扫描文件：{index.scanned_files}",
-        f"候选资源包：{index.candidate_bundle_count}",
-        f"已分析资源包：{index.analyzed_bundle_count}",
-        f"已跳过资源包：{index.skipped_bundle_count}",
-        f"图片/贴图路径候选：{index.image_file_count}",
+        tr("report.game_resource_library_to_text.text_a6038756d3"),
+        tr("report.character_smart_preview_report_to_text.text_7500f8aa9d", value1=index.game.upper()),
+        tr("report.base_resource_index_to_text.text_a91318cc33", value1=index.root),
+        f"UnityPy：{tr("report.material_preview_report_to_text.text_e91365cf9e") if index.unitypy_available else tr("report.material_preview_report_to_text.text_beff4a1cd1")} | {index.unitypy_status}",
+        tr("report.game_resource_library_to_text.text_27dae3ff92", value1=index.scanned_files),
+        tr("report.game_resource_library_to_text.text_0a75040832", value1=index.candidate_bundle_count),
+        tr("report.game_resource_library_to_text.text_6952b19d42", value1=index.analyzed_bundle_count),
+        tr("report.game_resource_library_to_text.text_de7a2919be", value1=index.skipped_bundle_count),
+        tr("report.game_resource_library_to_text.text_1b42ae6e2a", value1=index.image_file_count),
         "",
-        "对象统计：",
+        tr("report.game_resource_library_to_text.text_18e41cd346"),
         f"- Mesh：{index.mesh_object_count}",
         f"- Texture/Sprite：{index.texture_object_count}",
         f"- Material：{index.material_object_count}",
         "",
-        "类别统计：",
+        tr("report.game_resource_library_to_text.text_071a74fba0"),
     ]
     if index.category_counts:
         for key, value in sorted(index.category_counts.items(), key=lambda item: (-item[1], item[0])):
-            lines.append(f"- {key}: {value}")
+            lines.append(f"- {game_category_label(key)}: {value}")
     else:
-        lines.append("- 暂无类别统计")
+        lines.append(tr("report.game_resource_library_to_text.text_17a7627cfc"))
     lines.append("")
     if index.bundles:
-        lines.append("资源包候选：")
+        lines.append(tr("report.game_resource_library_to_text.text_e4a9ad82e7"))
         for b in index.bundles[:40]:
-            state = "已分析" if b.analyzed else ("跳过" if b.skipped else "路径候选")
-            cats = ",".join(b.categories) if b.categories else "-"
-            lines.append(f"- {b.relative_path} | {state} | {b.file_size / 1024 / 1024:.2f} MB | 类别={cats} | score={b.score}")
+            state = tr("report.unity_asset_report_to_text.text_38d69c8d20") if b.analyzed else (tr("report.unity_asset_report_to_text.text_31a98593f1") if b.skipped else tr("report.game_resource_library_to_text.text_06c31e8d06"))
+            cats = ",".join(game_category_label(value) for value in b.categories) if b.categories else "-"
+            lines.append(tr("report.game_resource_library_to_text.text_0bf5d24d33", value1=b.relative_path, value2=state, value3=b.file_size / 1024 / 1024, value4=cats, value5=b.score))
             if b.skip_reason:
-                lines.append(f"  跳过原因：{b.skip_reason}")
+                lines.append(tr("report.game_resource_library_to_text.text_7c5e31de5f", value1=b.skip_reason))
             for obj in b.objects[:8]:
                 extra = []
                 if obj.vertex_count:
@@ -474,21 +539,21 @@ def game_resource_library_to_text(index: GameBaseResourceLibrary) -> str:
                 if obj.width or obj.height:
                     extra.append(f"{obj.width}×{obj.height}")
                 extra_text = " | " + " | ".join(extra) if extra else ""
-                lines.append(f"  - {obj.category} / {obj.object_type} / {obj.name or obj.path_id}{extra_text}")
+                lines.append(f"  - {game_category_label(obj.category)} / {obj.object_type} / {obj.name or obj.path_id}{extra_text}")
             if len(b.objects) > 8:
-                lines.append(f"  ... 还有 {len(b.objects)-8} 个对象")
+                lines.append(tr("report.game_resource_library_to_text.text_eb68015917", value1=len(b.objects) - 8))
         if len(index.bundles) > 40:
-            lines.append(f"... 还有 {len(index.bundles)-40} 个资源包未显示")
+            lines.append(tr("report.unity_asset_report_to_text.text_6fb60da31d", value1=len(index.bundles) - 40))
         lines.append("")
     if index.image_candidates:
-        lines.append("贴图路径候选：")
+        lines.append(tr("report.game_resource_library_to_text.text_9f64f9bedd"))
         for path in index.image_candidates[:40]:
             lines.append(f"- {path}")
         if len(index.image_candidates) > 40:
-            lines.append(f"... 还有 {len(index.image_candidates)-40} 个贴图候选")
+            lines.append(tr("report.game_resource_library_to_text.text_50d7ef03c5", value1=len(index.image_candidates) - 40))
         lines.append("")
     if index.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         for warning in index.warnings[:80]:
             lines.append(f"- {warning}")
     return "\n".join(lines)
@@ -534,7 +599,7 @@ def export_game_base_preview_meshes(
     seen: set[tuple[str, str]] = set()
     for bundle, obj_info in _iter_mesh_candidates(index, categories):
         if emitted >= max_meshes:
-            report.warnings.append(f"本体 Mesh 导出达到上限：{max_meshes}")
+            report.warnings.append(tr("report.export_game_base_preview_meshes.text_c73d68f1d9", value1=max_meshes))
             break
         key = (bundle.path, obj_info.path_id)
         if key in seen:
@@ -558,10 +623,11 @@ def export_game_base_preview_meshes(
                 except Exception:
                     pass
             if matched is None:
-                raise ValueError("资源对象 path_id 未找到")
+                raise ValueError(tr("report.export_game_base_preview_meshes.text_c9c42b809a"))
             data = matched.read()
-            name = _safe_filename(f"{obj_info.category}_{obj_info.name or obj_info.path_id}", "base_mesh")
-            target = _unique_path(out / "game_base_meshes" / _safe_filename(obj_info.category, "category"), name, ".obj")
+            category_file_name = _CATEGORY_FILE_NAMES.get(obj_info.category, obj_info.category)
+            name = _safe_filename(f"{category_file_name}_{obj_info.name or obj_info.path_id}", "base_mesh")
+            target = _unique_path(out / "game_base_meshes" / _safe_filename(category_file_name, "category"), name, ".obj")
             verts, tris = _save_mesh_obj(data, target)
             item.output_path = str(target)
             item.vertex_count = verts
@@ -574,7 +640,7 @@ def export_game_base_preview_meshes(
             report.failed_count += 1
         report.items.append(item)
     if report.exported_count == 0 and not report.items:
-        report.warnings.append("没有可导出的本体 Mesh 候选。可先重建索引，并确认 UnityPy 可用。")
+        report.warnings.append(tr("report.export_game_base_preview_meshes.text_ef71ab2c1d"))
     return report
 
 
@@ -584,25 +650,25 @@ def game_base_preview_export_report_to_json(report: GameBasePreviewExportReport)
 
 def game_base_preview_export_report_to_text(report: GameBasePreviewExportReport) -> str:
     lines = [
-        "游戏本体 Mesh 预览导出报告",
-        f"游戏：{report.game.upper()}",
-        f"根目录：{report.root}",
-        f"输出目录：{report.output_dir}",
-        f"UnityPy：{'可用' if report.unitypy_available else '不可用'} | {report.unitypy_status}",
-        f"导出成功：{report.exported_count}",
-        f"导出失败：{report.failed_count}",
+        tr("report.game_base_preview_export_report_to_text.text_aa8af1e3aa"),
+        tr("report.character_smart_preview_report_to_text.text_7500f8aa9d", value1=report.game.upper()),
+        tr("report.base_resource_index_to_text.text_a91318cc33", value1=report.root),
+        tr("report.character_auto_preview_report_to_text.text_4f432b2f12", value1=report.output_dir),
+        f"UnityPy：{tr("report.material_preview_report_to_text.text_e91365cf9e") if report.unitypy_available else tr("report.material_preview_report_to_text.text_beff4a1cd1")} | {report.unitypy_status}",
+        tr("report.game_base_preview_export_report_to_text.text_fb3e32ff04", value1=report.exported_count),
+        tr("report.game_base_preview_export_report_to_text.text_2b8a32f100", value1=report.failed_count),
         "",
     ]
     if report.items:
-        lines.append("导出条目：")
+        lines.append(tr("report.game_base_preview_export_report_to_text.text_7186ab7192"))
         for item in report.items[:80]:
-            state = "OK" if item.ok else f"失败：{item.error}"
-            lines.append(f"- {item.category} / {item.name} | {state} | {item.output_path or item.source_bundle}")
+            state = "OK" if item.ok else tr("report.assembly_report_to_text.text_c8b00ba32c", value1=item.error)
+            lines.append(f"- {game_category_label(item.category)} / {item.name} | {state} | {item.output_path or item.source_bundle}")
         if len(report.items) > 80:
-            lines.append(f"... 还有 {len(report.items)-80} 项")
+            lines.append(tr("report.character_smart_preview_report_to_text.text_d018e8db19", value1=len(report.items) - 80))
         lines.append("")
     if report.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         for w in report.warnings:
             lines.append(f"- {w}")
     return "\n".join(lines)

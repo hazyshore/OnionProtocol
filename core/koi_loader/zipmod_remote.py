@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import html
 import json
 import re
@@ -627,7 +630,7 @@ def scrape_sideloader_source(
         seen_pages.add(page_url)
         if progress_callback and progress_callback(result.visited_pages + 1, max_pages, page_url) is False:
             result.cancelled = True
-            result.warnings.append("用户取消了远程源抓取。")
+            result.warnings.append(tr("report.scrape_sideloader_source.text_9212d4587f"))
             break
         try:
             page_html = fetch(page_url)
@@ -651,15 +654,15 @@ def scrape_sideloader_source(
                 result.stored_links += upsert_zipmod_remote_links(link_buffer, cache_path=cache_path)
                 link_buffer.clear()
             except Exception as exc:
-                result.errors.append(f"写入远程链接失败：{exc}")
+                result.errors.append(tr("report.scrape_sideloader_source.text_e20663a3d6", value1=exc))
 
     if queue and result.visited_pages >= max(1, int(max_pages or 1)):
-        result.warnings.append(f"已达到远程抓取页面上限：{max_pages}")
+        result.warnings.append(tr("report.scrape_sideloader_source.text_962f5425db", value1=max_pages))
 
     try:
         result.stored_links += upsert_zipmod_remote_links(link_buffer, cache_path=cache_path)
     except Exception as exc:
-        result.errors.append(f"写入远程链接失败：{exc}")
+        result.errors.append(tr("report.scrape_sideloader_source.text_e20663a3d6", value1=exc))
 
     finished_at = time.time()
     status = "cancelled" if result.cancelled else ("error" if result.errors else "ok")

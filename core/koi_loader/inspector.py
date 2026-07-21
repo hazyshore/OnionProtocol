@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -37,7 +39,7 @@ def _safe_json_value(value: Any, *, depth: int = 0) -> Any:
         return value
     if isinstance(value, str):
         if len(value) > _MAX_STRING:
-            return value[:_MAX_STRING] + f"…（截断，原长度 {len(value)}）"
+            return value[:_MAX_STRING] + tr("report.safe_json_value.text_0fa25fddbb", value1=len(value))
         return value
     if isinstance(value, bytes):
         preview = value[:_MAX_BYTES_PREVIEW].hex(" ")
@@ -142,14 +144,14 @@ def _date_label(month: int, day: int) -> str:
         return f"{month:02d}-??"
     if day:
         return f"??-{day:02d}"
-    return "未设置"
+    return tr("report.scene_dependency_report_to_text.text_55a04b58cd")
 
 
 def _option_label(options: tuple[tuple[int, str], ...], value: Any, fallback: str) -> str:
     try:
         int_value = int(value)
     except Exception:
-        return "未读取"
+        return tr("report.option_label.text_b4b283ae59")
     for option_value, label in options:
         if int(option_value) == int_value:
             return label
@@ -157,7 +159,7 @@ def _option_label(options: tuple[tuple[int, str], ...], value: Any, fallback: st
 
 
 def _bool_label(value: Any) -> str:
-    return "是" if bool(value) else "否"
+    return tr("report.scene_info_to_text.text_30160a21b9") if bool(value) else tr("report.scene_info_to_text.text_8bf5c10ad9")
 
 
 def _append_bool_diffs(
@@ -205,41 +207,41 @@ def preview_low_risk_diff(
     else:
         personality_after = personality_display(new_personality_id, header=old.header)
     proposals = [
-        ("姓", old.lastname, lastname),
-        ("名", old.firstname, firstname),
-        ("昵称", old.nickname, nickname),
-        ("生日", _date_label(old.birth_month, old.birth_day), _date_label(int(birth_month or 0), int(birth_day or 0))),
-        ("性格", old.personality_name or old.personality, personality_after),
+        (tr("report.preview_low_risk_diff.text_003e1ac943"), old.lastname, lastname),
+        (tr("report.preview_low_risk_diff.text_81d4aecdad"), old.firstname, firstname),
+        (tr("report.preview_low_risk_diff.text_25124ed74c"), old.nickname, nickname),
+        (tr("report.preview_low_risk_diff.text_eb64038724"), _date_label(old.birth_month, old.birth_day), _date_label(int(birth_month or 0), int(birth_day or 0))),
+        (tr("report.preview_low_risk_diff.text_492e0da986"), old.personality_name or old.personality, personality_after),
     ]
     if blood_type not in (None, "") and old.blood_type >= 0:
-        proposals.append(("血型", old.blood_type_name, _option_label(BLOOD_TYPE_OPTIONS, blood_type, "血型")))
+        proposals.append((tr("report.preview_low_risk_diff.text_9e120fdbdd"), old.blood_type_name, _option_label(BLOOD_TYPE_OPTIONS, blood_type, tr("report.preview_low_risk_diff.text_9e120fdbdd"))))
     if club_activities not in (None, "") and old.club_activities >= 0:
-        proposals.append(("社团", old.club_activities_name, _option_label(CLUB_ACTIVITY_OPTIONS, club_activities, "社团")))
+        proposals.append((tr("report.preview_low_risk_diff.text_a9cb764189"), old.club_activities_name, _option_label(CLUB_ACTIVITY_OPTIONS, club_activities, tr("report.preview_low_risk_diff.text_a9cb764189"))))
     if weak_point not in (None, "") and old.weak_point >= 0:
-        proposals.append(("敏感部位", old.weak_point_name, _option_label(WEAK_POINT_OPTIONS, weak_point, "敏感部位")))
+        proposals.append((tr("report.preview_low_risk_diff.text_ca8fa1014c"), old.weak_point_name, _option_label(WEAK_POINT_OPTIONS, weak_point, tr("report.preview_low_risk_diff.text_ca8fa1014c"))))
     # Comment is only writable when a known comment-like key exists; still show a
     # diff if the old card exposed one or the user typed one, but label it clearly.
     if old.comment or comment:
-        proposals.append(("备注（仅原卡存在备注字段时写回）", old.comment, comment))
+        proposals.append((tr("report.preview_low_risk_diff.text_5edb5958a1"), old.comment, comment))
     diffs: List[Dict[str, str]] = []
     for field, before, after in proposals:
         before_text = "" if before is None else str(before)
         after_text = "" if after is None else str(after)
         if before_text != after_text:
             diffs.append({"field": field, "before": before_text, "after": after_text})
-    _append_bool_diffs(diffs, prefix="提问", old_values=old.answers, new_values=answers, fields=ANSWER_FIELDS)
-    _append_bool_diffs(diffs, prefix="特点", old_values=old.attributes, new_values=attributes, fields=ATTRIBUTE_FIELDS)
-    _append_bool_diffs(diffs, prefix="H相关", old_values=old.denials, new_values=denials, fields=DENIAL_FIELDS)
-    _append_bool_diffs(diffs, prefix="H插件", old_values=old.skin_effects, new_values=skin_effects, fields=SKIN_EFFECT_FIELDS)
+    _append_bool_diffs(diffs, prefix=tr("report.preview_low_risk_diff.text_cea7163a66"), old_values=old.answers, new_values=answers, fields=ANSWER_FIELDS)
+    _append_bool_diffs(diffs, prefix=tr("report.preview_low_risk_diff.text_a3c372833d"), old_values=old.attributes, new_values=attributes, fields=ATTRIBUTE_FIELDS)
+    _append_bool_diffs(diffs, prefix=tr("report.preview_low_risk_diff.text_cd03c9274d"), old_values=old.denials, new_values=denials, fields=DENIAL_FIELDS)
+    _append_bool_diffs(diffs, prefix=tr("report.preview_low_risk_diff.text_471034466f"), old_values=old.skin_effects, new_values=skin_effects, fields=SKIN_EFFECT_FIELDS)
     return diffs
 
 
 def diff_to_text(diffs: List[Dict[str, str]]) -> str:
     if not diffs:
-        return "没有检测到字段变化。"
-    lines = ["写回差异预览："]
+        return tr("report.diff_to_text.text_93acf79d84")
+    lines = [tr("report.diff_to_text.text_229b556d93")]
     for item in diffs:
-        before = item.get("before") or "（空）"
-        after = item.get("after") or "（空）"
+        before = item.get("before") or tr("report.diff_to_text.text_c6db273746")
+        after = item.get("after") or tr("report.diff_to_text.text_c6db273746")
         lines.append(f"- {item.get('field', '')}: {before}  →  {after}")
     return "\n".join(lines)

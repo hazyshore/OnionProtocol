@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -149,13 +151,13 @@ def locate_character_base_assets(
     )
 
     if not root.exists():
-        report.warnings.append(f"游戏根目录不存在：{root}")
+        report.warnings.append(tr("report.export_precise_character_assets.text_14ba17d417", value1=root))
         return report
 
     targets = _iter_resource_targets(mapping, include_zero_ids=include_zero_ids)
     report.target_count = len(targets)
     if not targets:
-        report.warnings.append("精准映射报告中没有可定位的 MainAB/MainData 条目。")
+        report.warnings.append(tr("report.locate_character_base_assets.text_b824fbee82"))
         return report
 
     # Bundle cache avoids opening bo_hair_f_00.unity3d four times for hair slots.
@@ -176,11 +178,11 @@ def locate_character_base_assets(
 
         if not resource.main_ab:
             target.status = "missing_main_ab"
-            target.note = "该条目没有 MainAB。"
+            target.note = tr("report.export_precise_character_assets.text_ceb5c2c405")
             continue
         if not resource.main_data or resource.main_data.lower() == "p_dummy":
             target.status = "dummy" if resource.main_data.lower() == "p_dummy" else "missing_main_data"
-            target.note = resource.note or "该条目没有可直接定位的 MainData。"
+            target.note = resource.note or tr("report.locate_character_base_assets.text_aed48be392")
             continue
 
         bundle_path = resolve_main_ab_path(root, resource.main_ab, profile)
@@ -188,7 +190,7 @@ def locate_character_base_assets(
         target.bundle_exists = bool(bundle_path and bundle_path.is_file())
         if not target.bundle_exists:
             target.status = "bundle_missing"
-            target.note = f"未在游戏目录中找到 MainAB：{resource.main_ab}"
+            target.note = tr("report.export_precise_character_assets.text_1193bfddbd", value1=resource.main_ab)
             continue
         report.bundle_found_count += 1
 
@@ -221,13 +223,13 @@ def locate_character_base_assets(
         target.related_objects = related
         if exact:
             target.status = "matched"
-            target.note = f"找到 {len(exact)} 个 MainData 同名对象，候选关联对象 {len(related)} 个。"
+            target.note = tr("report.locate_character_base_assets.text_e604cb2ce8", value1=len(exact), value2=len(related))
         elif related:
             target.status = "related_only"
-            target.note = f"未找到 MainData 精确同名对象，但找到 {len(related)} 个名称相近候选对象。"
+            target.note = tr("report.locate_character_base_assets.text_f0933961bb", value1=len(related))
         else:
             target.status = "object_missing"
-            target.note = "AssetBundle 可读取，但未找到 MainData 同名对象或明显候选对象。"
+            target.note = tr("report.locate_character_base_assets.text_8c9b65657f")
         report.exact_match_count += len(exact)
         report.related_object_count += len(related)
 
@@ -297,13 +299,13 @@ def _load_bundle_objects(bundle_path: Path, *, max_objects: int) -> Tuple[bool, 
     try:
         import UnityPy  # type: ignore
     except Exception as exc:  # pragma: no cover - guarded by unitypy_status
-        return False, f"UnityPy 导入失败：{exc}", [], {}, 0
+        return False, tr("report.unitypy_status.text_ab49a1b83e", value1=exc), [], {}, 0
 
     try:
         env = UnityPy.load(str(bundle_path))
         objects = list(getattr(env, "objects", []))
     except Exception as exc:
-        return False, f"UnityPy 读取 AssetBundle 失败：{exc}", [], {}, 0
+        return False, tr("report.load_bundle_objects.text_275cc0ee85", value1=exc), [], {}, 0
 
     type_counts: Dict[str, int] = {}
     for obj in objects:
@@ -435,52 +437,51 @@ def precise_bundle_locate_report_to_json(report: PreciseBundleLocateReport) -> s
 
 def precise_bundle_locate_report_to_text(report: PreciseBundleLocateReport) -> str:
     lines: List[str] = []
-    lines.append("# MainAB / MainData 本体对象定位报告")
+    lines.append(tr("report.precise_bundle_locate_report_to_text.text_d4e8f7581a"))
     lines.append("")
-    lines.append(f"角色卡：{report.card_path}")
-    lines.append(f"游戏类型：{report.game_title} ({report.game})")
-    lines.append(f"游戏根目录：{report.game_root}")
-    lines.append(f"ChaListData 来源：{report.mapping_source or '未记录'}")
-    lines.append(f"UnityPy：{'可用' if report.unitypy_available else '不可用'}")
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_4a814c192b", value1=report.card_path))
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_3b2a54b6b3", value1=report.game_title, value2=report.game))
+    lines.append(tr("report.precise_asset_export_report_to_text.text_56fb267e7c", value1=report.game_root))
+    lines.append(tr("report.precise_bundle_locate_report_to_text.text_af546c7be8", value1=report.mapping_source or tr("report.precise_bundle_locate_report_to_text.text_f1b46a8c5d")))
+    lines.append(f"UnityPy：{tr("report.material_preview_report_to_text.text_e91365cf9e") if report.unitypy_available else tr("report.material_preview_report_to_text.text_beff4a1cd1")}")
     if report.unitypy_error:
-        lines.append(f"UnityPy 信息：{report.unitypy_error}")
+        lines.append(tr("report.precise_asset_export_report_to_text.text_c37212de60", value1=report.unitypy_error))
     lines.append(
-        f"统计：targets={report.target_count}, bundles={report.bundle_found_count}, "
-        f"read={report.bundle_read_count}, exact={report.exact_match_count}, related={report.related_object_count}"
+        tr("report.precise_bundle_locate_report_to_text.text_661b6286f3", value1=report.target_count, value2=report.bundle_found_count, value3=report.bundle_read_count, value4=report.exact_match_count, value5=report.related_object_count)
     )
     lines.append("")
 
     for target in report.targets:
         lines.append(f"## {target.slot_name} / ID {target.item_id}")
-        lines.append(f"- 状态：{target.status}")
+        lines.append(tr("report.precise_asset_export_report_to_text.text_b1f0a703e1", value1=target.status))
         if target.list_name:
             lines.append(f"- List：{target.list_name}")
         if target.name:
             lines.append(f"- Name：{target.name}")
-        lines.append(f"- MainAB：{target.main_ab or '无'}")
-        lines.append(f"- MainData：{target.main_data or '无'}")
+        lines.append(f"- MainAB：{target.main_ab or tr("report.precise_asset_export_report_to_text.text_72077749f7")}")
+        lines.append(f"- MainData：{target.main_data or tr("report.precise_asset_export_report_to_text.text_72077749f7")}")
         if target.bundle_path:
             lines.append(f"- Bundle：{target.bundle_path}")
-        lines.append(f"- Bundle 存在：{'是' if target.bundle_exists else '否'}")
+        lines.append(tr("report.precise_bundle_locate_report_to_text.text_8d9caf5713", value1=tr("report.scene_info_to_text.text_30160a21b9") if target.bundle_exists else tr("report.scene_info_to_text.text_8bf5c10ad9")))
         if target.object_count:
-            lines.append(f"- 对象数：{target.object_count}，已扫描重点对象：{target.scanned_object_count}")
+            lines.append(tr("report.precise_bundle_locate_report_to_text.text_59bfe49bbe", value1=target.object_count, value2=target.scanned_object_count))
         if target.note:
-            lines.append(f"- 备注：{target.note}")
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_3833cc1e5e", value1=target.note))
         if target.exact_objects:
-            lines.append("- 精确对象：")
+            lines.append(tr("report.precise_bundle_locate_report_to_text.text_ef2aa643aa"))
             for obj in target.exact_objects[:20]:
                 lines.append("  " + _object_text_line(obj))
         if target.related_objects:
-            lines.append("- 候选关联对象：")
+            lines.append(tr("report.precise_bundle_locate_report_to_text.text_f86aa51b29"))
             for obj in target.related_objects[:30]:
                 lines.append("  " + _object_text_line(obj))
         if target.warnings:
             for warning in target.warnings[:10]:
-                lines.append(f"- 警告：{warning}")
+                lines.append(tr("report.precise_asset_export_report_to_text.text_546cdaa73e", value1=warning))
         lines.append("")
 
     if report.warnings:
-        lines.append("## 全局警告")
+        lines.append(tr("report.precise_asset_export_report_to_text.text_de1eeaef92"))
         for warning in report.warnings[:80]:
             lines.append(f"- {warning}")
     return "\n".join(lines)

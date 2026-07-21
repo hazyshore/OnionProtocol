@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import io
 import struct
 import xml.etree.ElementTree as ET
@@ -164,7 +166,7 @@ def _require_msgpack() -> None:
             HAS_MSGPACK = True
             return
     if not HAS_MSGPACK:
-        raise KoiLoaderError("缺少 msgpack 依赖，无法解析 Custom / Coordinate。")
+        raise KoiLoaderError(tr("report.require_msgpack.text_5b65a5822c"))
 
 
 def _unpack(data: bytes) -> Any:
@@ -788,7 +790,7 @@ def parse_custom_block(raw: bytes) -> ParsedCustom:
     if len(chunks) >= 3:
         result.hair = parse_custom_hair(chunks[2])
     else:
-        result.warnings.append("Custom 块未解析到 face/body/hair 三段 MessagePack。")
+        result.warnings.append(tr("report.parse_custom_block.text_b172c34747"))
         direct = _try_unpack(raw)
         if direct is not None:
             result.hair = parse_custom_hair(direct)
@@ -799,7 +801,7 @@ def parse_custom_hair(hair_obj: Any) -> ParsedHair:
     part_ids = _pick_sequence(hair_obj, target_len=4, needles=("hair", "part", "parts"))
     hair = ParsedHair(part_ids=part_ids, raw_object=hair_obj)
     if not part_ids:
-        hair.warnings.append("未能从 Custom.hair 中识别 4 个发型部件 ID。")
+        hair.warnings.append(tr("report.parse_custom_hair.text_22f64b9366"))
     return hair
 
 
@@ -815,7 +817,7 @@ def parse_coordinate_block(raw: bytes) -> ParsedCoordinate:
             chunks = [_decode_nested_msgpack(chunk) for chunk in chunks]
             candidates = chunks if len(chunks) >= 2 else _normalise_coordinate_sets(chunks[0])
     if not candidates:
-        parsed.warnings.append("Coordinate 块未识别为 7 套坐标数据。")
+        parsed.warnings.append(tr("report.parse_coordinate_block.text_38d5d13d93"))
         return parsed
     for index, item in enumerate(candidates[:7]):
         parsed.sets.append(parse_coordinate_set(item, index=index))
@@ -866,9 +868,9 @@ def parse_coordinate_set(obj: Any, *, index: int = 0) -> ParsedCoordinateSet:
         raw_object=obj,
     )
     if not clothes:
-        parsed.warnings.append("未能识别 9 个服装部件 ID。")
+        parsed.warnings.append(tr("report.parse_coordinate_set.text_9910520840"))
     if clothes and not clothes_colors:
-        parsed.warnings.append("未能识别服装颜色信息，预览材质会使用默认色。")
+        parsed.warnings.append(tr("report.parse_coordinate_set.text_ea48c486f1"))
     return parsed
 
 
@@ -895,7 +897,7 @@ def parse_character_card_ids(path: str | Path, *, game: str = "auto") -> ParsedC
     if custom_block:
         result.custom = parse_custom_block(custom_block.raw)
     else:
-        result.warnings.append("角色卡缺少 Custom 块。")
+        result.warnings.append(tr("report.parse_character_card_ids.text_4a3a2618df"))
     coord_block = card.blocks.get("Coordinate")
     if coord_block:
         result.coordinate = parse_coordinate_block(coord_block.raw)
@@ -903,7 +905,7 @@ def parse_character_card_ids(path: str | Path, *, game: str = "auto") -> ParsedC
         if kkex_block:
             _merge_more_accessories(result.coordinate, _extract_more_accessories_from_kkex(kkex_block.raw))
     else:
-        result.warnings.append("角色卡缺少 Coordinate 块。")
+        result.warnings.append(tr("report.parse_character_card_ids.text_0c3e8c03f7"))
     return result
 
 

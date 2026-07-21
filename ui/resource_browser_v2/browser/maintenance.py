@@ -1,6 +1,8 @@
 # 卡片浏览器维护任务：清理过期索引、缩略图和后台刷新状态。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
@@ -63,7 +65,7 @@ class _ResourceBrowserMaintenanceWorker(QObject):
             cache_ctx = rb_cache.connect_for_folder(self.roots[0] if self.roots else "", cache_base=self.cache_base or None)
             total = rb_cache.count_resource_index(index_ctx.conn, roots=self.roots)
             done = 0
-            self.progress.emit(0, max(total, 1), "\u51c6\u5907\u751f\u6210\u7f29\u7565\u56fe...")
+            self.progress.emit(0, max(total, 1), tr("card_browser.run_thumbnail_prewarm.text_2ff68e0a93"))
             for root in self.roots:
                 offset = 0
                 while not self._cancelled:
@@ -94,7 +96,7 @@ class _ResourceBrowserMaintenanceWorker(QObject):
                         else:
                             skipped += 1
                         if done == total or done % 25 == 0:
-                            self.progress.emit(done, max(total, 1), f"\u751f\u6210\u7f29\u7565\u56fe {done}/{total}")
+                            self.progress.emit(done, max(total, 1), tr("card_browser.run_thumbnail_prewarm.text_68027e905f", value1=done, value2=total))
                 if self._cancelled:
                     break
             result = {
@@ -117,14 +119,14 @@ class _ResourceBrowserMaintenanceWorker(QObject):
         cache_ctx = None
         try:
             cache_ctx = rb_cache.connect_for_folder(self.roots[0] if self.roots else "", cache_base=self.cache_base or None)
-            self.progress.emit(0, 1, "\u6b63\u5728\u6e05\u7406\u7f29\u7565\u56fe\u7f13\u5b58...")
+            self.progress.emit(0, 1, tr("card_browser.run_thumbnail_cleanup.text_e6d7bce787"))
             result = rb_cache.cleanup_thumbnail_cache(
                 cache_ctx.conn,
                 thumbnail_dir=self.thumbnail_dir or cache_ctx.thumbnail_dir,
                 keep_heights={_MANAGE_THUMB_BASE_HEIGHT},
             )
             result["cancelled"] = False
-            self.progress.emit(1, 1, "\u7f29\u7565\u56fe\u7f13\u5b58\u6e05\u7406\u5b8c\u6210")
+            self.progress.emit(1, 1, tr("card_browser.run_thumbnail_cleanup.text_63a8542577"))
             self.finished.emit("cleanup_thumbnails", result)
         finally:
             if cache_ctx is not None:
@@ -142,14 +144,14 @@ class _ResourceBrowserMaintenanceWorker(QObject):
             if total <= 0:
                 self.finished.emit("backfill_personality", {"total": 0, "updated": 0, "cancelled": False})
                 return
-            self.progress.emit(0, max(total, 1), "\u6b63\u5728\u8865\u9f50\u89d2\u8272\u5361\u6027\u683c...")
+            self.progress.emit(0, max(total, 1), tr("card_browser.run_personality_backfill.text_63c499a87c"))
 
             # 这个函数块负责处理进度，服务浏览器网格、侧栏或详情的当前运行路径。
             def progress(current: int, count: int, path: str) -> None:
                 self.progress.emit(
                     int(current),
                     max(int(count or total), 1),
-                    f"\u6b63\u5728\u8865\u9f50\u6027\u683c {int(current)}/{max(int(count or total), 1)}",
+                    tr("card_browser.progress.text_5ae4af72b4", value1=int(current), value2=max(int(count or total), 1)),
                 )
 
             result = rb_cache.backfill_resource_index_personality(
@@ -212,20 +214,20 @@ class ResourceBrowserMaintenanceMixin:
     # 这个函数块负责启动缩略图prewarmtask流程，准备线程、信号或临时状态。
     def _start_thumbnail_prewarm_task(self, _checked: bool = False) -> None:
         if self._maintenance_thread is not None and self._maintenance_thread.isRunning():
-            QMessageBox.information(self, "\u6b63\u5728\u7ef4\u62a4", "\u5df2\u6709\u7ef4\u62a4\u4efb\u52a1\u5728\u8fd0\u884c\u3002")
+            QMessageBox.information(self, tr("card_browser.start_thumbnail_prewarm_task.text_cb15bbd1ef"), tr("card_browser.start_thumbnail_prewarm_task.text_ada9b98832"))
             return
         roots = self._maintenance_roots()
         if not roots or self._index_cache_conn is None:
-            QMessageBox.information(self, "\u65e0\u6cd5\u751f\u6210", "\u5f53\u524d\u6ca1\u6709\u53ef\u7528\u7d22\u5f15\u3002")
+            QMessageBox.information(self, tr("card_browser.start_thumbnail_prewarm_task.text_fbed2dd921"), tr("card_browser.start_thumbnail_prewarm_task.text_4be0cc35ab"))
             return
         total = rb_cache.count_resource_index(self._index_cache_conn, roots=roots)
         if total <= 0:
-            QMessageBox.information(self, "\u65e0\u6cd5\u751f\u6210", "\u5f53\u524d\u7d22\u5f15\u4e2d\u6ca1\u6709\u5361\u7247\u3002")
+            QMessageBox.information(self, tr("card_browser.start_thumbnail_prewarm_task.text_fbed2dd921"), tr("card_browser.start_thumbnail_prewarm_task.text_28d58ef73a"))
             return
         reply = QMessageBox.question(
             self,
-            "\u751f\u6210\u5168\u90e8\u7f29\u7565\u56fe",
-            f"\u5c06\u4e3a {total} \u5f20\u5361\u7247\u751f\u6210\u6807\u51c6\u7f29\u7565\u56fe\u7f13\u5b58\u3002\n\n\u8fd9\u662f\u663e\u5f0f\u7ef4\u62a4\u4efb\u52a1\uff0c\u53ef\u53d6\u6d88\uff0c\u4e0d\u4f1a\u56e0\u5207\u6362\u5206\u7c7b\u81ea\u52a8\u89e6\u53d1\u3002\u7ee7\u7eed\u5417\uff1f",
+            tr("card_browser.start_thumbnail_prewarm_task.text_a1e93dc1fe"),
+            tr("card_browser.start_thumbnail_prewarm_task.text_81613d0477", value1=total),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -236,13 +238,13 @@ class ResourceBrowserMaintenanceMixin:
     # 这个函数块负责启动缩略图cleanuptask流程，准备线程、信号或临时状态。
     def _start_thumbnail_cleanup_task(self, _checked: bool = False) -> None:
         if self._maintenance_thread is not None and self._maintenance_thread.isRunning():
-            QMessageBox.information(self, "\u6b63\u5728\u7ef4\u62a4", "\u5df2\u6709\u7ef4\u62a4\u4efb\u52a1\u5728\u8fd0\u884c\u3002")
+            QMessageBox.information(self, tr("card_browser.start_thumbnail_prewarm_task.text_cb15bbd1ef"), tr("card_browser.start_thumbnail_prewarm_task.text_ada9b98832"))
             return
         roots = self._maintenance_roots()
         reply = QMessageBox.question(
             self,
-            "\u6e05\u7406\u7f29\u7565\u56fe\u7f13\u5b58",
-            "\u5c06\u5220\u9664\u8fc7\u671f\u3001\u5b64\u7acb\u6216\u975e\u6807\u51c6\u5c3a\u5bf8\u7684\u7f29\u7565\u56fe\u7f13\u5b58\u3002\u7ee7\u7eed\u5417\uff1f",
+            tr("card_browser.start_thumbnail_cleanup_task.text_abe65bd473"),
+            tr("card_browser.start_thumbnail_cleanup_task.text_26f659d0a2"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -306,7 +308,7 @@ class ResourceBrowserMaintenanceMixin:
         self._show_scan_progress(current, total, text)
         mode = str(getattr(getattr(self, "_maintenance_worker", None), "mode", "") or "")
         state = "thumbnail" if mode in {"prewarm_thumbnails", "cleanup_thumbnails"} else "cache"
-        self._set_browser_title_status(str(text or "\u7ef4\u62a4\u4e2d"), state, source="maintenance", priority=70)
+        self._set_browser_title_status(str(text or tr("card_browser.on_maintenance_progress.text_26f56f64b8")), state, source="maintenance", priority=70)
 
     # 这个函数块负责处理maintenance完成事件或后台回调，把外部信号落到当前对象状态。
     def _on_maintenance_finished(self, mode: str, result) -> None:
@@ -314,9 +316,9 @@ class ResourceBrowserMaintenanceMixin:
             self._hide_scan_progress()
             data = dict(result or {}) if isinstance(result, dict) else {}
             if mode == "prewarm_thumbnails":
-                text = f"\u7f29\u7565\u56fe\u5b8c\u6210\uff1a\u65b0\u751f\u6210 {int(data.get('generated', 0) or 0)}\uff0c\u8df3\u8fc7 {int(data.get('skipped', 0) or 0)}\uff0c\u5931\u8d25 {int(data.get('failed', 0) or 0)}"
+                text = tr("card_browser.on_maintenance_finished.text_a3b7154c64", value1=int(data.get('generated', 0) or 0), value2=int(data.get('skipped', 0) or 0), value3=int(data.get('failed', 0) or 0))
             elif mode == "backfill_personality":
-                text = f"\u6027\u683c\u7d22\u5f15\u5df2\u8865\u9f50\uff1a\u66f4\u65b0 {int(data.get('updated', 0) or 0)}\uff0c\u8df3\u8fc7 {int(data.get('skipped', 0) or 0)}\uff0c\u5931\u8d25 {int(data.get('failed', 0) or 0)}"
+                text = tr("card_browser.on_maintenance_finished.text_fb6bcfe81e", value1=int(data.get('updated', 0) or 0), value2=int(data.get('skipped', 0) or 0), value3=int(data.get('failed', 0) or 0))
                 try:
                     self._load_index_sidebars()
                     self._populate_categories()
@@ -324,9 +326,9 @@ class ResourceBrowserMaintenanceMixin:
                 except Exception:
                     pass
             else:
-                text = f"\u7f13\u5b58\u6e05\u7406\u5b8c\u6210\uff1a\u5220\u9664\u8bb0\u5f55 {int(data.get('removed_records', 0) or 0)}\uff0c\u5220\u9664\u6587\u4ef6 {int(data.get('removed_files', 0) or 0)}"
+                text = tr("card_browser.on_maintenance_finished.text_0ca285e9b3", value1=int(data.get('removed_records', 0) or 0), value2=int(data.get('removed_files', 0) or 0))
             if data.get("cancelled"):
-                text = "\u5df2\u53d6\u6d88\uff1a" + text
+                text = tr("card_browser.on_maintenance_finished.text_a56438c7d8") + text
             self._set_browser_title_status(text, "normal", source="maintenance", priority=60, min_visible_ms=2200)
         finally:
             self._finish_maintenance_thread()
@@ -334,7 +336,7 @@ class ResourceBrowserMaintenanceMixin:
     # 这个函数块负责处理maintenance失败事件或后台回调，把外部信号落到当前对象状态。
     def _on_maintenance_failed(self, error: str) -> None:
         try:
-            self._show_scan_progress_error(f"\u7ef4\u62a4\u5931\u8d25\uff1a{str(error or '').strip()[:180]}")
+            self._show_scan_progress_error(tr("card_browser.on_maintenance_failed.text_93d492b201", value1=str(error or '').strip()[:180]))
         finally:
             self._finish_maintenance_thread()
 
@@ -369,8 +371,8 @@ class ResourceBrowserMaintenanceMixin:
             return False
         try:
             worker.request_cancel()
-            self.scan_progress_bar.setFormat("\u6b63\u5728\u53d6\u6d88...")
-            self.scan_progress_label.setText("\u6b63\u5728\u53d6\u6d88")
+            self.scan_progress_bar.setFormat(tr("card_browser.cancel_stream_scan.text_aa2cf26319"))
+            self.scan_progress_label.setText(tr("card_browser.cancel_stream_scan.text_767b8412e9"))
         except RuntimeError:
             pass
         return True

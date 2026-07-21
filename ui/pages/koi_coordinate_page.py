@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 
+from app.i18n import tr
 from core.koi_tools import (
     copy_files_preserve_names,
     coordinate_info_json,
@@ -39,17 +40,17 @@ def setup_koi_coordinate_page(window):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(10)
 
-    group_input, input_layout = self.create_card("选择坐标 / 服装卡")
-    hint = QLabel("第五阶段新增：坐标卡只读分析。当前会识别 KoiKatuClothes、读取基础摘要、提取疑似 Mod 依赖并导出 JSON；暂不开放坐标卡写回。")
+    group_input, input_layout = self.create_card(tr("coordinate.select.title"))
+    hint = QLabel(tr("coordinate.select.hint"))
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     input_layout.addWidget(hint)
 
     row = QHBoxLayout()
-    self.koi_coordinate_path_line = _path_line("请选择 .png 坐标卡 / 服装卡")
-    btn_choose = QPushButton("选择文件")
+    self.koi_coordinate_path_line = _path_line(tr("coordinate.select.placeholder"))
+    btn_choose = QPushButton(tr("coordinate.select.file"))
     btn_choose.clicked.connect(lambda: choose_coordinate_file(self))
-    btn_analyze = QPushButton("开始分析")
+    btn_analyze = QPushButton(tr("coordinate.analyze"))
     btn_analyze.setObjectName("PrimaryActionButton")
     btn_analyze.clicked.connect(lambda: analyze_coordinate_card(self))
     row.addWidget(self.koi_coordinate_path_line, 1)
@@ -58,14 +59,14 @@ def setup_koi_coordinate_page(window):
     input_layout.addLayout(row)
     layout.addWidget(group_input)
 
-    group_result, result_layout = self.create_card("坐标卡分析结果")
+    group_result, result_layout = self.create_card(tr("coordinate.result.title"))
     group_result.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     body = QHBoxLayout()
     preview_box = QFrame()
     preview_box.setObjectName("ToolStatusRow")
     preview_layout = QVBoxLayout(preview_box)
     preview_layout.setContentsMargins(0, 0, 0, 0)
-    self.koi_coordinate_preview = QLabel("暂无预览")
+    self.koi_coordinate_preview = QLabel(tr("coordinate.preview.none"))
     self.koi_coordinate_preview.setObjectName("ToolDetailLabel")
     self.koi_coordinate_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
     self.koi_coordinate_preview.setMinimumSize(120, 140)
@@ -79,13 +80,13 @@ def setup_koi_coordinate_page(window):
     self.koi_coordinate_report.setReadOnly(True)
     self.koi_coordinate_report.setMinimumHeight(150)
     self.koi_coordinate_report.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    self.koi_coordinate_report.setPlaceholderText("坐标卡基础信息、候选名称和 Mod 依赖会显示在这里。")
+    self.koi_coordinate_report.setPlaceholderText(tr("coordinate.result.placeholder"))
     body.addWidget(self.koi_coordinate_report, 1)
     result_layout.addLayout(body)
     layout.addWidget(group_result, 1)
 
-    group_actions, actions_layout = self.create_card("操作")
-    action_hint = QLabel("导入只复制文件，不修改卡片内部数据。目标目录来自 设置 → 恋活路径设置 自动推导。")
+    group_actions, actions_layout = self.create_card(tr("coordinate.actions.title"))
+    action_hint = QLabel(tr("coordinate.actions.hint"))
     action_hint.setObjectName("ToolHintLabel")
     action_hint.setWordWrap(True)
     actions_layout.addWidget(action_hint)
@@ -93,15 +94,15 @@ def setup_koi_coordinate_page(window):
     action_row = QHBoxLayout()
     self.koi_coordinate_target_combo = QComboBox()
     self.koi_coordinate_target_combo.setObjectName("ValueComboBox")
-    btn_copy = QPushButton("另存安全副本")
+    btn_copy = QPushButton(tr("coordinate.action.copy"))
     btn_copy.clicked.connect(lambda: save_coordinate_copy(self))
-    btn_import = QPushButton("导入坐标卡")
+    btn_import = QPushButton(tr("coordinate.action.import"))
     btn_import.clicked.connect(lambda: import_coordinate_card(self))
-    btn_open_target = QPushButton("打开目标目录")
+    btn_open_target = QPushButton(tr("coordinate.action.open_target"))
     btn_open_target.clicked.connect(lambda: open_coordinate_target(self))
-    btn_json = QPushButton("查看 JSON")
+    btn_json = QPushButton(tr("coordinate.action.view_json"))
     btn_json.clicked.connect(lambda: show_coordinate_json(self))
-    btn_export = QPushButton("导出 JSON")
+    btn_export = QPushButton(tr("coordinate.action.export_json"))
     btn_export.clicked.connect(lambda: export_coordinate_json_file(self))
     action_row.addWidget(self.koi_coordinate_target_combo, 1)
     action_row.addWidget(btn_copy)
@@ -116,7 +117,7 @@ def setup_koi_coordinate_page(window):
 
 
 def choose_coordinate_file(self):
-    path, _ = QFileDialog.getOpenFileName(self, "选择 KK/KKS 坐标卡", "", "PNG 坐标卡 (*.png);;所有文件 (*.*)")
+    path, _ = QFileDialog.getOpenFileName(self, tr("coordinate.file.choose"), "", tr("coordinate.file.png_filter"))
     if path:
         self.koi_coordinate_path_line.setText(path)
         analyze_coordinate_card(self)
@@ -139,13 +140,13 @@ def _set_coordinate_preview(self, path: str):
         ))
     else:
         self.koi_coordinate_preview.setPixmap(QPixmap())
-        self.koi_coordinate_preview.setText("暂无预览")
+        self.koi_coordinate_preview.setText(tr("coordinate.preview.none"))
 
 
 def _format_requirements(info) -> list[str]:
     if not info.required_mods:
-        return ["Mod 依赖：未提取到"]
-    lines = [f"Mod 依赖：{info.required_mod_count} 个"]
+        return [tr("coordinate.requirements.none")]
+    lines = [tr("coordinate.requirements.count", count=info.required_mod_count)]
     for item in info.required_mods[:80]:
         detail = []
         if item.source:
@@ -157,55 +158,55 @@ def _format_requirements(info) -> list[str]:
         suffix = f"  ({', '.join(detail)})" if detail else ""
         lines.append(f"- {item.guid}{suffix}")
     if len(info.required_mods) > 80:
-        lines.append(f"... 还有 {len(info.required_mods) - 80} 项未显示")
+        lines.append(tr("coordinate.requirements.omitted", count=len(info.required_mods) - 80))
     return lines
 
 
 def analyze_coordinate_card(self):
     path = _current_coordinate_path(self)
     if not path:
-        QMessageBox.information(self, "提示", "请先选择坐标卡 PNG。")
+        QMessageBox.information(self, tr("common.information"), tr("coordinate.select.first"))
         return
     try:
         info = load_coordinate_info(path)
         self.koi_last_coordinate_info = info
         lines = [
-            "读取成功。",
-            f"文件：{info.file_name}",
-            f"路径：{info.source_path}",
-            f"大小：{info.file_size} 字节",
-            f"PNG 图像段：{info.png_size} 字节",
-            f"附加数据段：{info.extra_size} 字节",
-            f"标记：{info.marker or '未读取'}",
+            tr("coordinate.read.success"),
+            tr("coordinate.report.file", value=info.file_name),
+            tr("coordinate.report.path", value=info.source_path),
+            tr("coordinate.report.size", value=info.file_size),
+            tr("coordinate.report.png_size", value=info.png_size),
+            tr("coordinate.report.extra_size", value=info.extra_size),
+            tr("coordinate.report.marker", value=info.marker or tr("editor.value.not_read")),
             f"Marker Offset：{info.marker_offset}",
-            f"ProductNo 猜测：{info.product_no_guess or '未读取'}",
-            f"坐标卡名称：{info.coordinate_name or '未稳定读取'}",
-            f"KKEx：{'检测到' if info.has_kkex else '未检测到 / 未读取'}",
-            f"Additional Accessories：{'检测到' if info.has_additional_accessories else '未检测到'}",
+            tr("coordinate.report.product", value=info.product_no_guess or tr("editor.value.not_read")),
+            tr("coordinate.report.name", value=info.coordinate_name or tr("coordinate.value.unstable")),
+            tr("coordinate.report.field", label="KKEx", value=tr("coordinate.value.detected") if info.has_kkex else tr("coordinate.value.not_detected_or_read")),
+            tr("coordinate.report.field", label="Additional Accessories", value=tr("coordinate.value.detected") if info.has_additional_accessories else tr("common.not_detected")),
             f"SHA256：{info.sha256}",
             "",
             *_format_requirements(info),
         ]
         if info.string_candidates:
-            lines.extend(["", "文本候选："])
+            lines.extend(["", tr("coordinate.report.text_candidates")])
             lines.extend(f"- {item}" for item in info.string_candidates[:10])
         if info.warnings:
-            lines.extend(["", "警告："])
+            lines.extend(["", tr("editor.report.warnings")])
             lines.extend(f"- {item}" for item in info.warnings)
         self.koi_coordinate_report.setPlainText("\n".join(lines))
         _set_coordinate_preview(self, path)
         if hasattr(self, "log"):
-            self.log(f"[坐标卡工具] 已分析：{Path(path).name}，依赖 {info.required_mod_count} 个")
+            self.log(tr("coordinate.log.analyzed", name=Path(path).name, count=info.required_mod_count))
     except Exception as exc:
-        self.koi_coordinate_report.setPlainText(f"读取失败：{exc}")
-        QMessageBox.warning(self, "读取失败", str(exc))
+        self.koi_coordinate_report.setPlainText(tr("editor.read.failed", error=exc))
+        QMessageBox.warning(self, tr("editor.read.failed_title"), str(exc))
 
 
 def _coordinate_target_items(self):
     cfg = getattr(self, "koi_paths", {}) or {}
     return [
-        ("KK 坐标/服装卡", cfg.get("kk_coordinate", "")),
-        ("KKS 坐标/服装卡", cfg.get("kks_coordinate", "")),
+        (tr("coordinate.target.kk"), cfg.get("kk_coordinate", "")),
+        (tr("coordinate.target.kks"), cfg.get("kks_coordinate", "")),
     ]
 
 
@@ -215,7 +216,7 @@ def refresh_coordinate_targets(self):
     current = self.koi_coordinate_target_combo.currentData()
     self.koi_coordinate_target_combo.clear()
     for label, path in _coordinate_target_items(self):
-        self.koi_coordinate_target_combo.addItem(f"{label}：{path or '未设置'}", path)
+        self.koi_coordinate_target_combo.addItem(tr("coordinate.target.item", label=label, path=path or tr("common.not_set")), path)
     if current:
         for i in range(self.koi_coordinate_target_combo.count()):
             if self.koi_coordinate_target_combo.itemData(i) == current:
@@ -227,44 +228,44 @@ def refresh_coordinate_targets(self):
 def save_coordinate_copy(self):
     path = _current_coordinate_path(self)
     if not path or not Path(path).is_file():
-        QMessageBox.warning(self, "提示", "请先选择有效坐标卡。")
+        QMessageBox.warning(self, tr("common.information"), tr("coordinate.select.valid"))
         return
     source = Path(path)
     default_target = str(source.with_name(f"{source.stem}_copy{source.suffix}"))
-    target, _ = QFileDialog.getSaveFileName(self, "另存坐标卡副本", default_target, "PNG 卡片 (*.png);;所有文件 (*.*)")
+    target, _ = QFileDialog.getSaveFileName(self, tr("coordinate.copy.title"), default_target, tr("editor.file.png_filter"))
     if not target:
         return
     try:
         shutil.copy2(source, target)
-        self.koi_coordinate_report.append(f"\n已另存安全副本：{target}\n注意：当前阶段不修改坐标卡内部结构。")
+        self.koi_coordinate_report.append(tr("coordinate.copy.report", path=target))
         if hasattr(self, "log"):
-            self.log(f"[坐标卡工具] 已另存安全副本：{target}")
-        QMessageBox.information(self, "完成", "已另存坐标卡安全副本。")
+            self.log(tr("coordinate.log.copied", path=target))
+        QMessageBox.information(self, tr("common.completed"), tr("coordinate.copy.completed"))
     except Exception as exc:
-        QMessageBox.warning(self, "另存失败", str(exc))
+        QMessageBox.warning(self, tr("coordinate.copy.failed_title"), str(exc))
 
 def import_coordinate_card(self):
     path = _current_coordinate_path(self)
     target = self.koi_coordinate_target_combo.currentData() if hasattr(self, "koi_coordinate_target_combo") else ""
     if not path or not Path(path).is_file():
-        QMessageBox.warning(self, "提示", "请先选择有效坐标卡。")
+        QMessageBox.warning(self, tr("common.information"), tr("coordinate.select.valid"))
         return
     if not target:
-        QMessageBox.warning(self, "提示", "目标目录未设置，请先到软件设置里选择 KK/KKS 游戏根目录。")
+        QMessageBox.warning(self, tr("common.information"), tr("coordinate.target.not_set_settings"))
         return
     copied, errors = copy_files_preserve_names([Path(path)], Path(target))
     if copied:
-        QMessageBox.information(self, "完成", f"已导入 {copied} 个文件。")
+        QMessageBox.information(self, tr("common.completed"), tr("coordinate.import.completed", count=copied))
         if hasattr(self, "log"):
-            self.log(f"[坐标卡工具] 已导入坐标卡到：{target}")
+            self.log(tr("coordinate.log.imported", path=target))
     if errors:
-        QMessageBox.warning(self, "导入异常", "\n".join(errors[:5]))
+        QMessageBox.warning(self, tr("coordinate.import.error_title"), "\n".join(errors[:5]))
 
 
 def open_coordinate_target(self):
     target = self.koi_coordinate_target_combo.currentData() if hasattr(self, "koi_coordinate_target_combo") else ""
     if not target:
-        QMessageBox.information(self, "提示", "目标目录未设置。")
+        QMessageBox.information(self, tr("common.information"), tr("coordinate.target.not_set"))
         return
     self.open_path_in_explorer(target)
 
@@ -272,7 +273,7 @@ def open_coordinate_target(self):
 def _ensure_coordinate_info(self):
     path = _current_coordinate_path(self)
     if not path or not Path(path).is_file():
-        QMessageBox.warning(self, "提示", "请先选择有效坐标卡。")
+        QMessageBox.warning(self, tr("common.information"), tr("coordinate.select.valid"))
         return None
     try:
         info = getattr(self, "koi_last_coordinate_info", None)
@@ -281,7 +282,7 @@ def _ensure_coordinate_info(self):
             self.koi_last_coordinate_info = info
         return info
     except Exception as exc:
-        QMessageBox.warning(self, "读取失败", str(exc))
+        QMessageBox.warning(self, tr("editor.read.failed_title"), str(exc))
         return None
 
 
@@ -291,25 +292,25 @@ def show_coordinate_json(self):
         return
     self.koi_coordinate_report.setPlainText(coordinate_info_json(info))
     if hasattr(self, "log"):
-        self.log(f"[坐标卡工具] 已生成 JSON：{Path(info.source_path).name}")
+        self.log(tr("coordinate.log.json_generated", name=Path(info.source_path).name))
 
 
 def export_coordinate_json_file(self):
     path = _current_coordinate_path(self)
     if not path or not Path(path).is_file():
-        QMessageBox.warning(self, "提示", "请先选择有效坐标卡。")
+        QMessageBox.warning(self, tr("common.information"), tr("coordinate.select.valid"))
         return
     source_path = Path(path)
     default_target = str(source_path.with_suffix(".koi_coordinate.json"))
-    target, _ = QFileDialog.getSaveFileName(self, "导出坐标卡解析 JSON", default_target, "JSON 文件 (*.json);;所有文件 (*.*)")
+    target, _ = QFileDialog.getSaveFileName(self, tr("coordinate.json.export_title"), default_target, tr("editor.file.json_filter"))
     if not target:
         return
     try:
         output = export_coordinate_info_json(path, target)
-        self.koi_coordinate_report.setPlainText(f"坐标卡 JSON 已导出：\n{output}")
+        self.koi_coordinate_report.setPlainText(tr("coordinate.json.exported", path=output))
         if hasattr(self, "log"):
-            self.log(f"[坐标卡工具] 已导出 JSON：{output}")
-        QMessageBox.information(self, "完成", "坐标卡 JSON 已导出。")
+            self.log(tr("coordinate.log.json_exported", path=output))
+        QMessageBox.information(self, tr("common.completed"), tr("coordinate.json.completed"))
     except Exception as exc:
-        self.koi_coordinate_report.setPlainText(f"导出失败：{exc}")
-        QMessageBox.warning(self, "导出失败", str(exc))
+        self.koi_coordinate_report.setPlainText(tr("coordinate.json.failed", error=exc))
+        QMessageBox.warning(self, tr("editor.export.failed_title"), str(exc))

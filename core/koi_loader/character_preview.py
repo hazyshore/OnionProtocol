@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import hashlib
 import time
@@ -10,7 +12,7 @@ from typing import List
 from .card_resource_linker import CardResourceLinkReport
 from .character_assembly import ApproximateAssemblyReport, build_approximate_assembly, scan_game_base_resources
 from .character_data import load_character_edit_info
-from .component_locator import CardComponentPreviewReport, build_card_component_preview_report
+from .component_locator import CardComponentPreviewReport, build_card_component_preview_report, component_kind_label
 from .gltf_preview import export_obj_paths_to_glb
 from .game_resource_index import (
     scan_game_resource_library,
@@ -46,7 +48,7 @@ class CharacterAutoPreviewReport:
     card_file_name: str
     game: str = "kk"
     output_dir: str = ""
-    status_label: str = "失败"
+    status_label: str = tr("report.characterautopreviewreport.text_3e3c8068bb")
     completeness_percent: int = 0
     character_name: str = ""
     nickname: str = ""
@@ -88,9 +90,9 @@ class CharacterSmartPreviewReport:
 
     auto_report: CharacterAutoPreviewReport
     chosen_route: str = "unknown"
-    route_label: str = "未知路线"
+    route_label: str = tr("report.charactersmartpreviewreport.text_acd4540f2a")
     route_reason: str = ""
-    preview_level: str = "失败"
+    preview_level: str = tr("report.characterautopreviewreport.text_3e3c8068bb")
     can_open_3d: bool = False
     can_use_enhanced_viewer: bool = False
     cache_key: str = ""
@@ -135,12 +137,12 @@ def _unique(values) -> list[str]:
 
 def _status_from_score(score: int, loaded_components: int, missing_count: int, body: bool) -> str:
     if score >= 75 and loaded_components >= 5 and missing_count == 0 and body:
-        return "完整预览"
+        return tr("report.status_from_score.text_afe0a1752c")
     if score >= 45 and (loaded_components >= 2 or body):
-        return "部分预览"
+        return tr("report.status_from_score.text_a4bc4a40be")
     if loaded_components > 0 or body:
-        return "部件预览"
-    return "失败"
+        return tr("report.status_from_score.text_5bd04801bb")
+    return tr("report.characterautopreviewreport.text_3e3c8068bb")
 
 
 def build_character_auto_preview(
@@ -175,7 +177,7 @@ def build_character_auto_preview(
         report.character_name = info.display_name or ""
         report.nickname = info.nickname or ""
     except Exception as exc:
-        report.warnings.append(f"角色基础信息读取失败，仍继续尝试预览资源：{exc}")
+        report.warnings.append(tr("report.build_character_auto_preview.text_8f7a3bdedc", value1=exc))
 
     component_report = build_card_component_preview_report(
         card,
@@ -206,16 +208,16 @@ def build_character_auto_preview(
             report.base_resource_index_path = str(cache_path)
             if base_library.candidate_count:
                 report.warnings.append(
-                    f"已建立游戏本体资源索引：候选 {base_library.candidate_count} 项，Mesh {base_library.mesh_object_count}，缓存 {cache_path}。"
+                    tr("report.build_character_auto_preview.text_c692f056b5", value1=base_library.candidate_count, value2=base_library.mesh_object_count, value3=cache_path)
                 )
             else:
-                report.warnings.append("未找到明显的游戏本体资源候选，仍使用程序化基础人体占位。")
+                report.warnings.append(tr("report.build_character_auto_preview.text_023f4127ff"))
         except Exception as exc:
-            report.warnings.append(f"游戏本体资源索引建立失败：{exc}")
+            report.warnings.append(tr("report.build_character_auto_preview.text_9e1cb26e70", value1=exc))
             try:
                 base_index = scan_game_base_resources(game_root, game=game)
                 if base_index.candidate_count:
-                    report.warnings.append(f"已回退到路径级基础资源候选扫描：{base_index.candidate_count} 项。")
+                    report.warnings.append(tr("report.build_character_auto_preview.text_396836b501", value1=base_index.candidate_count))
             except Exception:
                 pass
 
@@ -243,15 +245,15 @@ def build_character_auto_preview(
                 report.obj_paths.extend(base_objs)
                 report.base_resource_mesh_count = len(base_objs)
                 report.loaded_component_count += len(base_objs)
-                report.warnings.append(f"未找到 zipmod 可预览部件，已使用游戏本体资源候选 Mesh {len(base_objs)} 个生成预览。")
+                report.warnings.append(tr("report.build_character_auto_preview.text_8c2a9cb18f", value1=len(base_objs)))
             report.warnings.extend(base_export.warnings[:20])
         except Exception as exc:
-            report.warnings.append(f"游戏本体资源候选 Mesh 导出失败：{exc}")
+            report.warnings.append(tr("report.build_character_auto_preview.text_115666c29c", value1=exc))
 
     kinds = []
     for cand in component_report.candidates:
         if cand.preview_ready and cand.component_kind:
-            kinds.append(cand.component_kind)
+            kinds.append(component_kind_label(cand.component_kind))
     report.loaded_part_kinds = _unique(kinds)[:24]
 
     # Completeness is a practical preview score, not a truth claim.  It weighs
@@ -281,9 +283,9 @@ def build_character_auto_preview(
             export_obj_paths_to_glb(report.obj_paths[:64], glb_path, title=f"OnionKoi {card.stem} Approx Preview")
             report.glb_path = str(glb_path)
         except Exception as exc:
-            report.warnings.append(f"自动 GLB 导出失败：{exc}")
+            report.warnings.append(tr("report.build_character_auto_preview.text_8e364173fa", value1=exc))
     if not report.obj_paths:
-        report.warnings.append("没有生成可预览 OBJ。请确认 UnityPy 可用，且相关 zipmod 中存在可读取 Mesh。")
+        report.warnings.append(tr("report.build_character_auto_preview.text_9b3db06188"))
     return report
 
 
@@ -306,50 +308,50 @@ def _route_for_report(report: CharacterAutoPreviewReport) -> tuple[str, str, str
     fallback: list[str] = []
     missing_notes: list[str] = []
     route = "failed"
-    label = "预览失败"
-    reason = "没有生成可用预览资源。"
-    next_action = "请检查 UnityPy、游戏路径、Mods 目录、Mod 仓库配置，以及当前系统是否支持 PySide6 QOpenGLWidget。"
+    label = tr("report.route_for_report.text_d285886c5b")
+    reason = tr("report.route_for_report.text_15d70d7bcf")
+    next_action = tr("report.route_for_report.text_4d3514a968")
 
     if report.linked_required_count > 0:
-        fallback.append("检测到 zipmod 依赖，优先使用 zipmod 资源路线。")
+        fallback.append(tr("report.route_for_report.text_dbba1b8ddb"))
         if report.linked_resolved_count > 0:
             route = "zipmod_mixed"
-            label = "zipmod + 本体混合预览"
-            reason = "角色卡存在 zipmod 依赖，并且本地已找到部分或全部依赖资源。"
-            next_action = "可在诊断输出目录查看部件列表、缺失 GUID 和生成的 OBJ/GLB。"
+            label = tr("report.route_for_report.text_fb77b5d94b")
+            reason = tr("report.route_for_report.text_850251b209")
+            next_action = tr("report.route_for_report.text_a20e37d247")
         else:
             route = "zipmod_missing_fallback"
-            label = "zipmod 缺失回退预览"
-            reason = "角色卡存在 zipmod 依赖，但本地没有找到可关联 zipmod。已回退到基础人体/本体候选。"
-            next_action = "建议先在卡片浏览器中检查并补齐缺失 zipmod。"
-            missing_notes.append("zipmod 依赖未解析到本地资源，预览完整度会较低。")
+            label = tr("report.route_for_report.text_d6697ea820")
+            reason = tr("report.route_for_report.text_9377c534b1")
+            next_action = tr("report.route_for_report.text_aadf7fc63c")
+            missing_notes.append(tr("report.route_for_report.text_e23c44802f"))
     else:
-        fallback.append("未检测到 zipmod 依赖，切换到游戏本体资源路线。")
+        fallback.append(tr("report.route_for_report.text_119f9f6207"))
         if report.base_resource_mesh_count > 0 or report.base_resource_candidate_count > 0:
             route = "game_base"
-            label = "游戏本体资源预览"
-            reason = "该卡未检测到 zipmod 依赖，已尝试使用 KK/KKS 游戏本体资源候选生成预览。"
-            next_action = "如果预览不完整，可重建本体资源索引或确认游戏根目录设置。"
+            label = tr("report.route_for_report.text_d3c4caf051")
+            reason = tr("report.route_for_report.text_a5b1e8ea78")
+            next_action = tr("report.route_for_report.text_1f08d9e3c7")
         elif report.body_available:
             route = "body_placeholder"
-            label = "基础人体占位预览"
-            reason = "该卡未检测到 zipmod 依赖，也没有找到可导出的本体 Mesh，已生成程序化基础人体占位。"
-            next_action = "需要建立游戏本体资源索引，才能进一步支持无 zipmod 角色卡。"
-            missing_notes.append("未找到可用本体 Mesh，当前只显示基础人体占位。")
+            label = tr("report.route_for_report.text_7fbcf17f26")
+            reason = tr("report.route_for_report.text_bcfb8719a8")
+            next_action = tr("report.route_for_report.text_d5798819d8")
+            missing_notes.append(tr("report.route_for_report.text_9983dd9819"))
         else:
             route = "image_only_or_failed"
-            label = "图片/报告回退"
-            reason = "未生成 3D 资源，只能查看角色卡图片和预览报告。"
-            next_action = "请确认 UnityPy 已安装，并检查游戏路径与资源索引。"
+            label = tr("report.route_for_report.text_bed7c6bb4c")
+            reason = tr("report.route_for_report.text_a2d549ec51")
+            next_action = tr("report.route_for_report.text_0151c4760d")
 
     if report.missing_guid_count > 0:
-        missing_notes.append(f"仍有 {report.missing_guid_count} 个 GUID 未找到。")
+        missing_notes.append(tr("report.route_for_report.text_2f10d92359", value1=report.missing_guid_count))
     if not report.glb_path:
-        fallback.append("未生成 GLB 时，会回退到 OBJ 组合或轻量预览。")
+        fallback.append(tr("report.route_for_report.text_3759b90069"))
     else:
-        fallback.append("已生成 GLB，优先使用增强 3D 预览。")
+        fallback.append(tr("report.route_for_report.text_33bf70965d"))
     if report.obj_paths:
-        fallback.append(f"已生成 {len(report.obj_paths)} 个 OBJ，可用于轻量/组合预览。")
+        fallback.append(tr("report.route_for_report.text_9d1fe1a9cc", value1=len(report.obj_paths)))
     return route, label, reason, fallback, missing_notes, next_action
 
 
@@ -420,69 +422,69 @@ def save_character_smart_preview_report(path: str | Path, report: CharacterSmart
 def character_smart_preview_report_to_text(report: CharacterSmartPreviewReport) -> str:
     auto = report.auto_report
     lines = [
-        "智能一键完整近似预览报告",
-        f"卡片：{auto.card_file_name}",
-        f"路径：{auto.card_path}",
-        f"游戏：{auto.game.upper()}",
-        f"角色名：{auto.character_name or '-'}",
-        f"昵称：{auto.nickname or '-'}",
-        f"预览路线：{report.route_label}",
-        f"路线说明：{report.route_reason}",
-        f"预览状态：{auto.status_label}",
-        f"完整度：{auto.completeness_percent}%",
-        f"可打开 3D：{'是' if report.can_open_3d else '否'}",
-        f"增强预览 GLB：{'可用' if report.can_use_enhanced_viewer else '不可用'}",
-        f"缓存目录：{auto.output_dir}",
-        f"缓存标识：{report.cache_key}",
+        tr("report.character_smart_preview_report_to_text.text_10c4193ccb"),
+        tr("report.character_smart_preview_report_to_text.text_fc889159aa", value1=auto.card_file_name),
+        tr("report.character_smart_preview_report_to_text.text_417c47a3fd", value1=auto.card_path),
+        tr("report.character_smart_preview_report_to_text.text_7500f8aa9d", value1=auto.game.upper()),
+        tr("report.character_smart_preview_report_to_text.text_ad48b0b329", value1=auto.character_name or '-'),
+        tr("report.character_smart_preview_report_to_text.text_973121c630", value1=auto.nickname or '-'),
+        tr("report.character_smart_preview_report_to_text.text_446a527e1c", value1=report.route_label),
+        tr("report.character_smart_preview_report_to_text.text_3247b82611", value1=report.route_reason),
+        tr("report.character_smart_preview_report_to_text.text_7a6e0972f4", value1=auto.status_label),
+        tr("report.character_smart_preview_report_to_text.text_429c3b558a", value1=auto.completeness_percent),
+        tr("report.character_smart_preview_report_to_text.text_3c144baf8c", value1=tr("report.scene_info_to_text.text_30160a21b9") if report.can_open_3d else tr("report.scene_info_to_text.text_8bf5c10ad9")),
+        tr("report.character_smart_preview_report_to_text.text_aada11637c", value1=tr("report.material_preview_report_to_text.text_e91365cf9e") if report.can_use_enhanced_viewer else tr("report.material_preview_report_to_text.text_beff4a1cd1")),
+        tr("report.character_smart_preview_report_to_text.text_aaf5141240", value1=auto.output_dir),
+        tr("report.character_smart_preview_report_to_text.text_799a25ce70", value1=report.cache_key),
         f"Manifest：{report.cache_manifest_path or '-'}",
-        f"摘要：{report.preview_summary_path or '-'}",
+        tr("report.character_smart_preview_report_to_text.text_c264595ee1", value1=report.preview_summary_path or '-'),
         "",
-        "自动路线：",
+        tr("report.character_smart_preview_report_to_text.text_d39f00f26c"),
     ]
     for item in report.fallback_chain:
         lines.append(f"- {item}")
     lines.extend([
         "",
-        "资源概况：",
-        f"- 需求 GUID：{auto.linked_required_count}",
-        f"- 已解析/可关联：{auto.linked_resolved_count}",
-        f"- 未找到：{auto.missing_guid_count}",
-        f"- 可直接预览 Mesh：{auto.preview_ready_count}",
-        f"- 已加入部件 OBJ：{auto.loaded_component_count}",
-        f"- 游戏本体资源候选：{auto.base_resource_candidate_count}",
-        f"- 已加入本体候选 Mesh：{auto.base_resource_mesh_count}",
-        f"- 基础人体：{'已生成' if auto.body_available else '未生成'}",
+        tr("report.character_auto_preview_report_to_text.text_9cdc5bc086"),
+        tr("report.character_auto_preview_report_to_text.text_9db74437a4", value1=auto.linked_required_count),
+        tr("report.character_auto_preview_report_to_text.text_fbbf4edfd5", value1=auto.linked_resolved_count),
+        tr("report.character_auto_preview_report_to_text.text_4be37ae40e", value1=auto.missing_guid_count),
+        tr("report.character_auto_preview_report_to_text.text_4a960a2f27", value1=auto.preview_ready_count),
+        tr("report.character_auto_preview_report_to_text.text_1977a99cbd", value1=auto.loaded_component_count),
+        tr("report.character_auto_preview_report_to_text.text_34f9fe472e", value1=auto.base_resource_candidate_count),
+        tr("report.character_auto_preview_report_to_text.text_dfcad57fed", value1=auto.base_resource_mesh_count),
+        tr("report.character_auto_preview_report_to_text.text_233788793e", value1=tr("report.character_auto_preview_report_to_text.text_79c74f41ca") if auto.body_available else tr("report.character_auto_preview_report_to_text.text_3c04f9eb8b")),
         f"- GLB：{auto.glb_path or '-'}",
         "",
     ])
     if auto.loaded_part_kinds:
-        lines.append("已识别部件类型：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_d4595943e4"))
         lines.extend(f"- {kind}" for kind in auto.loaded_part_kinds)
         lines.append("")
     if auto.missing_guids:
-        lines.append("未找到 GUID：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_61a1708112"))
         for guid in auto.missing_guids[:80]:
             lines.append(f"- {guid}")
         if len(auto.missing_guids) > 80:
-            lines.append(f"... 还有 {len(auto.missing_guids) - 80} 项")
+            lines.append(tr("report.character_smart_preview_report_to_text.text_d018e8db19", value1=len(auto.missing_guids) - 80))
         lines.append("")
     if report.missing_resource_notes:
-        lines.append("缺失/回退说明：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_50f94b470f"))
         for note in report.missing_resource_notes:
             lines.append(f"- {note}")
         lines.append("")
     if auto.obj_paths:
-        lines.append("预览 OBJ：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_510a3f31b7"))
         for path in auto.obj_paths[:80]:
             lines.append(f"- {path}")
         if len(auto.obj_paths) > 80:
-            lines.append(f"... 还有 {len(auto.obj_paths) - 80} 项")
+            lines.append(tr("report.character_smart_preview_report_to_text.text_d018e8db19", value1=len(auto.obj_paths) - 80))
         lines.append("")
-    lines.append("建议：")
+    lines.append(tr("report.character_smart_preview_report_to_text.text_025837508a"))
     lines.append(f"- {report.recommended_next_action}")
     if auto.warnings:
         lines.append("")
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         for warning in _unique(auto.warnings)[:120]:
             lines.append(f"- {warning}")
     return "\n".join(lines)
@@ -500,49 +502,49 @@ def save_character_auto_preview_report(path: str | Path, report: CharacterAutoPr
 
 def character_auto_preview_report_to_text(report: CharacterAutoPreviewReport) -> str:
     lines = [
-        "角色卡驱动完整近似预览报告",
-        f"卡片：{report.card_file_name}",
-        f"路径：{report.card_path}",
-        f"游戏：{report.game.upper()}",
-        f"角色名：{report.character_name or '-'}",
-        f"昵称：{report.nickname or '-'}",
-        f"预览状态：{report.status_label}",
-        f"完整度：{report.completeness_percent}%",
-        f"输出目录：{report.output_dir}",
+        tr("report.character_auto_preview_report_to_text.text_ad7031f9f6"),
+        tr("report.character_smart_preview_report_to_text.text_fc889159aa", value1=report.card_file_name),
+        tr("report.character_smart_preview_report_to_text.text_417c47a3fd", value1=report.card_path),
+        tr("report.character_smart_preview_report_to_text.text_7500f8aa9d", value1=report.game.upper()),
+        tr("report.character_smart_preview_report_to_text.text_ad48b0b329", value1=report.character_name or '-'),
+        tr("report.character_smart_preview_report_to_text.text_973121c630", value1=report.nickname or '-'),
+        tr("report.character_smart_preview_report_to_text.text_7a6e0972f4", value1=report.status_label),
+        tr("report.character_smart_preview_report_to_text.text_429c3b558a", value1=report.completeness_percent),
+        tr("report.character_auto_preview_report_to_text.text_4f432b2f12", value1=report.output_dir),
         "",
-        "资源概况：",
-        f"- 需求 GUID：{report.linked_required_count}",
-        f"- 已解析/可关联：{report.linked_resolved_count}",
-        f"- 未找到：{report.missing_guid_count}",
-        f"- 可直接预览 Mesh：{report.preview_ready_count}",
-        f"- 已加入部件 OBJ：{report.loaded_component_count}",
-        f"- 游戏本体资源候选：{report.base_resource_candidate_count}",
-        f"- 已加入本体候选 Mesh：{report.base_resource_mesh_count}",
-        f"- 本体资源索引缓存：{report.base_resource_index_path or '-'}",
-        f"- 基础人体：{'已生成' if report.body_available else '未生成'}",
+        tr("report.character_auto_preview_report_to_text.text_9cdc5bc086"),
+        tr("report.character_auto_preview_report_to_text.text_9db74437a4", value1=report.linked_required_count),
+        tr("report.character_auto_preview_report_to_text.text_fbbf4edfd5", value1=report.linked_resolved_count),
+        tr("report.character_auto_preview_report_to_text.text_4be37ae40e", value1=report.missing_guid_count),
+        tr("report.character_auto_preview_report_to_text.text_4a960a2f27", value1=report.preview_ready_count),
+        tr("report.character_auto_preview_report_to_text.text_1977a99cbd", value1=report.loaded_component_count),
+        tr("report.character_auto_preview_report_to_text.text_34f9fe472e", value1=report.base_resource_candidate_count),
+        tr("report.character_auto_preview_report_to_text.text_dfcad57fed", value1=report.base_resource_mesh_count),
+        tr("report.character_auto_preview_report_to_text.text_3126999ae4", value1=report.base_resource_index_path or '-'),
+        tr("report.character_auto_preview_report_to_text.text_233788793e", value1=tr("report.character_auto_preview_report_to_text.text_79c74f41ca") if report.body_available else tr("report.character_auto_preview_report_to_text.text_3c04f9eb8b")),
         f"- GLB：{report.glb_path or '-'}",
         "",
     ]
     if report.loaded_part_kinds:
-        lines.append("已识别部件类型：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_d4595943e4"))
         lines.extend(f"- {kind}" for kind in report.loaded_part_kinds)
         lines.append("")
     if report.missing_guids:
-        lines.append("未找到 GUID：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_61a1708112"))
         for guid in report.missing_guids[:80]:
             lines.append(f"- {guid}")
         if len(report.missing_guids) > 80:
-            lines.append(f"... 还有 {len(report.missing_guids) - 80} 项")
+            lines.append(tr("report.character_smart_preview_report_to_text.text_d018e8db19", value1=len(report.missing_guids) - 80))
         lines.append("")
     if report.obj_paths:
-        lines.append("预览 OBJ：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_510a3f31b7"))
         for path in report.obj_paths[:80]:
             lines.append(f"- {path}")
         if len(report.obj_paths) > 80:
-            lines.append(f"... 还有 {len(report.obj_paths) - 80} 项")
+            lines.append(tr("report.character_smart_preview_report_to_text.text_d018e8db19", value1=len(report.obj_paths) - 80))
         lines.append("")
     if report.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         for warning in _unique(report.warnings)[:120]:
             lines.append(f"- {warning}")
     return "\n".join(lines)

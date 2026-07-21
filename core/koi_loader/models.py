@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -34,7 +37,7 @@ class KoiCardInfo:
     is_png: bool
     is_card: bool
     card_type: str = "unknown"
-    card_label: str = "未知文件"
+    card_label: str = field(default_factory=lambda: tr("report.koicardinfo.text_9aba7b5e82"))
     marker: str = ""
     file_size: int = 0
     png_size: int = 0
@@ -158,6 +161,7 @@ class MaterialShaderResolution:
     relative_path: str = ""
     path: str = ""
     candidate_count: int = 0
+    diagnostic_code: str = ""
     diagnostic: str = ""
 
 

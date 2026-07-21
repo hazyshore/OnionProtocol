@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import re
 import shutil
@@ -283,7 +285,7 @@ def build_character_preview_from_precise_export(
 
     raw_candidates = _mesh_candidates(export_report, include_fallback=include_fallback)
     if not raw_candidates:
-        report.warnings.append("真实部件导出报告中没有可用于预览的 OBJ。")
+        report.warnings.append(tr("report.build_character_preview_from_precise_export.text_27a7bf2fe9"))
         _write_preview_manifest(report, scene_dir)
         return report
 
@@ -304,7 +306,7 @@ def build_character_preview_from_precise_export(
         candidates.append(part)
 
     if not candidates:
-        report.warnings.append("候选 OBJ 全部被去重或空 Mesh 过滤。可尝试开启 fallback 或降低过滤阈值。")
+        report.warnings.append(tr("report.build_character_preview_from_precise_export.text_ae142de963"))
         _write_preview_manifest(report, scene_dir)
         return report
 
@@ -368,13 +370,13 @@ def build_character_preview_from_precise_export(
         and not _trusted_fallback_reason(target, item, _role_for_item(item))
     )
     if fallback_total and not include_fallback:
-        report.warnings.append(f"已跳过 {fallback_total} 个低置信度 same_bundle_fallback Mesh，避免预览混入无关资源。")
+        report.warnings.append(tr("report.build_character_preview_from_precise_export.text_6749bcb8d0", value1=fallback_total))
     if report.duplicate_skipped_count:
-        report.diagnostics.append(f"几何/名称去重跳过 {report.duplicate_skipped_count} 个重复 OBJ。")
+        report.diagnostics.append(tr("report.build_character_preview_from_precise_export.text_72034b27e3", value1=report.duplicate_skipped_count))
     if report.tiny_skipped_count:
-        report.diagnostics.append(f"空/极小 Mesh 过滤跳过 {report.tiny_skipped_count} 个 OBJ。")
+        report.diagnostics.append(tr("report.build_character_preview_from_precise_export.text_dc491ca1e2", value1=report.tiny_skipped_count))
     if len(selected) >= max_meshes and len(candidates) > len(selected):
-        report.warnings.append(f"预览 OBJ 达到上限 {max_meshes}，其余候选已跳过。")
+        report.warnings.append(tr("report.build_character_preview_from_precise_export.text_e7b88ba582", value1=max_meshes))
 
     _write_preview_manifest(report, scene_dir)
     return report
@@ -721,7 +723,7 @@ def _copy_part_obj(part: CharacterPreviewPart, target_dir: Path, warnings: List[
         copied.note = (copied.note + "; " if copied.note else "") + f"copied_from={source}"
         return copied
     except Exception as exc:
-        warnings.append(f"复制预览 OBJ 失败：{source} -> {target} | {exc}")
+        warnings.append(tr("report.copy_part_obj.text_f017f1368d", value1=source, value2=target, value3=exc))
         return part
 
 
@@ -745,7 +747,7 @@ def _copy_mtl_texture_sidecars(mtl_path: Path, target_dir: Path, warnings: List[
             target = _unique_path(target_dir, tex.stem, tex.suffix or ".png")
             shutil.copyfile(tex, target)
         except Exception as exc:
-            warnings.append(f"复制 MTL 贴图失败：{tex} | {exc}")
+            warnings.append(tr("report.copy_mtl_texture_sidecars.text_5e1f822910", value1=tex, value2=exc))
 
 
 def _safe_stem(value: str) -> str:
@@ -815,27 +817,26 @@ def character_preview_report_to_json(report: CharacterPreviewBuildReport) -> str
 
 def character_preview_report_to_text(report: CharacterPreviewBuildReport) -> str:
     lines: List[str] = []
-    lines.append("# 角色卡一键真实部件预览清单")
+    lines.append(tr("report.character_preview_report_to_text.text_d29f365496"))
     lines.append("")
-    lines.append(f"角色卡：{report.card_path}")
-    lines.append(f"游戏类型：{report.game_title} ({report.game})")
-    lines.append(f"导出目录：{report.export_dir}")
-    lines.append(f"预览目录：{report.preview_dir}")
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_4a814c192b", value1=report.card_path))
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_3b2a54b6b3", value1=report.game_title, value2=report.game))
+    lines.append(tr("report.character_preview_report_to_text.text_8d1586f957", value1=report.export_dir))
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_ad1f720fd5", value1=report.preview_dir))
     lines.append(
-        f"统计：selected={report.selected_count}, skipped={report.skipped_count}, duplicate={report.duplicate_skipped_count}, "
-        f"tiny={report.tiny_skipped_count}, vertices={report.vertex_count}, triangles={report.triangle_count}"
+        tr("report.character_preview_report_to_text.text_bcc43e52a9", value1=report.selected_count, value2=report.skipped_count, value3=report.duplicate_skipped_count, value4=report.tiny_skipped_count, value5=report.vertex_count, value6=report.triangle_count)
     )
     if report.group_counts:
-        lines.append("分组：" + ", ".join(f"{k}={v}" for k, v in sorted(report.group_counts.items())))
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_e14c2915ed") + ", ".join(f"{k}={v}" for k, v in sorted(report.group_counts.items())))
     if report.role_counts:
-        lines.append("角色部件：" + ", ".join(f"{k}={v}" for k, v in sorted(report.role_counts.items())))
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_45f7ed4341") + ", ".join(f"{k}={v}" for k, v in sorted(report.role_counts.items())))
     lines.append("")
     if report.parts:
-        lines.append("## 预览部件")
+        lines.append(tr("report.character_preview_report_to_text.text_d6f02e1bb6"))
         for index, part in enumerate(report.parts, start=1):
             lines.append(f"### {index}. {part.display_name}")
-            lines.append(f"- 角色部件：{part.role} / load_order={part.load_order}")
-            lines.append(f"- 组：{part.group} / slot={part.slot_index} / {part.slot_name}")
+            lines.append(tr("report.character_preview_report_to_text.text_c3faea4e75", value1=part.role, value2=part.load_order))
+            lines.append(tr("report.character_preview_report_to_text.text_9d061a588b", value1=part.group, value2=part.slot_index, value3=part.slot_name))
             if part.parent_key:
                 lines.append(f"- ParentKey：{part.parent_key}")
             lines.append(f"- ID：{part.item_id}")
@@ -846,25 +847,25 @@ def character_preview_report_to_text(report: CharacterPreviewBuildReport) -> str
             if part.main_data:
                 lines.append(f"- MainData：{part.main_data}")
             lines.append(f"- OBJ：{part.obj_path}")
-            lines.append(f"- 顶点/面：{part.vertex_count} / {part.triangle_count}")
-            lines.append(f"- 置信：{part.match_kind} / score={part.score:.1f}")
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_ce3fcc9338", value1=part.vertex_count, value2=part.triangle_count))
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_5a1c7146c9", value1=part.match_kind, value2=part.score))
             if part.geometry_key:
-                lines.append(f"- 去重键：{part.geometry_key}")
+                lines.append(tr("report.character_preview_report_to_text.text_027a4ca480", value1=part.geometry_key))
             if part.note:
-                lines.append(f"- 备注：{part.note}")
+                lines.append(tr("report.character_preview_assembly_report_to_text.text_3833cc1e5e", value1=part.note))
             lines.append("")
     if report.obj_paths:
-        lines.append("## OBJ 加载顺序")
+        lines.append(tr("report.character_preview_report_to_text.text_2c94a35ee2"))
         for path in report.obj_paths:
             lines.append(f"- {path}")
         lines.append("")
     if report.diagnostics:
-        lines.append("## 诊断")
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_91b4a12c51"))
         for item in report.diagnostics[:80]:
             lines.append(f"- {item}")
         lines.append("")
     if report.warnings:
-        lines.append("## 警告")
+        lines.append(tr("report.character_preview_assembly_report_to_text.text_cda4950d84"))
         for warning in report.warnings[:80]:
             lines.append(f"- {warning}")
     return "\n".join(lines)

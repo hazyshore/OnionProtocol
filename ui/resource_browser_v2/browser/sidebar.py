@@ -1,6 +1,8 @@
 # 卡片浏览器侧栏 mixin：管理目录树、标签筛选和计数刷新。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QModelIndex, QSignalBlocker
@@ -8,6 +10,10 @@ from PySide6.QtGui import QIcon, QStandardItem, QStandardItemModel
 
 from ui.qt_lifecycle import qt_is_valid
 from ui.resource_browser_v2.browser.image_utils import _path_key
+from ui.resource_browser_v2.browser.auto_tags import (
+    BUILTIN_PERSONALITY_GROUP_NAME,
+    builtin_auto_tag_label,
+)
 from ui.resource_browser_v2.browser.models import (
     ResourceBrowserEntry,
     _TREE_BG_COLOR_ROLE,
@@ -134,22 +140,22 @@ class ResourceBrowserSidebarMixin:
     # 这个函数块负责处理appendcategoryroots，服务浏览器网格、侧栏或详情的当前运行路径。
     def _append_category_roots(self, root_item: QStandardItem) -> None:
         categories = [
-            ("all", "\u5168\u90e8"),
+            ("all", tr("card_browser.make_tag_manager_tree.text_778fc8f994")),
             ("kk", "KK"),
             ("kks", "KKS"),
-            ("character", "\u89d2\u8272\u5361"),
-            ("coordinate", "\u670d\u88c5\u5361"),
-            ("scene", "\u573a\u666f\u5361"),
+            ("character", tr("card_browser.organize_current_manage_folder.text_5faece5e08")),
+            ("coordinate", tr("card_browser.organize_current_manage_folder.text_65bef0dc74")),
+            ("scene", tr("card_browser.organize_current_manage_folder.text_f02fb4430f")),
         ]
         for key, label in categories:
             root_item.appendRow(self._make_tree_item(label, self._count_for_category(key), ("category", key)))
 
-        tag_item = self._make_tree_item("\u6807\u7b7e\u7ba1\u7406", len(self._all_tags()), ("tags", "manage"))
+        tag_item = self._make_tree_item(tr("card_browser.append_category_roots.text_4e02a991e1"), len(self._all_tags()), ("tags", "manage"))
         self._populate_tag_management_tree(tag_item)
         root_item.appendRow(tag_item)
 
         folder_section = self._make_tree_item(
-            f"\u6587\u4ef6\u5939 ({len(self._folder_paths_by_key)})",
+            tr("card_browser.append_category_roots.text_1a841d6301", value1=len(self._folder_paths_by_key)),
             0,
             ("section", "folders"),
             selectable=False,
@@ -160,11 +166,11 @@ class ResourceBrowserSidebarMixin:
     def _append_folder_roots(self, root_item: QStandardItem) -> None:
         folder_roots = self._folder_tree_roots()
         if not folder_roots:
-            folder_roots = [("", Path(self.folder) if self.folder else Path("\u6587\u4ef6\u5939"))]
+            folder_roots = [("", Path(self.folder) if self.folder else Path(tr("card_browser.show_folder_detail.text_46ecac2910")))]
         for folder_key, folder_path in folder_roots:
-            folder_label = folder_path.name if str(folder_path) else "\u6587\u4ef6\u5939"
+            folder_label = folder_path.name if str(folder_path) else tr("card_browser.show_folder_detail.text_46ecac2910")
             folder_root = self._make_tree_item(
-                folder_label or "\u6587\u4ef6\u5939",
+                folder_label or tr("card_browser.show_folder_detail.text_46ecac2910"),
                 self._folder_counts_by_key.get(folder_key, len(self.entries) if not folder_key else 0),
                 ("folder", folder_key),
                 icon=self._folder_icon,
@@ -197,8 +203,13 @@ class ResourceBrowserSidebarMixin:
                 and not self._tag_is_hidden_auto_noise(str(tag or "").strip())
             ]
             grouped_tags.update(visible_group_tags)
+            display_name = (
+                tr("card_browser.ensure_builtin_tag_groups.text_492e0da986")
+                if name == BUILTIN_PERSONALITY_GROUP_NAME
+                else name
+            )
             group_item = self._make_tree_item(
-                name,
+                display_name,
                 len(visible_group_tags),
                 ("tag_group_manage", name),
             )
@@ -214,7 +225,9 @@ class ResourceBrowserSidebarMixin:
 
     # 这个函数块负责创建标签树条目对象，集中处理默认值和兼容参数。
     def _make_tag_tree_item(self, tag: str, count: int) -> QStandardItem:
-        item = self._make_tree_item(str(tag or ""), int(count), ("tag", str(tag or "")))
+        item = self._make_tree_item(
+            builtin_auto_tag_label(tag), int(count), ("tag", str(tag or ""))
+        )
         item.setData("tag", _TREE_KIND_ROLE)
         return item
 
@@ -488,15 +501,15 @@ class ResourceBrowserSidebarMixin:
             return
         self._set_tag_management_visible(False)
         if filter_kind == "tag":
-            self.library_label.setText(str(filter_value or "\u6807\u7b7e"))
+            self.library_label.setText(str(filter_value or tr("card_browser.setup_ui.text_ae0a7afece")))
         elif filter_kind == "tag_group":
-            self.library_label.setText("\u6807\u7b7e\u7fa4\u7ec4")
+            self.library_label.setText(tr("card_browser.make_tag_manager_group_header.text_1cd262d131"))
         elif filter_kind == "untagged":
-            self.library_label.setText("\u672a\u5206\u7c7b")
+            self.library_label.setText(tr("card_browser.apply_filters.text_b28f13ea3e"))
         elif getattr(self, "_index_mode", False) and len(getattr(self, "_index_roots", []) or []) > 1:
-            self.library_label.setText("\u591a\u4e2a\u6587\u4ef6\u5939")
+            self.library_label.setText(tr("card_browser.apply_filters.text_aa2f26d736"))
         else:
-            self.library_label.setText(Path(self.folder).name if self.folder else "\u5f53\u524d\u626b\u63cf\u7ed3\u679c")
+            self.library_label.setText(Path(self.folder).name if self.folder else tr("card_browser.setup_ui.text_d0389885b0"))
         if getattr(self, "_index_mode", False) and not getattr(self, "_stream_scan_active", False):
             if self._load_index_entries(reset_selection=True):
                 if getattr(self, "_index_pruned_stale_paths", False):
@@ -505,7 +518,7 @@ class ResourceBrowserSidebarMixin:
                     self._populate_categories()
                 self._sync_selection_to_filtered()
                 index_count = max(0, int(getattr(self, "_index_total_count", 0) or 0))
-                self.count_label.setText(f"\u663e\u793a {index_count} / {index_count} \u9879")
+                self.count_label.setText(tr("card_browser.folder_ops.refresh_optimistic_delete_view.text_ef89d81cfd", value1=index_count, value2=index_count))
                 restore_anchor = getattr(self, "_filter_restore_anchor", None)
                 if restore_anchor is not None:
                     self._filter_restore_anchor = None
@@ -578,7 +591,7 @@ class ResourceBrowserSidebarMixin:
             entry for entry in self.entries
             if not (hasattr(self, "_path_is_pending_delete") and self._path_is_pending_delete(entry.path))
         ])
-        self.count_label.setText(f"\u663e\u793a {len(out)} / {total_entries} \u9879")
+        self.count_label.setText(tr("card_browser.folder_ops.refresh_optimistic_delete_view.text_ef89d81cfd", value1=len(out), value2=total_entries))
         restore_anchor = getattr(self, "_filter_restore_anchor", None)
         if restore_anchor is not None:
             self._filter_restore_anchor = None

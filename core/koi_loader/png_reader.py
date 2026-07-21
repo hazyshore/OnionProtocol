@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import hashlib
 import struct
 from pathlib import Path
@@ -39,7 +41,7 @@ def is_png(path: Path) -> bool:
 def parse_png_bytes(data: bytes, path: str = "") -> PngPayload:
     payload = PngPayload(path=path, is_png=False)
     if not data.startswith(PNG_SIGNATURE):
-        payload.error = "不是 PNG 文件"
+        payload.error = tr("report.inspect_scene_card.text_edeb0a2677")
         return payload
 
     payload.is_png = True
@@ -53,14 +55,14 @@ def parse_png_bytes(data: bytes, path: str = "") -> PngPayload:
             raw_type = data[pos + 4:pos + 8]
             chunk_type = raw_type.decode("ascii", errors="replace")
         except Exception as exc:
-            payload.error = f"PNG Chunk 读取失败：{exc}"
+            payload.error = tr("report.parse_png_bytes.text_9b3527c5ac", value1=exc)
             return payload
 
         data_offset = pos + 8
         crc_offset = data_offset + length
         chunk_end = crc_offset + 4
         if length < 0 or chunk_end > data_len:
-            payload.error = "PNG Chunk 长度异常或文件截断"
+            payload.error = tr("report.parse_png_bytes.text_866af19628")
             return payload
 
         chunks.append(PngChunk(chunk_type, pos, length, data_offset, crc_offset))
@@ -75,7 +77,7 @@ def parse_png_bytes(data: bytes, path: str = "") -> PngPayload:
         pos = chunk_end
 
     payload.chunks = chunks
-    payload.error = "未找到 PNG IEND 结束块"
+    payload.error = tr("report.parse_png_bytes.text_260f04ba09")
     return payload
 
 
@@ -90,12 +92,12 @@ def read_png_payload(
     try:
         size = path.stat().st_size
         if size > max_size_mb * 1024 * 1024:
-            return PngPayload(path=str(path), is_png=False, error=f"文件过大：{size} bytes")
+            return PngPayload(path=str(path), is_png=False, error=tr("report.read_png_payload.text_e1e75f1ef4", value1=size))
         if not keep_png_bytes:
             with path.open("rb") as f:
                 signature = f.read(len(PNG_SIGNATURE))
                 if signature != PNG_SIGNATURE:
-                    return PngPayload(path=str(path), is_png=False, error="不是 PNG 文件")
+                    return PngPayload(path=str(path), is_png=False, error=tr("report.inspect_scene_card.text_edeb0a2677"))
 
                 payload = PngPayload(path=str(path), is_png=True)
                 pos = len(PNG_SIGNATURE)
@@ -103,7 +105,7 @@ def read_png_payload(
                 while pos + 12 <= size:
                     header = f.read(8)
                     if len(header) != 8:
-                        payload.error = "PNG Chunk 读取失败：文件截断"
+                        payload.error = tr("report.read_png_payload.text_65e945caef")
                         payload.chunks = chunks
                         return payload
                     length = int.from_bytes(header[:4], "big")
@@ -112,7 +114,7 @@ def read_png_payload(
                     crc_offset = data_offset + length
                     chunk_end = crc_offset + 4
                     if chunk_end > size:
-                        payload.error = "PNG Chunk 长度异常或文件截断"
+                        payload.error = tr("report.parse_png_bytes.text_866af19628")
                         payload.chunks = chunks
                         return payload
                     chunk_type = raw_type.decode("ascii", errors="replace")
@@ -133,11 +135,11 @@ def read_png_payload(
                     f.seek(length + 4, 1)
                     pos = chunk_end
                 payload.chunks = chunks
-                payload.error = "未找到 PNG IEND 结束块"
+                payload.error = tr("report.parse_png_bytes.text_260f04ba09")
                 return payload
         data = path.read_bytes()
     except Exception as exc:
-        return PngPayload(path=str(path), is_png=False, error=f"读取失败：{exc}")
+        return PngPayload(path=str(path), is_png=False, error=tr("report.read_png_payload.text_b1a774d8cd", value1=exc))
     return parse_png_bytes(data, str(path))
 
 

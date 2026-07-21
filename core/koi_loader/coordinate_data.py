@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -87,6 +90,7 @@ def _looks_human_readable(text: str) -> bool:
     visible = sum(not ch.isspace() for ch in text)
     if visible < 2:
         return False
+    # i18n: ignore - Unicode script ranges used by the parser heuristic
     letters = sum(ch.isalnum() or "\u4e00" <= ch <= "\u9fff" or "\u3040" <= ch <= "\u30ff" for ch in text)
     return letters >= 1
 
@@ -139,7 +143,7 @@ def load_coordinate_info(
     path = Path(path)
     info = KoiCoordinateInfo(source_path=str(path), file_name=path.name)
     if not path.is_file():
-        raise KoiLoaderError("坐标卡文件不存在。")
+        raise KoiLoaderError(tr("report.load_coordinate_info.text_46d7e42a22"))
 
     info.file_size = path.stat().st_size
     info.sha256 = file_sha256(path) if compute_sha256 else ""
@@ -148,11 +152,11 @@ def load_coordinate_info(
     info.png_size = payload.png_size
     info.extra_size = payload.extra_size
     if not payload.is_png:
-        raise KoiLoaderError(payload.error or "不是 PNG 文件。")
+        raise KoiLoaderError(payload.error or tr("report.load_coordinate_info.text_5c4d187ee7"))
     extra = payload.extra_bytes or b""
     marker_offset = extra.find(CLOTHES_MARKER)
     if marker_offset < 0:
-        raise KoiLoaderError("未检测到 KoiKatuClothes 标记，当前文件不是已知 KK/KKS 坐标卡。")
+        raise KoiLoaderError(tr("report.load_coordinate_info.text_4885d85020"))
 
     info.is_coordinate_card = True
     info.marker = "KoiKatuClothes"
@@ -187,9 +191,9 @@ def load_coordinate_info(
         info.required_mods = [by_guid[g] for g in sorted(by_guid)]
 
     if not info.coordinate_name:
-        info.warnings.append("未稳定读取到坐标卡名称；此阶段使用只读启发式解析，不影响 Mod 依赖检查。")
+        info.warnings.append(tr("report.load_coordinate_info.text_f7bbfa469c"))
     if extract_dependencies and not info.required_mods:
-        info.warnings.append("未提取到 Mod GUID。可能是原卡未记录依赖，或该坐标卡没有使用 Sideloader zipmod。")
+        info.warnings.append(tr("report.load_coordinate_info.text_a9d9c0213a"))
     return info
 
 

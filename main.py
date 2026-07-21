@@ -189,6 +189,16 @@ def main() -> int:
     _install_crash_logging()
     _install_qt_dialog_guards()
     app = QApplication(sys.argv)
+    from app.i18n import (
+        configure_i18n,
+        default_startup_config_paths,
+        startup_locale_from_config,
+    )
+
+    resource_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    app_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    startup_locale = startup_locale_from_config(default_startup_config_paths(app_dir))
+    configure_i18n(startup_locale, resource_root)
     from ui.dialogs import install_themed_dialog_chrome
     from ui.table_focus import install_global_table_cell_focus_suppression
     install_themed_dialog_chrome()

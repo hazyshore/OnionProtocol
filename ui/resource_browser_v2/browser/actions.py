@@ -1,6 +1,8 @@
 # 卡片浏览器动作 mixin：维护选择文件后的右键菜单和用户命令入口。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtWidgets import QMessageBox
@@ -219,12 +221,12 @@ class ResourceBrowserActionsMixin:
     def _run_owner_card_action(self, callback_name: str) -> None:
         paths = self._selected_action_paths()
         if not paths:
-            QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u9009\u62e9\u8d44\u6e90\u3002")
+            QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.run_owner_card_action.text_558e478480"))
             return
         try:
             should_refresh = self._action_host.run_action(callback_name, paths)
         except Exception as exc:
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", str(exc))
+            QMessageBox.warning(self, tr("card_browser.folder_ops.copy_folder_to_clipboard.text_09e424b5e8"), str(exc))
             return
         if should_refresh:
             self._refresh_after_owner_action(paths)
@@ -233,12 +235,12 @@ class ResourceBrowserActionsMixin:
     def _run_owner_single_card_action(self, callback_name: str, *args) -> None:
         paths = self._selected_action_paths()
         if len(paths) != 1:
-            QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u9009\u62e9\u5355\u4e2a\u8d44\u6e90\u3002")
+            QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.run_owner_single_card_action.text_4e151ee06e"))
             return
         try:
             self._action_host.run_action(callback_name, paths, *args)
         except Exception as exc:
-            QMessageBox.warning(self, "\u64cd\u4f5c\u5931\u8d25", str(exc))
+            QMessageBox.warning(self, tr("card_browser.folder_ops.copy_folder_to_clipboard.text_09e424b5e8"), str(exc))
             return
 
     # 这个函数块负责刷新afterowner动作视图或缓存，保持当前筛选和选择语义。
@@ -281,37 +283,37 @@ class ResourceBrowserActionsMixin:
     def _run_send_selected_to_mod_check_queue(self) -> None:
         paths, card_metadata, trusted_existing = self._selected_action_path_metadata()
         if not paths:
-            QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u9009\u62e9\u8981\u53d1\u9001\u5230 Mod \u68c0\u67e5\u961f\u5217\u7684\u5361\u7247\u3002")
+            QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.run_send_selected_to_mod_check_queue.text_145b1908e9"))
             return
         owner = self.owner_window
         if owner is None:
-            QMessageBox.warning(self, "\u53d1\u9001\u5931\u8d25", "\u672a\u627e\u5230 Mod \u68c0\u67e5\u961f\u5217\u5165\u53e3\u3002")
+            QMessageBox.warning(self, tr("card_browser.send_card_paths_to_share_center.text_e767d34c78"), tr("card_browser.run_send_selected_to_mod_check_queue.text_84a939ac71"))
             return
         try:
             from ui.mod_repository import add_cards_to_mod_check_queue
         except Exception as exc:
-            QMessageBox.warning(self, "\u53d1\u9001\u5931\u8d25", f"Mod \u68c0\u67e5\u961f\u5217\u4e0d\u53ef\u7528\uff1a{exc}")
+            QMessageBox.warning(self, tr("card_browser.send_card_paths_to_share_center.text_e767d34c78"), tr("card_browser.start_game_import_mod_check.text_a2fab3f9ed", value1=exc))
             return
 
         accepted, rejected = add_cards_to_mod_check_queue(
             owner,
             paths,
-            source_label="\u5361\u7247\u6d4f\u89c8\u5668",
+            source_label=tr("card_browser.send_card_paths_to_share_center.text_fb54b56c3a"),
             card_metadata=card_metadata,
             trusted_existing=trusted_existing,
         )
         if accepted and hasattr(owner, "switch_page"):
             owner.switch_page(6)
         if accepted:
-            message = f"\u5df2\u52a0\u5165 Mod \u68c0\u67e5\u961f\u5217\uff1a{len(accepted)} \u5f20\u3002"
+            message = tr("card_browser.run_send_selected_to_mod_check_queue.text_96a10a7e1e", value1=len(accepted))
             if rejected:
-                message += f"\n\n\u672a\u52a0\u5165\uff1a{len(rejected)} \u9879\uff0c\u8be6\u60c5\u5df2\u5199\u5165 Mod \u4ed3\u5e93\u7ed3\u679c\u533a\u3002"
-            QMessageBox.information(self, "\u5df2\u53d1\u9001", message)
+                message += tr("card_browser.run_send_selected_to_mod_check_queue.text_bd4e504584", value1=len(rejected))
+            QMessageBox.information(self, tr("card_browser.send_card_paths_to_share_center.text_afb62932a7"), message)
             return
-        message = "\u6240\u9009\u9879\u76ee\u6ca1\u6709\u53ef\u52a0\u5165 Mod \u68c0\u67e5\u961f\u5217\u7684 PNG \u5361\u7247\u3002"
+        message = tr("card_browser.run_send_selected_to_mod_check_queue.text_93779e5fe3")
         if rejected:
             message += "\n\n" + "\n".join(rejected[:12])
-        QMessageBox.information(self, "\u672a\u53d1\u9001", message)
+        QMessageBox.information(self, tr("card_browser.send_card_paths_to_share_center.text_1701af83bd"), message)
 
     # 这个函数块负责执行send已选到分享center动作，集中处理选择来源和刷新收尾。
     def _run_send_selected_to_share_center(self) -> None:

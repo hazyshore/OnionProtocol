@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import QUrl
 
+from app.i18n import tr
 from core.koi_tools import detect_card
 from core.koi_loader.g_pack_baseline import is_builtin_guid_baseline_path
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
@@ -97,11 +98,20 @@ _CHARACTER_CARD_TYPES = {
 }
 _SHARE_ALLOWED_CARD_TYPES = _CHARACTER_CARD_TYPES | {"clothes", "scene"}
 _SHARE_ALLOWED_QUEUE_FILE_TYPES = _SHARE_ALLOWED_CARD_TYPES | {"character", "coordinate"}
-_G_PACK_BASELINE_JSON_NAME = "G大整合_guid_mod.json"
+_G_PACK_BASELINE_JSON_NAME = "G大整合_guid_mod.json"  # i18n: ignore - canonical bundled data file name.
 _SHARE_CARD_PREVIEW_SIZE = QSize(71, 100)
 _SHARE_CARD_ITEM_SIZE = QSize(90, 144)
 _SHARE_CARD_DELETE_BUTTON_SIZE = QSize(32, 28)
-_SHARE_MIXED_ORGANIZE_COLUMNS = ["文件名", "类型", "名称", "操作", "大小", "状态", "完整路径"]
+def _share_mixed_organize_columns() -> list[str]:
+    return [
+        tr("share.organize.column.file"),
+        tr("share.organize.column.type"),
+        tr("share.organize.column.name"),
+        tr("share.organize.column.action"),
+        tr("share.organize.column.size"),
+        tr("share.organize.column.status"),
+        tr("share.organize.column.path"),
+    ]
 _SHARE_ORGANIZE_FILE_COLUMN = 0
 _SHARE_ORGANIZE_DEPENDENCY_COLUMNS: set[int] = set()
 _SHARE_ORGANIZE_DEFAULT_ROW_HEIGHT = 30
@@ -306,7 +316,7 @@ class ShareCardPreviewWidget(QWidget):
             self.remove_hit_area = ShareCardDeleteHitArea(self.remove_icon_path, self)
             self.remove_hit_area.setObjectName("ShareCardDeleteHitArea")
             self.remove_hit_area.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.remove_hit_area.setToolTip("从队列中移除")
+            self.remove_hit_area.setToolTip(tr("share.queue.remove"))
             self.remove_hit_area.setText("")
             self.remove_hit_area.setFlat(True)
             self.remove_hit_area.clicked.connect(self.removeClicked.emit)
@@ -373,7 +383,7 @@ class ShareCardQueueWidget(DropListWidget):
     cardsRejected = Signal(str)
 
     def __init__(self, parent=None):
-        super().__init__(parent=parent, is_dir_only=False, placeholder_text="⬇️ 请将 PNG 角色卡 / 服装卡 / 场景卡拖拽到此处...")
+        super().__init__(parent=parent, is_dir_only=False, placeholder_text=tr("share.queue.drop_placeholder"))
         self.setObjectName("TaskQueue")
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setViewMode(self.ViewMode.IconMode)
@@ -508,9 +518,9 @@ class ShareCardQueueWidget(DropListWidget):
     def _validate_share_card(self, file_path: str) -> tuple[bool, str]:
         path = Path(file_path)
         if not path.is_file():
-            return False, "不是普通文件"
+            return False, tr("share.queue.reject.not_file")
         if path.suffix.lower() != ".png":
-            return False, "不是 PNG 文件"
+            return False, tr("share.queue.reject.not_png")
         try:
             info = detect_card(
                 path,
@@ -522,16 +532,16 @@ class ShareCardQueueWidget(DropListWidget):
             # 兼容旧签名，避免因为可选参数差异导致拖拽失效。
             info = detect_card(path)
         except Exception as exc:
-            return False, f"识别失败：{exc}"
+            return False, tr("share.queue.reject.detect_failed", error=exc)
 
         if not getattr(info, "is_png", False):
-            return False, "不是有效 PNG 文件"
+            return False, tr("share.queue.reject.invalid_png")
         if not getattr(info, "is_card", False):
-            return False, getattr(info, "note", "未识别为恋活卡片") or "未识别为恋活卡片"
+            return False, getattr(info, "note", tr("share.queue.reject.not_card")) or tr("share.queue.reject.not_card")
         card_type = str(getattr(info, "card_type", "") or "")
         if card_type not in _SHARE_ALLOWED_CARD_TYPES:
-            label = str(getattr(info, "card_label", "") or card_type or "未知类型")
-            return False, f"不是可分享卡片：{label}"
+            label = str(getattr(info, "card_label", "") or card_type or tr("common.unknown"))
+            return False, tr("share.queue.reject.not_shareable", type=label)
         return True, ""
 
     def _local_paths_from_event(self, event) -> list[str]:
@@ -609,7 +619,7 @@ class ShareCardQueueWidget(DropListWidget):
             if self.add_queue_path(file_path):
                 accepted.append(str(Path(file_path)))
             else:
-                rejected.append(f"{Path(file_path).name}：已在队列中")
+                rejected.append(tr("share.queue.reject.duplicate", name=Path(file_path).name))
 
         self.ensure_placeholder()
         if accepted:
@@ -650,7 +660,7 @@ class _SharePackageCardDropFilter(QObject):
             paths = self._png_paths_from_event(event)
             if not paths:
                 return False
-            add_cards_to_share_queue(self.owner, paths, source_label="生成分享包拖拽")
+            add_cards_to_share_queue(self.owner, paths, source_label=tr("share.queue.source.drop"))
             event.acceptProposedAction()
             return True
         return False
@@ -699,7 +709,7 @@ class ShareQueueStatusLabel(QLabel):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._count_text = "队列：0 张 PNG 卡片"
+        self._count_text = tr("share.queue.count", count=0)
         self._current_name = ""
         self.setObjectName("ToolHintLabel")
         self.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
@@ -714,11 +724,11 @@ class ShareQueueStatusLabel(QLabel):
         return QSize(width, hint.height())
 
     def set_status(self, count: int, current_name: str = ""):
-        self._count_text = f"队列：{count} 张 PNG 卡片"
+        self._count_text = tr("share.queue.count", count=count)
         self._current_name = str(current_name or "")
         tooltip = self._count_text
         if self._current_name:
-            tooltip = f"{tooltip}｜当前：{self._current_name}"
+            tooltip = tr("share.queue.current", count=self._count_text, name=self._current_name)
         self.setToolTip(tooltip)
         self._refresh_text()
 
@@ -731,10 +741,10 @@ class ShareQueueStatusLabel(QLabel):
             self.setText(self._count_text)
             return
 
-        full_text = f"{self._count_text}｜当前：{self._current_name}"
+        full_text = tr("share.queue.current", count=self._count_text, name=self._current_name)
         available_width = max(80, self.width() or self.maximumWidth())
         metrics = self.fontMetrics()
-        prefix = f"{self._count_text}｜当前："
+        prefix = tr("share.queue.current_prefix", count=self._count_text)
         name_width = available_width - metrics.horizontalAdvance(prefix) - 4
         if name_width > 24:
             current_name = metrics.elidedText(
@@ -755,7 +765,7 @@ class _ShareOrganizeUiBridge(QObject):
         self.progress = progress
         self.thread = thread
         self.on_finished_callback = on_finished
-        self.fail_title = str(fail_title or "操作失败")
+        self.fail_title = str(fail_title or tr("share.operation.failed_title"))
         self._done = False
 
     def _finish_thread(self) -> None:
@@ -771,8 +781,8 @@ class _ShareOrganizeUiBridge(QObject):
     @Slot()
     def on_cancel_requested(self) -> None:
         try:
-            self.progress.setCancelButtonText("正在取消...")
-            self.progress.setLabelText("正在取消，请等待当前文件操作结束...")
+            self.progress.setCancelButtonText(tr("share.progress.cancelling"))
+            self.progress.setLabelText(tr("share.progress.cancelling_wait"))
         except RuntimeError:
             pass
 
@@ -789,7 +799,7 @@ class _ShareOrganizeUiBridge(QObject):
             else:
                 self.progress.setRange(0, 1)
                 self.progress.setValue(0)
-            self.progress.setLabelText(str(message or "正在处理..."))
+            self.progress.setLabelText(str(message or tr("share.progress.processing")))
         except RuntimeError:
             pass
 
@@ -806,8 +816,8 @@ class _ShareOrganizeUiBridge(QObject):
         try:
             self.progress.close()
             _set_share_organize_busy(self.page, False)
-            _log_share_message(self.page, f"{self.fail_title}：{str(error or '未知错误')}")
-            QMessageBox.warning(self.page, self.fail_title, str(error or "未知错误"))
+            _log_share_message(self.page, tr("share.operation.failed", title=self.fail_title, error=error or tr("share.error.unknown")))
+            QMessageBox.warning(self.page, self.fail_title, str(error or tr("share.error.unknown")))
         finally:
             self._finish_thread()
 
@@ -827,48 +837,48 @@ def setup_koi_share_page(window):
     reconcile_tab = QWidget()
     for tab in (package_tab, import_tab, organize_tab, reconcile_tab):
         tab.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-    self.koi_share_tabs.addTab(package_tab, "生成分享包")
-    self.koi_share_tabs.addTab(import_tab, "导入/恢复")
-    self.koi_share_tabs.addTab(organize_tab, "整理")
-    self.koi_share_tabs.addTab(reconcile_tab, "离线对账")
+    self.koi_share_tabs.addTab(package_tab, tr("share.tab.package"))
+    self.koi_share_tabs.addTab(import_tab, tr("share.tab.import"))
+    self.koi_share_tabs.addTab(organize_tab, tr("share.tab.organize"))
+    self.koi_share_tabs.addTab(reconcile_tab, tr("share.tab.reconcile"))
     root_layout.addWidget(self.koi_share_tabs, 1)
 
     layout = QVBoxLayout(package_tab)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
-    group, group_layout = self.create_card("分享包设置", "KoiSharePanel")
+    group, group_layout = self.create_card(tr("share.package.settings"), "KoiSharePanel")
     group_layout.setContentsMargins(18, 14, 18, 14)
     group_layout.setSpacing(7)
-    hint = QLabel("把 KK / KKS 角色卡、服装卡或场景卡加入下方队列后，可以生成分享包或仅分类文件夹；导入/恢复可读取本程序生成的分享包，并按导出信息自动判断目标游戏和卡片目录。")
+    hint = QLabel(tr("share.package.hint"))
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     group_layout.addWidget(hint)
 
     row_opts = QHBoxLayout()
-    self.koi_share_include_installed = QCheckBox("包含游戏 Mods 中已安装的依赖")
+    self.koi_share_include_installed = QCheckBox(tr("share.package.include_installed"))
     self.koi_share_include_installed.setChecked(True)
-    self.koi_share_include_installed.setToolTip("勾选后，会把当前游戏 Mods 目录里已经安装、且队列卡片实际引用到的 zipmod 也放进分享包。适合做完整依赖包。")
-    self.koi_share_include_repo = QCheckBox("包含本地仓库可补齐的依赖")
+    self.koi_share_include_installed.setToolTip(tr("share.package.include_installed_tip"))
+    self.koi_share_include_repo = QCheckBox(tr("share.package.include_repo"))
     self.koi_share_include_repo.setChecked(True)
-    self.koi_share_include_repo.setToolTip("勾选后，会从 Mod 仓库 / 全局索引中查找队列卡片缺少但可补齐的 zipmod，并加入分享包。")
+    self.koi_share_include_repo.setToolTip(tr("share.package.include_repo_tip"))
     row_opts.addWidget(self.koi_share_include_installed)
     row_opts.addWidget(self.koi_share_include_repo)
     row_opts.addStretch(1)
     group_layout.addLayout(row_opts)
 
     row_g_pack = QHBoxLayout()
-    self.koi_share_exclude_g_pack = QCheckBox("排除 G大整合中已有的 Mod")
+    self.koi_share_exclude_g_pack = QCheckBox(tr("share.gpack.exclude"))
     self.koi_share_exclude_g_pack.setChecked(True)
-    self.koi_share_exclude_g_pack.setToolTip("勾选后，命中 G大整合 GUID JSON 的依赖不会放进分享包。")
+    self.koi_share_exclude_g_pack.setToolTip(tr("share.gpack.exclude_tip"))
     self.koi_share_g_pack_json_line = QLineEdit()
     self.koi_share_g_pack_json_line.setObjectName("PathLineEdit")
     self.koi_share_g_pack_json_line.setReadOnly(True)
-    self.koi_share_g_pack_json_line.setToolTip("当前使用的 G大整合 GUID 基准。默认使用程序内置基准；也可以手动选择外部 JSON 覆盖。")
-    self.koi_share_g_pack_json_line.setPlaceholderText("未选择 G大整合 JSON")
+    self.koi_share_g_pack_json_line.setToolTip(tr("share.gpack.current_tip"))
+    self.koi_share_g_pack_json_line.setPlaceholderText(tr("share.gpack.not_selected"))
     self.koi_share_g_pack_json_line.setText(_g_pack_baseline_display_text(_g_pack_baseline_json_path(self)))
-    btn_choose_g_pack = QPushButton("选择 G大整合 JSON")
-    btn_choose_g_pack.setToolTip("手动选择或替换 G大整合 GUID JSON，用于排除圈内常见 Mod。")
+    btn_choose_g_pack = QPushButton(tr("share.gpack.choose"))
+    btn_choose_g_pack.setToolTip(tr("share.gpack.choose_tip"))
     btn_choose_g_pack.clicked.connect(lambda: choose_g_pack_baseline_json(self))
     row_g_pack.addWidget(self.koi_share_exclude_g_pack)
     row_g_pack.addWidget(self.koi_share_g_pack_json_line, 1)
@@ -876,25 +886,25 @@ def setup_koi_share_page(window):
     group_layout.addLayout(row_g_pack)
 
     row_reconcile = QHBoxLayout()
-    row_reconcile.addWidget(QLabel("对账排除"))
+    row_reconcile.addWidget(QLabel(tr("share.package.reconcile_exclusion")))
     self.koi_share_reconcile_owner_combo = QComboBox()
     self.koi_share_reconcile_owner_combo.setObjectName("ValueComboBox")
-    self.koi_share_reconcile_owner_combo.setToolTip("选择账本里的接收方后，生成分享包会跳过对方已经持有的 Mod。")
+    self.koi_share_reconcile_owner_combo.setToolTip(tr("share.package.reconcile_exclusion_tip"))
     row_reconcile.addWidget(self.koi_share_reconcile_owner_combo, 1)
     group_layout.addLayout(row_reconcile)
 
     row_structure = QHBoxLayout()
-    self.koi_share_layout_grouped = QCheckBox("按角色分组")
+    self.koi_share_layout_grouped = QCheckBox(tr("share.layout.grouped"))
     self.koi_share_layout_grouped.setChecked(True)
-    self.koi_share_layout_grouped.setToolTip("每张卡片单独一个文件夹，里面分为 card/ 和 mods/。适合按卡片单独分享或检查。")
-    self.koi_share_layout_centralized = QCheckBox("集中分类")
-    self.koi_share_layout_centralized.setToolTip("所有卡片放在 cards/，所有 Mod 放在 mods/，重复 Mod 只保留一份。适合多人卡片包。")
+    self.koi_share_layout_grouped.setToolTip(tr("share.layout.grouped_tip"))
+    self.koi_share_layout_centralized = QCheckBox(tr("share.layout.centralized"))
+    self.koi_share_layout_centralized.setToolTip(tr("share.layout.centralized_tip"))
     self.koi_share_layout_group = QButtonGroup(self)
     self.koi_share_layout_group.setExclusive(True)
     self.koi_share_layout_group.addButton(self.koi_share_layout_grouped)
     self.koi_share_layout_group.addButton(self.koi_share_layout_centralized)
-    self.koi_share_folder_only = QCheckBox("仅分类")
-    self.koi_share_folder_only.setToolTip("只生成文件夹结构，不压缩成 zip。选择游戏 Mods 文件夹或游戏 Mods 内的卡片时不会生效。")
+    self.koi_share_folder_only = QCheckBox(tr("share.layout.folder_only"))
+    self.koi_share_folder_only.setToolTip(tr("share.layout.folder_only_tip"))
     self.koi_share_folder_only.hide()
     for button in (self.koi_share_layout_grouped, self.koi_share_layout_centralized):
         row_structure.addWidget(button)
@@ -902,12 +912,12 @@ def setup_koi_share_page(window):
     group_layout.addLayout(row_structure)
 
     row_actions = QHBoxLayout()
-    btn_package = QPushButton("生成分享包")
+    btn_package = QPushButton(tr("share.package.generate"))
     self.koi_share_package_button = btn_package
     btn_package.setObjectName("PrimaryActionButton")
     btn_package.clicked.connect(lambda: create_share_package_ui(self))
     self.koi_share_folder_only.toggled.connect(lambda *_: update_share_package_button_text(self))
-    btn_open = QPushButton("打开输出目录")
+    btn_open = QPushButton(tr("share.open_output"))
     btn_open.clicked.connect(lambda: open_share_output_dir(self))
     for button in (btn_package, btn_open):
         button.setFixedHeight(30)
@@ -924,18 +934,18 @@ def setup_koi_share_page(window):
     queue_layout.setSpacing(8)
     group_queue.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     queue_header = QHBoxLayout()
-    queue_title = QLabel("卡片分享队列")
+    queue_title = QLabel(tr("share.queue.title"))
     queue_title.setObjectName("CardTitle")
     queue_header.addWidget(queue_title)
     queue_header.addStretch(1)
     self.koi_share_queue_status = ShareQueueStatusLabel()
     queue_header.addWidget(self.koi_share_queue_status)
-    btn_clear_queue = QPushButton("清空队列")
+    btn_clear_queue = QPushButton(tr("share.queue.clear"))
     btn_clear_queue.setFixedHeight(24)
     btn_clear_queue.clicked.connect(lambda: clear_share_queue(self))
     queue_header.addWidget(btn_clear_queue)
     queue_layout.addLayout(queue_header)
-    queue_hint = QLabel("接受可识别的 KK / KKS PNG 角色卡、服装卡与场景卡。普通图片、zipmod 和文件夹会被忽略。")
+    queue_hint = QLabel(tr("share.queue.hint"))
     queue_hint.setObjectName("ToolHintLabel")
     queue_hint.setWordWrap(True)
     queue_layout.addWidget(queue_hint)
@@ -1024,7 +1034,7 @@ def refresh_share_queue_organize_table(self, table: QTableWidget) -> int:
     folder_rows = _filter_share_organize_visible_rows(list(getattr(self, "koi_share_organize_folder_rows", []) or []))
     self.koi_share_organize_folder_rows = folder_rows
     visible_rows = folder_rows[:_SHARE_ORGANIZE_TABLE_RENDER_LIMIT]
-    _set_share_organize_table_headers(table, _SHARE_MIXED_ORGANIZE_COLUMNS)
+    _set_share_organize_table_headers(table, _share_mixed_organize_columns())
     table.setRowCount(len(visible_rows))
     for row, data in enumerate(visible_rows):
         path = str(data.get("path") or "")
@@ -1047,7 +1057,7 @@ def refresh_share_mixed_organize_table(self, table: QTableWidget) -> int:
     rows = _filter_share_organize_visible_rows(list(getattr(self, "koi_share_mixed_organize_rows", []) or []))
     self.koi_share_mixed_organize_rows = rows
     visible_rows = rows[:_SHARE_ORGANIZE_TABLE_RENDER_LIMIT]
-    _set_share_organize_table_headers(table, _SHARE_MIXED_ORGANIZE_COLUMNS)
+    _set_share_organize_table_headers(table, _share_mixed_organize_columns())
     table.setRowCount(len(visible_rows))
     for row, data in enumerate(visible_rows):
         path = str(data.get("path") or "")
@@ -1076,18 +1086,16 @@ def refresh_share_organize_table(self) -> None:
     try:
         if _share_organize_mode(self) == "mixed":
             count = refresh_share_mixed_organize_table(self, table)
-            suffix = "项"
             _apply_share_organize_table_widths(table, "mixed")
         else:
             count = refresh_share_queue_organize_table(self, table)
-            suffix = "项"
             _apply_share_organize_table_widths(table, "mixed")
         count_label = getattr(self, "koi_share_organize_table_count", None)
         if count_label is not None:
             if count > _SHARE_ORGANIZE_TABLE_RENDER_LIMIT:
-                count_label.setText(f"{count} {suffix}，显示前 {_SHARE_ORGANIZE_TABLE_RENDER_LIMIT} 项")
+                count_label.setText(tr("share.organize.count_limited", count=count, limit=_SHARE_ORGANIZE_TABLE_RENDER_LIMIT))
             else:
-                count_label.setText(f"{count} {suffix}")
+                count_label.setText(tr("share.organize.count", count=count))
     finally:
         table.blockSignals(False)
         table.setUpdatesEnabled(True)
@@ -1130,9 +1138,9 @@ def _share_output_separation_block_reason(source_dir: str | Path, output_dir: st
     if not source or not output:
         return ""
     if _is_path_inside(output, source):
-        return "输出文件夹不能等于来源文件夹，也不能放在来源文件夹内部。请为整理结果选择一个独立目录。"
+        return tr("share.organize.error.output_inside_source")
     if _is_path_inside(source, output):
-        return "来源文件夹不能放在输出文件夹内部。请让来源和输出目录完全分离。"
+        return tr("share.organize.error.source_inside_output")
     return ""
 
 
@@ -1171,8 +1179,8 @@ def _share_folder_exists(path: str | Path) -> bool:
 def _share_mixed_row_can_execute(row: dict[str, object]) -> bool:
     if str(row.get("target_kind") or "") not in {"card", "mod"}:
         return False
-    status = str(row.get("status") or "").strip()
-    if status in {"已复制", "已移动", "已存在，跳过", "跳过场景卡"}:
+    status_code = str(row.get("status_code") or "").strip()
+    if status_code in {"copied", "moved", "skipped_existing", "skipped_scene"}:
         return False
     return True
 
@@ -1252,7 +1260,7 @@ def _set_share_organize_busy(self, busy: bool) -> None:
 
 
 def _share_organize_progress_dialog(self, title: str, label: str, maximum: int = 0) -> QProgressDialog:
-    progress = QProgressDialog(label, "取消", 0, max(int(maximum or 0), 0), self)
+    progress = QProgressDialog(label, tr("common.cancel"), 0, max(int(maximum or 0), 0), self)
     progress.setWindowTitle(title)
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
@@ -1267,7 +1275,7 @@ def _share_organize_progress_dialog(self, title: str, label: str, maximum: int =
 def _start_share_organize_worker(self, worker: QObject, progress: QProgressDialog, on_finished, fail_title: str) -> None:
     if bool(getattr(self, "koi_share_organize_busy", False)):
         progress.close()
-        QMessageBox.information(self, "整理任务进行中", "当前已有整理任务在运行，请等待完成或取消后再操作。")
+        QMessageBox.information(self, tr("share.organize.busy_title"), tr("share.organize.busy"))
         return
     thread = QThread(self)
     worker.moveToThread(thread)
@@ -1372,7 +1380,7 @@ def _remember_share_recent_path(self, key: str, folder: str | Path, attr_name: s
 
 def _apply_share_organize_source_folder(self, folder: str | Path, *, remember: bool = True) -> None:
     if bool(getattr(self, "koi_share_organize_busy", False)):
-        QMessageBox.information(self, "整理任务进行中", "当前已有整理任务在运行，请等待完成或取消后再操作。")
+        QMessageBox.information(self, tr("share.organize.busy_title"), tr("share.organize.busy"))
         return
     folder = _normalize_share_recent_folder(folder)
     if not folder or not Path(folder).is_dir():
@@ -1380,7 +1388,7 @@ def _apply_share_organize_source_folder(self, folder: str | Path, *, remember: b
     output = _selected_share_organize_output_folder(self)
     reason = _share_output_separation_block_reason(folder, output)
     if reason:
-        QMessageBox.warning(self, "来源目录不可用", reason)
+        QMessageBox.warning(self, tr("share.organize.source_unavailable_title"), reason)
         return
     self.koi_share_organize_source_folder = folder
     _set_line_path(getattr(self, "koi_share_organize_source_line", None), folder)
@@ -1393,20 +1401,20 @@ def _apply_share_organize_source_folder(self, folder: str | Path, *, remember: b
 
 def scan_share_organize_folder_ui(self) -> None:
     if bool(getattr(self, "koi_share_organize_busy", False)):
-        QMessageBox.information(self, "整理任务进行中", "当前已有整理任务在运行，请等待完成或取消后再操作。")
+        QMessageBox.information(self, tr("share.organize.busy_title"), tr("share.organize.busy"))
         return
     source = _selected_share_organize_source_folder(self)
     if not source:
-        QMessageBox.information(self, "请选择卡片文件夹", "请先选择仓库整理的卡片文件夹，再扫描。")
+        QMessageBox.information(self, tr("share.organize.choose_card_folder_title"), tr("share.organize.choose_card_folder_scan"))
         return
     root = Path(source)
     if not root.is_dir():
-        QMessageBox.warning(self, "来源不可用", "请选择有效的卡片文件夹。")
+        QMessageBox.warning(self, tr("share.organize.source_unavailable"), tr("share.organize.invalid_card_folder"))
         return
     output = _selected_share_organize_output_folder(self)
     reason = _share_output_separation_block_reason(root, output)
     if reason:
-        QMessageBox.warning(self, "来源目录不可用", reason)
+        QMessageBox.warning(self, tr("share.organize.source_unavailable_title"), reason)
         return
     self.koi_share_organize_source_folder = str(root)
     recursive = _checkbox_checked(self, "koi_share_organize_source_recursive_check", True)
@@ -1416,7 +1424,7 @@ def scan_share_organize_folder_ui(self) -> None:
         recursive=recursive,
         output_root=output_root,
         layout_mode=_queue_organize_layout_mode(self),
-        title="扫描卡片文件夹",
+        title=tr("share.organize.scan_card_folder"),
         mode="queue",
         classify_file=_classify_mixed_file,
         safe_group_name=_mixed_safe_group_name,
@@ -1433,11 +1441,11 @@ def scan_share_organize_folder_ui(self) -> None:
             if bool((result or {}).get("cancelled")):
                 QMessageBox.information(
                     self,
-                    "扫描已取消",
-                    f"已检查 {(result or {}).get('scanned', 0)} 个文件，没有加入新的整理项目。",
+                    tr("share.organize.scan_cancelled"),
+                    tr("share.organize.scan_cancelled_empty", scanned=(result or {}).get("scanned", 0)),
                 )
             else:
-                QMessageBox.information(self, "没有找到可整理文件", "这个文件夹里没有找到可显示的卡片、PNG、zip、zipmod 或伪装压缩包。")
+                QMessageBox.information(self, tr("share.organize.none_found_title"), tr("share.organize.none_found"))
             refresh_share_organize_table(self)
             _refresh_share_organize_action_buttons(self)
             return
@@ -1446,28 +1454,27 @@ def scan_share_organize_folder_ui(self) -> None:
         if bool((result or {}).get("cancelled")):
             QMessageBox.information(
                 self,
-                "扫描已取消",
-                f"已检查 {(result or {}).get('scanned', 0)} 个文件；已识别 {len(rows)} 项，可整理卡片 {card_count} 张。",
+                tr("share.organize.scan_cancelled"),
+                tr("share.organize.scan_summary", scanned=(result or {}).get("scanned", 0), items=len(rows), cards=card_count),
             )
         else:
             QMessageBox.information(
                 self,
-                "扫描完成",
-                f"已识别 {len(rows)} 项；可整理卡片 {card_count} 张。",
+                tr("share.organize.scan_completed"),
+                tr("share.organize.scan_completed_summary", items=len(rows), cards=card_count),
             )
         _log_share_message(
             self,
-            f"整理文件夹扫描完成：{root} | 已检查 {(result or {}).get('scanned', 0)} 个，"
-            f"识别 {len(rows)} 项，可整理卡片 {card_count} 张。",
+            tr("share.organize.log.scan_completed", root=root, scanned=(result or {}).get("scanned", 0), items=len(rows), cards=card_count),
         )
 
-    progress = _share_organize_progress_dialog(self, "扫描卡片文件夹", "正在扫描卡片文件夹...")
-    _start_share_organize_worker(self, worker, progress, finish_scan, "扫描失败")
+    progress = _share_organize_progress_dialog(self, tr("share.organize.scan_card_folder"), tr("share.organize.scanning_card_folder"))
+    _start_share_organize_worker(self, worker, progress, finish_scan, tr("share.organize.scan_failed"))
 
 
 def choose_share_organize_source_folder(self) -> None:
     current = str(getattr(self, "koi_share_organize_source_folder", "") or "")
-    folder = QFileDialog.getExistingDirectory(self, "选择卡片文件夹", current)
+    folder = QFileDialog.getExistingDirectory(self, tr("share.organize.choose_card_folder"), current)
     if not folder:
         return
     _apply_share_organize_source_folder(self, folder, remember=True)
@@ -1480,7 +1487,7 @@ def _apply_share_organize_output_folder(self, folder: str | Path, *, remember: b
     source = _selected_share_organize_source_folder(self)
     reason = _share_output_separation_block_reason(source, folder)
     if reason:
-        QMessageBox.warning(self, "输出目录不可用", reason)
+        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
         return
     self.koi_share_organize_output_folder = folder
     _set_line_path(getattr(self, "koi_share_organize_output_line", None), folder)
@@ -1492,7 +1499,7 @@ def _apply_share_organize_output_folder(self, folder: str | Path, *, remember: b
 
 def choose_share_organize_output_folder(self) -> None:
     current = str(getattr(self, "koi_share_organize_output_folder", "") or "")
-    folder = QFileDialog.getExistingDirectory(self, "选择整理输出文件夹", current)
+    folder = QFileDialog.getExistingDirectory(self, tr("share.organize.choose_output_folder"), current)
     if not folder:
         return
     _apply_share_organize_output_folder(self, folder, remember=True)
@@ -1505,7 +1512,7 @@ def _apply_share_mixed_source_folder(self, folder: str | Path, *, remember: bool
     output = _selected_share_mixed_output_folder(self)
     reason = _share_output_separation_block_reason(folder, output)
     if reason:
-        QMessageBox.warning(self, "来源目录不可用", reason)
+        QMessageBox.warning(self, tr("share.organize.source_unavailable_title"), reason)
         return
     self.koi_share_mixed_source_folder = folder
     _set_line_path(getattr(self, "koi_share_mixed_source_line", None), folder)
@@ -1518,7 +1525,7 @@ def _apply_share_mixed_source_folder(self, folder: str | Path, *, remember: bool
 
 def choose_share_mixed_source_folder(self) -> None:
     current = str(getattr(self, "koi_share_mixed_source_folder", "") or "")
-    folder = QFileDialog.getExistingDirectory(self, "选择混合文件夹", current)
+    folder = QFileDialog.getExistingDirectory(self, tr("share.organize.choose_mixed_folder"), current)
     if not folder:
         return
     _apply_share_mixed_source_folder(self, folder, remember=True)
@@ -1531,7 +1538,7 @@ def _apply_share_mixed_output_folder(self, folder: str | Path, *, remember: bool
     source = _selected_share_mixed_source_folder(self)
     reason = _share_output_separation_block_reason(source, folder)
     if reason:
-        QMessageBox.warning(self, "输出目录不可用", reason)
+        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
         return
     self.koi_share_mixed_output_folder = folder
     _set_line_path(getattr(self, "koi_share_mixed_output_line", None), folder)
@@ -1543,16 +1550,16 @@ def _apply_share_mixed_output_folder(self, folder: str | Path, *, remember: bool
 
 def choose_share_mixed_output_folder(self) -> None:
     current = str(getattr(self, "koi_share_mixed_output_folder", "") or "")
-    folder = QFileDialog.getExistingDirectory(self, "选择混合整理输出文件夹", current)
+    folder = QFileDialog.getExistingDirectory(self, tr("share.organize.choose_mixed_output"), current)
     if not folder:
         return
     _apply_share_mixed_output_folder(self, folder, remember=True)
 
 
-def open_share_organize_folder_path(self, folder: str | Path, label: str = "文件夹") -> None:
+def open_share_organize_folder_path(self, folder: str | Path, label: str = "") -> None:
     folder = _normalize_share_recent_folder(folder)
     if not folder or not Path(folder).is_dir():
-        QMessageBox.warning(self, "文件夹不可用", f"请先选择有效的{label}。")
+        QMessageBox.warning(self, tr("share.organize.folder_unavailable"), tr("share.organize.choose_valid_folder", label=label or tr("share.organize.folder")))
         return
     QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
@@ -1741,21 +1748,21 @@ def _refresh_queue_target_labels(self) -> None:
 
 def scan_share_mixed_folder_ui(self) -> None:
     if bool(getattr(self, "koi_share_organize_busy", False)):
-        QMessageBox.information(self, "整理任务进行中", "当前已有整理任务在运行，请等待完成或取消后再操作。")
+        QMessageBox.information(self, tr("share.organize.busy_title"), tr("share.organize.busy"))
         return
     source = _selected_share_mixed_source_folder(self)
     if not source:
-        QMessageBox.information(self, "请选择来源文件夹", "请先选择混合来源文件夹，再扫描。")
+        QMessageBox.information(self, tr("share.organize.choose_source_title"), tr("share.organize.choose_mixed_source_scan"))
         return
     root = Path(source)
     if not root.is_dir():
-        QMessageBox.warning(self, "来源不可用", "请选择有效的混合文件夹。")
+        QMessageBox.warning(self, tr("share.organize.source_unavailable"), tr("share.organize.invalid_mixed_folder"))
         return
     self.koi_share_mixed_source_folder = str(root)
     output_root = _selected_share_mixed_output_folder(self)
     reason = _share_output_separation_block_reason(root, output_root)
     if reason:
-        QMessageBox.warning(self, "输出目录不可用", reason)
+        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
         return
     recursive = _checkbox_checked(self, "koi_share_mixed_recursive_check", True)
     layout_mode = _mixed_layout_mode(self)
@@ -1764,7 +1771,7 @@ def scan_share_mixed_folder_ui(self) -> None:
         recursive=recursive,
         output_root=output_root,
         layout_mode=layout_mode,
-        title="扫描混合文件夹",
+        title=tr("share.organize.scan_mixed_folder"),
         mode="mixed",
         classify_file=_classify_mixed_file,
         safe_group_name=_mixed_safe_group_name,
@@ -1781,18 +1788,22 @@ def scan_share_mixed_folder_ui(self) -> None:
         if bool((result or {}).get("cancelled")):
             QMessageBox.information(
                 self,
-                "扫描已取消",
-                f"已检查 {(result or {}).get('scanned', 0)} 个文件；已识别 {len(rows)} 项。",
+                tr("share.organize.scan_cancelled"),
+                tr("share.organize.mixed_scan_summary", scanned=(result or {}).get("scanned", 0), items=len(rows)),
             )
         if hasattr(self, "log"):
             self.log(
-                f"[分享整理导入] 混合文件夹扫描完成：{root} | "
-                f"已检查 {(result or {}).get('scanned', 0)} 个，识别 {len(rows)} 项"
-                + ("，用户取消" if bool((result or {}).get("cancelled")) else "")
+                tr(
+                    "share.organize.log.mixed_scan",
+                    root=root,
+                    scanned=(result or {}).get("scanned", 0),
+                    items=len(rows),
+                    cancelled=tr("share.organize.log.cancelled_suffix") if bool((result or {}).get("cancelled")) else "",
+                )
             )
 
-    progress = _share_organize_progress_dialog(self, "扫描混合文件夹", "正在扫描混合文件夹...")
-    _start_share_organize_worker(self, worker, progress, finish_scan, "扫描失败")
+    progress = _share_organize_progress_dialog(self, tr("share.organize.scan_mixed_folder"), tr("share.organize.scanning_mixed_folder"))
+    _start_share_organize_worker(self, worker, progress, finish_scan, tr("share.organize.scan_failed"))
 
 
 def _confirm_share_output_space(self, output_root: str | Path, required_bytes: int, *, move_mode: bool) -> bool:
@@ -1808,8 +1819,8 @@ def _confirm_share_output_space(self, output_root: str | Path, required_bytes: i
     free_gb = free / (1024 ** 3)
     ret = QMessageBox.question(
         self,
-        "输出空间可能不足",
-        f"预计至少需要 {need_gb:.1f} GB，可用空间约 {free_gb:.1f} GB。\n\n仍要继续整理吗？",
+        tr("share.organize.space_title"),
+        tr("share.organize.space_confirm", required=f"{need_gb:.1f}", available=f"{free_gb:.1f}"),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
@@ -1818,27 +1829,27 @@ def _confirm_share_output_space(self, output_root: str | Path, required_bytes: i
 
 def execute_share_mixed_organize_ui(self) -> None:
     if bool(getattr(self, "koi_share_organize_busy", False)):
-        QMessageBox.information(self, "整理任务进行中", "当前已有整理任务在运行，请等待完成或取消后再操作。")
+        QMessageBox.information(self, tr("share.organize.busy_title"), tr("share.organize.busy"))
         return
     rows = list(getattr(self, "koi_share_mixed_organize_rows", []) or [])
     if not rows:
-        QMessageBox.information(self, "请先扫描", "请先点击“扫描混合文件夹”，确认文件列表后再执行整理。")
+        QMessageBox.information(self, tr("share.organize.scan_first_title"), tr("share.organize.scan_mixed_first"))
         return
     output_root = _selected_share_mixed_output_folder(self)
     source_root = _selected_share_mixed_source_folder(self)
     if source_root and not Path(source_root).is_dir():
-        QMessageBox.warning(self, "来源不可用", "请选择有效的混合来源文件夹。")
+        QMessageBox.warning(self, tr("share.organize.source_unavailable"), tr("share.organize.invalid_mixed_source"))
         return
     if output_root and not Path(output_root).is_dir():
-        QMessageBox.warning(self, "输出不可用", "请选择有效的混合整理输出文件夹。")
+        QMessageBox.warning(self, tr("share.organize.output_unavailable"), tr("share.organize.invalid_mixed_output"))
         return
     reason = _share_output_separation_block_reason(source_root, output_root)
     if reason:
-        QMessageBox.warning(self, "输出目录不可用", reason)
+        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
         return
     candidates = [row for row in rows if _share_mixed_row_can_execute(row)]
     if not candidates:
-        QMessageBox.information(self, "没有可整理项目", "当前扫描结果里没有可整理的卡片或 zipmod。")
+        QMessageBox.information(self, tr("share.organize.no_items_title"), tr("share.organize.no_items"))
         return
     if not output_root:
         choose_share_mixed_output_folder(self)
@@ -1846,11 +1857,11 @@ def execute_share_mixed_organize_ui(self) -> None:
         if not output_root:
             return
     if not Path(output_root).is_dir():
-        QMessageBox.warning(self, "输出不可用", "请选择有效的混合整理输出文件夹。")
+        QMessageBox.warning(self, tr("share.organize.output_unavailable"), tr("share.organize.invalid_mixed_output"))
         return
     reason = _share_output_separation_block_reason(source_root, output_root)
     if reason:
-        QMessageBox.warning(self, "输出目录不可用", reason)
+        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
         return
     move_mode = _checkbox_checked(self, "koi_share_mixed_move_check", False)
     skip_scene_cards = _checkbox_checked(self, "koi_share_mixed_skip_scene_check", False)
@@ -1861,21 +1872,20 @@ def execute_share_mixed_organize_ui(self) -> None:
     transfer_candidates = [
         row for row in candidates if str(row.get("file_type") or "").strip().lower() != "scene"
     ] if skip_scene_cards else list(candidates)
-    verb = "移动" if move_mode else "复制"
+    verb = tr("common.move") if move_mode else tr("common.copy")
     required_bytes = sum(int(row.get("size_bytes") or 0) for row in transfer_candidates)
     if not _confirm_share_output_space(self, output_root, required_bytes, move_mode=move_mode):
         return
-    skip_scene_confirm_text = f"\n跳过场景卡：{len(skipped_scene_candidates)} 张。" if skipped_scene_candidates else ""
+    skip_scene_confirm_text = tr("share.organize.skip_scene_line", count=len(skipped_scene_candidates)) if skipped_scene_candidates else ""
     duplicate_policy_text = (
-        "\n同名策略：同名不同大小改名保留；同名同大小会计算哈希，哈希相同跳过，哈希不同改名保留。"
+        tr("share.organize.duplicate_policy_strict")
         if strict_duplicate_check
-        else "\n同名策略：同名不同大小改名保留；同名同大小跳过。"
+        else tr("share.organize.duplicate_policy_size")
     )
     ret = QMessageBox.question(
         self,
-        f"确认{verb}",
-        f"将{verb} {len(transfer_candidates)} 个卡片/Mod 到输出文件夹。不会覆盖已有文件。"
-        f"{skip_scene_confirm_text}{duplicate_policy_text}\n是否继续？",
+        tr("share.organize.confirm_title", action=verb),
+        tr("share.organize.confirm", action=verb, count=len(transfer_candidates), scene=skip_scene_confirm_text, policy=duplicate_policy_text),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
@@ -1908,24 +1918,24 @@ def execute_share_mixed_organize_ui(self) -> None:
         collision_hash_errors = int(data.get("collision_hash_errors", 0) or 0)
         errors = int(data.get("errors", 0) or 0)
         cancelled = bool(data.get("cancelled"))
-        scene_skip_text = f"\n跳过场景卡：{skipped_scene_cards} 张。" if skip_scene_cards else ""
-        collision_text = (
-            f"\n重名改名保留：{renamed_collisions} 个。"
-            f"\n同名同大小跳过：{skipped_same_size} 个。"
-            f"\n同名同哈希跳过：{skipped_same_hash} 个。"
+        scene_skip_text = tr("share.organize.skip_scene_line", count=skipped_scene_cards) if skip_scene_cards else ""
+        collision_text = tr(
+            "share.organize.collision_summary",
+            renamed=renamed_collisions,
+            same_size=skipped_same_size,
+            same_hash=skipped_same_hash,
         )
         if collision_hash_errors:
-            collision_text += f"\n哈希校验失败后改名保留：{collision_hash_errors} 个。"
-        summary = f"复制 {copied} 个，移动 {moved} 个，跳过 {skipped} 个，失败 {errors} 个。{scene_skip_text}{collision_text}"
+            collision_text += tr("share.organize.hash_error_summary", count=collision_hash_errors)
+        summary = tr("share.organize.result_summary", copied=copied, moved=moved, skipped=skipped, failed=errors, scene=scene_skip_text, collisions=collision_text)
         if hasattr(self, "log"):
             self.log(
-                f"[分享整理导入] 混合文件夹整理{'已取消，' if cancelled else '完成：'}"
-                f"来源 {source_root} | 输出 {output_root} | {summary}"
+                tr("share.organize.log.mixed_result", state=tr("share.organize.cancelled_state") if cancelled else tr("share.organize.completed_state"), source=source_root, output=output_root, summary=summary)
             )
-        QMessageBox.information(self, "整理已取消" if cancelled else "整理完成", summary)
+        QMessageBox.information(self, tr("share.organize.cancelled_title") if cancelled else tr("share.organize.completed_title"), summary)
 
-    progress = _share_organize_progress_dialog(self, "执行整理", f"正在{verb}文件...", max(len(candidates), 1))
-    _start_share_organize_worker(self, worker, progress, finish_organize, "整理失败")
+    progress = _share_organize_progress_dialog(self, tr("share.organize.execute"), tr("share.organize.transferring", action=verb), max(len(candidates), 1))
+    _start_share_organize_worker(self, worker, progress, finish_organize, tr("share.organize.failed_title"))
 
 
 def setup_share_organize_tab(self, tab: QWidget) -> None:
@@ -1933,15 +1943,15 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
-    group, group_layout = self.create_card("整理设置", "KoiSharePanel")
+    group, group_layout = self.create_card(tr("share.organize.settings"), "KoiSharePanel")
     group_layout.setContentsMargins(18, 14, 18, 14)
     group_layout.setSpacing(7)
     mode_row = QHBoxLayout()
-    mode_row.addWidget(QLabel("整理类型"))
+    mode_row.addWidget(QLabel(tr("share.organize.type")))
     self.koi_share_organize_mode_combo = QComboBox()
     self.koi_share_organize_mode_combo.setObjectName("ValueComboBox")
-    self.koi_share_organize_mode_combo.addItem("仓库", "queue")
-    self.koi_share_organize_mode_combo.addItem("混合文件夹", "mixed")
+    self.koi_share_organize_mode_combo.addItem(tr("share.organize.mode.repository"), "queue")
+    self.koi_share_organize_mode_combo.addItem(tr("share.organize.mode.mixed"), "mixed")
     self.koi_share_organize_mode_combo.currentIndexChanged.connect(
         lambda *_: _set_share_organize_mode(self, self.koi_share_organize_mode_combo.currentData())
     )
@@ -1954,36 +1964,36 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     queue_layout = QVBoxLayout(self.koi_share_organize_queue_panel)
     queue_layout.setContentsMargins(0, 0, 0, 0)
     queue_layout.setSpacing(8)
-    hint = QLabel("仓库模式会扫描下方卡片文件夹，以识别到的角色卡、场景卡或服装卡为起点，解析依赖并从游戏 Mods / Mod 仓库补齐可找到的 zipmod，输出为文件夹结构，不生成 zip。")
+    hint = QLabel(tr("share.organize.repository_hint"))
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     queue_layout.addWidget(hint)
 
-    self.koi_share_organize_fill_mods = QCheckBox("整理时补齐 Mod")
+    self.koi_share_organize_fill_mods = QCheckBox(tr("share.organize.fill_mods"))
     self.koi_share_organize_fill_mods.setChecked(True)
-    self.koi_share_organize_fill_mods.setToolTip("整理时从游戏 Mods 和本地仓库查找卡片依赖并复制到整理结果；若勾选排除 G大整合，会继续按下方规则排除。")
+    self.koi_share_organize_fill_mods.setToolTip(tr("share.organize.fill_mods_tip"))
     self.koi_share_organize_fill_mods.toggled.connect(lambda *_: _remember_share_organize_options(self))
 
     row_filters = QHBoxLayout()
-    self.koi_share_organize_exclude_g_pack = QCheckBox("排除 G大整合中已有的 Mod")
+    self.koi_share_organize_exclude_g_pack = QCheckBox(tr("share.gpack.exclude"))
     self.koi_share_organize_exclude_g_pack.setChecked(True)
     self.koi_share_organize_exclude_g_pack.toggled.connect(lambda *_: _remember_share_organize_options(self))
     self.koi_share_organize_g_pack_json_line = QLineEdit()
     self.koi_share_organize_g_pack_json_line.setObjectName("PathLineEdit")
     self.koi_share_organize_g_pack_json_line.setReadOnly(True)
     self.koi_share_organize_g_pack_json_line.setText(_g_pack_baseline_display_text(_g_pack_baseline_json_path(self)))
-    btn_choose_g_pack = QPushButton("选择 G大整合 JSON")
+    btn_choose_g_pack = QPushButton(tr("share.gpack.choose"))
     btn_choose_g_pack.clicked.connect(lambda: choose_g_pack_baseline_json(self))
     row_filters.addWidget(self.koi_share_organize_exclude_g_pack)
     row_filters.addWidget(self.koi_share_organize_g_pack_json_line, 1)
     row_filters.addWidget(btn_choose_g_pack)
     queue_layout.addLayout(row_filters)
 
-    self.koi_share_organize_layout_grouped = QCheckBox("按角色分组")
+    self.koi_share_organize_layout_grouped = QCheckBox(tr("share.layout.grouped"))
     self.koi_share_organize_layout_grouped.setChecked(True)
-    self.koi_share_organize_layout_grouped.setToolTip("每张卡片单独一个文件夹，里面分为 card/ 和 mods/。")
-    self.koi_share_organize_layout_centralized = QCheckBox("集中分类")
-    self.koi_share_organize_layout_centralized.setToolTip("按 Mods、角色卡、场景卡/作者、服装卡 分类输出，重复 Mod 只保留一份。")
+    self.koi_share_organize_layout_grouped.setToolTip(tr("share.organize.grouped_tip"))
+    self.koi_share_organize_layout_centralized = QCheckBox(tr("share.layout.centralized"))
+    self.koi_share_organize_layout_centralized.setToolTip(tr("share.organize.centralized_tip"))
     self.koi_share_organize_layout_group = QButtonGroup(self)
     self.koi_share_organize_layout_group.setExclusive(True)
     self.koi_share_organize_layout_group.addButton(self.koi_share_organize_layout_grouped)
@@ -1994,23 +2004,23 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     self.koi_share_organize_layout_centralized.toggled.connect(lambda *_: _remember_share_organize_options(self))
 
     row_source_folder = QHBoxLayout()
-    row_source_folder.addWidget(QLabel("卡片文件夹"))
+    row_source_folder.addWidget(QLabel(tr("share.organize.card_folder")))
     self.koi_share_organize_source_folder = ""
     self.koi_share_organize_source_line = ShareRecentPathComboBox()
     if self.koi_share_organize_source_line.lineEdit() is not None:
-        self.koi_share_organize_source_line.lineEdit().setPlaceholderText("选择要整理的角色卡/场景卡/服装卡文件夹")
-    self.koi_share_organize_source_line.setToolTip("最近选择过的 10 个整理文件夹")
+        self.koi_share_organize_source_line.lineEdit().setPlaceholderText(tr("share.organize.card_folder_placeholder"))
+    self.koi_share_organize_source_line.setToolTip(tr("share.organize.recent_card_folders"))
     self.koi_share_organize_source_line.activated[int].connect(
         lambda index: _activate_share_recent_path(self, "queue_source", self.koi_share_organize_source_line.itemText(index))
     )
     _refresh_share_recent_path_combo(self, "koi_share_organize_source_line", "queue_source")
-    btn_choose_source_folder = QPushButton("选择整理文件夹")
+    btn_choose_source_folder = QPushButton(tr("share.organize.choose_folder"))
     self.koi_share_organize_choose_source_button = btn_choose_source_folder
     btn_choose_source_folder.clicked.connect(lambda: choose_share_organize_source_folder(self))
-    btn_open_source_folder = QPushButton("打开文件夹")
+    btn_open_source_folder = QPushButton(tr("share.organize.open_folder"))
     self.koi_share_organize_open_source_button = btn_open_source_folder
     btn_open_source_folder.clicked.connect(
-        lambda: open_share_organize_folder_path(self, _selected_share_organize_source_folder(self), "卡片文件夹")
+        lambda: open_share_organize_folder_path(self, _selected_share_organize_source_folder(self), tr("share.organize.card_folder"))
     )
     row_source_folder.addWidget(self.koi_share_organize_source_line, 1)
     row_source_folder.addWidget(btn_choose_source_folder)
@@ -2018,23 +2028,23 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     queue_layout.addLayout(row_source_folder)
 
     row_output_folder = QHBoxLayout()
-    row_output_folder.addWidget(QLabel("输出文件夹"))
+    row_output_folder.addWidget(QLabel(tr("share.organize.output_folder")))
     self.koi_share_organize_output_folder = ""
     self.koi_share_organize_output_line = ShareRecentPathComboBox()
     if self.koi_share_organize_output_line.lineEdit() is not None:
-        self.koi_share_organize_output_line.lineEdit().setPlaceholderText("选择独立的整理输出文件夹")
-    self.koi_share_organize_output_line.setToolTip("整理结果会输出到这里；不能和卡片文件夹相同，也不能互相包含。")
+        self.koi_share_organize_output_line.lineEdit().setPlaceholderText(tr("share.organize.output_placeholder"))
+    self.koi_share_organize_output_line.setToolTip(tr("share.organize.output_tip"))
     self.koi_share_organize_output_line.activated[int].connect(
         lambda index: _activate_share_recent_path(self, "queue_output", self.koi_share_organize_output_line.itemText(index))
     )
     _refresh_share_recent_path_combo(self, "koi_share_organize_output_line", "queue_output")
-    btn_choose_output_folder = QPushButton("选择输出")
+    btn_choose_output_folder = QPushButton(tr("share.organize.choose_output"))
     self.koi_share_organize_choose_output_button = btn_choose_output_folder
     btn_choose_output_folder.clicked.connect(lambda: choose_share_organize_output_folder(self))
-    btn_open_output_folder = QPushButton("打开文件夹")
+    btn_open_output_folder = QPushButton(tr("share.organize.open_folder"))
     self.koi_share_organize_open_output_button = btn_open_output_folder
     btn_open_output_folder.clicked.connect(
-        lambda: open_share_organize_folder_path(self, _selected_share_organize_output_folder(self), "输出文件夹")
+        lambda: open_share_organize_folder_path(self, _selected_share_organize_output_folder(self), tr("share.organize.output_folder"))
     )
     row_output_folder.addWidget(self.koi_share_organize_output_line, 1)
     row_output_folder.addWidget(btn_choose_output_folder)
@@ -2042,15 +2052,15 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     queue_layout.addLayout(row_output_folder)
 
     row_source_options = QHBoxLayout()
-    self.koi_share_organize_source_recursive_check = QCheckBox("递归扫描卡片文件夹")
+    self.koi_share_organize_source_recursive_check = QCheckBox(tr("share.organize.recursive_cards"))
     self.koi_share_organize_source_recursive_check.setChecked(True)
-    self.koi_share_organize_move_sources_check = QCheckBox("移动源文件")
+    self.koi_share_organize_move_sources_check = QCheckBox(tr("share.organize.move_sources"))
     self.koi_share_organize_move_sources_check.setChecked(False)
-    self.koi_share_organize_move_sources_check.setToolTip("整理成功后，若输出结构中已存在同名副本，会移除原位置的卡片源文件。")
-    self.koi_share_organize_skip_scene_check = QCheckBox("跳过场景卡")
-    self.koi_share_organize_skip_scene_check.setToolTip("整理当前队列时不输出场景卡，完成弹窗会显示跳过数量。")
-    self.koi_share_organize_strict_duplicate_check = QCheckBox("严格校验同名文件")
-    self.koi_share_organize_strict_duplicate_check.setToolTip("同名且大小相同时才计算哈希；哈希相同跳过，哈希不同改名保留。")
+    self.koi_share_organize_move_sources_check.setToolTip(tr("share.organize.move_sources_tip"))
+    self.koi_share_organize_skip_scene_check = QCheckBox(tr("share.organize.skip_scene"))
+    self.koi_share_organize_skip_scene_check.setToolTip(tr("share.organize.skip_scene_tip"))
+    self.koi_share_organize_strict_duplicate_check = QCheckBox(tr("share.organize.strict_duplicates"))
+    self.koi_share_organize_strict_duplicate_check.setToolTip(tr("share.organize.strict_duplicates_tip"))
     self.koi_share_organize_source_recursive_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
     self.koi_share_organize_move_sources_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
     self.koi_share_organize_skip_scene_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
@@ -2066,11 +2076,11 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     queue_layout.addLayout(row_source_options)
 
     row_actions = QHBoxLayout()
-    btn_scan_organize = QPushButton("扫描仓库文件夹")
+    btn_scan_organize = QPushButton(tr("share.organize.scan_repository"))
     self.koi_share_organize_scan_button = btn_scan_organize
     btn_scan_organize.setFixedHeight(30)
     btn_scan_organize.clicked.connect(lambda: scan_share_organize_folder_ui(self))
-    btn_organize = QPushButton("执行整理")
+    btn_organize = QPushButton(tr("share.organize.execute"))
     self.koi_share_organize_button = btn_organize
     btn_organize.setObjectName("PrimaryActionButton")
     btn_organize.setFixedHeight(30)
@@ -2087,29 +2097,29 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     mixed_layout = QVBoxLayout(self.koi_share_organize_mixed_panel)
     mixed_layout.setContentsMargins(0, 0, 0, 0)
     mixed_layout.setSpacing(8)
-    mixed_hint = QLabel("混合文件夹模式会扫描杂乱来源文件夹，只按文件本身分类已有的角色卡、场景卡、服装卡和自带 manifest 的 zipmod；不会根据卡片额外查找或补齐依赖。普通 PNG、外层压缩包和无法识别文件默认跳过。")
+    mixed_hint = QLabel(tr("share.organize.mixed_hint"))
     mixed_hint.setObjectName("ToolHintLabel")
     mixed_hint.setWordWrap(True)
     mixed_layout.addWidget(mixed_hint)
 
     row_mixed_source = QHBoxLayout()
-    row_mixed_source.addWidget(QLabel("来源文件夹"))
+    row_mixed_source.addWidget(QLabel(tr("share.organize.source_folder")))
     self.koi_share_mixed_source_folder = ""
     self.koi_share_mixed_source_line = ShareRecentPathComboBox()
     if self.koi_share_mixed_source_line.lineEdit() is not None:
-        self.koi_share_mixed_source_line.lineEdit().setPlaceholderText("选择包含卡片、图片、压缩包和 Mod 的混合文件夹")
-    self.koi_share_mixed_source_line.setToolTip("最近选择过的 10 个混合来源文件夹")
+        self.koi_share_mixed_source_line.lineEdit().setPlaceholderText(tr("share.organize.mixed_source_placeholder"))
+    self.koi_share_mixed_source_line.setToolTip(tr("share.organize.recent_mixed_sources"))
     self.koi_share_mixed_source_line.activated[int].connect(
         lambda index: _activate_share_recent_path(self, "mixed_source", self.koi_share_mixed_source_line.itemText(index))
     )
     _refresh_share_recent_path_combo(self, "koi_share_mixed_source_line", "mixed_source")
-    btn_mixed_source = QPushButton("选择来源")
+    btn_mixed_source = QPushButton(tr("share.organize.choose_source"))
     self.koi_share_mixed_choose_source_button = btn_mixed_source
     btn_mixed_source.clicked.connect(lambda: choose_share_mixed_source_folder(self))
-    btn_open_mixed_source = QPushButton("打开文件夹")
+    btn_open_mixed_source = QPushButton(tr("share.organize.open_folder"))
     self.koi_share_mixed_open_source_button = btn_open_mixed_source
     btn_open_mixed_source.clicked.connect(
-        lambda: open_share_organize_folder_path(self, _selected_share_mixed_source_folder(self), "来源文件夹")
+        lambda: open_share_organize_folder_path(self, _selected_share_mixed_source_folder(self), tr("share.organize.source_folder"))
     )
     row_mixed_source.addWidget(self.koi_share_mixed_source_line, 1)
     row_mixed_source.addWidget(btn_mixed_source)
@@ -2117,23 +2127,23 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     mixed_layout.addLayout(row_mixed_source)
 
     row_mixed_output = QHBoxLayout()
-    row_mixed_output.addWidget(QLabel("输出文件夹"))
+    row_mixed_output.addWidget(QLabel(tr("share.organize.output_folder")))
     self.koi_share_mixed_output_folder = ""
     self.koi_share_mixed_output_line = ShareRecentPathComboBox()
     if self.koi_share_mixed_output_line.lineEdit() is not None:
-        self.koi_share_mixed_output_line.lineEdit().setPlaceholderText("集中分类输出：Mods、角色卡、场景卡/作者、服装卡")
-    self.koi_share_mixed_output_line.setToolTip("最近选择过的 10 个混合整理输出文件夹")
+        self.koi_share_mixed_output_line.lineEdit().setPlaceholderText(tr("share.organize.mixed_output_placeholder"))
+    self.koi_share_mixed_output_line.setToolTip(tr("share.organize.recent_mixed_outputs"))
     self.koi_share_mixed_output_line.activated[int].connect(
         lambda index: _activate_share_recent_path(self, "mixed_output", self.koi_share_mixed_output_line.itemText(index))
     )
     _refresh_share_recent_path_combo(self, "koi_share_mixed_output_line", "mixed_output")
-    btn_mixed_output = QPushButton("选择输出")
+    btn_mixed_output = QPushButton(tr("share.organize.choose_output"))
     self.koi_share_mixed_choose_output_button = btn_mixed_output
     btn_mixed_output.clicked.connect(lambda: choose_share_mixed_output_folder(self))
-    btn_open_mixed_output = QPushButton("打开文件夹")
+    btn_open_mixed_output = QPushButton(tr("share.organize.open_folder"))
     self.koi_share_mixed_open_output_button = btn_open_mixed_output
     btn_open_mixed_output.clicked.connect(
-        lambda: open_share_organize_folder_path(self, _selected_share_mixed_output_folder(self), "输出文件夹")
+        lambda: open_share_organize_folder_path(self, _selected_share_mixed_output_folder(self), tr("share.organize.output_folder"))
     )
     row_mixed_output.addWidget(self.koi_share_mixed_output_line, 1)
     row_mixed_output.addWidget(btn_mixed_output)
@@ -2141,11 +2151,11 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     mixed_layout.addLayout(row_mixed_output)
 
     row_mixed_options = QHBoxLayout()
-    self.koi_share_mixed_layout_grouped = QCheckBox("按角色分组")
-    self.koi_share_mixed_layout_grouped.setToolTip("按文件名创建分组目录，卡片放入 card/，Mod 放入 mods/。")
-    self.koi_share_mixed_layout_centralized = QCheckBox("集中分类")
+    self.koi_share_mixed_layout_grouped = QCheckBox(tr("share.layout.grouped"))
+    self.koi_share_mixed_layout_grouped.setToolTip(tr("share.organize.mixed_grouped_tip"))
+    self.koi_share_mixed_layout_centralized = QCheckBox(tr("share.layout.centralized"))
     self.koi_share_mixed_layout_centralized.setChecked(True)
-    self.koi_share_mixed_layout_centralized.setToolTip("按 Mods、角色卡、场景卡/作者、服装卡 分类输出。")
+    self.koi_share_mixed_layout_centralized.setToolTip(tr("share.organize.mixed_centralized_tip"))
     self.koi_share_mixed_layout_group = QButtonGroup(self)
     self.koi_share_mixed_layout_group.setExclusive(True)
     self.koi_share_mixed_layout_group.addButton(self.koi_share_mixed_layout_grouped)
@@ -2154,14 +2164,14 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     self.koi_share_mixed_layout_centralized.toggled.connect(lambda *_: _refresh_mixed_target_labels(self))
     self.koi_share_mixed_layout_grouped.toggled.connect(lambda *_: _remember_share_organize_options(self))
     self.koi_share_mixed_layout_centralized.toggled.connect(lambda *_: _remember_share_organize_options(self))
-    self.koi_share_mixed_recursive_check = QCheckBox("递归扫描子文件夹")
+    self.koi_share_mixed_recursive_check = QCheckBox(tr("share.organize.recursive_subfolders"))
     self.koi_share_mixed_recursive_check.setChecked(True)
-    self.koi_share_mixed_move_check = QCheckBox("移动源文件")
-    self.koi_share_mixed_move_check.setToolTip("不勾选时只复制到输出文件夹；勾选后会移动可整理项目。")
-    self.koi_share_mixed_skip_scene_check = QCheckBox("跳过场景卡")
-    self.koi_share_mixed_skip_scene_check.setToolTip("执行混合整理时不复制或移动场景卡，完成弹窗会显示跳过数量。")
-    self.koi_share_mixed_strict_duplicate_check = QCheckBox("严格校验同名文件")
-    self.koi_share_mixed_strict_duplicate_check.setToolTip("同名且大小相同时才计算哈希；哈希相同跳过，哈希不同改名保留。")
+    self.koi_share_mixed_move_check = QCheckBox(tr("share.organize.move_sources"))
+    self.koi_share_mixed_move_check.setToolTip(tr("share.organize.mixed_move_tip"))
+    self.koi_share_mixed_skip_scene_check = QCheckBox(tr("share.organize.skip_scene"))
+    self.koi_share_mixed_skip_scene_check.setToolTip(tr("share.organize.mixed_skip_scene_tip"))
+    self.koi_share_mixed_strict_duplicate_check = QCheckBox(tr("share.organize.strict_duplicates"))
+    self.koi_share_mixed_strict_duplicate_check.setToolTip(tr("share.organize.strict_duplicates_tip"))
     self.koi_share_mixed_skip_scene_check.toggled.connect(lambda *_: _refresh_share_organize_action_buttons(self))
     self.koi_share_mixed_recursive_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
     self.koi_share_mixed_move_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
@@ -2177,11 +2187,11 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     mixed_layout.addLayout(row_mixed_options)
 
     row_mixed_actions = QHBoxLayout()
-    btn_scan_mixed = QPushButton("扫描混合文件夹")
+    btn_scan_mixed = QPushButton(tr("share.organize.scan_mixed_folder"))
     self.koi_share_mixed_scan_button = btn_scan_mixed
     btn_scan_mixed.setFixedHeight(30)
     btn_scan_mixed.clicked.connect(lambda: scan_share_mixed_folder_ui(self))
-    btn_execute_mixed = QPushButton("执行整理")
+    btn_execute_mixed = QPushButton(tr("share.organize.execute"))
     self.koi_share_mixed_execute_button = btn_execute_mixed
     btn_execute_mixed.setObjectName("PrimaryActionButton")
     btn_execute_mixed.setFixedHeight(30)
@@ -2202,7 +2212,7 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     table_layout.setSpacing(8)
     table_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     table_header = QHBoxLayout()
-    table_title = QLabel("文件列表")
+    table_title = QLabel(tr("share.organize.file_list"))
     self.koi_share_organize_table_title = table_title
     table_title.setObjectName("CardTitle")
     table_header.addWidget(table_title)
@@ -2212,9 +2222,10 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     table_header.addWidget(self.koi_share_organize_table_count)
     table_layout.addLayout(table_header)
 
-    self.koi_share_organize_table = QTableWidget(0, len(_SHARE_MIXED_ORGANIZE_COLUMNS))
+    columns = _share_mixed_organize_columns()
+    self.koi_share_organize_table = QTableWidget(0, len(columns))
     self.koi_share_organize_table.setObjectName("KoiCardTable")
-    self.koi_share_organize_table.setHorizontalHeaderLabels(_SHARE_MIXED_ORGANIZE_COLUMNS)
+    self.koi_share_organize_table.setHorizontalHeaderLabels(columns)
     self.koi_share_organize_table.setAlternatingRowColors(True)
     self.koi_share_organize_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     self.koi_share_organize_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -2245,17 +2256,17 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
 
 def organize_share_queue_ui(self) -> None:
     if bool(getattr(self, "koi_share_organize_busy", False)):
-        QMessageBox.information(self, "整理任务进行中", "当前已有整理任务在运行，请等待完成或取消后再操作。")
+        QMessageBox.information(self, tr("share.organize.busy_title"), tr("share.organize.busy"))
         return
     source_folder = _selected_share_organize_source_folder(self)
     if not source_folder:
-        QMessageBox.information(self, "请选择卡片文件夹", "请先选择仓库整理的卡片文件夹。")
+        QMessageBox.information(self, tr("share.organize.choose_card_folder_title"), tr("share.organize.choose_card_folder"))
         return
     if not Path(source_folder).is_dir():
-        QMessageBox.warning(self, "来源不可用", "请选择有效的卡片文件夹。")
+        QMessageBox.warning(self, tr("share.organize.source_unavailable"), tr("share.organize.invalid_card_folder"))
         return
     if not _share_queue_has_actionable_scan_rows(self):
-        QMessageBox.information(self, "请先扫描", "请先点击“扫描仓库文件夹”，确认文件列表后再执行整理。")
+        QMessageBox.information(self, tr("share.organize.scan_first_title"), tr("share.organize.scan_repository_first"))
         return
     output_folder = _selected_share_organize_output_folder(self)
     if not output_folder:
@@ -2264,15 +2275,15 @@ def organize_share_queue_ui(self) -> None:
     if not output_folder:
         return
     if not Path(output_folder).is_dir():
-        QMessageBox.warning(self, "输出不可用", "请选择有效的整理输出文件夹。")
+        QMessageBox.warning(self, tr("share.organize.output_unavailable"), tr("share.organize.invalid_output"))
         return
     reason = _share_output_separation_block_reason(source_folder, output_folder)
     if reason:
-        QMessageBox.warning(self, "输出目录不可用", reason)
+        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
         return
     cards_override, card_metadata_override = _share_organize_folder_card_payload(self)
     if not cards_override:
-        QMessageBox.information(self, "没有可整理卡片", "当前整理文件夹扫描结果里没有可整理的角色卡、服装卡或场景卡。")
+        QMessageBox.information(self, tr("share.organize.no_cards_title"), tr("share.organize.no_cards"))
         return
     create_share_package_ui(
         self,
@@ -2292,14 +2303,14 @@ def organize_share_queue_ui(self) -> None:
         move_source_after_success=_checkbox_checked(self, "koi_share_organize_move_sources_check", True),
         skip_scene_cards=_checkbox_checked(self, "koi_share_organize_skip_scene_check", False),
         strict_duplicate_check=_checkbox_checked(self, "koi_share_organize_strict_duplicate_check", False),
-        action_label="整理",
+        action_label=tr("share.tab.organize"),
     )
 
 
 def choose_g_pack_baseline_json(self):
     current = _g_pack_baseline_json_path(self)
     start = str(Path(current).parent) if current and not is_builtin_guid_baseline_path(current) else ""
-    path, _ = QFileDialog.getOpenFileName(self, "选择 G大整合 GUID JSON", start, "JSON 文件 (*.json);;所有文件 (*.*)")
+    path, _ = QFileDialog.getOpenFileName(self, tr("share.gpack.choose_title"), start, tr("share.file.json_filter"))
     if not path:
         return
     self.koi_paths = getattr(self, "koi_paths", {}) or {}
@@ -2315,7 +2326,7 @@ def choose_g_pack_baseline_json(self):
         if checkbox is not None:
             checkbox.setChecked(True)
     if hasattr(self, "log"):
-        self.log(f"[分享整理导入] 已选择 G大整合 JSON：{path}")
+        self.log(tr("share.log.gpack_selected", path=path))
 
 
 def update_share_package_button_text(self):
@@ -2323,7 +2334,7 @@ def update_share_package_button_text(self):
     folder_only = getattr(self, "koi_share_folder_only", None)
     if button is None or folder_only is None:
         return
-    button.setText("备份当前队列" if folder_only.isChecked() else "生成分享包")
+    button.setText(tr("share.package.backup_queue") if folder_only.isChecked() else tr("share.package.generate"))
 
 
 def refresh_share_package_reconcile_owner_combo(self) -> None:
@@ -2334,7 +2345,7 @@ def refresh_share_package_reconcile_owner_combo(self) -> None:
     combo.blockSignals(True)
     try:
         combo.clear()
-        combo.addItem("不按对账账本排除", "")
+        combo.addItem(tr("share.package.no_reconcile_exclusion"), "")
         ledger = getattr(self, "koi_reconcile_peer_ledger", None)
         for option in ledger_owner_options(ledger):
             owner_key = str(option.get("owner_key") or "")
@@ -2350,9 +2361,9 @@ def refresh_share_package_reconcile_owner_combo(self) -> None:
         combo.blockSignals(False)
     combo.setEnabled(combo.count() > 1)
     if combo.count() <= 1:
-        combo.setToolTip("导入 Mod 账本后，可以在这里选择接收方并跳过对方已有 Mod。")
+        combo.setToolTip(tr("share.package.reconcile_import_tip"))
     else:
-        combo.setToolTip("选择账本里的接收方后，生成分享包会跳过对方已经持有的 Mod。")
+        combo.setToolTip(tr("share.package.reconcile_exclusion_tip"))
 
 
 def _share_reconcile_exclude_guids(self) -> tuple[set[str], str]:
@@ -2374,7 +2385,7 @@ def _remove_source_cards_after_organize(
 ) -> tuple[int, int, list[str]]:
     output = Path(output_dir)
     if not output.is_dir():
-        return 0, len(cards), ["整理输出文件夹不存在，未移动源文件。"]
+        return 0, len(cards), [tr("share.organize.move.output_missing")]
     source_paths = [Path(card) for card in cards if str(card or "").strip()]
     wanted_names = {path.name for path in source_paths}
     copied_by_name: dict[str, list[Path]] = {name: [] for name in wanted_names}
@@ -2387,7 +2398,7 @@ def _remove_source_cards_after_organize(
     errors: list[str] = []
     total = max(len(source_paths), 1)
     for index, source in enumerate(source_paths, 1):
-        if progress_callback is not None and progress_callback(index - 1, total, f"正在移动源文件：{index}/{len(source_paths)}\n{source.name}") is False:
+        if progress_callback is not None and progress_callback(index - 1, total, tr("share.organize.move.progress", current=index, total=len(source_paths), name=source.name)) is False:
             break
         if not source.is_file():
             skipped += 1
@@ -2413,13 +2424,13 @@ def _remove_source_cards_after_organize(
         except Exception as exc:
             errors.append(f"{source.name}：{exc}")
     if progress_callback is not None:
-        progress_callback(total, total, "源文件移动完成")
+        progress_callback(total, total, tr("share.organize.move.completed"))
     return moved, skipped, errors
 
 
 def _log_share_message(self, message: str) -> None:
     if message and hasattr(self, "log"):
-        self.log(f"[分享整理导入] {message}")
+        self.log(tr("share.log.organize_import", message=message))
 
 
 def share_queue_paths(self) -> list[str]:
@@ -2516,7 +2527,7 @@ def _share_organize_folder_card_payload(self) -> tuple[list[str], dict[str, dict
     return cards, metadata
 
 
-def add_cards_to_share_queue(self, paths, source_label: str = "外部", card_metadata: dict[str, dict[str, object]] | None = None) -> tuple[list[str], list[str]]:
+def add_cards_to_share_queue(self, paths, source_label: str = "", card_metadata: dict[str, dict[str, object]] | None = None) -> tuple[list[str], list[str]]:
     """Add supported Koikatsu PNG card files to the share queue from another page.
 
     Return (accepted, rejected). Accepted means the card is valid and is now in
@@ -2524,7 +2535,7 @@ def add_cards_to_share_queue(self, paths, source_label: str = "外部", card_met
     """
     queue = getattr(self, "koi_share_queue", None)
     if queue is None:
-        return [], ["分享整理导入页面尚未初始化"]
+        return [], [tr("share.queue.not_initialized")]
 
     accepted: list[str] = []
     rejected: list[str] = []
@@ -2551,16 +2562,16 @@ def add_cards_to_share_queue(self, paths, source_label: str = "外部", card_met
             path_obj = Path(path)
             if _metadata_marks_shareable_card(metadata):
                 if not path_obj.is_file():
-                    rejected.append(f"{path_obj.name}：不是普通文件")
+                    rejected.append(tr("share.queue.reject.named", name=path_obj.name, reason=tr("share.queue.reject.not_file")))
                     continue
                 if path_obj.suffix.lower() != ".png":
-                    rejected.append(f"{path_obj.name}：不是 PNG 文件")
+                    rejected.append(tr("share.queue.reject.named", name=path_obj.name, reason=tr("share.queue.reject.not_png")))
                     continue
                 ok, reason = True, ""
             else:
                 ok, reason = queue._validate_share_card(path) if hasattr(queue, "_validate_share_card") else (True, "")
             if not ok:
-                rejected.append(f"{path_obj.name}：{reason}")
+                rejected.append(tr("share.queue.reject.named", name=path_obj.name, reason=reason))
                 continue
             if key in existing:
                 accepted.append(path)
@@ -2590,28 +2601,28 @@ def add_cards_to_share_queue(self, paths, source_label: str = "外部", card_met
     update_share_queue_status(self)
 
     if accepted or rejected:
-        lines = [f"来自{source_label}的卡片已发送到分享队列："]
-        lines.append(f"新增：{len(added)} 张｜已在队列：{len(already)} 张｜未加入：{len(rejected)} 项")
+        lines = [tr("share.queue.sent_from", source=source_label or tr("share.queue.source.external"))]
+        lines.append(tr("share.queue.add_summary", added=len(added), existing=len(already), rejected=len(rejected)))
         if added:
             lines.append("")
-            lines.append("新增卡片：")
+            lines.append(tr("share.queue.added_cards"))
             lines.extend(f"- {Path(path).name}" for path in added[:60])
             if len(added) > 60:
-                lines.append(f"... 还有 {len(added) - 60} 张已省略")
+                lines.append(tr("share.queue.cards_omitted", count=len(added) - 60))
         if already:
             lines.append("")
-            lines.append("已在队列：")
+            lines.append(tr("share.queue.already_present"))
             lines.extend(f"- {Path(path).name}" for path in already[:30])
             if len(already) > 30:
-                lines.append(f"... 还有 {len(already) - 30} 张已省略")
+                lines.append(tr("share.queue.cards_omitted", count=len(already) - 30))
         if rejected:
             lines.append("")
-            lines.append("未加入：")
+            lines.append(tr("share.queue.not_added"))
             lines.extend(f"- {item}" for item in rejected[:30])
             if len(rejected) > 30:
-                lines.append(f"... 还有 {len(rejected) - 30} 项已省略")
+                lines.append(tr("share.queue.items_omitted", count=len(rejected) - 30))
         lines.append("")
-        lines.append("生成分享包时会处理队列中的全部卡片，自动判断或沿用来源页的 KK / KKS，并按 GUID 去重复制实际依赖 zipmod。")
+        lines.append(tr("share.queue.package_behavior"))
         _log_share_message(self, "\n".join(lines))
     return accepted, rejected
 
@@ -2623,24 +2634,24 @@ def update_share_queue_status(self):
         if hasattr(label, "set_status"):
             label.set_status(len(paths), Path(current).name if current else "")
         elif current:
-            label.setText(f"队列：{len(paths)} 张 PNG 卡片｜当前：{Path(current).name}")
+            label.setText(tr("share.queue.current", count=tr("share.queue.count", count=len(paths)), name=Path(current).name))
         else:
-            label.setText(f"队列：{len(paths)} 张 PNG 卡片")
+            label.setText(tr("share.queue.count", count=len(paths)))
     refresh_share_organize_table(self)
 
 
 def on_share_queue_cards_dropped(self, paths: list[str]):
     update_share_queue_status(self)
-    text = [f"已加入分享队列：{len(paths)} 张", ""]
+    text = [tr("share.queue.dropped", count=len(paths)), ""]
     text.extend(str(path) for path in paths)
     text.append("")
-    text.append("生成分享包时会处理队列中的全部卡片，自动判断 KK / KKS，并按 GUID 去重复制实际依赖 zipmod。")
+    text.append(tr("share.queue.package_behavior_detect"))
     _log_share_message(self, "\n".join(text))
 
 
 def on_share_queue_cards_rejected(self, message: str):
     update_share_queue_status(self)
-    _log_share_message(self, f"以下文件未加入分享队列：\n{message}")
+    _log_share_message(self, tr("share.queue.rejected_report", message=message))
 
 
 def clear_share_queue(self):
@@ -2650,7 +2661,7 @@ def clear_share_queue(self):
     if hasattr(self, "koi_share_queue_card_metadata"):
         self.koi_share_queue_card_metadata.clear()
     update_share_queue_status(self)
-    _log_share_message(self, "分享队列已清空。")
+    _log_share_message(self, tr("share.queue.cleared"))
 
 
 def create_share_package_ui(
@@ -2668,11 +2679,12 @@ def create_share_package_ui(
     move_source_after_success: bool = False,
     skip_scene_cards: bool = False,
     strict_duplicate_check: bool = False,
-    action_label: str = "生成分享包",
+    action_label: str | None = None,
 ):
+    action_label = str(action_label or tr("share.package.generate"))
     cards = list(cards_override or share_queue_paths(self))
     if not cards:
-        QMessageBox.information(self, "提示", "请先把有效的 PNG 角色卡、服装卡或场景卡加入分享队列。")
+        QMessageBox.information(self, tr("common.information"), tr("share.package.queue_empty"))
         return
 
     card_games: dict[str, str] = {}
@@ -2708,18 +2720,18 @@ def create_share_package_ui(
             if skip_scene_cards and normalized_type == "scene":
                 skipped_scene_card_paths.append(card)
         except Exception as exc:
-            invalid.append(f"{Path(card).name}：{exc}")
+            invalid.append(tr("share.queue.reject.named", name=Path(card).name, reason=exc))
     if invalid:
-        QMessageBox.warning(self, "队列中存在无效卡片", "以下项目无法生成分享包：\n" + "\n".join(invalid[:12]))
+        QMessageBox.warning(self, tr("share.package.invalid_cards_title"), tr("share.package.invalid_cards", items="\n".join(invalid[:12])))
         return
     if skipped_scene_card_paths:
         skipped_scene_keys = {str(Path(path)).lower() for path in skipped_scene_card_paths}
         cards = [card for card in cards if str(Path(card)).lower() not in skipped_scene_keys]
         skipped_scene_count = len(skipped_scene_card_paths)
         if not cards:
-            message = f"没有可整理的非场景卡。\n跳过场景卡：{skipped_scene_count} 张。"
-            _log_share_message(self, f"{action_label}完成：{message}")
-            QMessageBox.information(self, "完成", message)
+            message = tr("share.package.no_non_scene", count=skipped_scene_count)
+            _log_share_message(self, tr("share.package.action_completed", action=action_label, message=message))
+            QMessageBox.information(self, tr("common.completed"), message)
             return
         active_card_keys = {str(Path(card)).lower() for card in cards}
         card_games = {
@@ -2749,7 +2761,7 @@ def create_share_package_ui(
     if exclude_g_pack and g_pack_json and hasattr(self, "koi_share_g_pack_json_line"):
         self.koi_share_g_pack_json_line.setText(_g_pack_baseline_display_text(g_pack_json))
     if exclude_g_pack and (not g_pack_json or (not is_builtin_guid_baseline_path(g_pack_json) and not Path(g_pack_json).is_file())):
-        QMessageBox.warning(self, "G大整合基准未设置", "已勾选“排除 G大整合中已有的 Mod”，但没有找到有效基准。\n\n程序默认内置 G大整合基准；也可以手动选择外部 JSON 覆盖。")
+        QMessageBox.warning(self, tr("share.gpack.missing_title"), tr("share.gpack.missing"))
         return
     kk_mods, repo = _paths_for_game(self, "kk")
     kks_mods, _repo2 = _paths_for_game(self, "kks")
@@ -2758,21 +2770,21 @@ def create_share_package_ui(
     if not include_installed and not include_repo:
         ret = QMessageBox.question(
             self,
-            "仅打包卡片",
-            "当前没有勾选游戏 Mods 或 Mod 仓库，分享包将只包含卡片和报告，不会包含 zipmod。是否继续？",
+            tr("share.package.cards_only_title"),
+            tr("share.package.cards_only_confirm"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
     if include_repo and not repo and not include_installed:
-        QMessageBox.warning(self, "路径未设置", "Mod 仓库路径未设置。请先到软件设置配置路径，或勾选游戏 Mods 依赖。")
+        QMessageBox.warning(self, tr("share.package.path_missing_title"), tr("share.package.repo_missing"))
         return
     if include_installed and "kk" in games and not kk_mods and (not include_repo or not repo):
-        QMessageBox.warning(self, "路径未设置", "队列中包含 KK 卡片，但 KK 游戏 Mods 路径未设置，且没有可用 Mod 仓库。")
+        QMessageBox.warning(self, tr("share.package.path_missing_title"), tr("share.package.game_mods_missing", game="KK"))
         return
     if include_installed and "kks" in games and not kks_mods and (not include_repo or not repo):
-        QMessageBox.warning(self, "路径未设置", "队列中包含 KKS 卡片，但 KKS 游戏 Mods 路径未设置，且没有可用 Mod 仓库。")
+        QMessageBox.warning(self, tr("share.package.path_missing_title"), tr("share.package.game_mods_missing", game="KKS"))
         return
 
     package_layout = package_layout_override or _share_package_layout(self)
@@ -2786,6 +2798,7 @@ def create_share_package_ui(
         suffix = "_onion_organized" if force_folder_only else "_onion_share"
         default_name = first.with_name(f"{first.stem}{suffix}.zip")
     else:
+        # i18n: ignore - canonical generated file names are kept stable for compatibility.
         prefix = "OnionProtocol_卡片整理" if force_folder_only else "OnionProtocol_卡片分享包"
         default_name = Path(cards[0]).with_name(f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip")
     if folder_only:
@@ -2794,21 +2807,21 @@ def create_share_package_ui(
         else:
             target = QFileDialog.getExistingDirectory(
                 self,
-                "选择整理输出文件夹" if force_folder_only else "选择仅分类输出文件夹",
+                tr("share.organize.choose_output_folder") if force_folder_only else tr("share.package.choose_folder_output"),
                 str(default_name.with_suffix("")),
             )
         if target:
             if force_folder_only and source_root_override:
                 reason = _share_output_separation_block_reason(source_root_override, target)
                 if reason:
-                    QMessageBox.warning(self, "整理不可用", reason)
+                    QMessageBox.warning(self, tr("share.organize.unavailable"), reason)
                     return
             reason = _folder_only_block_reason(self, cards, target)
             if reason:
-                QMessageBox.warning(self, "整理不可用" if force_folder_only else "仅分类不可用", reason)
+                QMessageBox.warning(self, tr("share.organize.unavailable") if force_folder_only else tr("share.package.folder_only_unavailable"), reason)
                 return
     else:
-        target, _ = QFileDialog.getSaveFileName(self, "保存卡片+Mod分享包", str(default_name), "Zip 压缩包 (*.zip);;所有文件 (*.*)")
+        target, _ = QFileDialog.getSaveFileName(self, tr("share.package.save_title"), str(default_name), tr("share.file.zip_filter"))
     if not target:
         return
     request = {
@@ -2845,66 +2858,76 @@ def create_share_package_ui(
         move_errors = list(payload.get("move_errors") or [])
         cancelled = bool(payload.get("cancelled"))
         skipped_scene_cards = int(request.get("skipped_scene_cards", 0) or 0)
-        skipped_scene_text = f"\n跳过场景卡：{skipped_scene_cards} 张。" if skip_scene_cards else ""
+        skipped_scene_text = tr("share.organize.skip_scene_line", count=skipped_scene_cards) if skip_scene_cards else ""
         if result is None:
-            message = str(payload.get("error") or f"{action_label}已取消。")
-            _log_share_message(self, f"{action_label}已取消：{message}")
-            QMessageBox.information(self, f"{action_label}已取消", message)
+            message = str(payload.get("error") or tr("share.package.cancelled", action=action_label))
+            _log_share_message(self, tr("share.package.cancelled_report", action=action_label, message=message))
+            QMessageBox.information(self, tr("share.package.cancelled_title", action=action_label), message)
             return
         self.koi_share_last_output = result.package_path
         if move_errors and hasattr(self, "log"):
-            self.log(f"[分享整理导入] 源文件移动失败：\n" + "\n".join(move_errors[:20]))
+            self.log(tr("share.organize.move.failed", errors="\n".join(move_errors[:20])))
         if hasattr(self, "log"):
             reconcile_text = (
-                f"，对账账本已排除 {len(result.excluded_reconcile_guids)} 个"
+                tr("share.package.log.reconcile_excluded", count=len(result.excluded_reconcile_guids))
                 if reconcile_exclude_label else ""
             )
-            prefix = "已取消：" if cancelled else f"已{action_label}："
+            prefix = tr("share.package.log.cancelled_prefix") if cancelled else tr("share.package.log.completed_prefix", action=action_label)
             self.log(
-                f"[分享整理导入] {prefix}{result.package_path} | 卡片 {len(cards)} 张 | "
-                f"zipmod {len(result.included_mods)} 个，G大整合已排除 {len(result.excluded_baseline_guids)} 个，"
-                f"未找到 {len(result.missing_guids)} 个{reconcile_text}。{moved_source_text}"
-                f"{skipped_scene_text}\n{result.report_text}"
+                tr(
+                    "share.package.log.result",
+                    prefix=prefix,
+                    path=result.package_path,
+                    cards=len(cards),
+                    mods=len(result.included_mods),
+                    baseline=len(result.excluded_baseline_guids),
+                    missing=len(result.missing_guids),
+                    reconcile=reconcile_text,
+                    moved=moved_source_text,
+                    scenes=skipped_scene_text,
+                    report=result.report_text,
+                )
             )
         reconcile_done_text = (
-            f"\n对账账本排除：{reconcile_exclude_label}，已跳过 {len(result.excluded_reconcile_guids)} 个 Mod"
+            tr("share.package.reconcile_done", label=reconcile_exclude_label, count=len(result.excluded_reconcile_guids))
             if reconcile_exclude_label else ""
         )
-        collision_text = (
-            f"\n重名改名保留：{int(getattr(result, 'collision_renamed', 0) or 0)} 个"
-            f"\n同名同大小跳过：{int(getattr(result, 'collision_skipped_same_size', 0) or 0)} 个"
-            f"\n同名同哈希跳过：{int(getattr(result, 'collision_skipped_same_hash', 0) or 0)} 个"
+        collision_text = tr(
+            "share.organize.collision_summary",
+            renamed=int(getattr(result, "collision_renamed", 0) or 0),
+            same_size=int(getattr(result, "collision_skipped_same_size", 0) or 0),
+            same_hash=int(getattr(result, "collision_skipped_same_hash", 0) or 0),
         )
         if int(getattr(result, "collision_hash_errors", 0) or 0):
-            collision_text += f"\n哈希校验失败后改名保留：{int(getattr(result, 'collision_hash_errors', 0) or 0)} 个"
+            collision_text += tr("share.organize.hash_error_summary", count=int(getattr(result, "collision_hash_errors", 0) or 0))
         if cancelled:
-            QMessageBox.information(self, f"{action_label}已取消", f"已停止后续操作，当前输出可能是不完整结果：\n{result.package_path}{moved_source_text}{skipped_scene_text}{collision_text}")
+            QMessageBox.information(self, tr("share.package.cancelled_title", action=action_label), tr("share.package.incomplete", path=result.package_path, moved=moved_source_text, scenes=skipped_scene_text, collisions=collision_text))
         else:
-            QMessageBox.information(self, "完成", f"{action_label}已完成：\n{result.package_path}{reconcile_done_text}{moved_source_text}{skipped_scene_text}{collision_text}")
+            QMessageBox.information(self, tr("common.completed"), tr("share.package.completed", action=action_label, path=result.package_path, reconcile=reconcile_done_text, moved=moved_source_text, scenes=skipped_scene_text, collisions=collision_text))
 
-    progress = _share_organize_progress_dialog(self, action_label, f"正在准备{action_label}...", max(len(cards), 1) + 2)
-    _start_share_organize_worker(self, worker, progress, finish_package, f"{action_label}失败")
+    progress = _share_organize_progress_dialog(self, action_label, tr("share.package.preparing", action=action_label), max(len(cards), 1) + 2)
+    _start_share_organize_worker(self, worker, progress, finish_package, tr("share.package.failed_title", action=action_label))
 
 
 def choose_share_import_package_file(self) -> None:
     package, _ = QFileDialog.getOpenFileName(
         self,
-        "选择 OnionProtocol 分享包",
+        tr("share.import.choose_package_title"),
         "",
-        "OnionProtocol 分享包 (*.zip);;所有文件 (*.*)",
+        tr("share.import.package_filter"),
     )
     if package:
         _set_share_import_package(self, package)
 
 
 def choose_share_import_package_folder(self) -> None:
-    folder = QFileDialog.getExistingDirectory(self, "选择仅分类分享文件夹", "")
+    folder = QFileDialog.getExistingDirectory(self, tr("share.import.choose_folder_title"), "")
     if folder:
         _set_share_import_package(self, folder)
 
 
 def choose_share_import_target_folder(self) -> None:
-    folder = QFileDialog.getExistingDirectory(self, "选择导入目标文件夹", "")
+    folder = QFileDialog.getExistingDirectory(self, tr("share.import.choose_target_title"), "")
     if not folder:
         return
     self.koi_share_import_target_folder = folder
@@ -2923,7 +2946,7 @@ def create_share_import_preview_widget(parent=None):
     preview.setMinimumHeight(220)
     preview.setMaximumHeight(320)
     preview.setViewportMargins(0, 0, 0, 6)
-    preview.set_placeholder_text("选择或拖入 zip 分享包后，包内卡片会显示在这里。")
+    preview.set_placeholder_text(tr("share.import.preview_placeholder"))
     return preview
 
 
@@ -3002,10 +3025,10 @@ def _share_import_base(self, package: str | Path) -> dict:
         except TypeError:
             info = detect_card(card)
         except Exception as exc:
-            skipped_detect.append(f"{card.name}：识别失败 {exc}")
+            skipped_detect.append(tr("share.import.detect_failed", name=card.name, error=exc))
             continue
         if not getattr(info, "is_card", False):
-            skipped_detect.append(f"{card.name}：不是可识别卡片")
+            skipped_detect.append(tr("share.import.not_card", name=card.name))
             continue
         imported_meta = _share_import_meta_for_card(root, card, share_info)
         try:
@@ -3081,7 +3104,7 @@ def _share_import_build_plan(
         if target_mode == "folder":
             card_plan.append((card, folder_base / rel.parent if folder_base is not None else None, game))
         elif target is None:
-            skipped_cards.append(f"{card.name}：{reason}")
+            skipped_cards.append(tr("share.queue.reject.named", name=card.name, reason=reason))
         else:
             card_plan.append((card, target, game))
 
@@ -3115,7 +3138,7 @@ def _share_import_build_plan(
                     if game in mod_target_map:
                         candidate_targets = [mod_target_map[game]]
                 if not candidate_targets:
-                    skipped_mods.append(f"{mod.name}：无法判断目标 Mods 目录")
+                    skipped_mods.append(tr("share.import.mod_target_unknown", name=mod.name))
                     continue
                 for target in candidate_targets:
                     mod_plan.append((mod, target))
@@ -3147,58 +3170,58 @@ def _share_import_plan_text(plan: dict, *, preview: bool = True) -> str:
     mod_plan = plan.get("mod_plan") or []
     games = plan.get("games") or set()
     lines = [
-        "OnionProtocol 分享包预览" if preview else "即将导入 OnionProtocol 分享包",
+        tr("share.import.plan.preview_title") if preview else tr("share.import.plan.import_title"),
         "=" * 42,
-        f"来源：{plan.get('package')}",
-        f"导入目标：{'自选文件夹' if target_mode == 'folder' else '游戏目录'}",
-        f"识别卡片：{len(plan.get('cards') or [])} 张",
-        f"计划导入卡片：{len(card_plan)} 张",
-        f"zipmod：{len(plan.get('mods') or [])} 个",
-        f"计划导入 zipmod：{len(mod_plan)} 项",
-        f"涉及游戏：{', '.join(sorted(g.upper() for g in games)) or '-'}",
+        tr("share.import.plan.source", value=plan.get("package")),
+        tr("share.import.plan.target", value=tr("share.import.target_folder_short") if target_mode == "folder" else tr("share.import.target_game_short")),
+        tr("share.import.plan.detected_cards", count=len(plan.get("cards") or [])),
+        tr("share.import.plan.card_count", count=len(card_plan)),
+        tr("share.import.plan.mod_count", count=len(plan.get("mods") or [])),
+        tr("share.import.plan.mod_items", count=len(mod_plan)),
+        tr("share.import.plan.games", value=", ".join(sorted(g.upper() for g in games)) or "-"),
         "",
-        "规则：只复制，不移动；同名已存在则跳过，不覆盖。",
+        tr("share.import.plan.rule"),
     ]
     if target_mode == "folder" and not str(plan.get("target_folder") or "").strip():
-        lines.extend(["", "提示：请选择自选导入文件夹后再执行导入。"])
+        lines.extend(["", tr("share.import.plan.choose_folder_hint")])
 
-    lines.extend(["", "卡片目标："])
+    lines.extend(["", tr("share.import.plan.card_targets")])
     if card_plan:
         for card, target, game in card_plan[:12]:
-            target_text = str(target) if target is not None else "<待选择目标文件夹>"
+            target_text = str(target) if target is not None else tr("share.import.plan.pending_folder")
             game_text = game.upper() if game in {"kk", "kks"} else "-"
             lines.append(f"- {card.name} -> {game_text}：{target_text}")
         if len(card_plan) > 12:
-            lines.append(f"... 其余 {len(card_plan) - 12} 张已省略")
+            lines.append(tr("share.import.plan.cards_omitted", count=len(card_plan) - 12))
     else:
-        lines.append("- 无")
+        lines.append(tr("share.import.plan.none"))
 
-    lines.extend(["", "Mod 目标："])
+    lines.extend(["", tr("share.import.plan.mod_targets")])
     if mod_plan:
         shown: set[str] = set()
         for mod, target in mod_plan[:16]:
-            target_text = str(target) if target is not None else "<待选择目标文件夹>"
+            target_text = str(target) if target is not None else tr("share.import.plan.pending_folder")
             line = f"- {mod.name} -> {target_text}"
             if line in shown:
                 continue
             shown.add(line)
             lines.append(line)
         if len(mod_plan) > 16:
-            lines.append(f"... 其余 {len(mod_plan) - 16} 项已省略")
+            lines.append(tr("share.import.plan.items_omitted", count=len(mod_plan) - 16))
     else:
-        lines.append("- 无")
+        lines.append(tr("share.import.plan.none"))
 
     skipped_cards = plan.get("skipped_cards") or []
     skipped_mods = plan.get("skipped_mods") or []
     missing_mod_targets = plan.get("missing_mod_targets") or []
     if skipped_cards:
-        lines.extend(["", f"将跳过卡片：{len(skipped_cards)} 张"])
+        lines.extend(["", tr("share.import.plan.skip_cards", count=len(skipped_cards))])
         lines.extend(f"- {item}" for item in skipped_cards[:12])
     if skipped_mods:
-        lines.extend(["", f"将跳过 Mod：{len(skipped_mods)} 个"])
+        lines.extend(["", tr("share.import.plan.skip_mods", count=len(skipped_mods))])
         lines.extend(f"- {item}" for item in skipped_mods[:12])
     if missing_mod_targets:
-        lines.extend(["", "Mods 目录问题："])
+        lines.extend(["", tr("share.import.plan.mod_path_issues")])
         lines.extend(f"- {item}" for item in missing_mod_targets)
     return "\n".join(lines)
 
@@ -3245,11 +3268,11 @@ def preview_share_import_package(self) -> None:
     except zipfile.BadZipFile:
         _refresh_share_import_card_preview(self, [])
         if report is not None:
-            report.setPlainText("无法预览：选择的文件不是有效 zip 分享包。")
+            report.setPlainText(tr("share.import.preview_bad_zip"))
     except Exception as exc:
         _refresh_share_import_card_preview(self, [])
         if report is not None:
-            report.setPlainText(f"无法预览：{exc}")
+            report.setPlainText(tr("share.import.preview_failed", error=exc))
     finally:
         if temp_holder is not None:
             temp_holder.cleanup()
@@ -3266,10 +3289,10 @@ def import_or_restore_share_package(self):
     target_folder = _selected_share_import_target_folder(self)
     include_cards, include_mods = _share_import_selected_parts(self)
     if not include_cards and not include_mods:
-        QMessageBox.information(self, "提示", "请至少选择导入卡片或导入 Mod。")
+        QMessageBox.information(self, tr("common.information"), tr("share.import.select_part"))
         return
     if target_mode == "folder" and not target_folder:
-        QMessageBox.information(self, "提示", "请先选择自选导入文件夹。")
+        QMessageBox.information(self, tr("common.information"), tr("share.import.choose_folder_first"))
         return
 
     temp_holder = None
@@ -3288,13 +3311,13 @@ def import_or_restore_share_package(self):
         skipped_cards = plan.get("skipped_cards") or []
         skipped_mods = plan.get("skipped_mods") or []
         if not card_plan and not mod_plan:
-            QMessageBox.warning(self, "无法导入", _share_import_plan_text(plan, preview=False))
+            QMessageBox.warning(self, tr("share.import.unavailable_title"), _share_import_plan_text(plan, preview=False))
             return
 
         ret = QMessageBox.question(
             self,
-            "确认导入",
-            _share_import_plan_text(plan, preview=False) + "\n\n是否继续导入？",
+            tr("share.import.confirm_title"),
+            tr("share.import.confirm", plan=_share_import_plan_text(plan, preview=False)),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -3305,7 +3328,7 @@ def import_or_restore_share_package(self):
         errors: list[str] = []
         for card, target, _game in card_plan:
             if target is None:
-                errors.append(f"{card.name}：缺少目标文件夹")
+                errors.append(tr("share.import.target_missing", name=card.name))
                 continue
             status, detail = _share_copy_skip_existing(card, target)
             if status == "copied":
@@ -3317,7 +3340,7 @@ def import_or_restore_share_package(self):
         seen_mod_targets: set[tuple[str, str]] = set()
         for mod, target in mod_plan:
             if target is None:
-                errors.append(f"{mod.name}：缺少目标文件夹")
+                errors.append(tr("share.import.target_missing", name=mod.name))
                 continue
             key = (str(target.resolve(strict=False)).lower(), mod.name.lower())
             if key in seen_mod_targets:
@@ -3332,36 +3355,36 @@ def import_or_restore_share_package(self):
                 errors.append(detail)
 
         report = [
-            "导入/恢复完成",
+            tr("share.import.completed_title"),
             "=" * 42,
-            f"来源：{package}",
-            f"卡片复制：{copied_cards}",
-            f"卡片同名跳过：{skipped_existing_cards}",
-            f"Mod 复制：{copied_mods}",
-            f"Mod 同名跳过：{skipped_existing_mods}",
-            f"跳过卡片：{len(skipped_cards)}",
-            f"跳过 Mod：{len(skipped_mods)}",
-            f"异常：{len(errors)}",
+            tr("share.import.plan.source", value=package),
+            tr("share.import.result.cards_copied", count=copied_cards),
+            tr("share.import.result.cards_existing", count=skipped_existing_cards),
+            tr("share.import.result.mods_copied", count=copied_mods),
+            tr("share.import.result.mods_existing", count=skipped_existing_mods),
+            tr("share.import.result.cards_skipped", count=len(skipped_cards)),
+            tr("share.import.result.mods_skipped", count=len(skipped_mods)),
+            tr("share.import.result.errors", count=len(errors)),
         ]
         if skipped_cards:
-            report.extend(["", "跳过卡片："])
+            report.extend(["", tr("share.import.result.skipped_cards")])
             report.extend(f"- {item}" for item in skipped_cards[:30])
         if skipped_mods:
-            report.extend(["", "跳过 Mod："])
+            report.extend(["", tr("share.import.result.skipped_mods")])
             report.extend(f"- {item}" for item in skipped_mods[:30])
         if errors:
-            report.extend(["", "异常："])
+            report.extend(["", tr("share.import.result.error_section")])
             report.extend(f"- {item}" for item in errors[:30])
         text = "\n".join(report)
         if hasattr(self, "log"):
-            self.log(f"[分享整理导入] {text}")
+            self.log(tr("share.log.organize_import", message=text))
         if target_mode == "folder" and target_folder:
             self.koi_share_last_output = target_folder
-        QMessageBox.information(self, "导入/恢复完成", text)
+        QMessageBox.information(self, tr("share.import.completed_title"), text)
     except zipfile.BadZipFile:
-        QMessageBox.warning(self, "无法导入", "选择的文件不是有效 zip 分享包。")
+        QMessageBox.warning(self, tr("share.import.unavailable_title"), tr("share.import.bad_zip"))
     except Exception as exc:
-        QMessageBox.warning(self, "导入/恢复失败", str(exc))
+        QMessageBox.warning(self, tr("share.import.failed_title"), str(exc))
     finally:
         if temp_holder is not None:
             temp_holder.cleanup()

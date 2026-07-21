@@ -1,6 +1,8 @@
 # 卡片浏览器卡片文件操作：协调删除、重命名、移动和索引刷新。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QMimeData, QObject, Qt, QThread, QTimer, QUrl, Slot
@@ -69,14 +71,14 @@ class ResourceBrowserCardFileOpsMixin:
         target_folder = self._folder_path_from_key(str(folder_key or ""))
         entries = self._paths_to_entries(paths)
         if not entries:
-            QMessageBox.information(self, "\u65e0\u6cd5\u5904\u7406", "\u53ea\u652f\u6301\u62d6\u52a8\u5361\u7247\u6d4f\u89c8\u5668\u91cc\u7684\u5361\u7247\u5230\u6587\u4ef6\u5939\u3002")
+            QMessageBox.information(self, tr("card_browser.perform_dropped_cards_to_folder.text_3ee34b90d3"), tr("card_browser.perform_dropped_cards_to_folder.text_01a18d3b4c"))
             return
         sources = [Path(entry.path) for entry in entries if Path(entry.path).is_file()]
         self._start_file_operation_to_folder(
             sources,
             target_folder,
             mode="move" if move else "copy",
-            title="\u79fb\u52a8\u5361\u7247" if move else "\u590d\u5236\u5361\u7247",
+            title=tr("card_browser.perform_dropped_cards_to_folder.text_23ec9cb1a6") if move else tr("card_browser.perform_dropped_cards_to_folder.text_d79e007169"),
         )
 
     # 这个函数块负责处理卡片drag路径，服务浏览器网格、侧栏或详情的当前运行路径。
@@ -107,15 +109,15 @@ class ResourceBrowserCardFileOpsMixin:
             return
         ret = QMessageBox.question(
             self,
-            "\u5220\u9664\u5361\u7247",
-            f"\u786e\u5b9a\u8981\u5220\u9664\u9009\u4e2d\u7684 {len(entries)} \u5f20\u5361\u7247\u5417\uff1f\n\n\u4f1a\u4f18\u5148\u79fb\u5165\u56de\u6536\u7ad9\uff0c\u5e76\u4ece\u6d4f\u89c8\u5668\u7d22\u5f15\u4e2d\u79fb\u9664\u3002",
+            tr("card_browser.delete_card_entries.text_97055fecc6"),
+            tr("card_browser.delete_card_entries.text_90bc71f22f", value1=len(entries)),
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
         paths = [entry.path for entry in entries if Path(entry.path).exists()]
         self._start_delete_operation(
             paths,
-            title="\u5220\u9664\u5361\u7247",
+            title=tr("card_browser.delete_card_entries.text_97055fecc6"),
             view_policy=OperationViewPolicy.preserve(),
         )
 
@@ -123,23 +125,23 @@ class ResourceBrowserCardFileOpsMixin:
     def _rename_single_card_entry(self, entry: ResourceBrowserEntry) -> None:
         source = Path(entry.path)
         if not source.is_file():
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u6587\u4ef6\u4e0d\u5b58\u5728\uff1a\n{source}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.rename_single_card_entry.text_66002944d3", value1=source))
             return
-        name, ok = QInputDialog.getText(self, "\u91cd\u547d\u540d\u5361\u7247", "\u65b0\u6587\u4ef6\u540d\uff1a", text=source.name)
+        name, ok = QInputDialog.getText(self, tr("card_browser.rename_single_card_entry.text_cd39a644a5"), tr("card_browser.rename_single_card_entry.text_22f7f98e91"), text=source.name)
         if not ok:
             return
         filename, error = _safe_detail_filename(name, source.suffix)
         if error:
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", error)
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), error)
             return
         target = source.with_name(filename)
         if _path_key(source) != _path_key(target) and target.exists():
-            QMessageBox.warning(self, "\u91cd\u547d\u540d\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5df2\u5b58\u5728\uff1a\n{target}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.rename_single_card_entry.text_484efd9c9f", value1=target))
             return
         self._start_rename_operation(
             source,
             target,
-            title="\u91cd\u547d\u540d\u5361\u7247",
+            title=tr("card_browser.rename_single_card_entry.text_cd39a644a5"),
             is_dir=False,
             select_folder=target.parent,
             view_policy=OperationViewPolicy.preserve(),
@@ -161,31 +163,31 @@ class ResourceBrowserCardFileOpsMixin:
             try:
                 raw_name = self._bulk_rename_name_for_source(source, index, options)
             except Exception as exc:
-                QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", f"\u6a21\u677f\u683c\u5f0f\u65e0\u6548\uff1a\n{exc}")
+                QMessageBox.warning(self, tr("card_browser.bulk_rename_card_entries.text_947a6a1fbf"), tr("card_browser.bulk_rename_card_entries.text_ce76bb4ee4", value1=exc))
                 return
             filename, error = _safe_detail_filename(raw_name, source.suffix)
             if error:
-                QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", f"{source.name}\uff1a{error}")
+                QMessageBox.warning(self, tr("card_browser.bulk_rename_card_entries.text_947a6a1fbf"), f"{source.name}\uff1a{error}")
                 return
             target = source.with_name(filename)
             key = _path_key(target)
             if key in reserved:
-                QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", f"\u6a21\u677f\u751f\u6210\u4e86\u91cd\u590d\u6587\u4ef6\u540d\uff1a\n{target.name}")
+                QMessageBox.warning(self, tr("card_browser.bulk_rename_card_entries.text_947a6a1fbf"), tr("card_browser.bulk_rename_card_entries.text_e7dcd307fd", value1=target.name))
                 return
             reserved.add(key)
             if _path_key(source) != key and target.exists():
-                QMessageBox.warning(self, "\u6279\u91cf\u91cd\u547d\u540d\u5931\u8d25", f"\u76ee\u6807\u6587\u4ef6\u5df2\u5b58\u5728\uff1a\n{target}")
+                QMessageBox.warning(self, tr("card_browser.bulk_rename_card_entries.text_947a6a1fbf"), tr("card_browser.rename_single_card_entry.text_484efd9c9f", value1=target))
                 return
             if _path_key(source) != key or source.name != target.name:
                 targets.append((source, target))
         if not targets:
-            QMessageBox.information(self, "\u6279\u91cf\u91cd\u547d\u540d", "\u6ca1\u6709\u9700\u8981\u91cd\u547d\u540d\u7684\u5361\u7247\u3002")
+            QMessageBox.information(self, tr("card_browser.show_card_context_menu.text_ee0e3d62a1"), tr("card_browser.bulk_rename_card_entries.text_f2c544f0be"))
             return
         preview = BulkRenamePreviewDialog(targets, self)
         if preview.exec() != QDialog.DialogCode.Accepted:
             return
         self._start_rename_operation(
-            title="\u6279\u91cf\u91cd\u547d\u540d\u5361\u7247",
+            title=tr("card_browser.bulk_rename_card_entries.text_7152206f93"),
             select_folder=targets[0][1].parent,
             operations=[
                 {"source": source, "target": target, "is_dir": False}
@@ -201,7 +203,7 @@ class ResourceBrowserCardFileOpsMixin:
         if mode == "template":
             template = str(options.get("template") or "").strip()
             if not template:
-                raise ValueError("文件名模板不能为空。")
+                raise ValueError(tr("card_browser.bulk_rename_name_for_source.text_037dc91fb2"))
             start = int(options.get("start") or 1)
             step = int(options.get("step") or 1)
             pad = int(options.get("pad") or 0)
@@ -211,7 +213,7 @@ class ResourceBrowserCardFileOpsMixin:
         if mode == "replace":
             find_text = str(options.get("find") or "")
             if not find_text:
-                raise ValueError("查找内容不能为空。")
+                raise ValueError(tr("card_browser.bulk_rename_name_for_source.text_cec29b2532"))
             return stem.replace(find_text, str(options.get("replace") or ""))
         if mode == "affix":
             return f"{options.get('prefix') or ''}{stem}{options.get('suffix') or ''}"
@@ -236,25 +238,25 @@ class ResourceBrowserCardFileOpsMixin:
         paths = [entry.path for entry in entries]
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
-        open_action = menu.addAction("\u6253\u5f00\u6240\u5728\u6587\u4ef6\u5939")
-        rename_action = menu.addAction("\u91cd\u547d\u540d")
+        open_action = menu.addAction(tr("card_browser.show_card_context_menu.text_ba54ce3c46"))
+        rename_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_1cd80fd7a8"))
         rename_action.setEnabled(len(entries) == 1)
-        bulk_rename_action = menu.addAction("\u6279\u91cf\u91cd\u547d\u540d")
+        bulk_rename_action = menu.addAction(tr("card_browser.show_card_context_menu.text_ee0e3d62a1"))
         bulk_rename_action.setEnabled(len(entries) > 1)
-        paste_action = menu.addAction("\u7c98\u8d34\u5230\u6240\u5728\u6587\u4ef6\u5939")
+        paste_action = menu.addAction(tr("card_browser.show_card_context_menu.text_8f4252a385"))
         clipboard_reader = getattr(self, "_clipboard_paths_for_paste", None)
         clipboard_paths = clipboard_reader()[0] if callable(clipboard_reader) else []
         paste_action.setEnabled(bool(clipboard_paths))
-        history_action = menu.addAction("\u6700\u8fd1\u64cd\u4f5c")
+        history_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_5995e6480c"))
         keep_duplicate_action = None
         if bool(getattr(self, "_duplicate_view_active", False)) and str(getattr(entry, "duplicate_group_id", "") or ""):
             menu.addSeparator()
-            keep_duplicate_action = menu.addAction("\u8bbe\u4e3a\u672c\u7ec4\u4fdd\u7559")
+            keep_duplicate_action = menu.addAction(tr("card_browser.show_card_context_menu.text_d640894983"))
             keep_duplicate_action.setEnabled(str(getattr(entry, "duplicate_role", "") or "") != "keep")
         menu.addSeparator()
-        copy_action = menu.addAction("\u590d\u5236")
-        cut_action = menu.addAction("\u526a\u5207")
-        delete_action = menu.addAction("\u5220\u9664")
+        copy_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_4edd1d0087"))
+        cut_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_29b653b40e"))
+        delete_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_3755f56f2f"))
         action = menu.exec(global_pos)
         if action is None:
             return
@@ -304,16 +306,11 @@ class ResourceBrowserCardFileOpsMixin:
         percent = int(round(float(candidate.score or 0.0) * 100))
         loose_percent = int(round(float(candidate.loose_score or 0.0) * 100))
         text = (
-            "\u68c0\u6d4b\u5230\u5f53\u524d\u6587\u4ef6\u5939\u53ef\u80fd\u662f\u65e7\u5361\u7247\u6587\u4ef6\u5939\u79fb\u52a8\u540e\u7684\u4f4d\u7f6e\u3002\n\n"
-            f"\u65e7\u4f4d\u7f6e\uff1a\n{candidate.old_root}\n\n"
-            f"\u65b0\u4f4d\u7f6e\uff1a\n{candidate.new_root}\n\n"
-            f"\u7cbe\u786e\u5339\u914d\uff1a{candidate.matched_count}/{candidate.compared_count}\uff08{percent}%\uff09\n"
-            f"\u8def\u5f84+\u5927\u5c0f\u5339\u914d\uff1a{candidate.loose_matched_count}/{candidate.compared_count}\uff08{loose_percent}%\uff09\n\n"
-            "\u662f\u5426\u5c06\u65e7\u4f4d\u7f6e\u7684\u7528\u6237\u6807\u7b7e\u548c\u7d22\u5f15\u8fc1\u79fb\u5230\u5f53\u524d\u6587\u4ef6\u5939\uff1f"
+            tr("card_browser.confirm_moved_folder_candidate.text_09e6929635", value1=candidate.old_root, value2=candidate.new_root, value3=candidate.matched_count, value4=candidate.compared_count, value5=percent, value6=candidate.loose_matched_count, value7=candidate.compared_count, value8=loose_percent)
         )
         reply = QMessageBox.question(
             self,
-            "\u68c0\u6d4b\u5230\u6587\u4ef6\u5939\u79fb\u52a8",
+            tr("card_browser.confirm_moved_folder_candidate.text_eae1487d52"),
             text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
@@ -399,10 +396,7 @@ class ResourceBrowserCardFileOpsMixin:
                     pass
             if hasattr(self, "log"):
                 self.log(
-                    "[\u8d44\u6e90\u6d4f\u89c8\u5668] "
-                    f"\u5df2\u8fc1\u79fb\u79fb\u52a8\u6587\u4ef6\u5939\u7684\u7d22\u5f15 {index_changes} \u9879\uff0c"
-                    f"\u7528\u6237\u6807\u7b7e {tag_changes} \u9879\uff0c"
-                    f"\u6587\u4ef6\u5939\u6807\u8bb0 {int(folder_meta_changes.get('marks') or 0)} \u9879\u3002"
+                    tr("card_browser.apply_moved_folder_candidate.text_06a2256cfc", value1=index_changes, value2=tag_changes, value3=int(folder_meta_changes.get('marks') or 0))
                 )
             return True
         return False
@@ -440,7 +434,7 @@ class ResourceBrowserCardFileOpsMixin:
             logger = getattr(self, "log", None)
         if callable(logger):
             try:
-                logger(f"[资源浏览器][Cache] {message}")
+                logger(tr("card_browser.log_cached_index_debug.text_14863400d4", value1=message))
             except Exception:
                 pass
 
@@ -453,32 +447,30 @@ class ResourceBrowserCardFileOpsMixin:
         try:
             manifest = rb_cache.get_resource_index_manifest(folder)
         except Exception as exc:
-            return f"manifest 读取异常：{exc} path={manifest_path}"
+            return tr("card_browser.cached_folder_index_miss_reason.text_9044d3f3f0", value1=exc, value2=manifest_path)
         if not manifest:
-            return f"manifest 缺失或无 resource_index：path={manifest_path}"
+            return tr("card_browser.cached_folder_index_miss_reason.text_98639c4689", value1=manifest_path)
         if bool(manifest.get("dirty", False)):
             return f"manifest dirty：reason={manifest.get('dirty_reason', '')} path={manifest_path}"
         version = int(manifest.get("version", 0) or 0)
         if version != rb_cache.RESOURCE_INDEX_VERSION:
-            return f"manifest version 不匹配：manifest={version} current={rb_cache.RESOURCE_INDEX_VERSION}"
+            return tr("card_browser.cached_folder_index_miss_reason.text_d757ab249c", value1=version, value2=rb_cache.RESOURCE_INDEX_VERSION)
         manifest_recursive = bool(manifest.get("recursive", True))
         if manifest_recursive != bool(recursive):
-            return f"recursive 不匹配：manifest={manifest_recursive} current={bool(recursive)}"
+            return tr("card_browser.cached_folder_index_miss_reason.text_5408873460", value1=manifest_recursive, value2=bool(recursive))
         index_count = int(manifest.get("index_count", 0) or 0)
         if index_count <= 0:
-            return f"manifest index_count 无效：index_count={index_count}"
+            return tr("card_browser.cached_folder_index_miss_reason.text_b38ef4bdda", value1=index_count)
         try:
             current_signature = rb_cache.resource_index_signature(folder, recursive=bool(recursive))
         except Exception as exc:
-            return f"当前 signature 计算异常：{exc}"
+            return tr("card_browser.cached_folder_index_miss_reason.text_3f60db8a4e", value1=exc)
         manifest_signature = str(manifest.get("signature", "") or "")
         if manifest_signature != str(current_signature or ""):
             return (
-                "signature 不匹配："
-                f"manifest={manifest_signature[:12]} current={str(current_signature or '')[:12]} "
-                f"index_count={index_count} path={manifest_path}"
+                tr("card_browser.cached_folder_index_miss_reason.text_3cc9076f15", value1=manifest_signature[:12], value2=str(current_signature or '')[:12], value3=index_count, value4=manifest_path)
             )
-        return f"manifest fresh 判断未知失败：path={manifest_path} index_count={index_count}"
+        return tr("card_browser.cached_folder_index_miss_reason.text_a043b7b983", value1=manifest_path, value2=index_count)
 
     # 这个函数块负责处理过期缓存文件夹索引is可用，服务浏览器网格、侧栏或详情的当前运行路径。
     def _stale_cached_folder_index_is_usable(self, folder: str, *, recursive: bool) -> bool:
@@ -559,7 +551,7 @@ class ResourceBrowserCardFileOpsMixin:
         self._log_cached_index_debug(
             f"index sync start: folder={folder} root={root_path} recursive={recursive} reason={reason or ''}"
         )
-        self._show_stale_index_sync_status("\u6b63\u5728\u540c\u6b65\u7d22\u5f15", state="cache", priority=65, visible_ms=0)
+        self._show_stale_index_sync_status(tr("card_browser.repair_stale_cached_folder_index.text_40f5cd0386"), state="cache", priority=65, visible_ms=0)
 
         thread = QThread(self)
         worker = StaleResourceIndexRepairWorker(request=request)
@@ -663,17 +655,17 @@ class ResourceBrowserCardFileOpsMixin:
         error = str(data.get("error") or "")
         if bool(data.get("cancelled", False)):
             self._log_cached_index_debug(f"index sync cancelled: folder={data.get('folder', '')}")
-            self._show_stale_index_sync_status("\u7d22\u5f15\u540c\u6b65\u5df2\u53d6\u6d88", state="normal", priority=55, visible_ms=1600)
+            self._show_stale_index_sync_status(tr("card_browser.finish_stale_cached_folder_index_repair.text_870128091d"), state="normal", priority=55, visible_ms=1600)
             return
         if error:
             self._log_cached_index_debug(f"stale cache repair failed: folder={data.get('folder', '')} error={error}")
-            self._show_stale_index_sync_status("\u7d22\u5f15\u540c\u6b65\u5931\u8d25", state="error", priority=80, visible_ms=2600)
+            self._show_stale_index_sync_status(tr("card_browser.finish_stale_cached_folder_index_repair.text_9f539fa3dd"), state="error", priority=80, visible_ms=2600)
             return
         changed = int(data.get("changed") or 0)
         refresh_view = getattr(self, "_refresh_index_view_after_diff", None)
         if changed > 0 and callable(refresh_view):
             refresh_view(previous_filter)
-        self._show_stale_index_sync_status("\u7d22\u5f15\u5df2\u540c\u6b65", state="normal", priority=55, visible_ms=1600)
+        self._show_stale_index_sync_status(tr("card_browser.finish_stale_cached_folder_index_repair.text_6c15764a78"), state="normal", priority=55, visible_ms=1600)
         self._log_cached_index_debug(
             "stale cache repair done: "
             f"folder={data.get('folder', '')} changed={changed} "
@@ -691,14 +683,14 @@ class ResourceBrowserCardFileOpsMixin:
         if stage in {"done", "cancelled"}:
             return
         label = {
-            "start": "\u51c6\u5907\u540c\u6b65\u7d22\u5f15",
-            "index": "\u8bfb\u53d6\u7d22\u5f15",
-            "disk": "\u6bd4\u5bf9\u6587\u4ef6",
-            "diff": "\u8ba1\u7b97\u53d8\u66f4",
-            "apply": "\u5199\u5165\u7d22\u5f15",
-            "manifest": "\u66f4\u65b0\u7d22\u5f15\u72b6\u6001",
-            "parse": "\u89e3\u6790\u53d8\u66f4\u5361\u7247",
-        }.get(stage, "\u540c\u6b65\u7d22\u5f15")
+            "start": tr("card_browser.on_cached_index_sync_progress.text_8a165b924c"),
+            "index": tr("card_browser.on_cached_index_sync_progress.text_d873f79cdb"),
+            "disk": tr("card_browser.on_cached_index_sync_progress.text_1d200cdaac"),
+            "diff": tr("card_browser.on_cached_index_sync_progress.text_4b84268182"),
+            "apply": tr("card_browser.on_cached_index_sync_progress.text_f798d6a028"),
+            "manifest": tr("card_browser.on_cached_index_sync_progress.text_e716de577f"),
+            "parse": tr("card_browser.on_cached_index_sync_progress.text_3060dae640"),
+        }.get(stage, tr("card_browser.folder_ops.run.text_c0e4692dc8"))
         current = int(data.get("current") or 0)
         total = int(data.get("total") or 0)
         suffix = f" {current}/{total}" if total > 0 else ""
@@ -782,10 +774,10 @@ class ResourceBrowserCardFileOpsMixin:
         if not folder:
             return
         if not Path(folder).is_dir():
-            QMessageBox.warning(self, "\u6dfb\u52a0\u6587\u4ef6\u5939\u5931\u8d25", "\u9009\u62e9\u7684\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\u3002")
+            QMessageBox.warning(self, tr("card_browser.perform_scan_folder_from_sidebar.text_f48b70154d"), tr("card_browser.perform_scan_folder_from_sidebar.text_fd0596055a"))
             return
         if self._folder_add_thread is not None and self._folder_add_thread.isRunning():
-            QMessageBox.information(self, "\u6b63\u5728\u6dfb\u52a0", "\u5f53\u524d\u5df2\u6709\u6587\u4ef6\u5939\u6b63\u5728\u626b\u63cf\uff0c\u8bf7\u7a0d\u540e\u518d\u6dfb\u52a0\u3002")
+            QMessageBox.information(self, tr("card_browser.perform_scan_folder_from_sidebar.text_76fb9b9f94"), tr("card_browser.perform_scan_folder_from_sidebar.text_7f4c6369a8"))
             return
         owner = getattr(self, "owner_window", None)
         recursive_check = getattr(owner, "koi_manage_recursive_check", None)
@@ -805,14 +797,14 @@ class ResourceBrowserCardFileOpsMixin:
             options = _manage_scan_cache_options(owner, folder, False)
             options["streaming_index"] = True
         except Exception as exc:
-            QMessageBox.warning(self, "\u6dfb\u52a0\u6587\u4ef6\u5939\u5931\u8d25", f"\u65e0\u6cd5\u51c6\u5907\u626b\u63cf\u53c2\u6570\uff1a{exc}")
+            QMessageBox.warning(self, tr("card_browser.perform_scan_folder_from_sidebar.text_f48b70154d"), tr("card_browser.perform_scan_folder_from_sidebar.text_6a761040e2", value1=exc))
             return
         start_preflight(folder, recursive=recursive, options=options)
 
     # 这个函数块负责尝试激活缓存文件夹索引流程，失败时允许上层回退到完整路径。
     def _try_activate_cached_folder_index(self, folder: str) -> bool:
         if self._index_cache_conn is None:
-            self._log_cached_index_debug(f"缓存索引未命中：index_cache_conn 不可用，folder={folder}")
+            self._log_cached_index_debug(tr("card_browser.try_activate_cached_folder_index.text_88b892a268", value1=folder))
             return False
         owner = getattr(self, "owner_window", None)
         recursive_check = getattr(owner, "koi_manage_recursive_check", None)
@@ -842,7 +834,7 @@ class ResourceBrowserCardFileOpsMixin:
         cache_root: str | Path | None = None,
     ) -> bool:
         if self._index_cache_conn is None:
-            self._log_cached_index_debug(f"缓存索引未命中：index_cache_conn 不可用，folder={folder}")
+            self._log_cached_index_debug(tr("card_browser.try_activate_cached_folder_index.text_88b892a268", value1=folder))
             return False
         index_root = str(cache_root or folder or "").strip()
         select_folder = str(folder or "").strip()
@@ -859,14 +851,14 @@ class ResourceBrowserCardFileOpsMixin:
             else:
                 resolved_total = rb_cache.count_resource_index(self._index_cache_conn, root=index_root)
         except Exception as exc:
-            self._log_cached_index_debug(f"缓存索引未命中：检查异常 {exc} folder={folder} root={index_root}")
+            self._log_cached_index_debug(tr("card_browser.activate_cached_folder_index.text_5cb20a1c5b", value1=exc, value2=folder, value3=index_root))
             return False
         if resolved_total <= 0:
-            self._log_cached_index_debug(f"缓存索引未命中：索引计数为 0，folder={folder} root={index_root}")
+            self._log_cached_index_debug(tr("card_browser.activate_cached_folder_index.text_0bac0efd5c", value1=folder, value2=index_root))
             return False
 
         self._log_cached_index_debug(
-            f"缓存索引命中：folder={folder} root={index_root} total={resolved_total} recursive={recursive}"
+            tr("card_browser.activate_cached_folder_index.text_8293af01ad", value1=folder, value2=index_root, value3=resolved_total, value4=recursive)
         )
         self._add_index_root(index_root)
         self.report = None
@@ -910,7 +902,7 @@ class ResourceBrowserCardFileOpsMixin:
                 reason=stale_reason or "stale-cache",
             )
         if hasattr(self, "log"):
-            self.log(f"[\u8d44\u6e90\u6d4f\u89c8\u5668] \u5df2\u4f7f\u7528\u672a\u53d8\u66f4\u7684\u7f13\u5b58\u7d22\u5f15\uff1a{folder}")
+            self.log(tr("card_browser.activate_cached_folder_index.text_d05f59673c", value1=folder))
         return True
 
     # 这个函数块负责安排过期缓存文件夹索引repair延迟任务，合并短时间内的重复刷新。

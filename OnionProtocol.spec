@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
 datas = [
     ('icon.ico', '.'),
     ('icons', 'icons'),
+    ('locales', 'locales'),
     ('third_party/7zip', 'tools/7-Zip'),
     ('tools/unity_mod_bridge', 'tools/unity_mod_bridge'),
     ('tools/blender_bridge', 'tools/blender_bridge'),

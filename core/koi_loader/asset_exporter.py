@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import re
 import zipfile
@@ -150,7 +152,7 @@ def _save_image_preview(data, output_path: Path) -> tuple[int, int]:
     if callable(image):
         image = image()
     if image is None:
-        raise ValueError("对象没有可导出的 image。")
+        raise ValueError(tr("report.save_image_preview.text_e563eb5483"))
     width, height = 0, 0
     try:
         width, height = int(getattr(image, "width", 0) or 0), int(getattr(image, "height", 0) or 0)
@@ -164,7 +166,7 @@ def _save_image_preview(data, output_path: Path) -> tuple[int, int]:
 def _save_mesh_obj(data, output_path: Path) -> tuple[int, int]:
     exporter = getattr(data, "export", None)
     if not callable(exporter):
-        raise ValueError("Mesh 对象没有可用的 export()。")
+        raise ValueError(tr("report.save_mesh_obj.text_cae0d26732"))
     exported = exporter()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(exported, bytes):
@@ -210,7 +212,7 @@ def export_zipmod_unity_previews(
         max_meshes=max_meshes,
     )
     if not target.is_file():
-        report.warnings.append(f"文件不存在：{target}")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_c5c84d23a1", value1=target))
         return report
     if not available:
         report.warnings.append(status_text)
@@ -219,10 +221,10 @@ def export_zipmod_unity_previews(
     try:
         bundle_infos = _bundle_names_from_zip(target)
     except zipfile.BadZipFile:
-        report.warnings.append("不是有效 zip 文件，或文件已损坏。")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_747108f4d8"))
         return report
     except Exception as exc:
-        report.warnings.append(f"读取 zipmod 失败：{exc}")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_afed87984a", value1=exc))
         return report
 
     report.bundle_count = len(bundle_infos)
@@ -250,7 +252,7 @@ def export_zipmod_unity_previews(
                             bundle_path=info.filename,
                             type_name="Bundle",
                             ok=False,
-                            error=f"Unity 资源读取失败：{exc}",
+                            error=tr("report.export_zipmod_unity_previews.text_e2ae8e4e14", value1=exc),
                         )
                     )
                     report.failed_count += 1
@@ -297,12 +299,12 @@ def export_zipmod_unity_previews(
                         report.failed_count += 1
                     report.items.append(item)
     except Exception as exc:
-        report.warnings.append(f"资源导出失败：{exc}")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_f9dd77540b", value1=exc))
 
     if image_limit_reached:
-        report.warnings.append(f"图片导出达到上限：{max_images}。可调整参数后重新导出。")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_dba5009164", value1=max_images))
     if mesh_limit_reached:
-        report.warnings.append(f"Mesh 导出达到上限：{max_meshes}。可调整参数后重新导出。")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_dfa1265e3a", value1=max_meshes))
     return report
 
 
@@ -323,7 +325,7 @@ def _image_from_data(data):
 def _save_image_and_average(data, output_path: Path) -> tuple[int, int, Tuple[float, float, float]]:
     image = _image_from_data(data)
     if image is None:
-        raise ValueError("对象没有可导出的 image。")
+        raise ValueError(tr("report.save_image_preview.text_e563eb5483"))
     width, height = 0, 0
     try:
         width, height = int(getattr(image, "width", 0) or 0), int(getattr(image, "height", 0) or 0)
@@ -574,7 +576,7 @@ def export_zipmod_material_preview_package(
         max_meshes=max_meshes,
     )
     if not target.is_file():
-        report.warnings.append(f"文件不存在：{target}")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_c5c84d23a1", value1=target))
         return report
     if not available:
         report.warnings.append(status_text)
@@ -582,10 +584,10 @@ def export_zipmod_material_preview_package(
     try:
         bundle_infos = _bundle_names_from_zip(target)
     except zipfile.BadZipFile:
-        report.warnings.append("不是有效 zip 文件，或文件已损坏。")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_747108f4d8"))
         return report
     except Exception as exc:
-        report.warnings.append(f"读取 zipmod 失败：{exc}")
+        report.warnings.append(tr("report.export_zipmod_unity_previews.text_afed87984a", value1=exc))
         return report
 
     report.bundle_count = len(bundle_infos)
@@ -733,15 +735,15 @@ def export_zipmod_material_preview_package(
                         report.failed_count += 1
                     report.items.append(item)
     except Exception as exc:
-        report.warnings.append(f"材质预览包导出失败：{exc}")
+        report.warnings.append(tr("report.export_zipmod_material_preview_package.text_59b9eb23f9", value1=exc))
 
     report.exported_texture_count = exported_textures
     report.exported_material_count = exported_materials
     report.exported_mesh_count = exported_meshes
     if exported_materials == 0:
-        report.warnings.append("没有导出 Material。部分 zipmod 的材质可能藏在其他资源包或 TypeTree 不可读。")
+        report.warnings.append(tr("report.export_zipmod_material_preview_package.text_f525a38bc1"))
     if exported_meshes == 0:
-        report.warnings.append("没有导出 Mesh OBJ。可先用“读取 Unity 资源”确认是否存在 Mesh。")
+        report.warnings.append(tr("report.export_zipmod_material_preview_package.text_74a613820f"))
     return report
 
 
@@ -757,30 +759,30 @@ def save_material_preview_report(path: Path, report: MaterialPreviewReport) -> N
 
 def material_preview_report_to_text(report: MaterialPreviewReport) -> str:
     lines = [
-        "材质预览包导出报告",
-        f"文件：{report.file_name}",
-        f"路径：{report.path}",
-        f"输出目录：{report.output_dir or '未设置'}",
-        f"UnityPy：{'可用' if report.unitypy_available else '不可用'}",
+        tr("report.material_preview_report_to_text.text_68780c12bd"),
+        tr("report.material_preview_report_to_text.text_fdb2d62def", value1=report.file_name),
+        tr("report.character_smart_preview_report_to_text.text_417c47a3fd", value1=report.path),
+        tr("report.character_auto_preview_report_to_text.text_4f432b2f12", value1=report.output_dir or tr("report.scene_dependency_report_to_text.text_55a04b58cd")),
+        f"UnityPy：{tr("report.material_preview_report_to_text.text_e91365cf9e") if report.unitypy_available else tr("report.material_preview_report_to_text.text_beff4a1cd1")}",
     ]
     if report.unitypy_error:
-        lines.append(f"UnityPy 状态：{report.unitypy_error}")
+        lines.append(tr("report.material_preview_report_to_text.text_9f06f9e6f6", value1=report.unitypy_error))
     lines.extend([
         "",
-        "统计：",
-        f"- 候选资源包：{report.bundle_count}",
-        f"- 已分析资源包：{report.analyzed_bundle_count}",
-        f"- 已跳过资源包：{report.skipped_bundle_count}",
-        f"- 导出 Texture PNG：{report.exported_texture_count}",
-        f"- 导出 Material MTL：{report.exported_material_count}",
-        f"- 导出 Mesh OBJ：{report.exported_mesh_count}",
-        f"- 失败对象：{report.failed_count}",
+        tr("report.material_preview_report_to_text.text_9d1ba46304"),
+        tr("report.material_preview_report_to_text.text_ea85e8b58a", value1=report.bundle_count),
+        tr("report.material_preview_report_to_text.text_c6a15bbbf9", value1=report.analyzed_bundle_count),
+        tr("report.material_preview_report_to_text.text_9f6f84c81a", value1=report.skipped_bundle_count),
+        tr("report.material_preview_report_to_text.text_dc9b9ae86b", value1=report.exported_texture_count),
+        tr("report.material_preview_report_to_text.text_70e52285a6", value1=report.exported_material_count),
+        tr("report.material_preview_report_to_text.text_40c681e57d", value1=report.exported_mesh_count),
+        tr("report.material_preview_report_to_text.text_c633c6d3d0", value1=report.failed_count),
         "",
     ])
     if report.items:
-        lines.append("导出明细：")
+        lines.append(tr("report.material_preview_report_to_text.text_53220d6c49"))
         for item in report.items[:160]:
-            status = "成功" if item.ok else "失败"
+            status = tr("report.material_preview_report_to_text.text_51991a5d11") if item.ok else tr("report.characterautopreviewreport.text_3e3c8068bb")
             extra = []
             if item.name:
                 extra.append(f"name={item.name}")
@@ -802,10 +804,10 @@ def material_preview_report_to_text(report: MaterialPreviewReport) -> str:
                 extra.append(f"error={item.error}")
             lines.append(f"- {status} | {item.kind} | {item.type_name} | {item.path_id} | {item.bundle_path}" + (" | " + " | ".join(extra) if extra else ""))
         if len(report.items) > 160:
-            lines.append(f"... 还有 {len(report.items) - 160} 条未显示")
+            lines.append(tr("report.material_preview_report_to_text.text_5094d01c2b", value1=len(report.items) - 160))
         lines.append("")
     if report.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         lines.extend(f"- {item}" for item in report.warnings)
     return "\n".join(lines)
 
@@ -821,36 +823,36 @@ def save_unity_export_report(path: Path, report: UnityAssetExportReport) -> None
 
 def unity_export_report_to_text(report: UnityAssetExportReport) -> str:
     lines = [
-        "Unity 资源导出报告",
-        f"文件：{report.file_name}",
-        f"路径：{report.path}",
-        f"输出目录：{report.output_dir or '未设置'}",
-        f"UnityPy：{'可用' if report.unitypy_available else '不可用'}",
+        tr("report.unity_export_report_to_text.text_77182c6027"),
+        tr("report.material_preview_report_to_text.text_fdb2d62def", value1=report.file_name),
+        tr("report.character_smart_preview_report_to_text.text_417c47a3fd", value1=report.path),
+        tr("report.character_auto_preview_report_to_text.text_4f432b2f12", value1=report.output_dir or tr("report.scene_dependency_report_to_text.text_55a04b58cd")),
+        f"UnityPy：{tr("report.material_preview_report_to_text.text_e91365cf9e") if report.unitypy_available else tr("report.material_preview_report_to_text.text_beff4a1cd1")}",
     ]
     if report.unitypy_error:
-        lines.append(f"UnityPy 状态：{report.unitypy_error}")
+        lines.append(tr("report.material_preview_report_to_text.text_9f06f9e6f6", value1=report.unitypy_error))
     lines.extend([
         "",
-        "导出设置：",
-        f"- Texture2D：{'是' if report.export_textures else '否'}",
-        f"- Sprite：{'是' if report.export_sprites else '否'}",
-        f"- Mesh OBJ：{'是' if report.export_meshes else '否'}",
-        f"- 图片上限：{report.max_images}",
-        f"- Mesh 上限：{report.max_meshes}",
+        tr("report.unity_export_report_to_text.text_491da0d22b"),
+        f"- Texture2D：{tr("report.scene_info_to_text.text_30160a21b9") if report.export_textures else tr("report.scene_info_to_text.text_8bf5c10ad9")}",
+        f"- Sprite：{tr("report.scene_info_to_text.text_30160a21b9") if report.export_sprites else tr("report.scene_info_to_text.text_8bf5c10ad9")}",
+        f"- Mesh OBJ：{tr("report.scene_info_to_text.text_30160a21b9") if report.export_meshes else tr("report.scene_info_to_text.text_8bf5c10ad9")}",
+        tr("report.unity_export_report_to_text.text_ab731c320c", value1=report.max_images),
+        tr("report.unity_export_report_to_text.text_1b5b07687b", value1=report.max_meshes),
         "",
-        "统计：",
-        f"- 候选资源包：{report.bundle_count}",
-        f"- 已分析资源包：{report.analyzed_bundle_count}",
-        f"- 已跳过资源包：{report.skipped_bundle_count}",
-        f"- 导出图片：{report.exported_image_count}",
-        f"- 导出 Mesh：{report.exported_mesh_count}",
-        f"- 失败对象：{report.failed_count}",
+        tr("report.material_preview_report_to_text.text_9d1ba46304"),
+        tr("report.material_preview_report_to_text.text_ea85e8b58a", value1=report.bundle_count),
+        tr("report.material_preview_report_to_text.text_c6a15bbbf9", value1=report.analyzed_bundle_count),
+        tr("report.material_preview_report_to_text.text_9f6f84c81a", value1=report.skipped_bundle_count),
+        tr("report.unity_export_report_to_text.text_ae843c5154", value1=report.exported_image_count),
+        tr("report.unity_export_report_to_text.text_be976f16f2", value1=report.exported_mesh_count),
+        tr("report.material_preview_report_to_text.text_c633c6d3d0", value1=report.failed_count),
         "",
     ])
     if report.items:
-        lines.append("导出明细：")
+        lines.append(tr("report.material_preview_report_to_text.text_53220d6c49"))
         for item in report.items[:120]:
-            status = "成功" if item.ok else "失败"
+            status = tr("report.material_preview_report_to_text.text_51991a5d11") if item.ok else tr("report.characterautopreviewreport.text_3e3c8068bb")
             extra = []
             if item.name:
                 extra.append(f"name={item.name}")
@@ -867,10 +869,10 @@ def unity_export_report_to_text(report: UnityAssetExportReport) -> str:
             suffix = " | " + " | ".join(extra) if extra else ""
             lines.append(f"- {status} | {item.kind} | {item.type_name} | {item.path_id} | {item.bundle_path}{suffix}")
         if len(report.items) > 120:
-            lines.append(f"... 还有 {len(report.items) - 120} 条未显示")
+            lines.append(tr("report.material_preview_report_to_text.text_5094d01c2b", value1=len(report.items) - 120))
         lines.append("")
     if report.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         for warning in report.warnings:
             lines.append(f"- {warning}")
     return "\n".join(lines)

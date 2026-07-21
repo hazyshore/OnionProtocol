@@ -5,9 +5,24 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
+from app.i18n import tr
+
 from .card_resource_linker import CardResourceLinkReport, build_card_resource_link_report
 from .resource_reader import ZipEntrySummary, inspect_zipmod_resources
 from .unity_asset_reader import UnityObjectSummary, inspect_zipmod_unity_assets, unitypy_status
+
+
+COMPONENT_UNKNOWN = "unknown"
+COMPONENT_BODY_SKIN = "body_skin"
+COMPONENT_FACE_EYES = "face_eyes"
+COMPONENT_HAIR = "hair"
+COMPONENT_UPPER_CLOTHES = "upper_clothes"
+COMPONENT_LOWER_CLOTHES = "lower_clothes"
+COMPONENT_FOOTWEAR = "footwear"
+COMPONENT_ACCESSORY = "accessory"
+COMPONENT_MATERIAL = "material"
+COMPONENT_TEXTURE = "texture"
+COMPONENT_SCENE_OBJECT = "scene_object"
 
 
 @dataclass
@@ -21,7 +36,7 @@ class CardComponentCandidate:
     """
 
     guid: str
-    component_kind: str = "未知"
+    component_kind: str = COMPONENT_UNKNOWN
     confidence: int = 0
     object_type: str = ""
     object_name: str = ""
@@ -77,44 +92,46 @@ class CardComponentPreviewReport:
 
 
 KIND_ORDER = {
-    "身体/皮肤": 10,
-    "脸部/眼睛": 20,
-    "头发": 30,
-    "上衣/服装": 40,
-    "下装/裙裤": 50,
-    "鞋袜": 60,
-    "饰品": 70,
-    "材质": 80,
-    "贴图": 90,
-    "场景/物件": 100,
-    "未知": 999,
+    COMPONENT_BODY_SKIN: 10,
+    COMPONENT_FACE_EYES: 20,
+    COMPONENT_HAIR: 30,
+    COMPONENT_UPPER_CLOTHES: 40,
+    COMPONENT_LOWER_CLOTHES: 50,
+    COMPONENT_FOOTWEAR: 60,
+    COMPONENT_ACCESSORY: 70,
+    COMPONENT_MATERIAL: 80,
+    COMPONENT_TEXTURE: 90,
+    COMPONENT_SCENE_OBJECT: 100,
+    COMPONENT_UNKNOWN: 999,
 }
 
 # Keyword map is intentionally broad.  It is used only to *classify preview
 # candidates*, never to write data back or make hard compatibility claims.
+# i18n: exclude-start - multilingual game asset name signatures used for classification
 KIND_HINTS: list[tuple[str, tuple[str, ...]]] = [
-    ("头发", ("hair", "kami", "front", "back", "side", "bang", "tail", "pony", "twin", "髪", "发")),
-    ("上衣/服装", ("top", "tops", "shirt", "jacket", "coat", "dress", "onepiece", "one_piece", "cloth", "clothes", "wear", "bra", "inner", "upper", "制服", "衣", "上衣", "服")),
-    ("下装/裙裤", ("bottom", "skirt", "pants", "shorts", "panty", "lower", "legwear", "裙", "裤", "下装")),
-    ("鞋袜", ("shoe", "shoes", "boot", "boots", "socks", "sock", "stocking", "heel", "鞋", "袜")),
-    ("饰品", ("accessory", "accessories", "acc", "acs", "ribbon", "hat", "cap", "glasses", "ear", "neck", "bracelet", "ring", "wing", "tail", "horn", "饰", "配件")),
-    ("身体/皮肤", ("body", "skin", "nude", "torso", "hand", "arm", "leg", "foot", "bodytex", "身体", "皮肤")),
-    ("脸部/眼睛", ("face", "head", "eye", "eyes", "eyelash", "eyebrow", "mouth", "teeth", "tongue", "makeup", "cheek", "lip", "脸", "眼", "眉")),
-    ("材质", ("material", "mat_", "/mat", "shader", "材质")),
-    ("贴图", ("texture", "tex", "maintex", "diffuse", "albedo", "normal", "mask", "bump", "贴图")),
-    ("场景/物件", ("studio", "item", "prop", "map", "object", "furniture", "scene", "背景", "物件")),
+    (COMPONENT_HAIR, ("hair", "kami", "front", "back", "side", "bang", "tail", "pony", "twin", "髪", "发")),
+    (COMPONENT_UPPER_CLOTHES, ("top", "tops", "shirt", "jacket", "coat", "dress", "onepiece", "one_piece", "cloth", "clothes", "wear", "bra", "inner", "upper", "制服", "衣", "上衣", "服")),
+    (COMPONENT_LOWER_CLOTHES, ("bottom", "skirt", "pants", "shorts", "panty", "lower", "legwear", "裙", "裤", "下装")),
+    (COMPONENT_FOOTWEAR, ("shoe", "shoes", "boot", "boots", "socks", "sock", "stocking", "heel", "鞋", "袜")),
+    (COMPONENT_ACCESSORY, ("accessory", "accessories", "acc", "acs", "ribbon", "hat", "cap", "glasses", "ear", "neck", "bracelet", "ring", "wing", "tail", "horn", "饰", "配件")),
+    (COMPONENT_BODY_SKIN, ("body", "skin", "nude", "torso", "hand", "arm", "leg", "foot", "bodytex", "身体", "皮肤")),
+    (COMPONENT_FACE_EYES, ("face", "head", "eye", "eyes", "eyelash", "eyebrow", "mouth", "teeth", "tongue", "makeup", "cheek", "lip", "脸", "眼", "眉")),
+    (COMPONENT_MATERIAL, ("material", "mat_", "/mat", "shader", "材质")),
+    (COMPONENT_TEXTURE, ("texture", "tex", "maintex", "diffuse", "albedo", "normal", "mask", "bump", "贴图")),
+    (COMPONENT_SCENE_OBJECT, ("studio", "item", "prop", "map", "object", "furniture", "scene", "背景", "物件")),
 ]
+# i18n: exclude-end
 
 CATEGORY_HINTS = {
     # UAR CategoryNo values vary by context/plugin, so these are deliberately
     # low-confidence labels.  Keyword inference from names/paths can override.
-    "100": "头发",
-    "101": "头发",
-    "200": "上衣/服装",
-    "201": "下装/裙裤",
-    "202": "鞋袜",
-    "300": "饰品",
-    "350": "饰品",
+    "100": COMPONENT_HAIR,
+    "101": COMPONENT_HAIR,
+    "200": COMPONENT_UPPER_CLOTHES,
+    "201": COMPONENT_LOWER_CLOTHES,
+    "202": COMPONENT_FOOTWEAR,
+    "300": COMPONENT_ACCESSORY,
+    "350": COMPONENT_ACCESSORY,
 }
 
 
@@ -124,7 +141,7 @@ def _norm_text(*values: object) -> str:
 
 def infer_component_kind(*values: object, category: str = "", object_type: str = "") -> tuple[str, int]:
     text = _norm_text(*values)
-    best_kind = "未知"
+    best_kind = COMPONENT_UNKNOWN
     best_score = 0
     for kind, hints in KIND_HINTS:
         score = 0
@@ -138,11 +155,11 @@ def infer_component_kind(*values: object, category: str = "", object_type: str =
         best_kind = CATEGORY_HINTS[cat_text]
         best_score = max(best_score, 8)
     if object_type in {"Texture2D", "Sprite"} and best_score < 10:
-        best_kind, best_score = "贴图", 8
+        best_kind, best_score = COMPONENT_TEXTURE, 8
     elif object_type == "Material" and best_score < 10:
-        best_kind, best_score = "材质", 8
+        best_kind, best_score = COMPONENT_MATERIAL, 8
     elif object_type == "Mesh" and best_score == 0:
-        best_kind, best_score = "未知", 5
+        best_kind, best_score = COMPONENT_UNKNOWN, 5
     return best_kind, best_score
 
 
@@ -186,7 +203,7 @@ def _candidate_from_unity_object(link, obj: UnityObjectSummary) -> CardComponent
         texture_count=1 if obj.type_name in {"Texture2D", "Sprite"} else 0,
         material_count=1 if obj.type_name == "Material" else 0,
         preview_ready=obj.type_name == "Mesh" and obj.readable,
-        notes="UnityPy 对象" if obj.readable else f"UnityPy 对象读取失败：{obj.error}",
+        notes=tr("report.candidate_from_unity_object.text_2099f52c6c") if obj.readable else tr("report.candidate_from_unity_object.text_8fd36f7fdf", value1=obj.error),
     )
 
 
@@ -264,13 +281,13 @@ def build_card_component_preview_report(
         unitypy_status=unity_status_text,
     )
     if not link_report.links:
-        report.warnings.append("没有可关联的 Mod 依赖，无法定位角色部件资源。")
+        report.warnings.append(tr("report.build_card_component_preview_report.text_6e4608c4a7"))
         return report
 
     candidates: list[CardComponentCandidate] = []
     usable_links = [link for link in link_report.links if link.zipmod_path]
     if len(usable_links) > max_zipmods:
-        report.warnings.append(f"关联 zipmod 较多，本次只分析前 {max_zipmods} 个预览候选。")
+        report.warnings.append(tr("report.build_card_component_preview_report.text_06d6edfada", value1=max_zipmods))
         usable_links = usable_links[:max_zipmods]
 
     for link in usable_links:
@@ -282,21 +299,21 @@ def build_card_component_preview_report(
             shell = inspect_zipmod_resources(zip_path)
             report.analyzed_zipmod_count += 1
             for entry in shell.mesh_hints[:40]:
-                candidates.append(_candidate_from_zip_entry(link, entry, "MeshHint", "外层路径网格线索"))
+                candidates.append(_candidate_from_zip_entry(link, entry, "MeshHint", tr("report.build_card_component_preview_report.text_878361227a")))
             for entry in shell.model_files[:40]:
-                candidates.append(_candidate_from_zip_entry(link, entry, "ModelFile", "外层模型文件"))
+                candidates.append(_candidate_from_zip_entry(link, entry, "ModelFile", tr("report.build_card_component_preview_report.text_96ef8af264")))
             for entry in shell.material_hints[:40]:
-                candidates.append(_candidate_from_zip_entry(link, entry, "MaterialHint", "外层路径材质线索"))
+                candidates.append(_candidate_from_zip_entry(link, entry, "MaterialHint", tr("report.build_card_component_preview_report.text_ad95089141")))
             for entry in shell.textures[:60]:
-                candidates.append(_candidate_from_zip_entry(link, entry, "TextureFile", "外层贴图文件"))
+                candidates.append(_candidate_from_zip_entry(link, entry, "TextureFile", tr("report.build_card_component_preview_report.text_330a906779")))
             for entry in shell.thumbnails[:30]:
-                candidates.append(_candidate_from_zip_entry(link, entry, "Thumbnail", "外层缩略图候选"))
+                candidates.append(_candidate_from_zip_entry(link, entry, "Thumbnail", tr("report.build_card_component_preview_report.text_3c09b5c8c9")))
             # Even if UnityPy is absent, AssetBundle candidates are useful because
             # they tell the user where previewable resources may live.
             for entry in (shell.asset_bundles + shell.bundle_candidates)[:80]:
-                candidates.append(_candidate_from_zip_entry(link, entry, "AssetBundle", "AssetBundle 候选"))
+                candidates.append(_candidate_from_zip_entry(link, entry, "AssetBundle", tr("report.build_card_component_preview_report.text_dad9787a73")))
         except Exception as exc:
-            report.warnings.append(f"读取 zipmod 外层资源失败：{zip_path.name} | {exc}")
+            report.warnings.append(tr("report.build_card_component_preview_report.text_fcb6300656", value1=zip_path.name, value2=exc))
 
         if deep_unity and available:
             try:
@@ -312,7 +329,7 @@ def build_card_component_preview_report(
                         if obj.type_name in {"Mesh", "Texture2D", "Sprite", "Material"}:
                             candidates.append(_candidate_from_unity_object(link, obj))
             except Exception as exc:
-                report.warnings.append(f"UnityPy 深度读取失败：{zip_path.name} | {exc}")
+                report.warnings.append(tr("report.build_card_component_preview_report.text_4e580fa665", value1=zip_path.name, value2=exc))
         elif deep_unity and not available:
             # One concise warning is enough.
             pass
@@ -335,7 +352,7 @@ def build_card_component_preview_report(
     report.material_candidate_count = sum(1 for c in candidates if c.object_type in {"Material", "MaterialHint"})
     report.preview_ready_count = sum(1 for c in candidates if c.preview_ready)
     if deep_unity and not available:
-        report.warnings.append("UnityPy 未安装，当前只显示外层路径线索；安装 UnityPy 后可列出真实 Mesh/Texture/Material 对象。")
+        report.warnings.append(tr("report.build_card_component_preview_report.text_c91ffd8b20"))
     return report
 
 
@@ -351,36 +368,36 @@ def save_component_preview_report(path: str | Path, report: CardComponentPreview
 
 def component_preview_report_to_text(report: CardComponentPreviewReport) -> str:
     lines = [
-        "角色卡部件级资源定位报告",
-        f"卡片：{report.card_file_name}",
-        f"路径：{report.card_path}",
-        f"目标游戏：{report.game.upper()}",
-        f"UnityPy：{'可用' if report.unitypy_available else '不可用'} | {report.unitypy_status}",
+        tr("report.component_preview_report_to_text.text_d7e18d08e3"),
+        tr("report.character_smart_preview_report_to_text.text_fc889159aa", value1=report.card_file_name),
+        tr("report.character_smart_preview_report_to_text.text_417c47a3fd", value1=report.card_path),
+        tr("report.scene_dependency_report_to_text.text_6d9e4bca24", value1=report.game.upper()),
+        f"UnityPy：{tr("report.material_preview_report_to_text.text_e91365cf9e") if report.unitypy_available else tr("report.material_preview_report_to_text.text_beff4a1cd1")} | {report.unitypy_status}",
         "",
     ]
     if report.link_report:
         lr = report.link_report
         lines.extend([
-            "依赖关联：",
-            f"- 需求 GUID：{lr.required_count}",
-            f"- 游戏已安装：{lr.installed_count}",
-            f"- 仓库可用：{lr.repository_count}",
-            f"- 未找到：{lr.missing_count}",
-            f"- 预览候选 zipmod：{lr.preview_candidate_count}",
+            tr("report.component_preview_report_to_text.text_41b9352a69"),
+            tr("report.character_auto_preview_report_to_text.text_9db74437a4", value1=lr.required_count),
+            tr("report.component_preview_report_to_text.text_fb37e8940a", value1=lr.installed_count),
+            tr("report.component_preview_report_to_text.text_6ab1978b71", value1=lr.repository_count),
+            tr("report.character_auto_preview_report_to_text.text_4be37ae40e", value1=lr.missing_count),
+            tr("report.card_resource_link_report_to_text.text_4d1ce66983", value1=lr.preview_candidate_count),
             "",
         ])
     lines.extend([
-        "部件候选：",
-        f"- 总数：{report.component_count}",
-        f"- Mesh 候选：{report.mesh_candidate_count}",
-        f"- 贴图候选：{report.texture_candidate_count}",
-        f"- 材质候选：{report.material_candidate_count}",
-        f"- 可直接预览 Mesh：{report.preview_ready_count}",
-        f"- 已分析 zipmod：{report.analyzed_zipmod_count}",
+        tr("report.component_preview_report_to_text.text_24bde542c8"),
+        tr("report.component_preview_report_to_text.text_cf8b419bca", value1=report.component_count),
+        tr("report.component_preview_report_to_text.text_8168a37c3e", value1=report.mesh_candidate_count),
+        tr("report.component_preview_report_to_text.text_24a47a8d96", value1=report.texture_candidate_count),
+        tr("report.component_preview_report_to_text.text_64abbcdddf", value1=report.material_candidate_count),
+        tr("report.character_auto_preview_report_to_text.text_4a960a2f27", value1=report.preview_ready_count),
+        tr("report.component_preview_report_to_text.text_960b8a9721", value1=report.analyzed_zipmod_count),
         "",
     ])
     if report.candidates:
-        lines.append("候选明细：")
+        lines.append(tr("report.component_preview_report_to_text.text_f0e8b724d9"))
         for item in report.candidates[:120]:
             extra = []
             if item.object_name:
@@ -398,13 +415,33 @@ def component_preview_report_to_text(report: CardComponentPreviewReport) -> str:
             if item.property_name:
                 extra.append(f"property={item.property_name}")
             suffix = " | " + " | ".join(extra) if extra else ""
-            state = "可预览" if item.preview_ready else "线索"
-            lines.append(f"- [{item.component_kind}] {state} | {item.object_type} | {item.zipmod_name or item.zipmod_file_name} | {item.resource_path or item.bundle_path}{suffix}")
+            state = tr("report.component_preview_report_to_text.text_95cb69c63c") if item.preview_ready else tr("report.component_preview_report_to_text.text_8de0b8fb1d")
+            lines.append(f"- [{component_kind_label(item.component_kind)}] {state} | {item.object_type} | {item.zipmod_name or item.zipmod_file_name} | {item.resource_path or item.bundle_path}{suffix}")
         if len(report.candidates) > 120:
-            lines.append(f"... 还有 {len(report.candidates) - 120} 项未显示")
+            lines.append(tr("report.format_entries.text_f3fc04a534", value1=len(report.candidates) - 120))
         lines.append("")
     if report.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         for warning in report.warnings:
             lines.append(f"- {warning}")
     return "\n".join(lines)
+
+COMPONENT_LABEL_KEYS = {
+    COMPONENT_UNKNOWN: "report.component.unknown",
+    COMPONENT_BODY_SKIN: "report.component.body_skin",
+    COMPONENT_FACE_EYES: "report.component.face_eyes",
+    COMPONENT_HAIR: "report.component.hair",
+    COMPONENT_UPPER_CLOTHES: "report.component.upper_clothes",
+    COMPONENT_LOWER_CLOTHES: "report.component.lower_clothes",
+    COMPONENT_FOOTWEAR: "report.component.footwear",
+    COMPONENT_ACCESSORY: "report.component.accessory",
+    COMPONENT_MATERIAL: "report.component.material",
+    COMPONENT_TEXTURE: "report.component.texture",
+    COMPONENT_SCENE_OBJECT: "report.component.scene_object",
+}
+
+
+def component_kind_label(value: object) -> str:
+    code = str(value or COMPONENT_UNKNOWN)
+    key = COMPONENT_LABEL_KEYS.get(code)
+    return tr(key) if key else code

@@ -1,6 +1,8 @@
 # 卡片浏览器导入分享操作：处理导入游戏、分享中心和预览对话框。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import re
 from pathlib import Path
 
@@ -67,22 +69,22 @@ def _target_dir_for_game_import(self, path: str | Path):
     if file_type == "character":
         gender = _infer_card_gender(self, path, game, item)
         if gender not in {"female", "male"}:
-            return None, file_type, game, "\u65e0\u6cd5\u5224\u65ad\u89d2\u8272\u5361\u6027\u522b"
+            return None, file_type, game, tr("card_browser.target_dir_for_game_import.text_45a3e3c585")
         target = str(cfg.get(f"{game}_{gender}", "") or "").strip()
         if not target:
-            return None, file_type, game, f"\u672a\u8bbe\u7f6e {game.upper()} {gender} \u89d2\u8272\u5361\u76ee\u5f55"
+            return None, file_type, game, tr("card_browser.target_dir_for_game_import.text_c01af29ce5", value1=game.upper(), value2=gender)
         return Path(target), file_type, game, ""
     if file_type == "coordinate":
         target = str(cfg.get(f"{game}_coordinate", "") or "").strip()
         if not target:
-            return None, file_type, game, f"\u672a\u8bbe\u7f6e {game.upper()} \u670d\u88c5\u5361\u76ee\u5f55"
+            return None, file_type, game, tr("card_browser.target_dir_for_game_import.text_894cca9033", value1=game.upper())
         return Path(target), file_type, game, ""
     if file_type == "scene":
         target = str(cfg.get(f"{game}_scene", "") or "").strip()
         if not target:
-            return None, file_type, game, f"\u672a\u8bbe\u7f6e {game.upper()} \u573a\u666f\u5361\u76ee\u5f55"
+            return None, file_type, game, tr("card_browser.target_dir_for_game_import.text_71af76a061", value1=game.upper())
         return Path(target), file_type, game, ""
-    return None, file_type, game, "\u53ea\u652f\u6301\u89d2\u8272\u5361\u3001\u670d\u88c5\u5361\u3001\u573a\u666f\u5361"
+    return None, file_type, game, tr("card_browser.target_dir_for_game_import.text_6042bb4c2c")
 
 
 # 这个函数块负责处理依赖检查用于导入，保持旧动作入口统一走 v2 operations。
@@ -96,8 +98,8 @@ def _dependency_check_for_import(self, path: str | Path, game: str):
 
 # 这个函数块负责构建游戏导入计划数据或控件，供后续渲染和操作复用。 这里的选择来源必须来自 v2 浏览器路径数据。
 def _build_game_import_plan(self, paths: list[str]) -> tuple[list[tuple[Path, Path, str, str]], list[str], list[str], list[str]]:
-    progress = QProgressDialog("\u6b63\u5728\u68c0\u67e5\u5bfc\u5165\u9879\u76ee...", "\u53d6\u6d88", 0, len(paths), self)
-    progress.setWindowTitle("\u5bfc\u5165\u5230\u6e38\u620f")
+    progress = QProgressDialog(tr("card_browser.build_game_import_plan.text_4e78424e2f"), tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"), 0, len(paths), self)
+    progress.setWindowTitle(tr("card_browser.build_game_import_plan.text_212eaa9464"))
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
@@ -117,14 +119,14 @@ def _build_game_import_plan(self, paths: list[str]) -> tuple[list[tuple[Path, Pa
             break
         path = Path(raw)
         progress.setValue(index - 1)
-        progress.setLabelText(f"\u6b63\u5728\u68c0\u67e5\uff1a{index}/{len(paths)}\n{path.name}")
+        progress.setLabelText(tr("card_browser.build_game_import_plan.text_0cd2b250e1", value1=index, value2=len(paths), value3=path.name))
         QApplication.processEvents()
         key = _path_match_key(path)
         if not key or key in seen:
             continue
         seen.add(key)
         if not path.is_file():
-            skipped_error.append(f"{path.name or raw}\uff1a\u6587\u4ef6\u4e0d\u5b58\u5728")
+            skipped_error.append(tr("card_browser.organize_current_manage_folder.text_4312137d73", value1=path.name or raw))
             continue
         target_dir, file_type, game, reason = _target_dir_for_game_import(self, path)
         if target_dir is None:
@@ -153,19 +155,19 @@ def _show_no_importable_cards_message(
     skipped_target = list(skipped_target or [])
     skipped_unsupported = list(skipped_unsupported or [])
     skipped_error = list(skipped_error or [])
-    message = ["\u6ca1\u6709\u53ef\u5bfc\u5165\u7684\u5361\u7247\u3002", ""]
+    message = [tr("card_browser.show_no_importable_cards_message.text_e218ea575f"), ""]
     if skipped_missing:
-        message.append(f"Mod \u7f3a\u5931\u8df3\u8fc7\uff1a{len(skipped_missing)}")
+        message.append(tr("card_browser.show_no_importable_cards_message.text_6f795c1df8", value1=len(skipped_missing)))
         message.extend(f"- {line}" for line in skipped_missing[:8])
     if skipped_target:
-        message.append(f"\u76ee\u6807\u76ee\u5f55\u4e0d\u53ef\u7528\uff1a{len(skipped_target)}")
+        message.append(tr("card_browser.show_no_importable_cards_message.text_71c9e4843e", value1=len(skipped_target)))
         message.extend(f"- {line}" for line in skipped_target[:8])
     if skipped_unsupported:
-        message.append(f"\u4e0d\u652f\u6301\u7c7b\u578b\uff1a{len(skipped_unsupported)}")
+        message.append(tr("card_browser.show_no_importable_cards_message.text_d80e2d9c2c", value1=len(skipped_unsupported)))
     if skipped_error:
-        message.append(f"\u5f02\u5e38\uff1a{len(skipped_error)}")
+        message.append(tr("card_browser.show_no_importable_cards_message.text_ccca803f9c", value1=len(skipped_error)))
         message.extend(f"- {line}" for line in skipped_error[:8])
-    QMessageBox.information(self, "\u5bfc\u5165\u5230\u6e38\u620f", "\n".join(message))
+    QMessageBox.information(self, tr("card_browser.build_game_import_plan.text_212eaa9464"), "\n".join(message))
 
 
 # 这个函数块负责处理确认and复制游戏导入计划，保持旧动作入口统一走 v2 operations。
@@ -193,28 +195,28 @@ def _confirm_and_copy_game_import_plan(
         return False
 
     preview = [
-        f"\u5c06\u5bfc\u5165\u5230\u6e38\u620f\uff1a{len(plan)} \u4e2a",
-        f"Mod \u7f3a\u5931\u5c06\u8df3\u8fc7\uff1a{len(skipped_missing)} \u4e2a",
-        f"\u76ee\u6807\u76ee\u5f55\u4e0d\u53ef\u7528\u5c06\u8df3\u8fc7\uff1a{len(skipped_target)} \u4e2a",
-        f"\u4e0d\u652f\u6301\u7c7b\u578b\u5c06\u8df3\u8fc7\uff1a{len(skipped_unsupported)} \u4e2a",
-        f"\u5f02\u5e38\u5c06\u8df3\u8fc7\uff1a{len(skipped_error)} \u4e2a",
+        tr("card_browser.confirm_and_copy_game_import_plan.text_ca0400945b", value1=len(plan)),
+        tr("card_browser.confirm_and_copy_game_import_plan.text_38fc2a129b", value1=len(skipped_missing)),
+        tr("card_browser.confirm_and_copy_game_import_plan.text_f82bdd6213", value1=len(skipped_target)),
+        tr("card_browser.confirm_and_copy_game_import_plan.text_ad49995301", value1=len(skipped_unsupported)),
+        tr("card_browser.confirm_and_copy_game_import_plan.text_4d21caf830", value1=len(skipped_error)),
         "",
-        "\u5bfc\u5165\u7b56\u7565\uff1a\u53ea\u590d\u5236\uff0c\u4e0d\u79fb\u52a8\u6e90\u6587\u4ef6\uff1b\u540c\u540d\u6587\u4ef6\u5df2\u5b58\u5728\u65f6\u8df3\u8fc7\uff0c\u4e0d\u8986\u76d6\u3002",
+        tr("card_browser.confirm_and_copy_game_import_plan.text_9579818ede"),
         "",
-        "\u5bfc\u5165\u9884\u89c8\uff1a",
+        tr("card_browser.confirm_and_copy_game_import_plan.text_77d55a3758"),
     ]
     for path, target_dir, _file_type, game in plan[:10]:
         preview.append(f"{path.name}  ->  {game.upper()}\uff1a{target_dir}")
     if len(plan) > 10:
-        preview.append(f"... \u5176\u4f59 {len(plan) - 10} \u4e2a\u5df2\u7701\u7565")
+        preview.append(tr("card_browser.confirm_and_copy_game_import_plan.text_8d36e67185", value1=len(plan) - 10))
     if skipped_missing:
-        preview.extend(["", "Mod \u7f3a\u5931\u8df3\u8fc7\u793a\u4f8b\uff1a"])
+        preview.extend(["", tr("card_browser.confirm_and_copy_game_import_plan.text_5ca65adf1f")])
         preview.extend(f"- {line}" for line in skipped_missing[:8])
-    preview.extend(["", "\u662f\u5426\u7ee7\u7eed\u5bfc\u5165\uff1f"])
+    preview.extend(["", tr("card_browser.confirm_and_copy_game_import_plan.text_79922be967")])
 
     ret = QMessageBox.question(
         self,
-        "\u786e\u8ba4\u5bfc\u5165\u5230\u6e38\u620f",
+        tr("card_browser.confirm_and_copy_game_import_plan.text_3bf7773789"),
         "\n".join(preview),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
@@ -235,28 +237,23 @@ def _confirm_and_copy_game_import_plan(
 
     if hasattr(self, "log"):
         lines = [
-            f"[\u5361\u7247\u6d4f\u89c8\u5668] \u5bfc\u5165\u5230\u6e38\u620f\u5b8c\u6210\uff1a\u590d\u5236 {copied} \u4e2a\uff0c\u540c\u540d\u8df3\u8fc7 {skipped_existing} \u4e2a\uff0c\u590d\u5236\u5931\u8d25 {len(copy_errors)} \u4e2a\u3002",
-            f"  Mod \u7f3a\u5931\u8df3\u8fc7\uff1a{len(skipped_missing)}\uff1b\u76ee\u6807\u76ee\u5f55\u4e0d\u53ef\u7528\uff1a{len(skipped_target)}\uff1b\u4e0d\u652f\u6301\u7c7b\u578b\uff1a{len(skipped_unsupported)}\uff1b\u68c0\u67e5\u5f02\u5e38\uff1a{len(skipped_error)}\u3002",
+            tr("card_browser.confirm_and_copy_game_import_plan.text_601ef737ff", value1=copied, value2=skipped_existing, value3=len(copy_errors)),
+            tr("card_browser.confirm_and_copy_game_import_plan.text_79f666253c", value1=len(skipped_missing), value2=len(skipped_target), value3=len(skipped_unsupported), value4=len(skipped_error)),
         ]
         if skipped_missing:
-            lines.append("  Mod \u7f3a\u5931\u8df3\u8fc7\u793a\u4f8b\uff1a")
+            lines.append(tr("card_browser.confirm_and_copy_game_import_plan.text_bd66138951"))
             lines.extend(f"  - {line}" for line in skipped_missing[:10])
         if copy_errors:
-            lines.append("  \u590d\u5236\u5931\u8d25\u793a\u4f8b\uff1a")
+            lines.append(tr("card_browser.confirm_and_copy_game_import_plan.text_4da717e2a9"))
             lines.extend(f"  - {line}" for line in copy_errors[:10])
         self.log("\n".join(lines))
 
     message = (
-        f"\u590d\u5236\u6210\u529f\uff1a{copied} \u4e2a\n"
-        f"\u540c\u540d\u5df2\u5b58\u5728\u8df3\u8fc7\uff1a{skipped_existing} \u4e2a\n"
-        f"Mod \u7f3a\u5931\u8df3\u8fc7\uff1a{len(skipped_missing)} \u4e2a\n"
-        f"\u76ee\u6807\u76ee\u5f55\u4e0d\u53ef\u7528\u8df3\u8fc7\uff1a{len(skipped_target)} \u4e2a\n"
-        f"\u4e0d\u652f\u6301\u7c7b\u578b\u8df3\u8fc7\uff1a{len(skipped_unsupported)} \u4e2a\n"
-        f"\u5f02\u5e38\u8df3\u8fc7\uff1a{len(skipped_error)} \u4e2a"
+        tr("card_browser.confirm_and_copy_game_import_plan.text_e12338168a", value1=copied, value2=skipped_existing, value3=len(skipped_missing), value4=len(skipped_target), value5=len(skipped_unsupported), value6=len(skipped_error))
     )
     if copy_errors:
-        message += f"\n\n\u590d\u5236\u5931\u8d25 {len(copy_errors)} \u4e2a\uff1a\n" + "\n".join(copy_errors[:8])
-    QMessageBox.information(self, "\u5bfc\u5165\u5b8c\u6210", message)
+        message += tr("card_browser.confirm_and_copy_game_import_plan.text_76066b78f8", value1=len(copy_errors)) + "\n".join(copy_errors[:8])
+    QMessageBox.information(self, tr("card_browser.confirm_and_copy_game_import_plan.text_75c33f5c2e"), message)
     return copied > 0
 
 
@@ -268,8 +265,8 @@ def _game_import_mod_check_jobs(self, plan: list[tuple[Path, Path, str, str]]) -
         fallback_game = "kk"
     repo_sources: list[dict[str, str]] = []
     for source_key, source_label in (
-        ("mod_repository", "Mod 仓库"),
-        ("mod_repository_2", "Mod 仓库 2"),
+        ("mod_repository", tr("card_browser.game_import_mod_check_jobs.text_2be34e432b")),
+        ("mod_repository_2", tr("card_browser.game_import_mod_check_jobs.text_c0f7da6b9d")),
     ):
         root = str(cfg.get(source_key, "") or "").strip()
         if root:
@@ -315,19 +312,19 @@ def _filter_game_import_plan_after_mod_check(
     data = dict(payload or {}) if isinstance(payload, dict) else {}
     reports = dict(data.get("reports") or {})
     for line in list(data.get("errors") or []):
-        skipped_error.append(f"\u4f9d\u8d56\u68c0\u67e5\u5931\u8d25\uff1a{line}")
+        skipped_error.append(tr("card_browser.filter_game_import_plan_after_mod_check.text_bd724d32d5", value1=line))
     out: list[tuple[Path, Path, str, str]] = []
     for item in plan:
         path = item[0]
         report = reports.get(_path_match_key(path))
         if report is None:
-            skipped_error.append(f"{path.name}\uff1a\u4f9d\u8d56\u68c0\u67e5\u672a\u8fd4\u56de\u7ed3\u679c")
+            skipped_error.append(tr("card_browser.filter_game_import_plan_after_mod_check.text_0733684178", value1=path.name))
             continue
         _sync_item_dependency_report(self, report, path)
         update_row_dependency_counts_by_path(self, path, report)
         missing = list(getattr(report, "missing", []) or [])
         if missing:
-            skipped_missing.append(f"{path.name}\uff1a\u7f3a\u5931 {len(missing)} \u4e2a Mod")
+            skipped_missing.append(tr("card_browser.filter_game_import_plan_after_mod_check.text_a13bf5f1d3", value1=path.name, value2=len(missing)))
             continue
         out.append(item)
     return out
@@ -362,7 +359,7 @@ class _GameImportModCheckBridge(QObject):
     def on_progress(self, current: int, total: int, message: str):
         self.progress.setRange(0, max(1, int(total or 1)))
         self.progress.setValue(max(0, int(current or 0)))
-        self.progress.setLabelText(str(message or "\u6b63\u5728\u68c0\u67e5 Mod \u7f3a\u5931..."))
+        self.progress.setLabelText(str(message or tr("card_browser.start_game_import_mod_check.text_9fa0843c85")))
 
     # 这个函数块负责处理完成事件或后台回调，把外部信号落到当前对象状态。 这里的选择来源必须来自 v2 浏览器路径数据。
     @Slot(object)
@@ -377,7 +374,7 @@ class _GameImportModCheckBridge(QObject):
     @Slot(str)
     def on_failed(self, error: str):
         try:
-            self.pending_error = str(error or "\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5\u5931\u8d25\u3002")
+            self.pending_error = str(error or tr("card_browser.on_failed.text_48440ebf20"))
             self.progress.close()
         finally:
             self.thread.quit()
@@ -397,13 +394,13 @@ class _GameImportModCheckBridge(QObject):
         except RuntimeError:
             pass
         if self.pending_error:
-            QMessageBox.warning(page, "\u68c0\u67e5\u5931\u8d25", self.pending_error)
+            QMessageBox.warning(page, tr("card_browser.on_thread_finished.text_9fe494e79c"), self.pending_error)
             self.deleteLater()
             return
         if self.pending_result is not None:
             data = dict(self.pending_result or {}) if isinstance(self.pending_result, dict) else {}
             if bool(data.get("cancelled")):
-                QMessageBox.information(page, "\u5df2\u53d6\u6d88", "\u5df2\u53d6\u6d88\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5\uff0c\u672a\u6267\u884c\u5bfc\u5165\u3002")
+                QMessageBox.information(page, tr("card_browser.folder_ops.record_operation_history.text_a5ffdc95ee"), tr("card_browser.on_thread_finished.text_41a9604400"))
                 self.deleteLater()
                 return
             skipped_missing: list[str] = []
@@ -435,21 +432,21 @@ def _start_game_import_mod_check(
             zipmod_repository_busy,
         )
     except Exception as exc:
-        QMessageBox.warning(self, "\u68c0\u67e5\u5931\u8d25", f"Mod \u68c0\u67e5\u961f\u5217\u4e0d\u53ef\u7528\uff1a{exc}")
+        QMessageBox.warning(self, tr("card_browser.on_thread_finished.text_9fe494e79c"), tr("card_browser.start_game_import_mod_check.text_a2fab3f9ed", value1=exc))
         return
     if not global_zipmod_index_available(self):
-        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728 Mod \u4ed3\u5e93\u5efa\u7acb\u5168\u5c40\u7d22\u5f15\uff0c\u518d\u6267\u884c\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.start_game_import_mod_check.text_9341062452"))
         return
     if zipmod_repository_busy(self):
-        QMessageBox.information(self, "\u63d0\u793a", "\u5f53\u524d Mod \u4ed3\u5e93\u8fd8\u6709\u4efb\u52a1\u6b63\u5728\u6267\u884c\uff0c\u8bf7\u7a0d\u540e\u518d\u68c0\u67e5\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.start_game_import_mod_check.text_adb4883ba5"))
         return
     if getattr(self, "koi_manage_import_mod_check_thread", None) is not None:
-        QMessageBox.information(self, "\u63d0\u793a", "\u5df2\u6709\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5\u6b63\u5728\u8fd0\u884c\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.start_game_import_mod_check.text_2f85a65db1"))
         return
 
     jobs = _game_import_mod_check_jobs(self, plan)
-    progress = QProgressDialog("\u6b63\u5728\u68c0\u67e5 Mod \u7f3a\u5931...", "\u53d6\u6d88", 0, len(jobs), self)
-    progress.setWindowTitle("\u5bfc\u5165\u524d Mod \u7f3a\u5931\u68c0\u67e5")
+    progress = QProgressDialog(tr("card_browser.start_game_import_mod_check.text_9fa0843c85"), tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"), 0, len(jobs), self)
+    progress.setWindowTitle(tr("card_browser.start_game_import_mod_check.text_ee1c76a01d"))
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
@@ -479,15 +476,12 @@ def _start_game_import_mod_check(
 # 这个函数块负责创建导入Mod检查对话框对象，集中处理默认值和兼容参数。 这里的选择来源必须来自 v2 浏览器路径数据。
 def _make_import_mod_check_dialog(self, plan_count: int) -> ThemedMessageBox:
     text = (
-        "\u662f\u5426\u5728\u5bfc\u5165\u524d\u8fdb\u884c Mod \u7f3a\u5931\u68c0\u67e5\uff1f\n\n"
-        f"\u5c06\u5bfc\u5165 {int(plan_count)} \u4e2a\u9879\u76ee\u3002\n"
-        "\u9009\u62e9\u201c\u662f\u201d\u4f1a\u4f7f\u7528 Mod \u4ed3\u5e93\u7684\u5361\u7247 Mod \u68c0\u67e5\u961f\u5217\u903b\u8f91\uff0c\u7f3a Mod \u7684\u5361\u7247\u4f1a\u8df3\u8fc7\u3002\n"
-        "\u9009\u62e9\u201c\u5426\u201d\u5c06\u4e0d\u68c0\u67e5 Mod\uff0c\u76f4\u63a5\u590d\u5236\u5361\u7247\u3002"
+        tr("card_browser.make_import_mod_check_dialog.text_85e607c47e", value1=int(plan_count))
     )
     return ThemedMessageBox(
         self,
         icon=QMessageBox.Icon.Question,
-        title="\u5bfc\u5165\u5230\u6e38\u620f",
+        title=tr("card_browser.build_game_import_plan.text_212eaa9464"),
         text=text,
         buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
         default_button=QMessageBox.StandardButton.No,
@@ -507,12 +501,12 @@ def import_card_paths_to_game(self, paths: list[str] | tuple[str, ...]) -> bool:
     folder = _manage_folder_text(self)
     if folder and _is_configured_game_folder(self, folder):
         update_manage_organize_button_state(self)
-        QMessageBox.information(self, "\u63d0\u793a", "\u5f53\u524d\u9009\u62e9\u7684\u662f\u5df2\u914d\u7f6e\u7684\u6e38\u620f\u76ee\u5f55\u6216\u5176\u5b50\u76ee\u5f55\uff0c\u4e0d\u9700\u8981\u518d\u5bfc\u5165\u5230\u6e38\u620f\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.import_card_paths_to_game.text_28e45dcc20"))
         return False
 
     paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
-        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u5bfc\u5165\u6e38\u620f\u7684\u5361\u7247\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.import_card_paths_to_game.text_ca578b580d"))
         return False
     plan, skipped_target, skipped_unsupported, skipped_error = _build_game_import_plan(self, paths)
     if not plan:
@@ -547,12 +541,12 @@ def import_selected_cards_to_game(self):
 def send_card_paths_to_share_center(self, paths: list[str] | tuple[str, ...]) -> bool:
     paths = [str(path or "").strip() for path in list(paths or []) if str(path or "").strip()]
     if not paths:
-        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u52a0\u5165\u5206\u4eab\u5907\u4efd\u5bfc\u5165\u7684\u5361\u7247\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.send_card_paths_to_share_center.text_b2fef2ea88"))
         return False
     try:
         from ui.pages.koi_share_page import add_cards_to_share_queue
     except Exception as exc:
-        QMessageBox.warning(self, "\u53d1\u9001\u5931\u8d25", f"\u5206\u4eab\u5907\u4efd\u5bfc\u5165\u5165\u53e3\u4e0d\u53ef\u7528\uff1a{exc}")
+        QMessageBox.warning(self, tr("card_browser.send_card_paths_to_share_center.text_e767d34c78"), tr("card_browser.send_card_paths_to_share_center.text_eff72ff5dd", value1=exc))
         return False
 
     card_metadata: dict[str, dict[str, object]] = {}
@@ -568,22 +562,22 @@ def send_card_paths_to_share_center(self, paths: list[str] | tuple[str, ...]) ->
         card_metadata[str(Path(path)).lower()] = metadata
         card_metadata[Path(path).name] = metadata
 
-    accepted, rejected = add_cards_to_share_queue(self, paths, source_label="\u5361\u7247\u6d4f\u89c8\u5668", card_metadata=card_metadata)
+    accepted, rejected = add_cards_to_share_queue(self, paths, source_label=tr("card_browser.send_card_paths_to_share_center.text_fb54b56c3a"), card_metadata=card_metadata)
     if accepted:
         if hasattr(self, "switch_page"):
             self.switch_page(4)
         if hasattr(self, "log"):
-            self.log(f"[\u5361\u7247\u6d4f\u89c8\u5668] \u5df2\u53d1\u9001 {len(accepted)} \u5f20\u5361\u7247\u5230\u5206\u4eab\u5907\u4efd\u5bfc\u5165\u3002")
+            self.log(tr("card_browser.send_card_paths_to_share_center.text_eec3a3554d", value1=len(accepted)))
         if rejected:
-            QMessageBox.information(self, "\u5df2\u53d1\u9001", f"\u5df2\u52a0\u5165\u5206\u4eab\u5907\u4efd\u5bfc\u5165\uff1a{len(accepted)} \u5f20\u3002\n\n\u672a\u52a0\u5165\uff1a{len(rejected)} \u9879\uff0c\u8be6\u60c5\u5df2\u663e\u793a\u5728\u5206\u4eab\u5907\u4efd\u5bfc\u5165\u62a5\u544a\u533a\u3002")
+            QMessageBox.information(self, tr("card_browser.send_card_paths_to_share_center.text_afb62932a7"), tr("card_browser.send_card_paths_to_share_center.text_5ba37627f2", value1=len(accepted), value2=len(rejected)))
         else:
-            QMessageBox.information(self, "\u5df2\u53d1\u9001", f"\u5df2\u52a0\u5165\u5206\u4eab\u5907\u4efd\u5bfc\u5165\uff1a{len(accepted)} \u5f20\u3002")
+            QMessageBox.information(self, tr("card_browser.send_card_paths_to_share_center.text_afb62932a7"), tr("card_browser.send_card_paths_to_share_center.text_2e01ab344e", value1=len(accepted)))
         return False
 
-    message = "\u6240\u9009\u9879\u76ee\u6ca1\u6709\u53ef\u52a0\u5165\u5206\u4eab\u961f\u5217\u7684 PNG \u89d2\u8272\u5361\u3001\u670d\u88c5\u5361\u6216\u573a\u666f\u5361\u3002"
+    message = tr("card_browser.send_card_paths_to_share_center.text_21a4205f59")
     if rejected:
         message += "\n\n" + "\n".join(rejected[:12])
-    QMessageBox.information(self, "\u672a\u53d1\u9001", message)
+    QMessageBox.information(self, tr("card_browser.send_card_paths_to_share_center.text_1701af83bd"), message)
     return False
 
 

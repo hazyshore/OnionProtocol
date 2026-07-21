@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.i18n import tr
 from ui.tab_utils import make_tool_tabs_transparent
 
 
@@ -49,7 +50,8 @@ _REPORT_MIN_HEIGHT = 44
 _LEFT_EDITOR_MIN_WIDTH = 640
 _LEFT_EDITOR_MAX_WIDTH = 780
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
-_EDITOR_QUEUE_COLUMNS = ("角色卡", "类型", "状态")
+def _editor_queue_columns() -> tuple[str, str, str]:
+    return (tr("editor.queue.column.card"), tr("editor.queue.column.type"), tr("editor.queue.column.status"))
 _CHARACTER_CARD_TYPES = {"kk_character", "kk_character_sp", "kk_character_steam", "kks_character"}
 _EDITOR_QUEUE_CHARACTER_FILE_TYPES = _CHARACTER_CARD_TYPES | {"character"}
 
@@ -118,18 +120,24 @@ def _personality_combo() -> QComboBox:
     combo.setObjectName("PathLineEdit")
     combo.setFixedHeight(_COMPACT_FIELD_HEIGHT)
     combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    combo.setToolTip("性格名称来自 KKManager 1.10 映射；会根据卡片 Header 自动区分 KK / KKS，实际写回 personality 整数 ID。")
+    combo.setToolTip(tr("editor.personality.tooltip"))
     return combo
 
 
-def _value_combo(options: tuple[tuple[int, str], ...], *, placeholder: str = "不修改 / 保持原值") -> QComboBox:
+def _value_combo(
+    options: tuple[tuple[int, str], ...],
+    *,
+    label_key_prefix: str | None = None,
+    placeholder: str | None = None,
+) -> QComboBox:
     combo = QComboBox()
     combo.setObjectName("PathLineEdit")
     combo.setFixedHeight(_COMPACT_FIELD_HEIGHT)
     combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    combo.addItem(placeholder, None)
+    combo.addItem(placeholder or tr("editor.value.keep"), None)
     for value, label in options:
-        combo.addItem(str(label), int(value))
+        translated = tr(f"{label_key_prefix}.{value}") if label_key_prefix else str(label)
+        combo.addItem(translated, int(value))
     return combo
 
 
@@ -152,7 +160,7 @@ def _set_combo_data(combo: QComboBox, value):
         if target < 0:
             combo.setCurrentIndex(0)
             return
-        combo.addItem(f"未映射 ID {target}", target)
+        combo.addItem(tr("editor.value.unknown_id", id=target), target)
         combo.setCurrentIndex(combo.count() - 1)
     finally:
         combo.blockSignals(False)
@@ -165,7 +173,12 @@ def _check_box(label: str) -> QCheckBox:
     return check
 
 
-def _checkbox_grid(fields: tuple[tuple[str, str], ...], *, columns: int = 3) -> tuple[QWidget, dict[str, QCheckBox]]:
+def _checkbox_grid(
+    fields: tuple[tuple[str, str], ...],
+    *,
+    label_key_prefix: str | None = None,
+    columns: int = 3,
+) -> tuple[QWidget, dict[str, QCheckBox]]:
     widget = QWidget()
     layout = QGridLayout(widget)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -173,7 +186,8 @@ def _checkbox_grid(fields: tuple[tuple[str, str], ...], *, columns: int = 3) -> 
     layout.setVerticalSpacing(2)
     checks: dict[str, QCheckBox] = {}
     for index, (key, label) in enumerate(fields):
-        check = _check_box(label)
+        translated = tr(f"{label_key_prefix}.{key}") if label_key_prefix else label
+        check = _check_box(translated)
         checks[key] = check
         layout.addWidget(check, index // columns, index % columns)
     for column in range(columns):
@@ -197,7 +211,7 @@ def _populate_personality_combo(combo: QComboBox, *, header: str = "", current_i
     current_id = coerce_personality_id(current_id)
     combo.blockSignals(True)
     combo.clear()
-    combo.addItem("不修改 / 保持原值", None)
+    combo.addItem(tr("editor.value.keep"), None)
     seen = set()
     for option in personality_options(header=header, include_story_only=True):
         combo.addItem(option.display, option.id)
@@ -217,7 +231,7 @@ def _birth_spin(max_value: int) -> QSpinBox:
     spin = QSpinBox()
     spin.setObjectName("ValueSpinBox")
     spin.setRange(0, max_value)
-    spin.setSpecialValueText("未设置")
+    spin.setSpecialValueText(tr("editor.value.not_set"))
     spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
     spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus)
     spin.setFixedHeight(_COMPACT_FIELD_HEIGHT)
@@ -360,7 +374,7 @@ def _update_editor_queue_buttons(self) -> None:
             button.setEnabled(selected)
 
 
-def _add_editor_queue_row(self, path: str, *, name: str, game: str, status: str = "待处理") -> None:
+def _add_editor_queue_row(self, path: str, *, name: str, game: str, status: str | None = None) -> None:
     table = getattr(self, "koi_editor_queue_table", None)
     if table is None:
         return
@@ -368,14 +382,14 @@ def _add_editor_queue_row(self, path: str, *, name: str, game: str, status: str 
     table.insertRow(row)
     table.setItem(row, 0, _editor_queue_item(name or Path(path).stem, path=path))
     table.setItem(row, 1, _editor_queue_item(_editor_queue_type_label(game), path=path))
-    table.setItem(row, 2, _editor_queue_item(status, path=path))
+    table.setItem(row, 2, _editor_queue_item(status or tr("editor.queue.status.pending"), path=path))
     table.resizeRowToContents(row)
 
 
 def add_cards_to_editor_queue(self, paths: list[str], *, source_label: str = "", card_metadata: dict | None = None) -> tuple[list[str], list[str]]:
     table = getattr(self, "koi_editor_queue_table", None)
     if table is None:
-        return [], ["角色卡编辑队列尚未初始化。"]
+        return [], [tr("editor.queue.not_initialized")]
 
     existing = {_editor_queue_key(path) for path in _editor_queue_paths(self)}
     accepted: list[str] = []
@@ -391,10 +405,10 @@ def add_cards_to_editor_queue(self, paths: list[str], *, source_label: str = "",
             p = Path(path)
             key = _editor_queue_key(p)
             if key in existing:
-                rejected.append(f"{p.name}：已在队列中")
+                rejected.append(tr("editor.queue.reject.duplicate", name=p.name))
                 continue
             if not p.is_file() or p.suffix.lower() != ".png":
-                rejected.append(f"{p.name}：不是 PNG 角色卡")
+                rejected.append(tr("editor.queue.reject.not_png", name=p.name))
                 continue
             metadata = _editor_queue_metadata_for_path(card_metadata, p)
             if _editor_queue_metadata_is_character(metadata):
@@ -409,7 +423,7 @@ def add_cards_to_editor_queue(self, paths: list[str], *, source_label: str = "",
                         extract_dependencies=False,
                     )
                     if info.card_type not in _CHARACTER_CARD_TYPES:
-                        rejected.append(f"{p.name}：不是角色卡")
+                        rejected.append(tr("editor.queue.reject.not_character", name=p.name))
                         continue
                     game = "kks" if info.card_type == "kks_character" else "kk"
                     name = str(getattr(info, "character_name", "") or "").strip()
@@ -418,7 +432,7 @@ def add_cards_to_editor_queue(self, paths: list[str], *, source_label: str = "",
                         name = edit_info.display_name
                         game = str(edit_info.game_key or game)
                 except Exception as exc:
-                    rejected.append(f"{p.name}：读取失败：{exc}")
+                    rejected.append(tr("editor.queue.reject.read_failed", name=p.name, error=exc))
                     continue
             _add_editor_queue_row(self, str(p), name=name or p.stem, game=game)
             existing.add(key)
@@ -431,10 +445,10 @@ def add_cards_to_editor_queue(self, paths: list[str], *, source_label: str = "",
 
     _update_editor_queue_buttons(self)
     if accepted:
-        prefix = f"来自{source_label}的角色卡" if source_label else "角色卡"
-        _set_editor_report_text(self, f"{prefix}已加入编辑队列：{len(accepted)} 张。")
+        key = "editor.queue.added_from" if source_label else "editor.queue.added"
+        _set_editor_report_text(self, tr(key, source=source_label, count=len(accepted)))
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已加入编辑队列：{len(accepted)} 张")
+            self.log(tr("editor.log.queue_added", count=len(accepted)))
     return accepted, rejected
 
 
@@ -683,13 +697,13 @@ class _KoiPreviewCropWidget(QWidget):
 class KoiPreviewCropDialog(QDialog):
     def __init__(self, image_path: str, target_size: QSize, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("更换角色卡预览图")
+        self.setWindowTitle(tr("editor.crop.title"))
         self.target_size = target_size
         reader = QImageReader(image_path)
         reader.setAutoTransform(True)
         image = reader.read()
         if image.isNull():
-            raise ValueError("无法读取选择的图片。")
+            raise ValueError(tr("editor.crop.read_failed"))
         self.source_image = image.convertToFormat(QImage.Format.Format_ARGB32)
         aspect = target_size.width() / max(1, target_size.height())
 
@@ -703,7 +717,7 @@ class KoiPreviewCropDialog(QDialog):
         layout.addWidget(self.crop_widget, 1)
 
         slider_row = QHBoxLayout()
-        slider_label = QLabel("裁剪范围")
+        slider_label = QLabel(tr("editor.crop.range"))
         slider_label.setObjectName("FormLabel")
         self.scale_slider = QSlider(Qt.Orientation.Horizontal)
         self.scale_slider.setObjectName("KoiEditorRoundedSlider")
@@ -725,11 +739,13 @@ class KoiPreviewCropDialog(QDialog):
     def _update_hint(self, output_size: QSize | None = None):
         if output_size is None or not output_size.isValid():
             output_size = self.crop_widget.output_size()
-        self.hint_label.setText(
-            f"输出分辨率：{output_size.width()} x {output_size.height()}。"
-            f"模板比例：{self.target_size.width()} x {self.target_size.height()}。"
-            "拖动粉色框选择区域，滚轮或滑条调整裁剪范围。"
-        )
+        self.hint_label.setText(tr(
+            "editor.crop.hint",
+            width=output_size.width(),
+            height=output_size.height(),
+            target_width=self.target_size.width(),
+            target_height=self.target_size.height(),
+        ))
 
     def output_image(self) -> QImage:
         return self.crop_widget.cropped_image()
@@ -755,9 +771,11 @@ class _KoiEditorDropFilter(QObject):
                 elif len(paths) == 1:
                     set_new_preview_image(self.window, paths[0], show_message=True)
                 elif any(Path(path).suffix.lower() == ".png" for path in paths):
-                    accepted, rejected = add_cards_to_editor_queue(self.window, paths, source_label="拖放")
+                    accepted, rejected = add_cards_to_editor_queue(
+                        self.window, paths, source_label=tr("editor.source.drag_drop")
+                    )
                     if rejected and not accepted:
-                        QMessageBox.information(self.window, "提示", "\n".join(rejected[:12]))
+                        QMessageBox.information(self.window, tr("common.information"), "\n".join(rejected[:12]))
                 else:
                     set_new_preview_image(self.window, paths[0], show_message=True)
                 event.acceptProposedAction()
@@ -799,16 +817,9 @@ def _append_editor_report_text(self, text: str):
 
 
 def _conversion_confirm_text(report, target_label: str) -> str:
-    lines = [
-        f"将把当前角色卡转换为 {target_label}。",
-        "",
-        "会先自动备份原文件。",
-        "大部分内容会保留。",
-        "",
-        "继续吗？",
-    ]
+    lines = [tr("editor.convert.confirm", target=target_label)]
     if getattr(report, "warnings", None):
-        lines.insert(3, "部分插件效果可能不同。")
+        lines.insert(-1, tr("editor.convert.plugin_warning"))
     return "\n".join(lines)
 
 
@@ -820,22 +831,35 @@ def _set_editor_summary(self, info=None, *, message: str = ""):
     if title is None or meta is None or detail is None or extra is None:
         return
     if info is None:
-        title.setText("未载入角色卡")
-        meta.setText(message or "拖入 PNG 角色卡开始编辑")
-        detail.setText("当前预览与可写字段会在读取后同步。")
+        title.setText(tr("editor.summary.not_loaded"))
+        meta.setText(message or tr("editor.summary.drop_to_start"))
+        detail.setText(tr("editor.summary.sync_hint"))
         extra.setText("")
         return
 
     display_name = info.display_name or Path(info.source_path).stem
     title.setText(display_name)
-    meta.setText(f"{info.game_label or '未知类型'} / {info.personality_name or info.personality or '性格未读取'}")
-    detail.setText(f"血型：{info.blood_type_name or '未读取'}    社团：{info.club_activities_name or '未读取'}")
-    extra.setText(f"生日：{info.birthday or '未设置'}    H接受项：{sum(1 for v in info.denials.values() if v)} / {len(info.denials)}")
+    meta.setText(tr(
+        "editor.summary.meta",
+        game=info.game_label or tr("common.unknown"),
+        personality=info.personality_name or info.personality or tr("editor.value.not_read"),
+    ))
+    detail.setText(tr(
+        "editor.summary.detail",
+        blood=info.blood_type_name or tr("editor.value.not_read"),
+        club=tr(f"editor.option.club.{info.club_activities}") if info.club_activities is not None else tr("editor.value.not_read"),
+    ))
+    extra.setText(tr(
+        "editor.summary.extra",
+        birthday=info.birthday or tr("editor.value.not_set"),
+        enabled=sum(1 for value in info.denials.values() if value),
+        total=len(info.denials),
+    ))
 
 
 def _format_float_values(values: list[float], *, columns: int = 4) -> list[str]:
     if not values:
-        return ["未解析到 shapeValueFace。"]
+        return [tr("editor.face.no_shape_values")]
     lines: list[str] = []
     for start in range(0, len(values), columns):
         parts = []
@@ -849,34 +873,34 @@ def _parsed_card_detail_text(path: str) -> str:
     try:
         parsed = parse_character_card_ids(path)
     except Exception as exc:
-        return f"卡片扩展解析失败：{exc}"
+        return tr("editor.detail.parse_failed", error=exc)
     lines = [
-        "卡片详情",
-        f"路径：{parsed.source_path}",
-        f"游戏倾向：{parsed.profile_title}",
+        tr("editor.detail.title"),
+        tr("editor.report.path", value=parsed.source_path),
+        tr("editor.detail.game_profile", value=parsed.profile_title),
         f"Header：{parsed.header}",
-        f"版本：{parsed.version}",
+        tr("editor.report.version", value=parsed.version),
         f"ProductNo：{parsed.product_no}",
         "",
         "Custom",
         f"- Custom chunks：{parsed.custom.chunk_count}",
         f"- Head ID：{parsed.custom.face_style.head_id}",
-        f"- Hair IDs：{parsed.custom.hair.part_ids or '未解析'}",
+        f"- Hair IDs: {parsed.custom.hair.part_ids or tr('editor.value.not_parsed')}",
         "",
         "Coordinate",
-        f"- 坐标套数：{len(parsed.coordinate.sets)}",
+        tr("editor.detail.coordinate_count", count=len(parsed.coordinate.sets)),
     ]
     for coord in parsed.coordinate.sets[:8]:
         lines.extend(
             [
-                f"  [{coord.index}] clothes={coord.clothes_part_ids or '无'}",
-                f"      sub={coord.sub_part_ids or '无'}",
-                f"      accessories={coord.accessory_ids or '无'}",
+                f"  [{coord.index}] clothes={coord.clothes_part_ids or tr('common.none')}",
+                f"      sub={coord.sub_part_ids or tr('common.none')}",
+                f"      accessories={coord.accessory_ids or tr('common.none')}",
             ]
         )
     warnings = list(parsed.warnings) + list(parsed.custom.warnings) + list(parsed.coordinate.warnings)
     if warnings:
-        lines.extend(["", "警告："])
+        lines.extend(["", tr("editor.report.warnings")])
         lines.extend(f"- {item}" for item in warnings)
     return "\n".join(lines)
 
@@ -885,31 +909,31 @@ def _face_shape_text(path: str) -> str:
     try:
         parsed = parse_character_card_ids(path)
     except Exception as exc:
-        return f"捏脸数据解析失败：{exc}"
+        return tr("editor.face.parse_failed", error=exc)
     face = parsed.custom.face_style
     lines = [
-        "捏脸 / 脸部数据",
-        f"Face version：{face.version or '未知'}",
+        tr("editor.face.title"),
+        f"Face version: {face.version or tr('common.unknown')}",
         f"Head ID：{face.head_id}",
         f"Eyebrow ID：{face.eyebrow_id}",
-        f"Pupil IDs：{face.pupil_ids or '未解析'}",
+        f"Pupil IDs: {face.pupil_ids or tr('editor.value.not_parsed')}",
         f"Eyeline：{face.eyeline_up_id} / {face.eyeline_down_id}",
         f"Skin ID：{face.skin_id}",
         f"Detail ID / power：{face.detail_id} / {face.detail_power:.4f}",
         f"Mole ID：{face.mole_id}",
         f"Base makeup：eyeshadow={face.base_makeup.eyeshadow_id}, cheek={face.base_makeup.cheek_id}, lip={face.base_makeup.lip_id}",
         "",
-        f"shapeValueFace 数量：{len(face.shape_value_face)}",
+        tr("editor.face.shape_count", count=len(face.shape_value_face)),
         "",
     ]
     lines.extend(_format_float_values(face.shape_value_face))
     hints = face.texture_hints()
     if hints:
-        lines.extend(["", "脸部贴图线索："])
+        lines.extend(["", tr("editor.face.texture_hints")])
         for key, values in hints.items():
             lines.append(f"- {key}: {', '.join(values[:12])}")
     if face.warnings:
-        lines.extend(["", "警告："])
+        lines.extend(["", tr("editor.report.warnings")])
         lines.extend(f"- {item}" for item in face.warnings)
     return "\n".join(lines)
 
@@ -921,7 +945,7 @@ def _update_card_preview(self, path: str = ""):
     if not path or not Path(path).is_file():
         label.setProperty("_preview_path", "")
         label.setPixmap(QPixmap())
-        label.setText("拖入角色卡")
+        label.setText(tr("editor.preview.drop_card"))
         return
     target = QSize(max(10, label.width()), max(10, label.height()))
     if target.width() <= 8 or target.height() <= 8:
@@ -954,7 +978,7 @@ def _update_card_preview(self, path: str = ""):
     if pixmap.isNull():
         label.setProperty("_preview_path", "")
         label.setPixmap(QPixmap())
-        label.setText("无法读取预览")
+        label.setText(tr("editor.preview.unreadable"))
         return
     label.setProperty("_preview_path", path)
     label.setText("")
@@ -968,7 +992,7 @@ def set_new_preview_image(self, path: str = "", *, show_message: bool = False) -
     if not path or not Path(path).is_file():
         label.setProperty("_preview_path", "")
         label.setPixmap(QPixmap())
-        label.setText("拖入新预览图")
+        label.setText(tr("editor.preview.drop_new"))
         self.koi_editor_new_preview_path = ""
         return False
 
@@ -992,7 +1016,7 @@ def set_new_preview_image(self, path: str = "", *, show_message: bool = False) -
         pixmap = QPixmap()
 
     if pixmap.isNull():
-        QMessageBox.warning(self, "图片读取失败", "无法读取拖入的新预览图。")
+        QMessageBox.warning(self, tr("editor.image.read_failed_title"), tr("editor.preview.drop_read_failed"))
         return False
 
     self.koi_editor_new_preview_path = str(path)
@@ -1000,7 +1024,7 @@ def set_new_preview_image(self, path: str = "", *, show_message: bool = False) -
     label.setText("")
     label.setPixmap(_fit_manage_preview_pixmap(pixmap, target))
     if show_message:
-        _set_editor_report_text(self, f"已放入新的角色卡预览图：\n{path}")
+        _set_editor_report_text(self, tr("editor.preview.new_loaded", path=path))
     return True
 
 
@@ -1012,7 +1036,7 @@ def setup_koi_editor_page(window):
     layout.setSpacing(8)
     layout.setProperty("_no_auto_scale", True)
 
-    self.koi_editor_path_line = _path_line("请选择 KK/KKS 人物卡 PNG")
+    self.koi_editor_path_line = _path_line(tr("editor.select.placeholder"))
     self.koi_editor_path_line.setParent(self.tab_koi_editor)
     self.koi_editor_path_line.hide()
     self.koi_editor_new_preview_path = ""
@@ -1035,23 +1059,23 @@ def setup_koi_editor_page(window):
     fields_header = QHBoxLayout()
     fields_header.setContentsMargins(0, 0, 0, 0)
     fields_header.setSpacing(8)
-    title_label = QLabel("读写")
+    title_label = QLabel(tr("editor.read_write"))
     title_label.setObjectName("CardTitle")
     fields_header.addWidget(title_label)
     fields_header.addStretch(1)
     action_buttons = [
-        _editor_action_button("另存为新卡", lambda: save_edit_card_as(self)),
-        _editor_action_button("覆盖原卡并备份", lambda: overwrite_edit_card(self)),
-        _editor_action_button("转换KK/KKS", lambda: convert_edit_card_game(self), "转换前会显示处理说明；覆盖原卡前会先备份。"),
+        _editor_action_button(tr("editor.save_as"), lambda: save_edit_card_as(self)),
+        _editor_action_button(tr("editor.overwrite"), lambda: overwrite_edit_card(self)),
+        _editor_action_button(tr("editor.convert"), lambda: convert_edit_card_game(self), tr("editor.convert_tooltip")),
     ]
     for button in action_buttons:
         button.setObjectName("KoiEditorHeaderActionButton")
         button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         fields_header.addWidget(button)
-    btn_replace_preview = QPushButton("更换预览图")
+    btn_replace_preview = QPushButton(tr("editor.replace_preview"))
     btn_replace_preview.setObjectName("KoiEditorHeaderActionButton")
     btn_replace_preview.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
-    btn_replace_preview.setToolTip("优先使用右上新预览图；未放入时会弹出文件选择。")
+    btn_replace_preview.setToolTip(tr("editor.replace_preview_tooltip"))
     btn_replace_preview.clicked.connect(lambda: replace_card_preview_image(self))
     fields_header.addWidget(btn_replace_preview)
     fields_layout.addLayout(fields_header)
@@ -1120,11 +1144,11 @@ def setup_koi_editor_page(window):
         column_layout.addWidget(frame)
         return column
 
-    self.koi_editor_preview_label = QLabel("拖入角色卡")
-    self.koi_editor_new_preview_label = QLabel("拖入新预览图")
-    preview_row.addWidget(preview_column("当前角色卡", self.koi_editor_preview_label))
+    self.koi_editor_preview_label = QLabel(tr("editor.preview.drop_card"))
+    self.koi_editor_new_preview_label = QLabel(tr("editor.preview.drop_new"))
+    preview_row.addWidget(preview_column(tr("editor.preview.current"), self.koi_editor_preview_label))
     preview_row.addSpacing(8)
-    preview_row.addWidget(preview_column("新预览图", self.koi_editor_new_preview_label))
+    preview_row.addWidget(preview_column(tr("editor.preview.new"), self.koi_editor_new_preview_label))
 
     form_widget = QWidget()
     form_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -1145,31 +1169,33 @@ def setup_koi_editor_page(window):
     for row_index in range(8):
         grid.setRowMinimumHeight(row_index, _COMPACT_ROW_HEIGHT)
 
-    self.koi_edit_lastname = _edit_line("姓 / lastname")
-    self.koi_edit_firstname = _edit_line("名 / firstname")
-    self.koi_edit_nickname = _edit_line("昵称 / nickname")
+    self.koi_edit_lastname = _edit_line(tr("editor.field.lastname_placeholder"))
+    self.koi_edit_firstname = _edit_line(tr("editor.field.firstname_placeholder"))
+    self.koi_edit_nickname = _edit_line(tr("editor.field.nickname_placeholder"))
     self.koi_edit_personality = _personality_combo()
     _populate_personality_combo(self.koi_edit_personality)
-    self.koi_edit_fullname = _readonly_line("由 姓 + 名 自动生成，只读")
+    self.koi_edit_fullname = _readonly_line(tr("editor.field.fullname_placeholder"))
     self.koi_edit_blood_type = _value_combo(BLOOD_TYPE_OPTIONS)
-    self.koi_edit_club_activities = _value_combo(CLUB_ACTIVITY_OPTIONS)
+    self.koi_edit_club_activities = _value_combo(
+        CLUB_ACTIVITY_OPTIONS, label_key_prefix="editor.option.club"
+    )
     self.koi_edit_birth_month = _birth_spin(12)
     self.koi_edit_birth_day = _birth_spin(31)
     self.koi_edit_birth_month.setFixedWidth(120)
     self.koi_edit_birth_day.setFixedWidth(120)
-    self.koi_edit_comment = _edit_line("只在原卡存在备注字段时写回")
+    self.koi_edit_comment = _edit_line(tr("editor.field.comment_placeholder"))
 
     birth_row = QHBoxLayout()
     birth_row.setContentsMargins(0, 0, 0, 0)
     birth_row.setSpacing(8)
-    month_label = QLabel("月")
+    month_label = QLabel(tr("editor.field.month"))
     month_label.setObjectName("FormLabel")
     month_label.setFixedHeight(_COMPACT_FIELD_HEIGHT)
     month_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     birth_row.addWidget(month_label)
     birth_row.addWidget(self.koi_edit_birth_month)
     birth_row.addStretch(1)
-    day_label = QLabel("日")
+    day_label = QLabel(tr("editor.field.day"))
     day_label.setObjectName("FormLabel")
     day_label.setFixedHeight(_COMPACT_FIELD_HEIGHT)
     day_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -1184,14 +1210,14 @@ def setup_koi_editor_page(window):
     birth_widget.setFixedHeight(_COMPACT_FIELD_HEIGHT)
     birth_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    _add_field(grid, 0, "姓", self.koi_edit_lastname)
-    _add_field(grid, 1, "名", self.koi_edit_firstname)
-    _add_field(grid, 2, "昵称", self.koi_edit_nickname)
-    _add_field(grid, 3, "性格", self.koi_edit_personality)
-    _add_field(grid, 4, "完整名", self.koi_edit_fullname)
-    _add_field(grid, 5, "备注", self.koi_edit_comment)
-    _add_field(grid, 6, "血型", self.koi_edit_blood_type)
-    _add_field(grid, 7, "社团", self.koi_edit_club_activities)
+    _add_field(grid, 0, tr("editor.field.lastname"), self.koi_edit_lastname)
+    _add_field(grid, 1, tr("editor.field.firstname"), self.koi_edit_firstname)
+    _add_field(grid, 2, tr("editor.field.nickname"), self.koi_edit_nickname)
+    _add_field(grid, 3, tr("editor.field.personality"), self.koi_edit_personality)
+    _add_field(grid, 4, tr("editor.field.fullname"), self.koi_edit_fullname)
+    _add_field(grid, 5, tr("editor.field.comment"), self.koi_edit_comment)
+    _add_field(grid, 6, tr("editor.field.blood"), self.koi_edit_blood_type)
+    _add_field(grid, 7, tr("editor.field.club"), self.koi_edit_club_activities)
     form_layout.addWidget(top_fields_widget)
 
     lower_grid = QGridLayout()
@@ -1201,7 +1227,7 @@ def setup_koi_editor_page(window):
     lower_grid.setColumnMinimumWidth(0, 42)
     lower_grid.setColumnStretch(0, 0)
     lower_grid.setColumnStretch(1, 1)
-    birth_form_label = QLabel("生日")
+    birth_form_label = QLabel(tr("editor.field.birthday"))
     birth_form_label.setObjectName("FormLabel")
     birth_form_label.setMinimumWidth(42)
     birth_form_label.setFixedHeight(_COMPACT_FIELD_HEIGHT)
@@ -1216,8 +1242,12 @@ def setup_koi_editor_page(window):
     profile_tabs.setFixedHeight(296)
     profile_tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    answer_widget, self.koi_edit_answer_checks = _checkbox_grid(ANSWER_FIELDS, columns=3)
-    attribute_widget, self.koi_edit_attribute_checks = _checkbox_grid(ATTRIBUTE_FIELDS, columns=3)
+    answer_widget, self.koi_edit_answer_checks = _checkbox_grid(
+        ANSWER_FIELDS, label_key_prefix="editor.option.answer", columns=3
+    )
+    attribute_widget, self.koi_edit_attribute_checks = _checkbox_grid(
+        ATTRIBUTE_FIELDS, label_key_prefix="editor.option.attribute", columns=3
+    )
 
     h_widget = QWidget()
     h_layout = QVBoxLayout(h_widget)
@@ -1225,22 +1255,28 @@ def setup_koi_editor_page(window):
     h_layout.setSpacing(6)
     weak_row = QHBoxLayout()
     weak_row.setContentsMargins(0, 0, 0, 0)
-    weak_label = QLabel("敏感部位")
+    weak_label = QLabel(tr("editor.field.weak_point"))
     weak_label.setObjectName("FormLabel")
     weak_label.setFixedWidth(64)
-    self.koi_edit_weak_point = _value_combo(WEAK_POINT_OPTIONS)
+    self.koi_edit_weak_point = _value_combo(
+        WEAK_POINT_OPTIONS, label_key_prefix="editor.option.weak_point"
+    )
     weak_row.addWidget(weak_label)
     weak_row.addWidget(self.koi_edit_weak_point, 1)
     h_layout.addLayout(weak_row)
-    denial_widget, self.koi_edit_denial_checks = _checkbox_grid(DENIAL_FIELDS, columns=2)
-    skin_widget, self.koi_edit_skin_effect_checks = _checkbox_grid(SKIN_EFFECT_FIELDS, columns=1)
+    denial_widget, self.koi_edit_denial_checks = _checkbox_grid(
+        DENIAL_FIELDS, label_key_prefix="editor.option.denial", columns=2
+    )
+    skin_widget, self.koi_edit_skin_effect_checks = _checkbox_grid(
+        SKIN_EFFECT_FIELDS, label_key_prefix="editor.option.skin_effect", columns=1
+    )
     h_layout.addWidget(denial_widget)
     h_layout.addWidget(skin_widget)
     h_layout.addStretch(1)
 
-    profile_tabs.addTab(answer_widget, "提问")
-    profile_tabs.addTab(attribute_widget, "特点")
-    profile_tabs.addTab(h_widget, "H相关")
+    profile_tabs.addTab(answer_widget, tr("editor.tab.questions"))
+    profile_tabs.addTab(attribute_widget, tr("editor.tab.attributes"))
+    profile_tabs.addTab(h_widget, tr("editor.tab.adult"))
 
     preview_top_row = QHBoxLayout()
     preview_top_row.setContentsMargins(0, 0, 0, 0)
@@ -1264,27 +1300,27 @@ def setup_koi_editor_page(window):
     queue_header = QHBoxLayout()
     queue_header.setContentsMargins(0, 4, 0, 0)
     queue_header.setSpacing(8)
-    queue_title = QLabel("编辑队列")
+    queue_title = QLabel(tr("editor.queue.title"))
     queue_title.setObjectName("CardTitle")
     queue_header.addWidget(queue_title)
     queue_header.addStretch(1)
-    self.koi_editor_queue_load_button = QPushButton("载入编辑")
+    self.koi_editor_queue_load_button = QPushButton(tr("editor.queue.load"))
     self.koi_editor_queue_load_button.setObjectName("KoiEditorHeaderActionButton")
     self.koi_editor_queue_load_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     self.koi_editor_queue_load_button.clicked.connect(lambda: load_selected_editor_queue_card(self))
-    self.koi_editor_queue_remove_button = QPushButton("移除")
+    self.koi_editor_queue_remove_button = QPushButton(tr("editor.queue.remove"))
     self.koi_editor_queue_remove_button.setObjectName("KoiEditorHeaderActionButton")
     self.koi_editor_queue_remove_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     self.koi_editor_queue_remove_button.clicked.connect(lambda: remove_selected_editor_queue_card(self))
-    self.koi_editor_queue_clear_button = QPushButton("清空")
+    self.koi_editor_queue_clear_button = QPushButton(tr("editor.queue.clear"))
     self.koi_editor_queue_clear_button.setObjectName("KoiEditorHeaderActionButton")
     self.koi_editor_queue_clear_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     self.koi_editor_queue_clear_button.clicked.connect(lambda: clear_editor_queue(self))
-    self.koi_editor_queue_to_kk_button = QPushButton("批量转KK")
+    self.koi_editor_queue_to_kk_button = QPushButton(tr("editor.queue.to_kk"))
     self.koi_editor_queue_to_kk_button.setObjectName("KoiEditorHeaderActionButton")
     self.koi_editor_queue_to_kk_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     self.koi_editor_queue_to_kk_button.clicked.connect(lambda: batch_convert_editor_queue(self, "kk"))
-    self.koi_editor_queue_to_kks_button = QPushButton("批量转KKS")
+    self.koi_editor_queue_to_kks_button = QPushButton(tr("editor.queue.to_kks"))
     self.koi_editor_queue_to_kks_button.setObjectName("KoiEditorHeaderActionButton")
     self.koi_editor_queue_to_kks_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     self.koi_editor_queue_to_kks_button.clicked.connect(lambda: batch_convert_editor_queue(self, "kks"))
@@ -1299,9 +1335,10 @@ def setup_koi_editor_page(window):
         queue_header.addWidget(button)
     fields_layout.addLayout(queue_header)
 
-    self.koi_editor_queue_table = QTableWidget(0, len(_EDITOR_QUEUE_COLUMNS))
+    editor_queue_columns = _editor_queue_columns()
+    self.koi_editor_queue_table = QTableWidget(0, len(editor_queue_columns))
     self.koi_editor_queue_table.setObjectName("KoiEditorQueueTable")
-    self.koi_editor_queue_table.setHorizontalHeaderLabels(_EDITOR_QUEUE_COLUMNS)
+    self.koi_editor_queue_table.setHorizontalHeaderLabels(editor_queue_columns)
     self.koi_editor_queue_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     self.koi_editor_queue_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     self.koi_editor_queue_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -1342,36 +1379,36 @@ def setup_koi_editor_page(window):
     report_header = QHBoxLayout()
     report_header.setContentsMargins(0, 0, 0, 0)
     report_header.setSpacing(8)
-    report_title = QLabel("信息")
+    report_title = QLabel(tr("editor.info.title"))
     report_title.setObjectName("CardTitle")
     report_header.addWidget(report_title)
     report_header.addStretch(1)
-    btn_diff = QPushButton("预览写回差异")
+    btn_diff = QPushButton(tr("editor.diff"))
     btn_diff.setObjectName("KoiEditorHeaderActionButton")
     btn_diff.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
-    btn_diff.setToolTip("预览写回差异")
+    btn_diff.setToolTip(tr("editor.diff"))
     btn_diff.clicked.connect(lambda: preview_edit_diff(self))
     btn_blocks = QPushButton("Block")
     btn_blocks.setObjectName("KoiEditorHeaderActionButton")
     btn_blocks.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
-    btn_blocks.setToolTip("查看 Block 概览")
+    btn_blocks.setToolTip(tr("editor.block_tooltip"))
     btn_blocks.clicked.connect(lambda: show_block_overview(self))
     btn_json = QPushButton("JSON")
     btn_json.setObjectName("KoiEditorHeaderActionButton")
     btn_json.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
-    btn_json.setToolTip("查看解析 JSON")
+    btn_json.setToolTip(tr("editor.json_tooltip"))
     btn_json.clicked.connect(lambda: show_inspection_json(self))
-    btn_export_json = QPushButton("导出JSON")
+    btn_export_json = QPushButton(tr("editor.export_json"))
     btn_export_json.setObjectName("KoiEditorHeaderActionButton")
     btn_export_json.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
-    btn_export_json.setToolTip("导出解析 JSON")
+    btn_export_json.setToolTip(tr("editor.export_json_tooltip"))
     btn_export_json.clicked.connect(lambda: export_inspection_json_file(self))
     for button in (btn_diff, btn_blocks, btn_json, btn_export_json):
         report_header.addWidget(button)
-    btn_plugin = QPushButton("插件兼容")
+    btn_plugin = QPushButton(tr("editor.plugin"))
     btn_plugin.setObjectName("KoiEditorHeaderActionButton")
     btn_plugin.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
-    btn_plugin.setToolTip("查看 KKEx 插件键的兼容性提示")
+    btn_plugin.setToolTip(tr("editor.plugin_tooltip"))
     btn_plugin.clicked.connect(lambda: show_plugin_compatibility_report(self))
     report_header.addWidget(btn_plugin)
     report_layout.addLayout(report_header)
@@ -1383,16 +1420,16 @@ def setup_koi_editor_page(window):
     self.koi_editor_report.setReadOnly(True)
     self.koi_editor_report.setMinimumHeight(_REPORT_MIN_HEIGHT)
     self.koi_editor_report.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    self.koi_editor_report.setPlaceholderText("读取结果、备份路径和验证结果会显示在这里。")
+    self.koi_editor_report.setPlaceholderText(tr("editor.report.placeholder"))
     self.koi_editor_detail_view = QTextEdit()
     self.koi_editor_detail_view.setReadOnly(True)
-    self.koi_editor_detail_view.setPlaceholderText("读取角色卡后显示 Custom / Coordinate 摘要。")
+    self.koi_editor_detail_view.setPlaceholderText(tr("editor.detail.placeholder"))
     self.koi_editor_json_view = QTextEdit()
     self.koi_editor_json_view.setReadOnly(True)
-    self.koi_editor_json_view.setPlaceholderText("点击“查看解析 JSON”后显示完整解析 JSON。")
+    self.koi_editor_json_view.setPlaceholderText(tr("editor.json.placeholder"))
     self.koi_editor_face_view = QTextEdit()
     self.koi_editor_face_view.setReadOnly(True)
-    self.koi_editor_face_view.setPlaceholderText("读取角色卡后显示捏脸与脸部纹理线索。")
+    self.koi_editor_face_view.setPlaceholderText(tr("editor.face.placeholder"))
     for tab in (self.koi_editor_report, self.koi_editor_detail_view, self.koi_editor_json_view, self.koi_editor_face_view):
         tab.setObjectName("KoiEditorTextView")
         tab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -1400,10 +1437,10 @@ def setup_koi_editor_page(window):
     self.koi_editor_detail_scrollbars = FloatingScrollBars(self.koi_editor_detail_view)
     self.koi_editor_json_scrollbars = FloatingScrollBars(self.koi_editor_json_view)
     self.koi_editor_face_scrollbars = FloatingScrollBars(self.koi_editor_face_view)
-    self.koi_editor_tabs.addTab(self.koi_editor_report, "报告")
-    self.koi_editor_tabs.addTab(self.koi_editor_detail_view, "卡片详情")
-    self.koi_editor_tabs.addTab(self.koi_editor_json_view, "解析 JSON")
-    self.koi_editor_tabs.addTab(self.koi_editor_face_view, "捏脸数据")
+    self.koi_editor_tabs.addTab(self.koi_editor_report, tr("editor.tab.report"))
+    self.koi_editor_tabs.addTab(self.koi_editor_detail_view, tr("editor.tab.details"))
+    self.koi_editor_tabs.addTab(self.koi_editor_json_view, tr("editor.tab.json"))
+    self.koi_editor_tabs.addTab(self.koi_editor_face_view, tr("editor.tab.face"))
     report_layout.addWidget(self.koi_editor_tabs, 1)
     main_splitter.addWidget(group_report)
     main_splitter.setStretchFactor(0, 0)
@@ -1420,7 +1457,9 @@ def _apply_editor_card_layout(card_layout):
 
 
 def choose_edit_card(self):
-    path, _ = QFileDialog.getOpenFileName(self, "选择要编辑的 KK/KKS 人物卡", "", "PNG 卡片 (*.png);;所有文件 (*.*)")
+    path, _ = QFileDialog.getOpenFileName(
+        self, tr("editor.file.choose_card"), "", tr("editor.file.png_filter")
+    )
     if path:
         self.koi_editor_path_line.setText(path)
         load_edit_card(self)
@@ -1429,11 +1468,11 @@ def choose_edit_card(self):
 def load_selected_editor_queue_card(self):
     path = _selected_editor_queue_path(self)
     if not path:
-        QMessageBox.information(self, "提示", "请先在编辑队列中选择一张角色卡。")
+        QMessageBox.information(self, tr("common.information"), tr("editor.queue.select_first"))
         return
     if not Path(path).is_file():
-        QMessageBox.warning(self, "读取失败", "选中的角色卡文件不存在。")
-        _set_editor_queue_status(self, path, "文件不存在")
+        QMessageBox.warning(self, tr("editor.read.failed_title"), tr("editor.queue.file_missing"))
+        _set_editor_queue_status(self, path, tr("editor.queue.status.missing"))
         return
     self.koi_editor_path_line.setText(path)
     load_edit_card(self)
@@ -1454,7 +1493,7 @@ def clear_editor_queue(self):
         return
     table.setRowCount(0)
     _update_editor_queue_buttons(self)
-    _set_editor_report_text(self, "编辑队列已清空。")
+    _set_editor_report_text(self, tr("editor.queue.cleared"))
 
 
 def _refresh_editor_queue_type(self, path: str) -> None:
@@ -1480,26 +1519,28 @@ def _refresh_editor_queue_type(self, path: str) -> None:
 def batch_convert_editor_queue(self, target_game: str):
     target = str(target_game or "").strip().lower()
     if target not in {"kk", "kks"}:
-        QMessageBox.warning(self, "无法转换", f"不支持的目标类型：{target_game}")
+        QMessageBox.warning(self, tr("editor.convert.unavailable"), tr("editor.convert.unsupported_target", target=target_game))
         return
     paths = _editor_queue_paths(self)
     if not paths:
-        QMessageBox.information(self, "提示", "编辑队列为空。")
+        QMessageBox.information(self, tr("common.information"), tr("editor.queue.empty"))
         return
 
     target_label = "KKS" if target == "kks" else "KK"
     reply = QMessageBox.question(
         self,
-        f"批量转{target_label}",
-        f"将把编辑队列中的角色卡批量转换为 {target_label}。\n\n转换前会逐张自动备份原文件。\n\n继续吗？",
+        tr("editor.batch_convert.title", target=target_label),
+        tr("editor.batch_convert.confirm", target=target_label),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
     if reply != QMessageBox.StandardButton.Yes:
         return
 
-    progress = QProgressDialog(f"正在批量转{target_label}...", "取消", 0, len(paths), self)
-    progress.setWindowTitle(f"批量转{target_label}")
+    progress = QProgressDialog(
+        tr("editor.batch_convert.running", target=target_label), tr("common.cancel"), 0, len(paths), self
+    )
+    progress.setWindowTitle(tr("editor.batch_convert.title", target=target_label))
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)
@@ -1507,28 +1548,32 @@ def batch_convert_editor_queue(self, target_game: str):
     progress.show()
 
     done = skipped = failed = 0
-    lines = [f"批量转{target_label}结果："]
+    lines = [tr("editor.batch_convert.result_title", target=target_label)]
     for index, path in enumerate(paths, start=1):
         if progress.wasCanceled():
             break
         progress.setValue(index - 1)
-        progress.setLabelText(f"正在处理：{index}/{len(paths)}\n{Path(path).name}")
+        progress.setLabelText(tr("editor.batch_convert.processing", current=index, total=len(paths), name=Path(path).name))
         QApplication.processEvents()
         try:
             info = load_character_edit_info(path)
             if str(info.game_key or "").strip().lower() == target:
                 skipped += 1
-                _set_editor_queue_status(self, path, f"已是{target_label}")
+                _set_editor_queue_status(self, path, tr("editor.queue.status.already_target", target=target_label))
                 continue
             result = convert_character_card_game(path, target)
             done += 1
-            _set_editor_queue_status(self, path, "完成")
+            _set_editor_queue_status(self, path, tr("editor.queue.status.completed"))
             _refresh_editor_queue_type(self, path)
-            lines.append(f"- {Path(path).name}：完成，备份：{result.backup_path or '无'}")
+            lines.append(tr(
+                "editor.batch_convert.item_completed",
+                name=Path(path).name,
+                backup=result.backup_path or tr("common.none"),
+            ))
         except Exception as exc:
             failed += 1
-            _set_editor_queue_status(self, path, "失败")
-            lines.append(f"- {Path(path).name}：失败：{exc}")
+            _set_editor_queue_status(self, path, tr("editor.queue.status.failed"))
+            lines.append(tr("editor.batch_convert.item_failed", name=Path(path).name, error=exc))
     progress.setValue(len(paths))
     progress.close()
 
@@ -1539,12 +1584,12 @@ def batch_convert_editor_queue(self, target_game: str):
         except Exception:
             pass
 
-    summary = f"完成 {done} 张，跳过 {skipped} 张，失败 {failed} 张。"
+    summary = tr("editor.batch_convert.summary", completed=done, skipped=skipped, failed=failed)
     lines.insert(1, summary)
     _set_editor_report_text(self, "\n".join(lines))
     if hasattr(self, "log"):
-        self.log(f"[角色卡编辑] 批量转{target_label}：{summary}")
-    QMessageBox.information(self, f"批量转{target_label}", summary)
+        self.log(tr("editor.log.batch_convert", target=target_label, summary=summary))
+    QMessageBox.information(self, tr("editor.batch_convert.title", target=target_label), summary)
 
 
 def _current_source_path(self) -> str:
@@ -1561,7 +1606,7 @@ def _set_spin_value(spin: QSpinBox, value: int):
 def load_edit_card(self):
     path = _current_source_path(self)
     if not path:
-        QMessageBox.information(self, "提示", "请先选择人物卡 PNG。")
+        QMessageBox.information(self, tr("common.information"), tr("editor.read.select_first"))
         return
     try:
         info = load_character_edit_info(path)
@@ -1583,31 +1628,33 @@ def load_edit_card(self):
         self.koi_last_edit_info = info
         _set_editor_summary(self, info)
         _update_card_preview(self, path)
+        club = tr(f"editor.option.club.{info.club_activities}") if info.club_activities is not None else tr("editor.value.not_read")
+        weak_point = tr(f"editor.option.weak_point.{info.weak_point}") if info.weak_point is not None else tr("editor.value.not_read")
         lines = [
-            "读取成功。",
-            f"路径：{info.source_path}",
-            f"卡片类型：{info.game_label}",
+            tr("editor.read.success"),
+            tr("editor.report.path", value=info.source_path),
+            tr("editor.report.card_type", value=info.game_label),
             f"Header：{info.header}",
-            f"版本：{info.version}",
+            tr("editor.report.version", value=info.version),
             f"ProductNo：{info.product_no}",
-            f"显示名：{info.display_name or '未读取'}",
-            f"昵称：{info.nickname or '未读取'}",
-            f"性格：{info.personality_name or info.personality or '未读取'}",
-            f"血型：{info.blood_type_name or '未读取'}",
-            f"社团：{info.club_activities_name or '未读取'}",
-            f"生日：{info.birthday or '未设置'}",
-            f"敏感部位：{info.weak_point_name or '未读取'}",
-            f"提问：{sum(1 for v in info.answers.values() if v)} / {len(info.answers)}",
-            f"特点：{sum(1 for v in info.attributes.values() if v)} / {len(info.attributes)}",
-            f"H接受项：{sum(1 for v in info.denials.values() if v)} / {len(info.denials)}",
-            f"Parameter：{'存在' if info.has_parameter else '缺失'}",
-            f"About：{'存在' if info.has_about else '缺失'}",
-            f"KKEx：{'存在' if info.has_kkex else '缺失'}",
-            f"Block：{', '.join(info.blocks) if info.blocks else '未读取'}",
+            tr("editor.report.display_name", value=info.display_name or tr("editor.value.not_read")),
+            tr("editor.report.nickname", value=info.nickname or tr("editor.value.not_read")),
+            tr("editor.report.personality", value=info.personality_name or info.personality or tr("editor.value.not_read")),
+            tr("editor.report.blood", value=info.blood_type_name or tr("editor.value.not_read")),
+            tr("editor.report.club", value=club),
+            tr("editor.report.birthday", value=info.birthday or tr("editor.value.not_set")),
+            tr("editor.report.weak_point", value=weak_point),
+            tr("editor.report.count", label=tr("editor.tab.questions"), enabled=sum(info.answers.values()), total=len(info.answers)),
+            tr("editor.report.count", label=tr("editor.tab.attributes"), enabled=sum(info.attributes.values()), total=len(info.attributes)),
+            tr("editor.report.count", label=tr("editor.report.adult_acceptance"), enabled=sum(info.denials.values()), total=len(info.denials)),
+            tr("editor.report.present", label="Parameter", value=tr("editor.value.present") if info.has_parameter else tr("editor.value.missing")),
+            tr("editor.report.present", label="About", value=tr("editor.value.present") if info.has_about else tr("editor.value.missing")),
+            tr("editor.report.present", label="KKEx", value=tr("editor.value.present") if info.has_kkex else tr("editor.value.missing")),
+            tr("editor.report.present", label="Block", value=", ".join(info.blocks) if info.blocks else tr("editor.value.not_read")),
         ]
         if info.warnings:
             lines.append("")
-            lines.append("警告：")
+            lines.append(tr("editor.report.warnings"))
             lines.extend(f"- {item}" for item in info.warnings)
         _set_editor_report_text(self, "\n".join(lines))
         if hasattr(self, "koi_editor_detail_view"):
@@ -1615,16 +1662,16 @@ def load_edit_card(self):
         if hasattr(self, "koi_editor_face_view"):
             self.koi_editor_face_view.setPlainText(_face_shape_text(path))
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已读取：{Path(path).name}")
+            self.log(tr("editor.log.read", name=Path(path).name))
     except Exception as exc:
         _update_card_preview(self, "")
-        _set_editor_summary(self, message="读取失败，请检查角色卡 PNG。")
+        _set_editor_summary(self, message=tr("editor.read.check_png"))
         for name in ("koi_editor_detail_view", "koi_editor_json_view", "koi_editor_face_view"):
             widget = getattr(self, name, None)
             if widget is not None:
                 widget.clear()
-        _set_editor_report_text(self, f"读取失败：{exc}")
-        QMessageBox.warning(self, "读取失败", str(exc))
+        _set_editor_report_text(self, tr("editor.read.failed", error=exc))
+        QMessageBox.warning(self, tr("editor.read.failed_title"), str(exc))
 
 
 def _field_values(self):
@@ -1649,7 +1696,7 @@ def _field_values(self):
 def _ensure_source_for_inspection(self) -> str:
     source = _current_source_path(self)
     if not source or not Path(source).is_file():
-        QMessageBox.warning(self, "提示", "请先选择有效人物卡。")
+        QMessageBox.warning(self, tr("common.information"), tr("editor.source.invalid"))
         return ""
     return source
 
@@ -1669,8 +1716,8 @@ def _confirm_write_diff(self) -> bool:
     _set_editor_report_text(self, text)
     reply = QMessageBox.question(
         self,
-        "写回差异预览",
-        text + "\n\n确认继续写回吗？",
+        tr("editor.diff.title"),
+        tr("editor.diff.confirm", diff=text),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
@@ -1681,7 +1728,7 @@ def preview_edit_diff(self):
     text = _diff_text_for_current_fields(self)
     if text:
         _set_editor_report_text(self, text)
-        QMessageBox.information(self, "写回差异预览", text)
+        QMessageBox.information(self, tr("editor.diff.title"), text)
 
 
 def show_block_overview(self):
@@ -1691,19 +1738,19 @@ def show_block_overview(self):
     try:
         card = KoiCharacterData.load(source)
         rows = card.block_overview()
-        lines = ["Block 概览："]
+        lines = [tr("editor.block.title")]
         for item in rows:
-            status = "可解析" if not item.get("parse_error") else f"解析失败：{item.get('parse_error')}"
+            status = tr("editor.block.parseable") if not item.get("parse_error") else tr("editor.block.parse_failed", error=item.get("parse_error"))
             lines.append(
                 f"- {item.get('name')} | version={item.get('version')} | size={item.get('raw_size')} | "
                 f"type={item.get('parsed_type')} | items={item.get('item_count')} | {status}"
             )
         _set_editor_text_tab(self, "koi_editor_detail_view", "\n".join(lines))
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已查看 Block 概览：{Path(source).name}")
+            self.log(tr("editor.log.block_viewed", name=Path(source).name))
     except Exception as exc:
-        _set_editor_text_tab(self, "koi_editor_detail_view", f"读取 Block 概览失败：{exc}")
-        QMessageBox.warning(self, "读取失败", str(exc))
+        _set_editor_text_tab(self, "koi_editor_detail_view", tr("editor.block.read_failed", error=exc))
+        QMessageBox.warning(self, tr("editor.read.failed_title"), str(exc))
 
 
 def show_inspection_json(self):
@@ -1714,10 +1761,10 @@ def show_inspection_json(self):
         card = KoiCharacterData.load(source)
         _set_editor_text_tab(self, "koi_editor_json_view", card.export_inspection_json())
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已生成解析 JSON：{Path(source).name}")
+            self.log(tr("editor.log.json_generated", name=Path(source).name))
     except Exception as exc:
-        _set_editor_text_tab(self, "koi_editor_json_view", f"生成解析 JSON 失败：{exc}")
-        QMessageBox.warning(self, "生成失败", str(exc))
+        _set_editor_text_tab(self, "koi_editor_json_view", tr("editor.json.generate_failed", error=exc))
+        QMessageBox.warning(self, tr("editor.generate.failed_title"), str(exc))
 
 
 def export_inspection_json_file(self):
@@ -1726,18 +1773,20 @@ def export_inspection_json_file(self):
         return
     source_path = Path(source)
     default_target = str(source_path.with_suffix(".koi_inspection.json"))
-    target, _ = QFileDialog.getSaveFileName(self, "导出角色卡解析 JSON", default_target, "JSON 文件 (*.json);;所有文件 (*.*)")
+    target, _ = QFileDialog.getSaveFileName(
+        self, tr("editor.json.export_title"), default_target, tr("editor.file.json_filter")
+    )
     if not target:
         return
     try:
         output = export_character_inspection_json(source, target)
-        _set_editor_report_text(self, f"解析 JSON 已导出：\n{output}")
+        _set_editor_report_text(self, tr("editor.json.exported", path=output))
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已导出解析 JSON：{output}")
-        QMessageBox.information(self, "完成", "解析 JSON 已导出。")
+            self.log(tr("editor.log.json_exported", path=output))
+        QMessageBox.information(self, tr("common.completed"), tr("editor.json.export_completed"))
     except Exception as exc:
-        _set_editor_report_text(self, f"导出解析 JSON 失败：{exc}")
-        QMessageBox.warning(self, "导出失败", str(exc))
+        _set_editor_report_text(self, tr("editor.json.export_failed", error=exc))
+        QMessageBox.warning(self, tr("editor.export.failed_title"), str(exc))
 
 
 
@@ -1747,15 +1796,15 @@ def show_card_backups(self):
         return
     backups = find_card_backups(source)
     if not backups:
-        _set_editor_report_text(self, "没有在当前目录找到该角色卡的备份文件。")
-        QMessageBox.information(self, "备份", "没有找到备份文件。")
+        _set_editor_report_text(self, tr("editor.backup.none_in_directory"))
+        QMessageBox.information(self, tr("editor.backup.title"), tr("editor.backup.none"))
         return
-    lines = ["备份文件："]
+    lines = [tr("editor.backup.files")]
     for i, item in enumerate(backups[:80], 1):
-        lines.append(f"{i}. {item.file_name} | {item.size} 字节 | {item.path}")
+        lines.append(tr("editor.backup.item", index=i, name=item.file_name, size=item.size, path=item.path))
     _set_editor_report_text(self, "\n".join(lines))
     if hasattr(self, "log"):
-        self.log(f"[角色卡编辑] 找到备份 {len(backups)} 个：{Path(source).name}")
+        self.log(tr("editor.log.backups_found", count=len(backups), name=Path(source).name))
 
 
 def restore_latest_backup(self):
@@ -1764,13 +1813,13 @@ def restore_latest_backup(self):
         return
     backups = find_card_backups(source)
     if not backups:
-        QMessageBox.information(self, "恢复备份", "没有找到可恢复的备份文件。")
+        QMessageBox.information(self, tr("editor.backup.restore_title"), tr("editor.backup.none_restorable"))
         return
     latest = backups[0]
     reply = QMessageBox.question(
         self,
-        "恢复最近备份",
-        f"将把最近备份恢复到当前角色卡：\n\n备份：{latest.path}\n目标：{source}\n\n恢复前会再次备份当前文件。继续吗？",
+        tr("editor.backup.restore_latest"),
+        tr("editor.backup.restore_confirm", backup=latest.path, target=source),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
@@ -1779,31 +1828,31 @@ def restore_latest_backup(self):
     try:
         restored = restore_backup_to_target(latest.path, source)
         load_edit_card(self)
-        _append_editor_report_text(self, f"\n已恢复最近备份：{restored}")
+        _append_editor_report_text(self, tr("editor.backup.restored", path=restored))
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已恢复最近备份：{Path(source).name}")
-        QMessageBox.information(self, "完成", "已恢复最近备份，并重新读取验证。")
+            self.log(tr("editor.log.backup_restored", name=Path(source).name))
+        QMessageBox.information(self, tr("common.completed"), tr("editor.backup.restore_completed"))
     except Exception as exc:
-        QMessageBox.warning(self, "恢复失败", str(exc))
+        QMessageBox.warning(self, tr("editor.backup.restore_failed_title"), str(exc))
 
 
 def _qimage_to_png_bytes(image: QImage) -> bytes:
     buffer = QBuffer()
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     if not image.save(buffer, "PNG"):
-        raise ValueError("裁剪后的图片无法编码为 PNG。")
+        raise ValueError(tr("editor.crop.encode_failed"))
     return bytes(buffer.data())
 
 
 def replace_card_preview_image(self):
     source = _current_source_path(self)
     if not source or not Path(source).is_file():
-        QMessageBox.warning(self, "提示", "请先从卡片浏览器进入角色卡，或把角色卡 PNG 拖到此页面读取。")
+        QMessageBox.warning(self, tr("common.information"), tr("editor.source.open_or_drop"))
         return
     try:
         card = KoiCharacterData.load(source)
     except Exception as exc:
-        QMessageBox.warning(self, "读取失败", str(exc))
+        QMessageBox.warning(self, tr("editor.read.failed_title"), str(exc))
         return
 
     current_preview = QImage.fromData(card.png_bytes, "PNG")
@@ -1815,29 +1864,29 @@ def replace_card_preview_image(self):
     if not image_path or not Path(image_path).is_file():
         image_path, _ = QFileDialog.getOpenFileName(
             self,
-            "选择新的角色卡预览图",
+            tr("editor.preview.choose_new"),
             "",
-            "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp);;PNG 图片 (*.png);;JPEG 图片 (*.jpg *.jpeg);;所有文件 (*.*)",
+            tr("editor.file.image_filter"),
         )
     if not image_path:
         return
     try:
         dialog = KoiPreviewCropDialog(image_path, target_size, self)
     except Exception as exc:
-        QMessageBox.warning(self, "图片读取失败", str(exc))
+        QMessageBox.warning(self, tr("editor.image.read_failed_title"), str(exc))
         return
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
 
     output = dialog.output_image()
     if output.isNull():
-        QMessageBox.warning(self, "裁剪失败", "没有生成有效的裁剪图片。")
+        QMessageBox.warning(self, tr("editor.crop.failed_title"), tr("editor.crop.empty"))
         return
     output_size = output.size()
     reply = QMessageBox.question(
         self,
-        "确认更换预览图",
-        "将覆盖当前角色卡的外层 PNG 预览图，角色卡内部数据会保持不变。\n\n覆盖前会自动创建备份。继续吗？",
+        tr("editor.preview.replace_confirm_title"),
+        tr("editor.preview.replace_confirm"),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
@@ -1855,31 +1904,33 @@ def replace_card_preview_image(self):
             self,
             "\n".join(
                 [
-                    "角色卡预览图已更换。",
-                    f"原文件：{result.output_path}",
-                    f"备份：{result.backup_path or '无'}",
-                    f"尺寸：{output_size.width()} x {output_size.height()}",
-                    f"验证：{'通过' if result.verified else '未验证'}",
+                    tr("editor.preview.replaced"),
+                    tr("editor.report.original", value=result.output_path),
+                    tr("editor.report.backup", value=result.backup_path or tr("common.none")),
+                    tr("editor.report.size", width=output_size.width(), height=output_size.height()),
+                    tr("editor.report.verified", value=tr("editor.value.verified") if result.verified else tr("editor.value.not_verified")),
                 ]
             )
         )
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已更换预览图并备份：{Path(source).name}")
+            self.log(tr("editor.log.preview_replaced", name=Path(source).name))
         set_new_preview_image(self, "")
-        QMessageBox.information(self, "完成", "已更换角色卡预览图，并创建备份。")
+        QMessageBox.information(self, tr("common.completed"), tr("editor.preview.replace_completed"))
     except Exception as exc:
-        _set_editor_report_text(self, f"更换角色卡预览图失败：{exc}")
-        QMessageBox.warning(self, "更换失败", str(exc))
+        _set_editor_report_text(self, tr("editor.preview.replace_failed", error=exc))
+        QMessageBox.warning(self, tr("editor.replace.failed_title"), str(exc))
 
 
 def save_edit_card_as(self):
     source = _current_source_path(self)
     if not source or not Path(source).is_file():
-        QMessageBox.warning(self, "提示", "请先选择有效人物卡。")
+        QMessageBox.warning(self, tr("common.information"), tr("editor.source.invalid"))
         return
     source_path = Path(source)
     default_target = str(source_path.with_name(f"{source_path.stem}_edited{source_path.suffix}"))
-    target, _ = QFileDialog.getSaveFileName(self, "另存为新角色卡", default_target, "PNG 卡片 (*.png);;所有文件 (*.*)")
+    target, _ = QFileDialog.getSaveFileName(
+        self, tr("editor.save_as.title"), default_target, tr("editor.file.png_filter")
+    )
     if not target:
         return
     if not _confirm_write_diff(self):
@@ -1887,28 +1938,28 @@ def save_edit_card_as(self):
     try:
         result = save_low_risk_character_fields(source, target, overwrite=False, **_field_values(self))
         msg = [
-            "另存完成。",
-            f"输出：{result.output_path}",
-            f"验证：{'通过' if result.verified else '未验证'}",
+            tr("editor.save_as.completed"),
+            tr("editor.report.output", value=result.output_path),
+            tr("editor.report.verified", value=tr("editor.value.verified") if result.verified else tr("editor.value.not_verified")),
         ]
         _set_editor_report_text(self, "\n".join(msg))
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已另存为：{result.output_path}")
-        QMessageBox.information(self, "完成", "已另存为新角色卡，并完成重新读取验证。")
+            self.log(tr("editor.log.saved_as", path=result.output_path))
+        QMessageBox.information(self, tr("common.completed"), tr("editor.save_as.verified"))
     except Exception as exc:
-        _set_editor_report_text(self, f"另存失败：{exc}")
-        QMessageBox.warning(self, "另存失败", str(exc))
+        _set_editor_report_text(self, tr("editor.save_as.failed", error=exc))
+        QMessageBox.warning(self, tr("editor.save_as.failed_title"), str(exc))
 
 
 def overwrite_edit_card(self):
     source = _current_source_path(self)
     if not source or not Path(source).is_file():
-        QMessageBox.warning(self, "提示", "请先选择有效人物卡。")
+        QMessageBox.warning(self, tr("common.information"), tr("editor.source.invalid"))
         return
     reply = QMessageBox.question(
         self,
-        "确认覆盖",
-        "将覆盖原角色卡。软件会先创建备份，并在写回后重新读取验证。\n\n仍要继续吗？",
+        tr("editor.overwrite.confirm_title"),
+        tr("editor.overwrite.confirm"),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
@@ -1919,51 +1970,51 @@ def overwrite_edit_card(self):
     try:
         result = save_low_risk_character_fields(source, None, overwrite=True, **_field_values(self))
         msg = [
-            "覆盖完成。",
-            f"原文件：{result.output_path}",
-            f"备份：{result.backup_path or '无'}",
-            f"验证：{'通过' if result.verified else '未验证'}",
+            tr("editor.overwrite.completed"),
+            tr("editor.report.original", value=result.output_path),
+            tr("editor.report.backup", value=result.backup_path or tr("common.none")),
+            tr("editor.report.verified", value=tr("editor.value.verified") if result.verified else tr("editor.value.not_verified")),
         ]
         _set_editor_report_text(self, "\n".join(msg))
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已覆盖并备份：{Path(source).name}")
-        QMessageBox.information(self, "完成", "已覆盖原角色卡，备份已创建，验证通过。")
+            self.log(tr("editor.log.overwritten", name=Path(source).name))
+        QMessageBox.information(self, tr("common.completed"), tr("editor.overwrite.verified"))
     except Exception as exc:
-        _set_editor_report_text(self, f"覆盖失败：{exc}")
-        QMessageBox.warning(self, "覆盖失败", str(exc))
+        _set_editor_report_text(self, tr("editor.overwrite.failed", error=exc))
+        QMessageBox.warning(self, tr("editor.overwrite.failed_title"), str(exc))
 
 
 def convert_edit_card_game(self):
     source = _current_source_path(self)
     if not source or not Path(source).is_file():
-        QMessageBox.warning(self, "提示", "请先选择有效人物卡。")
+        QMessageBox.warning(self, tr("common.information"), tr("editor.source.invalid"))
         return
     try:
         info = getattr(self, "koi_last_edit_info", None)
         if not info or str(Path(getattr(info, "source_path", ""))) != str(Path(source)):
             info = load_character_edit_info(source)
     except Exception as exc:
-        QMessageBox.warning(self, "读取失败", str(exc))
+        QMessageBox.warning(self, tr("editor.read.failed_title"), str(exc))
         return
     target_game = "kk" if str(info.game_key).lower() == "kks" else "kks"
     target_label = "KKS / Koikatsu Sunshine" if target_game == "kks" else "KK / Koikatu"
     if target_game == info.game_key:
-        QMessageBox.information(self, "无需转换", f"当前角色卡已经识别为 {target_label}。")
+        QMessageBox.information(self, tr("editor.convert.not_needed_title"), tr("editor.convert.already_target", target=target_label))
         return
 
     try:
         report = inspect_character_card_game_conversion(source, target_game)
     except Exception as exc:
-        QMessageBox.warning(self, "转换检查失败", str(exc))
+        QMessageBox.warning(self, tr("editor.convert.check_failed_title"), str(exc))
         return
     report_text = report.to_text()
     _set_editor_report_text(self, report_text)
     if not report.can_convert:
-        QMessageBox.warning(self, "无法转换", report_text)
+        QMessageBox.warning(self, tr("editor.convert.unavailable"), report_text)
         return
     reply = QMessageBox.question(
         self,
-        "确认转换角色卡类型",
+        tr("editor.convert.confirm_title"),
         _conversion_confirm_text(report, target_label),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
@@ -1975,21 +2026,21 @@ def convert_edit_card_game(self):
         result = convert_character_card_game(source, target_game)
         load_edit_card(self)
         lines = [
-            "转换完成。",
-            f"目标类型：{target_label}",
-            f"原文件：{result.output_path}",
-            f"备份：{result.backup_path or '无'}",
-            f"验证：{'通过' if result.verified else '未验证'}",
+            tr("editor.convert.completed"),
+            tr("editor.report.target_type", value=target_label),
+            tr("editor.report.original", value=result.output_path),
+            tr("editor.report.backup", value=result.backup_path or tr("common.none")),
+            tr("editor.report.verified", value=tr("editor.value.verified") if result.verified else tr("editor.value.not_verified")),
         ]
         if result.message:
             lines.extend(["", result.message])
         _set_editor_report_text(self, "\n".join(lines))
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已转换角色卡类型为 {target_label}：{Path(source).name}")
-        QMessageBox.information(self, "转换完成", "已覆盖原角色卡并创建备份，转换后重新读取验证通过。")
+            self.log(tr("editor.log.converted", target=target_label, name=Path(source).name))
+        QMessageBox.information(self, tr("editor.convert.completed_title"), tr("editor.convert.verified"))
     except Exception as exc:
-        _set_editor_report_text(self, f"转换失败：{exc}")
-        QMessageBox.warning(self, "转换失败", str(exc))
+        _set_editor_report_text(self, tr("editor.convert.failed", error=exc))
+        QMessageBox.warning(self, tr("editor.convert.failed_title"), str(exc))
 
 
 def show_plugin_compatibility_report(self):
@@ -2005,10 +2056,10 @@ def show_plugin_compatibility_report(self):
         text = report.to_text()
         _set_editor_text_tab(self, "koi_editor_detail_view", text)
         if hasattr(self, "log"):
-            self.log(f"[角色卡编辑] 已查看插件兼容：{Path(source).name}")
+            self.log(tr("editor.log.plugin_viewed", name=Path(source).name))
     except Exception as exc:
-        _set_editor_text_tab(self, "koi_editor_detail_view", f"插件兼容检查失败：{exc}")
-        QMessageBox.warning(self, "检查失败", str(exc))
+        _set_editor_text_tab(self, "koi_editor_detail_view", tr("editor.plugin.check_failed", error=exc))
+        QMessageBox.warning(self, tr("editor.check.failed_title"), str(exc))
 
 
 def clear_edit_fields(self):
@@ -2056,4 +2107,4 @@ def clear_current_edit_card(self):
         widget = getattr(self, name, None)
         if widget is not None:
             widget.clear()
-    _set_editor_report_text(self, "已清除当前角色卡。可从卡片浏览器进入，或直接把角色卡 PNG 拖到此页面读取。")
+    _set_editor_report_text(self, tr("editor.cleared"))

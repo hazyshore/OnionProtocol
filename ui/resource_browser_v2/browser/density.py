@@ -1,6 +1,8 @@
 # 卡片浏览器密度配置：管理缩略图尺寸、列数和滑条取值映射。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from dataclasses import dataclass
 
 
@@ -14,11 +16,11 @@ class ResourceBrowserThumbDensity:
 
 
 RESOURCE_BROWSER_THUMB_DENSITIES: tuple[ResourceBrowserThumbDensity, ...] = (
-    ResourceBrowserThumbDensity(0, 7, 112, "紧凑"),
-    ResourceBrowserThumbDensity(1, 6, 128, "较小"),
-    ResourceBrowserThumbDensity(2, 5, 144, "标准"),
-    ResourceBrowserThumbDensity(3, 4, 168, "较大"),
-    ResourceBrowserThumbDensity(4, 3, 196, "大图"),
+    ResourceBrowserThumbDensity(0, 7, 112, tr("card_browser.module.text_c837edc258")),
+    ResourceBrowserThumbDensity(1, 6, 128, tr("card_browser.module.text_ebffe89979")),
+    ResourceBrowserThumbDensity(2, 5, 144, tr("card_browser.module.text_8beedd9bb9")),
+    ResourceBrowserThumbDensity(3, 4, 168, tr("card_browser.module.text_3b41eee363")),
+    ResourceBrowserThumbDensity(4, 3, 196, tr("card_browser.module.text_9fc6fe7d5b")),
 )
 
 DEFAULT_RESOURCE_BROWSER_THUMB_DENSITY = RESOURCE_BROWSER_THUMB_DENSITIES[2]
@@ -81,4 +83,4 @@ def index_grid_landscape_thumb_size(width: int, aspect: float = INDEX_SCENE_THUM
 # 这个函数块负责处理资源浏览器缩略图密度提示，服务浏览器网格、侧栏或详情的当前运行路径。
 def resource_browser_thumb_density_tooltip(value: int) -> str:
     density = resource_browser_thumb_density_for_value(value)
-    return f"缩略图：{density.label}（行高 {density.fallback_thumb_width}px）"
+    return tr("card_browser.resource_browser_thumb_density_tooltip.text_f2d0c1ae41", value1=density.label, value2=density.fallback_thumb_width)

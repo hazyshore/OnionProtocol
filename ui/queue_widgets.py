@@ -1,3 +1,6 @@
+
+
+from app.i18n import tr
 import os
 from pathlib import Path
 
@@ -24,7 +27,7 @@ class QueueRemoveButton(QPushButton):
         self.setObjectName("QueueRemoveButton")
         self.setFixedSize(button_size, button_size)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("从队列中移除")
+        self.setToolTip(tr("ui.init.text_21c0345508"))
         self.setText("")
         self.icon_path = normalize_resource_path(icon_path)
         self.icon_size = int(icon_size)

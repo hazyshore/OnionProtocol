@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import json
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -442,7 +445,7 @@ def _resolve_base_head_slot(index: PreciseCharaIndex, parsed: ParsedCharacterIds
     slot = PreciseCardAssetSlot(
         group="head",
         slot_index=0,
-        slot_name="头部",
+        slot_name=tr("report.module.text_60c0c8849b"),
         item_id=head_id,
         tried_lists=[f"category 100 headId {head_id}"],
     )

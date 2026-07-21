@@ -1,6 +1,8 @@
 # 卡片浏览器标签详情：展示标签命中的资源和相关统计。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import colorsys
 import hashlib
 
@@ -95,8 +97,8 @@ class ResourceBrowserTagDetailMixin:
         add_button.setFixedSize(30, 28)
         add_button.setIcon(QIcon(_resource_icon_path("plus.svg")))
         add_button.setIconSize(QSize(14, 14))
-        add_button.setAccessibleName("添加标签")
-        add_button.setToolTip("添加标签")
+        add_button.setAccessibleName(tr("card_browser.populate_tag_group_panel.text_df06c7a718"))
+        add_button.setToolTip(tr("card_browser.populate_tag_group_panel.text_df06c7a718"))
         add_button.clicked.connect(self._show_detail_tag_picker)
         self.detail_tag_layout.addWidget(add_button)
 
@@ -110,7 +112,7 @@ class ResourceBrowserTagDetailMixin:
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(14)
 
-        empty = QLabel("未添加标签")
+        empty = QLabel(tr("card_browser.make_empty_detail_tag_row.text_ca7aa90991"))
         empty.setObjectName("ResourceBrowserEmptyTags")
         row_layout.addWidget(empty)
 
@@ -119,8 +121,8 @@ class ResourceBrowserTagDetailMixin:
         add_button.setFixedSize(28, 26)
         add_button.setIcon(QIcon(_resource_icon_path("plus.svg")))
         add_button.setIconSize(QSize(14, 14))
-        add_button.setAccessibleName("添加标签")
-        add_button.setToolTip("添加标签")
+        add_button.setAccessibleName(tr("card_browser.populate_tag_group_panel.text_df06c7a718"))
+        add_button.setToolTip(tr("card_browser.populate_tag_group_panel.text_df06c7a718"))
         add_button.clicked.connect(self._show_detail_tag_picker)
         row_layout.addWidget(add_button)
         row_layout.addStretch(1)
@@ -142,7 +144,7 @@ class ResourceBrowserTagDetailMixin:
         chip_layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         if automatic:
-            chip.setToolTip("自动标签")
+            chip.setToolTip(tr("card_browser.make_detail_tag_chip.text_75e28a3eeb"))
         else:
             remove_button = QToolButton()
             remove_button.setObjectName("ResourceBrowserTagChipRemove")
@@ -153,7 +155,7 @@ class ResourceBrowserTagDetailMixin:
             remove_button.setIcon(self._tag_chip_remove_icon(tag))
             remove_button.setIconSize(QSize(12, 12))
             remove_button.setCursor(Qt.CursorShape.PointingHandCursor)
-            remove_button.setToolTip(f"取消标签：{tag}")
+            remove_button.setToolTip(tr("card_browser.make_detail_tag_chip.text_310606a766", value1=tag))
             remove_button.clicked.connect(lambda _checked=False, value=tag: self._remove_detail_tag(value))
             chip_layout.addWidget(remove_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return chip
@@ -291,13 +293,13 @@ class ResourceBrowserTagDetailMixin:
             header_layout.setContentsMargins(4, 0, 4, 7)
             header_layout.setSpacing(6)
 
-            search_icon = QLabel("搜")
+            search_icon = QLabel(tr("card_browser.show_detail_tag_picker.text_35d70d63b7"))
             search_icon.setObjectName("ResourceBrowserTagPickerFooter")
             header_layout.addWidget(search_icon)
 
             search = QLineEdit()
             search.setObjectName("ResourceBrowserTagPickerSearch")
-            search.setPlaceholderText("搜索...")
+            search.setPlaceholderText(tr("card_browser.show_tag_group_tag_picker.text_16ad6d3cd0"))
             search.setClearButtonEnabled(True)
             search.textChanged.connect(lambda *_: self._refresh_detail_tag_picker())
             search.returnPressed.connect(self._activate_detail_tag_picker_search)
@@ -306,7 +308,7 @@ class ResourceBrowserTagDetailMixin:
             close_button = QPushButton("×")
             close_button.setObjectName("ResourceBrowserTagPickerIconButton")
             close_button.setFixedSize(28, 28)
-            close_button.setToolTip("关闭")
+            close_button.setToolTip(tr("card_browser.show_detail_tag_picker.text_6c14bd7f6f"))
             close_button.clicked.connect(self._close_detail_tag_picker)
             header_layout.addWidget(close_button)
 
@@ -323,7 +325,7 @@ class ResourceBrowserTagDetailMixin:
             scroll.setWidget(list_host)
             popup_layout.addWidget(scroll, 1)
 
-            footer = QLabel("Enter 添加/切换    ESC 关闭")
+            footer = QLabel(tr("card_browser.show_detail_tag_picker.text_a9413b372b"))
             footer.setObjectName("ResourceBrowserTagPickerFooter")
             popup_layout.addWidget(footer)
 
@@ -399,10 +401,10 @@ class ResourceBrowserTagDetailMixin:
                     count=manual_counts.get(tag, 0),
                 ))
             if not matches and exact_exists:
-                self._add_detail_tag_picker_empty("没有可添加的标签")
+                self._add_detail_tag_picker_empty(tr("card_browser.refresh_detail_tag_picker.text_d586197e3b"))
         else:
             if selected_tags:
-                self._add_detail_tag_picker_section(f"最近使用 ({len(selected_tags)})")
+                self._add_detail_tag_picker_section(tr("card_browser.refresh_detail_tag_picker.text_63f9e3aed3", value1=len(selected_tags)))
                 for tag in selected_tags:
                     layout.addWidget(self._make_detail_tag_picker_row(
                         tag,
@@ -415,7 +417,7 @@ class ResourceBrowserTagDetailMixin:
                 manual_counts,
                 selected_set=selected_set,
             )
-            self._add_detail_tag_picker_section(f"推荐 ({min(10, len(recommended))})")
+            self._add_detail_tag_picker_section(tr("card_browser.refresh_detail_tag_picker.text_d84095ed96", value1=min(10, len(recommended))))
             if recommended:
                 for tag in recommended[:10]:
                     layout.addWidget(self._make_detail_tag_picker_row(
@@ -425,7 +427,7 @@ class ResourceBrowserTagDetailMixin:
                         recommended=True,
                     ))
             else:
-                self._add_detail_tag_picker_empty("还没有可推荐的标签")
+                self._add_detail_tag_picker_empty(tr("card_browser.refresh_detail_tag_picker.text_36a0d1bd56"))
 
         layout.addStretch(1)
 
@@ -481,7 +483,7 @@ class ResourceBrowserTagDetailMixin:
         recommended: bool = False,
     ) -> QPushButton:
         if create:
-            text = f"+ 新增 \"{tag}\""
+            text = tr("card_browser.make_detail_tag_picker_row.text_2f60dabac2", value1=tag)
         else:
             prefix = "✓ " if selected else ("★ " if recommended else "")
             suffix = f" ({count})" if count > 0 else ""
@@ -503,7 +505,7 @@ class ResourceBrowserTagDetailMixin:
             return False
         if any(char in tag for char in "\r\n\t"):
             if warn:
-                QMessageBox.warning(self, "标签无效", "标签不能包含换行或制表符。")
+                QMessageBox.warning(self, tr("card_browser.detail_tag_text_is_valid.text_8003e1a23f"), tr("card_browser.detail_tag_text_is_valid.text_c1d0e50b13"))
             return False
         return True
 
@@ -601,11 +603,11 @@ class ResourceBrowserTagDetailMixin:
         tag = str(tag or "").strip()
         if not tag:
             return
-        target_text = "当前资源" if len(entries) == 1 else f"当前 {len(entries)} 个资源"
+        target_text = tr("card_browser.remove_detail_tag.text_e33c3b0bdc") if len(entries) == 1 else tr("card_browser.remove_detail_tag.text_11cdf03498", value1=len(entries))
         reply = QMessageBox.question(
             self,
-            "取消标签",
-            f"要从{target_text}取消标签“{tag}”吗？",
+            tr("card_browser.remove_detail_tag.text_e2e2755833"),
+            tr("card_browser.remove_detail_tag.text_e7bcd0cfe2", value1=target_text, value2=tag),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

@@ -244,6 +244,7 @@ def _is_studio_itemlist_csv(rows: list[list[str]], zip_entry: str) -> bool:
     if "abdata/studio/info/" not in lower_entry or not Path(lower_entry).name.startswith("itemlist_"):
         return False
     header = {str(cell or "").strip().lower() for cell in rows[0]}
+    # i18n: ignore - Japanese Studio item-list source headers
     return "管理番号" in header or "bundle path" in header or "バンドルパス" in header
 
 
@@ -254,6 +255,7 @@ def _parse_studio_itemlist_csv(rows: list[list[str]], *, zipmod_path: Path, zip_
     entries: list[ChaListEntry] = []
     for row in rows[1:]:
         values = {header[i]: row[i] if i < len(row) else "" for i in range(len(header))}
+        # i18n: exclude-start - Japanese Studio item-list source fields
         entry_id = _as_int(_value_any(values, "管理番号", "ID", "Id", "id"), -1)
         if entry_id < 0:
             continue
@@ -279,6 +281,7 @@ def _parse_studio_itemlist_csv(rows: list[list[str]], *, zipmod_path: Path, zip_
                 raw_info=raw_info,
             )
         )
+        # i18n: exclude-end
     return entries
 
 

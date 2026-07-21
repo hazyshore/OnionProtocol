@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +22,7 @@ def make_backup_path(path: Path, backup_dir: Path | None = None) -> Path:
 def backup_file(path: Path, backup_dir: Path | None = None) -> Path:
     path = Path(path)
     if not path.is_file():
-        raise SafeWriteError(f"备份失败，文件不存在：{path}")
+        raise SafeWriteError(tr("report.backup_file.text_726b4fd138", value1=path))
     backup = make_backup_path(path, backup_dir)
     shutil.copy2(path, backup)
     return backup
@@ -32,7 +35,7 @@ def copy_files_preserve_names(files: Iterable[Path], target_dir: Path) -> Tuple[
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
     except Exception as exc:
-        return 0, [f"创建目录失败：{target_dir} | {exc}"]
+        return 0, [tr("report.copy_files_preserve_names.text_4522a159bf", value1=target_dir, value2=exc)]
     for src in files:
         src = Path(src)
         try:
@@ -66,4 +69,4 @@ def atomic_write_bytes(path: Path, data: bytes, backup: bool = True) -> Path | N
                 tmp.unlink()
         except Exception:
             pass
-        raise SafeWriteError(f"写入失败：{path} | {exc}") from exc
+        raise SafeWriteError(tr("report.atomic_write_bytes.text_0164f6fc1c", value1=path, value2=exc)) from exc

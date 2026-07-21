@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.i18n import tr
 from core.koi_tools import detect_card
 from core.koi_loader.g_pack_baseline import (
     BUILTIN_GUID_BASELINE_MARKER,
@@ -9,7 +10,7 @@ from core.koi_loader.g_pack_baseline import (
     is_builtin_guid_baseline_path,
 )
 
-_G_PACK_BASELINE_JSON_NAME = "G大整合_guid_mod.json"
+_G_PACK_BASELINE_JSON_NAME = "G大整合_guid_mod.json"  # i18n: ignore - canonical bundled data file name.
 _SHARE_CHARACTER_CARD_TYPES = {
     "kk_character",
     "kk_character_sp",
@@ -111,11 +112,11 @@ def _folder_only_block_reason(self, cards: list[str], output_dir: str | Path) ->
     mod_dirs = _configured_mod_dirs(self)
     for mod_dir in mod_dirs:
         if _is_path_inside(output_dir, mod_dir) or _is_path_inside(mod_dir, output_dir):
-            return f"仅分类不能输出到游戏 Mods 目录或其上级目录：{mod_dir}"
+            return tr("share.folder_only.mods_output_blocked", path=mod_dir)
     for card in cards:
         for mod_dir in mod_dirs:
             if _is_path_inside(card, mod_dir):
-                return f"仅分类不会处理位于游戏 Mods 目录内的卡片：{Path(card).name}"
+                return tr("share.folder_only.card_in_mods", name=Path(card).name)
     return ""
 
 
@@ -154,7 +155,7 @@ def _detect_card_info(card: str | Path):
 def _game_from_card(self, card: str | Path) -> str:
     info = _detect_card_info(card)
     if not getattr(info, "is_card", False):
-        raise ValueError(getattr(info, "note", "未识别为恋活卡片") or "未识别为恋活卡片")
+        raise ValueError(getattr(info, "note", tr("share.queue.reject.not_card")) or tr("share.queue.reject.not_card"))
     card_type = str(getattr(info, "card_type", "") or "")
     if card_type == "kks_character":
         return "kks"
@@ -162,5 +163,5 @@ def _game_from_card(self, card: str | Path) -> str:
         return "kk"
     if card_type in {"clothes", "scene"}:
         return _game_from_configured_card_path(self, card) or "kk"
-    label = str(getattr(info, "card_label", "") or card_type or "未知类型")
-    raise ValueError(f"当前分享队列只支持角色卡、服装卡与场景卡：{label}")
+    label = str(getattr(info, "card_label", "") or card_type or tr("common.unknown"))
+    raise ValueError(tr("share.package.unsupported_card", type=label))

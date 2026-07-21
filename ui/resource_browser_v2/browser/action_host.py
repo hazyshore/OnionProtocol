@@ -1,6 +1,8 @@
 # 卡片浏览器动作宿主：把右键菜单和快捷动作派发到 v2 operations。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 from typing import Callable
 
@@ -119,7 +121,7 @@ class ResourceBrowserActionHost:
     def run_action(self, callback_name: str, paths: list[str] | tuple[str, ...], *args) -> bool:
         owner = self.owner_window
         if owner is None:
-            raise RuntimeError("未找到卡片浏览器入口。请从主窗口重新打开资源浏览器。")
+            raise RuntimeError(tr("card_browser.run_action.text_8ae08ac65a"))
         clean_paths = _dedupe_action_paths(paths)
         self.sync_owner_selection(clean_paths)
         callback = self._callback_for_name(callback_name)
@@ -153,4 +155,4 @@ class ResourceBrowserActionHost:
             from ui.resource_browser_v2.operations.scene import send_scene_path_to_scene_tool
 
             return lambda owner, paths, *args: send_scene_path_to_scene_tool(owner, paths[-1] if paths else "")
-        raise RuntimeError(f"未找到操作：{name}")
+        raise RuntimeError(tr("card_browser.callback_for_name.text_effa325159", value1=name))

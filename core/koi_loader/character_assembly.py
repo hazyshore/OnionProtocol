@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import math
 import re
@@ -7,7 +9,17 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable, List, Sequence
 
-from .component_locator import CardComponentCandidate, CardComponentPreviewReport
+from .component_locator import (
+    COMPONENT_ACCESSORY,
+    COMPONENT_BODY_SKIN,
+    COMPONENT_FACE_EYES,
+    COMPONENT_FOOTWEAR,
+    COMPONENT_HAIR,
+    COMPONENT_LOWER_CLOTHES,
+    COMPONENT_UPPER_CLOTHES,
+    CardComponentCandidate,
+    CardComponentPreviewReport,
+)
 from .asset_exporter import export_zipmod_unity_previews
 
 
@@ -98,11 +110,11 @@ RESOURCE_EXTS = {
     ".tex",
 }
 
-BODY_HINTS = ("body", "cf_body", "cm_body", "n_body", "skin", "torso", "胴", "身体")
-HEAD_HINTS = ("head", "face", "cf_head", "cm_head", "kao", "顔", "脸", "頭", "头")
-EYE_HINTS = ("eye", "eyes", "hitomi", "pupil", "eyeline", "eyehi", "眼")
-MATERIAL_HINTS = ("mat", "material", "shader", "mtoon", "材质")
-TEXTURE_HINTS = ("tex", "texture", "diffuse", "albedo", "maintex", "normal", "mask", "贴图")
+BODY_HINTS = ("body", "cf_body", "cm_body", "n_body", "skin", "torso", tr("report.module.text_a4bada062e"), tr("report.module.text_720c230fe9"))
+HEAD_HINTS = ("head", "face", "cf_head", "cm_head", "kao", tr("report.module.text_367e94cdaa"), tr("report.module.text_925cf69369"), tr("report.module.text_e349ae1338"), tr("report.module.text_f366635ad2"))
+EYE_HINTS = ("eye", "eyes", "hitomi", "pupil", "eyeline", "eyehi", tr("report.module.text_6191d800ec"))
+MATERIAL_HINTS = ("mat", "material", "shader", "mtoon", tr("report.module.text_4e6cca9cf4"))
+TEXTURE_HINTS = ("tex", "texture", "diffuse", "albedo", "maintex", "normal", "mask", tr("report.module.text_0e11b3c084"))
 
 
 def _score_path(path: Path, hints: Sequence[str]) -> tuple[int, str]:
@@ -141,14 +153,14 @@ def scan_game_base_resources(game_root: str | Path, *, game: str = "kk", max_fil
     root = Path(game_root or "")
     index = GameBaseResourceIndex(game=game, root=str(root))
     if not root.exists() or not root.is_dir():
-        index.warnings.append(f"游戏根目录不存在或未配置：{root}")
+        index.warnings.append(tr("report.scan_game_base_resources.text_75693bafae", value1=root))
         return index
     count = 0
     try:
         iterator = root.rglob("*")
         for path in iterator:
             if count >= max_files:
-                index.warnings.append(f"扫描达到上限 {max_files}，已停止。")
+                index.warnings.append(tr("report.scan_game_base_resources.text_031ed58202", value1=max_files))
                 break
             if not path.is_file():
                 continue
@@ -166,24 +178,24 @@ def scan_game_base_resources(game_root: str | Path, *, game: str = "kk", max_fil
             mat_score, mat_reason = _score_path(path, MATERIAL_HINTS)
             tex_score, tex_reason = _score_path(path, TEXTURE_HINTS)
             if body_score >= 10:
-                _append_candidate(index.body_candidates, "身体", path, body_score, body_reason)
+                _append_candidate(index.body_candidates, tr("report.module.text_720c230fe9"), path, body_score, body_reason)
             if head_score >= 10:
-                _append_candidate(index.head_candidates, "头部/脸", path, head_score, head_reason)
+                _append_candidate(index.head_candidates, tr("report.scan_game_base_resources.text_b79f50e0b1"), path, head_score, head_reason)
             if eye_score >= 10:
-                _append_candidate(index.eye_candidates, "眼睛", path, eye_score, eye_reason)
+                _append_candidate(index.eye_candidates, tr("report.scan_game_base_resources.text_f3a75d548d"), path, eye_score, eye_reason)
             if mat_score >= 10:
-                _append_candidate(index.material_candidates, "材质", path, mat_score, mat_reason)
+                _append_candidate(index.material_candidates, tr("report.module.text_4e6cca9cf4"), path, mat_score, mat_reason)
             if tex_score >= 10 or suffix in {".png", ".jpg", ".jpeg", ".tga", ".tex"}:
                 if tex_score >= 6 or any(k in path.as_posix().lower() for k in ("body", "face", "eye", "skin", "tex")):
-                    _append_candidate(index.texture_candidates, "贴图", path, max(tex_score, 6), tex_reason or "图片/贴图扩展名")
+                    _append_candidate(index.texture_candidates, tr("report.module.text_0e11b3c084"), path, max(tex_score, 6), tex_reason or tr("report.scan_game_base_resources.text_ad5a71066f"))
     except Exception as exc:
-        index.warnings.append(f"扫描游戏基础资源失败：{exc}")
+        index.warnings.append(tr("report.scan_game_base_resources.text_6f9a9985de", value1=exc))
     index.scanned_files = count
     for bucket in (index.body_candidates, index.head_candidates, index.eye_candidates, index.material_candidates, index.texture_candidates):
         bucket.sort(key=lambda c: (-c.score, c.path))
         del bucket[80:]
     if index.candidate_count == 0:
-        index.warnings.append("没有通过路径规则找到明显的身体/头部/眼睛基础资源候选。后续仍可使用程序化基础人体占位。")
+        index.warnings.append(tr("report.scan_game_base_resources.text_2501e615cd"))
     return index
 
 
@@ -292,7 +304,7 @@ def generate_procedural_base_body(output_dir: str | Path, *, gender: str = "fema
         path = _write_obj(out / f"{name}.obj", name, vertices, faces, color)
         report.obj_paths.append(str(path))
         report.part_names.append(name)
-    report.warnings.append("当前基础人体是程序化占位模型，不是 KK/KKS 游戏本体模型；用于近似装配和尺度参考。")
+    report.warnings.append(tr("report.generate_procedural_base_body.text_8a34b37ead"))
     return report
 
 
@@ -323,13 +335,13 @@ def _find_obj_for_candidate(directory: Path, cand: CardComponentCandidate) -> Pa
 
 def _candidate_priority(c: CardComponentCandidate) -> tuple[int, int, str]:
     order = {
-        "身体/皮肤": 0,
-        "脸部/眼睛": 1,
-        "头发": 2,
-        "上衣/服装": 3,
-        "下装/裙裤": 4,
-        "鞋袜": 5,
-        "饰品": 6,
+        COMPONENT_BODY_SKIN: 0,
+        COMPONENT_FACE_EYES: 1,
+        COMPONENT_HAIR: 2,
+        COMPONENT_UPPER_CLOTHES: 3,
+        COMPONENT_LOWER_CLOTHES: 4,
+        COMPONENT_FOOTWEAR: 5,
+        COMPONENT_ACCESSORY: 6,
     }
     return (order.get(c.component_kind, 99), 0 if c.preview_ready else 1, c.object_name or c.resource_path)
 
@@ -392,9 +404,9 @@ def build_approximate_assembly(
                 report.skipped_count += 1
         except Exception as exc:
             report.failed_count += 1
-            report.warnings.append(f"导出部件失败：{cand.zipmod_file_name or cand.zipmod_path} | {cand.object_name or cand.path_id} | {exc}")
+            report.warnings.append(tr("report.build_approximate_assembly.text_8763c58f00", value1=cand.zipmod_file_name or cand.zipmod_path, value2=cand.object_name or cand.path_id, value3=exc))
     if not candidates:
-        report.warnings.append("没有找到可直接导出的 Mesh 部件。请先安装 UnityPy 并执行“分析部件资源”。")
+        report.warnings.append(tr("report.build_approximate_assembly.text_94cd051d01"))
     return report
 
 
@@ -410,64 +422,64 @@ def save_assembly_report(path: str | Path, report: ApproximateAssemblyReport) ->
 
 def base_resource_index_to_text(index: GameBaseResourceIndex) -> str:
     lines = [
-        "游戏基础资源候选索引",
-        f"游戏：{index.game.upper()}",
-        f"根目录：{index.root}",
-        f"已扫描文件：{index.scanned_files}",
-        f"候选总数：{index.candidate_count}",
+        tr("report.base_resource_index_to_text.text_7f1a1282d3"),
+        tr("report.character_smart_preview_report_to_text.text_7500f8aa9d", value1=index.game.upper()),
+        tr("report.base_resource_index_to_text.text_a91318cc33", value1=index.root),
+        tr("report.base_resource_index_to_text.text_76dcb6d09a", value1=index.scanned_files),
+        tr("report.base_resource_index_to_text.text_85ae3e6d32", value1=index.candidate_count),
         "",
     ]
     sections = [
-        ("身体候选", index.body_candidates),
-        ("头部/脸候选", index.head_candidates),
-        ("眼睛候选", index.eye_candidates),
-        ("材质候选", index.material_candidates),
-        ("贴图候选", index.texture_candidates),
+        (tr("report.base_resource_index_to_text.text_3766205a85"), index.body_candidates),
+        (tr("report.base_resource_index_to_text.text_c38b2c094a"), index.head_candidates),
+        (tr("report.base_resource_index_to_text.text_1885eadf3b"), index.eye_candidates),
+        (tr("report.base_resource_index_to_text.text_0fa667c4c0"), index.material_candidates),
+        (tr("report.base_resource_index_to_text.text_471e671cf6"), index.texture_candidates),
     ]
     for title, items in sections:
         lines.append(f"{title}：{len(items)}")
         for item in items[:12]:
             lines.append(f"- score={item.score} | {Path(item.path).name} | {item.path}")
         if len(items) > 12:
-            lines.append(f"  ... 还有 {len(items)-12} 项")
+            lines.append(tr("report.add_section.text_3e828976c2", value1=len(items) - 12))
         lines.append("")
     if index.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         lines.extend(f"- {w}" for w in index.warnings)
     return "\n".join(lines)
 
 
 def assembly_report_to_text(report: ApproximateAssemblyReport) -> str:
     lines = [
-        "实验性角色近似装配报告",
-        f"卡片：{report.card_path or '-'}",
-        f"游戏：{report.game.upper()}",
-        f"输出目录：{report.output_dir}",
-        f"基础人体 OBJ：{len(report.base_body_paths)}",
-        f"部件 OBJ：{len(report.component_obj_paths)}",
-        f"成功部件：{report.component_count}",
-        f"跳过：{report.skipped_count}",
-        f"失败：{report.failed_count}",
+        tr("report.assembly_report_to_text.text_15353bcd6b"),
+        tr("report.character_smart_preview_report_to_text.text_fc889159aa", value1=report.card_path or '-'),
+        tr("report.character_smart_preview_report_to_text.text_7500f8aa9d", value1=report.game.upper()),
+        tr("report.character_auto_preview_report_to_text.text_4f432b2f12", value1=report.output_dir),
+        tr("report.assembly_report_to_text.text_635ed67ca0", value1=len(report.base_body_paths)),
+        tr("report.assembly_report_to_text.text_aba1b33fcc", value1=len(report.component_obj_paths)),
+        tr("report.assembly_report_to_text.text_3fd09959f8", value1=report.component_count),
+        tr("report.assembly_report_to_text.text_562ed623b7", value1=report.skipped_count),
+        tr("report.assembly_report_to_text.text_c8b00ba32c", value1=report.failed_count),
         "",
     ]
     if report.base_resource_index:
         lines.append(
-            f"游戏基础资源候选：{report.base_resource_index.candidate_count} 项，已扫描 {report.base_resource_index.scanned_files} 个文件。"
+            tr("report.assembly_report_to_text.text_55d13f9f5d", value1=report.base_resource_index.candidate_count, value2=report.base_resource_index.scanned_files)
         )
         lines.append("")
     if report.base_body_paths:
-        lines.append("基础人体：")
+        lines.append(tr("report.assembly_report_to_text.text_cf0cef0f7f"))
         for path in report.base_body_paths:
             lines.append(f"- {path}")
         lines.append("")
     if report.component_obj_paths:
-        lines.append("已加入部件：")
+        lines.append(tr("report.assembly_report_to_text.text_4949f6a0b2"))
         for path in report.component_obj_paths[:40]:
             lines.append(f"- {path}")
         if len(report.component_obj_paths) > 40:
-            lines.append(f"... 还有 {len(report.component_obj_paths)-40} 项")
+            lines.append(tr("report.character_smart_preview_report_to_text.text_d018e8db19", value1=len(report.component_obj_paths) - 40))
         lines.append("")
     if report.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         lines.extend(f"- {w}" for w in report.warnings)
     return "\n".join(lines)

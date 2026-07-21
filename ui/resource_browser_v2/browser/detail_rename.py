@@ -1,6 +1,8 @@
 # 卡片浏览器详情重命名：处理详情面板中的名称编辑和提交。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtWidgets import QMessageBox
@@ -30,9 +32,9 @@ class ResourceBrowserDetailRenameMixin:
             self.detail_title.setText(str(text or "-"))
             self.detail_title.setCursorPosition(0)
             if editable and folder:
-                self.detail_title.setToolTip("输入新文件夹名后按 Enter 或离开输入框生效。")
+                self.detail_title.setToolTip(tr("card_browser.set_detail_name_text.text_1fd9d9041d"))
             elif editable:
-                self.detail_title.setToolTip("输入新文件名后按 Enter 或离开输入框生效；扩展名会保持不变。")
+                self.detail_title.setToolTip(tr("card_browser.set_detail_name_text.text_e616fd2345"))
             else:
                 self.detail_title.setToolTip(str(text or "-"))
         finally:
@@ -54,13 +56,13 @@ class ResourceBrowserDetailRenameMixin:
     def _rename_entry_from_detail(self, entry: ResourceBrowserEntry, raw_name: str) -> None:
         source = Path(entry.path)
         if not source.is_file():
-            QMessageBox.warning(self, "重命名失败", f"文件不存在：\n{source}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.rename_single_card_entry.text_66002944d3", value1=source))
             self._set_detail_name_text(self._detail_filename_text(entry), editable=True)
             return
 
         filename, error = _safe_detail_filename(raw_name, source.suffix)
         if error:
-            QMessageBox.warning(self, "重命名失败", error)
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), error)
             self._set_detail_name_text(self._detail_filename_text(entry), editable=True)
             return
 
@@ -71,14 +73,14 @@ class ResourceBrowserDetailRenameMixin:
             self._set_detail_name_text(self._detail_filename_text(entry), editable=True)
             return
         if old_key != new_key and target.exists():
-            QMessageBox.warning(self, "重命名失败", f"目标文件已存在：\n{target}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.rename_single_card_entry.text_484efd9c9f", value1=target))
             self._set_detail_name_text(self._detail_filename_text(entry), editable=True)
             return
 
         self._start_rename_operation(
             source,
             target,
-            title="重命名文件",
+            title=tr("card_browser.rename_entry_from_detail.text_45f0de6ead"),
             is_dir=False,
             select_folder=target.parent,
             view_policy=OperationViewPolicy.preserve(),
@@ -98,17 +100,17 @@ class ResourceBrowserDetailRenameMixin:
             except Exception:
                 is_root = False
         if is_root or not folder_key:
-            QMessageBox.information(self, "暂不支持", "资源浏览器的根目录请在资源管理器中重命名。")
+            QMessageBox.information(self, tr("card_browser.rename_folder_from_detail.text_f9c565b337"), tr("card_browser.rename_folder_from_detail.text_6773554909"))
             self._set_detail_name_text(source.name or str(source), editable=False, folder=True)
             return
         if not source.is_dir():
-            QMessageBox.warning(self, "重命名失败", f"文件夹不存在：\n{source}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.folder_ops.open_folder_from_tree.text_ae1df07bef", value1=source))
             self._set_detail_name_text(source.name or str(source), editable=True, folder=True)
             return
 
         folder_name, error = _safe_detail_folder_name(raw_name)
         if error:
-            QMessageBox.warning(self, "重命名失败", error)
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), error)
             self._set_detail_name_text(source.name or str(source), editable=True, folder=True)
             return
 
@@ -119,14 +121,14 @@ class ResourceBrowserDetailRenameMixin:
             self._set_detail_name_text(source.name or str(source), editable=True, folder=True)
             return
         if old_key != new_key and target.exists():
-            QMessageBox.warning(self, "重命名失败", f"目标文件夹已存在：\n{target}")
+            QMessageBox.warning(self, tr("card_browser.folder_ops.start_rename_operation.text_1664ff6027"), tr("card_browser.folder_ops.create_child_folder_from_tree.text_f298133b0d", value1=target))
             self._set_detail_name_text(source.name or str(source), editable=True, folder=True)
             return
 
         self._start_rename_operation(
             source,
             target,
-            title="重命名文件夹",
+            title=tr("card_browser.folder_ops.rename_folder_from_tree.text_0ccb156d90"),
             is_dir=True,
             select_folder=target,
         )

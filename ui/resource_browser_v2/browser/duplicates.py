@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -232,11 +234,11 @@ class ResourceBrowserDuplicateMixin:
         button = getattr(self, "resource_btn_cleanup", None)
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
-        find_action = menu.addAction("查找重复卡片...")
+        find_action = menu.addAction(tr("card_browser.show_cleanup_menu.text_c0987e55e9"))
         exit_action = None
         if bool(getattr(self, "_duplicate_view_active", False)):
             menu.addSeparator()
-            exit_action = menu.addAction("退出重复视图")
+            exit_action = menu.addAction(tr("card_browser.show_cleanup_menu.text_d21be418b4"))
         if button is not None:
             action = menu.exec(button.mapToGlobal(button.rect().bottomRight()))
         else:
@@ -295,15 +297,15 @@ class ResourceBrowserDuplicateMixin:
     def _start_duplicate_card_scan(self) -> None:
         items, entry_by_key = self._duplicate_current_scan_items()
         if len(items) < 2:
-            QMessageBox.information(self, "查找重复卡片", "当前视图中的卡片数量不足，无法查找重复。")
+            QMessageBox.information(self, tr("card_browser.start_duplicate_card_scan.text_845986a1b2"), tr("card_browser.start_duplicate_card_scan.text_661eec5e11"))
             return
         if getattr(self, "_duplicate_scan_thread", None) is not None:
-            QMessageBox.information(self, "正在查找", "重复卡片扫描正在进行中。")
+            QMessageBox.information(self, tr("card_browser.start_duplicate_card_scan.text_d4a4410ddc"), tr("card_browser.start_duplicate_card_scan.text_a39549cdcd"))
             return
         from PySide6.QtCore import QThread
 
-        progress = ThemedProgressDialog("正在查找重复卡片...", "取消", 0, 0, self)
-        progress.setWindowTitle("查找重复卡片")
+        progress = ThemedProgressDialog(tr("card_browser.start_duplicate_card_scan.text_feb30a834b"), tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"), 0, 0, self)
+        progress.setWindowTitle(tr("card_browser.start_duplicate_card_scan.text_845986a1b2"))
         progress.setMinimumDuration(0)
         progress.setAutoClose(False)
         progress.setAutoReset(False)
@@ -352,7 +354,7 @@ class ResourceBrowserDuplicateMixin:
         try:
             progress.setRange(0, max(1, int(total or 1)))
             progress.setValue(max(0, min(int(current or 0), progress.maximum())))
-            progress.setLabelText(f"正在计算哈希：{Path(path).name if path else ''}")
+            progress.setLabelText(tr("card_browser.on_duplicate_scan_progress.text_a830a454a6", value1=Path(path).name if path else ''))
         except RuntimeError:
             pass
 
@@ -385,7 +387,7 @@ class ResourceBrowserDuplicateMixin:
     @Slot(str)
     def _mark_duplicate_scan_failed(self, message: str) -> None:
         self._duplicate_scan_outcome = "failed"
-        self._duplicate_scan_payload = str(message or "未知错误")
+        self._duplicate_scan_payload = str(message or tr("card_browser.mark_duplicate_scan_failed.text_5f76edc5de"))
 
     @Slot()
     def _mark_duplicate_scan_cancelled(self) -> None:
@@ -408,24 +410,24 @@ class ResourceBrowserDuplicateMixin:
         if outcome == "finished":
             self._finish_duplicate_scan(payload)
         elif outcome == "failed":
-            self._fail_duplicate_scan(str(payload or "未知错误"))
+            self._fail_duplicate_scan(str(payload or tr("card_browser.mark_duplicate_scan_failed.text_5f76edc5de")))
         elif outcome == "cancelled":
             self._cancel_duplicate_scan()
 
     @Slot(str)
     def _fail_duplicate_scan(self, message: str) -> None:
-        QMessageBox.warning(self, "查找重复卡片失败", str(message or "未知错误"))
+        QMessageBox.warning(self, tr("card_browser.fail_duplicate_scan.text_e992fcb6c0"), str(message or tr("card_browser.mark_duplicate_scan_failed.text_5f76edc5de")))
 
     @Slot()
     def _cancel_duplicate_scan(self) -> None:
-        self._show_duplicate_status_text("重复卡片扫描已取消")
+        self._show_duplicate_status_text(tr("card_browser.cancel_duplicate_scan.text_e994606080"))
 
     @Slot(object)
     def _finish_duplicate_scan(self, groups: object) -> None:
         duplicate_groups = [group for group in list(groups or []) if isinstance(group, DuplicateGroup) and len(group.items) >= 2]
         if not duplicate_groups:
             self._exit_duplicate_view(silent=True)
-            QMessageBox.information(self, "查找重复卡片", "当前视图中没有发现 SHA256 完全相同的重复卡片。")
+            QMessageBox.information(self, tr("card_browser.start_duplicate_card_scan.text_845986a1b2"), tr("card_browser.finish_duplicate_scan.text_ead4e38eba"))
             return
         self._enter_duplicate_view(duplicate_groups)
 
@@ -472,7 +474,7 @@ class ResourceBrowserDuplicateMixin:
         only_button = getattr(self, "duplicate_btn_only_delete", None)
         if only_button is not None:
             only_button.setChecked(False)
-            only_button.setText("仅看建议删除")
+            only_button.setText(tr("card_browser.enter_duplicate_view.text_e64b867ed1"))
         self._apply_duplicate_view_filter()
 
     def _exit_duplicate_view(self, *, silent: bool = False) -> None:
@@ -519,12 +521,12 @@ class ResourceBrowserDuplicateMixin:
         group_count, item_count, delete_count = duplicate_summary(list(getattr(self, "_duplicate_groups", []) or []))
         label = getattr(self, "duplicate_label", None)
         if label is not None:
-            label.setText(f"重复卡片：{group_count} 组 / {item_count} 张 · 建议删除 {delete_count} 张")
+            label.setText(tr("card_browser.apply_duplicate_view_filter.text_b2549787a7", value1=group_count, value2=item_count, value3=delete_count))
         count_label = getattr(self, "count_label", None)
         if count_label is not None:
-            count_label.setText(f"显示 {len(entries)} / {item_count} 项")
+            count_label.setText(tr("card_browser.folder_ops.refresh_optimistic_delete_view.text_ef89d81cfd", value1=len(entries), value2=item_count))
         if hasattr(self, "library_label"):
-            self.library_label.setText("重复卡片")
+            self.library_label.setText(tr("card_browser.apply_duplicate_view_filter.text_304779502f"))
         self._reset_grid_scroll_on_rebuild = True
         self._rebuild_grid()
         if self.selected_entry is None:
@@ -539,7 +541,7 @@ class ResourceBrowserDuplicateMixin:
         button = getattr(self, "duplicate_btn_only_delete", None)
         if button is not None:
             button.setChecked(bool(getattr(self, "_duplicate_only_delete", False)))
-            button.setText("显示全部重复" if self._duplicate_only_delete else "仅看建议删除")
+            button.setText(tr("card_browser.toggle_duplicate_only_delete.text_7a3727f268") if self._duplicate_only_delete else tr("card_browser.enter_duplicate_view.text_e64b867ed1"))
         self._apply_duplicate_view_filter()
 
     def _duplicate_group_for_entry(self, entry: ResourceBrowserEntry) -> DuplicateGroup | None:
@@ -566,18 +568,18 @@ class ResourceBrowserDuplicateMixin:
             if str(getattr(entry, "duplicate_role", "") or "") == "delete" and Path(entry.path).is_file()
         ]
         if not entries:
-            QMessageBox.information(self, "删除重复卡片", "没有可移入回收站的建议删除项。")
+            QMessageBox.information(self, tr("card_browser.delete_suggested_duplicate_cards.text_7010dccba3"), tr("card_browser.delete_suggested_duplicate_cards.text_f4123e857c"))
             return
         ret = QMessageBox.question(
             self,
-            "删除重复卡片",
-            f"确定要将 {len(entries)} 张建议删除的重复卡片移入回收站吗？\n\n每组会保留标记为“保留”的 1 张卡片。",
+            tr("card_browser.delete_suggested_duplicate_cards.text_7010dccba3"),
+            tr("card_browser.delete_suggested_duplicate_cards.text_584644c660", value1=len(entries)),
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
         self._start_delete_operation(
             [entry.path for entry in entries],
-            title="删除重复卡片",
+            title=tr("card_browser.delete_suggested_duplicate_cards.text_7010dccba3"),
             view_policy=OperationViewPolicy.preserve(),
         )
 
@@ -601,7 +603,7 @@ class ResourceBrowserDuplicateMixin:
         self._duplicate_entries_all = self._duplicate_entries_from_groups()
         if not new_groups:
             self._apply_duplicate_view_filter()
-            self._show_duplicate_status_text("重复卡片已清理完成")
+            self._show_duplicate_status_text(tr("card_browser.on_duplicate_deleted_paths.text_da15871500"))
             return
         self._apply_duplicate_view_filter()
 

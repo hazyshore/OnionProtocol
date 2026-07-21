@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import hashlib
 import json
 import re
@@ -130,7 +132,7 @@ def cloud_config_to_dict(config: CloudMirrorConfig) -> dict[str, object]:
 def _join_endpoint(endpoint: str, route: str) -> str:
     base = str(endpoint or "").strip()
     if not base:
-        raise CloudMirrorError("云端补全 endpoint 未配置。")
+        raise CloudMirrorError(tr("report.join_endpoint.text_7c5a198409"))
     return urllib.parse.urljoin(base.rstrip("/") + "/", route.lstrip("/"))
 
 
@@ -173,15 +175,15 @@ def _post_json(url: str, payload: dict, *, token: str = "", device_hash: str = "
             raw = response.read()
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:500]
-        raise CloudMirrorError(f"云端请求失败：HTTP {exc.code} {detail}") from exc
+        raise CloudMirrorError(tr("report.post_json.text_0b74c5845e", value1=exc.code, value2=detail)) from exc
     except urllib.error.URLError as exc:
-        raise CloudMirrorError(f"云端连接失败：{exc}") from exc
+        raise CloudMirrorError(tr("report.post_json.text_7b59ccbe5a", value1=exc)) from exc
     try:
         data = json.loads(raw.decode("utf-8", errors="replace"))
     except Exception as exc:
-        raise CloudMirrorError("云端返回不是有效 JSON。") from exc
+        raise CloudMirrorError(tr("report.post_json.text_97c4b0c4d3")) from exc
     if not isinstance(data, dict):
-        raise CloudMirrorError("云端返回格式错误。")
+        raise CloudMirrorError(tr("report.post_json.text_0469293f8d"))
     return data
 
 
@@ -281,7 +283,7 @@ def resolve_cloud_mirror_guids(
     if not unique:
         return result
     if not config.is_ready:
-        result.errors.append("云端补全未启用或 endpoint 未配置。")
+        result.errors.append(tr("report.resolve_cloud_mirror_guids.text_17f0fa5e5d"))
         return result
 
     limit = max(1, min(MAX_RESOLVE_GUIDS, int(config.max_guids_per_request or MAX_RESOLVE_GUIDS)))
@@ -296,7 +298,7 @@ def resolve_cloud_mirror_guids(
             continue
         raw_entries = data.get("results") or data.get("entries") or []
         if not isinstance(raw_entries, list):
-            result.errors.append("云端返回缺少 results 列表。")
+            result.errors.append(tr("report.resolve_cloud_mirror_guids.text_446fd9e245"))
             continue
         result.entries.extend(_entry_from_dict(item) for item in raw_entries if isinstance(item, dict))
     return result
@@ -315,7 +317,7 @@ def resolve_cloud_mirror_v2(
     if not reqs and not shader_names:
         return result
     if not config.is_ready:
-        result.errors.append("云端补全未启用或 endpoint 未配置。")
+        result.errors.append(tr("report.resolve_cloud_mirror_guids.text_17f0fa5e5d"))
         return result
 
     limit = max(1, min(MAX_RESOLVE_GUIDS, int(config.max_guids_per_request or MAX_RESOLVE_GUIDS)))
@@ -334,7 +336,7 @@ def resolve_cloud_mirror_v2(
             continue
         raw_entries = data.get("results") or data.get("entries") or []
         if not isinstance(raw_entries, list):
-            result.errors.append("云端返回缺少 results 列表。")
+            result.errors.append(tr("report.resolve_cloud_mirror_guids.text_446fd9e245"))
             continue
         result.entries.extend(_entry_from_dict(item) for item in raw_entries if isinstance(item, dict))
     return result
@@ -353,7 +355,7 @@ def request_cloud_mirror_download_url(
         if entry.download_url:
             return entry.download_url
     if not entry.ticket:
-        raise CloudMirrorError("云端条目没有下载票据。")
+        raise CloudMirrorError(tr("report.request_cloud_mirror_download_url.text_dd832343d6"))
     sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, device_hash=config.device_hash, timeout=config.timeout))
     data = sender(
         _join_endpoint(config.endpoint, "/download"),
@@ -367,7 +369,7 @@ def request_cloud_mirror_download_url(
     )
     url = str(data.get("download_url") or data.get("url") or "").strip()
     if not url:
-        raise CloudMirrorError("云端没有返回下载 URL。")
+        raise CloudMirrorError(tr("report.request_cloud_mirror_download_url.text_9b4a399539"))
     return url
 
 
@@ -378,7 +380,7 @@ def request_cloud_mirror_candidate_ticket(
     post_json: Callable[[str, dict], dict] | None = None,
 ) -> CloudMirrorEntry:
     if not entry.sha256:
-        raise CloudMirrorError("云端候选缺少 SHA256，无法换取下载票据。")
+        raise CloudMirrorError(tr("report.request_cloud_mirror_candidate_ticket.text_db10223356"))
     sender = post_json or (lambda url, payload: _post_json(url, payload, token=config.token, device_hash=config.device_hash, timeout=config.timeout))
     kind = str(entry.kind or ("shader" if entry.shader_name else "guid") or "guid").strip().lower()
     payload: dict[str, object] = {
@@ -392,7 +394,7 @@ def request_cloud_mirror_candidate_ticket(
     data = sender(_join_endpoint(config.endpoint, "/resolve/candidate"), payload)
     updated = _entry_from_dict(data)
     if not (updated.ticket or updated.download_url):
-        raise CloudMirrorError("云端没有返回候选下载票据。")
+        raise CloudMirrorError(tr("report.request_cloud_mirror_candidate_ticket.text_48d60c2ed1"))
     entry.guid = updated.guid or entry.guid
     entry.status = updated.status or entry.status
     entry.kind = updated.kind or entry.kind
@@ -421,9 +423,9 @@ def get_cloud_member_status(
     endpoint = str(config.endpoint or "").strip()
     token = str(config.token or "").strip()
     if not endpoint:
-        raise CloudMirrorError("云端补全 endpoint 未配置。")
+        raise CloudMirrorError(tr("report.join_endpoint.text_7c5a198409"))
     if not token:
-        raise CloudMirrorError("请先填写会员 Key。")
+        raise CloudMirrorError(tr("report.get_cloud_member_status.text_08e59d4f6b"))
     sender = post_json or (lambda url, payload: _post_json(url, payload, token=token, device_hash=config.device_hash, timeout=config.timeout))
     return sender(_join_endpoint(endpoint, "/member/status"), {})
 
@@ -449,7 +451,7 @@ def _unique_destination(directory: Path, filename: str) -> Path:
         candidate = directory / f"{stem} ({index}){suffix}"
         if not candidate.exists():
             return candidate
-    raise FileExistsError(f"无法生成不重名文件名：{target}")
+    raise FileExistsError(tr("report.unique_destination.text_0f69afd131", value1=target))
 
 
 def _sha256_file(path: Path) -> str:
@@ -463,18 +465,18 @@ def _sha256_file(path: Path) -> str:
 def _validate_downloaded_zipmod(path: Path, entry: CloudMirrorEntry) -> tuple[bool, str]:
     manifest = read_zipmod_manifest(path)
     if not manifest:
-        return False, "下载文件不是有效 zipmod，或缺少 manifest.xml。"
+        return False, tr("report.validate_downloaded_zipmod.text_e5235f979d")
     manifest_guid = normalize_guid(manifest.get("guid"))
     accepted = {normalize_guid(entry.guid), normalize_guid(entry.primary_guid)}
     accepted.update(normalize_guid(item) for item in entry.migration_guids)
     accepted.discard("")
     if accepted and manifest_guid not in accepted:
-        return False, f"manifest GUID 不匹配：{manifest_guid or '-'}，期望 {', '.join(sorted(accepted))}"
+        return False, tr("report.validate_downloaded_zipmod.text_e2c776f537", value1=manifest_guid or '-', value2=', '.join(sorted(accepted)))
     expected_shader = str(entry.expected_shader or entry.shader_name or "").strip()
     if expected_shader:
         shaders = {normalize_shader_name(item) for item in (manifest.get("material_editor_shaders") or [])}
         if normalize_shader_name(expected_shader) not in shaders:
-            return False, f"manifest Shader 不匹配：未找到 {expected_shader}"
+            return False, tr("report.validate_downloaded_zipmod.text_0e2fadcee0", value1=expected_shader)
     return True, ""
 
 
@@ -489,7 +491,7 @@ def download_cloud_mirror_entry(
 ) -> CloudMirrorDownloadResult:
     result = CloudMirrorDownloadResult(entry=entry)
     if not entry.available:
-        result.error = "云端条目不可下载。"
+        result.error = tr("report.download_cloud_mirror_entry.text_7da1e977c9")
         return result
     target_dir = Path(destination_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -523,7 +525,7 @@ def download_cloud_mirror_entry(
         result.sha256 = digest
         if entry.sha256 and digest.lower() != entry.sha256.lower():
             temp.unlink(missing_ok=True)
-            result.error = "SHA256 校验失败。"
+            result.error = tr("report.download_cloud_mirror_entry.text_c084a1aeec")
             return result
         ok, message = _validate_downloaded_zipmod(temp, entry)
         if not ok:

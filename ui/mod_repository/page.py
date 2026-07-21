@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.i18n import tr
 from ui.floating_scrollbars import FloatingScrollBars
 
 from ui.queue_widgets import DropListWidget
@@ -76,7 +77,8 @@ from ui.mod_repository.state import (
 from ui.mod_repository.unused_archive import move_unused_zipmods_to_repository_ui
 
 
-MOD_USAGE_COLUMNS = ["卡片", "游戏", "GUID", "Mod 名称", "本地状态", "云端状态"]
+def _mod_usage_columns() -> list[str]:
+    return [tr("modrepo.column.card"), tr("modrepo.column.game"), tr("modrepo.column.guid"), tr("modrepo.column.name"), tr("modrepo.column.local"), tr("modrepo.column.cloud")]
 
 
 def _sync_zipmod_workbench_chrome(self) -> None:
@@ -86,11 +88,11 @@ def _sync_zipmod_workbench_chrome(self) -> None:
 
     title = getattr(self, "koi_zipmod_workbench_title", None)
     if title is not None:
-        title.setText("Mod 预览表格" if is_preview else "卡片依赖检查队列")
+        title.setText(tr("modrepo.workbench.preview") if is_preview else tr("modrepo.workbench.queue"))
 
     badge = getattr(self, "koi_zipmod_workbench_face_badge", None)
     if badge is not None:
-        badge.setText("当前：索引视图" if is_preview else "当前：检查视图")
+        badge.setText(tr("modrepo.workbench.index_view") if is_preview else tr("modrepo.workbench.check_view"))
         _fit_zipmod_badge_label(badge)
 
     queue_status = getattr(self, "koi_zipmod_mod_check_queue_status", None)
@@ -99,8 +101,8 @@ def _sync_zipmod_workbench_chrome(self) -> None:
 
     switch_button = getattr(self, "koi_zipmod_workbench_flip_button", None)
     if switch_button is not None:
-        switch_button.setText("查看卡片依赖检查队列" if is_preview else "查看预览表格")
-        switch_button.setToolTip("翻到卡片正面" if is_preview else "翻到卡片反面")
+        switch_button.setText(tr("modrepo.workbench.show_queue") if is_preview else tr("modrepo.workbench.show_preview"))
+        switch_button.setToolTip(tr("modrepo.workbench.front") if is_preview else tr("modrepo.workbench.back"))
     for button in (
         getattr(self, "koi_zipmod_add_kk_cards_button", None),
         getattr(self, "koi_zipmod_add_kks_cards_button", None),
@@ -210,27 +212,27 @@ def setup_koi_zipmod_page(window):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
-    group_actions, actions_layout = self.create_card("Mod 仓库扫描", "KoiSharePanel")
+    group_actions, actions_layout = self.create_card(tr("modrepo.scan.title"), "KoiSharePanel")
     _apply_zipmod_card_layout(actions_layout)
     hint = QLabel(
-        "一键扫描 KK Mods、KKS Mods 与自定义 Mod 仓库，建立全局 GUID 索引缓存。卡片浏览器、备份分享、资源关联等模块会优先使用这个缓存，减少重复遍历大型 Mod 文件夹。"
+        tr("modrepo.scan.hint")
     )
     hint.setObjectName("ToolHintLabel")
     hint.setWordWrap(True)
     actions_layout.addWidget(hint)
     row = QHBoxLayout()
-    btn_global = QPushButton("建立全局索引")
+    btn_global = QPushButton(tr("modrepo.scan.build"))
     btn_global.setObjectName("PrimaryActionButton")
     btn_global.clicked.connect(lambda: build_global_zipmod_index_ui(self))
-    btn_status = QPushButton("查看索引状态")
+    btn_status = QPushButton(tr("modrepo.scan.status"))
     btn_status.clicked.connect(lambda: show_global_zipmod_index_status(self))
-    btn_author = QPushButton("按作者名整理Mod")
+    btn_author = QPushButton(tr("modrepo.scan.organize"))
     btn_author.clicked.connect(lambda: organize_zipmods_by_author_ui(self))
-    btn_move_unused = QPushButton("扫描未引用 Mod...")
+    btn_move_unused = QPushButton(tr("modrepo.scan.unused"))
     btn_move_unused.clicked.connect(lambda: move_unused_zipmods_to_repository_ui(self))
-    btn_cache = QPushButton("清空索引数据")
+    btn_cache = QPushButton(tr("modrepo.scan.clear"))
     btn_cache.clicked.connect(lambda: clear_zipmod_cache_ui(self))
-    self.koi_zipmod_import_missing_list_button = QPushButton("按清单导出压缩包")
+    self.koi_zipmod_import_missing_list_button = QPushButton(tr("modrepo.scan.export_list"))
     self.koi_zipmod_import_missing_list_button.clicked.connect(
         lambda: export_mods_from_missing_mod_list(self)
     )
@@ -260,7 +262,7 @@ def setup_koi_zipmod_page(window):
     row.addWidget(btn_cache)
     row.addWidget(self.koi_zipmod_import_missing_list_button)
     row.addStretch(1)
-    self.koi_zipmod_workbench_flip_button = QPushButton("查看预览表格")
+    self.koi_zipmod_workbench_flip_button = QPushButton(tr("modrepo.workbench.show_preview"))
     self.koi_zipmod_workbench_flip_button.setObjectName("ZipmodWorkbenchFlipButton")
     self.koi_zipmod_workbench_flip_button.setFixedHeight(30)
     self.koi_zipmod_workbench_flip_button.clicked.connect(
@@ -281,7 +283,7 @@ def setup_koi_zipmod_page(window):
     workbench_header = QHBoxLayout()
     workbench_header.setContentsMargins(0, 0, 0, 0)
     workbench_header.setSpacing(8)
-    self.koi_zipmod_workbench_title = QLabel("卡片依赖检查队列")
+    self.koi_zipmod_workbench_title = QLabel(tr("modrepo.workbench.queue"))
     self.koi_zipmod_workbench_title.setObjectName("CardTitle")
     self.koi_zipmod_workbench_title.setFixedHeight(26)
     self.koi_zipmod_workbench_title.setAlignment(
@@ -290,7 +292,7 @@ def setup_koi_zipmod_page(window):
     workbench_header.addWidget(
         self.koi_zipmod_workbench_title, 0, Qt.AlignmentFlag.AlignVCenter
     )
-    self.koi_zipmod_workbench_face_badge = QLabel("当前：检查视图")
+    self.koi_zipmod_workbench_face_badge = QLabel(tr("modrepo.workbench.check_view"))
     self.koi_zipmod_workbench_face_badge.setObjectName("QueueCountBadge")
     self.koi_zipmod_workbench_face_badge.setFixedHeight(26)
     self.koi_zipmod_workbench_face_badge.setAlignment(
@@ -302,7 +304,7 @@ def setup_koi_zipmod_page(window):
     workbench_header.addWidget(
         self.koi_zipmod_workbench_face_badge, 0, Qt.AlignmentFlag.AlignVCenter
     )
-    self.koi_zipmod_mod_check_queue_status = QLabel("队列：0 张卡片")
+    self.koi_zipmod_mod_check_queue_status = QLabel(tr("modrepo.queue.initial"))
     self.koi_zipmod_mod_check_queue_status.setObjectName("QueueCountBadge")
     self.koi_zipmod_mod_check_queue_status.setFixedHeight(26)
     self.koi_zipmod_mod_check_queue_status.setAlignment(
@@ -316,15 +318,15 @@ def setup_koi_zipmod_page(window):
     )
     workbench_header.addStretch(1)
 
-    self.koi_zipmod_add_kk_cards_button = QPushButton("加入 KK 角色卡")
+    self.koi_zipmod_add_kk_cards_button = QPushButton(tr("modrepo.queue.add_kk"))
     self.koi_zipmod_add_kk_cards_button.clicked.connect(
         lambda: add_game_character_cards_to_mod_check_queue(self, "kk")
     )
-    self.koi_zipmod_add_kks_cards_button = QPushButton("加入 KKS 角色卡")
+    self.koi_zipmod_add_kks_cards_button = QPushButton(tr("modrepo.queue.add_kks"))
     self.koi_zipmod_add_kks_cards_button.clicked.connect(
         lambda: add_game_character_cards_to_mod_check_queue(self, "kks")
     )
-    self.koi_zipmod_export_missing_list_button = QPushButton("导出缺失清单")
+    self.koi_zipmod_export_missing_list_button = QPushButton(tr("modrepo.queue.export_missing"))
     self.koi_zipmod_export_missing_list_button.clicked.connect(
         lambda: export_missing_mod_list_from_queue(self)
     )
@@ -341,7 +343,7 @@ def setup_koi_zipmod_page(window):
     )
 
     self.koi_zipmod_preview_info = QLabel(
-        "暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。"
+        tr("modrepo.preview.empty")
     )
     self.koi_zipmod_preview_info.setObjectName("ToolHintLabel")
     self.koi_zipmod_preview_info.setFixedHeight(26)
@@ -355,15 +357,15 @@ def setup_koi_zipmod_page(window):
     workbench_header.addWidget(
         self.koi_zipmod_preview_info, 1, Qt.AlignmentFlag.AlignVCenter
     )
-    self.koi_zipmod_mod_check_button = QPushButton("检查队列")
+    self.koi_zipmod_mod_check_button = QPushButton(tr("modrepo.queue.check"))
     self.koi_zipmod_mod_check_button.clicked.connect(
         lambda: check_mod_check_queue(self)
     )
-    self.koi_zipmod_mod_copy_button = QPushButton("复制选中/全部可补")
+    self.koi_zipmod_mod_copy_button = QPushButton(tr("modrepo.queue.copy"))
     self.koi_zipmod_mod_copy_button.clicked.connect(
         lambda: copy_available_mods_from_mod_check_queue(self)
     )
-    self.koi_zipmod_mod_queue_clear_button = QPushButton("清空队列")
+    self.koi_zipmod_mod_queue_clear_button = QPushButton(tr("modrepo.queue.clear"))
     self.koi_zipmod_mod_queue_clear_button.clicked.connect(
         lambda: clear_mod_check_queue(self)
     )
@@ -378,7 +380,7 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_mod_copy_button.setSizePolicy(
         QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
     )
-    self.koi_zipmod_guid_search_label = QLabel("GUID/名称搜索")
+    self.koi_zipmod_guid_search_label = QLabel(tr("modrepo.search.label"))
     self.koi_zipmod_guid_search_label.setFixedHeight(26)
     self.koi_zipmod_guid_search_label.setAlignment(
         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -390,7 +392,7 @@ def setup_koi_zipmod_page(window):
         self.koi_zipmod_guid_search_label, 0, Qt.AlignmentFlag.AlignVCenter
     )
     self.koi_zipmod_guid_search = QLineEdit()
-    self.koi_zipmod_guid_search.setPlaceholderText("输入 GUID 或名称查找 Mod")
+    self.koi_zipmod_guid_search.setPlaceholderText(tr("modrepo.search.placeholder"))
     self.koi_zipmod_guid_search.setClearButtonEnabled(True)
     self.koi_zipmod_guid_search.setMinimumWidth(260)
     self.koi_zipmod_guid_search.setMaximumWidth(420)
@@ -401,7 +403,7 @@ def setup_koi_zipmod_page(window):
     workbench_header.addWidget(
         self.koi_zipmod_guid_search, 0, Qt.AlignmentFlag.AlignVCenter
     )
-    self.koi_zipmod_reveal_button = QPushButton("在文件夹中显示")
+    self.koi_zipmod_reveal_button = QPushButton(tr("modrepo.reveal"))
     self.koi_zipmod_reveal_button.setFixedHeight(26)
     self.koi_zipmod_reveal_button.setSizePolicy(
         QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
@@ -449,14 +451,14 @@ def setup_koi_zipmod_page(window):
         file_filter=lambda path: Path(path).suffix.lower() == ".png",
     )
     self.koi_zipmod_mod_check_queue.set_drop_paths_handler(
-        lambda paths: add_cards_to_mod_check_queue(self, paths, source_label="拖拽导入")
+        lambda paths: add_cards_to_mod_check_queue(self, paths, source_label=tr("modrepo.source.drag"))
     )
     self.koi_zipmod_mod_check_queue.queueChanged.connect(
         lambda: update_mod_check_queue_status(self)
     )
     self.koi_zipmod_mod_check_queue.folderScanFinished.connect(
         lambda added, scanned, folder: self.log(
-            f"[卡片依赖检查队列] 已扫描拖入文件夹：识别 {scanned} 张 PNG，新增 {added} 张。"
+            tr("modrepo.queue.scanned", scanned=scanned, added=added)
         )
     )
     self.koi_zipmod_mod_check_queue_metadata = {}
@@ -496,15 +498,15 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_preview_table.setColumnCount(9)
     self.koi_zipmod_preview_table.setHorizontalHeaderLabels(
         [
-            "来源",
-            "GUID",
-            "名称",
-            "版本",
-            "作者",
-            "状态",
-            "文件名",
-            "相对路径",
-            "完整路径",
+            tr("modrepo.column.source"),
+            tr("modrepo.column.guid"),
+            tr("modrepo.column.name"),
+            tr("modrepo.column.version"),
+            tr("modrepo.column.author"),
+            tr("modrepo.column.status"),
+            tr("modrepo.column.file"),
+            tr("modrepo.column.relative_path"),
+            tr("modrepo.column.full_path"),
         ]
     )
     self.koi_zipmod_preview_table.setEditTriggers(
@@ -581,22 +583,22 @@ def setup_koi_zipmod_page(window):
     result_header = QHBoxLayout()
     result_header.setContentsMargins(0, 0, 0, 0)
     result_header.setSpacing(8)
-    result_title = QLabel("卡片依赖")
+    result_title = QLabel(tr("modrepo.dependencies.title"))
     result_title.setObjectName("CardTitle")
     result_header.addWidget(result_title)
-    self.koi_zipmod_mod_usage_summary = QLabel("表格：0 行")
+    self.koi_zipmod_mod_usage_summary = QLabel(tr("modrepo.table.initial"))
     self.koi_zipmod_mod_usage_summary.setObjectName("ToolHintLabel")
     result_header.addWidget(self.koi_zipmod_mod_usage_summary)
     result_header.addStretch(1)
     self.koi_zipmod_mod_usage_filter = QComboBox()
     self.koi_zipmod_mod_usage_filter.setObjectName("ValueComboBox")
-    self.koi_zipmod_mod_usage_filter.addItem("全部", "all")
-    self.koi_zipmod_mod_usage_filter.addItem("只看缺失", "missing")
-    self.koi_zipmod_mod_usage_filter.addItem("仓库可补", "available")
-    self.koi_zipmod_mod_usage_filter.addItem("仓库未找到", "not_found")
-    self.koi_zipmod_mod_usage_filter.addItem("云端可补", "cloud_available")
-    self.koi_zipmod_mod_usage_filter.addItem("云端已检查", "cloud_checked")
-    self.koi_zipmod_mod_usage_filter.addItem("已安装", "installed")
+    self.koi_zipmod_mod_usage_filter.addItem(tr("modrepo.filter.all"), "all")
+    self.koi_zipmod_mod_usage_filter.addItem(tr("modrepo.filter.missing"), "missing")
+    self.koi_zipmod_mod_usage_filter.addItem(tr("modrepo.filter.available"), "available")
+    self.koi_zipmod_mod_usage_filter.addItem(tr("modrepo.filter.not_found"), "not_found")
+    self.koi_zipmod_mod_usage_filter.addItem(tr("modrepo.filter.cloud_available"), "cloud_available")
+    self.koi_zipmod_mod_usage_filter.addItem(tr("modrepo.filter.cloud_checked"), "cloud_checked")
+    self.koi_zipmod_mod_usage_filter.addItem(tr("modrepo.filter.installed"), "installed")
     missing_filter_index = self.koi_zipmod_mod_usage_filter.findData("missing")
     if missing_filter_index >= 0:
         self.koi_zipmod_mod_usage_filter.setCurrentIndex(missing_filter_index)
@@ -613,7 +615,7 @@ def setup_koi_zipmod_page(window):
     result_header.addWidget(
         self.koi_zipmod_mod_copy_button, 0, Qt.AlignmentFlag.AlignVCenter
     )
-    self.koi_zipmod_cloud_status_button = QPushButton("检查选中/全部云端")
+    self.koi_zipmod_cloud_status_button = QPushButton(tr("modrepo.cloud.check"))
     self.koi_zipmod_cloud_status_button.setObjectName("PrimaryActionButton")
     self.koi_zipmod_cloud_status_button.setFixedHeight(28)
     self.koi_zipmod_cloud_status_button.clicked.connect(
@@ -622,7 +624,7 @@ def setup_koi_zipmod_page(window):
     result_header.addWidget(
         self.koi_zipmod_cloud_status_button, 0, Qt.AlignmentFlag.AlignVCenter
     )
-    self.koi_zipmod_cloud_download_button = QPushButton("下载选中/全部云端")
+    self.koi_zipmod_cloud_download_button = QPushButton(tr("modrepo.cloud.download"))
     self.koi_zipmod_cloud_download_button.setFixedHeight(28)
     self.koi_zipmod_cloud_download_button.clicked.connect(
         lambda: download_mod_usage_cloud_available(self)
@@ -643,11 +645,12 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_result.setSizePolicy(
         QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
     )
-    self.koi_zipmod_result.setPlaceholderText("扫描报告已移动到运行日志。")
+    self.koi_zipmod_result.setPlaceholderText(tr("modrepo.report.placeholder"))
 
-    self.koi_zipmod_mod_usage_table = QTableWidget(0, len(MOD_USAGE_COLUMNS))
+    usage_columns = _mod_usage_columns()
+    self.koi_zipmod_mod_usage_table = QTableWidget(0, len(usage_columns))
     self.koi_zipmod_mod_usage_table.setObjectName("ModUsageTable")
-    self.koi_zipmod_mod_usage_table.setHorizontalHeaderLabels(MOD_USAGE_COLUMNS)
+    self.koi_zipmod_mod_usage_table.setHorizontalHeaderLabels(usage_columns)
     self.koi_zipmod_mod_usage_table.setEditTriggers(
         QAbstractItemView.EditTrigger.NoEditTriggers
     )
@@ -671,7 +674,7 @@ def setup_koi_zipmod_page(window):
     usage_header.setStretchLastSection(True)
     usage_header.setMinimumSectionSize(70)
     usage_header.setFixedHeight(28)
-    for column in range(len(MOD_USAGE_COLUMNS)):
+    for column in range(len(usage_columns)):
         usage_header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
     self.koi_zipmod_mod_usage_table.setColumnWidth(0, 220)
     self.koi_zipmod_mod_usage_table.setColumnWidth(1, 70)
@@ -692,7 +695,7 @@ def setup_koi_zipmod_page(window):
     download_progress_row = QHBoxLayout()
     download_progress_row.setContentsMargins(0, 0, 0, 0)
     download_progress_row.setSpacing(8)
-    self.koi_zipmod_cloud_download_progress_label = QLabel("下载进度：0/0")
+    self.koi_zipmod_cloud_download_progress_label = QLabel(tr("modrepo.download.initial"))
     self.koi_zipmod_cloud_download_progress_label.setObjectName("TaskProgressLabel")
     self.koi_zipmod_cloud_download_progress_bar = QProgressBar()
     self.koi_zipmod_cloud_download_progress_bar.setObjectName("TaskProgressBar")

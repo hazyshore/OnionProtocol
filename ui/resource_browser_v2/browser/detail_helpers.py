@@ -1,6 +1,8 @@
 # 卡片浏览器详情 helper：提供详情页渲染所需的格式化和图像工具。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import ctypes
 import ctypes.wintypes
 import os
@@ -94,27 +96,27 @@ def _open_path_parent_in_explorer(path: Path) -> bool:
 def _safe_detail_filename(raw: str, current_suffix: str) -> tuple[str, str]:
     value = str(raw or "").strip().strip('"')
     if not value:
-        return "", "文件名不能为空。"
+        return "", tr("card_browser.safe_detail_filename.text_db3ba1f96d")
     if any(char in value for char in '<>:"/\\|?*') or any(ord(char) < 32 for char in value):
-        return "", '文件名不能包含 Windows 不允许的字符：< > : " / \\ | ? *。'
+        return "", tr("card_browser.safe_detail_filename.text_f3a92f683e")
     if value != value.rstrip(" ."):
-        return "", "文件名不能以空格或点结尾。"
+        return "", tr("card_browser.safe_detail_filename.text_19ce498a68")
 
     candidate = Path(value)
     if candidate.name != value:
-        return "", "这里只能修改文件名，不能输入路径。"
+        return "", tr("card_browser.safe_detail_filename.text_9923cd3a9e")
 
     suffix = str(current_suffix or "")
     if candidate.suffix:
         if suffix and candidate.suffix.lower() != suffix.lower():
-            return "", f"资源卡仍需保持 {suffix} 扩展名。"
+            return "", tr("card_browser.safe_detail_filename.text_c3b0f5ce8b", value1=suffix)
         filename = value
     else:
         filename = value + suffix
 
     stem = Path(filename).stem.strip().upper()
     if stem in _WINDOWS_RESERVED_FILENAMES:
-        return "", "这个文件名是 Windows 保留名称，不能使用。"
+        return "", tr("card_browser.safe_detail_filename.text_51b98c7618")
     return filename, ""
 
 
@@ -122,17 +124,17 @@ def _safe_detail_filename(raw: str, current_suffix: str) -> tuple[str, str]:
 def _safe_detail_folder_name(raw: str) -> tuple[str, str]:
     value = str(raw or "").strip().strip('"')
     if not value:
-        return "", "文件夹名不能为空。"
+        return "", tr("card_browser.safe_detail_folder_name.text_e47cd1b0fe")
     if value in {".", ".."}:
-        return "", "文件夹名不能是 . 或 ..。"
+        return "", tr("card_browser.safe_detail_folder_name.text_a7ddc4bba7")
     if any(char in value for char in '<>:"/\\|?*') or any(ord(char) < 32 for char in value):
-        return "", '文件夹名不能包含 Windows 不允许的字符：< > : " / \\ | ? *。'
+        return "", tr("card_browser.safe_detail_folder_name.text_11f251557a")
     if value != value.rstrip(" ."):
-        return "", "文件夹名不能以空格或点结尾。"
+        return "", tr("card_browser.safe_detail_folder_name.text_752c1590a3")
 
     candidate = Path(value)
     if candidate.name != value:
-        return "", "这里只能修改文件夹名，不能输入路径。"
+        return "", tr("card_browser.safe_detail_folder_name.text_6d60b5783b")
     if candidate.stem.strip().upper() in _WINDOWS_RESERVED_FILENAMES:
-        return "", "这个文件夹名是 Windows 保留名称，不能使用。"
+        return "", tr("card_browser.safe_detail_folder_name.text_fcc20a6e17")
     return value, ""

@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
+from app.i18n import tr
 from .card_detector import detect_card
 from .character_data import load_character_edit_info, load_character_edit_info_fast
 from .coordinate_data import load_coordinate_info
@@ -22,6 +23,45 @@ from .zipmod_cache import load_global_zipmod_scan, lookup_zipmod_hit, lookup_zip
 _SCAN_EXCLUDED_DIR_NAMES = {".onion_resource_cache"}
 _DEFAULT_BATCH_SCAN_WORKERS = min(8, max(2, (os.cpu_count() or 4)))
 _BATCH_PARSE_STALL_SECONDS = 30.0
+
+BATCH_STATUS_NOT_CHECKED = "not_checked"
+BATCH_STATUS_NOT_PNG = "not_png"
+BATCH_STATUS_ORDINARY_PNG = "ordinary_png"
+BATCH_STATUS_UNKNOWN_DATA = "unknown_data"
+BATCH_STATUS_MISSING = "missing"
+BATCH_STATUS_COMPLETE = "complete"
+BATCH_STATUS_NO_DEPENDENCIES = "no_dependencies"
+BATCH_STATUS_IDENTIFIED = "identified"
+BATCH_STATUS_ERROR = "error"
+
+
+def batch_status_label(status: str) -> str:
+    value = str(status or BATCH_STATUS_NOT_CHECKED)
+    # i18n: exclude-start - legacy persisted report statuses remain readable after migration
+    value = {
+        "未检查": BATCH_STATUS_NOT_CHECKED,
+        "不是 PNG": BATCH_STATUS_NOT_PNG,
+        "普通 PNG": BATCH_STATUS_ORDINARY_PNG,
+        "未知附加数据": BATCH_STATUS_UNKNOWN_DATA,
+        "缺失": BATCH_STATUS_MISSING,
+        "依赖完整": BATCH_STATUS_COMPLETE,
+        "无依赖线索": BATCH_STATUS_NO_DEPENDENCIES,
+        "已识别": BATCH_STATUS_IDENTIFIED,
+        "错误": BATCH_STATUS_ERROR,
+    }.get(value, value)
+    # i18n: exclude-end
+    key = {
+        BATCH_STATUS_NOT_CHECKED: "batch.status.not_checked",
+        BATCH_STATUS_NOT_PNG: "batch.status.not_png",
+        BATCH_STATUS_ORDINARY_PNG: "batch.status.ordinary_png",
+        BATCH_STATUS_UNKNOWN_DATA: "batch.status.unknown_data",
+        BATCH_STATUS_MISSING: "batch.status.missing",
+        BATCH_STATUS_COMPLETE: "batch.status.complete",
+        BATCH_STATUS_NO_DEPENDENCIES: "batch.status.no_dependencies",
+        BATCH_STATUS_IDENTIFIED: "batch.status.identified",
+        BATCH_STATUS_ERROR: "batch.status.error",
+    }.get(value)
+    return tr(key) if key else value
 
 
 def _batch_item_cache_key(path: str | Path) -> str:
@@ -38,7 +78,7 @@ class BatchKoiItem:
     game: str = ""
     game_mods_path: str = ""
     file_type: str = "unknown"  # character / coordinate / scene / png / unknown / error
-    label: str = "未知"
+    label: str = "unknown"
     marker: str = ""
     is_card: bool = False
     is_png: bool = False
@@ -69,7 +109,7 @@ class BatchKoiItem:
     available_mod_paths: List[str] = field(default_factory=list)
     available_mod_names: List[str] = field(default_factory=list)
     dependency_match_notes: List[str] = field(default_factory=list)
-    status: str = "未检查"
+    status: str = BATCH_STATUS_NOT_CHECKED
     warnings: List[str] = field(default_factory=list)
     error: str = ""
 
@@ -105,6 +145,7 @@ class BatchKoiReport:
     repo_bad_file_count: int = 0
     items: List[BatchKoiItem] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
+    cancelled: bool = False
 
     def to_dict(self) -> dict[str, object]:
         data = asdict(self)
@@ -141,8 +182,9 @@ def _collect_batch_png_files(
     for seen, path in enumerate(iterator, 1):
         if progress_callback and (seen == 1 or seen % 100 == 0):
             try:
-                if progress_callback(0, max(seen, 1), f"正在收集 PNG 文件... {seen}") is False:
-                    report.warnings.append("用户取消了批量扫描。")
+                if progress_callback(0, max(seen, 1), tr("report.collect_batch_png_files.text_b47fb5051d", value1=seen)) is False:
+                    report.cancelled = True
+                    report.warnings.append(tr("report.build_batch_koi_report.text_0a94e70910"))
                     break
             except Exception:
                 pass
@@ -153,7 +195,7 @@ def _collect_batch_png_files(
         except Exception:
             continue
         if limit > 0 and len(files) >= limit:
-            report.warnings.append(f"检测到超过 {limit} 个 PNG，只处理前 {limit} 个，避免界面长时间卡顿。")
+            report.warnings.append(tr("report.collect_batch_png_files.text_3794524ba7", value1=limit, value2=limit))
             break
     files.sort(key=lambda p: str(p).lower())
     return files
@@ -170,7 +212,7 @@ def _scan_index(root: str | Path | None, source_key: str | None = None):
         if scan is not None:
             return scan
     scan = scan_zipmods_result_cached(p)
-    scan.warnings.append("未找到匹配的全局 Zipmod 索引，已回退为实时目录扫描。")
+    scan.warnings.append(tr("report.scan_index.text_26e3b0f467"))
     return scan
 
 
@@ -192,7 +234,7 @@ def _guid_match_note(guid: str, matched_guid: str, primary_guid: str, method: st
     if matched_guid and matched_guid != guid:
         parts.append(f"{guid} → {matched_guid}")
     if primary_guid and primary_guid not in {guid, matched_guid}:
-        parts.append(f"实际 {primary_guid}")
+        parts.append(tr("report.guid_match_note.text_a4bbf9121b", value1=primary_guid))
     if method and method != "exact":
         parts.append(f"{method}")
     return " | ".join(parts)
@@ -212,7 +254,7 @@ def _dependency_counts(path: Path, game_index: Dict[str, ZipmodInfo], repo_index
     try:
         requirements = _dedupe_requirements(extract_requirements_from_card(path))
     except Exception as exc:
-        return 0, 0, 0, 0, 0, [f"依赖提取失败：{exc}"], details
+        return 0, 0, 0, 0, 0, [tr("report.dependency_counts.text_c72f8639f4", value1=exc)], details
     required = len(requirements)
     installed = missing = available = not_found = 0
     seen_paths: set[str] = set()
@@ -244,7 +286,7 @@ def _dependency_counts(path: Path, game_index: Dict[str, ZipmodInfo], repo_index
                 not_found += 1
                 details["not_found_guids"].append(guid)
     if required == 0:
-        warnings.append("未提取到 Mod GUID。")
+        warnings.append(tr("report.dependency_counts.text_71c6f9d466"))
     return required, installed, missing, available, not_found, warnings, details
 
 def _enrich_item(
@@ -284,7 +326,7 @@ def _enrich_item(
             if update_dependency_summary:
                 item.required_count = scene.required_mod_count
     except Exception as exc:
-        item.warnings.append(f"深度摘要读取失败：{exc}")
+        item.warnings.append(tr("report.enrich_item.text_340303ac1f", value1=exc))
 
 
 def _item_missing_personality(item: BatchKoiItem) -> bool:
@@ -356,7 +398,7 @@ def build_batch_koi_report(
         repository_path=str(repository_path or ""),
     )
     if not folder.is_dir():
-        report.warnings.append(f"输入目录不存在：{folder}")
+        report.warnings.append(tr("report.build_batch_koi_report.text_b4aa302b3c", value1=folder))
         return report
 
     files = _collect_batch_png_files(
@@ -368,13 +410,14 @@ def build_batch_koi_report(
     )
     report.scanned_files = len(files)
 
-    if any("用户取消了批量扫描" in str(item) for item in report.warnings):
+    if report.cancelled:
         return report
 
     if progress_callback:
         try:
-            if progress_callback(0, len(files), "正在建立 Mod 索引...") is False:
-                report.warnings.append("用户取消了批量扫描。")
+            if progress_callback(0, len(files), tr("report.build_batch_koi_report.text_9b1dc2e396")) is False:
+                report.cancelled = True
+                report.warnings.append(tr("report.build_batch_koi_report.text_0a94e70910"))
                 return report
         except Exception:
             pass
@@ -386,13 +429,13 @@ def build_batch_koi_report(
         for scan_game, mods_path in game_mods_paths.items():
             scan = _scan_index(mods_path, f"{scan_game}_mods")
             if scan is None:
-                report.warnings.append(f"{scan_game.upper()} 游戏 Mods 目录不可用：{mods_path}")
+                report.warnings.append(tr("report.build_batch_koi_report.text_acae7565c6", value1=scan_game.upper(), value2=mods_path))
             else:
                 game_scans[scan_game] = scan
         if repository_path and repo_scan is None:
-            report.warnings.append(f"Mod 仓库目录不可用：{repository_path}")
+            report.warnings.append(tr("report.build_batch_koi_report.text_a3cf39f2cc", value1=repository_path))
         if not game_mods_paths:
-            report.warnings.append("未设置 KK/KKS 游戏 Mods 目录，依赖检查只能提取 GUID，无法判断已安装。")
+            report.warnings.append(tr("report.build_batch_koi_report.text_4d9e8b2125"))
         report.game_zipmod_count = sum(len(scan.index) for scan in game_scans.values())
         report.repo_zipmod_count = len(repo_index)
         report.game_duplicate_count = sum(len(scan.duplicates) for scan in game_scans.values())
@@ -404,7 +447,7 @@ def build_batch_koi_report(
                 report.warnings.append(f"{scan_game.upper()} Mods：{item}")
         if repo_scan:
             for item in getattr(repo_scan, "warnings", []) or []:
-                report.warnings.append(f"Mod 仓库：{item}")
+                report.warnings.append(tr("report.batch_report_to_text.text_e4b5ffb6e5", value1=item))
 
     reused_count = 0
     reusable_items = dict(reusable_items or {})
@@ -452,7 +495,7 @@ def build_batch_koi_report(
         elif item.file_type == "error":
             scan_counts["error_files"] += 1
         if item.is_png and not item.is_card:
-            if str(item.status or item.label) == "普通 PNG":
+            if str(item.status or "") == BATCH_STATUS_ORDINARY_PNG:
                 scan_counts["ordinary_png"] += 1
             else:
                 scan_counts["unknown_png"] += 1
@@ -464,7 +507,7 @@ def build_batch_koi_report(
             try:
                 item_callback(item, current, total_files)
             except Exception as exc:
-                report.warnings.append(f"扫描条目回调失败：{exc}")
+                report.warnings.append(tr("report.finish_item.text_40cf69cbe5", value1=exc))
 
     def parse_one(index: int, path: Path) -> tuple[int, Path, BatchKoiItem, bool]:
         try:
@@ -510,13 +553,13 @@ def build_batch_koi_report(
             )
             if not card.is_png:
                 item.file_type = "error"
-                item.status = "不是 PNG"
+                item.status = BATCH_STATUS_NOT_PNG
                 item.error = card.note
             elif not card.is_card:
-                if card.card_label == "普通 PNG":
-                    item.status = "普通 PNG"
+                if int(getattr(card, "extra_size", 0) or 0) <= 0:
+                    item.status = BATCH_STATUS_ORDINARY_PNG
                 else:
-                    item.status = "未知附加数据"
+                    item.status = BATCH_STATUS_UNKNOWN_DATA
             else:
                 _enrich_item(item, path, deep=check_dependencies, update_dependency_summary=False)
                 if check_dependencies:
@@ -524,7 +567,7 @@ def build_batch_koi_report(
                     game_index = game_scan.index if game_scan else {}
                     required, installed, missing, available, not_found, warnings, dep_details = _dependency_counts(path, game_index, repo_index)
                     if not item_mods_path:
-                        warnings.append(f"未设置 {item_game.upper()} 游戏 Mods 目录，无法判断该游戏已安装 Mod。")
+                        warnings.append(tr("report.parse_one.text_aeef6d35f3", value1=item_game.upper()))
                     # Scene deep reader may have counted requirements already; prefer actual dependency count from extractor.
                     item.required_count = required
                     item.installed_count = installed
@@ -539,9 +582,9 @@ def build_batch_koi_report(
                     item.available_mod_names = dep_details.get("available_mod_names", [])
                     item.dependency_match_notes = dep_details.get("dependency_match_notes", [])
                     item.warnings.extend(warnings)
-                    item.status = "缺失" if missing else ("依赖完整" if required else "无依赖线索")
+                    item.status = BATCH_STATUS_MISSING if missing else (BATCH_STATUS_COMPLETE if required else BATCH_STATUS_NO_DEPENDENCIES)
                 else:
-                    item.status = "已识别"
+                    item.status = BATCH_STATUS_IDENTIFIED
 
             return index, path, item, False
         except Exception as exc:
@@ -549,8 +592,8 @@ def build_batch_koi_report(
                 path=str(path),
                 file_name=path.name,
                 file_type="error",
-                label="错误",
-                status="错误",
+                label="error",
+                status=BATCH_STATUS_ERROR,
                 error=str(exc),
             ), False
 
@@ -571,7 +614,8 @@ def build_batch_koi_report(
     if max_workers <= 1 or total_files <= 1:
         for index, path in enumerate(files, 1):
             if not progress(index, path):
-                report.warnings.append("用户取消了批量扫描。")
+                report.cancelled = True
+                report.warnings.append(tr("report.build_batch_koi_report.text_0a94e70910"))
                 break
             parsed_index, parsed_path, item, reused = parse_one(index, path)
             finish_parsed(parsed_index, parsed_path, item, reused)
@@ -614,12 +658,13 @@ def build_batch_koi_report(
                                 path=str(fallback_path),
                                 file_name=fallback_path.name,
                                 file_type="error",
-                                label="错误",
-                                status="解析超时",
-                                error="单个文件解析超过 30 秒，已跳过。",
+                                label=tr("report.batch_status_label.text_b859c7be75"),
+                                status=BATCH_STATUS_ERROR,
+                                error=tr("report.build_batch_koi_report.text_5f20814be6"),
                             )
                             if not progress(completed, fallback_path):
-                                report.warnings.append("用户取消了批量扫描。")
+                                report.cancelled = True
+                                report.warnings.append(tr("report.build_batch_koi_report.text_0a94e70910"))
                                 cancelled = True
                                 break
                             finish_parsed(fallback_index, fallback_path, item, False)
@@ -631,8 +676,9 @@ def build_batch_koi_report(
                             submit_more()
                             continue
                     slow_path = next(iter(pending.values()))[1]
-                    if not progress(completed, f"正在等待较慢文件... {slow_path.name}"):
-                        report.warnings.append("用户取消了批量扫描。")
+                    if not progress(completed, tr("report.build_batch_koi_report.text_165d889134", value1=slow_path.name)):
+                        report.cancelled = True
+                        report.warnings.append(tr("report.build_batch_koi_report.text_0a94e70910"))
                         cancelled = True
                         for future in pending:
                             future.cancel()
@@ -649,14 +695,15 @@ def build_batch_koi_report(
                             path=str(fallback_path),
                             file_name=fallback_path.name,
                             file_type="error",
-                            label="错误",
-                            status="错误",
+                            label=tr("report.batch_status_label.text_b859c7be75"),
+                            status=BATCH_STATUS_ERROR,
                             error=str(exc),
                         )
                         reused = False
                     completed += 1
                     if not progress(completed, parsed_path):
-                        report.warnings.append("用户取消了批量扫描。")
+                        report.cancelled = True
+                        report.warnings.append(tr("report.build_batch_koi_report.text_0a94e70910"))
                         cancelled = True
                         break
                     finish_parsed(parsed_index, parsed_path, item, reused)
@@ -669,7 +716,7 @@ def build_batch_koi_report(
                 executor.shutdown(wait=False, cancel_futures=True)
 
     if reused_count:
-        report.warnings.append(f"增量扫描复用缓存条目：{reused_count} 个。")
+        report.warnings.append(tr("report.build_batch_koi_report.text_f14611c4e9", value1=reused_count))
     report.png_files = scan_counts["png_files"]
     report.card_files = scan_counts["card_files"]
     report.character_cards = scan_counts["character_cards"]
@@ -685,12 +732,12 @@ def build_batch_koi_report(
     if limited_report_items and len(report.items) < report.scanned_files:
         setattr(report, "_report_items_limited", True)
         report.warnings.append(
-            f"为降低内存占用，扫描报告只保留前 {len(report.items)} / {report.scanned_files} 个条目；完整列表已写入资源索引。"
+            tr("report.build_batch_koi_report.text_696ff4db96", value1=len(report.items), value2=report.scanned_files)
         )
     if check_dependencies:
         for scan_game in sorted(detected_games):
             if scan_game not in game_mods_paths:
-                report.warnings.append(f"未设置 {scan_game.upper()} 游戏 Mods 目录；识别为 {scan_game.upper()} 的卡片无法判断已安装。")
+                report.warnings.append(tr("report.build_batch_koi_report.text_c317bb2225", value1=scan_game.upper(), value2=scan_game.upper()))
     return report
 
 
@@ -713,7 +760,7 @@ def enrich_batch_report_details(
         if progress_callback:
             try:
                 if progress_callback(index, total, path_text) is False:
-                    report.warnings.append("用户取消了导出前的深度信息补全。")
+                    report.warnings.append(tr("report.enrich_batch_report_details.text_b6c578c073"))
                     return report
             except Exception:
                 pass
@@ -749,7 +796,7 @@ def enrich_batch_report_details(
             if item.is_card:
                 _enrich_item(item, path, deep=True, update_dependency_summary=False)
         except Exception as exc:
-            item.warnings.append(f"导出前深度信息补全失败：{exc}")
+            item.warnings.append(tr("report.enrich_batch_report_details.text_2085a637ca", value1=exc))
     return report
 
 
@@ -776,45 +823,45 @@ def batch_report_to_json(report: BatchKoiReport) -> str:
 
 def batch_report_to_text(report: BatchKoiReport) -> str:
     lines: list[str] = []
-    lines.append("恋活批处理报告")
+    lines.append(tr("report.batch_report_to_text.text_55e6c61f67"))
     lines.append("=" * 42)
-    lines.append(f"目录：{report.root}")
-    lines.append(f"递归扫描：{'是' if report.recursive else '否'}")
-    lines.append(f"目标游戏：{report.game.upper()}（批量检查会优先按每张卡自动识别 KK/KKS）")
-    lines.append(f"默认游戏 Mods：{report.game_mods_path or '-'}")
-    lines.append(f"Mod 仓库：{report.repository_path or '-'}")
+    lines.append(tr("report.batch_report_to_text.text_c75343a74e", value1=report.root))
+    lines.append(tr("report.batch_report_to_text.text_4ab963a3f0", value1=tr("report.scene_info_to_text.text_30160a21b9") if report.recursive else tr("report.scene_info_to_text.text_8bf5c10ad9")))
+    lines.append(tr("report.batch_report_to_text.text_ae1257641c", value1=report.game.upper()))
+    lines.append(tr("report.batch_report_to_text.text_00e9e59b97", value1=report.game_mods_path or '-'))
+    lines.append(tr("report.batch_report_to_text.text_e4b5ffb6e5", value1=report.repository_path or '-'))
     lines.append("")
-    lines.append("汇总：")
-    lines.append(f"- 扫描 PNG：{report.scanned_files}")
-    lines.append(f"- 识别卡片：{report.card_files}")
-    lines.append(f"- 人物卡：{report.character_cards}")
-    lines.append(f"- 坐标/服装卡：{report.coordinate_cards}")
-    lines.append(f"- 场景卡：{report.scene_cards}")
-    lines.append(f"- 普通 PNG：{report.ordinary_png}")
-    lines.append(f"- 未知附加数据 PNG：{report.unknown_png}")
-    lines.append(f"- 错误文件：{report.error_files}")
-    lines.append(f"- 所需 Mod：{report.total_required}")
-    lines.append(f"- 缺失 Mod：{report.total_missing}")
-    lines.append(f"- 仓库可补齐：{report.total_available}")
-    lines.append(f"- 仓库未找到：{report.total_not_found}")
+    lines.append(tr("report.batch_report_to_text.text_4c29a3001c"))
+    lines.append(tr("report.batch_report_to_text.text_eb7eeb0889", value1=report.scanned_files))
+    lines.append(tr("report.batch_report_to_text.text_4068d81424", value1=report.card_files))
+    lines.append(tr("report.batch_report_to_text.text_29426afaac", value1=report.character_cards))
+    lines.append(tr("report.batch_report_to_text.text_d4c4de4fb1", value1=report.coordinate_cards))
+    lines.append(tr("report.batch_report_to_text.text_8984c24326", value1=report.scene_cards))
+    lines.append(tr("report.batch_report_to_text.text_d1963abd29", value1=report.ordinary_png))
+    lines.append(tr("report.batch_report_to_text.text_b953518e7d", value1=report.unknown_png))
+    lines.append(tr("report.batch_report_to_text.text_4ac329f33a", value1=report.error_files))
+    lines.append(tr("report.batch_report_to_text.text_a5f0498b19", value1=report.total_required))
+    lines.append(tr("report.batch_report_to_text.text_dcd8b912ce", value1=report.total_missing))
+    lines.append(tr("report.batch_report_to_text.text_c02e72d82b", value1=report.total_available))
+    lines.append(tr("report.batch_report_to_text.text_df0955078b", value1=report.total_not_found))
     lines.append("")
     if report.warnings:
-        lines.append("警告：")
+        lines.append(tr("report.batch_report_to_text.text_b4ac534977"))
         for warning in report.warnings:
             lines.append(f"- {warning}")
         lines.append("")
-    lines.append("明细：")
+    lines.append(tr("report.batch_report_to_text.text_14df309c7b"))
     for item in report.items:
         display_name = item.name or item.nickname or "-"
         personality = item.personality_name or item.personality or "-"
         game_text = item.game.upper() if item.game else report.game.upper()
-        lines.append(f"[{item.file_type}/{game_text}] {item.file_name} | {item.label} | {display_name} | 性格 {personality} | 所需 {item.required_count} / 缺失 {item.missing_count} / 可补 {item.available_count} / 未找到 {item.not_found_count} | {item.status}")
+        lines.append(tr("report.batch_report_to_text.text_cbd22ee29f", value1=item.file_type, value2=game_text, value3=item.file_name, value4=item.label, value5=display_name, value6=personality, value7=item.required_count, value8=item.missing_count, value9=item.available_count, value10=item.not_found_count, value11=batch_status_label(item.status)))
         if item.error:
-            lines.append(f"  错误：{item.error}")
+            lines.append(tr("report.batch_report_to_text.text_1792a18618", value1=item.error))
         for warning in item.warnings[:3]:
-            lines.append(f"  提示：{warning}")
+            lines.append(tr("report.batch_report_to_text.text_c941eaf80d", value1=warning))
         for note in getattr(item, "dependency_match_notes", [])[:3]:
-            lines.append(f"  匹配：{note}")
+            lines.append(tr("report.batch_report_to_text.text_c354432ae9", value1=note))
     return "\n".join(lines)
 
 

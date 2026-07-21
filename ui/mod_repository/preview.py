@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 import subprocess
@@ -219,14 +221,14 @@ def reveal_selected_zipmod_in_folder(self):
     path_text = _selected_zipmod_preview_path(self)
     guid_text = _selected_zipmod_preview_guid(self)
     if not path_text:
-        QMessageBox.information(self, "提示", "请先在 Mod 预览表格中选中一个 Mod。")
+        QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.reveal_selected_zipmod_in_folder.text_e39ee703e1"))
         return
 
     cleaned = path_text.strip().strip('"')
     target = Path(cleaned).expanduser()
     if not target.exists():
         QMessageBox.warning(
-            self, "文件不存在", f"索引中的文件路径已失效，请刷新全局索引。\n\n{cleaned}"
+            self, tr("modrepo.mod_check_queue_card_metadata.text_ffcf0a1eb0"), tr("modrepo.reveal_selected_zipmod_in_folder.text_ae903f3fea", value1=cleaned)
         )
         return
 
@@ -240,7 +242,7 @@ def reveal_selected_zipmod_in_folder(self):
             else:
                 subprocess.Popen(["xdg-open", str(target.resolve())])
             if hasattr(self, "log"):
-                self.log(f"[Mod 仓库] 当前索引项是目录，已打开目录：{target}")
+                self.log(tr("modrepo.reveal_selected_zipmod_in_folder.text_614d6c7947", value1=target))
             return
 
         native_target = str(target.resolve())
@@ -255,12 +257,12 @@ def reveal_selected_zipmod_in_folder(self):
             subprocess.Popen(["xdg-open", str(target.parent.resolve())])
         if hasattr(self, "log"):
             suffix = f" | GUID：{guid_text}" if guid_text else ""
-            self.log(f"[Mod 仓库] 已在文件夹中显示：{native_target}{suffix}")
+            self.log(tr("modrepo.reveal_selected_zipmod_in_folder.text_bfabf4bfce", value1=native_target, value2=suffix))
     except Exception as exc:
         QMessageBox.warning(
             self,
-            "打开失败",
-            f"无法在文件夹中显示该 Mod。\n\n路径：{cleaned}\n错误：{exc}",
+            tr("modrepo.reveal_selected_zipmod_in_folder.text_e1ae8ece41"),
+            tr("modrepo.reveal_selected_zipmod_in_folder.text_e87424f5cb", value1=cleaned, value2=exc),
         )
 
 
@@ -392,7 +394,7 @@ def _render_zipmod_preview_table(self, rows: list[dict[str, object]]):
     try:
         table.setRowCount(len(rows or []))
         for row_index, row in enumerate(rows or []):
-            enabled = "启用" if row.get("enabled") else "禁用"
+            enabled = tr("modrepo.render_zipmod_scan_result.text_d4e9ca3dd4") if row.get("enabled") else tr("modrepo.render_zipmod_scan_result.text_be70be5a2e")
             guid = str(row.get("guid") or "")
             values = [
                 row.get("source_label") or "-",
@@ -422,7 +424,7 @@ def _render_zipmod_preview_table(self, rows: list[dict[str, object]]):
                     if primary and primary != guid:
                         tip = f"Manifest GUID：{primary}"
                         if absolute_path:
-                            tip += f"\n文件：{absolute_path}"
+                            tip += tr("modrepo.render_zipmod_preview_table.text_1585a331bc", value1=absolute_path)
                         item.setToolTip(tip)
                 table.setItem(row_index, column, item)
     finally:
@@ -477,24 +479,24 @@ def _apply_zipmod_preview_filter(self, text: str | None = None):
     if not total:
         _set_zipmod_preview_info(
             self,
-            "暂无 Mod 预览数据。扫描或建立全局索引后会显示在这里。",
-            "暂无索引预览",
+            tr("modrepo.preview.empty"),
+            tr("modrepo.apply_zipmod_preview_filter.text_f268531140"),
         )
         return
     limit_hint = (
-        f"，表格仅显示前 {ZIPMOD_PREVIEW_LIMIT} 条"
+        tr("modrepo.apply_zipmod_preview_filter.text_697f6ca43f", value1=ZIPMOD_PREVIEW_LIMIT)
         if matched_total > ZIPMOD_PREVIEW_LIMIT
         else ""
     )
     if needle:
         _set_zipmod_preview_info(
             self,
-            f"GUID/名称搜索：匹配 {matched_total}/{total} 条{limit_hint}。",
-            f"搜索：{matched_total}/{total} 条",
+            tr("modrepo.apply_zipmod_preview_filter.text_3944657e5c", value1=matched_total, value2=total, value3=limit_hint),
+            tr("modrepo.apply_zipmod_preview_filter.text_8e9acd3e2b", value1=matched_total, value2=total),
         )
     elif getattr(self, "koi_zipmod_preview_summary", ""):
         extra = (
-            f"（表格仅显示前 {ZIPMOD_PREVIEW_LIMIT}/{total} 条）"
+            tr("modrepo.apply_zipmod_preview_filter.text_fd3f3b56ad", value1=ZIPMOD_PREVIEW_LIMIT, value2=total)
             if total > ZIPMOD_PREVIEW_LIMIT
             else ""
         )
@@ -505,14 +507,14 @@ def _apply_zipmod_preview_filter(self, text: str | None = None):
         )
     else:
         extra = (
-            f"，表格仅显示前 {ZIPMOD_PREVIEW_LIMIT} 条"
+            tr("modrepo.apply_zipmod_preview_filter.text_697f6ca43f", value1=ZIPMOD_PREVIEW_LIMIT)
             if total > ZIPMOD_PREVIEW_LIMIT
             else ""
         )
         _set_zipmod_preview_info(
             self,
-            f"当前预览 {total} 条 Mod 索引记录{extra}。可在右侧输入 GUID 或名称过滤。",
-            f"预览：{total} 条",
+            tr("modrepo.apply_zipmod_preview_filter.text_e266401746", value1=total, value2=extra),
+            tr("modrepo.apply_zipmod_preview_filter.text_46038c31fb", value1=total),
         )
 
 
@@ -537,14 +539,14 @@ def _restore_zipmod_preview_default(self):
         shown = min(len(rows), ZIPMOD_PREVIEW_LIMIT)
         _set_zipmod_preview_info(
             self,
-            f"已清空 GUID/名称搜索，恢复缓存预览前 {shown}/{total} 条。",
-            f"预览：{shown}/{total} 条",
+            tr("modrepo.restore_zipmod_preview_default.text_8050dfd1d7", value1=shown, value2=total),
+            tr("modrepo.restore_zipmod_preview_default.text_f7da140a16", value1=shown, value2=total),
         )
     else:
         _set_zipmod_preview_info(
             self,
-            "已清空 GUID/名称搜索。输入 GUID 或名称可直接从全局缓存查找 Mod。",
-            "已清空搜索",
+            tr("modrepo.restore_zipmod_preview_default.text_051bb965ba"),
+            tr("modrepo.restore_zipmod_preview_default.text_527a3372e2"),
         )
 
 
@@ -577,7 +579,7 @@ def auto_load_zipmod_index_on_startup(self, *, force: bool = False):
     except Exception as exc:
         label = getattr(self, "koi_zipmod_preview_info", None)
         if label is not None:
-            _set_zipmod_preview_info(self, f"自动加载索引失败：{exc}", "索引加载失败")
+            _set_zipmod_preview_info(self, tr("modrepo.auto_load_zipmod_index_on_startup.text_2ad0d31c75", value1=exc), tr("modrepo.auto_load_zipmod_index_on_startup.text_03829d5325"))
         _update_zipmod_author_organize_button_state(self)
         return
 
@@ -593,8 +595,8 @@ def auto_load_zipmod_index_on_startup(self, *, force: bool = False):
         if label is not None:
             _set_zipmod_preview_info(
                 self,
-                "未检测到可用全局索引。建立全局索引后会在启动时自动加载。",
-                "无可用索引",
+                tr("modrepo.auto_load_zipmod_index_on_startup.text_a1219b5b73"),
+                tr("modrepo.auto_load_zipmod_index_on_startup.text_2b1a187ff2"),
             )
         _update_zipmod_author_organize_button_state(self)
         return
@@ -602,8 +604,8 @@ def auto_load_zipmod_index_on_startup(self, *, force: bool = False):
     if label is not None:
         _set_zipmod_preview_info(
             self,
-            f"已自动加载索引状态：共 {total_valid} 条记录。输入 GUID 或名称可直接从缓存查找 Mod。",
-            f"索引：{total_valid} 条",
+            tr("modrepo.auto_load_zipmod_index_on_startup.text_cf62bba39f", value1=total_valid),
+            tr("modrepo.show_global_zipmod_index_status.text_ae468e2bb6", value1=total_valid),
         )
     _update_zipmod_author_organize_button_state(self)
 
@@ -631,25 +633,25 @@ def _apply_zipmod_preview_query_result(
         if not total:
             if needle:
                 _set_zipmod_preview_info(
-                    self, f"GUID/名称搜索：没有找到 {needle}。", f"未找到：{needle}"
+                    self, tr("modrepo.apply_zipmod_preview_query_result.text_08cda2b91a", value1=needle), tr("modrepo.apply_zipmod_preview_query_result.text_7f48801df8", value1=needle)
                 )
             else:
                 _set_zipmod_preview_info(
-                    self, "全局索引里暂无可预览记录。请先建立全局索引。", "无可预览记录"
+                    self, tr("modrepo.apply_zipmod_preview_query_result.text_cff0abb064"), tr("modrepo.apply_zipmod_preview_query_result.text_ec83d02d24")
                 )
         elif needle:
             shown = min(len(rows), ZIPMOD_PREVIEW_LIMIT)
             _set_zipmod_preview_info(
                 self,
-                f"GUID/名称搜索：匹配 {total} 条，显示前 {shown} 条。",
-                f"搜索：{total} 条",
+                tr("modrepo.apply_zipmod_preview_query_result.text_f2c26ee7d2", value1=total, value2=shown),
+                tr("modrepo.apply_zipmod_preview_query_result.text_42396314b4", value1=total),
             )
         else:
             shown = min(len(rows), ZIPMOD_PREVIEW_LIMIT)
             _set_zipmod_preview_info(
                 self,
-                f"已从全局缓存读取索引状态，表格轻量预览前 {shown}/{total} 条。输入 GUID 或名称可直接从缓存查找。",
-                f"预览：{shown}/{total} 条",
+                tr("modrepo.apply_zipmod_preview_query_result.text_44cd806384", value1=shown, value2=total),
+                tr("modrepo.restore_zipmod_preview_default.text_f7da140a16", value1=shown, value2=total),
             )
 
 
@@ -662,4 +664,4 @@ def _handle_zipmod_preview_query_failed(self, request_id: int, needle: str, erro
         return
     label = getattr(self, "koi_zipmod_preview_info", None)
     if label is not None:
-        _set_zipmod_preview_info(self, f"读取全局索引失败：{error}", "读取索引失败")
+        _set_zipmod_preview_info(self, tr("modrepo.handle_zipmod_preview_query_failed.text_0029d48180", value1=error), tr("modrepo.handle_zipmod_preview_query_failed.text_1584228be5"))

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.i18n import tr
+
 from PySide6.QtCore import Qt
 
 from PySide6.QtWidgets import (
@@ -29,9 +31,99 @@ MOD_USAGE_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 4
 
 MOD_USAGE_ROW_ID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 5
 
-COPYABLE_LOCAL_STATUSES = {"仓库可补", "GUID命中需确认", "Shader仓库有"}
+LOCAL_INSTALLED = "installed"
+LOCAL_REPOSITORY_AVAILABLE = "repository_available"
+LOCAL_GUID_ONLY = "guid_only"
+LOCAL_VERSION_MISMATCH = "version_mismatch"
+LOCAL_NOT_FOUND = "not_found"
+LOCAL_SHADER_INSTALLED = "shader_installed"
+LOCAL_SHADER_REPOSITORY_AVAILABLE = "shader_repository_available"
+LOCAL_SHADER_MISSING = "shader_missing"
+LOCAL_DOWNLOADED = "downloaded"
+LOCAL_DOWNLOADED_TO_REPOSITORY = "downloaded_to_repository"
+
+CLOUD_UNCHECKED = "unchecked"
+CLOUD_AVAILABLE = "available"
+CLOUD_SHADER_AVAILABLE = "shader_available"
+CLOUD_MULTI_CANDIDATE = "multi_candidate"
+CLOUD_DOWNLOADED = "downloaded"
+CLOUD_NOT_LISTED = "not_listed"
+
+COPYABLE_LOCAL_STATUSES = {
+    LOCAL_REPOSITORY_AVAILABLE,
+    LOCAL_GUID_ONLY,
+    LOCAL_SHADER_REPOSITORY_AVAILABLE,
+}
+
+# i18n: exclude-start - legacy Chinese status values are accepted only as migration aliases
+_LEGACY_LOCAL_STATUS_IDS = {
+    "已安装": LOCAL_INSTALLED,
+    "仓库可补": LOCAL_REPOSITORY_AVAILABLE,
+    "GUID命中需确认": LOCAL_GUID_ONLY,
+    "版本不匹配": LOCAL_VERSION_MISMATCH,
+    "仓库未找到": LOCAL_NOT_FOUND,
+    "Shader已安装": LOCAL_SHADER_INSTALLED,
+    "Shader仓库有": LOCAL_SHADER_REPOSITORY_AVAILABLE,
+    "Shader缺失": LOCAL_SHADER_MISSING,
+    "已下载": LOCAL_DOWNLOADED,
+    "已下载到仓库": LOCAL_DOWNLOADED_TO_REPOSITORY,
+}
+
+_LEGACY_CLOUD_STATUS_IDS = {
+    "未检查": CLOUD_UNCHECKED,
+    "云端可补": CLOUD_AVAILABLE,
+    "云端Shader可补": CLOUD_SHADER_AVAILABLE,
+    "云端多候选需确认": CLOUD_MULTI_CANDIDATE,
+    "已下载": CLOUD_DOWNLOADED,
+    "未收录": CLOUD_NOT_LISTED,
+}
+# i18n: exclude-end
+
+_LOCAL_STATUS_LABEL_KEYS = {
+    LOCAL_INSTALLED: "modrepo.status.local.installed",
+    LOCAL_REPOSITORY_AVAILABLE: "modrepo.status.local.repository_available",
+    LOCAL_GUID_ONLY: "modrepo.status.local.guid_only",
+    LOCAL_VERSION_MISMATCH: "modrepo.status.local.version_mismatch",
+    LOCAL_NOT_FOUND: "modrepo.status.local.not_found",
+    LOCAL_SHADER_INSTALLED: "modrepo.status.local.shader_installed",
+    LOCAL_SHADER_REPOSITORY_AVAILABLE: "modrepo.status.local.shader_repository_available",
+    LOCAL_SHADER_MISSING: "modrepo.status.local.shader_missing",
+    LOCAL_DOWNLOADED: "modrepo.status.local.downloaded",
+    LOCAL_DOWNLOADED_TO_REPOSITORY: "modrepo.status.local.downloaded_to_repository",
+}
+
+_CLOUD_STATUS_LABEL_KEYS = {
+    CLOUD_UNCHECKED: "modrepo.status.cloud.unchecked",
+    CLOUD_AVAILABLE: "modrepo.status.cloud.available",
+    CLOUD_SHADER_AVAILABLE: "modrepo.status.cloud.shader_available",
+    CLOUD_MULTI_CANDIDATE: "modrepo.status.cloud.multi_candidate",
+    CLOUD_DOWNLOADED: "modrepo.status.cloud.downloaded",
+    CLOUD_NOT_LISTED: "modrepo.status.cloud.not_listed",
+}
 
 SCENE_AUTHOR_ORGANIZE_FOLDER = "ForStudioScenesLoading"
+
+
+def normalize_local_status(value: object) -> str:
+    text = str(value or "").strip()
+    return _LEGACY_LOCAL_STATUS_IDS.get(text, text)
+
+
+def normalize_cloud_status(value: object) -> str:
+    text = str(value or "").strip()
+    return _LEGACY_CLOUD_STATUS_IDS.get(text, text)
+
+
+def local_status_label(value: object) -> str:
+    code = normalize_local_status(value)
+    key = _LOCAL_STATUS_LABEL_KEYS.get(code)
+    return tr(key) if key else code
+
+
+def cloud_status_label(value: object) -> str:
+    code = normalize_cloud_status(value)
+    key = _CLOUD_STATUS_LABEL_KEYS.get(code)
+    return tr(key) if key else code
 
 
 def _queue_report_local_status(report, req) -> tuple[str, str, str]:
@@ -43,15 +135,15 @@ def _queue_report_local_status(report, req) -> tuple[str, str, str]:
     )
     status = str(getattr(resolution, "status", "") or "").strip().lower()
     if status == "installed":
-        label = "已安装"
+        label = LOCAL_INSTALLED
     elif status == "available":
-        label = "仓库可补"
+        label = LOCAL_REPOSITORY_AVAILABLE
     elif status == "guid_only":
-        label = "GUID命中需确认"
+        label = LOCAL_GUID_ONLY
     elif status == "mismatch":
-        label = "版本不匹配"
+        label = LOCAL_VERSION_MISMATCH
     else:
-        label = "仓库未找到"
+        label = LOCAL_NOT_FOUND
     mod_name = str(getattr(resolution, "mod_name", "") or "")
     path = str(
         getattr(resolution, "path", "")
@@ -70,11 +162,11 @@ def _queue_report_shader_status(report, shader_req) -> tuple[str, str, str, str]
     )
     status = str(getattr(resolution, "status", "") or "").strip().lower()
     if status == "installed":
-        label = "Shader已安装"
+        label = LOCAL_SHADER_INSTALLED
     elif status == "available":
-        label = "Shader仓库有"
+        label = LOCAL_SHADER_REPOSITORY_AVAILABLE
     else:
-        label = "Shader缺失"
+        label = LOCAL_SHADER_MISSING
     mod_name = str(getattr(resolution, "mod_name", "") or "")
     path = str(
         getattr(resolution, "path", "")
@@ -88,10 +180,10 @@ def _queue_report_shader_status(report, shader_req) -> tuple[str, str, str, str]
 def _mod_check_queue_card_type_label(card_type: str) -> str:
     value = str(card_type or "").strip().lower()
     if value == "scene":
-        return "场景卡"
+        return tr("modrepo.card_type.scene")
     if value == "coordinate":
-        return "服装卡"
-    return "角色卡"
+        return tr("modrepo.card_type.coordinate")
+    return tr("modrepo.card_type.character")
 
 
 def _target_folder_for_mod_requirement(card_type: str, source: str) -> str:
@@ -106,9 +198,9 @@ def _mod_requirement_source_label(card_type: str, source: str) -> str:
     source = str(source or "").strip().lower()
     if str(card_type or "").strip().lower() == "scene":
         if source.startswith("scene_modid"):
-            return "场景本体"
+            return tr("modrepo.requirement_source.scene")
         if source.startswith("scene_embedded_kkex"):
-            return "内嵌角色"
+            return tr("modrepo.requirement_source.embedded_character")
     return ""
 
 
@@ -137,9 +229,9 @@ def _merge_zipmod_scans(
 
 
 def _initial_cloud_status_for_mod_usage(self, guid: str, local_status: str) -> str:
-    if local_status not in {"仓库未找到", "Shader缺失"}:
+    if normalize_local_status(local_status) not in {LOCAL_NOT_FOUND, LOCAL_SHADER_MISSING}:
         return ""
-    return "未检查"
+    return CLOUD_UNCHECKED
 
 
 def _build_mod_usage_rows_from_reports(
@@ -249,42 +341,42 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
     item.setData(MOD_USAGE_GUID_ROLE, row.get("guid", ""))
     item.setData(MOD_USAGE_ROW_ID_ROLE, row.get("_usage_row_id", ""))
     tip_parts = [
-        f"卡片：{row.get('card_path', '')}",
+        tr("modrepo.mod_usage_item.text_fc889159aa", value1=row.get('card_path', '')),
     ]
     if row.get("guid"):
         tip_parts.append(f"GUID：{row.get('guid', '')}")
     if row.get("shader_name"):
         tip_parts.append(f"Shader：{row.get('shader_name', '')}")
     if row.get("detail"):
-        tip_parts.append(f"详情：{row.get('detail')}")
+        tip_parts.append(tr("modrepo.mod_usage_item.text_691b0339db", value1=row.get('detail')))
     if row.get("source_label"):
-        tip_parts.append(f"来源：{row.get('source_label')}")
+        tip_parts.append(tr("modrepo.mod_usage_item.text_9e56d01671", value1=row.get('source_label')))
     if row.get("target_folder"):
-        tip_parts.append(f"复制目标：Mods/{row.get('target_folder')}/作者名")
+        tip_parts.append(tr("modrepo.mod_usage_item.text_617ce61510", value1=row.get('target_folder')))
     if row.get("diagnostic"):
-        tip_parts.append(f"诊断：{row.get('diagnostic')}")
+        tip_parts.append(tr("modrepo.mod_usage_item.text_7862cf538a", value1=row.get('diagnostic')))
     if row.get("_cloud_candidates"):
-        tip_parts.append(f"云端候选：{len(row.get('_cloud_candidates') or [])} 个")
+        tip_parts.append(tr("modrepo.mod_usage_item.text_ef05b092de", value1=len(row.get('_cloud_candidates') or [])))
     if row.get("path"):
-        tip_parts.append(f"路径：{row.get('path')}")
+        tip_parts.append(tr("modrepo.mod_usage_item.text_417c47a3fd", value1=row.get('path')))
     item.setToolTip("\n".join(part for part in tip_parts if part))
-    local_status = row.get("local_status", "")
-    cloud_status = row.get("cloud_status", "")
-    if cloud_status in {"云端可补", "云端Shader可补"}:
+    local_status = normalize_local_status(row.get("local_status", ""))
+    cloud_status = normalize_cloud_status(row.get("cloud_status", ""))
+    if cloud_status in {CLOUD_AVAILABLE, CLOUD_SHADER_AVAILABLE}:
         item.setForeground(Qt.GlobalColor.darkCyan)
-    elif cloud_status == "云端多候选需确认":
+    elif cloud_status == CLOUD_MULTI_CANDIDATE:
         item.setForeground(Qt.GlobalColor.darkMagenta)
-    elif local_status == "仓库未找到":
+    elif local_status == LOCAL_NOT_FOUND:
         item.setForeground(Qt.GlobalColor.red)
-    elif local_status == "仓库可补":
+    elif local_status == LOCAL_REPOSITORY_AVAILABLE:
         item.setForeground(Qt.GlobalColor.darkYellow)
-    elif local_status in {"GUID命中需确认", "版本不匹配", "Shader缺失"}:
+    elif local_status in {LOCAL_GUID_ONLY, LOCAL_VERSION_MISMATCH, LOCAL_SHADER_MISSING}:
         item.setForeground(Qt.GlobalColor.darkMagenta)
-    elif local_status == "Shader仓库有":
+    elif local_status == LOCAL_SHADER_REPOSITORY_AVAILABLE:
         item.setForeground(Qt.GlobalColor.darkYellow)
-    elif local_status in {"已安装", "已下载", "已下载到仓库"}:
+    elif local_status in {LOCAL_INSTALLED, LOCAL_DOWNLOADED, LOCAL_DOWNLOADED_TO_REPOSITORY}:
         item.setForeground(Qt.GlobalColor.darkGreen)
-    elif local_status == "Shader已安装":
+    elif local_status == LOCAL_SHADER_INSTALLED:
         item.setForeground(Qt.GlobalColor.darkGreen)
     return item
 
@@ -293,24 +385,24 @@ def _mod_usage_filter_accepts(row: dict[str, str], mode: str) -> bool:
     if mode == "all":
         return True
     if mode == "installed":
-        return row.get("local_status") == "已安装"
+        return normalize_local_status(row.get("local_status")) == LOCAL_INSTALLED
     if mode == "missing":
-        return row.get("local_status") in {
-            "仓库可补",
-            "仓库未找到",
-            "GUID命中需确认",
-            "版本不匹配",
-            "Shader仓库有",
-            "Shader缺失",
+        return normalize_local_status(row.get("local_status")) in {
+            LOCAL_REPOSITORY_AVAILABLE,
+            LOCAL_NOT_FOUND,
+            LOCAL_GUID_ONLY,
+            LOCAL_VERSION_MISMATCH,
+            LOCAL_SHADER_REPOSITORY_AVAILABLE,
+            LOCAL_SHADER_MISSING,
         }
     if mode == "available":
-        return row.get("local_status") in COPYABLE_LOCAL_STATUSES
+        return normalize_local_status(row.get("local_status")) in COPYABLE_LOCAL_STATUSES
     if mode == "not_found":
-        return row.get("local_status") == "仓库未找到"
+        return normalize_local_status(row.get("local_status")) == LOCAL_NOT_FOUND
     if mode == "cloud_available":
-        return row.get("cloud_status") in {"云端可补", "云端Shader可补"}
+        return normalize_cloud_status(row.get("cloud_status")) in {CLOUD_AVAILABLE, CLOUD_SHADER_AVAILABLE}
     if mode == "cloud_checked":
-        return bool(row.get("cloud_status")) and row.get("cloud_status") != "未检查"
+        return bool(row.get("cloud_status")) and normalize_cloud_status(row.get("cloud_status")) != CLOUD_UNCHECKED
     return True
 
 
@@ -355,15 +447,15 @@ def _mod_usage_rows_for_current_scope(self) -> tuple[list[dict[str, str]], bool]
 
 def _update_mod_usage_cloud_button_state(self) -> None:
     scoped_rows, has_selection = _mod_usage_rows_for_current_scope(self)
-    scope_text = "选中行" if has_selection else "当前表格"
+    scope_text = tr("modrepo.copy_available_mods_from_mod_check_queue.text_0a6f93e18b") if has_selection else tr("modrepo.check_mod_usage_cloud_status.text_cf3d3e9e4e")
     busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
     has_cloud_check_target = any(
         (
-            row.get("local_status") == "仓库未找到"
+            normalize_local_status(row.get("local_status")) == LOCAL_NOT_FOUND
             and bool(str(row.get("guid", "") or "").strip())
         )
         or (
-            row.get("local_status") == "Shader缺失"
+            normalize_local_status(row.get("local_status")) == LOCAL_SHADER_MISSING
             and bool(str(row.get("shader_name", "") or "").strip())
             and str(row.get("card_type", "") or "").strip().lower() != "scene"
         )
@@ -371,57 +463,57 @@ def _update_mod_usage_cloud_button_state(self) -> None:
     )
     has_cloud_download_target = any(
         (
-            row.get("cloud_status") in {"云端可补", "云端Shader可补"}
+            normalize_cloud_status(row.get("cloud_status")) in {CLOUD_AVAILABLE, CLOUD_SHADER_AVAILABLE}
             and row.get("_cloud_entry") is not None
         )
         or (
-            row.get("cloud_status") == "云端多候选需确认"
+            normalize_cloud_status(row.get("cloud_status")) == CLOUD_MULTI_CANDIDATE
             and bool(row.get("_cloud_candidates"))
         )
         for row in scoped_rows
     )
     has_copy_target = any(
-        row.get("local_status") in COPYABLE_LOCAL_STATUSES for row in scoped_rows
+        normalize_local_status(row.get("local_status")) in COPYABLE_LOCAL_STATUSES for row in scoped_rows
     )
 
     copy_button = getattr(self, "koi_zipmod_mod_copy_button", None)
     if copy_button is not None:
         copy_button.setEnabled((not busy) and has_copy_target)
         if busy:
-            copy_button.setToolTip("当前 Mod 仓库任务执行中")
+            copy_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_bf15dd3066"))
         elif has_copy_target:
             copy_button.setToolTip(
-                f"复制{scope_text}中可补的部件/Shader Mod；选中依赖行时只复制选中的可补项。"
+                tr("modrepo.update_mod_usage_cloud_button_state.text_c70dd68230", value1=scope_text)
             )
         else:
-            copy_button.setToolTip(f"{scope_text}没有可复制的部件/Shader Mod。")
+            copy_button.setToolTip(tr("modrepo.update_mod_usage_cloud_button_state.text_c52da92660", value1=scope_text))
 
     status_button = getattr(self, "koi_zipmod_cloud_status_button", None)
     if status_button is not None:
         status_button.setEnabled((not busy) and has_cloud_check_target)
         if busy:
-            status_button.setToolTip("当前 Mod 仓库任务执行中")
+            status_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_bf15dd3066"))
         elif has_cloud_check_target:
             status_button.setToolTip(
-                f"检查{scope_text}中的缺失 GUID / Shader 是否云端可补；选中依赖行时只检查选中项。"
+                tr("modrepo.update_mod_usage_cloud_button_state.text_f9e2af79d0", value1=scope_text)
             )
         else:
             status_button.setToolTip(
-                f"{scope_text}没有需要检查云端的缺失 GUID / Shader。"
+                tr("modrepo.update_mod_usage_cloud_button_state.text_9e2b2ebb82", value1=scope_text)
             )
 
     download_button = getattr(self, "koi_zipmod_cloud_download_button", None)
     if download_button is not None:
         download_button.setEnabled((not busy) and has_cloud_download_target)
         if busy:
-            download_button.setToolTip("当前 Mod 仓库任务执行中")
+            download_button.setToolTip(tr("modrepo.update_mod_check_queue_status.text_bf15dd3066"))
         elif has_cloud_download_target:
             download_button.setToolTip(
-                f"下载{scope_text}中“云端可补”的部件/Shader Mod；多候选会先弹窗手动选择。"
+                tr("modrepo.update_mod_usage_cloud_button_state.text_a15024b635", value1=scope_text)
             )
         else:
             download_button.setToolTip(
-                f"{scope_text}没有云端可补 Mod；请先检查云端状态。"
+                tr("modrepo.update_mod_usage_cloud_button_state.text_b9d584f8d5", value1=scope_text)
             )
 
 
@@ -439,7 +531,7 @@ def refresh_mod_usage_table(self) -> None:
     for index, row in enumerate(filtered):
         display_mod_name = (
             row.get("cloud_name")
-            if row.get("cloud_status") in {"云端可补", "云端Shader可补"}
+            if normalize_cloud_status(row.get("cloud_status")) in {CLOUD_AVAILABLE, CLOUD_SHADER_AVAILABLE}
             and not row.get("mod_name")
             else row.get("mod_name")
         )
@@ -448,8 +540,8 @@ def refresh_mod_usage_table(self) -> None:
             row.get("game", ""),
             row.get("guid", ""),
             display_mod_name or "",
-            row.get("local_status", ""),
-            row.get("cloud_status", ""),
+            local_status_label(row.get("local_status", "")),
+            cloud_status_label(row.get("cloud_status", "")),
         ]
         for column, value in enumerate(values):
             table.setItem(index, column, _mod_usage_item(value, row))
@@ -461,17 +553,17 @@ def refresh_mod_usage_table(self) -> None:
         cloud_available = sum(
             1
             for row in rows
-            if row.get("cloud_status") in {"云端可补", "云端Shader可补"}
+            if normalize_cloud_status(row.get("cloud_status")) in {CLOUD_AVAILABLE, CLOUD_SHADER_AVAILABLE}
         )
         cloud_candidates = sum(
-            1 for row in rows if row.get("cloud_status") == "云端多候选需确认"
+            1 for row in rows if normalize_cloud_status(row.get("cloud_status")) == CLOUD_MULTI_CANDIDATE
         )
         suffix = ""
         if cloud_available:
-            suffix += f"｜云端可补 {cloud_available}"
+            suffix += tr("modrepo.refresh_mod_usage_table.text_858373a798", value1=cloud_available)
         if cloud_candidates:
-            suffix += f"｜多候选 {cloud_candidates}"
-        label.setText(f"表格：{len(filtered)} / {total} 行" + suffix)
+            suffix += tr("modrepo.refresh_mod_usage_table.text_1cded325fa", value1=cloud_candidates)
+        label.setText(tr("modrepo.refresh_mod_usage_table.text_cb2bf4b084", value1=len(filtered), value2=total) + suffix)
     _update_mod_usage_cloud_button_state(self)
 
 
@@ -483,5 +575,5 @@ def toggle_zipmod_result_view(self) -> None:
     stack.setCurrentIndex(target)
     button = getattr(self, "koi_zipmod_result_view_button", None)
     if button is not None:
-        button.setText("卡片依赖")
+        button.setText(tr("modrepo.dependencies.title"))
         button.setEnabled(False)

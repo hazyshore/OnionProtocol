@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import re
 import struct
@@ -46,69 +48,69 @@ BLOOD_TYPE_OPTIONS: tuple[tuple[int, str], ...] = (
 )
 
 CLUB_ACTIVITY_OPTIONS: tuple[tuple[int, str], ...] = (
-    (0, "归宅部"),
-    (1, "游泳部"),
-    (2, "漫研部"),
-    (3, "拉拉队部"),
-    (4, "茶道部"),
-    (5, "田径部"),
+    (0, tr("editor.option.club.0")),
+    (1, tr("editor.option.club.1")),
+    (2, tr("editor.option.club.2")),
+    (3, tr("editor.option.club.3")),
+    (4, tr("editor.option.club.4")),
+    (5, tr("editor.option.club.5")),
 )
 
 WEAK_POINT_OPTIONS: tuple[tuple[int, str], ...] = (
-    (-1, "无"),
-    (0, "嘴唇"),
-    (1, "胸部"),
-    (2, "股间"),
-    (3, "肛门"),
-    (4, "屁股"),
-    (5, "乳头"),
+    (-1, tr("editor.option.weak_point.-1")),
+    (0, tr("editor.option.weak_point.0")),
+    (1, tr("editor.option.weak_point.1")),
+    (2, tr("editor.option.weak_point.2")),
+    (3, tr("editor.option.weak_point.3")),
+    (4, tr("card_editor.module.text_03b8e7c8c0")),
+    (5, tr("editor.option.weak_point.5")),
 )
 
 ANSWER_FIELDS: tuple[tuple[str, str], ...] = (
-    ("animal", "喜欢小动物"),
-    ("eat", "喜欢美食"),
-    ("cook", "擅长料理"),
-    ("exercise", "擅长运动"),
-    ("study", "擅长学习"),
-    ("fashionable", "擅长化妆"),
-    ("blackCoffee", "喜欢无糖咖啡"),
-    ("spicy", "喜欢吃辣"),
-    ("sweet", "喜欢吃甜食"),
+    ("animal", tr("editor.option.answer.animal")),
+    ("eat", tr("editor.option.answer.eat")),
+    ("cook", tr("editor.option.answer.cook")),
+    ("exercise", tr("editor.option.answer.exercise")),
+    ("study", tr("editor.option.answer.study")),
+    ("fashionable", tr("editor.option.answer.fashionable")),
+    ("blackCoffee", tr("editor.option.answer.blackCoffee")),
+    ("spicy", tr("editor.option.answer.spicy")),
+    ("sweet", tr("editor.option.answer.sweet")),
 )
 
 ATTRIBUTE_FIELDS: tuple[tuple[str, str], ...] = (
-    ("hinnyo", "尿频"),
-    ("choroi", "好骗"),
-    ("dokusyo", "喜欢读书"),
-    ("ukemi", "被动"),
-    ("taida", "懒惰"),
-    ("undo", "喜欢运动"),
-    ("harapeko", "容易饥饿"),
-    ("bitch", "婊子"),
-    ("ongaku", "喜欢音乐"),
-    ("friendly", "友善的"),
-    ("sinsyutu", "神出鬼没"),
-    ("majime", "认真"),
-    ("donkan", "迟钝"),
-    ("mutturi", "闷骚"),
-    ("kappatu", "活泼"),
-    ("kireizuki", "喜欢干净"),
-    ("hitori", "喜欢独处"),
-    ("likeGirls", "喜欢女孩子"),
+    ("hinnyo", tr("editor.option.attribute.hinnyo")),
+    ("choroi", tr("card_editor.module.text_7c5477b95e")),
+    ("dokusyo", tr("editor.option.attribute.dokusyo")),
+    ("ukemi", tr("editor.option.attribute.ukemi")),
+    ("taida", tr("editor.option.attribute.taida")),
+    ("undo", tr("editor.option.attribute.undo")),
+    ("harapeko", tr("editor.option.attribute.harapeko")),
+    ("bitch", tr("card_editor.module.text_48396737a8")),
+    ("ongaku", tr("editor.option.attribute.ongaku")),
+    ("friendly", tr("card_editor.module.text_c2f4e40c79")),
+    ("sinsyutu", tr("editor.option.attribute.sinsyutu")),
+    ("majime", tr("editor.option.attribute.majime")),
+    ("donkan", tr("editor.option.attribute.donkan")),
+    ("mutturi", tr("editor.option.attribute.mutturi")),
+    ("kappatu", tr("editor.option.attribute.kappatu")),
+    ("kireizuki", tr("editor.option.attribute.kireizuki")),
+    ("hitori", tr("editor.option.attribute.hitori")),
+    ("likeGirls", tr("editor.option.attribute.likeGirls")),
 )
 
 DENIAL_FIELDS: tuple[tuple[str, str], ...] = (
-    ("kiss", "接受接吻"),
-    ("aibu", "接受激烈爱抚"),
-    ("anal", "接受肛交"),
-    ("massage", "接受振动棒"),
-    ("notCondom", "接受无套性交"),
+    ("kiss", tr("editor.option.denial.kiss")),
+    ("aibu", tr("editor.option.denial.aibu")),
+    ("anal", tr("editor.option.denial.anal")),
+    ("massage", tr("editor.option.denial.massage")),
+    ("notCondom", tr("editor.option.denial.notCondom")),
 )
 
 SKIN_EFFECT_FIELDS: tuple[tuple[str, str], ...] = (
-    ("StretchedHymen", "伸展处女膜"),
-    ("HymenRegen", "处女膜再生"),
-    ("FragileVag", "脆弱的阴道"),
+    ("StretchedHymen", tr("editor.option.skin_effect.StretchedHymen")),
+    ("HymenRegen", tr("editor.option.skin_effect.HymenRegen")),
+    ("FragileVag", tr("editor.option.skin_effect.FragileVag")),
 )
 
 # Control / private-use characters are a strong signal that we decoded the wrong
@@ -128,7 +130,7 @@ def _require_msgpack() -> None:
             HAS_MSGPACK = True
             return
     if not HAS_MSGPACK:
-        raise KoiLoaderError("缺少 msgpack 依赖，无法深度读取或写回角色卡。")
+        raise KoiLoaderError(tr("card_editor.require_msgpack.text_7d03041a62"))
 
 
 def _unpack_msgpack(data: bytes) -> Any:
@@ -144,7 +146,7 @@ def _pack_msgpack(value: Any) -> bytes:
 def _read_exact(stream, size: int, label: str) -> bytes:
     data = stream.read(size)
     if len(data) != size:
-        raise KoiLoaderError(f"读取 {label} 失败，数据长度不足。")
+        raise KoiLoaderError(tr("card_editor.read_exact.text_f7dc93e35f", value1=label))
     return data
 
 
@@ -154,9 +156,9 @@ def _read_int32(stream, label: str) -> int:
 
 def _read_len_prefixed(stream, fmt: str, label: str) -> bytes:
     size = struct.calcsize(fmt)
-    length = struct.unpack(fmt, _read_exact(stream, size, f"{label} 长度"))[0]
+    length = struct.unpack(fmt, _read_exact(stream, size, tr("card_editor.read_len_prefixed.text_e2f69414eb", value1=label)))[0]
     if length < 0:
-        raise KoiLoaderError(f"{label} 长度异常：{length}")
+        raise KoiLoaderError(tr("card_editor.read_len_prefixed.text_b7cff43405", value1=label, value2=length))
     return _read_exact(stream, int(length), label)
 
 
@@ -184,6 +186,7 @@ def _is_safe_single_line_text(text: str) -> bool:
     if unsafe:
         return False
     # Strings made almost entirely of punctuation are usually parsing garbage.
+    # i18n: ignore - Unicode script ranges used by the parser's text-safety heuristic
     alnum_or_cjk = sum(ch.isalnum() or "\u4e00" <= ch <= "\u9fff" or "\u3040" <= ch <= "\u30ff" for ch in text)
     punctuation = sum(unicodedata.category(ch).startswith("P") or unicodedata.category(ch).startswith("S") for ch in text)
     if visible and punctuation / max(visible, 1) > 0.75 and alnum_or_cjk == 0:
@@ -262,7 +265,7 @@ def _set_int_field(data: Dict[str, Any], key: str, value: Optional[int], *, min_
     if value is None:
         return False
     if value < min_value or value > max_value:
-        raise SafeWriteError(f"{key} 数值超出范围：{value}")
+        raise SafeWriteError(tr("card_editor.set_int_field.text_6cad438173", value1=key, value2=value))
     aliases = _DATE_FIELD_ALIASES.get(key, (key,))
     chosen = _get_existing_key(data, aliases) or aliases[0]
     old = data.get(chosen)
@@ -287,9 +290,9 @@ def _set_named_int(data: Dict[str, Any], key: str, value: Any, *, min_value: int
     try:
         int_value = int(value)
     except Exception as exc:
-        raise SafeWriteError(f"{key} 必须是数字：{value}") from exc
+        raise SafeWriteError(tr("card_editor.set_named_int.text_0e645c7e74", value1=key, value2=value)) from exc
     if int_value < min_value or int_value > max_value:
-        raise SafeWriteError(f"{key} 数值超出范围：{int_value}")
+        raise SafeWriteError(tr("card_editor.set_int_field.text_6cad438173", value1=key, value2=int_value))
     old = data.get(key)
     data[key] = int_value
     return old != int_value
@@ -309,7 +312,7 @@ def _set_bool_dict(data: Dict[str, Any], key: str, values: Any, fields: tuple[tu
     if not isinstance(source, dict):
         return False
     if not isinstance(values, dict):
-        raise SafeWriteError(f"{key} 必须是布尔字典。")
+        raise SafeWriteError(tr("card_editor.set_bool_dict.text_4a2c73d140", value1=key))
     changed = False
     allowed = {field for field, _label in fields}
     for field, value in values.items():
@@ -326,7 +329,7 @@ def _option_label(options: tuple[tuple[int, str], ...], value: int, *, fallback:
     for option_value, label in options:
         if int(option_value) == int(value):
             return label
-    return f"{fallback} {value}" if value >= 0 else "未读取"
+    return f"{fallback} {value}" if value >= 0 else tr("editor.value.not_read")
 
 
 def _kkex_skin_effect_dict(card: "KoiCharacterData") -> dict[str, bool]:
@@ -351,7 +354,7 @@ def _set_kkex_skin_effect_dict(card: "KoiCharacterData", values: Any) -> bool:
     if values is None:
         return False
     if not isinstance(values, dict):
-        raise SafeWriteError("skin_effects 必须是布尔字典。")
+        raise SafeWriteError(tr("card_editor.set_kkex_skin_effect_dict.text_75792711a5"))
     block = card.blocks.get("KKEx")
     data = block.data if block is not None else None
     if not isinstance(data, dict):
@@ -489,9 +492,9 @@ class KoiCharacterData:
         path = Path(path)
         payload = read_png_payload(path)
         if not payload.is_png or not payload.extra_bytes:
-            raise KoiLoaderError("不是有效的 KK/KKS PNG 角色卡，或未检测到卡片附加数据。")
+            raise KoiLoaderError(tr("card_editor.load_character_edit_info_fast.text_35853f7c7c"))
         if not any(marker in payload.extra_bytes for marker in (b"KoiKatuChara", b"KoiKatuCharaS", b"KoiKatuCharaSP", b"KoiKatuCharaSun")):
-            raise KoiLoaderError("当前文件未识别为 KK/KKS 人物卡，暂不支持编辑写回。")
+            raise KoiLoaderError(tr("card_editor.load.text_02a26c2a82"))
 
         import io
 
@@ -510,11 +513,11 @@ class KoiCharacterData:
         except Exception as exc:
             if isinstance(exc, KoiLoaderError):
                 raise
-            raise KoiLoaderError(f"角色卡结构解析失败：{exc}") from exc
+            raise KoiLoaderError(tr("card_editor.load.text_6535c511ef", value1=exc)) from exc
 
         lst_info = block_index.get("lstInfo") if isinstance(block_index, dict) else None
         if not isinstance(lst_info, list):
-            raise KoiLoaderError("角色卡 block index 缺少 lstInfo。")
+            raise KoiLoaderError(tr("card_editor.load.text_d656a4beb6"))
 
         sortable: list[tuple[int, str]] = []
         for item in lst_info:
@@ -536,7 +539,7 @@ class KoiCharacterData:
                     block.data = _unpack_msgpack(raw)
                 except Exception as exc:
                     block.parse_error = str(exc)
-                    self.warnings.append(f"{name} 块无法深度解析，写回时将原样保留。")
+                    self.warnings.append(tr("card_editor.load.text_b8618b32db", value1=name))
             self.blocks[name] = block
 
         self.serialized_order = [name for _, name in sorted(sortable, key=lambda pair: pair[0])]
@@ -545,7 +548,7 @@ class KoiCharacterData:
     def parameter(self) -> Dict[str, Any]:
         block = self.blocks.get("Parameter")
         if not block or not isinstance(block.data, dict):
-            raise KoiLoaderError("角色卡缺少可编辑的 Parameter 数据。")
+            raise KoiLoaderError(tr("card_editor.parameter.text_90ff1b3601"))
         return block.data
 
     def get_edit_info(self) -> KoiCharacterEditInfo:
@@ -589,11 +592,11 @@ class KoiCharacterData:
             personality_name=personality_text,
             comment=_pick_text(param, "comment"),
             blood_type=blood_type,
-            blood_type_name=_option_label(BLOOD_TYPE_OPTIONS, blood_type, fallback="血型"),
+            blood_type_name=_option_label(BLOOD_TYPE_OPTIONS, blood_type, fallback=tr("editor.field.blood")),
             club_activities=club_activities,
-            club_activities_name=_option_label(CLUB_ACTIVITY_OPTIONS, club_activities, fallback="社团"),
+            club_activities_name=_option_label(CLUB_ACTIVITY_OPTIONS, club_activities, fallback=tr("editor.field.club")),
             weak_point=weak_point,
-            weak_point_name=_option_label(WEAK_POINT_OPTIONS, weak_point, fallback="敏感部位"),
+            weak_point_name=_option_label(WEAK_POINT_OPTIONS, weak_point, fallback=tr("editor.field.weak_point")),
             answers=_pick_bool_dict(param, "awnser", ANSWER_FIELDS),
             attributes=_pick_bool_dict(param, "attribute", ATTRIBUTE_FIELDS),
             denials=_pick_bool_dict(param, "denial", DENIAL_FIELDS),
@@ -637,7 +640,7 @@ class KoiCharacterData:
         if personality is not None:
             personality_id = coerce_personality_id(personality)
             if personality_id is None:
-                raise SafeWriteError(f"personality 不是有效数字 ID：{personality}")
+                raise SafeWriteError(tr("card_editor.update_low_risk_fields.text_50ef628df8", value1=personality))
             aliases = _TEXT_FIELD_ALIASES.get("personality", ("personality",))
             chosen = _get_existing_key(param, aliases) or aliases[0]
             old = param.get(chosen)
@@ -645,7 +648,7 @@ class KoiCharacterData:
             if old_id != int(personality_id):
                 if not is_personality_id_allowed(personality_id, header=self.header, include_story_only=True):
                     label = game_label(header=self.header)
-                    raise SafeWriteError(f"personality ID {personality_id} 不属于当前卡片类型 {label} 的可选范围。")
+                    raise SafeWriteError(tr("card_editor.update_low_risk_fields.text_09caf52f8b", value1=personality_id, value2=label))
             param[chosen] = int(personality_id)
             changed = (old != int(personality_id)) or changed
         changed = _set_int_field(param, "birth_month", birth_month, min_value=0, max_value=12) or changed
@@ -685,7 +688,7 @@ class KoiCharacterData:
         block_payload = b"".join(raw_parts)
 
         if len(self.header_bytes) > 127 or len(self.version_bytes) > 127:
-            raise SafeWriteError("header/version 长度超出可写范围。")
+            raise SafeWriteError(tr("card_editor.to_bytes.text_a6b7a38c88"))
 
         chunks = [
             self.png_bytes,
@@ -708,28 +711,28 @@ class KoiCharacterData:
         data = self.to_bytes()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        result = SaveCharacterResult(output_path=str(target), message="已另存为新角色卡。")
+        result = SaveCharacterResult(output_path=str(target), message=tr("card_editor.save_as.text_b9f6b83d77"))
         if verify:
             loaded = KoiCharacterData.load(target)
             result.verified = loaded.header == self.header and "Parameter" in loaded.blocks
             if not result.verified:
-                raise SafeWriteError("另存后验证失败，目标文件可能不是有效角色卡。")
+                raise SafeWriteError(tr("card_editor.save_as.text_b9c5471d06"))
         return result
 
     def overwrite_with_backup(self, verify: bool = True) -> SaveCharacterResult:
         source = Path(self.source_path)
         if not source.is_file():
-            raise SafeWriteError("覆盖失败，源文件不存在。")
+            raise SafeWriteError(tr("card_editor.overwrite_with_backup.text_5c56832343"))
         data = self.to_bytes()
         backup = backup_file(source)
         try:
             atomic_write_bytes(source, data, backup=False)
-            result = SaveCharacterResult(output_path=str(source), backup_path=str(backup), message="已覆盖原角色卡，并创建备份。")
+            result = SaveCharacterResult(output_path=str(source), backup_path=str(backup), message=tr("card_editor.overwrite_with_backup.text_5ef856ec20"))
             if verify:
                 loaded = KoiCharacterData.load(source)
                 result.verified = loaded.header == self.header and "Parameter" in loaded.blocks
                 if not result.verified:
-                    raise SafeWriteError("覆盖后验证失败。")
+                    raise SafeWriteError(tr("card_editor.overwrite_with_backup.text_7dfa9a0b8b"))
             return result
         except Exception as exc:
             try:
@@ -738,7 +741,7 @@ class KoiCharacterData:
                 pass
             if isinstance(exc, SafeWriteError):
                 raise
-            raise SafeWriteError(f"覆盖失败，已尝试恢复备份：{exc}") from exc
+            raise SafeWriteError(tr("card_editor.overwrite_with_backup.text_8df6d09e32", value1=exc)) from exc
 
     def export_summary_json(self) -> str:
         info = self.get_edit_info()
@@ -798,11 +801,11 @@ def _edit_info_from_parameter(
         personality_name=personality_text,
         comment=_pick_text(param, "comment"),
         blood_type=blood_type,
-        blood_type_name=_option_label(BLOOD_TYPE_OPTIONS, blood_type, fallback="血型"),
+        blood_type_name=_option_label(BLOOD_TYPE_OPTIONS, blood_type, fallback=tr("editor.field.blood")),
         club_activities=club_activities,
-        club_activities_name=_option_label(CLUB_ACTIVITY_OPTIONS, club_activities, fallback="社团"),
+        club_activities_name=_option_label(CLUB_ACTIVITY_OPTIONS, club_activities, fallback=tr("editor.field.club")),
         weak_point=weak_point,
-        weak_point_name=_option_label(WEAK_POINT_OPTIONS, weak_point, fallback="敏感部位"),
+        weak_point_name=_option_label(WEAK_POINT_OPTIONS, weak_point, fallback=tr("editor.field.weak_point")),
         answers=_pick_bool_dict(param, "awnser", ANSWER_FIELDS),
         attributes=_pick_bool_dict(param, "attribute", ATTRIBUTE_FIELDS),
         denials=_pick_bool_dict(param, "denial", DENIAL_FIELDS),
@@ -819,27 +822,27 @@ def load_character_edit_info_fast(path: str | Path) -> KoiCharacterEditInfo:
     path = Path(path)
     payload = read_png_payload(path, keep_png_bytes=False, extra_read_limit=0)
     if not payload.is_png or payload.png_size <= 0:
-        raise KoiLoaderError("不是有效的 KK/KKS PNG 角色卡，或未检测到卡片附加数据。")
+        raise KoiLoaderError(tr("card_editor.load_character_edit_info_fast.text_35853f7c7c"))
 
     with path.open("rb") as stream:
         stream.seek(payload.png_size)
         product_no = _read_int32(stream, "product_no")
         header_bytes = _read_len_prefixed(stream, "<b", "header")
         version_bytes = _read_len_prefixed(stream, "<b", "version")
-        face_size = struct.unpack("<i", _read_exact(stream, 4, "face_image 长度"))[0]
+        face_size = struct.unpack("<i", _read_exact(stream, 4, tr("card_editor.load_character_edit_info_fast.text_6f35826932")))[0]
         if face_size < 0:
-            raise KoiLoaderError(f"face_image 长度异常：{face_size}")
+            raise KoiLoaderError(tr("card_editor.load_character_edit_info_fast.text_f6c21de543", value1=face_size))
         stream.seek(face_size, 1)
         index_bytes = _read_len_prefixed(stream, "<i", "block index")
         block_index = _unpack_msgpack(index_bytes)
-        raw_blocks_size = struct.unpack("<q", _read_exact(stream, 8, "block payload 长度"))[0]
+        raw_blocks_size = struct.unpack("<q", _read_exact(stream, 8, tr("card_editor.load_character_edit_info_fast.text_a9998c7ba8")))[0]
         if raw_blocks_size < 0:
-            raise KoiLoaderError(f"block payload 长度异常：{raw_blocks_size}")
+            raise KoiLoaderError(tr("card_editor.load_character_edit_info_fast.text_01837f5379", value1=raw_blocks_size))
         raw_blocks_start = stream.tell()
 
         lst_info = block_index.get("lstInfo") if isinstance(block_index, dict) else None
         if not isinstance(lst_info, list):
-            raise KoiLoaderError("角色卡 block index 缺少 lstInfo。")
+            raise KoiLoaderError(tr("card_editor.load.text_d656a4beb6"))
 
         blocks: list[str] = []
         parameter_info = None
@@ -853,12 +856,12 @@ def load_character_edit_info_fast(path: str | Path) -> KoiCharacterEditInfo:
             if name == "Parameter":
                 parameter_info = item
         if parameter_info is None:
-            raise KoiLoaderError("角色卡缺少 Parameter 数据。")
+            raise KoiLoaderError(tr("card_editor.load_character_edit_info_fast.text_17f3a3c3f9"))
 
         pos = int(parameter_info.get("pos", 0))
         size = int(parameter_info.get("size", 0))
         if pos < 0 or size < 0 or pos + size > raw_blocks_size:
-            raise KoiLoaderError("Parameter 块位置或大小异常。")
+            raise KoiLoaderError(tr("card_editor.load_character_edit_info_fast.text_6fddd54371"))
         stream.seek(raw_blocks_start + pos)
         param = _unpack_msgpack(_read_exact(stream, size, "Parameter"))
 
@@ -882,7 +885,7 @@ def _coerce_optional_int(value: Any) -> Optional[int]:
     try:
         return int(value)
     except Exception as exc:
-        raise SafeWriteError(f"生日字段必须是数字：{value}") from exc
+        raise SafeWriteError(tr("card_editor.coerce_optional_int.text_157796e8ca", value1=value)) from exc
 
 
 def _parse_legacy_birthday(value: str) -> tuple[Optional[int], Optional[int]]:

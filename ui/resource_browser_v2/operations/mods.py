@@ -1,6 +1,8 @@
 # 卡片浏览器 Mod 操作：处理依赖检查队列和复制可补 Mod。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -26,7 +28,7 @@ from ui.resource_browser_v2.shared import _path_match_key, selected_card_paths a
 def check_selected_card_mods(self):
     paths = _selected_manage_card_paths(self) or _mod_check_target_paths(self)
     if not paths:
-        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u68c0\u67e5\u7684\u5361\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.check_selected_card_mods.text_7cba167087"))
         return
 
     valid_paths: list[str] = []
@@ -39,13 +41,13 @@ def check_selected_card_mods(self):
         if Path(path).is_file():
             valid_paths.append(path)
     if not valid_paths:
-        QMessageBox.information(self, "\u63d0\u793a", "\u9009\u4e2d\u7684\u9879\u76ee\u91cc\u6ca1\u6709\u53ef\u68c0\u67e5\u7684\u5361\u7247\u6587\u4ef6\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.check_selected_card_mods.text_92d4dfa829"))
         return
 
     progress = None
     if len(valid_paths) > 1:
-        progress = QProgressDialog("\u51c6\u5907\u68c0\u67e5 Mod \u7f3a\u5931...", "\u53d6\u6d88", 0, len(valid_paths), self)
-        progress.setWindowTitle("Mod \u7f3a\u5931\u68c0\u67e5")
+        progress = QProgressDialog(tr("card_browser.check_selected_card_mods.text_52e841b538"), tr("card_browser.folder_ops.start_file_operation_to_folder.text_4d0b4688c7"), 0, len(valid_paths), self)
+        progress.setWindowTitle(tr("card_browser.check_selected_card_mods.text_c3bc1794d2"))
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
         progress.setAutoClose(False)
@@ -66,7 +68,7 @@ def check_selected_card_mods(self):
             if progress.wasCanceled():
                 break
             progress.setValue(index - 1)
-            progress.setLabelText(f"\u6b63\u5728\u68c0\u67e5\uff1a{index}/{len(valid_paths)}\n{Path(path).name}")
+            progress.setLabelText(tr("card_browser.build_game_import_plan.text_0cd2b250e1", value1=index, value2=len(valid_paths), value3=Path(path).name))
             QApplication.processEvents()
         game = _selected_game(self, path=path)
         mods, repo = _paths_for_game(self, game)
@@ -93,18 +95,16 @@ def check_selected_card_mods(self):
         _recalculate_manage_dependency_totals(self)
         if len(reports) == 1:
             report = reports[0]
-            QMessageBox.information(self, "\u5b8c\u6210", f"\u6240\u9700 {len(report.required)}\uff0c\u7f3a\u5931 {len(report.missing)}\uff0c\u4ed3\u5e93\u53ef\u8865 {len(report.available)}\u3002\u62a5\u544a\u5df2\u5199\u5165\u8fd0\u884c\u65e5\u5fd7\u3002")
+            QMessageBox.information(self, tr("card_browser.export_manage_batch_report.text_33246f6a5e"), tr("card_browser.check_selected_card_mods.text_a00248b4e9", value1=len(report.required), value2=len(report.missing), value3=len(report.available)))
         else:
             message = (
-                f"\u5df2\u68c0\u67e5 {len(reports)} \u5f20\u5361\u3002\n"
-                f"\u6240\u9700 {total_required}\uff0c\u7f3a\u5931 {total_missing}\uff0c\u4ed3\u5e93\u53ef\u8865 {total_available}\uff0c\u4ed3\u5e93\u672a\u627e\u5230 {total_not_found}\u3002\n"
-                "\u62a5\u544a\u5df2\u5199\u5165\u8fd0\u884c\u65e5\u5fd7\u3002"
+                tr("card_browser.check_selected_card_mods.text_08990964c3", value1=len(reports), value2=total_required, value3=total_missing, value4=total_available, value5=total_not_found)
             )
             if errors:
-                message += f"\n\n\u5931\u8d25 {len(errors)} \u9879\uff1a\n" + "\n".join(errors[:8])
-            QMessageBox.information(self, "\u5b8c\u6210", message)
+                message += tr("card_browser.check_selected_card_mods.text_cc6d3af182", value1=len(errors)) + "\n".join(errors[:8])
+            QMessageBox.information(self, tr("card_browser.export_manage_batch_report.text_33246f6a5e"), message)
     elif errors:
-        QMessageBox.warning(self, "\u68c0\u67e5\u5931\u8d25", "\n".join(errors[:12]))
+        QMessageBox.warning(self, tr("card_browser.on_thread_finished.text_9fe494e79c"), "\n".join(errors[:12]))
 
 
 # 这个函数块负责处理配置卡片路径用于游戏，保持旧动作入口统一走 v2 operations。
@@ -194,9 +194,9 @@ def _available_mod_copy_target_for_card(self, card_path: str | Path, game: str) 
     if game in {"kk", "kks"} and _card_is_inside_configured_game_folder(self, card, game):
         mods, _repo = _paths_for_game(self, game)
         if mods:
-            return Path(mods), f"{game.upper()} \u6e38\u620f Mods \u76ee\u5f55", ""
-        return card.parent, "\u5361\u7247\u6240\u5728\u6587\u4ef6\u5939", f"\u672a\u8bbe\u7f6e {game.upper()} Mods \u76ee\u5f55\uff0c\u5df2\u6539\u4e3a\u590d\u5236\u5230\u5361\u7247\u6240\u5728\u6587\u4ef6\u5939"
-    return card.parent, "\u5361\u7247\u6240\u5728\u6587\u4ef6\u5939", ""
+            return Path(mods), tr("card_browser.available_mod_copy_target_for_card.text_7de4b7a2a9", value1=game.upper()), ""
+        return card.parent, tr("card_browser.available_mod_copy_target_for_card.text_e5458d1018"), tr("card_browser.available_mod_copy_target_for_card.text_0126aaf701", value1=game.upper())
+    return card.parent, tr("card_browser.available_mod_copy_target_for_card.text_e5458d1018"), ""
 
 
 # 这个函数块负责处理确认复制可用性group计划，保持旧动作入口统一走 v2 operations。
@@ -204,14 +204,14 @@ def _confirm_copy_available_group_plan(self, groups: dict[str, dict], skipped: l
     total_sources = 0
     conflict_count = 0
     lines = [
-        "\u5c06\u590d\u5236\u6240\u9009\u5361\u7247\u7684\u4ed3\u5e93\u53ef\u8865 Mod\u3002",
+        tr("card_browser.confirm_copy_available_group_plan.text_10244668da"),
         "",
-        "\u76ee\u6807\u89c4\u5219\uff1a",
-        "- \u9009\u4e2d\u6e38\u620f\u76ee\u5f55\u5185\u7684\u89d2\u8272\u5361\uff1a\u590d\u5236\u5230\u5bf9\u5e94\u6e38\u620f Mods \u76ee\u5f55\u3002",
-        "- \u9009\u4e2d\u975e\u6e38\u620f\u76ee\u5f55\u5185\u7684\u89d2\u8272\u5361\uff1a\u590d\u5236\u5230\u8be5\u89d2\u8272\u5361\u6240\u5728\u6587\u4ef6\u5939\u3002",
-        "- \u53ea\u590d\u5236\uff0c\u4e0d\u79fb\u52a8\u6e90\u6587\u4ef6\uff1b\u540c\u540d\u6587\u4ef6\u5df2\u5b58\u5728\u65f6\u8df3\u8fc7\uff0c\u4e0d\u8986\u76d6\u3002",
+        tr("card_browser.confirm_copy_available_group_plan.text_9acd3b96f6"),
+        tr("card_browser.confirm_copy_available_group_plan.text_84bc7d615a"),
+        tr("card_browser.confirm_copy_available_group_plan.text_a75a9c724b"),
+        tr("card_browser.confirm_copy_available_group_plan.text_cd1179491c"),
         "",
-        "\u590d\u5236\u8ba1\u5212\uff1a",
+        tr("card_browser.confirm_copy_available_group_plan.text_87fb3c12b5"),
     ]
     for group in groups.values():
         sources = list(group.get("sources", []) or [])
@@ -219,22 +219,22 @@ def _confirm_copy_available_group_plan(self, groups: dict[str, dict], skipped: l
         total_sources += len(sources)
         conflicts = [Path(src).name for src in sources if (target / Path(src).name).exists()]
         conflict_count += len(conflicts)
-        lines.append(f"- {group.get('label', '\u76ee\u6807\u76ee\u5f55')}\uff1a{len(sources)} \u4e2a -> {target}")
+        lines.append(tr("card_browser.confirm_copy_available_group_plan.text_5dc8b5be59", value1=group.get('label', tr("card_browser.confirm_copy_available_group_plan.text_4b86a8d309")), value2=len(sources), value3=target))
     lines.extend([
         "",
-        f"\u5f85\u590d\u5236 Mod\uff1a{total_sources} \u4e2a",
-        f"\u540c\u540d\u5df2\u5b58\u5728\u5c06\u8df3\u8fc7\uff1a{conflict_count} \u4e2a",
+        tr("card_browser.confirm_copy_available_group_plan.text_81ee4e1894", value1=total_sources),
+        tr("card_browser.confirm_copy_available_group_plan.text_8839c9e675", value1=conflict_count),
     ])
     if warnings:
-        lines.extend(["", "\u63d0\u793a\uff1a"])
+        lines.extend(["", tr("card_browser.log_card_path_detail.text_3857afe0ca")])
         lines.extend(f"- {line}" for line in warnings[:10])
     if skipped:
-        lines.extend(["", f"\u65e0\u53ef\u8865 Mod / \u5df2\u8df3\u8fc7\uff1a{len(skipped)} \u9879"])
+        lines.extend(["", tr("card_browser.confirm_copy_available_group_plan.text_aa9d865660", value1=len(skipped))])
         lines.extend(f"- {line}" for line in skipped[:10])
-    lines.extend(["", "\u662f\u5426\u7ee7\u7eed\uff1f"])
+    lines.extend(["", tr("card_browser.confirm_copy_available_group_plan.text_9bc048ac21")])
     return QMessageBox.question(
         self,
-        "\u786e\u8ba4\u590d\u5236\u53ef\u8865 Mod",
+        tr("card_browser.confirm_copy_available_group_plan.text_3c897659a0"),
         "\n".join(lines),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
@@ -245,7 +245,7 @@ def _confirm_copy_available_group_plan(self, groups: dict[str, dict], skipped: l
 def copy_available_mods_from_manage(self):
     targets = _manage_action_target_paths(self)
     if not targets:
-        QMessageBox.information(self, "\u63d0\u793a", "\u8bf7\u5148\u5728\u5361\u7247\u6d4f\u89c8\u5668\u4e2d\u9009\u62e9\u8981\u590d\u5236\u53ef\u8865 Mod \u7684\u89d2\u8272\u5361\u3002")
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), tr("card_browser.copy_available_mods_from_manage.text_57cc0c747b"))
         return
 
     groups: dict[str, dict] = {}
@@ -260,16 +260,16 @@ def copy_available_mods_from_manage(self):
             continue
         seen_cards.add(card_key)
         if not card_path.is_file():
-            skipped.append(f"{card_path.name or raw}\uff1a\u6587\u4ef6\u4e0d\u5b58\u5728")
+            skipped.append(tr("card_browser.organize_current_manage_folder.text_4312137d73", value1=card_path.name or raw))
             continue
         item = _find_batch_item_by_path(self, card_path)
         file_type = str(getattr(item, "file_type", "") or "") if item else ""
         if file_type and file_type != "character":
-            skipped.append(f"{card_path.name}\uff1a\u53ea\u5904\u7406\u89d2\u8272\u5361\u7684\u53ef\u8865 Mod")
+            skipped.append(tr("card_browser.copy_available_mods_from_manage.text_a0451557d1", value1=card_path.name))
             continue
         available_paths = _available_mod_paths_for_card(self, card_path)
         if not available_paths:
-            skipped.append(f"{card_path.name}\uff1a\u6ca1\u6709\u53ef\u8865 Mod\u3002\u8bf7\u5148\u6267\u884c Mod \u7f3a\u5931\u68c0\u67e5\u3002")
+            skipped.append(tr("card_browser.copy_available_mods_from_manage.text_577ec68c26", value1=card_path.name))
             continue
         game = _game_for_available_mod_copy(self, card_path, item)
         target_dir, label, warning = _available_mod_copy_target_for_card(self, card_path, game)
@@ -284,10 +284,10 @@ def copy_available_mods_from_manage(self):
                 group["sources"].append(Path(src))
 
     if not groups:
-        message = "\u6240\u9009\u5361\u7247\u6ca1\u6709\u53ef\u590d\u5236\u7684\u4ed3\u5e93\u53ef\u8865 Mod\u3002"
+        message = tr("card_browser.copy_available_mods_from_manage.text_df09776af4")
         if skipped:
             message += "\n\n" + "\n".join(skipped[:12])
-        QMessageBox.information(self, "\u63d0\u793a", message)
+        QMessageBox.information(self, tr("card_browser.organize_current_manage_folder.text_ab3656a956"), message)
         return
 
     if not _confirm_copy_available_group_plan(self, groups, skipped, warnings):
@@ -304,22 +304,22 @@ def copy_available_mods_from_manage(self):
 
     if hasattr(self, "log"):
         lines = [
-            f"[\u5361\u7247\u6d4f\u89c8\u5668] \u590d\u5236\u53ef\u8865 Mod \u5b8c\u6210\uff1a\u590d\u5236 {copied} \u4e2a\uff0c\u540c\u540d\u8df3\u8fc7 {skipped_existing} \u4e2a\uff0c\u5f02\u5e38 {len(errors)} \u4e2a\u3002",
-            "  \u76ee\u6807\u89c4\u5219\uff1a\u6e38\u620f\u76ee\u5f55\u5185\u5361\u7247 -> \u6e38\u620f Mods\uff1b\u975e\u6e38\u620f\u76ee\u5f55\u5361\u7247 -> \u5361\u7247\u6240\u5728\u6587\u4ef6\u5939\u3002",
+            tr("card_browser.copy_available_mods_from_manage.text_f24848b717", value1=copied, value2=skipped_existing, value3=len(errors)),
+            tr("card_browser.copy_available_mods_from_manage.text_afcdab0a4a"),
         ]
         for group in groups.values():
-            lines.append(f"  - {group.get('label', '\u76ee\u6807\u76ee\u5f55')}\uff1a{len(group.get('sources', []))} \u4e2a -> {group['target']}")
+            lines.append(tr("card_browser.copy_available_mods_from_manage.text_fb9ae451ce", value1=group.get('label', tr("card_browser.confirm_copy_available_group_plan.text_4b86a8d309")), value2=len(group.get('sources', [])), value3=group['target']))
         if skipped:
-            lines.append("  \u8df3\u8fc7\uff1a")
+            lines.append(tr("card_browser.copy_available_mods_from_manage.text_f070935111"))
             lines.extend(f"  - {line}" for line in skipped[:10])
         if errors:
-            lines.append("  \u5f02\u5e38\uff1a")
+            lines.append(tr("card_browser.copy_available_mods_from_manage.text_d5674c44eb"))
             lines.extend(f"  - {line}" for line in errors[:10])
         self.log("\n".join(lines))
 
-    message = f"\u5df2\u590d\u5236 {copied} \u4e2a Mod\uff0c\u8df3\u8fc7\u540c\u540d {skipped_existing} \u4e2a\u3002"
+    message = tr("card_browser.copy_available_mods_from_manage.text_a23e83818d", value1=copied, value2=skipped_existing)
     if skipped:
-        message += f"\n\u65e0\u53ef\u8865 / \u8df3\u8fc7\uff1a{len(skipped)} \u9879\u3002"
+        message += tr("card_browser.copy_available_mods_from_manage.text_a57a207fbc", value1=len(skipped))
     if errors:
-        message += f"\n\u5f02\u5e38 {len(errors)} \u4e2a\uff1a\n" + "\n".join(errors[:8])
-    QMessageBox.information(self, "\u5b8c\u6210", message)
+        message += tr("card_browser.copy_available_mods_from_manage.text_9034771c37", value1=len(errors)) + "\n".join(errors[:8])
+    QMessageBox.information(self, tr("card_browser.export_manage_batch_report.text_33246f6a5e"), message)

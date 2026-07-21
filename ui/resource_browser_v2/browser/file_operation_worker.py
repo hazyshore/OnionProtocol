@@ -1,6 +1,8 @@
 # 卡片浏览器文件操作 worker：在线程中执行复制、移动和批量变更。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import os
 import shutil
 from dataclasses import dataclass
@@ -142,7 +144,7 @@ class FileOperationWorker(QObject):
                     }
                     result["completed"].append(completed_item)
                     if self.sync_config is not None:
-                        self.progress.emit(done, total, f"同步索引：{task.target.name}")
+                        self.progress.emit(done, total, tr("card_browser.run.text_f8a7a904b5", value1=task.target.name))
                         storage_results.append(
                             sync_completed_file_operation_storage(
                                 self.sync_config,

@@ -1,6 +1,8 @@
 # 卡片浏览器排序：维护按名称、时间、类型等排序规则。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -12,9 +14,9 @@ from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 
 
 _SORT_LABELS = {
-    "time": "时间",
-    "name": "名字",
-    "size": "大小",
+    "time": tr("card_browser.module.text_89b4aa6364"),
+    "name": tr("card_browser.module.text_364bd1bf05"),
+    "size": tr("card_browser.module.text_fd20702c73"),
 }
 
 
@@ -116,7 +118,7 @@ class ResourceBrowserSortMixin:
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
 
-        for mode, label in (("time", "按时间"), ("name", "按名字"), ("size", "按大小")):
+        for mode, label in (("time", tr("card_browser.show_sort_menu.text_3d136b7951")), ("name", tr("card_browser.show_sort_menu.text_0ad2250713")), ("size", tr("card_browser.show_sort_menu.text_ee9a3bcc8e"))):
             direction = self._sort_direction_text(mode)
             action = menu.addAction(f"{label}（{direction}）")
             action.setCheckable(True)
@@ -154,11 +156,11 @@ class ResourceBrowserSortMixin:
         if button is None:
             return
         key = str(getattr(self, "_sort_key", "name") or "name")
-        label = _SORT_LABELS.get(key, "名字")
+        label = _SORT_LABELS.get(key, tr("card_browser.module.text_364bd1bf05"))
         descending = bool(getattr(self, "_sort_descending", False))
         button.setProperty("sort_key", key)
         button.setProperty("sort_descending", descending)
-        button.setToolTip(f"排序：{label}（{self._sort_direction_text(key)}）")
+        button.setToolTip(tr("card_browser.update_sort_button.text_c05da34d73", value1=label, value2=self._sort_direction_text(key)))
         button.update()
 
     # 这个函数块负责处理默认排序descending用于，服务浏览器网格、侧栏或详情的当前运行路径。
@@ -176,10 +178,10 @@ class ResourceBrowserSortMixin:
                 else self._default_sort_descending_for(key)
             )
         if key == "time":
-            return "新到旧" if descending else "旧到新"
+            return tr("card_browser.sort_direction_text.text_8ecc9b2da4") if descending else tr("card_browser.sort_direction_text.text_92d45bf447")
         if key == "size":
-            return "大到小" if descending else "小到大"
-        return "Z 到 A" if descending else "A 到 Z"
+            return tr("card_browser.sort_direction_text.text_a371df7ff9") if descending else tr("card_browser.sort_direction_text.text_5c315dc43c")
+        return tr("card_browser.sort_direction_text.text_7461ab0245") if descending else tr("card_browser.sort_direction_text.text_eb3ea4848c")
 
     # 这个函数块负责处理条目排序value，服务浏览器网格、侧栏或详情的当前运行路径。
     def _entry_sort_value(self, entry: ResourceBrowserEntry):

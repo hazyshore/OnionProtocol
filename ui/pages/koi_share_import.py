@@ -7,6 +7,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from app.i18n import tr
 
 def _share_import_safe_zip_name(name: str) -> str | None:
     normalized = str(name or "").replace("\\", "/")
@@ -26,13 +27,13 @@ def _share_import_safe_zip_name(name: str) -> str | None:
 def _share_import_extract_member(zf: zipfile.ZipFile, item: zipfile.ZipInfo, root: Path) -> None:
     safe_name = _share_import_safe_zip_name(item.filename)
     if not safe_name:
-        raise RuntimeError(f"共享包包含不安全路径：{item.filename}")
+        raise RuntimeError(tr("share.import.unsafe_path", path=item.filename))
     root_resolved = root.resolve(strict=False)
     target = (root / safe_name).resolve(strict=False)
     try:
         target.relative_to(root_resolved)
     except ValueError:
-        raise RuntimeError(f"共享包包含越界路径：{item.filename}") from None
+        raise RuntimeError(tr("share.import.outside_path", path=item.filename)) from None
     if item.is_dir():
         target.mkdir(parents=True, exist_ok=True)
         return
@@ -51,7 +52,7 @@ def _share_import_extract_package(package_path: str | Path) -> tuple[Path, tempf
         encrypted = [item.filename for item in zf.infolist() if item.flag_bits & 0x1]
         if encrypted:
             temp.cleanup()
-            raise RuntimeError("暂不支持预览加密 zip，请先解密后再导入。")
+            raise RuntimeError(tr("share.import.encrypted_unsupported"))
         try:
             for item in zf.infolist():
                 _share_import_extract_member(zf, item, root)
@@ -152,24 +153,24 @@ def _share_import_target_for_card(self, path: Path, info, imported_meta: dict[st
     if game not in {"kk", "kks"} and card_type in {"clothes", "scene"}:
         game = "kk"
     if game not in {"kk", "kks"}:
-        return None, game, "无法判断 KK / KKS"
+        return None, game, tr("share.import.game_unknown")
     cfg = getattr(self, "koi_paths", {}) or {}
     if card_type in {"clothes", "coordinate"}:
         target = str(cfg.get(f"{game}_coordinate", "") or "").strip()
         if not target:
-            return None, game, f"未配置 {game.upper()} 服装卡目录"
+            return None, game, tr("share.import.coordinate_path_missing", game=game.upper())
         return Path(target), game, ""
     if card_type == "scene":
         target = str(cfg.get(f"{game}_scene", "") or "").strip()
         if not target:
-            return None, game, f"未配置 {game.upper()} 场景卡目录"
+            return None, game, tr("share.import.scene_path_missing", game=game.upper())
         return Path(target), game, ""
     gender = str(imported_meta.get("gender") or "").lower() or _share_import_gender_from_card(path, info)
     if gender not in {"female", "male"}:
-        return None, game, "无法判断角色卡性别"
+        return None, game, tr("share.import.gender_unknown")
     target = str(cfg.get(f"{game}_{gender}", "") or "").strip()
     if not target:
-        return None, game, f"未配置 {game.upper()} {gender} 角色卡目录"
+        return None, game, tr("share.import.character_path_missing", game=game.upper(), gender=gender)
     return Path(target), game, ""
 
 
@@ -182,7 +183,7 @@ def _share_import_mod_targets(self, games: set[str]) -> tuple[list[Path], list[s
         if raw:
             targets.append(Path(raw))
         else:
-            missing.append(f"{game.upper()} Mods 目录未配置")
+            missing.append(tr("share.import.mods_path_missing", game=game.upper()))
     return targets, missing
 
 
@@ -195,7 +196,7 @@ def _share_import_mod_target_map(self, games: set[str]) -> tuple[dict[str, Path]
         if raw:
             targets[game] = Path(raw)
         else:
-            missing.append(f"{game.upper()} Mods 目录未配置")
+            missing.append(tr("share.import.mods_path_missing", game=game.upper()))
     return targets, missing
 
 

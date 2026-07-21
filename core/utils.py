@@ -1,3 +1,6 @@
+
+
+from app.i18n import tr
 import os
 import sys
 import re
@@ -32,7 +35,7 @@ def compact_output(text):
     if not text:
         return ""
     text = text.strip()
-    return text if len(text) <= MAX_LOG_CHARS else text[:MAX_LOG_CHARS] + "\n...（输出过长，已截断）"
+    return text if len(text) <= MAX_LOG_CHARS else text[:MAX_LOG_CHARS] + tr("report.compact_output.text_6c7ade3b27")
 
 def unique_path(path: Path) -> Path:
     """目标文件已存在时自动生成不覆盖的新路径。"""
@@ -41,10 +44,10 @@ def unique_path(path: Path) -> Path:
         return path
     stem, suffix = path.stem, path.suffix
     for i in range(1, 10000):
-        candidate = path.with_name(f"{stem}_提取保留_{i}{suffix}")
+        candidate = path.with_name(f"{stem}_提取保留_{i}{suffix}")  # i18n: ignore - canonical generated recovery file name
         if not candidate.exists():
             return candidate
-    raise RuntimeError(f"无法为 {path} 生成唯一文件名")
+    raise RuntimeError(tr("report.unique_path.text_68e4051c58", value1=path))
 
 def binary_concat(source_a: Path, source_b: Path, target: Path, buffer_size=1024 * 1024):
     """用 Python 原生二进制拼接替代 Windows copy /B，便于捕获错误并兼容特殊路径。"""
@@ -114,7 +117,7 @@ def cleanup_task_temp_dir(path: Path, output_dir=None) -> None:
     target = Path(path).expanduser().resolve(strict=False)
     root = get_onion_temp_root(output_dir).expanduser().resolve(strict=False)
     if target == root or not path_is_relative_to(target, root):
-        raise RuntimeError(f"拒绝清理非 OnionProtocol 临时目录：{path}")
+        raise RuntimeError(tr("report.cleanup_task_temp_dir.text_a3d2c679bf", value1=path))
     shutil.rmtree(target, ignore_errors=True)
 
 def format_bytes(size_bytes) -> str:
@@ -122,9 +125,9 @@ def format_bytes(size_bytes) -> str:
     try:
         size = float(size_bytes)
     except (TypeError, ValueError):
-        return "未知"
+        return tr("report.to_text.text_d9c32a4c3d")
     if size < 0:
-        return "未知"
+        return tr("report.to_text.text_d9c32a4c3d")
     units = ["B", "KB", "MB", "GB", "TB", "PB"]
     for unit in units:
         if size < 1024 or unit == units[-1]:

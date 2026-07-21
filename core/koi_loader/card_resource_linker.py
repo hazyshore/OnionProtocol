@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -22,7 +24,7 @@ class CardResourceLink:
 
     guid: str
     status: str = "missing"  # installed / repository / missing
-    source_label: str = "未找到"
+    source_label: str = tr("report.dependency_report_text.text_df5ccaf092")
     requirement_source: str = ""
     raw_key: str = ""
     slot: str = ""
@@ -121,7 +123,7 @@ def _scan_or_empty(root: str | Path | None, source_key: str | None = None):
         if scan is not None:
             return scan
     scan = scan_zipmods_result_cached(p)
-    scan.warnings.append("未找到匹配的全局 Zipmod 索引，已回退为实时目录扫描。")
+    scan.warnings.append(tr("report.scan_index.text_26e3b0f467"))
     return scan
 
 
@@ -182,30 +184,30 @@ def build_card_resource_link_report(
         repository_path=str(repository_path or ""),
     )
     if not card.is_file():
-        report.warnings.append(f"卡片不存在：{card}")
+        report.warnings.append(tr("report.build_share_package.text_cd77a295e4", value1=card))
         return report
 
     requirements = _dedupe_requirements(extract_requirements_from_card(card))
     report.required_count = len(requirements)
     if not requirements:
-        report.warnings.append("未提取到 Mod GUID，可能卡片未记录 UAR 数据，或当前解析器暂不支持该格式。")
+        report.warnings.append(tr("report.build_card_resource_link_report.text_fd23d90ab1"))
 
     game_scan = _scan_or_empty(game_mods_path, f"{(game or 'kk').lower()}_mods")
     repo_scan = _scan_or_empty(repository_path, "mod_repository")
     if game_mods_path and game_scan is None:
-        report.warnings.append(f"游戏 Mods 目录不可用：{game_mods_path}")
+        report.warnings.append(tr("report.build_card_resource_link_report.text_fd883c4d34", value1=game_mods_path))
     if repository_path and repo_scan is None:
-        report.warnings.append(f"Mod 仓库目录不可用：{repository_path}")
+        report.warnings.append(tr("report.build_batch_koi_report.text_a3cf39f2cc", value1=repository_path))
     if not game_mods_path:
-        report.warnings.append("未提供游戏 Mods 目录，只能使用 Mod 仓库尝试关联资源。")
+        report.warnings.append(tr("report.build_card_resource_link_report.text_7a340790b5"))
     if not repository_path:
-        report.warnings.append("未提供 Mod 仓库目录，只能关联已安装 Mods。")
+        report.warnings.append(tr("report.build_card_resource_link_report.text_a13bdc9d6f"))
     if game_scan:
         for item in getattr(game_scan, "warnings", []) or []:
-            report.warnings.append(f"游戏 Mods：{item}")
+            report.warnings.append(tr("report.scene_dependency_report_to_text.text_cc91c48e01", value1=item))
     if repo_scan:
         for item in getattr(repo_scan, "warnings", []) or []:
-            report.warnings.append(f"Mod 仓库：{item}")
+            report.warnings.append(tr("report.batch_report_to_text.text_e4b5ffb6e5", value1=item))
 
     game_index = game_scan.index if game_scan else {}
     repo_index = repo_scan.index if repo_scan else {}
@@ -227,12 +229,12 @@ def build_card_resource_link_report(
         )
         game_info, _game_guid = lookup_zipmod_info(game_index, req.guid)
         if game_info is not None:
-            link = _fill_link_from_zipmod(link, game_info, "installed", "游戏 Mods")
+            link = _fill_link_from_zipmod(link, game_info, "installed", tr("report.build_card_resource_link_report.text_5648f5d6aa"))
             report.installed_count += 1
         else:
             repo_info, _repo_guid = lookup_zipmod_info(repo_index, req.guid)
             if repo_info is not None:
-                link = _fill_link_from_zipmod(link, repo_info, "repository", "Mod 仓库")
+                link = _fill_link_from_zipmod(link, repo_info, "repository", tr("report.build_card_resource_link_report.text_2be34e432b"))
                 report.repository_count += 1
             else:
                 report.missing_count += 1
@@ -259,33 +261,33 @@ def save_card_resource_link_report(path: str | Path, report: CardResourceLinkRep
 
 def card_resource_link_report_to_text(report: CardResourceLinkReport, limit: int = 120) -> str:
     lines = [
-        "角色卡关联资源报告",
-        f"卡片：{report.card_file_name}",
-        f"路径：{report.card_path}",
-        f"目标游戏：{report.game.upper()}",
-        f"游戏 Mods：{report.game_mods_path or '未设置'}",
-        f"Mod 仓库：{report.repository_path or '未设置'}",
+        tr("report.card_resource_link_report_to_text.text_b1616649ad"),
+        tr("report.character_smart_preview_report_to_text.text_fc889159aa", value1=report.card_file_name),
+        tr("report.character_smart_preview_report_to_text.text_417c47a3fd", value1=report.card_path),
+        tr("report.scene_dependency_report_to_text.text_6d9e4bca24", value1=report.game.upper()),
+        tr("report.scene_dependency_report_to_text.text_cc91c48e01", value1=report.game_mods_path or tr("report.scene_dependency_report_to_text.text_55a04b58cd")),
+        tr("report.batch_report_to_text.text_e4b5ffb6e5", value1=report.repository_path or tr("report.scene_dependency_report_to_text.text_55a04b58cd")),
         "",
-        "统计：",
-        f"- 需求 GUID：{report.required_count}",
-        f"- 已安装关联：{report.installed_count}",
-        f"- 仓库可关联：{report.repository_count}",
-        f"- 未找到：{report.missing_count}",
-        f"- 预览候选 zipmod：{report.preview_candidate_count}",
-        f"- 关联 AssetBundle/候选：{report.linked_assetbundle_count}",
-        f"- 关联贴图：{report.linked_texture_count}",
-        f"- 关联缩略图：{report.linked_thumbnail_count}",
-        f"- 关联 List 文件：{report.linked_list_count}",
+        tr("report.material_preview_report_to_text.text_9d1ba46304"),
+        tr("report.character_auto_preview_report_to_text.text_9db74437a4", value1=report.required_count),
+        tr("report.card_resource_link_report_to_text.text_fe131e6f40", value1=report.installed_count),
+        tr("report.card_resource_link_report_to_text.text_01c8feb522", value1=report.repository_count),
+        tr("report.character_auto_preview_report_to_text.text_4be37ae40e", value1=report.missing_count),
+        tr("report.card_resource_link_report_to_text.text_4d1ce66983", value1=report.preview_candidate_count),
+        tr("report.card_resource_link_report_to_text.text_c83b51c7af", value1=report.linked_assetbundle_count),
+        tr("report.card_resource_link_report_to_text.text_0565f996d9", value1=report.linked_texture_count),
+        tr("report.card_resource_link_report_to_text.text_1f55b82f24", value1=report.linked_thumbnail_count),
+        tr("report.card_resource_link_report_to_text.text_1006aa65d4", value1=report.linked_list_count),
         "",
     ]
     if report.first_preview_path:
-        lines.append(f"推荐预览 Zipmod：{report.first_preview_path}")
+        lines.append(tr("report.card_resource_link_report_to_text.text_0eaaec3704", value1=report.first_preview_path))
         lines.append("")
 
     if report.links:
-        lines.append("关联明细：")
+        lines.append(tr("report.card_resource_link_report_to_text.text_ee0050eff0"))
         for link in sorted(report.links, key=lambda item: (item.status == "missing", -item.preview_score, item.guid))[:limit]:
-            status_label = {"installed": "已安装", "repository": "仓库可用", "missing": "未找到"}.get(link.status, link.status)
+            status_label = {"installed": tr("report.card_resource_link_report_to_text.text_eb88ff57c9"), "repository": tr("report.card_resource_link_report_to_text.text_966a5b8c58"), "missing": tr("report.dependency_report_text.text_df5ccaf092")}.get(link.status, link.status)
             meta = []
             if link.slot:
                 meta.append(f"slot={link.slot}")
@@ -309,27 +311,27 @@ def card_resource_link_report_to_text(report: CardResourceLinkReport, limit: int
             else:
                 lines.append(f"- {status_label} | {link.guid}{meta_text}")
         if len(report.links) > limit:
-            lines.append(f"... 还有 {len(report.links) - limit} 条未显示")
+            lines.append(tr("report.material_preview_report_to_text.text_5094d01c2b", value1=len(report.links) - limit))
         lines.append("")
 
     if report.game_duplicates or report.repo_duplicates:
-        lines.append("重复 GUID 提示：")
+        lines.append(tr("report.card_resource_link_report_to_text.text_5c5e39782d"))
         for item in report.game_duplicates[:20]:
-            lines.append(f"- 游戏 Mods：{item}")
+            lines.append(tr("report.card_resource_link_report_to_text.text_8c699628f1", value1=item))
         for item in report.repo_duplicates[:20]:
-            lines.append(f"- Mod 仓库：{item}")
+            lines.append(tr("report.card_resource_link_report_to_text.text_18daf4a420", value1=item))
         lines.append("")
 
     if report.game_bad_files or report.repo_bad_files:
-        lines.append("无法读取 manifest 的文件：")
+        lines.append(tr("report.card_resource_link_report_to_text.text_48a0d0b0a8"))
         for item in report.game_bad_files[:20]:
-            lines.append(f"- 游戏 Mods：{item}")
+            lines.append(tr("report.card_resource_link_report_to_text.text_8c699628f1", value1=item))
         for item in report.repo_bad_files[:20]:
-            lines.append(f"- Mod 仓库：{item}")
+            lines.append(tr("report.card_resource_link_report_to_text.text_18daf4a420", value1=item))
         lines.append("")
 
     if report.warnings:
-        lines.append("提示：")
+        lines.append(tr("report.character_smart_preview_report_to_text.text_3857afe0ca"))
         for item in report.warnings:
             lines.append(f"- {item}")
     return "\n".join(lines)

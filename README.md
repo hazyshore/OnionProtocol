@@ -314,7 +314,7 @@ $outRoot = '.\dist\v2-nuitka'
 | 类型 | 必须包含 / 注意 |
 | --- | --- |
 | Qt | `--enable-plugin=pyside6` |
-| 图标与资源 | `--include-data-dir=./icons=icons`、`--include-data-dir=./themes=themes`、`--include-data-dir=./tools/unity_mod_bridge=tools/unity_mod_bridge`、`--include-data-file=./icon.ico=icon.ico` |
+| 图标与资源 | `--include-data-dir=./icons=icons`、`--include-data-dir=./themes=themes`、`--include-data-dir=./locales=locales`、`--include-data-dir=./tools/unity_mod_bridge=tools/unity_mod_bridge`、`--include-data-file=./icon.ico=icon.ico` |
 | Onion 加密 | `--include-package=cryptography`、`--include-package=cffi`、`--include-package=pycparser` |
 | 签到助手 | `--include-package=requests`、`--include-package=bs4`、`--include-package=lxml`、`--include-package=soupsieve`、`--include-package=certifi`、`--include-package-data=certifi`、`--include-package=charset_normalizer`、`--include-package=idna`、`--include-package=urllib3`、`--include-package=typing_extensions` |
 | UnityPy | 不要编译进 Nuitka；使用 `--nofollow-import-to=UnityPy`，并把 `UnityPy` 作为 `vendor/UnityPy` 原始目录带入 |
@@ -330,6 +330,7 @@ main.dist\OnionProtocol.exe
 main.dist\icon.ico
 main.dist\icons
 main.dist\themes
+main.dist\locales
 main.dist\tools\7-Zip\7z.exe
 main.dist\tools\7-Zip\7z.dll
 main.dist\tools\7-Zip\License.txt
@@ -474,7 +475,7 @@ installer/OnionProtocol.iss
 - `installer/OnionProtocol.iss` 的 `MyDistDir` 指向当前 Nuitka `main.dist`。
 - `SetupIconFile` 指向当前 `icon.ico`。
 - `[Files]` 仍保留 `Excludes: "OnionProtocol_config.json"`。
-- `themes`、`icons`、`icon.ico` 已存在于 `main.dist`。
+- `themes`、`locales`、`icons`、`icon.ico` 已存在于 `main.dist`。
 - `third_party\7zip` 中的 7-Zip 文件会安装到 `{app}\tools\7-Zip`。
 - 如果本机存在 `third_party\winrar\WinRAR.exe`，Inno Setup 会额外安装到 `{app}\tools\WinRAR`。
 

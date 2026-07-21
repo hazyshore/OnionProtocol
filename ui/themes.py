@@ -1,3 +1,6 @@
+
+
+from app.i18n import tr
 import colorsys
 import hashlib
 import json
@@ -1078,9 +1081,9 @@ def default_theme() -> LoadedTheme:
             fallback,
             ref=DEFAULT_THEME_ID,
             theme_id="mahiro_rust_pastel",
-            name="Mahiro - 默认主题",
+            name=tr("theme.mahiro_rust_pastel.name"),
             description="",
-            errors=tuple((*fallback.errors, f"读取内置默认主题失败：{exc}")),
+            errors=tuple((*fallback.errors, tr("theme.default_theme.text_11d2fe963b", value1=exc))),
         )
     theme = _load_theme_data(
         data,
@@ -1100,8 +1103,8 @@ def solid_dark_purple_theme(ref: str = SOLID_DARK_PURPLE_THEME_ID, errors: tuple
         ref=ref,
         theme_id="solid_dark_purple",
         schema_version=CURRENT_THEME_SCHEMA_VERSION,
-        name="暗蓝灰",
-        description="原默认深色主题",
+        name=tr("theme.solid_dark_purple.name"),
+        description=tr("theme.solid_dark_purple.description"),
         meta={"tags": ["dark", "charcoal-navy", "color-series", "builtin"]},
         colors=dict(DEFAULT_THEME_COLORS),
         fonts=dict(DEFAULT_THEME_FONTS),
@@ -1123,7 +1126,7 @@ def list_theme_options(app_dir: str | Path) -> list[ThemeOption]:
     default = default_theme()
     options = [
         ThemeOption(ref=DEFAULT_THEME_ID, name=default.name, description=default.description, error="；".join(default.errors)),
-        ThemeOption(ref=SOLID_DARK_PURPLE_THEME_ID, name="暗蓝灰", description="原默认深色主题"),
+        ThemeOption(ref=SOLID_DARK_PURPLE_THEME_ID, name=tr("theme.solid_dark_purple.name"), description=tr("theme.solid_dark_purple.description")),
     ]
     seen: set[str] = {DEFAULT_THEME_ID.lower(), SOLID_DARK_PURPLE_THEME_ID.lower(), LEGACY_DEFAULT_THEME_ID.lower()}
 
@@ -1132,7 +1135,7 @@ def list_theme_options(app_dir: str | Path) -> list[ThemeOption]:
         if key in seen:
             return
         seen.add(key)
-        name, description, error = _read_theme_display_info(manifest) if manifest else (source.stem, "", "无法解析主题")
+        name, description, error = _read_theme_display_info(manifest) if manifest else (source.stem, "", tr("theme.add.text_393daeb2d7"))
         options.append(ThemeOption(ref=ref, name=name or source.stem, description=description, path=source, error=error))
 
     for directory in theme_dirs(app_dir):
@@ -1182,7 +1185,7 @@ def load_theme(theme_ref: Any, app_dir: str | Path) -> LoadedTheme:
     package = resolve_theme_package(ref, app_dir)
     if package is None or not package.manifest.is_file():
         fallback = default_theme()
-        return replace(fallback, errors=tuple((*fallback.errors, f"找不到主题文件：{ref}")))
+        return replace(fallback, errors=tuple((*fallback.errors, tr("theme.load_theme.text_b24903466a", value1=ref))))
     return _load_theme_package(package)
 
 
@@ -1326,10 +1329,10 @@ def _load_theme_package(package: ThemePackage) -> LoadedTheme:
             data = json.load(handle)
     except Exception as exc:
         fallback = default_theme()
-        return replace(fallback, path=path, errors=tuple((*fallback.errors, f"读取主题失败：{exc}")))
+        return replace(fallback, path=path, errors=tuple((*fallback.errors, tr("theme.load_theme_package.text_0ad9065e89", value1=exc))))
     if not isinstance(data, dict):
         fallback = default_theme()
-        return replace(fallback, path=path, errors=tuple((*fallback.errors, "主题文件顶层必须是 JSON 对象。")))
+        return replace(fallback, path=path, errors=tuple((*fallback.errors, tr("theme.load_theme_package.text_4a8fafae64"))))
     return _load_theme_data(data, pkg_root=pkg_root, pkg_ref=pkg_ref, path=path)
 
 
@@ -1343,7 +1346,7 @@ def _load_theme_data(
     errors: list[str] = []
     schema_version = _parse_int(data.get("schema_version") or 1) or 1
     if not MIN_THEME_SCHEMA_VERSION <= schema_version <= CURRENT_THEME_SCHEMA_VERSION:
-        errors.append(f"不支持的主题 schema_version：{schema_version}，将按 {CURRENT_THEME_SCHEMA_VERSION} 解析。")
+        errors.append(tr("theme.load_theme_data.text_17edc9408e", value1=schema_version, value2=CURRENT_THEME_SCHEMA_VERSION))
         schema_version = CURRENT_THEME_SCHEMA_VERSION
     fallback_stem = path.stem if path is not None else "builtin_theme"
     theme_id = _clean_identifier(data.get("id") or fallback_stem) or fallback_stem
@@ -1360,16 +1363,16 @@ def _load_theme_data(
         _apply_schema2_semantic_colors(colors, semantic)
     raw_colors = data.get("colors", {})
     if not isinstance(raw_colors, dict):
-        errors.append("colors 必须是对象，已使用默认颜色。")
+        errors.append(tr("theme.load_theme_data.text_77b0b5090e"))
         raw_colors = {}
     for key, value in raw_colors.items():
         token = str(key or "").strip()
         if token not in DEFAULT_THEME_COLORS:
-            errors.append(f"未知颜色 token：{token}")
+            errors.append(tr("theme.load_theme_data.text_2d3d9418aa", value1=token))
             continue
         color = _resolve_theme_color(value, colors, color_refs)
         if color is None:
-            errors.append(f"{token} 的颜色值无效：{value}")
+            errors.append(tr("theme.load_theme_data.text_85e0364d47", value1=token, value2=value))
             continue
         explicit_color_tokens.add(token)
         colors[token] = color
@@ -1379,10 +1382,10 @@ def _load_theme_data(
             token = SOURCE_COLOR_TOKENS.get(str(source or "").strip())
             color = str(value or "").strip()
             if not token:
-                errors.append(f"未知原始色值：{source}")
+                errors.append(tr("theme.load_theme_data.text_ae18f7e0eb", value1=source))
                 continue
             if not _is_hex_color(color):
-                errors.append(f"{source} 的替换色无效：{color}")
+                errors.append(tr("theme.load_theme_data.text_eb0266b3b2", value1=source, value2=color))
                 continue
             explicit_color_tokens.add(token)
             colors[token] = _normalize_hex(color)
@@ -1391,7 +1394,7 @@ def _load_theme_data(
     raw_fonts = data.get("fonts", data.get("font", {}))
     if raw_fonts:
         if not isinstance(raw_fonts, dict):
-            errors.append("fonts 必须是对象，已使用默认字体设置。")
+            errors.append(tr("theme.load_theme_data.text_0218c4ff80"))
         else:
             # 字体文件声明（family_file/mono_family_file）单独收集，不进字号字典。
             font_files = _collect_font_files(raw_fonts, pkg_root, errors)
@@ -1402,7 +1405,7 @@ def _load_theme_data(
     raw_shape = data.get("shape", {})
     if raw_shape:
         if not isinstance(raw_shape, dict):
-            errors.append("shape 必须是对象，已使用默认形状设置。")
+            errors.append(tr("theme.load_theme_data.text_e5ce33c8d9"))
         else:
             _merge_theme_shape(shape, raw_shape, errors)
     raw_components = data.get("components", {})
@@ -1415,7 +1418,7 @@ def _load_theme_data(
     raw_effects = data.get("effects", {})
     if raw_effects:
         if not isinstance(raw_effects, dict):
-            errors.append("effects 必须是对象，已使用默认效果设置。")
+            errors.append(tr("theme.load_theme_data.text_1a5a385e1c"))
         else:
             _merge_theme_effects(effects, raw_effects, colors, errors, color_refs)
     text_effects = _clean_text_effects(data.get("text_effects", {}), colors, color_refs, errors)
@@ -1493,7 +1496,7 @@ def _collect_font_files(raw_fonts: dict, pkg_root: Path | None, errors: list[str
         except Exception:
             resolved = path
         if not resolved.is_file():
-            errors.append(f"字体文件不存在：{rel}")
+            errors.append(tr("theme.collect_font_files.text_2e0f9c7508", value1=rel))
             continue
         collected.append((key, resolved))
     return tuple(collected)
@@ -1519,7 +1522,7 @@ def _clean_theme_background(
     if raw is None:
         return None
     if not isinstance(raw, dict):
-        errors.append(f"{label} 必须是对象，已忽略壁纸设置。")
+        errors.append(tr("theme.clean_theme_background.text_25bd26fc04", value1=label))
         return None
     image_rel = str(raw.get("image") or "").strip()
     if not image_rel:
@@ -1532,7 +1535,7 @@ def _clean_theme_background(
     except Exception:
         pass
     if not image_path.is_file():
-        errors.append(f"壁纸图片不存在，已忽略：{image_rel}")
+        errors.append(tr("theme.clean_theme_background.text_5cec3a34c5", value1=image_rel))
         return None
 
     fit = str(raw.get("fit") or "cover").strip().lower()
@@ -1543,7 +1546,7 @@ def _clean_theme_background(
         resolved = _resolve_theme_color(overlay_color, colors, color_refs)
         overlay_color = resolved or overlay_color
     if overlay_color and not _is_hex_color(overlay_color):
-        errors.append(f"overlay_color 不是有效颜色，已忽略：{overlay_color}")
+        errors.append(tr("theme.clean_theme_background.text_8673fc44e0", value1=overlay_color))
         overlay_color = ""
     return {
         "image": str(image_path),
@@ -1563,7 +1566,7 @@ def _clean_background_transitions(raw: Any, errors: list[str]) -> dict[str, dict
     if not raw:
         return {}
     if not isinstance(raw, dict):
-        errors.append("background_transitions 必须是对象，已忽略。")
+        errors.append(tr("theme.clean_background_transitions.text_d3034f73c8"))
         return {}
     allowed_types = {"crossfade", "slide_fade", "zoom_fade"}
     allowed_directions = {"from_right", "from_left", "from_top", "from_bottom", "to_right", "to_left", "to_top", "to_bottom"}
@@ -1572,11 +1575,11 @@ def _clean_background_transitions(raw: Any, errors: list[str]) -> dict[str, dict
     for name, value in raw.items():
         token = _clean_identifier(name)
         if not token or not isinstance(value, dict):
-            errors.append(f"background_transitions.{name} 必须是对象。")
+            errors.append(tr("theme.clean_background_transitions.text_481b1fa888", value1=name))
             continue
         kind = str(value.get("type") or "crossfade").strip().lower()
         if kind not in allowed_types:
-            errors.append(f"未知背景转场类型：{kind}，已回退为 crossfade。")
+            errors.append(tr("theme.clean_background_transitions.text_215e2e323c", value1=kind))
             kind = "crossfade"
         direction = str(value.get("direction") or "from_right").strip().lower()
         if direction not in allowed_directions:
@@ -1598,18 +1601,18 @@ def _clean_background_motions(raw: Any, errors: list[str]) -> dict[str, dict[str
     if not raw:
         return {}
     if not isinstance(raw, dict):
-        errors.append("background_motions 必须是对象，已忽略。")
+        errors.append(tr("theme.clean_background_motions.text_d8f8cebd83"))
         return {}
     allowed_types = {"mouse_parallax", "slow_drift"}
     result: dict[str, dict[str, Any]] = {}
     for name, value in raw.items():
         token = _clean_identifier(name)
         if not token or not isinstance(value, dict):
-            errors.append(f"background_motions.{name} 必须是对象。")
+            errors.append(tr("theme.clean_background_motions.text_5b6f67b97e", value1=name))
             continue
         kind = str(value.get("type") or "mouse_parallax").strip().lower()
         if kind not in allowed_types:
-            errors.append(f"未知背景动态类型：{kind}，已回退为 mouse_parallax。")
+            errors.append(tr("theme.clean_background_motions.text_3198609cbe", value1=kind))
             kind = "mouse_parallax"
         result[token] = {
             "type": kind,
@@ -1631,7 +1634,7 @@ def _clean_background_tokens(
     if not raw:
         return {}
     if not isinstance(raw, dict):
-        errors.append("background_tokens 必须是对象，已忽略。")
+        errors.append(tr("theme.clean_background_tokens.text_32222229dc"))
         return {}
     result: dict[str, dict[str, Any]] = {}
     for name, value in raw.items():
@@ -1663,7 +1666,7 @@ def _clean_page_backgrounds(
     if not raw:
         return {}
     if not isinstance(raw, dict):
-        errors.append("page_backgrounds 必须是对象，已忽略。")
+        errors.append(tr("theme.clean_page_backgrounds.text_0d15e09d20"))
         return {}
     alpha_fields = {
         "overlay_opacity",
@@ -1684,19 +1687,19 @@ def _clean_page_backgrounds(
         if isinstance(value, str):
             token = value.strip()
             if token not in background_tokens:
-                errors.append(f"page_backgrounds.{page_key} 引用了未知背景 token：{token}")
+                errors.append(tr("theme.clean_page_backgrounds.text_6c5e6daa33", value1=page_key, value2=token))
                 continue
             config = dict(background_tokens[token])
             config["token"] = token
             result[page_key] = config
             continue
         if not isinstance(value, dict):
-            errors.append(f"page_backgrounds.{page_key} 必须是字符串或对象。")
+            errors.append(tr("theme.clean_page_backgrounds.text_7e555d46b4", value1=page_key))
             continue
         token = str(value.get("token") or "").strip()
         if token:
             if token not in background_tokens:
-                errors.append(f"page_backgrounds.{page_key}.token 未知：{token}")
+                errors.append(tr("theme.clean_page_backgrounds.text_27e6954ca9", value1=page_key, value2=token))
             else:
                 base = dict(background_tokens[token])
                 base["token"] = token
@@ -1705,7 +1708,7 @@ def _clean_page_backgrounds(
             if parsed is not None:
                 base.update(parsed)
         elif not base:
-            errors.append(f"page_backgrounds.{page_key} 缺少 image 或有效 token。")
+            errors.append(tr("theme.clean_page_backgrounds.text_7177269781", value1=page_key))
             continue
         overlay_color = str(value.get("overlay_color") or "").strip()
         if overlay_color:
@@ -1733,13 +1736,13 @@ def _clean_rich_text_roles(
     if not raw:
         return {}
     if not isinstance(raw, dict):
-        errors.append("rich_text_roles 必须是对象，已忽略。")
+        errors.append(tr("theme.clean_rich_text_roles.text_708b7bd765"))
         return {}
     result: dict[str, dict[str, Any]] = {}
     for name, value in raw.items():
         token = _clean_identifier(name)
         if not token or not isinstance(value, dict):
-            errors.append(f"rich_text_roles.{name} 必须是对象。")
+            errors.append(tr("theme.clean_rich_text_roles.text_41c51cdc81", value1=name))
             continue
         role: dict[str, Any] = {}
         for field_name in ("color", "fill"):
@@ -1748,7 +1751,7 @@ def _clean_rich_text_roles(
                 if color:
                     role[field_name] = color
                 else:
-                    errors.append(f"rich_text_roles.{token}.{field_name} 颜色无效：{value.get(field_name)}")
+                    errors.append(tr("theme.clean_rich_text_roles.text_623bda3edd", value1=token, value2=field_name, value3=value.get(field_name)))
         if "font_weight" in value:
             weight_value = value.get("font_weight")
             if isinstance(weight_value, str) and weight_value in fonts:
@@ -1774,14 +1777,14 @@ def _clean_text_effects(
     if not raw:
         return {}
     if not isinstance(raw, dict):
-        errors.append("text_effects 必须是对象，已忽略。")
+        errors.append(tr("theme.clean_text_effects.text_57cb451f71"))
         return {}
     result: dict[str, dict[str, Any]] = {}
     allowed_animations = {"none", "breath", "shine", "glitch"}
     for name, value in raw.items():
         token = _clean_identifier(name)
         if not token or not isinstance(value, dict):
-            errors.append(f"text_effects.{name} 必须是对象。")
+            errors.append(tr("theme.clean_text_effects.text_e15f50b694", value1=name))
             continue
         effect: dict[str, Any] = {}
         fill = _resolve_theme_color(value.get("fill"), colors, color_refs) if "fill" in value else None
@@ -1824,12 +1827,12 @@ def _clean_rich_text(raw: Any, errors: list[str]) -> dict[str, Any]:
     if not raw:
         return {}
     if not isinstance(raw, dict):
-        errors.append("rich_text 必须是对象，已忽略。")
+        errors.append(tr("theme.clean_rich_text.text_63c3b5cd1d"))
         return {}
 
     def clean_segments(value: Any, label: str) -> list[dict[str, Any]]:
         if not isinstance(value, list):
-            errors.append(f"{label} 必须是片段数组。")
+            errors.append(tr("theme.clean_segments.text_ab232d2955", value1=label))
             return []
         segments: list[dict[str, Any]] = []
         for index, item in enumerate(value):
@@ -1837,7 +1840,7 @@ def _clean_rich_text(raw: Any, errors: list[str]) -> dict[str, Any]:
                 segments.append({"text": item})
                 continue
             if not isinstance(item, dict):
-                errors.append(f"{label}[{index}] 必须是字符串或对象。")
+                errors.append(tr("theme.clean_segments.text_00eb39a893", value1=label, value2=index))
                 continue
             text = str(item.get("text") or "")
             segment: dict[str, Any] = {"text": text}
@@ -1866,7 +1869,7 @@ def _clean_rich_text(raw: Any, errors: list[str]) -> dict[str, Any]:
                 localized[locale_key] = clean_segments(locale_value, f"rich_text.{text_key}.{locale_key}")
             result[text_key] = localized
         else:
-            errors.append(f"rich_text.{text_key} 必须是数组或语言对象。")
+            errors.append(tr("theme.clean_rich_text.text_2c33febf79", value1=text_key))
     return result
 
 
@@ -1983,7 +1986,7 @@ def _clean_theme_meta(value: Any, errors: list[str]) -> dict[str, Any]:
     if not value:
         return {}
     if not isinstance(value, dict):
-        errors.append("meta 必须是对象，已忽略。")
+        errors.append(tr("theme.clean_theme_meta.text_9e3e8fe3b2"))
         return {}
     meta: dict[str, Any] = {}
     for key, raw in value.items():
@@ -1995,7 +1998,7 @@ def _clean_theme_meta(value: Any, errors: list[str]) -> dict[str, Any]:
         elif isinstance(raw, list):
             meta[token] = [str(item) for item in raw if str(item).strip()]
         else:
-            errors.append(f"meta.{token} 只支持字符串、数字、布尔值或字符串数组。")
+            errors.append(tr("theme.clean_theme_meta.text_bd9cf08931", value1=token))
     return meta
 
 
@@ -2009,7 +2012,7 @@ def _resolve_theme_color_namespace(
     if not value:
         return {}
     if not isinstance(value, dict):
-        errors.append(f"{label} 必须是对象，已忽略。")
+        errors.append(tr("theme.resolve_theme_color_namespace.text_673d227aa0", value1=label))
         return {}
     namespace: dict[str, str] = {}
     local_refs = dict(refs)
@@ -2027,7 +2030,7 @@ def _resolve_theme_color_namespace(
         if not pending or not progressed:
             break
     for key, raw in pending.items():
-        errors.append(f"{label}.{key} 的颜色值无效或引用无法解析：{raw}")
+        errors.append(tr("theme.resolve_theme_color_namespace.text_b175962b9c", value1=label, value2=key, value3=raw))
     return namespace
 
 
@@ -2247,7 +2250,7 @@ def _flatten_schema2_component_group(
         field = str(key or "").strip()
         mapped = aliases.get(field)
         if mapped is None:
-            errors.append(f"未知组件状态字段：components.{component}.{group}.{field}")
+            errors.append(tr("theme.flatten_schema2_component_group.text_1bccd30223", value1=component, value2=group, value3=field))
             continue
         target[mapped] = raw
 
@@ -2256,17 +2259,17 @@ def _clean_theme_components(value: Any, errors: list[str]) -> dict[str, dict[str
     if not value:
         return {}
     if not isinstance(value, dict):
-        errors.append("components 必须是对象，已忽略。")
+        errors.append(tr("theme.clean_theme_components.text_1dba00cace"))
         return {}
     components: dict[str, dict[str, Any]] = {}
     allowed = set(COMPONENT_COLOR_TOKENS) | set(COMPONENT_SHAPE_TOKENS)
     for name, raw_config in value.items():
         component = str(name or "").strip()
         if component not in allowed:
-            errors.append(f"未知组件 token：{component}")
+            errors.append(tr("theme.clean_theme_components.text_04d8ecd7ac", value1=component))
             continue
         if not isinstance(raw_config, dict):
-            errors.append(f"components.{component} 必须是对象。")
+            errors.append(tr("theme.clean_theme_components.text_41a7957b33", value1=component))
             continue
         components[component] = dict(raw_config)
     return components
@@ -2288,7 +2291,7 @@ def _apply_theme_components(
         for key, value in config.items():
             field = str(key or "").strip()
             if field not in known_keys:
-                errors.append(f"未知组件字段：components.{component}.{field}")
+                errors.append(tr("theme.apply_theme_components.text_15f0c059fe", value1=component, value2=field))
                 continue
             if field == "style":
                 continue
@@ -2303,14 +2306,14 @@ def _apply_theme_components(
                 if field in extra_color_fields:
                     color = _resolve_theme_color(value, colors, color_refs)
                     if color is None:
-                        errors.append(f"components.{component}.{field} 的颜色值无效：{value}")
+                        errors.append(tr("theme.apply_theme_components.text_699a76e612", value1=component, value2=field, value3=value))
                         continue
                     config[field] = color
                 continue
             if field in color_tokens:
                 color = _resolve_theme_color(value, colors, color_refs)
                 if color is None:
-                    errors.append(f"components.{component}.{field} 的颜色值无效：{value}")
+                    errors.append(tr("theme.apply_theme_components.text_699a76e612", value1=component, value2=field, value3=value))
                     continue
                 colors[color_tokens[field]] = color
                 continue
@@ -2318,19 +2321,19 @@ def _apply_theme_components(
                 parsed = _parse_int(value)
                 token = shape_tokens[field]
                 if parsed is None:
-                    errors.append(f"components.{component}.{field} 必须是整数：{value}")
+                    errors.append(tr("theme.apply_theme_components.text_093fe21de2", value1=component, value2=field, value3=value))
                     continue
                 if token.endswith("_cut_corner_size"):
                     if not 0 <= parsed <= 48:
-                        errors.append(f"components.{component}.{field} 超出允许范围 0-48：{parsed}")
+                        errors.append(tr("theme.apply_theme_components.text_9724706c8b", value1=component, value2=field, value3=parsed))
                         continue
                 elif token.startswith("radius_") or token == "window_radius":
                     if not 0 <= parsed <= 36:
-                        errors.append(f"components.{component}.{field} 超出允许范围 0-36：{parsed}")
+                        errors.append(tr("theme.apply_theme_components.text_44e440325f", value1=component, value2=field, value3=parsed))
                         continue
                 elif token.startswith("border_width"):
                     if not 0 <= parsed <= 6:
-                        errors.append(f"components.{component}.{field} 超出允许范围 0-6：{parsed}")
+                        errors.append(tr("theme.apply_theme_components.text_ab14c118d8", value1=component, value2=field, value3=parsed))
                         continue
                 shape[token] = parsed
 
@@ -2342,7 +2345,7 @@ def _normalize_component_glass(
     color_refs: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any] | None:
     if not isinstance(value, dict):
-        errors.append("components.card.glass 必须是对象。")
+        errors.append(tr("theme.normalize_component_glass.text_fb0230908a"))
         return None
     result: dict[str, Any] = {}
     color_fields = {
@@ -2364,12 +2367,12 @@ def _normalize_component_glass(
     for key, raw in value.items():
         field = str(key or "").strip()
         if field not in allowed:
-            errors.append(f"未知组件玻璃字段：components.card.glass.{field}")
+            errors.append(tr("theme.normalize_component_glass.text_29edd3ab46", value1=field))
             continue
         if field in color_fields:
             color = _resolve_theme_color(raw, colors, color_refs)
             if color is None:
-                errors.append(f"components.card.glass.{field} 的颜色值无效：{raw}")
+                errors.append(tr("theme.normalize_component_glass.text_307c2b685c", value1=field, value2=raw))
                 continue
             result[field] = color
             continue
@@ -2379,7 +2382,7 @@ def _normalize_component_glass(
         try:
             number = float(raw)
         except (TypeError, ValueError):
-            errors.append(f"components.card.glass.{field} 必须是 0-1 数值：{raw}")
+            errors.append(tr("theme.normalize_component_glass.text_b6467ca87e", value1=field, value2=raw))
             continue
         result[field] = max(0.0, min(1.0, number))
     return result
@@ -2415,33 +2418,33 @@ def _merge_theme_effects(
     for key, value in raw_effects.items():
         effect = str(key or "").strip()
         if effect not in DEFAULT_THEME_EFFECTS:
-            errors.append(f"未知效果 token：{effect}")
+            errors.append(tr("theme.merge_theme_effects.text_6e40e1648b", value1=effect))
             continue
         if not isinstance(value, dict):
-            errors.append(f"effects.{effect} 必须是对象。")
+            errors.append(tr("theme.merge_theme_effects.text_6248b38a54", value1=effect))
             continue
         config = dict(target.get(effect, DEFAULT_THEME_EFFECTS[effect]))
         for field, raw in value.items():
             token = str(field or "").strip()
             if token == "enabled":
                 if not isinstance(raw, bool):
-                    errors.append(f"effects.{effect}.enabled 必须是布尔值。")
+                    errors.append(tr("theme.merge_theme_effects.text_0d5a930f85", value1=effect))
                     continue
                 config["enabled"] = raw
             elif token == "color":
                 color = _resolve_theme_color(raw, colors, color_refs)
                 if color is None:
-                    errors.append(f"effects.{effect}.color 的颜色值无效：{raw}")
+                    errors.append(tr("theme.merge_theme_effects.text_ef2953532b", value1=effect, value2=raw))
                     continue
                 config["color"] = color
             elif token == "radius":
                 parsed = _parse_int(raw)
                 if parsed is None or not 0 <= parsed <= 64:
-                    errors.append(f"effects.{effect}.radius 超出允许范围 0-64：{raw}")
+                    errors.append(tr("theme.merge_theme_effects.text_d9136ada8f", value1=effect, value2=raw))
                     continue
                 config["radius"] = parsed
             else:
-                errors.append(f"未知效果字段：effects.{effect}.{token}")
+                errors.append(tr("theme.merge_theme_effects.text_31fbc2682b", value1=effect, value2=token))
         if not bool(config.get("enabled")):
             config["color"] = "#000000"
         elif not _is_enabled_color(str(config.get("color") or "")):
@@ -2493,26 +2496,26 @@ def _merge_theme_fonts(target: dict[str, str | int], raw_fonts: dict, errors: li
     for key, value in raw_fonts.items():
         token = str(key or "").strip()
         if token not in DEFAULT_THEME_FONTS:
-            errors.append(f"未知字体 token：{token}")
+            errors.append(tr("theme.merge_theme_fonts.text_46ed7686d1", value1=token))
             continue
         if token in {"family", "mono_family"}:
             text = str(value or "").strip()
             if not text:
-                errors.append(f"{token} 不能为空。")
+                errors.append(tr("theme.merge_theme_fonts.text_032a1c113e", value1=token))
                 continue
             target[token] = text
             continue
         parsed = _parse_int(value)
         if parsed is None:
-            errors.append(f"{token} 必须是整数：{value}")
+            errors.append(tr("theme.merge_theme_fonts.text_30af6b99e9", value1=token, value2=value))
             continue
         if token.startswith("size_"):
             if not 7 <= parsed <= 32:
-                errors.append(f"{token} 超出允许范围 7-32：{parsed}")
+                errors.append(tr("theme.merge_theme_fonts.text_e441e2e551", value1=token, value2=parsed))
                 continue
         elif token.startswith("weight_"):
             if not 100 <= parsed <= 1000:
-                errors.append(f"{token} 超出允许范围 100-1000：{parsed}")
+                errors.append(tr("theme.merge_theme_fonts.text_9a19b6bf9b", value1=token, value2=parsed))
                 continue
         target[token] = parsed
 
@@ -2521,23 +2524,23 @@ def _merge_theme_shape(target: dict[str, int], raw_shape: dict, errors: list[str
     for key, value in raw_shape.items():
         token = str(key or "").strip()
         if token not in DEFAULT_THEME_SHAPE:
-            errors.append(f"未知形状 token：{token}")
+            errors.append(tr("theme.merge_theme_shape.text_2eab42fa8e", value1=token))
             continue
         parsed = _parse_int(value)
         if parsed is None:
-            errors.append(f"{token} 必须是整数：{value}")
+            errors.append(tr("theme.merge_theme_fonts.text_30af6b99e9", value1=token, value2=value))
             continue
         if token.endswith("_cut_corner_size"):
             if not 0 <= parsed <= 48:
-                errors.append(f"{token} 超出允许范围 0-48：{parsed}")
+                errors.append(tr("theme.merge_theme_shape.text_677b7eced4", value1=token, value2=parsed))
                 continue
         elif token.startswith("radius_") or token == "window_radius":
             if not 0 <= parsed <= 36:
-                errors.append(f"{token} 超出允许范围 0-36：{parsed}")
+                errors.append(tr("theme.merge_theme_shape.text_208bc6695d", value1=token, value2=parsed))
                 continue
         elif token.startswith("border_width"):
             if not 0 <= parsed <= 6:
-                errors.append(f"{token} 超出允许范围 0-6：{parsed}")
+                errors.append(tr("theme.merge_theme_shape.text_f2b4c9a710", value1=token, value2=parsed))
                 continue
         target[token] = parsed
 

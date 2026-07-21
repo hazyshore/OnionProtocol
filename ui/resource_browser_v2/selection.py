@@ -1,6 +1,8 @@
 # 卡片浏览器 v2 选择状态：刷新旧管理页按钮状态并桥接浏览器选择集合。
 from __future__ import annotations
 
+
+from app.i18n import tr
 from ui.resource_browser_v2.operations.scene import send_scene_path_to_scene_tool as _send_scene_path_to_scene_tool
 from ui.resource_browser_v2.shared import update_manage_organize_button_state
 from ui.resource_browser_v2.shared import (
@@ -24,7 +26,7 @@ def update_manage_selection_state(self) -> None:
     count = len(selected_card_paths(self))
     label = getattr(self, "koi_manage_selection_count_label", None)
     if label is not None:
-        label.setText(f"已选择 {count} 张")
+        label.setText(tr("card_browser.update_manage_selection_state.text_5e02f05fa2", value1=count))
     import_button = getattr(self, "koi_manage_import_game_button", None)
     for button in list(getattr(self, "koi_manage_selection_required_buttons", []) or []):
         if button is import_button:
@@ -63,7 +65,7 @@ def update_manage_send_scene_button_state(self) -> None:
     enabled = len(selected_card_paths(self)) == 1 and _selected_manage_item_is_scene(self)
     button.setVisible(_selected_manage_item_is_scene(self))
     button.setEnabled(enabled)
-    button.setToolTip("发送当前选中的场景卡到场景卡工具" if enabled else "请选择卡片浏览器中的单张场景卡")
+    button.setToolTip(tr("card_browser.update_manage_send_scene_button_state.text_c823c44cf8") if enabled else tr("card_browser.update_manage_send_scene_button_state.text_c8c3fa30be"))
 
 
 # 这个函数块保留旧选择变更入口，内部转到 v2 选择状态刷新。

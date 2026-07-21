@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 from typing import Any
 
+from app.i18n import current_locale, has_rich_text, has_theme_rich_text, tr_rich
 from ui.themes import LoadedTheme, theme_color, theme_font
 
 
@@ -26,17 +27,24 @@ def resolve_rich_text(
     theme: LoadedTheme | None,
     key: str,
     fallback_text: str = "",
-    locale: str = "zh_CN",
+    locale: str | None = None,
 ) -> list[dict[str, Any]]:
+    locale = locale or current_locale()
+    theme_id = str(getattr(theme, "theme_id", "") or "")
+    if theme_id and has_theme_rich_text(key, theme_id, locale=locale):
+        return tr_rich(key, theme_id=theme_id)
+
     rich_text = getattr(theme, "rich_text", None)
     value = rich_text.get(str(key or "").strip()) if isinstance(rich_text, dict) else None
     if isinstance(value, dict):
-        selected = value.get(locale) or value.get("zh_CN") or value.get("en_US")
-        if selected is None and value:
-            selected = next(iter(value.values()))
-        value = selected
-    if isinstance(value, list):
+        candidates = (locale, locale.replace("-", "_"))
+        value = next((value.get(candidate) for candidate in candidates if value.get(candidate) is not None), None)
+    elif isinstance(value, list) and locale != "zh-CN":
+        value = None
+    if isinstance(value, list) and value:
         return [dict(segment) for segment in value if isinstance(segment, dict)]
+    if has_rich_text(key, locale=locale):
+        return tr_rich(key)
     return [{"text": str(fallback_text or "")}]
 
 

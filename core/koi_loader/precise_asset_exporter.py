@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 import json
 import re
 import shutil
@@ -200,7 +202,7 @@ def export_precise_character_assets(
     )
 
     if not root.exists():
-        report.warnings.append(f"游戏根目录不存在：{root}")
+        report.warnings.append(tr("report.export_precise_character_assets.text_14ba17d417", value1=root))
         return report
     if not available:
         report.warnings.append(status_text)
@@ -209,7 +211,7 @@ def export_precise_character_assets(
     targets = _iter_resource_targets(mapping, include_zero_ids=include_zero_ids)
     report.target_count = len(targets)
     if not targets:
-        report.warnings.append("精准映射报告中没有可导出的 MainAB/MainData 条目。")
+        report.warnings.append(tr("report.export_precise_character_assets.text_735c92a9ff"))
         return report
 
     out_root.mkdir(parents=True, exist_ok=True)
@@ -246,11 +248,11 @@ def export_precise_character_assets(
 
         if not resource.main_ab:
             target_report.status = "missing_main_ab"
-            target_report.note = "该条目没有 MainAB。"
+            target_report.note = tr("report.export_precise_character_assets.text_ceb5c2c405")
             continue
         if not resource.main_data or resource.main_data.lower() == "p_dummy":
             target_report.status = "dummy" if resource.main_data.lower() == "p_dummy" else "missing_main_data"
-            target_report.note = resource.note or "该条目没有可直接导出的 MainData。"
+            target_report.note = resource.note or tr("report.export_precise_character_assets.text_5847187adb")
             continue
 
         bundle_path = resolve_main_ab_path(root, resource.main_ab, profile)
@@ -261,7 +263,7 @@ def export_precise_character_assets(
         target_report.bundle_path = str(bundle_path) if bundle_path else ""
         if not bundle_path or not bundle_path.is_file():
             target_report.status = "bundle_missing"
-            target_report.note = f"未在游戏目录中找到 MainAB：{resource.main_ab}"
+            target_report.note = tr("report.export_precise_character_assets.text_1193bfddbd", value1=resource.main_ab)
             continue
 
         cache_key = str(bundle_path.resolve()).lower()
@@ -340,23 +342,23 @@ def export_precise_character_assets(
 
         if target_report.exported_mesh_count:
             target_report.status = "exported"
-            target_report.note = f"已导出 Mesh {target_report.exported_mesh_count} 个，Texture {target_report.exported_texture_count} 个。"
+            target_report.note = tr("report.export_precise_character_assets.text_0c9bf3d5ef", value1=target_report.exported_mesh_count, value2=target_report.exported_texture_count)
         elif target_report.candidate_mesh_count:
             target_report.status = "export_failed"
-            target_report.note = "找到候选 Mesh，但导出失败或 UnityPy export 不可用。"
+            target_report.note = tr("report.export_precise_character_assets.text_1fe6e59a84")
         elif target_report.exact_object_count:
             target_report.status = "exact_no_mesh"
-            target_report.note = "找到 MainData 同名对象，但未追踪到可导出的 Mesh。"
+            target_report.note = tr("report.export_precise_character_assets.text_d4f516bc81")
         else:
             target_report.status = "no_candidate"
-            target_report.note = "未找到 MainData 同名对象或可导出的候选 Mesh。"
+            target_report.note = tr("report.export_precise_character_assets.text_bac8b6f9aa")
 
     # A small manifest makes the output directory self-describing for later UI/preview stages.
     try:
         (out_root / "precise_asset_export_report.json").write_text(precise_asset_export_report_to_json(report), encoding="utf-8")
         (out_root / "precise_asset_export_report.md").write_text(precise_asset_export_report_to_text(report), encoding="utf-8")
     except Exception as exc:
-        report.warnings.append(f"写入导出报告失败：{exc}")
+        report.warnings.append(tr("report.export_precise_character_assets.text_42ebb3ba78", value1=exc))
     return report
 
 
@@ -1506,7 +1508,7 @@ def _load_preview_face_style(card_path: str, game: str, warnings: List[str]) -> 
         parsed = parse_character_card_ids(card_path, game=game or "auto")
         return parsed.custom.face_style
     except Exception as exc:
-        warnings.append(f"璇诲彇瑙掕壊鍗¤劯閮ㄦ牱寮忓け璐ワ細{exc}")
+        warnings.append(tr("report.load_preview_face_style.text_06a5f72b59", value1=exc))
         return None
 
 
@@ -1816,7 +1818,7 @@ def _load_preview_material_binding_index(
     bindings: List[_PreviewMaterialBinding] = []
     for map_path in map_paths:
         if not map_path.exists():
-            warnings.append(f"预览材质表不存在，已跳过：{map_path}")
+            warnings.append(tr("report.load_preview_material_binding_index.text_851f24b0b8", value1=map_path))
             continue
         if map_path.suffix.lower() == ".jsonl":
             bindings.extend(_bindings_from_renderer_texture_jsonl(map_path, warnings))
@@ -1824,14 +1826,14 @@ def _load_preview_material_binding_index(
         try:
             data = json.loads(map_path.read_text(encoding="utf-8"))
         except Exception as exc:
-            warnings.append(f"读取预览材质表失败：{map_path} | {exc}")
+            warnings.append(tr("report.load_preview_material_binding_index.text_3d2fe97b21", value1=map_path, value2=exc))
             continue
         for entry in data.get("entries") or []:
             binding = _binding_from_preview_material_entry(entry, roots)
             if binding:
                 bindings.append(binding)
     if not bindings:
-        warnings.append("已提供预览材质表，但没有生成可绑定到 OBJ 的材质候选。")
+        warnings.append(tr("report.load_preview_material_binding_index.text_73763485c5"))
         return None
     return _PreviewMaterialBindingIndex(bindings)
 
@@ -2359,14 +2361,14 @@ def _load_bundle_objects(bundle_path: Path) -> Tuple[bool, str, List[object], Di
     try:
         import UnityPy  # type: ignore
     except Exception as exc:
-        return False, f"UnityPy 导入失败：{exc}", [], {}
+        return False, tr("report.unitypy_status.text_ab49a1b83e", value1=exc), [], {}
     try:
         env = UnityPy.load(str(bundle_path))
         objects = list(getattr(env, "objects", []))
         by_pid = {_path_id_of(obj): obj for obj in objects if _path_id_of(obj)}
         return True, "", objects, by_pid
     except Exception as exc:
-        return False, f"UnityPy 读取 AssetBundle 失败：{exc}", [], {}
+        return False, tr("report.load_bundle_objects.text_275cc0ee85", value1=exc), [], {}
 
 
 def _build_renderer_metadata_index(object_by_pid: Dict[str, object]) -> Dict[str, List[_RendererMetadata]]:
@@ -2909,44 +2911,41 @@ def precise_asset_export_report_to_json(report: PreciseAssetExportReport) -> str
 
 def precise_asset_export_report_to_text(report: PreciseAssetExportReport) -> str:
     lines: List[str] = []
-    lines.append("# 角色卡精准本体资源导出报告")
+    lines.append(tr("report.precise_asset_export_report_to_text.text_0a7d79a599"))
     lines.append("")
-    lines.append(f"角色卡：{report.card_path}")
-    lines.append(f"游戏类型：{report.game_title} ({report.game})")
-    lines.append(f"游戏根目录：{report.game_root}")
-    lines.append(f"输出目录：{report.output_dir}")
-    lines.append(f"UnityPy：{'可用' if report.unitypy_available else '不可用'}")
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_4a814c192b", value1=report.card_path))
+    lines.append(tr("report.character_preview_assembly_report_to_text.text_3b2a54b6b3", value1=report.game_title, value2=report.game))
+    lines.append(tr("report.precise_asset_export_report_to_text.text_56fb267e7c", value1=report.game_root))
+    lines.append(tr("report.character_auto_preview_report_to_text.text_4f432b2f12", value1=report.output_dir))
+    lines.append(f"UnityPy：{tr("report.material_preview_report_to_text.text_e91365cf9e") if report.unitypy_available else tr("report.material_preview_report_to_text.text_beff4a1cd1")}")
     if report.unitypy_error:
-        lines.append(f"UnityPy 信息：{report.unitypy_error}")
+        lines.append(tr("report.precise_asset_export_report_to_text.text_c37212de60", value1=report.unitypy_error))
     lines.append(
-        f"统计：targets={report.target_count}, processed={report.processed_target_count}, "
-        f"mesh={report.exported_mesh_count}, texture={report.exported_texture_count}, material={report.exported_material_count}, failed={report.failed_count}"
+        tr("report.precise_asset_export_report_to_text.text_ea301d4521", value1=report.target_count, value2=report.processed_target_count, value3=report.exported_mesh_count, value4=report.exported_texture_count, value5=report.exported_material_count, value6=report.failed_count)
     )
     lines.append("")
 
     for target in report.targets:
         lines.append(f"## {target.slot_name} / ID {target.item_id}")
-        lines.append(f"- 状态：{target.status}")
+        lines.append(tr("report.precise_asset_export_report_to_text.text_b1f0a703e1", value1=target.status))
         if target.list_name:
             lines.append(f"- List：{target.list_name}")
         if target.name:
             lines.append(f"- Name：{target.name}")
-        lines.append(f"- MainAB：{target.main_ab or '无'}")
-        lines.append(f"- MainData：{target.main_data or '无'}")
+        lines.append(f"- MainAB：{target.main_ab or tr("report.precise_asset_export_report_to_text.text_72077749f7")}")
+        lines.append(f"- MainData：{target.main_data or tr("report.precise_asset_export_report_to_text.text_72077749f7")}")
         if target.bundle_path:
             lines.append(f"- Bundle：{target.bundle_path}")
         lines.append(
-            f"- 候选：exact={target.exact_object_count}, refs={target.referenced_object_count}, "
-            f"mesh={target.candidate_mesh_count}, texture={target.candidate_texture_count}, material={target.candidate_material_count}"
+            tr("report.precise_asset_export_report_to_text.text_4d61c1af5f", value1=target.exact_object_count, value2=target.referenced_object_count, value3=target.candidate_mesh_count, value4=target.candidate_texture_count, value5=target.candidate_material_count)
         )
         lines.append(
-            f"- 导出：mesh={target.exported_mesh_count}, texture={target.exported_texture_count}, "
-            f"material={target.exported_material_count}, failed={target.failed_count}"
+            tr("report.precise_asset_export_report_to_text.text_9763b44626", value1=target.exported_mesh_count, value2=target.exported_texture_count, value3=target.exported_material_count, value4=target.failed_count)
         )
         if target.note:
-            lines.append(f"- 备注：{target.note}")
+            lines.append(tr("report.character_preview_assembly_report_to_text.text_3833cc1e5e", value1=target.note))
         if target.items:
-            lines.append("- 文件：")
+            lines.append(tr("report.precise_asset_export_report_to_text.text_00d3c49753"))
             for item in target.items[:60]:
                 status = "OK" if item.ok else "FAIL"
                 path = item.output_path or item.error or ""
@@ -2961,16 +2960,16 @@ def precise_asset_export_report_to_text(report: PreciseAssetExportReport) -> str
                 lines.append(f"  - [{status}] {item.kind}/{item.match_kind}: {item.name or item.path_id}{extra_text} -> {path}")
         if target.warnings:
             for warning in target.warnings[:20]:
-                lines.append(f"- 警告：{warning}")
+                lines.append(tr("report.precise_asset_export_report_to_text.text_546cdaa73e", value1=warning))
         lines.append("")
 
     if report.obj_paths:
-        lines.append("## 可预览 OBJ")
+        lines.append(tr("report.precise_asset_export_report_to_text.text_905d7574bf"))
         for path in report.obj_paths[:120]:
             lines.append(f"- {path}")
         lines.append("")
     if report.warnings:
-        lines.append("## 全局警告")
+        lines.append(tr("report.precise_asset_export_report_to_text.text_de1eeaef92"))
         for warning in report.warnings[:80]:
             lines.append(f"- {warning}")
     return "\n".join(lines)

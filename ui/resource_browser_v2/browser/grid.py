@@ -1,6 +1,8 @@
 # 卡片浏览器网格 mixin：负责虚拟网格布局、滚动、命中测试和选择呈现。
 from __future__ import annotations
 
+
+from app.i18n import tr
 import os
 import time
 import uuid
@@ -1037,7 +1039,7 @@ class ResourceBrowserGridMixin:
     def _card_needs_thumbnail_queue(self, card: ResourceCard) -> bool:
         try:
             text = str(card.preview.text() or "").strip()
-            if text and text != "无预览":
+            if text and text != tr("card_browser.apply_loaded_entry_detail.text_6fd0592e68"):
                 return True
             pix = card.preview.pixmap()
             return pix is None or pix.isNull()

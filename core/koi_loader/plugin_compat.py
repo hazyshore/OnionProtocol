@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -80,27 +82,27 @@ class PluginCompatibilityReport:
         return len(self.source_specific_keys) + len(self.unknown_keys)
 
     def to_text(self) -> str:
-        lines = ["插件兼容："]
-        lines.append(f"- 当前类型：{self.source_game.upper()}  ->  目标类型：{self.target_game.upper()}")
+        lines = [tr("report.to_text.text_36027d769c")]
+        lines.append(tr("report.to_text.text_413ef3309d", value1=self.source_game.upper(), value2=self.target_game.upper()))
         if not self.source_keys:
-            lines.append("- KKEx：未检测到可分析的插件键。")
+            lines.append(tr("report.to_text.text_86eebab07f"))
             return "\n".join(lines)
 
-        lines.append(f"- 识别到插件键：{len(self.source_keys)} 项")
+        lines.append(tr("report.to_text.text_382259014b", value1=len(self.source_keys)))
         if self.shared_keys:
-            lines.append(f"- 通用插件：{len(self.shared_keys)} 项")
+            lines.append(tr("report.to_text.text_23046cffb9", value1=len(self.shared_keys)))
             lines.append("  " + ", ".join(self.shared_keys))
         if self.source_specific_keys:
-            lines.append(f"- 当前卡插件：{len(self.source_specific_keys)} 项")
+            lines.append(tr("report.to_text.text_c2c71bf1b8", value1=len(self.source_specific_keys)))
             lines.append("  " + ", ".join(self.source_specific_keys))
         if self.target_specific_keys:
-            lines.append(f"- 目标游戏插件：{len(self.target_specific_keys)} 项")
+            lines.append(tr("report.to_text.text_f812077030", value1=len(self.target_specific_keys)))
             lines.append("  " + ", ".join(self.target_specific_keys))
         if self.unknown_keys:
-            lines.append(f"- 其他插件：{len(self.unknown_keys)} 项")
+            lines.append(tr("report.to_text.text_a9e752caaa", value1=len(self.unknown_keys)))
             lines.append("  " + ", ".join(self.unknown_keys))
         if self.notes:
-            lines.append("- KKEx 数据：转换后保留。")
+            lines.append(tr("report.to_text.text_a66bd93be8"))
             for note in self.notes:
                 lines.append(f"  - {note}")
         return "\n".join(lines)
@@ -119,7 +121,7 @@ def build_plugin_compatibility_report(card, target_game: str) -> PluginCompatibi
     block = getattr(card, "blocks", {}).get("KKEx")
     data = block.data if block is not None else None
     if not isinstance(data, dict):
-        return PluginCompatibilityReport(source_game=source_game, target_game=target_game, notes=["未找到可分析的 KKEx 字典。"])
+        return PluginCompatibilityReport(source_game=source_game, target_game=target_game, notes=[tr("report.build_plugin_compatibility_report.text_b85de7b09a")])
 
     keys = _sorted_unique([_normalize_key(key) for key in data.keys()])
     shared = [key for key in keys if key in _SHARED_KEYS]
@@ -133,11 +135,11 @@ def build_plugin_compatibility_report(card, target_game: str) -> PluginCompatibi
     notes: list[str] = []
     for key in source_specific:
         if key == "PluginListTool":
-            notes.append("PluginListTool：插件清单记录，转换后保留。")
+            notes.append(tr("report.build_plugin_compatibility_report.text_d56b335c04"))
         else:
-            notes.append(f"{key}：原卡包含此插件数据，转换后保留。")
+            notes.append(tr("report.build_plugin_compatibility_report.text_cea0220269", value1=key))
     for key in unknown:
-        notes.append(f"{key}：原卡包含此插件数据，转换后保留。")
+        notes.append(tr("report.build_plugin_compatibility_report.text_cea0220269", value1=key))
 
     return PluginCompatibilityReport(
         source_game=source_game,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from core.koi_loader.batch_tools import BATCH_STATUS_COMPLETE, BATCH_STATUS_MISSING, BATCH_STATUS_NO_DEPENDENCIES
 from core.koi_loader.zipmod_cache import lookup_zipmod_info
 from core.koi_tools import detect_card
 from ui.resource_browser_v2.shared import _game_from_card_marker
@@ -41,7 +42,7 @@ def _sync_item_dependency_report(self, report, path: str | Path | None = None) -
         seen_paths.add(info.path)
         item.available_mod_paths.append(info.path)
         item.available_mod_names.append(info.name or info.file_name or req.guid)
-    item.status = "\u7f3a\u5931" if report.missing else ("\u4f9d\u8d56\u5b8c\u6574" if report.required else "\u65e0\u4f9d\u8d56\u7ebf\u7d22")
+    item.status = BATCH_STATUS_MISSING if report.missing else (BATCH_STATUS_COMPLETE if report.required else BATCH_STATUS_NO_DEPENDENCIES)
     _sync_manage_item_to_index(self, item)
 
 

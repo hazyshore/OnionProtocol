@@ -1,6 +1,8 @@
 """Settings and memory limits for card dependency parsing."""
 from __future__ import annotations
 
+
+from app.i18n import tr
 from dataclasses import dataclass
 import os
 from typing import Any
@@ -102,9 +104,9 @@ def calculate_regular_worker_runtime_limit(
     reasons: list[str] = []
     if actual < requested_workers:
         if cpu_count < requested_workers or ui_limit < requested_workers:
-            reasons.append("逻辑 CPU 数")
+            reasons.append(tr("modrepo.calculate_regular_worker_runtime_limit.text_e2f47ca0fd"))
         if batches < requested_workers:
-            reasons.append("普通卡批次数")
+            reasons.append(tr("modrepo.calculate_regular_worker_runtime_limit.text_f93e5514cc"))
     return RegularWorkerLimit(
         requested=requested_workers,
         actual=max(0, int(actual)),
@@ -224,13 +226,13 @@ def calculate_scene_worker_runtime_limit(
     reasons: list[str] = []
     if actual < requested_workers:
         if stable_ui_limit < requested_workers:
-            reasons.append("物理内存界面上限")
+            reasons.append(tr("modrepo.calculate_scene_worker_runtime_limit.text_d99e52f71d"))
         if memory_limit < requested_workers:
-            reasons.append("当前可用内存")
+            reasons.append(tr("modrepo.calculate_scene_worker_runtime_limit.text_492b968405"))
         if cpu_limit < requested_workers:
-            reasons.append("逻辑 CPU 数")
+            reasons.append(tr("modrepo.calculate_regular_worker_runtime_limit.text_e2f47ca0fd"))
         if scenes < requested_workers:
-            reasons.append("场景卡数量")
+            reasons.append(tr("modrepo.calculate_scene_worker_runtime_limit.text_07e8f45cd0"))
 
     return SceneWorkerLimit(
         requested=requested_workers,

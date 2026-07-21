@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+
+from app.i18n import tr
+
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, Qt
@@ -25,7 +28,7 @@ class _PyVistaPreviewSurface(QWidget):
         super().__init__(parent)
         self.setObjectName("PyVistaPreviewSurface")
         self.setMinimumHeight(320)
-        self.scene = PreviewScene(title="PyVistaQt 增强预览")
+        self.scene = PreviewScene(title=tr("ui.init.text_2c72d98ba4"))
         self._last_error = ""
         self._plotter = None
         self._interaction_mode = ""
@@ -45,9 +48,7 @@ class _PyVistaPreviewSurface(QWidget):
         layout.setSpacing(0)
         if not _PYVISTA_AVAILABLE:
             self._fallback = QLabel(
-                "PyVistaQt / VTK 不可用。\n"
-                "请安装：pip install pyvista pyvistaqt vtk\n\n"
-                f"当前错误：{_PYVISTA_ERROR}"
+                tr("ui.init.text_c6df394244", value1=_PYVISTA_ERROR)
             )
             self._fallback.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._fallback.setWordWrap(True)
@@ -73,14 +74,12 @@ class _PyVistaPreviewSurface(QWidget):
                 self._plotter.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             except Exception:
                 pass
-            self._draw_empty_scene("PyVistaQt 增强预览已就绪。请加载 OBJ 组合或 GLB。")
+            self._draw_empty_scene(tr("ui.init.text_ffb8090061"))
         except Exception as exc:
             self._last_error = str(exc)
             self._plotter = None
             self._fallback = QLabel(
-                "PyVistaQt 预览窗口初始化失败。\n"
-                "可以继续使用轻量预览或外部查看器。\n\n"
-                f"错误：{exc}"
+                tr("ui.init.text_61351ba83c", value1=exc)
             )
             self._fallback.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._fallback.setWordWrap(True)
@@ -94,7 +93,7 @@ class _PyVistaPreviewSurface(QWidget):
     def available(self) -> bool:
         return bool(_PYVISTA_AVAILABLE and self._plotter is not None)
 
-    def _draw_empty_scene(self, message: str = "未加载模型。"):
+    def _draw_empty_scene(self, message: str = tr("ui.draw_empty_scene.text_2a486fcc09")):
         if not self._plotter:
             return
         try:
@@ -209,7 +208,7 @@ class _PyVistaPreviewSurface(QWidget):
             return None
 
     def load_scene(self, scene: PreviewScene, *, reset_camera: bool = True):
-        self.scene = scene or PreviewScene(title="PyVistaQt 增强预览")
+        self.scene = scene or PreviewScene(title=tr("ui.init.text_2c72d98ba4"))
         if not self.available:
             return
         camera_snapshot = None if reset_camera else self._camera_snapshot()
@@ -224,13 +223,13 @@ class _PyVistaPreviewSurface(QWidget):
                 if self._add_or_update_mesh_actor(mesh, idx, body_as_reference=body_as_reference, add_missing=True):
                     added += 1
             if added <= 0:
-                self._draw_empty_scene("没有可显示的 Mesh。请检查 OBJ / GLB 是否成功生成。")
+                self._draw_empty_scene(tr("ui.load_scene.text_b0e8be0b84"))
                 return
             self._draw_selection_overlay()
             if not self._review_presentation:
                 try:
                     self._plotter.add_text(
-                        f"{self.scene.title} | Mesh {self.scene.mesh_count} | 顶点 {self.scene.vertex_count} | 三角面 {self.scene.triangle_count}",
+                        tr("ui.load_scene.text_001ea386e1", value1=self.scene.title, value2=self.scene.mesh_count, value3=self.scene.vertex_count, value4=self.scene.triangle_count),
                         position="upper_left",
                         font_size=9,
                         color="#cdd6f4",
@@ -263,7 +262,7 @@ class _PyVistaPreviewSurface(QWidget):
             self._last_error = ""
         except Exception as exc:
             self._last_error = str(exc)
-            self._draw_empty_scene(f"PyVistaQt 绘制失败：{exc}")
+            self._draw_empty_scene(tr("ui.load_scene.text_c0acca41f4", value1=exc))
 
     def _add_or_update_mesh_actor(
         self,
@@ -347,7 +346,7 @@ class _PyVistaPreviewSurface(QWidget):
                     return True
                 except Exception as fallback_exc:
                     self.scene.warnings.append(f"PyVista solid fallback failed: {mesh.name} | {fallback_exc}")
-            self.scene.warnings.append(f"PyVista 添加 Mesh 失败：{mesh.name} | {exc}")
+            self.scene.warnings.append(tr("ui.add_or_update_mesh_actor.text_e96408a1cc", value1=mesh.name, value2=exc))
             return False
 
     def _configure_review_lighting(self) -> None:
@@ -365,7 +364,7 @@ class _PyVistaPreviewSurface(QWidget):
                 )
             )
         except Exception as exc:
-            self.scene.warnings.append(f"审阅灯光初始化失败：{exc}")
+            self.scene.warnings.append(tr("ui.configure_review_lighting.text_5a10bc3d25", value1=exc))
 
     def _update_actor_geometry(self, actor, poly) -> None:
         try:
@@ -962,10 +961,10 @@ class _PyVistaPreviewSurface(QWidget):
 
     def status_text(self) -> str:
         if self.available:
-            return "增强 3D 预览：PyVistaQt / VTK 已启用，可进行原生嵌入式 3D 预览。"
+            return tr("ui.status_text.text_c36926d523")
         if _PYVISTA_AVAILABLE:
-            return f"增强 3D 预览：PyVistaQt 已安装，但预览窗口初始化失败：{self._last_error or '未知错误'}"
-        return f"增强 3D 预览：PyVistaQt / VTK 未安装。请执行 pip install pyvista pyvistaqt vtk。错误：{_PYVISTA_ERROR}"
+            return tr("ui.status_text.text_8580679aa0", value1=self._last_error or tr("card_browser.mark_duplicate_scan_failed.text_5f76edc5de"))
+        return tr("ui.status_text.text_c4b9484baf", value1=_PYVISTA_ERROR)
 
     def dispose(self) -> None:
         plotter = self._plotter

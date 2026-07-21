@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict
 
+from app.i18n import tr
 from .models import GamePaths
 
 
@@ -122,16 +123,16 @@ def validate_game_root(root, game_key: str) -> tuple[bool, str]:
     executable = expected_game_executable(game)
     path = _directory(root)
     if not _path_text(root):
-        return False, f"请选择 {label} 游戏根目录。"
+        return False, tr("path.game.choose_root", game=label)
     if not path.is_dir():
-        return False, f"{label} 游戏根目录不存在：{path}"
+        return False, tr("path.game.root_missing", game=label, path=path)
     if not _can_read_directory(path):
-        return False, f"{label} 游戏根目录无法读取，请检查目录权限：{path}"
+        return False, tr("path.game.root_unreadable", game=label, path=path)
 
     parent_root = _nearest_parent_game_root(path)
     if parent_root and not _has_root_executable(path, executable):
         subdir_label = COMMON_GAME_SUBDIR_NAMES.get(path.name.lower(), path.name)
-        return False, f"你选到了 {subdir_label} 子目录，请选择包含 {executable} 的游戏根目录：{parent_root}"
+        return False, tr("path.game.subfolder_selected", subfolder=subdir_label, executable=executable, root=parent_root)
 
     other_detected = [
         (other_game, other_executable)
@@ -141,18 +142,18 @@ def validate_game_root(root, game_key: str) -> tuple[bool, str]:
     if executable and not _has_root_executable(path, executable):
         if other_detected:
             detected_game, detected_executable = other_detected[0]
-            return False, f"这是 {_game_label(detected_game)} 游戏根目录（找到 {detected_executable}），不能作为 {label} 根目录。"
-        return False, f"{label} 游戏根目录选择不正确，根目录下未找到 {executable}。"
+            return False, tr("path.game.wrong_game", detected_game=_game_label(detected_game), executable=detected_executable, game=label)
+        return False, tr("path.game.executable_missing", game=label, executable=executable)
     if other_detected:
         detected = ", ".join(f"{_game_label(game_key)}:{exe}" for game_key, exe in other_detected)
-        return False, f"{label} 游戏根目录选择不正确，同时检测到其他游戏启动文件：{detected}。"
+        return False, tr("path.game.other_executable", game=label, detected=detected)
 
     missing_dirs = [name for name in GAME_ROOT_REQUIRED_DIRS if not (path / name).is_dir()]
     if missing_dirs:
-        return False, f"{label} 游戏根目录结构不完整，缺少目录：{', '.join(missing_dirs)}。"
+        return False, tr("path.game.dirs_missing", game=label, directories=", ".join(missing_dirs))
     unreadable_dirs = [name for name in GAME_ROOT_REQUIRED_DIRS if not _can_read_directory(path / name)]
     if unreadable_dirs:
-        return False, f"{label} 游戏关键目录无法读取，请检查权限：{', '.join(unreadable_dirs)}。"
+        return False, tr("path.game.dirs_unreadable", game=label, directories=", ".join(unreadable_dirs))
     return True, ""
 
 
@@ -165,7 +166,7 @@ def validate_game_root_pair(root, game_key: str, configured_paths: Dict[str, str
     other_game = "kks" if game == "kk" else "kk" if game == "kks" else ""
     other_root = cfg.get(f"{other_game}_root", "") if other_game else ""
     if other_root and _same_directory(_directory(root), _directory(other_root)):
-        return False, f"KK 和 KKS 游戏根目录不能设置为同一个路径：{root}"
+        return False, tr("path.game.same_root", path=root)
     return True, ""
 
 
@@ -177,13 +178,13 @@ def validate_mod_repository(
 ) -> tuple[bool, str]:
     path = _directory(root)
     if not _path_text(root):
-        return False, "请选择 Mod 仓库目录。"
+        return False, tr("path.repository.choose")
     if not path.is_dir():
-        return False, f"Mod 仓库目录不存在：{path}"
+        return False, tr("path.repository.missing", path=path)
     if not _can_read_directory(path):
-        return False, f"Mod 仓库目录无法读取，请检查目录权限：{path}"
+        return False, tr("path.repository.unreadable", path=path)
     if _detect_root_game(path):
-        return False, "Mod 仓库目录不能选择 KK/KKS 游戏根目录。"
+        return False, tr("path.repository.game_root")
 
     cfg = configured_paths or {}
     current_key = str(repository_key or "").strip()
@@ -193,12 +194,12 @@ def validate_mod_repository(
             if current_text and _same_directory(path, _directory(current_text)):
                 current_key = key
                 break
-    for key, label in (("mod_repository", "主 Mod 仓库目录"), ("mod_repository_2", "备用 Mod 仓库目录")):
+    for key, label in (("mod_repository", tr("path.repository.primary")), ("mod_repository_2", tr("path.repository.secondary"))):
         if key == current_key:
             continue
         other_text = str(cfg.get(key, "") or "").strip()
         if other_text and _same_directory(path, _directory(other_text)):
-            return False, f"Mod 仓库目录不能和{label}相同：{other_text}"
+            return False, tr("path.repository.duplicate", label=label, path=other_text)
 
     for game_key, game_label in (("kk", "KK"), ("kks", "KKS")):
         game_root_text = str(cfg.get(f"{game_key}_root", "") or "").strip()
@@ -206,18 +207,18 @@ def validate_mod_repository(
             continue
         game_root = _directory(game_root_text)
         if game_root.is_dir() and _is_same_or_child_path(path, game_root):
-            return False, f"Mod 仓库目录不能放在 {game_label} 游戏目录内部：{game_root}"
+            return False, tr("path.repository.inside_game", game=game_label, path=game_root)
 
     parent_root = _nearest_parent_game_root(path)
     if parent_root:
-        return False, f"Mod 仓库目录不能选择游戏目录内部的子目录：{parent_root}"
+        return False, tr("path.repository.game_subfolder", path=parent_root)
     return True, ""
 
 
 def detect_game_type(root) -> str:
     root = Path(root)
     if not root.is_dir():
-        return "未找到目录"
+        return tr("path.game.directory_missing")
     exe_map = {
         "KoikatsuSunshine.exe": "KKS",
         "Koikatu.exe": "KK",
@@ -228,12 +229,12 @@ def detect_game_type(root) -> str:
         if (root / exe).exists():
             return label
     if (root / "UserData").exists() or (root / "mods").exists():
-        return "可能是 KK/KKS 目录"
-    return "未识别"
+        return tr("path.game.possible")
+    return tr("path.game.unrecognized")
 
 
 def path_status(path: str) -> str:
     if not path:
-        return "未设置"
+        return tr("path.status.not_set")
     p = Path(path)
-    return "已找到" if p.exists() else "未找到"
+    return tr("path.status.found") if p.exists() else tr("path.status.missing")
