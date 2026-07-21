@@ -135,7 +135,10 @@ class ResourceFlowLayout(QLayout):
                 if is_last_single:
                     hint.setWidth(max(1, effective.width()))
             next_x = x + hint.width() + self._horizontal_spacing
-            if next_x - self._horizontal_spacing > effective.right() and line_height > 0:
+            if (
+                next_x - self._horizontal_spacing > effective.x() + effective.width()
+                and line_height > 0
+            ):
                 x = effective.x()
                 y += line_height + self._vertical_spacing
                 next_x = x + hint.width() + self._horizontal_spacing

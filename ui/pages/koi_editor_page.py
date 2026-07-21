@@ -23,12 +23,16 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QHeaderView,
     QProgressDialog,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
     QFrame,
     QVBoxLayout,
     QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
+    QStylePainter,
     QWidget,
 )
 
@@ -83,6 +87,7 @@ from core.koi_tools import (
     save_low_risk_character_fields,
 )
 from ui.resource_browser_v2.image_utils import _fit_manage_preview_pixmap
+from ui.resource_browser_v2.browser.flow import ResourceFlowLayout
 from ui.floating_scrollbars import FloatingScrollBars
 
 
@@ -119,6 +124,8 @@ def _personality_combo() -> QComboBox:
     combo = QComboBox()
     combo.setObjectName("PathLineEdit")
     combo.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(10)
     combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     combo.setToolTip(tr("editor.personality.tooltip"))
     return combo
@@ -133,6 +140,8 @@ def _value_combo(
     combo = QComboBox()
     combo.setObjectName("PathLineEdit")
     combo.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(10)
     combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     combo.addItem(placeholder or tr("editor.value.keep"), None)
     for value, label in options:
@@ -166,10 +175,23 @@ def _set_combo_data(combo: QComboBox, value):
         combo.blockSignals(False)
 
 
+class _ElidingCheckBox(QCheckBox):
+    def paintEvent(self, _event) -> None:
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        text_rect = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxContents, option, self)
+        option.text = self.fontMetrics().elidedText(
+            option.text, Qt.TextElideMode.ElideRight, max(0, text_rect.width())
+        )
+        painter = QStylePainter(self)
+        painter.drawControl(QStyle.ControlElement.CE_CheckBox, option)
+
+
 def _check_box(label: str) -> QCheckBox:
-    check = QCheckBox(label)
+    check = _ElidingCheckBox(label)
     check.setObjectName("KoiEditorCheckBox")
     check.setFixedHeight(_COMPACT_FIELD_HEIGHT)
+    check.setToolTip(label)
     return check
 
 
@@ -180,18 +202,22 @@ def _checkbox_grid(
     columns: int = 3,
 ) -> tuple[QWidget, dict[str, QCheckBox]]:
     widget = QWidget()
-    layout = QGridLayout(widget)
+    widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    layout = ResourceFlowLayout(
+        widget,
+        horizontal_spacing=8,
+        vertical_spacing=2,
+        preferred_item_width=112,
+        fill_rows=True,
+        max_columns=columns,
+    )
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setHorizontalSpacing(8)
-    layout.setVerticalSpacing(2)
     checks: dict[str, QCheckBox] = {}
-    for index, (key, label) in enumerate(fields):
+    for key, label in fields:
         translated = tr(f"{label_key_prefix}.{key}") if label_key_prefix else label
         check = _check_box(translated)
         checks[key] = check
-        layout.addWidget(check, index // columns, index % columns)
-    for column in range(columns):
-        layout.setColumnStretch(column, 1)
+        layout.addWidget(check)
     return widget, checks
 
 
@@ -235,7 +261,9 @@ def _birth_spin(max_value: int) -> QSpinBox:
     spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
     spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus)
     spin.setFixedHeight(_COMPACT_FIELD_HEIGHT)
-    spin.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    spin.setMinimumWidth(88)
+    spin.setMaximumWidth(120)
+    spin.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     return spin
 
 
@@ -259,6 +287,36 @@ def _editor_action_button(text: str, callback, tooltip: str = "") -> QPushButton
         button.setToolTip(tooltip)
     button.clicked.connect(callback)
     return button
+
+
+class _EditorFlowHeader(QWidget):
+    def __init__(self, object_name: str):
+        super().__init__()
+        self.setObjectName(object_name)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.flow_layout = ResourceFlowLayout(self, horizontal_spacing=8, vertical_spacing=6)
+        self.flow_layout.setContentsMargins(0, 0, 0, 0)
+
+    def sizeHint(self) -> QSize:
+        width = self.width() if self.width() > 0 else 600
+        return QSize(width, self.flow_layout.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, self.flow_layout.minimumSize().height())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.updateGeometry()
+
+
+def _editor_flow_header(title: QLabel, buttons: tuple[QPushButton, ...], object_name: str) -> QWidget:
+    header = _EditorFlowHeader(object_name)
+    header.flow_layout.addWidget(title)
+    for button in buttons:
+        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        header.flow_layout.addWidget(button)
+    return header
 
 
 def _editor_queue_key(path: str | Path) -> str:
@@ -1041,8 +1099,32 @@ def setup_koi_editor_page(window):
     self.koi_editor_path_line.hide()
     self.koi_editor_new_preview_path = ""
 
-    group_fields, fields_layout = self.create_card("", "KoiSharePanel")
+    group_fields, fields_card_layout = self.create_card("", "KoiSharePanel")
+    fields_card_layout.setContentsMargins(0, 0, 0, 0)
+    fields_card_layout.setSpacing(0)
+
+    fields_scroll = QScrollArea()
+    fields_scroll.setObjectName("KoiEditorFieldsScroll")
+    fields_scroll.setFrameShape(QFrame.Shape.NoFrame)
+    fields_scroll.setWidgetResizable(True)
+    fields_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    fields_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    fields_scroll.viewport().setAutoFillBackground(False)
+    fields_scroll.setStyleSheet(
+        "QScrollArea#KoiEditorFieldsScroll { background: transparent; border: none; }"
+        "QScrollArea#KoiEditorFieldsScroll QWidget#qt_scrollarea_viewport { background: transparent; }"
+        "QScrollArea#KoiEditorFieldsScroll QWidget#KoiEditorFieldsContent { background: transparent; }"
+    )
+
+    fields_content = QWidget()
+    fields_content.setObjectName("KoiEditorFieldsContent")
+    fields_content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    fields_layout = QVBoxLayout(fields_content)
     _apply_editor_card_layout(fields_layout)
+    fields_scroll.setWidget(fields_content)
+    fields_card_layout.addWidget(fields_scroll)
+    self.koi_editor_fields_scroll = fields_scroll
+    self.koi_editor_fields_scrollbars = FloatingScrollBars(fields_scroll)
     main_splitter = QSplitter(Qt.Orientation.Horizontal)
     main_splitter.setObjectName("KoiEditorSplitter")
     main_splitter.setChildrenCollapsible(False)
@@ -1056,13 +1138,8 @@ def setup_koi_editor_page(window):
     group_fields.setMinimumHeight(_FIELDS_CARD_HEIGHT)
     fields_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-    fields_header = QHBoxLayout()
-    fields_header.setContentsMargins(0, 0, 0, 0)
-    fields_header.setSpacing(8)
     title_label = QLabel(tr("editor.read_write"))
     title_label.setObjectName("CardTitle")
-    fields_header.addWidget(title_label)
-    fields_header.addStretch(1)
     action_buttons = [
         _editor_action_button(tr("editor.save_as"), lambda: save_edit_card_as(self)),
         _editor_action_button(tr("editor.overwrite"), lambda: overwrite_edit_card(self)),
@@ -1070,15 +1147,18 @@ def setup_koi_editor_page(window):
     ]
     for button in action_buttons:
         button.setObjectName("KoiEditorHeaderActionButton")
-        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        fields_header.addWidget(button)
     btn_replace_preview = QPushButton(tr("editor.replace_preview"))
     btn_replace_preview.setObjectName("KoiEditorHeaderActionButton")
     btn_replace_preview.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     btn_replace_preview.setToolTip(tr("editor.replace_preview_tooltip"))
     btn_replace_preview.clicked.connect(lambda: replace_card_preview_image(self))
-    fields_header.addWidget(btn_replace_preview)
-    fields_layout.addLayout(fields_header)
+    fields_layout.addWidget(
+        _editor_flow_header(
+            title_label,
+            (*action_buttons, btn_replace_preview),
+            "KoiEditorFieldsHeader",
+        )
+    )
 
     summary_frame = QFrame()
     summary_frame.setObjectName("KoiEditorSummaryFrame")
@@ -1181,8 +1261,6 @@ def setup_koi_editor_page(window):
     )
     self.koi_edit_birth_month = _birth_spin(12)
     self.koi_edit_birth_day = _birth_spin(31)
-    self.koi_edit_birth_month.setFixedWidth(120)
-    self.koi_edit_birth_day.setFixedWidth(120)
     self.koi_edit_comment = _edit_line(tr("editor.field.comment_placeholder"))
 
     birth_row = QHBoxLayout()
@@ -1194,16 +1272,14 @@ def setup_koi_editor_page(window):
     month_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     birth_row.addWidget(month_label)
     birth_row.addWidget(self.koi_edit_birth_month)
-    birth_row.addStretch(1)
     day_label = QLabel(tr("editor.field.day"))
     day_label.setObjectName("FormLabel")
     day_label.setFixedHeight(_COMPACT_FIELD_HEIGHT)
     day_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     birth_row.addWidget(day_label)
     birth_row.addWidget(self.koi_edit_birth_day)
-    birth_row.addStretch(1)
-    birth_row.setStretch(2, 1)
-    birth_row.setStretch(5, 1)
+    birth_row.setStretch(1, 1)
+    birth_row.setStretch(3, 1)
 
     birth_widget = QWidget()
     birth_widget.setLayout(birth_row)
@@ -1239,8 +1315,12 @@ def setup_koi_editor_page(window):
     profile_tabs = QTabWidget()
     profile_tabs.setObjectName("KoiEditorTabs")
     make_tool_tabs_transparent(profile_tabs)
+    profile_tabs.tabBar().setUsesScrollButtons(True)
+    profile_tabs.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
+    profile_tabs.tabBar().setExpanding(False)
     profile_tabs.setFixedHeight(296)
     profile_tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    self.koi_editor_profile_tabs = profile_tabs
 
     answer_widget, self.koi_edit_answer_checks = _checkbox_grid(
         ANSWER_FIELDS, label_key_prefix="editor.option.answer", columns=3
@@ -1257,7 +1337,7 @@ def setup_koi_editor_page(window):
     weak_row.setContentsMargins(0, 0, 0, 0)
     weak_label = QLabel(tr("editor.field.weak_point"))
     weak_label.setObjectName("FormLabel")
-    weak_label.setFixedWidth(64)
+    weak_label.setMinimumWidth(64)
     self.koi_edit_weak_point = _value_combo(
         WEAK_POINT_OPTIONS, label_key_prefix="editor.option.weak_point"
     )
@@ -1297,13 +1377,8 @@ def setup_koi_editor_page(window):
     _set_check_dict(self.koi_edit_denial_checks, {})
     _set_check_dict(self.koi_edit_skin_effect_checks, {})
 
-    queue_header = QHBoxLayout()
-    queue_header.setContentsMargins(0, 4, 0, 0)
-    queue_header.setSpacing(8)
     queue_title = QLabel(tr("editor.queue.title"))
     queue_title.setObjectName("CardTitle")
-    queue_header.addWidget(queue_title)
-    queue_header.addStretch(1)
     self.koi_editor_queue_load_button = QPushButton(tr("editor.queue.load"))
     self.koi_editor_queue_load_button.setObjectName("KoiEditorHeaderActionButton")
     self.koi_editor_queue_load_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
@@ -1324,16 +1399,16 @@ def setup_koi_editor_page(window):
     self.koi_editor_queue_to_kks_button.setObjectName("KoiEditorHeaderActionButton")
     self.koi_editor_queue_to_kks_button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     self.koi_editor_queue_to_kks_button.clicked.connect(lambda: batch_convert_editor_queue(self, "kks"))
-    for button in (
+    queue_buttons = (
         self.koi_editor_queue_load_button,
         self.koi_editor_queue_remove_button,
         self.koi_editor_queue_clear_button,
         self.koi_editor_queue_to_kk_button,
         self.koi_editor_queue_to_kks_button,
-    ):
-        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        queue_header.addWidget(button)
-    fields_layout.addLayout(queue_header)
+    )
+    fields_layout.addWidget(
+        _editor_flow_header(queue_title, queue_buttons, "KoiEditorQueueHeader")
+    )
 
     editor_queue_columns = _editor_queue_columns()
     self.koi_editor_queue_table = QTableWidget(0, len(editor_queue_columns))
@@ -1376,13 +1451,8 @@ def setup_koi_editor_page(window):
     _apply_editor_card_layout(report_layout)
     group_report.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     group_report.setMinimumHeight(0)
-    report_header = QHBoxLayout()
-    report_header.setContentsMargins(0, 0, 0, 0)
-    report_header.setSpacing(8)
     report_title = QLabel(tr("editor.info.title"))
     report_title.setObjectName("CardTitle")
-    report_header.addWidget(report_title)
-    report_header.addStretch(1)
     btn_diff = QPushButton(tr("editor.diff"))
     btn_diff.setObjectName("KoiEditorHeaderActionButton")
     btn_diff.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
@@ -1403,18 +1473,24 @@ def setup_koi_editor_page(window):
     btn_export_json.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     btn_export_json.setToolTip(tr("editor.export_json_tooltip"))
     btn_export_json.clicked.connect(lambda: export_inspection_json_file(self))
-    for button in (btn_diff, btn_blocks, btn_json, btn_export_json):
-        report_header.addWidget(button)
     btn_plugin = QPushButton(tr("editor.plugin"))
     btn_plugin.setObjectName("KoiEditorHeaderActionButton")
     btn_plugin.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     btn_plugin.setToolTip(tr("editor.plugin_tooltip"))
     btn_plugin.clicked.connect(lambda: show_plugin_compatibility_report(self))
-    report_header.addWidget(btn_plugin)
-    report_layout.addLayout(report_header)
+    report_layout.addWidget(
+        _editor_flow_header(
+            report_title,
+            (btn_diff, btn_blocks, btn_json, btn_export_json, btn_plugin),
+            "KoiEditorReportHeader",
+        )
+    )
     self.koi_editor_tabs = QTabWidget()
     self.koi_editor_tabs.setObjectName("KoiEditorTabs")
     make_tool_tabs_transparent(self.koi_editor_tabs)
+    self.koi_editor_tabs.tabBar().setUsesScrollButtons(True)
+    self.koi_editor_tabs.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
+    self.koi_editor_tabs.tabBar().setExpanding(False)
     self.koi_editor_tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     self.koi_editor_report = QTextEdit()
     self.koi_editor_report.setReadOnly(True)

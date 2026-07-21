@@ -568,7 +568,7 @@
     "report.precise_asset_export_report_to_text.text_4d61c1af5f": "- 候选：exact={value1}, refs={value2}, mesh={value3}, texture={value4}, material={value5}",
     "report.precise_asset_export_report_to_text.text_9763b44626": "- 导出：mesh={value1}, texture={value2}, material={value3}, failed={value4}",
     "report.export_precise_character_assets.text_42ebb3ba78": "写入导出报告失败：{value1}",
-    "report.load_preview_face_style.text_06a5f72b59": "璇诲彇瑙掕壊鍗¤劯閮ㄦ牱寮忓け璐ワ細{value1}",
+    "report.load_preview_face_style.text_06a5f72b59": "读取角色卡脸部样式失败：{value1}",
     "report.load_preview_material_binding_index.text_851f24b0b8": "预览材质表不存在，已跳过：{value1}",
     "report.load_bundle_objects.text_275cc0ee85": "UnityPy 读取 AssetBundle 失败：{value1}",
     "report.load_preview_material_binding_index.text_3d2fe97b21": "读取预览材质表失败：{value1} | {value2}",

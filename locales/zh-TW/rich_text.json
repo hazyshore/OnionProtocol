@@ -1,0 +1,314 @@
+{
+  "strings": {},
+  "plurals": {},
+  "rich_text": {
+    "page.unpack_pack.title": [
+      {
+        "text": "解包 / 打包",
+        "role": "title_plain"
+      }
+    ],
+    "page.unpack_pack.subtitle": [
+      {
+        "text": "解包、偽裝打包與分卷處理",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.card_browser.title": [
+      {
+        "text": "卡片",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "瀏覽器",
+        "role": "title_plain"
+      }
+    ],
+    "page.card_browser.subtitle": [
+      {
+        "text": "識別角色卡、檢查缺失 Mod，並批次整理卡片資源",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_editor.title": [
+      {
+        "text": "角色卡",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "編輯",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_editor.subtitle": [
+      {
+        "text": "低風險欄位安全寫回，預設另存為並支援覆蓋前自動備份",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_share.title": [
+      {
+        "text": "分享",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "整理匯入",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_share.subtitle": [
+      {
+        "text": "生成分享包、整理檔案、匯入恢復",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_zipmod.title": [
+      {
+        "text": "Mod",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " 倉庫",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_zipmod.subtitle": [
+      {
+        "text": "掃描本地 Mod manifest，生成 GUID、版本和路徑索引",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_scene.title": [
+      {
+        "text": "場景卡",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "工具",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_scene.subtitle": [
+      {
+        "text": "分析 KK/KKS Studio 場景卡、提取內嵌角色並檢查依賴",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.checkin.title": [
+      {
+        "text": "簽到",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "助手",
+        "role": "title_plain"
+      }
+    ],
+    "page.checkin.subtitle": [
+      {
+        "text": "執行論壇簽到、水帖與通知配置",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.log.title": [
+      {
+        "text": "執行",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "日誌",
+        "role": "title_plain"
+      }
+    ],
+    "page.log.subtitle": [
+      {
+        "text": "檢視環境檢測、目錄變更、任務進度與輸出驗證記錄",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.settings.title": [
+      {
+        "text": "軟體",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "設定",
+        "role": "title_plain"
+      }
+    ],
+    "page.settings.subtitle": [
+      {
+        "text": "戀活路徑設定、輸出路徑與後續設定入口",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.about.title": [
+      {
+        "text": "關於",
+        "role": "title_emphasis"
+      }
+    ],
+    "page.about.subtitle": [
+      {
+        "text": "壓縮工具狀態、軟體資訊與版本說明",
+        "role": "subtitle_plain"
+      }
+    ]
+  },
+  "theme_rich_text": {
+    "re_zero_isekai": {
+      "page.unpack_pack.title": [
+        {
+          "text": "解包 / 打包",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.unpack_pack.subtitle": [
+        {
+          "text": "解包、偽裝打包與分卷處理",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.card_browser.title": [
+        {
+          "text": "卡片",
+          "role": "title_ice"
+        },
+        {
+          "text": "瀏覽器",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.card_browser.subtitle": [
+        {
+          "text": "識別角色卡、檢查缺失 Mod，並批次整理卡片資源",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_editor.title": [
+        {
+          "text": "角色卡",
+          "role": "title_memory"
+        },
+        {
+          "text": "編輯",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_editor.subtitle": [
+        {
+          "text": "低風險欄位安全寫回，預設另存為並支援覆蓋前自動備份",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_share.title": [
+        {
+          "text": "分享",
+          "role": "title_memory"
+        },
+        {
+          "text": "整理匯入",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_share.subtitle": [
+        {
+          "text": "生成分享包、整理檔案、匯入恢復",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_zipmod.title": [
+        {
+          "text": "Mod",
+          "role": "title_ice"
+        },
+        {
+          "text": " 倉庫",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_zipmod.subtitle": [
+        {
+          "text": "掃描本地 Mod manifest，生成 GUID、版本和路徑索引",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_scene.title": [
+        {
+          "text": "場景卡",
+          "role": "title_memory"
+        },
+        {
+          "text": "工具",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_scene.subtitle": [
+        {
+          "text": "分析 KK/KKS Studio 場景卡、提取內嵌角色並檢查依賴",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.checkin.title": [
+        {
+          "text": "簽到",
+          "role": "title_spirit"
+        },
+        {
+          "text": "助手",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.checkin.subtitle": [
+        {
+          "text": "執行論壇簽到、水帖與通知配置",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.log.title": [
+        {
+          "text": "執行",
+          "role": "title_spirit"
+        },
+        {
+          "text": "日誌",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.log.subtitle": [
+        {
+          "text": "檢視環境檢測、目錄變更、任務進度與輸出驗證記錄",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.settings.title": [
+        {
+          "text": "軟體",
+          "role": "title_beatrice"
+        },
+        {
+          "text": "設定",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.settings.subtitle": [
+        {
+          "text": "戀活路徑設定、輸出路徑與後續設定入口",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.about.title": [
+        {
+          "text": "關於",
+          "role": "title_beatrice"
+        }
+      ],
+      "page.about.subtitle": [
+        {
+          "text": "壓縮工具狀態、軟體資訊與版本說明",
+          "role": "page_subtitle_parchment"
+        }
+      ]
+    }
+  }
+}

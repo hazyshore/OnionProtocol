@@ -61,12 +61,40 @@ def normalize_locale(value: Any) -> str:
         "zh-hans-cn": "zh-CN",
         "zh-sg": "zh-CN",
         "cn": "zh-CN",
+        "zh-tw": "zh-TW",
+        "zh-hant": "zh-TW",
+        "zh-hant-tw": "zh-TW",
+        "zh-hk": "zh-TW",
+        "zh-mo": "zh-TW",
         "en": "en-US",
         "en-us": "en-US",
         "en-gb": "en-US",
         "us": "en-US",
+        "ja": "ja-JP",
+        "ja-jp": "ja-JP",
+        "jp": "ja-JP",
+        "ko": "ko-KR",
+        "ko-kr": "ko-KR",
+        "kr": "ko-KR",
+        "ru": "ru-RU",
+        "ru-ru": "ru-RU",
     }
-    return aliases.get(lowered, text)
+    if lowered in aliases:
+        return aliases[lowered]
+    if lowered.startswith("zh-hant-"):
+        return "zh-TW"
+    if lowered.startswith("zh-hans-"):
+        return "zh-CN"
+    regional_fallbacks = {
+        "en-": "en-US",
+        "ja-": "ja-JP",
+        "ko-": "ko-KR",
+        "ru-": "ru-RU",
+    }
+    for prefix, locale in regional_fallbacks.items():
+        if lowered.startswith(prefix):
+            return locale
+    return text
 
 
 def detect_system_locale(value: Any = None) -> str:
@@ -78,8 +106,10 @@ def detect_system_locale(value: Any = None) -> str:
         except Exception:
             value = ""
     normalized = str(value or "").strip().replace("_", "-").lower()
-    if normalized in {"zh", "zh-cn", "zh-sg", "zh-hans", "zh-hans-cn", "zh-hans-sg"}:
-        return "zh-CN"
+    if normalized:
+        detected = normalize_locale(normalized)
+        if detected in {"zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "ru-RU"}:
+            return detected
     return "en-US"
 
 
@@ -104,7 +134,10 @@ def startup_locale_from_config(
 
 
 def default_startup_config_paths(app_dir: str | Path) -> tuple[Path, ...]:
-    candidates = [Path(app_dir) / "OnionProtocol_config.json", Path.cwd() / "OnionProtocol_config.json"]
+    candidates = [
+        Path(app_dir) / "OnionProtocol_config.json",
+        Path.cwd() / "OnionProtocol_config.json",
+    ]
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
     user_root = Path(base) if base else Path.home() / "AppData" / "Local"
     candidates.append(user_root / "OnionProtocol" / "OnionProtocol_config.json")
@@ -170,12 +203,14 @@ def trn(key: str, count: int | float, **params: Any) -> str:
     params = dict(params)
     params.setdefault("count", count)
     forms = _lookup_plural(key)
-    form = "one" if current_locale().startswith("en") and count == 1 else "other"
+    form = _plural_form(current_locale(), count)
     value = forms.get(form) or forms.get("other") or _missing_value(key)
     return _format_value(key, value, params)
 
 
-def tr_rich(key: str, theme_id: str | None = None, **params: Any) -> list[dict[str, Any]]:
+def tr_rich(
+    key: str, theme_id: str | None = None, **params: Any
+) -> list[dict[str, Any]]:
     key = str(key or "").strip()
     catalog = _selected_catalog()
     segments = None
@@ -202,7 +237,9 @@ def tr_rich(key: str, theme_id: str | None = None, **params: Any) -> list[dict[s
     return result
 
 
-def has_rich_text(key: str, theme_id: str | None = None, *, locale: str | None = None) -> bool:
+def has_rich_text(
+    key: str, theme_id: str | None = None, *, locale: str | None = None
+) -> bool:
     _ensure_configured()
     catalog = _catalogs.get(normalize_locale(locale)) if locale else _selected_catalog()
     if catalog is None:
@@ -217,7 +254,9 @@ def has_rich_text(key: str, theme_id: str | None = None, *, locale: str | None =
 def has_theme_rich_text(key: str, theme_id: str, *, locale: str | None = None) -> bool:
     _ensure_configured()
     catalog = _catalogs.get(normalize_locale(locale)) if locale else _selected_catalog()
-    return bool(catalog and key in catalog.theme_rich_text.get(str(theme_id or "").strip(), {}))
+    return bool(
+        catalog and key in catalog.theme_rich_text.get(str(theme_id or "").strip(), {})
+    )
 
 
 def localized_theme_name(theme_id: str, fallback: str) -> str:
@@ -239,19 +278,29 @@ def install_qt_translator(app: Any) -> bool:
         except Exception:
             pass
         app._onion_qt_translator = None
-    if locale == "en-US":
+    catalog_names = {
+        "zh-CN": "qtbase_zh_CN",
+        "zh-TW": "qtbase_zh_TW",
+        "ja-JP": "qtbase_ja",
+        "ko-KR": "qtbase_ko",
+        "ru-RU": "qtbase_ru",
+    }
+    catalog_name = catalog_names.get(locale)
+    if not catalog_name:
         return True
     try:
         from PySide6.QtCore import QLibraryInfo, QTranslator
 
         translator = QTranslator(app)
         directory = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
-        loaded = translator.load("qtbase_zh_CN", directory)
+        loaded = translator.load(catalog_name, directory)
         if loaded:
             app.installTranslator(translator)
             app._onion_qt_translator = translator
         else:
-            _LOG.warning("Qt translation catalog qtbase_zh_CN was not found in %s", directory)
+            _LOG.warning(
+                "Qt translation catalog %s was not found in %s", catalog_name, directory
+            )
         return bool(loaded)
     except Exception as exc:
         _LOG.warning("Unable to install Qt translator: %s", exc)
@@ -329,7 +378,9 @@ def _load_locale_infos(locales_root: Path) -> tuple[LocaleInfo, ...]:
     try:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     except Exception as exc:
-        raise CatalogError(f"Unable to read locale manifest {manifest_path}: {exc}") from exc
+        raise CatalogError(
+            f"Unable to read locale manifest {manifest_path}: {exc}"
+        ) from exc
     entries = raw.get("locales") if isinstance(raw, dict) else None
     if not isinstance(entries, list) or not entries:
         raise CatalogError("locales.json must define a non-empty locales array")
@@ -343,12 +394,14 @@ def _load_locale_infos(locales_root: Path) -> tuple[LocaleInfo, ...]:
         if locale in seen or not isinstance(files, list) or not files:
             raise CatalogError(f"Invalid or duplicate locale entry: {locale}")
         seen.add(locale)
-        infos.append(LocaleInfo(
-            locale=locale,
-            name=str(entry.get("name") or locale),
-            english_name=str(entry.get("english_name") or locale),
-            files=tuple(str(item) for item in files),
-        ))
+        infos.append(
+            LocaleInfo(
+                locale=locale,
+                name=str(entry.get("name") or locale),
+                english_name=str(entry.get("english_name") or locale),
+                files=tuple(str(item) for item in files),
+            )
+        )
     if FALLBACK_LOCALE not in seen:
         raise CatalogError(f"Fallback locale {FALLBACK_LOCALE} is not declared")
     return tuple(infos)
@@ -400,13 +453,19 @@ def _merge_plurals(target: dict[str, dict[str, str]], values: Any, path: Path) -
             raise CatalogError(f"Invalid or duplicate plural {key} in {path}")
         cleaned: dict[str, str] = {}
         for form, value in forms.items():
-            if form not in {"zero", "one", "other"} or not isinstance(value, str) or _HTML_RE.search(value):
+            if (
+                form not in {"zero", "one", "few", "many", "other"}
+                or not isinstance(value, str)
+                or _HTML_RE.search(value)
+            ):
                 raise CatalogError(f"Invalid plural form {key}.{form} in {path}")
             cleaned[str(form)] = value
         target[key] = cleaned
 
 
-def _merge_rich(target: dict[str, tuple[Mapping[str, Any], ...]], values: Any, path: Path) -> None:
+def _merge_rich(
+    target: dict[str, tuple[Mapping[str, Any], ...]], values: Any, path: Path
+) -> None:
     if not isinstance(values, dict):
         raise CatalogError(f"rich_text in {path} must be an object")
     allowed = {"text", "role", "color", "effect", "font_weight", "italic", "underline"}
@@ -416,11 +475,15 @@ def _merge_rich(target: dict[str, tuple[Mapping[str, Any], ...]], values: Any, p
             raise CatalogError(f"Invalid or duplicate rich text {key} in {path}")
         cleaned: list[Mapping[str, Any]] = []
         for index, segment in enumerate(segments):
-            if not isinstance(segment, dict) or not isinstance(segment.get("text"), str):
+            if not isinstance(segment, dict) or not isinstance(
+                segment.get("text"), str
+            ):
                 raise CatalogError(f"Invalid segment {key}[{index}] in {path}")
             unknown = set(segment) - allowed
             if unknown or _HTML_RE.search(segment["text"]):
-                raise CatalogError(f"Invalid rich segment fields {key}[{index}] in {path}: {sorted(unknown)}")
+                raise CatalogError(
+                    f"Invalid rich segment fields {key}[{index}] in {path}: {sorted(unknown)}"
+                )
             cleaned.append(deepcopy(segment))
         target[key] = tuple(cleaned)
 
@@ -442,22 +505,55 @@ def _validate_catalog_parity(catalogs: Mapping[str, _Catalog]) -> None:
             if current_sets[section] != expected:
                 missing = sorted(expected - current_sets[section])
                 extra = sorted(current_sets[section] - expected)
-                raise CatalogError(f"{locale} {section} key mismatch; missing={missing}, extra={extra}")
+                raise CatalogError(
+                    f"{locale} {section} key mismatch; missing={missing}, extra={extra}"
+                )
         for key, value in baseline.strings.items():
             if _placeholders(value) != _placeholders(catalog.strings[key]):
                 raise CatalogError(f"Placeholder mismatch for {locale}:{key}")
         for key, forms in baseline.plurals.items():
-            expected_params = set().union(*(_placeholders(value) for value in forms.values()))
-            actual_params = set().union(*(_placeholders(value) for value in catalog.plurals[key].values()))
+            expected_params = set().union(
+                *(_placeholders(value) for value in forms.values())
+            )
+            actual_params = set().union(
+                *(_placeholders(value) for value in catalog.plurals[key].values())
+            )
             if expected_params != actual_params:
                 raise CatalogError(f"Plural placeholder mismatch for {locale}:{key}")
+        for key, segments in baseline.rich_text.items():
+            expected_params = set().union(
+                *(_placeholders(str(item["text"])) for item in segments)
+            )
+            actual_params = set().union(
+                *(_placeholders(str(item["text"])) for item in catalog.rich_text[key])
+            )
+            if expected_params != actual_params:
+                raise CatalogError(f"Rich-text placeholder mismatch for {locale}:{key}")
     expected_themes = set(baseline.theme_rich_text)
     for locale, catalog in catalogs.items():
         if set(catalog.theme_rich_text) != expected_themes:
             raise CatalogError(f"{locale} theme_rich_text theme mismatch")
         for theme_id in expected_themes:
-            if set(catalog.theme_rich_text[theme_id]) != set(baseline.theme_rich_text[theme_id]):
-                raise CatalogError(f"{locale} theme rich-text key mismatch for {theme_id}")
+            if set(catalog.theme_rich_text[theme_id]) != set(
+                baseline.theme_rich_text[theme_id]
+            ):
+                raise CatalogError(
+                    f"{locale} theme rich-text key mismatch for {theme_id}"
+                )
+            for key, segments in baseline.theme_rich_text[theme_id].items():
+                expected_params = set().union(
+                    *(_placeholders(str(item["text"])) for item in segments)
+                )
+                actual_params = set().union(
+                    *(
+                        _placeholders(str(item["text"]))
+                        for item in catalog.theme_rich_text[theme_id][key]
+                    )
+                )
+                if expected_params != actual_params:
+                    raise CatalogError(
+                        f"Theme rich-text placeholder mismatch for {locale}:{theme_id}:{key}"
+                    )
 
 
 def _placeholders(value: str) -> set[str]:
@@ -469,3 +565,19 @@ def _placeholders(value: str) -> set[str]:
     except ValueError as exc:
         raise CatalogError(f"Invalid format string {value!r}: {exc}") from exc
     return result
+
+
+def _plural_form(locale: str, count: int | float) -> str:
+    if locale == "ru-RU" and float(count).is_integer():
+        value = abs(int(count))
+        mod10 = value % 10
+        mod100 = value % 100
+        if mod10 == 1 and mod100 != 11:
+            return "one"
+        if 2 <= mod10 <= 4 and not 12 <= mod100 <= 14:
+            return "few"
+        if mod10 == 0 or 5 <= mod10 <= 9 or 11 <= mod100 <= 14:
+            return "many"
+    if locale.startswith("en") and count == 1:
+        return "one"
+    return "other"

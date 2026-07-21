@@ -20,6 +20,46 @@
         "card_editor.json", "share.json", "mod_repository.json", "scene.json",
         "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
       ]
+    },
+    {
+      "id": "zh-TW",
+      "name": "繁體中文",
+      "english_name": "Traditional Chinese",
+      "files": [
+        "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
+        "card_editor.json", "share.json", "mod_repository.json", "scene.json",
+        "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
+      ]
+    },
+    {
+      "id": "ja-JP",
+      "name": "日本語",
+      "english_name": "Japanese",
+      "files": [
+        "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
+        "card_editor.json", "share.json", "mod_repository.json", "scene.json",
+        "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
+      ]
+    },
+    {
+      "id": "ko-KR",
+      "name": "한국어",
+      "english_name": "Korean",
+      "files": [
+        "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
+        "card_editor.json", "share.json", "mod_repository.json", "scene.json",
+        "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
+      ]
+    },
+    {
+      "id": "ru-RU",
+      "name": "Русский",
+      "english_name": "Russian",
+      "files": [
+        "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
+        "card_editor.json", "share.json", "mod_repository.json", "scene.json",
+        "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
+      ]
     }
   ]
 }

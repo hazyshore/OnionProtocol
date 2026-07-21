@@ -1,0 +1,314 @@
+{
+  "strings": {},
+  "plurals": {},
+  "rich_text": {
+    "page.unpack_pack.title": [
+      {
+        "text": "Распаковка / упаковка",
+        "role": "title_plain"
+      }
+    ],
+    "page.unpack_pack.subtitle": [
+      {
+        "text": "Распаковка архивов, маскировочная упаковка и обработка разделённых томов",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.card_browser.title": [
+      {
+        "text": "Браузер",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " карт",
+        "role": "title_plain"
+      }
+    ],
+    "page.card_browser.subtitle": [
+      {
+        "text": "Распознавание карт персонажей, проверка отсутствующих Mod и пакетная сортировка ресурсов",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_editor.title": [
+      {
+        "text": "Редактор",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " карт",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_editor.subtitle": [
+      {
+        "text": "Безопасная запись полей с низким риском, сохранение копии и автоматическое резервирование перед заменой",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_share.title": [
+      {
+        "text": "Обмен",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " и импорт",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_share.subtitle": [
+      {
+        "text": "Создание пакетов обмена, сортировка файлов и восстановление из импорта",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_zipmod.title": [
+      {
+        "text": "Mod",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " репозиторий",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_zipmod.subtitle": [
+      {
+        "text": "Сканирование локальных manifest Mod и создание индекса GUID, версий и путей",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_scene.title": [
+      {
+        "text": "Карты сцен",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " инструменты",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_scene.subtitle": [
+      {
+        "text": "Анализ карт сцен KK/KKS Studio, извлечение встроенных персонажей и проверка зависимостей",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.checkin.title": [
+      {
+        "text": "Ежедневная отметка",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " помощник",
+        "role": "title_plain"
+      }
+    ],
+    "page.checkin.subtitle": [
+      {
+        "text": "Запуск отметки на форуме, публикаций и настроек уведомлений",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.log.title": [
+      {
+        "text": "Журнал",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " операций",
+        "role": "title_plain"
+      }
+    ],
+    "page.log.subtitle": [
+      {
+        "text": "Просмотр проверок среды, изменений папок, хода задач и проверки результатов",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.settings.title": [
+      {
+        "text": "Настройки",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " программы",
+        "role": "title_plain"
+      }
+    ],
+    "page.settings.subtitle": [
+      {
+        "text": "Пути Koikatsu, папки вывода и другие параметры программы",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.about.title": [
+      {
+        "text": "О программе",
+        "role": "title_emphasis"
+      }
+    ],
+    "page.about.subtitle": [
+      {
+        "text": "Состояние архиваторов, сведения о программе и примечания к выпуску",
+        "role": "subtitle_plain"
+      }
+    ]
+  },
+  "theme_rich_text": {
+    "re_zero_isekai": {
+      "page.unpack_pack.title": [
+        {
+          "text": "Распаковка / упаковка",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.unpack_pack.subtitle": [
+        {
+          "text": "Распаковка архивов, маскировочная упаковка и обработка разделённых томов",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.card_browser.title": [
+        {
+          "text": "Браузер",
+          "role": "title_ice"
+        },
+        {
+          "text": " карт",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.card_browser.subtitle": [
+        {
+          "text": "Распознавание карт персонажей, проверка отсутствующих Mod и пакетная сортировка ресурсов",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_editor.title": [
+        {
+          "text": "Редактор",
+          "role": "title_memory"
+        },
+        {
+          "text": " карт",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_editor.subtitle": [
+        {
+          "text": "Безопасная запись полей с низким риском, сохранение копии и автоматическое резервирование перед заменой",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_share.title": [
+        {
+          "text": "Обмен",
+          "role": "title_memory"
+        },
+        {
+          "text": " и импорт",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_share.subtitle": [
+        {
+          "text": "Создание пакетов обмена, сортировка файлов и восстановление из импорта",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_zipmod.title": [
+        {
+          "text": "Mod",
+          "role": "title_ice"
+        },
+        {
+          "text": " репозиторий",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_zipmod.subtitle": [
+        {
+          "text": "Сканирование локальных manifest Mod и создание индекса GUID, версий и путей",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_scene.title": [
+        {
+          "text": "Карты сцен",
+          "role": "title_memory"
+        },
+        {
+          "text": " инструменты",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_scene.subtitle": [
+        {
+          "text": "Анализ карт сцен KK/KKS Studio, извлечение встроенных персонажей и проверка зависимостей",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.checkin.title": [
+        {
+          "text": "Ежедневная отметка",
+          "role": "title_spirit"
+        },
+        {
+          "text": " помощник",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.checkin.subtitle": [
+        {
+          "text": "Запуск отметки на форуме, публикаций и настроек уведомлений",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.log.title": [
+        {
+          "text": "Журнал",
+          "role": "title_spirit"
+        },
+        {
+          "text": " операций",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.log.subtitle": [
+        {
+          "text": "Просмотр проверок среды, изменений папок, хода задач и проверки результатов",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.settings.title": [
+        {
+          "text": "Настройки",
+          "role": "title_beatrice"
+        },
+        {
+          "text": " программы",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.settings.subtitle": [
+        {
+          "text": "Пути Koikatsu, папки вывода и другие параметры программы",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.about.title": [
+        {
+          "text": "О программе",
+          "role": "title_beatrice"
+        }
+      ],
+      "page.about.subtitle": [
+        {
+          "text": "Состояние архиваторов, сведения о программе и примечания к выпуску",
+          "role": "page_subtitle_parchment"
+        }
+      ]
+    }
+  }
+}

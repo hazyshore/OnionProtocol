@@ -1789,8 +1789,8 @@ def _base_dark_stylesheet():
                 border: none;
                 border-bottom: 2px solid transparent;
                 border-radius: 0px;
-                padding: 7px 20px 8px 20px;
-                margin: 0px 10px 0px 0px;
+                padding: 7px 10px 8px 10px;
+                margin: 0px 4px 0px 0px;
                 min-height: 20px;
                 font-size: 11px;
                 font-weight: 800;
@@ -1963,7 +1963,7 @@ def _base_dark_stylesheet():
                 border: none;
                 border-bottom: 2px solid transparent;
                 border-radius: 0px;
-                padding: 5px 18px;
+                padding: 5px 10px;
                 min-height: 22px;
                 font-size: 11px;
             }
@@ -2335,12 +2335,12 @@ def _base_dark_stylesheet():
             QTabWidget#KoiShareTabs QTabBar::tab {
                 background: transparent;
                 color: #9aa4b2;
-                padding: 7px 20px 8px 20px;
+                padding: 7px 10px 8px 10px;
                 min-height: 20px;
                 border: none;
                 border-bottom: 2px solid transparent;
                 border-radius: 0px;
-                margin: 0px 10px 0px 0px;
+                margin: 0px 4px 0px 0px;
                 font-size: 11px;
                 font-weight: 800;
             }

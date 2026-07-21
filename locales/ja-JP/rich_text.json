@@ -1,0 +1,314 @@
+{
+  "strings": {},
+  "plurals": {},
+  "rich_text": {
+    "page.unpack_pack.title": [
+      {
+        "text": "展開 / パック",
+        "role": "title_plain"
+      }
+    ],
+    "page.unpack_pack.subtitle": [
+      {
+        "text": "アーカイブの展開、偽装パック、分割ファイルを処理",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.card_browser.title": [
+      {
+        "text": "カード",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "ブラウザー",
+        "role": "title_plain"
+      }
+    ],
+    "page.card_browser.subtitle": [
+      {
+        "text": "キャラクターカードを識別し、不足している Mod を確認して、カード素材を一括整理",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_editor.title": [
+      {
+        "text": "キャラクターカード",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "編集",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_editor.subtitle": [
+      {
+        "text": "低リスクな項目を安全に書き戻し、既定では別名保存、上書き前には自動バックアップ",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_share.title": [
+      {
+        "text": "共有",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "・整理 / インポート",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_share.subtitle": [
+      {
+        "text": "共有パッケージの作成、ファイル整理、インポートからの復元",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_zipmod.title": [
+      {
+        "text": "Mod",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "リポジトリ",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_zipmod.subtitle": [
+      {
+        "text": "ローカル Mod の manifest をスキャンし、GUID、バージョン、パスのインデックスを作成",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_scene.title": [
+      {
+        "text": "シーンカード",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "ツール",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_scene.subtitle": [
+      {
+        "text": "KK/KKS Studio のシーンカードを解析し、埋め込みキャラクターの抽出と依存関係の確認を実行",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.checkin.title": [
+      {
+        "text": "出席",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "アシスタント",
+        "role": "title_plain"
+      }
+    ],
+    "page.checkin.subtitle": [
+      {
+        "text": "フォーラムの出席、投稿、通知を設定・実行",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.log.title": [
+      {
+        "text": "実行",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "ログ",
+        "role": "title_plain"
+      }
+    ],
+    "page.log.subtitle": [
+      {
+        "text": "環境チェック、フォルダー変更、タスク進捗、出力検証の記録を表示",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.settings.title": [
+      {
+        "text": "ソフトウェア",
+        "role": "title_emphasis"
+      },
+      {
+        "text": "設定",
+        "role": "title_plain"
+      }
+    ],
+    "page.settings.subtitle": [
+      {
+        "text": "Koikatsu のパス、出力先、その他のソフトウェア設定",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.about.title": [
+      {
+        "text": "このソフトについて",
+        "role": "title_emphasis"
+      }
+    ],
+    "page.about.subtitle": [
+      {
+        "text": "圧縮ツールの状態、ソフトウェア情報、リリースノート",
+        "role": "subtitle_plain"
+      }
+    ]
+  },
+  "theme_rich_text": {
+    "re_zero_isekai": {
+      "page.unpack_pack.title": [
+        {
+          "text": "展開 / パック",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.unpack_pack.subtitle": [
+        {
+          "text": "アーカイブの展開、偽装パック、分割ファイルを処理",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.card_browser.title": [
+        {
+          "text": "カード",
+          "role": "title_ice"
+        },
+        {
+          "text": "ブラウザー",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.card_browser.subtitle": [
+        {
+          "text": "キャラクターカードを識別し、不足している Mod を確認して、カード素材を一括整理",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_editor.title": [
+        {
+          "text": "キャラクターカード",
+          "role": "title_memory"
+        },
+        {
+          "text": "編集",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_editor.subtitle": [
+        {
+          "text": "低リスクな項目を安全に書き戻し、既定では別名保存、上書き前には自動バックアップ",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_share.title": [
+        {
+          "text": "共有",
+          "role": "title_memory"
+        },
+        {
+          "text": "・整理 / インポート",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_share.subtitle": [
+        {
+          "text": "共有パッケージの作成、ファイル整理、インポートからの復元",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_zipmod.title": [
+        {
+          "text": "Mod",
+          "role": "title_ice"
+        },
+        {
+          "text": "リポジトリ",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_zipmod.subtitle": [
+        {
+          "text": "ローカル Mod の manifest をスキャンし、GUID、バージョン、パスのインデックスを作成",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_scene.title": [
+        {
+          "text": "シーンカード",
+          "role": "title_memory"
+        },
+        {
+          "text": "ツール",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_scene.subtitle": [
+        {
+          "text": "KK/KKS Studio のシーンカードを解析し、埋め込みキャラクターの抽出と依存関係の確認を実行",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.checkin.title": [
+        {
+          "text": "出席",
+          "role": "title_spirit"
+        },
+        {
+          "text": "アシスタント",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.checkin.subtitle": [
+        {
+          "text": "フォーラムの出席、投稿、通知を設定・実行",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.log.title": [
+        {
+          "text": "実行",
+          "role": "title_spirit"
+        },
+        {
+          "text": "ログ",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.log.subtitle": [
+        {
+          "text": "環境チェック、フォルダー変更、タスク進捗、出力検証の記録を表示",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.settings.title": [
+        {
+          "text": "ソフトウェア",
+          "role": "title_beatrice"
+        },
+        {
+          "text": "設定",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.settings.subtitle": [
+        {
+          "text": "Koikatsu のパス、出力先、その他のソフトウェア設定",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.about.title": [
+        {
+          "text": "このソフトについて",
+          "role": "title_beatrice"
+        }
+      ],
+      "page.about.subtitle": [
+        {
+          "text": "圧縮ツールの状態、ソフトウェア情報、リリースノート",
+          "role": "page_subtitle_parchment"
+        }
+      ]
+    }
+  }
+}

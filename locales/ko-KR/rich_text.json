@@ -1,0 +1,314 @@
+{
+  "strings": {},
+  "plurals": {},
+  "rich_text": {
+    "page.unpack_pack.title": [
+      {
+        "text": "압축 해제 / 패키징",
+        "role": "title_plain"
+      }
+    ],
+    "page.unpack_pack.subtitle": [
+      {
+        "text": "압축 파일 해제, 위장 패키징 및 분할 파일 처리",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.card_browser.title": [
+      {
+        "text": "캐릭터 카드",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " 브라우저",
+        "role": "title_plain"
+      }
+    ],
+    "page.card_browser.subtitle": [
+      {
+        "text": "캐릭터 카드를 식별하고 누락된 Mod를 확인하여 카드 리소스를 일괄 정리",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_editor.title": [
+      {
+        "text": "캐릭터 카드",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " 편집",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_editor.subtitle": [
+      {
+        "text": "안전한 필드 쓰기, 기본적으로 다른 이름으로 저장하고 덮어쓰기 전에 자동 백업",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_share.title": [
+      {
+        "text": "공유",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " 정리 및 가져오기",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_share.subtitle": [
+      {
+        "text": "공유 패키지 생성, 파일 정리 및 가져오기 복원",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_zipmod.title": [
+      {
+        "text": "Mod",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " 저장소",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_zipmod.subtitle": [
+      {
+        "text": "로컬 Mod manifest를 스캔하여 GUID, 버전 및 경로 인덱스 생성",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.koi_scene.title": [
+      {
+        "text": "장면 카드",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " 도구",
+        "role": "title_plain"
+      }
+    ],
+    "page.koi_scene.subtitle": [
+      {
+        "text": "KK/KKS Studio 장면 카드를 분석하고 포함된 캐릭터 추출 및 종속성 확인",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.checkin.title": [
+      {
+        "text": "출석",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " 도우미",
+        "role": "title_plain"
+      }
+    ],
+    "page.checkin.subtitle": [
+      {
+        "text": "포럼 출석, 게시 및 알림 설정 실행",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.log.title": [
+      {
+        "text": "실행",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " 로그",
+        "role": "title_plain"
+      }
+    ],
+    "page.log.subtitle": [
+      {
+        "text": "환경 검사, 폴더 변경, 작업 진행 상황 및 출력 검증 기록 보기",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.settings.title": [
+      {
+        "text": "소프트웨어",
+        "role": "title_emphasis"
+      },
+      {
+        "text": " 설정",
+        "role": "title_plain"
+      }
+    ],
+    "page.settings.subtitle": [
+      {
+        "text": "Koikatsu 경로, 출력 폴더 및 기타 소프트웨어 설정",
+        "role": "subtitle_plain"
+      }
+    ],
+    "page.about.title": [
+      {
+        "text": "정보",
+        "role": "title_emphasis"
+      }
+    ],
+    "page.about.subtitle": [
+      {
+        "text": "압축 도구 상태, 소프트웨어 정보 및 릴리스 노트",
+        "role": "subtitle_plain"
+      }
+    ]
+  },
+  "theme_rich_text": {
+    "re_zero_isekai": {
+      "page.unpack_pack.title": [
+        {
+          "text": "압축 해제 / 패키징",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.unpack_pack.subtitle": [
+        {
+          "text": "압축 파일 해제, 위장 패키징 및 분할 파일 처리",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.card_browser.title": [
+        {
+          "text": "캐릭터 카드",
+          "role": "title_ice"
+        },
+        {
+          "text": " 브라우저",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.card_browser.subtitle": [
+        {
+          "text": "캐릭터 카드를 식별하고 누락된 Mod를 확인하여 카드 리소스를 일괄 정리",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_editor.title": [
+        {
+          "text": "캐릭터 카드",
+          "role": "title_memory"
+        },
+        {
+          "text": " 편집",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_editor.subtitle": [
+        {
+          "text": "안전한 필드 쓰기, 기본적으로 다른 이름으로 저장하고 덮어쓰기 전에 자동 백업",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_share.title": [
+        {
+          "text": "공유",
+          "role": "title_memory"
+        },
+        {
+          "text": " 정리 및 가져오기",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_share.subtitle": [
+        {
+          "text": "공유 패키지 생성, 파일 정리 및 가져오기 복원",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_zipmod.title": [
+        {
+          "text": "Mod",
+          "role": "title_ice"
+        },
+        {
+          "text": " 저장소",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_zipmod.subtitle": [
+        {
+          "text": "로컬 Mod manifest를 스캔하여 GUID, 버전 및 경로 인덱스 생성",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.koi_scene.title": [
+        {
+          "text": "장면 카드",
+          "role": "title_memory"
+        },
+        {
+          "text": " 도구",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.koi_scene.subtitle": [
+        {
+          "text": "KK/KKS Studio 장면 카드를 분석하고 포함된 캐릭터 추출 및 종속성 확인",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.checkin.title": [
+        {
+          "text": "출석",
+          "role": "title_spirit"
+        },
+        {
+          "text": " 도우미",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.checkin.subtitle": [
+        {
+          "text": "포럼 출석, 게시 및 알림 설정 실행",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.log.title": [
+        {
+          "text": "실행",
+          "role": "title_spirit"
+        },
+        {
+          "text": " 로그",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.log.subtitle": [
+        {
+          "text": "환경 검사, 폴더 변경, 작업 진행 상황 및 출력 검증 기록 보기",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.settings.title": [
+        {
+          "text": "소프트웨어",
+          "role": "title_beatrice"
+        },
+        {
+          "text": " 설정",
+          "role": "re_zero_title_plain"
+        }
+      ],
+      "page.settings.subtitle": [
+        {
+          "text": "Koikatsu 경로, 출력 폴더 및 기타 소프트웨어 설정",
+          "role": "page_subtitle_parchment"
+        }
+      ],
+      "page.about.title": [
+        {
+          "text": "정보",
+          "role": "title_beatrice"
+        }
+      ],
+      "page.about.subtitle": [
+        {
+          "text": "압축 도구 상태, 소프트웨어 정보 및 릴리스 노트",
+          "role": "page_subtitle_parchment"
+        }
+      ]
+    }
+  }
+}
