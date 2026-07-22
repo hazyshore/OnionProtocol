@@ -8,7 +8,9 @@ available for round-tripping by :class:`KoiCharacterData`.
 """
 
 import base64
+import copy
 import json
+import re
 import struct
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
@@ -23,7 +25,18 @@ from app.i18n import tr
 
 
 MATERIAL_EDITOR_ID = "com.deathweasel.bepinex.materialeditor"
+KSOX_ID = "KSOX"
 RISK_PLUGIN_IDS = ("KSOX", "KCOX", "madevil.kk.ca")
+KSOX_V1_TEXTURE_SLOTS = (
+    "Unknown",
+    "BodyOver",
+    "FaceOver",
+    "BodyUnder",
+    "FaceUnder",
+    "EyeUnder",
+    "EyeOver",
+)
+_KSOX_V2_TEXTURE_KEY = re.compile(r"^_TextureID_(\d+)$")
 IMAGE_FORMATS = {"PNG", "WEBP", "JPG"}
 REPLACEABLE_FORMATS = {"PNG", "WEBP"}
 
@@ -164,6 +177,39 @@ class MaterialTextureReplacement:
 
 
 @dataclass
+class KSOXTexture:
+    texture_key: str
+    tex_id: Any
+    data: bytes
+    image_format: str
+    width: int
+    height: int
+    version: str = ""
+    usage_count: int = 0
+    usage_slots: tuple[str, ...] = ()
+    risk_plugins: tuple[str, ...] = ()
+
+    @property
+    def tex_id_text(self) -> str:
+        return _text(self.tex_id)
+
+    @property
+    def size(self) -> int:
+        return len(self.data)
+
+    @property
+    def replaceable(self) -> bool:
+        return self.image_format in REPLACEABLE_FORMATS and not self.risk_plugins
+
+
+@dataclass
+class KSOXTextureReplacement:
+    texture_key: str
+    replacement_bytes: bytes
+    original_bytes: bytes = b""
+
+
+@dataclass
 class KKExPlugin:
     name: str
     version: Any = None
@@ -194,6 +240,7 @@ class KKExAnalysis:
     raw_bytes: bytes = b""
     plugins: list[KKExPlugin] = field(default_factory=list)
     textures: list[MaterialTexture] = field(default_factory=list)
+    ksox_textures: list[KSOXTexture] = field(default_factory=list)
     embedded_images: list[EmbeddedImage] = field(default_factory=list)
     uar_entries: list[dict[str, Any]] = field(default_factory=list)
     migration_mods: list[dict[str, Any]] = field(default_factory=list)
@@ -208,6 +255,10 @@ class KKExAnalysis:
     @property
     def material_editor_present(self) -> bool:
         return any(item.name == MATERIAL_EDITOR_ID and item.parsed for item in self.plugins)
+
+    @property
+    def ksox_present(self) -> bool:
+        return any(item.name == KSOX_ID and item.parsed for item in self.plugins)
 
     def to_jsonable(self) -> dict[str, Any]:
         return {
@@ -229,6 +280,23 @@ class KKExAnalysis:
                     "replaceable": item.replaceable,
                 }
                 for item in self.textures
+            ],
+            "ksox_textures": [
+                {
+                    "texture_key": item.texture_key,
+                    "tex_id": item.tex_id_text,
+                    "version": item.version,
+                    "format": item.image_format,
+                    "width": item.width,
+                    "height": item.height,
+                    "size": item.size,
+                    "size_human": _fmt_size(item.size),
+                    "usage_count": item.usage_count,
+                    "usage_slots": list(item.usage_slots),
+                    "risk_plugins": list(item.risk_plugins),
+                    "replaceable": item.replaceable,
+                }
+                for item in self.ksox_textures
             ],
             "embedded_images": [
                 {
@@ -360,6 +428,88 @@ def _material_textures(kkex: Mapping[Any, Any]) -> tuple[list[MaterialTexture], 
     return textures, _text(version), []
 
 
+def _ksox_lookup_references(value: Any) -> tuple[dict[int, int], dict[int, list[str]]]:
+    counts: dict[int, int] = {}
+    slots: dict[int, list[str]] = {}
+
+    def walk(current: Any, path: tuple[Any, ...] = ()) -> None:
+        if isinstance(current, dict):
+            for key, child in current.items():
+                walk(child, (*path, key))
+        elif isinstance(current, (list, tuple)):
+            for index, child in enumerate(current):
+                walk(child, (*path, index))
+        elif isinstance(current, int) and not isinstance(current, bool):
+            counts[current] = counts.get(current, 0) + 1
+            slots.setdefault(current, []).append("/".join(_text(part) for part in path))
+
+    walk(value)
+    return counts, slots
+
+
+def _ksox_textures(kkex: Mapping[Any, Any]) -> tuple[list[KSOXTexture], list[str]]:
+    value = kkex.get(KSOX_ID)
+    if value is None:
+        return [], []
+    version, data = _plugin_payload(value)
+    if not isinstance(data, dict):
+        return [], [tr("card_editor.kkex.ksox_not_dict")]
+
+    version_text = _text(version)
+    usage: dict[int, int] = {}
+    usage_slots: dict[int, list[str]] = {}
+    if version_text == "2":
+        lookup = _unpack(data.get("Lookup"))
+        if not isinstance(lookup, (dict, list, tuple)):
+            return [], [tr("card_editor.kkex.ksox_lookup_invalid")]
+        usage, usage_slots = _ksox_lookup_references(lookup)
+
+    other_plugin_ids = (MATERIAL_EDITOR_ID, "KCOX", "madevil.kk.ca")
+    textures: list[KSOXTexture] = []
+    for raw_key, raw in data.items():
+        key = _text(raw_key)
+        if not isinstance(raw, (bytes, bytearray)) or not raw:
+            continue
+        tex_id: Any = key
+        if version_text == "2":
+            match = _KSOX_V2_TEXTURE_KEY.fullmatch(key)
+            if match is None:
+                continue
+            tex_id = int(match.group(1))
+            if usage.get(tex_id, 0) < 1:
+                continue
+        elif version_text == "1":
+            if key not in KSOX_V1_TEXTURE_SLOTS:
+                continue
+        else:
+            continue
+        data_bytes = bytes(raw)
+        fmt = detect_image_format(data_bytes)
+        if fmt not in IMAGE_FORMATS:
+            continue
+        width, height = image_dimensions(data_bytes, fmt)
+        risks = []
+        for plugin_name in other_plugin_ids:
+            _other_version, plugin_data = _plugin_payload(kkex.get(plugin_name))
+            if _contains_bytes(plugin_data, data_bytes):
+                risks.append(plugin_name)
+        textures.append(
+            KSOXTexture(
+                texture_key=key,
+                tex_id=tex_id,
+                data=data_bytes,
+                image_format=fmt,
+                width=width,
+                height=height,
+                version=version_text,
+                usage_count=usage.get(tex_id, 1 if version_text == "1" else 0),
+                usage_slots=tuple(usage_slots.get(tex_id, (key,) if version_text == "1" else ())),
+                risk_plugins=tuple(risks),
+            )
+        )
+    return sorted(textures, key=lambda item: item.texture_key.casefold()), []
+
+
 def _plugin_records(kkex: Mapping[Any, Any]) -> list[KKExPlugin]:
     records: list[KKExPlugin] = []
     for raw_name, value in kkex.items():
@@ -450,18 +600,20 @@ def analyze_kkex(card: Any) -> KKExAnalysis:
     if not isinstance(data, dict):
         return KKExAnalysis(version=_text(getattr(block, "version", "")), raw_bytes=raw, embedded_images=extract_embedded_images(card), warnings=[tr("card_editor.kkex.root_invalid")])
     textures, _me_version, warnings = _material_textures(data)
+    ksox_textures, ksox_warnings = _ksox_textures(data)
     uar, migration, madevil, plugin_list = _mod_refs(data)
     return KKExAnalysis(
         version=_text(getattr(block, "version", "")),
         raw_bytes=raw,
         plugins=_plugin_records(data),
         textures=textures,
+        ksox_textures=ksox_textures,
         embedded_images=extract_embedded_images(card),
         uar_entries=uar,
         migration_mods=migration,
         madevil_resolution=madevil,
         plugin_list_tool=plugin_list,
-        warnings=warnings + ([getattr(block, "parse_error", "")] if getattr(block, "parse_error", "") else []),
+        warnings=warnings + ksox_warnings + ([getattr(block, "parse_error", "")] if getattr(block, "parse_error", "") else []),
     )
 
 
@@ -489,6 +641,8 @@ def apply_material_texture_replacements(card: Any, replacements: list[MaterialTe
         original = bytes(tex_dict[replacement.tex_id]) if isinstance(tex_dict[replacement.tex_id], (bytes, bytearray)) else b""
         if not original:
             raise SafeWriteError(tr("card_editor.kkex.write_texid_not_image", tex_id=_text(replacement.tex_id)))
+        if replacement.original_bytes and bytes(replacement.original_bytes) != original:
+            raise SafeWriteError(tr("card_editor.kkex.write_original_changed", target=_text(replacement.tex_id)))
         original_format = detect_image_format(original)
         replacement_bytes = bytes(replacement.replacement_bytes)
         replacement_format = detect_image_format(replacement_bytes)
@@ -501,6 +655,7 @@ def apply_material_texture_replacements(card: Any, replacements: list[MaterialTe
         tex_dict[replacement.tex_id] = replacement_bytes
         width, height = image_dimensions(replacement_bytes, replacement_format)
         report.replaced.append({
+            "plugin": MATERIAL_EDITOR_ID,
             "tex_id": _text(replacement.tex_id),
             "old_format": original_format,
             "new_format": replacement_format,
@@ -511,4 +666,100 @@ def apply_material_texture_replacements(card: Any, replacements: list[MaterialTe
         })
     plugin_data["TextureDictionary"] = _pack(tex_dict)
     block.changed = True
+    return report
+
+
+def apply_ksox_texture_replacements(card: Any, replacements: list[KSOXTextureReplacement]) -> TextureWriteReport:
+    if not replacements:
+        return TextureWriteReport()
+    block = getattr(card, "blocks", {}).get("KKEx")
+    data = getattr(block, "data", None) if block is not None else None
+    if block is None or not isinstance(data, dict):
+        raise SafeWriteError(tr("card_editor.kkex.write_no_block"))
+    plugin_value = data.get(KSOX_ID)
+    if plugin_value is None:
+        raise SafeWriteError(tr("card_editor.kkex.write_no_ksox"))
+    version, plugin_data = _plugin_payload(plugin_value)
+    if not isinstance(plugin_data, dict):
+        raise SafeWriteError(tr("card_editor.kkex.ksox_not_dict"))
+    version_text = _text(version)
+
+    usage: dict[int, int] = {}
+    if version_text == "2":
+        lookup = _unpack(plugin_data.get("Lookup"))
+        if not isinstance(lookup, (dict, list, tuple)):
+            raise SafeWriteError(tr("card_editor.kkex.ksox_lookup_invalid"))
+        usage, _slots = _ksox_lookup_references(lookup)
+    elif version_text != "1":
+        raise SafeWriteError(tr("card_editor.kkex.write_ksox_version", version=version_text or "?"))
+
+    report = TextureWriteReport()
+    for replacement in replacements:
+        key = _text(replacement.texture_key)
+        if key not in plugin_data:
+            raise SafeWriteError(tr("card_editor.kkex.write_ksox_key_missing", key=key))
+        if version_text == "2":
+            match = _KSOX_V2_TEXTURE_KEY.fullmatch(key)
+            if match is None or usage.get(int(match.group(1)), 0) < 1:
+                raise SafeWriteError(tr("card_editor.kkex.write_ksox_key_invalid", key=key))
+        elif key not in KSOX_V1_TEXTURE_SLOTS:
+            raise SafeWriteError(tr("card_editor.kkex.write_ksox_key_invalid", key=key))
+
+        raw = plugin_data.get(key)
+        original = bytes(raw) if isinstance(raw, (bytes, bytearray)) else b""
+        if not original or detect_image_format(original) not in IMAGE_FORMATS:
+            raise SafeWriteError(tr("card_editor.kkex.write_ksox_key_invalid", key=key))
+        if replacement.original_bytes and bytes(replacement.original_bytes) != original:
+            raise SafeWriteError(tr("card_editor.kkex.write_original_changed", target=key))
+        original_format = detect_image_format(original)
+        replacement_bytes = bytes(replacement.replacement_bytes)
+        replacement_format = detect_image_format(replacement_bytes)
+        if original_format not in REPLACEABLE_FORMATS or replacement_format not in REPLACEABLE_FORMATS:
+            raise SafeWriteError(tr("card_editor.kkex.write_format_unsupported", tex_id=key))
+        for plugin_name in (MATERIAL_EDITOR_ID, "KCOX", "madevil.kk.ca"):
+            _other_version, other_data = _plugin_payload(data.get(plugin_name))
+            if _contains_bytes(other_data, original):
+                raise SafeWriteError(tr("card_editor.kkex.write_risk", tex_id=key, plugin=plugin_name))
+
+        plugin_data[key] = replacement_bytes
+        width, height = image_dimensions(replacement_bytes, replacement_format)
+        report.replaced.append({
+            "plugin": KSOX_ID,
+            "tex_id": key,
+            "old_format": original_format,
+            "new_format": replacement_format,
+            "old_size": len(original),
+            "new_size": len(replacement_bytes),
+            "width": width,
+            "height": height,
+        })
+    block.changed = True
+    return report
+
+
+def apply_kkex_texture_replacements(
+    card: Any,
+    replacements: list[MaterialTextureReplacement | KSOXTextureReplacement],
+) -> TextureWriteReport:
+    """Apply supported plugin-owned texture replacements by stable keys."""
+    material = [item for item in replacements if isinstance(item, MaterialTextureReplacement)]
+    ksox = [item for item in replacements if isinstance(item, KSOXTextureReplacement)]
+    if len(material) + len(ksox) != len(replacements):
+        raise SafeWriteError(tr("card_editor.kkex.write_replacement_unknown"))
+    report = TextureWriteReport()
+    block = getattr(card, "blocks", {}).get("KKEx")
+    original_data = copy.deepcopy(getattr(block, "data", None)) if block is not None else None
+    original_changed = bool(getattr(block, "changed", False)) if block is not None else False
+    try:
+        for partial in (
+            apply_material_texture_replacements(card, material),
+            apply_ksox_texture_replacements(card, ksox),
+        ):
+            report.replaced.extend(partial.replaced)
+            report.warnings.extend(partial.warnings)
+    except Exception:
+        if block is not None:
+            block.data = original_data
+            block.changed = original_changed
+        raise
     return report

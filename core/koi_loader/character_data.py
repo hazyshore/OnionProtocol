@@ -764,6 +764,12 @@ class KoiCharacterData:
 
         return apply_material_texture_replacements(self, replacements)
 
+    def apply_kkex_texture_replacements(self, replacements: list[Any]):
+        """Apply safe, plugin-owned KKEx texture replacements in memory."""
+        from .kkex_data import apply_kkex_texture_replacements
+
+        return apply_kkex_texture_replacements(self, replacements)
+
     def export_inspection_json(self) -> str:
         from .inspector import character_inspection_json
         return character_inspection_json(self)
@@ -957,7 +963,7 @@ def save_low_risk_character_fields(
         skin_effects=skin_effects,
     )
     if texture_replacements:
-        card.apply_material_texture_replacements(texture_replacements)
+        card.apply_kkex_texture_replacements(texture_replacements)
     if overwrite:
         return card.overwrite_with_backup(verify=True)
     if target is None:

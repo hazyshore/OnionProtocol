@@ -91,6 +91,7 @@ from core.koi_tools import (
     detect_image_format,
     image_dimensions,
     KKExAnalysis,
+    KSOXTextureReplacement,
     MaterialTextureReplacement,
 )
 from ui.resource_browser_v2.image_utils import _fit_manage_preview_pixmap
@@ -1221,13 +1222,22 @@ def _refresh_texture_views(self, analysis: KKExAnalysis | None):
     if analysis is None:
         _populate_texture_grid(self, self.koi_editor_embedded_grid, [], grid_kind="embedded")
         _populate_texture_grid(self, self.koi_editor_material_grid, [], grid_kind="material")
+        _populate_texture_grid(self, self.koi_editor_ksox_grid, [], grid_kind="ksox")
         _refresh_texture_summary(self)
         return
 
+    ksox_by_data: dict[bytes, list] = {}
+    for texture in analysis.ksox_textures:
+        ksox_by_data.setdefault(texture.data, []).append(texture)
+
     embedded: list[dict] = []
     for image in analysis.embedded_images:
+        matches = ksox_by_data.get(image.data, []) if image.source == "Block:KKEx" else []
+        source = image.source
+        if len(matches) == 1:
+            source = tr("editor.texture.ksox_source", tex_id=matches[0].tex_id_text)
         embedded.append({
-            "source": image.source,
+            "source": source,
             "index": image.index,
             "data": image.data,
             "format": image.image_format,
@@ -1254,14 +1264,33 @@ def _refresh_texture_views(self, analysis: KKExAnalysis | None):
             "kind": "material",
         }
         material.append(item)
-    self.koi_editor_texture_records = embedded + material
+    ksox: list[dict] = []
+    for texture in analysis.ksox_textures:
+        item = {
+            "source": tr("editor.texture.ksox_source", tex_id=texture.tex_id_text),
+            "tex_id": texture.tex_id_text,
+            "texture_key": texture.texture_key,
+            "data": texture.data,
+            "format": texture.image_format,
+            "width": texture.width,
+            "height": texture.height,
+            "size": texture.size,
+            "usage_count": texture.usage_count,
+            "risk_plugins": list(texture.risk_plugins),
+            "replaceable": texture.replaceable,
+            "kind": "ksox",
+        }
+        ksox.append(item)
+    self.koi_editor_texture_records = embedded + material + ksox
     _populate_texture_grid(self, self.koi_editor_embedded_grid, embedded, grid_kind="embedded")
     _populate_texture_grid(self, self.koi_editor_material_grid, material, grid_kind="material")
+    _populate_texture_grid(self, self.koi_editor_ksox_grid, ksox, grid_kind="ksox")
     _refresh_texture_summary(self)
 
 
 def _replace_texture_item(self, item: dict):
-    if not item.get("replaceable") or item.get("kind") != "material":
+    kind = item.get("kind")
+    if not item.get("replaceable") or kind not in {"material", "ksox"}:
         return
     path, _ = QFileDialog.getOpenFileName(self, tr("editor.texture.choose"), "", tr("editor.file.image_filter"))
     if not path:
@@ -1271,12 +1300,22 @@ def _replace_texture_item(self, item: dict):
         fmt = detect_image_format(data)
         if fmt not in {"PNG", "WEBP"}:
             raise ValueError(tr("editor.texture.only_png_webp"))
-        replacement = MaterialTextureReplacement(
-            tex_id=item["tex_id_value"],
-            replacement_bytes=data,
-            original_bytes=item["data"],
-        )
-        self.koi_editor_texture_replacements[_texture_key(item["tex_id_value"])] = replacement
+        original_data = item.setdefault("original_data", item["data"])
+        if kind == "material":
+            replacement = MaterialTextureReplacement(
+                tex_id=item["tex_id_value"],
+                replacement_bytes=data,
+                original_bytes=original_data,
+            )
+            replacement_key = (kind, item["tex_id_value"])
+        else:
+            replacement = KSOXTextureReplacement(
+                texture_key=item["texture_key"],
+                replacement_bytes=data,
+                original_bytes=original_data,
+            )
+            replacement_key = (kind, item["texture_key"])
+        self.koi_editor_texture_replacements[_texture_key(replacement_key)] = replacement
         item["replacement_data"] = data
         item["data"] = data
         item["format"] = fmt
@@ -1533,11 +1572,21 @@ def _build_texture_view(self):
     material_grid = QGridLayout(material_content)
     material_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
     material_scroll.setWidget(material_content)
+    ksox_scroll = QScrollArea()
+    ksox_scroll.setWidgetResizable(True)
+    ksox_scroll.setObjectName("KoiEditorTextureScroll")
+    ksox_content = QWidget()
+    ksox_grid = QGridLayout(ksox_content)
+    ksox_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+    ksox_scroll.setWidget(ksox_content)
     tabs.addTab(embedded_scroll, tr("editor.texture.embedded_tab"))
     tabs.addTab(material_scroll, tr("editor.texture.material_tab"))
+    tabs.addTab(ksox_scroll, tr("editor.texture.ksox_tab"))
     layout.addWidget(tabs, 1)
+    self.koi_editor_texture_tabs = tabs
     self.koi_editor_embedded_grid = embedded_grid
     self.koi_editor_material_grid = material_grid
+    self.koi_editor_ksox_grid = ksox_grid
     self.koi_editor_texture_records = []
     self.koi_editor_texture_replacements = {}
     _refresh_texture_summary(self)
@@ -2242,7 +2291,7 @@ def _field_values(self):
     }
 
 
-def _pending_texture_replacements(self) -> list[MaterialTextureReplacement]:
+def _pending_texture_replacements(self) -> list[MaterialTextureReplacement | KSOXTextureReplacement]:
     return list(getattr(self, "koi_editor_texture_replacements", {}).values())
 
 
@@ -2250,7 +2299,7 @@ def _clear_texture_replacements(self):
     if hasattr(self, "koi_editor_texture_replacements"):
         self.koi_editor_texture_replacements.clear()
     for item in getattr(self, "koi_editor_texture_records", []):
-        if item.get("kind") == "material" and item.get("replacement_data"):
+        if item.get("kind") in {"material", "ksox"} and item.get("replacement_data"):
             item["replacement_data"] = None
     _refresh_texture_summary(self)
 
@@ -2288,14 +2337,16 @@ def _diff_text_for_current_fields(self) -> str:
     diffs = preview_low_risk_diff(source, **_field_values(self))
     pending = _pending_texture_replacements(self)
     if pending:
-        diffs.extend(
-            {
-                "field": tr("editor.texture.diff_field", tex_id=item.tex_id),
+        for item in pending:
+            if isinstance(item, KSOXTextureReplacement):
+                field = tr("editor.texture.diff_field_ksox", tex_id=item.texture_key)
+            else:
+                field = tr("editor.texture.diff_field", tex_id=item.tex_id)
+            diffs.append({
+                "field": field,
                 "before": tr("editor.texture.diff_original", size=len(item.original_bytes)),
                 "after": tr("editor.texture.diff_replacement", size=len(item.replacement_bytes)),
-            }
-            for item in pending
-        )
+            })
     return diff_to_text(diffs)
 
 

@@ -32,6 +32,9 @@ def test_character_editor_exposes_kkex_and_texture_tabs():
         top_size, detail_size = window.koi_editor_kkex_splitter.sizes()
         assert top_size >= detail_size * 3
         assert window.koi_editor_texture_view.objectName() == "KoiEditorTexturePanel"
+        texture_tabs = window.koi_editor_texture_tabs
+        texture_labels = [texture_tabs.tabText(index) for index in range(texture_tabs.count())]
+        assert texture_labels == ["卡内图片", "MaterialEditor 贴图", "KSOX 贴图"]
     finally:
         window.close()
         app.processEvents()
