@@ -1,6 +1,9 @@
 import hashlib
+import io
 import tempfile
+import time
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -251,6 +254,160 @@ class CloudMirrorTests(unittest.TestCase):
             self.assertEqual(calls[0][0], "https://worker.example/resolve/candidate")
             self.assertEqual(calls[0][1]["sha256"], digest)
             self.assertEqual(entry.ticket, "ticket-selected")
+
+    def test_download_refreshes_ticket_before_transfer_when_near_expiry(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            source = tmp / "source.zipmod"
+            _write_zipmod(source, "com.test.refresh")
+            digest = _sha256(source)
+            entry = CloudMirrorEntry(
+                guid="com.test.refresh",
+                status="available",
+                kind="guid",
+                name="Refresh.zipmod",
+                sha256=digest,
+                ticket="ticket-old",
+                download_url="https://worker.example/download/ticket/ticket-old",
+                expires_at=time.time() + 10,
+            )
+            calls = []
+
+            def post_json(url, payload):
+                calls.append((url, payload))
+                return {
+                    "kind": "guid",
+                    "guid": entry.guid,
+                    "status": "available",
+                    "name": entry.name,
+                    "sha256": digest,
+                    "ticket": "ticket-fresh",
+                    "download_url": "https://worker.example/download/ticket/ticket-fresh",
+                    "expires_at": time.time() + 300,
+                }
+
+            def urlopen(request, timeout=30):
+                self.assertEqual(request.full_url, "https://worker.example/download/ticket/ticket-fresh")
+                return _Response(source.read_bytes())
+
+            result = download_cloud_mirror_entry(
+                entry,
+                CloudMirrorConfig(endpoint="https://worker.example", enabled=True, timeout=5),
+                tmp / "mods",
+                post_json=post_json,
+                urlopen=urlopen,
+            )
+
+            self.assertTrue(result.ok, result.error)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][0], "https://worker.example/resolve/candidate")
+            self.assertEqual(entry.ticket, "ticket-fresh")
+
+    def test_download_retries_once_with_fresh_ticket_after_ticket_expired_404(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            source = tmp / "source.zipmod"
+            _write_zipmod(source, "com.test.retry")
+            digest = _sha256(source)
+            entry = CloudMirrorEntry(
+                guid="com.test.retry",
+                status="available",
+                kind="guid",
+                name="Retry.zipmod",
+                sha256=digest,
+                ticket="ticket-old",
+                download_url="https://worker.example/download/ticket/ticket-old",
+                expires_at=time.time() + 120,
+            )
+            post_calls = []
+            download_urls = []
+
+            def post_json(url, payload):
+                post_calls.append((url, payload))
+                return {
+                    "kind": "guid",
+                    "guid": entry.guid,
+                    "status": "available",
+                    "name": entry.name,
+                    "sha256": digest,
+                    "ticket": "ticket-fresh",
+                    "download_url": "https://worker.example/download/ticket/ticket-fresh",
+                    "expires_at": time.time() + 300,
+                }
+
+            def urlopen(request, timeout=30):
+                download_urls.append(request.full_url)
+                if len(download_urls) == 1:
+                    raise urllib.error.HTTPError(
+                        request.full_url,
+                        404,
+                        "Not Found",
+                        {},
+                        io.BytesIO(b'{"error":"ticket_expired"}'),
+                    )
+                return _Response(source.read_bytes())
+
+            result = download_cloud_mirror_entry(
+                entry,
+                CloudMirrorConfig(endpoint="https://worker.example", enabled=True, timeout=5),
+                tmp / "mods",
+                post_json=post_json,
+                urlopen=urlopen,
+            )
+
+            self.assertTrue(result.ok, result.error)
+            self.assertEqual(
+                download_urls,
+                [
+                    "https://worker.example/download/ticket/ticket-old",
+                    "https://worker.example/download/ticket/ticket-fresh",
+                ],
+            )
+            self.assertEqual(len(post_calls), 1)
+            self.assertEqual(entry.ticket, "ticket-fresh")
+
+    def test_download_does_not_retry_object_not_found_404(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            entry = CloudMirrorEntry(
+                guid="com.test.missing",
+                status="available",
+                kind="guid",
+                name="Missing.zipmod",
+                sha256="a" * 64,
+                ticket="ticket-current",
+                download_url="https://worker.example/download/ticket/ticket-current",
+                expires_at=time.time() + 120,
+            )
+            post_calls = []
+            download_calls = []
+
+            def post_json(url, payload):
+                post_calls.append((url, payload))
+                return {}
+
+            def urlopen(request, timeout=30):
+                download_calls.append(request.full_url)
+                raise urllib.error.HTTPError(
+                    request.full_url,
+                    404,
+                    "Not Found",
+                    {},
+                    io.BytesIO(b'{"error":"object_not_found"}'),
+                )
+
+            result = download_cloud_mirror_entry(
+                entry,
+                CloudMirrorConfig(endpoint="https://worker.example", enabled=True, timeout=5),
+                tmp / "mods",
+                post_json=post_json,
+                urlopen=urlopen,
+            )
+
+            self.assertFalse(result.ok)
+            self.assertIn("object_not_found", result.error)
+            self.assertEqual(len(download_calls), 1)
+            self.assertEqual(post_calls, [])
 
     def test_download_reports_byte_progress(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

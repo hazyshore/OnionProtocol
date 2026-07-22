@@ -20,6 +20,7 @@ from .zipmod_reader import read_zipmod_manifest
 
 MAX_RESOLVE_GUIDS = 80
 MAX_GUID_LENGTH = 200
+DOWNLOAD_TICKET_REFRESH_SKEW_SECONDS = 30
 
 
 class CloudMirrorError(RuntimeError):
@@ -348,6 +349,8 @@ def request_cloud_mirror_download_url(
     *,
     post_json: Callable[[str, dict], dict] | None = None,
 ) -> str:
+    if _download_ticket_needs_refresh(entry):
+        _refresh_cloud_mirror_download_ticket(entry, config, post_json=post_json)
     if entry.download_url:
         return entry.download_url
     if not entry.ticket:
@@ -371,6 +374,47 @@ def request_cloud_mirror_download_url(
     if not url:
         raise CloudMirrorError(tr("report.request_cloud_mirror_download_url.text_9b4a399539"))
     return url
+
+
+def _download_ticket_needs_refresh(
+    entry: CloudMirrorEntry,
+    *,
+    now: float | None = None,
+) -> bool:
+    expires_at = float(entry.expires_at or 0.0)
+    if expires_at <= 0 or not entry.sha256:
+        return False
+    current = time.time() if now is None else float(now)
+    return expires_at <= current + DOWNLOAD_TICKET_REFRESH_SKEW_SECONDS
+
+
+def _refresh_cloud_mirror_download_ticket(
+    entry: CloudMirrorEntry,
+    config: CloudMirrorConfig,
+    *,
+    post_json: Callable[[str, dict], dict] | None = None,
+) -> CloudMirrorEntry:
+    if not entry.sha256:
+        raise CloudMirrorError(tr("report.request_cloud_mirror_candidate_ticket.text_db10223356"))
+    entry.ticket = ""
+    entry.download_url = ""
+    entry.expires_at = 0.0
+    return request_cloud_mirror_candidate_ticket(entry, config, post_json=post_json)
+
+
+def _read_download_http_error(exc: urllib.error.HTTPError) -> tuple[str, str]:
+    try:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+    except Exception:
+        detail = ""
+    error_code = ""
+    try:
+        payload = json.loads(detail)
+        if isinstance(payload, dict):
+            error_code = str(payload.get("error") or "").strip()
+    except Exception:
+        pass
+    return error_code, detail
 
 
 def request_cloud_mirror_candidate_ticket(
@@ -500,27 +544,38 @@ def download_cloud_mirror_entry(
     temp = target.with_name(target.name + ".download")
     opener = urlopen or urllib.request.urlopen
     try:
-        url = request_cloud_mirror_download_url(entry, config, post_json=post_json)
-        request = urllib.request.Request(url, headers=_download_headers(url, config))
-        with opener(request, timeout=config.timeout) as response, temp.open("wb") as output:
-            total_size = int(entry.size or 0)
-            if total_size <= 0:
-                try:
-                    header_size = response.headers.get("Content-Length")  # type: ignore[attr-defined]
-                    total_size = int(header_size or 0)
-                except Exception:
-                    total_size = 0
-            downloaded_size = 0
-            if progress_callback:
-                progress_callback(downloaded_size, total_size)
-            while True:
-                block = response.read(1024 * 1024)
-                if not block:
-                    break
-                output.write(block)
-                downloaded_size += len(block)
-                if progress_callback:
-                    progress_callback(downloaded_size, total_size)
+        for attempt in range(2):
+            try:
+                url = request_cloud_mirror_download_url(entry, config, post_json=post_json)
+                request = urllib.request.Request(url, headers=_download_headers(url, config))
+                with opener(request, timeout=config.timeout) as response, temp.open("wb") as output:
+                    total_size = int(entry.size or 0)
+                    if total_size <= 0:
+                        try:
+                            header_size = response.headers.get("Content-Length")  # type: ignore[attr-defined]
+                            total_size = int(header_size or 0)
+                        except Exception:
+                            total_size = 0
+                    downloaded_size = 0
+                    if progress_callback:
+                        progress_callback(downloaded_size, total_size)
+                    while True:
+                        block = response.read(1024 * 1024)
+                        if not block:
+                            break
+                        output.write(block)
+                        downloaded_size += len(block)
+                        if progress_callback:
+                            progress_callback(downloaded_size, total_size)
+                break
+            except urllib.error.HTTPError as exc:
+                error_code, detail = _read_download_http_error(exc)
+                if attempt == 0 and error_code == "ticket_expired" and entry.sha256:
+                    temp.unlink(missing_ok=True)
+                    _refresh_cloud_mirror_download_ticket(entry, config, post_json=post_json)
+                    continue
+                message = error_code or detail or str(exc.reason or "HTTP error")
+                raise CloudMirrorError(f"HTTP Error {exc.code}: {message}") from exc
         digest = _sha256_file(temp)
         result.sha256 = digest
         if entry.sha256 and digest.lower() != entry.sha256.lower():
