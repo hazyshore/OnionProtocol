@@ -7,6 +7,13 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollA
 
 from app.icon_resources import icon_exists, icon_file_path
 from app.i18n import tr
+from app.sponsorship import (
+    AFDIAN_CLAIM_URL,
+    AFDIAN_SPONSOR_URL,
+    KOFI_CLAIM_URL,
+    KOFI_SPONSOR_URL,
+    uses_afdian_sponsor_channel,
+)
 from app.version import APP_RELEASE_DATE, APP_RELEASE_CHANNEL, APP_VERSION_DISPLAY, app_title_with_version, release_channel_label
 from core.update_checker import (
     UPDATE_STATUS_AVAILABLE,
@@ -40,10 +47,6 @@ SPECIAL_THANKS = [
     },
 ]
 
-AFDIAN_SPONSOR_URL = "https://www.ifdian.net/a/hazyshore"
-KOFI_SPONSOR_URL = "https://ko-fi.com/hazyshore"
-AFDIAN_CLAIM_URL = "https://mod.hazyshore.com/afdian/claim"
-KOFI_CLAIM_URL = "https://mod.hazyshore.com/kofi/claim"
 QQ_GROUP_URL = (
     "https://qm.qq.com/cgi-bin/qm/qr?"
     "k=KPzBbAVoMOy1HMuLOANEadpnD1evW9J5"
@@ -471,12 +474,15 @@ def setup_about_page(window):
     sponsor_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
     sponsor_logo.setMinimumWidth(380)
     sponsor_logo.setFixedHeight(68)
+    sponsor_logo.setProperty("sponsorChannel", "afdian")
     self.about_sponsor_logo_label = sponsor_logo
 
     kofi_label = QLabel(tr("about.sponsor.kofi"))
-    kofi_label.setObjectName("SettingsTitle")
+    kofi_label.setObjectName("AboutSponsorLogo")
     kofi_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    kofi_label.setFixedHeight(26)
+    kofi_label.setMinimumWidth(380)
+    kofi_label.setFixedHeight(68)
+    kofi_label.setProperty("sponsorChannel", "kofi")
 
     sponsor_channels_layout.addWidget(sponsor_logo)
     sponsor_channels_layout.addWidget(kofi_label)
@@ -504,25 +510,37 @@ def setup_about_page(window):
 
     afdian_button = QPushButton(tr("about.sponsor.afdian_subscribe"))
     afdian_button.setObjectName("PrimaryActionButton")
+    afdian_button.setProperty("sponsorChannel", "afdian")
     afdian_button.clicked.connect(
         lambda: _open_external_page(AFDIAN_SPONSOR_URL)
     )
 
-    kofi_button = QPushButton("Ko-fi Subscribe")
+    kofi_button = QPushButton(tr("about.sponsor.kofi_subscribe"))
     kofi_button.setObjectName("PrimaryActionButton")
+    kofi_button.setProperty("sponsorChannel", "kofi")
     kofi_button.clicked.connect(lambda: _open_external_page(KOFI_SPONSOR_URL))
 
     afdian_claim_button = QPushButton(tr("about.sponsor.afdian_claim"))
     afdian_claim_button.setObjectName("SettingsPathButton")
+    afdian_claim_button.setProperty("sponsorChannel", "afdian")
     afdian_claim_button.clicked.connect(lambda: _open_external_page(AFDIAN_CLAIM_URL))
 
-    kofi_claim_button = QPushButton("Ko-fi Claim")
+    kofi_claim_button = QPushButton(tr("about.sponsor.kofi_claim"))
     kofi_claim_button.setObjectName("SettingsPathButton")
+    kofi_claim_button.setProperty("sponsorChannel", "kofi")
     kofi_claim_button.clicked.connect(lambda: _open_external_page(KOFI_CLAIM_URL))
 
     for button in (afdian_button, kofi_button, afdian_claim_button, kofi_claim_button):
         button.setFixedHeight(30)
         sponsor_buttons.addWidget(button)
+
+    show_afdian = uses_afdian_sponsor_channel()
+    sponsor_logo.setVisible(show_afdian)
+    kofi_label.setVisible(not show_afdian)
+    afdian_button.setVisible(show_afdian)
+    afdian_claim_button.setVisible(show_afdian)
+    kofi_button.setVisible(not show_afdian)
+    kofi_claim_button.setVisible(not show_afdian)
 
     sponsor_text_layout.addWidget(sponsor_title)
     sponsor_text_layout.addWidget(sponsor_desc)

@@ -27,6 +27,11 @@ from app.i18n import (
     tr,
     tr_for_locale,
 )
+from app.sponsorship import (
+    AFDIAN_CLAIM_URL,
+    KOFI_CLAIM_URL,
+    uses_afdian_sponsor_channel,
+)
 from core.koi_loader import resource_browser_cache as rb_cache
 from core.koi_tools import (
     configure_zipmod_cache_dir,
@@ -71,8 +76,6 @@ from ui.mod_repository.settings import (
 
 
 DEFAULT_CLOUD_ENDPOINT = "https://mod.hazyshore.com/"
-AFDIAN_CLAIM_URL = "https://mod.hazyshore.com/afdian/claim"
-KOFI_CLAIM_URL = "https://mod.hazyshore.com/kofi/claim"
 
 
 class _CloudMemberStatusWorker(QObject):
@@ -368,9 +371,11 @@ def setup_settings_page(window):
     self.btn_cloud_key_clear.clicked.connect(lambda: clear_cloud_mirror_key(self))
     self.btn_cloud_afdian_claim_page = QPushButton(tr("settings.cloud.afdian"))
     self.btn_cloud_afdian_claim_page.setObjectName("SettingsPathButton")
+    self.btn_cloud_afdian_claim_page.setProperty("sponsorChannel", "afdian")
     self.btn_cloud_afdian_claim_page.clicked.connect(lambda: open_afdian_claim_page(self))
-    self.btn_cloud_kofi_claim_page = QPushButton("Ko-fi Claim")
+    self.btn_cloud_kofi_claim_page = QPushButton(tr("settings.cloud.kofi"))
     self.btn_cloud_kofi_claim_page.setObjectName("SettingsPathButton")
+    self.btn_cloud_kofi_claim_page.setProperty("sponsorChannel", "kofi")
     self.btn_cloud_kofi_claim_page.clicked.connect(lambda: open_kofi_claim_page(self))
     self.btn_cloud_member_status = QPushButton(tr("settings.cloud.check"))
     self.btn_cloud_member_status.setObjectName("PrimaryActionButton")
@@ -392,6 +397,9 @@ def setup_settings_page(window):
     key_row.addWidget(self.btn_cloud_afdian_claim_page)
     key_row.addWidget(self.btn_cloud_kofi_claim_page)
     key_row.addWidget(self.btn_cloud_member_status)
+    show_afdian = uses_afdian_sponsor_channel()
+    self.btn_cloud_afdian_claim_page.setVisible(show_afdian)
+    self.btn_cloud_kofi_claim_page.setVisible(not show_afdian)
     cloud_layout.addLayout(key_row)
 
     self.cloud_member_status_label = QLabel(tr("settings.cloud.unchecked"))

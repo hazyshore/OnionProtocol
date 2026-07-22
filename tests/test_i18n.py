@@ -19,6 +19,7 @@ from app.i18n import (
     trn,
 )
 from core.update_checker import load_update_manifest
+from app.sponsorship import sponsor_channel_for_locale
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +49,13 @@ class I18nTests(unittest.TestCase):
         self.assertEqual(detect_system_locale("ru_RU"), "ru-RU")
         self.assertEqual(detect_system_locale("ru_UA"), "ru-RU")
         self.assertEqual(detect_system_locale("de_DE"), "en-US")
+
+    def test_sponsor_channel_follows_locale_region(self):
+        self.assertEqual(sponsor_channel_for_locale("zh-CN"), "afdian")
+        self.assertEqual(sponsor_channel_for_locale("zh-TW"), "afdian")
+        for locale in ("en-US", "ja-JP", "ko-KR", "ru-RU"):
+            with self.subTest(locale=locale):
+                self.assertEqual(sponsor_channel_for_locale(locale), "kofi")
 
     def test_startup_locale_reads_legacy_alias_before_ui_imports(self):
         with tempfile.TemporaryDirectory() as tmp:
