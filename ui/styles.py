@@ -4303,6 +4303,104 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
         QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:last {{
             border-top-right-radius: 9px;
         }}
+        QWidget#KoiEditorKKExPanel,
+        QWidget#KoiEditorTexturePanel {{
+            background-color: {theme_color(theme, "panel_bg")};
+            color: {theme_color(theme, "text")};
+        }}
+        QSplitter#KoiEditorKKExSplitter::handle:vertical {{
+            background-color: {theme_color(theme, "panel_border")};
+            height: 8px;
+            margin: 3px 0px;
+            border: none;
+            border-radius: 1px;
+        }}
+        QSplitter#KoiEditorKKExSplitter::handle:vertical:hover {{
+            background-color: {theme_color(theme, "panel_border_hover")};
+        }}
+        QSplitter#KoiEditorKKExSplitter::handle:vertical:pressed {{
+            background-color: {theme_color(theme, "accent")};
+        }}
+        QTabWidget#KoiEditorTextureTabs,
+        QTabWidget#KoiEditorTextureTabs > QWidget,
+        QTabWidget#KoiEditorTextureTabs QStackedWidget {{
+            background-color: transparent;
+            border: none;
+        }}
+        QTabWidget#KoiEditorTextureTabs::pane {{
+            background-color: transparent;
+            border: none;
+        }}
+        QTabWidget#KoiEditorTextureTabs QTabBar::tab {{
+            background-color: transparent;
+            color: {theme_color(theme, "text_dim")};
+            border: none;
+            border-bottom: 2px solid transparent;
+            padding: 6px 10px;
+        }}
+        QTabWidget#KoiEditorTextureTabs QTabBar::tab:selected {{
+            color: {theme_color(theme, "text_strong")};
+            border-bottom-color: {theme_color(theme, "accent")};
+        }}
+        QTreeWidget#KoiEditorKKExTree,
+        QTextEdit#KoiEditorKKExDetail {{
+            background-color: {theme_color(theme, "field_bg")};
+            color: {theme_color(theme, "text")};
+            border: 1px solid {theme_color(theme, "panel_border")};
+            border-radius: {theme_shape(theme, "radius_sm")}px;
+        }}
+        QTreeWidget#KoiEditorKKExTree {{
+            outline: none;
+            selection-background-color: {theme_color(theme, "accent_soft")};
+            selection-color: {theme_color(theme, "text_strong")};
+            show-decoration-selected: 0;
+        }}
+        QTreeWidget#KoiEditorKKExTree QWidget#KoiEditorKKExViewport {{
+            background-color: {theme_color(theme, "field_bg")};
+            border: none;
+            border-bottom-left-radius: {theme_shape(theme, "radius_sm")}px;
+            border-bottom-right-radius: {theme_shape(theme, "radius_sm")}px;
+        }}
+        QTreeWidget#KoiEditorKKExTree::item:selected,
+        QTreeWidget#KoiEditorKKExTree::item:selected:active,
+        QTreeWidget#KoiEditorKKExTree::item:selected:!active {{
+            background-color: {theme_color(theme, "accent_soft")};
+            color: {theme_color(theme, "text_strong")};
+            border: none;
+            outline: none;
+        }}
+        QTreeWidget#KoiEditorKKExTree::item:focus {{
+            border: none;
+            outline: none;
+        }}
+        QFrame#KoiEditorTextureCard {{
+            background-color: {theme_color(theme, "field_bg")};
+            border: 1px solid {theme_color(theme, "panel_border")};
+            border-radius: {theme_shape(theme, "radius_sm")}px;
+        }}
+        QFrame#KoiEditorTextureCard:hover {{
+            border-color: {theme_color(theme, "panel_border_hover")};
+        }}
+        QLabel#KoiEditorTexturePreview {{
+            background-color: {theme_color(theme, "table_bg")};
+            color: {theme_color(theme, "text_dim")};
+            border: 1px solid {theme_color(theme, "panel_border")};
+            border-radius: {theme_shape(theme, "radius_sm")}px;
+        }}
+        QLabel#KoiEditorTextureSource,
+        QLabel#KoiEditorTextureMeta,
+        QLabel#KoiEditorTextureSummary {{
+            color: {theme_color(theme, "text_dim")};
+        }}
+        QLabel#KoiEditorTextureWarning {{
+            color: {theme_color(theme, "warning")};
+        }}
+        QScrollArea#KoiEditorTextureScroll,
+        QScrollArea#KoiEditorTextureScroll > QWidget,
+        QScrollArea#KoiEditorTextureScroll QWidget {{
+            background-color: transparent;
+            border: none;
+        }}
         """
 
 

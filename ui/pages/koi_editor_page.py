@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt, Signal, QSignalBlocker
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt, Signal, QSignalBlocker, QTimer
 from PySide6.QtGui import QBrush, QColor, QImage, QImageReader, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QTableWidget,
     QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QTextEdit,
     QFrame,
     QVBoxLayout,
@@ -51,8 +53,8 @@ _EDITOR_ACTION_BUTTON_HEIGHT = 28
 _EDITOR_ACTION_BUTTON_WIDTHS = (70, 94, 120, 70)
 _FIELDS_CARD_HEIGHT = 430
 _REPORT_MIN_HEIGHT = 44
-_LEFT_EDITOR_MIN_WIDTH = 640
-_LEFT_EDITOR_MAX_WIDTH = 780
+_LEFT_EDITOR_MIN_WIDTH = 580
+_LEFT_EDITOR_MAX_WIDTH = 690
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 def _editor_queue_columns() -> tuple[str, str, str]:
     return (tr("editor.queue.column.card"), tr("editor.queue.column.type"), tr("editor.queue.column.status"))
@@ -85,6 +87,11 @@ from core.koi_tools import (
     parse_character_card_ids,
     preview_low_risk_diff,
     save_low_risk_character_fields,
+    analyze_kkex,
+    detect_image_format,
+    image_dimensions,
+    KKExAnalysis,
+    MaterialTextureReplacement,
 )
 from ui.resource_browser_v2.image_utils import _fit_manage_preview_pixmap
 from ui.resource_browser_v2.browser.flow import ResourceFlowLayout
@@ -1086,6 +1093,457 @@ def set_new_preview_image(self, path: str = "", *, show_message: bool = False) -
     return True
 
 
+def _texture_key(value) -> str:
+    return f"{type(value).__name__}:{value!s}"
+
+
+def _clear_layout(layout):
+    while layout.count():
+        item = layout.takeAt(0)
+        widget = item.widget()
+        child_layout = item.layout()
+        if widget is not None:
+            widget.deleteLater()
+        elif child_layout is not None:
+            _clear_layout(child_layout)
+
+
+def _bytes_preview_pixmap(data: bytes, target: QSize = QSize(150, 150)) -> QPixmap:
+    image = QImage.fromData(data)
+    if image.isNull():
+        return QPixmap()
+    scaled = image.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    return QPixmap.fromImage(scaled)
+
+
+def _format_texture_meta(item: dict) -> str:
+    fmt = item.get("format", "BIN")
+    width = int(item.get("width", 0) or 0)
+    height = int(item.get("height", 0) or 0)
+    size = int(item.get("size", len(item.get("data", b""))) or 0)
+    if size >= 1024 * 1024:
+        size_text = f"{size / (1024 * 1024):.2f} MB"
+    elif size >= 1024:
+        size_text = f"{size / 1024:.1f} KB"
+    else:
+        size_text = f"{size} B"
+    dimension = f"{width}×{height}" if width and height else tr("editor.texture.unknown_dimension")
+    details = [dimension, size_text, fmt]
+    if item.get("tex_id") is not None:
+        details.insert(0, f"TexID: {item['tex_id']}")
+    if item.get("usage_count") is not None:
+        details.append(tr("editor.texture.usage", count=item.get("usage_count", 0)))
+    if item.get("risk_plugins"):
+        details.append(tr("editor.texture.risk_short", plugins=", ".join(item["risk_plugins"])))
+    return " | ".join(details)
+
+
+def _make_texture_card(self, item: dict, *, replaceable: bool, grid_kind: str):
+    frame = QFrame()
+    frame.setObjectName("KoiEditorTextureCard")
+    frame.setProperty("textureKind", grid_kind)
+    frame.setMinimumSize(190, 240)
+    frame.setMaximumWidth(250)
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(8, 8, 8, 8)
+    layout.setSpacing(5)
+
+    check = QCheckBox(tr("editor.texture.select"))
+    check.setObjectName("KoiEditorTextureCheckBox")
+    layout.addWidget(check)
+    image = QLabel()
+    image.setObjectName("KoiEditorTexturePreview")
+    image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    image.setMinimumSize(164, 150)
+    image.setMaximumHeight(170)
+    pixmap = _bytes_preview_pixmap(item.get("data", b""))
+    if pixmap.isNull():
+        image.setText(tr("editor.texture.unpreviewable"))
+    else:
+        image.setPixmap(pixmap)
+    layout.addWidget(image, 1)
+
+    source = QLabel(str(item.get("source", "")))
+    source.setObjectName("KoiEditorTextureSource")
+    source.setWordWrap(True)
+    layout.addWidget(source)
+    meta = QLabel(_format_texture_meta(item))
+    meta.setObjectName("KoiEditorTextureMeta")
+    meta.setWordWrap(True)
+    layout.addWidget(meta)
+    if item.get("risk_plugins"):
+        warning = QLabel(tr("editor.texture.risk", plugins=", ".join(item["risk_plugins"])))
+        warning.setObjectName("KoiEditorTextureWarning")
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+    replace_button = QPushButton(tr("editor.texture.replace"))
+    replace_button.setObjectName("KoiEditorTextureReplaceButton")
+    replace_button.setEnabled(bool(replaceable))
+    replace_button.clicked.connect(lambda _checked=False, row=item: _replace_texture_item(self, row))
+    layout.addWidget(replace_button)
+
+    item["checkbox"] = check
+    item["image_label"] = image
+    item["meta_label"] = meta
+    item["replace_button"] = replace_button
+    item["frame"] = frame
+    return frame
+
+
+def _populate_texture_grid(self, layout, items: list[dict], *, grid_kind: str):
+    _clear_layout(layout)
+    if not items:
+        empty = QLabel(tr("editor.texture.none"))
+        empty.setObjectName("KoiEditorTextureEmpty")
+        empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(empty, 0, 0)
+        return
+    # Three cards remain readable in the editor's right pane at 125%-150% DPI.
+    # A fourth column caused the main splitter and tab content to fight for width.
+    columns = 3
+    for index, item in enumerate(items):
+        card = _make_texture_card(self, item, replaceable=bool(item.get("replaceable")), grid_kind=grid_kind)
+        layout.addWidget(card, index // columns, index % columns)
+    layout.setRowStretch((len(items) + columns - 1) // columns, 1)
+
+
+def _refresh_texture_summary(self):
+    label = getattr(self, "koi_editor_texture_summary", None)
+    if label is None:
+        return
+    pending = len(getattr(self, "koi_editor_texture_replacements", {}))
+    total_bytes = sum(len(item.get("replacement_data") or item.get("data", b"")) for item in getattr(self, "koi_editor_texture_records", []))
+    label.setText(tr("editor.texture.summary", count=len(getattr(self, "koi_editor_texture_records", [])), pending=pending, size=total_bytes))
+
+
+def _refresh_texture_views(self, analysis: KKExAnalysis | None):
+    self.koi_editor_texture_records = []
+    if analysis is None:
+        _populate_texture_grid(self, self.koi_editor_embedded_grid, [], grid_kind="embedded")
+        _populate_texture_grid(self, self.koi_editor_material_grid, [], grid_kind="material")
+        _refresh_texture_summary(self)
+        return
+
+    embedded: list[dict] = []
+    for image in analysis.embedded_images:
+        embedded.append({
+            "source": image.source,
+            "index": image.index,
+            "data": image.data,
+            "format": image.image_format,
+            "width": image.width,
+            "height": image.height,
+            "size": image.size,
+            "replaceable": False,
+            "kind": "embedded",
+        })
+    material: list[dict] = []
+    for texture in analysis.textures:
+        item = {
+            "source": "MaterialEditor",
+            "tex_id": texture.tex_id_text,
+            "tex_id_value": texture.tex_id,
+            "data": texture.data,
+            "format": texture.image_format,
+            "width": texture.width,
+            "height": texture.height,
+            "size": texture.size,
+            "usage_count": texture.usage_count,
+            "risk_plugins": list(texture.risk_plugins),
+            "replaceable": texture.replaceable,
+            "kind": "material",
+        }
+        material.append(item)
+    self.koi_editor_texture_records = embedded + material
+    _populate_texture_grid(self, self.koi_editor_embedded_grid, embedded, grid_kind="embedded")
+    _populate_texture_grid(self, self.koi_editor_material_grid, material, grid_kind="material")
+    _refresh_texture_summary(self)
+
+
+def _replace_texture_item(self, item: dict):
+    if not item.get("replaceable") or item.get("kind") != "material":
+        return
+    path, _ = QFileDialog.getOpenFileName(self, tr("editor.texture.choose"), "", tr("editor.file.image_filter"))
+    if not path:
+        return
+    try:
+        data = Path(path).read_bytes()
+        fmt = detect_image_format(data)
+        if fmt not in {"PNG", "WEBP"}:
+            raise ValueError(tr("editor.texture.only_png_webp"))
+        replacement = MaterialTextureReplacement(
+            tex_id=item["tex_id_value"],
+            replacement_bytes=data,
+            original_bytes=item["data"],
+        )
+        self.koi_editor_texture_replacements[_texture_key(item["tex_id_value"])] = replacement
+        item["replacement_data"] = data
+        item["data"] = data
+        item["format"] = fmt
+        item["size"] = len(data)
+        item["width"], item["height"] = image_dimensions(data, fmt)
+        pixmap = _bytes_preview_pixmap(data)
+        if pixmap.isNull():
+            item["image_label"].setText(tr("editor.texture.unpreviewable"))
+            item["image_label"].setPixmap(QPixmap())
+        else:
+            item["image_label"].setText("")
+            item["image_label"].setPixmap(pixmap)
+        item["meta_label"].setText(_format_texture_meta(item))
+        _refresh_texture_summary(self)
+    except Exception as exc:
+        QMessageBox.warning(self, tr("editor.texture.replace_failed_title"), str(exc))
+
+
+def _set_texture_selection(self, selected: bool):
+    for item in getattr(self, "koi_editor_texture_records", []):
+        checkbox = item.get("checkbox")
+        if checkbox is not None:
+            checkbox.setChecked(selected)
+
+
+def _invert_texture_selection(self):
+    for item in getattr(self, "koi_editor_texture_records", []):
+        checkbox = item.get("checkbox")
+        if checkbox is not None:
+            checkbox.setChecked(not checkbox.isChecked())
+
+
+def _export_selected_textures(self):
+    selected = [item for item in getattr(self, "koi_editor_texture_records", []) if item.get("checkbox") and item["checkbox"].isChecked()]
+    if not selected:
+        QMessageBox.information(self, tr("common.information"), tr("editor.texture.select_first"))
+        return
+    target = QFileDialog.getExistingDirectory(self, tr("editor.texture.export_dir"))
+    if not target:
+        return
+    output = Path(target)
+    output.mkdir(parents=True, exist_ok=True)
+    used: set[str] = set()
+    for index, item in enumerate(selected, 1):
+        fmt = str(item.get("format", "BIN")).lower()
+        stem = str(item.get("tex_id") or f"image_{index:03d}")
+        safe = "".join(char if char.isalnum() or char in "._-" else "_" for char in stem).strip(".") or f"image_{index:03d}"
+        name = f"{safe}.{fmt}"
+        counter = 2
+        while name.casefold() in used or (output / name).exists():
+            name = f"{safe}_{counter}.{fmt}"
+            counter += 1
+        used.add(name.casefold())
+        (output / name).write_bytes(item.get("replacement_data") or item.get("data", b""))
+    _set_editor_report_text(self, tr("editor.texture.exported", count=len(selected), path=str(output)))
+
+
+def _refresh_kkex_views(self, card=None):
+    analysis = None
+    if card is not None:
+        try:
+            analysis = analyze_kkex(card)
+        except Exception as exc:
+            analysis = KKExAnalysis(warnings=[str(exc)])
+    self.koi_last_kkex_analysis = analysis
+    tree = getattr(self, "koi_editor_kkex_tree", None)
+    detail = getattr(self, "koi_editor_kkex_detail", None)
+    if tree is not None:
+        tree.clear()
+        tree.setHeaderLabels([tr("editor.kkex.plugin"), tr("editor.kkex.version"), tr("editor.kkex.fields"), tr("editor.kkex.size")])
+        if analysis is not None:
+            for plugin in analysis.plugins:
+                item = QTreeWidgetItem([plugin.name, str(plugin.version or ""), str(len(plugin.keys)), str(plugin.raw_size)])
+                item.setData(0, Qt.ItemDataRole.UserRole, plugin)
+                tree.addTopLevelItem(item)
+        tree.expandAll()
+    if detail is not None:
+        if analysis is None:
+            detail.setPlainText(tr("editor.kkex.not_loaded"))
+        else:
+            lines = [
+                tr("editor.kkex.summary", version=analysis.version, plugins=len(analysis.plugins), textures=len(analysis.textures)),
+                tr("editor.kkex.mod_summary", uar=len(analysis.uar_entries), migration=len(analysis.migration_mods), madevil=len(analysis.madevil_resolution), plugin_list=len(analysis.plugin_list_tool)),
+            ]
+            if analysis.warnings:
+                lines.extend(["", tr("editor.report.warnings"), *[f"- {warning}" for warning in analysis.warnings]])
+            detail.setPlainText("\n".join(lines))
+    _refresh_texture_views(self, analysis)
+
+
+def _show_kkex_plugin_detail(self):
+    item = self.koi_editor_kkex_tree.currentItem()
+    plugin = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
+    if plugin is None:
+        return
+    lines = [
+        f"{plugin.name}",
+        tr("editor.kkex.version", value=plugin.version or tr("common.unknown")),
+        tr("editor.kkex.size", value=plugin.raw_size),
+        tr("editor.kkex.fields", value=len(plugin.keys)),
+    ]
+    if plugin.keys:
+        lines.extend(["", *[f"- {key}" for key in plugin.keys]])
+    if plugin.preview_lines:
+        lines.extend(["", *plugin.preview_lines])
+    if plugin.error:
+        lines.extend(["", tr("editor.report.warnings"), plugin.error])
+    self.koi_editor_kkex_detail.setPlainText("\n".join(lines))
+
+
+def _export_kkex_json(self):
+    analysis = getattr(self, "koi_last_kkex_analysis", None)
+    if analysis is None or not analysis.has_kkex:
+        QMessageBox.information(self, tr("common.information"), tr("editor.kkex.not_available"))
+        return
+    source = Path(_current_source_path(self))
+    target, _ = QFileDialog.getSaveFileName(self, tr("editor.kkex.export_json"), str(source.with_suffix(".kkex.json")), tr("editor.file.json_filter"))
+    if target:
+        Path(target).write_text(analysis.to_json(), encoding="utf-8")
+        _set_editor_report_text(self, tr("editor.kkex.exported", path=target))
+
+
+def _export_kkex_bin(self):
+    analysis = getattr(self, "koi_last_kkex_analysis", None)
+    if analysis is None or not analysis.raw_bytes:
+        QMessageBox.information(self, tr("common.information"), tr("editor.kkex.not_available"))
+        return
+    source = Path(_current_source_path(self))
+    target, _ = QFileDialog.getSaveFileName(self, tr("editor.kkex.export_bin"), str(source.with_suffix(".kkex.bin")), tr("editor.file.bin_filter"))
+    if target:
+        Path(target).write_bytes(analysis.raw_bytes)
+        _set_editor_report_text(self, tr("editor.kkex.exported", path=target))
+
+
+class _KKExPluginTree(QTreeWidget):
+    """Plugin tree whose initial columns follow its viewport, not screen DPI."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._default_columns_applied = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._default_columns_applied:
+            # The viewport receives its final tab/splitter geometry after the
+            # show event.  Applying on the next event-loop turn prevents fixed
+            # logical pixels from overflowing at 125%-150% Windows scaling.
+            QTimer.singleShot(0, self._apply_default_column_widths)
+
+    def _apply_default_column_widths(self):
+        if self._default_columns_applied or not self.isVisible():
+            return
+        available = self.viewport().width()
+        # QStackedWidget can briefly show a newly inserted page at a tiny
+        # construction-time geometry.  Waiting for a real editor viewport
+        # avoids permanently recording those placeholder dimensions.
+        if available < 320:
+            return
+        self.setColumnWidth(0, round(available * 0.68))
+        self.setColumnWidth(1, round(available * 0.08))
+        self.setColumnWidth(2, round(available * 0.08))
+        # Column 3 is Stretch and therefore receives the remaining ~16%.
+        self._default_columns_applied = True
+
+
+def _build_kkex_view(self):
+    panel = QWidget()
+    panel.setObjectName("KoiEditorKKExPanel")
+    layout = QVBoxLayout(panel)
+    layout.setContentsMargins(8, 8, 8, 8)
+    toolbar = _EditorFlowHeader("KoiEditorKKExToolbar")
+    refresh = QPushButton(tr("editor.kkex.refresh"))
+    refresh.setObjectName("KoiEditorHeaderActionButton")
+    refresh.clicked.connect(lambda: load_edit_card(self))
+    export_json = QPushButton(tr("editor.kkex.export_json"))
+    export_json.setObjectName("KoiEditorHeaderActionButton")
+    export_json.clicked.connect(lambda: _export_kkex_json(self))
+    export_bin = QPushButton(tr("editor.kkex.export_bin"))
+    export_bin.setObjectName("KoiEditorHeaderActionButton")
+    export_bin.clicked.connect(lambda: _export_kkex_bin(self))
+    toolbar.flow_layout.addWidget(refresh)
+    toolbar.flow_layout.addWidget(export_json)
+    toolbar.flow_layout.addWidget(export_bin)
+    layout.addWidget(toolbar)
+    splitter = QSplitter(Qt.Orientation.Vertical)
+    splitter.setObjectName("KoiEditorKKExSplitter")
+    splitter.setHandleWidth(8)
+    tree = _KKExPluginTree()
+    tree.setObjectName("KoiEditorKKExTree")
+    tree.viewport().setObjectName("KoiEditorKKExViewport")
+    tree.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    tree.setHeaderLabels([tr("editor.kkex.plugin"), tr("editor.kkex.version"), tr("editor.kkex.fields"), tr("editor.kkex.size")])
+    tree_header = tree.header()
+    tree_header.setStretchLastSection(False)
+    for column in range(3):
+        tree_header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+    tree_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+    # The first three sections remain interactive so their right edge follows
+    # the pointer; the final size section absorbs later window resizing.
+    tree.currentItemChanged.connect(lambda *_: _show_kkex_plugin_detail(self))
+    detail = QTextEdit()
+    detail.setObjectName("KoiEditorKKExDetail")
+    detail.setReadOnly(True)
+    splitter.addWidget(tree)
+    splitter.addWidget(detail)
+    # Keep the plugin inventory as the primary view by default.  The detail
+    # pane remains draggable, but should not consume half the page on first
+    # open (especially on shorter, high-DPI displays).
+    splitter.setStretchFactor(0, 4)
+    splitter.setStretchFactor(1, 1)
+    splitter.setSizes([720, 180])
+    layout.addWidget(splitter, 1)
+    self.koi_editor_kkex_splitter = splitter
+    self.koi_editor_kkex_tree = tree
+    self.koi_editor_kkex_detail = detail
+    return panel
+
+
+def _build_texture_view(self):
+    panel = QWidget()
+    panel.setObjectName("KoiEditorTexturePanel")
+    layout = QVBoxLayout(panel)
+    layout.setContentsMargins(8, 8, 8, 8)
+    toolbar = _EditorFlowHeader("KoiEditorTextureToolbarHost")
+    for text, callback in (
+        (tr("editor.texture.select_all"), lambda: _set_texture_selection(self, True)),
+        (tr("editor.texture.select_none"), lambda: _set_texture_selection(self, False)),
+        (tr("editor.texture.invert"), lambda: _invert_texture_selection(self)),
+        (tr("editor.texture.export_selected"), lambda: _export_selected_textures(self)),
+    ):
+        button = QPushButton(text)
+        button.setObjectName("KoiEditorTextureToolbar")
+        button.clicked.connect(callback)
+        toolbar.flow_layout.addWidget(button)
+    self.koi_editor_texture_summary = QLabel()
+    self.koi_editor_texture_summary.setObjectName("KoiEditorTextureSummary")
+    self.koi_editor_texture_summary.setWordWrap(True)
+    self.koi_editor_texture_summary.setMinimumWidth(210)
+    toolbar.flow_layout.addWidget(self.koi_editor_texture_summary)
+    layout.addWidget(toolbar)
+    tabs = QTabWidget()
+    tabs.setObjectName("KoiEditorTextureTabs")
+    embedded_scroll = QScrollArea()
+    embedded_scroll.setWidgetResizable(True)
+    embedded_scroll.setObjectName("KoiEditorTextureScroll")
+    embedded_content = QWidget()
+    embedded_grid = QGridLayout(embedded_content)
+    embedded_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+    embedded_scroll.setWidget(embedded_content)
+    material_scroll = QScrollArea()
+    material_scroll.setWidgetResizable(True)
+    material_scroll.setObjectName("KoiEditorTextureScroll")
+    material_content = QWidget()
+    material_grid = QGridLayout(material_content)
+    material_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+    material_scroll.setWidget(material_content)
+    tabs.addTab(embedded_scroll, tr("editor.texture.embedded_tab"))
+    tabs.addTab(material_scroll, tr("editor.texture.material_tab"))
+    layout.addWidget(tabs, 1)
+    self.koi_editor_embedded_grid = embedded_grid
+    self.koi_editor_material_grid = material_grid
+    self.koi_editor_texture_records = []
+    self.koi_editor_texture_replacements = {}
+    _refresh_texture_summary(self)
+    return panel
+
+
 def setup_koi_editor_page(window):
     self = window
     self.tab_koi_editor.setObjectName("KoiEditorPage")
@@ -1517,11 +1975,15 @@ def setup_koi_editor_page(window):
     self.koi_editor_tabs.addTab(self.koi_editor_detail_view, tr("editor.tab.details"))
     self.koi_editor_tabs.addTab(self.koi_editor_json_view, tr("editor.tab.json"))
     self.koi_editor_tabs.addTab(self.koi_editor_face_view, tr("editor.tab.face"))
+    self.koi_editor_kkex_view = _build_kkex_view(self)
+    self.koi_editor_texture_view = _build_texture_view(self)
+    self.koi_editor_tabs.addTab(self.koi_editor_kkex_view, tr("editor.tab.kkex"))
+    self.koi_editor_tabs.addTab(self.koi_editor_texture_view, tr("editor.tab.texture"))
     report_layout.addWidget(self.koi_editor_tabs, 1)
     main_splitter.addWidget(group_report)
     main_splitter.setStretchFactor(0, 0)
     main_splitter.setStretchFactor(1, 1)
-    main_splitter.setSizes([640, 760])
+    main_splitter.setSizes([600, 900])
     layout.addWidget(main_splitter, 1)
     layout.setStretch(0, 1)
     _install_editor_drop_support(self)
@@ -1680,6 +2142,8 @@ def _set_spin_value(spin: QSpinBox, value: int):
 
 
 def load_edit_card(self):
+    if not _guard_pending_texture_changes(self, tr("editor.read.success")):
+        return
     path = _current_source_path(self)
     if not path:
         QMessageBox.information(self, tr("common.information"), tr("editor.read.select_first"))
@@ -1702,6 +2166,10 @@ def load_edit_card(self):
         _set_spin_value(self.koi_edit_birth_day, info.birth_day)
         self.koi_edit_comment.setText(info.comment)
         self.koi_last_edit_info = info
+        full_card = KoiCharacterData.load(path)
+        self.koi_last_edit_card = full_card
+        self.koi_editor_texture_replacements = {}
+        _refresh_kkex_views(self, full_card)
         _set_editor_summary(self, info)
         _update_card_preview(self, path)
         club = tr(f"editor.option.club.{info.club_activities}") if info.club_activities is not None else tr("editor.value.not_read")
@@ -1742,10 +2210,15 @@ def load_edit_card(self):
     except Exception as exc:
         _update_card_preview(self, "")
         _set_editor_summary(self, message=tr("editor.read.check_png"))
-        for name in ("koi_editor_detail_view", "koi_editor_json_view", "koi_editor_face_view"):
+        for name in ("koi_editor_detail_view", "koi_editor_json_view", "koi_editor_face_view", "koi_editor_kkex_detail"):
             widget = getattr(self, name, None)
             if widget is not None:
                 widget.clear()
+        if hasattr(self, "koi_editor_kkex_tree"):
+            self.koi_editor_kkex_tree.clear()
+        if hasattr(self, "koi_editor_texture_replacements"):
+            self.koi_editor_texture_replacements = {}
+        _refresh_texture_views(self, None)
         _set_editor_report_text(self, tr("editor.read.failed", error=exc))
         QMessageBox.warning(self, tr("editor.read.failed_title"), str(exc))
 
@@ -1769,6 +2242,37 @@ def _field_values(self):
     }
 
 
+def _pending_texture_replacements(self) -> list[MaterialTextureReplacement]:
+    return list(getattr(self, "koi_editor_texture_replacements", {}).values())
+
+
+def _clear_texture_replacements(self):
+    if hasattr(self, "koi_editor_texture_replacements"):
+        self.koi_editor_texture_replacements.clear()
+    for item in getattr(self, "koi_editor_texture_records", []):
+        if item.get("kind") == "material" and item.get("replacement_data"):
+            item["replacement_data"] = None
+    _refresh_texture_summary(self)
+
+
+def _guard_pending_texture_changes(self, action: str = "") -> bool:
+    if not _pending_texture_replacements(self):
+        return True
+    reply = QMessageBox.question(
+        self,
+        tr("editor.texture.unsaved_title"),
+        tr("editor.texture.unsaved_confirm", action=action or tr("common.continue")),
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply == QMessageBox.StandardButton.Yes:
+        _clear_texture_replacements(self)
+        if hasattr(self, "koi_last_kkex_analysis"):
+            _refresh_texture_views(self, self.koi_last_kkex_analysis)
+        return True
+    return False
+
+
 def _ensure_source_for_inspection(self) -> str:
     source = _current_source_path(self)
     if not source or not Path(source).is_file():
@@ -1782,6 +2286,16 @@ def _diff_text_for_current_fields(self) -> str:
     if not source:
         return ""
     diffs = preview_low_risk_diff(source, **_field_values(self))
+    pending = _pending_texture_replacements(self)
+    if pending:
+        diffs.extend(
+            {
+                "field": tr("editor.texture.diff_field", tex_id=item.tex_id),
+                "before": tr("editor.texture.diff_original", size=len(item.original_bytes)),
+                "after": tr("editor.texture.diff_replacement", size=len(item.replacement_bytes)),
+            }
+            for item in pending
+        )
     return diff_to_text(diffs)
 
 
@@ -1921,6 +2435,8 @@ def _qimage_to_png_bytes(image: QImage) -> bytes:
 
 
 def replace_card_preview_image(self):
+    if not _guard_pending_texture_changes(self, tr("editor.replace_preview")):
+        return
     source = _current_source_path(self)
     if not source or not Path(source).is_file():
         QMessageBox.warning(self, tr("common.information"), tr("editor.source.open_or_drop"))
@@ -2012,7 +2528,15 @@ def save_edit_card_as(self):
     if not _confirm_write_diff(self):
         return
     try:
-        result = save_low_risk_character_fields(source, target, overwrite=False, **_field_values(self))
+        result = save_low_risk_character_fields(
+            source,
+            target,
+            overwrite=False,
+            texture_replacements=_pending_texture_replacements(self),
+            **_field_values(self),
+        )
+        _clear_texture_replacements(self)
+        load_edit_card(self)
         msg = [
             tr("editor.save_as.completed"),
             tr("editor.report.output", value=result.output_path),
@@ -2044,7 +2568,15 @@ def overwrite_edit_card(self):
     if not _confirm_write_diff(self):
         return
     try:
-        result = save_low_risk_character_fields(source, None, overwrite=True, **_field_values(self))
+        result = save_low_risk_character_fields(
+            source,
+            None,
+            overwrite=True,
+            texture_replacements=_pending_texture_replacements(self),
+            **_field_values(self),
+        )
+        _clear_texture_replacements(self)
+        load_edit_card(self)
         msg = [
             tr("editor.overwrite.completed"),
             tr("editor.report.original", value=result.output_path),
@@ -2061,6 +2593,8 @@ def overwrite_edit_card(self):
 
 
 def convert_edit_card_game(self):
+    if not _guard_pending_texture_changes(self, tr("editor.convert")):
+        return
     source = _current_source_path(self)
     if not source or not Path(source).is_file():
         QMessageBox.warning(self, tr("common.information"), tr("editor.source.invalid"))
@@ -2172,6 +2706,8 @@ def clear_edit_fields(self):
 
 
 def clear_current_edit_card(self):
+    if not _guard_pending_texture_changes(self, tr("editor.cleared")):
+        return
     if hasattr(self, "koi_editor_path_line"):
         self.koi_editor_path_line.clear()
     clear_edit_fields(self)
@@ -2179,7 +2715,10 @@ def clear_current_edit_card(self):
     _update_card_preview(self, "")
     _set_editor_summary(self)
     self.koi_last_edit_info = None
-    for name in ("koi_editor_detail_view", "koi_editor_json_view", "koi_editor_face_view"):
+    self.koi_last_kkex_analysis = None
+    _clear_texture_replacements(self)
+    _refresh_kkex_views(self, None)
+    for name in ("koi_editor_detail_view", "koi_editor_json_view", "koi_editor_face_view", "koi_editor_kkex_detail"):
         widget = getattr(self, name, None)
         if widget is not None:
             widget.clear()

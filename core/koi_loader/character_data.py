@@ -751,6 +751,19 @@ class KoiCharacterData:
         from .inspector import character_block_overview
         return character_block_overview(self)
 
+    def raw_kkex_bytes(self) -> bytes:
+        """Return the original/current raw KKEx block bytes."""
+        block = self.blocks.get("KKEx")
+        if block is None:
+            return b""
+        return block.to_bytes() if block.changed else block.raw
+
+    def apply_material_texture_replacements(self, replacements: list[Any]):
+        """Apply safe MaterialEditor TextureDictionary replacements in memory."""
+        from .kkex_data import apply_material_texture_replacements
+
+        return apply_material_texture_replacements(self, replacements)
+
     def export_inspection_json(self) -> str:
         from .inspector import character_inspection_json
         return character_inspection_json(self)
@@ -921,6 +934,7 @@ def save_low_risk_character_fields(
     attributes: Any = None,
     denials: Any = None,
     skin_effects: Any = None,
+    texture_replacements: Any = None,
 ) -> SaveCharacterResult:
     card = KoiCharacterData.load(source)
     parsed_month, parsed_day = _parse_legacy_birthday(birthday)
@@ -942,6 +956,8 @@ def save_low_risk_character_fields(
         denials=denials,
         skin_effects=skin_effects,
     )
+    if texture_replacements:
+        card.apply_material_texture_replacements(texture_replacements)
     if overwrite:
         return card.overwrite_with_backup(verify=True)
     if target is None:

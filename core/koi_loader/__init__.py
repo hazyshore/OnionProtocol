@@ -77,6 +77,19 @@ from .card_conversion import (
 )
 from .plugin_compat import PluginCompatibilityReport, build_plugin_compatibility_report
 from .character_data import KoiCharacterData, KoiCharacterEditInfo, SaveCharacterResult, load_character_edit_info, save_low_risk_character_fields
+from .kkex_data import (
+    EmbeddedImage,
+    KKExAnalysis,
+    KKExPlugin,
+    MaterialTexture,
+    MaterialTextureReplacement,
+    TextureWriteReport,
+    analyze_kkex,
+    apply_material_texture_replacements,
+    detect_image_format,
+    image_dimensions,
+    extract_embedded_images,
+)
 from .g_pack_baseline import GuidBaseline, GuidBaselineHit, load_guid_baseline
 from .personality import PersonalityOption, personality_options, personality_name, personality_display, coerce_personality_id, normalize_game_key, game_label, personality_id_range, is_personality_id_allowed
 
