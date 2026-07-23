@@ -49,12 +49,13 @@ from ui.mod_repository.dependency_table import (
     LOCAL_GUID_ONLY,
     LOCAL_NOT_FOUND,
     LOCAL_REPOSITORY_AVAILABLE,
-    LOCAL_SHADER_MISSING,
+    LOCAL_SHADER_UNMATCHED,
     LOCAL_VERSION_MISMATCH,
     _mod_usage_rows_for_current_scope,
     normalize_cloud_status,
     normalize_local_status,
     refresh_mod_usage_table,
+    shader_unmatched_counts,
 )
 
 from ui.mod_repository.state import (
@@ -97,7 +98,7 @@ def check_mod_usage_cloud_status(self) -> None:
         {
             str(row.get("shader_name", "") or "").strip()
             for row in rows
-            if normalize_local_status(row.get("local_status")) == LOCAL_SHADER_MISSING
+            if normalize_local_status(row.get("local_status")) == LOCAL_SHADER_UNMATCHED
             and str(row.get("card_type", "") or "").strip().lower() != "scene"
             and str(row.get("shader_name", "") or "").strip()
         },
@@ -158,7 +159,7 @@ def _mod_usage_cloud_scope_summary(
         row
         for row in rows
         if normalize_local_status(row.get("local_status"))
-        in {LOCAL_REPOSITORY_AVAILABLE, LOCAL_NOT_FOUND, LOCAL_GUID_ONLY, LOCAL_VERSION_MISMATCH, LOCAL_SHADER_MISSING}
+        in {LOCAL_REPOSITORY_AVAILABLE, LOCAL_NOT_FOUND, LOCAL_GUID_ONLY, LOCAL_VERSION_MISMATCH, LOCAL_SHADER_UNMATCHED}
     ]
     repo_available_rows = [row for row in rows if normalize_local_status(row.get("local_status")) == LOCAL_REPOSITORY_AVAILABLE]
     repo_guid_only_rows = [
@@ -170,9 +171,7 @@ def _mod_usage_cloud_scope_summary(
     repo_not_found_rows = [
         row for row in rows if normalize_local_status(row.get("local_status")) == LOCAL_NOT_FOUND
     ]
-    shader_not_found_rows = [
-        row for row in rows if normalize_local_status(row.get("local_status")) == LOCAL_SHADER_MISSING
-    ]
+    shader_names, shader_references = shader_unmatched_counts(rows)
     lines = [
         "",
         tr("modrepo.mod_usage_cloud_scope_summary.text_e03d577417", value1=len(missing_rows)),
@@ -180,8 +179,14 @@ def _mod_usage_cloud_scope_summary(
         tr("modrepo.mod_usage_cloud_scope_summary.text_8ace6867c8", value1=len(repo_guid_only_rows)),
         tr("modrepo.mod_usage_cloud_scope_summary.text_a808f09e10", value1=len(repo_mismatch_rows)),
         tr("modrepo.mod_usage_cloud_scope_summary.text_8b40b59250", value1=len(repo_not_found_rows)),
-        tr("modrepo.mod_usage_cloud_scope_summary.text_1fa6c0fd87", value1=len(shader_not_found_rows)),
+        tr(
+            "modrepo.mod_usage_cloud_scope_summary.text_1fa6c0fd87",
+            value1=shader_names,
+            value2=shader_references,
+        ),
     ]
+    if shader_references:
+        lines.append(tr("modrepo.mod_usage_cloud_scope_summary.text_shader_provider_note"))
     lines.append(tr("modrepo.mod_usage_cloud_scope_summary.text_34c899b40f", value1=checked_items))
     return lines
 
@@ -347,7 +352,7 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
             guid = str(row.get("guid", "") or "").strip().lower()
             entry = by_guid.get(guid)
             available_label = CLOUD_AVAILABLE
-        elif normalize_local_status(row.get("local_status")) == LOCAL_SHADER_MISSING:
+        elif normalize_local_status(row.get("local_status")) == LOCAL_SHADER_UNMATCHED:
             shader = str(row.get("shader_name", "") or "").strip().lower()
             entry = by_shader.get(shader)
             available_label = CLOUD_SHADER_AVAILABLE
@@ -380,6 +385,10 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
             row["_cloud_entry"] = None
             row["_cloud_multi_entry"] = None
             row["_cloud_candidates"] = []
+            if str(row.get("shader_name", "") or "").strip():
+                row["diagnostic"] = tr(
+                    "modrepo.finish_cloud_status_check.text_shader_provider_unmatched"
+                )
     self.koi_zipmod_mod_usage_rows = rows
     refresh_mod_usage_table(self)
     available_count = sum(1 for item in entries if getattr(item, "available", False))
@@ -401,15 +410,26 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
 
 def _cloud_download_destination_for_usage_row(self, row: dict[str, str]) -> Path:
     cfg = getattr(self, "koi_paths", {}) or {}
+    game = str(row.get("game", "") or "KK").strip().lower()
+    mods = str(cfg.get(f"{game}_mods", "") or "").strip()
+    if mods and Path(mods).is_dir():
+        return Path(mods)
     repos = _configured_mod_repositories(cfg)
     if repos:
         return Path(str(repos[0].get("root", "") or ""))
-    game = str(row.get("game", "") or "KK").strip().lower()
-    mods = str(cfg.get(f"{game}_mods", "") or "").strip()
-    if mods:
-        return Path(mods)
     card_path = str(row.get("card_path", "") or "").strip()
     return Path(card_path).parent if card_path else Path.cwd()
+
+
+def _download_path_is_in_repository(self, path: str | Path) -> bool:
+    path_key = _path_match_key(path).rstrip("/")
+    if not path_key:
+        return False
+    for repo in _configured_mod_repositories((getattr(self, "koi_paths", {}) or {})):
+        root_key = _path_match_key(repo.get("root", "")).rstrip("/")
+        if root_key and (path_key == root_key or path_key.startswith(root_key + "/")):
+            return True
+    return False
 
 
 def _global_index_source_for_download_destination(
@@ -699,8 +719,6 @@ def _finish_cloud_mod_download(self, result: dict[str, object]) -> None:
     }
     if int(result.get("indexed_files") or 0):
         _invalidate_zipmod_status_cache(self)
-    repos = _configured_mod_repositories((getattr(self, "koi_paths", {}) or {}))
-    repo = str(repos[0].get("root", "") or "").strip() if repos else ""
     for row in rows:
         entry = row.get("_cloud_entry")
         key = (
@@ -714,9 +732,14 @@ def _finish_cloud_mod_download(self, result: dict[str, object]) -> None:
             .lower()
         )
         if key in downloaded:
-            row["local_status"] = LOCAL_DOWNLOADED_TO_REPOSITORY if repo else LOCAL_DOWNLOADED
+            downloaded_path = downloaded[key]
+            row["local_status"] = (
+                LOCAL_DOWNLOADED_TO_REPOSITORY
+                if _download_path_is_in_repository(self, downloaded_path)
+                else LOCAL_DOWNLOADED
+            )
             row["cloud_status"] = CLOUD_DOWNLOADED
-            row["path"] = downloaded[key]
+            row["path"] = downloaded_path
     self.koi_zipmod_mod_usage_rows = rows
     refresh_mod_usage_table(self)
     _set_cloud_download_progress(

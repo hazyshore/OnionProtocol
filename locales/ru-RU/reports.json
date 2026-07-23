@@ -855,7 +855,7 @@
     "report.restore_unused_archive_batch.text_e701a8b67f": "Архивный файл не существует",
     "report.remove_index_path.text_d3d148c54b": "Использовано кеширование индекса Global Zipmod",
     "report.analyze_card_mod_dependencies.text_58947a37f8": "Запись плагина PluginListTool/BepInEx Запись плагина {value1} обнаружена, за исключением отсутствующих статистических данных zipmod.",
-    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "Найдены записи Shader {value1} MaterialEditor, с отсутствием {value2}. Зависимости от Shader не включены при автоматическом копировании zipmods GUID.",
+    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "Найдено имен MaterialEditor Shader: {value1}; для {value2} не найден поставщик zipmod. Это не подтверждает отсутствие Shader: его может предоставлять игра или плагин.",
     "report.module.text_eedbe5f262": "Снять ведущий ! / & после удара",
     "report.module.text_4a04a23bcd": "Удалить первый удар после удаления отметки",
     "report.module.text_5fcf22a1fa": "миграцияИнформация",

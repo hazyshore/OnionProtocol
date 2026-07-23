@@ -855,7 +855,7 @@
     "report.scan_source_cards.text_562f56edb4": "缓存中的依赖解析失败",
     "report.remove_index_path.text_d3d148c54b": "已使用全局 Zipmod 索引缓存",
     "report.analyze_card_mod_dependencies.text_58947a37f8": "检测到 PluginListTool/BepInEx 插件记录 {value1} 项，已从 zipmod 缺失统计中排除。",
-    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "检测到 MaterialEditor Shader 记录 {value1} 项，缺失 {value2} 项；shader 依赖不会参与 zipmod GUID 自动复制。",
+    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "检测到 MaterialEditor Shader 名称 {value1} 个，其中 {value2} 个未找到 zipmod 提供者；这不代表确定缺失，也可能由游戏或插件提供。",
     "report.dependency_resolution_note.text_4996693a9b": "依赖来源：{value1}",
     "report.dependency_resolution_note.text_7a2f7d02c4": "候选：{value1}",
     "report.module.text_0a3c2fb2a4": "原始 GUID 命中",

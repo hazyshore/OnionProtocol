@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from ui.mod_repository import cloud_actions as koi_zipmod_page
+from ui.mod_repository import dependency_table
 
 
 class _Harness:
@@ -49,11 +50,159 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
 
         message = str(information.call_args.args[2])
         self.assertIn("云端可补 0 / 1", message)
-        self.assertIn("本地缺失表格项：7 项", message)
+        self.assertIn("待补或待确认的表格引用：7 条", message)
         self.assertIn("仓库可补：6 项", message)
         self.assertIn("仓库未找到：1 项", message)
-        self.assertIn("本次云端检查 GUID / Shader：1 项", message)
+        self.assertIn("本次云端检查（去重后）GUID / Shader：1 项", message)
         self.assertEqual(harness.koi_zipmod_mod_usage_rows[-1]["cloud_status"], "not_listed")
+
+    def test_shader_summary_separates_unique_names_from_card_references(self):
+        rows = [
+            {"shader_name": "KKUTS", "local_status": "shader_unmatched"},
+            {"shader_name": "kkuts", "local_status": "Shader缺失"},
+            {"shader_name": "KKUSS", "local_status": "shader_missing"},
+            {"shader_name": "Installed", "local_status": "shader_installed"},
+        ]
+
+        unique_names, references = dependency_table.shader_unmatched_counts(rows)
+        summary = "\n".join(koi_zipmod_page._mod_usage_cloud_scope_summary(rows, 2))
+
+        self.assertEqual((unique_names, references), (2, 3))
+        self.assertIn("Shader 来源未匹配：2 个唯一名称（3 条卡片引用）", summary)
+
+    def test_legacy_shader_missing_status_uses_unmatched_wording(self):
+        self.assertEqual(
+            dependency_table.normalize_local_status("shader_missing"),
+            dependency_table.LOCAL_SHADER_UNMATCHED,
+        )
+        self.assertEqual(
+            dependency_table.local_status_label("Shader缺失"),
+            "Shader 来源未匹配",
+        )
+
+    def test_unlisted_shader_is_not_reported_as_confirmed_missing_mod(self):
+        harness = _Harness()
+        harness.koi_zipmod_mod_usage_rows = [
+            {
+                "guid": "",
+                "shader_name": "Game/OrPluginShader",
+                "local_status": "shader_unmatched",
+                "cloud_status": "unchecked",
+            }
+        ]
+        entry = SimpleNamespace(
+            guid="",
+            shader_name="Game/OrPluginShader",
+            kind="shader",
+            status="not_found",
+            available=False,
+            name="",
+        )
+
+        with (
+            patch.object(koi_zipmod_page, "refresh_mod_usage_table", lambda _self: None),
+            patch.object(koi_zipmod_page, "_set_cloud_download_progress", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page, "_set_zipmod_repository_busy", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page.QMessageBox, "information") as information,
+        ):
+            koi_zipmod_page._finish_cloud_status_check(
+                harness,
+                {"entries": [entry], "total_items": 1, "errors": []},
+            )
+
+        row = harness.koi_zipmod_mod_usage_rows[0]
+        message = str(information.call_args.args[2])
+        self.assertEqual(row["cloud_status"], dependency_table.CLOUD_NOT_LISTED)
+        self.assertIn("不代表缺失 zipmod", row["diagnostic"])
+        self.assertIn("不等于缺失 Mod", message)
+
+    def test_cloud_download_destination_prefers_matching_game_mods(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            repository = tmp / "repository"
+            kk_mods = tmp / "kk" / "mods"
+            kks_mods = tmp / "kks" / "mods"
+            repository.mkdir()
+            kk_mods.mkdir(parents=True)
+            kks_mods.mkdir(parents=True)
+            harness = _Harness()
+            harness.koi_paths = {
+                "kk_mods": str(kk_mods),
+                "kks_mods": str(kks_mods),
+                "mod_repository": str(repository),
+            }
+
+            self.assertEqual(
+                koi_zipmod_page._cloud_download_destination_for_usage_row(
+                    harness, {"game": "KK"}
+                ),
+                kk_mods,
+            )
+            self.assertEqual(
+                koi_zipmod_page._cloud_download_destination_for_usage_row(
+                    harness, {"game": "KKS"}
+                ),
+                kks_mods,
+            )
+
+    def test_cloud_download_destination_falls_back_to_repository(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            repository = tmp / "repository"
+            repository.mkdir()
+            harness = _Harness()
+            harness.koi_paths = {
+                "kk_mods": str(tmp / "missing-game-mods"),
+                "mod_repository": str(repository),
+            }
+
+            self.assertEqual(
+                koi_zipmod_page._cloud_download_destination_for_usage_row(
+                    harness, {"game": "KK"}
+                ),
+                repository,
+            )
+
+    def test_finished_download_status_uses_actual_game_mods_destination(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            repository = tmp / "repository"
+            game_mods = tmp / "game" / "mods"
+            repository.mkdir()
+            game_mods.mkdir(parents=True)
+            downloaded_path = game_mods / "Downloaded.zipmod"
+            harness = _Harness()
+            harness.koi_paths = {
+                "kk_mods": str(game_mods),
+                "mod_repository": str(repository),
+            }
+            harness.koi_zipmod_mod_usage_rows = [
+                {
+                    "guid": "downloaded-guid",
+                    "local_status": "not_found",
+                    "cloud_status": "available",
+                    "_cloud_entry": SimpleNamespace(sha256="a" * 64),
+                }
+            ]
+
+            with (
+                patch.object(koi_zipmod_page, "refresh_mod_usage_table", lambda _self: None),
+                patch.object(koi_zipmod_page, "_set_cloud_download_progress", lambda *_args, **_kwargs: None),
+                patch.object(koi_zipmod_page, "_set_zipmod_repository_busy", lambda *_args, **_kwargs: None),
+                patch.object(koi_zipmod_page.QMessageBox, "information"),
+            ):
+                koi_zipmod_page._finish_cloud_mod_download(
+                    harness,
+                    {
+                        "downloaded": {"a" * 64: str(downloaded_path)},
+                        "ok": 1,
+                        "total": 1,
+                    },
+                )
+
+            row = harness.koi_zipmod_mod_usage_rows[0]
+            self.assertEqual(row["local_status"], dependency_table.LOCAL_DOWNLOADED)
+            self.assertEqual(row["path"], str(downloaded_path))
 
     def test_cloud_status_check_uses_selected_dependency_rows_when_present(self):
         harness = _Harness()

@@ -855,7 +855,7 @@
     "report.restore_unused_archive_batch.text_e701a8b67f": "아카이브 파일은 존재하지 않습니다",
     "report.remove_index_path.text_d3d148c54b": "글로벌 지프모드 인덱스 캐시 사용",
     "report.analyze_card_mod_dependencies.text_58947a37f8": "PluginListTool/BepInEx 플러그인 기록 {value1} 입력 확인, zipmod 실종 통계에 제외",
-    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "{value1} MaterialEditor 쉐더 기록이 발견되었으며, {value2}는 실종되었다. GUID에 의해 자율적으로 지프모드를 복사할 때 쉐더 의존성은 포함되지 않습니다.",
+    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "MaterialEditor Shader 이름 {value1}개를 찾았으며 {value2}개는 zipmod 공급자와 일치하지 않습니다. 게임이나 플러그인이 제공할 수 있으므로 누락 확정이 아닙니다.",
     "report.module.text_eedbe5f262": "타격 후 리딩을 제거하십시오!",
     "report.module.text_4a04a23bcd": "표시를 제거한 후 첫 번째 타격을 제거하십시오",
     "report.module.text_5fcf22a1fa": "마이그레이션정보 마이그레이션 타격",

@@ -1425,11 +1425,11 @@ class _ZipmodModCheckQueueWorker(QObject):
             for item in getattr(repo_scan, "warnings", []) or []:
                 warnings.append(tr("modrepo.build_report.text_e4b5ffb6e5", value1=item))
         if shader_requirements:
-            missing_shader_count = sum(
+            unmatched_shader_count = sum(
                 1 for item in shader_resolutions.values() if item.status == "not_found"
             )
             warnings.append(
-                tr("modrepo.build_report.text_35b88a079b", value1=len(shader_requirements), value2=missing_shader_count)
+                tr("modrepo.build_report.text_35b88a079b", value1=len(shader_requirements), value2=unmatched_shader_count)
             )
         return DependencyCheckResult(
             card_path=str(path),
@@ -2000,7 +2000,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     == "mismatch"
                 )
                 missing_count = len(report.not_found) - guid_only_count - mismatch_count
-                shader_missing = sum(
+                shader_unmatched = sum(
                     1
                     for item in getattr(report, "shader_resolutions", {}).values()
                     if item.status == "not_found"
@@ -2009,7 +2009,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     f"[{game.upper()}][{_mod_check_queue_card_type_label(card_type)}] {Path(path).name}"
                 )
                 lines.append(
-                    tr("modrepo.run.text_340e90db83", value1=len(report.required), value2=len(report.missing), value3=len(report.available), value4=guid_only_count, value5=mismatch_count, value6=missing_count, value7=len(getattr(report, 'shader_required', []) or []), value8=shader_missing)
+                    tr("modrepo.run.text_340e90db83", value1=len(report.required), value2=len(report.missing), value3=len(report.available), value4=guid_only_count, value5=mismatch_count, value6=missing_count, value7=len(getattr(report, 'shader_required', []) or []), value8=shader_unmatched)
                 )
                 _append_mod_check_queue_guid_section(
                     lines, tr("modrepo.run.text_aab67e3418"), list(report.available), report

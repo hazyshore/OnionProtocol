@@ -38,7 +38,9 @@ LOCAL_VERSION_MISMATCH = "version_mismatch"
 LOCAL_NOT_FOUND = "not_found"
 LOCAL_SHADER_INSTALLED = "shader_installed"
 LOCAL_SHADER_REPOSITORY_AVAILABLE = "shader_repository_available"
-LOCAL_SHADER_MISSING = "shader_missing"
+LOCAL_SHADER_UNMATCHED = "shader_unmatched"
+# Accept the old internal name while transient rows from older callers are normalized.
+LOCAL_SHADER_MISSING = LOCAL_SHADER_UNMATCHED
 LOCAL_DOWNLOADED = "downloaded"
 LOCAL_DOWNLOADED_TO_REPOSITORY = "downloaded_to_repository"
 
@@ -64,7 +66,9 @@ _LEGACY_LOCAL_STATUS_IDS = {
     "仓库未找到": LOCAL_NOT_FOUND,
     "Shader已安装": LOCAL_SHADER_INSTALLED,
     "Shader仓库有": LOCAL_SHADER_REPOSITORY_AVAILABLE,
-    "Shader缺失": LOCAL_SHADER_MISSING,
+    "Shader缺失": LOCAL_SHADER_UNMATCHED,
+    "Shader来源未匹配": LOCAL_SHADER_UNMATCHED,
+    "shader_missing": LOCAL_SHADER_UNMATCHED,
     "已下载": LOCAL_DOWNLOADED,
     "已下载到仓库": LOCAL_DOWNLOADED_TO_REPOSITORY,
 }
@@ -87,7 +91,7 @@ _LOCAL_STATUS_LABEL_KEYS = {
     LOCAL_NOT_FOUND: "modrepo.status.local.not_found",
     LOCAL_SHADER_INSTALLED: "modrepo.status.local.shader_installed",
     LOCAL_SHADER_REPOSITORY_AVAILABLE: "modrepo.status.local.shader_repository_available",
-    LOCAL_SHADER_MISSING: "modrepo.status.local.shader_missing",
+    LOCAL_SHADER_UNMATCHED: "modrepo.status.local.shader_unmatched",
     LOCAL_DOWNLOADED: "modrepo.status.local.downloaded",
     LOCAL_DOWNLOADED_TO_REPOSITORY: "modrepo.status.local.downloaded_to_repository",
 }
@@ -166,7 +170,7 @@ def _queue_report_shader_status(report, shader_req) -> tuple[str, str, str, str]
     elif status == "available":
         label = LOCAL_SHADER_REPOSITORY_AVAILABLE
     else:
-        label = LOCAL_SHADER_MISSING
+        label = LOCAL_SHADER_UNMATCHED
     mod_name = str(getattr(resolution, "mod_name", "") or "")
     path = str(
         getattr(resolution, "path", "")
@@ -229,7 +233,7 @@ def _merge_zipmod_scans(
 
 
 def _initial_cloud_status_for_mod_usage(self, guid: str, local_status: str) -> str:
-    if normalize_local_status(local_status) not in {LOCAL_NOT_FOUND, LOCAL_SHADER_MISSING}:
+    if normalize_local_status(local_status) not in {LOCAL_NOT_FOUND, LOCAL_SHADER_UNMATCHED}:
         return ""
     return CLOUD_UNCHECKED
 
@@ -370,7 +374,7 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
         item.setForeground(Qt.GlobalColor.red)
     elif local_status == LOCAL_REPOSITORY_AVAILABLE:
         item.setForeground(Qt.GlobalColor.darkYellow)
-    elif local_status in {LOCAL_GUID_ONLY, LOCAL_VERSION_MISMATCH, LOCAL_SHADER_MISSING}:
+    elif local_status in {LOCAL_GUID_ONLY, LOCAL_VERSION_MISMATCH, LOCAL_SHADER_UNMATCHED}:
         item.setForeground(Qt.GlobalColor.darkMagenta)
     elif local_status == LOCAL_SHADER_REPOSITORY_AVAILABLE:
         item.setForeground(Qt.GlobalColor.darkYellow)
@@ -393,7 +397,7 @@ def _mod_usage_filter_accepts(row: dict[str, str], mode: str) -> bool:
             LOCAL_GUID_ONLY,
             LOCAL_VERSION_MISMATCH,
             LOCAL_SHADER_REPOSITORY_AVAILABLE,
-            LOCAL_SHADER_MISSING,
+            LOCAL_SHADER_UNMATCHED,
         }
     if mode == "available":
         return normalize_local_status(row.get("local_status")) in COPYABLE_LOCAL_STATUSES
@@ -455,7 +459,7 @@ def _update_mod_usage_cloud_button_state(self) -> None:
             and bool(str(row.get("guid", "") or "").strip())
         )
         or (
-            normalize_local_status(row.get("local_status")) == LOCAL_SHADER_MISSING
+            normalize_local_status(row.get("local_status")) == LOCAL_SHADER_UNMATCHED
             and bool(str(row.get("shader_name", "") or "").strip())
             and str(row.get("card_type", "") or "").strip().lower() != "scene"
         )
@@ -563,8 +567,32 @@ def refresh_mod_usage_table(self) -> None:
             suffix += tr("modrepo.refresh_mod_usage_table.text_858373a798", value1=cloud_available)
         if cloud_candidates:
             suffix += tr("modrepo.refresh_mod_usage_table.text_1cded325fa", value1=cloud_candidates)
+        shader_names, shader_references = shader_unmatched_counts(rows)
+        if shader_references:
+            suffix += tr(
+                "modrepo.refresh_mod_usage_table.text_shader_unmatched_counts",
+                value1=shader_names,
+                value2=shader_references,
+            )
         label.setText(tr("modrepo.refresh_mod_usage_table.text_cb2bf4b084", value1=len(filtered), value2=total) + suffix)
     _update_mod_usage_cloud_button_state(self)
+
+
+def shader_unmatched_counts(rows: list[dict[str, object]]) -> tuple[int, int]:
+    """Return unique Shader names and card-reference rows without a zipmod provider."""
+    names = {
+        str(row.get("shader_name", "") or "").strip().lower()
+        for row in rows
+        if normalize_local_status(row.get("local_status")) == LOCAL_SHADER_UNMATCHED
+        and str(row.get("shader_name", "") or "").strip()
+    }
+    references = sum(
+        1
+        for row in rows
+        if normalize_local_status(row.get("local_status")) == LOCAL_SHADER_UNMATCHED
+        and str(row.get("shader_name", "") or "").strip()
+    )
+    return len(names), references
 
 
 def toggle_zipmod_result_view(self) -> None:

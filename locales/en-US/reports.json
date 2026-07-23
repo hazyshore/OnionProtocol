@@ -855,7 +855,7 @@
     "report.restore_unused_archive_batch.text_e701a8b67f": "Archive file does not exist",
     "report.remove_index_path.text_d3d148c54b": "Global Zipmod index cache used",
     "report.analyze_card_mod_dependencies.text_58947a37f8": "PluginListTool/BepInEx plugin record {value1} entry detected, excluded from zipmod missing statistics.",
-    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "Found {value1} MaterialEditor Shader records, with {value2} missing. Shader dependencies are not included when automatically copying zipmods by GUID.",
+    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "Found {value1} MaterialEditor Shader names; {value2} have no matching zipmod provider. This does not prove they are missing because the game or a plugin may provide them.",
     "report.module.text_eedbe5f262": "Remove leading !/& after hit",
     "report.module.text_4a04a23bcd": "Remove the first hit after removing the mark",
     "report.module.text_5fcf22a1fa": "migrationInfo migration hit",

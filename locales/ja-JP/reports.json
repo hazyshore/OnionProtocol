@@ -855,7 +855,7 @@
     "report.restore_unused_archive_batch.text_e701a8b67f": "アーカイブファイルは存在しない",
     "report.remove_index_path.text_d3d148c54b": "グローバルZipmodインデックスキャッシュを使用",
     "report.analyze_card_mod_dependencies.text_58947a37f8": "PluginListTool/BepInEx プラグイン記録 {value1} 入力検出, zipmod 欠落統計を除く.",
-    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "見つかりました{value1} MaterialEditorシェッダーレコードと{value2}シャッダー依存性は,自動でzipmodをコピーするときに含まれていません.GUID.",
+    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "MaterialEditor Shader 名を {value1} 個検出し、そのうち {value2} 個は zipmod 提供元と一致しませんでした。ゲームまたはプラグイン提供の可能性があるため、欠落確定ではありません。",
     "report.module.text_eedbe5f262": "リードを削除! /& 撃たれた後",
     "report.module.text_4a04a23bcd": "標識を取り除いた後に最初のヒットを削除する",
     "report.module.text_5fcf22a1fa": "移住情報 移住影響",

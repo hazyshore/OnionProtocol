@@ -80,7 +80,11 @@ def dependency_report_to_text(report) -> str:
             shader_name = str(getattr(req, "shader_name", "") or "").strip()
             resolution = report.shader_resolution_for(shader_name) if hasattr(report, "shader_resolution_for") else None
             status = str(getattr(resolution, "status", "") or "not_found")
-            label = {"installed": tr("card_browser.dependency_report_to_text.text_eb88ff57c9"), "available": tr("card_browser.dependency_report_to_text.text_ce35695630"), "not_found": tr("batch.status.missing")}.get(status, status)
+            label = {
+                "installed": tr("card_browser.dependency_report_to_text.text_eb88ff57c9"),
+                "available": tr("card_browser.dependency_report_to_text.text_ce35695630"),
+                "not_found": tr("modrepo.status.local.shader_unmatched"),
+            }.get(status, status)
             mod_name = str(getattr(resolution, "mod_name", "") or "")
             rel = str(getattr(resolution, "relative_path", "") or "")
             diagnostic = str(getattr(resolution, "diagnostic", "") or "").strip()

@@ -855,7 +855,7 @@
     "report.scan_source_cards.text_562f56edb4": "快取中的依賴解析失敗",
     "report.remove_index_path.text_d3d148c54b": "已使用全域性 Zipmod 索引快取",
     "report.analyze_card_mod_dependencies.text_58947a37f8": "檢測到 PluginListTool/BepInEx 外掛記錄 {value1} 項，已從 zipmod 缺失統計中排除。",
-    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "檢測到 MaterialEditor Shader 記錄 {value1} 項，缺失 {value2} 項；shader 依賴不會參與 zipmod GUID 自動複製。",
+    "report.analyze_card_mod_dependencies.text_86f7b2cacd": "檢測到 MaterialEditor Shader 名稱 {value1} 個，其中 {value2} 個未找到 zipmod 提供者；這不代表確定缺失，也可能由遊戲或外掛程式提供。",
     "report.dependency_resolution_note.text_4996693a9b": "依賴來源：{value1}",
     "report.dependency_resolution_note.text_7a2f7d02c4": "候選：{value1}",
     "report.module.text_0a3c2fb2a4": "原始 GUID 命中",

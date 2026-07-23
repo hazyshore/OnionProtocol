@@ -124,9 +124,9 @@ def analyze_card_mod_dependencies(
         else:
             shader_resolutions[shader_key] = repo_shader
     if shader_required:
-        missing_shader_count = sum(1 for item in shader_resolutions.values() if item.status == "not_found")
+        unmatched_shader_count = sum(1 for item in shader_resolutions.values() if item.status == "not_found")
         warnings.append(
-            tr("report.analyze_card_mod_dependencies.text_86f7b2cacd", value1=len(shader_required), value2=missing_shader_count)
+            tr("report.analyze_card_mod_dependencies.text_86f7b2cacd", value1=len(shader_required), value2=unmatched_shader_count)
         )
     if not required:
         if plugin_records:
