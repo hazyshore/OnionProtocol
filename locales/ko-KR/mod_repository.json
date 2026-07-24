@@ -207,6 +207,8 @@
     "modrepo.on_thread_finished.text_9fe494e79c": "체크 실패",
     "modrepo.run.text_26532c8d03": "카드 의존성을 병렬적으로 해결",
     "modrepo.run.text_2032f4335f": "수요에 따라 쿼리 인덱스 캐시",
+    "modrepo.run.text_7c3e2f6a1b": "장면 캐시 재사용: {value1}장",
+    "modrepo.run.text_8e6c3a7d21": "장면 예약: 무거운 작업 {value1} / 일반 {value2} / 무거운 작업 동시 실행 제한 {value3} / 임계값 {value4:.1f} MiB / 최대 추가 데이터 {value5:.1f} MiB",
     "modrepo.run.text_d86793757e": "전체 지수 캐시를 검색",
     "modrepo.run.text_5c10d3edcc": "스레드 회전",
     "modrepo.render_global_zipmod_index_result.text_a5c5101378": "업데이트 시간: {value1}",

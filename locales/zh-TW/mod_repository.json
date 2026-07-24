@@ -208,6 +208,8 @@
     "modrepo.run.text_5c10d3edcc": "執行緒回退",
     "modrepo.run.text_d86793757e": "正在查詢完整索引快取",
     "modrepo.run.text_2032f4335f": "正在按需查詢索引快取",
+    "modrepo.run.text_7c3e2f6a1b": "已復用場景快取：{value1} 張",
+    "modrepo.run.text_8e6c3a7d21": "場景調度：重型 {value1} / 普通 {value2} / 重型並發上限 {value3} / 閾值 {value4:.1f} MiB / 最大附加數據 {value5:.1f} MiB",
     "modrepo.on_thread_finished.text_9fe494e79c": "檢查失敗",
     "modrepo.scan_zipmod_source.text_840689a679": "正在掃描 {value1}...",
     "modrepo.scan_zipmod_source.text_ec30f5f9cb": "正在掃描 {value1}，請稍候……",

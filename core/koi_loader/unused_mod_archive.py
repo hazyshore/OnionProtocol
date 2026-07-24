@@ -341,6 +341,15 @@ def _write_dependency_cache(records: Sequence[CardDependencyCacheRecord], *, cac
         conn.close()
 
 
+def write_full_card_dependency_cache(
+    records: Sequence[CardDependencyCacheRecord],
+    *,
+    cache_path: str | Path | None = None,
+) -> None:
+    """Persist completed full-parser results for reuse by other card workflows."""
+    _write_dependency_cache(records, cache_path=cache_path)
+
+
 def _prune_dependency_cache(roots: Iterable[str | Path], live_keys: set[str], *, cache_path: str | Path | None = None) -> None:
     normalized_roots = [_path_key(root) for root in roots if str(root or "").strip()]
     if not normalized_roots:

@@ -314,6 +314,124 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
             self.assertEqual([index for index, _job in ordered], [1, 2, 3])
 
+    def test_scene_parse_queues_prioritize_large_tasks_without_o_n_squared_filtering(self):
+        jobs = [
+            (1, {"path": "small.png", "file_type": "scene"}),
+            (2, {"path": "large.png", "file_type": "scene"}),
+            (3, {"path": "medium.png", "file_type": "scene"}),
+        ]
+        sizes = {"small.png": 8 * 1024 * 1024, "large.png": 256 * 1024 * 1024, "medium.png": 64 * 1024 * 1024}
+        worker = _ZipmodModCheckQueueWorker([])
+
+        with patch.object(worker, "_scene_extra_size", side_effect=lambda job: sizes[job["path"]]):
+            heavy, normal, threshold, largest = worker._scene_parse_queues(jobs)
+
+        self.assertEqual([job["path"] for _index, job in heavy], ["large.png", "medium.png"])
+        self.assertEqual([job["path"] for _index, job in normal], ["small.png"])
+        self.assertEqual(threshold, 64 * 1024 * 1024)
+        self.assertEqual(largest, 256 * 1024 * 1024)
+
+    def test_scene_persistent_cache_skips_parser_and_is_written_for_changed_cards(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            cached_card = tmp / "cached.png"
+            changed_card = tmp / "changed.png"
+            cached_card.write_bytes(b"cached")
+            changed_card.write_bytes(b"changed")
+            jobs = [
+                {"path": str(cached_card), "file_type": "scene", "game": "kk", "mods": "", "repo": ""},
+                {"path": str(changed_card), "file_type": "scene", "game": "kk", "mods": "", "repo": ""},
+            ]
+            cached_key = str(cached_card.resolve()).lower()
+            cached_requirement = ModRequirement("com.example.cached", source="scene_modid")
+            worker = _ZipmodModCheckQueueWorker(jobs, scene_parse_workers=1)
+            worker.use_process_parser = False
+            finished_payloads = []
+            worker.finished.connect(lambda payload: finished_payloads.append(payload))
+
+            with (
+                patch.object(
+                    koi_zipmod_page,
+                    "load_cached_full_card_dependencies_many",
+                    return_value={cached_key: [cached_requirement]},
+                ),
+                patch.object(
+                    koi_zipmod_page,
+                    "extract_scene_zipmod_requirements",
+                    return_value=[ModRequirement("com.example.changed", source="scene_modid")],
+                ) as extract_scene,
+                patch.object(koi_zipmod_page, "write_full_card_dependency_cache") as write_cache,
+            ):
+                worker.run()
+
+            self.assertEqual(extract_scene.call_count, 1)
+            self.assertTrue(write_cache.called)
+            self.assertEqual(finished_payloads[0]["processed"], 2)
+            reports = list(finished_payloads[0]["reports"].values())
+            self.assertEqual(
+                {req.guid for report in reports for req in report.required},
+                {"com.example.cached", "com.example.changed"},
+            )
+
+    def test_scene_process_pool_receives_recycle_limit_and_skips_cached_job(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            cached_card = tmp / "cached.png"
+            changed_card = tmp / "changed.png"
+            cached_card.write_bytes(b"cached")
+            changed_card.write_bytes(b"changed")
+            jobs = [
+                {"path": str(cached_card), "file_type": "scene", "game": "kk", "mods": "", "repo": ""},
+                {"path": str(changed_card), "file_type": "scene", "game": "kk", "mods": "", "repo": ""},
+            ]
+            cached_key = str(cached_card.resolve()).lower()
+            submitted = []
+            executor_options = {}
+            worker = _ZipmodModCheckQueueWorker(jobs, scene_parse_workers=1)
+            finished_payloads = []
+            worker.finished.connect(lambda payload: finished_payloads.append(payload))
+
+            class TrackingExecutor:
+                def __init__(self, max_workers, **kwargs):
+                    executor_options.update(max_workers=max_workers, **kwargs)
+                    self.pool = NativeThreadPoolExecutor(max_workers=max_workers)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, exc_type, exc, traceback):
+                    self.pool.shutdown(wait=True)
+
+                def submit(self, fn, *args, **kwargs):
+                    submitted.append(fn.__name__)
+                    return self.pool.submit(fn, *args, **kwargs)
+
+            def parse_scene(payload):
+                index, path = payload
+                return (
+                    index,
+                    path,
+                    [ModRequirement("com.example.changed", source="scene_modid")],
+                    0.01,
+                    "",
+                )
+
+            with (
+                patch.object(koi_zipmod_page, "ProcessPoolExecutor", TrackingExecutor),
+                patch.object(
+                    koi_zipmod_page,
+                    "load_cached_full_card_dependencies_many",
+                    return_value={cached_key: [ModRequirement("com.example.cached", source="scene_modid")]},
+                ),
+                patch.object(koi_zipmod_page, "parse_scene_zipmod_requirements_job", new=parse_scene),
+                patch.object(koi_zipmod_page, "write_full_card_dependency_cache"),
+            ):
+                worker.run()
+
+            self.assertEqual(submitted, ["parse_scene"])
+            self.assertEqual(executor_options["max_tasks_per_child"], 128)
+            self.assertEqual(finished_payloads[0]["processed"], 2)
+
     def test_process_failure_falls_back_to_at_most_four_scene_threads(self):
         jobs = [
             {"path": rf"D:\cards\scene_{index}.png", "file_type": "scene", "game": "kk", "mods": "", "repo": ""}

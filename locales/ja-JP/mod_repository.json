@@ -207,6 +207,8 @@
     "modrepo.on_thread_finished.text_9fe494e79c": "チェック失敗",
     "modrepo.run.text_26532c8d03": "パラレルでカード依存を解く",
     "modrepo.run.text_2032f4335f": "索引キャッシュをリクエストする",
+    "modrepo.run.text_7c3e2f6a1b": "シーンキャッシュを再利用：{value1} 枚",
+    "modrepo.run.text_8e6c3a7d21": "シーンスケジュール：重い {value1} / 通常 {value2} / 重い同時実行上限 {value3} / しきい値 {value4:.1f} MiB / 最大追加データ {value5:.1f} MiB",
     "modrepo.run.text_d86793757e": "完全なインデックスキャッシュをクエリする",
     "modrepo.run.text_5c10d3edcc": "ローリングバック",
     "modrepo.render_global_zipmod_index_result.text_a5c5101378": "更新時間: {value1}",

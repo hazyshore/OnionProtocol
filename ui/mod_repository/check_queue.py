@@ -88,6 +88,10 @@ from core.koi_loader.zipmod_dependency_resolver import ZipmodDependencyResolver
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 
 from core.koi_loader.unused_mod_archive import load_cached_full_card_dependencies_many
+from core.koi_loader.unused_mod_archive import (
+    CardDependencyCacheRecord,
+    write_full_card_dependency_cache,
+)
 
 
 from ui.mod_repository.common import (
@@ -120,12 +124,30 @@ from ui.mod_repository.state import (
 
 MOD_CHECK_SCENE_THREAD_FALLBACK_MAX = 4
 MOD_CHECK_REGULAR_PARSE_BATCH_SIZE = 16
+MOD_CHECK_SCENE_PROCESS_TASKS_PER_CHILD = 128
+MOD_CHECK_SCENE_HEAVY_MIN_EXTRA_BYTES = 64 * 1024 * 1024
 
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 
 _MOD_CHECK_CARD_DEP_CACHE_LIMIT = 2048
 
 _MOD_CHECK_CARD_DEP_CACHE_LOCK = threading.Lock()
+
+
+def _create_mod_check_process_executor(max_workers: int):
+    """Create a pool that periodically recycles workers when supported.
+
+    A small compatibility fallback keeps test doubles and older Python builds
+    usable while the normal runtime gets protection from allocator high-water
+    memory after many large scene parses.
+    """
+    try:
+        return ProcessPoolExecutor(
+            max_workers=max(1, int(max_workers)),
+            max_tasks_per_child=MOD_CHECK_SCENE_PROCESS_TASKS_PER_CHILD,
+        )
+    except TypeError:
+        return ProcessPoolExecutor(max_workers=max(1, int(max_workers)))
 
 
 def mod_check_queue_paths(self) -> list[str]:
@@ -1031,6 +1053,7 @@ class _ZipmodModCheckQueueWorker(QObject):
             scene_parse_workers
         )
         self.progress_emit_interval = 0.35
+        self._scene_extra_sizes: dict[str, int] = {}
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -1225,13 +1248,67 @@ class _ZipmodModCheckQueueWorker(QObject):
         path = str(job.get("path", "") or "")
         if not path:
             return 0
+        cache_key = str(Path(path).resolve(strict=False)).lower()
+        cached = self._scene_extra_sizes.get(cache_key)
+        if cached is not None:
+            return cached
         try:
             payload = read_png_payload(
                 Path(path), keep_png_bytes=False, extra_read_limit=0
             )
-            return max(0, int(getattr(payload, "extra_size", 0) or 0))
+            size = max(0, int(getattr(payload, "extra_size", 0) or 0))
         except Exception:
-            return 0
+            size = 0
+        self._scene_extra_sizes[cache_key] = size
+        return size
+
+    def _scene_parse_queues(
+        self, scene_jobs: list[tuple[int, dict[str, str]]]
+    ) -> tuple[list[tuple[int, dict[str, str]]], list[tuple[int, dict[str, str]]], int, int]:
+        """Split long scene tasks without allowing them to monopolize the pool."""
+        if not scene_jobs:
+            return [], [], 0, 0
+        ranked = [
+            (self._scene_extra_size(job), index, job)
+            for index, job in scene_jobs
+        ]
+        largest = max(size for size, _index, _job in ranked)
+        threshold = max(MOD_CHECK_SCENE_HEAVY_MIN_EXTRA_BYTES, largest // 4)
+        heavy = (
+            [item for item in ranked if item[0] >= threshold]
+            if largest >= MOD_CHECK_SCENE_HEAVY_MIN_EXTRA_BYTES
+            else []
+        )
+        heavy_indexes = {index for _size, index, _job in heavy}
+        normal = [item for item in ranked if item[1] not in heavy_indexes]
+        heavy.sort(key=lambda item: (-item[0], item[1]))
+        normal.sort(key=lambda item: (-item[0], item[1]))
+        heavy_jobs = [(index, job) for _size, index, job in heavy]
+        normal_jobs = [(index, job) for _size, index, job in normal]
+        return heavy_jobs, normal_jobs, threshold, largest
+
+    def _scene_cache_record(
+        self,
+        path: str,
+        file_type: str,
+        required: list,
+        *,
+        expected_signature: str = "",
+    ) -> CardDependencyCacheRecord | None:
+        if expected_signature and self._card_signature(path, file_type) != expected_signature:
+            return None
+        try:
+            stat = Path(path).stat()
+        except Exception:
+            return None
+        return CardDependencyCacheRecord(
+            path=str(Path(path).resolve(strict=False)),
+            path_key=str(Path(path).resolve(strict=False)).lower(),
+            file_size=int(stat.st_size),
+            mtime_ns=int(stat.st_mtime_ns),
+            card_type=str(file_type or "scene").strip().lower() or "scene",
+            requirements=list(required or []),
+        )
 
     def _scene_worker_limit(
         self, scene_jobs: list[tuple[int, dict[str, str]]]
@@ -1469,6 +1546,11 @@ class _ZipmodModCheckQueueWorker(QObject):
         index_seconds = 0.0
         report_seconds = 0.0
         try:
+            self.progress.emit(
+                0,
+                total,
+                tr("modrepo.run.text_d86793757e") if total else "",
+            )
             persistent_cache = load_cached_full_card_dependencies_many(
                 (
                     (
@@ -1500,11 +1582,21 @@ class _ZipmodModCheckQueueWorker(QObject):
                     plugin_records_collected=False,
                     file_type=file_type,
                 )
+            persistent_scene_cache_by_index: dict[int, list] = {}
+            for index, job in enumerate(self.jobs, 1):
+                file_type = str(job.get("file_type", "") or "").strip().lower()
+                path = str(job.get("path", "") or "")
+                key = str(Path(path).resolve(strict=False)).lower() if path else ""
+                if file_type == "scene" and key in persistent_cache:
+                    persistent_scene_cache_by_index[index] = list(
+                        persistent_cache.get(key) or []
+                    )
             prepared_jobs: list[dict[str, object]] = []
             source_guids: dict[tuple[str, str], set[str]] = {}
             source_needs_full: set[tuple[str, str]] = set()
             parse_wall_started = time.perf_counter()
             ordered_jobs = self._parse_job_order()
+            jobs_by_index = dict(ordered_jobs)
             regular_jobs = [
                 (index, job)
                 for index, job in ordered_jobs
@@ -1513,7 +1605,10 @@ class _ZipmodModCheckQueueWorker(QObject):
             scene_jobs = [
                 (index, job)
                 for index, job in ordered_jobs
-                if str(job.get("file_type", "") or "").strip().lower() == "scene"
+                if (
+                    str(job.get("file_type", "") or "").strip().lower() == "scene"
+                    and index not in persistent_scene_cache_by_index
+                )
             ]
             regular_limit = self._regular_worker_limit(regular_jobs)
             regular_workers = regular_limit.actual if regular_limit is not None else 0
@@ -1525,11 +1620,23 @@ class _ZipmodModCheckQueueWorker(QObject):
             scene_limit = self._scene_worker_limit(scene_jobs)
             scene_workers = scene_limit.actual if scene_limit is not None else 0
             parsed_by_index: dict[int, dict[str, object]] = {}
+            for index, required in persistent_scene_cache_by_index.items():
+                job = jobs_by_index.get(index, {"path": "", "file_type": "scene"})
+                parsed_by_index[index] = self._parsed_card_job(
+                    index,
+                    total,
+                    job,
+                    required,
+                    [],
+                    0.0,
+                    shader_requirements=[],
+                )
             progress_state: dict[str, tuple[int, float]] = {}
             progress_step = self._progress_emit_step(total)
             use_process_parser = bool(
                 total
                 and self.use_process_parser
+                and bool(regular_jobs or scene_jobs)
                 and (
                     not regular_jobs
                     or (
@@ -1539,6 +1646,11 @@ class _ZipmodModCheckQueueWorker(QObject):
                 )
             )
             parse_execution_mode = tr("modrepo.run.text_4eb4768d27") if use_process_parser else tr("modrepo.run.text_ab8112670f")
+            scene_job_signatures = {
+                index: self._card_signature(str(job.get("path", "") or ""), "scene")
+                for index, job in scene_jobs
+            }
+            completed_parses = len(persistent_scene_cache_by_index)
 
             def format_memory(value: int) -> str:
                 if int(value or 0) <= 0:
@@ -1607,17 +1719,90 @@ class _ZipmodModCheckQueueWorker(QObject):
                         )
                     parse_worker_text = tr("modrepo.run.text_d59c80d4a8") + " / ".join(worker_parts)
                 emit_progress(
-                    0,
+                    completed_parses,
                     total,
-                    f"{parse_label}：0/{total}\n{parse_worker_text}"
+                    f"{parse_label}：{completed_parses}/{total}\n{parse_worker_text}"
+                    + (
+                        f"\n{tr('modrepo.run.text_7c3e2f6a1b', value1=len(persistent_scene_cache_by_index))}"
+                        if persistent_scene_cache_by_index
+                        else ""
+                    )
                     + (f"\n{regular_limit_text}" if regular_limit_text else "")
                     + (f"\n{scene_limit_text}" if scene_limit_text else ""),
                     "parse",
                     force=True,
                 )
+            scene_cache_records: list[CardDependencyCacheRecord] = []
+
+            def flush_scene_cache() -> None:
+                if not scene_cache_records:
+                    return
+                records = list(scene_cache_records)
+                scene_cache_records.clear()
+                try:
+                    write_full_card_dependency_cache(records)
+                except Exception as exc:
+                    errors.append(tr("modrepo.run.text_03290f4965", value1=exc))
+
+            def collect_parsed_result(
+                result: tuple[int, str, list, float, str],
+                *,
+                executor_kind: str,
+            ) -> None:
+                nonlocal completed_parses, parse_seconds
+                index, path, required, elapsed, error = result
+                job = jobs_by_index.get(int(index), {"path": path})
+                job_file_type = str(job.get("file_type", "") or "").strip().lower()
+                required_list = list(required or [])
+                if error:
+                    errors.append(f"{Path(path).name}: {error}")
+                else:
+                    self._cache_requirements_for_card(
+                        str(path),
+                        required_list,
+                        [],
+                        plugin_records_collected=False,
+                        file_type=job_file_type,
+                    )
+                    if job_file_type == "scene":
+                        record = self._scene_cache_record(
+                            str(path),
+                            job_file_type,
+                            required_list,
+                            expected_signature=scene_job_signatures.get(int(index), ""),
+                        )
+                        if record is not None:
+                            scene_cache_records.append(record)
+                            if len(scene_cache_records) >= 64:
+                                flush_scene_cache()
+                parsed = self._parsed_card_job(
+                    int(index),
+                    total,
+                    job,
+                    required_list,
+                    [],
+                    float(elapsed or 0.0),
+                    shader_requirements=([] if job_file_type == "scene" else None),
+                )
+                completed_parses += 1
+                parsed_by_index[int(index)] = parsed
+                parse_seconds += float(elapsed or 0.0)
+                emit_progress(
+                    completed_parses,
+                    total,
+                    tr(
+                        "modrepo.run.text_9d619bc45e"
+                        if executor_kind.startswith("scene") or executor_kind == "regular"
+                        else "modrepo.run.text_24a25b793d",
+                        value1=completed_parses,
+                        value2=total,
+                        value3=Path(path).name,
+                    ),
+                    "parse",
+                    force=completed_parses >= total,
+                )
+
             if use_process_parser:
-                completed_parses = 0
-                jobs_by_index = {index: job for index, job in ordered_jobs}
                 try:
                     regular_batches = [
                         [
@@ -1637,40 +1822,66 @@ class _ZipmodModCheckQueueWorker(QObject):
                         )
                     ]
                     regular_iter = iter(regular_batches)
-                    scene_iter = iter(scene_jobs)
+                    scene_heavy_jobs, scene_normal_jobs, heavy_threshold, largest_scene = self._scene_parse_queues(scene_jobs)
+                    scene_heavy_iter = iter(scene_heavy_jobs)
+                    scene_normal_iter = iter(scene_normal_jobs)
+                    heavy_slot_limit = (
+                        min(scene_workers, max(1, (scene_workers + 3) // 4))
+                        if scene_heavy_jobs
+                        else 0
+                    )
+                    heavy_inflight = 0
+                    scene_inflight = 0
+                    heavy_exhausted = False
+                    normal_exhausted = False
                     futures: dict[object, str] = {}
                     pool_workers = max(regular_workers, scene_workers, 1)
-                    with ProcessPoolExecutor(max_workers=pool_workers) as executor:
+                    with _create_mod_check_process_executor(pool_workers) as executor:
 
                         def submit_next_regular() -> bool:
                             try:
                                 batch = next(regular_iter)
                             except StopIteration:
                                 return False
-                            futures[
-                                executor.submit(
-                                    parse_card_mod_requirements_fast_batch, batch
-                                )
-                            ] = "regular"
+                            futures[executor.submit(parse_card_mod_requirements_fast_batch, batch)] = "regular"
                             return True
 
-                        def submit_next_scene() -> bool:
+                        def submit_next_scene(kind: str) -> bool:
+                            nonlocal scene_inflight, heavy_inflight
+                            iterator = scene_heavy_iter if kind == "scene_heavy" else scene_normal_iter
                             try:
-                                index, job = next(scene_iter)
+                                index, job = next(iterator)
                             except StopIteration:
                                 return False
                             path = str(job.get("path", "") or "")
-                            futures[
-                                executor.submit(
-                                    parse_scene_zipmod_requirements_job, (index, path)
-                                )
-                            ] = "scene"
+                            futures[executor.submit(parse_scene_zipmod_requirements_job, (index, path))] = kind
+                            scene_inflight += 1
+                            if kind == "scene_heavy":
+                                heavy_inflight += 1
                             return True
+
+                        def fill_scene_slots() -> None:
+                            nonlocal heavy_exhausted, normal_exhausted
+                            while scene_inflight < scene_workers:
+                                selected_kind = ""
+                                if not heavy_exhausted and heavy_inflight < heavy_slot_limit:
+                                    selected_kind = "scene_heavy"
+                                elif not normal_exhausted:
+                                    selected_kind = "scene_normal"
+                                elif not heavy_exhausted:
+                                    selected_kind = "scene_heavy"
+                                if not selected_kind:
+                                    break
+                                if submit_next_scene(selected_kind):
+                                    continue
+                                if selected_kind == "scene_heavy":
+                                    heavy_exhausted = True
+                                else:
+                                    normal_exhausted = True
 
                         for _ in range(min(regular_workers, len(regular_batches))):
                             submit_next_regular()
-                        for _ in range(min(scene_workers, len(scene_jobs))):
-                            submit_next_scene()
+                        fill_scene_slots()
 
                         while futures:
                             if self.cancelled:
@@ -1686,77 +1897,54 @@ class _ZipmodModCheckQueueWorker(QObject):
                                 continue
                             for future in done:
                                 kind = futures.pop(future)
-                                results = (
-                                    future.result()
-                                    if kind == "regular"
-                                    else [future.result()]
-                                )
-                                for (
-                                    index,
-                                    path,
-                                    required,
-                                    elapsed,
-                                    error,
-                                ) in results:
-                                    job = jobs_by_index.get(int(index), {"path": path})
-                                    if error:
-                                        errors.append(f"{Path(path).name}: {error}")
-                                    job_file_type = (
-                                        str(job.get("file_type", "") or "")
-                                        .strip()
-                                        .lower()
-                                    )
-                                    self._cache_requirements_for_card(
-                                        str(path),
-                                        list(required or []),
-                                        [],
-                                        plugin_records_collected=False,
-                                        file_type=job_file_type,
-                                    )
-                                    parsed = self._parsed_card_job(
-                                        int(index),
-                                        total,
-                                        job,
-                                        list(required or []),
-                                        [],
-                                        float(elapsed or 0.0),
-                                        shader_requirements=(
-                                            [] if job_file_type == "scene" else None
-                                        ),
-                                    )
-                                    completed_parses += 1
-                                    parsed_by_index[int(index)] = parsed
-                                    parse_seconds += float(elapsed or 0.0)
-                                    emit_progress(
-                                        completed_parses,
-                                        total,
-                                        tr("modrepo.run.text_9d619bc45e", value1=completed_parses, value2=total, value3=Path(path).name),
-                                        "parse",
-                                        force=completed_parses >= total,
-                                    )
+                                results = future.result() if kind == "regular" else [future.result()]
+                                for result in results:
+                                    collect_parsed_result(result, executor_kind=kind)
                                 if kind == "regular":
                                     submit_next_regular()
                                 else:
-                                    submit_next_scene()
+                                    scene_inflight -= 1
+                                    if kind == "scene_heavy":
+                                        heavy_inflight -= 1
+                                    fill_scene_slots()
                                 time.sleep(0.001)
+                    flush_scene_cache()
+                    if scene_heavy_jobs:
+                        lines.append(
+                            tr(
+                                "modrepo.run.text_8e6c3a7d21",
+                                value1=len(scene_heavy_jobs),
+                                value2=len(scene_normal_jobs),
+                                value3=heavy_slot_limit,
+                                value4=heavy_threshold / 1024 ** 2,
+                                value5=largest_scene / 1024 ** 2,
+                            )
+                        )
                 except Exception as exc:
+                    flush_scene_cache()
                     errors.append(tr("modrepo.run.text_03290f4965", value1=exc))
-                    parsed_by_index.clear()
-                    parse_seconds = 0.0
                     use_process_parser = False
                     parse_execution_mode = tr("modrepo.run.text_5c10d3edcc")
                     scene_thread_workers = min(
                         scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX
                     )
                     emit_progress(
-                        0,
+                        completed_parses,
                         total,
                         tr("modrepo.run.text_8e91719623", value1=regular_thread_workers, value2=scene_thread_workers),
                         "parse",
                         force=True,
                     )
 
-            if not use_process_parser and total > 0 and not self.cancelled:
+            pending_regular_jobs = [
+                item for item in regular_jobs if item[0] not in parsed_by_index
+            ]
+            pending_scene_jobs = [
+                item for item in scene_jobs if item[0] not in parsed_by_index
+            ]
+            if not use_process_parser and total > 0 and not self.cancelled and (
+                pending_regular_jobs or pending_scene_jobs
+            ):
                 scene_thread_workers = min(
                     scene_workers, MOD_CHECK_SCENE_THREAD_FALLBACK_MAX
                 )
@@ -1766,27 +1954,71 @@ class _ZipmodModCheckQueueWorker(QObject):
                 with ThreadPoolExecutor(
                     max_workers=thread_pool_workers, thread_name_prefix="mod-card-parse"
                 ) as executor:
-                    regular_iter = iter(regular_jobs)
-                    scene_iter = iter(scene_jobs)
+                    regular_iter = iter(pending_regular_jobs)
+                    scene_heavy_jobs, scene_normal_jobs, _threshold, _largest = self._scene_parse_queues(
+                        pending_scene_jobs
+                    )
+                    scene_heavy_iter = iter(scene_heavy_jobs)
+                    scene_normal_iter = iter(scene_normal_jobs)
+                    heavy_slot_limit = (
+                        min(scene_thread_workers, max(1, (scene_thread_workers + 3) // 4))
+                        if scene_heavy_jobs
+                        else 0
+                    )
+                    heavy_inflight = 0
+                    scene_inflight = 0
+                    heavy_exhausted = False
+                    normal_exhausted = False
                     futures: dict[object, tuple[str, int, dict[str, str]]] = {}
-                    completed_parses = 0
 
                     def submit_next_thread(kind: str) -> bool:
-                        job_iter = scene_iter if kind == "scene" else regular_iter
+                        nonlocal scene_inflight, heavy_inflight
+                        if kind == "scene_heavy":
+                            job_iter = scene_heavy_iter
+                        elif kind == "scene_normal":
+                            job_iter = scene_normal_iter
+                        else:
+                            job_iter = regular_iter
                         try:
-                            next_index, next_job = next(job_iter)
+                            item = next(job_iter)
                         except StopIteration:
                             return False
+                        if kind == "regular":
+                            next_index, next_job = item
+                        else:
+                            next_index, next_job = item
                         future = executor.submit(
                             self._parse_card_job, next_index, total, next_job
                         )
                         futures[future] = (kind, next_index, next_job)
+                        if kind.startswith("scene"):
+                            scene_inflight += 1
+                            if kind == "scene_heavy":
+                                heavy_inflight += 1
                         return True
+
+                    def fill_scene_thread_slots() -> None:
+                        nonlocal heavy_exhausted, normal_exhausted
+                        while scene_inflight < scene_thread_workers:
+                            selected_kind = ""
+                            if not heavy_exhausted and heavy_inflight < heavy_slot_limit:
+                                selected_kind = "scene_heavy"
+                            elif not normal_exhausted:
+                                selected_kind = "scene_normal"
+                            elif not heavy_exhausted:
+                                selected_kind = "scene_heavy"
+                            if not selected_kind:
+                                break
+                            if submit_next_thread(selected_kind):
+                                continue
+                            if selected_kind == "scene_heavy":
+                                heavy_exhausted = True
+                            else:
+                                normal_exhausted = True
 
                     for _ in range(regular_thread_workers):
                         submit_next_thread("regular")
-                    for _ in range(scene_thread_workers):
-                        submit_next_thread("scene")
+                    fill_scene_thread_slots()
 
                     while futures:
                         if self.cancelled:
@@ -1815,11 +2047,28 @@ class _ZipmodModCheckQueueWorker(QObject):
                                     "parse",
                                     force=True,
                                 )
-                                submit_next_thread(kind)
+                                if kind == "regular":
+                                    submit_next_thread(kind)
+                                else:
+                                    scene_inflight -= 1
+                                    if kind == "scene_heavy":
+                                        heavy_inflight -= 1
+                                    fill_scene_thread_slots()
                                 continue
                             completed_parses += 1
                             parsed_by_index[int(index)] = parsed
                             parse_seconds += float(parsed.get("parse_seconds") or 0.0)
+                            if kind.startswith("scene"):
+                                record = self._scene_cache_record(
+                                    path,
+                                    "scene",
+                                    list(parsed.get("required") or []),
+                                    expected_signature=scene_job_signatures.get(int(index), ""),
+                                )
+                                if record is not None:
+                                    scene_cache_records.append(record)
+                                    if len(scene_cache_records) >= 64:
+                                        flush_scene_cache()
                             emit_progress(
                                 completed_parses,
                                 total,
@@ -1827,9 +2076,16 @@ class _ZipmodModCheckQueueWorker(QObject):
                                 "parse",
                                 force=completed_parses >= total,
                             )
-                            submit_next_thread(kind)
+                            if kind == "regular":
+                                submit_next_thread(kind)
+                            else:
+                                scene_inflight -= 1
+                                if kind == "scene_heavy":
+                                    heavy_inflight -= 1
+                                fill_scene_thread_slots()
                             if completed_parses % progress_step == 0:
                                 time.sleep(0.001)
+                flush_scene_cache()
 
             parse_wall_seconds = time.perf_counter() - parse_wall_started
             for index in sorted(parsed_by_index):

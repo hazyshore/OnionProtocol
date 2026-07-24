@@ -207,6 +207,8 @@
     "modrepo.on_thread_finished.text_9fe494e79c": "Провал проверки",
     "modrepo.run.text_26532c8d03": "Параллельное разрешение зависимостей карт",
     "modrepo.run.text_2032f4335f": "Запрос индекса в кеши по запросу",
+    "modrepo.run.text_7c3e2f6a1b": "Повторно использован кеш сцен: {value1} шт.",
+    "modrepo.run.text_8e6c3a7d21": "Планирование сцен: тяжелые {value1} / обычные {value2} / лимит тяжелых задач {value3} / порог {value4:.1f} МиБ / максимальные дополнительные данные {value5:.1f} МиБ",
     "modrepo.run.text_d86793757e": "Запросить полный индекс кеша",
     "modrepo.run.text_5c10d3edcc": "Перевертывание нитей",
     "modrepo.render_global_zipmod_index_result.text_a5c5101378": "Время обновления: {value1}",
