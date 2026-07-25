@@ -2059,7 +2059,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     confirmed_status="installed",
                 )
                 shader_resolution_cache[game_shader_key] = game_shader
-            if game_shader.status == "installed":
+            if game_shader.status in {"builtin", "installed"}:
                 shader_resolutions[shader_key] = game_shader
                 continue
             repo_shader_key = (id(repo_scan), "repository", shader_key)

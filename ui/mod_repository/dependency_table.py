@@ -35,6 +35,7 @@ LOCAL_GUID_ONLY = "guid_only"
 LOCAL_VERSION_MISMATCH = "version_mismatch"
 LOCAL_NOT_FOUND = "not_found"
 LOCAL_SHADER_INSTALLED = "shader_installed"
+LOCAL_SHADER_BUILTIN = "shader_builtin"
 LOCAL_SHADER_REPOSITORY_AVAILABLE = "shader_repository_available"
 LOCAL_SHADER_UNMATCHED = "shader_unmatched"
 # Accept the old internal name while transient rows from older callers are normalized.
@@ -63,6 +64,7 @@ _LEGACY_LOCAL_STATUS_IDS = {
     "版本不匹配": LOCAL_VERSION_MISMATCH,
     "仓库未找到": LOCAL_NOT_FOUND,
     "Shader已安装": LOCAL_SHADER_INSTALLED,
+    "游戏内置 Shader": LOCAL_SHADER_BUILTIN,
     "Shader仓库有": LOCAL_SHADER_REPOSITORY_AVAILABLE,
     "Shader缺失": LOCAL_SHADER_UNMATCHED,
     "Shader来源未匹配": LOCAL_SHADER_UNMATCHED,
@@ -88,6 +90,7 @@ _LOCAL_STATUS_LABEL_KEYS = {
     LOCAL_VERSION_MISMATCH: "modrepo.status.local.version_mismatch",
     LOCAL_NOT_FOUND: "modrepo.status.local.not_found",
     LOCAL_SHADER_INSTALLED: "modrepo.status.local.shader_installed",
+    LOCAL_SHADER_BUILTIN: "modrepo.status.local.shader_builtin",
     LOCAL_SHADER_REPOSITORY_AVAILABLE: "modrepo.status.local.shader_repository_available",
     LOCAL_SHADER_UNMATCHED: "modrepo.status.local.shader_unmatched",
     LOCAL_DOWNLOADED: "modrepo.status.local.downloaded",
@@ -163,7 +166,9 @@ def _queue_report_shader_status(report, shader_req) -> tuple[str, str, str, str]
         else None
     )
     status = str(getattr(resolution, "status", "") or "").strip().lower()
-    if status == "installed":
+    if status == "builtin":
+        label = LOCAL_SHADER_BUILTIN
+    elif status == "installed":
         label = LOCAL_SHADER_INSTALLED
     elif status == "available":
         label = LOCAL_SHADER_REPOSITORY_AVAILABLE
@@ -377,7 +382,7 @@ def _mod_usage_foreground(row: dict[str, str]):
         return QBrush(Qt.GlobalColor.darkYellow)
     elif local_status in {LOCAL_INSTALLED, LOCAL_DOWNLOADED, LOCAL_DOWNLOADED_TO_REPOSITORY}:
         return QBrush(Qt.GlobalColor.darkGreen)
-    elif local_status == LOCAL_SHADER_INSTALLED:
+    elif local_status in {LOCAL_SHADER_BUILTIN, LOCAL_SHADER_INSTALLED}:
         return QBrush(Qt.GlobalColor.darkGreen)
     return None
 
@@ -469,7 +474,11 @@ def _mod_usage_filter_accepts(row: dict[str, str], mode: str) -> bool:
     if mode == "all":
         return True
     if mode == "installed":
-        return normalize_local_status(row.get("local_status")) == LOCAL_INSTALLED
+        return normalize_local_status(row.get("local_status")) in {
+            LOCAL_INSTALLED,
+            LOCAL_SHADER_BUILTIN,
+            LOCAL_SHADER_INSTALLED,
+        }
     if mode == "missing":
         return normalize_local_status(row.get("local_status")) in {
             LOCAL_REPOSITORY_AVAILABLE,

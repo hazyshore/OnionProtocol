@@ -106,6 +106,7 @@ class ZipmodInfo:
     total_uncompressed_size: int = 0
     sha256: str = ""
     material_editor_shaders: List[str] = field(default_factory=list)
+    material_editor_shader_runtime_names: List[str] = field(default_factory=list)
     content_flags: List[str] = field(default_factory=list)
     content_evidence: List[str] = field(default_factory=list)
     content_profile_version: int = 0
@@ -154,8 +155,8 @@ class DependencyResolution:
 @dataclass
 class MaterialShaderResolution:
     shader_name: str
-    status: str = "not_found"  # installed / available / not_found
-    source: str = ""  # game / repository / none
+    status: str = "not_found"  # builtin / installed / available / not_found
+    source: str = ""  # builtin / game / repository / none
     mod_guid: str = ""
     mod_name: str = ""
     relative_path: str = ""

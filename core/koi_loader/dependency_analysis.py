@@ -111,7 +111,7 @@ def analyze_card_mod_dependencies(
     for shader_req in shader_required:
         shader_key = str(shader_req.shader_name or "").strip().lower()
         game_shader = shader_resolver.resolve(game_scan, shader_req, source="game", confirmed_status="installed")
-        if game_shader.status == "installed":
+        if game_shader.status in {"builtin", "installed"}:
             shader_resolutions[shader_key] = game_shader
             continue
         repo_shader = shader_resolver.resolve(repo_scan, shader_req, source="repository", confirmed_status="available")

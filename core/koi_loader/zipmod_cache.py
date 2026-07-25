@@ -487,6 +487,9 @@ def _zipmod_info_from_manifest(path: Path, root: Path, rel: str, manifest: dict,
         migration_guids=list(manifest.get("migration_guids") or []),
         migration_pairs=list(manifest.get("migration_pairs") or []),
         material_editor_shaders=list(manifest.get("material_editor_shaders") or []),
+        material_editor_shader_runtime_names=list(
+            manifest.get("material_editor_shader_runtime_names") or []
+        ),
         content_flags=list(manifest.get("content_flags") or []),
         content_evidence=list(manifest.get("content_evidence") or []),
         content_profile_version=int(manifest.get("content_profile_version") or 0),
@@ -594,7 +597,7 @@ def scan_zipmods_result_cached(
                         info.path = str(path)
                         info.source_root = str(root)
                         info.relative_path = rel
-                        if int(getattr(info, "content_profile_version", 0) or 0) >= 1:
+                        if int(getattr(info, "content_profile_version", 0) or 0) >= 2:
                             _rebuild_index(result, info)
                             reused += 1
                             continue

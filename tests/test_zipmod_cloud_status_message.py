@@ -70,6 +70,41 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         self.assertEqual((unique_names, references), (2, 3))
         self.assertIn("Shader 来源未匹配：2 个唯一名称（3 条卡片引用）", summary)
 
+    def test_builtin_shader_is_not_counted_as_unmatched(self):
+        rows = [
+            {
+                "shader_name": "Shader Forge/main_alpha",
+                "local_status": dependency_table.LOCAL_SHADER_BUILTIN,
+            },
+            {"shader_name": "Unknown/Shader", "local_status": "shader_unmatched"},
+        ]
+
+        self.assertEqual(dependency_table.shader_unmatched_counts(rows), (1, 1))
+        self.assertEqual(
+            dependency_table.local_status_label(
+                dependency_table.LOCAL_SHADER_BUILTIN
+            ),
+            "游戏内置 Shader",
+        )
+
+        report = SimpleNamespace(
+            shader_resolution_for=lambda _name: SimpleNamespace(
+                status="builtin",
+                mod_name="",
+                path="",
+                relative_path="",
+                diagnostic="built in",
+            )
+        )
+        status, _name, _path, diagnostic = (
+            dependency_table._queue_report_shader_status(
+                report,
+                SimpleNamespace(shader_name="Shader Forge/main_alpha"),
+            )
+        )
+        self.assertEqual(status, dependency_table.LOCAL_SHADER_BUILTIN)
+        self.assertEqual(diagnostic, "built in")
+
     def test_legacy_shader_missing_status_uses_unmatched_wording(self):
         self.assertEqual(
             dependency_table.normalize_local_status("shader_missing"),

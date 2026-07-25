@@ -221,6 +221,38 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             self.assertEqual(report.shader_required, [shader_req])
             self.assertEqual(report.shader_resolution_for("KKUTS").status, "available")
 
+    def test_build_report_does_not_query_repository_for_builtin_shader(self):
+        worker = _ZipmodModCheckQueueWorker([])
+        shader_req = MaterialShaderRequirement("Shader Forge/main_alpha")
+
+        with patch.object(
+            koi_zipmod_page.MaterialShaderResolver,
+            "resolve",
+            return_value=MaterialShaderResolution(
+                shader_name=shader_req.shader_name,
+                status="builtin",
+                source="builtin",
+            ),
+        ) as resolve:
+            report = worker._build_report(
+                path="card.png",
+                game="kk",
+                card_type="character",
+                mods="",
+                repo="repository",
+                required=[],
+                plugin_records=[],
+                shader_requirements=[shader_req],
+                game_scan=koi_zipmod_page.ZipmodScanResult(root=""),
+                repo_scan=koi_zipmod_page.ZipmodScanResult(root="repository"),
+            )
+
+        self.assertEqual(resolve.call_count, 1)
+        self.assertEqual(
+            report.shader_resolution_for(shader_req.shader_name).status,
+            "builtin",
+        )
+
     def test_fast_card_data_skips_regex_when_modid_marker_is_absent(self):
         worker = _ZipmodModCheckQueueWorker([])
         blob = b"x" * 4096

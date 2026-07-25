@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from pathlib import Path
-import zipfile
-import xml.etree.ElementTree as ET
 
 import msgpack
 
@@ -11,8 +9,48 @@ from app.i18n import tr
 
 from .character_data import KoiCharacterData
 from .models import MaterialShaderRequirement, MaterialShaderResolution, ZipmodInfo, ZipmodScanResult
+from .zipmod_reader import read_zipmod_manifest
 
 MATERIAL_EDITOR_PLUGIN_GUID = "com.deathweasel.bepinex.materialeditor"
+
+# Shader names confirmed from the stock KK/KKS game data. Keep this explicit:
+# custom zipmods can also use Shader Forge, so a prefix-only rule would hide
+# real missing providers.
+BUILTIN_MATERIAL_SHADER_NAMES = frozenset(
+    {
+        "koikano/hair_main_sun",
+        "koikano/hair_main_sun_front",
+        "koikano/main_clothes_alpha",
+        "koikano/main_clothes_item",
+        "koikano/main_clothes_opaque",
+        "koikano/main_color",
+        "koikano/main_eyew",
+        "koikano/main_nose",
+        "koikano/main_skin",
+        "shader forge/main_alpha",
+        "shader forge/main_color",
+        "shader forge/main_emblem",
+        "shader forge/main_emblem_clothes",
+        "shader forge/main_hair",
+        "shader forge/main_hair_front",
+        "shader forge/main_item",
+        "shader forge/main_item_ditherd",
+        "shader forge/main_item_emission",
+        "shader forge/main_item_studio",
+        "shader forge/main_item_studio_alpha",
+        "shader forge/main_opaque",
+        "shader forge/main_opaque2",
+        "shader forge/main_skin",
+        "shader forge/main_standardmdk_studio",
+        "shader forge/main_texture",
+        "shader forge/main_texture_studio",
+        "shader forge/toon_eye_lod0",
+        "shader forge/toon_eyew_lod0",
+        "shader forge/toon_glasses_lod0",
+        "shader forge/toon_nose_lod0",
+        "shader forge/toon_textureanimation",
+    }
+)
 
 
 def _norm(value: object) -> str:
@@ -21,6 +59,10 @@ def _norm(value: object) -> str:
 
 def _path_key(value: object) -> str:
     return str(value or "").replace("\\", "/").rstrip("/").lower()
+
+
+def is_builtin_material_shader(value: object) -> bool:
+    return _norm(value) in BUILTIN_MATERIAL_SHADER_NAMES
 
 
 def _plugin_payload(value):
@@ -86,23 +128,14 @@ def extract_material_shader_requirements_from_card(path: str | Path) -> list[Mat
 
 
 def read_material_editor_shaders_from_zipmod(path: str | Path) -> set[str]:
-    try:
-        with zipfile.ZipFile(Path(path), "r") as zf:
-            manifest_name = next((name for name in zf.namelist() if name.lower().endswith("manifest.xml")), "")
-            if not manifest_name:
-                return set()
-            root = ET.fromstring(zf.read(manifest_name))
-    except Exception:
+    manifest = read_zipmod_manifest(Path(path))
+    if not manifest:
         return set()
-    names: set[str] = set()
-    for elem in root.iter():
-        tag = str(elem.tag).split("}")[-1].lower()
-        if tag != "shader":
-            continue
-        for key, value in elem.attrib.items():
-            if str(key).lower() == "name" and str(value or "").strip():
-                names.add(str(value).strip())
-    return names
+    return {
+        str(item).strip()
+        for item in manifest.get("material_editor_shaders") or []
+        if str(item or "").strip()
+    }
 
 
 class MaterialShaderResolver:
@@ -118,6 +151,14 @@ class MaterialShaderResolver:
         confirmed_status: str,
     ) -> MaterialShaderResolution:
         shader_key = _norm(getattr(req, "shader_name", ""))
+        if shader_key and is_builtin_material_shader(shader_key):
+            return MaterialShaderResolution(
+                shader_name=req.shader_name,
+                status="builtin",
+                source="builtin",
+                diagnostic_code="builtin",
+                diagnostic=tr("modrepo.shader.builtin", shader=req.shader_name),
+            )
         if not shader_key or scan is None:
             return MaterialShaderResolution(
                 shader_name=str(getattr(req, "shader_name", "") or ""),

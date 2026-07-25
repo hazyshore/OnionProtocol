@@ -9,6 +9,7 @@ import re
 import zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import asdict
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -23,6 +24,8 @@ LIST_HINTS = ("abdata/list", "/list/", "characustom", "list")
 BUNDLE_HINTS = ("abdata/", "chara/", "studio/", "map/", "custom/", "h/", "sound/", "list/")
 THUMBNAIL_HINTS = ("thumbnail", "thumb", "preview", "icon")
 GUID_TEXT_RE = re.compile(r"(?i)\b(?:com|org|net|jp|kk|kks|sideloader|illusionmods)[a-z0-9_.-]{5,}\b")
+ZIPMOD_METADATA_VERSION = 2
+MAX_SHADER_BUNDLE_BYTES = 256 * 1024 * 1024
 
 
 def _xml_tag_name(tag: str) -> str:
@@ -119,15 +122,141 @@ def _collect_migration_guids(root, primary_guid: str = "") -> tuple[List[str], L
     return sorted(guids), unique_pairs
 
 
-def _collect_material_editor_shaders(root) -> List[str]:
-    names: set[str] = set()
+def _collect_material_editor_shader_entries(root) -> List[Dict[str, str]]:
+    entries: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
     for elem in root.iter():
         if _xml_tag_name(elem.tag) != "shader":
             continue
-        for key, value in elem.attrib.items():
-            if str(key).lower() == "name" and str(value or "").strip():
-                names.add(str(value).strip())
-    return sorted(names, key=str.lower)
+        attrs = {str(key).lower(): str(value or "").strip() for key, value in elem.attrib.items()}
+        name = attrs.get("name", "")
+        if not name:
+            continue
+        asset_bundle = attrs.get("assetbundle", "")
+        key = (name.casefold(), asset_bundle.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append({"name": name, "asset_bundle": asset_bundle})
+    return sorted(entries, key=lambda item: (item["name"].casefold(), item["asset_bundle"].casefold()))
+
+
+def _collect_material_editor_shaders(root) -> List[str]:
+    return [item["name"] for item in _collect_material_editor_shader_entries(root)]
+
+
+def _normalized_zip_member(value: object) -> str:
+    return str(value or "").replace("\\", "/").strip().lstrip("./").casefold()
+
+
+def _resolve_shader_bundle_member(
+    names: Iterable[str], asset_bundle: str, manifest_name: str
+) -> str:
+    reference = _normalized_zip_member(asset_bundle)
+    if not reference:
+        return ""
+    members = {
+        _normalized_zip_member(name): str(name)
+        for name in names
+        if str(name or "") and not str(name).endswith("/")
+    }
+    manifest_parent = _normalized_zip_member(Path(str(manifest_name or "").replace("\\", "/")).parent.as_posix())
+    candidates = [reference, f"abdata/{reference}"]
+    if manifest_parent and manifest_parent != ".":
+        candidates.extend(
+            [
+                f"{manifest_parent}/{reference}",
+                f"{manifest_parent}/abdata/{reference}",
+            ]
+        )
+    for candidate in candidates:
+        if candidate in members:
+            return members[candidate]
+    suffix = f"/{reference}"
+    matches = [raw for key, raw in members.items() if key.endswith(suffix)]
+    return matches[0] if len(matches) == 1 else ""
+
+
+def _shader_name_signature(value: object) -> str:
+    return "".join(ch for ch in str(value or "").casefold() if ch.isalnum())
+
+
+def _runtime_shader_alias_matches(registered_name: str, runtime_name: str) -> bool:
+    registered = _shader_name_signature(registered_name)
+    runtime = _shader_name_signature(runtime_name)
+    if not registered or not runtime:
+        return False
+    if registered == runtime or registered.startswith(runtime) or runtime.startswith(registered):
+        return True
+    return SequenceMatcher(None, registered, runtime).ratio() >= 0.72
+
+
+def _shader_runtime_names_from_bundle(raw: bytes) -> List[str]:
+    try:
+        import UnityPy  # type: ignore
+
+        environment = UnityPy.load(raw)
+    except Exception:
+        return []
+    names: set[str] = set()
+    for obj in getattr(environment, "objects", []) or []:
+        try:
+            if str(getattr(getattr(obj, "type", None), "name", "")) != "Shader":
+                continue
+            tree = obj.read_typetree()
+            parsed = tree.get("m_ParsedForm") if isinstance(tree, dict) else None
+            runtime_name = str(
+                (parsed.get("m_Name") if isinstance(parsed, dict) else "")
+                or (tree.get("m_Name") if isinstance(tree, dict) else "")
+                or ""
+            ).strip()
+            if runtime_name:
+                names.add(runtime_name)
+        except Exception:
+            continue
+    return sorted(names, key=str.casefold)
+
+
+def _collect_material_editor_runtime_shaders(
+    zf: zipfile.ZipFile,
+    entries: Iterable[Dict[str, str]],
+    *,
+    manifest_name: str,
+) -> List[str]:
+    bundle_cache: dict[str, list[str]] = {}
+    runtime_names: set[str] = set()
+    archive_names = zf.namelist()
+    for entry in entries:
+        registered_name = str(entry.get("name") or "").strip()
+        member = _resolve_shader_bundle_member(
+            archive_names,
+            str(entry.get("asset_bundle") or ""),
+            manifest_name,
+        )
+        if not registered_name or not member:
+            continue
+        member_key = _normalized_zip_member(member)
+        if member_key not in bundle_cache:
+            try:
+                info = zf.getinfo(member)
+                if int(info.file_size or 0) > MAX_SHADER_BUNDLE_BYTES:
+                    bundle_cache[member_key] = []
+                else:
+                    bundle_cache[member_key] = _shader_runtime_names_from_bundle(
+                        zf.read(member)
+                    )
+            except Exception:
+                bundle_cache[member_key] = []
+        candidates = bundle_cache[member_key]
+        if len(candidates) == 1:
+            runtime_names.add(candidates[0])
+            continue
+        runtime_names.update(
+            candidate
+            for candidate in candidates
+            if _runtime_shader_alias_matches(registered_name, candidate)
+        )
+    return sorted(runtime_names, key=str.casefold)
 
 
 def _collect_content_profile(file_names: List[str], material_editor_shaders: Iterable[str]) -> tuple[List[str], List[str]]:
@@ -170,7 +299,8 @@ def parse_manifest_xml(raw: bytes) -> Dict[str, object]:
         return {}
     guid = (_first_text(root, "guid") or _first_attr(root, "guid")).strip()
     migration_guids, migration_pairs = _collect_migration_guids(root, guid)
-    material_editor_shaders = _collect_material_editor_shaders(root)
+    material_editor_shader_entries = _collect_material_editor_shader_entries(root)
+    material_editor_shaders = [item["name"] for item in material_editor_shader_entries]
     return {
         "guid": guid,
         "name": (_first_text(root, "name") or _first_attr(root, "name")).strip(),
@@ -182,6 +312,8 @@ def parse_manifest_xml(raw: bytes) -> Dict[str, object]:
         "migration_guids": migration_guids,
         "migration_pairs": migration_pairs,
         "material_editor_shaders": material_editor_shaders,
+        "material_editor_shader_entries": material_editor_shader_entries,
+        "material_editor_shader_runtime_names": [],
     }
 
 
@@ -216,6 +348,24 @@ def read_zipmod_manifest(path: Path) -> Optional[Dict[str, object]]:
             if not data:
                 return None
             data["manifest_path"] = manifest_name
+            runtime_shader_names = _collect_material_editor_runtime_shaders(
+                zf,
+                data.get("material_editor_shader_entries") or [],
+                manifest_name=manifest_name,
+            )
+            data["material_editor_shader_runtime_names"] = runtime_shader_names
+            data["material_editor_shaders"] = sorted(
+                {
+                    str(item).strip()
+                    for item in [
+                        *(data.get("material_editor_shaders") or []),
+                        *runtime_shader_names,
+                    ]
+                    if str(item or "").strip()
+                },
+                key=str.casefold,
+            )
+            data.pop("material_editor_shader_entries", None)
             file_names = [n for n in names if not n.endswith("/")]
             data["assetbundle_count"] = sum(1 for n in file_names if Path(n).suffix.lower() in ASSET_EXTS)
             data["bundle_candidate_count"] = sum(1 for n in file_names if _is_bundle_candidate_name(n) and Path(n).suffix.lower() not in ASSET_EXTS)
@@ -231,7 +381,7 @@ def read_zipmod_manifest(path: Path) -> Optional[Dict[str, object]]:
             )
             data["content_flags"] = content_flags
             data["content_evidence"] = content_evidence
-            data["content_profile_version"] = 1
+            data["content_profile_version"] = ZIPMOD_METADATA_VERSION
             return data
     except Exception:
         return None
@@ -291,6 +441,9 @@ def scan_zipmods_result(root: Path, with_hash: bool = False) -> ZipmodScanResult
             migration_guids=list(manifest.get("migration_guids") or []),
             migration_pairs=list(manifest.get("migration_pairs") or []),
             material_editor_shaders=list(manifest.get("material_editor_shaders") or []),
+            material_editor_shader_runtime_names=list(
+                manifest.get("material_editor_shader_runtime_names") or []
+            ),
             content_flags=list(manifest.get("content_flags") or []),
             content_evidence=list(manifest.get("content_evidence") or []),
             content_profile_version=int(manifest.get("content_profile_version") or 0),

@@ -1,4 +1,5 @@
 import tempfile
+import sys
 import unittest
 import zipfile
 from pathlib import Path
@@ -87,6 +88,57 @@ class MaterialShaderResolverTests(unittest.TestCase):
 
             self.assertEqual(read_material_editor_shaders_from_zipmod(path), {"KKUTS", "xukmi/EyeWPlus"})
             self.assertEqual(read_zipmod_manifest(path)["material_editor_shaders"], ["KKUTS", "xukmi/EyeWPlus"])
+
+    def test_manifest_index_includes_runtime_shader_name_from_referenced_bundle(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = Path(raw_tmp) / "matcap.zipmod"
+            manifest = """<?xml version="1.0" encoding="utf-8"?>
+<manifest schema-ver="1">
+  <guid>harvexarc.matcapshader</guid>
+  <name>MatCap</name>
+  <MaterialEditor>
+    <Shader Name="MatCap_Vertex_Plain" AssetBundle="chara/matcap_plain.unity3d" />
+  </MaterialEditor>
+</manifest>
+"""
+            with zipfile.ZipFile(path, "w") as zf:
+                zf.writestr("manifest.xml", manifest)
+                zf.writestr("abdata/chara/matcap_plain.unity3d", b"fake bundle")
+
+            shader_object = SimpleNamespace(
+                type=SimpleNamespace(name="Shader"),
+                read_typetree=lambda: {
+                    "m_Name": "",
+                    "m_ParsedForm": {"m_Name": "MatCap/Vertex/Plain"},
+                },
+            )
+            fake_unitypy = SimpleNamespace(
+                load=lambda _raw: SimpleNamespace(objects=[shader_object])
+            )
+            with patch.dict(sys.modules, {"UnityPy": fake_unitypy}):
+                parsed = read_zipmod_manifest(path)
+
+            self.assertEqual(
+                set(parsed["material_editor_shaders"]),
+                {"MatCap_Vertex_Plain", "MatCap/Vertex/Plain"},
+            )
+            self.assertEqual(
+                parsed["material_editor_shader_runtime_names"],
+                ["MatCap/Vertex/Plain"],
+            )
+            self.assertEqual(parsed["content_profile_version"], 2)
+
+    def test_builtin_game_shader_does_not_require_an_index(self):
+        result = MaterialShaderResolver().resolve(
+            None,
+            MaterialShaderRequirement("Shader Forge/main_alpha"),
+            source="game",
+            confirmed_status="installed",
+        )
+
+        self.assertEqual(result.status, "builtin")
+        self.assertEqual(result.source, "builtin")
+        self.assertEqual(result.diagnostic_code, "builtin")
 
     def test_resolver_finds_shader_provider(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
