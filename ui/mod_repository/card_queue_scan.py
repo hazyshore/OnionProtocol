@@ -294,6 +294,39 @@ class CardFolderScanWorker(QObject):
             )
 
 
+class CardFolderScanBridge(QObject):
+    """Marshal worker outcomes onto the GUI thread through QObject affinity."""
+
+    scanFinished = Signal(object, object, object, object, bool)
+    scanFailed = Signal(str)
+    scanThreadFinished = Signal()
+
+    @Slot(object, object, object, object, bool)
+    def receive_finished(
+        self,
+        accepted,
+        metadata,
+        rejected,
+        errors,
+        cancelled: bool,
+    ) -> None:
+        self.scanFinished.emit(
+            accepted,
+            metadata,
+            rejected,
+            errors,
+            bool(cancelled),
+        )
+
+    @Slot(str)
+    def receive_failed(self, error: str) -> None:
+        self.scanFailed.emit(str(error or ""))
+
+    @Slot()
+    def receive_thread_finished(self) -> None:
+        self.scanThreadFinished.emit()
+
+
 class CardFolderScanDialog(ThemedDialog):
     """Small fixed-size themed dialog used while a folder is being collected."""
 

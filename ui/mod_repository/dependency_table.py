@@ -6,11 +6,9 @@ from pathlib import Path
 
 from app.i18n import tr
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
-from PySide6.QtWidgets import (
-    QTableWidgetItem,
-)
+from PySide6.QtGui import QBrush
 
 from ui.resource_browser_v2.file_ops import _path_match_key
 
@@ -339,11 +337,7 @@ def _build_mod_usage_rows_from_reports(
     return rows
 
 
-def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
-    item = QTableWidgetItem(str(value or ""))
-    item.setData(MOD_USAGE_CARD_PATH_ROLE, row.get("card_path", ""))
-    item.setData(MOD_USAGE_GUID_ROLE, row.get("guid", ""))
-    item.setData(MOD_USAGE_ROW_ID_ROLE, row.get("_usage_row_id", ""))
+def _mod_usage_tooltip(row: dict[str, str]) -> str:
     tip_parts = [
         tr("modrepo.mod_usage_item.text_fc889159aa", value1=row.get('card_path', '')),
     ]
@@ -363,26 +357,112 @@ def _mod_usage_item(value: object, row: dict[str, str]) -> QTableWidgetItem:
         tip_parts.append(tr("modrepo.mod_usage_item.text_ef05b092de", value1=len(row.get('_cloud_candidates') or [])))
     if row.get("path"):
         tip_parts.append(tr("modrepo.mod_usage_item.text_417c47a3fd", value1=row.get('path')))
-    item.setToolTip("\n".join(part for part in tip_parts if part))
+    return "\n".join(part for part in tip_parts if part)
+
+
+def _mod_usage_foreground(row: dict[str, str]):
     local_status = normalize_local_status(row.get("local_status", ""))
     cloud_status = normalize_cloud_status(row.get("cloud_status", ""))
     if cloud_status in {CLOUD_AVAILABLE, CLOUD_SHADER_AVAILABLE}:
-        item.setForeground(Qt.GlobalColor.darkCyan)
+        return QBrush(Qt.GlobalColor.darkCyan)
     elif cloud_status == CLOUD_MULTI_CANDIDATE:
-        item.setForeground(Qt.GlobalColor.darkMagenta)
+        return QBrush(Qt.GlobalColor.darkMagenta)
     elif local_status == LOCAL_NOT_FOUND:
-        item.setForeground(Qt.GlobalColor.red)
+        return QBrush(Qt.GlobalColor.red)
     elif local_status == LOCAL_REPOSITORY_AVAILABLE:
-        item.setForeground(Qt.GlobalColor.darkYellow)
+        return QBrush(Qt.GlobalColor.darkYellow)
     elif local_status in {LOCAL_GUID_ONLY, LOCAL_VERSION_MISMATCH, LOCAL_SHADER_UNMATCHED}:
-        item.setForeground(Qt.GlobalColor.darkMagenta)
+        return QBrush(Qt.GlobalColor.darkMagenta)
     elif local_status == LOCAL_SHADER_REPOSITORY_AVAILABLE:
-        item.setForeground(Qt.GlobalColor.darkYellow)
+        return QBrush(Qt.GlobalColor.darkYellow)
     elif local_status in {LOCAL_INSTALLED, LOCAL_DOWNLOADED, LOCAL_DOWNLOADED_TO_REPOSITORY}:
-        item.setForeground(Qt.GlobalColor.darkGreen)
+        return QBrush(Qt.GlobalColor.darkGreen)
     elif local_status == LOCAL_SHADER_INSTALLED:
-        item.setForeground(Qt.GlobalColor.darkGreen)
-    return item
+        return QBrush(Qt.GlobalColor.darkGreen)
+    return None
+
+
+def _mod_usage_display_values(row: dict[str, str]) -> list[str]:
+    display_mod_name = (
+        row.get("cloud_name")
+        if normalize_cloud_status(row.get("cloud_status"))
+        in {CLOUD_AVAILABLE, CLOUD_SHADER_AVAILABLE}
+        and not row.get("mod_name")
+        else row.get("mod_name")
+    )
+    return [
+        str(row.get("card", "") or ""),
+        str(row.get("game", "") or ""),
+        str(row.get("guid", "") or ""),
+        str(display_mod_name or ""),
+        local_status_label(row.get("local_status", "")),
+        cloud_status_label(row.get("cloud_status", "")),
+    ]
+
+
+class ModUsageTableModel(QAbstractTableModel):
+    """Virtual dependency table model for very large card queues."""
+
+    def __init__(self, columns: list[str], parent=None):
+        super().__init__(parent)
+        self.columns = list(columns)
+        self.rows: list[dict[str, str]] = []
+        self.sort_column = -1
+        self.sort_order = Qt.SortOrder.AscendingOrder
+
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.columns)
+
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
+        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+            if 0 <= int(section) < len(self.columns):
+                return self.columns[int(section)]
+        return super().headerData(section, orientation, role)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or not (0 <= index.row() < len(self.rows)):
+            return None
+        row = self.rows[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            values = _mod_usage_display_values(row)
+            return values[index.column()] if index.column() < len(values) else ""
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return _mod_usage_tooltip(row)
+        if role == Qt.ItemDataRole.ForegroundRole:
+            return _mod_usage_foreground(row)
+        if int(role) == MOD_USAGE_CARD_PATH_ROLE:
+            return row.get("card_path", "")
+        if int(role) == MOD_USAGE_GUID_ROLE:
+            return row.get("guid", "")
+        if int(role) == MOD_USAGE_ROW_ID_ROLE:
+            return row.get("_usage_row_id", "")
+        return None
+
+    def set_rows(self, rows: list[dict[str, str]]) -> None:
+        self.beginResetModel()
+        self.rows = list(rows)
+        self._sort_rows()
+        self.endResetModel()
+
+    def sort(self, column: int, order=Qt.SortOrder.AscendingOrder) -> None:
+        self.layoutAboutToBeChanged.emit()
+        self.sort_column = int(column)
+        self.sort_order = order
+        self._sort_rows()
+        self.layoutChanged.emit()
+
+    def _sort_rows(self) -> None:
+        if not (0 <= self.sort_column < len(self.columns)):
+            return
+        column = self.sort_column
+        reverse = self.sort_order == Qt.SortOrder.DescendingOrder
+        self.rows.sort(
+            key=lambda row: _mod_usage_display_values(row)[column].casefold(),
+            reverse=reverse,
+        )
 
 
 def _mod_usage_filter_accepts(row: dict[str, str], mode: str) -> bool:
@@ -430,10 +510,7 @@ def _selected_mod_usage_row_ids(self) -> set[str]:
     selected_rows = selection.selectedRows() if selection is not None else []
     row_ids: set[str] = set()
     for index in selected_rows:
-        item = table.item(int(index.row()), 0)
-        if item is None:
-            continue
-        row_id = str(item.data(MOD_USAGE_ROW_ID_ROLE) or "").strip()
+        row_id = str(index.data(MOD_USAGE_ROW_ID_ROLE) or "").strip()
         if row_id:
             row_ids.add(row_id)
     return row_ids
@@ -530,27 +607,9 @@ def refresh_mod_usage_table(self) -> None:
     combo = getattr(self, "koi_zipmod_mod_usage_filter", None)
     mode = str((combo.currentData() if combo is not None else "all") or "all")
     filtered = [row for row in rows if _mod_usage_filter_accepts(row, mode)]
-    table.setSortingEnabled(False)
-    table.setRowCount(len(filtered))
-    for index, row in enumerate(filtered):
-        display_mod_name = (
-            row.get("cloud_name")
-            if normalize_cloud_status(row.get("cloud_status")) in {CLOUD_AVAILABLE, CLOUD_SHADER_AVAILABLE}
-            and not row.get("mod_name")
-            else row.get("mod_name")
-        )
-        values = [
-            row.get("card", ""),
-            row.get("game", ""),
-            row.get("guid", ""),
-            display_mod_name or "",
-            local_status_label(row.get("local_status", "")),
-            cloud_status_label(row.get("cloud_status", "")),
-        ]
-        for column, value in enumerate(values):
-            table.setItem(index, column, _mod_usage_item(value, row))
-        table.setRowHeight(index, 28)
-    table.setSortingEnabled(True)
+    model = getattr(self, "koi_zipmod_mod_usage_model", None)
+    if isinstance(model, ModUsageTableModel):
+        model.set_rows(filtered)
     label = getattr(self, "koi_zipmod_mod_usage_summary", None)
     if label is not None:
         total = len(rows)

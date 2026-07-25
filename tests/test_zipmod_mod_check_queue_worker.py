@@ -5,11 +5,12 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor as NativeThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from core import koi_tools
 from core.koi_loader.models import MaterialShaderRequirement, MaterialShaderResolution, ModRequirement, ZipmodInfo, ZipmodScanResult
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast
+from core.koi_loader.mod_check_cache import ModCheckCardCacheRecord
 from ui.mod_repository import check_queue as koi_zipmod_page
 from ui.mod_repository import dependency_table, state
 from ui.mod_repository.check_queue import _MOD_CHECK_CARD_DEP_CACHE, _ZipmodModCheckQueueWorker
@@ -62,9 +63,14 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             card = Path(raw_tmp) / "card.png"
             card.write_bytes(b"\x89PNG\r\n\x1a\n")
             worker = _ZipmodModCheckQueueWorker([])
+            requirement = ModRequirement("com.example.mod", source="uar_modid")
 
             with (
-                patch.object(worker, "_fast_card_data_for_card", return_value=[ModRequirement("com.example.mod", source="uar_modid")]) as fast_extract,
+                patch.object(
+                    koi_zipmod_page,
+                    "parse_card_mod_check_data",
+                    return_value=([requirement], []),
+                ) as fast_extract,
                 patch.object(koi_zipmod_page, "extract_requirements_from_card", side_effect=AssertionError("deep extraction should not run in fast queue checks")) as extract_requirements,
                 patch.object(koi_zipmod_page, "extract_plugin_records_from_card", side_effect=AssertionError("plugin diagnostics should not run in fast queue checks")) as extract_plugins,
             ):
@@ -73,7 +79,12 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             self.assertEqual([req.guid for req in required], ["com.example.mod"])
             self.assertEqual(plugin_records, [])
             self.assertEqual(shader_requirements, [])
-            fast_extract.assert_called_once_with(str(card))
+            fast_extract.assert_called_once_with(
+                str(card),
+                use_structured_fallback=True,
+                file_type="",
+                raise_errors=True,
+            )
             extract_requirements.assert_not_called()
             extract_plugins.assert_not_called()
 
@@ -272,14 +283,17 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             finished_payloads = []
             failed_errors = []
 
-            def slow_extract(path):
+            def slow_extract(path, **_kwargs):
                 nonlocal active, max_active
                 with active_lock:
                     active += 1
                     max_active = max(max_active, active)
                 try:
                     time.sleep(0.05)
-                    return [ModRequirement(f"com.example.{Path(path).stem}", source="uar_modid")]
+                    return (
+                        [ModRequirement(f"com.example.{Path(path).stem}", source="uar_modid")],
+                        [],
+                    )
                 finally:
                     with active_lock:
                         active -= 1
@@ -287,7 +301,11 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             worker.finished.connect(lambda payload: finished_payloads.append(payload))
             worker.failed.connect(lambda error: failed_errors.append(error))
 
-            with patch.object(worker, "_fast_card_data_for_card", side_effect=slow_extract):
+            with patch.object(
+                koi_zipmod_page,
+                "parse_card_mod_check_data",
+                side_effect=slow_extract,
+            ):
                 worker.run()
 
             self.assertEqual(failed_errors, [])
@@ -295,7 +313,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             self.assertGreater(max_active, 1)
             self.assertEqual(finished_payloads[0]["processed"], 4)
 
-    def test_parse_job_order_prioritizes_small_files(self):
+    def test_parse_job_order_prioritizes_large_files(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
             small = tmp / "small.png"
@@ -312,7 +330,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
 
             ordered = worker._parse_job_order()
 
-            self.assertEqual([index for index, _job in ordered], [1, 2, 3])
+            self.assertEqual([index for index, _job in ordered], [2, 1, 3])
 
     def test_scene_parse_queues_prioritize_large_tasks_without_o_n_squared_filtering(self):
         jobs = [
@@ -527,10 +545,11 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
                     index,
                     path,
                     [ModRequirement("com.example.character", source="queue_modid")],
+                    [],
                     0.01,
                     "",
                 )
-                for index, path, _fallback in payloads
+                for index, path, _fallback, _file_type in payloads
             ]
 
         def scene_job(payload):
@@ -553,7 +572,7 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             ),
             patch.object(
                 koi_zipmod_page,
-                "parse_card_mod_requirements_fast_batch",
+                "parse_card_mod_check_data_batch",
                 new=regular_batch,
             ),
             patch.object(
@@ -740,6 +759,188 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             worker.run()
 
         self.assertIn(("mod_repository_2", r"D:\RepoB", {"com.example.repo2"}), queried_sources)
+
+    def test_regular_parse_batches_isolate_large_cards(self):
+        sizes = {
+            "large": 65 * 1024**2,
+            "medium": 20 * 1024**2,
+            "small": 5 * 1024**2,
+            "tiny": 1024,
+        }
+        jobs = [
+            (1, {"path": "large", "file_type": "character"}),
+            (2, {"path": "medium", "file_type": "character"}),
+            (3, {"path": "medium", "file_type": "character"}),
+            (4, {"path": "small", "file_type": "character"}),
+            (5, {"path": "small", "file_type": "character"}),
+            (6, {"path": "small", "file_type": "character"}),
+            (7, {"path": "small", "file_type": "character"}),
+            (8, {"path": "tiny", "file_type": "character"}),
+        ]
+        worker = _ZipmodModCheckQueueWorker([])
+
+        with patch.object(
+            worker,
+            "_job_file_size",
+            side_effect=lambda job: sizes[job["path"]],
+        ):
+            batches = worker._regular_parse_batches(jobs)
+
+        self.assertEqual([len(batch) for batch in batches], [1, 2, 4, 1])
+
+    def test_regular_persistent_cache_skips_parser_and_progress_is_monotonic(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            card = Path(raw_tmp) / "cached.png"
+            card.write_bytes(b"cached")
+            stat = card.stat()
+            key = str(card.resolve()).lower()
+            record = ModCheckCardCacheRecord(
+                path=str(card.resolve()),
+                path_key=key,
+                file_size=stat.st_size,
+                mtime_ns=stat.st_mtime_ns,
+                file_type="character",
+                requirements=[ModRequirement("com.example.cached")],
+                shader_requirements=[],
+            )
+            worker = _ZipmodModCheckQueueWorker(
+                [{"path": str(card), "file_type": "character", "game": "kk"}]
+            )
+            progress = []
+            payloads = []
+            worker.progress.connect(
+                lambda current, total, _message: progress.append((current, total))
+            )
+            worker.finished.connect(payloads.append)
+
+            with (
+                patch.object(
+                    koi_zipmod_page,
+                    "load_cached_full_card_dependencies_many",
+                    return_value={},
+                ),
+                patch.object(
+                    koi_zipmod_page,
+                    "load_mod_check_card_cache_many",
+                    return_value={key: record},
+                ),
+                patch.object(
+                    koi_zipmod_page,
+                    "parse_card_mod_check_data",
+                    side_effect=AssertionError("cache hit must skip parsing"),
+                ),
+            ):
+                worker.run()
+
+            self.assertEqual(payloads[0]["processed"], 1)
+            self.assertEqual(len(payloads[0]["usage_rows"]), 1)
+            self.assertEqual(
+                [req.guid for req in next(iter(payloads[0]["reports"].values())).required],
+                ["com.example.cached"],
+            )
+            self.assertEqual(
+                [current for current, _total in progress],
+                sorted(current for current, _total in progress),
+            )
+
+    def test_build_report_reuses_requirement_resolution_cache(self):
+        worker = _ZipmodModCheckQueueWorker([])
+        req = ModRequirement("com.example.shared", category="105", slot="12")
+        game_scan = ZipmodScanResult(root="game")
+        repo_scan = ZipmodScanResult(root="repo")
+        resolver = SimpleNamespace(resolve=Mock())
+        resolver.resolve.side_effect = [
+            koi_zipmod_page.DependencyResolution(
+                guid=req.guid,
+                status="not_found",
+                source="none",
+            ),
+            koi_zipmod_page.DependencyResolution(
+                guid=req.guid,
+                status="available",
+                source="repository",
+            ),
+        ]
+        resolution_cache = {}
+
+        for path in ("first.png", "second.png"):
+            worker._build_report(
+                path=path,
+                game="kk",
+                card_type="character",
+                mods="game",
+                repo="repo",
+                required=[req],
+                plugin_records=[],
+                game_scan=game_scan,
+                repo_scan=repo_scan,
+                resolver=resolver,
+                resolution_cache=resolution_cache,
+            )
+
+        self.assertEqual(resolver.resolve.call_count, 2)
+
+    def test_run_merges_same_repository_source_combination_once(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            jobs = []
+            cached = {}
+            for index in range(2):
+                card = root / f"card-{index}.png"
+                card.write_bytes(b"cached")
+                stat = card.stat()
+                key = str(card.resolve()).lower()
+                cached[key] = ModCheckCardCacheRecord(
+                    path=str(card.resolve()),
+                    path_key=key,
+                    file_size=stat.st_size,
+                    mtime_ns=stat.st_mtime_ns,
+                    file_type="character",
+                    requirements=[ModRequirement("com.example.shared")],
+                )
+                jobs.append(
+                    {
+                        "path": str(card),
+                        "file_type": "character",
+                        "game": "kk",
+                        "repo": str(repo),
+                        "repo_sources": [
+                            {
+                                "source_key": "mod_repository",
+                                "root": str(repo),
+                            }
+                        ],
+                    }
+                )
+            worker = _ZipmodModCheckQueueWorker(jobs)
+
+            with (
+                patch.object(
+                    koi_zipmod_page,
+                    "load_cached_full_card_dependencies_many",
+                    return_value={},
+                ),
+                patch.object(
+                    koi_zipmod_page,
+                    "load_mod_check_card_cache_many",
+                    return_value=cached,
+                ),
+                patch.object(
+                    koi_zipmod_page,
+                    "load_global_zipmod_scan_for_guids",
+                    return_value=ZipmodScanResult(root=str(repo)),
+                ),
+                patch.object(
+                    koi_zipmod_page,
+                    "_merge_zipmod_scans",
+                    wraps=dependency_table._merge_zipmod_scans,
+                ) as merge_scans,
+            ):
+                worker.run()
+
+            self.assertEqual(merge_scans.call_count, 1)
 
 
 if __name__ == "__main__":

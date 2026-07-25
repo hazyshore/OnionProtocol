@@ -288,6 +288,7 @@ class ThemedProgressDialog(_ThemedDialogBase):
         self.button_row.setContentsMargins(0, 0, 0, 0)
         self.button_row.addStretch(1)
         self.cancel_button = QPushButton(self._cancel_button_text or tr("dialog.progress.cancel"), self)
+        self._style_cancel_button(self.cancel_button)
         self.cancel_button.clicked.connect(self.cancel)
         self.button_row.addWidget(self.cancel_button)
         self.content_layout.addLayout(self.button_row)
@@ -319,6 +320,7 @@ class ThemedProgressDialog(_ThemedDialogBase):
         except Exception:
             pass
         self.cancel_button = button
+        self._style_cancel_button(self.cancel_button)
         self.cancel_button.clicked.connect(self.cancel)
         self.cancel_button.show()
 
@@ -372,6 +374,11 @@ class ThemedProgressDialog(_ThemedDialogBase):
 
     def _sync_cancel_button(self) -> None:
         self.cancel_button.setVisible(bool(self._cancel_button_text))
+
+    @staticmethod
+    def _style_cancel_button(button: QPushButton) -> None:
+        button.setObjectName("SecondaryActionButton")
+        button.setProperty("koiOutlinedButton", True)
 
 
 def _message_icon_text(icon: QMessageBox.Icon) -> str:

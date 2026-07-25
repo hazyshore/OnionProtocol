@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QSizePolicy,
     QStackedWidget,
+    QTableView,
     QTableWidget,
     QTextEdit,
     QVBoxLayout,
@@ -38,6 +39,7 @@ from ui.mod_repository.check_queue import (
     copy_available_mods_from_mod_check_queue,
     update_mod_check_queue_status,
 )
+from ui.mod_repository.dependency_table import ModUsageTableModel
 
 from ui.mod_repository.cloud_actions import (
     check_mod_usage_cloud_status,
@@ -470,6 +472,8 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_mod_check_thread = None
     self.koi_zipmod_mod_check_worker = None
     self.koi_zipmod_mod_check_bridge = None
+    self.koi_zipmod_mod_check_preparation = None
+    self.koi_zipmod_mod_check_active_paths = None
     self.koi_zipmod_mod_check_progress = None
     mod_queue_layout.addWidget(self.koi_zipmod_mod_check_queue)
     self.koi_zipmod_busy_controls.extend(
@@ -652,9 +656,13 @@ def setup_koi_zipmod_page(window):
     self.koi_zipmod_result.setPlaceholderText(tr("modrepo.report.placeholder"))
 
     usage_columns = _mod_usage_columns()
-    self.koi_zipmod_mod_usage_table = QTableWidget(0, len(usage_columns))
+    self.koi_zipmod_mod_usage_table = QTableView()
     self.koi_zipmod_mod_usage_table.setObjectName("ModUsageTable")
-    self.koi_zipmod_mod_usage_table.setHorizontalHeaderLabels(usage_columns)
+    self.koi_zipmod_mod_usage_model = ModUsageTableModel(
+        usage_columns,
+        self.koi_zipmod_mod_usage_table,
+    )
+    self.koi_zipmod_mod_usage_table.setModel(self.koi_zipmod_mod_usage_model)
     self.koi_zipmod_mod_usage_table.setEditTriggers(
         QAbstractItemView.EditTrigger.NoEditTriggers
     )

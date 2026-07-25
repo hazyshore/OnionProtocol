@@ -6,14 +6,14 @@ import json
 import re
 import struct
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from .errors import KoiLoaderError, SafeWriteError
 from .png_reader import read_png_payload
 from .safe_writer import atomic_write_bytes, backup_file
-from .personality import coerce_personality_id, game_label, is_personality_id_allowed, normalize_game_key, personality_display, personality_name as resolve_personality_name
+from .personality import coerce_personality_id, game_label, is_personality_id_allowed, normalize_game_key, personality_name as resolve_personality_name
 
 try:
     import msgpack  # type: ignore
@@ -160,6 +160,103 @@ def _read_len_prefixed(stream, fmt: str, label: str) -> bytes:
     if length < 0:
         raise KoiLoaderError(tr("card_editor.read_len_prefixed.text_b7cff43405", value1=label, value2=length))
     return _read_exact(stream, int(length), label)
+
+
+def locate_card_block_from_path(
+    path: str | Path,
+    block_name: str,
+    *,
+    png_payload=None,
+) -> tuple[int, int, int]:
+    """Locate one character-card block without reading the block payload."""
+    _require_msgpack()
+    path = Path(path)
+    payload = png_payload or read_png_payload(
+        path,
+        keep_png_bytes=False,
+        extra_read_limit=0,
+    )
+    if not payload.is_png or int(getattr(payload, "png_size", 0) or 0) <= 0:
+        raise KoiLoaderError(
+            tr("card_editor.load_character_edit_info_fast.text_35853f7c7c")
+        )
+
+    extra_offset = int(payload.png_size)
+    with path.open("rb") as stream:
+        stream.seek(extra_offset)
+        _read_int32(stream, "product_no")
+        header = _read_len_prefixed(stream, "<b", "header")
+        _read_len_prefixed(stream, "<b", "version")
+        if not any(
+            marker in header
+            for marker in (
+                b"KoiKatuChara",
+                b"KoiKatuCharaS",
+                b"KoiKatuCharaSP",
+                b"KoiKatuCharaSun",
+            )
+        ):
+            raise KoiLoaderError(tr("card_editor.load.text_02a26c2a82"))
+
+        face_size = struct.unpack(
+            "<i", _read_exact(stream, 4, "face_image length")
+        )[0]
+        if face_size < 0:
+            raise KoiLoaderError(
+                tr(
+                    "card_editor.read_len_prefixed.text_b7cff43405",
+                    value1="face_image",
+                    value2=face_size,
+                )
+            )
+        stream.seek(face_size, 1)
+        index_bytes = _read_len_prefixed(stream, "<i", "block index")
+        block_index = _unpack_msgpack(index_bytes)
+        raw_size = struct.unpack(
+            "<q", _read_exact(stream, 8, "block payload length")
+        )[0]
+        if raw_size < 0:
+            raise KoiLoaderError(
+                tr(
+                    "card_editor.read_len_prefixed.text_b7cff43405",
+                    value1="block payload",
+                    value2=raw_size,
+                )
+            )
+        raw_start = stream.tell()
+
+        entries = block_index.get("lstInfo") if isinstance(block_index, dict) else None
+        if not isinstance(entries, list):
+            raise KoiLoaderError(tr("card_editor.load.text_d656a4beb6"))
+        for item in entries:
+            if not isinstance(item, dict) or str(item.get("name", "")) != block_name:
+                continue
+            position = int(item.get("pos", 0) or 0)
+            size = int(item.get("size", 0) or 0)
+            if position < 0 or size < 0 or position + size > raw_size:
+                raise KoiLoaderError(tr("card_editor.load.text_d656a4beb6"))
+            return raw_start + position, size, extra_offset
+    return 0, 0, extra_offset
+
+
+def read_card_block_from_path(
+    path: str | Path,
+    block_name: str,
+    *,
+    png_payload=None,
+) -> tuple[Any, bytes, int]:
+    """Read and decode one character-card block without copying all card data."""
+    block_offset, block_size, extra_offset = locate_card_block_from_path(
+        path,
+        block_name,
+        png_payload=png_payload,
+    )
+    if block_offset <= 0 or block_size <= 0:
+        return None, b"", extra_offset
+    with Path(path).open("rb") as stream:
+        stream.seek(block_offset)
+        raw = _read_exact(stream, block_size, block_name)
+    return _unpack_msgpack(raw), raw, extra_offset
 
 
 def _safe_decode(raw: bytes) -> str:
@@ -416,7 +513,7 @@ class KoiCharacterEditInfo:
     version: str
     game_key: str = "kk"
     game_label: str = "KK / Koikatu"
-    blocks: list[str] = field(default_factory=list)
+    blocks: list[str] = dataclass_field(default_factory=list)
     lastname: str = ""
     firstname: str = ""
     nickname: str = ""
@@ -434,14 +531,14 @@ class KoiCharacterEditInfo:
     club_activities_name: str = ""
     weak_point: int = -1
     weak_point_name: str = ""
-    answers: dict[str, bool] = field(default_factory=dict)
-    attributes: dict[str, bool] = field(default_factory=dict)
-    denials: dict[str, bool] = field(default_factory=dict)
-    skin_effects: dict[str, bool] = field(default_factory=dict)
+    answers: dict[str, bool] = dataclass_field(default_factory=dict)
+    attributes: dict[str, bool] = dataclass_field(default_factory=dict)
+    denials: dict[str, bool] = dataclass_field(default_factory=dict)
+    skin_effects: dict[str, bool] = dataclass_field(default_factory=dict)
     has_parameter: bool = False
     has_about: bool = False
     has_kkex: bool = False
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[str] = dataclass_field(default_factory=list)
 
     @property
     def display_name(self) -> str:
@@ -491,6 +588,17 @@ class KoiCharacterData:
         _require_msgpack()
         path = Path(path)
         payload = read_png_payload(path)
+        return cls.load_payload(payload, source_path=path)
+
+    @classmethod
+    def load_payload(
+        cls,
+        payload,
+        *,
+        source_path: str | Path = "",
+    ) -> "KoiCharacterData":
+        """Parse an already-read PNG payload without reopening the card file."""
+        _require_msgpack()
         if not payload.is_png or not payload.extra_bytes:
             raise KoiLoaderError(tr("card_editor.load_character_edit_info_fast.text_35853f7c7c"))
         if not any(marker in payload.extra_bytes for marker in (b"KoiKatuChara", b"KoiKatuCharaS", b"KoiKatuCharaSP", b"KoiKatuCharaSun")):
@@ -499,8 +607,8 @@ class KoiCharacterData:
         import io
 
         self = cls()
-        self.source_path = str(path)
-        self.png_bytes = payload.png_bytes
+        self.source_path = str(source_path or getattr(payload, "path", "") or "")
+        self.png_bytes = bytes(getattr(payload, "png_bytes", b"") or b"")
         stream = io.BytesIO(payload.extra_bytes)
         try:
             self.product_no = _read_int32(stream, "product_no")
@@ -565,7 +673,6 @@ class KoiCharacterData:
         personality_key = _get_existing_key(param, _TEXT_FIELD_ALIASES.get("personality", ("personality",))) or "personality"
         personality_id = coerce_personality_id(param.get(personality_key))
         game_key = normalize_game_key(header=self.header)
-        personality_label = personality_display(personality_id, game=game_key, header=self.header)
         personality_text = resolve_personality_name(personality_id, game=game_key, header=self.header)
         if personality_text in {"Unknown", "Invalid"}:
             personality_text = ""

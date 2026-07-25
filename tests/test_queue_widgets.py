@@ -6,7 +6,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEventLoop, QThread, QTimer, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QScrollBar, QWidget
 
@@ -15,6 +15,7 @@ from ui.floating_scrollbars import OVERLAY_SCROLLBAR_OBJECT_NAME, RoundedOverlay
 from ui.queue_widgets import DropListWidget
 import ui.mod_repository.card_queue_scan as card_queue_scan
 from ui.mod_repository.card_queue_scan import CardFolderScanDialog, CardFolderScanWorker
+from ui.mod_repository.card_queue_scan import CardFolderScanBridge
 from ui.scrollbar_fade import install_scrollbar_fade_for_widgets
 
 
@@ -53,6 +54,42 @@ class DropListWidgetTests(unittest.TestCase):
             self.assertEqual(len(rejected), 1)
             self.assertEqual(errors, [])
             self.assertTrue(any(item[0] >= 3 for item in progress))
+
+    def test_card_folder_scan_bridge_marshals_finish_to_gui_thread(self):
+        app = _app()
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = Path(raw_tmp) / "valid.png"
+            path.write_bytes(b"png")
+
+            def validate(_path):
+                return True, "", {"file_type": "character"}
+
+            worker_thread = QThread()
+            worker = CardFolderScanWorker([raw_tmp], validate)
+            bridge = CardFolderScanBridge()
+            worker.moveToThread(worker_thread)
+            callback_threads = []
+            event_loop = QEventLoop()
+
+            def on_finished(*_payload):
+                callback_threads.append(QThread.currentThread())
+                worker_thread.quit()
+                event_loop.quit()
+
+            worker.finished.connect(
+                bridge.receive_finished,
+                Qt.ConnectionType.QueuedConnection,
+            )
+            bridge.scanFinished.connect(on_finished)
+            worker_thread.started.connect(worker.run)
+            QTimer.singleShot(3000, event_loop.quit)
+            worker_thread.start()
+            event_loop.exec()
+            worker_thread.quit()
+            self.assertTrue(worker_thread.wait(3000))
+
+            self.assertEqual(len(callback_threads), 1)
+            self.assertEqual(callback_threads[0], app.thread())
 
     def test_card_folder_scan_dialog_is_fixed_size_and_themeable(self):
         _app()
@@ -231,6 +268,13 @@ class DropListWidgetTests(unittest.TestCase):
         self.assertEqual(dialog.windowTitle(), "卡片Mod检查队列")
         self.assertFalse(dialog.title_bar.icon_label.isVisible())
         self.assertEqual(dialog.title_bar.title_label.text(), "卡片Mod检查队列")
+
+    def test_themed_progress_dialog_cancel_uses_outlined_action_style(self):
+        _app()
+        dialog = ThemedProgressDialog("working", "取消", 0, 10)
+
+        self.assertEqual(dialog.cancel_button.objectName(), "SecondaryActionButton")
+        self.assertTrue(bool(dialog.cancel_button.property("koiOutlinedButton")))
 
     def test_themed_message_box_hides_titlebar_icon_even_after_window_icon_set(self):
         _app()

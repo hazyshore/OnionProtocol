@@ -171,7 +171,13 @@ def _update_zipmod_move_unused_button_state(self):
         button.setToolTip(tr("modrepo.update_zipmod_move_unused_button_state.text_3243c13723"))
 
 
-def _set_zipmod_repository_busy(self, busy: bool, message: str = ""):
+def _set_zipmod_repository_busy(
+    self,
+    busy: bool,
+    message: str = "",
+    *,
+    refresh_queue_status: bool = True,
+):
     from ui.mod_repository.check_queue import update_mod_check_queue_status
     from ui.mod_repository.dependency_table import _update_mod_usage_cloud_button_state
     from ui.mod_repository.preview import _update_zipmod_reveal_button_state
@@ -203,7 +209,8 @@ def _set_zipmod_repository_busy(self, busy: bool, message: str = ""):
             )
     _update_zipmod_author_organize_button_state(self)
     _update_zipmod_reveal_button_state(self)
-    update_mod_check_queue_status(self)
+    if refresh_queue_status:
+        update_mod_check_queue_status(self)
     _update_mod_usage_cloud_button_state(self)
 
 

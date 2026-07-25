@@ -41,13 +41,9 @@ def _unpack_msgpack(value):
     return data if isinstance(data, list) else []
 
 
-def extract_material_shader_requirements_from_card(path: str | Path) -> list[MaterialShaderRequirement]:
-    try:
-        card = KoiCharacterData.load(Path(path))
-    except Exception:
-        return []
-    kkex = getattr(card, "blocks", {}).get("KKEx")
-    data = getattr(kkex, "data", None)
+def extract_material_shader_requirements_from_kkex_data(
+    data,
+) -> list[MaterialShaderRequirement]:
     if not isinstance(data, dict):
         return []
     payload = _plugin_payload(data.get(MATERIAL_EDITOR_PLUGIN_GUID))
@@ -76,6 +72,17 @@ def extract_material_shader_requirements_from_card(path: str | Path) -> list[Mat
         )
         for key in sorted(canonical)
     ]
+
+
+def extract_material_shader_requirements_from_card(path: str | Path) -> list[MaterialShaderRequirement]:
+    try:
+        card = KoiCharacterData.load(Path(path))
+    except Exception:
+        return []
+    kkex = getattr(card, "blocks", {}).get("KKEx")
+    return extract_material_shader_requirements_from_kkex_data(
+        getattr(kkex, "data", None)
+    )
 
 
 def read_material_editor_shaders_from_zipmod(path: str | Path) -> set[str]:

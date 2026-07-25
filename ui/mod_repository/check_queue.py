@@ -68,8 +68,16 @@ from core.koi_loader.material_shader_resolver import (
 )
 
 from core.koi_loader.mod_check_parser import (
+    parse_card_mod_check_data,
+    parse_card_mod_check_data_batch,
     parse_card_mod_requirements_fast,
-    parse_card_mod_requirements_fast_batch,
+)
+
+from core.koi_loader.mod_check_cache import (
+    MOD_CHECK_CARD_CACHE_VERSION,
+    ModCheckCardCacheRecord,
+    load_mod_check_card_cache_many,
+    write_mod_check_card_cache,
 )
 
 from core.koi_loader.models import (
@@ -114,7 +122,11 @@ from ui.mod_repository.dependency_table import (
     refresh_mod_usage_table,
 )
 
-from ui.mod_repository.card_queue_scan import CardFolderScanDialog, CardFolderScanWorker
+from ui.mod_repository.card_queue_scan import (
+    CardFolderScanBridge,
+    CardFolderScanDialog,
+    CardFolderScanWorker,
+)
 
 from ui.mod_repository.state import (
     _configured_mod_repositories,
@@ -129,7 +141,12 @@ MOD_CHECK_SCENE_THREAD_FALLBACK_MAX = 4
 MOD_CHECK_REGULAR_PARSE_BATCH_SIZE = 16
 MOD_CHECK_SCENE_PROCESS_TASKS_PER_CHILD = 128
 MOD_CHECK_SCENE_HEAVY_MIN_EXTRA_BYTES = 64 * 1024 * 1024
+MOD_CHECK_REGULAR_LARGE_BYTES = 64 * 1024 * 1024
+MOD_CHECK_REGULAR_MEDIUM_BYTES = 16 * 1024 * 1024
+MOD_CHECK_REGULAR_SMALL_BYTES = 4 * 1024 * 1024
+MOD_CHECK_REPORT_DETAIL_LIMIT = 500
 CARD_FOLDER_QUEUE_ADD_BATCH_SIZE = 256
+MOD_CHECK_QUEUE_PREPARE_BATCH_SIZE = 256
 
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 
@@ -170,6 +187,24 @@ def mod_check_queue_paths(self) -> list[str]:
         if text:
             paths.append(text)
     return paths
+
+
+def _mod_check_queue_item_count(self) -> int:
+    """Return the queue size without walking every QListWidget row."""
+    queue = getattr(self, "koi_zipmod_mod_check_queue", None)
+    if queue is None:
+        return 0
+    count = max(0, int(queue.count()))
+    if count != 1:
+        return count
+    item = queue.item(0)
+    if item is None:
+        return 0
+    if item.data(Qt.ItemDataRole.UserRole) == getattr(
+        queue, "PLACEHOLDER_MARK", "__queue_placeholder__"
+    ):
+        return 0
+    return 1
 
 
 def _mod_check_queue_metadata_keys(path: str | Path) -> list[str]:
@@ -430,12 +465,14 @@ def add_card_folders_to_mod_check_queue(self, folders) -> None:
         return
 
     dialog = CardFolderScanDialog(self)
+    bridge = CardFolderScanBridge(self)
     thread = QThread(self)
     worker = CardFolderScanWorker(folder_paths, _mod_check_queue_card_metadata)
     worker.moveToThread(thread)
     previous_busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
     self.koi_zipmod_card_folder_scan_active = True
     self.koi_zipmod_card_folder_scan_dialog = dialog
+    self.koi_zipmod_card_folder_scan_bridge = bridge
     self.koi_zipmod_card_folder_scan_thread = thread
     self.koi_zipmod_card_folder_scan_worker = worker
     self.koi_zipmod_card_folder_scan_previous_busy = previous_busy
@@ -599,15 +636,24 @@ def add_card_folders_to_mod_check_queue(self, folders) -> None:
         if getattr(self, "koi_zipmod_card_folder_scan_thread", None) is thread:
             self.koi_zipmod_card_folder_scan_thread = None
             self.koi_zipmod_card_folder_scan_worker = None
+        if getattr(self, "koi_zipmod_card_folder_scan_bridge", None) is bridge:
+            self.koi_zipmod_card_folder_scan_bridge = None
+        bridge.deleteLater()
         thread.deleteLater()
 
     worker.progress.connect(dialog.update_progress, Qt.ConnectionType.QueuedConnection)
-    worker.finished.connect(finish_scan, Qt.ConnectionType.QueuedConnection)
-    worker.failed.connect(fail_scan, Qt.ConnectionType.QueuedConnection)
+    worker.finished.connect(bridge.receive_finished, Qt.ConnectionType.QueuedConnection)
+    worker.failed.connect(bridge.receive_failed, Qt.ConnectionType.QueuedConnection)
+    bridge.scanFinished.connect(finish_scan)
+    bridge.scanFailed.connect(fail_scan)
     dialog.cancelRequested.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
     thread.started.connect(worker.run)
     thread.finished.connect(worker.deleteLater)
-    thread.finished.connect(cleanup_thread, Qt.ConnectionType.QueuedConnection)
+    thread.finished.connect(
+        bridge.receive_thread_finished,
+        Qt.ConnectionType.QueuedConnection,
+    )
+    bridge.scanThreadFinished.connect(cleanup_thread)
     self.koi_zipmod_operation_busy = True
     update_mod_check_queue_status(self)
     dialog.show()
@@ -617,19 +663,25 @@ def add_card_folders_to_mod_check_queue(self, folders) -> None:
 
 
 def update_mod_check_queue_status(self) -> None:
-    paths = mod_check_queue_paths(self)
+    item_count = _mod_check_queue_item_count(self)
     label = getattr(self, "koi_zipmod_mod_check_queue_status", None)
     if label is not None:
-        label.setText(tr("modrepo.update_mod_check_queue_status.text_4d0a974abd", value1=len(paths)))
+        label.setText(tr("modrepo.update_mod_check_queue_status.text_4d0a974abd", value1=item_count))
         _fit_zipmod_badge_label(label)
     busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
-    has_items = bool(paths)
+    has_items = item_count > 0
     has_global_index = _global_zipmod_index_available(self)
     reports = getattr(self, "koi_zipmod_mod_check_reports", {}) or {}
-    current_keys = {_path_match_key(path) for path in paths}
-    has_current_reports = bool(current_keys) and all(
-        key in reports for key in current_keys
-    )
+    has_current_reports = False
+    # Every control that consumes reports is disabled while busy.  Avoid an
+    # otherwise pointless full queue traversal at task startup/teardown.
+    if not busy and has_items and len(reports) >= item_count:
+        current_keys = {
+            _path_match_key(path) for path in mod_check_queue_paths(self)
+        }
+        has_current_reports = bool(current_keys) and all(
+            key in reports for key in current_keys
+        )
 
     check_button = getattr(self, "koi_zipmod_mod_check_button", None)
     if check_button is not None:
@@ -742,9 +794,156 @@ def _preferred_mod_target_game(self) -> str:
     return current if current in {"kk", "kks"} else "kk"
 
 
+class _ModCheckQueuePreparation(QObject):
+    """Build queue jobs incrementally on the GUI thread.
+
+    QListWidget may only be read from its owning thread.  Large queues are
+    therefore prepared in bounded event-loop turns before the parser worker is
+    started, keeping paint and cancel events responsive.
+    """
+
+    progressChanged = Signal(int, int, str)
+    completed = Signal(object, object)
+    cancelled = Signal()
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        page,
+        *,
+        queue,
+        item_count: int,
+        fallback_game: str,
+        kk_mods: str,
+        kks_mods: str,
+        primary_repo: str,
+        repo_sources,
+        batch_size: int = MOD_CHECK_QUEUE_PREPARE_BATCH_SIZE,
+    ):
+        super().__init__(page)
+        self.page = page
+        self.queue = queue
+        self.item_count = max(0, int(item_count))
+        self.fallback_game = str(fallback_game or "kk")
+        self.kk_mods = str(kk_mods or "")
+        self.kks_mods = str(kks_mods or "")
+        self.primary_repo = str(primary_repo or "")
+        self.repo_sources = list(repo_sources or [])
+        self.batch_size = max(1, int(batch_size or 1))
+        self.offset = 0
+        self.jobs: list[dict[str, object]] = []
+        self.paths: list[str] = []
+        self.cancel_requested = False
+        self.finished = False
+
+    @Slot()
+    def start(self) -> None:
+        if self.finished:
+            return
+        self.progressChanged.emit(
+            0,
+            self.item_count,
+            tr(
+                "modrepo.check_queue_prepare.progress",
+                value1=0,
+                value2=self.item_count,
+            ),
+        )
+        QTimer.singleShot(0, self._prepare_next_batch)
+
+    @Slot()
+    def cancel(self) -> None:
+        self.cancel_requested = True
+
+    def _metadata_game(self, metadata: dict[str, str], path: str) -> str:
+        game = str(metadata.get("game", "") or "").strip().lower()
+        if game in {"kk", "kks"}:
+            return game
+        card_type = str(metadata.get("card_type", "") or "").strip().lower()
+        if card_type == "kks_character":
+            return "kks"
+        if card_type in {
+            "kk_character",
+            "kk_character_sp",
+            "kk_character_steam",
+        }:
+            return "kk"
+        game = _game_from_configured_path(self.page, path)
+        return game if game in {"kk", "kks"} else ""
+
+    @Slot()
+    def _prepare_next_batch(self) -> None:
+        if self.finished:
+            return
+        if self.cancel_requested:
+            self.finished = True
+            self.cancelled.emit()
+            return
+        try:
+            end = min(self.item_count, self.offset + self.batch_size)
+            placeholder = getattr(
+                self.queue, "PLACEHOLDER_MARK", "__queue_placeholder__"
+            )
+            for index in range(self.offset, end):
+                item = self.queue.item(index)
+                if item is None:
+                    continue
+                raw_path = item.data(Qt.ItemDataRole.UserRole)
+                if raw_path == placeholder:
+                    continue
+                path = str(raw_path or "").strip()
+                if not path:
+                    continue
+                metadata = _mod_check_queue_metadata_for_path(self.page, path)
+                game = self._metadata_game(metadata, path)
+                file_type = str(
+                    metadata.get("file_type", "") or ""
+                ).strip().lower()
+                target_game = game or self.fallback_game
+                self.paths.append(path)
+                self.jobs.append(
+                    {
+                        "path": path,
+                        "game": game,
+                        "file_type": file_type,
+                        "fallback_game": self.fallback_game,
+                        "kk_mods": self.kk_mods,
+                        "kks_mods": self.kks_mods,
+                        "mods": (
+                            self.kk_mods
+                            if target_game == "kk"
+                            else self.kks_mods
+                        ),
+                        "repo": self.primary_repo,
+                        "repo_sources": self.repo_sources,
+                    }
+                )
+            self.offset = end
+            self.progressChanged.emit(
+                self.offset,
+                self.item_count,
+                tr(
+                    "modrepo.check_queue_prepare.progress",
+                    value1=self.offset,
+                    value2=self.item_count,
+                ),
+            )
+        except Exception as exc:
+            self.finished = True
+            self.failed.emit(str(exc))
+            return
+
+        if self.offset < self.item_count:
+            QTimer.singleShot(0, self._prepare_next_batch)
+            return
+        self.finished = True
+        self.completed.emit(self.jobs, self.paths)
+
+
 def check_mod_check_queue(self) -> None:
-    paths = mod_check_queue_paths(self)
-    if not paths:
+    queue = getattr(self, "koi_zipmod_mod_check_queue", None)
+    item_count = _mod_check_queue_item_count(self)
+    if queue is None or item_count <= 0:
         QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.check_mod_check_queue.text_5a80e0f57f"))
         return
     if not _global_zipmod_index_available(self):
@@ -765,30 +964,7 @@ def check_mod_check_queue(self) -> None:
     primary_repo = str(repo_sources[0].get("root", "") or "") if repo_sources else ""
     kk_mods = str(cfg.get("kk_mods", "") or "")
     kks_mods = str(cfg.get("kks_mods", "") or "")
-    jobs: list[dict[str, str]] = []
-    for path in paths:
-        metadata = _mod_check_queue_metadata_for_path(self, path)
-        game = str(metadata.get("game", "") or "").strip().lower()
-        file_type = str(metadata.get("file_type", "") or "").strip().lower()
-        if game not in {"kk", "kks"}:
-            game = _game_from_configured_path(self, path)
-        if game not in {"kk", "kks"}:
-            game = ""
-        jobs.append(
-            {
-                "path": str(path),
-                "game": game,
-                "file_type": file_type,
-                "fallback_game": fallback_game,
-                "kk_mods": kk_mods,
-                "kks_mods": kks_mods,
-                "mods": kk_mods if (game or fallback_game) == "kk" else kks_mods,
-                "repo": primary_repo,
-                "repo_sources": list(repo_sources),
-            }
-        )
-
-    progress = QProgressDialog(tr("modrepo.check_mod_check_queue.text_52e841b538"), tr("modrepo.check_mod_check_queue.text_4d0b4688c7"), 0, len(jobs), self)
+    progress = QProgressDialog(tr("modrepo.check_mod_check_queue.text_52e841b538"), tr("modrepo.check_mod_check_queue.text_4d0b4688c7"), 0, item_count, self)
     progress.setWindowTitle(tr("modrepo.workbench.queue"))
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
@@ -797,26 +973,90 @@ def check_mod_check_queue(self) -> None:
     fix_progress_dialog_width(progress)
     configure_total_progress_dialog(progress)
     progress.show()
-
-    thread = QThread(self)
-    worker = create_mod_check_queue_worker(self, jobs)
-    worker.moveToThread(thread)
-    bridge = _ZipmodModCheckQueueUiBridge(self, progress, thread)
-    progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
-    thread.started.connect(worker.run)
-    worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
-    worker.finished.connect(bridge.on_finished, Qt.ConnectionType.QueuedConnection)
-    worker.failed.connect(bridge.on_failed, Qt.ConnectionType.QueuedConnection)
-    thread.finished.connect(worker.deleteLater)
-    thread.finished.connect(
-        bridge.on_thread_finished, Qt.ConnectionType.QueuedConnection
+    preparation = _ModCheckQueuePreparation(
+        self,
+        queue=queue,
+        item_count=item_count,
+        fallback_game=fallback_game,
+        kk_mods=kk_mods,
+        kks_mods=kks_mods,
+        primary_repo=primary_repo,
+        repo_sources=repo_sources,
     )
-    self.koi_zipmod_mod_check_thread = thread
-    self.koi_zipmod_mod_check_worker = worker
-    self.koi_zipmod_mod_check_bridge = bridge
+    self.koi_zipmod_mod_check_preparation = preparation
     self.koi_zipmod_mod_check_progress = progress
     _set_zipmod_repository_busy(self, True, tr("modrepo.check_mod_check_queue.text_f621c33564"))
-    QTimer.singleShot(50, thread.start)
+    progress.canceled.connect(preparation.cancel)
+    preparation.progressChanged.connect(
+        lambda current, total, message: _update_mod_check_preparation_progress(
+            progress, current, total, message
+        )
+    )
+
+    def clear_preparation() -> None:
+        if getattr(self, "koi_zipmod_mod_check_preparation", None) is preparation:
+            self.koi_zipmod_mod_check_preparation = None
+        preparation.deleteLater()
+
+    def cancel_preparation() -> None:
+        clear_preparation()
+        progress.close()
+        self.koi_zipmod_mod_check_progress = None
+        _set_zipmod_repository_busy(self, False)
+
+    def fail_preparation(error: str) -> None:
+        clear_preparation()
+        progress.close()
+        self.koi_zipmod_mod_check_progress = None
+        _set_zipmod_repository_busy(self, False)
+        QMessageBox.warning(
+            self,
+            tr("modrepo.on_thread_finished.text_9fe494e79c"),
+            str(error or tr("modrepo.on_failed.text_daf4d45b03")),
+        )
+
+    def start_worker(jobs, prepared_paths) -> None:
+        if progress.wasCanceled():
+            cancel_preparation()
+            return
+        clear_preparation()
+        thread = QThread(self)
+        worker = create_mod_check_queue_worker(self, list(jobs or []))
+        worker.moveToThread(thread)
+        bridge = _ZipmodModCheckQueueUiBridge(self, progress, thread)
+        progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
+        thread.started.connect(worker.run)
+        worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(bridge.on_finished, Qt.ConnectionType.QueuedConnection)
+        worker.failed.connect(bridge.on_failed, Qt.ConnectionType.QueuedConnection)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(
+            bridge.on_thread_finished, Qt.ConnectionType.QueuedConnection
+        )
+        self.koi_zipmod_mod_check_active_paths = list(prepared_paths or [])
+        self.koi_zipmod_mod_check_thread = thread
+        self.koi_zipmod_mod_check_worker = worker
+        self.koi_zipmod_mod_check_bridge = bridge
+        progress.setLabelText(tr("modrepo.check_mod_check_queue.text_52e841b538"))
+        progress.setValue(0)
+        QTimer.singleShot(0, thread.start)
+
+    preparation.completed.connect(start_worker)
+    preparation.cancelled.connect(cancel_preparation)
+    preparation.failed.connect(fail_preparation)
+    QTimer.singleShot(25, preparation.start)
+
+
+def _update_mod_check_preparation_progress(
+    progress: QProgressDialog,
+    current: int,
+    total: int,
+    message: str,
+) -> None:
+    total = max(1, int(total or 0))
+    progress.setRange(0, total)
+    progress.setValue(min(max(0, int(current or 0)), total))
+    progress.setLabelText(str(message or ""))
 
 
 def _cleanup_mod_check_queue_thread(self, thread: QThread) -> None:
@@ -825,6 +1065,7 @@ def _cleanup_mod_check_queue_thread(self, thread: QThread) -> None:
         self.koi_zipmod_mod_check_worker = None
         self.koi_zipmod_mod_check_bridge = None
         self.koi_zipmod_mod_check_progress = None
+        self.koi_zipmod_mod_check_active_paths = None
 
 
 def _apply_mod_check_queue_result(self, payload) -> None:
@@ -850,9 +1091,12 @@ def _apply_mod_check_queue_result(self, payload) -> None:
         summary.append(tr("modrepo.apply_mod_check_queue_result.text_432e1a9cc9", value1=len(errors)))
         summary.extend(f"- {line}" for line in errors[:12])
     _log_zipmod_report(self, [*summary, "", *lines], tr("modrepo.clear_mod_check_queue.text_c08849697d"))
-    paths = mod_check_queue_paths(self)
-    self.koi_zipmod_mod_usage_rows = _build_mod_usage_rows_from_reports(
-        self, paths, reports
+    paths = list(data.get("queue_paths") or []) or mod_check_queue_paths(self)
+    usage_rows = data.get("usage_rows")
+    self.koi_zipmod_mod_usage_rows = (
+        list(usage_rows)
+        if isinstance(usage_rows, list)
+        else _build_mod_usage_rows_from_reports(self, paths, reports)
     )
     refresh_mod_usage_table(self)
     _show_zipmod_mod_usage_table(self)
@@ -1302,6 +1546,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         )
         self.progress_emit_interval = 0.35
         self._scene_extra_sizes: dict[str, int] = {}
+        self._job_file_sizes: dict[str, int] = {}
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -1380,16 +1625,23 @@ class _ZipmodModCheckQueueWorker(QObject):
             )
             return required, [], []
         if self.use_fast_requirements:
-            required = list(self._fast_card_data_for_card(path))
+            required, shader_requirements = parse_card_mod_check_data(
+                path,
+                use_structured_fallback=bool(self.use_structured_fast_fallback),
+                file_type=file_type,
+                raise_errors=True,
+            )
+            required = list(required)
+            shader_requirements = list(shader_requirements)
         else:
             required = list(extract_requirements_from_card(Path(path)))
+            shader_requirements = list(
+                extract_material_shader_requirements_from_card(Path(path))
+            )
         plugin_records = (
             list(extract_plugin_records_from_card(Path(path)))
             if self.collect_plugin_records
             else []
-        )
-        shader_requirements = list(
-            extract_material_shader_requirements_from_card(Path(path))
         )
         self._cache_requirements_for_card(
             path,
@@ -1478,19 +1730,60 @@ class _ZipmodModCheckQueueWorker(QObject):
         }
 
     def _job_file_size(self, job: dict[str, str]) -> int:
+        path = str(job.get("path", "") or "")
+        if path in self._job_file_sizes:
+            return self._job_file_sizes[path]
         try:
-            return int(Path(str(job.get("path", "") or "")).stat().st_size)
+            size = int(Path(path).stat().st_size)
         except Exception:
-            return -1
+            size = -1
+        self._job_file_sizes[path] = size
+        return size
 
-    def _parse_job_order(self) -> list[tuple[int, dict[str, str]]]:
+    def _parse_job_order(
+        self,
+        jobs: list[tuple[int, dict[str, str]]] | None = None,
+    ) -> list[tuple[int, dict[str, str]]]:
+        candidates = jobs if jobs is not None else list(enumerate(self.jobs, 1))
         weighted = [
             (0 if size >= 0 else 1, size, index, job)
-            for index, job in enumerate(self.jobs, 1)
+            for index, job in candidates
             for size in (self._job_file_size(job),)
         ]
-        weighted.sort(key=lambda item: (item[0], item[1], item[2]))
+        weighted.sort(key=lambda item: (item[0], -item[1], item[2]))
         return [(index, job) for _missing, _size, index, job in weighted]
+
+    def _regular_parse_batches(
+        self,
+        regular_jobs: list[tuple[int, dict[str, str]]],
+    ) -> list[list[tuple[int, str, bool, str]]]:
+        batches: list[list[tuple[int, str, bool, str]]] = []
+        offset = 0
+        while offset < len(regular_jobs):
+            _index, job = regular_jobs[offset]
+            size = self._job_file_size(job)
+            if size >= MOD_CHECK_REGULAR_LARGE_BYTES:
+                batch_size = 1
+            elif size >= MOD_CHECK_REGULAR_MEDIUM_BYTES:
+                batch_size = 2
+            elif size >= MOD_CHECK_REGULAR_SMALL_BYTES:
+                batch_size = 4
+            else:
+                batch_size = MOD_CHECK_REGULAR_PARSE_BATCH_SIZE
+            selected = regular_jobs[offset : offset + batch_size]
+            batches.append(
+                [
+                    (
+                        index,
+                        str(item.get("path", "") or ""),
+                        bool(self.use_structured_fast_fallback),
+                        str(item.get("file_type", "") or "").strip().lower(),
+                    )
+                    for index, item in selected
+                ]
+            )
+            offset += len(selected)
+        return batches
 
     def _scene_extra_size(self, job: dict[str, str]) -> int:
         path = str(job.get("path", "") or "")
@@ -1558,6 +1851,30 @@ class _ZipmodModCheckQueueWorker(QObject):
             requirements=list(required or []),
         )
 
+    def _regular_cache_record(
+        self,
+        path: str,
+        file_type: str,
+        required: list,
+        shader_requirements: list,
+    ) -> ModCheckCardCacheRecord | None:
+        try:
+            resolved = Path(path).resolve(strict=False)
+            stat = resolved.stat()
+        except OSError:
+            return None
+        return ModCheckCardCacheRecord(
+            path=str(resolved),
+            path_key=str(resolved).lower(),
+            file_size=int(stat.st_size),
+            mtime_ns=int(stat.st_mtime_ns),
+            file_type=str(file_type or "").strip().lower(),
+            parser_version=MOD_CHECK_CARD_CACHE_VERSION,
+            requirements=list(required or []),
+            shader_requirements=list(shader_requirements or []),
+            updated_at=time.time(),
+        )
+
     def _scene_worker_limit(
         self, scene_jobs: list[tuple[int, dict[str, str]]]
     ) -> SceneWorkerLimit | None:
@@ -1576,9 +1893,7 @@ class _ZipmodModCheckQueueWorker(QObject):
     ) -> RegularWorkerLimit | None:
         if not regular_jobs:
             return None
-        batch_count = (
-            len(regular_jobs) + MOD_CHECK_REGULAR_PARSE_BATCH_SIZE - 1
-        ) // MOD_CHECK_REGULAR_PARSE_BATCH_SIZE
+        batch_count = len(self._regular_parse_batches(regular_jobs))
         return calculate_regular_worker_runtime_limit(
             self.parse_workers,
             batch_count=batch_count,
@@ -1667,6 +1982,10 @@ class _ZipmodModCheckQueueWorker(QObject):
         game_scan,
         repo_scan,
         shader_requirements: list | None = None,
+        resolver: ZipmodDependencyResolver | None = None,
+        shader_resolver: MaterialShaderResolver | None = None,
+        resolution_cache: dict[tuple, DependencyResolution] | None = None,
+        shader_resolution_cache: dict[tuple, object] | None = None,
     ):
         if game_scan is None:
             game_scan = ZipmodScanResult(root=str(mods or ""))
@@ -1676,31 +1995,50 @@ class _ZipmodModCheckQueueWorker(QObject):
         available = []
         not_found = []
         resolutions: dict[str, DependencyResolution] = {}
-        resolver = ZipmodDependencyResolver()
-        shader_resolver = MaterialShaderResolver()
+        resolver = resolver or ZipmodDependencyResolver()
+        shader_resolver = shader_resolver or MaterialShaderResolver()
+        resolution_cache = resolution_cache if resolution_cache is not None else {}
+        shader_resolution_cache = (
+            shader_resolution_cache if shader_resolution_cache is not None else {}
+        )
         shader_resolutions = {}
         for req in required:
             req_key = str(getattr(req, "guid", "") or "").strip().lower()
-            game_resolution = resolver.resolve(
-                game_scan,
-                req,
-                source="game",
-                confirmed_status="installed",
-                allow_guid_only_installed=True,
-                skip_structured_validation=True,
+            req_signature = (
+                req_key,
+                str(getattr(req, "category", "") or ""),
+                str(getattr(req, "slot", "") or ""),
+                str(getattr(req, "local_slot", "") or ""),
+                str(getattr(req, "property_name", "") or ""),
             )
+            game_cache_key = (id(game_scan), "game", *req_signature)
+            game_resolution = resolution_cache.get(game_cache_key)
+            if game_resolution is None:
+                game_resolution = resolver.resolve(
+                    game_scan,
+                    req,
+                    source="game",
+                    confirmed_status="installed",
+                    allow_guid_only_installed=True,
+                    skip_structured_validation=True,
+                )
+                resolution_cache[game_cache_key] = game_resolution
             if game_resolution.status == "installed":
                 installed.append(req)
                 resolutions[req_key] = game_resolution
                 continue
             missing.append(req)
-            repo_resolution = resolver.resolve(
-                repo_scan,
-                req,
-                source="repository",
-                confirmed_status="available",
-                allow_guid_only_installed=False,
-            )
+            repo_cache_key = (id(repo_scan), "repository", *req_signature)
+            repo_resolution = resolution_cache.get(repo_cache_key)
+            if repo_resolution is None:
+                repo_resolution = resolver.resolve(
+                    repo_scan,
+                    req,
+                    source="repository",
+                    confirmed_status="available",
+                    allow_guid_only_installed=False,
+                )
+                resolution_cache[repo_cache_key] = repo_resolution
             if repo_resolution.status == "available":
                 available.append(req)
                 resolutions[req_key] = repo_resolution
@@ -1711,15 +2049,29 @@ class _ZipmodModCheckQueueWorker(QObject):
             shader_key = (
                 str(getattr(shader_req, "shader_name", "") or "").strip().lower()
             )
-            game_shader = shader_resolver.resolve(
-                game_scan, shader_req, source="game", confirmed_status="installed"
-            )
+            game_shader_key = (id(game_scan), "game", shader_key)
+            game_shader = shader_resolution_cache.get(game_shader_key)
+            if game_shader is None:
+                game_shader = shader_resolver.resolve(
+                    game_scan,
+                    shader_req,
+                    source="game",
+                    confirmed_status="installed",
+                )
+                shader_resolution_cache[game_shader_key] = game_shader
             if game_shader.status == "installed":
                 shader_resolutions[shader_key] = game_shader
                 continue
-            repo_shader = shader_resolver.resolve(
-                repo_scan, shader_req, source="repository", confirmed_status="available"
-            )
+            repo_shader_key = (id(repo_scan), "repository", shader_key)
+            repo_shader = shader_resolution_cache.get(repo_shader_key)
+            if repo_shader is None:
+                repo_shader = shader_resolver.resolve(
+                    repo_scan,
+                    shader_req,
+                    source="repository",
+                    confirmed_status="available",
+                )
+                shader_resolution_cache[repo_shader_key] = repo_shader
             if (
                 repo_shader.status == "not_found"
                 and str(getattr(game_shader, "diagnostic_code", "") or "")
@@ -1785,6 +2137,7 @@ class _ZipmodModCheckQueueWorker(QObject):
         total = len(self.jobs)
         scan_cache: dict[tuple[str, str], object] = {}
         reports: dict[str, object] = {}
+        usage_rows: list[dict[str, str]] = []
         report_logs: list[str] = []
         errors: list[str] = []
         total_required = total_missing = total_available = total_not_found = 0
@@ -1793,13 +2146,46 @@ class _ZipmodModCheckQueueWorker(QObject):
         parse_seconds = 0.0
         index_seconds = 0.0
         report_seconds = 0.0
+        potential_sources: set[tuple[str, str]] = set()
+        for job in self.jobs:
+            game = str(
+                job.get("game", "")
+                or job.get("fallback_game", "")
+                or "kk"
+            )
+            mods = str(
+                job.get(f"{game}_mods", "") or job.get("mods", "") or ""
+            )
+            if mods:
+                potential_sources.add((f"{game}_mods", mods))
+            for repo_source in list(job.get("repo_sources") or []):
+                source_key = str(
+                    repo_source.get("source_key", "") or ""
+                ).strip()
+                root = str(repo_source.get("root", "") or "").strip()
+                if source_key and root:
+                    potential_sources.add((source_key, root))
+        source_progress_budget = max(1, len(potential_sources))
+        overall_total = max(1, total * 2 + source_progress_budget)
         try:
             self.progress.emit(
                 0,
-                total,
-                tr("modrepo.run.text_d86793757e") if total else "",
+                overall_total,
+                tr("modrepo.run.cache_loading") if total else "",
             )
-            persistent_cache = load_cached_full_card_dependencies_many(
+            persistent_scene_cache = load_cached_full_card_dependencies_many(
+                (
+                    (
+                        str(job.get("path", "") or ""),
+                        "scene",
+                    )
+                    for job in self.jobs
+                    if str(job.get("path", "") or "").strip()
+                    and str(job.get("file_type", "") or "").strip().lower()
+                    == "scene"
+                )
+            )
+            persistent_regular_cache = load_mod_check_card_cache_many(
                 (
                     (
                         str(job.get("path", "") or ""),
@@ -1807,48 +2193,43 @@ class _ZipmodModCheckQueueWorker(QObject):
                     )
                     for job in self.jobs
                     if str(job.get("path", "") or "").strip()
+                    and str(job.get("file_type", "") or "").strip().lower()
+                    != "scene"
                 )
             )
-            for job in self.jobs:
-                path = str(job.get("path", "") or "")
-                file_type = str(job.get("file_type", "") or "").strip().lower()
-                key = str(Path(path).resolve(strict=False)).lower() if path else ""
-                if key not in persistent_cache:
-                    continue
-                shader_requirements = (
-                    []
-                    if file_type == "scene"
-                    else list(
-                        extract_material_shader_requirements_from_card(Path(path))
-                    )
-                )
-                self._cache_requirements_for_card(
-                    path,
-                    persistent_cache[key],
-                    [],
-                    shader_requirements,
-                    plugin_records_collected=False,
-                    file_type=file_type,
-                )
             persistent_scene_cache_by_index: dict[int, list] = {}
+            persistent_regular_cache_by_index: dict[
+                int, ModCheckCardCacheRecord
+            ] = {}
             for index, job in enumerate(self.jobs, 1):
                 file_type = str(job.get("file_type", "") or "").strip().lower()
                 path = str(job.get("path", "") or "")
                 key = str(Path(path).resolve(strict=False)).lower() if path else ""
-                if file_type == "scene" and key in persistent_cache:
+                if file_type == "scene" and key in persistent_scene_cache:
                     persistent_scene_cache_by_index[index] = list(
-                        persistent_cache.get(key) or []
+                        persistent_scene_cache.get(key) or []
+                    )
+                elif file_type != "scene" and key in persistent_regular_cache:
+                    persistent_regular_cache_by_index[index] = (
+                        persistent_regular_cache[key]
                     )
             prepared_jobs: list[dict[str, object]] = []
             source_guids: dict[tuple[str, str], set[str]] = {}
             source_needs_full: set[tuple[str, str]] = set()
             parse_wall_started = time.perf_counter()
-            ordered_jobs = self._parse_job_order()
-            jobs_by_index = dict(ordered_jobs)
+            jobs_by_index = dict(enumerate(self.jobs, 1))
+            uncached_jobs = [
+                (index, job)
+                for index, job in jobs_by_index.items()
+                if index not in persistent_regular_cache_by_index
+                and index not in persistent_scene_cache_by_index
+            ]
+            ordered_jobs = self._parse_job_order(uncached_jobs)
             regular_jobs = [
                 (index, job)
                 for index, job in ordered_jobs
                 if str(job.get("file_type", "") or "").strip().lower() != "scene"
+                and index not in persistent_regular_cache_by_index
             ]
             scene_jobs = [
                 (index, job)
@@ -1868,6 +2249,17 @@ class _ZipmodModCheckQueueWorker(QObject):
             scene_limit = self._scene_worker_limit(scene_jobs)
             scene_workers = scene_limit.actual if scene_limit is not None else 0
             parsed_by_index: dict[int, dict[str, object]] = {}
+            for index, record in persistent_regular_cache_by_index.items():
+                job = jobs_by_index.get(index, {"path": record.path})
+                parsed_by_index[index] = self._parsed_card_job(
+                    index,
+                    total,
+                    job,
+                    list(record.requirements),
+                    [],
+                    0.0,
+                    shader_requirements=list(record.shader_requirements),
+                )
             for index, required in persistent_scene_cache_by_index.items():
                 job = jobs_by_index.get(index, {"path": "", "file_type": "scene"})
                 parsed_by_index[index] = self._parsed_card_job(
@@ -1898,7 +2290,9 @@ class _ZipmodModCheckQueueWorker(QObject):
                 index: self._card_signature(str(job.get("path", "") or ""), "scene")
                 for index, job in scene_jobs
             }
-            completed_parses = len(persistent_scene_cache_by_index)
+            completed_parses = len(persistent_scene_cache_by_index) + len(
+                persistent_regular_cache_by_index
+            )
 
             def format_memory(value: int) -> str:
                 if int(value or 0) <= 0:
@@ -1941,7 +2335,10 @@ class _ZipmodModCheckQueueWorker(QObject):
                 if not should_emit:
                     return
                 progress_state[phase] = (current, now)
-                self.progress.emit(current, total_count, message)
+                overall_current = current
+                if phase == "check":
+                    overall_current = total + source_progress_budget + current
+                self.progress.emit(overall_current, overall_total, message)
 
             if total > 0:
                 if use_process_parser:
@@ -1971,8 +2368,8 @@ class _ZipmodModCheckQueueWorker(QObject):
                     total,
                     f"{parse_label}：{completed_parses}/{total}\n{parse_worker_text}"
                     + (
-                        f"\n{tr('modrepo.run.text_7c3e2f6a1b', value1=len(persistent_scene_cache_by_index))}"
-                        if persistent_scene_cache_by_index
+                        f"\n{tr('modrepo.run.cache_hits', value1=completed_parses, value2=len(persistent_regular_cache_by_index), value3=len(persistent_scene_cache_by_index))}"
+                        if completed_parses
                         else ""
                     )
                     + (f"\n{regular_limit_text}" if regular_limit_text else "")
@@ -1981,6 +2378,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     force=True,
                 )
             scene_cache_records: list[CardDependencyCacheRecord] = []
+            regular_cache_records: list[ModCheckCardCacheRecord] = []
 
             def flush_scene_cache() -> None:
                 if not scene_cache_records:
@@ -1992,13 +2390,29 @@ class _ZipmodModCheckQueueWorker(QObject):
                 except Exception as exc:
                     errors.append(tr("modrepo.run.text_03290f4965", value1=exc))
 
+            def flush_regular_cache() -> None:
+                if not regular_cache_records:
+                    return
+                records = list(regular_cache_records)
+                regular_cache_records.clear()
+                try:
+                    write_mod_check_card_cache(records)
+                except Exception as exc:
+                    errors.append(
+                        tr("modrepo.run.text_03290f4965", value1=exc)
+                    )
+
             def collect_parsed_result(
-                result: tuple[int, str, list, float, str],
+                result,
                 *,
                 executor_kind: str,
             ) -> None:
                 nonlocal completed_parses, parse_seconds
-                index, path, required, elapsed, error = result
+                if executor_kind == "regular":
+                    index, path, required, shader_requirements, elapsed, error = result
+                else:
+                    index, path, required, elapsed, error = result
+                    shader_requirements = []
                 job = jobs_by_index.get(int(index), {"path": path})
                 job_file_type = str(job.get("file_type", "") or "").strip().lower()
                 required_list = list(required or [])
@@ -2009,6 +2423,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                         str(path),
                         required_list,
                         [],
+                        shader_requirements,
                         plugin_records_collected=False,
                         file_type=job_file_type,
                     )
@@ -2023,6 +2438,17 @@ class _ZipmodModCheckQueueWorker(QObject):
                             scene_cache_records.append(record)
                             if len(scene_cache_records) >= 64:
                                 flush_scene_cache()
+                    else:
+                        record = self._regular_cache_record(
+                            str(path),
+                            job_file_type,
+                            required_list,
+                            list(shader_requirements or []),
+                        )
+                        if record is not None:
+                            regular_cache_records.append(record)
+                            if len(regular_cache_records) >= 128:
+                                flush_regular_cache()
                 parsed = self._parsed_card_job(
                     int(index),
                     total,
@@ -2030,7 +2456,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                     required_list,
                     [],
                     float(elapsed or 0.0),
-                    shader_requirements=([] if job_file_type == "scene" else None),
+                    shader_requirements=list(shader_requirements or []),
                 )
                 completed_parses += 1
                 parsed_by_index[int(index)] = parsed
@@ -2052,23 +2478,7 @@ class _ZipmodModCheckQueueWorker(QObject):
 
             if use_process_parser:
                 try:
-                    regular_batches = [
-                        [
-                            (
-                                index,
-                                str(job.get("path", "") or ""),
-                                bool(self.use_structured_fast_fallback),
-                            )
-                            for index, job in regular_jobs[
-                                offset : offset + MOD_CHECK_REGULAR_PARSE_BATCH_SIZE
-                            ]
-                        ]
-                        for offset in range(
-                            0,
-                            len(regular_jobs),
-                            MOD_CHECK_REGULAR_PARSE_BATCH_SIZE,
-                        )
-                    ]
+                    regular_batches = self._regular_parse_batches(regular_jobs)
                     regular_iter = iter(regular_batches)
                     scene_heavy_jobs, scene_normal_jobs, heavy_threshold, largest_scene = self._scene_parse_queues(scene_jobs)
                     scene_heavy_iter = iter(scene_heavy_jobs)
@@ -2091,7 +2501,9 @@ class _ZipmodModCheckQueueWorker(QObject):
                                 batch = next(regular_iter)
                             except StopIteration:
                                 return False
-                            futures[executor.submit(parse_card_mod_requirements_fast_batch, batch)] = "regular"
+                            futures[
+                                executor.submit(parse_card_mod_check_data_batch, batch)
+                            ] = "regular"
                             return True
 
                         def submit_next_scene(kind: str) -> bool:
@@ -2157,6 +2569,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                                     fill_scene_slots()
                                 time.sleep(0.001)
                     flush_scene_cache()
+                    flush_regular_cache()
                     if scene_heavy_jobs:
                         lines.append(
                             tr(
@@ -2170,6 +2583,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                         )
                 except Exception as exc:
                     flush_scene_cache()
+                    flush_regular_cache()
                     errors.append(tr("modrepo.run.text_03290f4965", value1=exc))
                     use_process_parser = False
                     parse_execution_mode = tr("modrepo.run.text_5c10d3edcc")
@@ -2317,6 +2731,17 @@ class _ZipmodModCheckQueueWorker(QObject):
                                     scene_cache_records.append(record)
                                     if len(scene_cache_records) >= 64:
                                         flush_scene_cache()
+                            else:
+                                record = self._regular_cache_record(
+                                    path,
+                                    str(job.get("file_type", "") or ""),
+                                    list(parsed.get("required") or []),
+                                    list(parsed.get("shader_requirements") or []),
+                                )
+                                if record is not None:
+                                    regular_cache_records.append(record)
+                                    if len(regular_cache_records) >= 128:
+                                        flush_regular_cache()
                             emit_progress(
                                 completed_parses,
                                 total,
@@ -2334,6 +2759,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                             if completed_parses % progress_step == 0:
                                 time.sleep(0.001)
                 flush_scene_cache()
+                flush_regular_cache()
 
             parse_wall_seconds = time.perf_counter() - parse_wall_started
             for index in sorted(parsed_by_index):
@@ -2392,8 +2818,8 @@ class _ZipmodModCheckQueueWorker(QObject):
                         tr("modrepo.run.text_d86793757e") if full_scan else tr("modrepo.run.text_2032f4335f")
                     )
                     self.progress.emit(
-                        source_index - 1,
-                        total_sources,
+                        total + source_index - 1,
+                        overall_total,
                         f"{action}：{source_index}/{total_sources}\n{label}",
                     )
                     phase_started = time.perf_counter()
@@ -2402,6 +2828,22 @@ class _ZipmodModCheckQueueWorker(QObject):
                     else:
                         self._scan_for_guids(root, source_key, guids, scan_cache)
                     index_seconds += time.perf_counter() - phase_started
+
+            loaded_scans: dict[tuple[str, str], object] = {}
+            for source_key, root in source_guids:
+                cache_key = (
+                    source_key,
+                    str(Path(root).resolve(strict=False))
+                    .replace("\\", "/")
+                    .rstrip("/")
+                    .lower(),
+                )
+                loaded_scans[(source_key, root)] = scan_cache.get(cache_key)
+            merged_repo_scans: dict[tuple[tuple[str, str], ...], object] = {}
+            report_resolver = ZipmodDependencyResolver()
+            report_shader_resolver = MaterialShaderResolver()
+            resolution_cache: dict[tuple, DependencyResolution] = {}
+            shader_resolution_cache: dict[tuple, object] = {}
 
             for index, job in enumerate(prepared_jobs, 1):
                 if self.cancelled:
@@ -2427,20 +2869,8 @@ class _ZipmodModCheckQueueWorker(QObject):
                     "check",
                     force=index == 1,
                 )
-                game_scan = (
-                    scan_cache.get(
-                        (
-                            f"{game}_mods",
-                            str(Path(mods).resolve(strict=False))
-                            .replace("\\", "/")
-                            .rstrip("/")
-                            .lower(),
-                        )
-                    )
-                    if mods
-                    else None
-                )
-                repo_scans = []
+                game_scan = loaded_scans.get((f"{game}_mods", mods)) if mods else None
+                repo_source_pairs: list[tuple[str, str]] = []
                 for repo_source in repo_sources:
                     repo_source_key = str(
                         repo_source.get("source_key", "") or ""
@@ -2448,23 +2878,18 @@ class _ZipmodModCheckQueueWorker(QObject):
                     repo_root = str(repo_source.get("root", "") or "").strip()
                     if not repo_source_key or not repo_root:
                         continue
-                    repo_scan = scan_cache.get(
-                        (
-                            repo_source_key,
-                            str(Path(repo_root).resolve(strict=False))
-                            .replace("\\", "/")
-                            .rstrip("/")
-                            .lower(),
-                        )
+                    repo_source_pairs.append((repo_source_key, repo_root))
+                repo_combo = tuple(repo_source_pairs)
+                if repo_combo not in merged_repo_scans:
+                    merged_repo_scans[repo_combo] = _merge_zipmod_scans(
+                        [
+                            loaded_scans.get(pair)
+                            for pair in repo_combo
+                            if loaded_scans.get(pair) is not None
+                        ],
+                        root=";".join(root for _source_key, root in repo_combo),
                     )
-                    if repo_scan is not None:
-                        repo_scans.append(repo_scan)
-                repo_scan = _merge_zipmod_scans(
-                    repo_scans,
-                    root=";".join(
-                        str(item.get("root", "") or "") for item in repo_sources
-                    ),
-                )
+                repo_scan = merged_repo_scans.get(repo_combo)
                 phase_started = time.perf_counter()
                 report = self._build_report(
                     path=path,
@@ -2477,10 +2902,17 @@ class _ZipmodModCheckQueueWorker(QObject):
                     shader_requirements=list(job.get("shader_requirements") or []),
                     game_scan=game_scan,
                     repo_scan=repo_scan,
+                    resolver=report_resolver,
+                    shader_resolver=report_shader_resolver,
+                    resolution_cache=resolution_cache,
+                    shader_resolution_cache=shader_resolution_cache,
                 )
                 report_seconds += time.perf_counter() - phase_started
                 key = _path_match_key(path)
                 reports[key] = report
+                usage_rows.extend(
+                    _build_mod_usage_rows_from_reports(self, [path], {key: report})
+                )
                 if self.collect_report_logs:
                     report_logs.append(dependency_report_to_text(report))
                 total_required += len(report.required)
@@ -2509,23 +2941,24 @@ class _ZipmodModCheckQueueWorker(QObject):
                     for item in getattr(report, "shader_resolutions", {}).values()
                     if item.status == "not_found"
                 )
-                lines.append(
-                    f"[{game.upper()}][{_mod_check_queue_card_type_label(card_type)}] {Path(path).name}"
-                )
-                lines.append(
-                    tr("modrepo.run.text_340e90db83", value1=len(report.required), value2=len(report.missing), value3=len(report.available), value4=guid_only_count, value5=mismatch_count, value6=missing_count, value7=len(getattr(report, 'shader_required', []) or []), value8=shader_unmatched)
-                )
-                _append_mod_check_queue_guid_section(
-                    lines, tr("modrepo.run.text_aab67e3418"), list(report.available), report
-                )
-                _append_mod_check_queue_guid_section(
-                    lines, tr("modrepo.run.text_ddfc07f821"), list(report.not_found), report
-                )
-                if getattr(report, "warnings", None):
-                    lines.extend(
-                        f"  - {warning}" for warning in list(report.warnings)[:5]
+                if index <= MOD_CHECK_REPORT_DETAIL_LIMIT:
+                    lines.append(
+                        f"[{game.upper()}][{_mod_check_queue_card_type_label(card_type)}] {Path(path).name}"
                     )
-                lines.append("")
+                    lines.append(
+                        tr("modrepo.run.text_340e90db83", value1=len(report.required), value2=len(report.missing), value3=len(report.available), value4=guid_only_count, value5=mismatch_count, value6=missing_count, value7=len(getattr(report, 'shader_required', []) or []), value8=shader_unmatched)
+                    )
+                    _append_mod_check_queue_guid_section(
+                        lines, tr("modrepo.run.text_aab67e3418"), list(report.available), report
+                    )
+                    _append_mod_check_queue_guid_section(
+                        lines, tr("modrepo.run.text_ddfc07f821"), list(report.not_found), report
+                    )
+                    if getattr(report, "warnings", None):
+                        lines.extend(
+                            f"  - {warning}" for warning in list(report.warnings)[:5]
+                        )
+                    lines.append("")
                 processed += 1
                 emit_progress(
                     index,
@@ -2535,6 +2968,12 @@ class _ZipmodModCheckQueueWorker(QObject):
                     force=index >= len(prepared_jobs),
                 )
             elapsed_seconds = time.perf_counter() - started_at
+            omitted_details = max(0, processed - MOD_CHECK_REPORT_DETAIL_LIMIT)
+            if omitted_details:
+                lines.append(
+                    tr("modrepo.run.report_details_omitted", value1=omitted_details)
+                )
+                lines.append("")
             executor_parts = []
             effective_regular_workers = (
                 regular_workers if use_process_parser else regular_thread_workers
@@ -2571,6 +3010,7 @@ class _ZipmodModCheckQueueWorker(QObject):
             self.finished.emit(
                 {
                     "reports": reports,
+                    "usage_rows": usage_rows,
                     "report_logs": report_logs,
                     "errors": errors,
                     "processed": processed,
@@ -2613,8 +3053,18 @@ class _ZipmodModCheckQueueUiBridge(QObject):
     def on_finished(self, payload):
         try:
             self.progress.close()
-            _set_zipmod_repository_busy(self.page, False)
-            self.pending_result = payload
+            _set_zipmod_repository_busy(
+                self.page,
+                False,
+                refresh_queue_status=False,
+            )
+            result = dict(payload or {}) if isinstance(payload, dict) else payload
+            if isinstance(result, dict):
+                result["queue_paths"] = list(
+                    getattr(self.page, "koi_zipmod_mod_check_active_paths", None)
+                    or []
+                )
+            self.pending_result = result
         finally:
             self.thread.quit()
 

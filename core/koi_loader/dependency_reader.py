@@ -18,6 +18,7 @@ except Exception:  # pragma: no cover - optional dependency until deep analysis 
 GUID_TEXT_RE = re.compile(r"(?i)\b(?:com|org|net|jp|kk|kks|sideloader|illusionmods)[a-z0-9_.-]{5,}\b")
 GUID_BYTES_RE = re.compile(rb"(?i)\b(?:com|org|net|jp|kk|kks|sideloader|illusionmods)[a-z0-9_.-]{5,}\b")
 MODID_SLOT_RE = re.compile(rb"ModID[.\x00\x01-\x20]*([^\x00<>\r\n]{3,180}?)[.\x00\x01-\x20]*Slot", re.IGNORECASE)
+MODID_MARKER_RE = re.compile(rb"ModID", re.IGNORECASE)
 
 UAR_EXT_IDS = {
     "com.bepis.sideloader.universalautoresolver",
@@ -562,9 +563,55 @@ def extract_zipmod_requirements_from_bytes(blob: bytes, source: str = "zipmod_st
     BepInEx plugin lists from being treated as missing zipmods.
     """
     found: dict[str, ModRequirement] = {}
-    for match in MODID_SLOT_RE.finditer(blob):
+    for marker in MODID_MARKER_RE.finditer(blob):
+        match = MODID_SLOT_RE.match(
+            blob,
+            marker.start(),
+            min(len(blob), marker.start() + 512),
+        )
+        if match is None:
+            continue
         _add_requirement(found, _decode_bytes_text(match.group(1)), source or "clothes_modid", raw_key="ModID")
     return [found[g] for g in sorted(found)]
+
+
+def extract_zipmod_requirements_from_file(
+    path: str | Path,
+    *,
+    start_offset: int = 0,
+    source: str = "zipmod_strict",
+    chunk_size: int = 4 * 1024 * 1024,
+) -> List[ModRequirement]:
+    """Scan strict ModID records with bounded memory and boundary overlap."""
+    found: dict[str, ModRequirement] = {}
+    overlap = 512
+    carry = b""
+    try:
+        with Path(path).open("rb") as stream:
+            stream.seek(max(0, int(start_offset or 0)))
+            while True:
+                chunk = stream.read(max(overlap * 2, int(chunk_size)))
+                if not chunk:
+                    break
+                blob = carry + chunk
+                for marker in MODID_MARKER_RE.finditer(blob):
+                    match = MODID_SLOT_RE.match(
+                        blob,
+                        marker.start(),
+                        min(len(blob), marker.start() + overlap),
+                    )
+                    if match is None:
+                        continue
+                    _add_requirement(
+                        found,
+                        _decode_bytes_text(match.group(1)),
+                        source or "clothes_modid",
+                        raw_key="ModID",
+                    )
+                carry = blob[-overlap:]
+    except OSError:
+        return []
+    return [found[guid] for guid in sorted(found)]
 
 
 def extract_structured_requirements_from_card(path: Path) -> List[ModRequirement]:
@@ -580,6 +627,12 @@ def extract_structured_requirements_from_card(path: Path) -> List[ModRequirement
             _merge_requirements(found, _extract_from_object(kkex.data, source="kkex"))
     except Exception:
         pass
+    return [found[g] for g in sorted(found)]
+
+
+def extract_structured_requirements_from_kkex_data(data: Any) -> List[ModRequirement]:
+    """Extract formal UAR requirements from an already-decoded KKEx mapping."""
+    found = _extract_from_object(data, source="kkex")
     return [found[g] for g in sorted(found)]
 
 
