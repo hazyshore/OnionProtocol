@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QScrollBar
 from ui.dialogs import ThemedMessageBox, ThemedProgressDialog
 from ui.floating_scrollbars import OVERLAY_SCROLLBAR_OBJECT_NAME, RoundedOverlayScrollBar
 from ui.queue_widgets import DropListWidget
+import ui.mod_repository.card_queue_scan as card_queue_scan
+from ui.mod_repository.card_queue_scan import CardFolderScanDialog, CardFolderScanWorker
 from ui.scrollbar_fade import install_scrollbar_fade_for_widgets
 
 
@@ -20,6 +23,137 @@ def _app():
 
 
 class DropListWidgetTests(unittest.TestCase):
+    def test_card_folder_scan_worker_collects_and_validates_pngs(self):
+        _app()
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            nested = root / "nested"
+            nested.mkdir()
+            (root / "ignored.txt").write_text("ignored", encoding="utf-8")
+            (root / "valid.png").write_bytes(b"png")
+            (nested / "invalid.png").write_bytes(b"png")
+            results = []
+            progress = []
+
+            def validate(path):
+                if Path(path).stem == "valid":
+                    return True, "", {"file_type": "character", "card_type": "kk_character"}
+                return False, "普通 PNG", {}
+
+            worker = CardFolderScanWorker([str(root)], validate)
+            worker.finished.connect(lambda *payload: results.append(payload))
+            worker.progress.connect(lambda *payload: progress.append(payload))
+            worker.run()
+
+            self.assertEqual(len(results), 1)
+            accepted, metadata, rejected, errors, cancelled = results[0]
+            self.assertFalse(cancelled)
+            self.assertEqual([Path(path).name for path in accepted], ["valid.png"])
+            self.assertEqual(metadata[accepted[0]]["file_type"], "character")
+            self.assertEqual(len(rejected), 1)
+            self.assertEqual(errors, [])
+            self.assertTrue(any(item[0] >= 3 for item in progress))
+
+    def test_card_folder_scan_dialog_is_fixed_size_and_themeable(self):
+        _app()
+        dialog = CardFolderScanDialog()
+
+        self.assertEqual(dialog.size().width(), 560)
+        self.assertEqual(dialog.size().height(), 218)
+        self.assertTrue(bool(dialog.property("themedDialog")))
+        self.assertEqual(dialog.progress_bar.minimum(), 0)
+        self.assertEqual(dialog.progress_bar.maximum(), 0)
+        self.assertTrue(bool(dialog.cancel_button.property("koiOutlinedButton")))
+
+    def test_card_folder_scan_dialog_cancel_hides_immediately(self):
+        _app()
+        dialog = CardFolderScanDialog()
+        cancelled = []
+        dialog.cancelRequested.connect(lambda: cancelled.append(True))
+        dialog.show()
+        QApplication.processEvents()
+
+        dialog.cancel_button.click()
+        QApplication.processEvents()
+
+        self.assertEqual(cancelled, [True])
+        self.assertFalse(dialog.cancel_button.isEnabled())
+        self.assertFalse(dialog.isVisible())
+        self.assertTrue(dialog.status_label.text())
+
+    def test_card_folder_scan_dialog_shows_determinate_queue_add_progress(self):
+        _app()
+        dialog = CardFolderScanDialog()
+
+        dialog.begin_queue_add(1000)
+        dialog.update_queue_add(256, 1000)
+
+        self.assertEqual(dialog.progress_bar.minimum(), 0)
+        self.assertEqual(dialog.progress_bar.maximum(), 1000)
+        self.assertEqual(dialog.progress_bar.value(), 256)
+        self.assertFalse(dialog.cancel_button.isEnabled())
+        self.assertIn("256", dialog.count_label.text())
+        self.assertIn("1000", dialog.count_label.text())
+
+    def test_card_folder_scan_worker_cancel_does_not_wait_for_slow_validator(self):
+        _app()
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = Path(raw_tmp) / "slow.png"
+            path.write_bytes(b"png")
+            validator_started = threading.Event()
+            release_validator = threading.Event()
+
+            def validate(_path):
+                validator_started.set()
+                release_validator.wait(5)
+                return True, "", {"file_type": "character"}
+
+            worker = CardFolderScanWorker([raw_tmp], validate)
+            run_thread = threading.Thread(target=worker.run)
+            run_thread.start()
+            self.assertTrue(validator_started.wait(1))
+
+            worker.cancel()
+            run_thread.join(1)
+            try:
+                self.assertFalse(run_thread.is_alive())
+            finally:
+                release_validator.set()
+                run_thread.join(1)
+
+    def test_card_folder_scan_worker_skips_stalled_validation(self):
+        _app()
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            path = Path(raw_tmp) / "stalled.png"
+            path.write_bytes(b"png")
+            validator_started = threading.Event()
+            release_validator = threading.Event()
+            results = []
+            original_timeout = card_queue_scan.CARD_FOLDER_VALIDATION_STALL_TIMEOUT_SECONDS
+            card_queue_scan.CARD_FOLDER_VALIDATION_STALL_TIMEOUT_SECONDS = 0.05
+
+            def validate(_path):
+                validator_started.set()
+                release_validator.wait(5)
+                return True, "", {"file_type": "character"}
+
+            try:
+                worker = CardFolderScanWorker([raw_tmp], validate)
+                worker.finished.connect(lambda *payload: results.append(payload))
+                run_thread = threading.Thread(target=worker.run)
+                run_thread.start()
+                self.assertTrue(validator_started.wait(1))
+                run_thread.join(1)
+                self.assertFalse(run_thread.is_alive())
+                QApplication.processEvents()
+                self.assertEqual(len(results), 1)
+                self.assertTrue(results[0][2])
+                self.assertIn("stalled.png", results[0][2][0])
+            finally:
+                release_validator.set()
+                run_thread.join(1)
+                card_queue_scan.CARD_FOLDER_VALIDATION_STALL_TIMEOUT_SECONDS = original_timeout
+
     def test_bulk_add_emits_queue_changed_once(self):
         _app()
         widget = DropListWidget()
@@ -41,6 +175,22 @@ class DropListWidgetTests(unittest.TestCase):
         self.assertEqual(widget.real_count(), 5)
         self.assertEqual(len(emissions), 1)
         self.assertIsNone(widget.itemWidget(widget.item(0)))
+
+    def test_prepared_fast_queue_batch_preserves_paths_without_emitting(self):
+        _app()
+        widget = DropListWidget()
+        widget.set_fast_plain_queue_items()
+        emissions = []
+        widget.queueChanged.connect(lambda: emissions.append(True))
+        paths = [f"D:/cards/card_{index}.png" for index in range(2000)]
+
+        added = widget.append_prepared_queue_paths(paths, emit_changed=False)
+
+        self.assertEqual(added, len(paths))
+        self.assertEqual(widget.real_count(), len(paths))
+        self.assertEqual(emissions, [])
+        self.assertEqual(widget.item(0).data(Qt.ItemDataRole.UserRole), os.path.normpath(paths[0]))
+        self.assertEqual(widget.item(1999).data(Qt.ItemDataRole.UserRole), os.path.normpath(paths[-1]))
 
     def test_direct_file_drop_can_bypass_folder_scan_filter(self):
         _app()

@@ -205,6 +205,7 @@ class DropListWidget(QListWidget):
         self.folder_scan_filter = None
         self.filter_direct_files = True
         self.drop_paths_handler = None
+        self.folder_drop_handler = None
         if placeholder_text:
             self.ensure_placeholder()
 
@@ -233,6 +234,10 @@ class DropListWidget(QListWidget):
 
     def set_drop_paths_handler(self, handler):
         self.drop_paths_handler = handler if callable(handler) else None
+
+    def set_folder_drop_handler(self, handler):
+        """Handle folders asynchronously instead of scanning them in dropEvent."""
+        self.folder_drop_handler = handler if callable(handler) else None
 
     def should_accept_dropped_file(self, file_path):
         if self.is_dir_only and not os.path.isdir(file_path):
@@ -377,19 +382,44 @@ class DropListWidget(QListWidget):
             pending.append(file_path)
         if not pending:
             return 0
+        added = self.append_prepared_queue_paths(pending, emit_changed=False)
+        self.queueChanged.emit()
+        return added
+
+    def append_prepared_queue_paths(self, paths, *, emit_changed=True):
+        """Append normalized, deduplicated paths prepared by a caller.
+
+        Large folder imports use this in small GUI-thread batches.  The fast
+        plain queue takes the native bulk insertion path to avoid constructing
+        tens of thousands of rows one by one.
+        """
+        prepared = [os.path.normpath(str(path)) for path in paths if str(path or "").strip()]
+        if not prepared:
+            return 0
 
         self.remove_placeholder()
         old_updates = self.updatesEnabled()
         self.setUpdatesEnabled(False)
         try:
-            for file_path in pending:
-                self._append_queue_item(file_path)
-                added += 1
+            if not self.use_item_widgets:
+                start_row = self.count()
+                self.addItems(prepared)
+                for offset, file_path in enumerate(prepared):
+                    item = self.item(start_row + offset)
+                    item.setData(Qt.UserRole, file_path)
+                    item.setToolTip(file_path)
+                    item.setSizeHint(QSize(0, self.queue_item_size_hint_height))
+                    item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            else:
+                for file_path in prepared:
+                    self._append_queue_item(file_path)
         finally:
             self.setUpdatesEnabled(old_updates)
-            self.viewport().update()
-        self.queueChanged.emit()
-        return added
+            if old_updates:
+                self.viewport().update()
+        if emit_changed:
+            self.queueChanged.emit()
+        return len(prepared)
 
     def remove_queue_item(self, item):
         row = self.row(item)
@@ -404,12 +434,16 @@ class DropListWidget(QListWidget):
         self.queueChanged.emit()
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls(): event.accept()
-        else: event.ignore()
+        if event.mimeData().hasUrls():
+            event.accept()
+        else:
+            event.ignore()
 
     def dragMoveEvent(self, event):
-        if event.mimeData().hasUrls(): event.accept()
-        else: event.ignore()
+        if event.mimeData().hasUrls():
+            event.accept()
+        else:
+            event.ignore()
 
     def dropEvent(self, event):
         if event.mimeData().hasUrls():
@@ -419,6 +453,7 @@ class DropListWidget(QListWidget):
             folder_count = 0
             last_folder = ""
             pending_paths = []
+            pending_folders = []
             for url in event.mimeData().urls():
                 file_path = url.toLocalFile()
                 if os.path.isdir(file_path):
@@ -431,12 +466,15 @@ class DropListWidget(QListWidget):
                                 added += 1
                     elif self.accept_folder_drop:
                         folder_count += 1
-                        candidates = self.scan_folder_drop_candidates(file_path)
-                        scanned += len(candidates)
-                        if self.drop_paths_handler:
-                            pending_paths.extend(candidates)
+                        if self.folder_drop_handler:
+                            pending_folders.append(file_path)
                         else:
-                            added += self.add_queue_paths(candidates)
+                            candidates = self.scan_folder_drop_candidates(file_path)
+                            scanned += len(candidates)
+                            if self.drop_paths_handler:
+                                pending_paths.extend(candidates)
+                            else:
+                                added += self.add_queue_paths(candidates)
                     continue
                 if not self.should_accept_dropped_file(file_path):
                     continue
@@ -448,8 +486,10 @@ class DropListWidget(QListWidget):
                 before = self.real_count()
                 self.drop_paths_handler(pending_paths)
                 added += max(0, self.real_count() - before)
+            if self.folder_drop_handler and pending_folders:
+                self.folder_drop_handler(pending_folders)
             self.ensure_placeholder()
-            if folder_count:
+            if folder_count and not self.folder_drop_handler:
                 self.folderScanFinished.emit(added, scanned, os.path.normpath(last_folder))
         else:
             event.ignore()

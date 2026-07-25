@@ -4,6 +4,7 @@ from __future__ import annotations
 
 
 from app.i18n import tr
+import os
 from pathlib import Path
 
 from concurrent.futures import (
@@ -113,6 +114,8 @@ from ui.mod_repository.dependency_table import (
     refresh_mod_usage_table,
 )
 
+from ui.mod_repository.card_queue_scan import CardFolderScanDialog, CardFolderScanWorker
+
 from ui.mod_repository.state import (
     _configured_mod_repositories,
     _global_zipmod_index_available,
@@ -126,6 +129,7 @@ MOD_CHECK_SCENE_THREAD_FALLBACK_MAX = 4
 MOD_CHECK_REGULAR_PARSE_BATCH_SIZE = 16
 MOD_CHECK_SCENE_PROCESS_TASKS_PER_CHILD = 128
 MOD_CHECK_SCENE_HEAVY_MIN_EXTRA_BYTES = 64 * 1024 * 1024
+CARD_FOLDER_QUEUE_ADD_BATCH_SIZE = 256
 
 _MOD_CHECK_CARD_DEP_CACHE: dict[str, dict[str, object]] = {}
 
@@ -283,16 +287,15 @@ def _mod_check_queue_card_is_valid(path: str | Path) -> tuple[bool, str]:
     return ok, reason
 
 
-def add_cards_to_mod_check_queue(
+def _prepare_cards_for_mod_check_queue(
     self,
     paths,
-    source_label: str = tr("modrepo.add_cards_to_mod_check_queue.text_2ffba3c5d3"),
     card_metadata: dict[str, dict[str, object]] | None = None,
     trusted_existing: bool = False,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str], list[str]]:
     queue = getattr(self, "koi_zipmod_mod_check_queue", None)
     if queue is None:
-        return [], [tr("modrepo.add_cards_to_mod_check_queue.text_369dc05e12")]
+        return [], [tr("modrepo.add_cards_to_mod_check_queue.text_369dc05e12")], [], []
 
     accepted: list[str] = []
     rejected: list[str] = []
@@ -338,6 +341,61 @@ def add_cards_to_mod_check_queue(
         accepted.append(path)
         added.append(path)
         existing.add(key)
+    return accepted, rejected, added, already
+
+
+def _log_mod_check_queue_add_result(
+    self,
+    *,
+    source_label: str,
+    added: list[str],
+    already: list[str],
+    rejected: list[str],
+) -> None:
+    if not (added or already or rejected):
+        return
+    lines = [tr("modrepo.add_cards_to_mod_check_queue.text_2d1948dbf0", value1=source_label)]
+    lines.append(
+        tr(
+            "modrepo.add_cards_to_mod_check_queue.text_fd3904a750",
+            value1=len(added),
+            value2=len(already),
+            value3=len(rejected),
+        )
+    )
+    if added:
+        lines.extend(["", tr("modrepo.add_cards_to_mod_check_queue.text_c30023821b")])
+        lines.extend(f"- {Path(path).name}" for path in added[:40])
+    if already:
+        lines.extend(["", tr("modrepo.add_cards_to_mod_check_queue.text_45adaed3f0")])
+        lines.extend(f"- {Path(path).name}" for path in already[:20])
+    if rejected:
+        lines.extend(["", tr("modrepo.add_cards_to_mod_check_queue.text_4810ac38ad")])
+        lines.extend(f"- {item}" for item in rejected[:20])
+    _log_zipmod_report(
+        self,
+        lines,
+        tr("modrepo.clear_mod_check_queue.text_c08849697d"),
+    )
+
+
+def add_cards_to_mod_check_queue(
+    self,
+    paths,
+    source_label: str = tr("modrepo.add_cards_to_mod_check_queue.text_2ffba3c5d3"),
+    card_metadata: dict[str, dict[str, object]] | None = None,
+    trusted_existing: bool = False,
+) -> tuple[list[str], list[str]]:
+    queue = getattr(self, "koi_zipmod_mod_check_queue", None)
+    if queue is None:
+        return [], [tr("modrepo.add_cards_to_mod_check_queue.text_369dc05e12")]
+
+    accepted, rejected, added, already = _prepare_cards_for_mod_check_queue(
+        self,
+        paths,
+        card_metadata=card_metadata,
+        trusted_existing=trusted_existing,
+    )
 
     really_added = queue.add_queue_paths(added)
     if really_added != len(added):
@@ -349,23 +407,213 @@ def add_cards_to_mod_check_queue(
 
     queue.ensure_placeholder()
     update_mod_check_queue_status(self)
-
-    if accepted or rejected:
-        lines = [tr("modrepo.add_cards_to_mod_check_queue.text_2d1948dbf0", value1=source_label)]
-        lines.append(
-            tr("modrepo.add_cards_to_mod_check_queue.text_fd3904a750", value1=len(added), value2=len(already), value3=len(rejected))
-        )
-        if added:
-            lines.extend(["", tr("modrepo.add_cards_to_mod_check_queue.text_c30023821b")])
-            lines.extend(f"- {Path(path).name}" for path in added[:40])
-        if already:
-            lines.extend(["", tr("modrepo.add_cards_to_mod_check_queue.text_45adaed3f0")])
-            lines.extend(f"- {Path(path).name}" for path in already[:20])
-        if rejected:
-            lines.extend(["", tr("modrepo.add_cards_to_mod_check_queue.text_4810ac38ad")])
-            lines.extend(f"- {item}" for item in rejected[:20])
-        _log_zipmod_report(self, lines, tr("modrepo.clear_mod_check_queue.text_c08849697d"))
+    _log_mod_check_queue_add_result(
+        self,
+        source_label=source_label,
+        added=added,
+        already=already,
+        rejected=rejected,
+    )
     return accepted, rejected
+
+
+def add_card_folders_to_mod_check_queue(self, folders) -> None:
+    """Collect and validate dropped folders off the GUI thread."""
+    folder_paths = [
+        os.path.abspath(str(path))
+        for path in folders or []
+        if str(path or "").strip() and os.path.isdir(str(path))
+    ]
+    if not folder_paths:
+        return
+    if bool(getattr(self, "koi_zipmod_card_folder_scan_active", False)):
+        return
+
+    dialog = CardFolderScanDialog(self)
+    thread = QThread(self)
+    worker = CardFolderScanWorker(folder_paths, _mod_check_queue_card_metadata)
+    worker.moveToThread(thread)
+    previous_busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
+    self.koi_zipmod_card_folder_scan_active = True
+    self.koi_zipmod_card_folder_scan_dialog = dialog
+    self.koi_zipmod_card_folder_scan_thread = thread
+    self.koi_zipmod_card_folder_scan_worker = worker
+    self.koi_zipmod_card_folder_scan_previous_busy = previous_busy
+    operation_finished = False
+
+    def finalize_operation() -> None:
+        nonlocal operation_finished
+        if operation_finished:
+            return
+        operation_finished = True
+        dialog.mark_finished()
+        dialog.close()
+        if getattr(self, "koi_zipmod_card_folder_scan_dialog", None) is dialog:
+            self.koi_zipmod_card_folder_scan_dialog = None
+            self.koi_zipmod_card_folder_scan_active = False
+            self.koi_zipmod_card_folder_scan_previous_busy = False
+            self.koi_zipmod_operation_busy = previous_busy
+            update_mod_check_queue_status(self)
+
+    def log_folder_result(
+        accepted: list[str],
+        add_rejected: list[str],
+        scan_rejected: list[str],
+        errors: list[str],
+        added: list[str],
+        already: list[str],
+    ) -> None:
+        _log_mod_check_queue_add_result(
+            self,
+            source_label=tr("modrepo.source.drag"),
+            added=added,
+            already=already,
+            rejected=add_rejected,
+        )
+        all_rejected = scan_rejected + add_rejected
+        _log_zipmod_report(
+            self,
+            tr(
+                "modrepo.card_folder_scan.summary",
+                value1=len(folder_paths),
+                value2=len(accepted),
+                value3=len(all_rejected),
+                value4=len(errors),
+            ),
+            tr("modrepo.clear_mod_check_queue.text_c08849697d"),
+        )
+
+    def start_chunked_queue_add(
+        accepted_paths,
+        metadata,
+        scan_rejected,
+        errors,
+    ) -> None:
+        queue = getattr(self, "koi_zipmod_mod_check_queue", None)
+        if queue is None:
+            finalize_operation()
+            return
+        accepted, add_rejected, added, already = _prepare_cards_for_mod_check_queue(
+            self,
+            list(accepted_paths or []),
+            card_metadata=dict(metadata or {}),
+            trusted_existing=True,
+        )
+        scan_rejected_list = list(scan_rejected or [])
+        errors_list = list(errors or [])
+        dialog.begin_queue_add(len(added))
+        if not added:
+            queue.ensure_placeholder()
+            update_mod_check_queue_status(self)
+            log_folder_result(
+                accepted,
+                add_rejected,
+                scan_rejected_list,
+                errors_list,
+                added,
+                already,
+            )
+            finalize_operation()
+            return
+
+        queue.remove_placeholder()
+        old_updates = queue.updatesEnabled()
+        queue.setUpdatesEnabled(False)
+        state = {"offset": 0}
+
+        def restore_queue_updates() -> None:
+            queue.setUpdatesEnabled(old_updates)
+            if old_updates:
+                queue.viewport().update()
+
+        def add_next_batch() -> None:
+            if operation_finished:
+                restore_queue_updates()
+                return
+            start = int(state["offset"])
+            end = min(len(added), start + CARD_FOLDER_QUEUE_ADD_BATCH_SIZE)
+            try:
+                queue.append_prepared_queue_paths(
+                    added[start:end],
+                    emit_changed=False,
+                )
+            except Exception as exc:
+                restore_queue_updates()
+                finalize_operation()
+                QMessageBox.warning(
+                    self,
+                    tr("modrepo.card_folder_scan.title"),
+                    tr("modrepo.card_folder_scan.failed", value1=exc),
+                )
+                return
+            state["offset"] = end
+            dialog.update_queue_add(end, len(added))
+            if end < len(added):
+                QTimer.singleShot(1, add_next_batch)
+                return
+
+            restore_queue_updates()
+            queue.ensure_placeholder()
+            queue.queueChanged.emit()
+            update_mod_check_queue_status(self)
+            log_folder_result(
+                accepted,
+                add_rejected,
+                scan_rejected_list,
+                errors_list,
+                added,
+                already,
+            )
+            finalize_operation()
+
+        QTimer.singleShot(1, add_next_batch)
+
+    def finish_scan(
+        accepted_paths,
+        metadata,
+        rejected,
+        errors,
+        cancelled,
+    ) -> None:
+        thread.quit()
+        if cancelled:
+            finalize_operation()
+            return
+        start_chunked_queue_add(
+            accepted_paths,
+            metadata,
+            rejected,
+            errors,
+        )
+
+    def fail_scan(error: str) -> None:
+        thread.quit()
+        finalize_operation()
+        QMessageBox.warning(
+            self,
+            tr("modrepo.card_folder_scan.title"),
+            tr("modrepo.card_folder_scan.failed", value1=error),
+        )
+
+    def cleanup_thread() -> None:
+        if getattr(self, "koi_zipmod_card_folder_scan_thread", None) is thread:
+            self.koi_zipmod_card_folder_scan_thread = None
+            self.koi_zipmod_card_folder_scan_worker = None
+        thread.deleteLater()
+
+    worker.progress.connect(dialog.update_progress, Qt.ConnectionType.QueuedConnection)
+    worker.finished.connect(finish_scan, Qt.ConnectionType.QueuedConnection)
+    worker.failed.connect(fail_scan, Qt.ConnectionType.QueuedConnection)
+    dialog.cancelRequested.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
+    thread.started.connect(worker.run)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(cleanup_thread, Qt.ConnectionType.QueuedConnection)
+    self.koi_zipmod_operation_busy = True
+    update_mod_check_queue_status(self)
+    dialog.show()
+    dialog.raise_()
+    dialog.activateWindow()
+    thread.start()
 
 
 def update_mod_check_queue_status(self) -> None:

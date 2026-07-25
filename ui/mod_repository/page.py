@@ -31,6 +31,7 @@ from ui.queue_widgets import DropListWidget
 
 from ui.mod_repository.check_queue import (
     add_cards_to_mod_check_queue,
+    add_card_folders_to_mod_check_queue,
     add_game_character_cards_to_mod_check_queue,
     check_mod_check_queue,
     clear_mod_check_queue,
@@ -452,6 +453,9 @@ def setup_koi_zipmod_page(window):
     )
     self.koi_zipmod_mod_check_queue.set_drop_paths_handler(
         lambda paths: add_cards_to_mod_check_queue(self, paths, source_label=tr("modrepo.source.drag"))
+    )
+    self.koi_zipmod_mod_check_queue.set_folder_drop_handler(
+        lambda folders: add_card_folders_to_mod_check_queue(self, folders)
     )
     self.koi_zipmod_mod_check_queue.queueChanged.connect(
         lambda: update_mod_check_queue_status(self)
