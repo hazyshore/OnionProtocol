@@ -9,6 +9,12 @@ from workers.unpack_worker import UnpackWorker
 
 
 class UnpackEmbeddedPayloadTests(unittest.TestCase):
+    @staticmethod
+    def _write_koi_scene_card(path):
+        # card_detector 只需有效 PNG 的 IEND 边界和恋活场景标记即可识别。
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x00IEND\x00\x00\x00\x00"
+        path.write_bytes(png + b"KoiKatuStudio\x00scene-data-with-PK\x03\x04")
+
     def _write_disguised_file(self, tmp_path):
         payload = b"7z\xbc\xaf\x27\x1c\x00\x04payload"
         zip_buffer = io.BytesIO()
@@ -169,6 +175,39 @@ class UnpackEmbeddedPayloadTests(unittest.TestCase):
             self.assertEqual(tasks, [])
             self.assertEqual(skipped, 1)
             self.assertEqual(worker.summarize_failure_reasons(), [])
+
+    def test_top_level_koi_scene_card_is_skipped_before_disguised_archive_probe(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            scene = tmp_path / "scene.png"
+            self._write_koi_scene_card(scene)
+            worker = UnpackWorker("WinRAR.exe", [str(scene)], str(tmp_path / "out"), ["pw"], True, False, "7z.exe")
+
+            tasks, skipped = worker.prepare_file_tasks()
+
+            self.assertEqual(worker.koi_card_type(scene), "scene")
+            self.assertEqual(tasks, [])
+            self.assertEqual(skipped, 1)
+            self.assertTrue(scene.exists())
+
+    def test_inner_koi_scene_card_is_not_sent_to_winrar(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_path = Path(raw_tmp)
+            temp_dir = tmp_path / "temp"
+            final_dir = tmp_path / "final"
+            temp_dir.mkdir()
+            final_dir.mkdir()
+            scene = temp_dir / "scene.png"
+            self._write_koi_scene_card(scene)
+            worker = UnpackWorker("WinRAR.exe", [], str(final_dir), ["pw"], False, False, "7z.exe")
+
+            def fail_if_called(file_path):
+                self.fail(f"Koi scene card should not be probed as a disguised archive: {file_path}")
+
+            worker.might_be_archive = fail_if_called
+            worker.process_inner_layer(temp_dir, final_dir)
+
+            self.assertTrue((final_dir / scene.name).exists())
 
     def test_extensionless_inner_zipmod_is_preserved_during_inner_scan(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

@@ -61,6 +61,7 @@ class UnpackWorker(QThread):
         self.image_key_path = str(image_key_path or "")
         self.output_to_source = bool(output_to_source)
         self.embedded_split_group_sources = {}
+        self.koi_card_detection_cache = {}
         self.password_failure_files = set()
         self.interactive_cancel_files = set()
         self.failure_reason_notes = []
@@ -438,6 +439,33 @@ class UnpackWorker(QThread):
         if fixed.exists(): return fixed
         return None
 
+    def koi_card_type(self, file_path):
+        """识别恋活 PNG 卡片，避免把卡片尾部数据误判成伪装压缩包。"""
+        path = Path(file_path)
+        if path.suffix.lower() != ".png":
+            return ""
+        key = os.path.normcase(str(path.resolve(strict=False)))
+        if key in self.koi_card_detection_cache:
+            return self.koi_card_detection_cache[key]
+        card_type = ""
+        try:
+            # 只读取 PNG 结构和卡片标记，不计算哈希、不提取依赖，保持解包队列轻量。
+            from core.koi_loader.card_detector import detect_card
+
+            info = detect_card(
+                path,
+                use_optional_kkloader=False,
+                compute_sha256=False,
+                extract_dependencies=False,
+            )
+            if bool(getattr(info, "is_card", False)):
+                card_type = str(getattr(info, "card_type", "") or "card").strip().lower()
+        except Exception as exc:
+            # 卡片识别失败时继续原有伪装包流程，不能阻断普通 PNG 解包。
+            self.log(f"[卡片识别] {path.name} 检测失败，继续按普通文件处理：{exc}")
+        self.koi_card_detection_cache[key] = card_type
+        return card_type
+
 
     def split_volume_info(self, file_path):
         return split_archives.split_volume_info(file_path)
@@ -470,6 +498,11 @@ class UnpackWorker(QThread):
             if self.is_koi_zipmod_archive(file_path):
                 skipped += 1
                 self.log(tr("worker.prepare_file_tasks.text_12fd421d14", value1=file_path.name))
+                continue
+            card_type = self.koi_card_type(file_path)
+            if card_type:
+                skipped += 1
+                self.log(tr("worker.prepare_file_tasks.text_0f6d2b7e91", value1=file_path.name, value2=card_type))
                 continue
 
             info = self.split_volume_info(file_path)
@@ -1392,6 +1425,11 @@ class UnpackWorker(QThread):
                     scanned_shells.add(filepath_str)
                     continue
                 if read_footer(file_path) is not None:
+                    continue
+                card_type = self.koi_card_type(file_path)
+                if card_type:
+                    scanned_shells.add(filepath_str)
+                    self.log(tr("worker.process_inner_layer.text_0f6d2b7e91", value1=file_path.name, value2=card_type))
                     continue
                 if not self.might_be_archive(file_path):
                     scanned_shells.add(filepath_str)
