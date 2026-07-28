@@ -180,6 +180,7 @@ def setup_settings_page(window):
         tr("settings.paths.kk_root"),
         lambda: choose_game_root(self, "kk"),
         lambda: open_koi_path(self, "kk_root", tr("settings.paths.kk_root")),
+        clear_callback=lambda: clear_game_root(self, "kk"),
     )
     self.koi_kks_root_line = _path_row(
         self,
@@ -187,6 +188,7 @@ def setup_settings_page(window):
         tr("settings.paths.kks_root"),
         lambda: choose_game_root(self, "kks"),
         lambda: open_koi_path(self, "kks_root", tr("settings.paths.kks_root")),
+        clear_callback=lambda: clear_game_root(self, "kks"),
     )
     self.koi_repo_line = _path_row(
         self,
@@ -516,7 +518,15 @@ def _apply_settings_card_layout(card_layout):
     card_layout.setSpacing(7)
 
 
-def _path_row(self, parent_layout, label_text, choose_callback, open_callback):
+def _path_row(
+    self,
+    parent_layout,
+    label_text,
+    choose_callback,
+    open_callback,
+    *,
+    clear_callback=None,
+):
     row = QHBoxLayout()
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(8)
@@ -530,14 +540,23 @@ def _path_row(self, parent_layout, label_text, choose_callback, open_callback):
     btn_choose = QPushButton(tr("settings.path.choose"))
     btn_choose.setObjectName("SettingsPathButton")
     btn_choose.clicked.connect(choose_callback)
+    btn_clear = None
+    if callable(clear_callback):
+        btn_clear = QPushButton(tr("settings.path.clear"))
+        btn_clear.setObjectName("SettingsPathButton")
+        btn_clear.clicked.connect(clear_callback)
     btn_open = QPushButton(tr("settings.path.open"))
     btn_open.setObjectName("SettingsPathButton")
     btn_open.clicked.connect(open_callback)
-    for button in (btn_choose, btn_open):
+    for button in (btn_choose, btn_clear, btn_open):
+        if button is None:
+            continue
         button.setFixedHeight(30)
     row.addWidget(label)
     row.addWidget(line, 1)
     row.addWidget(btn_choose)
+    if btn_clear is not None:
+        row.addWidget(btn_clear)
     row.addWidget(btn_open)
     parent_layout.addLayout(row)
     return line
@@ -1062,6 +1081,34 @@ def choose_game_root(self, game_key: str):
     refresh_koi_path_settings(self)
     if hasattr(self, "log"):
         self.log(tr("settings.paths.log.root_set", game=game_key.upper(), path=path))
+
+
+def clear_game_root(self, game_key: str) -> None:
+    game = str(game_key or "").strip().lower()
+    if game not in {"kk", "kks"}:
+        return
+    cfg = getattr(self, "koi_paths", {}) or {}
+    empty_paths = derive_game_paths("", game)
+    if not any(str(cfg.get(key, "") or "").strip() for key in empty_paths):
+        return
+    label = game.upper()
+    if (
+        QMessageBox.question(
+            self,
+            tr("settings.paths.clear_game_title", game=label),
+            tr("settings.paths.clear_game_confirm", game=label),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        != QMessageBox.StandardButton.Yes
+    ):
+        return
+    cfg.update(empty_paths)
+    self.koi_paths = cfg
+    self.save_config()
+    refresh_koi_path_settings(self)
+    if hasattr(self, "log"):
+        self.log(tr("settings.paths.log.root_cleared", game=label))
 
 
 def choose_mod_repository(self, key: str = "mod_repository", label: str = ""):
