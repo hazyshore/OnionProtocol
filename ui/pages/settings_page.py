@@ -243,45 +243,6 @@ def setup_settings_page(window):
     tool_layout.addWidget(self.tool_paths_status_label)
     layout.addWidget(group_tools)
 
-    # i18n: exclude-start - hidden and unfinished Mod maker settings.
-    group_mod_studio, mod_studio_layout = self.create_card(
-        "Mod 制作环境", "KoiSharePanel"
-    )
-    _apply_settings_card_layout(mod_studio_layout)
-    mod_studio_hint = QLabel(
-        "新建 KK Mod 会自动复制并打开内置 Bundle 模板；FBX、GLB、glTF 均由 Onion 内置引擎直接处理，不需要 Unity 或 Blender。"
-    )
-    mod_studio_hint.setObjectName("ToolHintLabel")
-    mod_studio_hint.setWordWrap(True)
-    mod_studio_layout.addWidget(mod_studio_hint)
-    self.unity_kk_tool_line = None
-    self.unity_kks_tool_line = None
-    self.blender_tool_line = None
-    self.kk_mod_template_line = None
-    self.kks_mod_template_line = None
-    self.mod_projects_root_line = _path_row(
-        self,
-        mod_studio_layout,
-        "Mod 项目目录",
-        lambda: choose_mod_studio_directory(
-            self, "mod_projects_root", "Onion Mod 项目根目录", create=True
-        ),
-        lambda: open_mod_studio_path(self, "mod_projects_root"),
-    )
-    self.mod_studio_environment_label = QLabel("未检查 Mod 制作环境。")
-    self.mod_studio_environment_label.setObjectName("ToolDetailLabel")
-    self.mod_studio_environment_label.setProperty("_theme_no_text_glow", True)
-    self.mod_studio_environment_label.setWordWrap(True)
-    mod_studio_layout.addWidget(self.mod_studio_environment_label)
-    # Developer mode only controls the Mod Maker navigation entry.  This card
-    # is an ordinary settings-page child and must be parented by the layout
-    # before it can ever be shown; showing a parentless card creates a stray
-    # top-level window that can intercept input on Windows.
-    self.mod_studio_settings_group = group_mod_studio
-    layout.addWidget(group_mod_studio)
-    group_mod_studio.hide()
-    # i18n: exclude-end
-
     group_output, output_layout = self.create_card(tr("settings.output.title"), "KoiSharePanel")
     _apply_settings_card_layout(output_layout)
     output_hint = QLabel(
@@ -509,7 +470,6 @@ def setup_settings_page(window):
     refresh_theme_settings(self)
     refresh_koi_path_settings(self)
     refresh_tool_path_settings(self)
-    refresh_mod_studio_settings(self)
     refresh_cloud_mirror_settings(self)
 
 
@@ -1425,125 +1385,6 @@ def refresh_tool_path_settings(self):
     label = getattr(self, "tool_paths_status_label", None)
     if label is not None:
         label.setText("\n".join(lines))
-
-
-# i18n: exclude-start - hidden and unfinished Mod maker settings.
-def choose_unity_editor(self, game: str):
-    key = f"unity_{game}"
-    current = str(_tool_path_config(self).get(key, "") or "")
-    start = str(Path(current).parent) if current else ""
-    path, _ = QFileDialog.getOpenFileName(
-        self, f"选择 {game.upper()} Unity Editor", start, "Unity Editor (Unity.exe)"
-    )
-    if not path:
-        return
-    selected = Path(path)
-    if selected.name.lower() != "unity.exe" or not selected.is_file():
-        QMessageBox.warning(self, "Unity 路径无效", "请选择有效的 Unity.exe。")
-        return
-    _tool_path_config(self)[key] = str(selected)
-    self.save_config()
-    refresh_mod_studio_settings(self)
-
-
-def choose_mod_studio_directory(self, key: str, label: str, *, create: bool = False):
-    cfg = getattr(self, "koi_paths", {}) or {}
-    current = str(cfg.get(key, "") or "")
-    path = QFileDialog.getExistingDirectory(self, f"选择{label}", current)
-    if not path:
-        return
-    selected = Path(path)
-    if create:
-        selected.mkdir(parents=True, exist_ok=True)
-    cfg[key] = str(selected)
-    self.koi_paths = cfg
-    self.save_config()
-    refresh_mod_studio_settings(self)
-
-
-def clear_mod_studio_path(self, key: str, *, tool_path: bool = False):
-    container = (
-        _tool_path_config(self) if tool_path else (getattr(self, "koi_paths", {}) or {})
-    )
-    container.pop(key, None)
-    if not tool_path:
-        self.koi_paths = container
-    self.save_config()
-    refresh_mod_studio_settings(self)
-
-
-def open_mod_studio_path(self, key: str, *, tool_path: bool = False):
-    container = (
-        _tool_path_config(self) if tool_path else (getattr(self, "koi_paths", {}) or {})
-    )
-    path = Path(str(container.get(key, "") or ""))
-    if path.is_file():
-        path = path.parent
-    return self.open_path_in_explorer(str(path) if path.exists() else "", key)
-
-
-def _template_version(path: str) -> str:
-    version_file = Path(path) / "ProjectSettings" / "ProjectVersion.txt"
-    if not version_file.is_file():
-        return ""
-    text = version_file.read_text(encoding="utf-8", errors="replace")
-    for line in text.splitlines():
-        if line.strip().startswith("m_EditorVersion:"):
-            return line.split(":", 1)[1].strip()
-    return ""
-
-
-def refresh_mod_studio_settings(self):
-    tools = _tool_path_config(self)
-    cfg = getattr(self, "koi_paths", {}) or {}
-    for key, line_name in (
-        ("unity_kk", "unity_kk_tool_line"),
-        ("unity_kks", "unity_kks_tool_line"),
-    ):
-        line = getattr(self, line_name, None)
-        if line is not None:
-            line.setText(str(tools.get(key, "") or ""))
-    for key, line_name in (
-        ("kk_mod_template", "kk_mod_template_line"),
-        ("kks_mod_template", "kks_mod_template_line"),
-        ("mod_projects_root", "mod_projects_root_line"),
-    ):
-        line = getattr(self, line_name, None)
-        if line is not None:
-            line.setText(str(cfg.get(key, "") or ""))
-    lines: list[str] = []
-    try:
-        from core.koi_mod_studio import builtin_template_status
-
-        template = builtin_template_status()
-        lines.append(
-            f"内置 KK 模板：{'可用' if template.get('ok') else '损坏或缺失'} | "
-            f"{template.get('template_id', '')} v{template.get('version', '')} | "
-            f"Unity {template.get('unity_version', '')}"
-        )
-        if not template.get("ok"):
-            lines.append(f"模板错误：{template.get('error', '')}")
-    except Exception as exc:
-        lines.append(f"内置 KK 模板：检查失败 | {exc}")
-    projects_root = str(cfg.get("mod_projects_root", "") or "")
-    lines.append(
-        f"项目目录：{path_status(projects_root)} | {projects_root or '未设置'}"
-    )
-    try:
-        from core.koi_mod_studio import native_fbx_status
-
-        fbx = native_fbx_status()
-        lines.append(
-            f"内置 FBX 引擎：{'可用' if fbx.ok else '不可用'} | "
-            f"ufbx {fbx.version} | {fbx.native_sha256[:12] or '无哈希'}"
-        )
-        lines.extend(fbx.messages)
-    except Exception as exc:
-        lines.append(f"内置 FBX 引擎：检查失败 | {exc}")
-    label = getattr(self, "mod_studio_environment_label", None)
-    if label is not None:
-        label.setText("\n".join(lines))
-# i18n: exclude-end
 
 
 def refresh_koi_path_settings(self):

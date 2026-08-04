@@ -93,7 +93,6 @@ from ui.pages.koi_editor_page import setup_koi_editor_page
 from ui.pages.koi_share_page import setup_koi_share_page
 from ui.pages.koi_coordinate_page import setup_koi_coordinate_page
 from ui.mod_repository import auto_load_zipmod_index_on_startup, setup_koi_zipmod_page
-from ui.pages.koi_mod_maker_page import setup_koi_mod_maker_page
 from ui.pages.koi_scene_page import setup_koi_scene_page
 from ui.pages.checkin_page import setup_checkin_page
 from ui.pages.unpack_page import setup_unpack_page
@@ -247,16 +246,14 @@ except ImportError:
     HAS_DND = False
 
 CONFIG_FILENAME = "OnionProtocol_config.json"
-USER_MODE_CONFIG_KEY = "user_mode"
 TOOL_PATHS_CONFIG_KEY = "tool_paths"
-DEFAULT_USER_MODE = "user"
-DEVELOPER_USER_MODE = "Developer"
 DEFAULT_WINDOW_SIZE = (1340, 840)
 MINIMUM_WINDOW_SIZE = DEFAULT_WINDOW_SIZE
-CHECKIN_PAGE_INDEX = 9
-LOG_PAGE_INDEX = 10
-SETTINGS_PAGE_INDEX = 11
-ABOUT_PAGE_INDEX = 12
+SCENE_PAGE_INDEX = 7
+CHECKIN_PAGE_INDEX = 8
+LOG_PAGE_INDEX = 9
+SETTINGS_PAGE_INDEX = 10
+ABOUT_PAGE_INDEX = 11
 PAGE_BACKGROUND_KEYS = {
     0: "unpack_pack",
     1: "unpack_pack",
@@ -264,28 +261,12 @@ PAGE_BACKGROUND_KEYS = {
     3: "koi_editor",
     4: "koi_share",
     6: "koi_zipmod",
-    7: "koi_mod_maker",
-    8: "koi_scene",
+    SCENE_PAGE_INDEX: "koi_scene",
     CHECKIN_PAGE_INDEX: "checkin",
     LOG_PAGE_INDEX: "log",
     SETTINGS_PAGE_INDEX: "settings",
     ABOUT_PAGE_INDEX: "about",
 }
-
-
-def normalize_user_mode(value) -> str:
-    if str(value or "").strip().lower() == DEVELOPER_USER_MODE.lower():
-        return DEVELOPER_USER_MODE
-    return DEFAULT_USER_MODE
-
-
-def should_hide_mod_maker_page(user_mode) -> bool:
-    return normalize_user_mode(user_mode) != DEVELOPER_USER_MODE
-
-
-# Compatibility for external callers that used the experimental page gate.
-def should_hide_model_preview_page(user_mode) -> bool:
-    return should_hide_mod_maker_page(user_mode)
 
 
 def _hex_color_luma(value: str) -> float:
@@ -318,8 +299,6 @@ class AutoUnpackerApp(QMainWindow):
         self._normal_window_margin = 0
         self._maximized_window_margin = 0
         self._resize_border_width = 7
-        self.user_mode = DEFAULT_USER_MODE
-        self._hide_mod_maker_page = True
         
         self.anim_timer = QTimer(self)
         self.anim_timer.timeout.connect(self.update_btn_anim)
@@ -366,8 +345,6 @@ class AutoUnpackerApp(QMainWindow):
         self.current_theme = load_theme(self.theme_ref, self.app_dir)
         self.current_theme = self._register_theme_fonts(self.current_theme)
         self.theme_ref = self.current_theme.ref or DEFAULT_THEME_ID
-        self.user_mode = self.load_startup_user_mode()
-        self._hide_mod_maker_page = should_hide_mod_maker_page(self.user_mode)
         self.koi_paths = self.load_startup_koi_paths()
         self.tool_paths = self.load_startup_tool_paths()
         self.update_check_config = normalize_update_check_config({})
@@ -740,7 +717,7 @@ class AutoUnpackerApp(QMainWindow):
         buttons = [
             getattr(self, "btn_nav_hide", None), getattr(self, "btn_nav_unpack", None), getattr(self, "btn_nav_pack", None),
             getattr(self, "btn_nav_koi_manage", None), getattr(self, "btn_nav_koi_editor", None), getattr(self, "btn_nav_koi_share", None),
-            getattr(self, "btn_nav_koi_zipmod", None), getattr(self, "btn_nav_koi_mod_maker", None), getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_koi_zipmod", None), getattr(self, "btn_nav_koi_scene", None),
             getattr(self, "btn_nav_checkin", None), getattr(self, "btn_nav_log", None), getattr(self, "btn_nav_settings", None), getattr(self, "btn_nav_about", None),
         ]
         for button in buttons:
@@ -793,7 +770,7 @@ class AutoUnpackerApp(QMainWindow):
             if hasattr(self, "content_layout"):
                 self.content_layout.setContentsMargins(0, 0, 0, 0)
                 self.content_layout.setSpacing(0)
-        elif current_index in {0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}:
+        elif current_index in {0, 3, 4, 6, SCENE_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}:
             self._scale_layout(getattr(self, "right_layout", None), (18, 4, 18, 16), 6)
             self._scale_layout(getattr(self, "content_layout", None), (0, 0, 0, 0), 0)
         else:
@@ -1208,7 +1185,6 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_editor", None),
             getattr(self, "btn_nav_koi_share", None),
             getattr(self, "btn_nav_koi_zipmod", None),
-            getattr(self, "btn_nav_koi_mod_maker", None),
             getattr(self, "btn_nav_koi_scene", None),
             getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
@@ -1326,7 +1302,6 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_editor", None),
             getattr(self, "btn_nav_koi_share", None),
             getattr(self, "btn_nav_koi_zipmod", None),
-            getattr(self, "btn_nav_koi_mod_maker", None),
             getattr(self, "btn_nav_koi_scene", None),
             getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
@@ -1399,10 +1374,8 @@ class AutoUnpackerApp(QMainWindow):
             self.btn_nav_koi_share.setChecked(index == 4)
         if hasattr(self, 'btn_nav_koi_zipmod'):
             self.btn_nav_koi_zipmod.setChecked(index == 6)
-        if hasattr(self, 'btn_nav_koi_mod_maker'):
-            self.btn_nav_koi_mod_maker.setChecked(index == 7)
         if hasattr(self, 'btn_nav_koi_scene'):
-            self.btn_nav_koi_scene.setChecked(index == 8)
+            self.btn_nav_koi_scene.setChecked(index == SCENE_PAGE_INDEX)
         if hasattr(self, 'btn_nav_checkin'):
             self.btn_nav_checkin.setChecked(index == CHECKIN_PAGE_INDEX)
         if hasattr(self, 'btn_nav_log'):
@@ -1427,8 +1400,7 @@ class AutoUnpackerApp(QMainWindow):
                 3: page_text("koi_editor"),
                 4: page_text("koi_share"),
                 6: page_text("koi_zipmod"),
-                7: page_text("koi_mod_maker"),
-                8: page_text("koi_scene"),
+                SCENE_PAGE_INDEX: page_text("koi_scene"),
                 CHECKIN_PAGE_INDEX: page_text("checkin"),
                 LOG_PAGE_INDEX: page_text("log"),
                 SETTINGS_PAGE_INDEX: page_text("settings"),
@@ -1437,7 +1409,7 @@ class AutoUnpackerApp(QMainWindow):
             title, subtitle, status = page_meta.get(index, page_meta[0])
             self.apply_rich_page_titles(index, title, subtitle)
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_page_title"):
-                enabled = index in {0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}
+                enabled = index in {0, 3, 4, 6, SCENE_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}
                 title_segments = resolve_rich_text(getattr(self, "current_theme", None), f"page.{self.page_key_for_index(index)}.title", title)
                 subtitle_segments = resolve_rich_text(getattr(self, "current_theme", None), f"page.{self.page_key_for_index(index)}.subtitle", subtitle)
                 if hasattr(self.top_bar, "set_page_title_segments"):
@@ -1447,7 +1419,7 @@ class AutoUnpackerApp(QMainWindow):
             elif hasattr(self, "top_bar") and hasattr(self.top_bar, "title_label"):
                 self.top_bar.title_label.setText(tr("window.fallback_title"))
             if hasattr(self, 'page_header_bar'):
-                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, 8, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX})
+                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, SCENE_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX})
             self._apply_current_page_edge_mode()
             if hasattr(self, 'side_status'):
                 self.side_status.setText(status)
@@ -1718,7 +1690,6 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_koi_editor = self.create_nav_button(tr("nav.card_editor"), "CardEdit.svg")
         self.btn_nav_koi_share = self.create_nav_button(tr("nav.share"), "CardShare.svg")
         self.btn_nav_koi_zipmod = self.create_nav_button(tr("nav.mod_repository"), "Modcangku.svg")
-        self.btn_nav_koi_mod_maker = self.create_nav_button(tr("nav.mod_maker"), "koi.svg")
         self.btn_nav_koi_scene = self.create_nav_button(tr("nav.scene"), "CardScene.svg")
         self.btn_nav_checkin = self.create_nav_button(tr("nav.checkin"), "checkin.svg")
         self.btn_nav_log = self.create_nav_button(tr("nav.log"), "log.svg")
@@ -1729,9 +1700,7 @@ class AutoUnpackerApp(QMainWindow):
         self.nav_group.addButton(self.btn_nav_koi_editor, 3)
         self.nav_group.addButton(self.btn_nav_koi_share, 4)
         self.nav_group.addButton(self.btn_nav_koi_zipmod, 6)
-        if not self._hide_mod_maker_page:
-            self.nav_group.addButton(self.btn_nav_koi_mod_maker, 7)
-        self.nav_group.addButton(self.btn_nav_koi_scene, 8)
+        self.nav_group.addButton(self.btn_nav_koi_scene, SCENE_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_checkin, CHECKIN_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_log, LOG_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_settings, SETTINGS_PAGE_INDEX)
@@ -1741,9 +1710,7 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_koi_editor.clicked.connect(lambda: self.switch_page(3))
         self.btn_nav_koi_share.clicked.connect(lambda: self.switch_page(4))
         self.btn_nav_koi_zipmod.clicked.connect(lambda: self.switch_page(6))
-        if not self._hide_mod_maker_page:
-            self.btn_nav_koi_mod_maker.clicked.connect(lambda: self.switch_page(7))
-        self.btn_nav_koi_scene.clicked.connect(lambda: self.switch_page(8))
+        self.btn_nav_koi_scene.clicked.connect(lambda: self.switch_page(SCENE_PAGE_INDEX))
         self.btn_nav_checkin.clicked.connect(lambda: self.switch_page(CHECKIN_PAGE_INDEX))
         self.btn_nav_log.clicked.connect(lambda: self.switch_page(LOG_PAGE_INDEX))
         self.btn_nav_settings.clicked.connect(lambda: self.switch_page(SETTINGS_PAGE_INDEX))
@@ -1753,8 +1720,6 @@ class AutoUnpackerApp(QMainWindow):
         sidebar_layout.addWidget(self.btn_nav_koi_editor)
         sidebar_layout.addWidget(self.btn_nav_koi_share)
         sidebar_layout.addWidget(self.btn_nav_koi_zipmod)
-        if not self._hide_mod_maker_page:
-            sidebar_layout.addWidget(self.btn_nav_koi_mod_maker)
         sidebar_layout.addWidget(self.btn_nav_koi_scene)
         sidebar_layout.addWidget(self.btn_nav_checkin)
         sidebar_layout.addWidget(self.btn_nav_log)
@@ -1833,7 +1798,6 @@ class AutoUnpackerApp(QMainWindow):
         self.tab_koi_share = QWidget()
         self.tab_koi_coordinate = QWidget()
         self.tab_koi_zipmod = QWidget()
-        self.tab_koi_mod_maker = QWidget()
         self.tab_koi_scene = QWidget()
         self.tab_checkin = QWidget()
         self.tab_log = QWidget()
@@ -1846,7 +1810,6 @@ class AutoUnpackerApp(QMainWindow):
         self.content_stack.addWidget(self.tab_koi_share)
         self.content_stack.addWidget(self.tab_koi_coordinate)
         self.content_stack.addWidget(self.tab_koi_zipmod)
-        self.content_stack.addWidget(self.tab_koi_mod_maker)
         self.content_stack.addWidget(self.tab_koi_scene)
         self.content_stack.addWidget(self.tab_checkin)
         self.content_stack.addWidget(self.tab_log)
@@ -1862,7 +1825,6 @@ class AutoUnpackerApp(QMainWindow):
         self.setup_koi_share_tab()
         self.setup_koi_coordinate_tab()
         self.setup_koi_zipmod_tab()
-        self.setup_koi_mod_maker_tab()
         self.setup_koi_scene_tab()
         self.setup_checkin_tab()
         self.setup_log_tab()
@@ -2045,9 +2007,6 @@ class AutoUnpackerApp(QMainWindow):
 
     def setup_koi_zipmod_tab(self):
         setup_koi_zipmod_page(self)
-
-    def setup_koi_mod_maker_tab(self):
-        setup_koi_mod_maker_page(self)
 
     def setup_koi_scene_tab(self):
         setup_koi_scene_page(self)
@@ -2875,17 +2834,6 @@ class AutoUnpackerApp(QMainWindow):
         except Exception:
             return {}
 
-    def load_startup_user_mode(self):
-        source_config_file = self.existing_config_file()
-        if not source_config_file:
-            return DEFAULT_USER_MODE
-        try:
-            with source_config_file.open('r', encoding='utf-8') as f:
-                config = json.load(f)
-            return normalize_user_mode(config.get(USER_MODE_CONFIG_KEY, DEFAULT_USER_MODE))
-        except Exception:
-            return DEFAULT_USER_MODE
-
     def load_startup_language(self):
         source_config_file = self.existing_config_file()
         if not source_config_file:
@@ -2953,17 +2901,17 @@ class AutoUnpackerApp(QMainWindow):
         if source_config_file:
             try:
                 with source_config_file.open('r', encoding='utf-8') as f: config = json.load(f)
+                self._ignored_legacy_config_fields = {
+                    str(key): value
+                    for key, value in config.items()
+                    if key == "user_mode" or str(key).startswith("mod_studio_")
+                }
                 raw_language = config.get(LANGUAGE_CONFIG_KEY, getattr(self, "language", detect_system_locale()))
                 normalized_language = normalize_locale(raw_language)
                 if normalized_language != getattr(self, "language", normalized_language):
                     normalized_language = getattr(self, "language", normalized_language)
                 self.language = normalized_language
                 if LANGUAGE_CONFIG_KEY not in config or raw_language != normalized_language:
-                    self._config_save_requested_while_suspended = True
-                raw_user_mode = config.get(USER_MODE_CONFIG_KEY, getattr(self, "user_mode", DEFAULT_USER_MODE))
-                self.user_mode = normalize_user_mode(raw_user_mode)
-                self._hide_mod_maker_page = should_hide_mod_maker_page(self.user_mode)
-                if USER_MODE_CONFIG_KEY not in config or raw_user_mode != self.user_mode:
                     self._config_save_requested_while_suspended = True
                 raw_theme_ref = config.get(CONFIG_THEME_KEY, getattr(self, "theme_ref", DEFAULT_THEME_ID))
                 loaded_theme = self.apply_theme_reference(raw_theme_ref)
@@ -3131,7 +3079,6 @@ class AutoUnpackerApp(QMainWindow):
             pass
         config = {
             LANGUAGE_CONFIG_KEY: normalize_locale(getattr(self, "language", detect_system_locale())),
-            USER_MODE_CONFIG_KEY: normalize_user_mode(getattr(self, "user_mode", DEFAULT_USER_MODE)),
             CONFIG_THEME_KEY: getattr(self, "theme_ref", DEFAULT_THEME_ID) or DEFAULT_THEME_ID,
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False,
             "unpack_output_to_source": self.cb_unpack_output_to_source.isChecked() if hasattr(self, "cb_unpack_output_to_source") else False,
@@ -3155,6 +3102,7 @@ class AutoUnpackerApp(QMainWindow):
             UPDATE_CHECK_CONFIG_KEY: normalize_update_check_config(getattr(self, "update_check_config", {})),
             forum_checkin.CHECKIN_CONFIG_KEY: forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {})),
         }
+        config.update(getattr(self, "_ignored_legacy_config_fields", {}) or {})
         try:
             return self.write_config_file(config)
         except Exception as e:
@@ -3404,7 +3352,7 @@ class AutoUnpackerApp(QMainWindow):
                 widget.setEnabled(not busy)
         nav_names = (
             "btn_nav_unpack", "btn_nav_pack", "btn_nav_koi_manage", "btn_nav_koi_editor",
-            "btn_nav_koi_share", "btn_nav_koi_zipmod", "btn_nav_koi_mod_maker",
+            "btn_nav_koi_share", "btn_nav_koi_zipmod",
             "btn_nav_koi_scene", "btn_nav_checkin", "btn_nav_log", "btn_nav_settings", "btn_nav_about",
         )
         for name in nav_names:
