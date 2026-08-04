@@ -189,18 +189,18 @@ def setup_checkin_page(window):
     group_config, config_layout = self.create_card(tr("checkin.config.title"), "KoiSharePanel")
     _apply_checkin_card_layout(config_layout)
     group_config.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    self.checkin_tabs = QTabWidget()
+    self.checkin_tabs = QTabWidget(group_config)
     self.checkin_tabs.setObjectName("KoiShareTabs")
     make_tool_tabs_transparent(self.checkin_tabs)
-    self.checkin_tabs.addTab(_scroll_page(_build_zod_config_page(self)), "ZODGame")
-    self.checkin_tabs.addTab(_scroll_page(_build_mguawu_config_page(self)), tr("checkin.site.mguawu"))
+    self.checkin_tabs.addTab(_scroll_page(_build_zod_config_page(self, group_config), group_config), "ZODGame")
+    self.checkin_tabs.addTab(_scroll_page(_build_mguawu_config_page(self, group_config), group_config), tr("checkin.site.mguawu"))
     config_layout.addWidget(self.checkin_tabs, 1)
     middle_row.addWidget(group_config, 3)
 
     group_log, log_layout = self.create_card(tr("checkin.log.title"), "KoiShareQueuePanel")
     _apply_checkin_card_layout(log_layout)
     group_log.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    self.checkin_log_text = QTextEdit()
+    self.checkin_log_text = QTextEdit(group_log)
     self.checkin_log_text.setObjectName("LogConsole")
     self.checkin_log_text.setReadOnly(True)
     self.checkin_log_text.setPlaceholderText(tr("checkin.log.placeholder"))
@@ -213,20 +213,20 @@ def setup_checkin_page(window):
     bottom_row = QHBoxLayout()
     bottom_row.setContentsMargins(0, 0, 0, 0)
     bottom_row.setSpacing(8)
-    self.checkin_force_check = QCheckBox(tr("checkin.force"))
-    self.checkin_progress = QProgressBar()
+    self.checkin_force_check = QCheckBox(tr("checkin.force"), self.tab_checkin)
+    self.checkin_progress = QProgressBar(self.tab_checkin)
     self.checkin_progress.setObjectName("TaskProgressBar")
     self.checkin_progress.setRange(0, 100)
     self.checkin_progress.setValue(0)
     self.checkin_progress.setTextVisible(False)
     self.checkin_progress.setVisible(False)
-    self.btn_checkin_cookie_help = QPushButton(tr("checkin.cookie_help.button"))
+    self.btn_checkin_cookie_help = QPushButton(tr("checkin.cookie_help.button"), self.tab_checkin)
     self.btn_checkin_cookie_help.clicked.connect(lambda: show_cookie_help(self))
-    self.btn_checkin_clear_log = QPushButton(tr("checkin.clear_log"))
+    self.btn_checkin_clear_log = QPushButton(tr("checkin.clear_log"), self.tab_checkin)
     self.btn_checkin_clear_log.clicked.connect(self.checkin_log_text.clear)
-    self.btn_checkin_save = QPushButton(tr("checkin.save"))
+    self.btn_checkin_save = QPushButton(tr("checkin.save"), self.tab_checkin)
     self.btn_checkin_save.clicked.connect(lambda: save_checkin_configs(self, show_message=True))
-    self.btn_checkin_run = QPushButton(tr("checkin.run"))
+    self.btn_checkin_run = QPushButton(tr("checkin.run"), self.tab_checkin)
     self.btn_checkin_run.setObjectName("PrimaryActionButton")
     self.btn_checkin_run.clicked.connect(lambda: run_selected_checkin(self))
     for button in (self.btn_checkin_cookie_help, self.btn_checkin_clear_log, self.btn_checkin_save, self.btn_checkin_run):
@@ -253,12 +253,13 @@ def _apply_checkin_card_layout(card_layout):
 
 
 def _build_status_card(self, layout, site: str, title: str, feature_text: str) -> None:
+    parent = layout.parentWidget()
     title_row = QHBoxLayout()
     title_row.setContentsMargins(0, 0, 0, 0)
     title_row.setSpacing(8)
-    title_label = QLabel(title)
+    title_label = QLabel(title, parent)
     title_label.setObjectName("CheckinSiteTitle")
-    status = QLabel(tr("checkin.status.idle"))
+    status = QLabel(tr("checkin.status.idle"), parent)
     status.setObjectName("QueueCountBadge")
     status.setAlignment(Qt.AlignmentFlag.AlignCenter)
     status.setMinimumWidth(76)
@@ -268,7 +269,7 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
     title_row.addWidget(status, 0, Qt.AlignmentFlag.AlignTop)
     layout.addLayout(title_row)
 
-    summary = QLabel(feature_text)
+    summary = QLabel(feature_text, parent)
     summary.setObjectName("CheckinFeatureSummary")
     summary.setWordWrap(True)
     layout.addWidget(summary)
@@ -278,7 +279,7 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
     condition_row = QHBoxLayout()
     condition_row.setContentsMargins(0, 4, 0, 0)
     condition_row.setSpacing(12)
-    enabled = QCheckBox(tr("checkin.enabled"))
+    enabled = QCheckBox(tr("checkin.enabled"), parent)
     enabled.setChecked(True)
     enabled.setFixedHeight(24)
     condition_row.addWidget(enabled)
@@ -287,7 +288,7 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
 
     layout.addStretch(1)
 
-    last = QLabel(tr("checkin.last_run", value="-"))
+    last = QLabel(tr("checkin.last_run", value="-"), parent)
     last.setObjectName("CheckinLastRunLabel")
     last.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     layout.addWidget(last)
@@ -297,8 +298,8 @@ def _build_status_card(self, layout, site: str, title: str, feature_text: str) -
     setattr(self, f"checkin_{site}_last_run", last)
 
 
-def _scroll_page(page: QWidget) -> QScrollArea:
-    scroll = QScrollArea()
+def _scroll_page(page: QWidget, parent=None) -> QScrollArea:
+    scroll = QScrollArea(parent)
     scroll.setObjectName("CheckinConfigScroll")
     scroll.setWidgetResizable(True)
     scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -308,14 +309,14 @@ def _scroll_page(page: QWidget) -> QScrollArea:
     return scroll
 
 
-def _build_zod_config_page(self) -> QWidget:
-    page = QWidget()
+def _build_zod_config_page(self, parent=None) -> QWidget:
+    page = QWidget(parent)
     page.setObjectName("CheckinConfigPage")
     grid = _form_grid(page)
 
-    self.checkin_zod_site = _line_edit("https://zodgame.xyz")
-    self.checkin_zod_cookie = _text_edit(tr("checkin.cookie.placeholder"), 92)
-    self.checkin_zod_mood = QComboBox()
+    self.checkin_zod_site = _line_edit("https://zodgame.xyz", page)
+    self.checkin_zod_cookie = _text_edit(tr("checkin.cookie.placeholder"), 92, page)
+    self.checkin_zod_mood = QComboBox(page)
     self.checkin_zod_mood.setObjectName("ValueComboBox")
     self.checkin_zod_mood.setMinimumHeight(38)
     for code in ZOD_MOOD_CODES:
@@ -325,7 +326,7 @@ def _build_zod_config_page(self) -> QWidget:
             tr("checkin.mood.tooltip", code=code),
             Qt.ItemDataRole.ToolTipRole,
         )
-    self.checkin_zod_todaysay = _line_edit("random")
+    self.checkin_zod_todaysay = _line_edit("random", page)
 
     _add_form_row(grid, 0, tr("checkin.field.site_url"), self.checkin_zod_site)
     _add_form_row(grid, 1, "Cookie", self.checkin_zod_cookie)
@@ -335,18 +336,18 @@ def _build_zod_config_page(self) -> QWidget:
     return page
 
 
-def _build_mguawu_config_page(self) -> QWidget:
-    page = QWidget()
+def _build_mguawu_config_page(self, parent=None) -> QWidget:
+    page = QWidget(parent)
     page.setObjectName("CheckinConfigPage")
     grid = _form_grid(page)
 
-    self.checkin_mguawu_site = _line_edit("https://mguawu.org")
-    self.checkin_mguawu_cookie = _text_edit(tr("checkin.cookie.placeholder"), 92)
-    self.checkin_water_enabled = QCheckBox(tr("checkin.water.enabled"))
+    self.checkin_mguawu_site = _line_edit("https://mguawu.org", page)
+    self.checkin_mguawu_cookie = _text_edit(tr("checkin.cookie.placeholder"), 92, page)
+    self.checkin_water_enabled = QCheckBox(tr("checkin.water.enabled"), page)
     self.checkin_water_enabled.setMinimumHeight(34)
     self.checkin_water_enabled.toggled.connect(lambda checked: _set_mguawu_water_state(self, checked))
-    self.checkin_water_url = _line_edit("")
-    self.checkin_water_content = _text_edit(tr("checkin.water.content_placeholder"), 92)
+    self.checkin_water_url = _line_edit("", page)
+    self.checkin_water_content = _text_edit(tr("checkin.water.content_placeholder"), 92, page)
 
     _add_form_row(grid, 0, tr("checkin.field.site_url"), self.checkin_mguawu_site)
     _add_form_row(grid, 1, "Cookie", self.checkin_mguawu_cookie)
@@ -366,16 +367,16 @@ def _form_grid(page: QWidget) -> QGridLayout:
     return grid
 
 
-def _line_edit(placeholder: str) -> QLineEdit:
-    line = QLineEdit()
+def _line_edit(placeholder: str, parent=None) -> QLineEdit:
+    line = QLineEdit(parent)
     line.setObjectName("PathLineEdit")
     line.setPlaceholderText(placeholder)
     line.setMinimumHeight(38)
     return line
 
 
-def _text_edit(placeholder: str, height: int) -> QTextEdit:
-    edit = QTextEdit()
+def _text_edit(placeholder: str, height: int, parent=None) -> QTextEdit:
+    edit = QTextEdit(parent)
     edit.setPlaceholderText(placeholder)
     edit.setFixedHeight(height)
     edit.setAcceptRichText(False)

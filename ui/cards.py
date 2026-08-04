@@ -4,8 +4,8 @@ from PySide6.QtWidgets import QGroupBox, QVBoxLayout, QLabel, QSizePolicy
 
 
 class ThemedCard(QGroupBox):
-    def __init__(self, title: str = ""):
-        super().__init__(title)
+    def __init__(self, title: str = "", parent=None):
+        super().__init__(title, parent)
         self._cut_corner_enabled = False
         self._cut_corner_margin_applied = False
         self._cyberpunk_hovered = False
@@ -220,13 +220,13 @@ class ThemedCard(QGroupBox):
             painter.drawPath(top_path)
 
 
-def create_card(title="", object_name=""):
+def create_card(title="", object_name="", parent=None):
     """创建内部标题卡片。
 
     不使用 QGroupBox 原生悬浮标题，标题作为 QLabel 放入卡片内部，
     视觉层次更稳定，布局利用率也更高。
     """
-    card = ThemedCard("")
+    card = ThemedCard("", parent)
     card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     if object_name:
         card.setObjectName(object_name)

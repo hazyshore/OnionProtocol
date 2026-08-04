@@ -1478,20 +1478,22 @@ class AutoUnpackerApp(QMainWindow):
         self.apply_wallpaper_theme()
 
     def create_card(self, title="", object_name=""):
-        return build_card(title, object_name)
+        # Parent cards immediately during page construction so they never
+        # exist as transient top-level windows before entering a layout.
+        return build_card(title, object_name, getattr(self, "content_stack", self))
 
     def add_form_label(self, layout, text):
         return build_form_label(layout, text)
 
     def create_page_header(self, title, subtitle):
-        header = QFrame()
+        header = QFrame(getattr(self, "content_frame", self))
         header.setObjectName("PageHeader")
         header_layout = QVBoxLayout(header)
         header_layout.setContentsMargins(14, 10, 14, 10)
         header_layout.setSpacing(2)
-        title_label = QLabel(title)
+        title_label = QLabel(title, header)
         title_label.setObjectName("PageSectionTitle")
-        subtitle_label = QLabel(subtitle)
+        subtitle_label = QLabel(subtitle, header)
         subtitle_label.setObjectName("PageSectionSubtitle")
         header_layout.addWidget(title_label)
         header_layout.addWidget(subtitle_label)
@@ -1621,6 +1623,10 @@ class AutoUnpackerApp(QMainWindow):
             controller.finish_status_task(token)
 
     def setup_ui(self):
+        app = QApplication.instance()
+        preexisting_top_levels = {
+            id(widget) for widget in app.topLevelWidgets()
+        } if app is not None else set()
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         central_widget = QWidget()
@@ -1830,6 +1836,7 @@ class AutoUnpackerApp(QMainWindow):
         self.setup_log_tab()
         self.setup_settings_tab()
         self.setup_about_tab()
+        self._adopt_orphaned_page_widgets(preexisting_top_levels)
         self.bind_action_feedback_reset_events()
         self.capture_scalable_dimensions()
         self.switch_page(0)
@@ -1837,6 +1844,32 @@ class AutoUnpackerApp(QMainWindow):
         self.update_window_chrome()
 
         self.log_tool_environment()
+
+    def _adopt_orphaned_page_widgets(self, preexisting_top_levels=None):
+        """Attach widgets created without an explicit parent during page setup.
+
+        A few legacy page builders construct controls before adding them to a
+        layout.  Qt temporarily treats those controls as top-level widgets;
+        adopting them before the first window show prevents startup flashes
+        without changing their layout, styling, or behavior.
+        """
+        app = QApplication.instance()
+        if app is None:
+            return
+        preexisting_top_levels = set(preexisting_top_levels or ())
+        for widget in list(app.topLevelWidgets()):
+            if (
+                widget is self
+                or id(widget) in preexisting_top_levels
+                or widget.parentWidget() is not None
+            ):
+                continue
+            if widget.windowType() not in {
+                Qt.WindowType.Widget,
+                Qt.WindowType.Window,
+            }:
+                continue
+            widget.setParent(self.content_stack)
 
     def log_tool_environment(self):
         """启动时输出压缩工具路径和版本状态。"""

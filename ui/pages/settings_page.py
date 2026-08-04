@@ -108,7 +108,7 @@ def setup_settings_page(window):
     page_layout.setContentsMargins(0, 0, 0, 0)
     page_layout.setSpacing(0)
 
-    self.settings_scroll_area = QScrollArea()
+    self.settings_scroll_area = QScrollArea(self.tab_settings)
     self.settings_scroll_area.setObjectName("SettingsScrollArea")
     self.settings_scroll_area.setWidgetResizable(True)
     self.settings_scroll_area.setFrameShape(QFrame.Shape.NoFrame)
@@ -123,7 +123,7 @@ def setup_settings_page(window):
         Qt.WidgetAttribute.WA_StyledBackground, True
     )
 
-    settings_content = QWidget()
+    settings_content = QWidget(self.settings_scroll_area)
     settings_content.setObjectName("SettingsScrollContent")
     settings_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
     layout = QVBoxLayout(settings_content)
@@ -136,7 +136,7 @@ def setup_settings_page(window):
         tr("settings.language.card_title"), "KoiSharePanel"
     )
     _apply_settings_card_layout(language_layout)
-    language_hint = QLabel(tr("settings.language.hint"))
+    language_hint = QLabel(tr("settings.language.hint"), group_language)
     language_hint.setObjectName("ToolHintLabel")
     language_hint.setWordWrap(True)
     language_layout.addWidget(language_hint)
@@ -144,10 +144,10 @@ def setup_settings_page(window):
     language_row = QHBoxLayout()
     language_row.setContentsMargins(0, 0, 0, 0)
     language_row.setSpacing(8)
-    language_label = QLabel(tr("settings.language.label"))
+    language_label = QLabel(tr("settings.language.label"), group_language)
     language_label.setObjectName("FormLabel")
     language_label.setMinimumWidth(96)
-    self.language_combo = _NoClosedWheelComboBox()
+    self.language_combo = _NoClosedWheelComboBox(group_language)
     self.language_combo.setObjectName("ValueComboBox")
     for info in available_locales():
         self.language_combo.addItem(info.name, info.locale)
@@ -160,16 +160,14 @@ def setup_settings_page(window):
     language_row.addWidget(language_label)
     language_row.addWidget(self.language_combo, 1)
     language_layout.addLayout(language_row)
-    self.language_status_label = QLabel("")
+    self.language_status_label = QLabel("", group_language)
     self.language_status_label.setObjectName("ToolDetailLabel")
     self.language_status_label.setProperty("_theme_no_text_glow", True)
     self.language_status_label.setWordWrap(True)
     language_layout.addWidget(self.language_status_label)
     group_koi, koi_layout = self.create_card(tr("settings.paths.title"), "KoiSharePanel")
     _apply_settings_card_layout(koi_layout)
-    koi_hint = QLabel(
-        tr("settings.paths.hint")
-    )
+    koi_hint = QLabel(tr("settings.paths.hint"), group_koi)
     koi_hint.setObjectName("ToolHintLabel")
     koi_hint.setWordWrap(True)
     koi_layout.addWidget(koi_hint)
@@ -205,7 +203,7 @@ def setup_settings_page(window):
         lambda: open_koi_path(self, "mod_repository_2", tr("settings.paths.mod_repository_2")),
     )
 
-    self.koi_paths_status_label = QLabel(tr("settings.paths.not_loaded"))
+    self.koi_paths_status_label = QLabel(tr("settings.paths.not_loaded"), group_koi)
     self.koi_paths_status_label.setObjectName("ToolDetailLabel")
     self.koi_paths_status_label.setProperty("_theme_no_text_glow", True)
     self.koi_paths_status_label.setWordWrap(True)
@@ -214,9 +212,7 @@ def setup_settings_page(window):
 
     group_tools, tool_layout = self.create_card(tr("settings.tools.title"), "KoiSharePanel")
     _apply_settings_card_layout(tool_layout)
-    tool_hint = QLabel(
-        tr("settings.tools.hint")
-    )
+    tool_hint = QLabel(tr("settings.tools.hint"), group_tools)
     tool_hint.setObjectName("ToolHintLabel")
     tool_hint.setWordWrap(True)
     tool_layout.addWidget(tool_hint)
@@ -236,7 +232,7 @@ def setup_settings_page(window):
         lambda: clear_tool_path(self, "sevenzip", "7-Zip"),
         lambda: open_tool_path(self, "sevenzip", "7-Zip"),
     )
-    self.tool_paths_status_label = QLabel(tr("settings.tools.not_loaded"))
+    self.tool_paths_status_label = QLabel(tr("settings.tools.not_loaded"), group_tools)
     self.tool_paths_status_label.setObjectName("ToolDetailLabel")
     self.tool_paths_status_label.setProperty("_theme_no_text_glow", True)
     self.tool_paths_status_label.setWordWrap(True)
@@ -245,9 +241,7 @@ def setup_settings_page(window):
 
     group_output, output_layout = self.create_card(tr("settings.output.title"), "KoiSharePanel")
     _apply_settings_card_layout(output_layout)
-    output_hint = QLabel(
-        tr("settings.output.hint")
-    )
+    output_hint = QLabel(tr("settings.output.hint"), group_output)
     output_hint.setObjectName("ToolHintLabel")
     output_hint.setWordWrap(True)
     output_layout.addWidget(output_hint)
@@ -259,7 +253,7 @@ def setup_settings_page(window):
         lambda: self.open_dir_from_line(self.out_line, tr("settings.output.unpack")),
     )
     self.out_line.setText(str(self.default_unpack_dir))
-    self.cb_unpack_output_to_source = QCheckBox(tr("settings.output.source"))
+    self.cb_unpack_output_to_source = QCheckBox(tr("settings.output.source"), group_output)
     self.cb_unpack_output_to_source.setToolTip(
         tr("settings.output.source_tooltip")
     )
@@ -284,9 +278,7 @@ def setup_settings_page(window):
 
     group_index, index_layout = self.create_card(tr("settings.index.title"), "KoiSharePanel")
     _apply_settings_card_layout(index_layout)
-    index_hint = QLabel(
-        tr("settings.index.hint")
-    )
+    index_hint = QLabel(tr("settings.index.hint"), group_index)
     index_hint.setObjectName("ToolHintLabel")
     index_hint.setWordWrap(True)
     index_layout.addWidget(index_hint)
@@ -301,13 +293,11 @@ def setup_settings_page(window):
 
     group_cloud, cloud_layout = self.create_card(tr("settings.cloud.title"), "KoiSharePanel")
     _apply_settings_card_layout(cloud_layout)
-    cloud_hint = QLabel(
-        tr("settings.cloud.hint")
-    )
+    cloud_hint = QLabel(tr("settings.cloud.hint"), group_cloud)
     cloud_hint.setObjectName("ToolHintLabel")
     cloud_hint.setWordWrap(True)
     cloud_layout.addWidget(cloud_hint)
-    self.cloud_mirror_enabled_check = QCheckBox(tr("settings.cloud.enable"))
+    self.cloud_mirror_enabled_check = QCheckBox(tr("settings.cloud.enable"), group_cloud)
     self.cloud_mirror_enabled_check.stateChanged.connect(
         lambda _state: save_cloud_mirror_settings(self)
     )
@@ -316,31 +306,31 @@ def setup_settings_page(window):
     key_row = QHBoxLayout()
     key_row.setContentsMargins(0, 0, 0, 0)
     key_row.setSpacing(8)
-    key_label = QLabel(tr("settings.cloud.member_key"))
+    key_label = QLabel(tr("settings.cloud.member_key"), group_cloud)
     key_label.setObjectName("FormLabel")
     key_label.setMinimumWidth(96)
-    self.cloud_mirror_token_line = QLineEdit()
+    self.cloud_mirror_token_line = QLineEdit(group_cloud)
     self.cloud_mirror_token_line.setObjectName("PathLineEdit")
     self.cloud_mirror_token_line.setPlaceholderText("opz_paid_xxx")
     self.cloud_mirror_token_line.editingFinished.connect(
         lambda: save_cloud_mirror_settings(self)
     )
     self.cloud_mirror_token_line.setEchoMode(QLineEdit.EchoMode.Password)
-    self.btn_cloud_key_paste = QPushButton(tr("settings.cloud.paste"))
+    self.btn_cloud_key_paste = QPushButton(tr("settings.cloud.paste"), group_cloud)
     self.btn_cloud_key_paste.setObjectName("SettingsPathButton")
     self.btn_cloud_key_paste.clicked.connect(lambda: paste_cloud_mirror_key(self))
-    self.btn_cloud_key_clear = QPushButton(tr("settings.cloud.clear"))
+    self.btn_cloud_key_clear = QPushButton(tr("settings.cloud.clear"), group_cloud)
     self.btn_cloud_key_clear.setObjectName("SettingsPathButton")
     self.btn_cloud_key_clear.clicked.connect(lambda: clear_cloud_mirror_key(self))
-    self.btn_cloud_afdian_claim_page = QPushButton(tr("settings.cloud.afdian"))
+    self.btn_cloud_afdian_claim_page = QPushButton(tr("settings.cloud.afdian"), group_cloud)
     self.btn_cloud_afdian_claim_page.setObjectName("SettingsPathButton")
     self.btn_cloud_afdian_claim_page.setProperty("sponsorChannel", "afdian")
     self.btn_cloud_afdian_claim_page.clicked.connect(lambda: open_afdian_claim_page(self))
-    self.btn_cloud_kofi_claim_page = QPushButton(tr("settings.cloud.kofi"))
+    self.btn_cloud_kofi_claim_page = QPushButton(tr("settings.cloud.kofi"), group_cloud)
     self.btn_cloud_kofi_claim_page.setObjectName("SettingsPathButton")
     self.btn_cloud_kofi_claim_page.setProperty("sponsorChannel", "kofi")
     self.btn_cloud_kofi_claim_page.clicked.connect(lambda: open_kofi_claim_page(self))
-    self.btn_cloud_member_status = QPushButton(tr("settings.cloud.check"))
+    self.btn_cloud_member_status = QPushButton(tr("settings.cloud.check"), group_cloud)
     self.btn_cloud_member_status.setObjectName("PrimaryActionButton")
     self.btn_cloud_member_status.clicked.connect(
         lambda: check_cloud_member_status(self)
@@ -365,18 +355,18 @@ def setup_settings_page(window):
     self.btn_cloud_kofi_claim_page.setVisible(not show_afdian)
     cloud_layout.addLayout(key_row)
 
-    self.cloud_member_status_label = QLabel(tr("settings.cloud.unchecked"))
+    self.cloud_member_status_label = QLabel(tr("settings.cloud.unchecked"), group_cloud)
     self.cloud_member_status_label.setObjectName("ToolDetailLabel")
     self.cloud_member_status_label.setProperty("_theme_no_text_glow", True)
     self.cloud_member_status_label.setWordWrap(True)
     cloud_layout.addWidget(self.cloud_member_status_label)
 
-    self.cloud_mirror_advanced_check = QCheckBox(tr("settings.cloud.advanced"))
+    self.cloud_mirror_advanced_check = QCheckBox(tr("settings.cloud.advanced"), group_cloud)
     self.cloud_mirror_advanced_check.stateChanged.connect(
         lambda _state: toggle_cloud_advanced_settings(self, save=True)
     )
     cloud_layout.addWidget(self.cloud_mirror_advanced_check)
-    self.cloud_mirror_advanced_panel = QWidget()
+    self.cloud_mirror_advanced_panel = QWidget(group_cloud)
     advanced_layout = QVBoxLayout(self.cloud_mirror_advanced_panel)
     advanced_layout.setContentsMargins(0, 0, 0, 0)
     advanced_layout.setSpacing(7)
@@ -394,9 +384,7 @@ def setup_settings_page(window):
         tr("settings.performance.title"), "KoiSharePanel"
     )
     _apply_settings_card_layout(resource_cache_layout)
-    resource_cache_hint = QLabel(
-        tr("settings.performance.hint")
-    )
+    resource_cache_hint = QLabel(tr("settings.performance.hint"), group_resource_cache)
     resource_cache_hint.setObjectName("ToolHintLabel")
     resource_cache_hint.setWordWrap(True)
     resource_cache_layout.addWidget(resource_cache_hint)
@@ -420,9 +408,7 @@ def setup_settings_page(window):
 
     group_theme, theme_layout = self.create_card(tr("settings.theme.title"), "KoiSharePanel")
     _apply_settings_card_layout(theme_layout)
-    theme_hint = QLabel(
-        tr("settings.theme.hint")
-    )
+    theme_hint = QLabel(tr("settings.theme.hint"), group_theme)
     theme_hint.setObjectName("ToolHintLabel")
     theme_hint.setWordWrap(True)
     theme_layout.addWidget(theme_hint)
@@ -430,21 +416,21 @@ def setup_settings_page(window):
     theme_row = QHBoxLayout()
     theme_row.setContentsMargins(0, 0, 0, 0)
     theme_row.setSpacing(8)
-    theme_label = QLabel(tr("settings.theme.label"))
+    theme_label = QLabel(tr("settings.theme.label"), group_theme)
     theme_label.setObjectName("FormLabel")
     theme_label.setMinimumWidth(96)
-    self.theme_combo = _NoClosedWheelComboBox()
+    self.theme_combo = _NoClosedWheelComboBox(group_theme)
     self.theme_combo.setObjectName("ValueComboBox")
     self.theme_combo.currentIndexChanged.connect(
         lambda _index: apply_selected_theme(self)
     )
-    self.btn_refresh_themes = QPushButton(tr("settings.theme.refresh"))
+    self.btn_refresh_themes = QPushButton(tr("settings.theme.refresh"), group_theme)
     self.btn_refresh_themes.setObjectName("SettingsPathButton")
     self.btn_refresh_themes.clicked.connect(lambda: refresh_theme_settings(self))
-    self.btn_open_theme_dir = QPushButton(tr("settings.theme.open_folder"))
+    self.btn_open_theme_dir = QPushButton(tr("settings.theme.open_folder"), group_theme)
     self.btn_open_theme_dir.setObjectName("SettingsPathButton")
     self.btn_open_theme_dir.clicked.connect(lambda: open_theme_folder(self))
-    self.btn_load_theme_file = QPushButton(tr("settings.theme.import"))
+    self.btn_load_theme_file = QPushButton(tr("settings.theme.import"), group_theme)
     self.btn_load_theme_file.setObjectName("SettingsPathButton")
     self.btn_load_theme_file.clicked.connect(lambda: choose_theme_file(self))
     for button in (
@@ -459,7 +445,7 @@ def setup_settings_page(window):
     theme_row.addWidget(self.btn_open_theme_dir)
     theme_row.addWidget(self.btn_load_theme_file)
     theme_layout.addLayout(theme_row)
-    self.theme_status_label = QLabel("")
+    self.theme_status_label = QLabel("", group_theme)
     self.theme_status_label.setObjectName("ToolDetailLabel")
     self.theme_status_label.setProperty("_theme_no_text_glow", True)
     self.theme_status_label.setWordWrap(True)
@@ -487,25 +473,26 @@ def _path_row(
     *,
     clear_callback=None,
 ):
-    row = QHBoxLayout()
+    row_host = QWidget(getattr(self, "tab_settings", self))
+    row = QHBoxLayout(row_host)
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(8)
-    label = QLabel(label_text)
+    label = QLabel(label_text, row_host)
     label.setObjectName("FormLabel")
     label.setMinimumWidth(96)
-    line = QLineEdit()
+    line = QLineEdit(row_host)
     line.setObjectName("PathLineEdit")
     line.setReadOnly(True)
     line.setPlaceholderText(tr("settings.path.not_set"))
-    btn_choose = QPushButton(tr("settings.path.choose"))
+    btn_choose = QPushButton(tr("settings.path.choose"), row_host)
     btn_choose.setObjectName("SettingsPathButton")
     btn_choose.clicked.connect(choose_callback)
     btn_clear = None
     if callable(clear_callback):
-        btn_clear = QPushButton(tr("settings.path.clear"))
+        btn_clear = QPushButton(tr("settings.path.clear"), row_host)
         btn_clear.setObjectName("SettingsPathButton")
         btn_clear.clicked.connect(clear_callback)
-    btn_open = QPushButton(tr("settings.path.open"))
+    btn_open = QPushButton(tr("settings.path.open"), row_host)
     btn_open.setObjectName("SettingsPathButton")
     btn_open.clicked.connect(open_callback)
     for button in (btn_choose, btn_clear, btn_open):
@@ -518,30 +505,31 @@ def _path_row(
     if btn_clear is not None:
         row.addWidget(btn_clear)
     row.addWidget(btn_open)
-    parent_layout.addLayout(row)
+    parent_layout.addWidget(row_host)
     return line
 
 
 def _tool_path_row(
     self, parent_layout, label_text, choose_callback, clear_callback, open_callback
 ):
-    row = QHBoxLayout()
+    row_host = QWidget(getattr(self, "tab_settings", self))
+    row = QHBoxLayout(row_host)
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(8)
-    label = QLabel(label_text)
+    label = QLabel(label_text, row_host)
     label.setObjectName("FormLabel")
     label.setMinimumWidth(96)
-    line = QLineEdit()
+    line = QLineEdit(row_host)
     line.setObjectName("PathLineEdit")
     line.setReadOnly(True)
     line.setPlaceholderText(tr("settings.path.auto_detect"))
-    btn_choose = QPushButton(tr("settings.path.choose"))
+    btn_choose = QPushButton(tr("settings.path.choose"), row_host)
     btn_choose.setObjectName("SettingsPathButton")
     btn_choose.clicked.connect(choose_callback)
-    btn_clear = QPushButton(tr("settings.path.auto"))
+    btn_clear = QPushButton(tr("settings.path.auto"), row_host)
     btn_clear.setObjectName("SettingsPathButton")
     btn_clear.clicked.connect(clear_callback)
-    btn_open = QPushButton(tr("settings.path.open"))
+    btn_open = QPushButton(tr("settings.path.open"), row_host)
     btn_open.setObjectName("SettingsPathButton")
     btn_open.clicked.connect(open_callback)
     for button in (btn_choose, btn_clear, btn_open):
@@ -551,24 +539,25 @@ def _tool_path_row(
     row.addWidget(btn_choose)
     row.addWidget(btn_clear)
     row.addWidget(btn_open)
-    parent_layout.addLayout(row)
+    parent_layout.addWidget(row_host)
     return line
 
 
 def _editable_row(self, parent_layout, label_text, placeholder, changed_callback):
-    row = QHBoxLayout()
+    row_host = QWidget(getattr(self, "tab_settings", self))
+    row = QHBoxLayout(row_host)
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(8)
-    label = QLabel(label_text)
+    label = QLabel(label_text, row_host)
     label.setObjectName("FormLabel")
     label.setMinimumWidth(96)
-    line = QLineEdit()
+    line = QLineEdit(row_host)
     line.setObjectName("PathLineEdit")
     line.setPlaceholderText(placeholder)
     line.editingFinished.connect(changed_callback)
     row.addWidget(label)
     row.addWidget(line, 1)
-    parent_layout.addLayout(row)
+    parent_layout.addWidget(row_host)
     return line
 
 

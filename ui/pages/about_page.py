@@ -178,27 +178,27 @@ def _round_avatar_pixmap(path: str, size: int) -> QPixmap:
     return avatar
 
 
-def _add_credit_section(layout, title: str, items: list[dict[str, str]]):
-    title_label = QLabel(title)
+def _add_credit_section(layout, title: str, items: list[dict[str, str]], parent=None):
+    title_label = QLabel(title, parent)
     title_label.setObjectName("SettingsTitle")
     title_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
     layout.addWidget(title_label)
 
     for item in items:
-        row = QFrame()
+        row = QFrame(parent)
         row.setObjectName("ToolStatusRow")
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(10)
 
-        name_label = QLabel(_credit_name_html(item))
+        name_label = QLabel(_credit_name_html(item), row)
         name_label.setObjectName("ToolNameLabel")
         name_label.setTextFormat(Qt.TextFormat.RichText)
         name_label.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
         name_label.setOpenExternalLinks(True)
         name_label.setMinimumWidth(150)
 
-        role_label = QLabel(item.get("role", "") or tr(item.get("role_key", "")))
+        role_label = QLabel(item.get("role", "") or tr(item.get("role_key", "")), row)
         role_label.setObjectName("ToolDetailLabel")
         _disable_theme_text_glow(role_label)
         role_label.setWordWrap(True)
@@ -305,7 +305,7 @@ def setup_about_page(window):
     page_layout.setContentsMargins(0, 0, 0, 0)
     page_layout.setSpacing(0)
 
-    self.about_scroll_area = QScrollArea()
+    self.about_scroll_area = QScrollArea(self.tab_about)
     self.about_scroll_area.setObjectName("AboutScrollArea")
     self.about_scroll_area.setWidgetResizable(True)
     self.about_scroll_area.setFrameShape(QFrame.Shape.NoFrame)
@@ -314,7 +314,7 @@ def setup_about_page(window):
     self.about_scroll_area.viewport().setObjectName("AboutScrollViewport")
     self.about_scroll_area.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
-    about_content = QWidget()
+    about_content = QWidget(self.about_scroll_area)
     about_content.setObjectName("AboutScrollContent")
     about_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
     layout = QVBoxLayout(about_content)
@@ -328,13 +328,13 @@ def setup_about_page(window):
     group_tools.setSizePolicy(group_tools.sizePolicy().horizontalPolicy(), group_tools.sizePolicy().verticalPolicy())
 
     def add_tool_status(info):
-        row = QFrame()
+        row = QFrame(group_tools)
         row.setObjectName("ToolStatusRow")
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(10)
 
-        name_label = QLabel(info.name if info else tr("about.tools.unknown"))
+        name_label = QLabel(info.name if info else tr("about.tools.unknown"), row)
         name_label.setObjectName("ToolNameLabel")
         name_label.setProperty("aboutToolStatusGlow", True)
         name_label.setProperty("aboutToolStatusGlowToken", "report_text")
@@ -355,7 +355,7 @@ def setup_about_page(window):
                 detail_text = f"{info.detail}\n{tr('about.tools.path', path=info.path)}"
                 state_name = "ToolStatusWarn"
 
-        status_label = QLabel(status_text)
+        status_label = QLabel(status_text, row)
         status_label.setObjectName(state_name)
         status_label.setProperty("aboutToolStatusGlow", True)
         status_label.setProperty(
@@ -364,7 +364,7 @@ def setup_about_page(window):
         )
         status_label.setMinimumWidth(160)
 
-        detail_label = QLabel(detail_text)
+        detail_label = QLabel(detail_text, row)
         detail_label.setObjectName("ToolDetailLabel")
         detail_label.setProperty("aboutToolDetail", True)
         _disable_theme_text_glow(detail_label)
@@ -378,7 +378,7 @@ def setup_about_page(window):
     add_tool_status(getattr(self, "winrar_version_info", None))
     add_tool_status(getattr(self, "sz_version_info", None))
 
-    hint = QLabel(tr("about.tools.hint"))
+    hint = QLabel(tr("about.tools.hint"), group_tools)
     hint.setObjectName("ToolHintLabel")
     _disable_theme_text_glow(hint)
     hint.setWordWrap(True)
@@ -388,26 +388,26 @@ def setup_about_page(window):
     group_update, update_layout = self.create_card(tr("about.update.title"), "KoiSharePanel")
     _apply_about_card_layout(update_layout)
 
-    update_row = QFrame()
+    update_row = QFrame(group_update)
     update_row.setObjectName("ToolStatusRow")
     update_row_layout = QHBoxLayout(update_row)
     update_row_layout.setContentsMargins(0, 0, 0, 0)
     update_row_layout.setSpacing(10)
 
-    update_name = QLabel(tr("about.update.application"))
+    update_name = QLabel(tr("about.update.application"), update_row)
     update_name.setObjectName("ToolNameLabel")
     update_name.setProperty("aboutToolStatusGlow", True)
     update_name.setProperty("aboutToolStatusGlowToken", "report_text")
     update_name.setMinimumWidth(72)
 
-    update_status = QLabel(tr("about.update.current"))
+    update_status = QLabel(tr("about.update.current"), update_row)
     update_status.setObjectName("ToolStatusOk")
     update_status.setProperty("aboutToolStatusGlow", True)
     update_status.setProperty("aboutToolStatusGlowToken", "success")
     update_status.setMinimumWidth(160)
     self.about_update_status_label = update_status
 
-    update_detail = QLabel("")
+    update_detail = QLabel("", update_row)
     update_detail.setObjectName("ToolDetailLabel")
     update_detail.setProperty("aboutToolDetail", True)
     _disable_theme_text_glow(update_detail)
@@ -424,20 +424,20 @@ def setup_about_page(window):
     update_buttons.setSpacing(8)
     update_buttons.addStretch(1)
 
-    check_button = QPushButton(tr("about.update.check"))
+    check_button = QPushButton(tr("about.update.check"), group_update)
     check_button.setObjectName("PrimaryActionButton")
     check_button.setFixedHeight(30)
     check_button.clicked.connect(lambda: self.start_update_check(silent=False))
     self.about_update_check_button = check_button
 
-    download_button = QPushButton(tr("about.update.download"))
+    download_button = QPushButton(tr("about.update.download"), group_update)
     download_button.setObjectName("PrimaryActionButton")
     download_button.setFixedHeight(30)
     download_button.clicked.connect(self.open_update_download_page)
     download_button.hide()
     self.about_update_download_button = download_button
 
-    skip_button = QPushButton(tr("about.update.skip"))
+    skip_button = QPushButton(tr("about.update.skip"), group_update)
     skip_button.setObjectName("SecondaryActionButton")
     skip_button.setFixedHeight(30)
     skip_button.clicked.connect(self.skip_current_update_version)
@@ -457,19 +457,19 @@ def setup_about_page(window):
     sponsor_layout.setSpacing(4)
     sponsor_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-    sponsor_body = QFrame()
+    sponsor_body = QFrame(group_sponsor)
     sponsor_body.setObjectName("ToolStatusRow")
     sponsor_body_layout = QHBoxLayout(sponsor_body)
     sponsor_body_layout.setContentsMargins(0, 0, 0, 0)
     sponsor_body_layout.setSpacing(16)
 
-    sponsor_channels_panel = QFrame()
+    sponsor_channels_panel = QFrame(sponsor_body)
     sponsor_channels_panel.setObjectName("ToolStatusRow")
     sponsor_channels_layout = QVBoxLayout(sponsor_channels_panel)
     sponsor_channels_layout.setContentsMargins(0, 0, 0, 0)
     sponsor_channels_layout.setSpacing(0)
 
-    sponsor_logo = QLabel(tr("about.sponsor.afdian_brand"))
+    sponsor_logo = QLabel(tr("about.sponsor.afdian_brand"), sponsor_channels_panel)
     sponsor_logo.setObjectName("AboutSponsorLogo")
     sponsor_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
     sponsor_logo.setMinimumWidth(380)
@@ -477,7 +477,7 @@ def setup_about_page(window):
     sponsor_logo.setProperty("sponsorChannel", "afdian")
     self.about_sponsor_logo_label = sponsor_logo
 
-    kofi_label = QLabel(tr("about.sponsor.kofi"))
+    kofi_label = QLabel(tr("about.sponsor.kofi"), sponsor_channels_panel)
     kofi_label.setObjectName("AboutSponsorLogo")
     kofi_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
     kofi_label.setMinimumWidth(380)
@@ -487,17 +487,17 @@ def setup_about_page(window):
     sponsor_channels_layout.addWidget(sponsor_logo)
     sponsor_channels_layout.addWidget(kofi_label)
 
-    sponsor_text_panel = QFrame()
+    sponsor_text_panel = QFrame(sponsor_body)
     sponsor_text_panel.setObjectName("ToolStatusRow")
     sponsor_text_layout = QVBoxLayout(sponsor_text_panel)
     sponsor_text_layout.setContentsMargins(0, 0, 0, 0)
     sponsor_text_layout.setSpacing(4)
 
-    sponsor_title = QLabel(tr("about.sponsor.service_title"))
+    sponsor_title = QLabel(tr("about.sponsor.service_title"), sponsor_text_panel)
     sponsor_title.setObjectName("SettingsTitle")
     sponsor_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
-    sponsor_desc = QLabel(tr("about.sponsor.description"))
+    sponsor_desc = QLabel(tr("about.sponsor.description"), sponsor_text_panel)
     sponsor_desc.setObjectName("ToolDetailLabel")
     sponsor_desc.setProperty("aboutToolDetail", True)
     _disable_theme_text_glow(sponsor_desc)
@@ -508,24 +508,24 @@ def setup_about_page(window):
     sponsor_buttons.setSpacing(8)
     sponsor_buttons.addStretch(1)
 
-    afdian_button = QPushButton(tr("about.sponsor.afdian_subscribe"))
+    afdian_button = QPushButton(tr("about.sponsor.afdian_subscribe"), sponsor_text_panel)
     afdian_button.setObjectName("PrimaryActionButton")
     afdian_button.setProperty("sponsorChannel", "afdian")
     afdian_button.clicked.connect(
         lambda: _open_external_page(AFDIAN_SPONSOR_URL)
     )
 
-    kofi_button = QPushButton(tr("about.sponsor.kofi_subscribe"))
+    kofi_button = QPushButton(tr("about.sponsor.kofi_subscribe"), sponsor_text_panel)
     kofi_button.setObjectName("PrimaryActionButton")
     kofi_button.setProperty("sponsorChannel", "kofi")
     kofi_button.clicked.connect(lambda: _open_external_page(KOFI_SPONSOR_URL))
 
-    afdian_claim_button = QPushButton(tr("about.sponsor.afdian_claim"))
+    afdian_claim_button = QPushButton(tr("about.sponsor.afdian_claim"), sponsor_text_panel)
     afdian_claim_button.setObjectName("SettingsPathButton")
     afdian_claim_button.setProperty("sponsorChannel", "afdian")
     afdian_claim_button.clicked.connect(lambda: _open_external_page(AFDIAN_CLAIM_URL))
 
-    kofi_claim_button = QPushButton(tr("about.sponsor.kofi_claim"))
+    kofi_claim_button = QPushButton(tr("about.sponsor.kofi_claim"), sponsor_text_panel)
     kofi_claim_button.setObjectName("SettingsPathButton")
     kofi_claim_button.setProperty("sponsorChannel", "kofi")
     kofi_claim_button.clicked.connect(lambda: _open_external_page(KOFI_CLAIM_URL))
@@ -555,19 +555,19 @@ def setup_about_page(window):
     _apply_about_card_layout(credits_layout)
     credits_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-    credits_body = QFrame()
+    credits_body = QFrame(group_credits)
     credits_body.setObjectName("ToolStatusRow")
     credits_body_layout = QHBoxLayout(credits_body)
     credits_body_layout.setContentsMargins(0, 2, 0, 0)
     credits_body_layout.setSpacing(22)
 
-    profile_panel = QFrame()
+    profile_panel = QFrame(credits_body)
     profile_panel.setObjectName("ToolStatusRow")
     profile_layout = QVBoxLayout(profile_panel)
     profile_layout.setContentsMargins(0, 0, 0, 0)
     profile_layout.setSpacing(5)
 
-    developer_avatar = QLabel()
+    developer_avatar = QLabel(profile_panel)
     developer_avatar.setObjectName("AboutAppIcon")
     developer_avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
     developer_avatar.setFixedHeight(76)
@@ -579,7 +579,7 @@ def setup_about_page(window):
     else:
         developer_avatar.setText("OP")
 
-    developer_name = QLabel(_credit_name_html(DEVELOPER_CREDITS[0]))
+    developer_name = QLabel(_credit_name_html(DEVELOPER_CREDITS[0]), profile_panel)
     developer_name.setObjectName("SettingsTitle")
     developer_name.setTextFormat(Qt.TextFormat.RichText)
     developer_name.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
@@ -587,7 +587,7 @@ def setup_about_page(window):
     developer_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
     self.about_developer_name_label = developer_name
 
-    developer_role = QLabel(tr(DEVELOPER_CREDITS[0].get("role_key", "")))
+    developer_role = QLabel(tr(DEVELOPER_CREDITS[0].get("role_key", "")), profile_panel)
     developer_role.setObjectName("SettingsText")
     developer_role.setProperty("aboutCreditRole", True)
     developer_role.setWordWrap(True)
@@ -598,17 +598,17 @@ def setup_about_page(window):
     profile_layout.addWidget(developer_role)
     profile_layout.addStretch(1)
 
-    divider = QFrame()
+    divider = QFrame(credits_body)
     divider.setObjectName("AboutDivider")
     divider.setFrameShape(QFrame.Shape.VLine)
     divider.setFrameShadow(QFrame.Shadow.Plain)
 
-    thanks_panel = QFrame()
+    thanks_panel = QFrame(credits_body)
     thanks_panel.setObjectName("ToolStatusRow")
     thanks_layout = QVBoxLayout(thanks_panel)
     thanks_layout.setContentsMargins(0, 0, 0, 0)
     thanks_layout.setSpacing(6)
-    _add_credit_section(thanks_layout, tr("about.credits.special_thanks"), SPECIAL_THANKS)
+    _add_credit_section(thanks_layout, tr("about.credits.special_thanks"), SPECIAL_THANKS, thanks_panel)
     thanks_layout.addStretch(1)
 
     credits_body_layout.addWidget(profile_panel, 5)
@@ -621,7 +621,7 @@ def setup_about_page(window):
     _apply_about_card_layout(about_layout)
     about_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-    about_icon = QLabel()
+    about_icon = QLabel(group_about)
     about_icon.setObjectName("AboutAppIcon")
     about_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
     about_icon.setFixedHeight(56)
@@ -635,17 +635,17 @@ def setup_about_page(window):
     else:
         about_icon.setText("OP")
 
-    about_title = QLabel(app_title_with_version())
+    about_title = QLabel(app_title_with_version(), group_about)
     about_title.setObjectName("SettingsTitle")
     about_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-    about_desc = QLabel(tr("about.info.description"))
+    about_desc = QLabel(tr("about.info.description"), group_about)
     about_desc.setObjectName("SettingsText")
     about_desc.setProperty("aboutInfoText", True)
     about_desc.setWordWrap(True)
     about_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-    about_more = QLabel(_about_more_html())
+    about_more = QLabel(_about_more_html(), group_about)
     about_more.setObjectName("SettingsText")
     about_more.setProperty("aboutInfoText", True)
     about_more.setTextFormat(Qt.TextFormat.RichText)
