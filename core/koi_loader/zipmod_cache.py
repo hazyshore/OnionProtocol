@@ -180,6 +180,10 @@ class ZipmodAuthorOrganizeResult:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     destination_roots: list[str] = field(default_factory=list)
+    sideloader_cache_deleted: list[str] = field(default_factory=list)
+    sideloader_cache_missing: list[str] = field(default_factory=list)
+    sideloader_cache_errors: list[str] = field(default_factory=list)
+    sideloader_cache_skipped_reason: str = ""
 
     @property
     def skipped_total(self) -> int:

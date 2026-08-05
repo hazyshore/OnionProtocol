@@ -23,6 +23,10 @@ from core.koi_tools import (
     save_zipmod_index,
     scan_zipmods_result_cached,
 )
+from core.koi_loader.sideloader_cache import (
+    check_running_game_processes,
+    clear_sideloader_zipmod_cache,
+)
 
 
 from ui.mod_repository.check_queue import update_mod_check_queue_status
@@ -156,9 +160,10 @@ class _ZipmodAuthorOrganizeWorker(QObject):
     finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(self):
+    def __init__(self, game_paths: dict[str, object] | None = None):
         super().__init__()
         self.cancelled = False
+        self.game_paths = dict(game_paths or {})
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -170,9 +175,13 @@ class _ZipmodAuthorOrganizeWorker(QObject):
             return not bool(self.cancelled)
 
         try:
-            self.finished.emit(
-                organize_zipmods_by_author_from_global_index(progress_callback=callback)
-            )
+            result = organize_zipmods_by_author_from_global_index(progress_callback=callback)
+            cleanup = clear_sideloader_zipmod_cache(self.game_paths)
+            result.sideloader_cache_deleted = list(cleanup.deleted_paths)
+            result.sideloader_cache_missing = list(cleanup.missing_paths)
+            result.sideloader_cache_errors = list(cleanup.errors)
+            result.sideloader_cache_skipped_reason = str(cleanup.skipped_reason or "")
+            self.finished.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -396,6 +405,27 @@ def organize_zipmods_by_author_ui(self):
         QMessageBox.information(self, tr("modrepo.check_mod_check_queue.text_ab3656a956"), tr("modrepo.organize_zipmods_by_author_ui.text_fa1bfd237b"))
         _update_zipmod_author_organize_button_state(self)
         return
+    process_check = check_running_game_processes()
+    if not process_check.checked:
+        QMessageBox.warning(
+            self,
+            tr("modrepo.organize_zipmods_by_author_ui.text_game_check_title"),
+            tr(
+                "modrepo.organize_zipmods_by_author_ui.text_game_check_failed",
+                error=process_check.error,
+            ),
+        )
+        return
+    if process_check.running_processes:
+        QMessageBox.warning(
+            self,
+            tr("modrepo.organize_zipmods_by_author_ui.text_game_running_title"),
+            tr(
+                "modrepo.organize_zipmods_by_author_ui.text_game_running",
+                processes=", ".join(process_check.running_processes),
+            ),
+        )
+        return
     reply = QMessageBox.question(
         self,
         tr("modrepo.organize_zipmods_by_author_ui.text_02401f2c66"),
@@ -417,7 +447,7 @@ def organize_zipmods_by_author_ui(self):
         self, True, tr("modrepo.organize_zipmods_by_author_ui.text_c27aaad1f1")
     )
     thread = QThread(self)
-    worker = _ZipmodAuthorOrganizeWorker()
+    worker = _ZipmodAuthorOrganizeWorker(getattr(self, "koi_paths", {}) or {})
     worker.moveToThread(thread)
     bridge = _ZipmodAuthorOrganizeUiBridge(self, progress, thread)
     _allow_progress_close_without_reopen(progress, worker.cancel)
@@ -554,6 +584,11 @@ def render_zipmod_author_organize_result(self, result):
         tr("modrepo.render_zipmod_author_organize_result.text_abcbbca37c", value1=getattr(result, 'skipped_excluded', 0)),
         tr("modrepo.render_zipmod_author_organize_result.text_2d14e68fcc", value1=getattr(result, 'skipped_missing', 0)),
         tr("modrepo.render_zipmod_author_organize_result.text_58d2896c5a", value1=getattr(result, 'skipped_outside_root', 0)),
+        tr(
+            "modrepo.render_zipmod_author_organize_result.text_sideloader_cache",
+            deleted=len(getattr(result, "sideloader_cache_deleted", []) or []),
+            missing=len(getattr(result, "sideloader_cache_missing", []) or []),
+        ),
     ]
     lines = [
         tr("modrepo.render_zipmod_author_organize_result.text_12cc516883"),
@@ -570,6 +605,24 @@ def render_zipmod_author_organize_result(self, result):
             lines.append(tr("modrepo.render_zipmod_author_organize_result.text_55f47606c1", value1=len(roots) - 12))
         lines.append("")
     warnings = list(getattr(result, "warnings", []) or [])
+    errors = list(getattr(result, "errors", []) or [])
+    cache_errors = list(getattr(result, "sideloader_cache_errors", []) or [])
+    cache_skipped_reason = str(getattr(result, "sideloader_cache_skipped_reason", "") or "")
+    if cache_skipped_reason:
+        warnings.append(
+            tr(
+                "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_skipped",
+                reason=cache_skipped_reason,
+            )
+        )
+    if cache_errors:
+        warnings.extend(
+            tr(
+                "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_error",
+                error=item,
+            )
+            for item in cache_errors
+        )
     if warnings:
         lines.append(tr("modrepo.render_zipmod_author_organize_result.text_3857afe0ca"))
         for item in warnings[:20]:
@@ -577,7 +630,6 @@ def render_zipmod_author_organize_result(self, result):
         if len(warnings) > 20:
             lines.append(tr("modrepo.render_zipmod_author_organize_result.text_f8046df3cc", value1=len(warnings) - 20))
         lines.append("")
-    errors = list(getattr(result, "errors", []) or [])
     if errors:
         lines.append(tr("modrepo.copy_available_mods_from_mod_check_queue.text_60c44c4287"))
         for item in errors[:20]:
