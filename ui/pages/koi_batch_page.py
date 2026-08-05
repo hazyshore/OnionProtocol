@@ -1,17 +1,19 @@
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
+    QProgressDialog,
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
@@ -23,17 +25,27 @@ from app.i18n import tr
 from core.koi_tools import (
     batch_available_mod_paths,
     copy_batch_available_mods,
-    batch_report_to_text,
     build_batch_koi_report,
+    build_timeline_rename_plan,
+    load_timeline_rename_manifest,
     save_batch_report_csv,
     save_batch_report_json,
     save_batch_report_text,
+    SceneTimelineInfo,
 )
 from core.koi_loader.batch_tools import batch_status_label
+from ui.pages.koi_timeline_organizer import (
+    TimelineOrganizerOptionsDialog,
+    TimelineOrganizerWorker,
+    latest_timeline_manifest,
+)
+from ui.resource_browser_v2.browser.operation_backend import sync_completed_file_operation_storage
+from ui.resource_browser_v2.browser.operation_dialogs import BulkRenamePreviewDialog
+from ui.resource_browser_v2.browser.operation_models import ResourceOperationSyncConfig
 
 
 def _batch_columns() -> list[str]:
-    return [tr(f"batch.column.{key}") for key in ("file", "type", "name", "required", "missing", "available", "not_found", "status")]
+    return [tr(f"batch.column.{key}") for key in ("file", "type", "name", "timeline", "required", "missing", "available", "not_found", "status")]
 
 def _batch_type_label(value: str) -> str:
     return tr(f"batch.type.{value}") if value in {"character", "coordinate", "scene", "png", "unknown", "error"} else value
@@ -78,7 +90,7 @@ def setup_koi_batch_page(window):
     option_row.addWidget(self.koi_batch_recursive_check)
     option_row.addWidget(self.koi_batch_dependency_check)
     self.koi_batch_filter_combo = QComboBox()
-    for key in ("all", "missing", "available", "not_found", "character", "coordinate", "scene"):
+    for key in ("all", "missing", "available", "not_found", "character", "coordinate", "scene", "timeline_static", "timeline_dynamic", "timeline_animation", "timeline_unknown", "timeline_sfx"):
         self.koi_batch_filter_combo.addItem(tr(f"batch.filter.{key}"), key)
     self.koi_batch_filter_combo.currentIndexChanged.connect(lambda *_: populate_batch_table(self, getattr(self, "koi_batch_last_report", None)))
     option_row.addWidget(QLabel(tr("batch.filter.label")))
@@ -105,11 +117,17 @@ def setup_koi_batch_page(window):
     btn_copy_mods.clicked.connect(lambda: copy_batch_available_mods_ui(self))
     btn_open_selected = QPushButton(tr("batch.open_selected"))
     btn_open_selected.clicked.connect(lambda: open_selected_batch_item(self))
+    btn_timeline_organize = QPushButton(tr("timeline.organizer.action"))
+    btn_timeline_organize.clicked.connect(lambda: organize_batch_timeline(self))
+    btn_timeline_undo = QPushButton(tr("timeline.organizer.undo"))
+    btn_timeline_undo.clicked.connect(lambda: undo_batch_timeline(self))
     export_row.addWidget(btn_txt)
     export_row.addWidget(btn_json)
     export_row.addWidget(btn_csv)
     export_row.addWidget(btn_copy_mods)
     export_row.addWidget(btn_open_selected)
+    export_row.addWidget(btn_timeline_organize)
+    export_row.addWidget(btn_timeline_undo)
     export_row.addStretch(1)
     exports_layout.addLayout(export_row)
     layout.addWidget(group_exports)
@@ -146,6 +164,7 @@ def select_batch_folder(self):
     self.koi_batch_folder_label.setText(folder)
     if hasattr(self, "log"):
         self.log(tr("batch.log.folder_selected", path=folder))
+    QTimer.singleShot(0, lambda: offer_timeline_recovery(self, folder))
 
 
 def open_batch_folder(self):
@@ -222,6 +241,14 @@ def _summary_text(report) -> str:
         tr("batch.summary.mode", game=report.game.upper(), recursive=tr("common.yes") if report.recursive else tr("common.no")),
         tr("batch.summary.png", count=report.scanned_files),
         tr("batch.summary.cards", cards=report.card_files, characters=report.character_cards, coordinates=report.coordinate_cards, scenes=report.scene_cards),
+        tr(
+            "timeline.batch.summary",
+            static=report.scene_timeline_static,
+            dynamic=report.scene_timeline_dynamic,
+            animation=report.scene_timeline_animation,
+            unknown=report.scene_timeline_unknown,
+            sfx=report.scene_sfx_cards,
+        ),
         tr("batch.summary.other", ordinary=report.ordinary_png, unknown=report.unknown_png, errors=report.error_files),
         tr("batch.summary.dependencies", required=report.total_required, missing=report.total_missing, available=report.total_available, not_found=report.total_not_found),
         tr("batch.summary.indexes", game=report.game_zipmod_count, repo=report.repo_zipmod_count),
@@ -240,6 +267,13 @@ def _batch_item_visible(self, item) -> bool:
         return True
     if mode in {"character", "coordinate", "scene"}:
         return item.file_type == mode
+    if mode.startswith("timeline_"):
+        if item.file_type != "scene":
+            return False
+        key = mode.removeprefix("timeline_")
+        if key == "sfx":
+            return bool(item.scene_sfx_detected)
+        return item.scene_timeline_classification == key
     if mode == "missing":
         return item.missing_count > 0
     if mode == "available":
@@ -263,6 +297,7 @@ def populate_batch_table(self, report):
             item.file_name,
             _batch_type_label(item.file_type),
             item.name or item.nickname or "-",
+            _batch_timeline_text(item),
             str(item.required_count),
             str(item.missing_count),
             str(item.available_count),
@@ -274,10 +309,260 @@ def populate_batch_table(self, report):
             cell.setToolTip(item.path if col == 0 else value)
             if col == 0:
                 cell.setData(Qt.ItemDataRole.UserRole, item.path)
-            if col in {3, 4, 5, 6}:
+            if col in {4, 5, 6, 7}:
                 cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             table.setItem(row, col, cell)
     table.resizeRowsToContents()
+
+
+def _batch_timeline_text(item) -> str:
+    if item.file_type != "scene":
+        return "-"
+    label = tr(f"timeline.classification.{item.scene_timeline_classification}")
+    if item.scene_timeline_duration_known:
+        total = max(0, int(float(item.scene_timeline_duration_seconds or 0.0)))
+        label += f" · {total // 60}m{total % 60:02d}"
+    if item.scene_sfx_detected:
+        label += " · SFX"
+    return label
+
+
+def _timeline_items_for_current_scope(self) -> list[tuple[Path, SceneTimelineInfo]]:
+    report = getattr(self, "koi_batch_last_report", None)
+    table = getattr(self, "koi_batch_table", None)
+    if report is None or table is None:
+        return []
+    selected_rows = sorted({index.row() for index in table.selectionModel().selectedRows()})
+    rows = selected_rows if selected_rows else list(range(table.rowCount()))
+    paths: list[str] = []
+    for row in rows:
+        cell = table.item(row, 0)
+        path = str(cell.data(Qt.ItemDataRole.UserRole) if cell else "")
+        if path:
+            paths.append(path)
+    by_path = {str(item.path): item for item in report.items}
+    output: list[tuple[Path, SceneTimelineInfo]] = []
+    for path in paths:
+        item = by_path.get(path)
+        if item is None or item.file_type != "scene":
+            continue
+        output.append(
+            (
+                Path(path),
+                SceneTimelineInfo(
+                    classification=item.scene_timeline_classification,
+                    timeline_present=item.scene_timeline_present,
+                    duration_seconds=item.scene_timeline_duration_seconds,
+                    duration_known=item.scene_timeline_duration_known,
+                    sfx_detected=item.scene_sfx_detected,
+                    classification_confidence=item.scene_timeline_confidence,
+                    warnings=list(item.scene_timeline_warnings),
+                ),
+            )
+        )
+    return output
+
+
+def _timeline_organizer_settings(self) -> dict:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    value = cfg.get("timeline_organizer", {})
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _save_timeline_organizer_settings(self, options=None, *, manifest: str = "") -> None:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    bucket = dict(cfg.get("timeline_organizer", {}) or {})
+    if options is not None:
+        bucket.update(
+            {
+                "author_mode": options.author_mode,
+                "author": options.author,
+                "tag_mode": options.tag_mode,
+                "tags": list(options.tags),
+                "sfx_mode": options.sfx_mode,
+                "filename_template": options.filename_template,
+            }
+        )
+    if manifest:
+        bucket["last_manifest"] = manifest
+    cfg["timeline_organizer"] = bucket
+    self.koi_paths = cfg
+    if hasattr(self, "save_config"):
+        self.save_config()
+
+
+def organize_batch_timeline(self) -> None:
+    report = getattr(self, "koi_batch_last_report", None)
+    if report is None:
+        QMessageBox.information(self, tr("common.information"), tr("batch.scan_first"))
+        return
+    items = _timeline_items_for_current_scope(self)
+    if not items:
+        QMessageBox.information(self, tr("common.information"), tr("timeline.organizer.no_items"))
+        return
+    dialog = TimelineOrganizerOptionsDialog(saved=_timeline_organizer_settings(self), parent=self)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return
+    options = dialog.options()
+    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        plan = build_timeline_rename_plan(items, root=report.root, options=options)
+    except Exception as exc:
+        QMessageBox.warning(self, tr("timeline.organizer.error.title"), str(exc))
+        return
+    finally:
+        QApplication.restoreOverrideCursor()
+    ready = [entry for entry in plan.entries if entry.status == "ready"]
+    if not ready:
+        reasons = "\n".join(f"- {Path(entry.source).name}: {entry.reason}" for entry in plan.entries[:20])
+        QMessageBox.information(self, tr("timeline.organizer.preview.title"), tr("timeline.organizer.nothing_to_do", reasons=reasons))
+        return
+    preview = BulkRenamePreviewDialog(
+        [(Path(entry.source), Path(entry.target)) for entry in ready],
+        self,
+    )
+    preview.setWindowTitle(tr("timeline.organizer.preview.title"))
+    if preview.exec() != QDialog.DialogCode.Accepted:
+        return
+    _save_timeline_organizer_settings(self, options)
+    _start_timeline_worker(self, plan=plan, mode="apply")
+
+
+def undo_batch_timeline(self) -> None:
+    report = getattr(self, "koi_batch_last_report", None)
+    folder = str(getattr(report, "root", "") or getattr(self, "koi_batch_folder", "") or "")
+    settings = _timeline_organizer_settings(self)
+    configured = Path(str(settings.get("last_manifest", "") or ""))
+    manifest = configured if configured.is_file() else latest_timeline_manifest(folder)
+    if manifest is None or not manifest.is_file():
+        QMessageBox.information(self, tr("common.information"), tr("timeline.organizer.undo.none"))
+        return
+    reply = QMessageBox.question(
+        self,
+        tr("timeline.organizer.undo"),
+        tr("timeline.organizer.undo.confirm", path=manifest),
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if reply != QMessageBox.StandardButton.Yes:
+        return
+    _start_timeline_worker(self, undo_manifest=str(manifest), mode="undo")
+
+
+def offer_timeline_recovery(self, folder: str) -> None:
+    manifest = latest_timeline_manifest(folder)
+    if manifest is None:
+        return
+    try:
+        plan = load_timeline_rename_manifest(manifest)
+    except Exception:
+        return
+    if plan.status not in {"prepared", "applying", "rolling_back", "recovery_required"}:
+        return
+    reply = QMessageBox.question(
+        self,
+        tr("timeline.organizer.recovery.title"),
+        tr("timeline.organizer.recovery.confirm", path=manifest),
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.Yes,
+    )
+    if reply == QMessageBox.StandardButton.Yes:
+        _start_timeline_worker(self, recover_manifest=str(manifest), mode="recover")
+
+
+def _start_timeline_worker(
+    self,
+    *,
+    plan=None,
+    undo_manifest: str = "",
+    recover_manifest: str = "",
+    mode: str,
+) -> None:
+    if getattr(self, "_timeline_organizer_thread", None) is not None:
+        QMessageBox.information(self, tr("common.information"), tr("timeline.organizer.busy"))
+        return
+    progress = QProgressDialog(tr("timeline.organizer.progress"), tr("common.cancel"), 0, 1, self)
+    progress.setWindowTitle(tr("timeline.organizer.progress.title"))
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    thread = QThread(self)
+    worker = TimelineOrganizerWorker(
+        plan=plan,
+        undo_manifest=undo_manifest,
+        recover_manifest=recover_manifest,
+    )
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+    worker.ready.connect(lambda total: progress.setMaximum(max(1, total)))
+    worker.progress.connect(lambda done, total, text: _update_timeline_progress(progress, done, total, text))
+    progress.canceled.connect(worker.cancel)
+    worker.finished.connect(lambda result: _finish_timeline_worker(self, result, mode, progress))
+    worker.finished.connect(thread.quit)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(thread.deleteLater)
+    self._timeline_organizer_thread = thread
+    self._timeline_organizer_worker = worker
+    thread.start()
+
+
+def _update_timeline_progress(progress, done: int, total: int, text: str) -> None:
+    progress.setMaximum(max(1, total))
+    progress.setValue(min(done, max(1, total)))
+    progress.setLabelText(tr("timeline.organizer.progress.item", value=text))
+
+
+def _operation_sync_config(self) -> ResourceOperationSyncConfig:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    roots = tuple(
+        str(cfg.get(key) or "")
+        for key in ("kk_scene", "kks_scene")
+        if str(cfg.get(key) or "").strip()
+    )
+    report = getattr(self, "koi_batch_last_report", None)
+    folder = str(getattr(report, "root", "") or getattr(self, "koi_batch_folder", "") or "")
+    return ResourceOperationSyncConfig(
+        folder=folder,
+        cache_base=str(cfg.get("resource_browser_cache_dir", "") or ""),
+        index_roots=roots,
+    )
+
+
+def _finish_timeline_worker(self, result, mode: str, progress) -> None:
+    progress.close()
+    self._timeline_organizer_thread = None
+    self._timeline_organizer_worker = None
+    sync_errors: list[str] = []
+    if result.completed:
+        config = _operation_sync_config(self)
+        for item in result.completed:
+            synced = sync_completed_file_operation_storage(
+                config,
+                item.get("source", ""),
+                item.get("target", ""),
+                is_dir=False,
+                mode="move",
+            )
+            sync_errors.extend(synced.errors)
+    if result.manifest_path:
+        _save_timeline_organizer_settings(self, manifest=result.manifest_path)
+    errors = [*result.errors, *sync_errors]
+    message = tr(
+        "timeline.organizer.result",
+        completed=len(result.completed),
+        skipped=len(result.skipped),
+        errors=len(errors),
+    )
+    if result.rolled_back:
+        message += "\n" + tr("timeline.organizer.result.rolled_back")
+    if errors:
+        message += "\n\n" + "\n".join(f"- {value}" for value in errors[:12])
+        QMessageBox.warning(self, tr("timeline.organizer.result.title"), message)
+    else:
+        QMessageBox.information(self, tr("timeline.organizer.result.title"), message)
+    if hasattr(self, "log"):
+        self.log(f"[Timeline] {mode}: {message}")
+    if result.completed or result.rolled_back:
+        QTimer.singleShot(0, lambda: run_batch_scan(self))
 
 
 def open_selected_batch_item(self):

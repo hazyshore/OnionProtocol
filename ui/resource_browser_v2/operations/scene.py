@@ -40,7 +40,7 @@ def send_scene_path_to_scene_tool(owner, path: str) -> None:
         _set_combo_to_data(getattr(owner, "koi_scene_game_combo", None), game)
 
     if hasattr(owner, "switch_page"):
-        owner.switch_page(8)
+        owner.switch_page(7)
     if hasattr(owner, "log"):
         owner.log(tr("card_browser.send_scene_path_to_scene_tool.text_2683f33f1f", value1=path))
 

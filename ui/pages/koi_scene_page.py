@@ -12,6 +12,7 @@ from core.koi_tools import (
     inspect_scene_card,
     scene_dependency_report_to_text,
     scene_info_to_text,
+    format_timeline_duration,
 )
 
 
@@ -84,6 +85,14 @@ def setup_koi_scene_page(window):
     self.koi_scene_path_label.setWordWrap(True)
     actions_layout.addWidget(self.koi_scene_path_label)
     layout.addWidget(group_actions)
+
+    group_timeline, timeline_layout = self.create_card(tr("timeline.ui.title"), "KoiSharePanel")
+    _apply_scene_card_layout(timeline_layout)
+    self.koi_scene_timeline_summary = QLabel(tr("timeline.ui.placeholder"))
+    self.koi_scene_timeline_summary.setObjectName("ToolHintLabel")
+    self.koi_scene_timeline_summary.setWordWrap(True)
+    timeline_layout.addWidget(self.koi_scene_timeline_summary)
+    layout.addWidget(group_timeline)
 
     group_mods, mods_layout = self.create_card(tr("scene.dependencies.title"), "KoiSharePanel")
     _apply_scene_card_layout(mods_layout)
@@ -258,6 +267,22 @@ def analyze_scene_card(self):
         info = inspect_scene_card(path)
         self.koi_scene_last_info = info
         self.koi_scene_result.setPlainText(scene_info_to_text(info))
+        if hasattr(self, "koi_scene_timeline_summary"):
+            timeline = info.timeline
+            self.koi_scene_timeline_summary.setText(
+                tr(
+                    "timeline.ui.summary",
+                    classification=tr(f"timeline.classification.{timeline.classification}"),
+                    present=tr("common.yes") if timeline.timeline_present else tr("common.no"),
+                    duration=format_timeline_duration(timeline.duration_seconds, known=timeline.duration_known),
+                    sfx=tr("common.yes") if timeline.sfx_detected else tr("common.no"),
+                    confidence=tr(f"timeline.confidence.{timeline.classification_confidence}"),
+                    tracks=timeline.interpolable_count,
+                    keyframes=timeline.keyframe_count,
+                    character=timeline.character_motion_track_count,
+                    presets=timeline.studio_animation_reference_count,
+                )
+            )
         if hasattr(self, "log"):
             self.log(tr("scene.log.analyzed", objects=info.object_count if info.object_count >= 0 else "-", characters=info.embedded_character_count, dependencies=info.required_mod_count))
     except Exception as exc:

@@ -17,6 +17,11 @@ from .dependency_reader import (
 )
 from .models import DependencyCheckResult, DependencyResolution, ModRequirement, ZipmodInfo
 from .png_reader import read_png_payload
+from .scene_timeline import (
+    SceneTimelineInfo,
+    analyze_scene_timeline_bytes,
+    format_timeline_duration,
+)
 from .zipmod_cache import load_global_zipmod_scan, lookup_zipmod_hit, scan_zipmods_result_cached
 
 try:
@@ -146,6 +151,7 @@ class KoiSceneInfo:
     embedded_characters: List[EmbeddedSceneCharacter] = field(default_factory=list)
     scene_objects: List[SceneObjectSummary] = field(default_factory=list)
     environment: SceneEnvironmentSummary = field(default_factory=SceneEnvironmentSummary)
+    timeline: SceneTimelineInfo = field(default_factory=SceneTimelineInfo)
     analysis_notes: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     parser: str = "OnionKoiLoader.Scene"
@@ -1195,6 +1201,15 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
         scene_objects, environment = parse_scene_object_tree(extra, header)
         if environment.parse_error and not scene_objects:
             warnings.append(tr("report.inspect_scene_card.text_0abaa4216e", value1=environment.parse_error))
+    timeline = (
+        analyze_scene_timeline_bytes(extra, scene_objects=scene_objects)
+        if is_scene
+        else SceneTimelineInfo(
+            classification="unknown",
+            classification_confidence="low",
+            parse_error=tr("timeline.error.not_scene"),
+        )
+    )
     requirements = filter_zipmod_requirements(extract_requirements_from_bytes(extra, source="scene_extra")) if is_scene else []
     embedded_requirements = [
         ModRequirement(guid=guid, source="scene_embedded_kkex")
@@ -1226,6 +1241,7 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
         embedded_characters=embedded,
         scene_objects=scene_objects,
         environment=environment,
+        timeline=timeline,
         analysis_notes=_scene_analysis_notes(header, embedded, all_requirements, scene_objects, environment) if is_scene else [],
         warnings=warnings,
     )
@@ -1275,6 +1291,33 @@ def scene_info_to_text(info: KoiSceneInfo) -> str:
         lines.append(tr("report.scene_info_to_text.text_cfa9668d1e", value1=info.environment.frame or '-'))
         lines.append(tr("report.scene_info_to_text.text_69e228397d", value1=info.environment.tail or '-'))
         lines.append(tr("report.scene_info_to_text.text_80fe5be20f", value1=info.environment.mod_header or '-'))
+    timeline = info.timeline
+    lines.append("")
+    lines.append(tr("timeline.report.title"))
+    lines.append(tr("timeline.report.classification", value=tr(f"timeline.classification.{timeline.classification}")))
+    lines.append(tr("timeline.report.present", value=tr("common.yes") if timeline.timeline_present else tr("common.no")))
+    lines.append(
+        tr(
+            "timeline.report.duration",
+            value=format_timeline_duration(timeline.duration_seconds, known=timeline.duration_known),
+        )
+    )
+    lines.append(tr("timeline.report.sfx", value=tr("common.yes") if timeline.sfx_detected else tr("common.no")))
+    lines.append(tr("timeline.report.confidence", value=tr(f"timeline.confidence.{timeline.classification_confidence}")))
+    lines.append(
+        tr(
+            "timeline.report.tracks",
+            tracks=timeline.interpolable_count,
+            keyframes=timeline.keyframe_count,
+            character=timeline.character_motion_track_count,
+        )
+    )
+    if timeline.studio_animation_reference_count:
+        lines.append(tr("timeline.report.presets", count=timeline.studio_animation_reference_count))
+    if timeline.parse_error:
+        lines.append(tr("timeline.report.error", value=timeline.parse_error))
+    for warning in timeline.warnings:
+        lines.append(f"  - {warning}")
     if info.scene_objects:
         lines.append("")
         lines.append(tr("report.scene_info_to_text.text_6c259752a2"))

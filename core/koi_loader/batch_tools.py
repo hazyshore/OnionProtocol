@@ -17,7 +17,8 @@ from .dependency_reader import extract_requirements_from_card
 from .models import ModRequirement, ZipmodInfo
 from .safe_writer import copy_files_preserve_names
 from .scene_data import inspect_scene_card
-from .zipmod_cache import load_global_zipmod_scan, lookup_zipmod_hit, lookup_zipmod_info, scan_zipmods_result_cached
+from .scene_timeline import format_timeline_duration, inspect_scene_timeline
+from .zipmod_cache import load_global_zipmod_scan, lookup_zipmod_hit, scan_zipmods_result_cached
 
 
 _SCAN_EXCLUDED_DIR_NAMES = {".onion_resource_cache"}
@@ -97,6 +98,13 @@ class BatchKoiItem:
     has_about: bool = False
     scene_object_count: int = -1
     scene_embedded_character_count: int = 0
+    scene_timeline_classification: str = "unknown"
+    scene_timeline_present: bool = False
+    scene_timeline_duration_seconds: float = 0.0
+    scene_timeline_duration_known: bool = False
+    scene_sfx_detected: bool = False
+    scene_timeline_confidence: str = "low"
+    scene_timeline_warnings: List[str] = field(default_factory=list)
     required_count: int = 0
     installed_count: int = 0
     missing_count: int = 0
@@ -130,6 +138,11 @@ class BatchKoiReport:
     character_cards: int = 0
     coordinate_cards: int = 0
     scene_cards: int = 0
+    scene_timeline_static: int = 0
+    scene_timeline_dynamic: int = 0
+    scene_timeline_animation: int = 0
+    scene_timeline_unknown: int = 0
+    scene_sfx_cards: int = 0
     ordinary_png: int = 0
     unknown_png: int = 0
     error_files: int = 0
@@ -318,13 +331,24 @@ def _enrich_item(
                 item.has_kkex = item.has_kkex or bool(info.has_kkex)
                 if update_dependency_summary:
                     item.required_count = info.required_mod_count
-        elif item.file_type == "scene" and deep:
-            scene = inspect_scene_card(path)
-            item.version = scene.version
-            item.scene_object_count = scene.object_count
-            item.scene_embedded_character_count = scene.embedded_character_count
-            if update_dependency_summary:
-                item.required_count = scene.required_mod_count
+        elif item.file_type == "scene":
+            if deep:
+                scene = inspect_scene_card(path)
+                timeline = scene.timeline
+                item.version = scene.version
+                item.scene_object_count = scene.object_count
+                item.scene_embedded_character_count = scene.embedded_character_count
+                if update_dependency_summary:
+                    item.required_count = scene.required_mod_count
+            else:
+                timeline = inspect_scene_timeline(path)
+            item.scene_timeline_classification = timeline.classification
+            item.scene_timeline_present = timeline.timeline_present
+            item.scene_timeline_duration_seconds = timeline.duration_seconds
+            item.scene_timeline_duration_known = timeline.duration_known
+            item.scene_sfx_detected = timeline.sfx_detected
+            item.scene_timeline_confidence = timeline.classification_confidence
+            item.scene_timeline_warnings = list(timeline.warnings)
     except Exception as exc:
         item.warnings.append(tr("report.enrich_item.text_340303ac1f", value1=exc))
 
@@ -459,6 +483,11 @@ def build_batch_koi_report(
         "character_cards": 0,
         "coordinate_cards": 0,
         "scene_cards": 0,
+        "scene_timeline_static": 0,
+        "scene_timeline_dynamic": 0,
+        "scene_timeline_animation": 0,
+        "scene_timeline_unknown": 0,
+        "scene_sfx_cards": 0,
         "ordinary_png": 0,
         "unknown_png": 0,
         "error_files": 0,
@@ -492,6 +521,12 @@ def build_batch_koi_report(
             scan_counts["coordinate_cards"] += 1
         elif item.file_type == "scene":
             scan_counts["scene_cards"] += 1
+            timeline_key = f"scene_timeline_{item.scene_timeline_classification}"
+            if timeline_key not in scan_counts:
+                timeline_key = "scene_timeline_unknown"
+            scan_counts[timeline_key] += 1
+            if item.scene_sfx_detected:
+                scan_counts["scene_sfx_cards"] += 1
         elif item.file_type == "error":
             scan_counts["error_files"] += 1
         if item.is_png and not item.is_card:
@@ -722,6 +757,11 @@ def build_batch_koi_report(
     report.character_cards = scan_counts["character_cards"]
     report.coordinate_cards = scan_counts["coordinate_cards"]
     report.scene_cards = scan_counts["scene_cards"]
+    report.scene_timeline_static = scan_counts["scene_timeline_static"]
+    report.scene_timeline_dynamic = scan_counts["scene_timeline_dynamic"]
+    report.scene_timeline_animation = scan_counts["scene_timeline_animation"]
+    report.scene_timeline_unknown = scan_counts["scene_timeline_unknown"]
+    report.scene_sfx_cards = scan_counts["scene_sfx_cards"]
     report.ordinary_png = scan_counts["ordinary_png"]
     report.unknown_png = scan_counts["unknown_png"]
     report.error_files = scan_counts["error_files"]
@@ -837,6 +877,16 @@ def batch_report_to_text(report: BatchKoiReport) -> str:
     lines.append(tr("report.batch_report_to_text.text_29426afaac", value1=report.character_cards))
     lines.append(tr("report.batch_report_to_text.text_d4c4de4fb1", value1=report.coordinate_cards))
     lines.append(tr("report.batch_report_to_text.text_8984c24326", value1=report.scene_cards))
+    lines.append(
+        tr(
+            "timeline.batch.summary",
+            static=report.scene_timeline_static,
+            dynamic=report.scene_timeline_dynamic,
+            animation=report.scene_timeline_animation,
+            unknown=report.scene_timeline_unknown,
+            sfx=report.scene_sfx_cards,
+        )
+    )
     lines.append(tr("report.batch_report_to_text.text_d1963abd29", value1=report.ordinary_png))
     lines.append(tr("report.batch_report_to_text.text_b953518e7d", value1=report.unknown_png))
     lines.append(tr("report.batch_report_to_text.text_4ac329f33a", value1=report.error_files))
@@ -856,6 +906,19 @@ def batch_report_to_text(report: BatchKoiReport) -> str:
         personality = item.personality_name or item.personality or "-"
         game_text = item.game.upper() if item.game else report.game.upper()
         lines.append(tr("report.batch_report_to_text.text_cbd22ee29f", value1=item.file_type, value2=game_text, value3=item.file_name, value4=item.label, value5=display_name, value6=personality, value7=item.required_count, value8=item.missing_count, value9=item.available_count, value10=item.not_found_count, value11=batch_status_label(item.status)))
+        if item.file_type == "scene":
+            duration = format_timeline_duration(
+                item.scene_timeline_duration_seconds,
+                known=item.scene_timeline_duration_known,
+            )
+            lines.append(
+                tr(
+                    "timeline.batch.item",
+                    classification=tr(f"timeline.classification.{item.scene_timeline_classification}"),
+                    duration=duration,
+                    sfx=tr("common.yes") if item.scene_sfx_detected else tr("common.no"),
+                )
+            )
         if item.error:
             lines.append(tr("report.batch_report_to_text.text_1792a18618", value1=item.error))
         for warning in item.warnings[:3]:
@@ -899,6 +962,13 @@ def save_batch_report_csv(path: str | Path, report: BatchKoiReport) -> None:
         "has_about",
         "scene_object_count",
         "scene_embedded_character_count",
+        "scene_timeline_classification",
+        "scene_timeline_present",
+        "scene_timeline_duration_seconds",
+        "scene_timeline_duration_known",
+        "scene_sfx_detected",
+        "scene_timeline_confidence",
+        "scene_timeline_warnings",
         "required_count",
         "installed_count",
         "missing_count",
