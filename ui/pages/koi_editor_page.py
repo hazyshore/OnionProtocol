@@ -55,6 +55,9 @@ _FIELDS_CARD_HEIGHT = 430
 _REPORT_MIN_HEIGHT = 44
 _LEFT_EDITOR_MIN_WIDTH = 580
 _LEFT_EDITOR_MAX_WIDTH = 690
+_TEXTURE_CARD_MIN_WIDTH = 190
+_TEXTURE_CARD_PREFERRED_WIDTH = 220
+_TEXTURE_CARD_MAX_COLUMNS = 5
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 def _editor_queue_columns() -> tuple[str, str, str]:
     return (tr("editor.queue.column.card"), tr("editor.queue.column.type"), tr("editor.queue.column.status"))
@@ -291,6 +294,10 @@ def _editor_action_button(text: str, callback, tooltip: str = "") -> QPushButton
     button.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
     button.setMinimumWidth(92)
     button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    # The left editor card opts out of global maximize scaling.  Keep its
+    # radius local as well; otherwise the application stylesheet enlarges the
+    # radius while this 28 px button stays fixed, which Qt can paint square.
+    button.setStyleSheet(f"border-radius: {_EDITOR_ACTION_BUTTON_HEIGHT // 2}px;")
     if tooltip:
         button.setToolTip(tooltip)
     button.clicked.connect(callback)
@@ -1143,8 +1150,8 @@ def _make_texture_card(self, item: dict, *, replaceable: bool, grid_kind: str):
     frame = QFrame()
     frame.setObjectName("KoiEditorTextureCard")
     frame.setProperty("textureKind", grid_kind)
-    frame.setMinimumSize(190, 240)
-    frame.setMaximumWidth(250)
+    frame.setMinimumSize(_TEXTURE_CARD_MIN_WIDTH, 240)
+    frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     layout = QVBoxLayout(frame)
     layout.setContentsMargins(8, 8, 8, 8)
     layout.setSpacing(5)
@@ -1197,15 +1204,12 @@ def _populate_texture_grid(self, layout, items: list[dict], *, grid_kind: str):
         empty = QLabel(tr("editor.texture.none"))
         empty.setObjectName("KoiEditorTextureEmpty")
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(empty, 0, 0)
+        empty.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        layout.addWidget(empty)
         return
-    # Three cards remain readable in the editor's right pane at 125%-150% DPI.
-    # A fourth column caused the main splitter and tab content to fight for width.
-    columns = 3
-    for index, item in enumerate(items):
+    for item in items:
         card = _make_texture_card(self, item, replaceable=bool(item.get("replaceable")), grid_kind=grid_kind)
-        layout.addWidget(card, index // columns, index % columns)
-    layout.setRowStretch((len(items) + columns - 1) // columns, 1)
+        layout.addWidget(card)
 
 
 def _refresh_texture_summary(self):
@@ -1558,27 +1562,33 @@ def _build_texture_view(self):
     layout.addWidget(toolbar)
     tabs = QTabWidget()
     tabs.setObjectName("KoiEditorTextureTabs")
-    embedded_scroll = QScrollArea()
-    embedded_scroll.setWidgetResizable(True)
-    embedded_scroll.setObjectName("KoiEditorTextureScroll")
-    embedded_content = QWidget()
-    embedded_grid = QGridLayout(embedded_content)
-    embedded_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-    embedded_scroll.setWidget(embedded_content)
-    material_scroll = QScrollArea()
-    material_scroll.setWidgetResizable(True)
-    material_scroll.setObjectName("KoiEditorTextureScroll")
-    material_content = QWidget()
-    material_grid = QGridLayout(material_content)
-    material_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-    material_scroll.setWidget(material_content)
-    ksox_scroll = QScrollArea()
-    ksox_scroll.setWidgetResizable(True)
-    ksox_scroll.setObjectName("KoiEditorTextureScroll")
-    ksox_content = QWidget()
-    ksox_grid = QGridLayout(ksox_content)
-    ksox_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-    ksox_scroll.setWidget(ksox_content)
+
+    def texture_scroll_panel():
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setObjectName("KoiEditorTextureScroll")
+        # Texture cards reflow inside the viewport.  A horizontal scrollbar
+        # would conceal the layout bug and leave the last column half visible.
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        content = QWidget()
+        content.setObjectName("KoiEditorTextureFlowContent")
+        content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        flow = ResourceFlowLayout(
+            content,
+            horizontal_spacing=12,
+            vertical_spacing=12,
+            preferred_item_width=_TEXTURE_CARD_PREFERRED_WIDTH,
+            fill_rows=True,
+            max_columns=_TEXTURE_CARD_MAX_COLUMNS,
+        )
+        flow.setContentsMargins(0, 0, 0, 0)
+        scroll.setWidget(content)
+        return scroll, content, flow
+
+    embedded_scroll, embedded_content, embedded_grid = texture_scroll_panel()
+    material_scroll, material_content, material_grid = texture_scroll_panel()
+    ksox_scroll, ksox_content, ksox_grid = texture_scroll_panel()
     tabs.addTab(embedded_scroll, tr("editor.texture.embedded_tab"))
     tabs.addTab(material_scroll, tr("editor.texture.material_tab"))
     tabs.addTab(ksox_scroll, tr("editor.texture.ksox_tab"))
@@ -1587,6 +1597,11 @@ def _build_texture_view(self):
     self.koi_editor_embedded_grid = embedded_grid
     self.koi_editor_material_grid = material_grid
     self.koi_editor_ksox_grid = ksox_grid
+    self.koi_editor_texture_flow_contents = (
+        embedded_content,
+        material_content,
+        ksox_content,
+    )
     self.koi_editor_texture_records = []
     self.koi_editor_texture_replacements = {}
     _refresh_texture_summary(self)
@@ -1657,6 +1672,7 @@ def setup_koi_editor_page(window):
     btn_replace_preview = QPushButton(tr("editor.replace_preview"))
     btn_replace_preview.setObjectName("KoiEditorHeaderActionButton")
     btn_replace_preview.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
+    btn_replace_preview.setStyleSheet(f"border-radius: {_EDITOR_ACTION_BUTTON_HEIGHT // 2}px;")
     btn_replace_preview.setToolTip(tr("editor.replace_preview_tooltip"))
     btn_replace_preview.clicked.connect(lambda: replace_card_preview_image(self))
     fields_layout.addWidget(

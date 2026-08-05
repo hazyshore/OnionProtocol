@@ -114,7 +114,8 @@ class ResourceFlowLayout(QLayout):
         columns = 0
         if self._fill_rows and visible_items:
             available_width = max(0, effective.width())
-            preferred = self._preferred_item_width or max(item.minimumSize().width() for item in visible_items)
+            minimum_item_width = max(item.minimumSize().width() for item in visible_items)
+            preferred = max(self._preferred_item_width, minimum_item_width)
             columns = max(1, (available_width + self._horizontal_spacing) // max(1, preferred + self._horizontal_spacing))
             if self._max_columns > 0:
                 columns = min(columns, self._max_columns)

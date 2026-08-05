@@ -1,7 +1,9 @@
-from PySide6.QtWidgets import QApplication, QHeaderView
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtWidgets import QApplication, QFrame, QHeaderView, QPushButton, QWidget
 
 from app.i18n import configure_i18n
 from app.main_window import AutoUnpackerApp
+from ui.resource_browser_v2.browser.flow import ResourceFlowLayout
 
 
 def test_character_editor_exposes_kkex_and_texture_tabs():
@@ -35,6 +37,55 @@ def test_character_editor_exposes_kkex_and_texture_tabs():
         texture_tabs = window.koi_editor_texture_tabs
         texture_labels = [texture_tabs.tabText(index) for index in range(texture_tabs.count())]
         assert texture_labels == ["卡内图片", "MaterialEditor 贴图", "KSOX 贴图"]
+        assert isinstance(window.koi_editor_embedded_grid, ResourceFlowLayout)
+        for index in range(texture_tabs.count()):
+            scroll = texture_tabs.widget(index)
+            assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+
+        # The fixed-height read/write buttons retain a fixed local radius when
+        # the application stylesheet is rebuilt at the maximized scale.
+        fields_header = window.findChild(QWidget, "KoiEditorFieldsHeader")
+        assert fields_header is not None
+        fields_buttons = fields_header.findChildren(QPushButton)
+        assert len(fields_buttons) == 4
+        assert all("border-radius: 14px" in button.styleSheet() for button in fields_buttons)
+        window.apply_responsive_ui_scale(1.38)
+        assert all("border-radius: 14px" in button.styleSheet() for button in fields_buttons)
     finally:
         window.close()
         app.processEvents()
+
+
+def test_texture_flow_recalculates_columns_for_available_width():
+    app = QApplication.instance() or QApplication([])
+    host = QWidget()
+    layout = ResourceFlowLayout(
+        host,
+        horizontal_spacing=12,
+        vertical_spacing=12,
+        preferred_item_width=220,
+        fill_rows=True,
+        max_columns=5,
+    )
+    layout.setContentsMargins(0, 0, 0, 0)
+    cards = []
+    for _index in range(6):
+        card = QFrame(host)
+        card.setMinimumSize(190, 240)
+        layout.addWidget(card)
+        cards.append(card)
+
+    host.resize(700, 1000)
+    host.show()
+    app.processEvents()
+    layout.setGeometry(QRect(0, 0, 460, 1000))
+    narrow_columns = len({card.x() for card in cards})
+    assert narrow_columns == 2
+    assert max(card.geometry().right() for card in cards) < 460
+
+    layout.setGeometry(QRect(0, 0, 700, 1000))
+    wide_columns = len({card.x() for card in cards})
+    assert wide_columns == 3
+    assert max(card.geometry().right() for card in cards) < 700
+    host.close()
+    app.processEvents()
