@@ -121,3 +121,12 @@ installer/
 website/downloads/
 GitHub_README_闭源发布仓库.md
 论坛正文_功能介绍.md
+
+# Experimental scene Timeline analysis / organizer (not ready to commit)
+core/koi_loader/scene_timeline.py
+core/koi_loader/timeline_organizer.py
+ui/pages/koi_timeline_organizer.py
+tests/test_scene_timeline.py
+tests/test_timeline_organizer.py
+tests/test_batch_timeline_integration.py
+resources/licenses/KKSceneTimelineInfo-NOTICE.txt

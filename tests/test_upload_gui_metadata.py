@@ -6,6 +6,7 @@ try:
     from tools.cloudflare_r2_mod_mirror_worker.upload_gui import (
         MAX_UPLOAD_CHALIST_METADATA_ENTRIES,
         UPLOADER_PROTOCOL_VERSION,
+        UPLOADER_VERSION,
         UPLOAD_GUID_EXCLUSIONS_ENABLED,
         UPLOAD_MAX_FILE_BYTES,
         ModUploadItem,
@@ -41,6 +42,12 @@ class UploadGuiMetadataTests(unittest.TestCase):
             size=UPLOAD_MAX_FILE_BYTES,
         )
         self.assertTrue(should_use_multipart_upload(item, upload_metadata_for_item(item, "mods")))
+
+    def test_uploader_release_version_is_1_5(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+
+        self.assertEqual(UPLOADER_VERSION, "1.5-cloud-v2")
 
     def test_metadata_contains_v2_shader_and_chalist_fields(self):
         if UPLOAD_GUI_IMPORT_ERROR is not None:
