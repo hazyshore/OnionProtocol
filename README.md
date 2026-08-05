@@ -66,7 +66,6 @@ pip install -r requirements_optional.txt
 | `UnityPy` | 读取 Unity AssetBundle、zipmod 内部资源 |
 | `cryptography` | Onion 专属 AES-GCM 加密包 |
 | `openai` | 调用 OpenAI 兼容视觉 API 的实验能力 |
-| `pyvista` / `pyvistaqt` / `vtk` | 更完整的原生 3D 预览路线 |
 | `requests` / `beautifulsoup4` / `lxml` | 论坛签到助手 |
 
 ## 快速开始
@@ -96,7 +95,6 @@ OnionProtocol_config.json
 
 | 字段 | 说明 |
 | --- | --- |
-| `user_mode` | `user` 或 `Developer`；开发者模式会显示 Mod 制作工作台 |
 | `theme` | 当前主题 ID 或主题 JSON 路径 |
 | `passwords` | 解包密码列表 |
 | `out_unpack` | 默认解包输出目录 |
@@ -104,8 +102,6 @@ OnionProtocol_config.json
 | `keep_temp` | 是否保留临时目录 |
 | `clear_unpack_queue_done` | 解包成功或部分成功后是否自动清空队列 |
 | `tool_paths.winrar` / `tool_paths.sevenzip` | 手动指定 WinRAR.exe / 7z.exe 路径，留空自动检测 |
-| `tool_paths.unity_kk` | KK 构建用 Unity 5.6.2f1 `Unity.exe` |
-| `tool_paths.unity_kks` | KKS 实验构建用 Unity 2019.4.9f1 `Unity.exe` |
 | `update_check.enabled` | 是否启用软件更新检查 |
 | `update_check.channel` | 更新通道，例如 `alpha` 或 `stable` |
 | `update_check.manifest_url` | 远程版本清单 JSON 地址，留空则使用程序内置默认源 |
@@ -120,8 +116,6 @@ OnionProtocol_config.json
 | `media_pool` | 伪装素材池目录 |
 | `out_pack` | 默认打包输出目录 |
 | `koi_paths.kk_root` / `koi_paths.kks_root` | KK / KKS 游戏根目录 |
-| `koi_paths.kk_mod_template` / `koi_paths.kks_mod_template` | 用户合法取得的对应版本 Mod 模板工程 |
-| `koi_paths.mod_projects_root` | Onion Mod 项目工作区根目录 |
 | `koi_paths.kk_mods` / `koi_paths.kks_mods` | KK / KKS Mods 目录 |
 | `koi_paths.kk_female` / `koi_paths.kks_female` | 女性角色卡目录 |
 | `koi_paths.kk_male` / `koi_paths.kks_male` | 男性角色卡目录 |
@@ -130,17 +124,6 @@ OnionProtocol_config.json
 | `koi_paths.mod_repository` | Mod 仓库目录 |
 | `koi_paths.resource_browser_cache_dir` | 卡片 / 资源浏览器缓存目录 |
 | `checkin` | 签到站点、Cookie、水帖和通知配置 |
-
-### Mod 制作工作台（Developer）
-
-- 主程序页面只保留“新建、打开、导入既有 zipmod”三个入口，实际编辑器在固定暗色的独立窗口中打开。
-- 默认使用八步任务工作流；新建构建、安全编辑和既有 Mod Unity 重建会显示各自适用的步骤。Project、Hierarchy、Inspector 和完整 Console 只在“高级资源工作台”中显示。
-- Onion Mod 项目当前为 `schema_version = 2`，旧 v1 项目打开时自动备份并迁移；Renderer 材质槽、Prefab、分析缓存和安全编辑操作使用结构化数据保存。
-- 新建项目后，资源只会复制到项目的 `Source`、`Textures`、`Thumbnail` 与 `Imported`，不会原地修改来源 zipmod。
-- 服装和发型使用已经完成 KK 骨骼命名与蒙皮的 FBX；静态饰品可以不带骨骼。工具不提供自动绑骨。
-- 在设置页配置匹配版本 Unity 与合法模板工程；版本不匹配时允许编辑，但正式构建会被阻止。
-- 构建产物写入项目 `dist`，经过 manifest、ChaListData、Bundle 版本和 UnityPy 回读后才能手动安装副本。
-- 既有 Bundle 仅允许修改已存在的 Material 数值和 Texture2D；Mesh、Shader、PathID 与对象表不提供直接写回。
 
 ### 软件更新检查
 
@@ -207,7 +190,6 @@ OnionProtocol_config.json
 
 - 关联角色卡依赖 zipmod 与游戏本体资源。
 - 导出可预览 Mesh、Texture、Material，生成 OBJ / GLB。
-- 增强预览依赖 `pyvistaqt` / `vtk`，实验性较强。
 - 不处理完整骨骼蒙皮，不复刻游戏 Shader，预览结果以排查和近似检查为主。
 
 ### 签到助手
@@ -232,10 +214,7 @@ OnionProtocol_config.json
 │   ├── koi_loader/              # 卡片、场景、zipmod、Unity 资源与依赖分析
 │   └── koi_preview_engine/      # 预览文档、材质图、场景装配
 ├── ui/                          # PySide6 UI、主题、资源浏览器、预览器
-│   ├── pages/                   # 解包、打包、卡片、分享、Mod、场景、签到等页面
-│   ├── preview_dock_editor/     # 预览编辑器面板
-│   ├── mod_studio/              # KK/KKS Mod 项目、资源与构建工作台
-│   └── preview_scene_view/      # Mod 制作复用的场景 / 模型预览视图
+│   └── pages/                   # 解包、打包、卡片、分享、Mod 仓库、场景、签到等页面
 ├── workers/                     # 后台解包、打包等 QThread worker
 ├── tools/                       # 索引、材质映射、GUID 扫描等维护工具
 ├── themes/                      # 主题 JSON
@@ -314,7 +293,7 @@ $outRoot = '.\dist\v2-nuitka'
 | 类型 | 必须包含 / 注意 |
 | --- | --- |
 | Qt | `--enable-plugin=pyside6` |
-| 图标与资源 | `--include-data-dir=./icons=icons`、`--include-data-dir=./themes=themes`、`--include-data-dir=./locales=locales`、`--include-data-dir=./tools/unity_mod_bridge=tools/unity_mod_bridge`、`--include-data-file=./icon.ico=icon.ico` |
+| 图标与资源 | `--include-data-dir=./icons=icons`、`--include-data-dir=./themes=themes`、`--include-data-dir=./locales=locales`、`--include-data-file=./icon.ico=icon.ico` |
 | Onion 加密 | `--include-package=cryptography`、`--include-package=cffi`、`--include-package=pycparser` |
 | 签到助手 | `--include-package=requests`、`--include-package=bs4`、`--include-package=lxml`、`--include-package=soupsieve`、`--include-package=certifi`、`--include-package-data=certifi`、`--include-package=charset_normalizer`、`--include-package=idna`、`--include-package=urllib3`、`--include-package=typing_extensions` |
 | UnityPy | 不要编译进 Nuitka；使用 `--nofollow-import-to=UnityPy`，并把 `UnityPy` 作为 `vendor/UnityPy` 原始目录带入 |
@@ -444,9 +423,6 @@ UnityPy vendor 及其 vendor 依赖
 tkinterdnd2
 kkloader
 numpy
-pyvista
-pyvistaqt
-vtk
 ```
 
 更新检查功能位于 `app/version.py`、`core/update_checker.py`、`workers/update_check_worker.py`，当前只依赖标准库和 PySide6，不需要额外打包第三方库。
@@ -500,7 +476,6 @@ installer/OnionProtocol.iss
 | Onion 加密包无法处理 | 安装 `cryptography` |
 | 卡片 / 场景深度解析失败 | 安装 `msgpack`，并确认文件不是损坏卡 |
 | zipmod / Unity 资源读取失败 | 安装 `UnityPy`，确认 zipmod 未损坏 |
-| 3D 预览不可用 | 安装 `pyvista`、`pyvistaqt`、`vtk`，并检查显卡 / OpenGL 环境 |
 | 签到助手不可用 | 安装 `requests`、`beautifulsoup4`、`lxml`，并更新 Cookie |
 | 依赖检查不准确 | 重新建立 zipmod 全局索引，确认 KK/KKS 路径和 Mod 仓库路径 |
 | 中文显示异常 | 确认文件以 UTF-8 保存，终端和编辑器编码一致 |

@@ -7,21 +7,11 @@ msgpack>=1.1.2
 # Read Unity AssetBundle / zipmod internal assets.
 UnityPy>=1.10.0
 
-# Built-in native FBX reader used by Mod Studio.  This is bundled into release
-# builds; end users do not install Blender or Autodesk FBX SDK.
-ufbx==0.0.5
-
 # OnionProtocol专属加密伪装包：AES-GCM 流式加密容器。
 cryptography>=42.0.0
 
 # Call OpenAI-compatible vision APIs such as DashScope / Qwen VL.
 openai>=1.0.0
-
-# PyVistaQt enhanced 3D preview route. Heavy but more mature than WebEngine/WebGL.
-# Install when you want the Mod Studio Scene view to use the enhanced native renderer.
-pyvista>=0.44.0
-pyvistaqt>=0.11.0
-vtk>=9.3.0
 
 # Forum check-in helper.
 requests>=2.31.0

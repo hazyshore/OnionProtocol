@@ -34,14 +34,6 @@ def _add_vendor_path() -> None:
 
 _add_vendor_path()
 
-# The packaged executable doubles as the crash-isolated native FBX worker.
-# Route this mode before importing Qt so malformed third-party files cannot
-# initialize GUI state or take down the main editor process.
-if len(sys.argv) >= 3 and sys.argv[1] == "--onion-fbx-worker":
-    from core.koi_mod_studio.fbx_worker import worker_main
-
-    os._exit(worker_main(sys.argv[2]))
-
 from PySide6 import QtWidgets  # noqa: E402
 from PySide6.QtCore import QEvent, QObject, Qt, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
