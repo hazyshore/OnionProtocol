@@ -1623,10 +1623,6 @@ class AutoUnpackerApp(QMainWindow):
             controller.finish_status_task(token)
 
     def setup_ui(self):
-        app = QApplication.instance()
-        preexisting_top_levels = {
-            id(widget) for widget in app.topLevelWidgets()
-        } if app is not None else set()
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         central_widget = QWidget()
@@ -1836,7 +1832,6 @@ class AutoUnpackerApp(QMainWindow):
         self.setup_log_tab()
         self.setup_settings_tab()
         self.setup_about_tab()
-        self._adopt_orphaned_page_widgets(preexisting_top_levels)
         self.bind_action_feedback_reset_events()
         self.capture_scalable_dimensions()
         self.switch_page(0)
@@ -1844,32 +1839,6 @@ class AutoUnpackerApp(QMainWindow):
         self.update_window_chrome()
 
         self.log_tool_environment()
-
-    def _adopt_orphaned_page_widgets(self, preexisting_top_levels=None):
-        """Attach widgets created without an explicit parent during page setup.
-
-        A few legacy page builders construct controls before adding them to a
-        layout.  Qt temporarily treats those controls as top-level widgets;
-        adopting them before the first window show prevents startup flashes
-        without changing their layout, styling, or behavior.
-        """
-        app = QApplication.instance()
-        if app is None:
-            return
-        preexisting_top_levels = set(preexisting_top_levels or ())
-        for widget in list(app.topLevelWidgets()):
-            if (
-                widget is self
-                or id(widget) in preexisting_top_levels
-                or widget.parentWidget() is not None
-            ):
-                continue
-            if widget.windowType() not in {
-                Qt.WindowType.Widget,
-                Qt.WindowType.Window,
-            }:
-                continue
-            widget.setParent(self.content_stack)
 
     def log_tool_environment(self):
         """启动时输出压缩工具路径和版本状态。"""

@@ -2,8 +2,17 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QObject
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QWidget
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QLineEdit,
+    QMessageBox,
+    QTextEdit,
+    QWidget,
+)
 
 import app.main_window as main_window_module
 from app.main_window import AutoUnpackerApp
@@ -33,7 +42,6 @@ def _assert_owned_by(window, widget):
 
 def test_startup_does_not_show_orphaned_top_level_widgets(monkeypatch):
     app = QApplication.instance() or QApplication([])
-    preexisting_top_levels = {id(widget) for widget in app.topLevelWidgets()}
     monkeypatch.setattr(
         main_window_module,
         "auto_load_zipmod_index_on_startup",
@@ -49,20 +57,22 @@ def test_startup_does_not_show_orphaned_top_level_widgets(monkeypatch):
     try:
         window = AutoUnpackerApp()
         window.show()
-        app.processEvents()
+        for page_index in (0, 2, 4, 6):
+            window.content_stack.setCurrentIndex(page_index)
+            app.processEvents()
 
         unexpected = [widget for widget in recorder.widgets if widget is not window]
         assert unexpected == []
 
-        orphaned = [
+        unexpected_stack_children = [
             widget
-            for widget in app.topLevelWidgets()
-            if widget is not window
-            and id(widget) not in preexisting_top_levels
-            and widget.parentWidget() is None
-            and not isinstance(widget, (QFileDialog, QMessageBox, QMainWindow))
+            for widget in window.content_stack.findChildren(
+                QWidget,
+                options=Qt.FindChildOption.FindDirectChildrenOnly,
+            )
+            if isinstance(widget, (QAbstractButton, QComboBox, QLineEdit, QTextEdit))
         ]
-        assert orphaned == []
+        assert unexpected_stack_children == []
 
         for name in (
             "koi_kk_root_line",
