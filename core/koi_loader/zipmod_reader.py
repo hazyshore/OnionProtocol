@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from app.i18n import tr
 
+import csv
+import io
 import json
 import os
 import re
 import zipfile
 import xml.etree.ElementTree as ET
-from dataclasses import asdict
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -24,8 +25,9 @@ LIST_HINTS = ("abdata/list", "/list/", "characustom", "list")
 BUNDLE_HINTS = ("abdata/", "chara/", "studio/", "map/", "custom/", "h/", "sound/", "list/")
 THUMBNAIL_HINTS = ("thumbnail", "thumb", "preview", "icon")
 GUID_TEXT_RE = re.compile(r"(?i)\b(?:com|org|net|jp|kk|kks|sideloader|illusionmods)[a-z0-9_.-]{5,}\b")
-ZIPMOD_METADATA_VERSION = 2
+ZIPMOD_METADATA_VERSION = 3
 MAX_SHADER_BUNDLE_BYTES = 256 * 1024 * 1024
+STUDIO_ITEM_LIST_MIN_COLUMNS = 17
 
 
 def _xml_tag_name(tag: str) -> str:
@@ -292,6 +294,95 @@ def _collect_content_profile(file_names: List[str], material_editor_shaders: Ite
     return sorted(flags), evidence
 
 
+def _is_studio_item_list_name(name: str) -> bool:
+    normalized = str(name or "").replace("\\", "/").strip("/")
+    lower = normalized.casefold()
+    return (
+        "/studio/info/" in f"/{lower}"
+        and Path(lower).name.startswith("itemlist_")
+        and lower.endswith(".csv")
+    )
+
+
+def _decode_studio_csv(raw: bytes) -> str:
+    for encoding in ("utf-8-sig", "cp932"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+def _studio_csv_issues(zf: zipfile.ZipFile, names: Iterable[str]) -> List[Dict[str, object]]:
+    issues: list[dict[str, object]] = []
+    for name in names:
+        if not _is_studio_item_list_name(name):
+            continue
+        try:
+            text = _decode_studio_csv(zf.read(name))
+            reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+            rows: list[tuple[int, list[str]]] = []
+            for row in reader:
+                rows.append((int(reader.line_num or len(rows) + 1), row))
+        except Exception as exc:
+            issues.append(
+                {
+                    "kind": "parse_error",
+                    "path": str(name),
+                    "line": 0,
+                    "actual_columns": 0,
+                    "expected_columns": STUDIO_ITEM_LIST_MIN_COLUMNS,
+                    "bad_row_count": 0,
+                    "details": f"{type(exc).__name__}: {exc}",
+                }
+            )
+            continue
+
+        if not rows:
+            issues.append(
+                {
+                    "kind": "empty_file",
+                    "path": str(name),
+                    "line": 0,
+                    "actual_columns": 0,
+                    "expected_columns": STUDIO_ITEM_LIST_MIN_COLUMNS,
+                    "bad_row_count": 0,
+                    "details": "",
+                }
+            )
+            continue
+
+        header_line, header = rows[0]
+        if len(header) < STUDIO_ITEM_LIST_MIN_COLUMNS:
+            issues.append(
+                {
+                    "kind": "short_header",
+                    "path": str(name),
+                    "line": header_line,
+                    "actual_columns": len(header),
+                    "expected_columns": STUDIO_ITEM_LIST_MIN_COLUMNS,
+                    "bad_row_count": 0,
+                    "details": "",
+                }
+            )
+
+        bad_rows = [(line, row) for line, row in rows[1:] if len(row) < STUDIO_ITEM_LIST_MIN_COLUMNS]
+        if bad_rows:
+            first_line, first_row = bad_rows[0]
+            issues.append(
+                {
+                    "kind": "short_row",
+                    "path": str(name),
+                    "line": first_line,
+                    "actual_columns": len(first_row),
+                    "expected_columns": STUDIO_ITEM_LIST_MIN_COLUMNS,
+                    "bad_row_count": len(bad_rows),
+                    "details": "",
+                }
+            )
+    return issues
+
+
 def parse_manifest_xml(raw: bytes) -> Dict[str, object]:
     try:
         root = ET.fromstring(raw)
@@ -382,6 +473,7 @@ def read_zipmod_manifest(path: Path) -> Optional[Dict[str, object]]:
             data["content_flags"] = content_flags
             data["content_evidence"] = content_evidence
             data["content_profile_version"] = ZIPMOD_METADATA_VERSION
+            data["studio_csv_issues"] = _studio_csv_issues(zf, names)
             return data
     except Exception:
         return None
@@ -447,6 +539,7 @@ def scan_zipmods_result(root: Path, with_hash: bool = False) -> ZipmodScanResult
             content_flags=list(manifest.get("content_flags") or []),
             content_evidence=list(manifest.get("content_evidence") or []),
             content_profile_version=int(manifest.get("content_profile_version") or 0),
+            studio_csv_issues=list(manifest.get("studio_csv_issues") or []),
             manifest_path=str(manifest.get("manifest_path") or ""),
             assetbundle_count=int(manifest.get("assetbundle_count") or 0),
             texture_file_count=int(manifest.get("texture_file_count") or 0),

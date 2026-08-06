@@ -19,6 +19,11 @@ from .dependency_reader import extract_requirements_from_card, extract_requireme
 from .models import ModRequirement, ZipmodInfo, ZipmodScanResult
 from .png_reader import file_sha256, read_png_payload
 from .zipmod_reader import iter_zipmod_files, read_zipmod_manifest
+from .zipmod_compatibility import (
+    ZipmodCompatibilityReport,
+    analyze_zipmod_compatibility,
+    compatibility_report_from_dict,
+)
 
 ZIPMOD_CACHE_DIR_ENV = "ONION_KOI_ZIPMOD_CACHE_DIR"
 
@@ -87,6 +92,12 @@ CREATE INDEX IF NOT EXISTS idx_zipmod_global_guid ON zipmod_global_index(guid);
 CREATE INDEX IF NOT EXISTS idx_zipmod_global_primary_guid ON zipmod_global_index(primary_guid);
 CREATE INDEX IF NOT EXISTS idx_zipmod_global_source_guid ON zipmod_global_index(source_key, guid);
 CREATE INDEX IF NOT EXISTS idx_zipmod_global_source_primary_guid ON zipmod_global_index(source_key, primary_guid);
+
+CREATE TABLE IF NOT EXISTS zipmod_global_compatibility (
+    source_key TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
 """
 
 
@@ -125,6 +136,7 @@ class ZipmodGlobalIndexBuildResult:
     updated_at: float = 0.0
     unique_guid_count: int = 0
     warnings: list[str] = field(default_factory=list)
+    compatibility: ZipmodCompatibilityReport | None = None
 
     @property
     def combined_index(self) -> Dict[str, ZipmodInfo]:
@@ -283,10 +295,16 @@ class ZipmodCacheClearResult:
     manifest_cache_count: int = 0
     global_index_count: int = 0
     global_source_count: int = 0
+    compatibility_count: int = 0
 
     @property
     def total_count(self) -> int:
-        return int(self.manifest_cache_count) + int(self.global_index_count) + int(self.global_source_count)
+        return (
+            int(self.manifest_cache_count)
+            + int(self.global_index_count)
+            + int(self.global_source_count)
+            + int(self.compatibility_count)
+        )
 
 
 class _SHFILEOPSTRUCTW(ctypes.Structure):
@@ -497,6 +515,7 @@ def _zipmod_info_from_manifest(path: Path, root: Path, rel: str, manifest: dict,
         content_flags=list(manifest.get("content_flags") or []),
         content_evidence=list(manifest.get("content_evidence") or []),
         content_profile_version=int(manifest.get("content_profile_version") or 0),
+        studio_csv_issues=list(manifest.get("studio_csv_issues") or []),
         manifest_path=str(manifest.get("manifest_path") or ""),
         assetbundle_count=int(manifest.get("assetbundle_count") or 0),
         texture_file_count=int(manifest.get("texture_file_count") or 0),
@@ -601,7 +620,7 @@ def scan_zipmods_result_cached(
                         info.path = str(path)
                         info.source_root = str(root)
                         info.relative_path = rel
-                        if int(getattr(info, "content_profile_version", 0) or 0) >= 2:
+                        if int(getattr(info, "content_profile_version", 0) or 0) >= 3:
                             _rebuild_index(result, info)
                             reused += 1
                             continue
@@ -744,6 +763,31 @@ def _replace_global_source(
     )
 
 
+def _replace_global_compatibility(
+    conn: sqlite3.Connection,
+    report: ZipmodCompatibilityReport,
+    updated_at: float,
+) -> None:
+    conn.execute("DELETE FROM zipmod_global_compatibility")
+    rows = [
+        (
+            item.source_key,
+            json.dumps(item.to_dict(), ensure_ascii=False),
+            float(updated_at),
+        )
+        for item in report.sources
+        if item.source_key
+    ]
+    if rows:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO zipmod_global_compatibility(source_key, payload, updated_at)
+            VALUES(?,?,?)
+            """,
+            rows,
+        )
+
+
 def build_global_zipmod_index(
     sources: Iterable[dict[str, object]],
     *,
@@ -854,6 +898,16 @@ def build_global_zipmod_index(
         result.unique_guid_count = len(seen)
     except Exception:
         result.unique_guid_count = 0
+    result.compatibility = analyze_zipmod_compatibility(
+        result.sources,
+        generated_at=result.updated_at,
+    )
+    conn = _connect(cache_file)
+    try:
+        _replace_global_compatibility(conn, result.compatibility, result.updated_at)
+        conn.commit()
+    finally:
+        conn.close()
     return result
 
 def _info_from_payload(payload: str) -> ZipmodInfo | None:
@@ -1012,6 +1066,31 @@ def load_global_zipmod_status(cache_path: str | Path | None = None) -> list[dict
         }
         for row in rows
     ]
+
+
+def load_global_zipmod_compatibility_status(cache_path: str | Path | None = None) -> list[dict[str, object]]:
+    """Load the persisted compatibility summaries without scanning Mod files."""
+    conn = _connect(cache_path)
+    try:
+        rows = conn.execute(
+            "SELECT source_key, payload, updated_at FROM zipmod_global_compatibility ORDER BY source_key"
+        ).fetchall()
+    finally:
+        conn.close()
+    result: list[dict[str, object]] = []
+    for source_key, payload, updated_at in rows:
+        try:
+            parsed = json.loads(str(payload or "{}"))
+        except (TypeError, ValueError):
+            parsed = {}
+        report = compatibility_report_from_dict(parsed)
+        if report is None:
+            continue
+        item = report.to_dict()
+        item["source_key"] = str(source_key or "")
+        item["updated_at"] = float(updated_at or 0.0)
+        result.append(item)
+    return result
 
 
 
@@ -2225,7 +2304,7 @@ def clear_zipmod_global_index(cache_path: str | Path | None = None) -> int:
     conn = _connect(cache_path)
     try:
         total = 0
-        for table in ("zipmod_global_index", "zipmod_global_sources"):
+        for table in ("zipmod_global_index", "zipmod_global_sources", "zipmod_global_compatibility"):
             cur = conn.execute(f"DELETE FROM {table}")
             total += int(cur.rowcount or 0)
         conn.commit()
@@ -2245,6 +2324,7 @@ def clear_zipmod_cache_detail(cache_path: str | Path | None = None) -> ZipmodCac
         result.manifest_cache_count = int(conn.execute("DELETE FROM zipmod_cache").rowcount or 0)
         result.global_index_count = int(conn.execute("DELETE FROM zipmod_global_index").rowcount or 0)
         result.global_source_count = int(conn.execute("DELETE FROM zipmod_global_sources").rowcount or 0)
+        result.compatibility_count = int(conn.execute("DELETE FROM zipmod_global_compatibility").rowcount or 0)
         conn.commit()
         return result
     finally:

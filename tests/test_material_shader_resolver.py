@@ -126,7 +126,7 @@ class MaterialShaderResolverTests(unittest.TestCase):
                 parsed["material_editor_shader_runtime_names"],
                 ["MatCap/Vertex/Plain"],
             )
-            self.assertEqual(parsed["content_profile_version"], 2)
+            self.assertEqual(parsed["content_profile_version"], 3)
 
     def test_builtin_game_shader_does_not_require_an_index(self):
         result = MaterialShaderResolver().resolve(

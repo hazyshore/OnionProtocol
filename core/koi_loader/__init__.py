@@ -23,10 +23,17 @@ from .zipmod_cache import (
     load_global_zipmod_scan,
     load_global_zipmod_scan_for_guids,
     load_global_zipmod_status,
+    load_global_zipmod_compatibility_status,
     load_global_zipmod_preview_rows,
     add_zipmods_to_global_index,
     organize_zipmods_by_author_from_global_index,
     scan_zipmods_result_cached,
+)
+from .zipmod_compatibility import (
+    ZipmodCompatibilityIssue,
+    ZipmodCompatibilityReport,
+    ZipmodCompatibilitySourceReport,
+    analyze_zipmod_compatibility,
 )
 from .unused_mod_archive import (
     CardDependencyCacheRecord,

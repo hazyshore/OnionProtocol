@@ -4,7 +4,6 @@ from __future__ import annotations
 from app.i18n import tr
 
 from dataclasses import dataclass, field, asdict
-from pathlib import Path
 from typing import Dict, List, Optional
 
 
@@ -110,6 +109,7 @@ class ZipmodInfo:
     content_flags: List[str] = field(default_factory=list)
     content_evidence: List[str] = field(default_factory=list)
     content_profile_version: int = 0
+    studio_csv_issues: List[Dict[str, object]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, object]:
         return asdict(self)

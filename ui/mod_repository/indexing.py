@@ -19,6 +19,8 @@ from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_widt
 from core.koi_tools import (
     build_global_zipmod_index,
     clear_zipmod_cache_detail,
+    load_global_zipmod_compatibility_status,
+    load_global_zipmod_scan,
     organize_zipmods_by_author_from_global_index,
     save_zipmod_index,
     scan_zipmods_result_cached,
@@ -59,6 +61,88 @@ from ui.mod_repository.state import (
     _update_zipmod_author_organize_button_state,
     _zipmod_repository_busy,
 )
+from ui.mod_repository.compatibility_review import show_compatibility_review
+
+
+def _compatibility_status_text(status: str) -> str:
+    return tr(
+        {
+            "ok": "modrepo.compatibility.status_ok",
+            "warning": "modrepo.compatibility.status_warning",
+            "critical": "modrepo.compatibility.status_critical",
+            "unavailable": "modrepo.compatibility.status_unavailable",
+        }.get(str(status or ""), "modrepo.compatibility.status_unavailable")
+    )
+
+
+def _compatibility_issue_text(issue: object) -> str:
+    code = str(issue.get("code") if isinstance(issue, dict) else getattr(issue, "code", "") or "")
+    path = str(issue.get("path") if isinstance(issue, dict) else getattr(issue, "path", "") or "")
+    guid = str(issue.get("guid") if isinstance(issue, dict) else getattr(issue, "guid", "") or "")
+    details = str(issue.get("details") if isinstance(issue, dict) else getattr(issue, "details", "") or "")
+    key = {
+        "scan_unavailable": "modrepo.compatibility.issue_unavailable",
+        "invalid_zipmod": "modrepo.compatibility.issue_invalid",
+        "suspicious_path": "modrepo.compatibility.issue_suspicious_path",
+        "game_mismatch": "modrepo.compatibility.issue_game_mismatch",
+        "duplicate_guid": "modrepo.compatibility.issue_duplicate",
+        "special_resource": "modrepo.compatibility.issue_special",
+        "mixed_content": "modrepo.compatibility.issue_mixed",
+        "studio_csv_invalid": "modrepo.compatibility.issue_studio_csv",
+    }.get(code, "modrepo.compatibility.issue_unknown")
+    return tr(key, value1=guid or path or "-", value2=details or path or "-")
+
+
+def _compatibility_report_lines(report: object) -> list[str]:
+    """Render both live and persisted compatibility report shapes."""
+    if report is None:
+        return []
+    sources = list(getattr(report, "sources", []) or []) if not isinstance(report, list) else list(report)
+    if not sources:
+        return [tr("modrepo.compatibility.not_available")]
+
+    severe = warning = mismatch = duplicate = special = unavailable = 0
+    for source in sources:
+        get = source.get if isinstance(source, dict) else lambda key, default=None: getattr(source, key, default)
+        severe += int(get("severe_count", 0) or 0)
+        warning += int(get("warning_count", 0) or 0)
+        mismatch += int(get("game_mismatch_count", 0) or 0)
+        duplicate += int(get("duplicate_guid_count", 0) or 0)
+        special += int(get("special_resource_count", 0) or 0)
+        unavailable += 1 if str(get("status", "") or "") == "unavailable" else 0
+    lines = [
+        tr("modrepo.compatibility.title"),
+        tr(
+            "modrepo.compatibility.summary",
+            value1=severe,
+            value2=warning,
+            value3=mismatch,
+            value4=duplicate,
+            value5=special,
+        ),
+        tr("modrepo.compatibility.disclaimer"),
+    ]
+    if unavailable:
+        lines.append(tr("modrepo.compatibility.unavailable_count", value1=unavailable))
+    for source in sources:
+        get = source.get if isinstance(source, dict) else lambda key, default=None: getattr(source, key, default)
+        label = str(get("source_label", "") or get("source_key", "") or "-")
+        lines.append(
+            tr(
+                "modrepo.compatibility.source",
+                value1=label,
+                value2=_compatibility_status_text(str(get("status", "") or "")),
+                value3=int(get("valid_mods", 0) or 0),
+                value4=int(get("severe_count", 0) or 0),
+                value5=int(get("warning_count", 0) or 0),
+            )
+        )
+        issues = list(get("issues", []) or [])
+        for issue in issues[:20]:
+            lines.append(f"- {_compatibility_issue_text(issue)}")
+        if len(issues) > 20:
+            lines.append(tr("modrepo.compatibility.more", value1=len(issues) - 20))
+    return lines
 
 
 def _zipmod_bad_reason(item: object) -> str:
@@ -541,6 +625,8 @@ def render_global_zipmod_index_result(self, result):
         else:
             lines.append(tr("modrepo.render_global_zipmod_index_result.text_365aaeb24e"))
         lines.append("")
+    lines.extend(_compatibility_report_lines(getattr(result, "compatibility", None)))
+    lines.append("")
     if result.warnings:
         lines.append(tr("modrepo.render_global_zipmod_index_result.text_6074578667"))
         for warning in result.warnings:
@@ -678,6 +764,9 @@ def show_global_zipmod_index_status(self):
         lines.append(
             tr("modrepo.show_global_zipmod_index_status.text_ea19aea716")
         )
+        lines.append("")
+        compatibility_reports = load_global_zipmod_compatibility_status()
+        lines.extend(_compatibility_report_lines(compatibility_reports))
         self.koi_zipmod_preview_mode = "global_cache"
         label = getattr(self, "koi_zipmod_preview_info", None)
         if label is not None:
@@ -688,6 +777,30 @@ def show_global_zipmod_index_status(self):
             )
     _log_zipmod_report(self, lines)
     _update_zipmod_author_organize_button_state(self)
+    compatibility_reports = load_global_zipmod_compatibility_status()
+    configured_sources = {
+        str(item.get("source_key") or ""): str(item.get("root") or "")
+        for item in _global_zipmod_sources(self)
+    }
+    scans: dict[str, object] = {}
+    for report in compatibility_reports:
+        source_key = str(report.get("source_key") or "")
+        if not source_key:
+            continue
+        if not (
+            int(report.get("severe_count", 0) or 0)
+            or int(report.get("warning_count", 0) or 0)
+            or int(report.get("duplicate_guid_count", 0) or 0)
+        ):
+            continue
+        root = str(report.get("root") or configured_sources.get(source_key) or "")
+        try:
+            scan = load_global_zipmod_scan(source_key, root or None)
+        except Exception:
+            scan = None
+        if scan is not None:
+            scans[source_key] = scan
+    show_compatibility_review(self, compatibility_reports, scans)
 
 
 def render_zipmod_scan_result(self, result, path: str, label: str):
