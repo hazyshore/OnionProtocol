@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import subprocess
+import sys
 
 from app.i18n import tr
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QUrl
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPainterPath, QRegion
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -15,16 +17,19 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QSplitter,
     QTableView,
     QTabWidget,
     QTextEdit,
     QVBoxLayout,
+    QWidgetAction,
 )
 
 from core.koi_loader.models import ZipmodInfo, ZipmodScanResult
 from ui.dialogs import ThemedDialog
+from ui.tab_utils import make_tool_tabs_transparent
 
 
 def _mask_round(widget: QFrame | QTableView, radius: int = 10) -> None:
@@ -63,9 +68,11 @@ class _IssueRow:
     author: str
     relative_path: str
     details: str
+    path: str = ""
 
 
 class CompatibilityIssueTableModel(QAbstractTableModel):
+    ROW_ROLE = Qt.ItemDataRole.UserRole + 1
     COLUMNS = (
         "modrepo.compatibility_review.column_severity",
         "modrepo.compatibility_review.column_type",
@@ -110,7 +117,41 @@ class CompatibilityIssueTableModel(QAbstractTableModel):
             return values[index.column()]
         if role == Qt.ItemDataRole.ToolTipRole:
             return values[index.column()]
+        if role == self.ROW_ROLE:
+            return row
         return None
+
+
+class CompatibilityIssueFilterProxyModel(QSortFilterProxyModel):
+    """Filter the issue table without changing the indexed compatibility report."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._severity = ""
+
+    def set_severity(self, severity: str) -> None:
+        value = str(severity or "").strip().lower()
+        if value not in {"", "critical", "warning"}:
+            value = ""
+        if value == self._severity:
+            return
+        if hasattr(self, "beginFilterChange") and hasattr(self, "endFilterChange"):
+            self.beginFilterChange()
+            self._severity = value
+            self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        else:
+            self._severity = value
+            self.invalidateFilter()
+
+    def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex) -> bool:
+        if not self._severity:
+            return True
+        source = self.sourceModel()
+        if source is None:
+            return False
+        index = source.index(source_row, 0, source_parent)
+        row = source.data(index, CompatibilityIssueTableModel.ROW_ROLE)
+        return str(getattr(row, "severity", "") or "").strip().lower() == self._severity
 
 
 class CompatibilitySourceTableModel(QAbstractTableModel):
@@ -240,6 +281,21 @@ def _format_size(value: int) -> str:
     return f"{size:.2f} TB"
 
 
+def _reveal_mod_path(path_text: str) -> bool:
+    """Open a Mod's location, selecting the file in Windows Explorer."""
+    target = Path(str(path_text or "").strip().strip('"')).expanduser()
+    if not target.exists():
+        return False
+    try:
+        if sys.platform.startswith("win") and target.is_file():
+            subprocess.Popen(["explorer.exe", "/select,", str(target.resolve())])
+            return True
+        location = target if target.is_dir() else target.parent
+        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(location.resolve())))
+    except (OSError, RuntimeError):
+        return False
+
+
 def _candidate_text(info: ZipmodInfo | None) -> str:
     if info is None:
         return tr("modrepo.compatibility_review.no_candidate")
@@ -308,6 +364,7 @@ class CompatibilityReviewDialog(ThemedDialog):
                         author=str(getattr(info, "author", "") or ""),
                         relative_path=str(getattr(info, "relative_path", "") or path),
                         details=str(_get(issue, "details", "") or ""),
+                        path=str(getattr(info, "path", "") or path),
                     )
                 )
         return rows
@@ -335,7 +392,12 @@ class CompatibilityReviewDialog(ThemedDialog):
         self.content_layout.addWidget(hint)
 
         self.tabs = QTabWidget(self)
-        self.tabs.setObjectName("KoiZipmodCompatibilityTabs")
+        # Reuse the role editor's transparent text-tab treatment and theme tokens.
+        self.tabs.setObjectName("KoiEditorTabs")
+        make_tool_tabs_transparent(self.tabs)
+        self.tabs.tabBar().setUsesScrollButtons(True)
+        self.tabs.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
+        self.tabs.tabBar().setExpanding(False)
         self.tabs.addTab(self._build_source_page(), tr("modrepo.compatibility_review.sources_tab"))
         self.tabs.addTab(self._build_issue_page(issue_rows), tr("modrepo.compatibility_review.issues_tab"))
         self.tabs.addTab(self._build_duplicate_page(), tr("modrepo.compatibility_review.duplicates_tab"))
@@ -386,8 +448,23 @@ class CompatibilityReviewDialog(ThemedDialog):
             layout.addWidget(empty)
             layout.addStretch(1)
             return page
+        filter_row = QHBoxLayout()
+        filter_row.addWidget(QLabel(tr("modrepo.compatibility_review.severity_filter_label"), page))
+        severity_filter = QComboBox(page)
+        severity_filter.setObjectName("KoiZipmodCompatibilitySeverityFilter")
+        severity_filter.addItem(tr("modrepo.compatibility_review.severity_filter_all"), "")
+        severity_filter.addItem(tr("modrepo.compatibility.status_critical"), "critical")
+        severity_filter.addItem(tr("modrepo.compatibility.status_warning"), "warning")
+        severity_filter.setToolTip(tr("modrepo.compatibility_review.severity_filter_tooltip"))
+        filter_row.addWidget(severity_filter)
+        filter_row.addStretch(1)
+        layout.addLayout(filter_row)
+
         table = _RoundedTableView(page)
-        table.setModel(CompatibilityIssueTableModel(rows, table))
+        source_model = CompatibilityIssueTableModel(rows, table)
+        proxy_model = CompatibilityIssueFilterProxyModel(table)
+        proxy_model.setSourceModel(source_model)
+        table.setModel(proxy_model)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.setAlternatingRowColors(True)
@@ -397,6 +474,13 @@ class CompatibilityReviewDialog(ThemedDialog):
         table.horizontalHeader().setStretchLastSection(True)
         for column, width in {0: 120, 1: 140, 2: 120, 3: 220, 4: 180, 5: 140, 6: 360}.items():
             table.setColumnWidth(column, width)
+        table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        table.customContextMenuRequested.connect(lambda pos, view=table: self._show_issue_context_menu(view, pos))
+        severity_filter.currentIndexChanged.connect(
+            lambda index, combo=severity_filter, model=proxy_model: model.set_severity(combo.itemData(index))
+        )
+        self.issue_table = table
+        self.issue_filter = severity_filter
         frame = _RoundedFrame(page)
         frame_layout = QVBoxLayout(frame)
         frame_layout.setContentsMargins(1, 1, 1, 1)
@@ -404,6 +488,41 @@ class CompatibilityReviewDialog(ThemedDialog):
         frame_layout.addWidget(table)
         layout.addWidget(frame, 1)
         return page
+
+    def _show_issue_context_menu(self, table: QTableView, pos) -> None:
+        index = table.indexAt(pos)
+        if not index.isValid():
+            return
+        table.selectRow(index.row())
+        row = table.model().data(index, CompatibilityIssueTableModel.ROW_ROLE)
+        path = str(getattr(row, "path", "") or "")
+        menu = QMenu(table)
+        menu.setObjectName("ResourceBrowserTagContextMenu")
+        open_action = QWidgetAction(menu)
+        open_button = QPushButton(tr("modrepo.compatibility_review.open_mod_location"), menu)
+        open_button.setObjectName("KoiZipmodCompatibilityContextAction")
+        open_button.setFlat(True)
+        open_button.setMinimumWidth(180)
+        open_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_button.setEnabled(bool(path))
+        open_button.setStyleSheet(
+            "QPushButton#KoiZipmodCompatibilityContextAction {"
+            " background: transparent; border: none; border-radius: 6px;"
+            " padding: 8px 12px; text-align: center;"
+            "}"
+            "QPushButton#KoiZipmodCompatibilityContextAction:hover {"
+            " background-color: palette(highlight); color: palette(highlighted-text);"
+            "}"
+        )
+        open_action.setDefaultWidget(open_button)
+        menu.addAction(open_action)
+
+        def reveal_selected_mod() -> None:
+            menu.close()
+            _reveal_mod_path(path)
+
+        open_button.clicked.connect(reveal_selected_mod)
+        menu.exec(table.viewport().mapToGlobal(pos))
 
     def _build_duplicate_page(self):
         page = QFrame(self)

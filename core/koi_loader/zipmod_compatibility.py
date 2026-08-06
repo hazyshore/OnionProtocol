@@ -163,7 +163,9 @@ def _source_report(source: object) -> ZipmodCompatibilitySourceReport:
         text = str(bad or "")
         lower = text.lower()
         code = "suspicious_path" if "u+200b" in lower or "不可见" in text or "invisible" in lower else "invalid_zipmod"
-        severity = "warning" if code == "suspicious_path" else "critical"
+        # Sideloader may skip a Mod whose path contains an invisible character;
+        # this is a loading-blocking issue, not merely a naming warning.
+        severity = "critical"
         _issue(report, ZipmodCompatibilityIssue(code, severity, path=text))
 
     expected_game = str(report.game or "").lower()

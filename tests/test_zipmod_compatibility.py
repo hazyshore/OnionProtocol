@@ -154,7 +154,7 @@ class ZipmodCompatibilityTests(unittest.TestCase):
         self.assertEqual(source.special_resource_count, 1)
         self.assertIn("mixed_content", {item.code for item in source.issues})
 
-    def test_bad_files_are_critical_but_invisible_paths_are_warnings(self):
+    def test_bad_files_and_invisible_paths_are_critical(self):
         scan = ZipmodScanResult(
             root="/mods",
             bad_files=["broken.zipmod", "路径含不可见字符：作者\u200b/mod.zipmod"],
@@ -163,9 +163,11 @@ class ZipmodCompatibilityTests(unittest.TestCase):
             [SimpleNamespace(source_key="kk_mods", game="kk", scan=scan)]
         )
         source = report.sources[0]
-        self.assertEqual(source.severe_count, 1)
-        self.assertEqual(source.warning_count, 1)
+        self.assertEqual(source.severe_count, 2)
+        self.assertEqual(source.warning_count, 0)
         self.assertEqual(source.status, "critical")
+        suspicious = next(item for item in source.issues if item.code == "suspicious_path")
+        self.assertEqual(suspicious.severity, "critical")
 
     def test_build_persists_report_for_status_without_rescanning(self):
         with tempfile.TemporaryDirectory() as raw:
