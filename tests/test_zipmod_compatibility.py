@@ -71,13 +71,36 @@ class ZipmodCompatibilityTests(unittest.TestCase):
             self.assertEqual(source.severe_count, 1)
             issue = next(item for item in source.issues if item.code == "studio_csv_invalid")
             self.assertIn("columns=7", issue.details)
-            self.assertIn("expected>=17", issue.details)
+            self.assertIn("expected>=16", issue.details)
 
             persisted = load_global_zipmod_compatibility_status(cache)
             self.assertEqual(persisted[0]["status"], "critical")
             self.assertIn(
                 "studio_csv_invalid",
                 {item["code"] for item in persisted[0]["issues"]},
+            )
+
+    def test_studio_item_list_allows_legacy_16_columns_and_ignores_blank_rows(self):
+        decorative_header = "gonna,have,me,some,fun"
+        legacy_row = "1,3,88000,Switch,,studio/switch.unity3d,switch,,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,TRUE"
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw) / "mods"
+            root.mkdir()
+            self._write_studio_zipmod(
+                root / "legacy_studio.zipmod",
+                [decorative_header, legacy_row, ""],
+            )
+
+            result = build_global_zipmod_index(
+                [{"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "root": str(root)}],
+                cache_path=Path(raw) / "cache.sqlite3",
+            )
+
+            info = result.sources[0].scan.index["com.example.studio"]
+            self.assertEqual(info.studio_csv_issues, [])
+            self.assertNotIn(
+                "studio_csv_invalid",
+                {item.code for item in result.compatibility.sources[0].issues},
             )
 
     def test_game_mismatch_and_duplicate_guid_are_reported(self):

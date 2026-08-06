@@ -228,10 +228,6 @@ def _source_report(source: object) -> ZipmodCompatibilitySourceReport:
                     f"csv={csv_path}; line={line}; columns={actual}; "
                     f"expected>={expected}; bad_rows={bad_rows}"
                 )
-            elif kind == "short_header":
-                details = f"csv={csv_path}; line={line}; columns={actual}; expected>={expected}"
-            elif kind == "empty_file":
-                details = f"csv={csv_path}; file has no rows"
             else:
                 details = f"csv={csv_path}; line={line}; {details or kind}"
             _issue(

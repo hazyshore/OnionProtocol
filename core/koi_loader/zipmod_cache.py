@@ -620,7 +620,7 @@ def scan_zipmods_result_cached(
                         info.path = str(path)
                         info.source_root = str(root)
                         info.relative_path = rel
-                        if int(getattr(info, "content_profile_version", 0) or 0) >= 3:
+                        if int(getattr(info, "content_profile_version", 0) or 0) >= 4:
                             _rebuild_index(result, info)
                             reused += 1
                             continue

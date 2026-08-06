@@ -25,9 +25,9 @@ LIST_HINTS = ("abdata/list", "/list/", "characustom", "list")
 BUNDLE_HINTS = ("abdata/", "chara/", "studio/", "map/", "custom/", "h/", "sound/", "list/")
 THUMBNAIL_HINTS = ("thumbnail", "thumb", "preview", "icon")
 GUID_TEXT_RE = re.compile(r"(?i)\b(?:com|org|net|jp|kk|kks|sideloader|illusionmods)[a-z0-9_.-]{5,}\b")
-ZIPMOD_METADATA_VERSION = 3
+ZIPMOD_METADATA_VERSION = 4
 MAX_SHADER_BUNDLE_BYTES = 256 * 1024 * 1024
-STUDIO_ITEM_LIST_MIN_COLUMNS = 17
+STUDIO_ITEM_LIST_MIN_COLUMNS = 16
 
 
 def _xml_tag_name(tag: str) -> str:
@@ -339,34 +339,14 @@ def _studio_csv_issues(zf: zipfile.ZipFile, names: Iterable[str]) -> List[Dict[s
             continue
 
         if not rows:
-            issues.append(
-                {
-                    "kind": "empty_file",
-                    "path": str(name),
-                    "line": 0,
-                    "actual_columns": 0,
-                    "expected_columns": STUDIO_ITEM_LIST_MIN_COLUMNS,
-                    "bad_row_count": 0,
-                    "details": "",
-                }
-            )
             continue
 
-        header_line, header = rows[0]
-        if len(header) < STUDIO_ITEM_LIST_MIN_COLUMNS:
-            issues.append(
-                {
-                    "kind": "short_header",
-                    "path": str(name),
-                    "line": header_line,
-                    "actual_columns": len(header),
-                    "expected_columns": STUDIO_ITEM_LIST_MIN_COLUMNS,
-                    "bad_row_count": 0,
-                    "details": "",
-                }
-            )
-
-        bad_rows = [(line, row) for line, row in rows[1:] if len(row) < STUDIO_ITEM_LIST_MIN_COLUMNS]
+        bad_rows = [
+            (line, row)
+            for line, row in rows[1:]
+            if any(str(value or "").strip() for value in row)
+            and len(row) < STUDIO_ITEM_LIST_MIN_COLUMNS
+        ]
         if bad_rows:
             first_line, first_row = bad_rows[0]
             issues.append(
