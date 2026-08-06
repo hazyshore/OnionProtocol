@@ -3,16 +3,19 @@
 
 a = Analysis(
     ['..\\tools\\cloudflare_r2_mod_mirror_worker\\upload_gui.py'],
-    pathex=[],
+    pathex=['..'],
     binaries=[],
     datas=[
         ('..\\tools\\cloudflare_r2_mod_mirror_worker\\upload_gui_uploaded_records.json', '.'),
     ],
-    hiddenimports=[],
+    hiddenimports=['core.studio_csv_validator'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # The GUI optionally uses the ChaList preview helper when the full project
+    # package is available.  Do not pull the entire core.koi_loader package
+    # (and its heavy desktop dependencies) into the standalone uploader.
+    excludes=['core.koi_loader'],
     noarchive=False,
     optimize=0,
 )

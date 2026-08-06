@@ -43,11 +43,11 @@ class UploadGuiMetadataTests(unittest.TestCase):
         )
         self.assertTrue(should_use_multipart_upload(item, upload_metadata_for_item(item, "mods")))
 
-    def test_uploader_release_version_is_1_5(self):
+    def test_uploader_release_version_is_1_6(self):
         if UPLOAD_GUI_IMPORT_ERROR is not None:
             self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
 
-        self.assertEqual(UPLOADER_VERSION, "1.5-cloud-v2")
+        self.assertEqual(UPLOADER_VERSION, "1.6-cloud-v2")
 
     def test_metadata_contains_v2_shader_and_chalist_fields(self):
         if UPLOAD_GUI_IMPORT_ERROR is not None:

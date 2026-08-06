@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from app.i18n import tr
 
-import csv
-import io
 import json
 import os
 import re
@@ -16,6 +14,10 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from .models import ZipmodInfo, ZipmodScanResult
 from .png_reader import file_sha256
+from core.studio_csv_validator import (
+    STUDIO_ITEM_LIST_MIN_COLUMNS,
+    studio_csv_issues as _studio_csv_issues,
+)
 
 ZIPMOD_SUFFIXES = {".zipmod", ".zip", ".zipmodzip", ".zi_mod", ".zi_"}
 ASSET_EXTS = {".unity3d", ".assetbundle", ".bundle", ".assets"}
@@ -27,7 +29,6 @@ THUMBNAIL_HINTS = ("thumbnail", "thumb", "preview", "icon")
 GUID_TEXT_RE = re.compile(r"(?i)\b(?:com|org|net|jp|kk|kks|sideloader|illusionmods)[a-z0-9_.-]{5,}\b")
 ZIPMOD_METADATA_VERSION = 4
 MAX_SHADER_BUNDLE_BYTES = 256 * 1024 * 1024
-STUDIO_ITEM_LIST_MIN_COLUMNS = 16
 
 
 def _xml_tag_name(tag: str) -> str:
@@ -292,75 +293,6 @@ def _collect_content_profile(file_names: List[str], material_editor_shaders: Ite
         if "shader" in parts or any(part.endswith("shaders") for part in parts):
             add("shader", name)
     return sorted(flags), evidence
-
-
-def _is_studio_item_list_name(name: str) -> bool:
-    normalized = str(name or "").replace("\\", "/").strip("/")
-    lower = normalized.casefold()
-    return (
-        "/studio/info/" in f"/{lower}"
-        and Path(lower).name.startswith("itemlist_")
-        and lower.endswith(".csv")
-    )
-
-
-def _decode_studio_csv(raw: bytes) -> str:
-    for encoding in ("utf-8-sig", "cp932"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("utf-8-sig", errors="replace")
-
-
-def _studio_csv_issues(zf: zipfile.ZipFile, names: Iterable[str]) -> List[Dict[str, object]]:
-    issues: list[dict[str, object]] = []
-    for name in names:
-        if not _is_studio_item_list_name(name):
-            continue
-        try:
-            text = _decode_studio_csv(zf.read(name))
-            reader = csv.reader(io.StringIO(text, newline=""), strict=True)
-            rows: list[tuple[int, list[str]]] = []
-            for row in reader:
-                rows.append((int(reader.line_num or len(rows) + 1), row))
-        except Exception as exc:
-            issues.append(
-                {
-                    "kind": "parse_error",
-                    "path": str(name),
-                    "line": 0,
-                    "actual_columns": 0,
-                    "expected_columns": STUDIO_ITEM_LIST_MIN_COLUMNS,
-                    "bad_row_count": 0,
-                    "details": f"{type(exc).__name__}: {exc}",
-                }
-            )
-            continue
-
-        if not rows:
-            continue
-
-        bad_rows = [
-            (line, row)
-            for line, row in rows[1:]
-            if any(str(value or "").strip() for value in row)
-            and len(row) < STUDIO_ITEM_LIST_MIN_COLUMNS
-        ]
-        if bad_rows:
-            first_line, first_row = bad_rows[0]
-            issues.append(
-                {
-                    "kind": "short_row",
-                    "path": str(name),
-                    "line": first_line,
-                    "actual_columns": len(first_row),
-                    "expected_columns": STUDIO_ITEM_LIST_MIN_COLUMNS,
-                    "bad_row_count": len(bad_rows),
-                    "details": "",
-                }
-            )
-    return issues
 
 
 def parse_manifest_xml(raw: bytes) -> Dict[str, object]:
