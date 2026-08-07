@@ -19,20 +19,25 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QTableView,
     QTabWidget,
     QTextEdit,
     QVBoxLayout,
+    QWidget,
     QWidgetAction,
 )
 
+from core.koi_loader.chalist_parser import ChaListEntry
+from core.koi_loader.game_resource_index import game_category_label
 from core.koi_loader.models import ZipmodInfo, ZipmodScanResult
+from core.koi_loader.zipmod_preview_index import read_zipmod_chalist_entries
 from ui.dialogs import ThemedDialog
 from ui.tab_utils import make_tool_tabs_transparent
 
 
-def _mask_round(widget: QFrame | QTableView, radius: int = 10) -> None:
+def _mask_round(widget: QWidget, radius: int = 10) -> None:
     rect = widget.rect()
     if rect.isEmpty():
         return
@@ -46,6 +51,10 @@ class _RoundedTableView(QTableView):
         super().resizeEvent(event)
         _mask_round(self)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        _mask_round(self)
+
 
 class _RoundedFrame(QFrame):
     def __init__(self, parent=None) -> None:
@@ -55,6 +64,10 @@ class _RoundedFrame(QFrame):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        _mask_round(self)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
         _mask_round(self)
 
 
@@ -296,24 +309,102 @@ def _reveal_mod_path(path_text: str) -> bool:
         return False
 
 
-def _candidate_text(info: ZipmodInfo | None) -> str:
+def _format_chalist_entries(entries: list[ChaListEntry]) -> str:
+    """Format the parsed Mod CSV contents without exposing archive internals as raw JSON."""
+    if not entries:
+        return tr("modrepo.compatibility_review.chalist_none")
+
+    grouped: dict[str, list[ChaListEntry]] = {}
+    for entry in entries:
+        source = str(getattr(entry, "source_path", "") or "")
+        csv_path = source.split("!", 1)[1] if "!" in source else source
+        grouped.setdefault(csv_path or str(getattr(entry, "list_name", "") or "-"), []).append(entry)
+
+    lines = [f"{tr('modrepo.compatibility_review.field_chalist')}：{len(entries)}"]
+    for csv_path, csv_entries in grouped.items():
+        lines.append(f"  {tr('modrepo.compatibility_review.chalist_csv')}：{csv_path or '-'}")
+        for entry in csv_entries:
+            try:
+                category = int(getattr(entry, "category_no", -1))
+            except (TypeError, ValueError):
+                category = -1
+            category_text = _chalist_category_text(entry, category)
+            try:
+                entry_id = int(getattr(entry, "id", -1))
+            except (TypeError, ValueError):
+                entry_id = -1
+            id_text = str(entry_id) if entry_id >= 0 else "-"
+            name = str(getattr(entry, "name", "") or "").strip()
+            detail = tr(
+                "modrepo.compatibility_review.chalist_entry",
+                value1=category_text,
+                value2=id_text,
+                value3=name or "-",
+            )
+            lines.append(f"    {detail}")
+    return "\n".join(lines)
+
+
+def _chalist_category_text(entry: ChaListEntry, category: int) -> str:
+    """Turn common KK/KKS ChaList ranges into player-facing category names."""
+    source = str(getattr(entry, "source_path", "") or "").replace("\\", "/").lower()
+    list_name = str(getattr(entry, "list_name", "") or "").lower()
+    hint_text = f"{source} {list_name}"
+
+    if category == 100:
+        kind = "head_face"
+    elif 101 <= category <= 104 or category == 300:
+        kind = "hair"
+    elif 105 <= category <= 111 or 200 <= category <= 247:
+        kind = "clothing"
+    elif category == 112:
+        kind = "footwear"
+    elif 120 <= category <= 130:
+        kind = "accessory"
+    elif 400 <= category <= 416:
+        kind = "head_face"
+    elif 420 <= category <= 424:
+        kind = "body"
+    elif 430 <= category <= 433:
+        kind = "material"
+    elif any(token in hint_text for token in ("hair", "髪")):
+        kind = "hair"
+    elif any(token in hint_text for token in ("shoe", "shoes", "sock", "stocking", "boot")):
+        kind = "footwear"
+    else:
+        kind = "unknown"
+
+    label = game_category_label(kind)
+    return f"{label}（{category}）" if category >= 0 else label
+
+
+def _candidate_text(
+    info: ZipmodInfo | None,
+    *,
+    chalist_entries: list[ChaListEntry] | None = None,
+    chalist_error: str = "",
+) -> str:
     if info is None:
         return tr("modrepo.compatibility_review.no_candidate")
     flags = ", ".join(str(item) for item in (getattr(info, "content_flags", []) or [])) or "-"
-    return "\n".join(
-        (
-            f"{tr('modrepo.column.name')}：{info.name or '-'}",
-            f"{tr('modrepo.column.version')}：{info.version or '-'}",
-            f"{tr('modrepo.column.author')}：{info.author or '-'}",
-            f"{tr('modrepo.column.guid')}：{info.guid or '-'}",
-            f"{tr('modrepo.compatibility_review.field_hash')}：{info.sha256 or tr('modrepo.compatibility_review.hash_not_recorded')}",
-            f"{tr('modrepo.compatibility_review.field_size')}：{_format_size(info.file_size)}",
-            f"{tr('modrepo.compatibility_review.field_game')}：{info.game or '-'}",
-            f"{tr('modrepo.compatibility_review.field_content')}：{flags}",
-            f"{tr('modrepo.column.relative_path')}：{info.relative_path or '-'}",
-            f"{tr('modrepo.column.full_path')}：{info.path or '-'}",
-        )
-    )
+    lines = [
+        f"{tr('modrepo.column.name')}：{info.name or '-'}",
+        f"{tr('modrepo.column.version')}：{info.version or '-'}",
+        f"{tr('modrepo.column.author')}：{info.author or '-'}",
+        f"{tr('modrepo.column.guid')}：{info.guid or '-'}",
+        f"{tr('modrepo.compatibility_review.field_hash')}：{info.sha256 or tr('modrepo.compatibility_review.hash_not_recorded')}",
+        f"{tr('modrepo.compatibility_review.field_size')}：{_format_size(info.file_size)}",
+        f"{tr('modrepo.compatibility_review.field_game')}：{info.game or '-'}",
+        f"{tr('modrepo.compatibility_review.field_content')}：{flags}",
+        f"{tr('modrepo.column.relative_path')}：{info.relative_path or '-'}",
+        f"{tr('modrepo.column.full_path')}：{info.path or '-'}",
+        "",
+    ]
+    if chalist_error:
+        lines.append(f"{tr('modrepo.compatibility_review.field_chalist')}：{chalist_error}")
+    else:
+        lines.extend(_format_chalist_entries(list(chalist_entries or [])).splitlines())
+    return "\n".join(lines)
 
 
 class CompatibilityReviewDialog(ThemedDialog):
@@ -328,7 +419,11 @@ class CompatibilityReviewDialog(ThemedDialog):
         self.scans = dict(scans or {})
         self.groups = _build_duplicate_groups(self.scans)
         self._info_by_path = self._build_info_by_path()
+        self._chalist_cache: dict[str, tuple[int, int, list[ChaListEntry], str]] = {}
         self._build_ui()
+
+    def _show_help(self) -> None:
+        CompatibilityHelpDialog(self).exec()
 
     def _build_info_by_path(self) -> dict[tuple[str, str], ZipmodInfo]:
         result: dict[tuple[str, str], ZipmodInfo] = {}
@@ -384,7 +479,16 @@ class CompatibilityReviewDialog(ThemedDialog):
         )
         header.setObjectName("ToolDetailLabel")
         header.setWordWrap(True)
-        self.content_layout.addWidget(header)
+        header_row = QHBoxLayout()
+        header_row.addWidget(header, 1)
+        help_button = QPushButton("?", self)
+        help_button.setObjectName("KoiZipmodCompatibilityHelpButton")
+        help_button.setProperty("koiOutlinedButton", True)
+        help_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        help_button.setToolTip(tr("modrepo.compatibility_review.help_button_tooltip"))
+        help_button.clicked.connect(self._show_help)
+        header_row.addWidget(help_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.content_layout.addLayout(header_row)
         hint_key = "modrepo.compatibility_review.no_report" if not self.reports else "modrepo.compatibility_review.hint"
         hint = QLabel(tr(hint_key), self)
         hint.setObjectName("ToolDetailLabel")
@@ -422,6 +526,7 @@ class CompatibilityReviewDialog(ThemedDialog):
             layout.addStretch(1)
             return page
         table = _RoundedTableView(page)
+        table.setObjectName("KoiZipmodCompatibilitySourceTable")
         table.setModel(CompatibilitySourceTableModel(self.reports, table))
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -461,6 +566,7 @@ class CompatibilityReviewDialog(ThemedDialog):
         layout.addLayout(filter_row)
 
         table = _RoundedTableView(page)
+        table.setObjectName("KoiZipmodCompatibilityIssueTable")
         source_model = CompatibilityIssueTableModel(rows, table)
         proxy_model = CompatibilityIssueFilterProxyModel(table)
         proxy_model.setSourceModel(source_model)
@@ -524,6 +630,7 @@ class CompatibilityReviewDialog(ThemedDialog):
         open_button.clicked.connect(reveal_selected_mod)
         menu.exec(table.viewport().mapToGlobal(pos))
 
+
     def _build_duplicate_page(self):
         page = QFrame(self)
         layout = QVBoxLayout(page)
@@ -536,6 +643,7 @@ class CompatibilityReviewDialog(ThemedDialog):
         group_row = QHBoxLayout()
         group_row.addWidget(QLabel(tr("modrepo.compatibility_review.group_label"), page))
         self.group_combo = QComboBox(page)
+        self.group_combo.setObjectName("KoiZipmodCompatibilityGroupCombo")
         for group in self.groups:
             self.group_combo.addItem(
                 tr("modrepo.compatibility_review.group_item", value1=group.guid, value2=len(group.candidates)),
@@ -547,9 +655,11 @@ class CompatibilityReviewDialog(ThemedDialog):
         selector_row = QHBoxLayout()
         selector_row.addWidget(QLabel(tr("modrepo.compatibility_review.left_candidate"), page))
         self.left_combo = QComboBox(page)
+        self.left_combo.setObjectName("KoiZipmodCompatibilityLeftCombo")
         selector_row.addWidget(self.left_combo, 1)
         selector_row.addWidget(QLabel(tr("modrepo.compatibility_review.right_candidate"), page))
         self.right_combo = QComboBox(page)
+        self.right_combo.setObjectName("KoiZipmodCompatibilityRightCombo")
         selector_row.addWidget(self.right_combo, 1)
         layout.addLayout(selector_row)
 
@@ -602,14 +712,69 @@ class CompatibilityReviewDialog(ThemedDialog):
         self._refresh_candidates()
 
     def _refresh_candidates(self) -> None:
-        self.left_text.setPlainText(_candidate_text(self.left_combo.currentData()))
-        self.right_text.setPlainText(_candidate_text(self.right_combo.currentData()))
+        self.left_text.setPlainText(self._candidate_text(self.left_combo.currentData()))
+        self.right_text.setPlainText(self._candidate_text(self.right_combo.currentData()))
+
+    def _candidate_text(self, info: ZipmodInfo | None) -> str:
+        if info is None:
+            return _candidate_text(info)
+        path = Path(str(getattr(info, "path", "") or ""))
+        cache_key = str(path).casefold()
+        try:
+            stat = path.stat()
+            signature = (int(stat.st_size), int(stat.st_mtime_ns))
+        except OSError:
+            return _candidate_text(
+                info,
+                chalist_error=tr("modrepo.compatibility_review.chalist_missing"),
+            )
+        cached = self._chalist_cache.get(cache_key)
+        if cached and cached[:2] == signature:
+            _, _, entries, error = cached
+            return _candidate_text(info, chalist_entries=entries, chalist_error=error)
+        try:
+            entries = read_zipmod_chalist_entries(info)
+            error = ""
+        except Exception:
+            entries = []
+            error = tr("modrepo.compatibility_review.chalist_read_error")
+        self._chalist_cache[cache_key] = (signature[0], signature[1], entries, error)
+        return _candidate_text(info, chalist_entries=entries, chalist_error=error)
 
     @staticmethod
     def _open_candidate(info: ZipmodInfo | None) -> None:
         path = str(getattr(info, "path", "") or "")
         if path:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+
+
+class CompatibilityHelpDialog(ThemedDialog):
+    """Explain compatibility report levels and issue types in a themed dialog."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent, title=tr("modrepo.compatibility_review.help_title"))
+        self.resize(680, 500)
+        self.setMinimumSize(560, 380)
+
+        intro = QLabel(tr("modrepo.compatibility_review.help_intro"), self)
+        intro.setObjectName("ToolDetailLabel")
+        intro.setWordWrap(True)
+        self.content_layout.addWidget(intro)
+
+        body = QTextEdit(self)
+        body.setObjectName("KoiZipmodCompatibilityHelpText")
+        body.setReadOnly(True)
+        body.setPlainText(tr("modrepo.compatibility_review.help_body"))
+        body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.content_layout.addWidget(body, 1)
+
+        button_row = QHBoxLayout()
+        button_row.addStretch(1)
+        close = QPushButton(tr("modrepo.compatibility_review.close"), self)
+        close.setProperty("koiOutlinedButton", True)
+        close.clicked.connect(self.accept)
+        button_row.addWidget(close)
+        self.content_layout.addLayout(button_row)
 
 
 def show_compatibility_review(parent, reports: list[object], scans: dict[str, ZipmodScanResult]) -> None:

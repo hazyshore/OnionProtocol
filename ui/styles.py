@@ -4279,6 +4279,46 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             color: {theme_color(theme, "button_disabled_text")};
             border-color: {theme_color(theme, "panel_border")};
         }}
+        QDialog QPushButton#KoiZipmodCompatibilityHelpButton {{
+            min-width: 28px;
+            max-width: 28px;
+            min-height: 28px;
+            max-height: 28px;
+            padding: 0px;
+            border-radius: {theme_shape(theme, "radius_sm")}px;
+        }}
+        QFrame#KoiZipmodCompatibilityTableFrame {{
+            background-color: {theme_color(theme, "table_bg")};
+            border: 1px solid {theme_color(theme, "table_border")};
+            border-radius: 10px;
+        }}
+        QFrame#KoiZipmodCompatibilityTableFrame QTableView,
+        QFrame#KoiZipmodCompatibilityTableFrame QTableView::viewport {{
+            background-color: {theme_color(theme, "table_bg")};
+            border: none;
+            border-radius: 0px;
+        }}
+        QFrame#KoiZipmodCompatibilityTableFrame QTableView#KoiZipmodCompatibilitySourceTable QHeaderView::section:first,
+        QFrame#KoiZipmodCompatibilityTableFrame QTableView#KoiZipmodCompatibilityIssueTable QHeaderView::section:first {{
+            border-top-left-radius: 9px;
+        }}
+        QFrame#KoiZipmodCompatibilityTableFrame QTableView#KoiZipmodCompatibilitySourceTable QHeaderView::section:last,
+        QFrame#KoiZipmodCompatibilityTableFrame QTableView#KoiZipmodCompatibilityIssueTable QHeaderView::section:last {{
+            border-top-right-radius: 9px;
+        }}
+        QDialog QComboBox#KoiZipmodCompatibilitySeverityFilter,
+        QDialog QComboBox#KoiZipmodCompatibilityGroupCombo,
+        QDialog QComboBox#KoiZipmodCompatibilityLeftCombo,
+        QDialog QComboBox#KoiZipmodCompatibilityRightCombo {{
+            border-radius: 8px;
+        }}
+        QDialog QComboBox#KoiZipmodCompatibilitySeverityFilter::drop-down,
+        QDialog QComboBox#KoiZipmodCompatibilityGroupCombo::drop-down,
+        QDialog QComboBox#KoiZipmodCompatibilityLeftCombo::drop-down,
+        QDialog QComboBox#KoiZipmodCompatibilityRightCombo::drop-down {{
+            border-top-right-radius: 8px;
+            border-bottom-right-radius: 8px;
+        }}
         QDialog QComboBox#UnusedModArchiveComboBox {{
             border-radius: {theme_shape(theme, "radius_sm")}px;
         }}

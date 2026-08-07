@@ -3,14 +3,22 @@ from pathlib import Path
 import tempfile
 from unittest.mock import patch
 
+from PySide6.QtWidgets import QApplication, QPushButton
+
+from core.koi_loader.chalist_parser import ChaListEntry
+from core.koi_loader.game_resource_index import game_category_label
 from core.koi_loader.models import ZipmodInfo, ZipmodScanResult
 from ui.mod_repository.compatibility_review import (
+    CompatibilityReviewDialog,
     CompatibilityIssueFilterProxyModel,
     CompatibilityIssueTableModel,
     _IssueRow,
     _build_duplicate_groups,
+    _candidate_text,
+    _format_chalist_entries,
     _reveal_mod_path,
 )
+from ui.styles import get_dark_stylesheet
 
 
 def _info(path: str, guid: str, name: str) -> ZipmodInfo:
@@ -115,6 +123,101 @@ class CompatibilityReviewTests(unittest.TestCase):
                 self.assertTrue(_reveal_mod_path(str(path)))
 
             popen.assert_called_once_with(["explorer.exe", "/select,", str(path.resolve())])
+
+    def test_duplicate_candidate_details_include_chalist_csv_category_and_id(self):
+        info = _info("/mods/example.zipmod", "com.example.same", "Example")
+        entries = [
+            ChaListEntry(
+                list_name="example",
+                id=17432,
+                category_no=100,
+                name="Example face",
+                source_path="/mods/example.zipmod!abdata/list/characustom/example.csv",
+            ),
+            ChaListEntry(
+                list_name="example",
+                id=21227,
+                category_no=105,
+                name="Example outfit",
+                source_path="/mods/example.zipmod!abdata/list/characustom/example.csv",
+            ),
+            ChaListEntry(
+                list_name="example",
+                id=6974,
+                category_no=112,
+                name="Example shoes",
+                source_path="/mods/example.zipmod!abdata/list/characustom/exampleShoes.csv",
+            ),
+        ]
+
+        formatted = _format_chalist_entries(entries)
+        details = _candidate_text(info, chalist_entries=entries)
+
+        self.assertIn("abdata/list/characustom/example.csv", formatted)
+        self.assertIn(f"{game_category_label('clothing')}（105）", formatted)
+        self.assertIn(f"{game_category_label('footwear')}（112）", formatted)
+        self.assertIn("17432", formatted)
+        self.assertIn("21227", details)
+        self.assertIn("Example outfit", details)
+
+    def test_duplicate_candidate_details_report_missing_chalist_entries(self):
+        info = _info("/mods/example.zipmod", "com.example.same", "Example")
+        details = _candidate_text(info, chalist_entries=[])
+        self.assertIn("ChaList", details)
+
+    def test_dialog_keeps_combo_borders_native_and_help_button_square(self):
+        app = QApplication.instance() or QApplication([])
+        previous_stylesheet = app.styleSheet()
+        app.setStyleSheet(get_dark_stylesheet())
+        first = _info("C:/mods/one.zipmod", "com.example.same", "One")
+        second = _info("C:/mods/two.zipmod", "com.example.same", "Two")
+        scan = ZipmodScanResult(
+            root="C:/mods",
+            index={first.guid: first},
+            duplicates=[second],
+        )
+        report = {
+            "source_key": "kk_mods",
+            "source_label": "KK Mods",
+            "game": "kk",
+            "status": "warning",
+            "valid_mods": 2,
+            "severe_count": 0,
+            "warning_count": 1,
+            "duplicate_guid_count": 1,
+            "root": "C:/mods",
+            "issues": [
+                {
+                    "severity": "warning",
+                    "code": "duplicate_guid",
+                    "guid": first.guid,
+                    "path": first.path,
+                    "details": "versions=2",
+                }
+            ],
+        }
+        dialog = CompatibilityReviewDialog(None, [report], {"kk_mods": scan})
+        dialog.show()
+        app.processEvents()
+        try:
+            help_button = dialog.findChild(QPushButton, "KoiZipmodCompatibilityHelpButton")
+            self.assertIsNotNone(help_button)
+            self.assertEqual(help_button.width(), help_button.height())
+            self.assertGreaterEqual(help_button.width(), 28)
+
+            dialog.tabs.setCurrentIndex(1)
+            app.processEvents()
+            self.assertTrue(dialog.issue_filter.mask().isEmpty())
+
+            dialog.tabs.setCurrentIndex(2)
+            app.processEvents()
+            self.assertTrue(dialog.group_combo.mask().isEmpty())
+            self.assertTrue(dialog.left_combo.mask().isEmpty())
+            self.assertTrue(dialog.right_combo.mask().isEmpty())
+        finally:
+            dialog.close()
+            app.processEvents()
+            app.setStyleSheet(previous_stylesheet)
 
 
 if __name__ == "__main__":
