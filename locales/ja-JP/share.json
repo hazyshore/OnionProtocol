@@ -289,7 +289,6 @@
     "share.organize.settings": "組織設定",
     "share.organize.type": "組織型",
     "share.organize.mode.repository": "資料庫",
-    "share.organize.mode.mixed": "混合フォルダ",
     "share.organize.repository_hint": "Repositoryモードは,キャラクター,シーン,コーディネートカードからの依存を解決し,ゲーム Modsまたは Mod Repositoryからのzipmodを記入し,フォルダ構造を書きます.",
     "share.organize.fill_mods": "欠けているMods を満たす",
     "share.organize.fill_mods_tip": "ゲームのModsとローカルリポジトリのカード依存性を探して,結果にコピーします.",
@@ -505,7 +504,14 @@
     "share.import.mods_path_missing": "{game} Mods ディレクトリが構成されていない",
     "share.folder_only.mods_output_blocked": "フォルダーのみの出力ではゲーム Mods ディレクトリまたはその母語を使用できません: {path}",
     "share.folder_only.card_in_mods": "フォルダーのみ出力ではゲーム内のカードを処理しない Mods ディレクトリ: {name}",
-    "share.package.unsupported_card": "シェアキューは文字,座標,シーンカードのみをサポートします: {type}"
+    "share.package.unsupported_card": "シェアキューは文字,座標,シーンカードのみをサポートします: {type}",
+    "share.organize.mode.cleanup": "Download Cleanup",
+    "share.cleanup.hint": "Scan a download directory into an independent, recoverable output.",
+    "share.cleanup.source": "Download directory", "share.cleanup.output": "Cleanup output", "share.cleanup.backup": "Backup directory", "share.cleanup.source_placeholder": "Select download directory", "share.cleanup.output_placeholder": "Blank creates output automatically", "share.cleanup.backup_placeholder": "Blank creates backup automatically", "share.cleanup.choose": "Select", "share.cleanup.choose_source": "Select source", "share.cleanup.choose_output": "Select output", "share.cleanup.choose_backup": "Select backup",
+    "share.cleanup.backup_enabled": "Create backup", "share.cleanup.recursive": "Recursive scan", "share.cleanup.normalize_mods": "Normalize Mods", "share.cleanup.split_generations": "Split generations", "share.cleanup.remove_invalid": "Remove invalid layers", "share.cleanup.flatten": "Flatten generation folders", "share.cleanup.clean_garbage": "Recycle garbage", "share.cleanup.strict": "Strict duplicate check", "share.cleanup.move_sources": "Move sources (advanced)",
+    "share.cleanup.scan": "Scan and Preview", "share.cleanup.execute": "Run Cleanup", "share.cleanup.restore": "Restore Manifest", "share.cleanup.add_queue": "Add to Share Queue", "share.cleanup.import": "Import to Game", "share.cleanup.index": "Build Mod Index", "share.cleanup.open_output": "Open Output", "share.cleanup.open_manifest": "Open JSON Manifest", "share.cleanup.open_report": "Open Text Report",
+    "share.cleanup.invalid_title": "Source Unavailable", "share.cleanup.invalid_source": "Source directory does not exist: {path}", "share.cleanup.scan_failed": "Scan Failed", "share.cleanup.execute_failed": "Execution Failed", "share.cleanup.index_failed": "Index Failed", "share.cleanup.scanning": "Scanning...", "share.cleanup.executing": "Running cleanup...", "share.cleanup.indexing": "Building index...", "share.cleanup.scan_first": "Scan before executing.", "share.cleanup.execute_first": "Run cleanup first.", "share.cleanup.scan_done": "Scan Complete", "share.cleanup.completed": "Cleanup Complete", "share.cleanup.index_done": "Index Complete", "share.cleanup.scan_summary": "Found {count} items, {bytes} bytes.", "share.cleanup.result_summary": "Copied {copied}, normalized {normalized}, skipped {skipped}, failed {errors}.", "share.cleanup.restore_title": "Open Manifest", "share.cleanup.restore_failed": "Restore Failed", "share.cleanup.restored": "Manifest Restored", "share.cleanup.restore_summary": "{count} items remain.", "share.cleanup.queue_summary": "Added {added}; rejected {rejected}.", "share.cleanup.index_summary": "{result}", "share.cleanup.source_label": "Download Cleanup", "share.cleanup.shared": "Shared",
+    "share.cleanup.column.file": "File", "share.cleanup.column.type": "Type", "share.cleanup.column.game": "Game", "share.cleanup.column.generation": "Generation", "share.cleanup.column.owner": "Author/Character", "share.cleanup.column.reason": "Classification", "share.cleanup.column.target": "Target", "share.cleanup.column.size": "Size", "share.cleanup.column.status": "Status", "share.cleanup.column.error": "Error/Warning"
   },
   "plurals": {},
   "rich_text": {},

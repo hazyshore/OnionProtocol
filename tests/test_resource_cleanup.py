@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from core.koi_loader.resource_cleanup import (
+    CleanupOptions,
+    cleanup_plan_from_manifest,
+    execute_cleanup,
+    scan_cleanup,
+    validate_cleanup_paths,
+)
+
+
+def _options(root: Path, **kwargs) -> CleanupOptions:
+    values = dict(
+        source_root=str(root),
+        output_root=str(root.parent / "out"),
+        backup_root=str(root.parent / "backup"),
+    )
+    values.update(kwargs)
+    return CleanupOptions(**values)
+
+
+def _zipmod(path: Path, *, guid: str = "com.test.mod", author: str = "") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    xml = f"<manifest><guid>{guid}</guid><name>Test Mod</name><author>{author}</author><version>1</version></manifest>"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.xml", xml)
+        archive.writestr("abdata/test.bytes", b"mod")
+
+
+def test_path_boundary_is_rejected(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    assert validate_cleanup_paths(_options(source, output_root=str(source / "nested")))
+    assert validate_cleanup_paths(_options(source, output_root=str(tmp_path), backup_root=str(tmp_path / "backup2")))
+
+
+def test_scan_classifies_files_and_preserves_relative_path(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    (source / "nested").mkdir(parents=True)
+    (source / "nested" / "texture_skin.png").write_bytes(b"texture")
+    (source / "notes.txt").write_text("hello", encoding="utf-8")
+    plan = scan_cleanup(_options(source, backup_enabled=False))
+    categories = {entry.category for entry in plan.entries}
+    assert "贴图" in categories
+    assert any(entry.relative_source == "nested/texture_skin.png" for entry in plan.entries)
+    assert "其他文件" in categories
+
+
+def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    _zipmod(source / "KKS [Alice].zipmod", author="")
+    plan = scan_cleanup(_options(source))
+    entry = next(item for item in plan.entries if item.kind == "mod")
+    assert entry.author == "Alice"
+    result = execute_cleanup(plan)
+    target = Path(result.output_root) / entry.target
+    assert target.suffix == ".zipmod"
+    assert target.is_file()
+    assert (Path(result.output_root) / "onion_cleanup_manifest.json").is_file()
+
+
+def test_raw_mod_directory_is_packed(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    mod = source / "nested" / "RawMod"
+    (mod / "abdata").mkdir(parents=True)
+    (mod / "abdata" / "x.bytes").write_bytes(b"x")
+    (mod / "manifest.xml").write_text(
+        "<manifest><guid>com.raw.mod</guid><author>Bob</author><version>1</version></manifest>",
+        encoding="utf-8",
+    )
+    plan = scan_cleanup(_options(source))
+    assert any(entry.kind == "mod_dir" for entry in plan.entries)
+    result = execute_cleanup(plan)
+    assert list(Path(result.output_root).rglob("*.zipmod"))
+
+
+def test_same_hash_is_skipped_and_manifest_can_resume(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    item = source / "file.bin"
+    item.write_bytes(b"same")
+    plan = scan_cleanup(_options(source, backup_enabled=False))
+    first = execute_cleanup(plan)
+    second_plan = cleanup_plan_from_manifest(first.manifest_path)
+    assert second_plan.entries == []
+    payload = json.loads(Path(first.manifest_path).read_text(encoding="utf-8"))
+    assert payload["stage"] == "completed"
+
+
+def test_single_file_failure_does_not_abort_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.bin").write_bytes(b"a")
+    (source / "b.bin").write_bytes(b"b")
+    plan = scan_cleanup(_options(source, backup_enabled=False))
+    import core.koi_loader.resource_cleanup as module
+
+    original = module.shutil.copy2
+    def fail_once(src, dst):
+        if Path(src).name == "a.bin":
+            raise OSError("injected")
+        return original(src, dst)
+    monkeypatch.setattr(module.shutil, "copy2", fail_once)
+    result = execute_cleanup(plan)
+    assert result.errors == 1
+    assert any(entry.status == "copied" for entry in plan.entries)
+
+
+def test_garbage_is_review_only_by_default_and_backup_uses_link_or_copy(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "desktop.ini").write_bytes(b"junk")
+    (source / "asset_KKS_KK.bin").write_bytes(b"data")
+    plan = scan_cleanup(_options(source))
+    garbage = next(item for item in plan.entries if item.reason == "garbage_name")
+    assert garbage.status == "review"
+    result = execute_cleanup(plan)
+    assert result.awaiting_review == 1
+    assert any(item.backup_mode in {"hardlink", "copy"} for item in plan.entries if item.reason != "garbage_name")
+
+
+def test_different_content_gets_collision_suffix(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.txt").write_text("one", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "共享" / "其他文件").mkdir(parents=True)
+    (out / "共享" / "其他文件" / "a.txt").write_text("two", encoding="utf-8")
+    plan = scan_cleanup(_options(source, output_root=str(out), backup_enabled=False))
+    result = execute_cleanup(plan)
+    assert list((out / "共享" / "其他文件").glob("a_2.txt"))
+    assert result.copied == 1

@@ -8,6 +8,8 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from app.i18n import tr
 from core.koi_tools import build_multi_card_share_package
+from core.koi_loader.resource_cleanup import CleanupOptions, CleanupPlan, execute_cleanup, scan_cleanup
+from core.koi_loader.zipmod_cache import build_global_zipmod_index
 
 
 class ShareOrganizeScanWorker(QObject):
@@ -35,7 +37,7 @@ class ShareOrganizeScanWorker(QObject):
         self.output_root = str(output_root or "")
         self.layout_mode = str(layout_mode or "centralized")
         self.title = str(title or tr("share.organize.scan_folder"))
-        self.mode = str(mode or "mixed")
+        self.mode = str(mode or "queue")
         self.classify_file = classify_file
         self.safe_group_name = safe_group_name
         self.size_label = size_label
@@ -96,30 +98,14 @@ class ShareOrganizeScanWorker(QObject):
             self.failed.emit(str(exc))
 
 
-class ShareMixedOrganizeWorker(QObject):
+class ShareCleanupScanWorker(QObject):
     progress = Signal(int, int, str)
     finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(
-        self,
-        *,
-        rows: list[dict[str, object]],
-        output_root: str | Path,
-        move_mode: bool,
-        skip_scene_cards: bool = False,
-        strict_duplicate_check: bool = False,
-        is_actionable: Callable[[dict[str, object]], tuple[bool, str]],
-        resolve_destination: Callable[..., tuple[Path | None, str]],
-    ) -> None:
+    def __init__(self, options: CleanupOptions) -> None:
         super().__init__()
-        self.rows = [dict(row) for row in rows or []]
-        self.output_root = Path(output_root)
-        self.move_mode = bool(move_mode)
-        self.skip_scene_cards = bool(skip_scene_cards)
-        self.strict_duplicate_check = bool(strict_duplicate_check)
-        self.is_actionable = is_actionable
-        self.resolve_destination = resolve_destination
+        self.options = options
         self.cancelled = False
 
     @Slot()
@@ -128,107 +114,70 @@ class ShareMixedOrganizeWorker(QObject):
 
     @Slot()
     def run(self) -> None:
-        result = {
-            "rows": self.rows,
-            "output_root": str(self.output_root),
-            "copied": 0,
-            "moved": 0,
-            "skipped": 0,
-            "skipped_scene_cards": 0,
-            "renamed_collisions": 0,
-            "skipped_same_size": 0,
-            "skipped_same_hash": 0,
-            "collision_hash_errors": 0,
-            "errors": 0,
-            "cancelled": False,
-        }
         try:
-            finished_statuses = {"copied", "moved", "skipped_existing", "skipped_scene"}
-            actionable = [
-                row
-                for row in self.rows
-                if str(row.get("target_kind") or "") in {"card", "mod"}
-                and str(row.get("status_code") or "").strip() not in finished_statuses
-            ]
-            total = max(len(actionable), 1)
-            processed = 0
-            verb = tr("common.move") if self.move_mode else tr("common.copy")
-            self.progress.emit(0, total, tr("share.organize.worker.preparing", action=verb))
-            for row in actionable:
-                if self.cancelled:
-                    result["cancelled"] = True
-                    break
-                processed += 1
-                source = Path(str(row.get("path") or ""))
-                if processed == 1 or processed % 10 == 0:
-                    self.progress.emit(processed - 1, total, tr("share.organize.worker.transferring", action=verb, current=processed, total=len(actionable), name=source.name))
-                if self.skip_scene_cards and str(row.get("file_type") or "").strip().lower() == "scene":
-                    row["status"] = tr("share.organize.status.skipped_scene")
-                    row["status_code"] = "skipped_scene"
-                    row["action_label"] = tr("share.organize.status.skip")
-                    row["target_kind"] = "skip"
-                    result["skipped"] += 1
-                    result["skipped_scene_cards"] += 1
-                    continue
-                ok, reason = self.is_actionable(row)
-                if not ok:
-                    row["status"] = reason
-                    row["status_code"] = "skipped_invalid"
-                    row["action_label"] = tr("share.organize.status.skip")
-                    row["target_kind"] = "skip"
-                    result["skipped"] += 1
-                    continue
-                kind = str(row.get("target_kind") or "")
-                target_subdir = str(row.get("target_subdir") or ("cards" if kind == "card" else "mods"))
-                target_root = self.output_root / target_subdir
-                expected_target = target_root / source.name
-                if self.strict_duplicate_check and expected_target.exists():
-                    try:
-                        same_size = source.stat().st_size == expected_target.stat().st_size
-                    except Exception:
-                        same_size = False
-                    if same_size:
-                        self.progress.emit(processed - 1, total, tr("share.organize.worker.hash_check", current=processed, total=len(actionable), name=source.name))
-                target, collision_status = self.resolve_destination(
-                    target_root,
-                    source,
-                    strict_hash=self.strict_duplicate_check,
-                )
-                if target is None:
-                    if collision_status == "skipped_same_hash":
-                        row["status"] = tr("share.organize.status.same_hash")
-                        row["status_code"] = "skipped_same_hash"
-                        result["skipped_same_hash"] += 1
-                    else:
-                        row["status"] = tr("share.organize.status.same_size")
-                        row["status_code"] = "skipped_same_size"
-                        result["skipped_same_size"] += 1
-                    result["skipped"] += 1
-                    continue
-                try:
-                    if self.move_mode:
-                        shutil.move(str(source), str(target))
-                        row["status"] = tr("share.organize.status.moved")
-                        row["status_code"] = "moved"
-                        result["moved"] += 1
-                    else:
-                        shutil.copy2(source, target)
-                        row["status"] = tr("share.organize.status.copied")
-                        row["status_code"] = "copied"
-                        result["copied"] += 1
-                    if collision_status.startswith("renamed_"):
-                        row["status"] = tr("share.organize.status.renamed", status=row["status"])
-                        result["renamed_collisions"] += 1
-                        if collision_status == "renamed_hash_error":
-                            result["collision_hash_errors"] += 1
-                    row["target_label"] = str(target)
-                    row["action_label"] = tr("share.organize.status.moved") if self.move_mode else tr("share.organize.status.copied")
-                except Exception as exc:
-                    row["status"] = tr("share.organize.status.failed", error=exc)
-                    row["status_code"] = "failed"
-                    result["errors"] += 1
-            self.progress.emit(processed, total, tr("share.organize.worker.completed") if not result["cancelled"] else tr("share.organize.worker.cancelled"))
+            def callback(current: int, total: int, message: str) -> bool:
+                self.progress.emit(int(current or 0), int(total or 0), str(message or tr("share.cleanup.scanning")))
+                return not self.cancelled
+
+            plan = scan_cleanup(self.options, progress=callback)
+            self.finished.emit({"plan": plan, "cancelled": bool(self.cancelled)})
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class ShareCleanupExecuteWorker(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, plan: CleanupPlan) -> None:
+        super().__init__()
+        self.plan = plan
+        self.cancelled = False
+
+    @Slot()
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            def callback(current: int, total: int, message: str) -> bool:
+                self.progress.emit(int(current or 0), int(total or 0), str(message or tr("share.cleanup.executing")))
+                return not self.cancelled
+
+            result = execute_cleanup(self.plan, cancel=lambda: self.cancelled, progress=callback)
             self.finished.emit(result)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class ShareCleanupIndexWorker(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, root: str | Path) -> None:
+        super().__init__()
+        self.root = Path(root)
+        self.cancelled = False
+
+    @Slot()
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            def callback(current: int, total: int, message: str) -> bool:
+                self.progress.emit(int(current or 0), int(total or 0), str(message or tr("share.cleanup.indexing")))
+                return not self.cancelled
+
+            result = build_global_zipmod_index(
+                [{"source_key": "share_cleanup_output", "source_label": tr("share.cleanup.index_source_label"), "game": "repository", "root": str(self.root)}],
+                progress_callback=callback,
+            )
+            self.finished.emit({"result": result, "cancelled": bool(self.cancelled)})
         except Exception as exc:
             self.failed.emit(str(exc))
 

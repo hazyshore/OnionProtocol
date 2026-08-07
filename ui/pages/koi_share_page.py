@@ -33,6 +33,11 @@ from PySide6.QtCore import QUrl
 from app.i18n import tr
 from core.koi_tools import detect_card
 from core.koi_loader.g_pack_baseline import is_builtin_guid_baseline_path
+from core.koi_loader.resource_cleanup import (
+    CleanupOptions,
+    CleanupPlan,
+    cleanup_plan_from_manifest,
+)
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.tab_utils import make_tool_tabs_transparent
 from ui.pages.koi_share_options import (
@@ -64,21 +69,21 @@ from ui.pages.koi_share_reconcile import (
     setup_share_reconcile_tab,
 )
 from ui.pages.koi_share_organize_workers import (
-    ShareMixedOrganizeWorker,
     ShareOrganizeScanWorker,
     SharePackageBuildWorker,
+    ShareCleanupScanWorker,
+    ShareCleanupExecuteWorker,
+    ShareCleanupIndexWorker,
 )
 from ui.pages.koi_share_organize_utils import (
-    classify_mixed_file as _classify_mixed_file,
-    mixed_row_is_currently_actionable as _mixed_row_is_currently_actionable,
-    mixed_safe_group_name as _mixed_safe_group_name,
-    mixed_size_bytes as _mixed_size_bytes,
-    mixed_size_label as _mixed_size_label,
-    mixed_target_label as _mixed_target_label,
+    classify_mixed_file as _classify_organize_file,
+    mixed_safe_group_name as _organize_safe_group_name,
+    mixed_size_bytes as _organize_size_bytes,
+    mixed_size_label as _organize_size_label,
+    mixed_target_label as _organize_target_label,
     share_organize_file_type as _share_organize_file_type,
     share_organize_path_is_visible as _share_organize_path_is_visible,
     share_scene_author_for_card as _share_scene_author_for_card,
-    resolve_organize_destination as _resolve_organize_destination,
 )
 from ui.queue_widgets import DropListWidget
 from ui.themes import apply_background_transparency, background_is_active, theme_color, theme_font, theme_shape
@@ -102,7 +107,7 @@ _G_PACK_BASELINE_JSON_NAME = "G大整合_guid_mod.json"  # i18n: ignore - canoni
 _SHARE_CARD_PREVIEW_SIZE = QSize(71, 100)
 _SHARE_CARD_ITEM_SIZE = QSize(90, 144)
 _SHARE_CARD_DELETE_BUTTON_SIZE = QSize(32, 28)
-def _share_mixed_organize_columns() -> list[str]:
+def _share_organize_columns() -> list[str]:
     return [
         tr("share.organize.column.file"),
         tr("share.organize.column.type"),
@@ -1000,6 +1005,67 @@ def _share_organize_mode(self) -> str:
     return str(getattr(self, "koi_share_organize_mode", "queue") or "queue")
 
 
+def _selected_share_cleanup_source(self) -> str:
+    return _line_path_text(getattr(self, "koi_share_cleanup_source_line", None), getattr(self, "koi_share_cleanup_source_folder", ""))
+
+
+def _selected_share_cleanup_output(self) -> str:
+    return _line_path_text(getattr(self, "koi_share_cleanup_output_line", None), getattr(self, "koi_share_cleanup_output_folder", ""))
+
+
+def _selected_share_cleanup_backup(self) -> str:
+    return _line_path_text(getattr(self, "koi_share_cleanup_backup_line", None), getattr(self, "koi_share_cleanup_backup_folder", ""))
+
+
+def _cleanup_options_from_ui(self) -> CleanupOptions:
+    source = _selected_share_cleanup_source(self)
+    return CleanupOptions(
+        source_root=source,
+        output_root=_selected_share_cleanup_output(self),
+        backup_root=_selected_share_cleanup_backup(self),
+        recursive=_checkbox_checked(self, "koi_share_cleanup_recursive_check", True),
+        backup_enabled=_checkbox_checked(self, "koi_share_cleanup_backup_check", True),
+        normalize_mods=_checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", True),
+        split_generations=_checkbox_checked(self, "koi_share_cleanup_split_generations_check", True),
+        remove_invalid_layers=_checkbox_checked(self, "koi_share_cleanup_remove_invalid_check", True),
+        flatten_generations=_checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
+        clean_garbage=_checkbox_checked(self, "koi_share_cleanup_clean_garbage_check", False),
+        strict_duplicate_check=_checkbox_checked(self, "koi_share_cleanup_strict_check", True),
+        move_sources=_checkbox_checked(self, "koi_share_cleanup_move_sources_check", False),
+    ).normalized()
+
+
+def _cleanup_entry_dict(entry) -> dict[str, object]:
+    return entry.to_dict() if hasattr(entry, "to_dict") else dict(entry or {})
+
+
+def refresh_share_cleanup_table(self, table: QTableWidget) -> int:
+    entries = [_cleanup_entry_dict(item) for item in list(getattr(self, "koi_share_cleanup_entries", []) or [])]
+    visible = entries[:_SHARE_ORGANIZE_TABLE_RENDER_LIMIT]
+    columns = [
+        tr("share.cleanup.column.file"), tr("share.cleanup.column.type"),
+        tr("share.cleanup.column.game"), tr("share.cleanup.column.generation"),
+        tr("share.cleanup.column.owner"), tr("share.cleanup.column.reason"),
+        tr("share.cleanup.column.target"), tr("share.cleanup.column.size"),
+        tr("share.cleanup.column.status"), tr("share.cleanup.column.error"),
+    ]
+    _set_share_organize_table_headers(table, columns)
+    table.setRowCount(len(visible))
+    for row, data in enumerate(visible):
+        source = str(data.get("source") or "")
+        values = [
+            Path(source).name, data.get("category") or data.get("kind") or "",
+            data.get("game") or tr("share.cleanup.shared"),
+            data.get("generation") or "unknown", data.get("author") or data.get("name") or "",
+            data.get("reason") or "", data.get("target") or "", f"{int(data.get('size_bytes') or 0):,}",
+            data.get("status") or "pending", data.get("error") or "",
+        ]
+        for column, value in enumerate(values):
+            _set_share_organize_cell(table, row, column, value, path=source)
+        table.setRowHeight(row, _SHARE_ORGANIZE_DEFAULT_ROW_HEIGHT)
+    return len(entries)
+
+
 def _set_share_organize_table_headers(table: QTableWidget, columns: list[str]) -> None:
     if table.columnCount() != len(columns):
         table.setColumnCount(len(columns))
@@ -1007,10 +1073,10 @@ def _set_share_organize_table_headers(table: QTableWidget, columns: list[str]) -
 
 
 def _apply_share_organize_table_widths(table: QTableWidget, mode: str) -> None:
-    if mode == "mixed":
-        widths = [250, 96, 190, 140, 90, 130, 440]
+    if mode == "cleanup":
+        widths = [180, 90, 80, 90, 140, 180, 360, 100, 110, 260]
     else:
-        widths = [260, 92, 150, 130, 120]
+        widths = [250, 96, 190, 140, 90, 130, 440]
     for column, width in enumerate(widths):
         if column < table.columnCount():
             table.setColumnWidth(column, width)
@@ -1034,7 +1100,7 @@ def refresh_share_queue_organize_table(self, table: QTableWidget) -> int:
     folder_rows = _filter_share_organize_visible_rows(list(getattr(self, "koi_share_organize_folder_rows", []) or []))
     self.koi_share_organize_folder_rows = folder_rows
     visible_rows = folder_rows[:_SHARE_ORGANIZE_TABLE_RENDER_LIMIT]
-    _set_share_organize_table_headers(table, _share_mixed_organize_columns())
+    _set_share_organize_table_headers(table, _share_organize_columns())
     table.setRowCount(len(visible_rows))
     for row, data in enumerate(visible_rows):
         path = str(data.get("path") or "")
@@ -1053,29 +1119,6 @@ def refresh_share_queue_organize_table(self, table: QTableWidget) -> int:
     return len(folder_rows)
 
 
-def refresh_share_mixed_organize_table(self, table: QTableWidget) -> int:
-    rows = _filter_share_organize_visible_rows(list(getattr(self, "koi_share_mixed_organize_rows", []) or []))
-    self.koi_share_mixed_organize_rows = rows
-    visible_rows = rows[:_SHARE_ORGANIZE_TABLE_RENDER_LIMIT]
-    _set_share_organize_table_headers(table, _share_mixed_organize_columns())
-    table.setRowCount(len(visible_rows))
-    for row, data in enumerate(visible_rows):
-        path = str(data.get("path") or "")
-        values = [
-            data.get("file_name", ""),
-            data.get("type_label", ""),
-            data.get("name", ""),
-            data.get("action_label", ""),
-            data.get("size_label", ""),
-            data.get("status", ""),
-            path,
-        ]
-        for column, value in enumerate(values):
-            _set_share_organize_cell(table, row, column, value, path=path)
-        table.setRowHeight(row, _SHARE_ORGANIZE_DEFAULT_ROW_HEIGHT)
-    return len(rows)
-
-
 def refresh_share_organize_table(self) -> None:
     table = getattr(self, "koi_share_organize_table", None)
     if table is None:
@@ -1084,12 +1127,12 @@ def refresh_share_organize_table(self) -> None:
     table.setUpdatesEnabled(False)
     table.blockSignals(True)
     try:
-        if _share_organize_mode(self) == "mixed":
-            count = refresh_share_mixed_organize_table(self, table)
-            _apply_share_organize_table_widths(table, "mixed")
+        if _share_organize_mode(self) == "cleanup":
+            count = refresh_share_cleanup_table(self, table)
+            _apply_share_organize_table_widths(table, "cleanup")
         else:
             count = refresh_share_queue_organize_table(self, table)
-            _apply_share_organize_table_widths(table, "mixed")
+            _apply_share_organize_table_widths(table, "queue")
         count_label = getattr(self, "koi_share_organize_table_count", None)
         if count_label is not None:
             if count > _SHARE_ORGANIZE_TABLE_RENDER_LIMIT:
@@ -1158,36 +1201,8 @@ def _selected_share_organize_output_folder(self) -> str:
     )
 
 
-def _selected_share_mixed_source_folder(self) -> str:
-    return _line_path_text(
-        getattr(self, "koi_share_mixed_source_line", None),
-        str(getattr(self, "koi_share_mixed_source_folder", "") or ""),
-    )
-
-
-def _selected_share_mixed_output_folder(self) -> str:
-    return _line_path_text(
-        getattr(self, "koi_share_mixed_output_line", None),
-        str(getattr(self, "koi_share_mixed_output_folder", "") or ""),
-    )
-
-
 def _share_folder_exists(path: str | Path) -> bool:
     return bool(str(path or "").strip()) and Path(str(path)).is_dir()
-
-
-def _share_mixed_row_can_execute(row: dict[str, object]) -> bool:
-    if str(row.get("target_kind") or "") not in {"card", "mod"}:
-        return False
-    status_code = str(row.get("status_code") or "").strip()
-    if status_code in {"copied", "moved", "skipped_existing", "skipped_scene"}:
-        return False
-    return True
-
-
-def _share_mixed_has_actionable_scan_rows(self) -> bool:
-    rows = list(getattr(self, "koi_share_mixed_organize_rows", []) or [])
-    return any(_share_mixed_row_can_execute(row) for row in rows)
 
 
 def _share_queue_has_actionable_scan_rows(self) -> bool:
@@ -1206,20 +1221,17 @@ def _refresh_share_queue_action_buttons(self) -> None:
         execute_button.setEnabled((not busy) and source_ready and _share_queue_has_actionable_scan_rows(self))
 
 
-def _refresh_share_mixed_action_buttons(self) -> None:
+def _refresh_share_organize_action_buttons(self) -> None:
+    _refresh_share_queue_action_buttons(self)
     busy = bool(getattr(self, "koi_share_organize_busy", False))
-    source_ready = _share_folder_exists(_selected_share_mixed_source_folder(self))
-    scan_button = getattr(self, "koi_share_mixed_scan_button", None)
-    execute_button = getattr(self, "koi_share_mixed_execute_button", None)
+    source_ready = _share_folder_exists(_selected_share_cleanup_source(self))
+    entries = list(getattr(self, "koi_share_cleanup_entries", []) or [])
+    scan_button = getattr(self, "koi_share_cleanup_scan_button", None)
+    execute_button = getattr(self, "koi_share_cleanup_execute_button", None)
     if scan_button is not None:
         scan_button.setEnabled((not busy) and source_ready)
     if execute_button is not None:
-        execute_button.setEnabled((not busy) and source_ready and _share_mixed_has_actionable_scan_rows(self))
-
-
-def _refresh_share_organize_action_buttons(self) -> None:
-    _refresh_share_queue_action_buttons(self)
-    _refresh_share_mixed_action_buttons(self)
+        execute_button.setEnabled((not busy) and bool(entries))
 
 
 def _set_share_organize_busy(self, busy: bool) -> None:
@@ -1240,18 +1252,20 @@ def _set_share_organize_busy(self, busy: bool) -> None:
         "koi_share_organize_layout_grouped",
         "koi_share_organize_layout_centralized",
         "koi_share_package_button",
-        "koi_share_mixed_source_line",
-        "koi_share_mixed_output_line",
-        "koi_share_mixed_choose_source_button",
-        "koi_share_mixed_choose_output_button",
-        "koi_share_mixed_open_source_button",
-        "koi_share_mixed_open_output_button",
-        "koi_share_mixed_layout_grouped",
-        "koi_share_mixed_layout_centralized",
-        "koi_share_mixed_recursive_check",
-        "koi_share_mixed_move_check",
-        "koi_share_mixed_skip_scene_check",
-        "koi_share_mixed_strict_duplicate_check",
+        "koi_share_cleanup_source_line",
+        "koi_share_cleanup_output_line",
+        "koi_share_cleanup_backup_line",
+        "koi_share_cleanup_choose_source_button",
+        "koi_share_cleanup_choose_output_button",
+        "koi_share_cleanup_choose_backup_button",
+        "koi_share_cleanup_open_source_button",
+        "koi_share_cleanup_open_output_button",
+        "koi_share_cleanup_scan_button",
+        "koi_share_cleanup_execute_button",
+        "koi_share_cleanup_restore_button",
+        "koi_share_cleanup_add_queue_button",
+        "koi_share_cleanup_import_button",
+        "koi_share_cleanup_index_button",
     ):
         widget = getattr(self, attr_name, None)
         if widget is not None and hasattr(widget, "setEnabled"):
@@ -1426,10 +1440,10 @@ def scan_share_organize_folder_ui(self) -> None:
         layout_mode=_queue_organize_layout_mode(self),
         title=tr("share.organize.scan_card_folder"),
         mode="queue",
-        classify_file=_classify_mixed_file,
-        safe_group_name=_mixed_safe_group_name,
-        size_label=_mixed_size_label,
-        size_bytes=_mixed_size_bytes,
+        classify_file=_classify_organize_file,
+        safe_group_name=_organize_safe_group_name,
+        size_label=_organize_size_label,
+        size_bytes=_organize_size_bytes,
     )
 
     def finish_scan(result) -> None:
@@ -1505,57 +1519,6 @@ def choose_share_organize_output_folder(self) -> None:
     _apply_share_organize_output_folder(self, folder, remember=True)
 
 
-def _apply_share_mixed_source_folder(self, folder: str | Path, *, remember: bool = True) -> None:
-    folder = _normalize_share_recent_folder(folder)
-    if not folder or not Path(folder).is_dir():
-        return
-    output = _selected_share_mixed_output_folder(self)
-    reason = _share_output_separation_block_reason(folder, output)
-    if reason:
-        QMessageBox.warning(self, tr("share.organize.source_unavailable_title"), reason)
-        return
-    self.koi_share_mixed_source_folder = folder
-    _set_line_path(getattr(self, "koi_share_mixed_source_line", None), folder)
-    if remember:
-        _remember_share_recent_path(self, "mixed_source", folder, "koi_share_mixed_source_line")
-    self.koi_share_mixed_organize_rows = []
-    refresh_share_organize_table(self)
-    _refresh_share_organize_action_buttons(self)
-
-
-def choose_share_mixed_source_folder(self) -> None:
-    current = str(getattr(self, "koi_share_mixed_source_folder", "") or "")
-    folder = QFileDialog.getExistingDirectory(self, tr("share.organize.choose_mixed_folder"), current)
-    if not folder:
-        return
-    _apply_share_mixed_source_folder(self, folder, remember=True)
-
-
-def _apply_share_mixed_output_folder(self, folder: str | Path, *, remember: bool = True) -> None:
-    folder = _normalize_share_recent_folder(folder)
-    if not folder or not Path(folder).is_dir():
-        return
-    source = _selected_share_mixed_source_folder(self)
-    reason = _share_output_separation_block_reason(source, folder)
-    if reason:
-        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
-        return
-    self.koi_share_mixed_output_folder = folder
-    _set_line_path(getattr(self, "koi_share_mixed_output_line", None), folder)
-    if remember:
-        _remember_share_recent_path(self, "mixed_output", folder, "koi_share_mixed_output_line")
-    _refresh_mixed_target_labels(self)
-    _refresh_share_organize_action_buttons(self)
-
-
-def choose_share_mixed_output_folder(self) -> None:
-    current = str(getattr(self, "koi_share_mixed_output_folder", "") or "")
-    folder = QFileDialog.getExistingDirectory(self, tr("share.organize.choose_mixed_output"), current)
-    if not folder:
-        return
-    _apply_share_mixed_output_folder(self, folder, remember=True)
-
-
 def open_share_organize_folder_path(self, folder: str | Path, label: str = "") -> None:
     folder = _normalize_share_recent_folder(folder)
     if not folder or not Path(folder).is_dir():
@@ -1572,21 +1535,16 @@ def _activate_share_recent_path(self, key: str, folder: str) -> None:
         _apply_share_organize_source_folder(self, folder, remember=True)
     elif key == "queue_output":
         _apply_share_organize_output_folder(self, folder, remember=True)
-    elif key == "mixed_source":
-        _apply_share_mixed_source_folder(self, folder, remember=True)
-    elif key == "mixed_output":
-        _apply_share_mixed_output_folder(self, folder, remember=True)
 
 
 def refresh_share_organize_recent_path_combos(self) -> None:
     _refresh_share_recent_path_combo(self, "koi_share_organize_source_line", "queue_source")
     _refresh_share_recent_path_combo(self, "koi_share_organize_output_line", "queue_output")
-    _refresh_share_recent_path_combo(self, "koi_share_mixed_source_line", "mixed_source")
-    _refresh_share_recent_path_combo(self, "koi_share_mixed_output_line", "mixed_output")
 
 
 def _set_share_organize_mode(self, mode: str) -> None:
-    mode = "mixed" if str(mode or "").strip().lower() == "mixed" else "queue"
+    normalized_mode = str(mode or "").strip().lower()
+    mode = normalized_mode if normalized_mode in {"queue", "cleanup"} else "queue"
     self.koi_share_organize_mode = mode
     combo = getattr(self, "koi_share_organize_mode_combo", None)
     if combo is not None:
@@ -1596,18 +1554,13 @@ def _set_share_organize_mode(self, mode: str) -> None:
             combo.setCurrentIndex(index)
             combo.blockSignals(False)
     queue_panel = getattr(self, "koi_share_organize_queue_panel", None)
-    mixed_panel = getattr(self, "koi_share_organize_mixed_panel", None)
+    cleanup_panel = getattr(self, "koi_share_cleanup_panel", None)
     if queue_panel is not None:
         queue_panel.setVisible(mode == "queue")
-    if mixed_panel is not None:
-        mixed_panel.setVisible(mode == "mixed")
+    if cleanup_panel is not None:
+        cleanup_panel.setVisible(mode == "cleanup")
     refresh_share_organize_table(self)
     _refresh_share_organize_action_buttons(self)
-
-
-def _mixed_layout_mode(self) -> str:
-    button = getattr(self, "koi_share_mixed_layout_grouped", None)
-    return "grouped" if button is not None and button.isChecked() else "centralized"
 
 
 def _queue_organize_layout_mode(self) -> str:
@@ -1636,18 +1589,30 @@ def _share_organize_current_options(self) -> dict[str, object]:
             "exclude_g_pack": _checkbox_checked(self, "koi_share_organize_exclude_g_pack", True),
             "layout": _queue_organize_layout_mode(self),
         },
-        "mixed": {
-            "recursive": _checkbox_checked(self, "koi_share_mixed_recursive_check", True),
-            "move_sources": _checkbox_checked(self, "koi_share_mixed_move_check", False),
-            "skip_scene_cards": _checkbox_checked(self, "koi_share_mixed_skip_scene_check", False),
-            "strict_duplicate_check": _checkbox_checked(self, "koi_share_mixed_strict_duplicate_check", False),
-            "layout": _mixed_layout_mode(self),
+        "cleanup": {
+            "source": _selected_share_cleanup_source(self),
+            "output": _selected_share_cleanup_output(self),
+            "backup": _selected_share_cleanup_backup(self),
+            "recursive": _checkbox_checked(self, "koi_share_cleanup_recursive_check", True),
+            "backup_enabled": _checkbox_checked(self, "koi_share_cleanup_backup_check", True),
+            "normalize_mods": _checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", True),
+            "split_generations": _checkbox_checked(self, "koi_share_cleanup_split_generations_check", True),
+            "remove_invalid_layers": _checkbox_checked(self, "koi_share_cleanup_remove_invalid_check", True),
+            "flatten_generations": _checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
+            "clean_garbage": _checkbox_checked(self, "koi_share_cleanup_clean_garbage_check", False),
+            "strict_duplicate_check": _checkbox_checked(self, "koi_share_cleanup_strict_check", True),
+            "move_sources": _checkbox_checked(self, "koi_share_cleanup_move_sources_check", False),
         },
     }
 
 
 def persist_share_organize_options_to_koi_paths(self) -> None:
-    _share_organize_options_bucket(self).update(_share_organize_current_options(self))
+    bucket = _share_organize_options_bucket(self)
+    bucket.pop("mixed", None)
+    bucket.update(_share_organize_current_options(self))
+    recent = _share_recent_path_bucket(self)
+    recent.pop("mixed_source", None)
+    recent.pop("mixed_output", None)
 
 
 def _remember_share_organize_options(self) -> None:
@@ -1674,7 +1639,27 @@ def apply_share_organize_options_from_config(self) -> None:
     self._share_organize_options_loading = True
     try:
         queue_options = cfg.get("queue", {}) if isinstance(cfg.get("queue", {}), dict) else {}
-        mixed_options = cfg.get("mixed", {}) if isinstance(cfg.get("mixed", {}), dict) else {}
+        cleanup_options = cfg.get("cleanup", {}) if isinstance(cfg.get("cleanup", {}), dict) else {}
+
+        for attr_name, key in (
+            ("koi_share_cleanup_source_line", "source"),
+            ("koi_share_cleanup_output_line", "output"),
+            ("koi_share_cleanup_backup_line", "backup"),
+        ):
+            if cleanup_options.get(key):
+                _set_line_path(getattr(self, attr_name, None), cleanup_options.get(key))
+        for attr_name, key in (
+            ("koi_share_cleanup_recursive_check", "recursive"),
+            ("koi_share_cleanup_backup_check", "backup_enabled"),
+            ("koi_share_cleanup_normalize_mods_check", "normalize_mods"),
+            ("koi_share_cleanup_split_generations_check", "split_generations"),
+            ("koi_share_cleanup_remove_invalid_check", "remove_invalid_layers"),
+            ("koi_share_cleanup_flatten_check", "flatten_generations"),
+            ("koi_share_cleanup_clean_garbage_check", "clean_garbage"),
+            ("koi_share_cleanup_strict_check", "strict_duplicate_check"),
+            ("koi_share_cleanup_move_sources_check", "move_sources"),
+        ):
+            _set_checkbox_from_config(self, attr_name, cleanup_options, key)
 
         _set_checkbox_from_config(self, "koi_share_organize_source_recursive_check", queue_options, "recursive")
         _set_checkbox_from_config(self, "koi_share_organize_move_sources_check", queue_options, "move_sources")
@@ -1688,43 +1673,13 @@ def apply_share_organize_options_from_config(self) -> None:
         elif queue_layout == "grouped" and getattr(self, "koi_share_organize_layout_grouped", None) is not None:
             self.koi_share_organize_layout_grouped.setChecked(True)
 
-        _set_checkbox_from_config(self, "koi_share_mixed_recursive_check", mixed_options, "recursive")
-        _set_checkbox_from_config(self, "koi_share_mixed_move_check", mixed_options, "move_sources")
-        _set_checkbox_from_config(self, "koi_share_mixed_skip_scene_check", mixed_options, "skip_scene_cards")
-        _set_checkbox_from_config(self, "koi_share_mixed_strict_duplicate_check", mixed_options, "strict_duplicate_check")
-        mixed_layout = str(mixed_options.get("layout") or "").strip().lower()
-        if mixed_layout == "grouped" and getattr(self, "koi_share_mixed_layout_grouped", None) is not None:
-            self.koi_share_mixed_layout_grouped.setChecked(True)
-        elif mixed_layout == "centralized" and getattr(self, "koi_share_mixed_layout_centralized", None) is not None:
-            self.koi_share_mixed_layout_centralized.setChecked(True)
-
         mode = str(cfg.get("mode") or "").strip().lower()
-        if mode in {"queue", "mixed"}:
+        if mode in {"queue", "cleanup"}:
             _set_share_organize_mode(self, mode)
     finally:
         self._share_organize_options_loading = False
     _refresh_queue_target_labels(self)
-    _refresh_mixed_target_labels(self)
     _refresh_share_organize_action_buttons(self)
-
-
-def _refresh_mixed_target_labels(self) -> None:
-    rows = list(getattr(self, "koi_share_mixed_organize_rows", []) or [])
-    output_root = str(getattr(self, "koi_share_mixed_output_folder", "") or "")
-    layout_mode = _mixed_layout_mode(self)
-    for row in rows:
-        target_label, action_label, target_subdir = _mixed_target_label(
-            str(row.get("target_kind") or ""),
-            output_root,
-            layout_mode,
-            str(row.get("group_name") or _mixed_safe_group_name(row)),
-            str(row.get("file_type") or ""),
-            str(row.get("scene_author") or ""),
-        )
-        row["target_label"] = target_label
-        row["action_label"] = action_label
-        row["target_subdir"] = target_subdir
-    refresh_share_organize_table(self)
 
 
 def _refresh_queue_target_labels(self) -> None:
@@ -1732,11 +1687,11 @@ def _refresh_queue_target_labels(self) -> None:
     output_root = str(getattr(self, "koi_share_organize_output_folder", "") or "")
     layout_mode = _queue_organize_layout_mode(self)
     for row in rows:
-        target_label, action_label, target_subdir = _mixed_target_label(
+        target_label, action_label, target_subdir = _organize_target_label(
             str(row.get("target_kind") or ""),
             output_root,
             layout_mode,
-            str(row.get("group_name") or _mixed_safe_group_name(row)),
+            str(row.get("group_name") or _organize_safe_group_name(row)),
             str(row.get("file_type") or ""),
             str(row.get("scene_author") or ""),
         )
@@ -1746,196 +1701,154 @@ def _refresh_queue_target_labels(self) -> None:
     refresh_share_organize_table(self)
 
 
-def scan_share_mixed_folder_ui(self) -> None:
+def _apply_cleanup_path(self, attr: str, value: str) -> None:
+    value = _normalize_share_recent_folder(value)
+    if not value:
+        return
+    setattr(self, f"koi_share_cleanup_{attr}_folder", value)
+    _set_line_path(getattr(self, f"koi_share_cleanup_{attr}_line", None), value)
+    _remember_share_recent_path(self, f"cleanup_{attr}", value)
+    _refresh_share_organize_action_buttons(self)
+
+
+def choose_share_cleanup_source(self) -> None:
+    folder = QFileDialog.getExistingDirectory(self, tr("share.cleanup.choose_source"), _selected_share_cleanup_source(self))
+    if folder:
+        _apply_cleanup_path(self, "source", folder)
+        source = Path(folder)
+        if not _selected_share_cleanup_output(self):
+            _apply_cleanup_path(self, "output", str(source.parent / f"OnionProtocol_整理_{datetime.now():%Y%m%d_%H%M%S}"))
+        if not _selected_share_cleanup_backup(self):
+            _apply_cleanup_path(self, "backup", str(source.parent / f"OnionProtocol_备份_{datetime.now():%Y%m%d_%H%M%S}"))
+
+
+def choose_share_cleanup_output(self) -> None:
+    folder = QFileDialog.getExistingDirectory(self, tr("share.cleanup.choose_output"), _selected_share_cleanup_output(self))
+    if folder:
+        _apply_cleanup_path(self, "output", folder)
+
+
+def choose_share_cleanup_backup(self) -> None:
+    folder = QFileDialog.getExistingDirectory(self, tr("share.cleanup.choose_backup"), _selected_share_cleanup_backup(self))
+    if folder:
+        _apply_cleanup_path(self, "backup", folder)
+
+
+def scan_share_cleanup_ui(self) -> None:
     if bool(getattr(self, "koi_share_organize_busy", False)):
         QMessageBox.information(self, tr("share.organize.busy_title"), tr("share.organize.busy"))
         return
-    source = _selected_share_mixed_source_folder(self)
-    if not source:
-        QMessageBox.information(self, tr("share.organize.choose_source_title"), tr("share.organize.choose_mixed_source_scan"))
+    options = _cleanup_options_from_ui(self)
+    if not options.source_root or not Path(options.source_root).is_dir():
+        QMessageBox.warning(self, tr("share.cleanup.invalid_title"), tr("share.cleanup.invalid_source", path=options.source_root))
         return
-    root = Path(source)
-    if not root.is_dir():
-        QMessageBox.warning(self, tr("share.organize.source_unavailable"), tr("share.organize.invalid_mixed_folder"))
-        return
-    self.koi_share_mixed_source_folder = str(root)
-    output_root = _selected_share_mixed_output_folder(self)
-    reason = _share_output_separation_block_reason(root, output_root)
-    if reason:
-        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
-        return
-    recursive = _checkbox_checked(self, "koi_share_mixed_recursive_check", True)
-    layout_mode = _mixed_layout_mode(self)
-    worker = ShareOrganizeScanWorker(
-        root=root,
-        recursive=recursive,
-        output_root=output_root,
-        layout_mode=layout_mode,
-        title=tr("share.organize.scan_mixed_folder"),
-        mode="mixed",
-        classify_file=_classify_mixed_file,
-        safe_group_name=_mixed_safe_group_name,
-        size_label=_mixed_size_label,
-        size_bytes=_mixed_size_bytes,
-    )
+    self.koi_share_cleanup_source_folder = options.source_root
+    _set_line_path(getattr(self, "koi_share_cleanup_source_line", None), options.source_root)
+    worker = ShareCleanupScanWorker(options)
 
-    def finish_scan(result) -> None:
+    def finish_scan(payload) -> None:
         _set_share_organize_busy(self, False)
-        rows = list((result or {}).get("rows") or [])
-        self.koi_share_mixed_organize_rows = rows
-        refresh_share_organize_table(self)
-        _refresh_share_organize_action_buttons(self)
-        if bool((result or {}).get("cancelled")):
-            QMessageBox.information(
-                self,
-                tr("share.organize.scan_cancelled"),
-                tr("share.organize.mixed_scan_summary", scanned=(result or {}).get("scanned", 0), items=len(rows)),
-            )
-        if hasattr(self, "log"):
-            self.log(
-                tr(
-                    "share.organize.log.mixed_scan",
-                    root=root,
-                    scanned=(result or {}).get("scanned", 0),
-                    items=len(rows),
-                    cancelled=tr("share.organize.log.cancelled_suffix") if bool((result or {}).get("cancelled")) else "",
-                )
-            )
-
-    progress = _share_organize_progress_dialog(self, tr("share.organize.scan_mixed_folder"), tr("share.organize.scanning_mixed_folder"))
-    _start_share_organize_worker(self, worker, progress, finish_scan, tr("share.organize.scan_failed"))
-
-
-def _confirm_share_output_space(self, output_root: str | Path, required_bytes: int, *, move_mode: bool) -> bool:
-    if move_mode or required_bytes <= 0:
-        return True
-    try:
-        free = shutil.disk_usage(str(output_root)).free
-    except Exception:
-        return True
-    if free >= int(required_bytes * 1.05):
-        return True
-    need_gb = required_bytes / (1024 ** 3)
-    free_gb = free / (1024 ** 3)
-    ret = QMessageBox.question(
-        self,
-        tr("share.organize.space_title"),
-        tr("share.organize.space_confirm", required=f"{need_gb:.1f}", available=f"{free_gb:.1f}"),
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        QMessageBox.StandardButton.No,
-    )
-    return ret == QMessageBox.StandardButton.Yes
-
-
-def execute_share_mixed_organize_ui(self) -> None:
-    if bool(getattr(self, "koi_share_organize_busy", False)):
-        QMessageBox.information(self, tr("share.organize.busy_title"), tr("share.organize.busy"))
-        return
-    rows = list(getattr(self, "koi_share_mixed_organize_rows", []) or [])
-    if not rows:
-        QMessageBox.information(self, tr("share.organize.scan_first_title"), tr("share.organize.scan_mixed_first"))
-        return
-    output_root = _selected_share_mixed_output_folder(self)
-    source_root = _selected_share_mixed_source_folder(self)
-    if source_root and not Path(source_root).is_dir():
-        QMessageBox.warning(self, tr("share.organize.source_unavailable"), tr("share.organize.invalid_mixed_source"))
-        return
-    if output_root and not Path(output_root).is_dir():
-        QMessageBox.warning(self, tr("share.organize.output_unavailable"), tr("share.organize.invalid_mixed_output"))
-        return
-    reason = _share_output_separation_block_reason(source_root, output_root)
-    if reason:
-        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
-        return
-    candidates = [row for row in rows if _share_mixed_row_can_execute(row)]
-    if not candidates:
-        QMessageBox.information(self, tr("share.organize.no_items_title"), tr("share.organize.no_items"))
-        return
-    if not output_root:
-        choose_share_mixed_output_folder(self)
-        output_root = _selected_share_mixed_output_folder(self)
-        if not output_root:
+        plan = (payload or {}).get("plan")
+        if plan is None:
             return
-    if not Path(output_root).is_dir():
-        QMessageBox.warning(self, tr("share.organize.output_unavailable"), tr("share.organize.invalid_mixed_output"))
-        return
-    reason = _share_output_separation_block_reason(source_root, output_root)
-    if reason:
-        QMessageBox.warning(self, tr("share.organize.output_unavailable_title"), reason)
-        return
-    move_mode = _checkbox_checked(self, "koi_share_mixed_move_check", False)
-    skip_scene_cards = _checkbox_checked(self, "koi_share_mixed_skip_scene_check", False)
-    strict_duplicate_check = _checkbox_checked(self, "koi_share_mixed_strict_duplicate_check", False)
-    skipped_scene_candidates = [
-        row for row in candidates if str(row.get("file_type") or "").strip().lower() == "scene"
-    ] if skip_scene_cards else []
-    transfer_candidates = [
-        row for row in candidates if str(row.get("file_type") or "").strip().lower() != "scene"
-    ] if skip_scene_cards else list(candidates)
-    verb = tr("common.move") if move_mode else tr("common.copy")
-    required_bytes = sum(int(row.get("size_bytes") or 0) for row in transfer_candidates)
-    if not _confirm_share_output_space(self, output_root, required_bytes, move_mode=move_mode):
-        return
-    skip_scene_confirm_text = tr("share.organize.skip_scene_line", count=len(skipped_scene_candidates)) if skipped_scene_candidates else ""
-    duplicate_policy_text = (
-        tr("share.organize.duplicate_policy_strict")
-        if strict_duplicate_check
-        else tr("share.organize.duplicate_policy_size")
-    )
-    ret = QMessageBox.question(
-        self,
-        tr("share.organize.confirm_title", action=verb),
-        tr("share.organize.confirm", action=verb, count=len(transfer_candidates), scene=skip_scene_confirm_text, policy=duplicate_policy_text),
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        QMessageBox.StandardButton.No,
-    )
-    if ret != QMessageBox.StandardButton.Yes:
-        return
-    worker = ShareMixedOrganizeWorker(
-        rows=rows,
-        output_root=output_root,
-        move_mode=move_mode,
-        skip_scene_cards=skip_scene_cards,
-        strict_duplicate_check=strict_duplicate_check,
-        is_actionable=_mixed_row_is_currently_actionable,
-        resolve_destination=_resolve_organize_destination,
-    )
-
-    def finish_organize(result) -> None:
-        _set_share_organize_busy(self, False)
-        data = dict(result or {})
-        self.koi_share_mixed_organize_rows = list(data.get("rows") or [])
+        self.koi_share_cleanup_plan = plan
+        self.koi_share_cleanup_entries = list(plan.entries)
         refresh_share_organize_table(self)
         _refresh_share_organize_action_buttons(self)
-        self.koi_share_last_output = output_root
-        copied = int(data.get("copied", 0) or 0)
-        moved = int(data.get("moved", 0) or 0)
-        skipped = int(data.get("skipped", 0) or 0)
-        skipped_scene_cards = int(data.get("skipped_scene_cards", 0) or 0)
-        renamed_collisions = int(data.get("renamed_collisions", 0) or 0)
-        skipped_same_size = int(data.get("skipped_same_size", 0) or 0)
-        skipped_same_hash = int(data.get("skipped_same_hash", 0) or 0)
-        collision_hash_errors = int(data.get("collision_hash_errors", 0) or 0)
-        errors = int(data.get("errors", 0) or 0)
-        cancelled = bool(data.get("cancelled"))
-        scene_skip_text = tr("share.organize.skip_scene_line", count=skipped_scene_cards) if skip_scene_cards else ""
-        collision_text = tr(
-            "share.organize.collision_summary",
-            renamed=renamed_collisions,
-            same_size=skipped_same_size,
-            same_hash=skipped_same_hash,
-        )
-        if collision_hash_errors:
-            collision_text += tr("share.organize.hash_error_summary", count=collision_hash_errors)
-        summary = tr("share.organize.result_summary", copied=copied, moved=moved, skipped=skipped, failed=errors, scene=scene_skip_text, collisions=collision_text)
-        if hasattr(self, "log"):
-            self.log(
-                tr("share.organize.log.mixed_result", state=tr("share.organize.cancelled_state") if cancelled else tr("share.organize.completed_state"), source=source_root, output=output_root, summary=summary)
-            )
-        QMessageBox.information(self, tr("share.organize.cancelled_title") if cancelled else tr("share.organize.completed_title"), summary)
+        QMessageBox.information(self, tr("share.cleanup.scan_done"), tr("share.cleanup.scan_summary", count=len(plan.entries), bytes=plan.scanned_bytes))
 
-    progress = _share_organize_progress_dialog(self, tr("share.organize.execute"), tr("share.organize.transferring", action=verb), max(len(candidates), 1))
-    _start_share_organize_worker(self, worker, progress, finish_organize, tr("share.organize.failed_title"))
+    progress = _share_organize_progress_dialog(self, tr("share.cleanup.scan"), tr("share.cleanup.scanning"))
+    _start_share_organize_worker(self, worker, progress, finish_scan, tr("share.cleanup.scan_failed"))
+
+
+def execute_share_cleanup_ui(self) -> None:
+    plan = getattr(self, "koi_share_cleanup_plan", None)
+    if not isinstance(plan, CleanupPlan):
+        QMessageBox.information(self, tr("share.cleanup.execute"), tr("share.cleanup.scan_first"))
+        return
+    worker = ShareCleanupExecuteWorker(plan)
+
+    def finish_execute(result) -> None:
+        _set_share_organize_busy(self, False)
+        self.koi_share_cleanup_result = result
+        self.koi_share_cleanup_entries = list(result.plan.entries)
+        self.koi_share_cleanup_last_output = result.output_root
+        self.koi_share_last_output = result.output_root
+        refresh_share_organize_table(self)
+        _refresh_share_organize_action_buttons(self)
+        QMessageBox.information(self, tr("share.cleanup.completed"), tr("share.cleanup.result_summary", copied=result.copied, normalized=result.normalized, skipped=result.skipped, errors=result.errors))
+
+    progress = _share_organize_progress_dialog(self, tr("share.cleanup.execute"), tr("share.cleanup.executing"), max(len(plan.entries), 1))
+    _start_share_organize_worker(self, worker, progress, finish_execute, tr("share.cleanup.execute_failed"))
+
+
+def restore_share_cleanup_manifest_ui(self) -> None:
+    path, _ = QFileDialog.getOpenFileName(self, tr("share.cleanup.restore_title"), "", tr("share.file.json_filter"))
+    if not path:
+        return
+    try:
+        plan = cleanup_plan_from_manifest(path)
+    except Exception as exc:
+        QMessageBox.warning(self, tr("share.cleanup.restore_failed"), str(exc))
+        return
+    self.koi_share_cleanup_plan = plan
+    self.koi_share_cleanup_entries = list(plan.entries)
+    for attr, value in (("source", plan.options.source_root), ("output", plan.options.output_root), ("backup", plan.options.backup_root)):
+        _set_line_path(getattr(self, f"koi_share_cleanup_{attr}_line", None), value)
+    refresh_share_organize_table(self)
+    _refresh_share_organize_action_buttons(self)
+    QMessageBox.information(self, tr("share.cleanup.restored"), tr("share.cleanup.restore_summary", count=len(plan.entries)))
+
+
+def add_share_cleanup_cards_to_queue(self) -> None:
+    result = getattr(self, "koi_share_cleanup_result", None)
+    if result is None:
+        QMessageBox.information(self, tr("share.cleanup.add_queue"), tr("share.cleanup.execute_first"))
+        return
+    cards: list[str] = []
+    metadata: dict[str, dict[str, object]] = {}
+    for entry in result.plan.entries:
+        data = _cleanup_entry_dict(entry)
+        if data.get("kind") != "card":
+            continue
+        target = Path(result.output_root) / str(data.get("target") or "")
+        if target.is_file() and target.suffix.casefold() == ".png":
+            cards.append(str(target))
+            metadata[str(target)] = {"game": data.get("game") or "", "file_type": data.get("kind") or "character", "scene_author": data.get("author") or ""}
+    accepted, rejected = add_cards_to_share_queue(self, cards, tr("share.cleanup.source_label"), metadata)
+    QMessageBox.information(self, tr("share.cleanup.add_queue"), tr("share.cleanup.queue_summary", added=len(accepted), rejected=len(rejected)))
+
+
+def import_share_cleanup_output(self) -> None:
+    output = str(getattr(self, "koi_share_cleanup_last_output", "") or "")
+    if not output or not Path(output).is_dir():
+        QMessageBox.information(self, tr("share.cleanup.import"), tr("share.cleanup.execute_first"))
+        return
+    _set_share_import_package(self, output)
+    import_or_restore_share_package(self)
+
+
+def index_share_cleanup_output(self) -> None:
+    output = str(getattr(self, "koi_share_cleanup_last_output", "") or "")
+    if not output or not Path(output).is_dir():
+        QMessageBox.information(self, tr("share.cleanup.index"), tr("share.cleanup.execute_first"))
+        return
+    worker = ShareCleanupIndexWorker(output)
+
+    def finish_index(payload) -> None:
+        _set_share_organize_busy(self, False)
+        result = (payload or {}).get("result")
+        QMessageBox.information(self, tr("share.cleanup.index_done"), tr("share.cleanup.index_summary", result=result or ""))
+
+    progress = _share_organize_progress_dialog(self, tr("share.cleanup.index"), tr("share.cleanup.indexing"))
+    _start_share_organize_worker(self, worker, progress, finish_index, tr("share.cleanup.index_failed"))
+
+
+def open_share_cleanup_artifact(self, kind: str) -> None:
+    output = Path(str(getattr(self, "koi_share_cleanup_last_output", "") or ""))
+    target = output / ("onion_cleanup_manifest.json" if kind == "manifest" else "cleanup_report.txt")
+    if target.is_file():
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
 
 def setup_share_organize_tab(self, tab: QWidget) -> None:
@@ -1951,7 +1864,7 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     self.koi_share_organize_mode_combo = QComboBox()
     self.koi_share_organize_mode_combo.setObjectName("ValueComboBox")
     self.koi_share_organize_mode_combo.addItem(tr("share.organize.mode.repository"), "queue")
-    self.koi_share_organize_mode_combo.addItem(tr("share.organize.mode.mixed"), "mixed")
+    self.koi_share_organize_mode_combo.addItem(tr("share.organize.mode.cleanup"), "cleanup")
     self.koi_share_organize_mode_combo.currentIndexChanged.connect(
         lambda *_: _set_share_organize_mode(self, self.koi_share_organize_mode_combo.currentData())
     )
@@ -2093,117 +2006,99 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     queue_layout.addLayout(row_actions)
     group_layout.addWidget(self.koi_share_organize_queue_panel)
 
-    self.koi_share_organize_mixed_panel = QWidget()
-    mixed_layout = QVBoxLayout(self.koi_share_organize_mixed_panel)
-    mixed_layout.setContentsMargins(0, 0, 0, 0)
-    mixed_layout.setSpacing(8)
-    mixed_hint = QLabel(tr("share.organize.mixed_hint"))
-    mixed_hint.setObjectName("ToolHintLabel")
-    mixed_hint.setWordWrap(True)
-    mixed_layout.addWidget(mixed_hint)
+    self.koi_share_cleanup_panel = QWidget()
+    cleanup_layout = QVBoxLayout(self.koi_share_cleanup_panel)
+    cleanup_layout.setContentsMargins(0, 0, 0, 0)
+    cleanup_layout.setSpacing(7)
+    cleanup_hint = QLabel(tr("share.cleanup.hint"))
+    cleanup_hint.setObjectName("ToolHintLabel")
+    cleanup_hint.setWordWrap(True)
+    cleanup_layout.addWidget(cleanup_hint)
 
-    row_mixed_source = QHBoxLayout()
-    row_mixed_source.addWidget(QLabel(tr("share.organize.source_folder")))
-    self.koi_share_mixed_source_folder = ""
-    self.koi_share_mixed_source_line = ShareRecentPathComboBox()
-    if self.koi_share_mixed_source_line.lineEdit() is not None:
-        self.koi_share_mixed_source_line.lineEdit().setPlaceholderText(tr("share.organize.mixed_source_placeholder"))
-    self.koi_share_mixed_source_line.setToolTip(tr("share.organize.recent_mixed_sources"))
-    self.koi_share_mixed_source_line.activated[int].connect(
-        lambda index: _activate_share_recent_path(self, "mixed_source", self.koi_share_mixed_source_line.itemText(index))
-    )
-    _refresh_share_recent_path_combo(self, "koi_share_mixed_source_line", "mixed_source")
-    btn_mixed_source = QPushButton(tr("share.organize.choose_source"))
-    self.koi_share_mixed_choose_source_button = btn_mixed_source
-    btn_mixed_source.clicked.connect(lambda: choose_share_mixed_source_folder(self))
-    btn_open_mixed_source = QPushButton(tr("share.organize.open_folder"))
-    self.koi_share_mixed_open_source_button = btn_open_mixed_source
-    btn_open_mixed_source.clicked.connect(
-        lambda: open_share_organize_folder_path(self, _selected_share_mixed_source_folder(self), tr("share.organize.source_folder"))
-    )
-    row_mixed_source.addWidget(self.koi_share_mixed_source_line, 1)
-    row_mixed_source.addWidget(btn_mixed_source)
-    row_mixed_source.addWidget(btn_open_mixed_source)
-    mixed_layout.addLayout(row_mixed_source)
+    def path_row(label_key: str, attr_prefix: str, placeholder_key: str, choose_slot) -> None:
+        row = QHBoxLayout()
+        row.addWidget(QLabel(tr(label_key)))
+        line = QLineEdit()
+        line.setObjectName("PathLineEdit")
+        line.setPlaceholderText(tr(placeholder_key))
+        setattr(self, f"koi_share_cleanup_{attr_prefix}_line", line)
+        choose = QPushButton(tr("share.cleanup.choose"))
+        setattr(self, f"koi_share_cleanup_choose_{attr_prefix}_button", choose)
+        choose.clicked.connect(choose_slot)
+        open_button = None
+        if attr_prefix in {"source", "output"}:
+            open_button = QPushButton(tr("share.organize.open_folder"))
+            setattr(self, f"koi_share_cleanup_open_{attr_prefix}_button", open_button)
+            open_button.clicked.connect(lambda: open_share_organize_folder_path(self, _line_path_text(line), tr(label_key)))
+        row.addWidget(line, 1)
+        row.addWidget(choose)
+        if open_button is not None:
+            row.addWidget(open_button)
+        cleanup_layout.addLayout(row)
 
-    row_mixed_output = QHBoxLayout()
-    row_mixed_output.addWidget(QLabel(tr("share.organize.output_folder")))
-    self.koi_share_mixed_output_folder = ""
-    self.koi_share_mixed_output_line = ShareRecentPathComboBox()
-    if self.koi_share_mixed_output_line.lineEdit() is not None:
-        self.koi_share_mixed_output_line.lineEdit().setPlaceholderText(tr("share.organize.mixed_output_placeholder"))
-    self.koi_share_mixed_output_line.setToolTip(tr("share.organize.recent_mixed_outputs"))
-    self.koi_share_mixed_output_line.activated[int].connect(
-        lambda index: _activate_share_recent_path(self, "mixed_output", self.koi_share_mixed_output_line.itemText(index))
-    )
-    _refresh_share_recent_path_combo(self, "koi_share_mixed_output_line", "mixed_output")
-    btn_mixed_output = QPushButton(tr("share.organize.choose_output"))
-    self.koi_share_mixed_choose_output_button = btn_mixed_output
-    btn_mixed_output.clicked.connect(lambda: choose_share_mixed_output_folder(self))
-    btn_open_mixed_output = QPushButton(tr("share.organize.open_folder"))
-    self.koi_share_mixed_open_output_button = btn_open_mixed_output
-    btn_open_mixed_output.clicked.connect(
-        lambda: open_share_organize_folder_path(self, _selected_share_mixed_output_folder(self), tr("share.organize.output_folder"))
-    )
-    row_mixed_output.addWidget(self.koi_share_mixed_output_line, 1)
-    row_mixed_output.addWidget(btn_mixed_output)
-    row_mixed_output.addWidget(btn_open_mixed_output)
-    mixed_layout.addLayout(row_mixed_output)
+    path_row("share.cleanup.source", "source", "share.cleanup.source_placeholder", lambda: choose_share_cleanup_source(self))
+    path_row("share.cleanup.output", "output", "share.cleanup.output_placeholder", lambda: choose_share_cleanup_output(self))
+    path_row("share.cleanup.backup", "backup", "share.cleanup.backup_placeholder", lambda: choose_share_cleanup_backup(self))
 
-    row_mixed_options = QHBoxLayout()
-    self.koi_share_mixed_layout_grouped = QCheckBox(tr("share.layout.grouped"))
-    self.koi_share_mixed_layout_grouped.setToolTip(tr("share.organize.mixed_grouped_tip"))
-    self.koi_share_mixed_layout_centralized = QCheckBox(tr("share.layout.centralized"))
-    self.koi_share_mixed_layout_centralized.setChecked(True)
-    self.koi_share_mixed_layout_centralized.setToolTip(tr("share.organize.mixed_centralized_tip"))
-    self.koi_share_mixed_layout_group = QButtonGroup(self)
-    self.koi_share_mixed_layout_group.setExclusive(True)
-    self.koi_share_mixed_layout_group.addButton(self.koi_share_mixed_layout_grouped)
-    self.koi_share_mixed_layout_group.addButton(self.koi_share_mixed_layout_centralized)
-    self.koi_share_mixed_layout_grouped.toggled.connect(lambda *_: _refresh_mixed_target_labels(self))
-    self.koi_share_mixed_layout_centralized.toggled.connect(lambda *_: _refresh_mixed_target_labels(self))
-    self.koi_share_mixed_layout_grouped.toggled.connect(lambda *_: _remember_share_organize_options(self))
-    self.koi_share_mixed_layout_centralized.toggled.connect(lambda *_: _remember_share_organize_options(self))
-    self.koi_share_mixed_recursive_check = QCheckBox(tr("share.organize.recursive_subfolders"))
-    self.koi_share_mixed_recursive_check.setChecked(True)
-    self.koi_share_mixed_move_check = QCheckBox(tr("share.organize.move_sources"))
-    self.koi_share_mixed_move_check.setToolTip(tr("share.organize.mixed_move_tip"))
-    self.koi_share_mixed_skip_scene_check = QCheckBox(tr("share.organize.skip_scene"))
-    self.koi_share_mixed_skip_scene_check.setToolTip(tr("share.organize.mixed_skip_scene_tip"))
-    self.koi_share_mixed_strict_duplicate_check = QCheckBox(tr("share.organize.strict_duplicates"))
-    self.koi_share_mixed_strict_duplicate_check.setToolTip(tr("share.organize.strict_duplicates_tip"))
-    self.koi_share_mixed_skip_scene_check.toggled.connect(lambda *_: _refresh_share_organize_action_buttons(self))
-    self.koi_share_mixed_recursive_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
-    self.koi_share_mixed_move_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
-    self.koi_share_mixed_skip_scene_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
-    self.koi_share_mixed_strict_duplicate_check.toggled.connect(lambda *_: _remember_share_organize_options(self))
-    row_mixed_options.addWidget(self.koi_share_mixed_layout_grouped)
-    row_mixed_options.addWidget(self.koi_share_mixed_layout_centralized)
-    row_mixed_options.addWidget(self.koi_share_mixed_recursive_check)
-    row_mixed_options.addWidget(self.koi_share_mixed_move_check)
-    row_mixed_options.addWidget(self.koi_share_mixed_skip_scene_check)
-    row_mixed_options.addWidget(self.koi_share_mixed_strict_duplicate_check)
-    row_mixed_options.addStretch(1)
-    mixed_layout.addLayout(row_mixed_options)
+    options_row = QHBoxLayout()
+    cleanup_checks = (
+        ("koi_share_cleanup_backup_check", "share.cleanup.backup_enabled", True),
+        ("koi_share_cleanup_recursive_check", "share.cleanup.recursive", True),
+        ("koi_share_cleanup_normalize_mods_check", "share.cleanup.normalize_mods", True),
+        ("koi_share_cleanup_split_generations_check", "share.cleanup.split_generations", True),
+        ("koi_share_cleanup_remove_invalid_check", "share.cleanup.remove_invalid", True),
+        ("koi_share_cleanup_flatten_check", "share.cleanup.flatten", False),
+        ("koi_share_cleanup_clean_garbage_check", "share.cleanup.clean_garbage", False),
+        ("koi_share_cleanup_strict_check", "share.cleanup.strict", True),
+        ("koi_share_cleanup_move_sources_check", "share.cleanup.move_sources", False),
+    )
+    for attr_name, label_key, checked in cleanup_checks:
+        checkbox = QCheckBox(tr(label_key))
+        checkbox.setChecked(checked)
+        checkbox.toggled.connect(lambda *_: _remember_share_organize_options(self))
+        setattr(self, attr_name, checkbox)
+        options_row.addWidget(checkbox)
+    options_row.addStretch(1)
+    cleanup_layout.addLayout(options_row)
 
-    row_mixed_actions = QHBoxLayout()
-    btn_scan_mixed = QPushButton(tr("share.organize.scan_mixed_folder"))
-    self.koi_share_mixed_scan_button = btn_scan_mixed
-    btn_scan_mixed.setFixedHeight(30)
-    btn_scan_mixed.clicked.connect(lambda: scan_share_mixed_folder_ui(self))
-    btn_execute_mixed = QPushButton(tr("share.organize.execute"))
-    self.koi_share_mixed_execute_button = btn_execute_mixed
-    btn_execute_mixed.setObjectName("PrimaryActionButton")
-    btn_execute_mixed.setFixedHeight(30)
-    btn_execute_mixed.clicked.connect(lambda: execute_share_mixed_organize_ui(self))
-    btn_scan_mixed.setEnabled(False)
-    btn_execute_mixed.setEnabled(False)
-    row_mixed_actions.addWidget(btn_scan_mixed)
-    row_mixed_actions.addWidget(btn_execute_mixed)
-    row_mixed_actions.addStretch(1)
-    mixed_layout.addLayout(row_mixed_actions)
-    self.koi_share_mixed_organize_rows = []
-    group_layout.addWidget(self.koi_share_organize_mixed_panel)
+    cleanup_actions = QHBoxLayout()
+    self.koi_share_cleanup_scan_button = QPushButton(tr("share.cleanup.scan"))
+    self.koi_share_cleanup_execute_button = QPushButton(tr("share.cleanup.execute"))
+    self.koi_share_cleanup_execute_button.setObjectName("PrimaryActionButton")
+    self.koi_share_cleanup_restore_button = QPushButton(tr("share.cleanup.restore"))
+    self.koi_share_cleanup_scan_button.clicked.connect(lambda: scan_share_cleanup_ui(self))
+    self.koi_share_cleanup_execute_button.clicked.connect(lambda: execute_share_cleanup_ui(self))
+    self.koi_share_cleanup_restore_button.clicked.connect(lambda: restore_share_cleanup_manifest_ui(self))
+    cleanup_actions.addWidget(self.koi_share_cleanup_scan_button)
+    cleanup_actions.addWidget(self.koi_share_cleanup_execute_button)
+    cleanup_actions.addWidget(self.koi_share_cleanup_restore_button)
+    cleanup_actions.addStretch(1)
+    cleanup_layout.addLayout(cleanup_actions)
+
+    result_actions = QHBoxLayout()
+    self.koi_share_cleanup_add_queue_button = QPushButton(tr("share.cleanup.add_queue"))
+    self.koi_share_cleanup_import_button = QPushButton(tr("share.cleanup.import"))
+    self.koi_share_cleanup_index_button = QPushButton(tr("share.cleanup.index"))
+    open_cleanup_output = QPushButton(tr("share.cleanup.open_output"))
+    open_cleanup_manifest = QPushButton(tr("share.cleanup.open_manifest"))
+    open_cleanup_report = QPushButton(tr("share.cleanup.open_report"))
+    self.koi_share_cleanup_add_queue_button.clicked.connect(lambda: add_share_cleanup_cards_to_queue(self))
+    self.koi_share_cleanup_import_button.clicked.connect(lambda: import_share_cleanup_output(self))
+    self.koi_share_cleanup_index_button.clicked.connect(lambda: index_share_cleanup_output(self))
+    open_cleanup_output.clicked.connect(lambda: open_share_organize_folder_path(self, getattr(self, "koi_share_cleanup_last_output", ""), tr("share.cleanup.output")))
+    open_cleanup_manifest.clicked.connect(lambda: open_share_cleanup_artifact(self, "manifest"))
+    open_cleanup_report.clicked.connect(lambda: open_share_cleanup_artifact(self, "report"))
+    result_actions.addWidget(self.koi_share_cleanup_add_queue_button)
+    result_actions.addWidget(self.koi_share_cleanup_import_button)
+    result_actions.addWidget(self.koi_share_cleanup_index_button)
+    result_actions.addWidget(open_cleanup_output)
+    result_actions.addWidget(open_cleanup_manifest)
+    result_actions.addWidget(open_cleanup_report)
+    result_actions.addStretch(1)
+    cleanup_layout.addLayout(result_actions)
+    self.koi_share_cleanup_entries = []
+    self.koi_share_cleanup_plan = None
+    group_layout.addWidget(self.koi_share_cleanup_panel)
 
     layout.addWidget(group)
 
@@ -2222,7 +2117,7 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     table_header.addWidget(self.koi_share_organize_table_count)
     table_layout.addLayout(table_header)
 
-    columns = _share_mixed_organize_columns()
+    columns = _share_organize_columns()
     self.koi_share_organize_table = QTableWidget(0, len(columns))
     self.koi_share_organize_table.setObjectName("KoiCardTable")
     self.koi_share_organize_table.setHorizontalHeaderLabels(columns)
@@ -2245,7 +2140,7 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
     for column in range(5, self.koi_share_organize_table.columnCount()):
         header_view.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
-    _apply_share_organize_table_widths(self.koi_share_organize_table, "mixed")
+    _apply_share_organize_table_widths(self.koi_share_organize_table, "queue")
     self.koi_share_organize_table.itemSelectionChanged.connect(lambda: _select_share_queue_from_organize_table(self))
     table_layout.addWidget(self.koi_share_organize_table, 1)
     layout.addWidget(table_group, 1)

@@ -1,0 +1,883 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Iterable, Mapping
+
+from app.i18n import tr
+from core.koi_loader.card_detector import detect_card
+from core.koi_loader.zipmod_reader import read_zipmod_manifest
+def _sanitize_card_filename_part(value: str, fallback: str = "item") -> str:
+    """Keep generated paths portable without importing UI modules."""
+    text = str(value or "").strip()
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", text)
+    text = text.rstrip(" .")
+    return text or fallback
+
+
+_CARD_TYPES = {
+    "kk_character",
+    "kk_character_sp",
+    "kk_character_steam",
+    "kks_character",
+}
+_VISIBLE_SUFFIXES = {".png", ".zip", ".zipmod", ".zi_mod", ".zi_"}
+_ZIP_SUFFIXES = {".zip", ".zipmod", ".zi_mod", ".zi_"}
+_DEFAULT_TEXTURE_KEYWORDS = (
+    "tex", "texture", "overlay", "body overlay", "face overlay", "tattoo", "skin", "detailmask", "alpha", "mask"
+)
+_DEFAULT_HIGHHEEL_KEYWORDS = ("heel", "highheel", "high heel", "高跟", "高跟鞋")
+_DEFAULT_INVALID_FOLDERS = ("UserData", "chara", "card", "cards")
+_DEFAULT_GARBAGE_NAMES = (
+    "desktop.ini", "Thumbs.db", ".DS_Store", "thumbs.db", ".localized", "$RECYCLE.BIN",
+    "System Volume Information", ".Trashes", ".fseventsd", ".Spotlight-V100", ".TemporaryItems",
+)
+_DEFAULT_GEN1_KEYWORDS = ("kk", "koikatu", "kkp")
+_DEFAULT_GEN2_KEYWORDS = ("kks", "sunshine", "ks")
+_MANIFEST_NAME = "onion_cleanup_manifest.json"
+
+
+def _text(value: object) -> str:
+    return str(value or "").strip()
+
+
+def _sha256(path: Path, chunk_size: int = 4 * 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_name(value: object, fallback: str = "item") -> str:
+    return _sanitize_card_filename_part(_text(value), fallback=fallback) or fallback
+
+
+def _path_key(path: Path) -> str:
+    try:
+        return str(path.resolve(strict=False)).casefold()
+    except Exception:
+        return str(path).casefold()
+
+
+def _is_inside(child: Path, parent: Path) -> bool:
+    try:
+        child = child.resolve(strict=False)
+        parent = parent.resolve(strict=False)
+        return child == parent or parent in child.parents
+    except Exception:
+        return False
+
+
+def _same_volume(first: Path, second: Path) -> bool:
+    try:
+        return first.resolve(strict=False).drive.casefold() == second.resolve(strict=False).drive.casefold()
+    except Exception:
+        return False
+
+
+def _contains_keyword(path: Path, keywords: Iterable[str]) -> str:
+    haystack = str(path).replace("\\", "/").casefold()
+    for raw in keywords:
+        token = _text(raw).casefold()
+        if token and token in haystack:
+            return _text(raw)
+    return ""
+
+
+def _generation_for_path(path: Path, gen1: Iterable[str], gen2: Iterable[str]) -> tuple[str, str]:
+    text = str(path).replace("\\", "/").casefold()
+    # Match generation-two markers first and keep kk from matching kks.
+    for raw in gen2:
+        token = _text(raw).casefold()
+        if token and token in text:
+            return "gen2", _text(raw)
+    for raw in gen1:
+        token = _text(raw).casefold()
+        if not token:
+            continue
+        if token == "kk" and "kks" in text:
+            continue
+        if token in text:
+            return "gen1", _text(raw)
+    return "unknown", ""
+
+
+def _game_from_card_type(card_type: str) -> str:
+    card_type = _text(card_type).casefold()
+    if card_type.startswith("kks"):
+        return "kks"
+    if card_type.startswith("kk"):
+        return "kk"
+    return ""
+
+
+def _zip_has_abdata(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path, "r") as archive:
+            return any(part.replace("\\", "/").casefold().split("/", 1)[0] == "abdata" for part in archive.namelist())
+    except Exception:
+        return False
+
+
+def _zip_manifest(path: Path) -> dict[str, object] | None:
+    try:
+        return read_zipmod_manifest(path)
+    except Exception:
+        return None
+
+
+def _manifest_from_directory(path: Path) -> dict[str, object] | None:
+    manifest_path = next((candidate for candidate in path.rglob("manifest.xml") if candidate.is_file()), None)
+    if manifest_path is None:
+        return None
+    try:
+        import xml.etree.ElementTree as ET
+
+        root = ET.fromstring(manifest_path.read_bytes())
+        values = {child.tag.casefold(): _text(child.text) for child in root.iter() if child is not root}
+        if not values.get("guid"):
+            return None
+        return {
+            "guid": values.get("guid", ""),
+            "name": values.get("name", "") or path.name,
+            "author": values.get("author", ""),
+            "version": values.get("version", ""),
+            "manifest_path": str(manifest_path.relative_to(path)).replace("\\", "/"),
+        }
+    except Exception:
+        return None
+
+
+def _archive_member_names(path: Path) -> list[str]:
+    with zipfile.ZipFile(path, "r") as archive:
+        return [name for name in archive.namelist() if name and not name.endswith("/")]
+
+
+def _directory_size(path: Path) -> int:
+    total = 0
+    for item in path.rglob("*"):
+        if item.is_file():
+            try:
+                total += item.stat().st_size
+            except Exception:
+                pass
+    return total
+
+
+def _directory_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    for item in sorted((candidate for candidate in path.rglob("*") if candidate.is_file()), key=lambda value: value.as_posix().casefold()):
+        rel = item.relative_to(path).as_posix().encode("utf-8", errors="surrogatepass")
+        digest.update(len(rel).to_bytes(4, "little"))
+        digest.update(rel)
+        with item.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(4 * 1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _clean_relative_path(relative: str, invalid_folders: Iterable[str], flatten_generations: bool) -> str:
+    invalid = {name.casefold() for name in invalid_folders}
+    generation_dirs = {"_一代", "_二代", "一代", "二代", "gen1", "gen2"}
+    parts: list[str] = []
+    for part in Path(relative).parts:
+        if part.casefold() in invalid:
+            continue
+        if flatten_generations and part.casefold() in {value.casefold() for value in generation_dirs}:
+            continue
+        if parts and parts[-1].casefold() == part.casefold():
+            continue
+        parts.append(part)
+    return Path(*parts).as_posix() if parts else Path(relative).name
+
+
+def _copy_archive_normalized(source: Path, target: Path) -> tuple[bool, str]:
+    """Copy a zip-like Mod while removing one redundant common root directory."""
+    try:
+        with zipfile.ZipFile(source, "r") as archive:
+            names = archive.namelist()
+            files = [name.replace("\\", "/") for name in names if name and not name.endswith("/")]
+            if not files:
+                return False, "empty archive"
+            prefixes = {name.split("/", 1)[0] for name in files if "/" in name}
+            common_root = next(iter(prefixes)) if len(prefixes) == 1 else ""
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = target.with_suffix(target.suffix + ".tmp")
+            with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    name = info.filename.replace("\\", "/")
+                    if common_root and name.startswith(common_root + "/"):
+                        name = name[len(common_root) + 1:]
+                    if not name or name.startswith("../") or "/../" in name:
+                        continue
+                    output.writestr(name, archive.read(info))
+            temp.replace(target)
+            return True, "normalized" if common_root else "copied"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _pack_mod_directory(source: Path, target: Path) -> tuple[bool, str]:
+    try:
+        manifest = _manifest_from_directory(source)
+        if not manifest:
+            return False, "manifest.xml or GUID missing"
+        has_abdata = any(candidate.is_dir() and candidate.name.casefold() == "abdata" for candidate in source.rglob("*"))
+        if not has_abdata:
+            return False, "abdata missing"
+        manifest_path = Path(str(manifest.get("manifest_path") or "manifest.xml"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = target.with_suffix(target.suffix + ".tmp")
+        with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
+            for path in source.rglob("*"):
+                if not path.is_file():
+                    continue
+                rel = path.relative_to(source).as_posix()
+                output.write(path, rel)
+        temp.replace(target)
+        return True, "packed"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _create_unique_target(target: Path, source_hash: str, strict_hash: bool) -> tuple[Path | None, str]:
+    if not target.exists():
+        return target, "new"
+    try:
+        if strict_hash and target.is_file() and _sha256(target) == source_hash:
+            return None, "same_hash"
+        if not strict_hash and target.is_file() and target.stat().st_size == 0:
+            return None, "same_size"
+    except Exception:
+        pass
+    index = 2
+    candidate = target
+    while candidate.exists():
+        candidate = target.with_name(f"{target.stem}_{index}{target.suffix}")
+        index += 1
+    return candidate, "renamed"
+
+
+@dataclass
+class CleanupOptions:
+    source_root: str
+    output_root: str = ""
+    backup_root: str = ""
+    recursive: bool = True
+    backup_enabled: bool = True
+    normalize_mods: bool = True
+    split_generations: bool = True
+    remove_invalid_layers: bool = True
+    flatten_generations: bool = False
+    clean_garbage: bool = False
+    strict_duplicate_check: bool = True
+    move_sources: bool = False
+    texture_keywords: tuple[str, ...] = _DEFAULT_TEXTURE_KEYWORDS
+    highheel_keywords: tuple[str, ...] = _DEFAULT_HIGHHEEL_KEYWORDS
+    invalid_folders: tuple[str, ...] = _DEFAULT_INVALID_FOLDERS
+    garbage_names: tuple[str, ...] = _DEFAULT_GARBAGE_NAMES
+    gen1_keywords: tuple[str, ...] = _DEFAULT_GEN1_KEYWORDS
+    gen2_keywords: tuple[str, ...] = _DEFAULT_GEN2_KEYWORDS
+
+    def normalized(self) -> "CleanupOptions":
+        source = Path(self.source_root).resolve(strict=False)
+        output = Path(self.output_root).resolve(strict=False) if self.output_root else source.parent / f"OnionProtocol_整理_{datetime.now():%Y%m%d_%H%M%S}"
+        backup = Path(self.backup_root).resolve(strict=False) if self.backup_root else source.parent / f"OnionProtocol_备份_{datetime.now():%Y%m%d_%H%M%S}"
+        return CleanupOptions(
+            source_root=str(source), output_root=str(output), backup_root=str(backup), recursive=bool(self.recursive),
+            backup_enabled=bool(self.backup_enabled), normalize_mods=bool(self.normalize_mods),
+            split_generations=bool(self.split_generations), remove_invalid_layers=bool(self.remove_invalid_layers),
+            flatten_generations=bool(self.flatten_generations), clean_garbage=bool(self.clean_garbage),
+            strict_duplicate_check=bool(self.strict_duplicate_check), move_sources=bool(self.move_sources),
+            texture_keywords=tuple(self.texture_keywords or _DEFAULT_TEXTURE_KEYWORDS),
+            highheel_keywords=tuple(self.highheel_keywords or _DEFAULT_HIGHHEEL_KEYWORDS),
+            invalid_folders=tuple(self.invalid_folders or _DEFAULT_INVALID_FOLDERS),
+            garbage_names=tuple(self.garbage_names or _DEFAULT_GARBAGE_NAMES),
+            gen1_keywords=tuple(self.gen1_keywords or _DEFAULT_GEN1_KEYWORDS),
+            gen2_keywords=tuple(self.gen2_keywords or _DEFAULT_GEN2_KEYWORDS),
+        )
+
+
+@dataclass
+class CleanupEntry:
+    source: str
+    relative_source: str
+    kind: str
+    game: str = ""
+    generation: str = "unknown"
+    name: str = ""
+    author: str = ""
+    category: str = "其他文件"
+    target: str = ""
+    reason: str = ""
+    size_bytes: int = 0
+    source_sha256: str = ""
+    status: str = "pending"
+    error: str = ""
+    backup_mode: str = ""
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass
+class CleanupPlan:
+    options: CleanupOptions
+    entries: list[CleanupEntry] = field(default_factory=list)
+    scanned_files: int = 0
+    scanned_bytes: int = 0
+    skipped_paths: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "schema": "onion.resource_cleanup.v1",
+            "options": asdict(self.options),
+            "entries": [entry.to_dict() for entry in self.entries],
+            "scanned_files": self.scanned_files,
+            "scanned_bytes": self.scanned_bytes,
+            "skipped_paths": list(self.skipped_paths),
+            "warnings": list(self.warnings),
+        }
+
+
+@dataclass
+class CleanupResult:
+    plan: CleanupPlan
+    output_root: str
+    backup_root: str
+    copied: int = 0
+    moved: int = 0
+    skipped: int = 0
+    normalized: int = 0
+    backed_up: int = 0
+    backup_failures: int = 0
+    awaiting_review: int = 0
+    errors: int = 0
+    cancelled: bool = False
+    warnings: list[str] = field(default_factory=list)
+    report_path: str = ""
+    manifest_path: str = ""
+
+
+def validate_cleanup_paths(options: CleanupOptions) -> str:
+    normalized = options.normalized()
+    source = Path(normalized.source_root)
+    output = Path(normalized.output_root)
+    backup = Path(normalized.backup_root)
+    if not source.is_dir():
+        return tr("share.cleanup.invalid_source", path=source)
+    if _is_inside(output, source) or _is_inside(source, output):
+        return tr("share.cleanup.output_inside_source")
+    if _is_inside(backup, source) or _is_inside(source, backup):
+        return tr("share.cleanup.backup_inside_source")
+    if _path_key(output) == _path_key(backup):
+        return tr("share.cleanup.output_backup_same")
+    return ""
+
+
+def _iter_paths(root: Path, recursive: bool) -> Iterable[Path]:
+    iterator = root.rglob("*") if recursive else root.iterdir()
+    for path in iterator:
+        if path.is_file():
+            yield path
+
+
+def _is_ignored_cleanup_path(path: Path, root: Path, options: CleanupOptions) -> bool:
+    try:
+        relatives = path.relative_to(root).parts
+    except Exception:
+        return False
+    special_prefixes = ("onionprotocol_整理_", "onionprotocol_备份_")
+    garbage_dirs = {name.casefold() for name in options.garbage_names}
+    for part in relatives[:-1] if path.is_file() else relatives:
+        folded = part.casefold()
+        if folded in garbage_dirs or any(folded.startswith(prefix) for prefix in special_prefixes):
+            return True
+    return False
+
+
+def _target_relative(entry: CleanupEntry) -> str:
+    scope = entry.game.upper() if entry.game in {"kk", "kks"} else "共享"
+    generation = "全部" if entry.generation == "all" else entry.generation if entry.generation in {"gen1", "gen2"} else "待确认"
+    if entry.category == "角色卡":
+        return f"{scope}/角色卡/{_safe_name(entry.name, '未命名角色')}/{Path(entry.source).name}"
+    if entry.category == "场景卡":
+        return f"{scope}/场景卡/{_safe_name(entry.author, '未知作者')}/{Path(entry.source).name}"
+    if entry.category == "服装卡":
+        return f"{scope}/服装卡/{Path(entry.source).name}"
+    if entry.kind == "mod":
+        return f"{scope}/Mod/{generation}/{_safe_name(entry.author, '未知作者')}/{Path(entry.source).stem}.zipmod"
+    if entry.category in {"贴图", "高跟"}:
+        return f"{scope}/{entry.category}/{generation}/{entry.relative_source}"
+    return f"{scope}/其他文件/{entry.relative_source}"
+
+
+def _entry_for_mod_directory(path: Path, root: Path, options: CleanupOptions) -> CleanupEntry | None:
+    manifest = _manifest_from_directory(path)
+    if not manifest:
+        return None
+    has_abdata = any(candidate.is_dir() and candidate.name.casefold() == "abdata" for candidate in path.rglob("*"))
+    if not has_abdata:
+        return None
+    relative = path.relative_to(root).as_posix()
+    cleaned_relative = _clean_relative_path(relative, options.invalid_folders if options.remove_invalid_layers else (), options.flatten_generations)
+    generation, _marker = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
+    if not options.split_generations:
+        generation = "all"
+    author = _text(manifest.get("author"))
+    if not author:
+        match = re.search(r"[\[【]([a-zA-Z0-9\u4e00-\u9fff]+)[\]】]", path.name)
+        author = match.group(1) if match else "未知作者"
+    entry = CleanupEntry(
+        source=str(path),
+        relative_source=cleaned_relative,
+        kind="mod_dir",
+        generation=generation,
+        name=_text(manifest.get("name")) or path.name,
+        author=author,
+        category="Mod",
+        reason="directory:manifest+abdata",
+        size_bytes=_directory_size(path),
+    )
+    if not _text(manifest.get("version")):
+        entry.status = "review"
+        entry.error = "manifest version missing"
+    entry.target = _target_relative(entry)
+    return entry
+
+
+def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupEntry | None:
+    relative = _clean_relative_path(path.relative_to(root).as_posix(), options.invalid_folders if options.remove_invalid_layers else (), options.flatten_generations)
+    suffix = path.suffix.casefold()
+    try:
+        size = path.stat().st_size
+    except Exception:
+        size = 0
+    entry = CleanupEntry(source=str(path), relative_source=relative, kind="other", size_bytes=size)
+    garbage_name = {name.casefold() for name in options.garbage_names}
+    if path.name.casefold() in garbage_name:
+        entry.category = "其他文件"
+        entry.reason = "garbage_name"
+        entry.target = f"共享/待确认/垃圾文件/{relative}"
+        entry.status = "review" if not options.clean_garbage else "pending"
+        return entry
+
+    if suffix == ".png":
+        try:
+            info = detect_card(path, use_optional_kkloader=False, compute_sha256=False, extract_dependencies=False)
+        except TypeError:
+            info = detect_card(path)
+        except Exception:
+            info = None
+        if info is not None and getattr(info, "is_card", False):
+            card_type = _text(getattr(info, "card_type", "")).casefold()
+            entry.kind = "card"
+            entry.game = _game_from_card_type(card_type)
+            entry.generation = "gen2" if entry.game == "kks" else "gen1" if entry.game == "kk" else "unknown"
+            entry.name = _text(getattr(info, "character_name", "")) or path.stem
+            entry.author = _text(getattr(info, "scene_author", "")) or _text(getattr(info, "author", ""))
+            entry.category = "角色卡" if card_type in _CARD_TYPES else "服装卡" if card_type == "clothes" else "场景卡"
+            entry.reason = f"card:{card_type}"
+            entry.target = _target_relative(entry)
+            return entry
+        keyword = _contains_keyword(path, options.texture_keywords)
+        if keyword:
+            entry.category = "贴图"
+            entry.kind = "texture"
+            entry.reason = f"texture:{keyword}"
+            entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
+            if not options.split_generations:
+                entry.generation = "all"
+            entry.target = _target_relative(entry)
+            return entry
+
+    if suffix in _ZIP_SUFFIXES:
+        if not zipfile.is_zipfile(path):
+            entry.category = "待确认/格式错误"
+            entry.reason = "invalid_archive"
+            entry.status = "review"
+            entry.error = "invalid or damaged archive"
+            entry.target = f"共享/待确认/格式错误/{relative}"
+            return entry
+        manifest = _zip_manifest(path)
+        if manifest and _text(manifest.get("guid")):
+            entry.kind = "mod"
+            entry.category = "Mod"
+            entry.author = _text(manifest.get("author"))
+            if not entry.author:
+                match = re.search(r"[\[【]([a-zA-Z0-9\u4e00-\u9fff]+)[\]】]", path.name)
+                entry.author = match.group(1) if match else "未知作者"
+            entry.name = _text(manifest.get("name")) or path.stem
+            entry.reason = "manifest:guid"
+            if not _text(manifest.get("version")):
+                entry.status = "review"
+                entry.error = "manifest version missing"
+            entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
+            entry.target = _target_relative(entry)
+            return entry
+        entry.category = "其他文件"
+        entry.reason = "plain_archive"
+        entry.target = _target_relative(entry)
+        return entry
+
+    keyword = _contains_keyword(path, options.texture_keywords)
+    if keyword:
+        entry.kind = "texture"
+        entry.category = "贴图"
+        entry.reason = f"texture:{keyword}"
+    elif suffix == ".txt" and _contains_keyword(path, options.highheel_keywords):
+        entry.kind = "highheel"
+        entry.category = "高跟"
+        entry.reason = "highheel_keyword"
+    else:
+        entry.reason = "unrecognized"
+    entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
+    if not options.split_generations:
+        entry.generation = "all"
+    entry.target = _target_relative(entry)
+    return entry
+
+
+def scan_cleanup(options: CleanupOptions, progress: Callable[[int, int, str], bool] | None = None) -> CleanupPlan:
+    options = options.normalized()
+    reason = validate_cleanup_paths(options)
+    if reason:
+        raise ValueError(reason)
+    root = Path(options.source_root)
+    plan = CleanupPlan(options=options)
+    raw_mod_dirs: list[Path] = []
+    directory_iterator = root.rglob("*") if options.recursive else root.iterdir()
+    for candidate in directory_iterator:
+        if not candidate.is_dir() or _is_ignored_cleanup_path(candidate, root, options):
+            continue
+        entry = _entry_for_mod_directory(candidate, root, options)
+        if entry is not None:
+            raw_mod_dirs.append(candidate)
+            plan.entries.append(entry)
+            plan.scanned_files += 1
+            plan.scanned_bytes += entry.size_bytes
+    paths = [
+        path for path in _iter_paths(root, options.recursive)
+        if not _is_ignored_cleanup_path(path, root, options) and not any(_is_inside(path, mod_dir) for mod_dir in raw_mod_dirs)
+    ]
+    total = max(len(paths) + len(raw_mod_dirs), 1)
+    offset = len(raw_mod_dirs)
+    for index, path in enumerate(paths, 1):
+        if progress is not None and progress(index - 1, total, path.name) is False:
+            break
+        try:
+            entry = _entry_for_path(path, root, options)
+            if entry is not None:
+                plan.entries.append(entry)
+                plan.scanned_files += 1
+                plan.scanned_bytes += entry.size_bytes
+        except Exception as exc:
+            plan.warnings.append(f"{path.name}: {exc}")
+        if progress is not None and (index == 1 or index % 25 == 0):
+            if progress(index + offset, total, path.name) is False:
+                break
+    return plan
+
+
+def _backup_file(source: Path, backup: Path) -> str:
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if _same_volume(source, backup):
+            os.link(str(source), str(backup))
+            return "hardlink"
+    except Exception:
+        pass
+    shutil.copy2(source, backup)
+    return "copy"
+
+
+def _move_to_recycle_bin(path: Path) -> str:
+    """Move a file to the platform recycle bin when available."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class _SHFILEOPSTRUCT(ctypes.Structure):
+            _fields_ = [
+                ("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT),
+                ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                ("fFlags", wintypes.WORD), ("fAnyOperationsAborted", wintypes.BOOL),
+                ("hNameMappings", wintypes.LPVOID), ("lpszProgressTitle", wintypes.LPCWSTR),
+            ]
+
+        struct = _SHFILEOPSTRUCT()
+        struct.wFunc = 3  # FO_DELETE
+        struct.pFrom = str(path) + "\0\0"
+        struct.fFlags = 0x0040 | 0x0010  # FOF_ALLOWUNDO | FOF_NOCONFIRMATION
+        result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(struct))
+        if result == 0 and not path.exists():
+            return "recycle_bin"
+        raise OSError(f"recycle-bin operation failed: {result}")
+    raise OSError("recycle bin is unavailable on this platform")
+
+
+def _write_json_atomic(path: Path, value: Mapping[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, raw = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, ensure_ascii=False, indent=2)
+        Path(raw).replace(path)
+    finally:
+        if Path(raw).exists():
+            Path(raw).unlink(missing_ok=True)
+
+
+def _manifest_payload(result: CleanupResult, stage: str) -> dict[str, object]:
+    return {
+        "schema": "onion.resource_cleanup.v1",
+        "stage": stage,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "output_root": result.output_root,
+        "backup_root": result.backup_root,
+        "stats": {
+            "copied": result.copied, "moved": result.moved, "skipped": result.skipped,
+            "normalized": result.normalized, "backed_up": result.backed_up,
+            "backup_failures": result.backup_failures, "awaiting_review": result.awaiting_review,
+            "errors": result.errors,
+        },
+        "plan": result.plan.to_dict(),
+    }
+
+
+def execute_cleanup(
+    plan: CleanupPlan,
+    *,
+    cancel: Callable[[], bool] | None = None,
+    progress: Callable[[int, int, str], bool] | None = None,
+) -> CleanupResult:
+    options = plan.options.normalized()
+    reason = validate_cleanup_paths(options)
+    if reason:
+        raise ValueError(reason)
+    if options.move_sources and not options.backup_enabled:
+        raise ValueError("moving sources requires backups to be enabled")
+    output = Path(options.output_root)
+    backup = Path(options.backup_root)
+    output.mkdir(parents=True, exist_ok=True)
+    if options.backup_enabled:
+        backup.mkdir(parents=True, exist_ok=True)
+    result = CleanupResult(plan=plan, output_root=str(output), backup_root=str(backup))
+    manifest_path = output / _MANIFEST_NAME
+    result.manifest_path = str(manifest_path)
+    total = max(len(plan.entries), 1)
+    for index, entry in enumerate(plan.entries, 1):
+        if cancel is not None and cancel():
+            result.cancelled = True
+            break
+        source = Path(entry.source)
+        if not source.exists() or (not source.is_file() and entry.kind != "mod_dir"):
+            entry.status = "missing"
+            entry.error = "source missing"
+            result.errors += 1
+            continue
+        try:
+            entry.source_sha256 = _directory_sha256(source) if source.is_dir() else _sha256(source)
+            if entry.status == "review" and not options.clean_garbage:
+                result.awaiting_review += 1
+                result.skipped += 1
+                continue
+            if entry.status == "stale":
+                result.awaiting_review += 1
+                result.skipped += 1
+                continue
+            is_garbage = entry.reason == "garbage_name"
+            if is_garbage and options.clean_garbage:
+                if options.backup_enabled:
+                    backup_path = backup / entry.relative_source
+                    try:
+                        entry.backup_mode = _backup_file(source, backup_path)
+                        result.backed_up += 1
+                    except Exception as exc:
+                        entry.backup_mode = "failed"
+                        entry.error = f"backup: {exc}"
+                        result.backup_failures += 1
+                        entry.status = "error"
+                        result.errors += 1
+                        continue
+                try:
+                    entry.status = _move_to_recycle_bin(source)
+                    result.moved += 1
+                except Exception as exc:
+                    entry.status = "review"
+                    entry.error = str(exc)
+                    result.awaiting_review += 1
+                continue
+            target = output / entry.target
+            if entry.kind in {"mod", "mod_dir"} and options.normalize_mods:
+                requested = target.with_suffix(".zipmod")
+                if requested.exists() and options.strict_duplicate_check:
+                    probe = requested.with_name(f".{requested.name}.probe")
+                    ok_probe, _probe_mode = (
+                        _pack_mod_directory(source, probe)
+                        if entry.kind == "mod_dir"
+                        else _copy_archive_normalized(source, probe)
+                    )
+                    if ok_probe:
+                        try:
+                            if _sha256(requested) == _sha256(probe):
+                                probe.unlink(missing_ok=True)
+                                entry.status = "skipped"
+                                result.skipped += 1
+                                continue
+                        finally:
+                            probe.unlink(missing_ok=True)
+                target, collision = _create_unique_target(requested, entry.source_sha256, False)
+                assert target is not None
+                ok, mode = _pack_mod_directory(source, target) if entry.kind == "mod_dir" else _copy_archive_normalized(source, target)
+                if not ok:
+                    entry.status = "review"
+                    entry.error = mode
+                    result.awaiting_review += 1
+                    continue
+                entry.status = "normalized"
+                result.normalized += 1
+                if collision == "renamed":
+                    entry.reason = f"{entry.reason};renamed"
+            else:
+                target, collision = _create_unique_target(target, entry.source_sha256, options.strict_duplicate_check)
+                if target is None:
+                    entry.status = "skipped"
+                    result.skipped += 1
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+                entry.status = "copied"
+                result.copied += 1
+                if collision == "renamed":
+                    entry.reason = f"{entry.reason};renamed"
+            backup_ok = True
+            if options.backup_enabled:
+                backup_path = backup / entry.relative_source
+                try:
+                    if source.is_dir():
+                        modes: set[str] = set()
+                        for item in source.rglob("*"):
+                            if not item.is_file():
+                                continue
+                            item_backup = backup_path / item.relative_to(source)
+                            modes.add(_backup_file(item, item_backup))
+                            result.backed_up += 1
+                        entry.backup_mode = "+".join(sorted(modes)) or "empty"
+                    else:
+                        entry.backup_mode = _backup_file(source, backup_path)
+                        result.backed_up += 1
+                except Exception as exc:
+                    entry.backup_mode = "failed"
+                    entry.error = f"backup: {exc}"
+                    result.backup_failures += 1
+                    backup_ok = False
+            if options.move_sources and backup_ok and entry.status in {"copied", "normalized"}:
+                target_verified = target.exists()
+                if target_verified and target.is_file() and entry.status == "copied":
+                    try:
+                        target_verified = _sha256(target) == _sha256(source)
+                    except Exception:
+                        target_verified = False
+                if not target_verified:
+                    entry.error = (entry.error + "; " if entry.error else "") + "target verification failed"
+                    result.errors += 1
+                    continue
+                if source.is_dir():
+                    shutil.rmtree(source)
+                else:
+                    source.unlink()
+                entry.status = "moved"
+                result.moved += 1
+            if progress is not None and progress(index, total, source.name) is False:
+                result.cancelled = True
+                break
+        except Exception as exc:
+            entry.status = "error"
+            entry.error = str(exc)
+            result.errors += 1
+        if index == 1 or index % 10 == 0:
+            _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
+    result.report_path = str(output / "cleanup_report.txt")
+    lines = [
+        "OnionProtocol Resource Cleanup Report",
+        "=" * 42,
+        f"Source: {options.source_root}",
+        f"Output: {output}",
+        f"Copied: {result.copied}",
+        f"Moved: {result.moved}",
+        f"Skipped: {result.skipped}",
+        f"Normalized: {result.normalized}",
+        f"Backed up: {result.backed_up}",
+        f"Backup failures: {result.backup_failures}",
+        f"Awaiting review: {result.awaiting_review}",
+        f"Errors: {result.errors}",
+    ]
+    if plan.warnings:
+        lines.extend(["", "Warnings:", *[f"- {item}" for item in plan.warnings[:100]]])
+    if any(entry.error for entry in plan.entries):
+        lines.extend(["", "Entry errors:", *[f"- {entry.relative_source}: {entry.error}" for entry in plan.entries if entry.error][:100]])
+    Path(result.report_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_json_atomic(manifest_path, _manifest_payload(result, "completed" if not result.cancelled else "cancelled"))
+    return result
+
+
+def load_cleanup_manifest(path: str | Path) -> dict[str, object]:
+    target = Path(path)
+    if target.is_dir():
+        target = target / _MANIFEST_NAME
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+def cleanup_plan_from_manifest(path: str | Path) -> CleanupPlan:
+    payload = load_cleanup_manifest(path)
+    raw_plan = payload.get("plan") if isinstance(payload, dict) else None
+    if not isinstance(raw_plan, dict):
+        raise ValueError("cleanup plan missing")
+    raw_options = raw_plan.get("options")
+    if not isinstance(raw_options, dict):
+        raise ValueError("cleanup options missing")
+    options = CleanupOptions(**raw_options).normalized()
+    entries: list[CleanupEntry] = []
+    for item in raw_plan.get("entries") or []:
+        if not isinstance(item, dict):
+            continue
+        entry = CleanupEntry(**item)
+        source = Path(entry.source)
+        target = Path(options.output_root) / entry.target
+        if entry.status in {"copied", "moved", "normalized", "skipped"} and target.exists():
+            continue
+        if source.exists() and entry.source_sha256:
+            current_hash = _directory_sha256(source) if source.is_dir() else _sha256(source)
+            if current_hash != entry.source_sha256:
+                entry.status = "stale"
+                entry.error = "source changed since manifest was written"
+        else:
+            entry.status = "pending"
+        entries.append(entry)
+    return CleanupPlan(
+        options=options,
+        entries=entries,
+        scanned_files=int(raw_plan.get("scanned_files") or len(entries)),
+        scanned_bytes=int(raw_plan.get("scanned_bytes") or 0),
+        skipped_paths=list(raw_plan.get("skipped_paths") or []),
+        warnings=list(raw_plan.get("warnings") or []),
+    )
+
+
+__all__ = [
+    "CleanupEntry", "CleanupOptions", "CleanupPlan", "CleanupResult", "execute_cleanup",
+    "cleanup_plan_from_manifest", "load_cleanup_manifest", "scan_cleanup", "validate_cleanup_paths",
+]
