@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
 from app.i18n import tr
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QPainterPath, QRegion
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QSize, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QImage, QPainterPath, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -34,6 +35,7 @@ from core.koi_loader.game_resource_index import game_category_label
 from core.koi_loader.models import ZipmodInfo, ZipmodScanResult
 from core.koi_loader.zipmod_preview_index import read_zipmod_chalist_entries
 from ui.dialogs import ThemedDialog
+from ui.floating_scrollbars import FloatingScrollBars
 from ui.tab_utils import make_tool_tabs_transparent
 
 
@@ -47,6 +49,10 @@ def _mask_round(widget: QWidget, radius: int = 10) -> None:
 
 
 class _RoundedTableView(QTableView):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._floating_scrollbars = FloatingScrollBars(self)
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         _mask_round(self)
@@ -69,6 +75,113 @@ class _RoundedFrame(QFrame):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         _mask_round(self)
+
+
+def _select_mod_icon_entry(names: list[str]) -> str:
+    """Select a directly decodable Mod thumbnail without treating arbitrary textures as icons."""
+    candidates: list[tuple[int, str]] = []
+    for raw_name in names:
+        name = str(raw_name or "").replace("\\", "/")
+        lower = name.lower()
+        suffix = Path(lower).suffix
+        if suffix not in {".png", ".jpg", ".jpeg"}:
+            continue
+        file_name = Path(lower).name
+        in_thumb_dir = "/thumb/" in f"/{lower.lstrip('/')}"
+        if not in_thumb_dir and not any(token in file_name for token in ("icon", "thumbnail", "mod")):
+            continue
+        if file_name in {"mod.png", "mod.jpg", "mod.jpeg", "thumbnail.png", "thumbnail.jpg", "thumbnail.jpeg"}:
+            score = 0
+        elif "icon" in file_name or "thumbnail" in file_name:
+            score = 1
+        else:
+            score = 2
+        candidates.append((score, name))
+    if not candidates:
+        return ""
+    return min(candidates, key=lambda item: (item[0], item[1].casefold()))[1]
+
+
+def _read_mod_icon(path: Path) -> QPixmap:
+    try:
+        with zipfile.ZipFile(path, "r") as archive:
+            entry_name = _select_mod_icon_entry(archive.namelist())
+            if not entry_name:
+                return QPixmap()
+            entry = archive.getinfo(entry_name)
+            if int(entry.file_size or 0) > 8 * 1024 * 1024:
+                return QPixmap()
+            image = QImage.fromData(archive.read(entry_name))
+            return QPixmap.fromImage(image) if not image.isNull() else QPixmap()
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile):
+        return QPixmap()
+
+
+class _CandidateTextEdit(QTextEdit):
+    """Read-only candidate details with an optional Mod icon overlay in the lower-right."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._floating_scrollbars = FloatingScrollBars(
+            self,
+            vertical=True,
+            horizontal=False,
+        )
+        self._mod_icon = QPixmap()
+        self.mod_icon_label = QLabel(self)
+        self.mod_icon_label.setObjectName("KoiZipmodCompatibilityModIcon")
+        self.mod_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mod_icon_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.mod_icon_label.setToolTip(tr("modrepo.compatibility_review.icon_tooltip"))
+        self.set_mod_icon(QPixmap())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_mod_icon()
+
+    def set_mod_icon(self, pixmap: QPixmap) -> None:
+        self._mod_icon = pixmap if pixmap is not None and not pixmap.isNull() else QPixmap()
+        self._update_mod_icon()
+
+    def _update_mod_icon(self) -> None:
+        if not hasattr(self, "mod_icon_label"):
+            return
+        size = min(76, max(56, min(self.width(), self.height()) // 5))
+        viewport_rect = self.viewport().geometry()
+        margin = 8
+        scrollbar_clearance = int(getattr(self._floating_scrollbars, "thickness", 8) or 8) + margin
+        right_edge = viewport_rect.right() - scrollbar_clearance
+        bottom_edge = viewport_rect.bottom()
+        self.mod_icon_label.setGeometry(
+            max(0, right_edge - size - margin),
+            max(0, bottom_edge - size - margin),
+            size,
+            size,
+        )
+        _mask_round(self.mod_icon_label, radius=8)
+        if self._mod_icon.isNull():
+            self.mod_icon_label.setPixmap(QPixmap())
+            self.mod_icon_label.setText(tr("modrepo.compatibility_review.icon_missing"))
+        else:
+            self.mod_icon_label.setText("")
+            self.mod_icon_label.setPixmap(
+                _fit_icon_pixmap(self._mod_icon, max(1, size - 2))
+            )
+        self.mod_icon_label.show()
+        self.mod_icon_label.raise_()
+
+
+def _fit_icon_pixmap(pixmap: QPixmap, size: int) -> QPixmap:
+    """Fill a square icon frame and crop excess edges instead of leaving empty margins."""
+    target = max(1, int(size))
+    scaled = pixmap.scaled(
+        QSize(target, target),
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    left = max(0, (scaled.width() - target) // 2)
+    top = max(0, (scaled.height() - target) // 2)
+    return scaled.copy(left, top, target, target)
 
 
 @dataclass(frozen=True)
@@ -294,6 +407,16 @@ def _format_size(value: int) -> str:
     return f"{size:.2f} TB"
 
 
+def _compression_details(info: ZipmodInfo) -> tuple[str, str, str]:
+    compressed = max(0, int(getattr(info, "file_size", 0) or 0))
+    uncompressed = max(0, int(getattr(info, "total_uncompressed_size", 0) or 0))
+    if uncompressed <= 0:
+        unknown = tr("modrepo.compatibility_review.compression_not_recorded")
+        return _format_size(compressed), unknown, unknown
+    ratio = (1.0 - compressed / uncompressed) * 100.0
+    return _format_size(compressed), _format_size(uncompressed), f"{ratio:.2f}%"
+
+
 def _reveal_mod_path(path_text: str) -> bool:
     """Open a Mod's location, selecting the file in Windows Explorer."""
     target = Path(str(path_text or "").strip().strip('"')).expanduser()
@@ -378,6 +501,23 @@ def _chalist_category_text(entry: ChaListEntry, category: int) -> str:
     return f"{label}（{category}）" if category >= 0 else label
 
 
+def _index_source_counts(reports: list[object]) -> tuple[int, int, int, int]:
+    """Return total, KK, KKS, and repository index record counts."""
+    total = kk = kks = repository = 0
+    for report in reports:
+        count = max(0, int(_get(report, "valid_mods", 0) or 0))
+        total += count
+        source_key = str(_get(report, "source_key", "") or "").strip().lower()
+        game = str(_get(report, "game", "") or "").strip().lower()
+        if game == "kk" or source_key == "kk_mods":
+            kk += count
+        elif game == "kks" or source_key == "kks_mods":
+            kks += count
+        else:
+            repository += count
+    return total, kk, kks, repository
+
+
 def _candidate_text(
     info: ZipmodInfo | None,
     *,
@@ -387,13 +527,16 @@ def _candidate_text(
     if info is None:
         return tr("modrepo.compatibility_review.no_candidate")
     flags = ", ".join(str(item) for item in (getattr(info, "content_flags", []) or [])) or "-"
+    compressed_size, uncompressed_size, compression_ratio = _compression_details(info)
     lines = [
         f"{tr('modrepo.column.name')}：{info.name or '-'}",
         f"{tr('modrepo.column.version')}：{info.version or '-'}",
         f"{tr('modrepo.column.author')}：{info.author or '-'}",
         f"{tr('modrepo.column.guid')}：{info.guid or '-'}",
         f"{tr('modrepo.compatibility_review.field_hash')}：{info.sha256 or tr('modrepo.compatibility_review.hash_not_recorded')}",
-        f"{tr('modrepo.compatibility_review.field_size')}：{_format_size(info.file_size)}",
+        f"{tr('modrepo.compatibility_review.field_size')}：{compressed_size}",
+        f"{tr('modrepo.compatibility_review.field_uncompressed_size')}：{uncompressed_size}",
+        f"{tr('modrepo.compatibility_review.field_compression_ratio')}：{compression_ratio}",
         f"{tr('modrepo.compatibility_review.field_game')}：{info.game or '-'}",
         f"{tr('modrepo.compatibility_review.field_content')}：{flags}",
         f"{tr('modrepo.column.relative_path')}：{info.relative_path or '-'}",
@@ -420,6 +563,7 @@ class CompatibilityReviewDialog(ThemedDialog):
         self.groups = _build_duplicate_groups(self.scans)
         self._info_by_path = self._build_info_by_path()
         self._chalist_cache: dict[str, tuple[int, int, list[ChaListEntry], str]] = {}
+        self._mod_icon_cache: dict[str, tuple[int, int, QPixmap]] = {}
         self._build_ui()
 
     def _show_help(self) -> None:
@@ -468,12 +612,17 @@ class CompatibilityReviewDialog(ThemedDialog):
         issue_rows = self._issue_rows()
         severe = sum(1 for row in issue_rows if row.severity == "critical")
         warning = sum(1 for row in issue_rows if row.severity == "warning")
+        total_mods, kk_mods, kks_mods, repository_mods = _index_source_counts(self.reports)
         header = QLabel(
             tr(
                 "modrepo.compatibility_review.summary",
                 value1=severe,
                 value2=warning,
                 value3=len(self.groups),
+                value4=total_mods,
+                value5=kk_mods,
+                value6=kks_mods,
+                value7=repository_mods,
             ),
             self,
         )
@@ -664,8 +813,8 @@ class CompatibilityReviewDialog(ThemedDialog):
         layout.addLayout(selector_row)
 
         splitter = QSplitter(Qt.Orientation.Horizontal, page)
-        self.left_text = QTextEdit(splitter)
-        self.right_text = QTextEdit(splitter)
+        self.left_text = _CandidateTextEdit(splitter)
+        self.right_text = _CandidateTextEdit(splitter)
         for editor in (self.left_text, self.right_text):
             editor.setReadOnly(True)
             editor.setObjectName("KoiZipmodCompatibilityCandidateText")
@@ -712,8 +861,12 @@ class CompatibilityReviewDialog(ThemedDialog):
         self._refresh_candidates()
 
     def _refresh_candidates(self) -> None:
-        self.left_text.setPlainText(self._candidate_text(self.left_combo.currentData()))
-        self.right_text.setPlainText(self._candidate_text(self.right_combo.currentData()))
+        left_info = self.left_combo.currentData()
+        right_info = self.right_combo.currentData()
+        self.left_text.setPlainText(self._candidate_text(left_info))
+        self.right_text.setPlainText(self._candidate_text(right_info))
+        self.left_text.set_mod_icon(self._candidate_icon(left_info))
+        self.right_text.set_mod_icon(self._candidate_icon(right_info))
 
     def _candidate_text(self, info: ZipmodInfo | None) -> str:
         if info is None:
@@ -741,11 +894,29 @@ class CompatibilityReviewDialog(ThemedDialog):
         self._chalist_cache[cache_key] = (signature[0], signature[1], entries, error)
         return _candidate_text(info, chalist_entries=entries, chalist_error=error)
 
+    def _candidate_icon(self, info: ZipmodInfo | None) -> QPixmap:
+        if info is None:
+            return QPixmap()
+        path_text = str(getattr(info, "path", "") or "").strip()
+        if not path_text:
+            return QPixmap()
+        path = Path(path_text)
+        cache_key = str(path).casefold()
+        try:
+            stat = path.stat()
+            signature = (int(stat.st_size), int(stat.st_mtime_ns))
+        except OSError:
+            return QPixmap()
+        cached = self._mod_icon_cache.get(cache_key)
+        if cached and cached[:2] == signature:
+            return cached[2]
+        pixmap = _read_mod_icon(path)
+        self._mod_icon_cache[cache_key] = (signature[0], signature[1], pixmap)
+        return pixmap
+
     @staticmethod
     def _open_candidate(info: ZipmodInfo | None) -> None:
-        path = str(getattr(info, "path", "") or "")
-        if path:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+        _reveal_mod_path(str(getattr(info, "path", "") or ""))
 
 
 class CompatibilityHelpDialog(ThemedDialog):

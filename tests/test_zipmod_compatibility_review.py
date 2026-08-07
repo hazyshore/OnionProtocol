@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 from unittest.mock import patch
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from core.koi_loader.chalist_parser import ChaListEntry
@@ -13,10 +15,15 @@ from ui.mod_repository.compatibility_review import (
     CompatibilityIssueFilterProxyModel,
     CompatibilityIssueTableModel,
     _IssueRow,
+    _CandidateTextEdit,
+    _RoundedTableView,
     _build_duplicate_groups,
     _candidate_text,
+    _fit_icon_pixmap,
     _format_chalist_entries,
+    _index_source_counts,
     _reveal_mod_path,
+    _select_mod_icon_entry,
 )
 from ui.styles import get_dark_stylesheet
 
@@ -112,6 +119,17 @@ class CompatibilityReviewTests(unittest.TestCase):
         proxy.set_severity("")
         self.assertEqual(proxy.rowCount(), 2)
 
+    def test_index_source_counts_include_total_games_and_repositories(self):
+        counts = _index_source_counts(
+            [
+                {"source_key": "kk_mods", "game": "kk", "valid_mods": 10},
+                {"source_key": "kks_mods", "game": "kks", "valid_mods": 20},
+                {"source_key": "mod_repository", "game": "repository", "valid_mods": 30},
+                {"source_key": "mod_repository_2", "game": "repository", "valid_mods": 4},
+            ]
+        )
+        self.assertEqual(counts, (64, 10, 20, 34))
+
     def test_reveal_mod_path_selects_the_file_in_windows_explorer(self):
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / "example.zipmod"
@@ -126,6 +144,7 @@ class CompatibilityReviewTests(unittest.TestCase):
 
     def test_duplicate_candidate_details_include_chalist_csv_category_and_id(self):
         info = _info("/mods/example.zipmod", "com.example.same", "Example")
+        info.total_uncompressed_size = 200
         entries = [
             ChaListEntry(
                 list_name="example",
@@ -157,6 +176,7 @@ class CompatibilityReviewTests(unittest.TestCase):
         self.assertIn(f"{game_category_label('clothing')}（105）", formatted)
         self.assertIn(f"{game_category_label('footwear')}（112）", formatted)
         self.assertIn("17432", formatted)
+        self.assertIn("50.00%", details)
         self.assertIn("21227", details)
         self.assertIn("Example outfit", details)
 
@@ -164,6 +184,88 @@ class CompatibilityReviewTests(unittest.TestCase):
         info = _info("/mods/example.zipmod", "com.example.same", "Example")
         details = _candidate_text(info, chalist_entries=[])
         self.assertIn("ChaList", details)
+
+    def test_duplicate_candidate_buttons_reveal_the_selected_file(self):
+        info = _info("/mods/example.zipmod", "com.example.same", "Example")
+        with patch("ui.mod_repository.compatibility_review._reveal_mod_path") as reveal:
+            CompatibilityReviewDialog._open_candidate(info)
+        reveal.assert_called_once_with("/mods/example.zipmod")
+
+    def test_mod_icon_selection_prefers_named_thumbnail_over_arbitrary_texture(self):
+        names = [
+            "abdata/chara/mod_body.png",
+            "abdata/chara/thumb/random.png",
+            "abdata/chara/thumb/mod.png",
+            "abdata/chara/texture/icon_like_name.png",
+        ]
+        self.assertEqual(_select_mod_icon_entry(names), "abdata/chara/thumb/mod.png")
+        self.assertEqual(_select_mod_icon_entry(["abdata/chara/texture/body.png"]), "")
+
+    def test_mod_icon_pixmap_fills_square_frame_by_cropping_edges(self):
+        QApplication.instance() or QApplication([])
+        pixmap = _fit_icon_pixmap(QPixmap(120, 60), 48)
+        self.assertEqual((pixmap.width(), pixmap.height()), (48, 48))
+
+    def test_candidate_details_use_the_main_floating_scrollbar(self):
+        app = QApplication.instance() or QApplication([])
+        editor = _CandidateTextEdit()
+        editor.resize(360, 240)
+        editor.setPlainText("detail\n" * 120)
+        editor.show()
+        app.processEvents()
+        try:
+            self.assertEqual(
+                editor.verticalScrollBarPolicy(),
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
+            )
+            self.assertEqual(
+                editor.horizontalScrollBarPolicy(),
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded,
+            )
+            self.assertEqual(editor._floating_scrollbars.thickness, 8)
+            self.assertEqual(editor._floating_scrollbars.vertical.objectName(), "OnionOverlayScrollBar")
+            self.assertFalse(editor._floating_scrollbars.horizontal.isVisible())
+
+            icon_geometry = editor.mod_icon_label.geometry()
+            scrollbar_geometry = editor._floating_scrollbars.vertical.geometry()
+            self.assertLessEqual(icon_geometry.right(), scrollbar_geometry.left() - 1)
+        finally:
+            editor.close()
+            app.processEvents()
+
+    def test_compatibility_tables_use_bidirectional_floating_scrollbars(self):
+        app = QApplication.instance() or QApplication([])
+        table = _RoundedTableView()
+        table.resize(360, 240)
+        table.setModel(
+            CompatibilityIssueTableModel(
+                [
+                    _IssueRow(
+                        severity="warning",
+                        kind="mixed_content",
+                        source="KKS Mods",
+                        guid="com.example.long.guid",
+                        name="A very long Mod name that needs horizontal scrolling",
+                        author="Tester",
+                        relative_path="ForCharactersLoading\\Tester\\example.zipmod",
+                        details="A very long diagnostic message",
+                    )
+                ],
+                table,
+            )
+        )
+        for column in range(table.model().columnCount()):
+            table.setColumnWidth(column, 220)
+        table.show()
+        app.processEvents()
+        try:
+            self.assertEqual(table.verticalScrollBarPolicy(), Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.assertEqual(table.horizontalScrollBarPolicy(), Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.assertEqual(table._floating_scrollbars.vertical.objectName(), "OnionOverlayScrollBar")
+            self.assertEqual(table._floating_scrollbars.horizontal.objectName(), "OnionOverlayScrollBar")
+        finally:
+            table.close()
+            app.processEvents()
 
     def test_dialog_keeps_combo_borders_native_and_help_button_square(self):
         app = QApplication.instance() or QApplication([])

@@ -4319,6 +4319,16 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             border-top-right-radius: 8px;
             border-bottom-right-radius: 8px;
         }}
+        QTextEdit#KoiZipmodCompatibilityCandidateText {{
+            padding: 6px;
+        }}
+        QLabel#KoiZipmodCompatibilityModIcon {{
+            background-color: {theme_color(theme, "table_bg")};
+            border: 1px solid {theme_color(theme, "table_border")};
+            border-radius: 8px;
+            color: {theme_color(theme, "muted_text")};
+            padding: 0px;
+        }}
         QDialog QComboBox#UnusedModArchiveComboBox {{
             border-radius: {theme_shape(theme, "radius_sm")}px;
         }}
