@@ -1,5 +1,5 @@
 #define MyAppName "OnionProtocol"
-#define MyAppVersion "2.2.4 Alpha"
+#define MyAppVersion "2.2.5 Alpha"
 #define MyAppPublisher "朦胧の彼岸"
 #define MyAppExeName "OnionProtocol.exe"
 #define MyDistDir "..\dist\v2-nuitka\main.dist"
@@ -13,7 +13,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\installer
-OutputBaseFilename=OnionProtocol_Setup 2.2.4-alpha
+OutputBaseFilename=OnionProtocol_Setup 2.2.5-alpha
 SetupIconFile=..\icon.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
