@@ -40,6 +40,11 @@ _DEFAULT_GARBAGE_NAMES = (
     "desktop.ini", "Thumbs.db", ".DS_Store", "thumbs.db", ".localized", "$RECYCLE.BIN",
     "System Volume Information", ".Trashes", ".fseventsd", ".Spotlight-V100", ".TemporaryItems",
 )
+_DEFAULT_IGNORED_EXTENSIONS = (".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".dll")
+_ARCHIVE_EXTENSIONS = {".zip", ".zipmod", ".rar", ".7z", ".tar", ".gz", ".bz2"}
+_DOCUMENT_EXTENSIONS = {".txt", ".md", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".json", ".xml"}
+_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tga", ".dds", ".psd"}
+_TEXTURE_EXTENSIONS = _IMAGE_EXTENSIONS | {".png"}
 _DEFAULT_GEN1_KEYWORDS = ("kk", "koikatu", "kkp")
 _DEFAULT_GEN2_KEYWORDS = ("kks", "sunshine", "ks")
 _MANIFEST_NAME = "onion_cleanup_manifest.json"
@@ -208,8 +213,8 @@ def _copy_archive_normalized(source: Path, target: Path) -> tuple[bool, str]:
             files = [name.replace("\\", "/") for name in names if name and not name.endswith("/")]
             if not files:
                 return False, "empty archive"
-            prefixes = {name.split("/", 1)[0] for name in files if "/" in name}
-            common_root = next(iter(prefixes)) if len(prefixes) == 1 else ""
+            prefixes = {name.split("/", 1)[0] for name in files}
+            common_root = next(iter(prefixes)) if len(prefixes) == 1 and all("/" in name for name in files) else ""
             target.parent.mkdir(parents=True, exist_ok=True)
             temp = target.with_suffix(target.suffix + ".tmp")
             with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
@@ -287,6 +292,7 @@ class CleanupOptions:
     highheel_keywords: tuple[str, ...] = _DEFAULT_HIGHHEEL_KEYWORDS
     invalid_folders: tuple[str, ...] = _DEFAULT_INVALID_FOLDERS
     garbage_names: tuple[str, ...] = _DEFAULT_GARBAGE_NAMES
+    ignored_extensions: tuple[str, ...] = _DEFAULT_IGNORED_EXTENSIONS
     gen1_keywords: tuple[str, ...] = _DEFAULT_GEN1_KEYWORDS
     gen2_keywords: tuple[str, ...] = _DEFAULT_GEN2_KEYWORDS
 
@@ -304,6 +310,7 @@ class CleanupOptions:
             highheel_keywords=tuple(self.highheel_keywords or _DEFAULT_HIGHHEEL_KEYWORDS),
             invalid_folders=tuple(self.invalid_folders or _DEFAULT_INVALID_FOLDERS),
             garbage_names=tuple(self.garbage_names or _DEFAULT_GARBAGE_NAMES),
+            ignored_extensions=tuple(self.ignored_extensions or _DEFAULT_IGNORED_EXTENSIONS),
             gen1_keywords=tuple(self.gen1_keywords or _DEFAULT_GEN1_KEYWORDS),
             gen2_keywords=tuple(self.gen2_keywords or _DEFAULT_GEN2_KEYWORDS),
         )
@@ -361,8 +368,12 @@ class CleanupResult:
     moved: int = 0
     skipped: int = 0
     normalized: int = 0
+    mod_packed: int = 0
+    mod_restructured: int = 0
+    mod_standardized: int = 0
     backed_up: int = 0
     backup_failures: int = 0
+    ignored: int = 0
     awaiting_review: int = 0
     errors: int = 0
     cancelled: bool = False
@@ -425,6 +436,10 @@ def _target_relative(entry: CleanupEntry) -> str:
 
 
 def _entry_for_mod_directory(path: Path, root: Path, options: CleanupOptions) -> CleanupEntry | None:
+    direct_files = {candidate.name.casefold() for candidate in path.iterdir() if candidate.is_file()}
+    direct_dirs = {candidate.name.casefold() for candidate in path.iterdir() if candidate.is_dir()}
+    if "manifest.xml" not in direct_files or "abdata" not in direct_dirs:
+        return None
     manifest = _manifest_from_directory(path)
     if not manifest:
         return None
@@ -458,6 +473,15 @@ def _entry_for_mod_directory(path: Path, root: Path, options: CleanupOptions) ->
     return entry
 
 
+def _is_ignored_extension(path: Path, options: CleanupOptions) -> bool:
+    suffix = path.suffix.casefold()
+    ignored_extensions = {
+        str(ext).casefold() if str(ext).startswith(".") else f".{str(ext).casefold()}"
+        for ext in options.ignored_extensions
+    }
+    return suffix in ignored_extensions
+
+
 def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupEntry | None:
     relative = _clean_relative_path(path.relative_to(root).as_posix(), options.invalid_folders if options.remove_invalid_layers else (), options.flatten_generations)
     suffix = path.suffix.casefold()
@@ -467,6 +491,8 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
         size = 0
     entry = CleanupEntry(source=str(path), relative_source=relative, kind="other", size_bytes=size)
     garbage_name = {name.casefold() for name in options.garbage_names}
+    if _is_ignored_extension(path, options):
+        return None
     if path.name.casefold() in garbage_name:
         entry.category = "其他文件"
         entry.reason = "garbage_name"
@@ -492,7 +518,7 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             entry.reason = f"card:{card_type}"
             entry.target = _target_relative(entry)
             return entry
-        keyword = _contains_keyword(path, options.texture_keywords)
+        keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
         if keyword:
             entry.category = "贴图"
             entry.kind = "texture"
@@ -529,10 +555,10 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             return entry
         entry.category = "其他文件"
         entry.reason = "plain_archive"
-        entry.target = _target_relative(entry)
+        entry.target = f"共享/其他文件/压缩包/{relative}"
         return entry
 
-    keyword = _contains_keyword(path, options.texture_keywords)
+    keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
     if keyword:
         entry.kind = "texture"
         entry.category = "贴图"
@@ -546,7 +572,17 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
     entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
     if not options.split_generations:
         entry.generation = "all"
-    entry.target = _target_relative(entry)
+    if entry.category == "其他文件":
+        if suffix in _ARCHIVE_EXTENSIONS:
+            entry.target = f"共享/其他文件/压缩包/{relative}"
+        elif suffix in _DOCUMENT_EXTENSIONS:
+            entry.target = f"共享/其他文件/文档/{relative}"
+        elif suffix in _IMAGE_EXTENSIONS:
+            entry.target = f"共享/其他文件/图片/{relative}"
+        else:
+            entry.target = f"共享/其他文件/其他/{relative}"
+    else:
+        entry.target = _target_relative(entry)
     return entry
 
 
@@ -578,6 +614,9 @@ def scan_cleanup(options: CleanupOptions, progress: Callable[[int, int, str], bo
         if progress is not None and progress(index - 1, total, path.name) is False:
             break
         try:
+            if _is_ignored_extension(path, options):
+                plan.skipped_paths.append(path.relative_to(root).as_posix())
+                continue
             entry = _entry_for_path(path, root, options)
             if entry is not None:
                 plan.entries.append(entry)
@@ -650,7 +689,10 @@ def _manifest_payload(result: CleanupResult, stage: str) -> dict[str, object]:
         "stats": {
             "copied": result.copied, "moved": result.moved, "skipped": result.skipped,
             "normalized": result.normalized, "backed_up": result.backed_up,
+            "mod_packed": result.mod_packed, "mod_restructured": result.mod_restructured,
+            "mod_standardized": result.mod_standardized,
             "backup_failures": result.backup_failures, "awaiting_review": result.awaiting_review,
+            "ignored": result.ignored,
             "errors": result.errors,
         },
         "plan": result.plan.to_dict(),
@@ -674,7 +716,12 @@ def execute_cleanup(
     output.mkdir(parents=True, exist_ok=True)
     if options.backup_enabled:
         backup.mkdir(parents=True, exist_ok=True)
-    result = CleanupResult(plan=plan, output_root=str(output), backup_root=str(backup))
+    result = CleanupResult(
+        plan=plan,
+        output_root=str(output),
+        backup_root=str(backup),
+        ignored=len(plan.skipped_paths),
+    )
     manifest_path = output / _MANIFEST_NAME
     result.manifest_path = str(manifest_path)
     total = max(len(plan.entries), 1)
@@ -689,8 +736,14 @@ def execute_cleanup(
             result.errors += 1
             continue
         try:
-            entry.source_sha256 = _directory_sha256(source) if source.is_dir() else _sha256(source)
+            needs_source_hash = source.is_dir() or (entry.kind in {"mod", "mod_dir"} and options.normalize_mods)
+            if not needs_source_hash and options.strict_duplicate_check:
+                needs_source_hash = (output / entry.target).exists()
+            if needs_source_hash:
+                entry.source_sha256 = _directory_sha256(source) if source.is_dir() else _sha256(source)
             if entry.status == "review" and not options.clean_garbage:
+                if not entry.source_sha256:
+                    entry.source_sha256 = _sha256(source)
                 result.awaiting_review += 1
                 result.skipped += 1
                 continue
@@ -749,6 +802,12 @@ def execute_cleanup(
                     continue
                 entry.status = "normalized"
                 result.normalized += 1
+                if mode == "packed":
+                    result.mod_packed += 1
+                elif mode == "normalized":
+                    result.mod_restructured += 1
+                else:
+                    result.mod_standardized += 1
                 if collision == "renamed":
                     entry.reason = f"{entry.reason};renamed"
             else:
@@ -761,6 +820,8 @@ def execute_cleanup(
                 shutil.copy2(source, target)
                 entry.status = "copied"
                 result.copied += 1
+                if not entry.source_sha256:
+                    entry.source_sha256 = _sha256(target)
                 if collision == "renamed":
                     entry.reason = f"{entry.reason};renamed"
             backup_ok = True
@@ -819,11 +880,15 @@ def execute_cleanup(
         f"Copied: {result.copied}",
         f"Moved: {result.moved}",
         f"Skipped: {result.skipped}",
-        f"Normalized: {result.normalized}",
+        f"Mods processed: {result.normalized}",
+        f"  Packed raw Mod directories: {result.mod_packed}",
+        f"  Fixed redundant archive roots: {result.mod_restructured}",
+        f"  Standard Mod outputs: {result.mod_standardized}",
         f"Backed up: {result.backed_up}",
         f"Backup failures: {result.backup_failures}",
         f"Awaiting review: {result.awaiting_review}",
         f"Errors: {result.errors}",
+        f"Ignored program files: {result.ignored}",
     ]
     if plan.warnings:
         lines.extend(["", "Warnings:", *[f"- {item}" for item in plan.warnings[:100]]])

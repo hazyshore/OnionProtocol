@@ -1263,9 +1263,6 @@ def _set_share_organize_busy(self, busy: bool) -> None:
         "koi_share_cleanup_scan_button",
         "koi_share_cleanup_execute_button",
         "koi_share_cleanup_restore_button",
-        "koi_share_cleanup_add_queue_button",
-        "koi_share_cleanup_import_button",
-        "koi_share_cleanup_index_button",
     ):
         widget = getattr(self, attr_name, None)
         if widget is not None and hasattr(widget, "setEnabled"):
@@ -1753,6 +1750,13 @@ def scan_share_cleanup_ui(self) -> None:
             return
         self.koi_share_cleanup_plan = plan
         self.koi_share_cleanup_entries = list(plan.entries)
+        status_label = getattr(self, "koi_share_cleanup_status_label", None)
+        if status_label is not None:
+            status_label.setText(
+                tr("share.cleanup.status.scan_cancelled", count=len(plan.entries))
+                if bool((payload or {}).get("cancelled"))
+                else tr("share.cleanup.status.scanned", count=len(plan.entries))
+            )
         refresh_share_organize_table(self)
         _refresh_share_organize_action_buttons(self)
         QMessageBox.information(self, tr("share.cleanup.scan_done"), tr("share.cleanup.scan_summary", count=len(plan.entries), bytes=plan.scanned_bytes))
@@ -1774,9 +1778,38 @@ def execute_share_cleanup_ui(self) -> None:
         self.koi_share_cleanup_entries = list(result.plan.entries)
         self.koi_share_cleanup_last_output = result.output_root
         self.koi_share_last_output = result.output_root
+        status_label = getattr(self, "koi_share_cleanup_status_label", None)
+        if status_label is not None:
+            status_label.setText(
+                tr(
+                    "share.cleanup.status.completed",
+                    copied=result.copied,
+                    mods=result.normalized,
+                    packed=result.mod_packed,
+                    restructured=result.mod_restructured,
+                    standardized=result.mod_standardized,
+                    ignored=result.ignored,
+                    awaiting=result.awaiting_review,
+                    errors=result.errors,
+                )
+            )
         refresh_share_organize_table(self)
         _refresh_share_organize_action_buttons(self)
-        QMessageBox.information(self, tr("share.cleanup.completed"), tr("share.cleanup.result_summary", copied=result.copied, normalized=result.normalized, skipped=result.skipped, errors=result.errors))
+        QMessageBox.information(
+            self,
+            tr("share.cleanup.completed"),
+            tr(
+                "share.cleanup.result_summary",
+                copied=result.copied,
+                mods=result.normalized,
+                packed=result.mod_packed,
+                restructured=result.mod_restructured,
+                standardized=result.mod_standardized,
+                ignored=result.ignored,
+                skipped=result.skipped,
+                errors=result.errors,
+            ),
+        )
 
     progress = _share_organize_progress_dialog(self, tr("share.cleanup.execute"), tr("share.cleanup.executing"), max(len(plan.entries), 1))
     _start_share_organize_worker(self, worker, progress, finish_execute, tr("share.cleanup.execute_failed"))
@@ -1793,6 +1826,9 @@ def restore_share_cleanup_manifest_ui(self) -> None:
         return
     self.koi_share_cleanup_plan = plan
     self.koi_share_cleanup_entries = list(plan.entries)
+    status_label = getattr(self, "koi_share_cleanup_status_label", None)
+    if status_label is not None:
+        status_label.setText(tr("share.cleanup.status.restored", count=len(plan.entries)))
     for attr, value in (("source", plan.options.source_root), ("output", plan.options.output_root), ("backup", plan.options.backup_root)):
         _set_line_path(getattr(self, f"koi_share_cleanup_{attr}_line", None), value)
     refresh_share_organize_table(self)
@@ -2042,19 +2078,20 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
 
     options_row = QHBoxLayout()
     cleanup_checks = (
-        ("koi_share_cleanup_backup_check", "share.cleanup.backup_enabled", True),
-        ("koi_share_cleanup_recursive_check", "share.cleanup.recursive", True),
-        ("koi_share_cleanup_normalize_mods_check", "share.cleanup.normalize_mods", True),
-        ("koi_share_cleanup_split_generations_check", "share.cleanup.split_generations", True),
-        ("koi_share_cleanup_remove_invalid_check", "share.cleanup.remove_invalid", True),
-        ("koi_share_cleanup_flatten_check", "share.cleanup.flatten", False),
-        ("koi_share_cleanup_clean_garbage_check", "share.cleanup.clean_garbage", False),
-        ("koi_share_cleanup_strict_check", "share.cleanup.strict", True),
-        ("koi_share_cleanup_move_sources_check", "share.cleanup.move_sources", False),
+        ("koi_share_cleanup_backup_check", "share.cleanup.backup_enabled", "share.cleanup.tip.backup", True),
+        ("koi_share_cleanup_recursive_check", "share.cleanup.recursive", "share.cleanup.tip.recursive", True),
+        ("koi_share_cleanup_normalize_mods_check", "share.cleanup.normalize_mods", "share.cleanup.tip.normalize_mods", True),
+        ("koi_share_cleanup_split_generations_check", "share.cleanup.split_generations", "share.cleanup.tip.split_generations", True),
+        ("koi_share_cleanup_remove_invalid_check", "share.cleanup.remove_invalid", "share.cleanup.tip.remove_invalid", True),
+        ("koi_share_cleanup_flatten_check", "share.cleanup.flatten", "share.cleanup.tip.flatten", False),
+        ("koi_share_cleanup_clean_garbage_check", "share.cleanup.clean_garbage", "share.cleanup.tip.clean_garbage", False),
+        ("koi_share_cleanup_strict_check", "share.cleanup.strict", "share.cleanup.tip.strict", True),
+        ("koi_share_cleanup_move_sources_check", "share.cleanup.move_sources", "share.cleanup.tip.move_sources", False),
     )
-    for attr_name, label_key, checked in cleanup_checks:
+    for attr_name, label_key, tooltip_key, checked in cleanup_checks:
         checkbox = QCheckBox(tr(label_key))
         checkbox.setChecked(checked)
+        checkbox.setToolTip(tr(tooltip_key))
         checkbox.toggled.connect(lambda *_: _remember_share_organize_options(self))
         setattr(self, attr_name, checkbox)
         options_row.addWidget(checkbox)
@@ -2062,6 +2099,9 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     cleanup_layout.addLayout(options_row)
 
     cleanup_actions = QHBoxLayout()
+    self.koi_share_cleanup_status_label = QLabel(tr("share.cleanup.status.not_scanned"))
+    self.koi_share_cleanup_status_label.setObjectName("ToolHintLabel")
+    self.koi_share_cleanup_status_label.setMinimumWidth(180)
     self.koi_share_cleanup_scan_button = QPushButton(tr("share.cleanup.scan"))
     self.koi_share_cleanup_execute_button = QPushButton(tr("share.cleanup.execute"))
     self.koi_share_cleanup_execute_button.setObjectName("PrimaryActionButton")
@@ -2069,33 +2109,11 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     self.koi_share_cleanup_scan_button.clicked.connect(lambda: scan_share_cleanup_ui(self))
     self.koi_share_cleanup_execute_button.clicked.connect(lambda: execute_share_cleanup_ui(self))
     self.koi_share_cleanup_restore_button.clicked.connect(lambda: restore_share_cleanup_manifest_ui(self))
+    cleanup_actions.addWidget(self.koi_share_cleanup_status_label, 1)
     cleanup_actions.addWidget(self.koi_share_cleanup_scan_button)
     cleanup_actions.addWidget(self.koi_share_cleanup_execute_button)
     cleanup_actions.addWidget(self.koi_share_cleanup_restore_button)
-    cleanup_actions.addStretch(1)
     cleanup_layout.addLayout(cleanup_actions)
-
-    result_actions = QHBoxLayout()
-    self.koi_share_cleanup_add_queue_button = QPushButton(tr("share.cleanup.add_queue"))
-    self.koi_share_cleanup_import_button = QPushButton(tr("share.cleanup.import"))
-    self.koi_share_cleanup_index_button = QPushButton(tr("share.cleanup.index"))
-    open_cleanup_output = QPushButton(tr("share.cleanup.open_output"))
-    open_cleanup_manifest = QPushButton(tr("share.cleanup.open_manifest"))
-    open_cleanup_report = QPushButton(tr("share.cleanup.open_report"))
-    self.koi_share_cleanup_add_queue_button.clicked.connect(lambda: add_share_cleanup_cards_to_queue(self))
-    self.koi_share_cleanup_import_button.clicked.connect(lambda: import_share_cleanup_output(self))
-    self.koi_share_cleanup_index_button.clicked.connect(lambda: index_share_cleanup_output(self))
-    open_cleanup_output.clicked.connect(lambda: open_share_organize_folder_path(self, getattr(self, "koi_share_cleanup_last_output", ""), tr("share.cleanup.output")))
-    open_cleanup_manifest.clicked.connect(lambda: open_share_cleanup_artifact(self, "manifest"))
-    open_cleanup_report.clicked.connect(lambda: open_share_cleanup_artifact(self, "report"))
-    result_actions.addWidget(self.koi_share_cleanup_add_queue_button)
-    result_actions.addWidget(self.koi_share_cleanup_import_button)
-    result_actions.addWidget(self.koi_share_cleanup_index_button)
-    result_actions.addWidget(open_cleanup_output)
-    result_actions.addWidget(open_cleanup_manifest)
-    result_actions.addWidget(open_cleanup_report)
-    result_actions.addStretch(1)
-    cleanup_layout.addLayout(result_actions)
     self.koi_share_cleanup_entries = []
     self.koi_share_cleanup_plan = None
     group_layout.addWidget(self.koi_share_cleanup_panel)

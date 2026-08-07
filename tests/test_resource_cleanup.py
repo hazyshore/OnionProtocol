@@ -52,6 +52,29 @@ def test_scan_classifies_files_and_preserves_relative_path(tmp_path: Path) -> No
     assert "其他文件" in categories
 
 
+def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "installer.exe").write_bytes(b"program")
+    (source / "archive.rar").write_bytes(b"archive")
+    (source / "manual.pdf").write_bytes(b"document")
+    (source / "latest-alpha.json").write_text('{"version": 1}', encoding="utf-8")
+    with zipfile.ZipFile(source / "ordinary.zip", "w") as archive_file:
+        archive_file.writestr("readme.txt", "ordinary archive")
+    plan = scan_cleanup(_options(source, backup_enabled=False))
+    assert "installer.exe" in plan.skipped_paths
+    archive = next(item for item in plan.entries if item.source.endswith("archive.rar"))
+    manual = next(item for item in plan.entries if item.source.endswith("manual.pdf"))
+    metadata = next(item for item in plan.entries if item.source.endswith("latest-alpha.json"))
+    ordinary_zip = next(item for item in plan.entries if item.source.endswith("ordinary.zip"))
+    assert archive.target.startswith("共享/其他文件/压缩包/")
+    assert manual.target.startswith("共享/其他文件/文档/")
+    assert metadata.category == "其他文件"
+    assert metadata.target.startswith("共享/其他文件/文档/")
+    assert ordinary_zip.category == "其他文件"
+    assert ordinary_zip.target.startswith("共享/其他文件/压缩包/")
+
+
 def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
@@ -63,6 +86,8 @@ def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
     target = Path(result.output_root) / entry.target
     assert target.suffix == ".zipmod"
     assert target.is_file()
+    assert result.normalized == 1
+    assert result.mod_standardized == 1
     assert (Path(result.output_root) / "onion_cleanup_manifest.json").is_file()
 
 
@@ -79,6 +104,7 @@ def test_raw_mod_directory_is_packed(tmp_path: Path) -> None:
     assert any(entry.kind == "mod_dir" for entry in plan.entries)
     result = execute_cleanup(plan)
     assert list(Path(result.output_root).rglob("*.zipmod"))
+    assert result.mod_packed == 1
 
 
 def test_same_hash_is_skipped_and_manifest_can_resume(tmp_path: Path) -> None:
@@ -132,9 +158,9 @@ def test_different_content_gets_collision_suffix(tmp_path: Path) -> None:
     (source / "a.txt").write_text("one", encoding="utf-8")
     out = tmp_path / "out"
     out.mkdir()
-    (out / "共享" / "其他文件").mkdir(parents=True)
-    (out / "共享" / "其他文件" / "a.txt").write_text("two", encoding="utf-8")
+    (out / "共享" / "其他文件" / "文档").mkdir(parents=True)
+    (out / "共享" / "其他文件" / "文档" / "a.txt").write_text("two", encoding="utf-8")
     plan = scan_cleanup(_options(source, output_root=str(out), backup_enabled=False))
     result = execute_cleanup(plan)
-    assert list((out / "共享" / "其他文件").glob("a_2.txt"))
+    assert list((out / "共享" / "其他文件" / "文档").glob("a_2.txt"))
     assert result.copied == 1
