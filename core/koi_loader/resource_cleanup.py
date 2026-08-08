@@ -14,6 +14,7 @@ from typing import Callable, Iterable, Mapping
 
 from app.i18n import tr
 from core.koi_loader.card_detector import detect_card
+from core.koi_loader.scene_timeline import inspect_scene_timeline
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 def _sanitize_card_filename_part(value: str, fallback: str = "item") -> str:
     """Keep generated paths portable without importing UI modules."""
@@ -500,6 +501,12 @@ class CleanupEntry:
     status: str = "pending"
     error: str = ""
     backup_mode: str = ""
+    # Scene-card Timeline details are persisted so a cleanup can be audited
+    # or resumed without losing the reason for the dynamic/static grouping.
+    scene_timeline_present: bool = False
+    scene_timeline_classification: str = "static"
+    scene_timeline_duration_seconds: float = 0.0
+    scene_timeline_duration_known: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -600,7 +607,14 @@ def _target_relative(entry: CleanupEntry) -> str:
         # of creating one directory per card.
         return f"{scope}/角色卡/{Path(entry.source).name}"
     if entry.category == "场景卡":
-        return f"{scope}/场景卡/{_safe_name(entry.author, '未知作者')}/{Path(entry.source).name}"
+        # Scene cards are grouped by whether they contain an actual Timeline,
+        # not by author.  ``timeline_present`` is the authoritative signal;
+        # the parser may call a rich Timeline an ``animation`` but it is still
+        # dynamic for cleanup output purposes.  Parse failures stay in the
+        # static bucket (with the warning retained on the entry) rather than
+        # being presented as a confirmed dynamic card.
+        scene_mode = "动态" if entry.scene_timeline_present else "静态"
+        return f"{scope}/场景卡/{scene_mode}/{Path(entry.source).name}"
     if entry.category == "服装卡":
         return f"{scope}/服装卡/{Path(entry.source).name}"
     if entry.kind in {"mod", "mod_dir"} or entry.category == "Mod":
@@ -693,6 +707,39 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             entry.author = _text(getattr(info, "scene_author", "")) or _text(getattr(info, "author", ""))
             entry.category = "角色卡" if card_type in _CARD_TYPES else "服装卡" if card_type == "clothes" else "场景卡"
             entry.reason = f"card:{card_type}"
+            if entry.category == "场景卡":
+                # Reuse the scene-card tool's bounded PNG payload parser.  A
+                # card is dynamic only when a real Timeline payload was
+                # found; animation is a richer Timeline classification but
+                # remains part of the same dynamic output bucket.
+                try:
+                    timeline = inspect_scene_timeline(path)
+                except Exception as exc:
+                    timeline = None
+                    entry.error = f"scene timeline inspection failed: {exc}"
+                if timeline is not None:
+                    entry.scene_timeline_present = bool(getattr(timeline, "timeline_present", False))
+                    entry.scene_timeline_classification = _text(
+                        getattr(timeline, "classification", "static")
+                    ) or "static"
+                    entry.scene_timeline_duration_seconds = float(
+                        getattr(timeline, "duration_seconds", 0.0) or 0.0
+                    )
+                    entry.scene_timeline_duration_known = bool(
+                        getattr(timeline, "duration_known", False)
+                    )
+                    mode = "dynamic" if entry.scene_timeline_present else "static"
+                    entry.reason += f";scene_timeline:{mode}"
+                    parse_error = _text(getattr(timeline, "parse_error", ""))
+                    warnings = [
+                        _text(warning)
+                        for warning in (getattr(timeline, "warnings", None) or [])
+                        if _text(warning)
+                    ]
+                    if parse_error:
+                        entry.error = (entry.error + "; " if entry.error else "") + f"scene timeline: {parse_error}"
+                    if warnings:
+                        entry.reason += ";scene_timeline_warning:" + "|".join(warnings)
             if not entry.author:
                 entry.author = _context_author(context_path)
             _apply_context_hints(entry, path, options)

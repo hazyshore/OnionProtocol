@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 import json
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -64,6 +66,38 @@ def test_character_cards_are_flat_in_output(tmp_path: Path) -> None:
         name="Some Character",
     )
     assert cleanup_module._target_relative(entry) == "KK/角色卡/Some Character.png"
+
+
+def test_scene_cards_are_grouped_by_timeline_mode_not_author(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII="
+    )
+    (source / "[Author A] static.png").write_bytes(png)
+    timeline = b'KStudio timeline\x01sceneInfo\xd8<root name="Timeline" duration="8"><interpolable guideObjectPath="/character/body"><keyframe/><keyframe/></interpolable></root>'
+    (source / "[Author B] dynamic.png").write_bytes(png + timeline)
+
+    def fake_detect(path, **_kwargs):
+        return SimpleNamespace(
+            is_card=True,
+            card_type="kk_scene",
+            character_name="",
+            scene_author="Scene Author",
+            author="",
+        )
+
+    monkeypatch.setattr(cleanup_module, "detect_card", fake_detect)
+    plan = scan_cleanup(_options(source, backup_enabled=False))
+    static = next(item for item in plan.entries if item.source.endswith("static.png"))
+    dynamic = next(item for item in plan.entries if item.source.endswith("dynamic.png"))
+
+    assert static.target == "KK/场景卡/静态/[Author A] static.png"
+    assert dynamic.target == "KK/场景卡/动态/[Author B] dynamic.png"
+    assert static.scene_timeline_present is False
+    assert dynamic.scene_timeline_present is True
+    assert dynamic.scene_timeline_classification == "dynamic"
+    assert "/Scene Author/" not in dynamic.target
 
 
 def test_short_ks_keyword_does_not_match_inside_unrelated_words() -> None:
