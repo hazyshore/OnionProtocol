@@ -11,7 +11,14 @@ from core.koi_loader.zipmod_cache import (
 )
 
 
-def _write_zipmod(path: Path, guid: str, author: str = "Test Author") -> None:
+def _write_zipmod(
+    path: Path,
+    guid: str,
+    author: str = "Test Author",
+    *,
+    entries: tuple[str, ...] = ("abdata/list/characustom/example.csv",),
+    manifest_extra: str = "",
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     manifest = f"""<?xml version="1.0" encoding="utf-8"?>
 <manifest schema-ver="1">
@@ -19,10 +26,13 @@ def _write_zipmod(path: Path, guid: str, author: str = "Test Author") -> None:
   <name>{guid}</name>
   <version>1.0</version>
   <author>{author}</author>
+  {manifest_extra}
 </manifest>
 """.encode("utf-8")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.xml", manifest)
+        for entry in entries:
+            zf.writestr(entry, "example")
 
 
 class ZipmodAuthorOrganizeTests(unittest.TestCase):
@@ -73,7 +83,7 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
 
             self.assertTrue(skipped.exists())
             self.assertFalse(moved_source.exists())
-            self.assertTrue((root / "ForCharactersLoading" / "Test Author" / "loose.zipmod").exists())
+            self.assertTrue((root / "Sideloader Modpack" / "Test Author" / "loose.zipmod").exists())
             self.assertEqual(result.skipped_excluded, 1)
             self.assertEqual(result.moved, 1)
 
@@ -82,7 +92,7 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             root = Path(raw_tmp) / "repo"
             cache_path = Path(raw_tmp) / "cache.sqlite3"
             source = root / "Loose" / "dup.zipmod"
-            existing = root / "ForCharactersLoading" / "Test Author" / "dup.zipmod"
+            existing = root / "Sideloader Modpack" / "Test Author" / "dup.zipmod"
             _write_zipmod(source, "com.example.dup")
             existing.parent.mkdir(parents=True, exist_ok=True)
             existing.write_bytes(source.read_bytes())
@@ -126,7 +136,7 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             root = Path(raw_tmp) / "repo"
             cache_path = Path(raw_tmp) / "cache.sqlite3"
             source = root / "Loose" / "renamed.zipmod"
-            existing = root / "ForCharactersLoading" / "Test Author" / "original.zipmod"
+            existing = root / "Sideloader Modpack" / "Test Author" / "original.zipmod"
             _write_zipmod(source, "com.example.samehash")
             existing.parent.mkdir(parents=True, exist_ok=True)
             existing.write_bytes(source.read_bytes())
@@ -186,7 +196,7 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
                 cache_path=cache_path,
             )
 
-            clean_path = root / "ForCharactersLoading" / "托洛茨基冰墙" / "[托洛茨基冰墙] anoa_hair.zipmod"
+            clean_path = root / "Sideloader Modpack" / "托洛茨基冰墙" / "[托洛茨基冰墙] anoa_hair.zipmod"
             self.assertEqual(result.moved, 1)
             self.assertFalse(source.exists())
             self.assertTrue(clean_path.exists())
@@ -225,6 +235,136 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             self.assertIsNotNone(scan)
             self.assertIn("com.example.suspicious-path", scan.index)
             self.assertTrue(any("路径含不可见字符" in item for item in scan.bad_files))
+
+    def test_hf_layout_routes_supported_content_and_keeps_uncertain_mods(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "mods"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            for folder in (
+                "Sideloader Modpack",
+                "Sideloader Modpack - Maps",
+                "Sideloader Modpack - Studio",
+                "Sideloader Modpack - Animations",
+                "Sideloader Modpack - KK_MaterialEditor",
+            ):
+                (root / folder).mkdir(parents=True)
+
+            character = root / "Loose" / "character.zipmod"
+            map_mod = root / "Loose" / "map.zipmod"
+            studio = root / "Loose" / "studio.zipmod"
+            animation = root / "Loose" / "animation.zipmod"
+            shader = root / "Loose" / "shader.zipmod"
+            mixed = root / "Loose" / "mixed.zipmod"
+            unknown = root / "Loose" / "unknown.zipmod"
+            protected = root / "Loose" / "KK_UncensorSelector Base.zipmod"
+            _write_zipmod(character, "com.example.character")
+            _write_zipmod(map_mod, "com.example.map", entries=("abdata/map/scene/example.unity3d",))
+            _write_zipmod(
+                studio,
+                "com.example.studio",
+                entries=("abdata/studio/info/example/ItemList_00_01_01.csv",),
+            )
+            _write_zipmod(
+                animation,
+                "com.example.animation",
+                entries=("abdata/h/anim/female/example.unity3d",),
+            )
+            _write_zipmod(
+                shader,
+                "com.example.shader",
+                entries=("abdata/chara/shaders/example.unity3d",),
+            )
+            _write_zipmod(
+                mixed,
+                "com.example.mixed",
+                entries=(
+                    "abdata/list/characustom/example.csv",
+                    "abdata/studio/info/example/ItemList_00_01_01.csv",
+                ),
+            )
+            _write_zipmod(unknown, "com.example.unknown", entries=())
+            _write_zipmod(protected, "KK_UncensorSelector.Base", entries=())
+
+            build_global_zipmod_index(
+                [{"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "root": str(root)}],
+                cache_path=cache_path,
+            )
+            result = organize_zipmods_by_author_from_global_index(
+                source_keys=("kk_mods",),
+                cache_path=cache_path,
+            )
+
+            self.assertTrue((root / "Sideloader Modpack" / "Test Author" / character.name).exists())
+            self.assertTrue((root / "Sideloader Modpack - Maps" / "Test Author" / map_mod.name).exists())
+            self.assertTrue((root / "Sideloader Modpack - Studio" / "Test Author" / studio.name).exists())
+            self.assertTrue((root / "Sideloader Modpack - Animations" / "Test Author" / animation.name).exists())
+            self.assertTrue((root / "Sideloader Modpack - KK_MaterialEditor" / "Test Author" / shader.name).exists())
+            self.assertTrue(mixed.exists())
+            self.assertTrue(unknown.exists())
+            self.assertTrue(protected.exists())
+            self.assertEqual(result.moved, 5)
+            self.assertEqual(result.skipped_mixed, 1)
+            self.assertEqual(result.skipped_unknown, 1)
+            self.assertEqual(result.skipped_protected, 1)
+
+    def test_hf_protected_top_level_directories_are_not_reorganized(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "mods"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            protected_folders = (
+                "BetterPenetration",
+                "Darkness",
+                "Sideloader Modpack - Animations",
+                "Sideloader Modpack - Exclusive KK",
+                "Sideloader Modpack - Exclusive KK KKS",
+                "Sideloader Modpack - Fixes",
+                "Sideloader Modpack - KK_MaterialEditor",
+                "Sideloader Modpack - KK_UncensorSelector",
+            )
+            protected_files = []
+            for index, folder in enumerate(protected_folders):
+                path = root / folder / f"protected-{index}.zipmod"
+                _write_zipmod(path, f"com.example.protected{index}")
+                protected_files.append(path)
+
+            build_global_zipmod_index(
+                [{"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "root": str(root)}],
+                cache_path=cache_path,
+            )
+            result = organize_zipmods_by_author_from_global_index(
+                source_keys=("kk_mods",),
+                cache_path=cache_path,
+            )
+
+            self.assertTrue(all(path.exists() for path in protected_files))
+            self.assertEqual(result.moved, 0)
+            self.assertEqual(result.skipped_excluded, len(protected_files))
+
+    def test_repository_game_partition_uses_sideloader_layout(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "repo"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            source = root / "KK" / "Loose" / "character.zipmod"
+            _write_zipmod(source, "com.example.repository-character")
+
+            build_global_zipmod_index(
+                [{
+                    "source_key": "mod_repository",
+                    "source_label": "Mod 仓库",
+                    "game": "repository",
+                    "root": str(root),
+                }],
+                cache_path=cache_path,
+            )
+            result = organize_zipmods_by_author_from_global_index(
+                source_keys=("mod_repository",),
+                cache_path=cache_path,
+            )
+
+            self.assertEqual(result.moved, 1)
+            self.assertTrue(
+                (root / "KK" / "Sideloader Modpack" / "Test Author" / source.name).exists()
+            )
 
 
 if __name__ == "__main__":

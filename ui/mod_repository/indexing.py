@@ -668,6 +668,10 @@ def render_zipmod_author_organize_result(self, result):
         tr("modrepo.render_zipmod_author_organize_result.text_7c5bf967f9", value1=getattr(result, 'recycled_duplicates', 0)),
         tr("modrepo.render_zipmod_author_organize_result.text_120b166d7e", value1=getattr(result, 'skipped_existing', 0)),
         tr("modrepo.render_zipmod_author_organize_result.text_abcbbca37c", value1=getattr(result, 'skipped_excluded', 0)),
+        tr("modrepo.render_zipmod_author_organize_result.text_skipped_protected", value1=getattr(result, 'skipped_protected', 0)),
+        tr("modrepo.render_zipmod_author_organize_result.text_skipped_mixed", value1=getattr(result, 'skipped_mixed', 0)),
+        tr("modrepo.render_zipmod_author_organize_result.text_skipped_unknown", value1=getattr(result, 'skipped_unknown', 0)),
+        tr("modrepo.render_zipmod_author_organize_result.text_skipped_unhandled", value1=getattr(result, 'skipped_unhandled', 0)),
         tr("modrepo.render_zipmod_author_organize_result.text_2d14e68fcc", value1=getattr(result, 'skipped_missing', 0)),
         tr("modrepo.render_zipmod_author_organize_result.text_58d2896c5a", value1=getattr(result, 'skipped_outside_root', 0)),
         tr(

@@ -18,7 +18,7 @@ from typing import Callable, Dict, Iterable, Optional
 from .dependency_reader import extract_requirements_from_card, extract_requirements_from_bytes, filter_zipmod_requirements
 from .models import ModRequirement, ZipmodInfo, ZipmodScanResult
 from .png_reader import file_sha256, read_png_payload
-from .zipmod_reader import iter_zipmod_files, read_zipmod_manifest
+from .zipmod_reader import ZIPMOD_METADATA_VERSION, iter_zipmod_files, read_zipmod_manifest
 from .zipmod_compatibility import (
     ZipmodCompatibilityReport,
     analyze_zipmod_compatibility,
@@ -187,6 +187,10 @@ class ZipmodAuthorOrganizeResult:
     recycled_duplicates: int = 0
     skipped_existing: int = 0
     skipped_excluded: int = 0
+    skipped_protected: int = 0
+    skipped_mixed: int = 0
+    skipped_unknown: int = 0
+    skipped_unhandled: int = 0
     skipped_missing: int = 0
     skipped_outside_root: int = 0
     errors: list[str] = field(default_factory=list)
@@ -202,6 +206,10 @@ class ZipmodAuthorOrganizeResult:
         return (
             int(self.skipped_existing)
             + int(self.skipped_excluded)
+            + int(self.skipped_protected)
+            + int(self.skipped_mixed)
+            + int(self.skipped_unknown)
+            + int(self.skipped_unhandled)
             + int(self.skipped_missing)
             + int(self.skipped_outside_root)
         )
@@ -620,7 +628,7 @@ def scan_zipmods_result_cached(
                         info.path = str(path)
                         info.source_root = str(root)
                         info.relative_path = rel
-                        if int(getattr(info, "content_profile_version", 0) or 0) >= 4:
+                        if int(getattr(info, "content_profile_version", 0) or 0) >= ZIPMOD_METADATA_VERSION:
                             _rebuild_index(result, info)
                             reused += 1
                             continue
@@ -1789,16 +1797,32 @@ def move_unused_zipmods_to_repository(
 AUTHOR_ORGANIZE_SOURCE_KEYS = ("kk_mods", "kks_mods", "mod_repository", "mod_repository_2")
 AUTHOR_ORGANIZE_FOLDER = "ForCharactersLoading"
 AUTHOR_ORGANIZE_UNKNOWN = "Unknown"
+AUTHOR_ORGANIZE_TARGETS = {
+    "characters": "Sideloader Modpack",
+    "maps": "Sideloader Modpack - Maps",
+    "studio": "Sideloader Modpack - Studio",
+    "animations": "Sideloader Modpack - Animations",
+    "shaders": "Sideloader Modpack - KK_MaterialEditor",
+}
 AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = {
     "_unusedarchive",
     "additionalposes",
     "basisandshaders",
     "kk_-exclusivesanduncensors",
     "kk_-extramaps",
+    "betterpenetration",
+    "darkness",
+    "forcharactersloading",
+    "forstudioscenesloading",
     "sideloader modpack",
     "sideloader modpack - animations",
+    "sideloader modpack - exclusive kk",
+    "sideloader modpack - exclusive kk kks",
+    "sideloader modpack - fixes",
     "sideloader modpack - kk_materialeditor",
+    "sideloader modpack - kk_uncensorselector",
     "sideloader modpack - maps",
+    "sideloader modpack - studio",
 }
 _WINDOWS_RESERVED_NAMES = {
     "con",
@@ -1988,14 +2012,97 @@ def _author_organize_excluded_top_level(rel: Path, source_key: str) -> str:
     return rel.parts[0].lower()
 
 
-def _author_organize_destination_root(root: Path, rel: Path, source_key: str) -> Path:
+def _author_organize_target_folder(category: str) -> str:
+    return AUTHOR_ORGANIZE_TARGETS.get(category, "")
+
+
+def _author_organize_destination_root_for_category(
+    root: Path,
+    rel: Path,
+    source_key: str,
+    category: str,
+) -> Path | None:
+    target_folder = _author_organize_target_folder(category)
+    if not target_folder:
+        return None
     partition = _author_repository_partition(rel, source_key)
     if partition:
-        return root / partition / AUTHOR_ORGANIZE_FOLDER
-    return root / AUTHOR_ORGANIZE_FOLDER
+        return root / partition / target_folder
+    return root / target_folder
 
 
-def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[str, str]]:
+def _author_organize_category(row: dict[str, object]) -> str:
+    """Return a conservative destination category for one indexed zipmod.
+
+    ``map_or_studio`` is retained for compatibility, but the newer evidence
+    flags distinguish explicit map paths from Studio item paths.  A mixed or
+    unknown resource is intentionally not assigned a destination.
+    """
+    flags = {
+        str(item or "").strip().lower()
+        for item in row.get("content_flags", []) or []
+        if str(item or "").strip()
+    }
+    evidence = [
+        str(item or "").replace("\\", "/").strip().lower()
+        for item in row.get("content_evidence", []) or []
+        if str(item or "").strip()
+    ]
+    rel_text = str(row.get("relative_path", "") or "").replace("\\", "/").lower()
+    name_text = " ".join(
+        str(row.get(key, "") or "")
+        for key in ("file_name", "name", "guid", "author")
+    ).lower()
+    name_tokens = {
+        token
+        for token in "".join(ch if ch.isalnum() else " " for ch in name_text).split()
+        if token
+    }
+    path_text = "/".join([rel_text, name_text, *evidence])
+
+    protected_tokens = (
+        "uncensor",
+        "unc_outline",
+        "uncensorselector",
+        "betterpenetration",
+        "darkness",
+        "fixes",
+        "exclusive",
+    )
+    if "uncensor_or_base" in flags or any(token in path_text for token in protected_tokens):
+        return "protected"
+    if "shader" in flags or "shader" in name_tokens or "shaders" in name_tokens:
+        return "shaders"
+
+    has_character = "character_custom" in flags
+    has_map = "map_resource" in flags or any(
+        "/abdata/map/" in f"/{item}/" or item.startswith(("abdata/map/", "map/"))
+        for item in evidence
+    )
+    has_studio = "studio_item" in flags or "map_or_studio" in flags
+    animation_tokens = {"animation", "animations", "anime", "anim", "anims", "pose", "poses"}
+    has_animation = bool(animation_tokens.intersection(name_tokens)) or "pose_or_animation" in flags or any(
+        animation_tokens.intersection(item.split("/")) for item in evidence
+    )
+
+    if has_animation:
+        if has_character or has_map:
+            return "mixed"
+        return "animations"
+    if has_map:
+        if has_character or "studio_item" in flags:
+            return "mixed"
+        return "maps"
+    if has_studio:
+        if has_character:
+            return "mixed"
+        return "studio"
+    if has_character:
+        return "characters"
+    return "unknown"
+
+
+def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[str, object]]:
     keys = [str(item or "").strip() for item in source_keys if str(item or "").strip()]
     if not keys:
         return []
@@ -2024,7 +2131,8 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
             i.path,
             i.author,
             i.file_name,
-            i.sha256
+            i.sha256,
+            i.payload
         FROM zipmod_global_index i
         LEFT JOIN zipmod_global_sources s ON s.source_key = i.source_key
         WHERE i.source_key IN ({",".join("?" for _ in keys)})
@@ -2032,7 +2140,7 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
         """,
         tuple(keys),
     ).fetchall()
-    result: list[dict[str, str]] = []
+    result: list[dict[str, object]] = []
     seen: set[str] = set()
 
     def add_row(
@@ -2044,6 +2152,8 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
         file_name: str,
         indexed: bool,
         sha256: str = "",
+        content_flags: Iterable[str] = (),
+        content_evidence: Iterable[str] = (),
     ) -> None:
         path = str(path or "").strip()
         if not path:
@@ -2062,6 +2172,8 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
                 "file_name": str(file_name or ""),
                 "indexed": "1" if indexed else "0",
                 "sha256": str(sha256 or ""),
+                "content_flags": [str(item or "") for item in content_flags if str(item or "")],
+                "content_evidence": [str(item or "") for item in content_evidence if str(item or "")],
             }
         )
 
@@ -2069,6 +2181,13 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
         path = str(row[3] or "").strip()
         if not path:
             continue
+        payload: dict[str, object] = {}
+        try:
+            payload = json.loads(str(row[7] or "{}"))
+            if not isinstance(payload, dict):
+                payload = {}
+        except Exception:
+            payload = {}
         add_row(
             str(row[0] or ""),
             str(row[1] or row[0] or ""),
@@ -2078,6 +2197,8 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
             str(row[5] or ""),
             True,
             str(row[6] or ""),
+            payload.get("content_flags") or [],
+            payload.get("content_evidence") or [],
         )
 
     for source_key, source in sources.items():
@@ -2102,6 +2223,8 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
                 str(manifest.get("author") or ""),
                 path.name,
                 False,
+                content_flags=manifest.get("content_flags") or [],
+                content_evidence=manifest.get("content_evidence") or [],
             )
     return result
 
@@ -2192,7 +2315,7 @@ def organize_zipmods_by_author_from_global_index(
     cache_path: str | Path | None = None,
     progress_callback: Optional[Callable[[int, int, str], bool]] = None,
 ) -> ZipmodAuthorOrganizeResult:
-    """Move indexed zipmods into ``ForCharactersLoading/<author>`` folders.
+    """Move indexed zipmods into Sideloader Modpack category/author folders.
 
     The operation uses the persisted global index as its source of truth, then
     updates global-index paths for moved files so follow-up lookups still work
@@ -2234,8 +2357,27 @@ def organize_zipmods_by_author_from_global_index(
                 result.skipped_excluded += 1
                 continue
 
+            category = _author_organize_category({**row, "relative_path": str(rel)})
+            if category == "protected":
+                result.skipped_protected += 1
+                continue
+            if category == "mixed":
+                result.skipped_mixed += 1
+                continue
+            if category == "unknown":
+                result.skipped_unknown += 1
+                continue
+
             author_folder = _author_folder_name(row.get("author", ""))
-            destination_root = _author_organize_destination_root(root, rel, source_key)
+            destination_root = _author_organize_destination_root_for_category(
+                root,
+                rel,
+                source_key,
+                category,
+            )
+            if destination_root is None:
+                result.skipped_unhandled += 1
+                continue
             destination_dir = destination_root / author_folder
             destination = destination_dir / _author_zipmod_file_name(source_path.name)
             duplicate_by_hash = _same_sha256_file_in_dir(source_path, destination_dir, row.get("sha256", ""))

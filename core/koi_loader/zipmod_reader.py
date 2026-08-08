@@ -14,10 +14,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from .models import ZipmodInfo, ZipmodScanResult
 from .png_reader import file_sha256
-from core.studio_csv_validator import (
-    STUDIO_ITEM_LIST_MIN_COLUMNS,
-    studio_csv_issues as _studio_csv_issues,
-)
+from core.studio_csv_validator import studio_csv_issues as _studio_csv_issues
 
 ZIPMOD_SUFFIXES = {".zipmod", ".zip", ".zipmodzip", ".zi_mod", ".zi_"}
 ASSET_EXTS = {".unity3d", ".assetbundle", ".bundle", ".assets"}
@@ -27,7 +24,7 @@ LIST_HINTS = ("abdata/list", "/list/", "characustom", "list")
 BUNDLE_HINTS = ("abdata/", "chara/", "studio/", "map/", "custom/", "h/", "sound/", "list/")
 THUMBNAIL_HINTS = ("thumbnail", "thumb", "preview", "icon")
 GUID_TEXT_RE = re.compile(r"(?i)\b(?:com|org|net|jp|kk|kks|sideloader|illusionmods)[a-z0-9_.-]{5,}\b")
-ZIPMOD_METADATA_VERSION = 4
+ZIPMOD_METADATA_VERSION = 5
 MAX_SHADER_BUNDLE_BYTES = 256 * 1024 * 1024
 
 
@@ -280,13 +277,17 @@ def _collect_content_profile(file_names: List[str], material_editor_shaders: Ite
         parts = {part for part in lower.split("/") if part}
         if "abdata/list/characustom" in lower or "/list/characustom" in lower:
             add("character_custom", name)
+        if lower.startswith(("abdata/map/", "map/")) or "/map/" in lower:
+            add("map_resource", name)
+            add("map_or_studio", name)
         if (
-            lower.startswith(("abdata/studio/", "studio/", "abdata/map/", "map/"))
+            lower.startswith(("abdata/studio/", "studio/"))
             or "/studio/info/" in lower
             or Path(lower).name.startswith("itemlist_")
         ):
+            add("studio_item", name)
             add("map_or_studio", name)
-        if any(token in parts for token in {"animation", "animations", "anim", "anims", "pose", "poses"}):
+        if any(token in parts for token in {"animation", "animations", "anime", "anim", "anims", "pose", "poses"}):
             add("pose_or_animation", name)
         if "uncensor" in lower or "uncensorselector" in lower:
             add("uncensor_or_base", name)
