@@ -287,7 +287,7 @@
     "modrepo.organize_zipmods_by_author_ui.text_game_check_failed": "無法確認遊戲是否正在執行，因此已取消整理。請確認系統可以讀取處理程序清單後重試。\n\n詳細資訊：{error}",
     "modrepo.organize_zipmods_by_author_ui.text_game_running_title": "遊戲正在執行",
     "modrepo.organize_zipmods_by_author_ui.text_game_running": "偵測到以下遊戲程序正在執行：{processes}\n\n請先關閉遊戲本體和工作室，再按作者名整理 Mod。",
-    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Sideloader 快取：刪除 {deleted} 個，未找到 {missing} 個。",
+    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Sideloader cache 資料夾：刪除 {deleted} 個，未找到 {missing} 個。",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_skipped": "Sideloader 快取未清理：{reason}",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_error": "Sideloader 快取清理異常：{error}",
     "modrepo.render_global_zipmod_index_result.text_8bc3ca2948": "全域性 Mod 索引已建立",

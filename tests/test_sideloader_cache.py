@@ -42,7 +42,7 @@ class SideloaderCacheTests(unittest.TestCase):
         self.assertFalse(result.checked)
         self.assertIn("tasklist unavailable", result.error)
 
-    def test_cleanup_deletes_only_existing_sideloader_caches(self):
+    def test_cleanup_deletes_the_complete_cache_folder(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp) / "Koikatu"
             bepinex = root / "BepInEx"
@@ -52,17 +52,15 @@ class SideloaderCacheTests(unittest.TestCase):
             parts = [cache.with_name(f"{cache.name}.{index}") for index in range(3)]
             for part in parts:
                 part.write_bytes(b"cache-part")
+            (cache.parent / "another_plugin_cache.bin").write_bytes(b"other-cache")
 
             result = sideloader_cache.clear_sideloader_zipmod_cache(
                 {"kk_bepinex": str(bepinex)},
                 process_check=sideloader_cache.GameProcessCheck(),
             )
 
-            self.assertFalse(cache.exists())
-            self.assertEqual(
-                result.deleted_paths,
-                [str(cache), *(str(part) for part in parts)],
-            )
+            self.assertFalse(cache.parent.exists())
+            self.assertEqual(result.deleted_paths, [str(cache.parent)])
             self.assertEqual(result.errors, [])
             self.assertEqual(result.missing_paths, [])
 

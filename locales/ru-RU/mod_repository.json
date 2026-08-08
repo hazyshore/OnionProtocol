@@ -285,7 +285,7 @@
     "modrepo.organize_zipmods_by_author_ui.text_game_check_failed": "Не удалось проверить состояние процесса игры, поэтому организация отменена. Убедитесь, что список процессов доступен, и повторите попытку.\n\nПодробности: {error}",
     "modrepo.organize_zipmods_by_author_ui.text_game_running_title": "Игра запущена",
     "modrepo.organize_zipmods_by_author_ui.text_game_running": "Обнаружены запущенные процессы игры: {processes}\n\nЗакройте игру и Studio перед организацией Mods по имени автора.",
-    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Кэш Sideloader: удалено {deleted}, не найдено {missing}.",
+    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Папки кэша Sideloader: удалено {deleted}, не найдено {missing}.",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_skipped": "Кэш Sideloader не очищен: {reason}",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_error": "Ошибка очистки кэша Sideloader: {error}",
     "modrepo.render_global_zipmod_index_result.text_8bc3ca2948": "Создан глобальный индекс Mod",

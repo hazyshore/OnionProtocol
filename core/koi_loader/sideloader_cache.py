@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -112,7 +113,7 @@ def clear_sideloader_zipmod_cache(
     *,
     process_check: GameProcessCheck | None = None,
 ) -> SideloaderCacheCleanupResult:
-    """Delete only existing Sideloader metadata caches after file operations."""
+    """Delete the configured games' complete BepInEx cache folders after file operations."""
     check = process_check or check_running_game_processes()
     result = SideloaderCacheCleanupResult()
     if not check.checked:
@@ -124,31 +125,15 @@ def clear_sideloader_zipmod_cache(
 
     for bepinex in configured_bepinex_paths(config):
         cache_dir = bepinex / "cache"
-        cache_path = cache_dir / SIDELOADER_ZIPMOD_CACHE_NAME
-        cache_paths = []
-        if cache_path.is_file():
-            cache_paths.append(cache_path)
+        if not cache_dir.exists():
+            result.missing_paths.append(str(cache_dir))
+            continue
+        if not cache_dir.is_dir():
+            result.errors.append(f"{cache_dir}: 不是文件夹")
+            continue
         try:
-            cache_paths.extend(
-                sorted(
-                    (
-                        item
-                        for item in cache_dir.glob(f"{SIDELOADER_ZIPMOD_CACHE_NAME}.*")
-                        if item.is_file() and item.suffix[1:].isdigit()
-                    ),
-                    key=lambda item: int(item.suffix[1:]),
-                )
-            )
+            shutil.rmtree(cache_dir)
+            result.deleted_paths.append(str(cache_dir))
         except OSError as exc:
             result.errors.append(f"{cache_dir}: {exc}")
-            continue
-        if not cache_paths:
-            result.missing_paths.append(str(cache_path))
-            continue
-        for cache_path in cache_paths:
-            try:
-                cache_path.unlink()
-                result.deleted_paths.append(str(cache_path))
-            except OSError as exc:
-                result.errors.append(f"{cache_path}: {exc}")
     return result

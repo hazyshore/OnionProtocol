@@ -285,7 +285,7 @@
     "modrepo.organize_zipmods_by_author_ui.text_game_check_failed": "ゲームの実行状態を確認できないため、整理をキャンセルしました。プロセス一覧を読み取れることを確認して、もう一度お試しください。\n\n詳細：{error}",
     "modrepo.organize_zipmods_by_author_ui.text_game_running_title": "ゲームが実行中です",
     "modrepo.organize_zipmods_by_author_ui.text_game_running": "次のゲームプロセスが実行中です：{processes}\n\nゲーム本体とStudioを終了してから、作者名でModを整理してください。",
-    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Sideloaderキャッシュ：削除 {deleted} 件、未検出 {missing} 件。",
+    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Sideloaderキャッシュフォルダー：削除 {deleted} 件、未検出 {missing} 件。",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_skipped": "Sideloaderキャッシュを削除しませんでした：{reason}",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_error": "Sideloaderキャッシュの削除エラー：{error}",
     "modrepo.render_global_zipmod_index_result.text_8bc3ca2948": "グローバルModインデックス作成",

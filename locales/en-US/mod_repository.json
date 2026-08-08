@@ -285,7 +285,7 @@
     "modrepo.organize_zipmods_by_author_ui.text_game_check_failed": "The game process status could not be verified, so organization was cancelled. Please make sure the process list can be read and try again.\n\nDetails: {error}",
     "modrepo.organize_zipmods_by_author_ui.text_game_running_title": "Game is running",
     "modrepo.organize_zipmods_by_author_ui.text_game_running": "The following game processes are running: {processes}\n\nClose the game and Studio before organizing Mods by author name.",
-    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Sideloader cache: deleted {deleted}, not found {missing}.",
+    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Sideloader cache folders: deleted {deleted}, not found {missing}.",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_skipped": "Sideloader cache was not cleared: {reason}",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_error": "Sideloader cache cleanup error: {error}",
     "modrepo.render_global_zipmod_index_result.text_8bc3ca2948": "Global Mod index created",

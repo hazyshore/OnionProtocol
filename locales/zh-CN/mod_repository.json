@@ -287,7 +287,7 @@
     "modrepo.organize_zipmods_by_author_ui.text_game_check_failed": "无法确认游戏是否正在运行，因此已取消整理。请确认系统可以读取进程列表后重试。\n\n详细信息：{error}",
     "modrepo.organize_zipmods_by_author_ui.text_game_running_title": "游戏正在运行",
     "modrepo.organize_zipmods_by_author_ui.text_game_running": "检测到以下游戏进程正在运行：{processes}\n\n请先关闭游戏本体和工作室，再进行按作者名整理。",
-    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Sideloader 缓存：删除 {deleted} 个，未找到 {missing} 个。",
+    "modrepo.render_zipmod_author_organize_result.text_sideloader_cache": "Sideloader cache 文件夹：删除 {deleted} 个，未找到 {missing} 个。",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_skipped": "Sideloader 缓存未清理：{reason}",
     "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_error": "Sideloader 缓存清理异常：{error}",
     "modrepo.render_global_zipmod_index_result.text_8bc3ca2948": "全局 Mod 索引已建立",
