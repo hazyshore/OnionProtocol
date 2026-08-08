@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-import json
-import os
 import random
 import re
-import shutil
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -20,11 +16,6 @@ class CheckinDependencyError(CheckinError):
     pass
 
 
-SOURCE_HELPER_DIR = Path("D:/签到")  # i18n: ignore - legacy default filesystem path
-ZOD_CONFIG_NAME = "config.json"
-MGUAWU_CONFIG_NAME = "mguawu_config.json"
-ZOD_LAST_RUN_NAME = ".zod_last_run"
-MGUAWU_LAST_RUN_NAME = ".mguawu_last_run"
 CHECKIN_CONFIG_KEY = "checkin"
 
 HEADERS_ZOD = {
@@ -63,23 +54,6 @@ def _require_beautiful_soup():
     except ImportError as exc:
         raise CheckinDependencyError(tr("checkin.dependency.beautifulsoup")) from exc
     return BeautifulSoup
-
-
-def user_checkin_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-    root = Path(base).expanduser() if base else Path.home() / "AppData" / "Local"
-    return root / "OnionProtocol" / "checkin"
-
-
-def checkin_paths() -> dict[str, Path]:
-    root = user_checkin_dir()
-    return {
-        "root": root,
-        "zod_config": root / ZOD_CONFIG_NAME,
-        "mguawu_config": root / MGUAWU_CONFIG_NAME,
-        "zod_last_run": root / ZOD_LAST_RUN_NAME,
-        "mguawu_last_run": root / MGUAWU_LAST_RUN_NAME,
-    }
 
 
 def default_zod_config() -> dict[str, Any]:
@@ -140,128 +114,12 @@ def normalize_checkin_config(config: dict[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 
-def legacy_checkin_config(source_dir: Path | str = SOURCE_HELPER_DIR) -> tuple[dict[str, Any], list[str]]:
-    paths = checkin_paths()
-    source = Path(source_dir)
-    migrated: list[str] = []
-    zod_source = paths["zod_config"] if paths["zod_config"].is_file() else source / ZOD_CONFIG_NAME
-    mguawu_source = paths["mguawu_config"] if paths["mguawu_config"].is_file() else source / MGUAWU_CONFIG_NAME
-    zod_last_source = paths["zod_last_run"] if paths["zod_last_run"].is_file() else source / ZOD_LAST_RUN_NAME
-    mguawu_last_source = paths["mguawu_last_run"] if paths["mguawu_last_run"].is_file() else source / MGUAWU_LAST_RUN_NAME
-
-    config = default_checkin_config()
-    if zod_source.is_file():
-        config["zod"] = normalize_site_config(load_json(zod_source, default_zod_config()), default_zod_config())
-        migrated.append(str(zod_source))
-    if mguawu_source.is_file():
-        config["mguawu"] = normalize_site_config(load_json(mguawu_source, default_mguawu_config()), default_mguawu_config())
-        migrated.append(str(mguawu_source))
-    for key, path in (("zod", zod_last_source), ("mguawu", mguawu_last_source)):
-        if path.is_file():
-            try:
-                config["last_run"][key] = path.read_text(encoding="utf-8").strip()
-                migrated.append(str(path))
-            except Exception:
-                pass
-    return normalize_checkin_config(config), migrated
-
-
-def ensure_checkin_files(source_dir: Path | str = SOURCE_HELPER_DIR) -> list[str]:
-    paths = checkin_paths()
-    root = paths["root"]
-    root.mkdir(parents=True, exist_ok=True)
-    source = Path(source_dir)
-    migrated: list[str] = []
-
-    copy_pairs = (
-        (source / ZOD_CONFIG_NAME, paths["zod_config"], default_zod_config),
-        (source / MGUAWU_CONFIG_NAME, paths["mguawu_config"], default_mguawu_config),
-    )
-    for src, dst, default_factory in copy_pairs:
-        if dst.exists():
-            continue
-        if src.is_file():
-            shutil.copy2(src, dst)
-            migrated.append(dst.name)
-        else:
-            save_json(dst, default_factory())
-
-    for name, dst in ((ZOD_LAST_RUN_NAME, paths["zod_last_run"]), (MGUAWU_LAST_RUN_NAME, paths["mguawu_last_run"])):
-        src = source / name
-        if not dst.exists() and src.is_file():
-            shutil.copy2(src, dst)
-            migrated.append(dst.name)
-    return migrated
-
-
-def load_json(path: Path, default: dict[str, Any] | None = None) -> dict[str, Any]:
-    if not path.exists():
-        return dict(default or {})
-    with path.open("r", encoding="utf-8-sig") as handle:
-        data = json.load(handle)
-    return data if isinstance(data, dict) else dict(default or {})
-
-
-def save_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=4), encoding="utf-8")
-
-
-def load_zod_config() -> dict[str, Any]:
-    ensure_checkin_files()
-    cfg = default_zod_config()
-    cfg.update(load_json(checkin_paths()["zod_config"], cfg))
-    cfg.setdefault("notify", {})
-    return cfg
-
-
-def save_zod_config(cfg: dict[str, Any]) -> None:
-    save_json(checkin_paths()["zod_config"], cfg)
-
-
-def load_mguawu_config() -> dict[str, Any]:
-    ensure_checkin_files()
-    cfg = default_mguawu_config()
-    cfg.update(load_json(checkin_paths()["mguawu_config"], cfg))
-    cfg.setdefault("water_post", {})
-    cfg.setdefault("notify", {})
-    return cfg
-
-
-def save_mguawu_config(cfg: dict[str, Any]) -> None:
-    save_json(checkin_paths()["mguawu_config"], cfg)
-
-
 def today_text() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
 def already_ran_date(value: str) -> bool:
     return str(value or "").strip() == today_text()
-
-
-def already_ran_today(path: Path) -> bool:
-    if not path.exists():
-        return False
-    try:
-        return path.read_text(encoding="utf-8").strip() == today_text()
-    except Exception:
-        return False
-
-
-def mark_ran(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(today_text(), encoding="utf-8")
-
-
-def format_last_run(path: Path) -> str:
-    if not path.exists():
-        return tr("checkin.last.never")
-    try:
-        value = path.read_text(encoding="utf-8").strip()
-    except Exception:
-        return tr("checkin.last.read_failed")
-    return value or tr("checkin.last.never")
 
 
 def format_last_run_value(value: str) -> str:

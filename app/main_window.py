@@ -114,6 +114,28 @@ except Exception:
     QSvgRenderer = None
 
 
+def _safe_path_exists(path: Path) -> bool:
+    """Return False when Windows exposes a drive that cannot be queried."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def _safe_path_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _safe_path_is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 class WindowShellFrame(QFrame):
     """Outer frameless-window surface with matched rounded background."""
 
@@ -347,6 +369,7 @@ class AutoUnpackerApp(QMainWindow):
         self.theme_ref = self.current_theme.ref or DEFAULT_THEME_ID
         self.koi_paths = self.load_startup_koi_paths()
         self.tool_paths = self.load_startup_tool_paths()
+        self.checkin_config = self.load_startup_checkin_config()
         self.update_check_config = normalize_update_check_config({})
         self.update_check_result = None
         self._update_check_worker = None
@@ -916,13 +939,13 @@ class AutoUnpackerApp(QMainWindow):
         if not path_text:
             return ""
         path = Path(path_text).expanduser()
-        if path.is_dir():
+        if _safe_path_is_dir(path):
             for exe in exe_names:
                 candidate = path / exe
-                if candidate.is_file():
+                if _safe_path_is_file(candidate):
                     return str(candidate)
             return ""
-        if path.is_file() and path.name.lower() in {name.lower() for name in exe_names}:
+        if _safe_path_is_file(path) and path.name.lower() in {name.lower() for name in exe_names}:
             return str(path)
         return ""
 
@@ -951,7 +974,7 @@ class AutoUnpackerApp(QMainWindow):
             seen.add(key)
             for exe in exe_names:
                 candidate = directory / exe
-                if candidate.is_file():
+                if _safe_path_is_file(candidate):
                     return str(candidate)
         return ""
 
@@ -1038,7 +1061,7 @@ class AutoUnpackerApp(QMainWindow):
 
         for drive in EXTRA_TOOL_SCAN_DRIVES:
             root = Path(f"{drive}:\\")
-            if not root.exists():
+            if not _safe_path_exists(root):
                 continue
 
             # 常见标准安装路径：D:\Program Files\WinRAR / E:\Program Files\7-Zip 等。
@@ -1052,11 +1075,11 @@ class AutoUnpackerApp(QMainWindow):
             # 轻量扫描常见软件目录的一层子文件夹。
             for parent_name in EXTRA_TOOL_SCAN_PARENT_DIRS:
                 parent = root / parent_name
-                if not parent.is_dir():
+                if not _safe_path_is_dir(parent):
                     continue
                 try:
                     for child in parent.iterdir():
-                        if not child.is_dir():
+                        if not _safe_path_is_dir(child):
                             continue
                         child_name = child.name.lower()
                         if any(key in child_name for key in ("winrar", "7-zip", "7zip")):
@@ -1077,7 +1100,7 @@ class AutoUnpackerApp(QMainWindow):
 
             for exe in exe_names:
                 full_path = directory / exe
-                if full_path.exists():
+                if _safe_path_exists(full_path):
                     return str(full_path)
         return ""
 
@@ -2835,6 +2858,22 @@ class AutoUnpackerApp(QMainWindow):
             return tool_paths if isinstance(tool_paths, dict) else {}
         except Exception:
             return {}
+
+    def load_startup_checkin_config(self):
+        """Load integrated check-in settings before UI setup."""
+        source_config_file = self.existing_config_file()
+        if source_config_file:
+            try:
+                with source_config_file.open("r", encoding="utf-8") as handle:
+                    config = json.load(handle)
+                if isinstance(config, dict) and forum_checkin.CHECKIN_CONFIG_KEY in config:
+                    return forum_checkin.normalize_checkin_config(
+                        config.get(forum_checkin.CHECKIN_CONFIG_KEY)
+                    )
+            except Exception:
+                return forum_checkin.normalize_checkin_config({})
+
+        return forum_checkin.normalize_checkin_config({})
 
     def load_startup_language(self):
         source_config_file = self.existing_config_file()

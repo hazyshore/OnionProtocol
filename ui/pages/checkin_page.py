@@ -157,11 +157,9 @@ def setup_checkin_page(window):
     self.checkin_thread = None
     self.checkin_worker = None
 
-    if not isinstance(getattr(self, "checkin_config", None), dict):
-        self.checkin_config, migrated = forum_checkin.legacy_checkin_config()
-    else:
-        self.checkin_config = forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {}))
-        migrated = []
+    # Startup configuration is loaded before UI construction.  Other hosts
+    # embedding this page use the integrated defaults.
+    self.checkin_config = forum_checkin.normalize_checkin_config(getattr(self, "checkin_config", {}))
 
     layout = QVBoxLayout(self.tab_checkin)
     layout.setContentsMargins(0, 0, 0, 0)
