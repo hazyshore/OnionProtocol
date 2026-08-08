@@ -11,12 +11,15 @@ try:
         UPLOAD_MAX_FILE_BYTES,
         ModUploadItem,
         apply_upload_history_skip,
+        chalist_signature,
         is_sha256_not_found_response,
+        mark_duplicate_chalist_items,
         run_upload_network_step,
         should_use_metadata_session,
         should_use_multipart_upload,
         upload_metadata_json_size,
         upload_metadata_for_item,
+        upload_one_item_via_worker,
     )
 except Exception as exc:  # pragma: no cover - depends on optional GUI runtime
     UPLOAD_GUI_IMPORT_ERROR = exc
@@ -149,6 +152,96 @@ class UploadGuiMetadataTests(unittest.TestCase):
         self.assertTrue(apply_upload_history_skip(item, history))
         self.assertEqual(item.status, "本地记录跳过")
         self.assertIn("guid:com.test.recorded", item.error)
+
+    def test_guid_history_does_not_hide_different_chalist(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+        item = ModUploadItem(
+            path=Path("DifferentChaList.zipmod"),
+            guid="com.test.recorded",
+            ch_list_entries=[{"category": 414, "slot": 2, "property_name": "face"}],
+        )
+        item.status = "待上传"
+        history = {
+            "sha256": {},
+            "guid": {
+                "com.test.recorded": {
+                    "status": "已上传",
+                    "guid": "com.test.recorded",
+                    "sha256": "e" * 64,
+                    "ch_list_signature": chalist_signature([{"category": 414, "slot": 1, "property_name": "face"}]),
+                }
+            },
+        }
+
+        self.assertFalse(apply_upload_history_skip(item, history))
+        self.assertEqual(item.status, "待上传")
+
+    def test_duplicate_guid_chalist_preflight_is_reported_as_skip(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+        item = ModUploadItem(
+            path=Path("DuplicateChaList.zipmod"),
+            guid="com.test.duplicate",
+            name="Duplicate",
+            size=100,
+            sha256="f" * 64,
+            ch_list_entries=[{"category": 414, "slot": 2, "property_name": "face"}],
+        )
+        with patch(
+            "tools.cloudflare_r2_mod_mirror_worker.upload_gui.upload_preflight",
+            return_value={"ok": False, "status": "duplicate_guid_chalist", "error": "duplicate_guid_chalist"},
+        ) as preflight:
+            message = upload_one_item_via_worker(item, "https://example.invalid", "token", "device", "mods")
+
+        preflight.assert_called_once()
+        self.assertEqual(item.status, "重复跳过")
+        self.assertIn("相同 GUID 和 ChaList", message)
+
+    def test_same_guid_and_chalist_different_sha_is_blocked_in_same_scan(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+        first = ModUploadItem(
+            path=Path("first.zipmod"),
+            guid="com.test.same",
+            sha256="a" * 64,
+            ch_list_entries=[{"category": 414, "slot": 2, "property_name": "face"}],
+        )
+        first.status = "待上传"
+        second = ModUploadItem(
+            path=Path("second.zipmod"),
+            guid="com.test.same",
+            sha256="b" * 64,
+            ch_list_entries=[{"category": 414, "slot": 2, "property_name": "face"}],
+        )
+        second.status = "待上传"
+
+        marked = mark_duplicate_chalist_items([first, second])
+
+        self.assertEqual(marked, 1)
+        self.assertEqual(first.status, "待上传")
+        self.assertEqual(second.status, "重复跳过")
+
+    def test_different_chalist_is_not_blocked_in_same_scan(self):
+        if UPLOAD_GUI_IMPORT_ERROR is not None:
+            self.skipTest(f"upload_gui import unavailable: {UPLOAD_GUI_IMPORT_ERROR}")
+        first = ModUploadItem(
+            path=Path("first.zipmod"),
+            guid="com.test.same",
+            sha256="a" * 64,
+            ch_list_entries=[{"category": 414, "slot": 2, "property_name": "face"}],
+        )
+        first.status = "待上传"
+        second = ModUploadItem(
+            path=Path("second.zipmod"),
+            guid="com.test.same",
+            sha256="b" * 64,
+            ch_list_entries=[{"category": 414, "slot": 3, "property_name": "face"}],
+        )
+        second.status = "待上传"
+
+        self.assertEqual(mark_duplicate_chalist_items([first, second]), 0)
+        self.assertEqual(second.status, "待上传")
 
     def test_sha256_not_found_response_is_recoverable(self):
         if UPLOAD_GUI_IMPORT_ERROR is not None:
