@@ -614,7 +614,9 @@ def _target_relative(entry: CleanupEntry) -> str:
         # static bucket (with the warning retained on the entry) rather than
         # being presented as a confirmed dynamic card.
         scene_mode = "动态" if entry.scene_timeline_present else "静态"
-        return f"{scope}/场景卡/{scene_mode}/{Path(entry.source).name}"
+        # Scene cards are shared by KK and KKS; do not split their output by
+        # the game detector result.
+        return f"共享/场景卡/{scene_mode}/{Path(entry.source).name}"
     if entry.category == "服装卡":
         return f"{scope}/服装卡/{Path(entry.source).name}"
     if entry.kind in {"mod", "mod_dir"} or entry.category == "Mod":

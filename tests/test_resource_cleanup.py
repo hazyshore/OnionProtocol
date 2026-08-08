@@ -92,8 +92,8 @@ def test_scene_cards_are_grouped_by_timeline_mode_not_author(tmp_path: Path, mon
     static = next(item for item in plan.entries if item.source.endswith("static.png"))
     dynamic = next(item for item in plan.entries if item.source.endswith("dynamic.png"))
 
-    assert static.target == "KK/场景卡/静态/[Author A] static.png"
-    assert dynamic.target == "KK/场景卡/动态/[Author B] dynamic.png"
+    assert static.target == "共享/场景卡/静态/[Author A] static.png"
+    assert dynamic.target == "共享/场景卡/动态/[Author B] dynamic.png"
     assert static.scene_timeline_present is False
     assert dynamic.scene_timeline_present is True
     assert dynamic.scene_timeline_classification == "dynamic"
