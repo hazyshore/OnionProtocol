@@ -10,13 +10,14 @@ import uuid
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 from .card_detector import detect_card
 from .dependency_reader import extract_requirements_from_card
 from .models import ModRequirement, ZipmodInfo, ZipmodScanResult
 from .png_reader import file_sha256
 from .scene_data import extract_scene_zipmod_requirements
+from .sideloader_cache import clear_sideloader_zipmod_cache
 from .zipmod_cache import (
     _connect,
     _path_key,
@@ -181,6 +182,11 @@ class UnusedModArchiveBatch:
     items: list[UnusedModArchiveItem] = field(default_factory=list)
     manifest_path: str = ""
     warnings: list[str] = field(default_factory=list)
+    sideloader_cache_cleanup_attempted: bool = False
+    sideloader_cache_deleted: list[str] = field(default_factory=list)
+    sideloader_cache_missing: list[str] = field(default_factory=list)
+    sideloader_cache_errors: list[str] = field(default_factory=list)
+    sideloader_cache_skipped_reason: str = ""
 
     @property
     def archived_count(self) -> int:
@@ -821,7 +827,19 @@ def _write_batch(batch: UnusedModArchiveBatch) -> None:
 
 def _batch_from_dict(raw: dict, manifest_path: Path | None = None) -> UnusedModArchiveBatch:
     items = [UnusedModArchiveItem(**item) for item in raw.get("items") or []]
-    allowed = {"batch_id", "repository_path", "created_at", "status", "manifest_path", "warnings"}
+    allowed = {
+        "batch_id",
+        "repository_path",
+        "created_at",
+        "status",
+        "manifest_path",
+        "warnings",
+        "sideloader_cache_cleanup_attempted",
+        "sideloader_cache_deleted",
+        "sideloader_cache_missing",
+        "sideloader_cache_errors",
+        "sideloader_cache_skipped_reason",
+    }
     values = {key: raw.get(key) for key in allowed if key in raw}
     batch = UnusedModArchiveBatch(items=items, **values)
     if manifest_path is not None:
@@ -840,6 +858,26 @@ def list_unused_archive_batches(repository_path: str | Path) -> list[UnusedModAr
         except Exception:
             continue
     return sorted(batches, key=lambda item: item.created_at, reverse=True)
+
+
+def _clear_sideloader_cache_after_move(
+    batch: UnusedModArchiveBatch,
+    cache_config: Mapping[str, object] | None,
+    moved_count: int,
+) -> None:
+    """Clear Sideloader's complete cache after a successful file move."""
+    if cache_config is None or moved_count <= 0:
+        return
+    batch.sideloader_cache_cleanup_attempted = True
+    try:
+        cleanup = clear_sideloader_zipmod_cache(cache_config)
+    except Exception as exc:
+        batch.sideloader_cache_errors.append(str(exc))
+        return
+    batch.sideloader_cache_deleted = list(cleanup.deleted_paths)
+    batch.sideloader_cache_missing = list(cleanup.missing_paths)
+    batch.sideloader_cache_errors = list(cleanup.errors)
+    batch.sideloader_cache_skipped_reason = str(cleanup.skipped_reason or "")
 
 
 def _remove_index_path(
@@ -944,6 +982,7 @@ def archive_selected_zipmods(
     repository_path: str | Path,
     *,
     cache_path: str | Path | None = None,
+    cache_config: Mapping[str, object] | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> UnusedModArchiveBatch:
     repository = Path(repository_path).expanduser()
@@ -1023,6 +1062,7 @@ def archive_selected_zipmods(
     if batch.status != "cancelled":
         failed = sum(1 for item in batch.items if item.status == "failed")
         batch.status = "complete" if failed == 0 else "partial"
+    _clear_sideloader_cache_after_move(batch, cache_config, batch.archived_count)
     _write_batch(batch)
     return batch
 
@@ -1032,6 +1072,7 @@ def restore_unused_archive_batch(
     allowed_sources: dict[str, str | Path],
     *,
     cache_path: str | Path | None = None,
+    cache_config: Mapping[str, object] | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> UnusedModArchiveBatch:
     if isinstance(batch_or_path, UnusedModArchiveBatch):
@@ -1096,5 +1137,6 @@ def restore_unused_archive_batch(
     if batch.status != "restore_cancelled":
         remaining = sum(1 for item in batch.items if item.status in {"archived", "restore_failed", "restore_conflict"})
         batch.status = "restored" if remaining == 0 else "restore_partial"
+    _clear_sideloader_cache_after_move(batch, cache_config, batch.restored_count)
     _write_batch(batch)
     return batch

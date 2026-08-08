@@ -18,10 +18,12 @@ from core.koi_loader.unused_mod_archive import (
     _load_dependency_cache,
     _write_dependency_cache,
     archive_selected_zipmods,
+    list_unused_archive_batches,
     restore_unused_archive_batch,
 )
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from core.koi_loader.zipmod_cache import build_global_zipmod_index, load_global_zipmod_scan
+from core.koi_loader.sideloader_cache import SideloaderCacheCleanupResult
 from ui.mod_repository.unused_archive import UnusedModArchiveDialog, UnusedModFilterProxy, UnusedModTableModel
 from ui.floating_scrollbars import OVERLAY_SCROLLBAR_INSTALLED_PROPERTY
 from ui.styles import get_dark_stylesheet
@@ -190,6 +192,66 @@ class UnusedModArchiveTests(unittest.TestCase):
             source_scan = load_global_zipmod_scan("kk_mods", mods, cache_path=cache_path)
             self.assertIsNotNone(source_scan)
             self.assertIn("com.example.clothes", source_scan.index)
+
+    def test_archive_clears_sideloader_cache_after_successful_move(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            mods = root / "mods"
+            repository = root / "repository"
+            mods.mkdir()
+            repository.mkdir()
+            path = mods / "example.zipmod"
+            _write_zipmod(path)
+            stat = path.stat()
+            candidate = UnusedModCandidate(
+                "kk_mods", "KK Mods", "kk", str(mods), str(path), path.name, path.name,
+                stat.st_size, stat.st_mtime_ns, "com.example.clothes", [], "Example", "Tester",
+                ["character_custom"], [], "未发现引用", "test",
+            )
+            cleanup = SideloaderCacheCleanupResult(
+                deleted_paths=[str(root / "BepInEx" / "cache")],
+                missing_paths=[str(root / "Other" / "BepInEx" / "cache")],
+            )
+            with patch(
+                "core.koi_loader.unused_mod_archive.clear_sideloader_zipmod_cache",
+                return_value=cleanup,
+            ) as clear_cache:
+                batch = archive_selected_zipmods(
+                    [candidate],
+                    repository,
+                    cache_config={"kk_bepinex": str(root / "BepInEx")},
+                    cache_path=root / "cache.sqlite3",
+                )
+            clear_cache.assert_called_once_with({"kk_bepinex": str(root / "BepInEx")})
+            self.assertTrue(batch.sideloader_cache_cleanup_attempted)
+            self.assertEqual(batch.sideloader_cache_deleted, cleanup.deleted_paths)
+            loaded = list_unused_archive_batches(repository)[0]
+            self.assertEqual(loaded.sideloader_cache_deleted, cleanup.deleted_paths)
+
+    def test_archive_does_not_clear_sideloader_cache_when_no_file_moves(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            mods = root / "mods"
+            repository = root / "repository"
+            mods.mkdir()
+            repository.mkdir()
+            missing = mods / "missing.zipmod"
+            candidate = UnusedModCandidate(
+                "kk_mods", "KK Mods", "kk", str(mods), str(missing), missing.name, missing.name,
+                1, 1, "com.example.clothes", [], "Example", "Tester",
+                ["character_custom"], [], "未发现引用", "test",
+            )
+            with patch(
+                "core.koi_loader.unused_mod_archive.clear_sideloader_zipmod_cache"
+            ) as clear_cache:
+                batch = archive_selected_zipmods(
+                    [candidate],
+                    repository,
+                    cache_config={"kk_bepinex": str(root / "BepInEx")},
+                    cache_path=root / "cache.sqlite3",
+                )
+            clear_cache.assert_not_called()
+            self.assertFalse(batch.sideloader_cache_cleanup_attempted)
 
     def test_second_analysis_reuses_full_dependency_cache(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

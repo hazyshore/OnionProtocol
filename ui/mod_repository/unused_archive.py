@@ -320,12 +320,14 @@ class UnusedModArchiveDialog(ThemedDialog):
         sources: list[dict[str, object]],
         repository_path: str,
         workers: int,
+        cache_config: dict[str, object] | None = None,
     ) -> None:
         super().__init__(parent, title=tr("modrepo.init.text_6fcbff68dd"))
         self.resize(1180, 760)
         self.setMinimumSize(880, 620)
         self.sources = list(sources)
         self.repository_path = str(repository_path)
+        self.cache_config = dict(cache_config or {})
         self.analysis: UnusedModAnalysisResult | None = None
         self.task_thread: QThread | None = None
         self.task_worker: _UnusedModTaskWorker | None = None
@@ -597,7 +599,12 @@ class UnusedModArchiveDialog(ThemedDialog):
         if reply != QMessageBox.StandardButton.Yes:
             return
         self._run_task(
-            "archive", {"selected": selected, "repository_path": self.repository_path}
+            "archive",
+            {
+                "selected": selected,
+                "repository_path": self.repository_path,
+                "cache_config": self.cache_config,
+            },
         )
 
     def _cancel_task(self) -> None:
@@ -663,29 +670,57 @@ class UnusedModArchiveDialog(ThemedDialog):
                 item.source_path for item in value.items if item.status == "archived"
             }
             self.model.remove_paths(archived_paths)
-            self.summary.setText(
-                tr("modrepo.on_task_finished.text_a8d428fca1", value1=value.batch_id, value2=value.archived_count, value3=len(value.items))
+            cache_summary = self._sideloader_cache_summary(value)
+            archive_summary = tr(
+                "modrepo.on_task_finished.text_a8d428fca1",
+                value1=value.batch_id,
+                value2=value.archived_count,
+                value3=len(value.items),
             )
+            self.summary.setText(archive_summary + ("\n" + cache_summary if cache_summary else ""))
+            completion_text = tr(
+                "modrepo.on_task_finished.text_6774431df9",
+                value1=value.batch_id,
+                value2=value.archived_count,
+                value3=len(value.items),
+                value4=value.manifest_path,
+            )
+            if cache_summary:
+                completion_text += "\n\n" + cache_summary
             QMessageBox.information(
                 self,
                 tr("modrepo.on_task_finished.text_35b597c9ef"),
-                tr("modrepo.on_task_finished.text_6774431df9", value1=value.batch_id, value2=value.archived_count, value3=len(value.items), value4=value.manifest_path),
+                completion_text,
             )
             logger = getattr(self.parent(), "log", None)
             if callable(logger):
                 logger(
                     tr("modrepo.on_task_finished.text_350775f462", value1=value.batch_id, value2=value.archived_count, value3=len(value.items), value4=len(value.warnings))
+                    + ("\n" + cache_summary if cache_summary else "")
                 )
         elif mode == "restore" and isinstance(value, UnusedModArchiveBatch):
+            cache_summary = self._sideloader_cache_summary(value)
+            restore_summary = tr(
+                "modrepo.on_task_finished.text_253e98d443",
+                value1=value.batch_id,
+                value2=value.restored_count,
+                value3=len(value.items),
+                value4=value.status,
+            )
+            self.summary.setText(restore_summary + ("\n" + cache_summary if cache_summary else ""))
+            completion_text = restore_summary
+            if cache_summary:
+                completion_text += "\n\n" + cache_summary
             QMessageBox.information(
                 self,
                 tr("modrepo.on_task_finished.text_4417fc90a0"),
-                tr("modrepo.on_task_finished.text_253e98d443", value1=value.batch_id, value2=value.restored_count, value3=len(value.items), value4=value.status),
+                completion_text,
             )
             logger = getattr(self.parent(), "log", None)
             if callable(logger):
                 logger(
                     tr("modrepo.on_task_finished.text_d2a1e8e95b", value1=value.batch_id, value2=value.restored_count, value3=len(value.items), value4=value.status)
+                    + ("\n" + cache_summary if cache_summary else "")
                 )
             self.rescan_after_task = True
         if self.close_after_task:
@@ -844,7 +879,11 @@ class UnusedModArchiveDialog(ThemedDialog):
             dialog.accept()
             self._run_task(
                 "restore",
-                {"batch_or_path": batch.manifest_path, "allowed_sources": allowed},
+                {
+                    "batch_or_path": batch.manifest_path,
+                    "allowed_sources": allowed,
+                    "cache_config": self.cache_config,
+                },
             )
 
         restore_button.clicked.connect(restore_selected)
@@ -858,6 +897,27 @@ class UnusedModArchiveDialog(ThemedDialog):
             self._cancel_task()
             return
         super().reject()
+
+    @staticmethod
+    def _sideloader_cache_summary(batch: UnusedModArchiveBatch) -> str:
+        if not batch.sideloader_cache_cleanup_attempted:
+            return ""
+        summary = tr(
+            "modrepo.render_zipmod_author_organize_result.text_sideloader_cache",
+            deleted=len(batch.sideloader_cache_deleted),
+            missing=len(batch.sideloader_cache_missing),
+        )
+        if batch.sideloader_cache_skipped_reason:
+            summary += "\n" + tr(
+                "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_skipped",
+                reason=batch.sideloader_cache_skipped_reason,
+            )
+        for error in batch.sideloader_cache_errors:
+            summary += "\n" + tr(
+                "modrepo.render_zipmod_author_organize_result.text_sideloader_cache_error",
+                error=error,
+            )
+        return summary
 
 
 def _zipmod_unused_move_card_roots(self, game: str, label: str) -> list[dict[str, str]]:
@@ -933,6 +993,7 @@ def move_unused_zipmods_to_repository_ui(self):
         sources=usable,
         repository_path=repository_path,
         workers=unused_mod_archive_parse_workers(self),
+        cache_config=cfg,
     )
     dialog.exec()
     _refresh_zipmod_preview_from_global_cache(self)
