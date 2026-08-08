@@ -56,7 +56,7 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     _set_share_organize_mode(host, "cleanup")
     assert host.koi_share_cleanup_panel.isVisibleTo(tab)
     host.koi_share_cleanup_entries = [
-        CleanupEntry(source="C:/downloads/card.png", relative_source="card.png", kind="card", target="KK/角色卡/Test/card.png")
+        CleanupEntry(source="C:/downloads/card.png", relative_source="card.png", kind="card", target="KK/角色卡/card.png")
     ]
     refresh_share_organize_table(host)
     assert host.koi_share_organize_table.columnCount() == 10

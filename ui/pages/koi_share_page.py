@@ -1056,7 +1056,8 @@ def refresh_share_cleanup_table(self, table: QTableWidget) -> int:
         values = [
             Path(source).name, data.get("category") or data.get("kind") or "",
             data.get("game") or tr("share.cleanup.shared"),
-            data.get("generation") or "unknown", data.get("author") or data.get("name") or "",
+            tr("share.cleanup.shared") if data.get("generation") == "shared" else data.get("generation") or "unknown",
+            data.get("author") or data.get("name") or "",
             data.get("reason") or "", data.get("target") or "", f"{int(data.get('size_bytes') or 0):,}",
             data.get("status") or "pending", data.get("error") or "",
         ]

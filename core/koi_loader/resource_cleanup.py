@@ -34,7 +34,9 @@ _ZIP_SUFFIXES = {".zip", ".zipmod", ".zi_mod", ".zi_"}
 _DEFAULT_TEXTURE_KEYWORDS = (
     "tex", "texture", "overlay", "body overlay", "face overlay", "tattoo", "skin", "detailmask", "alpha", "mask"
 )
-_DEFAULT_HIGHHEEL_KEYWORDS = ("heel", "highheel", "high heel", "高跟", "高跟鞋")
+_DEFAULT_HIGHHEEL_KEYWORDS = (
+    "heel", "highheel", "high heel", "stiletto", "stiletto heels", "shoe", "shoes", "高跟", "高跟鞋"
+)
 _DEFAULT_INVALID_FOLDERS = ("UserData", "chara", "card", "cards")
 _DEFAULT_GARBAGE_NAMES = (
     "desktop.ini", "Thumbs.db", ".DS_Store", "thumbs.db", ".localized", "$RECYCLE.BIN",
@@ -43,11 +45,25 @@ _DEFAULT_GARBAGE_NAMES = (
 _DEFAULT_IGNORED_EXTENSIONS = (".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".dll")
 _ARCHIVE_EXTENSIONS = {".zip", ".zipmod", ".rar", ".7z", ".tar", ".gz", ".bz2"}
 _DOCUMENT_EXTENSIONS = {".txt", ".md", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".json", ".xml"}
-_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tga", ".dds", ".psd"}
-_TEXTURE_EXTENSIONS = _IMAGE_EXTENSIONS | {".png"}
+_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tga", ".dds", ".psd"}
+_TEXTURE_EXTENSIONS = _IMAGE_EXTENSIONS
 _DEFAULT_GEN1_KEYWORDS = ("kk", "koikatu", "kkp")
 _DEFAULT_GEN2_KEYWORDS = ("kks", "sunshine", "ks")
 _MANIFEST_NAME = "onion_cleanup_manifest.json"
+
+_CONTEXT_PREVIEW_MARKERS = ("preview", "预览", "thumb", "thumbnail", "render", "pic")
+_CONTEXT_TEXTURE_MARKERS = (
+    "overlay", "overlays", "texture", "textures", "chara_tex", "studio_tex", "maintex", "tex", "贴图"
+)
+_CONTEXT_HIGHHEEL_MARKERS = (
+    "stiletto", "highheel", "high heel", "heels", "bepinex_config_stiletto_heels", "高跟", "鞋"
+)
+_CONTEXT_NOISE_MARKERS = {
+    "kk", "kks", "card", "cards", "chara", "charas", "coordinate", "coordinates", "clothes",
+    "mod", "mods", "overlay", "overlays", "texture", "textures", "tex", "maintex", "studio_tex",
+    "chara_tex", "preview", "pic", "thumb", "thumbnail", "render", "userdata", "bepinex", "plugins",
+    "female", "male", "scene", "scenes", "角色卡", "服装卡", "场景卡", "贴图", "预览",
+}
 
 
 def _text(value: object) -> str:
@@ -103,7 +119,11 @@ def _generation_for_path(path: Path, gen1: Iterable[str], gen2: Iterable[str]) -
     # Match generation-two markers first and keep kk from matching kks.
     for raw in gen2:
         token = _text(raw).casefold()
-        if token and token in text:
+        if token and (
+            re.search(rf"(?<![a-z]){re.escape(token)}(?![a-z])", text)
+            if token in {"kk", "kks", "ks"}
+            else token in text
+        ):
             return "gen2", _text(raw)
     for raw in gen1:
         token = _text(raw).casefold()
@@ -111,9 +131,147 @@ def _generation_for_path(path: Path, gen1: Iterable[str], gen2: Iterable[str]) -
             continue
         if token == "kk" and "kks" in text:
             continue
-        if token in text:
+        if (
+            re.search(rf"(?<![a-z]){re.escape(token)}(?![a-z])", text)
+            if token in {"kk", "kks", "ks"}
+            else token in text
+        ):
             return "gen1", _text(raw)
     return "unknown", ""
+
+
+def _path_parts(path: Path) -> tuple[str, ...]:
+    return tuple(part for part in str(path).replace("\\", "/").split("/") if part)
+
+
+def _context_game_generation(path: Path) -> tuple[str, str, str]:
+    """Infer game/generation from explicit author-package folder conventions."""
+    parts = _path_parts(path)
+    for raw in parts:
+        folded = raw.casefold()
+        compact = re.sub(r"[^a-z0-9]+", "", folded)
+        if (
+            "koikatsusun" in compact
+            or "sunshine" in compact
+            or "kks" in compact
+            or re.search(r"card\s*\(?\s*kks\s*\)?", folded)
+        ):
+            return "kks", "gen2", raw
+    for raw in parts:
+        folded = raw.casefold()
+        compact = re.sub(r"[^a-z0-9]+", "", folded)
+        if (
+            "koikatu" in compact
+            or "kkcoorde" in compact
+            or re.search(r"card\s*\(?\s*kk\s*\)?", folded)
+            or re.search(r"(?:^|[^a-z])kk(?:$|[^a-z])", folded)
+        ):
+            return "kk", "gen1", raw
+    return "", "unknown", ""
+
+
+def _has_context_marker(part: str, marker: str) -> bool:
+    folded = part.casefold()
+    marker = marker.casefold()
+    if marker in {"pic", "tex", "shoe", "kk", "kks"}:
+        return folded == marker or bool(re.search(rf"(?<![a-z]){re.escape(marker)}(?![a-z])", folded))
+    return marker in folded
+
+
+def _context_category(path: Path) -> tuple[str, str]:
+    """Return a high-confidence semantic directory hint and its source part."""
+    for raw in reversed(_path_parts(path)[:-1]):
+        if any(_has_context_marker(raw, marker) for marker in _CONTEXT_HIGHHEEL_MARKERS):
+            return "highheel", raw
+        if any(_has_context_marker(raw, marker) for marker in _CONTEXT_PREVIEW_MARKERS):
+            return "preview", raw
+        if any(_has_context_marker(raw, marker) for marker in _CONTEXT_TEXTURE_MARKERS):
+            return "texture", raw
+    return "", ""
+
+
+def _context_author(path: Path) -> str:
+    for raw in reversed(_path_parts(path)[:-1]):
+        match = re.search(r"[\[【]([^\]】]{1,80})[\]】]", raw)
+        if match:
+            return _text(match.group(1))
+    match = re.search(r"[\[【]([^\]】]{1,80})[\]】]", path.name)
+    return _text(match.group(1)) if match else ""
+
+
+def _context_name(path: Path) -> str:
+    """Use a nearby package/character folder as a metadata fallback."""
+    for raw in reversed(_path_parts(path)[:-1]):
+        folded = raw.casefold().strip()
+        compact = re.sub(r"[^a-z0-9]+", "", folded)
+        if not folded or folded.endswith(":") or folded in _CONTEXT_NOISE_MARKERS:
+            continue
+        if re.search(r"^\d*\s*(?:kk|kks)?\s*card(?:$|[ _(-])", folded) or compact in {"card", "cards", "kkcard", "kkscard"}:
+            continue
+        if re.fullmatch(r"[0-9 _.,()\-]+", raw) or re.fullmatch(r"[0-9一二三四五六七八九十]+月[①-⑩]?", raw):
+            continue
+        if any(_has_context_marker(raw, marker) for marker in _CONTEXT_PREVIEW_MARKERS + _CONTEXT_TEXTURE_MARKERS + _CONTEXT_HIGHHEEL_MARKERS):
+            continue
+        candidate = re.sub(r"^[\[【][^\]】]{1,80}[\]】]\s*", "", raw).strip()
+        candidate = re.sub(r"^\d{4}[-_][^ ]*\s+", "", candidate)
+        candidate = re.sub(r"^\d{1,2}月[①-⑩]?\s*", "", candidate)
+        candidate = re.sub(r"\s*\((?:headmod|no headmod|head mod|test)\)\s*$", "", candidate, flags=re.IGNORECASE).strip()
+        if candidate and compact not in _CONTEXT_NOISE_MARKERS and len(candidate) >= 2:
+            return candidate
+    return ""
+
+
+def _context_reason(path: Path) -> str:
+    game, generation, game_marker = _context_game_generation(path)
+    category, category_marker = _context_category(path)
+    author = _context_author(path)
+    name = _context_name(path)
+    hints: list[str] = []
+    if game_marker:
+        hints.append(f"game:{game_marker}")
+    if category_marker:
+        hints.append(f"folder:{category_marker}")
+    if author:
+        hints.append(f"author:{author}")
+    if name:
+        hints.append(f"package:{name}")
+    return ";".join(hints)
+
+
+def _relative_context_path(path: Path, options: "CleanupOptions") -> Path:
+    try:
+        return path.relative_to(Path(options.source_root))
+    except Exception:
+        return path
+
+
+def _apply_context_hints(entry: "CleanupEntry", path: Path, options: "CleanupOptions") -> None:
+    context_path = _relative_context_path(path, options)
+    if entry.kind in {"mod", "mod_dir"}:
+        # ZIPMODs in the supported workflow are shared by KK and KKS.  Do not
+        # force a generation guess merely because their package folder lacks a
+        # game marker.
+        entry.game = ""
+        entry.generation = "shared"
+    context_game, context_generation, _game_marker = _context_game_generation(context_path)
+    if entry.kind not in {"mod", "mod_dir"} and not entry.game and context_game:
+        entry.game = context_game
+    if entry.kind not in {"mod", "mod_dir"} and entry.generation == "unknown" and context_generation != "unknown":
+        entry.generation = context_generation
+    context_author = _context_author(context_path)
+    if context_author and not entry.author:
+        entry.author = context_author
+    package_name = _context_name(context_path)
+    if package_name and not entry.package_name:
+        entry.package_name = package_name
+    context = _context_reason(context_path)
+    if context:
+        entry.context = context
+        entry.reason = f"{entry.reason};context:{context}" if entry.reason else f"context:{context}"
+    if entry.kind not in {"mod", "mod_dir"} and not options.split_generations:
+        entry.generation = "all"
+    elif entry.generation == "unknown" and entry.category in {"贴图", "高跟", "Mod", "服装卡", "场景卡"}:
+        entry.error = entry.error or "generation unknown; moved to review path"
 
 
 def _game_from_card_type(card_type: str) -> str:
@@ -217,6 +375,13 @@ def _copy_archive_normalized(source: Path, target: Path) -> tuple[bool, str]:
             common_root = next(iter(prefixes)) if len(prefixes) == 1 and all("/" in name for name in files) else ""
             target.parent.mkdir(parents=True, exist_ok=True)
             temp = target.with_suffix(target.suffix + ".tmp")
+            # Most valid ZIPMOD files are already correctly rooted.  Keep their
+            # original compressed bytes instead of needlessly inflating and
+            # recompressing every member; this is the hot path for large Mods.
+            if not common_root:
+                shutil.copy2(source, temp)
+                temp.replace(target)
+                return True, "copied"
             with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
                 for info in archive.infolist():
                     if info.is_dir():
@@ -325,6 +490,8 @@ class CleanupEntry:
     generation: str = "unknown"
     name: str = ""
     author: str = ""
+    package_name: str = ""
+    context: str = ""
     category: str = "其他文件"
     target: str = ""
     reason: str = ""
@@ -421,15 +588,24 @@ def _is_ignored_cleanup_path(path: Path, root: Path, options: CleanupOptions) ->
 
 def _target_relative(entry: CleanupEntry) -> str:
     scope = entry.game.upper() if entry.game in {"kk", "kks"} else "共享"
-    generation = "全部" if entry.generation == "all" else entry.generation if entry.generation in {"gen1", "gen2"} else "待确认"
+    generation = (
+        "通用" if entry.generation == "shared"
+        else "全部" if entry.generation == "all"
+        else entry.generation if entry.generation in {"gen1", "gen2"}
+        else "待确认"
+    )
     if entry.category == "角色卡":
-        return f"{scope}/角色卡/{_safe_name(entry.name, '未命名角色')}/{Path(entry.source).name}"
+        # Keep character cards flat for quick browsing and bulk import.  Name
+        # collisions are handled by the normal target collision logic instead
+        # of creating one directory per card.
+        return f"{scope}/角色卡/{Path(entry.source).name}"
     if entry.category == "场景卡":
         return f"{scope}/场景卡/{_safe_name(entry.author, '未知作者')}/{Path(entry.source).name}"
     if entry.category == "服装卡":
         return f"{scope}/服装卡/{Path(entry.source).name}"
-    if entry.kind == "mod":
-        return f"{scope}/Mod/{generation}/{_safe_name(entry.author, '未知作者')}/{Path(entry.source).stem}.zipmod"
+    if entry.kind in {"mod", "mod_dir"} or entry.category == "Mod":
+        # Mods are shared by KK and KKS; keep the output flat for direct use.
+        return f"共享/Mod/{Path(entry.source).stem}.zipmod"
     if entry.category in {"贴图", "高跟"}:
         return f"{scope}/{entry.category}/{generation}/{entry.relative_source}"
     return f"{scope}/其他文件/{entry.relative_source}"
@@ -453,8 +629,7 @@ def _entry_for_mod_directory(path: Path, root: Path, options: CleanupOptions) ->
         generation = "all"
     author = _text(manifest.get("author"))
     if not author:
-        match = re.search(r"[\[【]([a-zA-Z0-9\u4e00-\u9fff]+)[\]】]", path.name)
-        author = match.group(1) if match else "未知作者"
+        author = _context_author(_relative_context_path(path, options)) or "未知作者"
     entry = CleanupEntry(
         source=str(path),
         relative_source=cleaned_relative,
@@ -469,6 +644,7 @@ def _entry_for_mod_directory(path: Path, root: Path, options: CleanupOptions) ->
     if not _text(manifest.get("version")):
         entry.status = "review"
         entry.error = "manifest version missing"
+    _apply_context_hints(entry, path, options)
     entry.target = _target_relative(entry)
     return entry
 
@@ -512,20 +688,30 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             entry.kind = "card"
             entry.game = _game_from_card_type(card_type)
             entry.generation = "gen2" if entry.game == "kks" else "gen1" if entry.game == "kk" else "unknown"
-            entry.name = _text(getattr(info, "character_name", "")) or path.stem
+            context_path = _relative_context_path(path, options)
+            entry.name = _text(getattr(info, "character_name", "")) or _context_name(context_path) or path.stem
             entry.author = _text(getattr(info, "scene_author", "")) or _text(getattr(info, "author", ""))
             entry.category = "角色卡" if card_type in _CARD_TYPES else "服装卡" if card_type == "clothes" else "场景卡"
             entry.reason = f"card:{card_type}"
+            if not entry.author:
+                entry.author = _context_author(context_path)
+            _apply_context_hints(entry, path, options)
             entry.target = _target_relative(entry)
             return entry
+        context_kind, context_marker = _context_category(path)
         keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
-        if keyword:
+        if context_kind == "preview" and suffix in _IMAGE_EXTENSIONS:
+            entry.kind = "preview"
+            entry.reason = f"preview_folder:{context_marker}"
+            _apply_context_hints(entry, path, options)
+            entry.target = _target_relative(entry)
+            return entry
+        if keyword or context_kind == "texture":
             entry.category = "贴图"
             entry.kind = "texture"
-            entry.reason = f"texture:{keyword}"
+            entry.reason = f"texture:{keyword or context_marker}"
             entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
-            if not options.split_generations:
-                entry.generation = "all"
+            _apply_context_hints(entry, path, options)
             entry.target = _target_relative(entry)
             return entry
 
@@ -551,27 +737,34 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
                 entry.status = "review"
                 entry.error = "manifest version missing"
             entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
+            _apply_context_hints(entry, path, options)
             entry.target = _target_relative(entry)
             return entry
         entry.category = "其他文件"
         entry.reason = "plain_archive"
+        _apply_context_hints(entry, path, options)
         entry.target = f"共享/其他文件/压缩包/{relative}"
         return entry
 
+    context_kind, context_marker = _context_category(path)
     keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
-    if keyword:
+    if context_kind == "preview" and suffix in _IMAGE_EXTENSIONS:
+        entry.kind = "preview"
+        entry.reason = f"preview_folder:{context_marker}"
+    elif keyword or (context_kind == "texture" and suffix in _TEXTURE_EXTENSIONS):
         entry.kind = "texture"
         entry.category = "贴图"
-        entry.reason = f"texture:{keyword}"
-    elif suffix == ".txt" and _contains_keyword(path, options.highheel_keywords):
+        entry.reason = f"texture:{keyword or context_marker}"
+    elif suffix == ".txt" and (
+        _contains_keyword(path, options.highheel_keywords) or context_kind == "highheel"
+    ):
         entry.kind = "highheel"
         entry.category = "高跟"
-        entry.reason = "highheel_keyword"
+        entry.reason = f"highheel:{_contains_keyword(path, options.highheel_keywords) or context_marker}"
     else:
         entry.reason = "unrecognized"
     entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
-    if not options.split_generations:
-        entry.generation = "all"
+    _apply_context_hints(entry, path, options)
     if entry.category == "其他文件":
         if suffix in _ARCHIVE_EXTENSIONS:
             entry.target = f"共享/其他文件/压缩包/{relative}"
@@ -777,6 +970,10 @@ def execute_cleanup(
             if entry.kind in {"mod", "mod_dir"} and options.normalize_mods:
                 requested = target.with_suffix(".zipmod")
                 if requested.exists() and options.strict_duplicate_check:
+                    if entry.source_sha256 and _sha256(requested) == entry.source_sha256:
+                        entry.status = "skipped"
+                        result.skipped += 1
+                        continue
                     probe = requested.with_name(f".{requested.name}.probe")
                     ok_probe, _probe_mode = (
                         _pack_mod_directory(source, probe)

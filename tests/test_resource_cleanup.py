@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pytest
 
+import core.koi_loader.resource_cleanup as cleanup_module
 from core.koi_loader.resource_cleanup import (
+    CleanupEntry,
     CleanupOptions,
     cleanup_plan_from_manifest,
     execute_cleanup,
@@ -52,6 +54,25 @@ def test_scan_classifies_files_and_preserves_relative_path(tmp_path: Path) -> No
     assert "其他文件" in categories
 
 
+def test_character_cards_are_flat_in_output(tmp_path: Path) -> None:
+    entry = CleanupEntry(
+        source=str(tmp_path / "Some Character.png"),
+        relative_source="Some Character.png",
+        kind="card",
+        game="kk",
+        category="角色卡",
+        name="Some Character",
+    )
+    assert cleanup_module._target_relative(entry) == "KK/角色卡/Some Character.png"
+
+
+def test_short_ks_keyword_does_not_match_inside_unrelated_words() -> None:
+    generation, marker = cleanup_module._generation_for_path(
+        Path("assets/tasks/latest.json"), ("kk", "koikatu"), ("kks", "sunshine", "ks")
+    )
+    assert (generation, marker) == ("unknown", "")
+
+
 def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
@@ -75,6 +96,28 @@ def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -
     assert ordinary_zip.target.startswith("共享/其他文件/压缩包/")
 
 
+def test_author_package_context_classifies_texture_preview_and_highheel(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    (source / "1" / "2 KKS CARD").mkdir(parents=True)
+    (source / "5 PREVIEW").mkdir()
+    (source / "6 BepInEx_config_Stiletto_Heels").mkdir()
+    (source / "1" / "2 KKS CARD" / "body_overlay.png").write_bytes(b"not a card")
+    (source / "5 PREVIEW" / "CharaStudio-Render.jpg").write_bytes(b"preview")
+    (source / "6 BepInEx_config_Stiletto_Heels" / "[Alice]_shoes.txt").write_text("heel", encoding="utf-8")
+
+    plan = scan_cleanup(_options(source, backup_enabled=False))
+    texture = next(item for item in plan.entries if item.source.endswith("body_overlay.png"))
+    preview = next(item for item in plan.entries if item.source.endswith("CharaStudio-Render.jpg"))
+    highheel = next(item for item in plan.entries if item.source.endswith("[Alice]_shoes.txt"))
+    assert (texture.category, texture.game, texture.generation) == ("贴图", "kks", "gen2")
+    assert texture.target.startswith("KKS/贴图/gen2/")
+    assert preview.kind == "preview"
+    assert preview.target.startswith("共享/其他文件/图片/")
+    assert highheel.category == "高跟"
+    assert highheel.author == "Alice"
+    assert "BepInEx_config_Stiletto_Heels" in highheel.context
+
+
 def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
@@ -86,6 +129,11 @@ def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
     target = Path(result.output_root) / entry.target
     assert target.suffix == ".zipmod"
     assert target.is_file()
+    assert target.read_bytes() == (source / "KKS [Alice].zipmod").read_bytes()
+    assert entry.game == ""
+    assert entry.generation == "shared"
+    assert entry.target.startswith("共享/Mod/")
+    assert entry.target.count("/") == 2
     assert result.normalized == 1
     assert result.mod_standardized == 1
     assert (Path(result.output_root) / "onion_cleanup_manifest.json").is_file()
@@ -101,7 +149,9 @@ def test_raw_mod_directory_is_packed(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     plan = scan_cleanup(_options(source))
-    assert any(entry.kind == "mod_dir" for entry in plan.entries)
+    raw_entry = next(entry for entry in plan.entries if entry.kind == "mod_dir")
+    assert raw_entry.target.startswith("共享/Mod/")
+    assert raw_entry.target.count("/") == 2
     result = execute_cleanup(plan)
     assert list(Path(result.output_root).rglob("*.zipmod"))
     assert result.mod_packed == 1

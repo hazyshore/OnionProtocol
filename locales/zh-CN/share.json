@@ -529,7 +529,7 @@
     "share.cleanup.tip.backup": "执行前保留源目录完整备份；同盘优先硬链接，失败时自动复制。",
     "share.cleanup.tip.recursive": "扫描下载目录下的所有子目录；关闭后只处理当前目录文件。",
     "share.cleanup.tip.normalize_mods": "将原始 Mod 打包为 ZIPMOD，压平单一冗余根目录，并输出可读取的标准 Mod。",
-    "share.cleanup.tip.split_generations": "按路径和文件名区分 KK/KKS 与一代/二代；无法判断的资源放入待确认。",
+    "share.cleanup.tip.split_generations": "按路径和文件名区分卡片、贴图的 KK/KKS 与一代/二代；Mod 按通用资源处理。",
     "share.cleanup.tip.remove_invalid": "移除输出路径中的 UserData、chara、card、cards 等无效层级，并合并重复嵌套目录。",
     "share.cleanup.tip.flatten": "移除相对路径中已有的“一代/二代”、gen1/gen2 等旧代际目录名。",
     "share.cleanup.tip.clean_garbage": "将 desktop.ini、Thumbs.db 等已识别垃圾文件移入回收站；开启备份时会先备份。",
