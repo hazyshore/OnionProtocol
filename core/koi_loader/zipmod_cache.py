@@ -1797,12 +1797,13 @@ def move_unused_zipmods_to_repository(
 AUTHOR_ORGANIZE_SOURCE_KEYS = ("kk_mods", "kks_mods", "mod_repository", "mod_repository_2")
 AUTHOR_ORGANIZE_FOLDER = "ForCharactersLoading"
 AUTHOR_ORGANIZE_UNKNOWN = "Unknown"
+AUTHOR_ORGANIZE_OUTPUT_ROOT = "OnionProtocol Modpack"
 AUTHOR_ORGANIZE_TARGETS = {
-    "characters": "Sideloader Modpack",
-    "maps": "Sideloader Modpack - Maps",
-    "studio": "Sideloader Modpack - Studio",
-    "animations": "Sideloader Modpack - Animations",
-    "shaders": "Sideloader Modpack - KK_MaterialEditor",
+    "characters": f"{AUTHOR_ORGANIZE_OUTPUT_ROOT}/Characters",
+    "maps": f"{AUTHOR_ORGANIZE_OUTPUT_ROOT}/Maps",
+    "studio": f"{AUTHOR_ORGANIZE_OUTPUT_ROOT}/Studio",
+    "animations": f"{AUTHOR_ORGANIZE_OUTPUT_ROOT}/Animations",
+    "shaders": f"{AUTHOR_ORGANIZE_OUTPUT_ROOT}/Shaders",
 }
 AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = {
     "_unusedarchive",
@@ -1814,6 +1815,7 @@ AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = {
     "darkness",
     "forcharactersloading",
     "forstudioscenesloading",
+    "onionprotocol modpack",
     "sideloader modpack",
     "sideloader modpack - animations",
     "sideloader modpack - exclusive kk",
@@ -2010,6 +2012,17 @@ def _author_organize_excluded_top_level(rel: Path, source_key: str) -> str:
     if partition and len(rel.parts) >= 2:
         return rel.parts[1].lower()
     return rel.parts[0].lower()
+
+
+def _author_organize_is_excluded_top_level(top_level: str) -> bool:
+    normalized = str(top_level or "").strip().lower()
+    if normalized in AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL:
+        return True
+
+    # KKManager mirrors these directories against BetterRepack and removes
+    # files absent from the remote tree. Preserve current and future pack
+    # categories verbatim so author organization cannot break later updates.
+    return normalized == "sideloader modpack" or normalized.startswith("sideloader modpack - ")
 
 
 def _author_organize_target_folder(category: str) -> str:
@@ -2315,7 +2328,7 @@ def organize_zipmods_by_author_from_global_index(
     cache_path: str | Path | None = None,
     progress_callback: Optional[Callable[[int, int, str], bool]] = None,
 ) -> ZipmodAuthorOrganizeResult:
-    """Move indexed zipmods into Sideloader Modpack category/author folders.
+    """Move indexed zipmods into OnionProtocol Modpack category/author folders.
 
     The operation uses the persisted global index as its source of truth, then
     updates global-index paths for moved files so follow-up lookups still work
@@ -2353,7 +2366,7 @@ def organize_zipmods_by_author_from_global_index(
                 continue
 
             top_level = _author_organize_excluded_top_level(rel, source_key)
-            if top_level in AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL:
+            if _author_organize_is_excluded_top_level(top_level):
                 result.skipped_excluded += 1
                 continue
 

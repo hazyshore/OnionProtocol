@@ -83,7 +83,9 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
 
             self.assertTrue(skipped.exists())
             self.assertFalse(moved_source.exists())
-            self.assertTrue((root / "Sideloader Modpack" / "Test Author" / "loose.zipmod").exists())
+            self.assertTrue(
+                (root / "OnionProtocol Modpack" / "Characters" / "Test Author" / "loose.zipmod").exists()
+            )
             self.assertEqual(result.skipped_excluded, 1)
             self.assertEqual(result.moved, 1)
 
@@ -92,7 +94,7 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             root = Path(raw_tmp) / "repo"
             cache_path = Path(raw_tmp) / "cache.sqlite3"
             source = root / "Loose" / "dup.zipmod"
-            existing = root / "Sideloader Modpack" / "Test Author" / "dup.zipmod"
+            existing = root / "OnionProtocol Modpack" / "Characters" / "Test Author" / "dup.zipmod"
             _write_zipmod(source, "com.example.dup")
             existing.parent.mkdir(parents=True, exist_ok=True)
             existing.write_bytes(source.read_bytes())
@@ -136,7 +138,7 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             root = Path(raw_tmp) / "repo"
             cache_path = Path(raw_tmp) / "cache.sqlite3"
             source = root / "Loose" / "renamed.zipmod"
-            existing = root / "Sideloader Modpack" / "Test Author" / "original.zipmod"
+            existing = root / "OnionProtocol Modpack" / "Characters" / "Test Author" / "original.zipmod"
             _write_zipmod(source, "com.example.samehash")
             existing.parent.mkdir(parents=True, exist_ok=True)
             existing.write_bytes(source.read_bytes())
@@ -196,7 +198,7 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
                 cache_path=cache_path,
             )
 
-            clean_path = root / "Sideloader Modpack" / "托洛茨基冰墙" / "[托洛茨基冰墙] anoa_hair.zipmod"
+            clean_path = root / "OnionProtocol Modpack" / "Characters" / "托洛茨基冰墙" / "[托洛茨基冰墙] anoa_hair.zipmod"
             self.assertEqual(result.moved, 1)
             self.assertFalse(source.exists())
             self.assertTrue(clean_path.exists())
@@ -236,16 +238,16 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             self.assertIn("com.example.suspicious-path", scan.index)
             self.assertTrue(any("路径含不可见字符" in item for item in scan.bad_files))
 
-    def test_hf_layout_routes_supported_content_and_keeps_uncertain_mods(self):
+    def test_onionprotocol_layout_routes_supported_content_and_keeps_uncertain_mods(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp) / "mods"
             cache_path = Path(raw_tmp) / "cache.sqlite3"
             for folder in (
-                "Sideloader Modpack",
-                "Sideloader Modpack - Maps",
-                "Sideloader Modpack - Studio",
-                "Sideloader Modpack - Animations",
-                "Sideloader Modpack - KK_MaterialEditor",
+                "OnionProtocol Modpack/Characters",
+                "OnionProtocol Modpack/Maps",
+                "OnionProtocol Modpack/Studio",
+                "OnionProtocol Modpack/Animations",
+                "OnionProtocol Modpack/Shaders",
             ):
                 (root / folder).mkdir(parents=True)
 
@@ -294,11 +296,12 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
                 cache_path=cache_path,
             )
 
-            self.assertTrue((root / "Sideloader Modpack" / "Test Author" / character.name).exists())
-            self.assertTrue((root / "Sideloader Modpack - Maps" / "Test Author" / map_mod.name).exists())
-            self.assertTrue((root / "Sideloader Modpack - Studio" / "Test Author" / studio.name).exists())
-            self.assertTrue((root / "Sideloader Modpack - Animations" / "Test Author" / animation.name).exists())
-            self.assertTrue((root / "Sideloader Modpack - KK_MaterialEditor" / "Test Author" / shader.name).exists())
+            output = root / "OnionProtocol Modpack"
+            self.assertTrue((output / "Characters" / "Test Author" / character.name).exists())
+            self.assertTrue((output / "Maps" / "Test Author" / map_mod.name).exists())
+            self.assertTrue((output / "Studio" / "Test Author" / studio.name).exists())
+            self.assertTrue((output / "Animations" / "Test Author" / animation.name).exists())
+            self.assertTrue((output / "Shaders" / "Test Author" / shader.name).exists())
             self.assertTrue(mixed.exists())
             self.assertTrue(unknown.exists())
             self.assertTrue(protected.exists())
@@ -314,16 +317,24 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             protected_folders = (
                 "BetterPenetration",
                 "Darkness",
+                "Sideloader Modpack",
                 "Sideloader Modpack - Animations",
+                "Sideloader Modpack - Bleeding Edge",
                 "Sideloader Modpack - Exclusive KK",
                 "Sideloader Modpack - Exclusive KK KKS",
+                "Sideloader Modpack - Exclusive KKS",
                 "Sideloader Modpack - Fixes",
                 "Sideloader Modpack - KK_MaterialEditor",
                 "Sideloader Modpack - KK_UncensorSelector",
+                "Sideloader Modpack - KKS_Maps",
+                "Sideloader Modpack - KKS_UncensorSelector",
+                "Sideloader Modpack - Maps",
+                "Sideloader Modpack - Studio",
+                "Sideloader Modpack - Future Category",
             )
             protected_files = []
             for index, folder in enumerate(protected_folders):
-                path = root / folder / f"protected-{index}.zipmod"
+                path = root / folder / "Existing Author" / f"protected-{index}.zipmod"
                 _write_zipmod(path, f"com.example.protected{index}")
                 protected_files.append(path)
 
@@ -340,7 +351,7 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             self.assertEqual(result.moved, 0)
             self.assertEqual(result.skipped_excluded, len(protected_files))
 
-    def test_repository_game_partition_uses_sideloader_layout(self):
+    def test_repository_game_partition_uses_onionprotocol_layout(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp) / "repo"
             cache_path = Path(raw_tmp) / "cache.sqlite3"
@@ -363,8 +374,41 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
 
             self.assertEqual(result.moved, 1)
             self.assertTrue(
-                (root / "KK" / "Sideloader Modpack" / "Test Author" / source.name).exists()
+                (
+                    root
+                    / "KK"
+                    / "OnionProtocol Modpack"
+                    / "Characters"
+                    / "Test Author"
+                    / source.name
+                ).exists()
             )
+
+    def test_existing_onionprotocol_output_is_not_reorganized(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "mods"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            existing = (
+                root
+                / "OnionProtocol Modpack"
+                / "Characters"
+                / "Existing Author"
+                / "existing.zipmod"
+            )
+            _write_zipmod(existing, "com.example.existing-onion")
+
+            build_global_zipmod_index(
+                [{"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "root": str(root)}],
+                cache_path=cache_path,
+            )
+            result = organize_zipmods_by_author_from_global_index(
+                source_keys=("kk_mods",),
+                cache_path=cache_path,
+            )
+
+            self.assertTrue(existing.exists())
+            self.assertEqual(result.moved, 0)
+            self.assertEqual(result.skipped_excluded, 1)
 
 
 if __name__ == "__main__":
