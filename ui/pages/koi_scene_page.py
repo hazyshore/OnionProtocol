@@ -514,11 +514,15 @@ def extract_scene_embedded_characters(self):
     if not path:
         QMessageBox.information(self, tr("scene.info.title"), tr("scene.prompt.select"))
         return
-    default_dir = _default_scene_extract_dir(self, path)
-    output_dir = QFileDialog.getExistingDirectory(self, tr("scene.dialog.extract_folder"), default_dir)
+    cfg = getattr(self, "koi_paths", {}) or {}
+    remembered_dir = str(cfg.get(_SCENE_EXTRACT_DIR_KEY, "") or "").strip()
+    output_dir = remembered_dir if remembered_dir and Path(remembered_dir).is_dir() else ""
     if not output_dir:
-        return
-    _remember_scene_extract_dir(self, output_dir)
+        default_dir = _default_scene_extract_dir(self, path)
+        output_dir = QFileDialog.getExistingDirectory(self, tr("scene.dialog.extract_folder"), default_dir)
+        if not output_dir:
+            return
+        _remember_scene_extract_dir(self, output_dir)
     try:
         files = extract_scene_characters(path, output_dir)
         if not files:

@@ -202,6 +202,14 @@ def setup_settings_page(window):
         lambda: choose_mod_repository(self, "mod_repository_2", tr("settings.paths.mod_repository_2")),
         lambda: open_koi_path(self, "mod_repository_2", tr("settings.paths.mod_repository_2")),
     )
+    self.koi_scene_extract_line = _path_row(
+        self,
+        koi_layout,
+        tr("settings.paths.scene_extract_dir"),
+        lambda: choose_scene_extract_dir(self),
+        lambda: open_koi_path(self, "koi_scene_extract_dir", tr("settings.paths.scene_extract_dir")),
+        clear_callback=lambda: clear_scene_extract_dir(self),
+    )
 
     self.koi_paths_status_label = QLabel(tr("settings.paths.not_loaded"), group_koi)
     self.koi_paths_status_label.setObjectName("ToolDetailLabel")
@@ -1082,6 +1090,38 @@ def choose_mod_repository(self, key: str = "mod_repository", label: str = ""):
         self.log(tr("settings.paths.log.named_set", label=label, path=path))
 
 
+def choose_scene_extract_dir(self) -> None:
+    label = tr("settings.paths.scene_extract_dir")
+    cfg = getattr(self, "koi_paths", {}) or {}
+    current = str(cfg.get("koi_scene_extract_dir", "") or "").strip()
+    start = current if Path(current).is_dir() else ""
+    path = QFileDialog.getExistingDirectory(
+        self,
+        tr("settings.paths.choose_named", label=label),
+        start,
+    )
+    if not path:
+        return
+    cfg["koi_scene_extract_dir"] = str(Path(path))
+    self.koi_paths = cfg
+    self.save_config()
+    refresh_koi_path_settings(self)
+    if hasattr(self, "log"):
+        self.log(tr("settings.paths.log.named_set", label=label, path=path))
+
+
+def clear_scene_extract_dir(self) -> None:
+    cfg = getattr(self, "koi_paths", {}) or {}
+    if not str(cfg.get("koi_scene_extract_dir", "") or "").strip():
+        return
+    cfg.pop("koi_scene_extract_dir", None)
+    self.koi_paths = cfg
+    self.save_config()
+    refresh_koi_path_settings(self)
+    if hasattr(self, "log"):
+        self.log(tr("settings.paths.log.named_cleared", label=tr("settings.paths.scene_extract_dir")))
+
+
 def _mod_repository_risky_location_reason(path: str | Path) -> str:
     try:
         target = Path(path).expanduser()
@@ -1386,6 +1426,8 @@ def refresh_koi_path_settings(self):
         self.koi_repo_line.setText(cfg.get("mod_repository", ""))
     if hasattr(self, "koi_repo_2_line"):
         self.koi_repo_2_line.setText(cfg.get("mod_repository_2", ""))
+    if hasattr(self, "koi_scene_extract_line"):
+        self.koi_scene_extract_line.setText(str(cfg.get("koi_scene_extract_dir", "") or ""))
     if hasattr(self, "koi_zipmod_index_line"):
         self.koi_zipmod_index_line.setText(str(default_cache_path().parent))
     if hasattr(self, "resource_browser_cache_line"):
