@@ -6,7 +6,7 @@ import json
 import struct
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .dependency_reader import (
     KNOWN_PLUGIN_GUIDS,
@@ -272,6 +272,33 @@ def parse_scene_header(extra: bytes) -> SceneHeaderInfo:
     except Exception as exc:
         info.parse_error = str(exc)
     return info
+
+
+def is_scene_card_file(path: str | Path) -> bool:
+    """Validate a scene card from its small header without reading its full payload."""
+
+    payload = read_png_payload(
+        Path(path),
+        keep_png_bytes=False,
+        extra_read_limit=64,
+    )
+    if not payload.is_png:
+        return False
+    return not bool(parse_scene_header(payload.extra_bytes or b"").parse_error)
+
+
+def _emit_scene_progress(
+    callback: Callable[[int, str], None] | None,
+    value: int,
+    stage: str,
+) -> None:
+    if callback is None:
+        return
+    try:
+        callback(max(0, min(int(value), 100)), str(stage))
+    except Exception:
+        # Progress reporting must never make the read-only parser fail.
+        pass
 
 
 def _unique_requirement_guids(requirements: List[ModRequirement]) -> List[str]:
@@ -1182,25 +1209,35 @@ def _scene_object_type_counts(objects: List[SceneObjectSummary]) -> Dict[str, in
     return dict(sorted(counts.items(), key=lambda item: item[0].lower()))
 
 
-def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
+def inspect_scene_card(
+    path: str | Path,
+    *,
+    progress_callback: Callable[[int, str], None] | None = None,
+) -> KoiSceneInfo:
     path = Path(path)
-    payload = read_png_payload(path)
+    _emit_scene_progress(progress_callback, 2, "reading")
+    payload = read_png_payload(path, keep_png_bytes=False)
     warnings: list[str] = []
     if not payload.is_png:
+        _emit_scene_progress(progress_callback, 100, "complete")
         return KoiSceneInfo(path=str(path), file_name=path.name, is_png=False, is_scene=False, file_size=path.stat().st_size if path.exists() else 0, warnings=[payload.error or tr("report.inspect_scene_card.text_edeb0a2677")])
     extra = payload.extra_bytes or b""
+    _emit_scene_progress(progress_callback, 10, "header")
     header = parse_scene_header(extra)
     is_scene = not bool(header.parse_error)
     if header.parse_error:
         warnings.append(tr("report.inspect_scene_card.text_78142333d9", value1=header.parse_error))
+    _emit_scene_progress(progress_callback, 18, "characters")
     embedded_pairs = find_embedded_scene_characters(extra) if is_scene else []
     embedded = [item for item, _ in embedded_pairs]
     scene_objects: list[SceneObjectSummary] = []
     environment = SceneEnvironmentSummary()
+    _emit_scene_progress(progress_callback, 28, "objects")
     if is_scene:
         scene_objects, environment = parse_scene_object_tree(extra, header)
         if environment.parse_error and not scene_objects:
             warnings.append(tr("report.inspect_scene_card.text_0abaa4216e", value1=environment.parse_error))
+    _emit_scene_progress(progress_callback, 38, "timeline")
     timeline = (
         analyze_scene_timeline_bytes(extra, scene_objects=scene_objects)
         if is_scene
@@ -1210,6 +1247,7 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
             parse_error=tr("timeline.error.not_scene"),
         )
     )
+    _emit_scene_progress(progress_callback, 68, "dependencies")
     requirements = filter_zipmod_requirements(extract_requirements_from_bytes(extra, source="scene_extra")) if is_scene else []
     embedded_requirements = [
         ModRequirement(guid=guid, source="scene_embedded_kkex")
@@ -1220,7 +1258,8 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
     required_mod_guids = _unique_requirement_guids(all_requirements)
     if is_scene and header.object_count >= 0 and not embedded:
         warnings.append(tr("report.inspect_scene_card.text_df595cae0f"))
-    return KoiSceneInfo(
+    _emit_scene_progress(progress_callback, 96, "report")
+    info = KoiSceneInfo(
         path=str(path),
         file_name=path.name,
         is_png=True,
@@ -1245,6 +1284,29 @@ def inspect_scene_card(path: str | Path) -> KoiSceneInfo:
         analysis_notes=_scene_analysis_notes(header, embedded, all_requirements, scene_objects, environment) if is_scene else [],
         warnings=warnings,
     )
+    _emit_scene_progress(progress_callback, 100, "complete")
+    return info
+
+
+def inspect_scene_card_process_job(path: str, connection) -> None:
+    """Run scene analysis in a child process and stream progress through a pipe."""
+
+    try:
+        info = inspect_scene_card(
+            path,
+            progress_callback=lambda value, stage: connection.send(("progress", value, stage)),
+        )
+        connection.send(("finished", info))
+    except Exception as exc:
+        try:
+            connection.send(("failed", str(exc)))
+        except Exception:
+            pass
+    finally:
+        try:
+            connection.close()
+        except Exception:
+            pass
 
 
 def _scene_info_dict(info: KoiSceneInfo) -> Dict[str, Any]:

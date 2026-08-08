@@ -180,6 +180,8 @@ from .scene_data import (
     extract_scene_characters,
     extract_scene_zipmod_requirements,
     inspect_scene_card,
+    inspect_scene_card_process_job,
+    is_scene_card_file,
     scene_dependency_report_to_text,
     scene_info_json,
     scene_info_to_text,

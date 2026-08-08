@@ -1,15 +1,17 @@
+import multiprocessing
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QUrl
+from PySide6.QtCore import QEvent, QObject, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QTextEdit, QVBoxLayout, QSizePolicy, QComboBox, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QTextEdit, QVBoxLayout, QSizePolicy, QComboBox, QWidget
 
 from app.i18n import tr
 from core.koi_tools import (
     analyze_scene_mod_dependencies,
     export_scene_info_json,
     extract_scene_characters,
-    inspect_scene_card,
+    inspect_scene_card_process_job,
+    is_scene_card_file,
     scene_dependency_report_to_text,
     scene_info_to_text,
     format_timeline_duration,
@@ -17,6 +19,101 @@ from core.koi_tools import (
 
 
 _SCENE_EXTRACT_DIR_KEY = "koi_scene_extract_dir"
+
+
+class _SceneAnalysisWorker(QObject):
+    progress = Signal(int, str)
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, path: str):
+        super().__init__()
+        self.path = str(path)
+
+    @Slot()
+    def run(self) -> None:
+        process = None
+        receiver = None
+        sender = None
+        terminal_message_received = False
+        try:
+            context = multiprocessing.get_context("spawn")
+            receiver, sender = context.Pipe(duplex=False)
+            process = context.Process(
+                target=inspect_scene_card_process_job,
+                args=(self.path, sender),
+                daemon=True,
+            )
+            process.start()
+            sender.close()
+            sender = None
+
+            while process.is_alive() or receiver.poll():
+                if not receiver.poll(0.1):
+                    continue
+                try:
+                    message = receiver.recv()
+                except EOFError:
+                    break
+                if not isinstance(message, tuple) or not message:
+                    continue
+                kind = message[0]
+                if kind == "progress" and len(message) >= 3:
+                    self.progress.emit(int(message[1]), str(message[2]))
+                elif kind == "finished" and len(message) >= 2:
+                    terminal_message_received = True
+                    self.finished.emit(message[1])
+                    break
+                elif kind == "failed" and len(message) >= 2:
+                    terminal_message_received = True
+                    self.failed.emit(str(message[1]))
+                    break
+
+            process.join()
+            if not terminal_message_received:
+                self.failed.emit(tr("scene.error.process_exit", code=process.exitcode))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+        finally:
+            if sender is not None:
+                try:
+                    sender.close()
+                except Exception:
+                    pass
+            if receiver is not None:
+                try:
+                    receiver.close()
+                except Exception:
+                    pass
+            if process is not None and process.is_alive():
+                process.terminate()
+                process.join()
+
+
+class _SceneAnalysisUiBridge(QObject):
+    """Receive worker signals on the GUI thread before touching widgets."""
+
+    def __init__(self, owner, path: str, thread: QThread):
+        super().__init__(owner)
+        self.owner = owner
+        self.path = str(path)
+        self.thread = thread
+
+    @Slot(int, str)
+    def on_progress(self, value: int, stage: str) -> None:
+        _update_scene_analysis_progress(self.owner, value, stage)
+
+    @Slot(object)
+    def on_finished(self, info) -> None:
+        _scene_analysis_succeeded(self.owner, self.path, info)
+
+    @Slot(str)
+    def on_failed(self, message: str) -> None:
+        _scene_analysis_failed(self.owner, self.path, message)
+
+    @Slot()
+    def on_thread_finished(self) -> None:
+        _scene_analysis_thread_finished(self.owner, self.thread, self)
 
 
 class _SceneCardDropFilter(QObject):
@@ -71,6 +168,7 @@ def setup_koi_scene_page(window):
     btn_extract.clicked.connect(lambda: extract_scene_embedded_characters(self))
     btn_export = QPushButton(tr("scene.export_json"))
     btn_export.clicked.connect(lambda: export_scene_json(self))
+    self.koi_scene_action_buttons = (btn_select, btn_analyze, btn_extract, btn_export)
     for button in (btn_select, btn_analyze, btn_extract, btn_export):
         button.setFixedHeight(30)
     row.addWidget(btn_select)
@@ -84,6 +182,16 @@ def setup_koi_scene_page(window):
     self.koi_scene_path_label.setObjectName("ToolHintLabel")
     self.koi_scene_path_label.setWordWrap(True)
     actions_layout.addWidget(self.koi_scene_path_label)
+
+    self.koi_scene_progress = QProgressBar()
+    # Reuse the app-painted task progress style so packaged builds never fall
+    # back to the native Windows progress-bar appearance.
+    self.koi_scene_progress.setObjectName("TaskProgressBar")
+    self.koi_scene_progress.setRange(0, 100)
+    self.koi_scene_progress.setValue(0)
+    self.koi_scene_progress.setTextVisible(True)
+    self.koi_scene_progress.setVisible(False)
+    actions_layout.addWidget(self.koi_scene_progress)
     layout.addWidget(group_actions)
 
     group_timeline, timeline_layout = self.create_card(tr("timeline.ui.title"), "KoiSharePanel")
@@ -195,8 +303,7 @@ def _is_scene_card_drop_path(self, path: str) -> bool:
     if key in cache:
         return bool(cache[key])
     try:
-        info = inspect_scene_card(path)
-        ok = bool(info.is_png and info.is_scene)
+        ok = bool(is_scene_card_file(path))
     except Exception:
         ok = False
     cache[key] = ok
@@ -207,6 +314,8 @@ def _is_scene_card_drop_path(self, path: str) -> bool:
 
 
 def _scene_card_path_from_drop_event(self, event, *, require_scene: bool) -> str:
+    if _scene_analysis_busy(self):
+        return ""
     paths = _drop_event_local_files(event)
     if len(paths) != 1:
         return ""
@@ -224,6 +333,8 @@ def _set_scene_path(self, path: str, *, source_label: str = "") -> None:
     self.koi_scene_last_mod_report = None
     if hasattr(self, "koi_scene_path_label"):
         self.koi_scene_path_label.setText(path)
+    if hasattr(self, "koi_scene_timeline_summary"):
+        self.koi_scene_timeline_summary.setText(tr("timeline.ui.placeholder"))
     if hasattr(self, "log"):
         self.log(tr("scene.log.selected", source=source_label or tr("scene.source.selected"), path=path))
 
@@ -258,35 +369,122 @@ def _remember_scene_extract_dir(self, output_dir: str) -> None:
         save_config()
 
 
-def analyze_scene_card(self):
+def _scene_analysis_busy(self) -> bool:
+    thread = getattr(self, "koi_scene_analysis_thread", None)
+    return bool(thread is not None and thread.isRunning())
+
+
+def _set_scene_analysis_busy(self, busy: bool) -> None:
+    for button in getattr(self, "koi_scene_action_buttons", ()):
+        button.setEnabled(not busy)
+    progress = getattr(self, "koi_scene_progress", None)
+    if progress is not None:
+        progress.setVisible(busy)
+        if busy:
+            progress.setValue(0)
+            progress.setFormat(tr("scene.progress.starting"))
+
+
+def _update_scene_analysis_progress(self, value: int, stage: str) -> None:
+    progress = getattr(self, "koi_scene_progress", None)
+    if progress is None:
+        return
+    label = tr(f"scene.progress.{stage}")
+    progress.setValue(max(0, min(int(value), 100)))
+    progress.setFormat(f"{label}  %p%")
+
+
+def _apply_scene_analysis(self, info) -> None:
+    self.koi_scene_last_info = info
+    self.koi_scene_result.setPlainText(scene_info_to_text(info))
+    if hasattr(self, "koi_scene_timeline_summary"):
+        timeline = info.timeline
+        self.koi_scene_timeline_summary.setText(
+            tr(
+                "timeline.ui.summary",
+                classification=tr(f"timeline.classification.{timeline.classification}"),
+                present=tr("common.yes") if timeline.timeline_present else tr("common.no"),
+                duration=format_timeline_duration(timeline.duration_seconds, known=timeline.duration_known),
+                sfx=tr("common.yes") if timeline.sfx_detected else tr("common.no"),
+                confidence=tr(f"timeline.confidence.{timeline.classification_confidence}"),
+                tracks=timeline.interpolable_count,
+                keyframes=timeline.keyframe_count,
+                character=timeline.character_motion_track_count,
+                presets=timeline.studio_animation_reference_count,
+            )
+        )
+    if hasattr(self, "log"):
+        self.log(
+            tr(
+                "scene.log.analyzed",
+                objects=info.object_count if info.object_count >= 0 else "-",
+                characters=info.embedded_character_count,
+                dependencies=info.required_mod_count,
+            )
+        )
+
+
+def _scene_analysis_succeeded(self, path: str, info) -> None:
+    if path != _scene_path(self):
+        return
+    _apply_scene_analysis(self, info)
+    callback = getattr(self, "koi_scene_analysis_on_success", None)
+    self.koi_scene_analysis_on_success = None
+    if callable(callback):
+        callback(info)
+
+
+def _scene_analysis_failed(self, path: str, message: str) -> None:
+    self.koi_scene_analysis_on_success = None
+    if path == _scene_path(self):
+        QMessageBox.warning(self, tr("scene.error.analysis"), message)
+
+
+def _scene_analysis_thread_finished(self, thread: QThread, bridge: QObject | None = None) -> None:
+    if getattr(self, "koi_scene_analysis_thread", None) is not thread:
+        return
+    self.koi_scene_analysis_thread = None
+    self.koi_scene_analysis_worker = None
+    self.koi_scene_analysis_bridge = None
+    _set_scene_analysis_busy(self, False)
+    progress = getattr(self, "koi_scene_progress", None)
+    if progress is not None:
+        progress.setValue(100)
+        QTimer.singleShot(650, lambda: progress.setVisible(False) if not _scene_analysis_busy(self) else None)
+    if bridge is not None:
+        bridge.deleteLater()
+
+
+def analyze_scene_card(self, on_success=None):
     path = _scene_path(self)
     if not path:
         QMessageBox.information(self, tr("scene.info.title"), tr("scene.prompt.select"))
         return
-    try:
-        info = inspect_scene_card(path)
-        self.koi_scene_last_info = info
-        self.koi_scene_result.setPlainText(scene_info_to_text(info))
-        if hasattr(self, "koi_scene_timeline_summary"):
-            timeline = info.timeline
-            self.koi_scene_timeline_summary.setText(
-                tr(
-                    "timeline.ui.summary",
-                    classification=tr(f"timeline.classification.{timeline.classification}"),
-                    present=tr("common.yes") if timeline.timeline_present else tr("common.no"),
-                    duration=format_timeline_duration(timeline.duration_seconds, known=timeline.duration_known),
-                    sfx=tr("common.yes") if timeline.sfx_detected else tr("common.no"),
-                    confidence=tr(f"timeline.confidence.{timeline.classification_confidence}"),
-                    tracks=timeline.interpolable_count,
-                    keyframes=timeline.keyframe_count,
-                    character=timeline.character_motion_track_count,
-                    presets=timeline.studio_animation_reference_count,
-                )
-            )
-        if hasattr(self, "log"):
-            self.log(tr("scene.log.analyzed", objects=info.object_count if info.object_count >= 0 else "-", characters=info.embedded_character_count, dependencies=info.required_mod_count))
-    except Exception as exc:
-        QMessageBox.warning(self, tr("scene.error.analysis"), str(exc))
+    if _scene_analysis_busy(self):
+        return
+
+    self.koi_scene_analysis_on_success = on_success
+    _set_scene_analysis_busy(self, True)
+    self.koi_scene_result.setPlainText(tr("scene.progress.started"))
+
+    thread = QThread(self)
+    worker = _SceneAnalysisWorker(path)
+    bridge = _SceneAnalysisUiBridge(self, path, thread)
+    self.koi_scene_analysis_thread = thread
+    self.koi_scene_analysis_worker = worker
+    self.koi_scene_analysis_bridge = bridge
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+    worker.progress.connect(bridge.on_progress)
+    worker.finished.connect(bridge.on_finished)
+    worker.failed.connect(bridge.on_failed)
+    worker.finished.connect(thread.quit)
+    worker.failed.connect(thread.quit)
+    worker.finished.connect(worker.deleteLater)
+    worker.failed.connect(worker.deleteLater)
+    thread.finished.connect(bridge.on_thread_finished)
+    thread.finished.connect(thread.deleteLater)
+    thread.start()
 
 
 def export_scene_json(self):
@@ -296,8 +494,8 @@ def export_scene_json(self):
         if not path:
             QMessageBox.information(self, tr("scene.info.title"), tr("scene.prompt.select_analyze"))
             return
-        info = inspect_scene_card(path)
-        self.koi_scene_last_info = info
+        analyze_scene_card(self, on_success=lambda _info: export_scene_json(self))
+        return
     default = str(Path(info.path).with_suffix(".koi_scene.json"))
     target, _ = QFileDialog.getSaveFileName(self, tr("scene.dialog.export_json"), default, tr("scene.dialog.json_filter"))
     if not target:
