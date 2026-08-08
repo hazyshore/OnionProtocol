@@ -130,6 +130,74 @@ def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -
     assert ordinary_zip.target.startswith("共享/其他文件/压缩包/")
 
 
+def test_unknown_generic_resources_are_shared_and_preview_images_stay_together(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    (source / "Package" / "5 PREVIEW").mkdir(parents=True)
+    (source / "Package" / "Overlays").mkdir(parents=True)
+    (source / "Package" / "5 PREVIEW" / "render.png").write_bytes(b"png")
+    (source / "Package" / "5 PREVIEW" / "render.jpg").write_bytes(b"jpg")
+    (source / "Package" / "Overlays" / "face.png").write_bytes(b"texture")
+    (source / "Package" / "heels.txt").write_text("heel", encoding="utf-8")
+    plan = scan_cleanup(_options(source, backup_enabled=False))
+    preview_png = next(item for item in plan.entries if item.source.endswith("render.png"))
+    preview_jpg = next(item for item in plan.entries if item.source.endswith("render.jpg"))
+    texture = next(item for item in plan.entries if item.source.endswith("face.png"))
+    highheel = next(item for item in plan.entries if item.source.endswith("heels.txt"))
+    assert preview_png.target.startswith("共享/其他文件/图片/")
+    assert preview_jpg.target.startswith("共享/其他文件/图片/")
+    assert texture.target == "共享/贴图/Package/Overlays/face.png"
+    assert highheel.target == "共享/高跟/Package/heels.txt"
+    assert not texture.error
+    assert not highheel.error
+
+
+def test_missing_mod_version_is_warning_not_review_block(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    with zipfile.ZipFile(source / "no-version.zipmod", "w") as archive:
+        archive.writestr("manifest.xml", "<manifest><guid>com.test.mod</guid><name>Test Mod</name></manifest>")
+        archive.writestr("abdata/test.bytes", b"mod")
+    entry = next(item for item in scan_cleanup(_options(source, backup_enabled=False)).entries if item.kind == "mod")
+    assert entry.status == "pending"
+    assert entry.reason.endswith("manifest:version_missing")
+    assert not entry.error
+
+
+def test_archive_with_nested_zipmod_is_marked_for_followup(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    with zipfile.ZipFile(source / "bundle.zip", "w") as archive:
+        archive.writestr("package/mod.zipmod", b"not a standalone manifest")
+    entry = next(item for item in scan_cleanup(_options(source, backup_enabled=False)).entries)
+    assert entry.reason == "archive:nested_zipmod"
+    assert entry.target.startswith("共享/其他文件/压缩包/")
+
+
+def test_strict_duplicate_check_skips_same_hash_with_different_names(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "first.bin").write_bytes(b"same content")
+    (source / "second.bin").write_bytes(b"same content")
+    plan = scan_cleanup(_options(source, backup_enabled=False))
+    result = execute_cleanup(plan)
+    assert result.copied == 1
+    assert result.skipped == 1
+    assert any("duplicate_hash:" in entry.reason for entry in plan.entries if entry.status == "skipped")
+    assert cleanup_plan_from_manifest(result.manifest_path).entries == []
+
+
+def test_other_files_have_program_and_media_buckets(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "tool.py").write_text("print('ok')", encoding="utf-8")
+    (source / "clip.mp4").write_bytes(b"video")
+    plan = scan_cleanup(_options(source, backup_enabled=False))
+    program = next(item for item in plan.entries if item.source.endswith("tool.py"))
+    media = next(item for item in plan.entries if item.source.endswith("clip.mp4"))
+    assert program.target.startswith("共享/其他文件/程序与源码/")
+    assert media.target.startswith("共享/其他文件/媒体/")
+
+
 def test_author_package_context_classifies_texture_preview_and_highheel(tmp_path: Path) -> None:
     source = tmp_path / "source"
     (source / "1" / "2 KKS CARD").mkdir(parents=True)

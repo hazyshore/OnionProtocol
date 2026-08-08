@@ -48,6 +48,18 @@ _ARCHIVE_EXTENSIONS = {".zip", ".zipmod", ".rar", ".7z", ".tar", ".gz", ".bz2"}
 _DOCUMENT_EXTENSIONS = {".txt", ".md", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".json", ".xml"}
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tga", ".dds", ".psd"}
 _TEXTURE_EXTENSIONS = _IMAGE_EXTENSIONS
+_MEDIA_EXTENSIONS = {
+    ".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".wma",
+    ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".flv",
+}
+_FONT_EXTENSIONS = {".ttf", ".otf", ".woff", ".woff2", ".eot"}
+_LOG_EXTENSIONS = {".log", ".trace", ".dmp", ".index"}
+_PROGRAM_EXTENSIONS = {
+    ".py", ".pyw", ".js", ".jsx", ".ts", ".tsx", ".php", ".phtml",
+    ".html", ".htm", ".css", ".scss", ".sass", ".less", ".c", ".h",
+    ".cc", ".cpp", ".cxx", ".hpp", ".hlsl", ".shader", ".cs", ".java",
+    ".go", ".rs", ".swift", ".m", ".mm", ".sh", ".ps1", ".yml", ".yaml",
+}
 _DEFAULT_GEN1_KEYWORDS = ("kk", "koikatu", "kkp")
 _DEFAULT_GEN2_KEYWORDS = ("kks", "sunshine", "ks")
 _MANIFEST_NAME = "onion_cleanup_manifest.json"
@@ -271,8 +283,6 @@ def _apply_context_hints(entry: "CleanupEntry", path: Path, options: "CleanupOpt
         entry.reason = f"{entry.reason};context:{context}" if entry.reason else f"context:{context}"
     if entry.kind not in {"mod", "mod_dir"} and not options.split_generations:
         entry.generation = "all"
-    elif entry.generation == "unknown" and entry.category in {"贴图", "高跟", "Mod", "服装卡", "场景卡"}:
-        entry.error = entry.error or "generation unknown; moved to review path"
 
 
 def _game_from_card_type(card_type: str) -> str:
@@ -324,6 +334,34 @@ def _manifest_from_directory(path: Path) -> dict[str, object] | None:
 def _archive_member_names(path: Path) -> list[str]:
     with zipfile.ZipFile(path, "r") as archive:
         return [name for name in archive.namelist() if name and not name.endswith("/")]
+
+
+def _archive_contains_nested_zipmod(path: Path) -> bool:
+    """Return whether an otherwise unrecognized archive bundles ZIPMOD files."""
+    try:
+        return any(Path(name).suffix.casefold() == ".zipmod" for name in _archive_member_names(path))
+    except Exception:
+        return False
+
+
+def _other_file_bucket(suffix: str) -> str:
+    """Choose a useful bucket for files that are not cards or Mods."""
+    suffix = suffix.casefold()
+    if suffix in _ARCHIVE_EXTENSIONS:
+        return "压缩包"
+    if suffix in _DOCUMENT_EXTENSIONS:
+        return "文档"
+    if suffix in _MEDIA_EXTENSIONS:
+        return "媒体"
+    if suffix in _FONT_EXTENSIONS:
+        return "字体"
+    if suffix in _LOG_EXTENSIONS:
+        return "日志"
+    if suffix in _IMAGE_EXTENSIONS:
+        return "图片"
+    if suffix in _PROGRAM_EXTENSIONS:
+        return "程序与源码"
+    return "未识别"
 
 
 def _directory_size(path: Path) -> int:
@@ -623,6 +661,11 @@ def _target_relative(entry: CleanupEntry) -> str:
         # Mods are shared by KK and KKS; keep the output flat for direct use.
         return f"共享/Mod/{Path(entry.source).stem}.zipmod"
     if entry.category in {"贴图", "高跟"}:
+        # Generic overlays and Stiletto definitions often do not carry a
+        # game marker.  They are still useful shared resources; do not put
+        # them into a misleading generation-review directory.
+        if entry.generation == "unknown":
+            return f"共享/{entry.category}/{entry.relative_source}"
         return f"{scope}/{entry.category}/{generation}/{entry.relative_source}"
     return f"{scope}/其他文件/{entry.relative_source}"
 
@@ -658,8 +701,7 @@ def _entry_for_mod_directory(path: Path, root: Path, options: CleanupOptions) ->
         size_bytes=_directory_size(path),
     )
     if not _text(manifest.get("version")):
-        entry.status = "review"
-        entry.error = "manifest version missing"
+        entry.reason += ";manifest:version_missing"
     _apply_context_hints(entry, path, options)
     entry.target = _target_relative(entry)
     return entry
@@ -753,7 +795,9 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             entry.kind = "preview"
             entry.reason = f"preview_folder:{context_marker}"
             _apply_context_hints(entry, path, options)
-            entry.target = _target_relative(entry)
+            # Keep preview images together regardless of whether the image is
+            # PNG (handled in this card-probe branch) or another image type.
+            entry.target = f"共享/其他文件/图片/{relative}"
             return entry
         if keyword or context_kind == "texture":
             entry.category = "贴图"
@@ -783,14 +827,16 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             entry.name = _text(manifest.get("name")) or path.stem
             entry.reason = "manifest:guid"
             if not _text(manifest.get("version")):
-                entry.status = "review"
-                entry.error = "manifest version missing"
+                # A missing version is metadata debt, not a reason to block a
+                # valid GUID-bearing Mod from being copied into the shared
+                # repository.
+                entry.reason += ";manifest:version_missing"
             entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
             _apply_context_hints(entry, path, options)
             entry.target = _target_relative(entry)
             return entry
         entry.category = "其他文件"
-        entry.reason = "plain_archive"
+        entry.reason = "archive:nested_zipmod" if _archive_contains_nested_zipmod(path) else "plain_archive"
         _apply_context_hints(entry, path, options)
         entry.target = f"共享/其他文件/压缩包/{relative}"
         return entry
@@ -815,14 +861,7 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
     entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
     _apply_context_hints(entry, path, options)
     if entry.category == "其他文件":
-        if suffix in _ARCHIVE_EXTENSIONS:
-            entry.target = f"共享/其他文件/压缩包/{relative}"
-        elif suffix in _DOCUMENT_EXTENSIONS:
-            entry.target = f"共享/其他文件/文档/{relative}"
-        elif suffix in _IMAGE_EXTENSIONS:
-            entry.target = f"共享/其他文件/图片/{relative}"
-        else:
-            entry.target = f"共享/其他文件/其他/{relative}"
+        entry.target = f"共享/其他文件/{_other_file_bucket(suffix)}/{relative}"
     else:
         entry.target = _target_relative(entry)
     return entry
@@ -966,6 +1005,23 @@ def execute_cleanup(
     )
     manifest_path = output / _MANIFEST_NAME
     result.manifest_path = str(manifest_path)
+    # Keep a lightweight size index so strict duplicate checking can detect
+    # identical files even when their source names (and therefore requested
+    # targets) differ.  Hashing is deferred until a same-size candidate is
+    # encountered to avoid making the normal cleanup path slower.
+    global_hashes: dict[int, list[tuple[str, str]]] = {}
+
+    def _remember_hash(source_path: Path, source_hash: str, target_path: Path) -> None:
+        if not source_hash or not source_path.is_file():
+            return
+        try:
+            size = source_path.stat().st_size
+        except Exception:
+            return
+        candidates = global_hashes.setdefault(size, [])
+        if not any(existing_hash == source_hash for existing_hash, _ in candidates):
+            candidates.append((source_hash, str(target_path.relative_to(output))))
+
     total = max(len(plan.entries), 1)
     for index, entry in enumerate(plan.entries, 1):
         if cancel is not None and cancel():
@@ -993,6 +1049,24 @@ def execute_cleanup(
                 result.awaiting_review += 1
                 result.skipped += 1
                 continue
+            if options.strict_duplicate_check and source.is_file() and entry.status != "review":
+                try:
+                    source_size = source.stat().st_size
+                except Exception:
+                    source_size = -1
+                same_size_candidates = global_hashes.get(source_size, [])
+                if same_size_candidates:
+                    entry.source_sha256 = _sha256(source)
+                    duplicate = next(
+                        (target_name for known_hash, target_name in same_size_candidates if known_hash == entry.source_sha256),
+                        "",
+                    )
+                    if duplicate:
+                        entry.target = duplicate
+                        entry.status = "skipped"
+                        entry.reason = f"{entry.reason};duplicate_hash:{duplicate}"
+                        result.skipped += 1
+                        continue
             is_garbage = entry.reason == "garbage_name"
             if is_garbage and options.clean_garbage:
                 if options.backup_enabled:
@@ -1021,6 +1095,7 @@ def execute_cleanup(
                 if requested.exists() and options.strict_duplicate_check:
                     if entry.source_sha256 and _sha256(requested) == entry.source_sha256:
                         entry.status = "skipped"
+                        _remember_hash(source, entry.source_sha256, requested)
                         result.skipped += 1
                         continue
                     probe = requested.with_name(f".{requested.name}.probe")
@@ -1034,6 +1109,7 @@ def execute_cleanup(
                             if _sha256(requested) == _sha256(probe):
                                 probe.unlink(missing_ok=True)
                                 entry.status = "skipped"
+                                _remember_hash(source, entry.source_sha256, requested)
                                 result.skipped += 1
                                 continue
                         finally:
@@ -1048,6 +1124,7 @@ def execute_cleanup(
                     continue
                 entry.status = "normalized"
                 result.normalized += 1
+                _remember_hash(source, entry.source_sha256, target)
                 if mode == "packed":
                     result.mod_packed += 1
                 elif mode == "normalized":
@@ -1060,6 +1137,7 @@ def execute_cleanup(
                 target, collision = _create_unique_target(target, entry.source_sha256, options.strict_duplicate_check)
                 if target is None:
                     entry.status = "skipped"
+                    _remember_hash(source, entry.source_sha256, output / entry.target)
                     result.skipped += 1
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -1068,6 +1146,7 @@ def execute_cleanup(
                 result.copied += 1
                 if not entry.source_sha256:
                     entry.source_sha256 = _sha256(target)
+                _remember_hash(source, entry.source_sha256, target)
                 if collision == "renamed":
                     entry.reason = f"{entry.reason};renamed"
             backup_ok = True
