@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+from pathlib import Path
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from PySide6.QtCore import Qt
+
+from core.koi_loader.mod_updater import (
+    ModUpdateManifest,
+    ModUpdateRemoteFile,
+    apply_mod_update,
+    build_update_task,
+    fetch_update_sources,
+    manifest_applies,
+    parse_update_manifest,
+)
+from core.koi_loader.mod_update_index import build_remote_mod_update_index, write_remote_mod_update_index
+
+
+MANIFEST = """<Updates><Version>5</Version><UpdateInfo>
+<GUID>demo.guid</GUID><Name>Demo Modpack</Name><ClientPath>mods\\Demo</ClientPath>
+<ServerPath>files</ServerPath><Recursive>true</Recursive><RemoveExtraClientFiles>true</RemoveExtraClientFiles>
+<Versioning>Contents</Versioning><InstallByDefault>Always</InstallByDefault>
+<SupportedGames><GameType>KK</GameType></SupportedGames>
+<Conditions><Condition Type=\"ClientFileNotExists\" Operand=\"never.flag\" /></Conditions>
+<ContentHashes><ContentHash RelativeFileName=\"a.zipmod\" FileHash=\"0x352441c2\" /></ContentHashes>
+</UpdateInfo></Updates>"""
+
+
+def test_parse_manifest_and_conditions(tmp_path: Path):
+    entries = parse_update_manifest(MANIFEST, "https://example.test/source/")
+    assert len(entries) == 1
+    item = entries[0]
+    assert item.guid == "demo.guid"
+    assert item.target_relative_path == "mods/Demo"
+    assert item.recursive is True
+    assert item.remove_extra_client_files is True
+    assert item.versioning == "contents"
+    assert item.content_hashes[0].file_hash == 0x352441C2
+    assert manifest_applies(item, "kk", tmp_path)
+    assert not manifest_applies(item, "kks", tmp_path)
+    (tmp_path / "never.flag").write_text("1", encoding="utf-8")
+    assert not manifest_applies(item, "kk", tmp_path)
+
+
+def test_source_list_rot13_is_decoded():
+    source = "https://enj.rknzcyr.pbz/hcqngrf.com"
+    result = fetch_update_sources(fetcher=lambda _url, _timeout: (source + "\n# comment\n").encode())
+    assert result[0].url == "https://raw.example.com/updates.com"
+
+
+def test_path_traversal_is_rejected(tmp_path: Path):
+    manifest = ModUpdateManifest(
+        source_url="https://example.test/",
+        guid="x",
+        name="x",
+        client_path="mods",
+        server_path="files",
+        install_by_default="always",
+    )
+    with pytest.raises(ValueError):
+        build_update_task(
+            manifest,
+            [ModUpdateRemoteFile(manifest.source_url, manifest.guid, "../bad", "https://example.test/bad")],
+            tmp_path,
+        )
+
+
+def test_build_task_marks_extra_without_selecting_it(tmp_path: Path):
+    target = tmp_path / "mods" / "Demo"
+    target.mkdir(parents=True)
+    (target / "old.zipmod").write_bytes(b"old")
+    manifest = ModUpdateManifest(
+        source_url="file:///remote/",
+        guid="x",
+        name="x",
+        client_path="mods/Demo",
+        server_path="files",
+        remove_extra_client_files=True,
+        install_by_default="Always",
+    )
+    task = build_update_task(
+        manifest,
+        [ModUpdateRemoteFile(manifest.source_url, manifest.guid, "new.zipmod", "file:///remote/new.zipmod", size=3)],
+        tmp_path,
+    )
+    assert task.selected
+    assert {item.action for item in task.items} == {"new", "extra"}
+    assert not next(item for item in task.items if item.action == "extra").selected
+
+
+def test_apply_stages_and_keeps_processing_after_one_failure(tmp_path: Path, monkeypatch):
+    target = tmp_path / "mods" / "Demo"
+    target.mkdir(parents=True)
+    old = target / "old.zipmod"
+    old.write_bytes(b"old")
+    good = target / "good.zipmod"
+    bad = target / "bad.zipmod"
+    manifest = ModUpdateManifest("file:///remote/", "x", "x", "mods/Demo", install_by_default="Always")
+    task = build_update_task(
+        manifest,
+        [
+            ModUpdateRemoteFile(manifest.source_url, manifest.guid, "good.zipmod", good.as_uri(), size=4),
+            ModUpdateRemoteFile(manifest.source_url, manifest.guid, "bad.zipmod", bad.as_uri(), size=99),
+        ],
+        tmp_path,
+    )
+    from core.koi_loader import mod_updater
+
+    monkeypatch.setattr(mod_updater, "check_running_game_processes", lambda: type("C", (), {"checked": True, "running_processes": (), "error": ""})())
+    monkeypatch.setattr(mod_updater, "clear_sideloader_zipmod_cache", lambda _config: type("C", (), {"errors": []})())
+    monkeypatch.setattr(mod_updater, "_download_file", lambda _url, destination, _timeout: destination.write_bytes(b"good" if destination.name.startswith("good") else b"bad"))
+    from core.koi_loader.mod_updater import ModUpdatePlan
+
+    result = apply_mod_update(ModUpdatePlan("kk", str(tmp_path), tasks=[task]), config={})
+    assert good.read_bytes() == b"good"
+    assert not bad.exists()
+    assert result.status == "partial"
+    assert any(item.status == "applied" for item in result.items)
+    assert any(item.status == "failed" for item in result.items)
+
+
+def test_ftp_listing_waits_for_slot_without_using_network_timeout(monkeypatch):
+    from core.koi_loader import mod_updater
+
+    manifest = ModUpdateManifest(
+        "ftp://example.test:2121",
+        "x",
+        "x",
+        "mods",
+        "remote",
+    )
+    active = 0
+    peak = 0
+
+    def fake_listing(_url, _guid, _recursive, _timeout, _cancel):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        time.sleep(0.05)
+        active -= 1
+        return []
+
+    monkeypatch.setattr(mod_updater, "_remote_files_from_ftp", fake_listing)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _item: mod_updater.list_remote_files(manifest, timeout=0.01), range(2)))
+
+    assert results == [[], []]
+    assert peak == 1
+
+
+def test_update_table_models_accept_check_state_enum_and_integer():
+    from ui.mod_upgrade.models import ModUpdateFileModel, ModUpdateTaskModel
+    from core.koi_loader.mod_updater import ModUpdateItem, ModUpdateTask
+
+    task_model = ModUpdateTaskModel()
+    task = ModUpdateTask(manifest=ModUpdateManifest("file:///", "x", "x", "mods"))
+    task_model.set_tasks([task])
+    task_index = task_model.index(0, 0)
+    assert task_model.setData(task_index, Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    assert task.selected
+    assert task_model.setData(task_index, Qt.CheckState.Unchecked.value, Qt.ItemDataRole.CheckStateRole)
+    assert not task.selected
+
+    file_model = ModUpdateFileModel()
+    item = ModUpdateItem("extra", "x", "x")
+    file_model.set_task(ModUpdateTask(manifest=task.manifest, items=[item]))
+    file_index = file_model.index(0, 0)
+    assert file_model.setData(file_index, Qt.CheckState.Checked.value, Qt.ItemDataRole.CheckStateRole)
+    assert item.selected
+    assert file_model.setData(file_index, Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
+    assert not item.selected
+
+
+def test_remote_update_index_builds_complete_tree_without_publishing_credentials(tmp_path, monkeypatch):
+    from core.koi_loader import mod_update_index
+
+    source_url = "ftp://user:password@example.test:2121"
+
+    def fake_read(url, _timeout):
+        if url.endswith("Updates.xml"):
+            return MANIFEST.encode("utf-8")
+        return b"<Updates />"
+
+    def fake_list(manifest, timeout=30.0, cancel=None):
+        return [
+            ModUpdateRemoteFile(
+                manifest.source_url,
+                manifest.guid,
+                "Author/demo.zipmod",
+                f"{manifest.source_url}/{manifest.server_path}/Author/demo.zipmod",
+                size=123,
+            )
+        ]
+
+    monkeypatch.setattr(mod_update_index, "_http_read", fake_read)
+    monkeypatch.setattr(mod_update_index, "list_remote_files", fake_list)
+    result = build_remote_mod_update_index("kk", source_urls=[source_url], pack_filter="Demo")
+
+    assert result.complete
+    assert result.file_count == 1
+    assert result.packs[0].status == "complete"
+    assert "user:password" not in str(result.to_dict())
+
+    json_path = write_remote_mod_update_index(result, tmp_path / "catalog.json")
+    gzip_path = write_remote_mod_update_index(result, tmp_path / "catalog.json.gz")
+    assert json_path.is_file()
+    assert gzip_path.is_file()
+
+
+def test_remote_update_index_refuses_partial_publish(tmp_path):
+    from core.koi_loader.mod_update_index import RemoteModUpdateIndex
+
+    incomplete = RemoteModUpdateIndex("kk", errors=["directory failed"])
+    with pytest.raises(ValueError):
+        write_remote_mod_update_index(incomplete, tmp_path / "catalog.json")

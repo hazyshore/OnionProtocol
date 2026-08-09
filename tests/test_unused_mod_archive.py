@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractItemView, QApplication
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QMessageBox, QWidget
 
 from core.koi_loader.models import ModRequirement, ZipmodInfo
 from core.koi_loader.unused_mod_archive import (
@@ -15,6 +15,7 @@ from core.koi_loader.unused_mod_archive import (
     UnusedModCandidate,
     analyze_unused_zipmods,
     _candidate_from_info,
+    normalize_unused_mod_protected_paths,
     _load_dependency_cache,
     _write_dependency_cache,
     archive_selected_zipmods,
@@ -25,6 +26,11 @@ from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from core.koi_loader.zipmod_cache import build_global_zipmod_index, load_global_zipmod_scan
 from core.koi_loader.sideloader_cache import SideloaderCacheCleanupResult
 from ui.mod_repository.unused_archive import UnusedModArchiveDialog, UnusedModFilterProxy, UnusedModTableModel
+from ui.mod_repository.unused_archive_rules import (
+    PROTECTED_PATHS_CONFIG_KEY,
+    PROTECT_SIDELOADER_CONFIG_KEY,
+    UnusedModArchiveRulesDialog,
+)
 from ui.floating_scrollbars import OVERLAY_SCROLLBAR_INSTALLED_PROPERTY
 from ui.styles import get_dark_stylesheet
 
@@ -90,7 +96,7 @@ class UnusedModArchiveTests(unittest.TestCase):
             self.assertEqual(item.status, "protected")
             self.assertFalse(item.selectable)
 
-    def test_sideloader_main_folder_character_mod_remains_candidate(self):
+    def test_sideloader_main_folder_is_protected_by_default(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)
             path = root / "Sideloader Modpack" / "author" / "clothes.zipmod"
@@ -102,8 +108,82 @@ class UnusedModArchiveTests(unittest.TestCase):
             item = _candidate_from_info(
                 _info(path, flags=["character_custom"], relative_path=str(path.relative_to(root))), source, set()
             )
-            self.assertEqual(item.status, "unreferenced")
-            self.assertTrue(item.selectable)
+            self.assertEqual(item.status, "protected")
+            self.assertFalse(item.selectable)
+
+            unprotected = _candidate_from_info(
+                _info(path, flags=["character_custom"], relative_path=str(path.relative_to(root))),
+                source,
+                set(),
+                protect_sideloader_modpack=False,
+            )
+            self.assertEqual(unprotected.status, "unreferenced")
+            self.assertTrue(unprotected.selectable)
+
+    def test_sideloader_future_category_is_protected(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            path = root / "Sideloader Modpack - Future Category" / "author" / "item.zipmod"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"x")
+            source = UnusedModAnalysisSourceResult(
+                source_key="kk_mods", source_label="KK Mods", game="kk", mods_root=str(root)
+            )
+            item = _candidate_from_info(
+                _info(path, flags=["character_custom"], relative_path=str(path.relative_to(root))),
+                source,
+                set(),
+            )
+            self.assertEqual(item.status, "protected")
+
+    def test_user_protected_paths_respect_game_and_directory_boundary(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            protected_path = root / "Private" / "author" / "item.zipmod"
+            adjacent_path = root / "Private2" / "author" / "item.zipmod"
+            for path in (protected_path, adjacent_path):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"x")
+            rules = normalize_unused_mod_protected_paths(
+                [{"game": "kk", "path": "Private"}]
+            )
+            kk_source = UnusedModAnalysisSourceResult(
+                source_key="kk_mods", source_label="KK Mods", game="kk", mods_root=str(root)
+            )
+            kks_source = UnusedModAnalysisSourceResult(
+                source_key="kks_mods", source_label="KKS Mods", game="kks", mods_root=str(root)
+            )
+            protected = _candidate_from_info(
+                _info(protected_path, flags=["character_custom"], relative_path="Private/author/item.zipmod"),
+                kk_source,
+                set(),
+                protected_mod_paths=rules,
+                protect_sideloader_modpack=False,
+            )
+            adjacent = _candidate_from_info(
+                _info(adjacent_path, flags=["character_custom"], relative_path="Private2/author/item.zipmod"),
+                kk_source,
+                set(),
+                protected_mod_paths=rules,
+                protect_sideloader_modpack=False,
+            )
+            other_game = _candidate_from_info(
+                _info(protected_path, flags=["character_custom"], relative_path="Private/author/item.zipmod"),
+                kks_source,
+                set(),
+                protected_mod_paths=rules,
+                protect_sideloader_modpack=False,
+            )
+            self.assertEqual(protected.status, "protected")
+            self.assertEqual(adjacent.status, "unreferenced")
+            self.assertEqual(other_game.status, "unreferenced")
+
+    def test_protected_path_normalization_rejects_absolute_and_parent_paths(self):
+        for invalid in ("", "../Private", "D:/Private", "/Private"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                normalize_unused_mod_protected_paths(
+                    [{"game": "both", "path": invalid}]
+                )
 
     def test_guid_or_migration_reference_protects_every_matching_file(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -364,6 +444,56 @@ class UnusedModArchiveTests(unittest.TestCase):
             self.assertEqual(result.sources[0].scanned_cards, 1)
             self.assertEqual(result.sources[1].scanned_cards, 0)
 
+    def test_selected_card_types_skip_disabled_parsers(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            repository = root / "repository"
+            mods = root / "mods"
+            characters = root / "characters"
+            scenes = root / "scenes"
+            for folder in (repository, mods, characters, scenes):
+                folder.mkdir()
+            (characters / "character.png").write_bytes(b"character")
+            (scenes / "scene.png").write_bytes(b"scene")
+            source = {
+                "source_key": "kk_mods",
+                "source_label": "KK Mods",
+                "game": "kk",
+                "mods_root": str(mods),
+                "card_roots": [
+                    {"path": str(characters), "kind": "character", "label": "characters"},
+                    {"path": str(scenes), "kind": "scene", "label": "scenes"},
+                ],
+            }
+
+            def parsed(target):
+                path, kind, _label = target
+                stat = path.stat()
+                return CardDependencyCacheRecord(
+                    str(path), str(path.resolve()).lower(), stat.st_size, stat.st_mtime_ns, kind
+                )
+
+            with patch(
+                "core.koi_loader.unused_mod_archive._parse_card_target",
+                side_effect=parsed,
+            ) as parser:
+                result = analyze_unused_zipmods(
+                    [source],
+                    repository,
+                    selected_card_types=["character"],
+                    cache_path=root / "cache.sqlite3",
+                )
+            self.assertEqual(result.selected_card_types, ["character"])
+            self.assertEqual([call.args[0][1] for call in parser.call_args_list], ["character"])
+            self.assertEqual(result.sources[0].selected_card_types, ["character"])
+
+    def test_selected_card_types_cannot_be_empty(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            repository = Path(raw_tmp) / "repository"
+            repository.mkdir()
+            with self.assertRaises(ValueError):
+                analyze_unused_zipmods([], repository, selected_card_types=[])
+
     def test_restore_never_overwrites_conflicting_original(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)
@@ -520,6 +650,86 @@ class UnusedModArchiveTests(unittest.TestCase):
             self.assertEqual(dialog._selected_items(), [])
         finally:
             dialog.close()
+
+    def test_rules_dialog_defaults_and_cancelled_sideloader_warning(self):
+        app = QApplication.instance() or QApplication([])
+        dialog = UnusedModArchiveRulesDialog(
+            None,
+            sources=[],
+            protected_paths=[],
+            protect_sideloader_modpack=True,
+            selected_card_types=["character", "coordinate", "scene"],
+        )
+        try:
+            self.assertTrue(dialog.protect_sideloader_check.isChecked())
+            self.assertTrue(all(check.isChecked() for check in dialog.card_checks.values()))
+            self.assertEqual(dialog.path_list.objectName(), "FastPlainQueue")
+            dialog.protect_sideloader_check.setChecked(False)
+            with patch.object(
+                QMessageBox,
+                "question",
+                return_value=QMessageBox.StandardButton.No,
+            ):
+                dialog._accept_rules()
+            self.assertTrue(dialog.protect_sideloader_check.isChecked())
+            self.assertEqual(dialog.result(), 0)
+        finally:
+            dialog.close()
+            app.processEvents()
+
+    def test_archive_dialog_persists_rules_and_passes_scan_scope(self):
+        app = QApplication.instance() or QApplication([])
+
+        class Owner(QWidget):
+            def __init__(self):
+                super().__init__()
+                self.koi_paths = {}
+                self.saved = 0
+
+            def save_config(self):
+                self.saved += 1
+
+        owner = Owner()
+        dialog = UnusedModArchiveDialog(
+            owner,
+            sources=[{"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "mods_root": "D:/mods", "card_roots": []}],
+            repository_path="D:/repository",
+            workers=3,
+        )
+
+        class AcceptedRules:
+            protected_paths = [{"game": "both", "path": "Private"}]
+            protect_sideloader_modpack = False
+            selected_card_types = ["character", "coordinate"]
+
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def exec(self):
+                return 1
+
+        try:
+            with patch(
+                "ui.mod_repository.unused_archive.UnusedModArchiveRulesDialog",
+                AcceptedRules,
+            ):
+                dialog._open_rules()
+            self.assertEqual(
+                owner.koi_paths[PROTECTED_PATHS_CONFIG_KEY],
+                AcceptedRules.protected_paths,
+            )
+            self.assertFalse(owner.koi_paths[PROTECT_SIDELOADER_CONFIG_KEY])
+            self.assertEqual(owner.saved, 1)
+            with patch.object(dialog, "_run_task") as run_task:
+                dialog._start_scan()
+            payload = run_task.call_args.args[1]
+            self.assertEqual(payload["protected_mod_paths"], AcceptedRules.protected_paths)
+            self.assertFalse(payload["protect_sideloader_modpack"])
+            self.assertEqual(payload["selected_card_types"], ["character", "coordinate"])
+        finally:
+            dialog.close()
+            owner.close()
+            app.processEvents()
 
 
 if __name__ == "__main__":

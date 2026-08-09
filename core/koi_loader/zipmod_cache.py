@@ -13,7 +13,7 @@ import unicodedata
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Iterable, Optional
+from typing import Callable, Dict, Iterable, Mapping, Optional, Sequence
 
 from .dependency_reader import extract_requirements_from_card, extract_requirements_from_bytes, filter_zipmod_requirements
 from .models import ModRequirement, ZipmodInfo, ZipmodScanResult
@@ -200,6 +200,10 @@ class ZipmodAuthorOrganizeResult:
     sideloader_cache_missing: list[str] = field(default_factory=list)
     sideloader_cache_errors: list[str] = field(default_factory=list)
     sideloader_cache_skipped_reason: str = ""
+    skipped_hard_protected: int = 0
+    skipped_user_protected: int = 0
+    skipped_sideloader_protected: int = 0
+    skipped_compatibility_protected: int = 0
 
     @property
     def skipped_total(self) -> int:
@@ -313,6 +317,42 @@ class ZipmodCacheClearResult:
             + int(self.global_source_count)
             + int(self.compatibility_count)
         )
+
+
+@dataclass
+class ZipmodAuthorOrganizePlanItem:
+    source_key: str
+    source_label: str
+    source_root: str
+    path: str
+    relative_path: str
+    file_name: str
+    author: str
+    category: str
+    action: str
+    reason: str
+    destination_root: str = ""
+    destination_path: str = ""
+    sha256: str = ""
+    indexed: bool = True
+    row: dict[str, object] = field(default_factory=dict, repr=False)
+
+
+@dataclass
+class ZipmodAuthorOrganizePreview:
+    items: list[ZipmodAuthorOrganizePlanItem] = field(default_factory=list)
+    protected_paths: list[dict[str, str]] = field(default_factory=list)
+    protect_sideloader_modpack: bool = True
+    protect_compatibility_directories: bool = True
+    cancelled: bool = False
+
+    def action_count(self, action: str) -> int:
+        expected = str(action or "")
+        return sum(1 for item in self.items if item.action == expected)
+
+    @property
+    def scanned(self) -> int:
+        return len(self.items)
 
 
 class _SHFILEOPSTRUCTW(ctypes.Structure):
@@ -1805,8 +1845,11 @@ AUTHOR_ORGANIZE_TARGETS = {
     "animations": f"{AUTHOR_ORGANIZE_OUTPUT_ROOT}/Animations",
     "shaders": f"{AUTHOR_ORGANIZE_OUTPUT_ROOT}/Shaders",
 }
-AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = {
+AUTHOR_ORGANIZE_HARD_PROTECTED_TOP_LEVEL = {
     "_unusedarchive",
+    "onionprotocol modpack",
+}
+AUTHOR_ORGANIZE_COMPATIBILITY_TOP_LEVEL = {
     "additionalposes",
     "basisandshaders",
     "kk_-exclusivesanduncensors",
@@ -1815,17 +1858,12 @@ AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = {
     "darkness",
     "forcharactersloading",
     "forstudioscenesloading",
-    "onionprotocol modpack",
-    "sideloader modpack",
-    "sideloader modpack - animations",
-    "sideloader modpack - exclusive kk",
-    "sideloader modpack - exclusive kk kks",
-    "sideloader modpack - fixes",
-    "sideloader modpack - kk_materialeditor",
-    "sideloader modpack - kk_uncensorselector",
-    "sideloader modpack - maps",
-    "sideloader modpack - studio",
 }
+AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL = (
+    AUTHOR_ORGANIZE_HARD_PROTECTED_TOP_LEVEL
+    | AUTHOR_ORGANIZE_COMPATIBILITY_TOP_LEVEL
+    | {"sideloader modpack"}
+)
 _WINDOWS_RESERVED_NAMES = {
     "con",
     "prn",
@@ -1893,18 +1931,6 @@ def _path_file_size(path: Path) -> int:
         return int(Path(path).stat().st_size)
     except Exception:
         return -1
-
-
-def _same_name_same_size_file(left: Path, right: Path) -> bool:
-    try:
-        return (
-            left.is_file()
-            and right.is_file()
-            and left.name.lower() == right.name.lower()
-            and _path_file_size(left) == _path_file_size(right)
-        )
-    except Exception:
-        return False
 
 
 def _same_sha256_file_in_dir(source: Path, directory: Path, source_sha256: str = "") -> Path | None:
@@ -2014,15 +2040,65 @@ def _author_organize_excluded_top_level(rel: Path, source_key: str) -> str:
     return rel.parts[0].lower()
 
 
-def _author_organize_is_excluded_top_level(top_level: str) -> bool:
+def _author_organize_is_sideloader_top_level(top_level: str) -> bool:
     normalized = str(top_level or "").strip().lower()
-    if normalized in AUTHOR_ORGANIZE_EXCLUDED_TOP_LEVEL:
-        return True
-
-    # KKManager mirrors these directories against BetterRepack and removes
-    # files absent from the remote tree. Preserve current and future pack
-    # categories verbatim so author organization cannot break later updates.
     return normalized == "sideloader modpack" or normalized.startswith("sideloader modpack - ")
+
+
+def _author_organize_is_excluded_top_level(
+    top_level: str,
+    *,
+    protect_sideloader_modpack: bool = True,
+    protect_compatibility_directories: bool = True,
+) -> bool:
+    normalized = str(top_level or "").strip().lower()
+    if normalized in AUTHOR_ORGANIZE_HARD_PROTECTED_TOP_LEVEL:
+        return True
+    if protect_compatibility_directories and normalized in AUTHOR_ORGANIZE_COMPATIBILITY_TOP_LEVEL:
+        return True
+    return protect_sideloader_modpack and _author_organize_is_sideloader_top_level(normalized)
+
+
+def normalize_author_organize_protected_paths(
+    rules: Iterable[Mapping[str, object]],
+) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    allowed_sources = {"all", *AUTHOR_ORGANIZE_SOURCE_KEYS}
+    for raw in rules or ():
+        if not isinstance(raw, Mapping):
+            raise ValueError(tr("report.author_organize.invalid_protected_path", value1=""))
+        source = str(raw.get("source") or raw.get("source_key") or "all").strip().lower()
+        if source not in allowed_sources:
+            raise ValueError(tr("report.author_organize.invalid_protected_source", value1=source))
+        raw_text = str(raw.get("path") or "").strip().replace("\\", "/")
+        absolute = raw_text.startswith("/") or (len(raw_text) >= 2 and raw_text[1] == ":")
+        path = "/".join(part.strip() for part in raw_text.split("/") if part.strip())
+        if not path or absolute or any(part in {".", ".."} for part in path.split("/")):
+            raise ValueError(tr("report.author_organize.invalid_protected_path", value1=path))
+        key = (source, path.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append({"source": source, "path": path})
+    return normalized
+
+
+def _author_organize_matching_user_path(
+    source_key: str,
+    relative_path: str,
+    rules: Sequence[Mapping[str, str]],
+) -> str:
+    relative = str(relative_path or "").replace("\\", "/").strip("/").casefold()
+    for rule in rules:
+        scope = str(rule.get("source") or "all").casefold()
+        if scope not in {"all", str(source_key or "").casefold()}:
+            continue
+        protected = str(rule.get("path") or "").replace("\\", "/").strip("/")
+        key = protected.casefold()
+        if relative == key or relative.startswith(key + "/"):
+            return protected
+    return ""
 
 
 def _author_organize_target_folder(category: str) -> str:
@@ -2115,10 +2191,15 @@ def _author_organize_category(row: dict[str, object]) -> str:
     return "unknown"
 
 
-def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[str, object]]:
+def _load_author_organize_rows(
+    conn,
+    source_keys: Iterable[str],
+    *,
+    progress_callback: Optional[Callable[[int, int, str], bool]] = None,
+) -> tuple[list[dict[str, object]], bool]:
     keys = [str(item or "").strip() for item in source_keys if str(item or "").strip()]
     if not keys:
-        return []
+        return [], False
     source_rows = conn.execute(
         f"""
         SELECT source_key, source_label, source_root
@@ -2156,6 +2237,11 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
     result: list[dict[str, object]] = []
     seen: set[str] = set()
 
+    def report_collection(current: int, detail: str) -> bool:
+        if progress_callback is None:
+            return True
+        return progress_callback(int(current), 0, str(detail or "")) is not False
+
     def add_row(
         source_key: str,
         source_label: str,
@@ -2190,10 +2276,14 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
             }
         )
 
-    for row in rows:
+    if not report_collection(0, "collect\n读取全局索引"):
+        return result, True
+    for index, row in enumerate(rows, 1):
         path = str(row[3] or "").strip()
         if not path:
             continue
+        if not report_collection(index, f"collect\n读取全局索引\n{path}"):
+            return result, True
         payload: dict[str, object] = {}
         try:
             payload = json.loads(str(row[7] or "{}"))
@@ -2225,6 +2315,11 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
             path = Path(path)
             if _path_key(path) in seen:
                 continue
+            if not report_collection(
+                len(result) + 1,
+                f"collect\n扫描来源目录：{source.get('source_label') or source_key}\n{path}",
+            ):
+                return result, True
             manifest = read_zipmod_manifest(path)
             if not manifest or not manifest.get("guid"):
                 continue
@@ -2239,7 +2334,7 @@ def _load_author_organize_rows(conn, source_keys: Iterable[str]) -> list[dict[st
                 content_flags=manifest.get("content_flags") or [],
                 content_evidence=manifest.get("content_evidence") or [],
             )
-    return result
+    return result, False
 
 
 def _update_global_index_path(conn, source_key: str, old_path: Path, new_path: Path, root: Path) -> None:
@@ -2322,9 +2417,170 @@ def _apply_global_index_path_updates(conn, updates: list[tuple], source_keys: It
         )
 
 
+def analyze_zipmods_by_author_organization(
+    *,
+    source_keys: Iterable[str] = AUTHOR_ORGANIZE_SOURCE_KEYS,
+    protected_paths: Iterable[Mapping[str, object]] = (),
+    protect_sideloader_modpack: bool = True,
+    protect_compatibility_directories: bool = True,
+    cache_path: str | Path | None = None,
+    progress_callback: Optional[Callable[[int, int, str], bool]] = None,
+) -> ZipmodAuthorOrganizePreview:
+    """Build a side-effect-free organization plan from the current global index."""
+    keys = tuple(str(item or "").strip() for item in source_keys if str(item or "").strip())
+    rules = normalize_author_organize_protected_paths(protected_paths)
+    progress = _make_progress_emitter(progress_callback)
+    conn = _connect(cache_path)
+    try:
+        rows, collection_cancelled = _load_author_organize_rows(
+            conn,
+            keys,
+            progress_callback=progress,
+        )
+    finally:
+        conn.close()
+
+    preview = ZipmodAuthorOrganizePreview(
+        protected_paths=rules,
+        protect_sideloader_modpack=bool(protect_sideloader_modpack),
+        protect_compatibility_directories=bool(protect_compatibility_directories),
+        cancelled=collection_cancelled,
+    )
+    if collection_cancelled:
+        return preview
+    occupied: dict[tuple[str, str, str], dict[str, str]] = {}
+    for row in rows:
+        digest = str(row.get("sha256") or "").strip().lower()
+        path = Path(str(row.get("path") or ""))
+        if not digest or not path.is_file():
+            continue
+        key = (str(row.get("source_key") or ""), _path_key(path.parent), digest)
+        occupied.setdefault(key, {})[_path_key(path)] = str(path)
+
+    for index, row in enumerate(rows, 1):
+        source_key = str(row.get("source_key") or "")
+        source_label = str(row.get("source_label") or source_key)
+        source_path = Path(str(row.get("path") or ""))
+        root_text = str(row.get("source_root") or "").strip()
+        root = Path(root_text) if root_text else source_path.parent
+        item_values = {
+            "source_key": source_key,
+            "source_label": source_label,
+            "source_root": str(root),
+            "path": str(source_path),
+            "relative_path": source_path.name,
+            "file_name": str(row.get("file_name") or source_path.name),
+            "author": str(row.get("author") or ""),
+            "category": "",
+            "action": "unknown",
+            "reason": "",
+            "sha256": str(row.get("sha256") or ""),
+            "indexed": str(row.get("indexed", "1") or "1") == "1",
+            "row": dict(row),
+        }
+        if progress(index, len(rows), f"{source_label}\n{source_path}") is False:
+            preview.cancelled = True
+            break
+        if not source_path.is_file():
+            item_values.update(action="missing", reason=tr("report.author_organize.reason_missing"))
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+        try:
+            rel = source_path.relative_to(root)
+        except Exception:
+            item_values.update(action="outside_root", reason=tr("report.author_organize.reason_outside"))
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+        relative_text = str(rel).replace("\\", "/")
+        item_values["relative_path"] = relative_text
+        top_level = _author_organize_excluded_top_level(rel, source_key)
+        if str(top_level).lower() in AUTHOR_ORGANIZE_HARD_PROTECTED_TOP_LEVEL:
+            item_values.update(action="hard_protected", reason=tr("report.author_organize.reason_hard_protected"))
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+        if protect_sideloader_modpack and _author_organize_is_sideloader_top_level(top_level):
+            item_values.update(action="sideloader_protected", reason=tr("report.author_organize.reason_sideloader"))
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+        if protect_compatibility_directories and str(top_level).lower() in AUTHOR_ORGANIZE_COMPATIBILITY_TOP_LEVEL:
+            item_values.update(action="compatibility_protected", reason=tr("report.author_organize.reason_compatibility"))
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+        matched_rule = _author_organize_matching_user_path(source_key, relative_text, rules)
+        if matched_rule:
+            item_values.update(
+                action="user_protected",
+                reason=tr("report.author_organize.reason_user_protected", value1=matched_rule),
+            )
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+
+        category = _author_organize_category({**row, "relative_path": str(rel)})
+        item_values["category"] = category
+        blocked_actions = {
+            "protected": ("content_protected", "report.author_organize.reason_content_protected"),
+            "mixed": ("mixed", "report.author_organize.reason_mixed"),
+            "unknown": ("unknown", "report.author_organize.reason_unknown"),
+        }
+        if category in blocked_actions:
+            action, reason_key = blocked_actions[category]
+            item_values.update(action=action, reason=tr(reason_key))
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+        destination_root = _author_organize_destination_root_for_category(root, rel, source_key, category)
+        if destination_root is None:
+            item_values.update(action="unhandled", reason=tr("report.author_organize.reason_unhandled"))
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+        destination_dir = destination_root / _author_folder_name(row.get("author", ""))
+        destination = destination_dir / _author_zipmod_file_name(source_path.name)
+        item_values["destination_root"] = str(destination_root)
+        if _path_key(source_path) == _path_key(destination):
+            item_values.update(
+                action="existing",
+                reason=tr("report.author_organize.reason_existing"),
+                destination_path=str(destination),
+            )
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+        digest = str(row.get("sha256") or "").strip().lower()
+        occupied_key = (source_key, _path_key(destination_dir), digest)
+        same_hash_paths = occupied.get(occupied_key, {}) if digest else {}
+        other_hash_path = next(
+            (
+                actual_path
+                for path_key, actual_path in same_hash_paths.items()
+                if path_key != _path_key(source_path)
+            ),
+            "",
+        )
+        if other_hash_path:
+            item_values.update(
+                action="duplicate",
+                reason=tr("report.author_organize.reason_duplicate"),
+                destination_path=other_hash_path,
+            )
+            preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+            continue
+        planned_destination = _unique_move_destination(destination)
+        item_values.update(
+            action="move",
+            reason=tr("report.author_organize.reason_move"),
+            destination_path=str(planned_destination),
+        )
+        preview.items.append(ZipmodAuthorOrganizePlanItem(**item_values))
+        if digest:
+            occupied.setdefault(occupied_key, {})[_path_key(planned_destination)] = str(planned_destination)
+    return preview
+
+
 def organize_zipmods_by_author_from_global_index(
     *,
     source_keys: Iterable[str] = AUTHOR_ORGANIZE_SOURCE_KEYS,
+    protected_paths: Iterable[Mapping[str, object]] = (),
+    protect_sideloader_modpack: bool = True,
+    protect_compatibility_directories: bool = True,
+    plan: ZipmodAuthorOrganizePreview | None = None,
     cache_path: str | Path | None = None,
     progress_callback: Optional[Callable[[int, int, str], bool]] = None,
 ) -> ZipmodAuthorOrganizeResult:
@@ -2334,24 +2590,35 @@ def organize_zipmods_by_author_from_global_index(
     updates global-index paths for moved files so follow-up lookups still work
     without forcing a full rescan.
     """
-    result = ZipmodAuthorOrganizeResult()
+    if plan is None:
+        plan = analyze_zipmods_by_author_organization(
+            source_keys=source_keys,
+            protected_paths=protected_paths,
+            protect_sideloader_modpack=protect_sideloader_modpack,
+            protect_compatibility_directories=protect_compatibility_directories,
+            cache_path=cache_path,
+            progress_callback=progress_callback,
+        )
+    result = ZipmodAuthorOrganizeResult(scanned=plan.scanned)
+    if plan.cancelled:
+        result.warnings.append(tr("report.organize_zipmods_by_author_from_global_index.text_90871f4bcf"))
+        return result
     conn = _connect(cache_path)
     try:
-        rows = _load_author_organize_rows(conn, source_keys)
-        result.scanned = len(rows)
         destination_roots: set[str] = set()
         index_updates: list[tuple] = []
         updated_source_keys: set[str] = set()
         deleted_source_keys: set[str] = set()
         updated_at = time.time()
         progress = _make_progress_emitter(progress_callback)
-        for index, row in enumerate(rows, 1):
+        for index, planned in enumerate(plan.items, 1):
+            row = planned.row
             source_key = row["source_key"]
             root_text = row["source_root"]
             source_path = Path(row["path"])
             root = Path(root_text) if root_text else Path(row["path"]).parent
             indexed_row = str(row.get("indexed", "1") or "1") == "1"
-            if progress(index, len(rows), tr("report.organize_zipmods_by_author_from_global_index.text_97aa0d74bf", value1=row.get('source_label') or source_key, value2=source_path)) is False:
+            if progress(index, len(plan.items), tr("report.organize_zipmods_by_author_from_global_index.text_97aa0d74bf", value1=row.get('source_label') or source_key, value2=source_path)) is False:
                 result.warnings.append(tr("report.organize_zipmods_by_author_from_global_index.text_90871f4bcf"))
                 break
 
@@ -2365,22 +2632,39 @@ def organize_zipmods_by_author_from_global_index(
                 result.skipped_outside_root += 1
                 continue
 
-            top_level = _author_organize_excluded_top_level(rel, source_key)
-            if _author_organize_is_excluded_top_level(top_level):
+            if planned.action == "hard_protected":
                 result.skipped_excluded += 1
+                result.skipped_hard_protected += 1
                 continue
-
-            category = _author_organize_category({**row, "relative_path": str(rel)})
-            if category == "protected":
+            if planned.action == "sideloader_protected":
+                result.skipped_excluded += 1
+                result.skipped_sideloader_protected += 1
+                continue
+            if planned.action == "compatibility_protected":
+                result.skipped_excluded += 1
+                result.skipped_compatibility_protected += 1
+                continue
+            if planned.action == "user_protected":
+                result.skipped_excluded += 1
+                result.skipped_user_protected += 1
+                continue
+            if planned.action == "content_protected":
                 result.skipped_protected += 1
                 continue
-            if category == "mixed":
+            if planned.action == "mixed":
                 result.skipped_mixed += 1
                 continue
-            if category == "unknown":
+            if planned.action == "unknown":
                 result.skipped_unknown += 1
                 continue
+            if planned.action == "unhandled":
+                result.skipped_unhandled += 1
+                continue
+            if planned.action == "existing":
+                result.skipped_existing += 1
+                continue
 
+            category = planned.category
             author_folder = _author_folder_name(row.get("author", ""))
             destination_root = _author_organize_destination_root_for_category(
                 root,
@@ -2415,19 +2699,6 @@ def organize_zipmods_by_author_from_global_index(
                 result.skipped_existing += 1
                 destination_roots.add(str(destination_root))
                 continue
-
-            if destination.exists() and _same_name_same_size_file(source_path, destination):
-                try:
-                    _recycle_duplicate_file(source_path)
-                    removed_rows = _remove_global_index_path(conn, source_key, source_path, root)
-                    if indexed_row or removed_rows:
-                        deleted_source_keys.add(source_key)
-                    result.recycled_duplicates += 1
-                    destination_roots.add(str(destination_root))
-                    continue
-                except Exception as exc:
-                    result.errors.append(tr("report.organize_zipmods_by_author_from_global_index.text_7878082496", value1=source_path, value2=exc))
-                    continue
 
             try:
                 destination_dir.mkdir(parents=True, exist_ok=True)

@@ -60,6 +60,12 @@ from ui.mod_repository.settings import (
     unused_mod_archive_parse_worker_options,
     unused_mod_archive_parse_workers,
 )
+from ui.mod_repository.unused_archive_rules import (
+    PROTECTED_PATHS_CONFIG_KEY,
+    PROTECT_SIDELOADER_CONFIG_KEY,
+    UnusedModArchiveRulesDialog,
+    load_unused_archive_rules,
+)
 from ui.mod_repository.state import (
     _configured_mod_repositories,
     _zipmod_repository_busy,
@@ -328,6 +334,11 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.sources = list(sources)
         self.repository_path = str(repository_path)
         self.cache_config = dict(cache_config or {})
+        (
+            self.protected_mod_paths,
+            self.protect_sideloader_modpack,
+        ) = load_unused_archive_rules(self.cache_config)
+        self.selected_card_types = ["character", "coordinate", "scene"]
         self.analysis: UnusedModAnalysisResult | None = None
         self.task_thread: QThread | None = None
         self.task_worker: _UnusedModTaskWorker | None = None
@@ -382,13 +393,17 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.extra_roots.setAlternatingRowColors(True)
         self.content_layout.addWidget(self.extra_roots)
 
-        protection = QLabel(
-            tr("modrepo.build_ui.text_5bd651ccb9"),
-            self,
-        )
-        protection.setObjectName("ToolDetailLabel")
-        protection.setWordWrap(True)
-        self.content_layout.addWidget(protection)
+        protection_row = QHBoxLayout()
+        self.protection_summary = QLabel(self)
+        self.protection_summary.setObjectName("ToolDetailLabel")
+        self.protection_summary.setWordWrap(True)
+        self.rules_button = QPushButton(tr("modrepo.unused_rules.open_button"), self)
+        self.rules_button.setProperty("koiOutlinedButton", True)
+        self.rules_button.clicked.connect(self._open_rules)
+        protection_row.addWidget(self.protection_summary, 1)
+        protection_row.addWidget(self.rules_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.content_layout.addLayout(protection_row)
+        self._update_protection_summary()
 
         filter_row = QHBoxLayout()
         self.status_filter = QComboBox(self)
@@ -500,6 +515,7 @@ class UnusedModArchiveDialog(ThemedDialog):
             self.clear_button,
             self.reveal_button,
             self.history_button,
+            self.rules_button,
             self.cancel_task_button,
             self.close_button,
         ):
@@ -532,6 +548,60 @@ class UnusedModArchiveDialog(ThemedDialog):
             for row in range(self.extra_roots.count())
         ]
 
+    def _card_type_scope_text(self, card_types: list[str] | None = None) -> str:
+        labels = {
+            "character": tr("modrepo.card_type.character"),
+            "coordinate": tr("modrepo.card_type.coordinate"),
+            "scene": tr("modrepo.card_type.scene"),
+        }
+        return " / ".join(
+            labels[item]
+            for item in (card_types or self.selected_card_types)
+            if item in labels
+        )
+
+    def _update_protection_summary(self) -> None:
+        sideloader = tr(
+            "modrepo.unused_rules.enabled"
+            if self.protect_sideloader_modpack
+            else "modrepo.unused_rules.disabled"
+        )
+        self.protection_summary.setText(
+            tr("modrepo.build_ui.text_5bd651ccb9")
+            + "\n"
+            + tr(
+                "modrepo.unused_rules.current_summary",
+                value1=sideloader,
+                value2=len(self.protected_mod_paths),
+                value3=self._card_type_scope_text(),
+            )
+        )
+
+    def _open_rules(self) -> None:
+        dialog = UnusedModArchiveRulesDialog(
+            self,
+            sources=self.sources,
+            protected_paths=self.protected_mod_paths,
+            protect_sideloader_modpack=self.protect_sideloader_modpack,
+            selected_card_types=self.selected_card_types,
+        )
+        if not dialog.exec():
+            return
+        self.protected_mod_paths = list(dialog.protected_paths)
+        self.protect_sideloader_modpack = dialog.protect_sideloader_modpack
+        self.selected_card_types = list(dialog.selected_card_types)
+        self.cache_config[PROTECTED_PATHS_CONFIG_KEY] = list(self.protected_mod_paths)
+        self.cache_config[PROTECT_SIDELOADER_CONFIG_KEY] = self.protect_sideloader_modpack
+        owner = self.parent()
+        cfg = getattr(owner, "koi_paths", None)
+        if isinstance(cfg, dict):
+            cfg[PROTECTED_PATHS_CONFIG_KEY] = list(self.protected_mod_paths)
+            cfg[PROTECT_SIDELOADER_CONFIG_KEY] = self.protect_sideloader_modpack
+            save_config = getattr(owner, "save_config", None)
+            if callable(save_config):
+                save_config()
+        self._update_protection_summary()
+
     def _set_busy(self, busy: bool) -> None:
         for widget in (
             self.scan_button,
@@ -539,6 +609,7 @@ class UnusedModArchiveDialog(ThemedDialog):
             self.remove_extra_button,
             self.extra_game,
             self.workers_combo,
+            self.rules_button,
             self.select_all_button,
             self.clear_button,
             self.history_button,
@@ -579,6 +650,9 @@ class UnusedModArchiveDialog(ThemedDialog):
                 "sources": self.sources,
                 "repository_path": self.repository_path,
                 "extra_card_roots": self._extra_root_payloads(),
+                "protected_mod_paths": self.protected_mod_paths,
+                "protect_sideloader_modpack": self.protect_sideloader_modpack,
+                "selected_card_types": self.selected_card_types,
                 "workers": int(self.workers_combo.currentData() or 3),
             },
         )
@@ -664,6 +738,17 @@ class UnusedModArchiveDialog(ThemedDialog):
             if callable(logger):
                 logger(
                     tr("modrepo.on_task_finished.text_86b25007df", value1=counts[UNUSED_STATUS_UNREFERENCED], value2=counts[UNUSED_STATUS_REFERENCED], value3=counts[UNUSED_STATUS_PROTECTED], value4=counts[UNUSED_STATUS_UNKNOWN], value5=cache_hits, value6=parsed)
+                    + "\n"
+                    + tr(
+                        "modrepo.unused_rules.scan_scope_log",
+                        value1=self._card_type_scope_text(value.selected_card_types),
+                        value2=(
+                            tr("modrepo.unused_rules.enabled")
+                            if value.protect_sideloader_modpack
+                            else tr("modrepo.unused_rules.disabled")
+                        ),
+                        value3=len(value.protected_mod_paths),
+                    )
                 )
         elif mode == "archive" and isinstance(value, UnusedModArchiveBatch):
             archived_paths = {

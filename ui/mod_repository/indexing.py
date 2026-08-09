@@ -62,6 +62,16 @@ from ui.mod_repository.state import (
     _zipmod_repository_busy,
 )
 from ui.mod_repository.compatibility_review import show_compatibility_review
+from ui.mod_repository.author_organize import (
+    AUTHOR_COMPATIBILITY_CONFIG_KEY,
+    AUTHOR_RULES_CONFIG_KEY,
+    AUTHOR_SIDELOADER_CONFIG_KEY,
+    AuthorOrganizeDialog,
+    load_author_organize_rules,
+)
+from ui.mod_repository.unused_archive_rules import (
+    PROTECTED_PATHS_CONFIG_KEY,
+)
 
 
 def _compatibility_status_text(status: str) -> str:
@@ -244,10 +254,11 @@ class _ZipmodAuthorOrganizeWorker(QObject):
     finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, game_paths: dict[str, object] | None = None):
+    def __init__(self, game_paths: dict[str, object] | None = None, options: dict[str, object] | None = None):
         super().__init__()
         self.cancelled = False
         self.game_paths = dict(game_paths or {})
+        self.options = dict(options or {})
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -259,7 +270,10 @@ class _ZipmodAuthorOrganizeWorker(QObject):
             return not bool(self.cancelled)
 
         try:
-            result = organize_zipmods_by_author_from_global_index(progress_callback=callback)
+            result = organize_zipmods_by_author_from_global_index(
+                progress_callback=callback,
+                **self.options,
+            )
             cleanup = clear_sideloader_zipmod_cache(self.game_paths)
             result.sideloader_cache_deleted = list(cleanup.deleted_paths)
             result.sideloader_cache_missing = list(cleanup.missing_paths)
@@ -510,15 +524,26 @@ def organize_zipmods_by_author_ui(self):
             ),
         )
         return
-    reply = QMessageBox.question(
+    cfg = getattr(self, "koi_paths", {}) or {}
+    protected_paths, protect_sideloader, protect_compatibility = load_author_organize_rules(cfg)
+    archive_paths = cfg.get(PROTECTED_PATHS_CONFIG_KEY) or []
+    rules_dialog = AuthorOrganizeDialog(
         self,
-        tr("modrepo.organize_zipmods_by_author_ui.text_02401f2c66"),
-        tr("modrepo.organize_zipmods_by_author_ui.text_f7b0baeb63"),
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        QMessageBox.StandardButton.No,
+        sources=_global_zipmod_sources(self),
+        protected_paths=protected_paths,
+        protect_sideloader_modpack=protect_sideloader,
+        protect_compatibility_directories=protect_compatibility,
+        archive_protected_paths=archive_paths,
     )
-    if reply != QMessageBox.StandardButton.Yes:
+    if not rules_dialog.exec():
         return
+    options = rules_dialog.options()
+    cfg[AUTHOR_RULES_CONFIG_KEY] = list(options["protected_paths"])
+    cfg[AUTHOR_SIDELOADER_CONFIG_KEY] = bool(options["protect_sideloader_modpack"])
+    cfg[AUTHOR_COMPATIBILITY_CONFIG_KEY] = bool(options["protect_compatibility_directories"])
+    save_config = getattr(self, "save_config", None)
+    if callable(save_config):
+        save_config()
     progress = QProgressDialog(tr("modrepo.organize_zipmods_by_author_ui.text_9de7d852ce"), tr("modrepo.check_mod_check_queue.text_4d0b4688c7"), 0, 0, self)
     progress.setWindowTitle(tr("modrepo.organize_zipmods_by_author_ui.text_02401f2c66"))
     progress.setWindowModality(Qt.WindowModality.WindowModal)
@@ -531,7 +556,7 @@ def organize_zipmods_by_author_ui(self):
         self, True, tr("modrepo.organize_zipmods_by_author_ui.text_c27aaad1f1")
     )
     thread = QThread(self)
-    worker = _ZipmodAuthorOrganizeWorker(getattr(self, "koi_paths", {}) or {})
+    worker = _ZipmodAuthorOrganizeWorker(getattr(self, "koi_paths", {}) or {}, options)
     worker.moveToThread(thread)
     bridge = _ZipmodAuthorOrganizeUiBridge(self, progress, thread)
     _allow_progress_close_without_reopen(progress, worker.cancel)

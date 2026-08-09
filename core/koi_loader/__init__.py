@@ -74,6 +74,34 @@ from .cloud_mirror import (
     request_cloud_mirror_download_url,
     resolve_cloud_mirror_guids,
 )
+from .mod_updater import (
+    ModUpdateSource,
+    ModUpdateContentHash,
+    ModUpdateCondition,
+    ModUpdateManifest,
+    ModUpdateRemoteFile,
+    ModUpdateItem,
+    ModUpdateTask,
+    ModUpdatePlan,
+    ModUpdateBatchItem,
+    ModUpdateBatch,
+    fetch_update_sources,
+    parse_update_manifest,
+    manifest_applies,
+    list_remote_files,
+    build_update_task,
+    discover_mod_updates,
+    apply_mod_update,
+    restore_mod_update_batch,
+    list_mod_update_batches,
+)
+from .mod_update_index import (
+    RemoteIndexFile,
+    RemoteIndexPack,
+    RemoteModUpdateIndex,
+    build_remote_mod_update_index,
+    write_remote_mod_update_index,
+)
 
 from .card_conversion import (
     CharacterCardConversionReport,

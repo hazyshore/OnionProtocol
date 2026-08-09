@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core.koi_loader.zipmod_cache import (
+    analyze_zipmods_by_author_organization,
     build_global_zipmod_index,
     load_global_zipmod_scan,
     organize_zipmods_by_author_from_global_index,
@@ -409,6 +410,95 @@ class ZipmodAuthorOrganizeTests(unittest.TestCase):
             self.assertTrue(existing.exists())
             self.assertEqual(result.moved, 0)
             self.assertEqual(result.skipped_excluded, 1)
+
+    def test_author_preview_supports_user_paths_and_sideloader_toggle(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "mods"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            protected = root / "Private" / "Author" / "protected.zipmod"
+            adjacent = root / "Private2" / "Author" / "adjacent.zipmod"
+            sideloader = root / "Sideloader Modpack - Future" / "Author" / "managed.zipmod"
+            for path, guid in (
+                (protected, "com.example.protected"),
+                (adjacent, "com.example.adjacent"),
+                (sideloader, "com.example.managed"),
+            ):
+                _write_zipmod(path, guid)
+            build_global_zipmod_index(
+                [{"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "root": str(root)}],
+                cache_path=cache_path,
+            )
+
+            preview = analyze_zipmods_by_author_organization(
+                source_keys=("kk_mods",),
+                protected_paths=[{"source": "kk_mods", "path": "Private"}],
+                cache_path=cache_path,
+            )
+            actions = {Path(item.path).name: item.action for item in preview.items}
+            self.assertEqual(actions[protected.name], "user_protected")
+            self.assertEqual(actions[adjacent.name], "move")
+            self.assertEqual(actions[sideloader.name], "sideloader_protected")
+            self.assertEqual(preview.action_count("move"), 1)
+
+            unprotected_preview = analyze_zipmods_by_author_organization(
+                source_keys=("kk_mods",),
+                protected_paths=[{"source": "kk_mods", "path": "Private"}],
+                protect_sideloader_modpack=False,
+                cache_path=cache_path,
+            )
+            unprotected_actions = {
+                Path(item.path).name: item.action for item in unprotected_preview.items
+            }
+            self.assertEqual(unprotected_actions[sideloader.name], "move")
+
+    def test_protected_preview_item_is_not_recycled_as_duplicate(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "mods"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            protected = root / "Private" / "Author" / "protected.zipmod"
+            loose = root / "Loose" / "copy.zipmod"
+            _write_zipmod(protected, "com.example.same")
+            loose.parent.mkdir(parents=True, exist_ok=True)
+            loose.write_bytes(protected.read_bytes())
+            build_global_zipmod_index(
+                [{"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "root": str(root)}],
+                cache_path=cache_path,
+            )
+            preview = analyze_zipmods_by_author_organization(
+                source_keys=("kk_mods",),
+                protected_paths=[{"source": "kk_mods", "path": "Private"}],
+                cache_path=cache_path,
+            )
+            protected_item = next(item for item in preview.items if item.path == str(protected))
+            loose_item = next(item for item in preview.items if item.path == str(loose))
+            self.assertEqual(protected_item.action, "user_protected")
+            self.assertEqual(loose_item.action, "move")
+
+    def test_author_preview_can_cancel_during_source_collection(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp) / "mods"
+            cache_path = Path(raw_tmp) / "cache.sqlite3"
+            _write_zipmod(root / "Loose" / "example.zipmod", "com.example.collection-cancel")
+            build_global_zipmod_index(
+                [{"source_key": "kk_mods", "source_label": "KK Mods", "game": "kk", "root": str(root)}],
+                cache_path=cache_path,
+            )
+            progress = []
+
+            def cancel_at_collection(current, total, detail):
+                progress.append((current, total, detail))
+                return False
+
+            preview = analyze_zipmods_by_author_organization(
+                source_keys=("kk_mods",),
+                cache_path=cache_path,
+                progress_callback=cancel_at_collection,
+            )
+
+            self.assertTrue(preview.cancelled)
+            self.assertEqual(preview.items, [])
+            self.assertTrue(progress)
+            self.assertEqual(progress[0][1], 0)
 
 
 if __name__ == "__main__":

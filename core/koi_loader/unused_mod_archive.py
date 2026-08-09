@@ -40,6 +40,7 @@ UNUSED_STATUS_REFERENCED = "referenced"
 UNUSED_STATUS_PROTECTED = "protected"
 UNUSED_STATUS_UNKNOWN = "unknown"
 UNUSED_STATUS_INDEX_ERROR = "index_error"
+UNUSED_CARD_TYPES = ("character", "coordinate", "scene")
 
 # i18n: exclude-start - legacy persisted status labels remain readable
 _LEGACY_UNUSED_STATUS_IDS = {
@@ -131,6 +132,7 @@ class UnusedModAnalysisSourceResult:
     candidates: list[UnusedModCandidate] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    selected_card_types: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -141,6 +143,9 @@ class UnusedModAnalysisResult:
     started_at: float = 0.0
     finished_at: float = 0.0
     cancelled: bool = False
+    selected_card_types: list[str] = field(default_factory=list)
+    protect_sideloader_modpack: bool = True
+    protected_mod_paths: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def candidates(self) -> list[UnusedModCandidate]:
@@ -434,6 +439,8 @@ def _collect_card_targets(
     roots: Iterable[object],
     extra_roots: Iterable[str | Path],
     source: UnusedModAnalysisSourceResult,
+    *,
+    selected_card_types: set[str],
 ) -> list[tuple[Path, str, str]]:
     targets: list[tuple[Path, str, str]] = []
     seen: set[str] = set()
@@ -453,6 +460,8 @@ def _collect_card_targets(
         normalized.append((path, "", tr("report.collect_card_targets.text_3fc3a44d06", value1=path), True))
 
     for root, kind, label, detect_type in normalized:
+        if kind and kind not in selected_card_types:
+            continue
         if not root.is_dir():
             source.warnings.append(tr("report.collect_card_scan_targets.text_c53176ec31", value1=root))
             continue
@@ -463,10 +472,69 @@ def _collect_card_targets(
                 continue
             seen.add(key)
             target_kind = _detect_extra_card_type(path) if detect_type or not kind else kind
-            if target_kind not in {"character", "coordinate", "scene"}:
+            if target_kind not in selected_card_types:
                 continue
             targets.append((path, target_kind, label))
     return targets
+
+
+def normalize_unused_mod_protected_paths(
+    rules: Iterable[Mapping[str, object]],
+) -> list[dict[str, str]]:
+    """Validate and normalize user-managed Mods-relative protection rules."""
+    normalized: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in rules or ():
+        if not isinstance(raw, Mapping):
+            raise ValueError(
+                tr("report.unused_archive.invalid_protected_path", value1="")
+            )
+        game = str(raw.get("game") or "both").strip().lower()
+        if game not in {"kk", "kks", "both"}:
+            raise ValueError(tr("report.unused_archive.invalid_protected_game", value1=game))
+        raw_text = str(raw.get("path") or "").strip().replace("\\", "/")
+        is_absolute = (
+            raw_text.startswith("/")
+            or raw_text.startswith("//")
+            or (len(raw_text) >= 2 and raw_text[1] == ":")
+        )
+        text = "/".join(part.strip() for part in raw_text.split("/") if part.strip())
+        parts = text.split("/") if text else []
+        if (
+            not text
+            or is_absolute
+            or any(part in {".", ".."} for part in parts)
+        ):
+            raise ValueError(tr("report.unused_archive.invalid_protected_path", value1=text))
+        key = (game, text.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append({"game": game, "path": text})
+    return normalized
+
+
+def _matching_user_protection(
+    relative_path: str,
+    game: str,
+    rules: Sequence[Mapping[str, str]],
+) -> str:
+    relative = str(relative_path or "").replace("\\", "/").strip("/")
+    relative_key = relative.casefold()
+    for rule in rules:
+        rule_game = str(rule.get("game") or "both").casefold()
+        if rule_game not in {"both", str(game or "").casefold()}:
+            continue
+        protected = str(rule.get("path") or "").replace("\\", "/").strip("/")
+        protected_key = protected.casefold()
+        if relative_key == protected_key or relative_key.startswith(protected_key + "/"):
+            return protected
+    return ""
+
+
+def _is_sideloader_modpack_path(relative_path: str) -> bool:
+    top = str(relative_path or "").replace("\\", "/").split("/", 1)[0].strip().casefold()
+    return top == "sideloader modpack" or top.startswith("sideloader modpack - ")
 
 
 def _all_scan_infos(scan: ZipmodScanResult) -> list[ZipmodInfo]:
@@ -542,6 +610,9 @@ def _candidate_from_info(
     info: ZipmodInfo,
     source: UnusedModAnalysisSourceResult,
     used_guids: set[str],
+    *,
+    protected_mod_paths: Sequence[Mapping[str, str]] = (),
+    protect_sideloader_modpack: bool = True,
 ) -> UnusedModCandidate:
     path = Path(str(getattr(info, "path", "") or ""))
     profile = content_profile_for_info(info)
@@ -553,9 +624,24 @@ def _candidate_from_info(
         file_size = int(getattr(info, "file_size", 0) or 0)
         mtime_ns = 0
     aliases = _info_aliases(info)
+    relative_path = str(getattr(info, "relative_path", "") or path.name)
+    user_protection = _matching_user_protection(
+        relative_path,
+        source.game,
+        protected_mod_paths,
+    )
     if not path.is_file():
         status = UNUSED_STATUS_INDEX_ERROR
         reason = tr("report.candidate_from_info.text_4d95b86bdb")
+    elif user_protection:
+        status = UNUSED_STATUS_PROTECTED
+        reason = tr(
+            "report.unused_archive.user_protected_path",
+            value1=user_protection,
+        )
+    elif protect_sideloader_modpack and _is_sideloader_modpack_path(relative_path):
+        status = UNUSED_STATUS_PROTECTED
+        reason = tr("report.unused_archive.sideloader_modpack_protected")
     elif profile.protected_flags:
         status = UNUSED_STATUS_PROTECTED
         reason = tr("report.candidate_from_info.text_2aaed719c6") + "、".join(profile.protected_flags)
@@ -570,14 +656,14 @@ def _candidate_from_info(
         reason = tr("report.candidate_from_info.text_047c53e70c")
     else:
         status = UNUSED_STATUS_UNREFERENCED
-        reason = tr("report.candidate_from_info.text_04f72e35a6")
+        reason = tr("report.unused_archive.not_referenced_in_selected_scope")
     return UnusedModCandidate(
         source_key=source.source_key,
         source_label=source.source_label,
         game=source.game,
         mods_root=source.mods_root,
         path=str(path),
-        relative_path=str(getattr(info, "relative_path", "") or path.name),
+        relative_path=relative_path,
         file_name=str(getattr(info, "file_name", "") or path.name),
         file_size=file_size,
         mtime_ns=mtime_ns,
@@ -709,6 +795,9 @@ def analyze_unused_zipmods(
     repository_path: str | Path,
     *,
     extra_card_roots: Iterable[str | Path] = (),
+    protected_mod_paths: Iterable[Mapping[str, object]] = (),
+    protect_sideloader_modpack: bool = True,
+    selected_card_types: Iterable[str] = UNUSED_CARD_TYPES,
     workers: int = 3,
     cache_path: str | Path | None = None,
     progress_callback: ProgressCallback | None = None,
@@ -717,7 +806,23 @@ def analyze_unused_zipmods(
     if not repository.is_dir():
         raise ValueError(tr("report.move_unused_zipmods_to_repository.text_c49eee8bdd", value1=repository))
     workers = max(1, min(8, int(workers or 3)))
-    result = UnusedModAnalysisResult(repository_path=str(repository), workers=workers, started_at=time.time())
+    selected_type_set = {
+        str(item or "").strip().lower()
+        for item in selected_card_types or ()
+        if str(item or "").strip().lower() in UNUSED_CARD_TYPES
+    }
+    if not selected_type_set:
+        raise ValueError(tr("report.unused_archive.select_card_type_required"))
+    selected_types = [item for item in UNUSED_CARD_TYPES if item in selected_type_set]
+    normalized_protected_paths = normalize_unused_mod_protected_paths(protected_mod_paths)
+    result = UnusedModAnalysisResult(
+        repository_path=str(repository),
+        workers=workers,
+        started_at=time.time(),
+        selected_card_types=selected_types,
+        protect_sideloader_modpack=bool(protect_sideloader_modpack),
+        protected_mod_paths=normalized_protected_paths,
+    )
     extra_by_game: dict[str, list[str | Path]] = {"kk": [], "kks": []}
     shared_extra: list[str | Path] = []
     for raw_extra in extra_card_roots or []:
@@ -734,6 +839,7 @@ def analyze_unused_zipmods(
             source_label=str(raw.get("source_label") or raw.get("source_key") or "Mods").strip(),
             game=str(raw.get("game") or "").strip().lower(),
             mods_root=str(raw.get("mods_root") or raw.get("root") or "").strip(),
+            selected_card_types=list(selected_types),
         )
         result.sources.append(source)
         root = Path(source.mods_root)
@@ -781,7 +887,12 @@ def analyze_unused_zipmods(
             conn.close()
 
         source_extra = [*shared_extra, *extra_by_game.get(source.game, [])]
-        targets = _collect_card_targets(raw.get("card_roots") or [], source_extra, source)
+        targets = _collect_card_targets(
+            raw.get("card_roots") or [],
+            source_extra,
+            source,
+            selected_card_types=selected_type_set,
+        )
         if not targets:
             source.complete = False
             source.warnings.append(tr("report.analyze_unused_zipmods.text_f97a842d26"))
@@ -796,7 +907,15 @@ def analyze_unused_zipmods(
         _prune_dependency_cache(source.card_roots, {_path_key(path) for path, _kind, _label in targets}, cache_path=cache_path)
         infos = _all_scan_infos(scan)
         for index, info in enumerate(infos, 1):
-            source.candidates.append(_candidate_from_info(info, source, used_guids))
+            source.candidates.append(
+                _candidate_from_info(
+                    info,
+                    source,
+                    used_guids,
+                    protected_mod_paths=normalized_protected_paths,
+                    protect_sideloader_modpack=bool(protect_sideloader_modpack),
+                )
+            )
             if not _emit(progress_callback, "classify", index, len(infos), source.cache_hits, str(getattr(info, "path", "") or "")):
                 source.cancelled = True
                 source.complete = False

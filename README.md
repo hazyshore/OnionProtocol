@@ -79,7 +79,7 @@ pip install -r requirements_optional.txt
 python main.py
 ```
 
-如果只使用基础解包 / 伪装打包，可以先只安装 `PySide6`。缺少可选依赖时，卡片深度解析、zipmod 深读、Onion 加密包、签到助手和 3D 预览会受到限制。
+如果只使用基础解包 / 伪装打包，可以先只安装 `PySide6`。缺少可选依赖时，卡片深度解析、zipmod 深读、Onion 加密包和签到助手会受到限制。
 
 ## 配置说明
 
@@ -422,7 +422,6 @@ UnityPy vendor 及其 vendor 依赖
 ```text
 tkinterdnd2
 kkloader
-numpy
 ```
 
 更新检查功能位于 `app/version.py`、`core/update_checker.py`、`workers/update_check_worker.py`，当前只依赖标准库和 PySide6，不需要额外打包第三方库。
@@ -487,7 +486,6 @@ installer/OnionProtocol.iss
 - `build/`、`dist/`、`.nuitka-cache/`、输出目录和资源索引通常应保持本地化。
 - 文件操作大多运行在后台 worker 中，修改时注意 QThread 生命周期、取消逻辑和 UI 状态恢复。
 - 场景 / 角色 / zipmod 解析多为只读分析；写回能力应保持谨慎、可回退。
-- 3D 预览是近似预览，不等同于游戏内真实渲染。
 
 ## 许可证
 
