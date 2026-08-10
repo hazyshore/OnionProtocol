@@ -40,7 +40,7 @@ def test_publish_uses_verified_file_upload_and_latest_pointer(tmp_path: Path, mo
 
     assert len(client.uploads) == 5
     assert all("LocalFilePath" in item for item in client.uploads)
-    assert all(item["PartSize"] == 16 and item["MAXThread"] == 4 for item in client.uploads)
+    assert all(item["PartSize"] == 8 and item["MAXThread"] == 1 for item in client.uploads)
     assert client.uploads[-1]["Key"] == "mod-index/latest.json"
     assert client.heads[-1] == "mod-index/latest.json"
     assert result["release_id"] == "test-release"
