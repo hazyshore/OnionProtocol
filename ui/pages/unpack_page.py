@@ -148,7 +148,17 @@ def setup_unpack_page(window):
     self.btn_start_unpack.setIconSize(QSize(20, 20)) 
     self.btn_start_unpack.setFixedHeight(48) 
     self.btn_start_unpack.longPressed.connect(self.start_unpacking)
-    layout.addWidget(self.btn_start_unpack)
+    action_row = QHBoxLayout()
+    action_row.setContentsMargins(0, 0, 0, 0)
+    action_row.setSpacing(8)
+    action_row.addWidget(self.btn_start_unpack, 1)
+    self.btn_cancel_unpack = QPushButton(tr("unpack.cancel"), self.tab_unpack)
+    self.btn_cancel_unpack.setObjectName("SecondaryActionButton")
+    self.btn_cancel_unpack.setFixedHeight(48)
+    self.btn_cancel_unpack.setVisible(False)
+    self.btn_cancel_unpack.clicked.connect(self.cancel_unpacking)
+    action_row.addWidget(self.btn_cancel_unpack)
+    layout.addLayout(action_row)
 
 
 def _apply_unpack_card_layout(card_layout):

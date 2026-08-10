@@ -3,6 +3,8 @@ import re
 import shutil
 import subprocess
 import json
+import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -62,6 +64,10 @@ class UnpackWorker(QThread):
         self.output_to_source = bool(output_to_source)
         self.embedded_split_group_sources = {}
         self.koi_card_detection_cache = {}
+        self.cancel_event = threading.Event()
+        self.active_process = None
+        self.active_child_worker = None
+        self.last_progress_value = 0
         self.password_failure_files = set()
         self.interactive_cancel_files = set()
         self.failure_reason_notes = []
@@ -73,11 +79,35 @@ class UnpackWorker(QThread):
     def log(self, message):
         self.log_msg.emit(message)
 
+    def request_cancel(self):
+        """请求取消当前任务，并尽快终止正在等待的外部解包工具。"""
+        if self.cancel_event.is_set():
+            return
+        self.cancel_event.set()
+        self.failure_reason_codes.add("cancelled")
+        self.log(tr("worker.request_cancel.text_0f6d2b7e91"))
+        child = self.active_child_worker
+        if child is not None and child is not self:
+            child.request_cancel()
+        process = self.active_process
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+            except Exception:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+
+    def is_cancel_requested(self):
+        return self.cancel_event.is_set()
+
     def report_progress(self, value, message):
         try:
             value = max(0, min(100, int(value)))
         except Exception:
             value = 0
+        self.last_progress_value = value
         self.progress_msg.emit(value, str(message or ""))
 
     def mark_failure_reason(self, detail, code=""):
@@ -234,10 +264,13 @@ class UnpackWorker(QThread):
         statuses = []
         reasons = []
         for index, group in enumerate(groups, 1):
+            if self.is_cancel_requested():
+                break
             output_dir = group["output_dir"]
             files = group["files"]
             self.log(tr("worker.run_source_output_batches.text_e5ca7c6ca8", value1=index, value2=len(groups), value3=output_dir, value4=len(files)))
             child = self.create_source_batch_worker(files, output_dir)
+            self.active_child_worker = child
             child.log_msg.connect(lambda message: self.log(message))
             child.progress_msg.connect(
                 lambda value, message, batch_index=index: self.report_progress(
@@ -246,6 +279,7 @@ class UnpackWorker(QThread):
                 )
             )
             child.run()
+            self.active_child_worker = None
             statuses.append(child.result_status)
             if child.result_reason and child.result_reason not in reasons:
                 reasons.append(child.result_reason)
@@ -255,11 +289,18 @@ class UnpackWorker(QThread):
                 if note not in self.failure_reason_notes:
                     self.failure_reason_notes.append(note)
 
+            if self.is_cancel_requested():
+                break
+
         success_count = sum(status == "success" for status in statuses)
         partial_count = sum(status == "partial" for status in statuses)
         failed_count = sum(status == "failed" for status in statuses)
         reason_text = "；".join(reasons[:5])
-        if failed_count == 0 and partial_count == 0:
+        if self.is_cancel_requested():
+            self.result_status = "failed"
+            self.result_reason = tr("worker.run.text_cancelled")
+            self.result_message = self.classify_result_message("failed", "cancelled")
+        elif failed_count == 0 and partial_count == 0:
             self.result_status = "success"
             self.result_reason = tr("worker.run_source_output_batches.text_fd0e8daf37", value1=success_count)
             self.result_message = self.classify_result_message("success")
@@ -285,31 +326,71 @@ class UnpackWorker(QThread):
         可以自行弹出密码输入窗口。这里仍然使用 WinRAR.exe 本身，CREATE_NO_WINDOW 只隐藏控制台，
         不会阻止 WinRAR 的图形密码窗口。
         """
+        tool_name = Path(cmd_list[0]).name if cmd_list else tr("worker.run_command_capture.text_28ad0b958c")
+        if self.is_cancel_requested():
+            return -15, tr("worker.run_command_capture.text_cancelled", value1=tool_name)
+        self.log(tr("worker.run_command_capture.text_waiting", value1=tool_name))
+        self.report_progress(self.last_progress_value, tr("worker.run_command_capture.progress_waiting", value1=tool_name))
+        process = None
+        started_at = time.monotonic()
         try:
-            result = subprocess.run(
+            process = subprocess.Popen(
                 cmd_list,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
                 encoding=SYSTEM_ENCODING,
                 errors="replace",
                 creationflags=CREATE_NO_WINDOW,
-                timeout=timeout
             )
-            if result.returncode not in (0, 1):
-                output = compact_output(result.stderr or result.stdout)
-                if output:
-                    self.log(tr("worker.run_command_capture.text_82742959fc", value1=result.returncode, value2=output))
-            return result.returncode, (result.stderr or "") + "\n" + (result.stdout or "")
-        except subprocess.TimeoutExpired:
-            tool_name = Path(cmd_list[0]).name if cmd_list else tr("worker.run_command_capture.text_28ad0b958c")
-            self.log(tr("worker.run_command_capture.text_9bdfd8d8a1", value1=tool_name))
-            self.mark_failure_reason(tr("worker.run_command_capture.text_11c90f88d9", value1=tool_name), "timeout")
-            return -9, tr("worker.run_command_capture.text_f9af3dc34d")
+            self.active_process = process
+            while True:
+                if self.is_cancel_requested():
+                    try:
+                        process.terminate()
+                    except Exception:
+                        pass
+                    try:
+                        stdout, stderr = process.communicate(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        stdout, stderr = process.communicate()
+                    self.log(tr("worker.run_command_capture.text_cancelled", value1=tool_name))
+                    return -15, (stderr or "") + "\n" + (stdout or "")
+                if time.monotonic() - started_at >= timeout:
+                    try:
+                        process.terminate()
+                    except Exception:
+                        pass
+                    try:
+                        stdout, stderr = process.communicate(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        stdout, stderr = process.communicate()
+                    self.log(tr("worker.run_command_capture.text_9bdfd8d8a1", value1=tool_name))
+                    self.mark_failure_reason(tr("worker.run_command_capture.text_11c90f88d9", value1=tool_name), "timeout")
+                    return -9, tr("worker.run_command_capture.text_f9af3dc34d")
+                try:
+                    stdout, stderr = process.communicate(timeout=0.2)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            output = (stderr or "") + "\n" + (stdout or "")
+            if self.is_cancel_requested():
+                self.log(tr("worker.run_command_capture.text_cancelled", value1=tool_name))
+                return -15, output
+            if process.returncode not in (0, 1):
+                compact = compact_output(stderr or stdout)
+                if compact:
+                    self.log(tr("worker.run_command_capture.text_82742959fc", value1=process.returncode, value2=compact))
+            return process.returncode, output
         except Exception as e:
-            tool_name = Path(cmd_list[0]).name if cmd_list else tr("worker.run_command_capture.text_28ad0b958c")
             self.log(tr("worker.run_command_capture.text_1733e8fa30", value1=e))
             self.mark_failure_reason(tr("worker.run_command_capture.text_e0fcea1e0e", value1=tool_name, value2=e), "exception")
             return -1, str(e)
+        finally:
+            if self.active_process is process:
+                self.active_process = None
 
     def run_command(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
         code, _output = self.run_command_capture(cmd_list, timeout=timeout)
@@ -344,6 +425,8 @@ class UnpackWorker(QThread):
             return False
 
     def try_extract_with_passwords(self, file_path, out_dir):
+        if self.is_cancel_requested():
+            return False, None
         file_name = Path(file_path).name
         success_codes = (0, 1)
         password_related_codes = {3, 11}
@@ -357,6 +440,8 @@ class UnpackWorker(QThread):
                 before_inventory = collect_output_inventory(Path(out_dir))
                 cmd = base_cmd + [str(file_path), str(out_dir) + os.sep]
                 code = self.run_command(cmd)
+                if self.is_cancel_requested():
+                    return False, None
                 after_inventory = collect_output_inventory(Path(out_dir))
                 delta = compare_output_inventory(before_inventory, after_inventory)
 
@@ -396,6 +481,8 @@ class UnpackWorker(QThread):
                 self.log(tr("worker.try_extract_with_passwords.text_e8556bb1e2", value1=file_name))
             if self.try_extract_with_7z_verified(file_path, out_dir):
                 return True, None
+            if self.is_cancel_requested():
+                return False, None
             if not can_use_winrar and self.sz_path:
                 self.mark_failure_reason(tr("worker.try_extract_with_passwords.text_da3ca29b00", value1=file_name))
             return False, None
@@ -408,6 +495,8 @@ class UnpackWorker(QThread):
                 cmd.extend([str(file_path), str(out_dir) + os.sep])
                 before_inventory = collect_output_inventory(Path(out_dir))
                 code, output = self.run_command_capture(cmd)
+                if self.is_cancel_requested():
+                    return False, None
                 after_inventory = collect_output_inventory(Path(out_dir))
                 delta = compare_output_inventory(before_inventory, after_inventory)
                 if code in success_codes and self.extraction_delta_has_files(delta) and not self.command_output_has_password_error(output):
@@ -428,6 +517,8 @@ class UnpackWorker(QThread):
             if should_try_7z and self.try_extract_with_7z_verified(file_path, out_dir, password=pwd):
                 self.log(tr("worker.try_extract_with_passwords.text_975d2d13db", value1=index, value2=file_name))
                 return True, pwd
+            if self.is_cancel_requested():
+                return False, None
         self.log(tr("worker.try_extract_with_passwords.text_c7479b0266", value1=file_name))
         self.mark_password_failure(file_name, tr("worker.try_extract_with_passwords.text_42627625ce", value1=len(self.passwords)))
         return False, None
@@ -572,6 +663,8 @@ class UnpackWorker(QThread):
         cmd.append(str(file_path))
         before_inventory = collect_output_inventory(Path(out_dir))
         code, output = self.run_command_capture(cmd)
+        if self.is_cancel_requested():
+            return False
         after_inventory = collect_output_inventory(Path(out_dir))
         delta = compare_output_inventory(before_inventory, after_inventory)
         if code in (0, 1) and self.extraction_delta_has_files(delta) and not self.command_output_has_password_error(output):
@@ -600,6 +693,8 @@ class UnpackWorker(QThread):
         # 有密码本时，7-Zip 对 .7z.001 更稳；没有 7-Zip 则回退 WinRAR。
         if self.sz_path and info.get("type") in {"7z", "zip_split"}:
             for index, pwd in enumerate(self.passwords, 1):
+                if self.is_cancel_requested():
+                    return False, None
                 if self.run_7z_extract(file_path, out_dir, password=pwd):
                     self.log(tr("worker.try_extract_with_passwords.text_50dbe701a3", value1=index, value2=file_name))
                     return True, pwd
@@ -1550,6 +1645,8 @@ class UnpackWorker(QThread):
             total_files = len(tasks)
 
             for index, task in enumerate(tasks, 1):
+                if self.is_cancel_requested():
+                    break
                 file_path = Path(task["path"])
                 file_progress_base = 5 + int(((index - 1) / max(1, total_files)) * 75)
                 file_progress_done = 5 + int((index / max(1, total_files)) * 75)
@@ -1752,7 +1849,8 @@ class UnpackWorker(QThread):
                     except Exception as e:
                         self.log(tr("worker.run.text_1a1a2235d2", value1=e))
 
-            self.process_inner_layer(temp_dir, final_dir)
+            if not self.is_cancel_requested():
+                self.process_inner_layer(temp_dir, final_dir)
 
             if not self.keep_temp:
                 self.log(tr("worker.run.text_75c973e5e9"))
@@ -1793,7 +1891,13 @@ class UnpackWorker(QThread):
             if failure_reasons:
                 self.log(tr("worker.run.text_6e6d7f075f") + reason_text + "。")
 
-            if fatal_error:
+            if self.is_cancel_requested():
+                detail = self.with_environment_hint(tr("worker.run.text_cancelled"))
+                self.result_status = "failed"
+                self.result_reason = detail
+                self.result_message = self.classify_result_message("failed", "cancelled")
+                self.log(tr("worker.run.text_cancelled_detail", value1=detail))
+            elif fatal_error:
                 detail = self.with_environment_hint(reason_text or tr("worker.run.text_d79943783c", value1=fatal_error))
                 self.result_status = "failed"
                 self.result_reason = detail

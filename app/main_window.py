@@ -3409,15 +3409,24 @@ class AutoUnpackerApp(QMainWindow):
             widget = getattr(self, name, None)
             if widget is not None:
                 widget.setEnabled(not busy)
+        cancel_unpack = getattr(self, "btn_cancel_unpack", None)
+        if cancel_unpack is not None:
+            cancel_unpack.setVisible(bool(busy and mode == "unpack"))
+            cancel_unpack.setEnabled(bool(busy and mode == "unpack"))
         nav_names = (
             "btn_nav_unpack", "btn_nav_pack", "btn_nav_koi_manage", "btn_nav_koi_editor",
             "btn_nav_koi_share", "btn_nav_koi_zipmod", "btn_nav_mod_upgrade",
             "btn_nav_koi_scene", "btn_nav_checkin", "btn_nav_log", "btn_nav_settings", "btn_nav_about",
         )
+        allowed_while_busy = {"btn_nav_log"}
+        if mode == "unpack":
+            allowed_while_busy.add("btn_nav_unpack")
+        elif mode == "pack":
+            allowed_while_busy.add("btn_nav_pack")
         for name in nav_names:
             button = getattr(self, name, None)
             if button is not None:
-                button.setEnabled(not busy)
+                button.setEnabled(not busy or name in allowed_while_busy)
         if not busy and hasattr(self, "pack_level"):
             sync_pack_compression_detail_options(self, combo_actual_text(self.pack_level))
         if not busy and hasattr(self, "cb_onion_encrypt") and hasattr(self, "pack_layers"):
@@ -3709,6 +3718,18 @@ class AutoUnpackerApp(QMainWindow):
         self.unpack_worker.progress_msg.connect(lambda value, message: self.set_task_progress("unpack", value, message))
         self.unpack_worker.finished_job.connect(self.on_unpack_finished)
         self.unpack_worker.start()
+
+    def cancel_unpacking(self):
+        worker = getattr(self, "unpack_worker", None)
+        if worker is None or not worker.isRunning():
+            return
+        button = getattr(self, "btn_cancel_unpack", None)
+        if button is not None:
+            button.setEnabled(False)
+        self.log(tr("unpack.cancel.requested"))
+        request_cancel = getattr(worker, "request_cancel", None)
+        if callable(request_cancel):
+            request_cancel()
 
     def on_unpack_finished(self):
         self.anim_timer.stop()

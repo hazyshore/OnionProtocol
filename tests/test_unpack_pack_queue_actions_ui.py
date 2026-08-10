@@ -48,6 +48,9 @@ class _QueueActionHarness:
     def start_unpacking(self):
         pass
 
+    def cancel_unpacking(self):
+        pass
+
     def start_packing(self):
         pass
 
