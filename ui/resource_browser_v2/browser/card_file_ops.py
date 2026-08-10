@@ -13,7 +13,11 @@ from ui.resource_browser_v2.browser.detail_helpers import _safe_detail_filename
 from ui.resource_browser_v2.browser.image_utils import _path_key
 from ui.resource_browser_v2.browser.models import ResourceBrowserEntry
 from ui.resource_browser_v2.browser.moved_folder import MovedFolderCandidate, find_moved_folder_candidate
-from ui.resource_browser_v2.browser.operation_dialogs import BatchRenameOptionsDialog, BulkRenamePreviewDialog
+from ui.resource_browser_v2.browser.operation_dialogs import (
+    BatchRenameOptionsDialog,
+    BulkRenamePreviewDialog,
+    DependencyReportDialog,
+)
 from ui.qt_lifecycle import qt_is_valid
 from ui.resource_browser_v2.browser.index_sync import ResourceIndexSyncRequest, coalesce_resource_index_sync_requests
 from ui.resource_browser_v2.browser.stale_index_worker import StaleResourceIndexRepairWorker
@@ -57,6 +61,58 @@ class _ResourceBrowserStaleIndexRepairUiBridge(QObject):
 
 # 这个类块封装资源浏览器卡片文件OpsMixin，集中维护浏览器 UI 核心的状态和回调。
 class ResourceBrowserCardFileOpsMixin:
+
+    def _show_card_dependencies(self, entry: ResourceBrowserEntry) -> None:
+        """Parse one card with the existing resolver and show its full report."""
+        path = Path(str(getattr(entry, "path", "") or ""))
+        if not path.is_file():
+            QMessageBox.warning(
+                self,
+                tr("card_browser.dependency_dialog.title"),
+                tr("card_browser.dependency_dialog.missing_file", value1=path),
+            )
+            return
+
+        owner = getattr(self, "owner_window", None) or self
+        try:
+            app = QApplication.instance()
+            if app is not None:
+                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                from core.koi_loader import (
+                    analyze_card_mod_dependencies,
+                    analyze_scene_mod_dependencies,
+                )
+                from ui.resource_browser_v2.dependency_report import dependency_report_to_text
+                from ui.resource_browser_v2.shared import _paths_for_game, _selected_game
+
+                game = str(getattr(entry, "game", "") or "").strip().lower()
+                if game not in {"kk", "kks"}:
+                    game = _selected_game(owner, path=str(path))
+                mods, repo = _paths_for_game(owner, game)
+                file_type = str(getattr(entry, "file_type", "") or "").strip().lower()
+                if file_type == "scene":
+                    report = analyze_scene_mod_dependencies(path, mods, repo, game=game)
+                else:
+                    # Character and coordinate/clothes cards share the generic card
+                    # dependency extractor; it already handles UAR/ModID/plugin and
+                    # MaterialEditor shader clues.
+                    report = analyze_card_mod_dependencies(path, mods, repo, game=game)
+                text = dependency_report_to_text(report, include_all=True)
+            finally:
+                if app is not None:
+                    QApplication.restoreOverrideCursor()
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                tr("card_browser.dependency_dialog.title"),
+                tr("card_browser.dependency_dialog.failed", value1=exc),
+            )
+            return
+
+        title = tr("card_browser.dependency_dialog.window_title", value1=path.name)
+        dialog = DependencyReportDialog(title, text, self)
+        dialog.exec()
 
     # 这个函数块负责处理移动dropped卡片到文件夹，服务浏览器网格、侧栏或详情的当前运行路径。
     @Slot(list, str, bool)
@@ -239,6 +295,11 @@ class ResourceBrowserCardFileOpsMixin:
         menu = QMenu(self)
         menu.setObjectName("ResourceBrowserTagContextMenu")
         open_action = menu.addAction(tr("card_browser.show_card_context_menu.text_ba54ce3c46"))
+        dependency_action = menu.addAction(tr("card_browser.dependency_dialog.menu"))
+        dependency_action.setEnabled(
+            str(getattr(entry, "file_type", "") or "").strip().lower()
+            in {"character", "coordinate", "scene"}
+        )
         rename_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_1cd80fd7a8"))
         rename_action.setEnabled(len(entries) == 1)
         bulk_rename_action = menu.addAction(tr("card_browser.show_card_context_menu.text_ee0e3d62a1"))
@@ -262,6 +323,8 @@ class ResourceBrowserCardFileOpsMixin:
             return
         if action == open_action:
             self._open_selected_folder()
+        elif action == dependency_action:
+            self._show_card_dependencies(entry)
         elif action == rename_action and entries:
             self._rename_single_card_entry(entries[-1])
         elif action == bulk_rename_action:

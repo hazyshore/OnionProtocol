@@ -15,7 +15,7 @@ from .dependency_reader import (
     extract_zipmod_requirements_from_bytes,
     filter_zipmod_requirements,
 )
-from .models import DependencyCheckResult, DependencyResolution, ModRequirement, ZipmodInfo
+from .models import DependencyCheckResult, DependencyResolution, ModRequirement, ZipmodInfo, ZipmodScanResult
 from .png_reader import read_png_payload
 from .scene_timeline import (
     SceneTimelineInfo,
@@ -1603,6 +1603,8 @@ def analyze_scene_mod_dependencies(
         required = _dedupe_requirements(extract_scene_zipmod_requirements(scene))
     game_key = f"{(game or 'kk').lower()}_mods"
     game_scan = _scan_scene_index(game_mods_path, game_key)
+    if game_scan is None:
+        game_scan = ZipmodScanResult(root=str(game_mods_path or ""))
     repo = Path(repository_path) if repository_path else None
     repo_scan = _scan_scene_index(repo, "mod_repository") if repo and str(repo).strip() else None
     repo_index: Dict[str, ZipmodInfo] = repo_scan.index if repo_scan else {}

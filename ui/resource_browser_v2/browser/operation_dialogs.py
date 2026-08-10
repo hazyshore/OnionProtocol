@@ -19,15 +19,44 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
-
 from ui.resource_browser_v2.browser.file_operation_worker import (
     CONFLICT_AUTO_RENAME,
     CONFLICT_OVERWRITE,
     CONFLICT_SKIP,
 )
+
+
+class DependencyReportDialog(QDialog):
+    """Show the complete dependency report for one card."""
+
+    def __init__(self, title: str, report_text: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(820, 620)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        report = QTextEdit(self)
+        report.setReadOnly(True)
+        report.setAcceptRichText(False)
+        report.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
+        report.setPlainText(str(report_text or ""))
+        report.setMinimumWidth(720)
+        layout.addWidget(report, 1)
+        self.report_view = report
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText(tr("card_browser.dependency_dialog.close"))
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
 # 这个类块封装Batch重命名选项对话框，集中维护浏览器 UI 核心的状态和回调。
 class BatchRenameOptionsDialog(QDialog):
     # 这个函数块负责初始化对象状态、依赖引用和后续回调需要的默认值。

@@ -31,7 +31,7 @@ def _format_req(req) -> str:
 
 
 # 这个函数块负责处理依赖报告到文本，供卡片浏览器 v2 调用链复用。
-def dependency_report_to_text(report) -> str:
+def dependency_report_to_text(report, *, include_all: bool = False) -> str:
     lines = [
         tr("card_browser.dependency_report_to_text.text_8ccc5fe34f"),
         "=" * 42,
@@ -66,12 +66,14 @@ def dependency_report_to_text(report) -> str:
         lines.append("")
     if report.installed:
         lines.append(tr("card_browser.dependency_report_to_text.text_bf96eed541"))
-        for req in report.installed[:120]:
+        installed = list(report.installed or [])
+        visible_installed = installed if include_all else installed[:120]
+        for req in visible_installed:
             info, _matched_guid = lookup_zipmod_info(report.game_index, req.guid)
             note = dependency_resolution_note(report, req)
             note_text = f" | {note}" if note else ""
             lines.append(f"- {_format_req(req)} | {info.name if info else tr("batch.label.unknown")}{note_text}")
-        if len(report.installed) > 120:
+        if not include_all and len(installed) > 120:
             lines.append(tr("card_browser.dependency_report_to_text.text_c5b8470bca", value1=len(report.installed) - 120))
         lines.append("")
     if getattr(report, "shader_required", None):
