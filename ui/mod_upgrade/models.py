@@ -113,16 +113,7 @@ class ModUpdateFileModel(QAbstractTableModel):
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if role != Qt.ItemDataRole.DisplayRole or orientation != Qt.Orientation.Horizontal:
             return None
-        return [
-            tr("modupgrade.column.select"),
-            tr("modupgrade.simple.column.relative"),
-            tr("modupgrade.column.local_size"),
-            tr("modupgrade.column.remote_size"),
-            tr("modupgrade.simple.column.local_time"),
-            tr("modupgrade.simple.column.remote_time"),
-            tr("modupgrade.simple.column.action"),
-            tr("modupgrade.simple.column.verify"),
-        ][section]
+        return [tr("modupgrade.column.select"), tr("modupgrade.simple.column.relative"), tr("modupgrade.column.local_size"), tr("modupgrade.column.remote_size"), "Local time", "Remote time", tr("modupgrade.simple.column.action"), tr("modupgrade.simple.column.verify")][section]
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid() or index.row() >= len(self.items):
