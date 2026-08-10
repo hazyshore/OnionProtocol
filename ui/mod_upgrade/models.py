@@ -54,7 +54,7 @@ class ModUpdateTaskModel(QAbstractTableModel):
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if role != Qt.ItemDataRole.DisplayRole or orientation != Qt.Orientation.Horizontal:
             return None
-        return [tr("modupgrade.column.select"), tr("modupgrade.column.name"), tr("modupgrade.column.path"), tr("modupgrade.column.source"), tr("modupgrade.column.new"), tr("modupgrade.column.update"), tr("modupgrade.column.extra"), tr("modupgrade.column.download"), tr("modupgrade.column.status")][section]
+        return [tr("modupgrade.column.select"), tr("modupgrade.column.name"), tr("modupgrade.simple.column.path"), tr("modupgrade.simple.column.source"), tr("modupgrade.simple.column.new"), tr("modupgrade.simple.column.update"), tr("modupgrade.simple.column.extra"), tr("modupgrade.simple.column.download"), tr("modupgrade.column.status")][section]
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid() or index.row() >= len(self.visible_tasks()):
@@ -66,12 +66,13 @@ class ModUpdateTaskModel(QAbstractTableModel):
             return task.error or task.manifest.client_path
         if role != Qt.ItemDataRole.DisplayRole:
             return None
-        status_key = {
-            "ready": "available",
-            "error": "error_task",
-        }.get(str(task.status or "").casefold(), str(task.status or "").casefold())
-        status = tr(f"modupgrade.status.{status_key}") if status_key else "-"
-        values = ["", task.manifest.name, task.manifest.client_path, task.manifest.source_url, task.new_count, task.update_count, task.extra_count, _size(task.download_size), status]
+        status_text_key = {
+            "ready": "modupgrade.simple.status.has_changes",
+            "error": "modupgrade.status.error_task",
+        }.get(str(task.status or "").casefold())
+        status = tr(status_text_key) if status_text_key else (str(task.status or "-") or "-")
+        source = tr("modupgrade.source_mirror") if task.manifest.source_label == "mirror" else tr("modupgrade.source_official")
+        values = ["", task.manifest.name, task.manifest.client_path, source, task.new_count, task.update_count, task.extra_count, _size(task.download_size), status]
         return values[index.column()]
 
     def flags(self, index):
@@ -112,7 +113,7 @@ class ModUpdateFileModel(QAbstractTableModel):
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if role != Qt.ItemDataRole.DisplayRole or orientation != Qt.Orientation.Horizontal:
             return None
-        return [tr("modupgrade.column.select"), tr("modupgrade.column.relative"), tr("modupgrade.column.local_size"), tr("modupgrade.column.remote_size"), "Local time", "Remote time", tr("modupgrade.column.action"), tr("modupgrade.column.verify")][section]
+        return [tr("modupgrade.column.select"), tr("modupgrade.simple.column.relative"), tr("modupgrade.column.local_size"), tr("modupgrade.column.remote_size"), "Local time", "Remote time", tr("modupgrade.simple.column.action"), tr("modupgrade.simple.column.verify")][section]
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid() or index.row() >= len(self.items):
@@ -124,7 +125,7 @@ class ModUpdateFileModel(QAbstractTableModel):
             return item.reason or item.target_path
         if role != Qt.ItemDataRole.DisplayRole:
             return None
-        action = {"new": tr("modupgrade.status.new"), "update": tr("modupgrade.status.update"), "extra": tr("modupgrade.status.extra"), "same": tr("modupgrade.status.same")}.get(item.action, item.action)
+        action = {"new": tr("modupgrade.simple.status.new"), "update": tr("modupgrade.simple.status.update"), "extra": tr("modupgrade.simple.status.extra"), "same": tr("modupgrade.status.same")}.get(item.action, item.action)
         from datetime import datetime
         local_time = datetime.fromtimestamp(item.local_mtime).strftime("%Y-%m-%d %H:%M") if item.local_mtime else "-"
         remote_time = datetime.fromtimestamp(item.remote_mtime).strftime("%Y-%m-%d %H:%M") if item.remote_mtime else "-"

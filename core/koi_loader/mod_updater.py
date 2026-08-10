@@ -129,6 +129,7 @@ class ModUpdateManifest:
     source_supported: bool = True
     unsupported_reason: str = ""
     alternative_sources: list["ModUpdateManifest"] = field(default_factory=list, repr=False)
+    source_label: str = ""
 
     @property
     def target_relative_path(self) -> str:

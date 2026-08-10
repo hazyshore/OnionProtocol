@@ -72,7 +72,7 @@ class ModUpgradePage:
         self.root_label.setObjectName("ToolDetailLabel")
         self.mods_label = QLabel()
         self.mods_label.setObjectName("ToolDetailLabel")
-        self.status_label = QLabel(tr("modupgrade.ready"))
+        self.status_label = QLabel(tr("modupgrade.simple.ready"))
         self.status_label.setObjectName("ToolHintLabel")
         self.status_label.setWordWrap(True)
         row.addWidget(QLabel(tr("modupgrade.game")))
@@ -85,23 +85,23 @@ class ModUpgradePage:
         target_layout.addWidget(self.status_label)
         layout.addWidget(target)
 
-        actions, actions_layout = self.window.create_card(tr("modupgrade.sources"), "KoiSharePanel")
+        actions, actions_layout = self.window.create_card(tr("modupgrade.simple.sources"), "KoiSharePanel")
         actions_layout.setContentsMargins(18, 14, 18, 14)
         action_row = QHBoxLayout()
-        self.check_button = QPushButton(tr("modupgrade.check"))
+        self.check_button = QPushButton(tr("modupgrade.simple.check"))
         self.check_button.setObjectName("PrimaryActionButton")
         self.check_button.clicked.connect(lambda: self.start_check(False))
-        self.force_button = QPushButton(tr("modupgrade.force"))
+        self.force_button = QPushButton(tr("modupgrade.simple.force"))
         self.force_button.setObjectName("SecondaryActionButton")
         self.force_button.clicked.connect(lambda: self.start_check(True))
-        self.history_button = QPushButton(tr("modupgrade.history"))
+        self.history_button = QPushButton(tr("modupgrade.simple.history"))
         self.history_button.setObjectName("SecondaryActionButton")
         self.history_button.clicked.connect(self.show_history)
         self.cancel_button = QPushButton(tr("modupgrade.cancel"))
         self.cancel_button.setObjectName("SecondaryActionButton")
         self.cancel_button.clicked.connect(self.cancel)
         self.cancel_button.setVisible(False)
-        self.source_summary = QLabel(tr("modupgrade.ready"))
+        self.source_summary = QLabel(tr("modupgrade.simple.ready"))
         self.source_summary.setObjectName("ToolHintLabel")
         self.source_summary.setWordWrap(True)
         action_row.addWidget(self.check_button)
@@ -118,23 +118,23 @@ class ModUpgradePage:
         actions_layout.addWidget(self.progress_bar)
         layout.addWidget(actions)
 
-        tasks_card, tasks_layout = self.window.create_card(tr("modupgrade.tasks"), "KoiSharePanel")
+        tasks_card, tasks_layout = self.window.create_card(tr("modupgrade.simple.tasks"), "KoiSharePanel")
         tasks_layout.setContentsMargins(18, 14, 18, 14)
         task_actions = QHBoxLayout()
-        self.select_button = QPushButton(tr("modupgrade.select_safe"))
+        self.select_button = QPushButton(tr("modupgrade.simple.select_safe"))
         self.select_button.setObjectName("SecondaryActionButton")
         self.select_button.clicked.connect(self.select_safe)
-        self.clear_button = QPushButton(tr("modupgrade.clear_selection"))
+        self.clear_button = QPushButton(tr("modupgrade.simple.clear_selection"))
         self.clear_button.setObjectName("SecondaryActionButton")
         self.clear_button.clicked.connect(self.clear_selection)
-        self.changed_button = QPushButton(tr("modupgrade.only_changed"))
+        self.changed_button = QPushButton(tr("modupgrade.simple.only_changed"))
         self.changed_button.setObjectName("SecondaryActionButton")
         self.changed_button.setCheckable(True)
         self.changed_button.toggled.connect(self._toggle_changed)
-        self.apply_button = QPushButton(tr("modupgrade.apply"))
+        self.apply_button = QPushButton(tr("modupgrade.simple.apply"))
         self.apply_button.setObjectName("PrimaryActionButton")
         self.apply_button.clicked.connect(self.apply)
-        self.extra_check = QPushButton(tr("modupgrade.backup_extra"))
+        self.extra_check = QPushButton(tr("modupgrade.simple.backup_extra"))
         self.extra_check.setObjectName("SecondaryActionButton")
         self.extra_check.setCheckable(True)
         self.extra_check.toggled.connect(self._toggle_extra_selection)
@@ -156,9 +156,9 @@ class ModUpgradePage:
         self.task_scrollbars = FloatingScrollBars(self.task_table)
         layout.addWidget(tasks_card, 2)
 
-        files_card, files_layout = self.window.create_card(tr("modupgrade.files"), "KoiSharePanel")
+        files_card, files_layout = self.window.create_card(tr("modupgrade.simple.files"), "KoiSharePanel")
         files_layout.setContentsMargins(18, 14, 18, 14)
-        self.file_hint = QLabel(tr("modupgrade.ready"))
+        self.file_hint = QLabel(tr("modupgrade.simple.ready"))
         self.file_hint.setObjectName("ToolHintLabel")
         self.file_hint.setWordWrap(True)
         files_layout.addWidget(self.file_hint)
@@ -191,6 +191,17 @@ class ModUpgradePage:
         header.setMinimumSectionSize(72)
         for column in range(model.columnCount()):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+        if table.objectName() == "ModUpgradeTaskTable":
+            # Keep the two descriptive columns wide while leaving compact
+            # counters readable at the default window size.
+            widths = (106, 400, 390, 108, 108, 108, 108, 108)
+        else:
+            # The file path needs room; the remaining detail columns are
+            # intentionally uniform so the table is easy to scan.
+            widths = (148, 148, 148, 148, 148, 148, 148)
+        for column, width in enumerate(widths):
+            if column < model.columnCount() - 1:
+                table.setColumnWidth(column, width)
 
     def _refresh_paths(self):
         root, mods = _configured_game(self.window, self.game_combo.currentData() or "kk")
@@ -221,17 +232,17 @@ class ModUpgradePage:
         self.progress_bar.setVisible(busy)
         if not busy:
             self.progress_bar.setValue(0)
-        self.status_label.setText(message or (tr("modupgrade.checking", value1="...") if busy else tr("modupgrade.ready")))
+        self.status_label.setText(message or (tr("modupgrade.simple.checking", value1="...") if busy else tr("modupgrade.simple.ready")))
 
     def start_check(self, force: bool):
         if self.thread is not None:
             return
         root = self._selected_game_root()
         if not root or not Path(root).is_dir():
-            QMessageBox.warning(self.window, tr("modupgrade.check"), tr("modupgrade.not_configured"))
+            QMessageBox.warning(self.window, tr("modupgrade.simple.check"), tr("modupgrade.not_configured"))
             return
         self.plan = None
-        self._set_busy(True, tr("modupgrade.checking", value1="KKManager"))
+        self._set_busy(True, tr("modupgrade.simple.checking", value1="..."))
         self.thread = QThread(self.window)
         self.worker = ModUpgradeWorker("check", self.game_combo.currentData() or "kk", root, force=force, config=getattr(self.window, "koi_paths", {}))
         self.worker.moveToThread(self.thread)
@@ -249,15 +260,15 @@ class ModUpgradePage:
         else:
             self.progress_bar.setRange(0, 0)
         if str(stage).startswith("mirror-fallback"):
-            text = tr("modupgrade.checking", value1=tr("modupgrade.source_official"))
+            text = tr("modupgrade.simple.checking", value1=tr("modupgrade.source_official"))
         elif str(stage).startswith("mirror"):
-            text = tr("modupgrade.checking", value1=tr("modupgrade.source_mirror"))
+            text = tr("modupgrade.simple.checking", value1=tr("modupgrade.source_mirror"))
         elif stage == "compare":
-            text = tr("modupgrade.comparing", value1=message)
+            text = tr("modupgrade.simple.comparing", value1=message)
         elif stage == "apply":
-            text = tr("modupgrade.applying", value1=message)
+            text = tr("modupgrade.simple.applying", value1=message)
         else:
-            text = tr("modupgrade.checking", value1=message)
+            text = tr("modupgrade.simple.checking", value1="...")
         self.status_label.setText(text)
 
     def _on_check_finished(self, plan):
@@ -273,18 +284,20 @@ class ModUpgradePage:
         source_lines = []
         for source in plan.sources:
             status_key = source_statuses.get(str(source.status or "").casefold(), "error")
-            source_name = source.url
-            if plan.source_mode == "mirror":
-                source_name = tr("modupgrade.source_mirror")
+            source_name = (
+                tr("modupgrade.source_mirror")
+                if plan.source_mode == "mirror"
+                else tr("modupgrade.source_official")
+            )
             source_lines.append(f"{tr(f'modupgrade.status.{status_key}')}: {source_name}")
         if plan.source_mode == "official-fallback":
             source_lines = [
                 f"{tr('modupgrade.status.available')}: {tr('modupgrade.source_official')}",
                 tr("modupgrade.source_fallback"),
             ]
-        self.source_summary.setText("\n".join(source_lines) or tr("modupgrade.no_changes"))
+        self.source_summary.setText("\n".join(source_lines) or tr("modupgrade.simple.no_changes"))
         changed = sum(bool(task.changed_items) for task in plan.tasks)
-        self.status_label.setText(tr("modupgrade.finished", value1=changed) if changed else tr("modupgrade.no_changes"))
+        self.status_label.setText(tr("modupgrade.simple.finished", value1=changed) if changed else tr("modupgrade.simple.no_changes"))
         if plan.errors:
             self.status_label.setText(self.status_label.text() + "\n" + "\n".join(plan.errors[:3]))
         self._finish_thread()
@@ -316,7 +329,7 @@ class ModUpgradePage:
     def _task_changed(self, current, _previous):
         task = self.task_model.visible_tasks()[current.row()] if current.isValid() and current.row() < len(self.task_model.visible_tasks()) else None
         self.file_model.set_task(task)
-        self.file_hint.setText(task.manifest.name if task else tr("modupgrade.ready"))
+        self.file_hint.setText(task.manifest.name if task else tr("modupgrade.simple.ready"))
 
     def select_safe(self):
         for task in self.task_model.tasks:
@@ -343,16 +356,16 @@ class ModUpgradePage:
         size = sum(item.remote_size for item in self.plan.selected_items)
         extras = [item.target_path for task in self.plan.tasks for item in task.items if item.action == "extra" and item.selected]
         if not downloads and not extras:
-            QMessageBox.information(self.window, tr("modupgrade.apply"), tr("modupgrade.no_changes"))
+            QMessageBox.information(self.window, tr("modupgrade.simple.apply"), tr("modupgrade.simple.no_changes"))
             return
         if extras:
-            text = tr("modupgrade.confirm_extra", value1=len(extras))
+            text = tr("modupgrade.simple.confirm_extra", value1=len(extras))
         else:
-            text = tr("modupgrade.confirm_text", value1=downloads, value2=_display_size(size))
+            text = tr("modupgrade.simple.confirm_text", value1=downloads, value2=_display_size(size))
         if QMessageBox.question(self.window, tr("modupgrade.confirm"), text, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         root = self._selected_game_root()
-        self._set_busy(True, tr("modupgrade.applying", value1="Modpack"))
+        self._set_busy(True, tr("modupgrade.simple.applying", value1="Modpack"))
         self.thread = QThread(self.window)
         self.worker = ModUpgradeWorker("apply", self.game_combo.currentData() or "kk", root, plan=self.plan, config=getattr(self.window, "koi_paths", {}), extra_paths=extras)
         self.worker.moveToThread(self.thread)

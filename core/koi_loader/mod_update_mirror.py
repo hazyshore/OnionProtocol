@@ -281,6 +281,7 @@ def _manifest_from_pack(pack: Mapping[str, object]) -> ModUpdateManifest:
         conditions=conditions,
         install_by_default=str(pack.get("install_by_default") or "never").casefold(),
         source_supported=True,
+        source_label="mirror",
     )
 
 
