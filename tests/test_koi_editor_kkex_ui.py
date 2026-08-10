@@ -1,9 +1,12 @@
+from pathlib import Path
+
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtWidgets import QApplication, QFrame, QHeaderView, QPushButton, QWidget
 
 from app.i18n import configure_i18n
 from app.main_window import AutoUnpackerApp
 from ui.resource_browser_v2.browser.flow import ResourceFlowLayout
+from ui.themes import DEFAULT_THEME_ID, load_theme
 
 
 def test_character_editor_exposes_kkex_and_texture_tabs():
@@ -42,14 +45,23 @@ def test_character_editor_exposes_kkex_and_texture_tabs():
             scroll = texture_tabs.widget(index)
             assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
 
-        # The fixed-height read/write buttons retain a fixed local radius when
-        # the application stylesheet is rebuilt at the maximized scale.
+        # The fixed-height read/write buttons retain a local radius for rounded
+        # themes, while hard-edge themes get their shape from the global theme.
         fields_header = window.findChild(QWidget, "KoiEditorFieldsHeader")
         assert fields_header is not None
         fields_buttons = fields_header.findChildren(QPushButton)
         assert len(fields_buttons) == 4
+        theme_root = Path(__file__).resolve().parents[1]
+        window.current_theme = load_theme(DEFAULT_THEME_ID, theme_root)
+        window.apply_dark_theme()
         assert all("border-radius: 14px" in button.styleSheet() for button in fields_buttons)
         window.apply_responsive_ui_scale(1.38)
+        assert all("border-radius: 14px" in button.styleSheet() for button in fields_buttons)
+        window.current_theme = load_theme(theme_root / "themes" / "cyberpunk_2077.json", theme_root)
+        window.apply_dark_theme()
+        assert all(button.styleSheet() == "" for button in fields_buttons)
+        window.current_theme = load_theme(DEFAULT_THEME_ID, theme_root)
+        window.apply_dark_theme()
         assert all("border-radius: 14px" in button.styleSheet() for button in fields_buttons)
     finally:
         window.close()

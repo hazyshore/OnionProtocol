@@ -2676,6 +2676,9 @@ class AutoUnpackerApp(QMainWindow):
         refresh_local_styles = getattr(self, "refresh_theme_local_styles", None)
         if callable(refresh_local_styles):
             refresh_local_styles()
+        refresh_editor_styles = getattr(self, "refresh_koi_editor_theme_local_styles", None)
+        if callable(refresh_editor_styles):
+            refresh_editor_styles()
         refresh_about_theme_local_styles(self)
         browser = getattr(self, "koi_manage_embedded_resource_browser", None)
         if browser is not None and hasattr(browser, "_apply_style"):

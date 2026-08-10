@@ -304,6 +304,27 @@ def _editor_action_button(text: str, callback, tooltip: str = "") -> QPushButton
     return button
 
 
+def _koi_editor_theme_uses_hard_edge_buttons(window) -> bool:
+    theme = getattr(window, "current_theme", None)
+    components = getattr(theme, "components", {})
+    button_config = components.get("button", {}) if isinstance(components, dict) else {}
+    style = str(button_config.get("style", "")).strip().lower()
+    return "hard_edge" in style or button_config.get("radius") == 0
+
+
+def refresh_koi_editor_theme_local_styles(window):
+    """Reapply only the local sizing workaround without overriding theme shapes."""
+    buttons = getattr(window, "koi_editor_header_action_buttons", ())
+    if not buttons:
+        return
+    local_style = "" if _koi_editor_theme_uses_hard_edge_buttons(window) else (
+        f"border-radius: {_EDITOR_ACTION_BUTTON_HEIGHT // 2}px;"
+    )
+    for button in buttons:
+        if button is not None:
+            button.setStyleSheet(local_style)
+
+
 class _EditorFlowHeader(QWidget):
     def __init__(self, object_name: str):
         super().__init__()
@@ -1672,9 +1693,11 @@ def setup_koi_editor_page(window):
     btn_replace_preview = QPushButton(tr("editor.replace_preview"))
     btn_replace_preview.setObjectName("KoiEditorHeaderActionButton")
     btn_replace_preview.setFixedHeight(_EDITOR_ACTION_BUTTON_HEIGHT)
-    btn_replace_preview.setStyleSheet(f"border-radius: {_EDITOR_ACTION_BUTTON_HEIGHT // 2}px;")
     btn_replace_preview.setToolTip(tr("editor.replace_preview_tooltip"))
     btn_replace_preview.clicked.connect(lambda: replace_card_preview_image(self))
+    self.koi_editor_header_action_buttons = (*action_buttons, btn_replace_preview)
+    self.refresh_koi_editor_theme_local_styles = lambda: refresh_koi_editor_theme_local_styles(self)
+    refresh_koi_editor_theme_local_styles(self)
     fields_layout.addWidget(
         _editor_flow_header(
             title_label,
