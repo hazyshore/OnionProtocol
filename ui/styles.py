@@ -2052,12 +2052,14 @@ def _base_dark_stylesheet():
                 border: 1px solid #343746;
                 border-radius: 10px;
             }
-            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable {
+            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable,
+            QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable {
                 background-color: #1f2029;
                 border: none;
                 border-radius: 0px;
             }
-            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable::viewport {
+            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable::viewport,
+            QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable::viewport {
                 background-color: #1f2029;
                 border: none;
                 border-radius: 0px;
@@ -2066,6 +2068,12 @@ def _base_dark_stylesheet():
                 border-top-left-radius: 9px;
             }
             QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:last {
+                border-top-right-radius: 9px;
+            }
+            QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable QHeaderView::section:first {
+                border-top-left-radius: 9px;
+            }
+            QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable QHeaderView::section:last {
                 border-top-right-radius: 9px;
             }
             QHeaderView::section {
@@ -4364,7 +4372,9 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             border-radius: 10px;
         }}
         QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable,
-        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable::viewport {{
+        QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable,
+        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable::viewport,
+        QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable::viewport {{
             background-color: {theme_color(theme, "table_bg")};
             border: none;
             border-radius: 0px;
@@ -4373,6 +4383,12 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             border-top-left-radius: 9px;
         }}
         QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:last {{
+            border-top-right-radius: 9px;
+        }}
+        QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable QHeaderView::section:first {{
+            border-top-left-radius: 9px;
+        }}
+        QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable QHeaderView::section:last {{
             border-top-right-radius: 9px;
         }}
         QWidget#KoiEditorKKExPanel,
