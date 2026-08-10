@@ -1,0 +1,7 @@
+{
+  "strings": {
+    "modupgrade.source_mirror": "ミラーソース",
+    "modupgrade.source_official": "公式ソース",
+    "modupgrade.source_fallback": "ミラーを利用できないため、公式ソースに切り替えました。"
+  }
+}

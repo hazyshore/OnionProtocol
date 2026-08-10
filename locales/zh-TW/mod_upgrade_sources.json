@@ -1,0 +1,7 @@
+{
+  "strings": {
+    "modupgrade.source_mirror": "鏡像來源",
+    "modupgrade.source_official": "官方來源",
+    "modupgrade.source_fallback": "鏡像來源不可用，已自動切換至官方來源。"
+  }
+}

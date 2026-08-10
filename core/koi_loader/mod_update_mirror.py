@@ -1,0 +1,365 @@
+"""Read the public OnionProtocol Modpack index mirror.
+
+The mirror contains only the remote file tree.  Actual update downloads still
+use the URLs published in each catalog entry, so this module never needs COS
+credentials and does not change the existing update/backup workflow.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Mapping
+
+from .mod_update_index import INDEX_SCHEMA_VERSION
+from .mod_updater import (
+    ModUpdateCondition,
+    ModUpdateContentHash,
+    ModUpdateManifest,
+    ModUpdatePlan,
+    ModUpdateRemoteFile,
+    ModUpdateSource,
+    build_update_task,
+    manifest_applies,
+)
+
+
+DEFAULT_MOD_UPDATE_MIRROR_URL = (
+    "https://onionprotocol-mod-index-1301414656.cos.ap-shanghai.myqcloud.com/"
+    "mod-index/latest.json"
+)
+MIRROR_CACHE_MAX_AGE = 30 * 60
+MIRROR_POINTER_SCHEMA = 1
+MIRROR_KIND = "onionprotocol_mod_update_index_pointer"
+CATALOG_KIND = "kkmanager_mod_update_index"
+ProgressCallback = Callable[[str, int, int, str], bool]
+
+
+class ModUpdateMirrorError(RuntimeError):
+    """The mirror response is unavailable or failed validation."""
+
+
+@dataclass(frozen=True)
+class MirrorCatalog:
+    game: str
+    pointer: Mapping[str, object]
+    payload: Mapping[str, object]
+
+
+def _cache_root(cache_path: str | Path | None) -> Path:
+    if cache_path:
+        path = Path(cache_path).expanduser()
+        if path.suffix.casefold() in {".db", ".sqlite", ".sqlite3"}:
+            return path.parent
+        return path
+    from .zipmod_cache import default_cache_path
+
+    return default_cache_path().parent
+
+
+def _cache_paths(cache_path: str | Path | None, game: str) -> tuple[Path, Path]:
+    root = _cache_root(cache_path)
+    suffix = str(game or "").casefold()
+    return (
+        root / f"mod_update_mirror_{suffix}_latest.json",
+        root / f"mod_update_mirror_{suffix}_catalog.json.gz",
+    )
+
+
+def _read_url(
+    url: str,
+    timeout: float,
+    cancel: Callable[[], bool],
+    *,
+    max_bytes: int = 64 * 1024 * 1024,
+) -> bytes:
+    request = urllib.request.Request(
+        str(url),
+        headers={"User-Agent": "OnionProtocol ModUpdater/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=max(1.0, float(timeout))) as response:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                if cancel():
+                    raise ModUpdateMirrorError("mirror request cancelled")
+                block = response.read(1024 * 1024)
+                if not block:
+                    break
+                total += len(block)
+                if total > max_bytes:
+                    raise ModUpdateMirrorError("mirror response is too large")
+                chunks.append(block)
+            return b"".join(chunks)
+    except ModUpdateMirrorError:
+        raise
+    except (OSError, urllib.error.URLError, urllib.error.HTTPError) as exc:
+        raise ModUpdateMirrorError(str(exc).strip() or type(exc).__name__) from exc
+
+
+def _atomic_write(path: Path, payload: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        temp.write_bytes(payload)
+        os.replace(temp, path)
+    finally:
+        try:
+            temp.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _as_int(value: object) -> int:
+    try:
+        return int(str(value or "0"), 0)
+    except (TypeError, ValueError):
+        try:
+            return int(str(value or "0"), 16)
+        except (TypeError, ValueError):
+            return 0
+
+
+def _as_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().casefold() in {"1", "true", "yes", "on"}
+
+
+def _artifact_url(pointer_url: str, key: object) -> str:
+    value = str(key or "").strip()
+    parsed = urllib.parse.urlsplit(pointer_url)
+    if not value or not parsed.scheme or not parsed.netloc:
+        raise ModUpdateMirrorError("mirror artifact path is invalid")
+    if urllib.parse.urlsplit(value).scheme or value.startswith("/") or ".." in Path(value).parts:
+        raise ModUpdateMirrorError("mirror artifact path is invalid")
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, "/" + value.lstrip("/"), "", "")
+    )
+
+
+def _validate_pointer(raw: bytes) -> dict[str, object]:
+    try:
+        pointer = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ModUpdateMirrorError("mirror pointer is not valid JSON") from exc
+    if not isinstance(pointer, dict):
+        raise ModUpdateMirrorError("mirror pointer must be an object")
+    if _as_int(pointer.get("schema")) != MIRROR_POINTER_SCHEMA:
+        raise ModUpdateMirrorError("mirror pointer schema is unsupported")
+    if pointer.get("kind") != MIRROR_KIND:
+        raise ModUpdateMirrorError("mirror pointer kind is invalid")
+    artifacts = pointer.get("artifacts")
+    if not isinstance(artifacts, dict):
+        raise ModUpdateMirrorError("mirror pointer has no artifacts")
+    for key in ("kk_json_gz", "kks_json_gz"):
+        item = artifacts.get(key)
+        if not isinstance(item, dict) or not item.get("key") or not item.get("sha256"):
+            raise ModUpdateMirrorError(f"mirror artifact {key} is incomplete")
+    return pointer
+
+
+def _validate_catalog(raw: bytes, game: str, pointer: Mapping[str, object], digest: str) -> dict[str, object]:
+    artifact = (pointer.get("artifacts") or {}).get(f"{game}_json_gz", {})
+    expected_hash = str(artifact.get("sha256") or "").casefold()
+    if expected_hash and digest.casefold() != expected_hash:
+        raise ModUpdateMirrorError(f"{game} mirror catalog checksum mismatch")
+    expected_bytes = _as_int(artifact.get("bytes"))
+    if expected_bytes and len(raw) != expected_bytes:
+        raise ModUpdateMirrorError(f"{game} mirror catalog size mismatch")
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+            payload = json.loads(stream.read(64 * 1024 * 1024).decode("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ModUpdateMirrorError("mirror catalog cannot be decompressed") from exc
+    if not isinstance(payload, dict):
+        raise ModUpdateMirrorError("mirror catalog must be an object")
+    if _as_int(payload.get("schema")) != INDEX_SCHEMA_VERSION or payload.get("kind") != CATALOG_KIND:
+        raise ModUpdateMirrorError("mirror catalog schema is unsupported")
+    if str(payload.get("game") or "").casefold() != game:
+        raise ModUpdateMirrorError("mirror catalog game does not match the selected target")
+    if payload.get("complete") is not True or payload.get("cancelled") is True:
+        raise ModUpdateMirrorError("mirror catalog is incomplete")
+    packs = payload.get("packs")
+    if not isinstance(packs, list):
+        raise ModUpdateMirrorError("mirror catalog has no pack list")
+    for pack in packs:
+        if not isinstance(pack, dict) or pack.get("status") != "complete" or pack.get("error"):
+            raise ModUpdateMirrorError("mirror catalog contains an incomplete pack")
+    return payload
+
+
+def _load_cached_catalog(
+    pointer_path: Path,
+    catalog_path: Path,
+    game: str,
+) -> MirrorCatalog:
+    pointer = _validate_pointer(pointer_path.read_bytes())
+    compressed = catalog_path.read_bytes()
+    payload = _validate_catalog(compressed, game, pointer, hashlib.sha256(compressed).hexdigest())
+    return MirrorCatalog(game, pointer, payload)
+
+
+def _fetch_catalog(
+    game: str,
+    *,
+    index_url: str,
+    cache_path: str | Path | None,
+    force_refresh: bool,
+    timeout: float,
+    cancel: Callable[[], bool],
+    progress: ProgressCallback,
+) -> MirrorCatalog:
+    pointer_path, catalog_path = _cache_paths(cache_path, game)
+    cached: MirrorCatalog | None = None
+    try:
+        if pointer_path.is_file() and catalog_path.is_file():
+            cached = _load_cached_catalog(pointer_path, catalog_path, game)
+            fresh = time.time() - max(pointer_path.stat().st_mtime, catalog_path.stat().st_mtime) <= MIRROR_CACHE_MAX_AGE
+            if not force_refresh and fresh:
+                progress("mirror-cache", 1, 1, f"{game} cached index")
+                return cached
+    except (OSError, ModUpdateMirrorError):
+        cached = None
+    if cancel():
+        raise ModUpdateMirrorError("mirror request cancelled")
+    try:
+        pointer_raw = _read_url(index_url, timeout, cancel, max_bytes=1024 * 1024)
+        pointer = _validate_pointer(pointer_raw)
+        progress("mirror-pointer", 1, 2, index_url)
+        artifact = (pointer.get("artifacts") or {}).get(f"{game}_json_gz")
+        compressed = _read_url(_artifact_url(index_url, artifact.get("key")), timeout, cancel)
+        digest = hashlib.sha256(compressed).hexdigest()
+        payload = _validate_catalog(compressed, game, pointer, digest)
+        _atomic_write(pointer_path, pointer_raw)
+        _atomic_write(catalog_path, compressed)
+        progress("mirror-catalog", 2, 2, f"{game} catalog")
+        return MirrorCatalog(game, pointer, payload)
+    except ModUpdateMirrorError:
+        if cached is not None and not cancel():
+            progress("mirror-cache", 1, 1, f"{game} cached index")
+            return cached
+        raise
+
+
+def _manifest_from_pack(pack: Mapping[str, object]) -> ModUpdateManifest:
+    conditions = [
+        ModUpdateCondition(str(item.get("kind") or ""), str(item.get("operand") or ""))
+        for item in (pack.get("conditions") or [])
+        if isinstance(item, dict)
+    ]
+    hashes = [
+        ModUpdateContentHash(
+            relative_path=str(item.get("relative_path") or ""),
+            file_hash=_as_int(item.get("file_hash")),
+            sb3u_hash=_as_int(item.get("sb3u_hash")),
+        )
+        for item in (pack.get("content_hashes") or [])
+        if isinstance(item, dict) and item.get("relative_path")
+    ]
+    return ModUpdateManifest(
+        source_url=str(pack.get("source_url") or ""),
+        guid=str(pack.get("guid") or "").casefold(),
+        name=str(pack.get("name") or pack.get("guid") or ""),
+        client_path=str(pack.get("client_path") or ""),
+        server_path=str(pack.get("server_path") or ""),
+        recursive=_as_bool(pack.get("recursive")),
+        remove_extra_client_files=_as_bool(pack.get("remove_extra_client_files")),
+        versioning=str(pack.get("versioning") or "size").casefold(),
+        content_hashes=hashes,
+        supported_games=[str(item).casefold() for item in (pack.get("supported_games") or [])],
+        conditions=conditions,
+        install_by_default=str(pack.get("install_by_default") or "never").casefold(),
+        source_supported=True,
+    )
+
+
+def discover_mod_updates_from_mirror(
+    game: str,
+    game_root: str | Path,
+    *,
+    index_url: str = DEFAULT_MOD_UPDATE_MIRROR_URL,
+    cache_path: str | Path | None = None,
+    force_refresh: bool = False,
+    timeout: float = 30.0,
+    progress_callback: ProgressCallback | None = None,
+    cancel_callback: Callable[[], bool] | None = None,
+) -> ModUpdatePlan:
+    """Build the normal update plan from a verified public mirror catalog."""
+    game_key = str(game or "").casefold()
+    if game_key not in {"kk", "kks"}:
+        raise ModUpdateMirrorError("unsupported mirror game")
+    cancel = cancel_callback or (lambda: False)
+    progress = progress_callback or (lambda *_args: True)
+    catalog = _fetch_catalog(
+        game_key,
+        index_url=index_url,
+        cache_path=cache_path,
+        force_refresh=force_refresh,
+        timeout=timeout,
+        cancel=cancel,
+        progress=progress,
+    )
+    plan = ModUpdatePlan(game=game_key, game_root=str(Path(game_root).expanduser().resolve(strict=False)), source_mode="mirror")
+    mirror_source = ModUpdateSource(
+        url=index_url,
+        priority=10000,
+        status="available",
+        fetched_at=time.time(),
+    )
+    plan.sources = [mirror_source]
+    packs = catalog.payload.get("packs") or []
+    total = len(packs)
+    for index, raw_pack in enumerate(packs, 1):
+        if cancel():
+            plan.cancelled = True
+            break
+        if not isinstance(raw_pack, dict):
+            raise ModUpdateMirrorError("mirror catalog contains an invalid pack")
+        manifest = _manifest_from_pack(raw_pack)
+        if not manifest_applies(manifest, game_key, plan.game_root):
+            continue
+        raw_files = raw_pack.get("files")
+        if not isinstance(raw_files, list):
+            raise ModUpdateMirrorError(f"mirror pack {manifest.name} has no file list")
+        remote_files: list[ModUpdateRemoteFile] = []
+        for item in raw_files:
+            if not isinstance(item, dict) or not item.get("relative_path") or not item.get("remote_url"):
+                raise ModUpdateMirrorError(f"mirror pack {manifest.name} contains an invalid file")
+            remote_files.append(ModUpdateRemoteFile(
+                source_url=manifest.source_url,
+                manifest_guid=manifest.guid,
+                relative_path=str(item.get("relative_path") or ""),
+                remote_url=str(item.get("remote_url") or ""),
+                size=max(0, _as_int(item.get("size"))),
+                modified_at=float(item.get("modified_at") or 0),
+                crc32=_as_int(item.get("crc32")),
+                sb3u_hash=_as_int(item.get("sb3u_hash")),
+            ))
+        task = build_update_task(manifest, remote_files, plan.game_root)
+        if task.items:
+            plan.tasks.append(task)
+        if progress("compare", index, total, manifest.name) is False:
+            plan.cancelled = True
+            break
+    plan.tasks.sort(key=lambda item: item.manifest.name.casefold())
+    return plan
+
+
+__all__ = [
+    "DEFAULT_MOD_UPDATE_MIRROR_URL",
+    "MIRROR_CACHE_MAX_AGE",
+    "ModUpdateMirrorError",
+    "MirrorCatalog",
+    "discover_mod_updates_from_mirror",
+]

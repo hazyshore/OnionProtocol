@@ -248,7 +248,11 @@ class ModUpgradePage:
             self.progress_bar.setValue(min(max(0, int(current)), max(1, int(total))))
         else:
             self.progress_bar.setRange(0, 0)
-        if stage == "compare":
+        if str(stage).startswith("mirror-fallback"):
+            text = tr("modupgrade.checking", value1=tr("modupgrade.source_official"))
+        elif str(stage).startswith("mirror"):
+            text = tr("modupgrade.checking", value1=tr("modupgrade.source_mirror"))
+        elif stage == "compare":
             text = tr("modupgrade.comparing", value1=message)
         elif stage == "apply":
             text = tr("modupgrade.applying", value1=message)
@@ -269,7 +273,15 @@ class ModUpgradePage:
         source_lines = []
         for source in plan.sources:
             status_key = source_statuses.get(str(source.status or "").casefold(), "error")
-            source_lines.append(f"{tr(f'modupgrade.status.{status_key}')}: {source.url}")
+            source_name = source.url
+            if plan.source_mode == "mirror":
+                source_name = tr("modupgrade.source_mirror")
+            source_lines.append(f"{tr(f'modupgrade.status.{status_key}')}: {source_name}")
+        if plan.source_mode == "official-fallback":
+            source_lines = [
+                f"{tr('modupgrade.status.available')}: {tr('modupgrade.source_official')}",
+                tr("modupgrade.source_fallback"),
+            ]
         self.source_summary.setText("\n".join(source_lines) or tr("modupgrade.no_changes"))
         changed = sum(bool(task.changed_items) for task in plan.tasks)
         self.status_label.setText(tr("modupgrade.finished", value1=changed) if changed else tr("modupgrade.no_changes"))

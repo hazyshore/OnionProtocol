@@ -3,9 +3,14 @@ from __future__ import annotations
 from PySide6.QtCore import QObject, Signal, Slot
 
 from core.koi_loader.mod_updater import (
+    ModUpdatePlan,
     apply_mod_update,
     discover_mod_updates,
     restore_mod_update_batch,
+)
+from core.koi_loader.mod_update_mirror import (
+    DEFAULT_MOD_UPDATE_MIRROR_URL,
+    discover_mod_updates_from_mirror,
 )
 
 
@@ -33,7 +38,42 @@ class ModUpgradeWorker(QObject):
     def run(self):
         try:
             if self.mode == "check":
-                result = discover_mod_updates(self.game, self.game_root, cache_path=self.config.get("zipmod_index_dir") or None, force_refresh=self.force, progress_callback=self._progress, cancel_callback=lambda: self.cancelled)
+                cache_path = self.config.get("zipmod_index_dir") or None
+                mirror_url = str(
+                    self.config.get("mod_update_mirror_index_url")
+                    or DEFAULT_MOD_UPDATE_MIRROR_URL
+                ).strip()
+                try:
+                    result = discover_mod_updates_from_mirror(
+                        self.game,
+                        self.game_root,
+                        index_url=mirror_url,
+                        cache_path=cache_path,
+                        force_refresh=self.force,
+                        progress_callback=self._progress,
+                        cancel_callback=lambda: self.cancelled,
+                    )
+                except Exception as mirror_error:
+                    if self.cancelled:
+                        result = ModUpdatePlan(
+                            self.game,
+                            self.game_root,
+                            cancelled=True,
+                            source_mode="mirror",
+                        )
+                        self.finished.emit(result)
+                        return
+                    self._progress("mirror-fallback", 0, 0, str(mirror_error))
+                    result = discover_mod_updates(
+                        self.game,
+                        self.game_root,
+                        cache_path=cache_path,
+                        force_refresh=self.force,
+                        progress_callback=self._progress,
+                        cancel_callback=lambda: self.cancelled,
+                    )
+                    result.source_mode = "official-fallback"
+                    result.source_error = str(mirror_error)
             elif self.mode == "apply":
                 result = apply_mod_update(self.plan, selected_extra_paths=self.extra_paths, config=self.config, progress_callback=self._progress, cancel_callback=lambda: self.cancelled)
             elif self.mode == "restore":

@@ -1,0 +1,7 @@
+{
+  "strings": {
+    "modupgrade.source_mirror": "Зеркальный источник",
+    "modupgrade.source_official": "Официальный источник",
+    "modupgrade.source_fallback": "Зеркало недоступно. Выполнен переход на официальный источник."
+  }
+}

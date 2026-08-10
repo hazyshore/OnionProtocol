@@ -102,6 +102,12 @@ from .mod_update_index import (
     build_remote_mod_update_index,
     write_remote_mod_update_index,
 )
+from .mod_update_mirror import (
+    DEFAULT_MOD_UPDATE_MIRROR_URL,
+    ModUpdateMirrorError,
+    MirrorCatalog,
+    discover_mod_updates_from_mirror,
+)
 
 from .card_conversion import (
     CharacterCardConversionReport,

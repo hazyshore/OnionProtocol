@@ -210,6 +210,8 @@ class ModUpdatePlan:
     errors: list[str] = field(default_factory=list)
     cancelled: bool = False
     checked_at: float = field(default_factory=time.time)
+    source_mode: str = "official"
+    source_error: str = ""
 
     @property
     def selected_tasks(self) -> list[ModUpdateTask]:

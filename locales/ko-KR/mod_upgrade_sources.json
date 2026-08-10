@@ -1,0 +1,7 @@
+{
+  "strings": {
+    "modupgrade.source_mirror": "미러 소스",
+    "modupgrade.source_official": "공식 소스",
+    "modupgrade.source_fallback": "미러를 사용할 수 없어 공식 소스로 전환했습니다."
+  }
+}
