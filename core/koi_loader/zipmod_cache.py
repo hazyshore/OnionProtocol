@@ -98,6 +98,18 @@ CREATE TABLE IF NOT EXISTS zipmod_global_compatibility (
     payload TEXT NOT NULL,
     updated_at REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS zipmod_duplicate_deep_analysis (
+    path_key TEXT PRIMARY KEY,
+    path TEXT NOT NULL,
+    file_size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    analyzer_version INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_zipmod_duplicate_deep_analysis_updated
+ON zipmod_duplicate_deep_analysis(updated_at);
 """
 
 
@@ -308,6 +320,7 @@ class ZipmodCacheClearResult:
     global_index_count: int = 0
     global_source_count: int = 0
     compatibility_count: int = 0
+    duplicate_deep_analysis_count: int = 0
 
     @property
     def total_count(self) -> int:
@@ -316,6 +329,7 @@ class ZipmodCacheClearResult:
             + int(self.global_index_count)
             + int(self.global_source_count)
             + int(self.compatibility_count)
+            + int(self.duplicate_deep_analysis_count)
         )
 
 
@@ -1174,6 +1188,76 @@ def refresh_global_zipmod_compatibility(
     finally:
         conn.close()
     return report
+
+
+def load_zipmod_duplicate_deep_analysis(
+    path: str | Path,
+    *,
+    file_size: int,
+    mtime_ns: int,
+    analyzer_version: int,
+    cache_path: str | Path | None = None,
+) -> dict[str, object] | None:
+    """Load one unchanged zipmod's persisted logical-content analysis."""
+    path_key = _path_key(path)
+    conn = _connect(cache_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT payload
+            FROM zipmod_duplicate_deep_analysis
+            WHERE path_key=? AND file_size=? AND mtime_ns=? AND analyzer_version=?
+            """,
+            (
+                path_key,
+                max(0, int(file_size or 0)),
+                max(0, int(mtime_ns or 0)),
+                max(0, int(analyzer_version or 0)),
+            ),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    try:
+        payload = json.loads(str(row[0] or "{}"))
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def save_zipmod_duplicate_deep_analysis(
+    path: str | Path,
+    *,
+    file_size: int,
+    mtime_ns: int,
+    analyzer_version: int,
+    payload: Mapping[str, object],
+    cache_path: str | Path | None = None,
+) -> None:
+    """Persist one complete logical-content analysis, replacing stale signatures."""
+    resolved = Path(path).expanduser().resolve(strict=False)
+    conn = _connect(cache_path)
+    try:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO zipmod_duplicate_deep_analysis(
+                path_key, path, file_size, mtime_ns, analyzer_version, payload, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                _path_key(resolved),
+                str(resolved),
+                max(0, int(file_size or 0)),
+                max(0, int(mtime_ns or 0)),
+                max(0, int(analyzer_version or 0)),
+                json.dumps(dict(payload), ensure_ascii=False, separators=(",", ":")),
+                time.time(),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 
@@ -2787,6 +2871,9 @@ def clear_zipmod_cache_detail(cache_path: str | Path | None = None) -> ZipmodCac
         result.global_index_count = int(conn.execute("DELETE FROM zipmod_global_index").rowcount or 0)
         result.global_source_count = int(conn.execute("DELETE FROM zipmod_global_sources").rowcount or 0)
         result.compatibility_count = int(conn.execute("DELETE FROM zipmod_global_compatibility").rowcount or 0)
+        result.duplicate_deep_analysis_count = int(
+            conn.execute("DELETE FROM zipmod_duplicate_deep_analysis").rowcount or 0
+        )
         conn.commit()
         return result
     finally:

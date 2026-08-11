@@ -337,6 +337,7 @@ class CompatibilityReviewTests(unittest.TestCase):
                 max(button.sizeHint().width() for button in action_buttons),
             )
             row_buttons = (
+                dialog.deep_analysis_button,
                 dialog.open_left,
                 dialog.archive_left_button,
                 dialog.next_group_button,
@@ -345,6 +346,7 @@ class CompatibilityReviewTests(unittest.TestCase):
                 dialog.archive_history_button,
             )
             self.assertEqual(len({button.y() for button in row_buttons}), 1)
+            self.assertLess(dialog.deep_analysis_button.x(), dialog.open_left.x())
             self.assertLess(action_buttons[0].x(), action_buttons[1].x())
             self.assertLess(action_buttons[1].x(), action_buttons[2].x())
         finally:
@@ -400,6 +402,7 @@ class CompatibilityReviewTests(unittest.TestCase):
                 dialog.tabs.setCurrentIndex(2)
                 app.processEvents()
                 self.assertEqual(dialog._recommendation.confidence, "exact")
+                self.assertFalse(dialog.deep_analysis_button.isEnabled())
                 left = dialog.left_combo.currentData()
                 right = dialog.right_combo.currentData()
                 expected_side = "left" if left.file_size > right.file_size else "right"

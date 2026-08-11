@@ -55,6 +55,12 @@ from core.koi_loader.duplicate_mod_archive import (
     recommend_duplicate_mod,
     restore_duplicate_archive_batch,
 )
+from core.koi_loader.duplicate_mod_analysis import (
+    DuplicateModDeepAnalysisError,
+    DuplicateModDeepAnalysisResult,
+    analyze_duplicate_mod_deep,
+    load_cached_duplicate_mod_deep_analysis,
+)
 from core.koi_loader.game_resource_index import game_category_label
 from core.koi_loader.models import ZipmodInfo, ZipmodScanResult
 from core.koi_loader.zipmod_cache import (
@@ -660,6 +666,39 @@ class _DuplicateArchiveWorker(QObject):
         self.cancelled = True
 
 
+class _DuplicateDeepAnalysisWorker(QObject):
+    progress = Signal(str, int, int, str)
+    finished = Signal(object)
+    failed = Signal(str, str)
+
+    def __init__(self, left_path: str, right_path: str) -> None:
+        super().__init__()
+        self.left_path = str(left_path or "")
+        self.right_path = str(right_path or "")
+        self.cancelled = False
+
+    @Slot()
+    def run(self) -> None:
+        def callback(stage: str, current: int, total: int, detail: str) -> bool:
+            self.progress.emit(stage, current, total, detail)
+            return not self.cancelled
+
+        try:
+            result = analyze_duplicate_mod_deep(
+                self.left_path,
+                self.right_path,
+                progress_callback=callback,
+            )
+            self.finished.emit(result)
+        except DuplicateModDeepAnalysisError as exc:
+            self.failed.emit(exc.code, exc.detail)
+        except Exception as exc:
+            self.failed.emit("analysis_failed", str(exc))
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
 class CompatibilityReviewDialog(ThemedDialog):
     """Show indexed issues and duplicate GUID candidates as a read-only report."""
 
@@ -679,6 +718,10 @@ class CompatibilityReviewDialog(ThemedDialog):
         self._archive_worker: _DuplicateArchiveWorker | None = None
         self._archive_progress: ThemedProgressDialog | None = None
         self._archive_mode = ""
+        self._deep_analysis_thread: QThread | None = None
+        self._deep_analysis_worker: _DuplicateDeepAnalysisWorker | None = None
+        self._deep_analysis_progress: ThemedProgressDialog | None = None
+        self._deep_analysis_result: DuplicateModDeepAnalysisResult | None = None
         self._cache_config = dict(getattr(parent, "koi_paths", {}) or {})
         self._source_metadata = {
             str(_get(report, "source_key", "") or ""): {
@@ -957,6 +1000,10 @@ class CompatibilityReviewDialog(ThemedDialog):
         splitter.setSizes([1, 1])
         layout.addWidget(splitter, 1)
 
+        self.deep_analysis_button = QPushButton(
+            tr("modrepo.duplicate_deep.analyze"), page
+        )
+        self.deep_analysis_button.setProperty("koiOutlinedButton", True)
         self.open_left = QPushButton(tr("modrepo.compatibility_review.open_left"), page)
         self.open_right = QPushButton(tr("modrepo.compatibility_review.open_right"), page)
         for button in (self.open_left, self.open_right):
@@ -987,6 +1034,7 @@ class CompatibilityReviewDialog(ThemedDialog):
         action_row.setSpacing(10)
         left_actions = QHBoxLayout()
         left_actions.setSpacing(10)
+        left_actions.addWidget(self.deep_analysis_button)
         left_actions.addWidget(self.open_left)
         left_actions.addWidget(self.archive_left_button)
         left_actions.addStretch(1)
@@ -1006,6 +1054,7 @@ class CompatibilityReviewDialog(ThemedDialog):
         self.right_combo.currentIndexChanged.connect(self._refresh_candidates)
         self.open_left.clicked.connect(lambda: self._open_candidate(self.left_combo.currentData()))
         self.open_right.clicked.connect(lambda: self._open_candidate(self.right_combo.currentData()))
+        self.deep_analysis_button.clicked.connect(self._start_duplicate_deep_analysis)
         self.archive_left_button.clicked.connect(lambda: self._confirm_archive_candidate("left"))
         self.archive_right_button.clicked.connect(lambda: self._confirm_archive_candidate("right"))
         self.next_group_button.clicked.connect(self._next_duplicate_group)
@@ -1078,8 +1127,37 @@ class CompatibilityReviewDialog(ThemedDialog):
             left_entries,
             right_entries,
         )
+        self._deep_analysis_result = self._cached_deep_analysis(
+            left_info,
+            right_info,
+        )
+        if self._deep_analysis_result is not None:
+            self._recommendation = DuplicateModRecommendation(
+                archive_side=self._deep_analysis_result.archive_side,
+                confidence=self._deep_analysis_result.confidence,
+                reason=self._deep_analysis_result.reason,
+            )
         self._apply_recommendation()
         self._update_archive_buttons()
+        self._update_deep_analysis_button()
+
+    @staticmethod
+    def _candidate_path(info: ZipmodInfo | None) -> str:
+        return str(getattr(info, "path", "") or "").strip()
+
+    def _cached_deep_analysis(
+        self,
+        left: ZipmodInfo | None,
+        right: ZipmodInfo | None,
+    ) -> DuplicateModDeepAnalysisResult | None:
+        left_path = self._candidate_path(left)
+        right_path = self._candidate_path(right)
+        if not left_path or not right_path:
+            return None
+        try:
+            return load_cached_duplicate_mod_deep_analysis(left_path, right_path)
+        except Exception:
+            return None
 
     def _candidate_chalist_data(
         self, info: ZipmodInfo | None
@@ -1139,7 +1217,7 @@ class CompatibilityReviewDialog(ThemedDialog):
             != str(getattr(right, "path", "") or "").casefold()
         )
         repository_ok = bool(self._repository_path and Path(self._repository_path).is_dir())
-        idle = self._archive_worker is None
+        idle = self._archive_worker is None and self._deep_analysis_worker is None
         self.archive_left_button.setEnabled(
             distinct
             and repository_ok
@@ -1156,6 +1234,37 @@ class CompatibilityReviewDialog(ThemedDialog):
         tooltip = "" if repository_ok else missing_repository
         self.archive_left_button.setToolTip(tooltip)
         self.archive_right_button.setToolTip(tooltip)
+
+    def _update_deep_analysis_button(self) -> None:
+        if not hasattr(self, "deep_analysis_button"):
+            return
+        left = self.left_combo.currentData()
+        right = self.right_combo.currentData()
+        left_path = self._candidate_path(left)
+        right_path = self._candidate_path(right)
+        distinct = bool(
+            left_path
+            and right_path
+            and left_path.casefold() != right_path.casefold()
+            and Path(left_path).is_file()
+            and Path(right_path).is_file()
+        )
+        idle = self._deep_analysis_worker is None and self._archive_worker is None
+        cached = self._deep_analysis_result is not None
+        quick_exact = (
+            self._recommendation.confidence == "exact"
+            and self._recommendation.reason == "identical_contents"
+        )
+        self.deep_analysis_button.setEnabled(
+            distinct and idle and not cached and not quick_exact
+        )
+        if cached:
+            tooltip = tr("modrepo.duplicate_deep.cached_tooltip")
+        elif quick_exact:
+            tooltip = tr("modrepo.duplicate_deep.quick_exact_tooltip")
+        else:
+            tooltip = tr("modrepo.duplicate_deep.tooltip")
+        self.deep_analysis_button.setToolTip(tooltip)
 
     def _candidate_text(self, info: ZipmodInfo | None) -> str:
         entries, error = self._candidate_chalist_data(info)
@@ -1180,6 +1289,161 @@ class CompatibilityReviewDialog(ThemedDialog):
         pixmap = _read_mod_icon(path)
         self._mod_icon_cache[cache_key] = (signature[0], signature[1], pixmap)
         return pixmap
+
+    def _set_duplicate_selection_enabled(self, enabled: bool) -> None:
+        for control in (self.group_combo, self.left_combo, self.right_combo):
+            control.setEnabled(enabled)
+        self.next_group_button.setEnabled(
+            enabled and self.group_combo.currentIndex() + 1 < self.group_combo.count()
+        )
+
+    def _start_duplicate_deep_analysis(self) -> None:
+        if self._deep_analysis_worker is not None or self._archive_worker is not None:
+            return
+        left = self.left_combo.currentData()
+        right = self.right_combo.currentData()
+        left_path = self._candidate_path(left)
+        right_path = self._candidate_path(right)
+        if (
+            not left_path
+            or not right_path
+            or left_path.casefold() == right_path.casefold()
+            or not Path(left_path).is_file()
+            or not Path(right_path).is_file()
+        ):
+            QMessageBox.warning(
+                self,
+                tr("modrepo.duplicate_deep.title"),
+                tr("modrepo.duplicate_deep.invalid_selection"),
+            )
+            return
+
+        progress = ThemedProgressDialog(
+            tr("modrepo.duplicate_deep.progress_start"),
+            tr("modrepo.duplicate_archive.cancel"),
+            0,
+            100,
+            self,
+        )
+        progress.setWindowTitle(tr("modrepo.duplicate_deep.title"))
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        thread = QThread(self)
+        worker = _DuplicateDeepAnalysisWorker(left_path, right_path)
+        worker.moveToThread(thread)
+        self._deep_analysis_progress = progress
+        self._deep_analysis_thread = thread
+        self._deep_analysis_worker = worker
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_duplicate_deep_analysis_progress)
+        worker.finished.connect(self._on_duplicate_deep_analysis_finished)
+        worker.failed.connect(self._on_duplicate_deep_analysis_failed)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_duplicate_deep_analysis_thread_finished)
+        progress.canceled.connect(lambda: worker.cancel())
+        self._set_duplicate_selection_enabled(False)
+        self._update_archive_buttons()
+        self._update_deep_analysis_button()
+        progress.show()
+        thread.start()
+
+    @Slot(str, int, int, str)
+    def _on_duplicate_deep_analysis_progress(
+        self,
+        stage: str,
+        current: int,
+        total: int,
+        detail: str,
+    ) -> None:
+        progress = self._deep_analysis_progress
+        if progress is None:
+            return
+        percent = int(max(0, current) * 100 / max(1, total))
+        progress.setValue(max(0, min(100, percent)))
+        if stage.endswith("_cache"):
+            key = "modrepo.duplicate_deep.progress_cache"
+        elif stage.endswith("_objects"):
+            key = "modrepo.duplicate_deep.progress_objects"
+        elif stage.endswith("_extract"):
+            key = "modrepo.duplicate_deep.progress_extract"
+        else:
+            key = "modrepo.duplicate_deep.progress_scan"
+        progress.setLabelText(tr(key, value1=str(detail or "-").replace("\\", "/")))
+
+    @Slot(object)
+    def _on_duplicate_deep_analysis_finished(
+        self,
+        result: DuplicateModDeepAnalysisResult,
+    ) -> None:
+        self._close_duplicate_deep_analysis_progress()
+        self._deep_analysis_result = result
+        self._recommendation = DuplicateModRecommendation(
+            archive_side=result.archive_side,
+            confidence=result.confidence,
+            reason=result.reason,
+        )
+        self._apply_recommendation()
+        self._update_archive_buttons()
+        self._update_deep_analysis_button()
+        cache_text = tr(
+            "modrepo.duplicate_deep.cache_reused"
+            if result.left_cache_hit and result.right_cache_hit
+            else "modrepo.duplicate_deep.cache_saved"
+        )
+        if result.outcome == "logically_identical":
+            side_text = tr(
+                "modrepo.duplicate_deep.side_left"
+                if result.archive_side == "left"
+                else "modrepo.duplicate_deep.side_right"
+            )
+            message = tr(
+                "modrepo.duplicate_deep.complete_identical",
+                value1=side_text,
+                value2=result.left.unity_object_count,
+                value3=result.right.unity_object_count,
+                value4=f"{result.elapsed_seconds:.2f}",
+                value5=cache_text,
+            )
+        else:
+            message = tr(
+                "modrepo.duplicate_deep.complete_different",
+                value1=result.matching_entry_count,
+                value2=result.different_entry_count,
+                value3=result.left_only_entry_count,
+                value4=result.right_only_entry_count,
+                value5=f"{result.elapsed_seconds:.2f}",
+            )
+        QMessageBox.information(self, tr("modrepo.duplicate_deep.title"), message)
+        logger = getattr(self.parent(), "log", None)
+        if callable(logger):
+            logger(message)
+
+    @Slot(str, str)
+    def _on_duplicate_deep_analysis_failed(self, code: str, detail: str) -> None:
+        self._close_duplicate_deep_analysis_progress()
+        key = f"modrepo.duplicate_deep.error.{code}"
+        message = tr(key, value1=detail or "-")
+        if code == "cancelled":
+            QMessageBox.information(self, tr("modrepo.duplicate_deep.title"), message)
+        else:
+            QMessageBox.warning(self, tr("modrepo.duplicate_deep.title"), message)
+
+    @Slot()
+    def _on_duplicate_deep_analysis_thread_finished(self) -> None:
+        self._deep_analysis_worker = None
+        self._deep_analysis_thread = None
+        self._set_duplicate_selection_enabled(True)
+        self._update_archive_buttons()
+        self._update_deep_analysis_button()
+
+    def _close_duplicate_deep_analysis_progress(self) -> None:
+        if self._deep_analysis_progress is not None:
+            self._deep_analysis_progress.close()
+            self._deep_analysis_progress.deleteLater()
+            self._deep_analysis_progress = None
 
     def _next_duplicate_group(self) -> None:
         index = self.group_combo.currentIndex()
@@ -1513,6 +1777,7 @@ class CompatibilityReviewDialog(ThemedDialog):
         self._archive_thread = None
         self._archive_mode = ""
         self._update_archive_buttons()
+        self._update_deep_analysis_button()
 
     def _close_archive_progress(self) -> None:
         if self._archive_progress is not None:
@@ -1557,6 +1822,7 @@ class CompatibilityReviewDialog(ThemedDialog):
             self.archive_left_button.setEnabled(False)
             self.archive_right_button.setEnabled(False)
             self.next_group_button.setEnabled(False)
+            self.deep_analysis_button.setEnabled(False)
         try:
             from ui.mod_repository.preview import _refresh_zipmod_preview_from_global_cache
 
@@ -1565,6 +1831,13 @@ class CompatibilityReviewDialog(ThemedDialog):
             pass
 
     def accept(self) -> None:
+        if self._deep_analysis_worker is not None:
+            QMessageBox.information(
+                self,
+                tr("modrepo.duplicate_deep.title"),
+                tr("modrepo.duplicate_deep.operation_running"),
+            )
+            return
         if self._archive_worker is not None:
             QMessageBox.information(
                 self,
@@ -1575,6 +1848,13 @@ class CompatibilityReviewDialog(ThemedDialog):
         super().accept()
 
     def reject(self) -> None:
+        if self._deep_analysis_worker is not None:
+            QMessageBox.information(
+                self,
+                tr("modrepo.duplicate_deep.title"),
+                tr("modrepo.duplicate_deep.operation_running"),
+            )
+            return
         if self._archive_worker is not None:
             QMessageBox.information(
                 self,
