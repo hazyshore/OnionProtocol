@@ -25,7 +25,7 @@
     "modupgrade.simple.column.path": "설치 위치",
     "modupgrade.simple.column.source": "목록 출처",
     "modupgrade.simple.column.new": "로컬에 없음",
-    "modupgrade.simple.column.update": "교체 필요",
+    "modupgrade.simple.column.update": "업데이트 필요",
     "modupgrade.simple.column.extra": "로컬에만 있는 파일",
     "modupgrade.simple.column.download": "다운로드",
     "modupgrade.simple.column.relative": "파일 경로",
@@ -34,7 +34,7 @@
     "modupgrade.simple.status.has_changes": "업데이트 가능",
     "modupgrade.simple.applying": "업데이트 중: {value1}",
     "modupgrade.simple.status.new": "다운로드 필요",
-    "modupgrade.simple.status.update": "교체 필요",
+    "modupgrade.simple.status.update": "업데이트 필요",
     "modupgrade.simple.status.extra": "로컬에만 있음"
   }
 }

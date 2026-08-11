@@ -25,7 +25,7 @@
     "modupgrade.simple.column.path": "インストール先",
     "modupgrade.simple.column.source": "リストの取得元",
     "modupgrade.simple.column.new": "ローカルに不足",
-    "modupgrade.simple.column.update": "置き換えが必要",
+    "modupgrade.simple.column.update": "更新が必要",
     "modupgrade.simple.column.extra": "ローカルの余分なファイル",
     "modupgrade.simple.column.download": "ダウンロード",
     "modupgrade.simple.column.relative": "ファイルパス",
@@ -34,7 +34,7 @@
     "modupgrade.simple.status.has_changes": "更新あり",
     "modupgrade.simple.applying": "更新中：{value1}",
     "modupgrade.simple.status.new": "ダウンロードが必要",
-    "modupgrade.simple.status.update": "置き換えが必要",
+    "modupgrade.simple.status.update": "更新が必要",
     "modupgrade.simple.status.extra": "ローカルの余分"
   }
 }

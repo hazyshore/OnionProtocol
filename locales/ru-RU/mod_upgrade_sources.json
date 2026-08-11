@@ -25,7 +25,7 @@
     "modupgrade.simple.column.path": "Место установки",
     "modupgrade.simple.column.source": "Источник списка",
     "modupgrade.simple.column.new": "Нет локально",
-    "modupgrade.simple.column.update": "Нужно заменить",
+    "modupgrade.simple.column.update": "Требует обновления",
     "modupgrade.simple.column.extra": "Лишние локальные файлы",
     "modupgrade.simple.column.download": "Загрузка",
     "modupgrade.simple.column.relative": "Путь файла",
@@ -34,7 +34,7 @@
     "modupgrade.simple.status.has_changes": "Доступны обновления",
     "modupgrade.simple.applying": "Обновление: {value1}",
     "modupgrade.simple.status.new": "Нужно загрузить",
-    "modupgrade.simple.status.update": "Нужно заменить",
+    "modupgrade.simple.status.update": "Требует обновления",
     "modupgrade.simple.status.extra": "Лишний локальный файл"
   }
 }

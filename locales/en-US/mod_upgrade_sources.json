@@ -25,7 +25,7 @@
     "modupgrade.simple.column.path": "Install location",
     "modupgrade.simple.column.source": "List source",
     "modupgrade.simple.column.new": "Missing locally",
-    "modupgrade.simple.column.update": "Needs replacement",
+    "modupgrade.simple.column.update": "Needs update",
     "modupgrade.simple.column.extra": "Extra local files",
     "modupgrade.simple.column.download": "Download",
     "modupgrade.simple.column.relative": "File path",
@@ -34,7 +34,7 @@
     "modupgrade.simple.status.has_changes": "Updates available",
     "modupgrade.simple.applying": "Updating: {value1}",
     "modupgrade.simple.status.new": "Needs download",
-    "modupgrade.simple.status.update": "Needs replacement",
+    "modupgrade.simple.status.update": "Needs update",
     "modupgrade.simple.status.extra": "Extra locally"
   }
 }

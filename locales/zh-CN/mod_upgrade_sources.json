@@ -25,7 +25,7 @@
     "modupgrade.simple.column.path": "安装位置",
     "modupgrade.simple.column.source": "清单来源",
     "modupgrade.simple.column.new": "本地缺少",
-    "modupgrade.simple.column.update": "需要替换",
+    "modupgrade.simple.column.update": "需要更新",
     "modupgrade.simple.column.extra": "本地多出的文件",
     "modupgrade.simple.column.download": "需下载",
     "modupgrade.simple.column.relative": "文件路径",
@@ -34,7 +34,7 @@
     "modupgrade.simple.status.has_changes": "有可更新内容",
     "modupgrade.simple.applying": "正在更新：{value1}",
     "modupgrade.simple.status.new": "需要下载",
-    "modupgrade.simple.status.update": "需要替换",
+    "modupgrade.simple.status.update": "需要更新",
     "modupgrade.simple.status.extra": "本地多出"
   }
 }
