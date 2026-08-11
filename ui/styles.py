@@ -4359,6 +4359,23 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             color: {theme_color(theme, "muted_text")};
             padding: 0px;
         }}
+        QLabel#KoiZipmodDuplicateRecommendation {{
+            background-color: {theme_color(theme, "table_bg")};
+            color: {theme_color(theme, "text")};
+            border: 1px solid {theme_color(theme, "button_border")};
+            border-radius: {theme_shape(theme, "radius_sm")}px;
+            padding: 3px 10px;
+            font-size: {theme_font(theme, "size_small")}px;
+            font-weight: {theme_font(theme, "weight_bold")};
+        }}
+        QLabel#KoiZipmodDuplicateRecommendation[confidence="exact"] {{
+            color: {theme_color(theme, "success_text")};
+            border-color: {theme_color(theme, "success")};
+        }}
+        QLabel#KoiZipmodDuplicateRecommendation[confidence="likely"] {{
+            color: {theme_color(theme, "text")};
+            border-color: {theme_color(theme, "warning")};
+        }}
         QDialog QComboBox#UnusedModArchiveComboBox {{
             border-radius: {theme_shape(theme, "radius_sm")}px;
         }}

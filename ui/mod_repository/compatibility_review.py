@@ -6,11 +6,24 @@ from dataclasses import dataclass
 from pathlib import Path
 import subprocess
 import sys
+import time
 import zipfile
 
 from app.i18n import tr
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QSize, Qt, QUrl
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QModelIndex,
+    QObject,
+    QSortFilterProxyModel,
+    QSize,
+    QThread,
+    QTimer,
+    Qt,
+    QUrl,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import QDesktopServices, QImage, QPainterPath, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -19,6 +32,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QMessageBox,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -31,11 +45,26 @@ from PySide6.QtWidgets import (
 )
 
 from core.koi_loader.chalist_parser import ChaListEntry
+from core.koi_loader.duplicate_mod_archive import (
+    DuplicateModArchiveBatch,
+    DuplicateModArchiveError,
+    DuplicateModArchiveRequest,
+    DuplicateModRecommendation,
+    archive_duplicate_mods,
+    list_duplicate_archive_batches,
+    recommend_duplicate_mod,
+    restore_duplicate_archive_batch,
+)
 from core.koi_loader.game_resource_index import game_category_label
 from core.koi_loader.models import ZipmodInfo, ZipmodScanResult
+from core.koi_loader.zipmod_cache import (
+    load_global_zipmod_compatibility_status,
+    load_global_zipmod_scan,
+)
 from core.koi_loader.zipmod_preview_index import read_zipmod_chalist_entries
-from ui.dialogs import ThemedDialog
+from ui.dialogs import ThemedDialog, ThemedProgressDialog
 from ui.floating_scrollbars import FloatingScrollBars
+from ui.mod_repository.state import _configured_mod_repositories
 from ui.tab_utils import make_tool_tabs_transparent
 
 
@@ -133,11 +162,22 @@ class _CandidateTextEdit(QTextEdit):
         self.mod_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.mod_icon_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.mod_icon_label.setToolTip(tr("modrepo.compatibility_review.icon_tooltip"))
+        self.recommendation_label = QLabel(self)
+        self.recommendation_label.setObjectName("KoiZipmodDuplicateRecommendation")
+        self.recommendation_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.recommendation_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.recommendation_label.hide()
         self.set_mod_icon(QPixmap())
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._update_mod_icon()
+        self._update_recommendation_geometry()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._update_mod_icon()
+        QTimer.singleShot(0, self._update_recommendation_geometry)
 
     def set_mod_icon(self, pixmap: QPixmap) -> None:
         self._mod_icon = pixmap if pixmap is not None and not pixmap.isNull() else QPixmap()
@@ -169,6 +209,42 @@ class _CandidateTextEdit(QTextEdit):
             )
         self.mod_icon_label.show()
         self.mod_icon_label.raise_()
+
+    def set_recommendation(self, text: str = "", confidence: str = "none", tooltip: str = "") -> None:
+        value = str(text or "").strip()
+        self.recommendation_label.setText(value)
+        self.recommendation_label.setToolTip(str(tooltip or value))
+        self.recommendation_label.setProperty("confidence", str(confidence or "none"))
+        self.recommendation_label.style().unpolish(self.recommendation_label)
+        self.recommendation_label.style().polish(self.recommendation_label)
+        self.recommendation_label.setVisible(bool(value))
+        self._update_recommendation_geometry()
+        if value:
+            QTimer.singleShot(0, self._update_recommendation_geometry)
+
+    def _update_recommendation_geometry(self) -> None:
+        if not hasattr(self, "recommendation_label") or not self.recommendation_label.isVisible():
+            return
+        self.recommendation_label.adjustSize()
+        height = 28
+        margin = 10
+        scrollbar = int(getattr(self._floating_scrollbars, "thickness", 8) or 8)
+        viewport_rect = self.viewport().geometry()
+        available_width = max(132, viewport_rect.width() - scrollbar - margin * 2)
+        width = min(
+            available_width,
+            max(132, self.recommendation_label.sizeHint().width() + 24),
+        )
+        self.recommendation_label.setGeometry(
+            max(
+                viewport_rect.left() + margin,
+                viewport_rect.right() - width - scrollbar - margin,
+            ),
+            viewport_rect.top() + margin,
+            width,
+            height,
+        )
+        self.recommendation_label.raise_()
 
 
 def _fit_icon_pixmap(pixmap: QPixmap, size: int) -> QPixmap:
@@ -550,6 +626,40 @@ def _candidate_text(
     return "\n".join(lines)
 
 
+class _DuplicateArchiveWorker(QObject):
+    progress = Signal(str, int, int, str)
+    finished = Signal(object)
+    failed = Signal(str, str)
+
+    def __init__(self, mode: str, payload: dict[str, object]) -> None:
+        super().__init__()
+        self.mode = str(mode or "")
+        self.payload = dict(payload)
+        self.cancelled = False
+
+    @Slot()
+    def run(self) -> None:
+        def callback(stage: str, current: int, total: int, detail: str) -> bool:
+            self.progress.emit(stage, current, total, detail)
+            return not self.cancelled
+
+        try:
+            if self.mode == "archive":
+                value = archive_duplicate_mods(progress_callback=callback, **self.payload)
+            elif self.mode == "restore":
+                value = restore_duplicate_archive_batch(progress_callback=callback, **self.payload)
+            else:
+                raise DuplicateModArchiveError("unsupported_operation", self.mode)
+            self.finished.emit(value)
+        except DuplicateModArchiveError as exc:
+            self.failed.emit(exc.code, exc.detail)
+        except Exception as exc:
+            self.failed.emit("archive_failed", str(exc))
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
 class CompatibilityReviewDialog(ThemedDialog):
     """Show indexed issues and duplicate GUID candidates as a read-only report."""
 
@@ -564,6 +674,30 @@ class CompatibilityReviewDialog(ThemedDialog):
         self._info_by_path = self._build_info_by_path()
         self._chalist_cache: dict[str, tuple[int, int, list[ChaListEntry], str]] = {}
         self._mod_icon_cache: dict[str, tuple[int, int, QPixmap]] = {}
+        self._recommendation = DuplicateModRecommendation()
+        self._archive_thread: QThread | None = None
+        self._archive_worker: _DuplicateArchiveWorker | None = None
+        self._archive_progress: ThemedProgressDialog | None = None
+        self._archive_mode = ""
+        self._cache_config = dict(getattr(parent, "koi_paths", {}) or {})
+        self._source_metadata = {
+            str(_get(report, "source_key", "") or ""): {
+                "label": str(_get(report, "source_label", "") or ""),
+                "game": str(_get(report, "game", "") or ""),
+                "root": str(_get(report, "root", "") or ""),
+            }
+            for report in self.reports
+            if str(_get(report, "source_key", "") or "")
+        }
+        repositories = _configured_mod_repositories(self._cache_config)
+        self._repository_path = next(
+            (
+                str(item.get("root") or "")
+                for item in repositories
+                if Path(str(item.get("root") or "")).is_dir()
+            ),
+            "",
+        )
         self._build_ui()
 
     def _show_help(self) -> None:
@@ -823,13 +957,48 @@ class CompatibilityReviewDialog(ThemedDialog):
         splitter.setSizes([1, 1])
         layout.addWidget(splitter, 1)
 
-        action_row = QHBoxLayout()
         self.open_left = QPushButton(tr("modrepo.compatibility_review.open_left"), page)
         self.open_right = QPushButton(tr("modrepo.compatibility_review.open_right"), page)
         for button in (self.open_left, self.open_right):
             button.setProperty("koiOutlinedButton", True)
-            action_row.addWidget(button)
-        action_row.addStretch(1)
+        self.archive_history_button = QPushButton(
+            tr("modrepo.duplicate_archive.history"), page
+        )
+        self.archive_history_button.setProperty("koiOutlinedButton", True)
+        self.archive_left_button = QPushButton(
+            tr("modrepo.duplicate_archive.archive_left"), page
+        )
+        self.next_group_button = QPushButton(
+            tr("modrepo.duplicate_archive.next_group"), page
+        )
+        self.archive_right_button = QPushButton(
+            tr("modrepo.duplicate_archive.archive_right"), page
+        )
+        for button in (
+            self.archive_left_button,
+            self.next_group_button,
+            self.archive_right_button,
+        ):
+            button.setObjectName("KoiZipmodDuplicateActionButton")
+            button.setProperty("koiOutlinedButton", True)
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(10)
+        left_actions = QHBoxLayout()
+        left_actions.setSpacing(10)
+        left_actions.addWidget(self.open_left)
+        left_actions.addWidget(self.archive_left_button)
+        left_actions.addStretch(1)
+        right_actions = QHBoxLayout()
+        right_actions.setSpacing(10)
+        right_actions.addStretch(1)
+        right_actions.addWidget(self.archive_right_button)
+        right_actions.addWidget(self.open_right)
+        right_actions.addWidget(self.archive_history_button)
+        action_row.addLayout(left_actions, 1)
+        action_row.addWidget(self.next_group_button)
+        action_row.addLayout(right_actions, 1)
         layout.addLayout(action_row)
 
         self.group_combo.currentIndexChanged.connect(self._refresh_group)
@@ -837,8 +1006,28 @@ class CompatibilityReviewDialog(ThemedDialog):
         self.right_combo.currentIndexChanged.connect(self._refresh_candidates)
         self.open_left.clicked.connect(lambda: self._open_candidate(self.left_combo.currentData()))
         self.open_right.clicked.connect(lambda: self._open_candidate(self.right_combo.currentData()))
+        self.archive_left_button.clicked.connect(lambda: self._confirm_archive_candidate("left"))
+        self.archive_right_button.clicked.connect(lambda: self._confirm_archive_candidate("right"))
+        self.next_group_button.clicked.connect(self._next_duplicate_group)
+        self.archive_history_button.clicked.connect(self._show_duplicate_archive_history)
+        QTimer.singleShot(0, self._synchronize_duplicate_action_buttons)
         self._refresh_group(0)
         return page
+
+    def _synchronize_duplicate_action_buttons(self) -> None:
+        if not hasattr(self, "archive_left_button"):
+            return
+        buttons = (
+            self.archive_left_button,
+            self.next_group_button,
+            self.archive_right_button,
+        )
+        for button in buttons:
+            button.ensurePolished()
+        width = max(button.sizeHint().width() for button in buttons)
+        height = max(button.sizeHint().height() for button in buttons)
+        for button in buttons:
+            button.setFixedSize(width, height)
 
     def _refresh_group(self, index: int) -> None:
         if not hasattr(self, "left_combo"):
@@ -858,33 +1047,55 @@ class CompatibilityReviewDialog(ThemedDialog):
             self.right_combo.setCurrentIndex(1)
         self.left_combo.blockSignals(False)
         self.right_combo.blockSignals(False)
+        if hasattr(self, "next_group_button"):
+            self.next_group_button.setEnabled(index + 1 < self.group_combo.count())
         self._refresh_candidates()
 
     def _refresh_candidates(self) -> None:
         left_info = self.left_combo.currentData()
         right_info = self.right_combo.currentData()
-        self.left_text.setPlainText(self._candidate_text(left_info))
-        self.right_text.setPlainText(self._candidate_text(right_info))
+        left_entries, left_error = self._candidate_chalist_data(left_info)
+        right_entries, right_error = self._candidate_chalist_data(right_info)
+        self.left_text.setPlainText(
+            _candidate_text(
+                left_info,
+                chalist_entries=left_entries,
+                chalist_error=left_error,
+            )
+        )
+        self.right_text.setPlainText(
+            _candidate_text(
+                right_info,
+                chalist_entries=right_entries,
+                chalist_error=right_error,
+            )
+        )
         self.left_text.set_mod_icon(self._candidate_icon(left_info))
         self.right_text.set_mod_icon(self._candidate_icon(right_info))
+        self._recommendation = recommend_duplicate_mod(
+            left_info,
+            right_info,
+            left_entries,
+            right_entries,
+        )
+        self._apply_recommendation()
+        self._update_archive_buttons()
 
-    def _candidate_text(self, info: ZipmodInfo | None) -> str:
+    def _candidate_chalist_data(
+        self, info: ZipmodInfo | None
+    ) -> tuple[list[ChaListEntry], str]:
         if info is None:
-            return _candidate_text(info)
+            return [], ""
         path = Path(str(getattr(info, "path", "") or ""))
         cache_key = str(path).casefold()
         try:
             stat = path.stat()
             signature = (int(stat.st_size), int(stat.st_mtime_ns))
         except OSError:
-            return _candidate_text(
-                info,
-                chalist_error=tr("modrepo.compatibility_review.chalist_missing"),
-            )
+            return [], tr("modrepo.compatibility_review.chalist_missing")
         cached = self._chalist_cache.get(cache_key)
         if cached and cached[:2] == signature:
-            _, _, entries, error = cached
-            return _candidate_text(info, chalist_entries=entries, chalist_error=error)
+            return cached[2], cached[3]
         try:
             entries = read_zipmod_chalist_entries(info)
             error = ""
@@ -892,6 +1103,62 @@ class CompatibilityReviewDialog(ThemedDialog):
             entries = []
             error = tr("modrepo.compatibility_review.chalist_read_error")
         self._chalist_cache[cache_key] = (signature[0], signature[1], entries, error)
+        return entries, error
+
+    def _apply_recommendation(self) -> None:
+        recommendation = self._recommendation
+        self.left_text.set_recommendation()
+        self.right_text.set_recommendation()
+        if recommendation.archive_side not in {"left", "right"}:
+            label = tr("modrepo.duplicate_archive.auto_unavailable")
+            tooltip = tr(
+                f"modrepo.duplicate_archive.reason.{recommendation.reason}"
+            )
+            self.left_text.set_recommendation(label, "none", tooltip)
+            self.right_text.set_recommendation(label, "none", tooltip)
+            return
+        if recommendation.confidence == "exact":
+            label = tr("modrepo.duplicate_archive.recommend_exact")
+        else:
+            label = tr("modrepo.duplicate_archive.recommend_likely")
+        tooltip = tr(
+            f"modrepo.duplicate_archive.reason.{recommendation.reason}"
+        )
+        target = self.left_text if recommendation.archive_side == "left" else self.right_text
+        target.set_recommendation(label, recommendation.confidence, tooltip)
+
+    def _update_archive_buttons(self) -> None:
+        if not hasattr(self, "archive_left_button"):
+            return
+        left = self.left_combo.currentData()
+        right = self.right_combo.currentData()
+        distinct = bool(
+            left
+            and right
+            and str(getattr(left, "path", "") or "").casefold()
+            != str(getattr(right, "path", "") or "").casefold()
+        )
+        repository_ok = bool(self._repository_path and Path(self._repository_path).is_dir())
+        idle = self._archive_worker is None
+        self.archive_left_button.setEnabled(
+            distinct
+            and repository_ok
+            and idle
+            and Path(str(getattr(left, "path", "") or "")).is_file()
+        )
+        self.archive_right_button.setEnabled(
+            distinct
+            and repository_ok
+            and idle
+            and Path(str(getattr(right, "path", "") or "")).is_file()
+        )
+        missing_repository = tr("modrepo.duplicate_archive.repository_missing")
+        tooltip = "" if repository_ok else missing_repository
+        self.archive_left_button.setToolTip(tooltip)
+        self.archive_right_button.setToolTip(tooltip)
+
+    def _candidate_text(self, info: ZipmodInfo | None) -> str:
+        entries, error = self._candidate_chalist_data(info)
         return _candidate_text(info, chalist_entries=entries, chalist_error=error)
 
     def _candidate_icon(self, info: ZipmodInfo | None) -> QPixmap:
@@ -913,6 +1180,409 @@ class CompatibilityReviewDialog(ThemedDialog):
         pixmap = _read_mod_icon(path)
         self._mod_icon_cache[cache_key] = (signature[0], signature[1], pixmap)
         return pixmap
+
+    def _next_duplicate_group(self) -> None:
+        index = self.group_combo.currentIndex()
+        if 0 <= index + 1 < self.group_combo.count():
+            self.group_combo.setCurrentIndex(index + 1)
+
+    def _source_details(self, source_key: str, info: ZipmodInfo) -> tuple[str, str, str]:
+        metadata = self._source_metadata.get(str(source_key or ""), {})
+        scan = self.scans.get(str(source_key or ""))
+        root = str(
+            metadata.get("root")
+            or getattr(info, "source_root", "")
+            or getattr(scan, "root", "")
+            or ""
+        )
+        label = str(metadata.get("label") or source_key or "-")
+        game = str(metadata.get("game") or getattr(info, "game", "") or "")
+        return label, game, root
+
+    def _confirm_archive_candidate(self, side: str) -> None:
+        info = self.left_combo.currentData() if side == "left" else self.right_combo.currentData()
+        group = self.group_combo.currentData()
+        if info is None or group is None:
+            return
+        if not self._repository_path or not Path(self._repository_path).is_dir():
+            QMessageBox.warning(
+                self,
+                tr("modrepo.duplicate_archive.title"),
+                tr("modrepo.duplicate_archive.repository_missing"),
+            )
+            return
+        source = Path(str(getattr(info, "path", "") or ""))
+        try:
+            stat = source.stat()
+        except OSError:
+            QMessageBox.warning(
+                self,
+                tr("modrepo.duplicate_archive.title"),
+                tr("modrepo.duplicate_archive.source_missing", value1=source),
+            )
+            return
+        source_label, game, source_root = self._source_details(group.source, info)
+        root = Path(source_root).expanduser()
+        try:
+            relative = source.resolve(strict=False).relative_to(root.resolve(strict=False))
+        except (OSError, ValueError):
+            QMessageBox.warning(
+                self,
+                tr("modrepo.duplicate_archive.title"),
+                tr("modrepo.duplicate_archive.outside_source", value1=source),
+            )
+            return
+
+        recommended = self._recommendation.archive_side == side
+        recommendation_text = (
+            tr("modrepo.duplicate_archive.confirm_recommended")
+            if recommended
+            else tr("modrepo.duplicate_archive.confirm_manual")
+        )
+        confirmation = tr(
+            "modrepo.duplicate_archive.confirm",
+            value1=info.name or info.file_name or info.guid,
+            value2=info.version or "-",
+            value3=source,
+            value4=self._repository_path,
+            value5=recommendation_text,
+        )
+        reply = QMessageBox.question(
+            self,
+            tr("modrepo.duplicate_archive.title"),
+            confirmation,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        request = DuplicateModArchiveRequest(
+            source_key=group.source,
+            source_label=source_label,
+            game=game,
+            source_root=str(root),
+            source_path=str(source),
+            relative_path=str(relative),
+            file_size=int(stat.st_size),
+            mtime_ns=int(stat.st_mtime_ns),
+            guid=str(info.guid or ""),
+            name=str(info.name or info.file_name or ""),
+            version=str(info.version or ""),
+            recommendation_reason=(
+                self._recommendation.reason if recommended else "manual"
+            ),
+        )
+        self._start_duplicate_worker(
+            "archive",
+            {
+                "requests": [request],
+                "repository_path": self._repository_path,
+                "cache_config": self._cache_config,
+            },
+        )
+
+    def _allowed_source_roots(self) -> dict[str, str]:
+        result = {
+            key: str(value.get("root") or "")
+            for key, value in self._source_metadata.items()
+            if str(value.get("root") or "").strip()
+        }
+        for key in ("kk_mods", "kks_mods", "mod_repository", "mod_repository_2"):
+            value = str(self._cache_config.get(key, "") or "").strip()
+            if value:
+                result[key] = value
+        return result
+
+    def _show_duplicate_archive_history(self) -> None:
+        if not self._repository_path:
+            QMessageBox.information(
+                self,
+                tr("modrepo.duplicate_archive.history"),
+                tr("modrepo.duplicate_archive.repository_missing"),
+            )
+            return
+        batches = list_duplicate_archive_batches(self._repository_path)
+        dialog = ThemedDialog(
+            self,
+            title=tr("modrepo.duplicate_archive.history"),
+        )
+        dialog.resize(720, 280)
+        selector = QComboBox(dialog)
+        selector.setObjectName("KoiZipmodCompatibilityGroupCombo")
+        for batch in batches:
+            item = batch.items[0] if batch.items else None
+            name = item.name if item else batch.batch_id
+            selector.addItem(
+                tr(
+                    "modrepo.duplicate_archive.history_item",
+                    value1=time.strftime("%Y-%m-%d %H:%M", time.localtime(batch.created_at)),
+                    value2=name or "-",
+                    value3=batch.status,
+                ),
+                batch,
+            )
+        dialog.content_layout.addWidget(selector)
+        details = QLabel(dialog)
+        details.setObjectName("ToolDetailLabel")
+        details.setWordWrap(True)
+        dialog.content_layout.addWidget(details, 1)
+
+        def refresh_details() -> None:
+            batch = selector.currentData()
+            item = batch.items[0] if batch and batch.items else None
+            details.setText(
+                tr(
+                    "modrepo.duplicate_archive.history_details",
+                    value1=(item.name if item else "-"),
+                    value2=(item.version if item else "-"),
+                    value3=(item.source_path if item else "-"),
+                    value4=(item.archive_path if item else "-"),
+                )
+                if batch
+                else tr("modrepo.duplicate_archive.history_empty")
+            )
+
+        selector.currentIndexChanged.connect(lambda _index: refresh_details())
+        refresh_details()
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        restore = QPushButton(tr("modrepo.duplicate_archive.restore"), dialog)
+        close = QPushButton(tr("modrepo.compatibility_review.close"), dialog)
+        restore.setProperty("koiOutlinedButton", True)
+        close.setProperty("koiOutlinedButton", True)
+        def refresh_restore_state() -> None:
+            batch = selector.currentData()
+            restore.setEnabled(
+                bool(
+                    batch
+                    and any(
+                        item.status
+                        in {
+                            "archived",
+                            "restore_cancelled",
+                            "restore_failed",
+                            "restore_conflict",
+                        }
+                        for item in batch.items
+                    )
+                )
+            )
+
+        selector.currentIndexChanged.connect(lambda _index: refresh_restore_state())
+        refresh_restore_state()
+        buttons.addWidget(restore)
+        buttons.addWidget(close)
+        dialog.content_layout.addLayout(buttons)
+
+        def restore_selected() -> None:
+            batch = selector.currentData()
+            if batch is None:
+                return
+            reply = QMessageBox.question(
+                dialog,
+                tr("modrepo.duplicate_archive.restore"),
+                tr("modrepo.duplicate_archive.restore_confirm", value1=batch.batch_id),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+            dialog.accept()
+            self._start_duplicate_worker(
+                "restore",
+                {
+                    "batch_or_path": batch,
+                    "allowed_sources": self._allowed_source_roots(),
+                    "cache_config": self._cache_config,
+                },
+            )
+
+        restore.clicked.connect(restore_selected)
+        close.clicked.connect(dialog.reject)
+        dialog.exec()
+
+    def _start_duplicate_worker(self, mode: str, payload: dict[str, object]) -> None:
+        if self._archive_worker is not None:
+            return
+        self._archive_mode = mode
+        self._archive_progress = ThemedProgressDialog(
+            tr(
+                "modrepo.duplicate_archive.progress_restore_start"
+                if mode == "restore"
+                else "modrepo.duplicate_archive.progress_archive_start"
+            ),
+            tr("modrepo.duplicate_archive.cancel"),
+            0,
+            100,
+            self,
+        )
+        self._archive_progress.setWindowTitle(tr("modrepo.duplicate_archive.title"))
+        self._archive_progress.setAutoClose(False)
+        self._archive_progress.setAutoReset(False)
+        thread = QThread(self)
+        worker = _DuplicateArchiveWorker(mode, payload)
+        worker.moveToThread(thread)
+        self._archive_thread = thread
+        self._archive_worker = worker
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_duplicate_archive_progress)
+        worker.finished.connect(self._on_duplicate_archive_finished)
+        worker.failed.connect(self._on_duplicate_archive_failed)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_duplicate_archive_thread_finished)
+        # The worker thread is occupied by run(), so a queued QObject call would
+        # not be delivered until the operation had already finished.
+        self._archive_progress.canceled.connect(lambda: worker.cancel())
+        self._archive_progress.show()
+        self._update_archive_buttons()
+        thread.start()
+
+    @Slot(str, int, int, str)
+    def _on_duplicate_archive_progress(
+        self, stage: str, current: int, total: int, detail: str
+    ) -> None:
+        progress = self._archive_progress
+        if progress is None:
+            return
+        percent = int(max(0, current) * 100 / max(1, total))
+        progress.setValue(max(0, min(100, percent)))
+        label_key = {
+            "hash": "modrepo.duplicate_archive.progress_hash",
+            "move": "modrepo.duplicate_archive.progress_archive",
+            "restore": "modrepo.duplicate_archive.progress_restore",
+        }.get(stage, "modrepo.duplicate_archive.progress_archive")
+        progress.setLabelText(
+            tr(label_key, value1=Path(str(detail or "")).name or "-")
+        )
+
+    @Slot(object)
+    def _on_duplicate_archive_finished(self, batch: DuplicateModArchiveBatch) -> None:
+        mode = self._archive_mode
+        self._close_archive_progress()
+        self._reload_indexed_sources(batch)
+        if batch.status in {"cancelled", "restore_cancelled"}:
+            QMessageBox.information(
+                self,
+                tr("modrepo.duplicate_archive.title"),
+                tr("modrepo.duplicate_archive.error.cancelled", value1="-"),
+            )
+            return
+        if mode == "archive":
+            message = tr(
+                "modrepo.duplicate_archive.archive_complete",
+                value1=batch.archived_count,
+                value2=batch.manifest_path,
+            )
+        else:
+            message = tr(
+                "modrepo.duplicate_archive.restore_complete",
+                value1=batch.restored_count,
+                value2=batch.manifest_path,
+            )
+        failed = [
+            item.error
+            for item in batch.items
+            if item.status in {"failed", "restore_failed", "restore_conflict"}
+        ]
+        if failed:
+            message += "\n\n" + tr(
+                "modrepo.duplicate_archive.partial_failure",
+                value1=len(failed),
+                value2="\n".join(failed[:3]),
+            )
+        if batch.warnings:
+            message += "\n\n" + "\n".join(batch.warnings[:3])
+        QMessageBox.information(self, tr("modrepo.duplicate_archive.title"), message)
+        logger = getattr(self.parent(), "log", None)
+        if callable(logger):
+            logger(message)
+
+    @Slot(str, str)
+    def _on_duplicate_archive_failed(self, code: str, detail: str) -> None:
+        self._close_archive_progress()
+        key = f"modrepo.duplicate_archive.error.{code}"
+        message = tr(key, value1=detail or "-")
+        QMessageBox.warning(self, tr("modrepo.duplicate_archive.title"), message)
+
+    @Slot()
+    def _on_duplicate_archive_thread_finished(self) -> None:
+        self._archive_worker = None
+        self._archive_thread = None
+        self._archive_mode = ""
+        self._update_archive_buttons()
+
+    def _close_archive_progress(self) -> None:
+        if self._archive_progress is not None:
+            self._archive_progress.close()
+            self._archive_progress.deleteLater()
+            self._archive_progress = None
+
+    def _reload_indexed_sources(self, batch: DuplicateModArchiveBatch) -> None:
+        for item in batch.items:
+            root = self._allowed_source_roots().get(item.source_key) or item.source_root
+            scan = load_global_zipmod_scan(item.source_key, root or None)
+            if scan is not None:
+                self.scans[item.source_key] = scan
+        self.groups = _build_duplicate_groups(self.scans)
+        self._info_by_path = self._build_info_by_path()
+        reports = load_global_zipmod_compatibility_status()
+        if reports:
+            self.reports = reports
+        current = max(0, self.group_combo.currentIndex())
+        self.group_combo.blockSignals(True)
+        self.group_combo.clear()
+        for group in self.groups:
+            self.group_combo.addItem(
+                tr(
+                    "modrepo.compatibility_review.group_item",
+                    value1=group.guid,
+                    value2=len(group.candidates),
+                ),
+                group,
+            )
+        self.group_combo.blockSignals(False)
+        if self.group_combo.count():
+            self.group_combo.setCurrentIndex(min(current, self.group_combo.count() - 1))
+            self._refresh_group(self.group_combo.currentIndex())
+        else:
+            self.left_combo.clear()
+            self.right_combo.clear()
+            self.left_text.setPlainText(tr("modrepo.compatibility_review.no_duplicates"))
+            self.right_text.clear()
+            self.left_text.set_recommendation()
+            self.right_text.set_recommendation()
+            self.archive_left_button.setEnabled(False)
+            self.archive_right_button.setEnabled(False)
+            self.next_group_button.setEnabled(False)
+        try:
+            from ui.mod_repository.preview import _refresh_zipmod_preview_from_global_cache
+
+            _refresh_zipmod_preview_from_global_cache(self.parent())
+        except Exception:
+            pass
+
+    def accept(self) -> None:
+        if self._archive_worker is not None:
+            QMessageBox.information(
+                self,
+                tr("modrepo.duplicate_archive.title"),
+                tr("modrepo.duplicate_archive.operation_running"),
+            )
+            return
+        super().accept()
+
+    def reject(self) -> None:
+        if self._archive_worker is not None:
+            QMessageBox.information(
+                self,
+                tr("modrepo.duplicate_archive.title"),
+                tr("modrepo.duplicate_archive.operation_running"),
+            )
+            return
+        super().reject()
 
     @staticmethod
     def _open_candidate(info: ZipmodInfo | None) -> None:

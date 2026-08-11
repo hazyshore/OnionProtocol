@@ -2,6 +2,7 @@ import unittest
 from pathlib import Path
 import tempfile
 from unittest.mock import patch
+import zipfile
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
@@ -316,10 +317,116 @@ class CompatibilityReviewTests(unittest.TestCase):
             self.assertTrue(dialog.group_combo.mask().isEmpty())
             self.assertTrue(dialog.left_combo.mask().isEmpty())
             self.assertTrue(dialog.right_combo.mask().isEmpty())
+            self.assertTrue(dialog.left_text.recommendation_label.isVisible())
+            self.assertTrue(dialog.right_text.recommendation_label.isVisible())
+            self.assertEqual(
+                dialog.left_text.recommendation_label.text(),
+                dialog.right_text.recommendation_label.text(),
+            )
+            self.assertTrue(dialog.left_text.recommendation_label.toolTip())
+            action_buttons = (
+                dialog.archive_left_button,
+                dialog.next_group_button,
+                dialog.archive_right_button,
+            )
+            self.assertEqual(len({button.width() for button in action_buttons}), 1)
+            self.assertEqual(len({button.height() for button in action_buttons}), 1)
+            self.assertEqual(action_buttons[0].height(), dialog.open_left.height())
+            self.assertGreaterEqual(
+                action_buttons[0].width(),
+                max(button.sizeHint().width() for button in action_buttons),
+            )
+            row_buttons = (
+                dialog.open_left,
+                dialog.archive_left_button,
+                dialog.next_group_button,
+                dialog.archive_right_button,
+                dialog.open_right,
+                dialog.archive_history_button,
+            )
+            self.assertEqual(len({button.y() for button in row_buttons}), 1)
+            self.assertLess(action_buttons[0].x(), action_buttons[1].x())
+            self.assertLess(action_buttons[1].x(), action_buttons[2].x())
         finally:
             dialog.close()
             app.processEvents()
             app.setStyleSheet(previous_stylesheet)
+
+    def test_duplicate_page_marks_the_larger_compression_only_copy_as_recommended(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            stored_path = root / "stored.zipmod"
+            compressed_path = root / "compressed.zipmod"
+            payload = b"same-model-content" * 20000
+            for path, compression in (
+                (stored_path, zipfile.ZIP_STORED),
+                (compressed_path, zipfile.ZIP_DEFLATED),
+            ):
+                with zipfile.ZipFile(path, "w", compression=compression) as archive:
+                    archive.writestr(
+                        "manifest.xml",
+                        b"<manifest><guid>com.example.same</guid></manifest>",
+                    )
+                    archive.writestr("abdata/example.unity3d", payload)
+
+            stored = _info(str(stored_path), "com.example.same", "Stored")
+            compressed = _info(str(compressed_path), "com.example.same", "Compressed")
+            stored.file_size = stored_path.stat().st_size
+            compressed.file_size = compressed_path.stat().st_size
+            stored.source_root = str(root)
+            compressed.source_root = str(root)
+            scan = ZipmodScanResult(
+                root=str(root),
+                index={stored.guid: stored},
+                duplicates=[compressed],
+            )
+            report = {
+                "source_key": "kk_mods",
+                "source_label": "KK Mods",
+                "game": "kk",
+                "status": "warning",
+                "valid_mods": 2,
+                "severe_count": 0,
+                "warning_count": 1,
+                "duplicate_guid_count": 1,
+                "root": str(root),
+                "issues": [],
+            }
+            dialog = CompatibilityReviewDialog(None, [report], {"kk_mods": scan})
+            dialog.show()
+            app.processEvents()
+            try:
+                dialog.tabs.setCurrentIndex(2)
+                app.processEvents()
+                self.assertEqual(dialog._recommendation.confidence, "exact")
+                left = dialog.left_combo.currentData()
+                right = dialog.right_combo.currentData()
+                expected_side = "left" if left.file_size > right.file_size else "right"
+                self.assertEqual(dialog._recommendation.archive_side, expected_side)
+                expected_label = (
+                    dialog.left_text.recommendation_label
+                    if expected_side == "left"
+                    else dialog.right_text.recommendation_label
+                )
+                other_label = (
+                    dialog.right_text.recommendation_label
+                    if expected_side == "left"
+                    else dialog.left_text.recommendation_label
+                )
+                self.assertTrue(expected_label.isVisible())
+                self.assertFalse(other_label.isVisible())
+                expected_editor = (
+                    dialog.left_text if expected_side == "left" else dialog.right_text
+                )
+                viewport = expected_editor.viewport().geometry()
+                label_geometry = expected_label.geometry()
+                self.assertLessEqual(viewport.top(), 10)
+                self.assertGreater(label_geometry.left(), viewport.center().x())
+                self.assertLessEqual(label_geometry.right(), viewport.right())
+            finally:
+                dialog.close()
+                app.processEvents()
 
 
 if __name__ == "__main__":

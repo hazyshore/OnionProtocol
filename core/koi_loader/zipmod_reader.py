@@ -397,7 +397,12 @@ def iter_zipmod_files(root: Path) -> Iterable[Path]:
     if not root.is_dir():
         return []
     def gen():
-        for dirpath, _, filenames in os.walk(root):
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [
+                name
+                for name in dirnames
+                if name.casefold() != "_duplicatearchive"
+            ]
             for filename in filenames:
                 path = Path(dirpath) / filename
                 suffix = path.suffix.lower()

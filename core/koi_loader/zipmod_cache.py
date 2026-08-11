@@ -1141,6 +1141,41 @@ def load_global_zipmod_compatibility_status(cache_path: str | Path | None = None
     return result
 
 
+def refresh_global_zipmod_compatibility(
+    cache_path: str | Path | None = None,
+) -> ZipmodCompatibilityReport:
+    """Rebuild compatibility summaries from the persisted index without scanning files."""
+    status_rows = load_global_zipmod_status(cache_path)
+    sources: list[ZipmodGlobalSourceResult] = []
+    generated_at = time.time()
+    for row in status_rows:
+        source_key = str(row.get("source_key") or "")
+        source_root = str(row.get("source_root") or "")
+        scan = load_global_zipmod_scan(
+            source_key,
+            source_root or None,
+            cache_path=cache_path,
+        )
+        sources.append(
+            ZipmodGlobalSourceResult(
+                source_key=source_key,
+                source_label=str(row.get("source_label") or source_key),
+                game=str(row.get("game") or ""),
+                root=source_root,
+                scan=scan,
+                skipped_reason="" if scan is not None else "index unavailable",
+            )
+        )
+    report = analyze_zipmod_compatibility(sources, generated_at=generated_at)
+    conn = _connect(cache_path)
+    try:
+        _replace_global_compatibility(conn, report, generated_at)
+        conn.commit()
+    finally:
+        conn.close()
+    return report
+
+
 
 
 
@@ -1846,6 +1881,7 @@ AUTHOR_ORGANIZE_TARGETS = {
     "shaders": f"{AUTHOR_ORGANIZE_OUTPUT_ROOT}/Shaders",
 }
 AUTHOR_ORGANIZE_HARD_PROTECTED_TOP_LEVEL = {
+    "_duplicatearchive",
     "_unusedarchive",
     "onionprotocol modpack",
 }
