@@ -122,7 +122,8 @@
     "task.progress.log_stalled": "[進歩] {prefix}はしばらく変わっていない: {message}; {elapsed} この段階では. アプリケーションはまだ実行中.",
     "task.progress.log_running": "[進捗] {prefix}はまだ実行中: {message}; {elapsed} この段階で.",
     "task.running.title": "任務 進行中",
-    "task.running.close_blocked": "OnionProtocolを閉じる前に,開封や梱包作業がまだ実行中です.",
+    "task.running.close_blocked": "OnionProtocolを閉じる前に、解凍または圧縮タスクの完了を待ってください。",
+    "task.running.mod_upgrade_close_blocked": "Mod アップグレードをキャンセルしています。停止してから OnionProtocol を閉じてください。",
     "task.environment.no_compressor": "致命的なエラー:圧縮ツールが見つかりませんでした."
   },
   "plurals": {},

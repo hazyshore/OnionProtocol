@@ -122,7 +122,8 @@
     "task.progress.log_stalled": "[개발] {prefix}는 잠시 동안 변경되지 않았습니다: {message}; {elapsed} 이 단계에서. 응용 프로그램은 여전히 실행 중입니다.",
     "task.progress.log_running": "[개발] {prefix}는 여전히 실행 중입니다: {message}; {elapsed}이 이 단계에서.",
     "task.running.title": "진행 중인 과제",
-    "task.running.close_blocked": "팩 또는 팩 작업이 계속 진행 중입니다. OnionProtocol를 닫기 전에 완료될 때까지 기다립니다.",
+    "task.running.close_blocked": "압축 해제 또는 압축 작업이 실행 중입니다. 완료된 후 OnionProtocol을 닫아 주세요.",
+    "task.running.mod_upgrade_close_blocked": "Mod 업데이트 작업을 취소하는 중입니다. 작업이 중지된 후 OnionProtocol을 닫아 주세요.",
     "task.environment.no_compressor": "치명적인 오류: 압축 도구는 발견되지 않았습니다."
   },
   "plurals": {},

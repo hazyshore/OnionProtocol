@@ -35,6 +35,18 @@
     "modupgrade.simple.applying": "Обновление: {value1}",
     "modupgrade.simple.status.new": "Нужно загрузить",
     "modupgrade.simple.status.update": "Требует обновления",
-    "modupgrade.simple.status.extra": "Лишний локальный файл"
+    "modupgrade.simple.status.extra": "Лишний локальный файл",
+    "modupgrade.simple.p2p": "P2P",
+    "modupgrade.simple.p2p_tooltip": "Сначала использовать Torrent и не раздавать после завершения",
+    "modupgrade.simple.cleanup_backups": "Удалить резервную копию",
+    "modupgrade.simple.cleanup_confirm": "Резервная копия этого пакета будет удалена навсегда. Продолжить?",
+    "modupgrade.simple.history_detail": "Подробности пакета",
+    "modupgrade.simple.pause": "Пауза",
+    "modupgrade.simple.resume": "Продолжить",
+    "modupgrade.simple.retry": "Повторить сбойные",
+    "modupgrade.simple.continue": "Продолжить фиксацию",
+    "modupgrade.simple.add_source": "Добавить источник",
+    "modupgrade.simple.remove_source": "Удалить источник",
+    "modupgrade.simple.save_mega_login": "Сохранить вход MEGA"
   }
 }

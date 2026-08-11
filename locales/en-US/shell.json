@@ -123,6 +123,7 @@
     "task.progress.log_running": "[Progress] {prefix} is still running: {message}; {elapsed} in this stage.",
     "task.running.title": "Task in Progress",
     "task.running.close_blocked": "An unpack or pack task is still running. Wait for it to finish before closing OnionProtocol.",
+    "task.running.mod_upgrade_close_blocked": "The Mod upgrade task is being cancelled. Wait for it to stop before closing OnionProtocol.",
     "task.environment.no_compressor": "Fatal error: no compression tool was detected."
   },
   "plurals": {},

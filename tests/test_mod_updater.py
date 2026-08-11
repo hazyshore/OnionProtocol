@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import time
 from concurrent.futures import ThreadPoolExecutor
+import zipfile
 
 import pytest
 from PySide6.QtCore import Qt
@@ -68,6 +69,53 @@ def test_path_traversal_is_rejected(tmp_path: Path):
         )
 
 
+def test_schema_version_and_expands_guid_are_applied(tmp_path: Path):
+    body = """<Updates><Version>5</Version><UpdateInfo><GUID>base</GUID><Name>Base</Name><ClientPath>mods</ClientPath><ServerPath>base</ServerPath><InstallByDefault>Always</InstallByDefault></UpdateInfo><UpdateInfo><GUID>ext</GUID><Name>Extension</Name><ClientPath>mods</ClientPath><ServerPath>ext</ServerPath><ExpandsGUID>base</ExpandsGUID><InstallByDefault>Always</InstallByDefault></UpdateInfo></Updates>"""
+    manifests = parse_update_manifest(body, "https://example.test/")
+    base, extension = manifests
+    base_task = build_update_task(base, [ModUpdateRemoteFile(base.source_url, base.guid, "same.zipmod", "https://example.test/base")], tmp_path)
+    extension_task = build_update_task(extension, [ModUpdateRemoteFile(extension.source_url, extension.guid, "same.zipmod", "https://example.test/ext")], tmp_path)
+    from core.koi_loader.mod_updater import _apply_manifest_expansions
+    assert not _apply_manifest_expansions([base_task, extension_task])
+    assert not base_task.items
+
+
+def test_disabled_zipmod_is_updated_in_place(tmp_path: Path):
+    target = tmp_path / "mods"
+    target.mkdir()
+    disabled = target / "demo.zipmod.disabled"
+    disabled.write_bytes(b"old")
+    manifest = ModUpdateManifest("https://example.test/", "x", "x", "mods", install_by_default="always")
+    task = build_update_task(manifest, [ModUpdateRemoteFile(manifest.source_url, manifest.guid, "demo.zipmod", "https://example.test/demo", size=4)], tmp_path)
+    assert task.items[0].target_path == str(disabled)
+    assert task.items[0].action == "update"
+
+
+def test_file_archive_source_lists_and_extracts_members(tmp_path: Path):
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as stream:
+        stream.writestr("Updates.xml", "<Updates><Version>5</Version><UpdateInfo><GUID>x</GUID><Name>X</Name><ClientPath>mods</ClientPath><ServerPath>files</ServerPath></UpdateInfo></Updates>")
+        stream.writestr("files/demo.zipmod", b"abc")
+    from core.koi_loader.mod_updater import discover_mod_updates
+    plan = discover_mod_updates("kk", tmp_path, source_urls=[archive.as_uri()], force_refresh=True)
+    assert plan.tasks and plan.tasks[0].items[0].remote_url.startswith("archive://")
+
+
+def test_delete_batch_validates_backup_root(tmp_path: Path):
+    from core.koi_loader.mod_updater import delete_mod_update_batch
+    batch = tmp_path / "OnionProtocol_Backups" / "ModUpdates" / "id"
+    batch.mkdir(parents=True)
+    manifest = batch / "batch.json"
+    manifest.write_text("{}", encoding="utf-8")
+    delete_mod_update_batch(manifest, tmp_path)
+    assert not batch.exists()
+    outside = tmp_path / "outside" / "batch.json"
+    outside.parent.mkdir()
+    outside.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError):
+        delete_mod_update_batch(outside, tmp_path)
+
+
 def test_build_task_marks_extra_without_selecting_it(tmp_path: Path):
     target = tmp_path / "mods" / "Demo"
     target.mkdir(parents=True)
@@ -91,7 +139,7 @@ def test_build_task_marks_extra_without_selecting_it(tmp_path: Path):
     assert not next(item for item in task.items if item.action == "extra").selected
 
 
-def test_apply_stages_and_keeps_processing_after_one_failure(tmp_path: Path, monkeypatch):
+def test_apply_rolls_back_one_modpack_when_one_file_fails(tmp_path: Path, monkeypatch):
     target = tmp_path / "mods" / "Demo"
     target.mkdir(parents=True)
     old = target / "old.zipmod"
@@ -115,11 +163,10 @@ def test_apply_stages_and_keeps_processing_after_one_failure(tmp_path: Path, mon
     from core.koi_loader.mod_updater import ModUpdatePlan
 
     result = apply_mod_update(ModUpdatePlan("kk", str(tmp_path), tasks=[task]), config={})
-    assert good.read_bytes() == b"good"
+    assert not good.exists()
     assert not bad.exists()
-    assert result.status == "partial"
-    assert any(item.status == "applied" for item in result.items)
-    assert any(item.status == "failed" for item in result.items)
+    assert result.status == "failed"
+    assert all(item.status == "rolled_back" for item in result.items)
 
 
 def test_ftp_listing_waits_for_slot_without_using_network_timeout(monkeypatch):

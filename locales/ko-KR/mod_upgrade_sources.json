@@ -35,6 +35,18 @@
     "modupgrade.simple.applying": "업데이트 중: {value1}",
     "modupgrade.simple.status.new": "다운로드 필요",
     "modupgrade.simple.status.update": "업데이트 필요",
-    "modupgrade.simple.status.extra": "로컬에만 있음"
+    "modupgrade.simple.status.extra": "로컬에만 있음",
+    "modupgrade.simple.p2p": "P2P",
+    "modupgrade.simple.p2p_tooltip": "Torrent를 우선 사용하고 완료 후 시드하지 않습니다",
+    "modupgrade.simple.cleanup_backups": "백업 삭제",
+    "modupgrade.simple.cleanup_confirm": "이 업데이트 배치의 백업을 영구 삭제합니다. 계속할까요?",
+    "modupgrade.simple.history_detail": "배치 상세",
+    "modupgrade.simple.pause": "일시 중지",
+    "modupgrade.simple.resume": "재개",
+    "modupgrade.simple.retry": "실패 항목 재시도",
+    "modupgrade.simple.continue": "커밋 계속",
+    "modupgrade.simple.add_source": "소스 추가",
+    "modupgrade.simple.remove_source": "소스 삭제",
+    "modupgrade.simple.save_mega_login": "MEGA 로그인 저장"
   }
 }

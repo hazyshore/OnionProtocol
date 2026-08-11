@@ -2051,6 +2051,16 @@ class AutoUnpackerApp(QMainWindow):
     def setup_mod_upgrade_tab(self):
         setup_mod_upgrade_page(self)
 
+    def _start_mod_upgrade_auto_check(self):
+        controller = getattr(self, "mod_upgrade_controller", None)
+        if controller is not None:
+            settings = (getattr(self, "koi_paths", {}) or {}).get("mod_upgrade") or {}
+            if isinstance(settings, dict):
+                controller.p2p_button.blockSignals(True)
+                controller.p2p_button.setChecked(bool(settings.get("p2p_enabled", False)))
+                controller.p2p_button.blockSignals(False)
+            controller.auto_check_startup()
+
     def setup_koi_scene_tab(self):
         setup_koi_scene_page(self)
 
@@ -3455,7 +3465,11 @@ class AutoUnpackerApp(QMainWindow):
         upgrade = getattr(self, "mod_upgrade_controller", None)
         if upgrade is not None and getattr(upgrade, "thread", None) is not None:
             upgrade.cancel()
-            QMessageBox.information(self, tr("task.running.title"), tr("task.running.close_blocked"))
+            QMessageBox.information(
+                self,
+                tr("task.running.title"),
+                tr("task.running.mod_upgrade_close_blocked"),
+            )
             event.ignore()
             return
         self.save_config()

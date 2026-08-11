@@ -85,6 +85,7 @@ from .mod_updater import (
     ModUpdatePlan,
     ModUpdateBatchItem,
     ModUpdateBatch,
+    ModUpdateTransferControl,
     fetch_update_sources,
     parse_update_manifest,
     manifest_applies,
@@ -94,6 +95,22 @@ from .mod_updater import (
     apply_mod_update,
     restore_mod_update_batch,
     list_mod_update_batches,
+    delete_mod_update_batch,
+    resume_mod_update_batch,
+    cleanup_mod_update_staging,
+)
+from .mod_update_sources import (
+    SourceDescriptor,
+    UpdateSourceAdapter,
+    ArchiveSourceAdapter,
+    CsbS3SourceAdapter,
+    HttpFtpSourceAdapter,
+    MegacmdAdapter,
+    create_source_adapter,
+    describe_source,
+    redact_source_url,
+    source_kind,
+    source_ref,
 )
 from .mod_update_index import (
     RemoteIndexFile,

@@ -35,6 +35,18 @@
     "modupgrade.simple.applying": "更新中：{value1}",
     "modupgrade.simple.status.new": "ダウンロードが必要",
     "modupgrade.simple.status.update": "更新が必要",
-    "modupgrade.simple.status.extra": "ローカルの余分"
+    "modupgrade.simple.status.extra": "ローカルの余分",
+    "modupgrade.simple.p2p": "P2P",
+    "modupgrade.simple.p2p_tooltip": "Torrentを優先し、完了後はシードしません",
+    "modupgrade.simple.cleanup_backups": "バックアップを削除",
+    "modupgrade.simple.cleanup_confirm": "この更新バッチのバックアップを完全に削除します。続行しますか？",
+    "modupgrade.simple.history_detail": "バッチ詳細",
+    "modupgrade.simple.pause": "一時停止",
+    "modupgrade.simple.resume": "再開",
+    "modupgrade.simple.retry": "失敗項目を再試行",
+    "modupgrade.simple.continue": "コミットを続行",
+    "modupgrade.simple.add_source": "ソースを追加",
+    "modupgrade.simple.remove_source": "ソースを削除",
+    "modupgrade.simple.save_mega_login": "MEGAログインを保存"
   }
 }

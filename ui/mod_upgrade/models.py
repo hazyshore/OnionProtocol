@@ -78,7 +78,9 @@ class ModUpdateTaskModel(QAbstractTableModel):
     def flags(self, index):
         flags = super().flags(index)
         if index.isValid() and index.column() == 0:
-            flags |= Qt.ItemFlag.ItemIsUserCheckable
+            task = self.visible_tasks()[index.row()]
+            if task.status != "error" and (not task.items or any(item.is_download and item.safe for item in task.items)):
+                flags |= Qt.ItemFlag.ItemIsUserCheckable
         return flags
 
     def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
@@ -86,10 +88,10 @@ class ModUpdateTaskModel(QAbstractTableModel):
             return False
         task = self.visible_tasks()[index.row()]
         checked = _is_checked_state(value)
-        task.selected = checked
+        task.selected = checked and (not task.items or any(item.is_download and item.safe for item in task.items))
         for item in task.items:
             if item.is_download:
-                item.selected = checked
+                item.selected = bool(checked and item.safe)
         self.dataChanged.emit(index, index, [Qt.ItemDataRole.CheckStateRole, Qt.ItemDataRole.DisplayRole])
         return True
 

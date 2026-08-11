@@ -28,9 +28,13 @@ from .mod_updater import (
     ModUpdatePlan,
     ModUpdateRemoteFile,
     ModUpdateSource,
+    _apply_manifest_expansions,
     build_update_task,
     manifest_applies,
+    _torrent_remote_files,
+    fetch_update_sources,
 )
+from .mod_update_sources import source_ref
 
 
 DEFAULT_MOD_UPDATE_MIRROR_URL = (
@@ -38,7 +42,7 @@ DEFAULT_MOD_UPDATE_MIRROR_URL = (
     "mod-index/latest.json"
 )
 MIRROR_CACHE_MAX_AGE = 30 * 60
-MIRROR_POINTER_SCHEMA = 1
+MIRROR_POINTER_SCHEMA = 2
 MIRROR_KIND = "onionprotocol_mod_update_index_pointer"
 CATALOG_KIND = "kkmanager_mod_update_index"
 ProgressCallback = Callable[[str, int, int, str], bool]
@@ -122,10 +126,10 @@ def _atomic_write(path: Path, payload: bytes) -> None:
 
 def _as_int(value: object) -> int:
     try:
-        return int(str(value or "0"), 0)
+        return int(str(value or "0"), 0) & 0xFFFFFFFF
     except (TypeError, ValueError):
         try:
-            return int(str(value or "0"), 16)
+            return int(str(value or "0"), 16) & 0xFFFFFFFF
         except (TypeError, ValueError):
             return 0
 
@@ -155,7 +159,7 @@ def _validate_pointer(raw: bytes) -> dict[str, object]:
         raise ModUpdateMirrorError("mirror pointer is not valid JSON") from exc
     if not isinstance(pointer, dict):
         raise ModUpdateMirrorError("mirror pointer must be an object")
-    if _as_int(pointer.get("schema")) != MIRROR_POINTER_SCHEMA:
+    if _as_int(pointer.get("schema")) not in {1, MIRROR_POINTER_SCHEMA}:
         raise ModUpdateMirrorError("mirror pointer schema is unsupported")
     if pointer.get("kind") != MIRROR_KIND:
         raise ModUpdateMirrorError("mirror pointer kind is invalid")
@@ -166,6 +170,12 @@ def _validate_pointer(raw: bytes) -> dict[str, object]:
         item = artifacts.get(key)
         if not isinstance(item, dict) or not item.get("key") or not item.get("sha256"):
             raise ModUpdateMirrorError(f"mirror artifact {key} is incomplete")
+    torrents = pointer.get("torrents") or []
+    if not isinstance(torrents, list):
+        raise ModUpdateMirrorError("mirror torrent list is invalid")
+    for item in torrents:
+        if not isinstance(item, dict) or not item.get("key") or not item.get("sha256"):
+            raise ModUpdateMirrorError("mirror torrent artifact is incomplete")
     return pointer
 
 
@@ -184,7 +194,7 @@ def _validate_catalog(raw: bytes, game: str, pointer: Mapping[str, object], dige
         raise ModUpdateMirrorError("mirror catalog cannot be decompressed") from exc
     if not isinstance(payload, dict):
         raise ModUpdateMirrorError("mirror catalog must be an object")
-    if _as_int(payload.get("schema")) != INDEX_SCHEMA_VERSION or payload.get("kind") != CATALOG_KIND:
+    if _as_int(payload.get("schema")) not in {1, INDEX_SCHEMA_VERSION} or payload.get("kind") != CATALOG_KIND:
         raise ModUpdateMirrorError("mirror catalog schema is unsupported")
     if str(payload.get("game") or "").casefold() != game:
         raise ModUpdateMirrorError("mirror catalog game does not match the selected target")
@@ -267,6 +277,9 @@ def _manifest_from_pack(pack: Mapping[str, object]) -> ModUpdateManifest:
         for item in (pack.get("content_hashes") or [])
         if isinstance(item, dict) and item.get("relative_path")
     ]
+    manifest_version = int(pack.get("manifest_version") or 5)
+    if manifest_version > 5 or manifest_version < 1:
+        raise ModUpdateMirrorError("mirror pack manifest schema is unsupported")
     return ModUpdateManifest(
         source_url=str(pack.get("source_url") or ""),
         guid=str(pack.get("guid") or "").casefold(),
@@ -282,6 +295,11 @@ def _manifest_from_pack(pack: Mapping[str, object]) -> ModUpdateManifest:
         install_by_default=str(pack.get("install_by_default") or "never").casefold(),
         source_supported=True,
         source_label="mirror",
+        manifest_version=manifest_version,
+        expands_guid=str(pack.get("expands_guid") or "").casefold(),
+        torrent_file_name=str(pack.get("torrent_file_name") or ""),
+        torrent_server_path=str(pack.get("torrent_server_path") or ""),
+        torrent_artifact=dict(pack.get("torrent_artifact") or {}) if isinstance(pack.get("torrent_artifact"), dict) else {},
     )
 
 
@@ -295,6 +313,8 @@ def discover_mod_updates_from_mirror(
     timeout: float = 30.0,
     progress_callback: ProgressCallback | None = None,
     cancel_callback: Callable[[], bool] | None = None,
+    p2p_enabled: bool = False,
+    config: Mapping[str, object] | None = None,
 ) -> ModUpdatePlan:
     """Build the normal update plan from a verified public mirror catalog."""
     game_key = str(game or "").casefold()
@@ -320,6 +340,34 @@ def discover_mod_updates_from_mirror(
     )
     plan.sources = [mirror_source]
     packs = catalog.payload.get("packs") or []
+    settings = config.get("mod_upgrade") if isinstance(config, Mapping) and isinstance(config.get("mod_upgrade"), dict) else {}
+    configured_sources = [
+        str(item.get("url") if isinstance(item, dict) else item).strip()
+        for item in (settings.get("sources") or settings.get("custom_sources") or [])
+        if str(item.get("url") if isinstance(item, dict) else item).strip()
+    ]
+    source_map = {source_ref(value): value for value in configured_sources}
+
+    def restore_remote(value: str, reference: str) -> str:
+        parsed = urllib.parse.urlsplit(value)
+        query = urllib.parse.parse_qs(parsed.query)
+        embedded_ref = str((query.get("source_ref") or [reference])[0])
+        authenticated = source_map.get(embedded_ref) or source_map.get(reference)
+        if parsed.scheme.casefold() == "csb-object" and authenticated:
+            query.pop("source_ref", None)
+            query["source"] = [authenticated]
+            return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(query, doseq=True), ""))
+        if authenticated and parsed.scheme.casefold() in {"ftp", "http", "https"}:
+            auth = urllib.parse.urlsplit(authenticated)
+            if auth.username:
+                user = urllib.parse.quote(urllib.parse.unquote(auth.username), safe="")
+                password = urllib.parse.quote(urllib.parse.unquote(auth.password or ""), safe="")
+                host = auth.hostname or parsed.hostname or ""
+                if auth.port:
+                    host += f":{auth.port}"
+                netloc = f"{user}:{password}@{host}"
+                return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, ""))
+        return value
     total = len(packs)
     for index, raw_pack in enumerate(packs, 1):
         if cancel():
@@ -328,32 +376,86 @@ def discover_mod_updates_from_mirror(
         if not isinstance(raw_pack, dict):
             raise ModUpdateMirrorError("mirror catalog contains an invalid pack")
         manifest = _manifest_from_pack(raw_pack)
+        pack_source_ref = str(raw_pack.get("source_ref") or source_ref(manifest.source_url))
+        if pack_source_ref in source_map:
+            manifest.source_url = source_map[pack_source_ref]
+        if not source_map.get(pack_source_ref) and urllib.parse.urlsplit(manifest.source_url).scheme.casefold() in {"csb", "ftp"}:
+            try:
+                discovered_sources = fetch_update_sources(timeout=timeout)
+                source_map.update({source_ref(item.url): item.url for item in discovered_sources})
+                if source_map.get(pack_source_ref):
+                    manifest.source_url = source_map[pack_source_ref]
+            except Exception:
+                pass
+        if urllib.parse.urlsplit(manifest.source_url).scheme.casefold() == "csb":
+            parsed_csb = urllib.parse.urlsplit(manifest.source_url)
+            if not parsed_csb.username or parsed_csb.password is None:
+                raise ModUpdateMirrorError(
+                    f"credentials unavailable for mirror source {pack_source_ref}; use official discovery"
+                )
         if not manifest_applies(manifest, game_key, plan.game_root):
             continue
-        raw_files = raw_pack.get("files")
-        if not isinstance(raw_files, list):
-            raise ModUpdateMirrorError(f"mirror pack {manifest.name} has no file list")
         remote_files: list[ModUpdateRemoteFile] = []
-        for item in raw_files:
-            if not isinstance(item, dict) or not item.get("relative_path") or not item.get("remote_url"):
-                raise ModUpdateMirrorError(f"mirror pack {manifest.name} contains an invalid file")
-            remote_files.append(ModUpdateRemoteFile(
-                source_url=manifest.source_url,
-                manifest_guid=manifest.guid,
-                relative_path=str(item.get("relative_path") or ""),
-                remote_url=str(item.get("remote_url") or ""),
-                size=max(0, _as_int(item.get("size"))),
-                modified_at=float(item.get("modified_at") or 0),
-                crc32=_as_int(item.get("crc32")),
-                sb3u_hash=_as_int(item.get("sb3u_hash")),
-            ))
+        direct_fallback_files: list[ModUpdateRemoteFile] = []
+        torrent_descriptor = b""
+        artifact = manifest.torrent_artifact
+        if p2p_enabled and artifact.get("key"):
+            try:
+                torrent_descriptor = _read_url(_artifact_url(index_url, artifact.get("key")), timeout, cancel)
+                expected_hash = str(artifact.get("sha256") or "").casefold()
+                if expected_hash and hashlib.sha256(torrent_descriptor).hexdigest().casefold() != expected_hash:
+                    raise ModUpdateMirrorError(f"mirror torrent checksum mismatch: {manifest.name}")
+                remote_files = _torrent_remote_files(torrent_descriptor, manifest)
+            except Exception:
+                torrent_descriptor = b""
+                remote_files = []
+        if not remote_files:
+            raw_files = raw_pack.get("files")
+            if not isinstance(raw_files, list):
+                raise ModUpdateMirrorError(f"mirror pack {manifest.name} has no file list")
+            for item in raw_files:
+                if not isinstance(item, dict) or not item.get("relative_path") or not item.get("remote_url"):
+                    raise ModUpdateMirrorError(f"mirror pack {manifest.name} contains an invalid file")
+                remote_files.append(ModUpdateRemoteFile(
+                    source_url=manifest.source_url,
+                    manifest_guid=manifest.guid,
+                    relative_path=str(item.get("relative_path") or ""),
+                    remote_url=restore_remote(str(item.get("remote_url") or ""), pack_source_ref),
+                    size=max(0, _as_int(item.get("size"))),
+                    modified_at=float(item.get("modified_at") or 0),
+                    crc32=_as_int(item.get("crc32")),
+                    sb3u_hash=_as_int(item.get("sb3u_hash")),
+                    sha256=str(item.get("sha256") or "").casefold(),
+                ))
+            direct_fallback_files = list(remote_files)
         task = build_update_task(manifest, remote_files, plan.game_root)
+        task.torrent_descriptor = torrent_descriptor
+        if torrent_descriptor and not direct_fallback_files:
+            raw_files = raw_pack.get("files")
+            if isinstance(raw_files, list):
+                direct_fallback_files = [
+                    ModUpdateRemoteFile(
+                        source_url=manifest.source_url,
+                        manifest_guid=manifest.guid,
+                        relative_path=str(item.get("relative_path") or ""),
+                        remote_url=restore_remote(str(item.get("remote_url") or ""), pack_source_ref),
+                        size=max(0, _as_int(item.get("size"))),
+                        modified_at=float(item.get("modified_at") or 0),
+                        crc32=_as_int(item.get("crc32")),
+                        sb3u_hash=_as_int(item.get("sb3u_hash")),
+                        sha256=str(item.get("sha256") or "").casefold(),
+                    )
+                    for item in raw_files if isinstance(item, dict) and item.get("relative_path") and item.get("remote_url")
+                ]
+        task.fallback_files = direct_fallback_files
         if task.items:
             plan.tasks.append(task)
         if progress("compare", index, total, manifest.name) is False:
             plan.cancelled = True
             break
     plan.tasks.sort(key=lambda item: item.manifest.name.casefold())
+    plan.errors.extend(_apply_manifest_expansions(plan.tasks))
+    plan.tasks = [task for task in plan.tasks if task.items or task.status == "error"]
     return plan
 
 

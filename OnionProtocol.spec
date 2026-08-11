@@ -2,6 +2,11 @@
 
 import os
 
+if not os.path.isfile('third_party/aria2/aria2c.exe') or not os.path.isfile('third_party/megacmd/MEGAcmdServer.exe') or not os.path.isfile('third_party/megacmd/MEGAcmdShell.exe'):
+    raise RuntimeError(
+        'Mod transfer runtimes are missing. Stage pinned aria2c and MEGAcmd binaries before packaging.'
+    )
+
 datas = [
     ('icon.ico', '.'),
     ('icons', 'icons'),
@@ -11,6 +16,8 @@ datas = [
 ]
 if os.path.isdir('third_party/winrar'):
     datas.append(('third_party/winrar', 'tools/WinRAR'))
+datas.append(('third_party/aria2', 'tools/aria2'))
+datas.append(('third_party/megacmd', 'tools/megacmd'))
 
 a = Analysis(
     ['main.py'],

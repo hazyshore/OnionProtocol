@@ -23,14 +23,19 @@ from .mod_updater import (
     ModUpdateRemoteFile,
     ModUpdateSource,
     _http_read,
+    _archive_read_member,
+    _file_url_path,
+    _s3_parts,
+    _s3_signed_request,
     _join_remote_url,
     fetch_update_sources,
     list_remote_files,
     parse_update_manifest,
 )
+from .mod_update_sources import redact_source_url
 
 
-INDEX_SCHEMA_VERSION = 1
+INDEX_SCHEMA_VERSION = 2
 ProgressCallback = Callable[[str, int, int, str], bool]
 
 
@@ -42,6 +47,7 @@ class RemoteIndexFile:
     remote_url: str = ""
     crc32: int = 0
     sb3u_hash: int = 0
+    sha256: str = ""
 
 
 @dataclass
@@ -60,6 +66,12 @@ class RemoteIndexPack:
     conditions: list[dict[str, str]] = field(default_factory=list)
     content_hashes: list[dict[str, object]] = field(default_factory=list)
     alternative_sources: list[str] = field(default_factory=list)
+    source_ref: str = ""
+    manifest_version: int = 5
+    expands_guid: str = ""
+    torrent_file_name: str = ""
+    torrent_server_path: str = ""
+    torrent_artifact: dict[str, object] = field(default_factory=dict)
     files: list[RemoteIndexFile] = field(default_factory=list)
     status: str = "pending"
     error: str = ""
@@ -124,7 +136,13 @@ class RemoteModUpdateIndex:
 
 def _public_url(value: str) -> str:
     """Remove FTP credentials before an index is published publicly."""
-    parsed = urllib.parse.urlsplit(str(value or ""))
+    value = redact_source_url(str(value or ""))
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.scheme.casefold() == "csb-object":
+        query = urllib.parse.parse_qs(parsed.query)
+        source = str((query.get("source") or query.get("source_ref") or [""])[0])
+        key = str((query.get("key") or [""])[0])
+        return f"csb-object:///?source_ref={urllib.parse.quote(_source_ref(source), safe='')}&key={urllib.parse.quote(key, safe='')}"
     if not parsed.hostname:
         return str(value or "")
     host = parsed.hostname
@@ -184,7 +202,21 @@ def _pack_from_manifest(manifest: ModUpdateManifest) -> RemoteIndexPack:
         conditions=[asdict(item) for item in manifest.conditions],
         content_hashes=_manifest_content_hashes(manifest),
         alternative_sources=[_public_url(item.source_url) for item in manifest.alternative_sources],
+        source_ref=_source_ref(manifest.source_url),
+        manifest_version=int(manifest.manifest_version or 5),
+        expands_guid=manifest.expands_guid,
+        torrent_file_name=manifest.torrent_file_name,
+        torrent_server_path=manifest.torrent_server_path,
+        torrent_artifact=dict(manifest.torrent_artifact or {}),
     )
+
+
+def _source_ref(value: str) -> str:
+    parsed = urllib.parse.urlsplit(str(value or ""))
+    host = (parsed.hostname or "").casefold()
+    port = f":{parsed.port}" if parsed.port else ""
+    path = parsed.path.rstrip("/")
+    return urllib.parse.urlunsplit((parsed.scheme.casefold(), host + port, path, "", ""))
 
 
 def _files_from_remote(manifest: ModUpdateManifest, files: Iterable[ModUpdateRemoteFile]) -> list[RemoteIndexFile]:
@@ -201,6 +233,7 @@ def _files_from_remote(manifest: ModUpdateManifest, files: Iterable[ModUpdateRem
                 remote_url=_public_url(item.remote_url),
                 crc32=int(content_hash.file_hash or item.crc32 or 0) if content_hash else int(item.crc32 or 0),
                 sb3u_hash=int(content_hash.sb3u_hash or item.sb3u_hash or 0) if content_hash else int(item.sb3u_hash or 0),
+                sha256=str(getattr(item, "sha256", "") or "").casefold(),
             )
         )
     return sorted(result, key=lambda item: item.relative_path.casefold())
@@ -223,7 +256,15 @@ def _fetch_manifests(
             if cancel():
                 return manifests
             try:
-                body = _http_read(_join_remote_url(source.url, manifest_name), timeout)
+                scheme = urllib.parse.urlparse(source.url).scheme.casefold()
+                if scheme == "file" and _file_url_path(source.url).is_file():
+                    body = _archive_read_member(_file_url_path(source.url), manifest_name)
+                elif scheme == "csb":
+                    _host, _access, _secret, _bucket, prefix = _s3_parts(source.url)
+                    key = "/".join(part for part in (prefix.strip("/"), manifest_name) if part)
+                    body = _s3_signed_request(source.url, query={}, object_key=key, timeout=timeout)
+                else:
+                    body = _http_read(_join_remote_url(source.url, manifest_name), timeout)
                 parsed = parse_update_manifest(body, source.url, discovery_priority=source.priority)
                 parsed_source.extend(parsed)
                 manifests.extend(parsed)

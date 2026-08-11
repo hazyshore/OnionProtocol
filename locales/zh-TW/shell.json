@@ -122,7 +122,8 @@
     "task.progress.log_stalled": "[進度] {prefix}長時間未變化：{message}；本階段已用 {elapsed}，程式仍在執行。",
     "task.progress.log_running": "[進度] {prefix}仍在處理：{message}；本階段已用 {elapsed}。",
     "task.running.title": "任務執行中",
-    "task.running.close_blocked": "當前解包/偽裝任務仍在執行，請等待任務完成後再關閉。",
+    "task.running.close_blocked": "目前解包/打包任務仍在執行，請等待任務完成後再關閉。",
+    "task.running.mod_upgrade_close_blocked": "Mod 升級任務正在取消，請等待任務停止後再關閉。",
     "task.environment.no_compressor": "致命錯誤：未檢測到壓縮軟體！"
   },
   "plurals": {},

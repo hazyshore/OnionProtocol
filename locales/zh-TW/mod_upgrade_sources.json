@@ -35,6 +35,18 @@
     "modupgrade.simple.applying": "正在更新：{value1}",
     "modupgrade.simple.status.new": "需要下載",
     "modupgrade.simple.status.update": "需要更新",
-    "modupgrade.simple.status.extra": "本地多出"
+    "modupgrade.simple.status.extra": "本地多出",
+    "modupgrade.simple.p2p": "P2P",
+    "modupgrade.simple.p2p_tooltip": "優先使用 Torrent，完成後不做種",
+    "modupgrade.simple.cleanup_backups": "清理備份",
+    "modupgrade.simple.cleanup_confirm": "將永久刪除該升級批次的備份，無法恢復。繼續嗎？",
+    "modupgrade.simple.history_detail": "批次詳情",
+    "modupgrade.simple.pause": "暫停",
+    "modupgrade.simple.resume": "繼續",
+    "modupgrade.simple.retry": "重試失敗項目",
+    "modupgrade.simple.continue": "繼續提交",
+    "modupgrade.simple.add_source": "新增來源",
+    "modupgrade.simple.remove_source": "移除來源",
+    "modupgrade.simple.save_mega_login": "儲存 MEGA 登入"
   }
 }

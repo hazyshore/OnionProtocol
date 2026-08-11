@@ -122,7 +122,8 @@
     "task.progress.log_stalled": "[Прогресс] {prefix} не изменился на некоторое время: {message}; {elapsed} на данном этапе.",
     "task.progress.log_running": "[Прогресс] {prefix} все еще работает: {message}; {elapsed} на данном этапе.",
     "task.running.title": "Работа в процессе",
-    "task.running.close_blocked": "Работа по разпаке или упаковке все еще в процессе.OnionProtocol.",
+    "task.running.close_blocked": "Распаковка или упаковка еще выполняется. Дождитесь завершения перед закрытием OnionProtocol.",
+    "task.running.mod_upgrade_close_blocked": "Обновление Mod отменяется. Дождитесь остановки задачи перед закрытием OnionProtocol.",
     "task.environment.no_compressor": "Фатальная ошибка: никакого инструмента для сжатия не обнаружено."
   },
   "plurals": {},

@@ -122,7 +122,8 @@
     "task.progress.log_stalled": "[进度] {prefix}长时间未变化：{message}；本阶段已用 {elapsed}，程序仍在运行。",
     "task.progress.log_running": "[进度] {prefix}仍在处理：{message}；本阶段已用 {elapsed}。",
     "task.running.title": "任务运行中",
-    "task.running.close_blocked": "当前解包/伪装任务仍在运行，请等待任务完成后再关闭。",
+    "task.running.close_blocked": "当前解包/打包任务仍在运行，请等待任务完成后再关闭。",
+    "task.running.mod_upgrade_close_blocked": "Mod 升级任务正在取消，请等待任务停止后再关闭。",
     "task.environment.no_compressor": "致命错误：未检测到压缩软件！"
   },
   "plurals": {},

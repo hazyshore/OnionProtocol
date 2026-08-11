@@ -9,7 +9,9 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QDialog,
     QDialogButtonBox,
+    QLineEdit,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -22,7 +24,8 @@ from PySide6.QtWidgets import (
 )
 
 from app.i18n import tr
-from core.koi_loader.mod_updater import ModUpdatePlan, list_mod_update_batches
+from core.koi_loader.mod_updater import ModUpdatePlan, cleanup_mod_update_staging, delete_mod_update_batch, list_mod_update_batches
+from core.koi_loader.mod_update_sources import write_mega_credential
 from ui.dialogs import ThemedDialog
 from ui.floating_scrollbars import FloatingScrollBars
 
@@ -94,6 +97,40 @@ class ModUpgradePage:
         self.history_button = QPushButton(tr("modupgrade.simple.history"))
         self.history_button.setObjectName("SecondaryActionButton")
         self.history_button.clicked.connect(self.show_history)
+        self.sources_button = QPushButton(tr("modupgrade.simple.sources"))
+        self.sources_button.setObjectName("SecondaryActionButton")
+        self.sources_button.clicked.connect(self.show_sources)
+        paths_config = getattr(self.window, "koi_paths", None)
+        if not isinstance(paths_config, dict):
+            paths_config = {}
+            self.window.koi_paths = paths_config
+        settings = paths_config.setdefault("mod_upgrade", {})
+        if not isinstance(settings, dict):
+            settings = {}
+            paths_config["mod_upgrade"] = settings
+        for key, value in {
+            "auto_check": False,
+            "p2p_enabled": False,
+            "download_limit": 0,
+            "direct_concurrency": 3,
+            "staging_retention_days": 7,
+            "use_aria2": True,
+        }.items():
+            settings.setdefault(key, value)
+        self.p2p_button = QPushButton(tr("modupgrade.simple.p2p"))
+        self.p2p_button.setObjectName("SecondaryActionButton")
+        self.p2p_button.setCheckable(True)
+        self.p2p_button.setChecked(bool(settings.get("p2p_enabled", False)))
+        self.p2p_button.setToolTip(tr("modupgrade.simple.p2p_tooltip"))
+        self.p2p_button.toggled.connect(lambda value: self._set_setting(settings, "p2p_enabled", bool(value)))
+        self.pause_button = QPushButton(tr("modupgrade.simple.pause"))
+        self.pause_button.setObjectName("SecondaryActionButton")
+        self.pause_button.clicked.connect(self.toggle_pause)
+        self.pause_button.setVisible(False)
+        self.retry_button = QPushButton(tr("modupgrade.simple.retry"))
+        self.retry_button.setObjectName("SecondaryActionButton")
+        self.retry_button.clicked.connect(self.apply)
+        self.retry_button.setVisible(False)
         self.cancel_button = QPushButton(tr("modupgrade.cancel"))
         self.cancel_button.setObjectName("SecondaryActionButton")
         self.cancel_button.clicked.connect(self.cancel)
@@ -104,6 +141,10 @@ class ModUpgradePage:
         action_row.addWidget(self.check_button)
         action_row.addWidget(self.force_button)
         action_row.addWidget(self.history_button)
+        action_row.addWidget(self.sources_button)
+        action_row.addWidget(self.p2p_button)
+        action_row.addWidget(self.pause_button)
+        action_row.addWidget(self.retry_button)
         action_row.addWidget(self.cancel_button)
         action_row.addWidget(self.source_summary, 1)
         target_layout.addLayout(action_row)
@@ -172,6 +213,14 @@ class ModUpgradePage:
         layout.addWidget(files_card, 2)
         self._refresh_paths()
         self._restart_after_apply = False
+        self._paused = False
+        self._silent_check = False
+
+    def _set_setting(self, settings, key, value):
+        settings[key] = value
+        save = getattr(self.window, "save_config", None)
+        if callable(save):
+            save()
 
     @staticmethod
     def _configure_table(table: QTableView, model: QAbstractItemModel):
@@ -224,22 +273,28 @@ class ModUpgradePage:
         return root
 
     def _set_busy(self, busy: bool, message: str = ""):
-        for button in (self.check_button, self.force_button, self.history_button, self.select_button, self.clear_button, self.changed_button, self.apply_button, self.extra_check):
+        for button in (self.check_button, self.force_button, self.history_button, self.sources_button, self.p2p_button, self.select_button, self.clear_button, self.changed_button, self.apply_button, self.extra_check):
             button.setEnabled(not busy)
         self.cancel_button.setVisible(busy)
+        applying = bool(busy and self.worker is not None and self.worker.mode == "apply")
+        self.pause_button.setVisible(applying)
+        self.pause_button.setEnabled(applying)
         self.progress_bar.setVisible(busy)
         if not busy:
             self.progress_bar.setValue(0)
         self.status_label.setText(message or (tr("modupgrade.simple.checking", value1="...") if busy else tr("modupgrade.simple.ready")))
 
-    def start_check(self, force: bool):
+    def start_check(self, force: bool, *, silent: bool = False):
         if self.thread is not None:
             return
+        self.retry_button.setVisible(False)
         root = self._selected_game_root()
         if not root or not Path(root).is_dir():
-            QMessageBox.warning(self.window, tr("modupgrade.simple.check"), tr("modupgrade.not_configured"))
+            if not silent:
+                QMessageBox.warning(self.window, tr("modupgrade.simple.check"), tr("modupgrade.not_configured"))
             return
         self.plan = None
+        self._silent_check = bool(silent)
         self._set_busy(True, tr("modupgrade.simple.checking", value1="..."))
         self.thread = QThread(self.window)
         self.worker = ModUpgradeWorker("check", self.game_combo.currentData() or "kk", root, force=force, config=getattr(self.window, "koi_paths", {}))
@@ -250,6 +305,10 @@ class ModUpgradePage:
         self.worker.failed.connect(self._on_failed)
         self.thread.finished.connect(self._clear_thread)
         self.thread.start()
+
+    def auto_check_startup(self):
+        """Automatic startup checks are intentionally disabled."""
+        return
 
     def _on_progress(self, stage, current, total, message):
         if int(total or 0) > 0:
@@ -295,6 +354,10 @@ class ModUpgradePage:
             ]
         self.source_summary.setText("\n".join(source_lines) or tr("modupgrade.simple.no_changes"))
         changed = sum(bool(task.changed_items) for task in plan.tasks)
+        navigation = getattr(self.window, "btn_nav_mod_upgrade", None)
+        if navigation is not None:
+            navigation.setProperty("updateCount", changed)
+            navigation.setToolTip(tr("modupgrade.simple.finished", value1=changed) if changed else "")
         self.status_label.setText(tr("modupgrade.simple.finished", value1=changed) if changed else tr("modupgrade.simple.no_changes"))
         if plan.errors:
             self.status_label.setText(self.status_label.text() + "\n" + "\n".join(plan.errors[:3]))
@@ -302,7 +365,8 @@ class ModUpgradePage:
 
     def _on_failed(self, error):
         self.status_label.setText(tr("modupgrade.check_failed", value1=error))
-        QMessageBox.warning(self.window, tr("modupgrade.check"), error)
+        if not self._silent_check:
+            QMessageBox.warning(self.window, tr("modupgrade.check"), error)
         self._finish_thread()
 
     def _finish_thread(self):
@@ -324,18 +388,96 @@ class ModUpgradePage:
             self.worker.cancel()
         self.status_label.setText(tr("modupgrade.cancel"))
 
+    def toggle_pause(self):
+        if self.worker is None or self.worker.mode != "apply":
+            return
+        self._paused = not self._paused
+        if self._paused:
+            self.worker.pause()
+            self.pause_button.setText(tr("modupgrade.simple.resume"))
+        else:
+            self.worker.resume()
+            self.pause_button.setText(tr("modupgrade.simple.pause"))
+
     def _task_changed(self, current, _previous):
         task = self.task_model.visible_tasks()[current.row()] if current.isValid() and current.row() < len(self.task_model.visible_tasks()) else None
         self.file_model.set_task(task)
         self.file_hint.setText(task.manifest.name if task else tr("modupgrade.simple.ready"))
 
+    def show_sources(self):
+        settings = (getattr(self.window, "koi_paths", {}) or {}).setdefault("mod_upgrade", {})
+        dialog = ThemedDialog(self.window, title=tr("modupgrade.simple.sources"))
+        dialog.setFixedSize(680, 360)
+        layout = QVBoxLayout(dialog.content_frame)
+        listing = QListWidget()
+        source_values = list(settings.get("sources") or settings.get("custom_sources") or [])
+        for value in source_values:
+            listing.addItem(str(value.get("url") if isinstance(value, dict) else value))
+        layout.addWidget(listing, 1)
+        line = QLineEdit()
+        line.setPlaceholderText("https://, ftp://, csb://, mega:// or file:// archive")
+        layout.addWidget(line)
+        row = QHBoxLayout()
+        add = QPushButton(tr("modupgrade.simple.add_source"))
+        remove = QPushButton(tr("modupgrade.simple.remove_source"))
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        layout.addLayout(row)
+        mega_row = QHBoxLayout()
+        mega_account = QLineEdit()
+        mega_account.setPlaceholderText("MEGA account")
+        mega_password = QLineEdit()
+        mega_password.setPlaceholderText("MEGA password (Credential Manager only)")
+        mega_password.setEchoMode(QLineEdit.EchoMode.Password)
+        save_mega = QPushButton(tr("modupgrade.simple.save_mega_login"))
+        mega_row.addWidget(mega_account)
+        mega_row.addWidget(mega_password)
+        mega_row.addWidget(save_mega)
+        layout.addLayout(mega_row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        layout.addWidget(buttons)
+        add.clicked.connect(lambda: self._add_source_row(listing, line))
+        remove.clicked.connect(lambda: listing.takeItem(listing.currentRow()) if listing.currentRow() >= 0 else None)
+        save_mega.clicked.connect(lambda: self._save_mega_login(mega_account.text(), mega_password.text(), dialog))
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        if dialog.exec() == int(QDialog.DialogCode.Accepted):
+            settings["sources"] = [listing.item(i).text().strip() for i in range(listing.count()) if listing.item(i).text().strip()]
+            save = getattr(self.window, "save_config", None)
+            if callable(save):
+                save()
+
+    @staticmethod
+    def _save_mega_login(account, password, parent):
+        if not str(account or "").strip() or not str(password or ""):
+            return
+        try:
+            write_mega_credential(str(account).strip(), str(password))
+            QMessageBox.information(parent, "MEGA", "MEGA credential saved in Windows Credential Manager.")
+        except Exception as exc:
+            QMessageBox.warning(parent, "MEGA", str(exc))
+
+    @staticmethod
+    def _add_source_row(listing, line):
+        value = line.text().strip()
+        if not value:
+            return
+        parsed = QUrl(value)
+        if (parsed.userName() or parsed.password()) and parsed.scheme().casefold() != "mega":
+            QMessageBox.warning(listing, "Source credentials", "Credentials are not stored in the Mod upgrade configuration.")
+            return
+        if not any(listing.item(i).text() == value for i in range(listing.count())):
+            listing.addItem(value)
+        line.clear()
+
     def select_safe(self):
         for task in self.task_model.tasks:
             if task.status != "error":
-                task.selected = bool(task.changed_items)
+                task.selected = bool(any(item.is_download and item.safe for item in task.changed_items))
                 for item in task.items:
                     if item.is_download:
-                        item.selected = task.selected
+                        item.selected = bool(task.selected and item.safe)
         self.task_model.layoutChanged.emit()
 
     def clear_selection(self):
@@ -350,8 +492,8 @@ class ModUpgradePage:
     def apply(self):
         if self.thread is not None or self.plan is None:
             return
-        downloads = len(self.plan.selected_items)
-        size = sum(item.remote_size for item in self.plan.selected_items)
+        downloads = sum(item.is_download for item in self.plan.selected_items)
+        size = sum(item.remote_size for item in self.plan.selected_items if item.is_download)
         extras = [item.target_path for task in self.plan.tasks for item in task.items if item.action == "extra" and item.selected]
         if not downloads and not extras:
             QMessageBox.information(self.window, tr("modupgrade.simple.apply"), tr("modupgrade.simple.no_changes"))
@@ -376,7 +518,15 @@ class ModUpgradePage:
 
     def _on_apply_finished(self, batch):
         self.status_label.setText(tr("modupgrade.apply_finished", value1=batch.status))
-        self._restart_after_apply = True
+        if getattr(batch, "errors", None):
+            self.status_label.setText(self.status_label.text() + "\n" + "\n".join(str(item) for item in batch.errors[:5]))
+            if str(batch.status).casefold() in {"blocked", "failed", "partial"}:
+                QMessageBox.warning(self.window, tr("modupgrade.apply"), "\n".join(str(item) for item in batch.errors[:8]))
+        failed = str(batch.status).casefold() in {"blocked", "failed", "partial", "cancelled"}
+        self.retry_button.setVisible(failed)
+        self._restart_after_apply = not failed
+        self._paused = False
+        self.pause_button.setText(tr("modupgrade.simple.pause"))
         self._finish_thread()
 
     def _file_context_menu(self, position):
@@ -401,18 +551,71 @@ class ModUpgradePage:
         layout = QVBoxLayout(dialog.content_frame)
         listing = QListWidget()
         batches = list_mod_update_batches(root) if root else []
+        if root:
+            settings = (getattr(self.window, "koi_paths", {}) or {}).get("mod_upgrade") or {}
+            cleanup_mod_update_staging(root, int(settings.get("staging_retention_days", 7) or 7) if isinstance(settings, dict) else 7)
+            batches = list_mod_update_batches(root)
         for batch in batches:
             listing.addItem(f"{batch.get('batch_id', '')}  |  {batch.get('game', '').upper()}  |  {batch.get('status', '')}  |  {len(batch.get('items') or [])}")
         if not batches:
             listing.addItem(tr("modupgrade.no_history"))
         layout.addWidget(listing, 1)
+        detail = QLabel(tr("modupgrade.simple.history_detail"))
+        detail.setObjectName("ToolHintLabel")
+        detail.setWordWrap(True)
+        layout.addWidget(detail)
+        listing.currentRowChanged.connect(lambda row: self._history_detail(detail, batches, row))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         restore = QPushButton(tr("modupgrade.restore"))
+        resume = QPushButton(tr("modupgrade.simple.continue"))
+        cleanup = QPushButton(tr("modupgrade.simple.cleanup_backups"))
         buttons.addButton(restore, QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(resume, QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.addButton(cleanup, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.rejected.connect(dialog.reject)
         restore.clicked.connect(lambda: self.restore_batch(dialog, listing, batches))
+        resume.clicked.connect(lambda: self.resume_batch(dialog, listing, batches))
+        cleanup.clicked.connect(lambda: self.cleanup_batch(dialog, listing, batches))
         layout.addWidget(buttons)
         dialog.exec()
+
+    @staticmethod
+    def _history_detail(label, batches, row):
+        if row < 0 or row >= len(batches):
+            label.setText(tr("modupgrade.simple.history_detail"))
+            return
+        batch = batches[row]
+        errors = batch.get("errors") or []
+        items = batch.get("items") or []
+        backup_bytes = sum(int(item.get("old_size") or 0) for item in items if item.get("backup_path"))
+        conflicts = [str(item.get("relative_path") or "") for item in items if "conflict" in str(item.get("status") or "").casefold()]
+        label.setText(
+            f"{batch.get('batch_id', '')} | {batch.get('status', '')}\n"
+            f"{tr('modupgrade.column.name')}: {len(batch.get('manifest_guids') or [])}\n"
+            f"{tr('modupgrade.column.status')}: {len(items)} | backups: {_display_size(backup_bytes)}"
+            + (("\nconflicts: " + ", ".join(conflicts[:8])) if conflicts else "")
+            + (("\n" + "\n".join(str(item) for item in errors[:3])) if errors else "")
+        )
+
+    def cleanup_batch(self, dialog, listing, batches):
+        row = listing.currentRow()
+        if row < 0 or row >= len(batches):
+            return
+        if QMessageBox.question(
+            dialog,
+            tr("modupgrade.simple.cleanup_backups"),
+            tr("modupgrade.simple.cleanup_confirm"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            delete_mod_update_batch(batches[row].get("manifest_path", ""), self._selected_game_root())
+        except Exception as exc:
+            QMessageBox.warning(dialog, tr("modupgrade.simple.cleanup_backups"), str(exc))
+            return
+        listing.takeItem(row)
+        batches.pop(row)
 
     def restore_batch(self, dialog, listing, batches):
         row = listing.currentRow()
@@ -430,8 +633,28 @@ class ModUpgradePage:
         self.thread.finished.connect(self._clear_thread)
         self.thread.start()
 
+    def resume_batch(self, dialog, listing, batches):
+        row = listing.currentRow()
+        if row < 0 or row >= len(batches) or not batches[row].get("recoverable"):
+            return
+        dialog.close()
+        self._set_busy(True, tr("modupgrade.simple.applying", value1="resume"))
+        self.thread = QThread(self.window)
+        self.worker = ModUpgradeWorker("resume", batches[row].get("game", "kk"), batches[row].get("game_root", ""), batch_path=batches[row].get("manifest_path", ""))
+        self.worker.moveToThread(self.thread)
+        self.thread.started.connect(self.worker.run)
+        self.worker.progress.connect(self._on_progress)
+        self.worker.finished.connect(self._on_restore_finished)
+        self.worker.failed.connect(self._on_failed)
+        self.thread.finished.connect(self._clear_thread)
+        self.thread.start()
+
     def _on_restore_finished(self, batch):
         self.status_label.setText(tr("modupgrade.restore_finished", value1=batch.status))
+        if getattr(batch, "errors", None):
+            self.status_label.setText(self.status_label.text() + "\n" + "\n".join(str(item) for item in batch.errors[:5]))
+            if str(batch.status).casefold() in {"blocked", "failed", "partial"}:
+                QMessageBox.warning(self.window, tr("modupgrade.restore"), "\n".join(str(item) for item in batch.errors[:8]))
         self._finish_thread()
 
 
