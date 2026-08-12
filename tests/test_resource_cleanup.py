@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import core.koi_loader.resource_cleanup as cleanup_module
+from app.i18n import configure_i18n, current_locale, tr_for_locale
 from core.koi_loader.resource_cleanup import (
     CleanupEntry,
     CleanupOptions,
@@ -42,6 +43,49 @@ def test_path_boundary_is_rejected(tmp_path: Path) -> None:
     source.mkdir()
     assert validate_cleanup_paths(_options(source, output_root=str(source / "nested")))
     assert validate_cleanup_paths(_options(source, output_root=str(tmp_path), backup_root=str(tmp_path / "backup2")))
+
+
+def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    keys = (
+        "share.cleanup.output_inside_source",
+        "share.cleanup.backup_inside_source",
+        "share.cleanup.output_backup_same",
+        "share.cleanup.index_source_label",
+    )
+    for locale in ("zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "ru-RU"):
+        for key in keys:
+            value = tr_for_locale(locale, key)
+            assert value and not value.startswith("[["), (locale, key, value)
+
+    previous_locale = current_locale()
+    try:
+        configure_i18n("zh-CN")
+        output_error = validate_cleanup_paths(
+            _options(source, output_root=str(source / "nested"))
+        )
+        backup_error = validate_cleanup_paths(
+            _options(source, backup_root=str(source / "backup"))
+        )
+        same_error = validate_cleanup_paths(
+            _options(
+                source,
+                output_root=str(tmp_path / "same"),
+                backup_root=str(tmp_path / "same"),
+            )
+        )
+        assert output_error == tr_for_locale(
+            "zh-CN", "share.cleanup.output_inside_source"
+        )
+        assert backup_error == tr_for_locale(
+            "zh-CN", "share.cleanup.backup_inside_source"
+        )
+        assert same_error == tr_for_locale(
+            "zh-CN", "share.cleanup.output_backup_same"
+        )
+    finally:
+        configure_i18n(previous_locale)
 
 
 def test_scan_classifies_files_and_preserves_relative_path(tmp_path: Path) -> None:
