@@ -93,6 +93,26 @@ _FTP_LIST_SEMAPHORE = threading.BoundedSemaphore(1)
 _FTP_LIST_RETRY_DELAYS = (0.5, 1.0, 2.0)
 _MONOTORRENT_SEED_PROCESSES: set[subprocess.Popen] = set()
 _MONOTORRENT_SEED_LOCK = threading.Lock()
+_ACTIVE_HTTP_RESPONSES: set[object] = set()
+_ACTIVE_FTP_CONNECTIONS: set[ftplib.FTP] = set()
+_ACTIVE_NETWORK_LOCK = threading.Lock()
+
+
+def cancel_active_mod_update_transfers() -> None:
+    """Interrupt blocking network reads immediately when the user cancels."""
+    with _ACTIVE_NETWORK_LOCK:
+        responses = list(_ACTIVE_HTTP_RESPONSES)
+        ftp_connections = list(_ACTIVE_FTP_CONNECTIONS)
+    for response in responses:
+        try:
+            response.close()
+        except Exception:
+            pass
+    for ftp in ftp_connections:
+        try:
+            ftp.close()
+        except Exception:
+            pass
 
 
 def _stop_monotorrent_seed_processes() -> None:
@@ -158,6 +178,7 @@ class ModUpdateTransferControl:
         self._cancelled.set()
         self._resume.set()
         self._stop_processes()
+        cancel_active_mod_update_transfers()
 
     def wait(self, external_cancel: Callable[[], bool] | None = None) -> None:
         while not self._resume.wait(0.1):
@@ -486,8 +507,15 @@ def _http_read(url: str, timeout: float = 30.0) -> bytes:
         url,
         headers={"Accept": "*/*", "User-Agent": "OnionProtocol ModUpdater/1.0"},
     )
-    with urllib.request.urlopen(request, timeout=max(1.0, float(timeout))) as response:
+    response = urllib.request.urlopen(request, timeout=min(5.0, max(1.0, float(timeout))))
+    with _ACTIVE_NETWORK_LOCK:
+        _ACTIVE_HTTP_RESPONSES.add(response)
+    try:
         return response.read()
+    finally:
+        with _ACTIVE_NETWORK_LOCK:
+            _ACTIVE_HTTP_RESPONSES.discard(response)
+        response.close()
 
 
 def _s3_parts(url: str) -> tuple[str, str, str, str, str]:
@@ -1010,7 +1038,7 @@ def _load_cached_remote_files(manifest: ModUpdateManifest, cache_path: str | Pat
             payload = json.loads(str(row[4] or "{}"))
         except (TypeError, ValueError):
             payload = {}
-        remote_url = str(payload.get("remote_url") or row[0] or "")
+        remote_url = _normalize_remote_url(str(payload.get("remote_url") or row[0] or ""))
         parsed_remote = urllib.parse.urlsplit(remote_url)
         if parsed_remote.scheme.casefold() == "csb-object":
             query = urllib.parse.parse_qs(parsed_remote.query)
@@ -1035,8 +1063,37 @@ def _load_cached_remote_files(manifest: ModUpdateManifest, cache_path: str | Pat
     return result
 
 
+def _quote_remote_path(path: str) -> str:
+    """Quote URL path characters while preserving existing percent escapes."""
+    return urllib.parse.quote(str(path or ""), safe="/%:@!$&'()*+,;=-._~")
+
+
+def _normalize_remote_url(url: str) -> str:
+    parsed = urllib.parse.urlsplit(str(url or ""))
+    if parsed.scheme.casefold() in {"ftp", "http", "https"}:
+        return urllib.parse.urlunsplit((
+            parsed.scheme,
+            parsed.netloc,
+            _quote_remote_path(parsed.path),
+            parsed.query,
+            "",
+        ))
+    return str(url or "")
+
+
 def _join_remote_url(base: str, relative: str) -> str:
-    return urllib.parse.urljoin(str(base).rstrip("/") + "/", str(relative).lstrip("/"))
+    base_text = str(base or "")
+    parsed = urllib.parse.urlsplit(base_text)
+    if parsed.scheme.casefold() in {"ftp", "http", "https"}:
+        path = "/".join((parsed.path.rstrip("/"), str(relative).lstrip("/"))).lstrip("/")
+        return urllib.parse.urlunsplit((
+            parsed.scheme,
+            parsed.netloc,
+            "/" + _quote_remote_path(path),
+            parsed.query,
+            "",
+        ))
+    return urllib.parse.urljoin(base_text.rstrip("/") + "/", str(relative).lstrip("/"))
 
 
 def _remote_files_from_http(url: str, root_url: str, guid: str, recursive: bool, timeout: float, cancel: Callable[[], bool]) -> list[ModUpdateRemoteFile]:
@@ -1066,7 +1123,7 @@ def _remote_files_from_http(url: str, root_url: str, guid: str, recursive: bool,
                     modified_at = parsedate_to_datetime(entry.upload_time_text).timestamp()
                 except (TypeError, ValueError, OverflowError):
                     modified_at = 0.0
-            output.append(ModUpdateRemoteFile(source_url=root_url, manifest_guid=guid, relative_path=relative.strip("/"), remote_url=entry.url, size=entry.size_bytes, modified_at=modified_at))
+            output.append(ModUpdateRemoteFile(source_url=root_url, manifest_guid=guid, relative_path=relative.strip("/"), remote_url=_normalize_remote_url(entry.url), size=entry.size_bytes, modified_at=modified_at))
     return output
 
 
@@ -1076,13 +1133,15 @@ def _ftp_url_parts(url: str) -> tuple[str, int, str, str, str]:
         raise ValueError(tr("modupgrade.unsupported_source", value1=url))
     username = urllib.parse.unquote(parsed.username or "anonymous")
     password = urllib.parse.unquote(parsed.password or "anonymous@")
-    return parsed.hostname, int(parsed.port or 21), parsed.path or "/", username, password
+    return parsed.hostname, int(parsed.port or 21), urllib.parse.unquote(parsed.path or "/"), username, password
 
 
 def _remote_files_from_ftp(url: str, guid: str, recursive: bool, timeout: float, cancel: Callable[[], bool]) -> list[ModUpdateRemoteFile]:
     host, port, root_path, username, password = _ftp_url_parts(url)
     ftp = ftplib.FTP()
-    ftp.connect(host, port, timeout=timeout)
+    ftp.connect(host, port, timeout=min(max(1.0, float(timeout)), 5.0))
+    with _ACTIVE_NETWORK_LOCK:
+        _ACTIVE_FTP_CONNECTIONS.add(ftp)
     ftp.login(username, password)
     ftp.voidcmd("TYPE I")
     output: list[ModUpdateRemoteFile] = []
@@ -1167,10 +1226,12 @@ def _remote_files_from_ftp(url: str, guid: str, recursive: bool, timeout: float,
                     modified = datetime.strptime(modify[:14], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).timestamp()
                 except ValueError:
                     pass
-            output.append(ModUpdateRemoteFile(source_url=url, manifest_guid=guid, relative_path=relative, remote_url=urllib.parse.urljoin(url.rstrip("/") + "/", urllib.parse.quote(relative)), size=size, modified_at=modified))
+            output.append(ModUpdateRemoteFile(source_url=url, manifest_guid=guid, relative_path=relative, remote_url=_join_remote_url(url, relative), size=size, modified_at=modified))
     try:
         walk(root_path.rstrip("/") or "/")
     finally:
+        with _ACTIVE_NETWORK_LOCK:
+            _ACTIVE_FTP_CONNECTIONS.discard(ftp)
         try:
             ftp.quit()
         except Exception:
@@ -1386,8 +1447,9 @@ def discover_mod_updates(
 
     manifests: list[ModUpdateManifest] = []
     source_results: list[tuple[ModUpdateSource, list[ModUpdateManifest], dict[str, bytes]]] = []
-    with ThreadPoolExecutor(max_workers=max(1, min(8, int(workers or 4)))) as executor:
-        futures = [executor.submit(read_source, source) for source in sources]
+    executor = ThreadPoolExecutor(max_workers=max(1, min(8, int(workers or 4))))
+    futures = [executor.submit(read_source, source) for source in sources]
+    try:
         for index, future in enumerate(as_completed(futures), 1):
             if cancel():
                 plan.cancelled = True
@@ -1396,6 +1458,8 @@ def discover_mod_updates(
             source_results.append(result)
             manifests.extend(result[1])
             progress("manifest", index, len(futures), result[0].url)
+    finally:
+        executor.shutdown(wait=not plan.cancelled, cancel_futures=True)
     conn = _cache_init(cache_path)
     try:
         for source, parsed, bodies in source_results:
@@ -1468,8 +1532,9 @@ def discover_mod_updates(
         except Exception as exc:
             detail = _redacted_error(str(exc).strip()) or type(exc).__name__
             return ModUpdateTask(manifest=active_manifest, status="error", error=detail)
-    with ThreadPoolExecutor(max_workers=max(1, min(8, int(workers or 4)))) as executor:
-        futures = [executor.submit(build_one, manifest) for manifest in applicable]
+    executor = ThreadPoolExecutor(max_workers=max(1, min(8, int(workers or 4))))
+    futures = [executor.submit(build_one, manifest) for manifest in applicable]
+    try:
         for index, future in enumerate(as_completed(futures), 1):
             if cancel():
                 plan.cancelled = True
@@ -1478,6 +1543,8 @@ def discover_mod_updates(
             if task.items or task.status == "error":
                 plan.tasks.append(task)
             progress("compare", index, len(futures), task.manifest.name)
+    finally:
+        executor.shutdown(wait=not plan.cancelled, cancel_futures=True)
     plan.errors.extend(_apply_manifest_expansions(plan.tasks))
     plan.tasks = [task for task in plan.tasks if task.items or task.status == "error"]
     plan.tasks.sort(key=lambda item: item.manifest.name.casefold())
@@ -1542,7 +1609,10 @@ def _download_file(
     if current:
         headers["Range"] = f"bytes={current}-"
     request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=max(1.0, float(timeout))) as response:
+    response = urllib.request.urlopen(request, timeout=min(5.0, max(1.0, float(timeout))))
+    with _ACTIVE_NETWORK_LOCK:
+        _ACTIVE_HTTP_RESPONSES.add(response)
+    try:
         status = int(getattr(response, "status", 200) or 200)
         if current and status != 206:
             current = 0
@@ -1564,7 +1634,11 @@ def _download_file(
                 current += len(block)
                 if progress:
                     progress(current, total)
-    os.replace(part, target)
+        os.replace(part, target)
+    finally:
+        with _ACTIVE_NETWORK_LOCK:
+            _ACTIVE_HTTP_RESPONSES.discard(response)
+        response.close()
 
 
 def _archive_members(archive_path: Path) -> list[tuple[str, int, float]]:
@@ -1922,7 +1996,7 @@ def _run_resumable_process(
                         raise TimeoutError("transfer made no progress")
                 time.sleep(0.1)
             try:
-                stdout, stderr = process.communicate(timeout=5)
+                stdout, stderr = process.communicate(timeout=1)
             except subprocess.TimeoutExpired:
                 process.kill()
                 stdout, stderr = process.communicate()
@@ -1992,8 +2066,8 @@ def _run_monotorrent_process(
                         _MONOTORRENT_SEED_PROCESSES.add(process)
                     detached = True
                     return process
-                process.wait(timeout=5)
-            stdout, stderr = process.communicate(timeout=5)
+                process.wait(timeout=1)
+            stdout, stderr = process.communicate(timeout=1)
         except subprocess.TimeoutExpired:
             process.kill()
             stdout, stderr = process.communicate()
@@ -2351,6 +2425,8 @@ def apply_mod_update(
                         except InterruptedError:
                             raise
                         except Exception as primary_error:
+                            if cancel():
+                                raise InterruptedError("cancelled") from primary_error
                             fallback_url = ""
                             fallback_remote = next(
                                 (remote for remote in task.fallback_files if remote.relative_path.casefold() == item.relative_path.casefold()),

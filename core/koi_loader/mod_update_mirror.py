@@ -22,6 +22,8 @@ from typing import Callable, Mapping
 
 from .mod_update_index import INDEX_SCHEMA_VERSION
 from .mod_updater import (
+    _ACTIVE_HTTP_RESPONSES,
+    _ACTIVE_NETWORK_LOCK,
     ModUpdateCondition,
     ModUpdateContentHash,
     ModUpdateManifest,
@@ -91,7 +93,10 @@ def _read_url(
         headers={"User-Agent": "OnionProtocol ModUpdater/1.0"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=max(1.0, float(timeout))) as response:
+        response = urllib.request.urlopen(request, timeout=min(5.0, max(1.0, float(timeout))))
+        with _ACTIVE_NETWORK_LOCK:
+            _ACTIVE_HTTP_RESPONSES.add(response)
+        try:
             chunks: list[bytes] = []
             total = 0
             while True:
@@ -105,6 +110,10 @@ def _read_url(
                     raise ModUpdateMirrorError("mirror response is too large")
                 chunks.append(block)
             return b"".join(chunks)
+        finally:
+            with _ACTIVE_NETWORK_LOCK:
+                _ACTIVE_HTTP_RESPONSES.discard(response)
+            response.close()
     except ModUpdateMirrorError:
         raise
     except (OSError, urllib.error.URLError, urllib.error.HTTPError) as exc:

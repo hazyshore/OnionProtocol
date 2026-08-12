@@ -199,6 +199,16 @@ def test_ftp_listing_waits_for_slot_without_using_network_timeout(monkeypatch):
     assert peak == 1
 
 
+def test_remote_urls_quote_spaces_without_double_encoding():
+    from core.koi_loader import mod_updater
+
+    base = "ftp://user:pass@example.test:2121/KK/mods/Sideloader Modpack - Fixes"
+    joined = mod_updater._join_remote_url(base, "Contents/Some File.zipmod")
+    assert joined == "ftp://user:pass@example.test:2121/KK/mods/Sideloader%20Modpack%20-%20Fixes/Contents/Some%20File.zipmod"
+    assert mod_updater._normalize_remote_url(joined) == joined
+    assert mod_updater._ftp_url_parts(base)[2] == "/KK/mods/Sideloader Modpack - Fixes"
+
+
 def test_update_table_models_accept_check_state_enum_and_integer():
     from ui.mod_upgrade.models import ModUpdateFileModel, ModUpdateTaskModel
     from core.koi_loader.mod_updater import ModUpdateItem, ModUpdateTask

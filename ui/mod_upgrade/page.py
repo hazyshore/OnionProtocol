@@ -388,8 +388,11 @@ class ModUpgradePage:
             QTimer.singleShot(0, lambda: self.start_check(False))
 
     def cancel(self):
-        if self.worker is not None:
-            self.worker.cancel()
+        worker = self.worker
+        if worker is None:
+            return
+        worker.cancel()
+        self.cancel_button.setEnabled(False)
         self.status_label.setText(tr("modupgrade.cancel"))
 
     def toggle_pause(self):

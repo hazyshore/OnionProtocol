@@ -3464,14 +3464,14 @@ class AutoUnpackerApp(QMainWindow):
             return
         upgrade = getattr(self, "mod_upgrade_controller", None)
         if upgrade is not None and getattr(upgrade, "thread", None) is not None:
+            thread = upgrade.thread
             upgrade.cancel()
-            QMessageBox.information(
-                self,
-                tr("task.running.title"),
-                tr("task.running.mod_upgrade_close_blocked"),
-            )
-            event.ignore()
-            return
+            if thread.isRunning():
+                if not getattr(self, "_mod_upgrade_close_pending", False):
+                    self._mod_upgrade_close_pending = True
+                    thread.finished.connect(lambda: QTimer.singleShot(0, self.close))
+                event.ignore()
+                return
         self.save_config()
         event.accept()
 
