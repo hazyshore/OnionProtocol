@@ -864,7 +864,10 @@
     "modrepo.duplicate_archive.error.archive_missing": "보관 파일이 없습니다: {value1}",
     "modrepo.duplicate_archive.error.archive_hash_changed": "보관 파일의 SHA256이 변경되어 복원을 거부했습니다: {value1}",
     "modrepo.duplicate_archive.error.unsupported_operation": "지원하지 않는 보관 작업입니다: {value1}",
-    "modrepo.duplicate_archive.error.archive_failed": "중복 Mod 보관에 실패했습니다: {value1}"
+    "modrepo.duplicate_archive.error.archive_failed": "중복 Mod 보관에 실패했습니다: {value1}",
+    "modrepo.unused.workers.regular": "일반 카드 동시 처리 수",
+    "modrepo.unused.workers.scene": "씬 카드 프로세스 상한",
+    "modrepo.unused.workers.scene_tooltip": "실행 시 사용 가능한 메모리, 씬 카드 크기, 논리 CPU 수에 따라 자동으로 낮아질 수 있습니다."
   },
   "plurals": {},
   "rich_text": {},

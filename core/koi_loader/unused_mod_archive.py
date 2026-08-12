@@ -7,16 +7,28 @@ import os
 import shutil
 import time
 import uuid
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    wait,
+)
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 
 from .card_detector import detect_card
+from .card_parse_limits import (
+    calculate_regular_worker_runtime_limit,
+    calculate_scene_worker_runtime_limit,
+)
 from .dependency_reader import extract_requirements_from_card
 from .models import ModRequirement, ZipmodInfo, ZipmodScanResult
-from .png_reader import file_sha256
-from .scene_data import extract_scene_zipmod_requirements
+from .png_reader import file_sha256, read_png_payload
+from .scene_data import (
+    extract_scene_zipmod_requirements,
+    parse_scene_zipmod_requirements_job,
+)
 from .sideloader_cache import clear_sideloader_zipmod_cache
 from .zipmod_cache import (
     _connect,
@@ -41,6 +53,12 @@ UNUSED_STATUS_PROTECTED = "protected"
 UNUSED_STATUS_UNKNOWN = "unknown"
 UNUSED_STATUS_INDEX_ERROR = "index_error"
 UNUSED_CARD_TYPES = ("character", "coordinate", "scene")
+UNUSED_CARD_PARSE_BATCH_SIZE = 16
+UNUSED_CARD_PARSE_LARGE_BYTES = 64 * 1024 * 1024
+UNUSED_CARD_PARSE_MEDIUM_BYTES = 16 * 1024 * 1024
+UNUSED_CARD_PARSE_SMALL_BYTES = 4 * 1024 * 1024
+UNUSED_CARD_PROCESS_TASKS_PER_CHILD = 128
+UNUSED_SCENE_THREAD_FALLBACK_MAX = 4
 
 # i18n: exclude-start - legacy persisted status labels remain readable
 _LEGACY_UNUSED_STATUS_IDS = {
@@ -139,6 +157,7 @@ class UnusedModAnalysisSourceResult:
 class UnusedModAnalysisResult:
     repository_path: str
     workers: int
+    scene_workers: int = 4
     sources: list[UnusedModAnalysisSourceResult] = field(default_factory=list)
     started_at: float = 0.0
     finished_at: float = 0.0
@@ -408,6 +427,86 @@ def _parse_card_target(target: tuple[Path, str, str]) -> CardDependencyCacheReco
         diagnostic=diagnostic,
         updated_at=time.time(),
     )
+
+
+def _parse_regular_card_target_job(
+    target: tuple[str, str, str],
+) -> CardDependencyCacheRecord:
+    path, card_type, label = target
+    return _parse_card_target((Path(path), card_type, label))
+
+
+def _parse_regular_card_target_batch(
+    targets: list[tuple[str, str, str]],
+) -> list[CardDependencyCacheRecord]:
+    return [_parse_regular_card_target_job(target) for target in targets]
+
+
+def _record_from_scene_job(
+    target: tuple[Path, str, str],
+    result: tuple[int, str, list[ModRequirement], float, str],
+) -> CardDependencyCacheRecord:
+    path, card_type, _label = target
+    _index, parsed_path, requirements, _elapsed, error = result
+    stat = path.stat()
+    return CardDependencyCacheRecord(
+        path=str(parsed_path or path),
+        path_key=_path_key(path),
+        file_size=int(stat.st_size),
+        mtime_ns=int(stat.st_mtime_ns),
+        card_type=card_type,
+        requirements=list(requirements or []),
+        parse_status="error" if error else "ok",
+        diagnostic=str(error or ""),
+        updated_at=time.time(),
+    )
+
+
+def _regular_parse_batches(
+    targets: Sequence[tuple[Path, str, str]],
+) -> list[list[tuple[str, str, str]]]:
+    ordered: list[tuple[int, str, str, str]] = []
+    for path, card_type, label in targets:
+        try:
+            size = max(0, int(path.stat().st_size))
+        except Exception:
+            size = 0
+        ordered.append((size, str(path), card_type, label))
+    ordered.sort(key=lambda item: (-item[0], item[1].casefold()))
+    batches: list[list[tuple[str, str, str]]] = []
+    offset = 0
+    while offset < len(ordered):
+        size = ordered[offset][0]
+        if size >= UNUSED_CARD_PARSE_LARGE_BYTES:
+            batch_size = 1
+        elif size >= UNUSED_CARD_PARSE_MEDIUM_BYTES:
+            batch_size = 2
+        elif size >= UNUSED_CARD_PARSE_SMALL_BYTES:
+            batch_size = 4
+        else:
+            batch_size = UNUSED_CARD_PARSE_BATCH_SIZE
+        selected = ordered[offset : offset + batch_size]
+        batches.append([(path, card_type, label) for _size, path, card_type, label in selected])
+        offset += len(selected)
+    return batches
+
+
+def _scene_extra_size(path: Path) -> int:
+    try:
+        payload = read_png_payload(path, keep_png_bytes=False, extra_read_limit=0)
+        return max(0, int(getattr(payload, "extra_size", 0) or 0))
+    except Exception:
+        return 0
+
+
+def _create_unused_card_process_executor(max_workers: int):
+    try:
+        return ProcessPoolExecutor(
+            max_workers=max(1, int(max_workers)),
+            max_tasks_per_child=UNUSED_CARD_PROCESS_TASKS_PER_CHILD,
+        )
+    except TypeError:
+        return ProcessPoolExecutor(max_workers=max(1, int(max_workers)))
 
 
 def _iter_png_files(root: Path):
@@ -689,6 +788,7 @@ def _scan_source_cards(
     targets: list[tuple[Path, str, str]],
     *,
     workers: int,
+    scene_workers: int,
     cache_path: str | Path | None,
     progress_callback: ProgressCallback | None,
 ) -> set[str]:
@@ -719,74 +819,219 @@ def _scan_source_cards(
     if not pending:
         return used_guids
 
-    pending_iter = iter(pending)
-    futures = {}
+    regular_targets = [target for target in pending if target[1] != "scene"]
+    scene_targets = [target for target in pending if target[1] == "scene"]
+    regular_batches = _regular_parse_batches(regular_targets)
+    regular_limit = calculate_regular_worker_runtime_limit(
+        workers,
+        batch_count=len(regular_batches),
+    )
+    largest_scene_extra = max(
+        (_scene_extra_size(path) for path, _kind, _label in scene_targets),
+        default=0,
+    )
+    scene_limit = calculate_scene_worker_runtime_limit(
+        scene_workers,
+        largest_scene_extra_bytes=largest_scene_extra,
+        scene_count=len(scene_targets),
+    )
+    regular_workers = max(0, int(regular_limit.actual))
+    actual_scene_workers = max(0, int(scene_limit.actual))
     write_buffer: list[CardDependencyCacheRecord] = []
-    max_workers = max(1, min(8, int(workers or 1)))
-    if any(kind == "scene" for _path, kind, _label in pending):
-        max_workers = min(max_workers, 4)
-    executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="unused-mod-card")
 
-    def submit_next() -> bool:
-        try:
-            target = next(pending_iter)
-        except StopIteration:
+    completed_keys: set[str] = set()
+
+    def accept_record(record: CardDependencyCacheRecord) -> bool:
+        nonlocal completed
+        key = record.path_key or _path_key(record.path)
+        if key in completed_keys:
+            return True
+        completed_keys.add(key)
+        write_buffer.append(record)
+        completed += 1
+        source.scanned_cards += 1
+        source.parsed_cards += 1
+        if record.parse_status != "ok":
+            source.complete = False
+            source.errors.append(
+                tr(
+                    "report.scan_unused_move_card_dependencies.text_e1c6bc6223",
+                    value1=record.path,
+                    value2=record.diagnostic,
+                )
+            )
+        else:
+            used_guids.update(
+                str(req.guid or "").strip().lower()
+                for req in record.requirements
+                if str(req.guid or "").strip()
+            )
+        if len(write_buffer) >= 64:
+            _write_dependency_cache(write_buffer, cache_path=cache_path)
+            write_buffer.clear()
+        if not _emit(
+            progress_callback,
+            "parse",
+            completed,
+            total,
+            source.cache_hits,
+            record.path,
+        ):
+            source.cancelled = True
+            source.complete = False
             return False
-        futures[executor.submit(_parse_card_target, target)] = target
         return True
 
-    try:
-        for _ in range(min(max_workers * 2, len(pending))):
-            submit_next()
-        while futures:
-            done, _waiting = wait(set(futures), timeout=0.1, return_when=FIRST_COMPLETED)
-            if not done:
-                continue
-            for future in done:
-                target = futures.pop(future)
-                path, _kind, _label = target
-                try:
-                    record = future.result()
-                except Exception as exc:
-                    record = CardDependencyCacheRecord(
-                        path=str(path),
-                        path_key=_path_key(path),
-                        file_size=0,
-                        mtime_ns=0,
-                        card_type=target[1],
-                        parse_status="error",
-                        diagnostic=str(exc),
-                        updated_at=time.time(),
-                    )
-                write_buffer.append(record)
-                completed += 1
-                source.scanned_cards += 1
-                source.parsed_cards += 1
-                if record.parse_status != "ok":
-                    source.complete = False
-                    source.errors.append(tr("report.scan_unused_move_card_dependencies.text_e1c6bc6223", value1=record.path, value2=record.diagnostic))
-                else:
-                    used_guids.update(
-                        str(req.guid or "").strip().lower()
-                        for req in record.requirements
-                        if str(req.guid or "").strip()
-                    )
-                if len(write_buffer) >= 64:
-                    _write_dependency_cache(write_buffer, cache_path=cache_path)
-                    write_buffer.clear()
-                if not _emit(progress_callback, "parse", completed, total, source.cache_hits, str(path)):
-                    source.cancelled = True
-                    source.complete = False
-                    for pending_future in futures:
-                        pending_future.cancel()
+    def error_record(target: tuple[Path, str, str], error: Exception) -> CardDependencyCacheRecord:
+        path, card_type, _label = target
+        try:
+            stat = path.stat()
+            size = int(stat.st_size)
+            mtime_ns = int(stat.st_mtime_ns)
+        except Exception:
+            size = 0
+            mtime_ns = 0
+        return CardDependencyCacheRecord(
+            path=str(path),
+            path_key=_path_key(path),
+            file_size=size,
+            mtime_ns=mtime_ns,
+            card_type=card_type,
+            parse_status="error",
+            diagnostic=str(error),
+            updated_at=time.time(),
+        )
+
+    def run_scheduler(executor, *, process_mode: bool) -> bool:
+        regular_pending = [
+            batch
+            for batch in regular_batches
+            if any(_path_key(path) not in completed_keys for path, _kind, _label in batch)
+        ]
+        scene_pending = [
+            target for target in scene_targets if _path_key(target[0]) not in completed_keys
+        ]
+        regular_iter = iter(regular_pending)
+        scene_iter = iter(enumerate(scene_pending))
+        futures: dict[object, tuple[str, object]] = {}
+        regular_inflight = 0
+        scene_inflight = 0
+        scheduler_failed = False
+
+        def submit_regular() -> bool:
+            nonlocal regular_inflight
+            try:
+                batch = next(regular_iter)
+            except StopIteration:
+                return False
+            originals = [(Path(path), kind, label) for path, kind, label in batch]
+            future = executor.submit(_parse_regular_card_target_batch, batch)
+            futures[future] = ("regular", originals)
+            regular_inflight += 1
+            return True
+
+        def submit_scene() -> bool:
+            nonlocal scene_inflight
+            try:
+                index, target = next(scene_iter)
+            except StopIteration:
+                return False
+            future = executor.submit(
+                parse_scene_zipmod_requirements_job,
+                (index, str(target[0])),
+            )
+            futures[future] = ("scene", target)
+            scene_inflight += 1
+            return True
+
+        try:
+            while regular_inflight < regular_workers and submit_regular():
+                pass
+            while scene_inflight < actual_scene_workers and submit_scene():
+                pass
+            while futures and not source.cancelled:
+                done, _waiting = wait(
+                    set(futures), timeout=0.1, return_when=FIRST_COMPLETED
+                )
+                if not done:
+                    continue
+                for future in done:
+                    kind, payload = futures.pop(future)
+                    try:
+                        if kind == "regular":
+                            regular_inflight -= 1
+                            records = list(future.result())
+                        else:
+                            scene_inflight -= 1
+                            target = payload
+                            records = [_record_from_scene_job(target, future.result())]
+                    except Exception as exc:
+                        if process_mode:
+                            scheduler_failed = True
+                            break
+                        originals = payload if kind == "regular" else [payload]
+                        records = [error_record(target, exc) for target in originals]
+                    for record in records:
+                        if not accept_record(record):
+                            break
+                    if source.cancelled or scheduler_failed:
+                        break
+                    if kind == "regular":
+                        while regular_inflight < regular_workers and submit_regular():
+                            pass
+                    else:
+                        while scene_inflight < actual_scene_workers and submit_scene():
+                            pass
+                if scheduler_failed:
                     break
-                submit_next()
-            if source.cancelled:
-                break
-    finally:
-        if write_buffer:
-            _write_dependency_cache(write_buffer, cache_path=cache_path)
-        executor.shutdown(wait=not source.cancelled, cancel_futures=source.cancelled)
+        except Exception:
+            scheduler_failed = process_mode
+            if not process_mode:
+                raise
+        finally:
+            if source.cancelled or scheduler_failed:
+                for future in futures:
+                    future.cancel()
+        return scheduler_failed
+
+    process_failed = False
+    pool_workers = max(regular_workers, actual_scene_workers, 1)
+    use_processes = len(pending) >= 8 and pool_workers > 1
+    if use_processes:
+        executor = None
+        try:
+            executor = _create_unused_card_process_executor(pool_workers)
+            process_failed = run_scheduler(executor, process_mode=True)
+        except Exception:
+            process_failed = True
+        finally:
+            if executor is not None:
+                executor.shutdown(
+                    wait=not (source.cancelled or process_failed),
+                    cancel_futures=source.cancelled or process_failed,
+                )
+
+    remaining = [target for target in pending if _path_key(target[0]) not in completed_keys]
+    if remaining and not source.cancelled:
+        thread_regular = min(max(1, workers), len(regular_targets) or 1)
+        thread_scene = min(
+            max(1, actual_scene_workers), UNUSED_SCENE_THREAD_FALLBACK_MAX
+        )
+        thread_workers = max(thread_regular, thread_scene, 1)
+        executor = ThreadPoolExecutor(
+            max_workers=thread_workers,
+            thread_name_prefix="unused-mod-card",
+        )
+        try:
+            process_failed = run_scheduler(executor, process_mode=False)
+        finally:
+            executor.shutdown(
+                wait=not source.cancelled,
+                cancel_futures=source.cancelled,
+            )
+
+    if write_buffer:
+        _write_dependency_cache(write_buffer, cache_path=cache_path)
     return used_guids
 
 
@@ -799,13 +1044,15 @@ def analyze_unused_zipmods(
     protect_sideloader_modpack: bool = True,
     selected_card_types: Iterable[str] = UNUSED_CARD_TYPES,
     workers: int = 3,
+    scene_workers: int = 4,
     cache_path: str | Path | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> UnusedModAnalysisResult:
     repository = Path(repository_path).expanduser()
     if not repository.is_dir():
         raise ValueError(tr("report.move_unused_zipmods_to_repository.text_c49eee8bdd", value1=repository))
-    workers = max(1, min(8, int(workers or 3)))
+    workers = max(1, min(16, int(workers or 3)))
+    scene_workers = max(1, min(16, int(scene_workers or 4)))
     selected_type_set = {
         str(item or "").strip().lower()
         for item in selected_card_types or ()
@@ -818,6 +1065,7 @@ def analyze_unused_zipmods(
     result = UnusedModAnalysisResult(
         repository_path=str(repository),
         workers=workers,
+        scene_workers=scene_workers,
         started_at=time.time(),
         selected_card_types=selected_types,
         protect_sideloader_modpack=bool(protect_sideloader_modpack),
@@ -900,6 +1148,7 @@ def analyze_unused_zipmods(
             source,
             targets,
             workers=workers,
+            scene_workers=scene_workers,
             cache_path=cache_path,
             progress_callback=progress_callback,
         ) if targets else set()

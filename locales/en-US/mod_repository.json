@@ -864,7 +864,10 @@
     "modrepo.duplicate_archive.error.archive_missing": "The archived file is missing: {value1}",
     "modrepo.duplicate_archive.error.archive_hash_changed": "The archived file SHA256 changed; restore was refused: {value1}",
     "modrepo.duplicate_archive.error.unsupported_operation": "Unsupported archive operation: {value1}",
-    "modrepo.duplicate_archive.error.archive_failed": "Duplicate Mod archiving failed: {value1}"
+    "modrepo.duplicate_archive.error.archive_failed": "Duplicate Mod archiving failed: {value1}",
+    "modrepo.unused.workers.regular": "Regular-card workers",
+    "modrepo.unused.workers.scene": "Scene-card process limit",
+    "modrepo.unused.workers.scene_tooltip": "The runtime may lower this value based on available memory, scene size, and logical CPU count."
   },
   "plurals": {},
   "rich_text": {},

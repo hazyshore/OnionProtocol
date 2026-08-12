@@ -864,7 +864,10 @@
     "modrepo.duplicate_archive.error.archive_missing": "アーカイブファイルがありません：{value1}",
     "modrepo.duplicate_archive.error.archive_hash_changed": "アーカイブの SHA256 が変更されたため復元を拒否しました：{value1}",
     "modrepo.duplicate_archive.error.unsupported_operation": "未対応のアーカイブ操作です：{value1}",
-    "modrepo.duplicate_archive.error.archive_failed": "重複 Mod のアーカイブに失敗しました：{value1}"
+    "modrepo.duplicate_archive.error.archive_failed": "重複 Mod のアーカイブに失敗しました：{value1}",
+    "modrepo.unused.workers.regular": "通常カード並列数",
+    "modrepo.unused.workers.scene": "シーンカードのプロセス上限",
+    "modrepo.unused.workers.scene_tooltip": "実行時に使用可能なメモリ、シーンカードのサイズ、論理 CPU 数に応じて自動的に下げられます。"
   },
   "plurals": {},
   "rich_text": {},

@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from ui.mod_repository.settings import (
     GIB,
@@ -59,11 +60,14 @@ class ZipmodModCheckSettingsTests(unittest.TestCase):
         self.assertEqual(batch_limited.actual, 3)
         self.assertIn("普通卡批次数", batch_limited.reasons)
 
-    def test_unused_archive_keeps_conservative_eight_worker_cap(self):
+    def test_unused_archive_reuses_dynamic_regular_worker_cap(self):
         owner = SimpleNamespace(koi_paths={MOD_CHECK_QUEUE_PARSE_WORKERS_KEY: 16})
 
-        self.assertEqual(unused_mod_archive_parse_worker_options(), list(range(1, 9)))
-        self.assertEqual(unused_mod_archive_parse_workers(owner), 8)
+        with patch("ui.mod_repository.settings.os.cpu_count", return_value=16):
+            self.assertEqual(
+                unused_mod_archive_parse_worker_options(), list(range(1, 17))
+            )
+        self.assertEqual(unused_mod_archive_parse_workers(owner), 16)
 
     def test_scene_ui_limit_scales_with_physical_memory(self):
         expected = {4: 2, 8: 4, 16: 8, 24: 12, 32: 16}

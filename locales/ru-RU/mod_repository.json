@@ -864,7 +864,10 @@
     "modrepo.duplicate_archive.error.archive_missing": "Архивный файл отсутствует: {value1}",
     "modrepo.duplicate_archive.error.archive_hash_changed": "SHA256 архивного файла изменился; восстановление отклонено: {value1}",
     "modrepo.duplicate_archive.error.unsupported_operation": "Неподдерживаемая операция архива: {value1}",
-    "modrepo.duplicate_archive.error.archive_failed": "Не удалось архивировать дубликат Mod: {value1}"
+    "modrepo.duplicate_archive.error.archive_failed": "Не удалось архивировать дубликат Mod: {value1}",
+    "modrepo.unused.workers.regular": "Параллелизм обычных карт",
+    "modrepo.unused.workers.scene": "Лимит процессов карт сцен",
+    "modrepo.unused.workers.scene_tooltip": "Во время выполнения значение может быть снижено с учётом доступной памяти, размера карт сцен и числа логических процессоров."
   },
   "plurals": {},
   "rich_text": {},

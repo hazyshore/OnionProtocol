@@ -58,6 +58,8 @@ from core.koi_loader.unused_mod_archive import (
 from ui.dialogs import ThemedDialog
 from ui.floating_scrollbars import FloatingScrollBars
 from ui.mod_repository.settings import (
+    mod_check_queue_scene_parse_worker_options,
+    mod_check_queue_scene_parse_workers,
     unused_mod_archive_parse_worker_options,
     unused_mod_archive_parse_workers,
 )
@@ -347,6 +349,7 @@ class UnusedModArchiveDialog(ThemedDialog):
         sources: list[dict[str, object]],
         repository_path: str,
         workers: int,
+        scene_workers: int = 4,
         cache_config: dict[str, object] | None = None,
     ) -> None:
         super().__init__(parent, title=tr("modrepo.init.text_6fcbff68dd"))
@@ -354,6 +357,7 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.setMinimumSize(880, 620)
         self.sources = list(sources)
         self.repository_path = str(repository_path)
+        self.scene_workers = max(1, min(16, int(scene_workers or 4)))
         self.cache_config = dict(cache_config or {})
         (
             self.protected_mod_paths,
@@ -398,7 +402,7 @@ class UnusedModArchiveDialog(ThemedDialog):
         extra_row.addWidget(self.add_extra_button)
         extra_row.addWidget(self.remove_extra_button)
         extra_row.addStretch(1)
-        extra_row.addWidget(QLabel(tr("modrepo.build_ui.text_d22db6f4c4"), self))
+        extra_row.addWidget(QLabel(tr("modrepo.unused.workers.regular"), self))
         self.workers_combo = QComboBox(self)
         self.workers_combo.setObjectName("UnusedModArchiveComboBox")
         self.workers_combo.setFixedHeight(28)
@@ -407,9 +411,24 @@ class UnusedModArchiveDialog(ThemedDialog):
         index = self.workers_combo.findData(int(workers))
         self.workers_combo.setCurrentIndex(max(0, index))
         extra_row.addWidget(self.workers_combo)
+        extra_row.addWidget(QLabel(tr("modrepo.unused.workers.scene"), self))
+        self.scene_workers_combo = QComboBox(self)
+        self.scene_workers_combo.setObjectName("UnusedModArchiveComboBox")
+        self.scene_workers_combo.setFixedHeight(28)
+        for value in mod_check_queue_scene_parse_worker_options():
+            self.scene_workers_combo.addItem(str(value), value)
+        scene_index = self.scene_workers_combo.findData(self.scene_workers)
+        if scene_index < 0 and self.scene_workers_combo.count():
+            scene_index = self.scene_workers_combo.count() - 1
+        self.scene_workers_combo.setCurrentIndex(max(0, scene_index))
+        self.scene_workers_combo.setToolTip(tr("modrepo.unused.workers.scene_tooltip"))
+        extra_row.addWidget(self.scene_workers_combo)
         self.content_layout.addLayout(extra_row)
 
         self.extra_roots = _RoundedListWidget(self)
+        # Generic queue items hide their text for custom row widgets. This list uses
+        # plain QListWidgetItems, so opt into the visible plain-queue item style.
+        self.extra_roots.setObjectName("FastPlainQueue")
         self.extra_roots.setMaximumHeight(90)
         self.extra_roots.setAlternatingRowColors(True)
         self.content_layout.addWidget(self.extra_roots)
@@ -630,6 +649,7 @@ class UnusedModArchiveDialog(ThemedDialog):
             self.remove_extra_button,
             self.extra_game,
             self.workers_combo,
+            self.scene_workers_combo,
             self.rules_button,
             self.select_all_button,
             self.clear_button,
@@ -675,6 +695,7 @@ class UnusedModArchiveDialog(ThemedDialog):
                 "protect_sideloader_modpack": self.protect_sideloader_modpack,
                 "selected_card_types": self.selected_card_types,
                 "workers": int(self.workers_combo.currentData() or 3),
+                "scene_workers": int(self.scene_workers_combo.currentData() or 4),
             },
         )
 
@@ -1107,6 +1128,7 @@ def move_unused_zipmods_to_repository_ui(self):
         sources=usable,
         repository_path=repository_path,
         workers=unused_mod_archive_parse_workers(self),
+        scene_workers=mod_check_queue_scene_parse_workers(self),
         cache_config=cfg,
     )
     dialog.exec()

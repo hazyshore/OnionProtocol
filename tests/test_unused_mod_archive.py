@@ -1,7 +1,9 @@
 import tempfile
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt
@@ -17,6 +19,7 @@ from core.koi_loader.unused_mod_archive import (
     _candidate_from_info,
     normalize_unused_mod_protected_paths,
     _load_dependency_cache,
+    _scan_source_cards,
     _write_dependency_cache,
     archive_selected_zipmods,
     list_unused_archive_batches,
@@ -374,6 +377,148 @@ class UnusedModArchiveTests(unittest.TestCase):
             self.assertEqual(second.sources[0].cache_hits, 1)
             self.assertEqual(second.sources[0].parsed_cards, 0)
 
+    def test_mixed_full_scan_schedules_regular_and_scene_limits_independently(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            cache_path = root / "cache.sqlite3"
+            regular = []
+            scenes = []
+            for index in range(129):
+                path = root / f"regular_{index}.png"
+                path.write_bytes(b"card")
+                regular.append((path, "character", "regular"))
+            for index in range(5):
+                path = root / f"scene_{index}.png"
+                path.write_bytes(b"scene")
+                scenes.append((path, "scene", "scenes"))
+
+            created_workers = []
+            regular_calls = []
+            scene_calls = []
+
+            class RecordingExecutor:
+                def __init__(self, workers):
+                    created_workers.append(workers)
+                    self.inner = ThreadPoolExecutor(max_workers=workers)
+
+                def submit(self, function, *args):
+                    return self.inner.submit(function, *args)
+
+                def shutdown(self, **kwargs):
+                    kwargs.pop("cancel_futures", None)
+                    self.inner.shutdown(**kwargs)
+
+            def parse_regular(batch):
+                regular_calls.append(list(batch))
+                records = []
+                for raw_path, card_type, _label in batch:
+                    path = Path(raw_path)
+                    stat = path.stat()
+                    records.append(
+                        CardDependencyCacheRecord(
+                            str(path),
+                            str(path.resolve()).lower(),
+                            stat.st_size,
+                            stat.st_mtime_ns,
+                            card_type,
+                        )
+                    )
+                return records
+
+            def parse_scene(payload):
+                scene_calls.append(payload)
+                index, raw_path = payload
+                return index, raw_path, [], 0.0, ""
+
+            source = UnusedModAnalysisSourceResult(
+                "kk_mods", "KK Mods", "kk", str(root)
+            )
+            with (
+                patch(
+                    "core.koi_loader.unused_mod_archive.calculate_regular_worker_runtime_limit",
+                    return_value=SimpleNamespace(actual=8),
+                ),
+                patch(
+                    "core.koi_loader.unused_mod_archive.calculate_scene_worker_runtime_limit",
+                    return_value=SimpleNamespace(actual=4),
+                ),
+                patch(
+                    "core.koi_loader.unused_mod_archive._create_unused_card_process_executor",
+                    side_effect=RecordingExecutor,
+                ),
+                patch(
+                    "core.koi_loader.unused_mod_archive._parse_regular_card_target_batch",
+                    side_effect=parse_regular,
+                ),
+                patch(
+                    "core.koi_loader.unused_mod_archive.parse_scene_zipmod_requirements_job",
+                    side_effect=parse_scene,
+                ),
+            ):
+                _scan_source_cards(
+                    source,
+                    [*regular, *scenes],
+                    workers=8,
+                    scene_workers=4,
+                    cache_path=cache_path,
+                    progress_callback=None,
+                )
+
+            self.assertEqual(created_workers, [8])
+            self.assertEqual(len(regular_calls), 9)
+            self.assertEqual(len(scene_calls), 5)
+            self.assertEqual(source.parsed_cards, 134)
+            self.assertTrue(source.complete)
+
+    def test_process_start_failure_falls_back_and_persists_full_cache(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            cache_path = root / "cache.sqlite3"
+            targets = []
+            for index in range(8):
+                path = root / f"regular_{index}.png"
+                path.write_bytes(b"card")
+                targets.append((path, "character", "regular"))
+
+            def parsed(target):
+                path, card_type, _label = target
+                stat = path.stat()
+                return CardDependencyCacheRecord(
+                    str(path),
+                    str(path.resolve()).lower(),
+                    stat.st_size,
+                    stat.st_mtime_ns,
+                    card_type,
+                )
+
+            source = UnusedModAnalysisSourceResult(
+                "kk_mods", "KK Mods", "kk", str(root)
+            )
+            with (
+                patch(
+                    "core.koi_loader.unused_mod_archive._create_unused_card_process_executor",
+                    side_effect=OSError("process unavailable"),
+                ),
+                patch(
+                    "core.koi_loader.unused_mod_archive._parse_card_target",
+                    side_effect=parsed,
+                ),
+            ):
+                _scan_source_cards(
+                    source,
+                    targets,
+                    workers=8,
+                    scene_workers=4,
+                    cache_path=cache_path,
+                    progress_callback=None,
+                )
+
+            cached, missing = _load_dependency_cache(targets, cache_path=cache_path)
+            self.assertEqual(len(cached), 8)
+            self.assertEqual(missing, [])
+            self.assertEqual(source.parsed_cards, 8)
+            self.assertTrue(source.complete)
+
     def test_parse_error_disables_candidates_for_entire_source(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)
@@ -624,6 +769,11 @@ class UnusedModArchiveTests(unittest.TestCase):
             self.assertEqual(dialog.extra_game.objectName(), "UnusedModArchiveComboBox")
             self.assertEqual(dialog.status_filter.objectName(), "UnusedModArchiveComboBox")
             self.assertEqual(dialog.workers_combo.objectName(), "UnusedModArchiveComboBox")
+            self.assertEqual(
+                dialog.scene_workers_combo.objectName(), "UnusedModArchiveComboBox"
+            )
+            self.assertGreaterEqual(dialog.scene_workers_combo.count(), 1)
+            self.assertEqual(dialog.extra_roots.objectName(), "FastPlainQueue")
             self.assertEqual(dialog.select_all_button.text(), "全选当前结果")
             self.assertEqual(dialog.clear_button.text(), "取消全部选择")
             self.assertEqual(dialog.table.selectionBehavior(), QAbstractItemView.SelectionBehavior.SelectRows)

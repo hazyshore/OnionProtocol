@@ -864,7 +864,10 @@
     "modrepo.duplicate_archive.error.archive_missing": "歸檔檔案不存在：{value1}",
     "modrepo.duplicate_archive.error.archive_hash_changed": "歸檔檔案 SHA256 已變更，已拒絕恢復：{value1}",
     "modrepo.duplicate_archive.error.unsupported_operation": "不支援的歸檔操作：{value1}",
-    "modrepo.duplicate_archive.error.archive_failed": "重複 Mod 歸檔失敗：{value1}"
+    "modrepo.duplicate_archive.error.archive_failed": "重複 Mod 歸檔失敗：{value1}",
+    "modrepo.unused.workers.regular": "普通卡並發數",
+    "modrepo.unused.workers.scene": "場景卡程序上限",
+    "modrepo.unused.workers.scene_tooltip": "執行時仍會依據可用記憶體、場景卡大小和邏輯 CPU 自動降低。"
   },
   "plurals": {},
   "rich_text": {},

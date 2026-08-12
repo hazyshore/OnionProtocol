@@ -864,7 +864,10 @@
     "modrepo.duplicate_archive.error.archive_missing": "归档文件不存在：{value1}",
     "modrepo.duplicate_archive.error.archive_hash_changed": "归档文件 SHA256 已变化，已拒绝恢复：{value1}",
     "modrepo.duplicate_archive.error.unsupported_operation": "不支持的归档操作：{value1}",
-    "modrepo.duplicate_archive.error.archive_failed": "重复 Mod 归档失败：{value1}"
+    "modrepo.duplicate_archive.error.archive_failed": "重复 Mod 归档失败：{value1}",
+    "modrepo.unused.workers.regular": "普通卡并发数",
+    "modrepo.unused.workers.scene": "场景卡进程上限",
+    "modrepo.unused.workers.scene_tooltip": "运行时仍会根据可用内存、场景卡大小和逻辑 CPU 自动降低。"
   },
   "plurals": {},
   "rich_text": {},
