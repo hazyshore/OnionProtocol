@@ -33,6 +33,10 @@ from .models import ModUpdateFileModel, ModUpdateTaskModel
 from .worker import ModUpgradeWorker
 
 
+_TASK_TABLE_COLUMN_WIDTHS = (106, 488, 263, 108, 106, 107, 108, 147)
+_FILE_TABLE_COLUMN_WIDTHS = (106, 658, 107, 126, 147, 149, 149)
+
+
 def _configured_game(window, game: str) -> tuple[str, str]:
     cfg = getattr(window, "koi_paths", {}) or {}
     return str(cfg.get(f"{game}_root", "") or ""), str(cfg.get(f"{game}_mods", "") or "")
@@ -243,13 +247,9 @@ class ModUpgradePage:
         for column in range(model.columnCount()):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
         if table.objectName() == "ModUpgradeTaskTable":
-            # Keep the two descriptive columns wide while leaving compact
-            # counters readable at the default window size.
-            widths = (106, 400, 390, 108, 108, 108, 108, 108)
+            widths = _TASK_TABLE_COLUMN_WIDTHS
         else:
-            # The file path needs room; the remaining detail columns are
-            # intentionally uniform so the table is easy to scan.
-            widths = (148, 148, 148, 148, 148, 148, 148)
+            widths = _FILE_TABLE_COLUMN_WIDTHS
         for column, width in enumerate(widths):
             if column < model.columnCount() - 1:
                 table.setColumnWidth(column, width)
@@ -326,8 +326,16 @@ class ModUpgradePage:
             text = tr("modupgrade.simple.checking", value1=tr("modupgrade.source_mirror"))
         elif stage == "compare":
             text = tr("modupgrade.simple.comparing", value1=message)
+        elif stage == "download":
+            text = tr(
+                "modupgrade.simple.downloading",
+                value1=f"{current}/{total} · {message}",
+            )
         elif stage == "apply":
-            text = tr("modupgrade.simple.applying", value1=message)
+            text = tr(
+                "modupgrade.simple.committing",
+                value1=f"{current}/{total} · {message}",
+            )
         else:
             text = tr("modupgrade.simple.checking", value1="...")
         self.status_label.setText(text)

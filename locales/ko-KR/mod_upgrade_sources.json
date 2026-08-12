@@ -18,6 +18,8 @@
     "modupgrade.simple.ready": "‘Mod 업데이트 확인’을 눌러 업데이트 내용을 확인하세요.",
     "modupgrade.simple.checking": "업데이트 목록 읽는 중: {value1}",
     "modupgrade.simple.comparing": "파일 비교 중: {value1}",
+    "modupgrade.simple.downloading": "다운로드 및 확인 중: {value1}",
+    "modupgrade.simple.committing": "설치 중: {value1}",
     "modupgrade.simple.finished": "확인 완료: 변경된 Modpack {value1}개.",
     "modupgrade.simple.no_changes": "업데이트를 찾지 못했습니다.",
     "modupgrade.simple.confirm_text": "파일 {value1}개, 총 {value2}를 다운로드합니다. 목록 외 파일은 자동으로 삭제하지 않습니다. 계속할까요?",

@@ -18,6 +18,8 @@
     "modupgrade.simple.ready": "「Mod 更新を確認」をクリックして更新内容を確認してください。",
     "modupgrade.simple.checking": "更新リストを読み込み中：{value1}",
     "modupgrade.simple.comparing": "ファイルを比較中：{value1}",
+    "modupgrade.simple.downloading": "ダウンロードと検証中：{value1}",
+    "modupgrade.simple.committing": "インストール中：{value1}",
     "modupgrade.simple.finished": "確認完了：{value1} 個の Modpack に変更があります。",
     "modupgrade.simple.no_changes": "更新は見つかりませんでした。",
     "modupgrade.simple.confirm_text": "{value1} 個のファイル、合計 {value2} をダウンロードします。リスト外のファイルは自動削除しません。続行しますか？",

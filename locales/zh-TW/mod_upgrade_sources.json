@@ -18,6 +18,8 @@
     "modupgrade.simple.ready": "點擊「檢查 Mod 更新」，查看可更新內容。",
     "modupgrade.simple.checking": "正在讀取更新清單：{value1}",
     "modupgrade.simple.comparing": "正在比較檔案：{value1}",
+    "modupgrade.simple.downloading": "正在下載並驗證：{value1}",
+    "modupgrade.simple.committing": "正在安裝：{value1}",
     "modupgrade.simple.finished": "檢查完成：{value1} 個 Modpack 有檔案變化。",
     "modupgrade.simple.no_changes": "沒有發現需要更新的內容。",
     "modupgrade.simple.confirm_text": "將下載 {value1} 個檔案，共 {value2}。未列入清單的檔案不會自動刪除。繼續嗎？",

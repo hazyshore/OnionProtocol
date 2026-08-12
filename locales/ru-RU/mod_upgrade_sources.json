@@ -18,6 +18,8 @@
     "modupgrade.simple.ready": "Нажмите «Проверить обновления Mod», чтобы увидеть изменения.",
     "modupgrade.simple.checking": "Чтение списка обновлений: {value1}",
     "modupgrade.simple.comparing": "Сравнение файлов: {value1}",
+    "modupgrade.simple.downloading": "Загрузка и проверка: {value1}",
+    "modupgrade.simple.committing": "Установка: {value1}",
     "modupgrade.simple.finished": "Проверка завершена: изменений в Modpack: {value1}.",
     "modupgrade.simple.no_changes": "Обновления не найдены.",
     "modupgrade.simple.confirm_text": "Будет загружено файлов: {value1}, всего {value2}. Файлы вне списка не удаляются автоматически. Продолжить?",

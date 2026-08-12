@@ -220,6 +220,8 @@ class ThemedMessageBox(_ThemedDialogBase):
             )
             if self._highlight_default_button and _is_primary_message_button(standard_button, default_button):
                 button.setObjectName("PrimaryActionButton")
+            else:
+                button.setProperty("koiOutlinedButton", True)
             button.clicked.connect(lambda _checked=False, value=standard_button: self._finish(value))
             self._buttons[button] = standard_button
             button_row.addWidget(button)

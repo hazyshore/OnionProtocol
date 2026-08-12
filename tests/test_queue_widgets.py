@@ -288,6 +288,28 @@ class DropListWidgetTests(unittest.TestCase):
         self.assertTrue(dialog.title_bar.icon_label.pixmap().isNull())
         self.assertEqual(dialog.title_bar.title_label.text(), "提示")
 
+    def test_themed_message_box_non_primary_buttons_use_outline(self):
+        _app()
+        dialog = ThemedMessageBox(
+            icon=QMessageBox.Icon.Question,
+            title="确认升级",
+            text="继续吗？",
+            buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            default_button=QMessageBox.StandardButton.No,
+        )
+        yes_button = next(
+            button for button, value in dialog._buttons.items()
+            if value == QMessageBox.StandardButton.Yes
+        )
+        no_button = next(
+            button for button, value in dialog._buttons.items()
+            if value == QMessageBox.StandardButton.No
+        )
+
+        self.assertTrue(bool(yes_button.property("koiOutlinedButton")))
+        self.assertEqual(no_button.objectName(), "PrimaryActionButton")
+        self.assertFalse(bool(no_button.property("koiOutlinedButton")))
+
     def test_themed_dialog_top_level_is_transparent_for_rounded_shell(self):
         _app()
         dialog = ThemedMessageBox(icon=QMessageBox.Icon.Information, title="提示", text="hello")

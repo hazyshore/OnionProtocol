@@ -18,6 +18,8 @@
     "modupgrade.simple.ready": "Click “Check Mod updates” to see available changes.",
     "modupgrade.simple.checking": "Reading update list: {value1}",
     "modupgrade.simple.comparing": "Comparing files: {value1}",
+    "modupgrade.simple.downloading": "Downloading and verifying: {value1}",
+    "modupgrade.simple.committing": "Installing: {value1}",
     "modupgrade.simple.finished": "Check complete: {value1} Modpacks have file changes.",
     "modupgrade.simple.no_changes": "No updates were found.",
     "modupgrade.simple.confirm_text": "{value1} files will be downloaded, totaling {value2}. Files outside the list will not be deleted automatically. Continue?",

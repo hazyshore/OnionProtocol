@@ -2311,7 +2311,15 @@ def apply_mod_update(
     progress = progress_callback or (lambda *_args: True)
     try:
         downloads = [item for item in plan.selected_items if item.is_download and item.safe]
-        total = len(downloads) + sum(1 for task in plan.selected_tasks for item in task.items if item.action == "extra" and str(item.target_path).casefold() in selected_extra)
+        extra_count = sum(
+            1
+            for task in plan.selected_tasks
+            for item in task.items
+            if item.action == "extra" and str(item.target_path).casefold() in selected_extra
+        )
+        # Downloads are reported once after validation and once after commit so
+        # the UI keeps moving during the staging phase instead of staying at 0%.
+        total = len(downloads) * 2 + extra_count
         current = 0
         for task in plan.selected_tasks:
             selected_items = [
@@ -2471,6 +2479,8 @@ def apply_mod_update(
                     if batch_item not in batch.items:
                         batch.items.append(batch_item)
                     _atomic_json(manifest_path, asdict(batch))
+                    current += 1
+                    progress("download", current, total, item.relative_path)
                 # Phase 2: commit this Modpack and journal each mutation.
                 for item in selected_items:
                     control.wait(cancel)

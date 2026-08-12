@@ -170,6 +170,48 @@ def test_apply_rolls_back_one_modpack_when_one_file_fails(tmp_path: Path, monkey
     assert all(item.status == "rolled_back" for item in result.items)
 
 
+def test_apply_reports_download_progress_before_commit(tmp_path: Path, monkeypatch):
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    first_source = remote / "first.zipmod"
+    second_source = remote / "second.zipmod"
+    first_source.write_bytes(b"first")
+    second_source.write_bytes(b"second")
+    manifest = ModUpdateManifest(
+        remote.as_uri() + "/",
+        "progress-guid",
+        "Progress Modpack",
+        "mods/Progress",
+        install_by_default="Always",
+    )
+    task = build_update_task(
+        manifest,
+        [
+            ModUpdateRemoteFile(manifest.source_url, manifest.guid, first_source.name, first_source.as_uri(), size=5),
+            ModUpdateRemoteFile(manifest.source_url, manifest.guid, second_source.name, second_source.as_uri(), size=6),
+        ],
+        tmp_path,
+    )
+    from core.koi_loader import mod_updater
+    from core.koi_loader.mod_updater import ModUpdatePlan
+
+    monkeypatch.setattr(mod_updater, "check_running_game_processes", lambda: type("C", (), {"checked": True, "running_processes": (), "error": ""})())
+    monkeypatch.setattr(mod_updater, "clear_sideloader_zipmod_cache", lambda _config: type("C", (), {"errors": []})())
+    monkeypatch.setattr(mod_updater, "_refresh_updated_zipmod_index", lambda *_args: [])
+    events = []
+
+    result = apply_mod_update(
+        ModUpdatePlan("kk", str(tmp_path), tasks=[task]),
+        config={},
+        progress_callback=lambda *event: events.append(event) or True,
+    )
+
+    assert result.status == "completed"
+    assert [event[0] for event in events] == ["download", "download", "apply", "apply"]
+    assert [event[1] for event in events] == [1, 2, 3, 4]
+    assert all(event[2] == 4 for event in events)
+
+
 def test_ftp_listing_waits_for_slot_without_using_network_timeout(monkeypatch):
     from core.koi_loader import mod_updater
 
