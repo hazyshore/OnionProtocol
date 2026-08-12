@@ -7,6 +7,7 @@ and verifies files before touching the game directory.
 
 from __future__ import annotations
 
+import atexit
 import base64
 import ftplib
 import hashlib
@@ -90,6 +91,27 @@ ProgressCallback = Callable[[str, int, int, str], bool]
 # allowing the surrounding comparison work to remain parallel.
 _FTP_LIST_SEMAPHORE = threading.BoundedSemaphore(1)
 _FTP_LIST_RETRY_DELAYS = (0.5, 1.0, 2.0)
+_MONOTORRENT_SEED_PROCESSES: set[subprocess.Popen] = set()
+_MONOTORRENT_SEED_LOCK = threading.Lock()
+
+
+def _stop_monotorrent_seed_processes() -> None:
+    with _MONOTORRENT_SEED_LOCK:
+        processes = list(_MONOTORRENT_SEED_PROCESSES)
+        _MONOTORRENT_SEED_PROCESSES.clear()
+    for process in processes:
+        try:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                process.kill()
+            except OSError:
+                pass
+
+
+atexit.register(_stop_monotorrent_seed_processes)
 
 
 def _redacted_error(value: object) -> str:
@@ -105,9 +127,9 @@ def _redacted_error(value: object) -> str:
 class ModUpdateTransferControl:
     """Thread-safe pause/cancel controller shared by UI and transfer backends.
 
-    aria2 processes are stopped while paused and restarted against their
-    ``.aria2`` control files on resume.  Stream downloads wait between chunks,
-    preserving their ``.part`` file for a byte-range resume.
+    Transfer processes are stopped while paused and restarted against their
+    backend state on resume. Stream downloads wait between chunks, preserving
+    their ``.part`` file for a byte-range resume.
     """
 
     def __init__(self) -> None:
@@ -1403,8 +1425,8 @@ def discover_mod_updates(
                 torrent_descriptor = b""
                 if p2p_enabled and candidate.torrent_file_name:
                     try:
-                        if _aria2_path(config) is None:
-                            raise FileNotFoundError("aria2c is not bundled")
+                        if _monotorrent_path(config) is None:
+                            raise FileNotFoundError("MonoTorrent host is not bundled")
                         torrent_descriptor = _read_torrent_descriptor(candidate, timeout, config)
                         remote_files = _torrent_remote_files(torrent_descriptor, candidate)
                     except Exception:
@@ -1837,6 +1859,23 @@ def _aria2_path(config: Mapping[str, object] | None = None) -> Path | None:
     return None
 
 
+def _monotorrent_path(config: Mapping[str, object] | None = None) -> Path | None:
+    config = config or {}
+    candidates = [
+        str(config.get("monotorrent_path") or "").strip(),
+        str(config.get("mod_upgrade_monotorrent_path") or "").strip(),
+    ]
+    bundled_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
+    candidates.extend((
+        str(bundled_root / "tools" / "monotorrent" / "OnionProtocol.MonoTorrentHost.exe"),
+        str(Path(__file__).resolve().parents[2] / "third_party" / "monotorrent" / "OnionProtocol.MonoTorrentHost.exe"),
+    ))
+    for raw in candidates:
+        if raw and Path(raw).is_file():
+            return Path(raw)
+    return None
+
+
 def _run_resumable_process(
     command: list[str],
     *,
@@ -1899,13 +1938,80 @@ def _run_resumable_process(
         return
 
 
-def _torrent_private(descriptor: bytes) -> bool:
-    root, _end = _bdecode(descriptor)
-    info = root.get(b"info") if isinstance(root, dict) else None
-    return bool(isinstance(info, dict) and int(info.get(b"private") or 0) == 1)
+def _run_monotorrent_process(
+    command: list[str],
+    completion_path: Path,
+    *,
+    keep_seeding: bool,
+    control: ModUpdateTransferControl | None,
+    cancel: Callable[[], bool] | None,
+    inactivity_timeout: float,
+    activity_probe: Callable[[], int],
+) -> subprocess.Popen | None:
+    """Wait for the selected files, then detach a successful seed process."""
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    last_activity = time.monotonic()
+    last_value = activity_probe()
+    while True:
+        completion_path.unlink(missing_ok=True)
+        if control:
+            control.wait(cancel)
+        elif cancel and cancel():
+            raise InterruptedError("cancelled")
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            creationflags=creationflags,
+        )
+        if control:
+            control.register(process)
+        paused_restart = False
+        detached = False
+        try:
+            while process.poll() is None and not completion_path.is_file():
+                if (control and control.cancelled) or (cancel and cancel()):
+                    process.terminate()
+                    raise InterruptedError("cancelled")
+                if control and control.paused:
+                    process.terminate()
+                    paused_restart = True
+                    break
+                value = activity_probe()
+                if value != last_value:
+                    last_value = value
+                    last_activity = time.monotonic()
+                elif time.monotonic() - last_activity >= max(1.0, inactivity_timeout):
+                    process.terminate()
+                    raise TimeoutError("Torrent transfer made no progress")
+                time.sleep(0.1)
+            if completion_path.is_file():
+                if keep_seeding and process.poll() is None:
+                    with _MONOTORRENT_SEED_LOCK:
+                        _MONOTORRENT_SEED_PROCESSES.add(process)
+                    detached = True
+                    return process
+                process.wait(timeout=5)
+            stdout, stderr = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            stdout, stderr = process.communicate()
+        finally:
+            if control:
+                control.unregister(process)
+            if not detached and process.poll() is None:
+                process.terminate()
+        if paused_restart:
+            if control:
+                control.wait(cancel)
+            continue
+        if process.returncode != 0:
+            raise IOError((stderr or stdout or "MonoTorrent transfer failed").strip())
+        return None
 
 
-def _download_torrent_with_aria2(
+def _download_torrent_with_monotorrent(
     descriptor: bytes,
     destination: Path,
     *,
@@ -1914,44 +2020,54 @@ def _download_torrent_with_aria2(
     selected_paths: Iterable[str] = (),
     control: ModUpdateTransferControl | None = None,
     cancel: Callable[[], bool] | None = None,
-) -> None:
-    binary = _aria2_path(config)
+) -> subprocess.Popen | None:
+    binary = _monotorrent_path(config)
     if binary is None:
-        raise FileNotFoundError("aria2c is not bundled or configured")
+        raise FileNotFoundError("MonoTorrent host is not bundled or configured")
     destination.mkdir(parents=True, exist_ok=True)
-    torrent_path = destination / ".onion-update.torrent"
+    cache_directory = destination / ".monotorrent-cache"
+    cache_directory.mkdir(parents=True, exist_ok=True)
+    torrent_path = cache_directory / ".onion-update.torrent"
     torrent_path.write_bytes(descriptor)
     remote_entries = _torrent_remote_files(descriptor, ModUpdateManifest("", "", "", ""))
     selected = {_normalize_relative_path(item).casefold() for item in selected_paths if str(item or "").strip()}
-    selected_indexes = [str(index) for index, item in enumerate(remote_entries, 1) if not selected or item.torrent_path.casefold() in selected]
-    if selected and not selected_indexes:
+    selected_entries = [item for item in remote_entries if not selected or item.torrent_path.casefold() in selected]
+    if selected and not selected_entries:
         raise ValueError("selected Torrent files are not present in metadata")
-    private = _torrent_private(descriptor)
-    command = [
-        str(binary), "--no-conf=true", "--enable-rpc=true", "--rpc-listen-all=false",
-        f"--rpc-listen-port={secrets.randbelow(10000) + 40000}", f"--rpc-secret={secrets.token_urlsafe(24)}", "--seed-time=0",
-        "--dir", str(destination), "--file-allocation=none", "--allow-overwrite=true",
-        "--auto-file-renaming=false", "--check-integrity=true", "--bt-enable-lpd=false",
-        f"--bt-enable-dht={'false' if private else 'true'}",
-        f"--bt-enable-peer-exchange={'false' if private else 'true'}",
-    ]
-    if selected_indexes and len(selected_indexes) < len(remote_entries):
-        command.append("--select-file=" + ",".join(selected_indexes))
     torrent_settings = config.get("mod_upgrade") if isinstance(config, Mapping) and isinstance(config.get("mod_upgrade"), dict) else {}
-    torrent_limit = int(torrent_settings.get("download_limit") or 0)
-    if torrent_limit > 0:
-        command.append(f"--max-overall-download-limit={torrent_limit}")
-    command.append(str(torrent_path))
+    request_path = cache_directory / "request.json"
+    completion_path = cache_directory / "complete.marker"
+    keep_seeding = bool(torrent_settings.get("p2p_seed_after_complete", True))
+    request = {
+        "torrentPath": str(torrent_path),
+        "destination": str(destination),
+        "cacheDirectory": str(cache_directory),
+        "selectedPaths": [item.torrent_path for item in selected_entries],
+        "listenPort": max(0, int(torrent_settings.get("p2p_port") or 0)),
+        "portForward": bool(torrent_settings.get("p2p_port_forward", False)),
+        "downloadLimit": max(0, int(torrent_settings.get("download_limit") or 0)),
+        "uploadLimit": max(0, int(torrent_settings.get("p2p_upload_limit") or 0)),
+        "seedAfterComplete": keep_seeding,
+        "completionPath": str(completion_path),
+    }
+    request_path.write_text(json.dumps(request, ensure_ascii=True), encoding="utf-8")
+    command = [str(binary), str(request_path)]
     try:
-        _run_resumable_process(
+        seed_process = _run_monotorrent_process(
             command,
+            completion_path,
+            keep_seeding=keep_seeding,
             control=control,
             cancel=cancel,
             inactivity_timeout=max(180.0, float(timeout)),
-            activity_probe=lambda: sum(path.stat().st_size for path in destination.rglob("*") if path.is_file() and path != torrent_path),
+            activity_probe=lambda: sum(path.stat().st_size for path in destination.rglob("*") if path.is_file() and path != torrent_path and path != request_path),
         )
     finally:
-        torrent_path.unlink(missing_ok=True)
+        request_path.unlink(missing_ok=True)
+        completion_path.unlink(missing_ok=True)
+        if locals().get("seed_process") is None:
+            torrent_path.unlink(missing_ok=True)
+    return locals().get("seed_process")
 
 
 def _download_with_backend(
@@ -2135,6 +2251,8 @@ def apply_mod_update(
             task_items: list[ModUpdateBatchItem] = []
             task_changed = False
             task_failed = False
+            torrent_detached = False
+            torrent_seed_process: subprocess.Popen | None = None
             try:
                 # Phase 1: download and validate everything before touching the game.
                 required = sum(max(0, int(item.remote_size or 0)) for item in selected_items if item.is_download)
@@ -2149,7 +2267,7 @@ def apply_mod_update(
                             urllib.parse.unquote(str((urllib.parse.parse_qs(urllib.parse.urlparse(item.remote_url).query).get("path") or [item.relative_path])[0]))
                             for item in torrent_items
                         ]
-                        _download_torrent_with_aria2(
+                        torrent_seed_process = _download_torrent_with_monotorrent(
                             task.torrent_descriptor,
                             task_root,
                             timeout=timeout,
@@ -2158,6 +2276,7 @@ def apply_mod_update(
                             control=control,
                             cancel=cancel,
                         )
+                        torrent_detached = torrent_seed_process is not None
                     except InterruptedError:
                         raise
                     except Exception as torrent_error:
@@ -2322,7 +2441,10 @@ def apply_mod_update(
                         target.parent.mkdir(parents=True, exist_ok=True)
                         batch_item.journal_state = "replace_planned"
                         _atomic_json(manifest_path, asdict(batch))
-                        os.replace(staged, target)
+                        if torrent_detached and str(item.remote_url).startswith("torrent://"):
+                            shutil.copy2(staged, target)
+                        else:
+                            os.replace(staged, target)
                         batch_item.new_size = target.stat().st_size
                         batch_item.new_sha256 = _file_sha256(target)
                         batch_item.status = "applied"
@@ -2339,6 +2461,14 @@ def apply_mod_update(
                     changed_paths.extend(Path(item.target_path) for item in task_items if item.status in {"applied", "backed_up"})
             except Exception as exc:
                 task_failed = True
+                if torrent_seed_process is not None:
+                    with _MONOTORRENT_SEED_LOCK:
+                        _MONOTORRENT_SEED_PROCESSES.discard(torrent_seed_process)
+                    try:
+                        if torrent_seed_process.poll() is None:
+                            torrent_seed_process.terminate()
+                    except OSError:
+                        pass
                 if isinstance(exc, InterruptedError):
                     batch.status = "cancelled"
                 else:
@@ -2349,7 +2479,7 @@ def apply_mod_update(
                 if batch.status == "cancelled":
                     break
             finally:
-                if not task_failed:
+                if not task_failed and not torrent_detached:
                     shutil.rmtree(task_root, ignore_errors=True)
             if task_failed and batch.status == "cancelled":
                 break
@@ -2363,7 +2493,7 @@ def apply_mod_update(
     finally:
         batch.finished_at = time.time()
         _atomic_json(manifest_path, asdict(batch))
-        if batch.status == "completed":
+        if batch.status == "completed" and not _MONOTORRENT_SEED_PROCESSES:
             shutil.rmtree(stage_root, ignore_errors=True)
     if changed:
         cleanup = clear_sideloader_zipmod_cache(config or {})

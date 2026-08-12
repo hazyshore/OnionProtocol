@@ -13,6 +13,8 @@ dist/
 *.egg-info/
 .nuitka-cache/
 nuitka-crash-report.xml
+tools/monotorrent_host/bin/
+tools/monotorrent_host/obj/
 
 # Local app caches and temporary work folders
 .onion_cache/

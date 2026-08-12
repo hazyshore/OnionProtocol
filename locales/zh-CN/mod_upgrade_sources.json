@@ -36,8 +36,8 @@
     "modupgrade.simple.status.new": "需要下载",
     "modupgrade.simple.status.update": "需要更新",
     "modupgrade.simple.status.extra": "本地多出",
-    "modupgrade.simple.p2p": "P2P",
-    "modupgrade.simple.p2p_tooltip": "启用后优先使用 Torrent，完成后不做种",
+    "modupgrade.simple.p2p": "P2P（MonoTorrent）",
+    "modupgrade.simple.p2p_tooltip": "使用 MonoTorrent 加入 KKManager 同一 swarm；完成后继续做种",
     "modupgrade.simple.cleanup_backups": "清理备份",
     "modupgrade.simple.cleanup_confirm": "将永久删除该升级批次的备份，无法恢复。继续吗？",
     "modupgrade.simple.history_detail": "批次详情"

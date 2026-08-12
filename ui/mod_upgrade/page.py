@@ -115,6 +115,10 @@ class ModUpgradePage:
             "direct_concurrency": 3,
             "staging_retention_days": 7,
             "use_aria2": True,
+            "p2p_port": 0,
+            "p2p_port_forward": False,
+            "p2p_upload_limit": 0,
+            "p2p_seed_after_complete": True,
         }.items():
             settings.setdefault(key, value)
         self.p2p_button = QPushButton(tr("modupgrade.simple.p2p"))

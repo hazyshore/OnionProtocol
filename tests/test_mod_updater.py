@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 import zipfile
@@ -263,3 +264,74 @@ def test_remote_update_index_refuses_partial_publish(tmp_path):
     incomplete = RemoteModUpdateIndex("kk", errors=["directory failed"])
     with pytest.raises(ValueError):
         write_remote_mod_update_index(incomplete, tmp_path / "catalog.json")
+
+
+def test_monotorrent_path_prefers_explicit_runtime(tmp_path: Path):
+    from core.koi_loader.mod_updater import _monotorrent_path
+
+    runtime = tmp_path / "MonoTorrentHost.exe"
+    runtime.write_bytes(b"runtime")
+    assert _monotorrent_path({"mod_upgrade_monotorrent_path": str(runtime)}) == runtime
+
+
+def test_monotorrent_request_contains_selection_and_seeding_settings(tmp_path: Path, monkeypatch):
+    from core.koi_loader import mod_updater
+
+    runtime = tmp_path / "MonoTorrentHost.exe"
+    runtime.write_bytes(b"runtime")
+
+    def bencode(value):
+        if isinstance(value, int):
+            return f"i{value}e".encode("ascii")
+        if isinstance(value, bytes):
+            return str(len(value)).encode("ascii") + b":" + value
+        if isinstance(value, list):
+            return b"l" + b"".join(bencode(item) for item in value) + b"e"
+        return b"d" + b"".join(bencode(key) + bencode(value[key]) for key in sorted(value)) + b"e"
+
+    descriptor = bencode({
+        b"announce": b"http://127.0.0.1:1/a",
+        b"info": {
+            b"files": [
+                {b"length": 3, b"path": [b"keep.bin"]},
+                {b"length": 4, b"path": [b"skip.bin"]},
+            ],
+            b"name": b"root",
+            b"piece length": 16384,
+            b"pieces": b"0" * 20,
+        },
+    })
+    captured = {}
+
+    def fake_run(command, completion_path, **kwargs):
+        captured["command"] = command
+        captured["request"] = json.loads(Path(command[1]).read_text(encoding="utf-8"))
+        captured["keep_seeding"] = kwargs["keep_seeding"]
+        completion_path.write_text("complete", encoding="ascii")
+        return "seed-process"
+
+    monkeypatch.setattr(mod_updater, "_run_monotorrent_process", fake_run)
+    detached = mod_updater._download_torrent_with_monotorrent(
+        descriptor,
+        tmp_path / "downloads",
+        timeout=1,
+        selected_paths=["root/keep.bin"],
+        config={
+            "mod_upgrade_monotorrent_path": str(runtime),
+            "mod_upgrade": {
+                "p2p_port": 23456,
+                "p2p_port_forward": True,
+                "p2p_upload_limit": 1024,
+                "p2p_seed_after_complete": True,
+            },
+        },
+    )
+
+    assert detached == "seed-process"
+    assert captured["command"][0] == str(runtime)
+    assert captured["request"]["selectedPaths"] == ["root/keep.bin"]
+    assert captured["request"]["listenPort"] == 23456
+    assert captured["request"]["portForward"] is True
+    assert captured["request"]["uploadLimit"] == 1024
+    assert captured["request"]["seedAfterComplete"] is True
+    assert captured["keep_seeding"] is True
