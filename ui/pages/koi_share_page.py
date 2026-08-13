@@ -1013,25 +1013,18 @@ def _selected_share_cleanup_output(self) -> str:
     return _line_path_text(getattr(self, "koi_share_cleanup_output_line", None), getattr(self, "koi_share_cleanup_output_folder", ""))
 
 
-def _selected_share_cleanup_backup(self) -> str:
-    return _line_path_text(getattr(self, "koi_share_cleanup_backup_line", None), getattr(self, "koi_share_cleanup_backup_folder", ""))
-
-
 def _cleanup_options_from_ui(self) -> CleanupOptions:
     source = _selected_share_cleanup_source(self)
     return CleanupOptions(
         source_root=source,
         output_root=_selected_share_cleanup_output(self),
-        backup_root=_selected_share_cleanup_backup(self),
         recursive=_checkbox_checked(self, "koi_share_cleanup_recursive_check", True),
-        backup_enabled=_checkbox_checked(self, "koi_share_cleanup_backup_check", True),
         normalize_mods=_checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", True),
         split_generations=_checkbox_checked(self, "koi_share_cleanup_split_generations_check", True),
         remove_invalid_layers=_checkbox_checked(self, "koi_share_cleanup_remove_invalid_check", True),
         flatten_generations=_checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
         clean_garbage=_checkbox_checked(self, "koi_share_cleanup_clean_garbage_check", False),
         strict_duplicate_check=_checkbox_checked(self, "koi_share_cleanup_strict_check", True),
-        move_sources=_checkbox_checked(self, "koi_share_cleanup_move_sources_check", False),
     ).normalized()
 
 
@@ -1255,10 +1248,8 @@ def _set_share_organize_busy(self, busy: bool) -> None:
         "koi_share_package_button",
         "koi_share_cleanup_source_line",
         "koi_share_cleanup_output_line",
-        "koi_share_cleanup_backup_line",
         "koi_share_cleanup_choose_source_button",
         "koi_share_cleanup_choose_output_button",
-        "koi_share_cleanup_choose_backup_button",
         "koi_share_cleanup_open_source_button",
         "koi_share_cleanup_open_output_button",
         "koi_share_cleanup_scan_button",
@@ -1590,16 +1581,13 @@ def _share_organize_current_options(self) -> dict[str, object]:
         "cleanup": {
             "source": _selected_share_cleanup_source(self),
             "output": _selected_share_cleanup_output(self),
-            "backup": _selected_share_cleanup_backup(self),
             "recursive": _checkbox_checked(self, "koi_share_cleanup_recursive_check", True),
-            "backup_enabled": _checkbox_checked(self, "koi_share_cleanup_backup_check", True),
             "normalize_mods": _checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", True),
             "split_generations": _checkbox_checked(self, "koi_share_cleanup_split_generations_check", True),
             "remove_invalid_layers": _checkbox_checked(self, "koi_share_cleanup_remove_invalid_check", True),
             "flatten_generations": _checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
             "clean_garbage": _checkbox_checked(self, "koi_share_cleanup_clean_garbage_check", False),
             "strict_duplicate_check": _checkbox_checked(self, "koi_share_cleanup_strict_check", True),
-            "move_sources": _checkbox_checked(self, "koi_share_cleanup_move_sources_check", False),
         },
     }
 
@@ -1642,20 +1630,17 @@ def apply_share_organize_options_from_config(self) -> None:
         for attr_name, key in (
             ("koi_share_cleanup_source_line", "source"),
             ("koi_share_cleanup_output_line", "output"),
-            ("koi_share_cleanup_backup_line", "backup"),
         ):
             if cleanup_options.get(key):
                 _set_line_path(getattr(self, attr_name, None), cleanup_options.get(key))
         for attr_name, key in (
             ("koi_share_cleanup_recursive_check", "recursive"),
-            ("koi_share_cleanup_backup_check", "backup_enabled"),
             ("koi_share_cleanup_normalize_mods_check", "normalize_mods"),
             ("koi_share_cleanup_split_generations_check", "split_generations"),
             ("koi_share_cleanup_remove_invalid_check", "remove_invalid_layers"),
             ("koi_share_cleanup_flatten_check", "flatten_generations"),
             ("koi_share_cleanup_clean_garbage_check", "clean_garbage"),
             ("koi_share_cleanup_strict_check", "strict_duplicate_check"),
-            ("koi_share_cleanup_move_sources_check", "move_sources"),
         ):
             _set_checkbox_from_config(self, attr_name, cleanup_options, key)
 
@@ -1717,20 +1702,12 @@ def choose_share_cleanup_source(self) -> None:
         source = Path(folder)
         if not _selected_share_cleanup_output(self):
             _apply_cleanup_path(self, "output", str(source.parent / f"OnionProtocol_整理_{datetime.now():%Y%m%d_%H%M%S}"))
-        if not _selected_share_cleanup_backup(self):
-            _apply_cleanup_path(self, "backup", str(source.parent / f"OnionProtocol_备份_{datetime.now():%Y%m%d_%H%M%S}"))
 
 
 def choose_share_cleanup_output(self) -> None:
     folder = QFileDialog.getExistingDirectory(self, tr("share.cleanup.choose_output"), _selected_share_cleanup_output(self))
     if folder:
         _apply_cleanup_path(self, "output", folder)
-
-
-def choose_share_cleanup_backup(self) -> None:
-    folder = QFileDialog.getExistingDirectory(self, tr("share.cleanup.choose_backup"), _selected_share_cleanup_backup(self))
-    if folder:
-        _apply_cleanup_path(self, "backup", folder)
 
 
 def scan_share_cleanup_ui(self) -> None:
@@ -1831,7 +1808,7 @@ def restore_share_cleanup_manifest_ui(self) -> None:
     status_label = getattr(self, "koi_share_cleanup_status_label", None)
     if status_label is not None:
         status_label.setText(tr("share.cleanup.status.restored", count=len(plan.entries)))
-    for attr, value in (("source", plan.options.source_root), ("output", plan.options.output_root), ("backup", plan.options.backup_root)):
+    for attr, value in (("source", plan.options.source_root), ("output", plan.options.output_root)):
         _set_line_path(getattr(self, f"koi_share_cleanup_{attr}_line", None), value)
     refresh_share_organize_table(self)
     _refresh_share_organize_action_buttons(self)
@@ -2076,11 +2053,9 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
 
     path_row("share.cleanup.source", "source", "share.cleanup.source_placeholder", lambda: choose_share_cleanup_source(self))
     path_row("share.cleanup.output", "output", "share.cleanup.output_placeholder", lambda: choose_share_cleanup_output(self))
-    path_row("share.cleanup.backup", "backup", "share.cleanup.backup_placeholder", lambda: choose_share_cleanup_backup(self))
 
     options_row = QHBoxLayout()
     cleanup_checks = (
-        ("koi_share_cleanup_backup_check", "share.cleanup.backup_enabled", "share.cleanup.tip.backup", True),
         ("koi_share_cleanup_recursive_check", "share.cleanup.recursive", "share.cleanup.tip.recursive", True),
         ("koi_share_cleanup_normalize_mods_check", "share.cleanup.normalize_mods", "share.cleanup.tip.normalize_mods", True),
         ("koi_share_cleanup_split_generations_check", "share.cleanup.split_generations", "share.cleanup.tip.split_generations", True),
@@ -2088,7 +2063,6 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
         ("koi_share_cleanup_flatten_check", "share.cleanup.flatten", "share.cleanup.tip.flatten", False),
         ("koi_share_cleanup_clean_garbage_check", "share.cleanup.clean_garbage", "share.cleanup.tip.clean_garbage", False),
         ("koi_share_cleanup_strict_check", "share.cleanup.strict", "share.cleanup.tip.strict", True),
-        ("koi_share_cleanup_move_sources_check", "share.cleanup.move_sources", "share.cleanup.tip.move_sources", False),
     )
     for attr_name, label_key, tooltip_key, checked in cleanup_checks:
         checkbox = QCheckBox(tr(label_key))

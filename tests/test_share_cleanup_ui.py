@@ -37,11 +37,11 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     setup_share_organize_tab(host, tab)
     assert host.koi_share_organize_mode_combo.findData("cleanup") >= 0
     assert host.koi_share_organize_mode_combo.findData("mixed") == -1
-    assert host.koi_share_cleanup_backup_check.isChecked()
-    assert not host.koi_share_cleanup_move_sources_check.isChecked()
+    assert not hasattr(host, "koi_share_cleanup_backup_check")
+    assert not hasattr(host, "koi_share_cleanup_backup_line")
+    assert not hasattr(host, "koi_share_cleanup_move_sources_check")
     assert not hasattr(host, "koi_share_cleanup_result_button")
     for attr_name in (
-        "koi_share_cleanup_backup_check",
         "koi_share_cleanup_recursive_check",
         "koi_share_cleanup_normalize_mods_check",
         "koi_share_cleanup_split_generations_check",
@@ -49,7 +49,6 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
         "koi_share_cleanup_flatten_check",
         "koi_share_cleanup_clean_garbage_check",
         "koi_share_cleanup_strict_check",
-        "koi_share_cleanup_move_sources_check",
     ):
         assert getattr(host, attr_name).toolTip()
 

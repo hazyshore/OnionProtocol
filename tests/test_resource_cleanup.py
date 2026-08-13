@@ -24,7 +24,6 @@ def _options(root: Path, **kwargs) -> CleanupOptions:
     values = dict(
         source_root=str(root),
         output_root=str(root.parent / "out"),
-        backup_root=str(root.parent / "backup"),
     )
     values.update(kwargs)
     return CleanupOptions(**values)
@@ -45,36 +44,7 @@ def test_cleanup_output_path_boundaries(tmp_path: Path) -> None:
     assert validate_cleanup_paths(_options(source, output_root=str(source)))
     assert validate_cleanup_paths(_options(source, output_root=str(source / "nested")))
     assert not validate_cleanup_paths(
-        _options(
-            source,
-            output_root=str(tmp_path),
-            backup_root=str(tmp_path / "backup2"),
-        )
-    )
-
-
-def test_cleanup_backup_path_boundaries(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    source.mkdir()
-
-    assert validate_cleanup_paths(_options(source, backup_root=str(source)))
-    assert validate_cleanup_paths(_options(source, backup_root=str(source / "nested")))
-    assert not validate_cleanup_paths(
-        _options(
-            source,
-            output_root=str(tmp_path / "out2"),
-            backup_root=str(tmp_path),
-        )
-    )
-
-
-def test_cleanup_output_and_backup_must_differ(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    source.mkdir()
-    shared = tmp_path / "shared"
-
-    assert validate_cleanup_paths(
-        _options(source, output_root=str(shared), backup_root=str(shared))
+        _options(source, output_root=str(tmp_path))
     )
 
 
@@ -83,8 +53,6 @@ def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> N
     source.mkdir()
     keys = (
         "share.cleanup.output_inside_source",
-        "share.cleanup.backup_inside_source",
-        "share.cleanup.output_backup_same",
         "share.cleanup.index_source_label",
     )
     for locale in ("zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "ru-RU"):
@@ -98,24 +66,8 @@ def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> N
         output_error = validate_cleanup_paths(
             _options(source, output_root=str(source / "nested"))
         )
-        backup_error = validate_cleanup_paths(
-            _options(source, backup_root=str(source / "backup"))
-        )
-        same_error = validate_cleanup_paths(
-            _options(
-                source,
-                output_root=str(tmp_path / "same"),
-                backup_root=str(tmp_path / "same"),
-            )
-        )
         assert output_error == tr_for_locale(
             "zh-CN", "share.cleanup.output_inside_source"
-        )
-        assert backup_error == tr_for_locale(
-            "zh-CN", "share.cleanup.backup_inside_source"
-        )
-        assert same_error == tr_for_locale(
-            "zh-CN", "share.cleanup.output_backup_same"
         )
     finally:
         configure_i18n(previous_locale)
@@ -126,7 +78,7 @@ def test_scan_classifies_files_and_preserves_relative_path(tmp_path: Path) -> No
     (source / "nested").mkdir(parents=True)
     (source / "nested" / "texture_skin.png").write_bytes(b"texture")
     (source / "notes.txt").write_text("hello", encoding="utf-8")
-    plan = scan_cleanup(_options(source, backup_enabled=False))
+    plan = scan_cleanup(_options(source))
     categories = {entry.category for entry in plan.entries}
     assert "贴图" in categories
     assert any(entry.relative_source == "nested/texture_skin.png" for entry in plan.entries)
@@ -165,7 +117,7 @@ def test_scene_cards_are_grouped_by_timeline_mode_not_author(tmp_path: Path, mon
         )
 
     monkeypatch.setattr(cleanup_module, "detect_card", fake_detect)
-    plan = scan_cleanup(_options(source, backup_enabled=False))
+    plan = scan_cleanup(_options(source))
     static = next(item for item in plan.entries if item.source.endswith("static.png"))
     dynamic = next(item for item in plan.entries if item.source.endswith("dynamic.png"))
 
@@ -193,7 +145,7 @@ def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -
     (source / "latest-alpha.json").write_text('{"version": 1}', encoding="utf-8")
     with zipfile.ZipFile(source / "ordinary.zip", "w") as archive_file:
         archive_file.writestr("readme.txt", "ordinary archive")
-    plan = scan_cleanup(_options(source, backup_enabled=False))
+    plan = scan_cleanup(_options(source))
     assert "installer.exe" in plan.skipped_paths
     archive = next(item for item in plan.entries if item.source.endswith("archive.rar"))
     manual = next(item for item in plan.entries if item.source.endswith("manual.pdf"))
@@ -215,7 +167,7 @@ def test_unknown_generic_resources_are_shared_and_preview_images_stay_together(t
     (source / "Package" / "5 PREVIEW" / "render.jpg").write_bytes(b"jpg")
     (source / "Package" / "Overlays" / "face.png").write_bytes(b"texture")
     (source / "Package" / "heels.txt").write_text("heel", encoding="utf-8")
-    plan = scan_cleanup(_options(source, backup_enabled=False))
+    plan = scan_cleanup(_options(source))
     preview_png = next(item for item in plan.entries if item.source.endswith("render.png"))
     preview_jpg = next(item for item in plan.entries if item.source.endswith("render.jpg"))
     texture = next(item for item in plan.entries if item.source.endswith("face.png"))
@@ -234,7 +186,7 @@ def test_missing_mod_version_is_warning_not_review_block(tmp_path: Path) -> None
     with zipfile.ZipFile(source / "no-version.zipmod", "w") as archive:
         archive.writestr("manifest.xml", "<manifest><guid>com.test.mod</guid><name>Test Mod</name></manifest>")
         archive.writestr("abdata/test.bytes", b"mod")
-    entry = next(item for item in scan_cleanup(_options(source, backup_enabled=False)).entries if item.kind == "mod")
+    entry = next(item for item in scan_cleanup(_options(source)).entries if item.kind == "mod")
     assert entry.status == "pending"
     assert entry.reason.endswith("manifest:version_missing")
     assert not entry.error
@@ -245,7 +197,7 @@ def test_archive_with_nested_zipmod_is_marked_for_followup(tmp_path: Path) -> No
     source.mkdir()
     with zipfile.ZipFile(source / "bundle.zip", "w") as archive:
         archive.writestr("package/mod.zipmod", b"not a standalone manifest")
-    entry = next(item for item in scan_cleanup(_options(source, backup_enabled=False)).entries)
+    entry = next(item for item in scan_cleanup(_options(source)).entries)
     assert entry.reason == "archive:nested_zipmod"
     assert entry.target.startswith("其他文件/压缩包/")
 
@@ -255,7 +207,7 @@ def test_strict_duplicate_check_skips_same_hash_with_different_names(tmp_path: P
     source.mkdir()
     (source / "first.bin").write_bytes(b"same content")
     (source / "second.bin").write_bytes(b"same content")
-    plan = scan_cleanup(_options(source, backup_enabled=False))
+    plan = scan_cleanup(_options(source))
     result = execute_cleanup(plan)
     assert result.copied == 1
     assert result.skipped == 1
@@ -268,7 +220,7 @@ def test_other_files_have_program_and_media_buckets(tmp_path: Path) -> None:
     source.mkdir()
     (source / "tool.py").write_text("print('ok')", encoding="utf-8")
     (source / "clip.mp4").write_bytes(b"video")
-    plan = scan_cleanup(_options(source, backup_enabled=False))
+    plan = scan_cleanup(_options(source))
     program = next(item for item in plan.entries if item.source.endswith("tool.py"))
     media = next(item for item in plan.entries if item.source.endswith("clip.mp4"))
     assert program.target.startswith("其他文件/程序与源码/")
@@ -284,7 +236,7 @@ def test_author_package_context_classifies_texture_preview_and_highheel(tmp_path
     (source / "5 PREVIEW" / "CharaStudio-Render.jpg").write_bytes(b"preview")
     (source / "6 BepInEx_config_Stiletto_Heels" / "[Alice]_shoes.txt").write_text("heel", encoding="utf-8")
 
-    plan = scan_cleanup(_options(source, backup_enabled=False))
+    plan = scan_cleanup(_options(source))
     texture = next(item for item in plan.entries if item.source.endswith("body_overlay.png"))
     preview = next(item for item in plan.entries if item.source.endswith("CharaStudio-Render.jpg"))
     highheel = next(item for item in plan.entries if item.source.endswith("[Alice]_shoes.txt"))
@@ -341,7 +293,7 @@ def test_same_hash_is_skipped_and_manifest_can_resume(tmp_path: Path) -> None:
     source.mkdir()
     item = source / "file.bin"
     item.write_bytes(b"same")
-    plan = scan_cleanup(_options(source, backup_enabled=False))
+    plan = scan_cleanup(_options(source))
     first = execute_cleanup(plan)
     second_plan = cleanup_plan_from_manifest(first.manifest_path)
     assert second_plan.entries == []
@@ -349,12 +301,36 @@ def test_same_hash_is_skipped_and_manifest_can_resume(tmp_path: Path) -> None:
     assert payload["stage"] == "completed"
 
 
+def test_legacy_manifest_backup_options_are_ignored(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    item = source / "file.bin"
+    item.write_bytes(b"data")
+    plan = scan_cleanup(_options(source))
+    result = execute_cleanup(plan)
+    payload = json.loads(Path(result.manifest_path).read_text(encoding="utf-8"))
+    payload["plan"]["options"].update(
+        {
+            "backup_root": str(tmp_path / "legacy-backup"),
+            "backup_enabled": True,
+            "move_sources": True,
+        }
+    )
+    payload["plan"]["entries"][0]["backup_mode"] = "hardlink"
+    Path(result.manifest_path).write_text(json.dumps(payload), encoding="utf-8")
+
+    restored = cleanup_plan_from_manifest(result.manifest_path)
+
+    assert not hasattr(restored.options, "backup_enabled")
+    assert not hasattr(restored.options, "move_sources")
+
+
 def test_single_file_failure_does_not_abort_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "source"
     source.mkdir()
     (source / "a.bin").write_bytes(b"a")
     (source / "b.bin").write_bytes(b"b")
-    plan = scan_cleanup(_options(source, backup_enabled=False))
+    plan = scan_cleanup(_options(source))
     import core.koi_loader.resource_cleanup as module
 
     original = module.shutil.copy2
@@ -368,7 +344,7 @@ def test_single_file_failure_does_not_abort_batch(tmp_path: Path, monkeypatch: p
     assert any(entry.status == "copied" for entry in plan.entries)
 
 
-def test_garbage_is_review_only_by_default_and_backup_uses_link_or_copy(tmp_path: Path) -> None:
+def test_garbage_is_review_only_by_default(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
     (source / "desktop.ini").write_bytes(b"junk")
@@ -378,7 +354,7 @@ def test_garbage_is_review_only_by_default_and_backup_uses_link_or_copy(tmp_path
     assert garbage.status == "review"
     result = execute_cleanup(plan)
     assert result.awaiting_review == 1
-    assert any(item.backup_mode in {"hardlink", "copy"} for item in plan.entries if item.reason != "garbage_name")
+    assert (source / "asset_KKS_KK.bin").is_file()
 
 
 def test_different_content_gets_collision_suffix(tmp_path: Path) -> None:
@@ -389,7 +365,7 @@ def test_different_content_gets_collision_suffix(tmp_path: Path) -> None:
     out.mkdir()
     (out / "其他文件" / "文档").mkdir(parents=True)
     (out / "其他文件" / "文档" / "a.txt").write_text("two", encoding="utf-8")
-    plan = scan_cleanup(_options(source, output_root=str(out), backup_enabled=False))
+    plan = scan_cleanup(_options(source, output_root=str(out)))
     result = execute_cleanup(plan)
     assert list((out / "其他文件" / "文档").glob("a_2.txt"))
     assert result.copied == 1

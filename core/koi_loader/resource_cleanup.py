@@ -111,13 +111,6 @@ def _is_inside(child: Path, parent: Path) -> bool:
         return False
 
 
-def _same_volume(first: Path, second: Path) -> bool:
-    try:
-        return first.resolve(strict=False).drive.casefold() == second.resolve(strict=False).drive.casefold()
-    except Exception:
-        return False
-
-
 def _contains_keyword(path: Path, keywords: Iterable[str]) -> str:
     haystack = str(path).replace("\\", "/").casefold()
     for raw in keywords:
@@ -482,16 +475,13 @@ def _create_unique_target(target: Path, source_hash: str, strict_hash: bool) -> 
 class CleanupOptions:
     source_root: str
     output_root: str = ""
-    backup_root: str = ""
     recursive: bool = True
-    backup_enabled: bool = True
     normalize_mods: bool = True
     split_generations: bool = True
     remove_invalid_layers: bool = True
     flatten_generations: bool = False
     clean_garbage: bool = False
     strict_duplicate_check: bool = True
-    move_sources: bool = False
     texture_keywords: tuple[str, ...] = _DEFAULT_TEXTURE_KEYWORDS
     highheel_keywords: tuple[str, ...] = _DEFAULT_HIGHHEEL_KEYWORDS
     invalid_folders: tuple[str, ...] = _DEFAULT_INVALID_FOLDERS
@@ -503,13 +493,12 @@ class CleanupOptions:
     def normalized(self) -> "CleanupOptions":
         source = Path(self.source_root).resolve(strict=False)
         output = Path(self.output_root).resolve(strict=False) if self.output_root else source.parent / f"OnionProtocol_整理_{datetime.now():%Y%m%d_%H%M%S}"
-        backup = Path(self.backup_root).resolve(strict=False) if self.backup_root else source.parent / f"OnionProtocol_备份_{datetime.now():%Y%m%d_%H%M%S}"
         return CleanupOptions(
-            source_root=str(source), output_root=str(output), backup_root=str(backup), recursive=bool(self.recursive),
-            backup_enabled=bool(self.backup_enabled), normalize_mods=bool(self.normalize_mods),
+            source_root=str(source), output_root=str(output), recursive=bool(self.recursive),
+            normalize_mods=bool(self.normalize_mods),
             split_generations=bool(self.split_generations), remove_invalid_layers=bool(self.remove_invalid_layers),
             flatten_generations=bool(self.flatten_generations), clean_garbage=bool(self.clean_garbage),
-            strict_duplicate_check=bool(self.strict_duplicate_check), move_sources=bool(self.move_sources),
+            strict_duplicate_check=bool(self.strict_duplicate_check),
             texture_keywords=tuple(self.texture_keywords or _DEFAULT_TEXTURE_KEYWORDS),
             highheel_keywords=tuple(self.highheel_keywords or _DEFAULT_HIGHHEEL_KEYWORDS),
             invalid_folders=tuple(self.invalid_folders or _DEFAULT_INVALID_FOLDERS),
@@ -538,7 +527,6 @@ class CleanupEntry:
     source_sha256: str = ""
     status: str = "pending"
     error: str = ""
-    backup_mode: str = ""
     # Scene-card Timeline details are persisted so a cleanup can be audited
     # or resumed without losing the reason for the dynamic/static grouping.
     scene_timeline_present: bool = False
@@ -575,7 +563,6 @@ class CleanupPlan:
 class CleanupResult:
     plan: CleanupPlan
     output_root: str
-    backup_root: str
     copied: int = 0
     moved: int = 0
     skipped: int = 0
@@ -583,8 +570,6 @@ class CleanupResult:
     mod_packed: int = 0
     mod_restructured: int = 0
     mod_standardized: int = 0
-    backed_up: int = 0
-    backup_failures: int = 0
     ignored: int = 0
     awaiting_review: int = 0
     errors: int = 0
@@ -598,15 +583,10 @@ def validate_cleanup_paths(options: CleanupOptions) -> str:
     normalized = options.normalized()
     source = Path(normalized.source_root)
     output = Path(normalized.output_root)
-    backup = Path(normalized.backup_root)
     if not source.is_dir():
         return tr("share.cleanup.invalid_source", path=source)
     if _is_inside(output, source):
         return tr("share.cleanup.output_inside_source")
-    if _is_inside(backup, source):
-        return tr("share.cleanup.backup_inside_source")
-    if _path_key(output) == _path_key(backup):
-        return tr("share.cleanup.output_backup_same")
     return ""
 
 
@@ -915,18 +895,6 @@ def scan_cleanup(options: CleanupOptions, progress: Callable[[int, int, str], bo
     return plan
 
 
-def _backup_file(source: Path, backup: Path) -> str:
-    backup.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        if _same_volume(source, backup):
-            os.link(str(source), str(backup))
-            return "hardlink"
-    except Exception:
-        pass
-    shutil.copy2(source, backup)
-    return "copy"
-
-
 def _move_to_recycle_bin(path: Path) -> str:
     """Move a file to the platform recycle bin when available."""
     if os.name == "nt":
@@ -970,13 +938,12 @@ def _manifest_payload(result: CleanupResult, stage: str) -> dict[str, object]:
         "stage": stage,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "output_root": result.output_root,
-        "backup_root": result.backup_root,
         "stats": {
             "copied": result.copied, "moved": result.moved, "skipped": result.skipped,
-            "normalized": result.normalized, "backed_up": result.backed_up,
+            "normalized": result.normalized,
             "mod_packed": result.mod_packed, "mod_restructured": result.mod_restructured,
             "mod_standardized": result.mod_standardized,
-            "backup_failures": result.backup_failures, "awaiting_review": result.awaiting_review,
+            "awaiting_review": result.awaiting_review,
             "ignored": result.ignored,
             "errors": result.errors,
         },
@@ -994,17 +961,11 @@ def execute_cleanup(
     reason = validate_cleanup_paths(options)
     if reason:
         raise ValueError(reason)
-    if options.move_sources and not options.backup_enabled:
-        raise ValueError("moving sources requires backups to be enabled")
     output = Path(options.output_root)
-    backup = Path(options.backup_root)
     output.mkdir(parents=True, exist_ok=True)
-    if options.backup_enabled:
-        backup.mkdir(parents=True, exist_ok=True)
     result = CleanupResult(
         plan=plan,
         output_root=str(output),
-        backup_root=str(backup),
         ignored=len(plan.skipped_paths),
     )
     manifest_path = output / _MANIFEST_NAME
@@ -1073,18 +1034,6 @@ def execute_cleanup(
                         continue
             is_garbage = entry.reason == "garbage_name"
             if is_garbage and options.clean_garbage:
-                if options.backup_enabled:
-                    backup_path = backup / entry.relative_source
-                    try:
-                        entry.backup_mode = _backup_file(source, backup_path)
-                        result.backed_up += 1
-                    except Exception as exc:
-                        entry.backup_mode = "failed"
-                        entry.error = f"backup: {exc}"
-                        result.backup_failures += 1
-                        entry.status = "error"
-                        result.errors += 1
-                        continue
                 try:
                     entry.status = _move_to_recycle_bin(source)
                     result.moved += 1
@@ -1153,44 +1102,6 @@ def execute_cleanup(
                 _remember_hash(source, entry.source_sha256, target)
                 if collision == "renamed":
                     entry.reason = f"{entry.reason};renamed"
-            backup_ok = True
-            if options.backup_enabled:
-                backup_path = backup / entry.relative_source
-                try:
-                    if source.is_dir():
-                        modes: set[str] = set()
-                        for item in source.rglob("*"):
-                            if not item.is_file():
-                                continue
-                            item_backup = backup_path / item.relative_to(source)
-                            modes.add(_backup_file(item, item_backup))
-                            result.backed_up += 1
-                        entry.backup_mode = "+".join(sorted(modes)) or "empty"
-                    else:
-                        entry.backup_mode = _backup_file(source, backup_path)
-                        result.backed_up += 1
-                except Exception as exc:
-                    entry.backup_mode = "failed"
-                    entry.error = f"backup: {exc}"
-                    result.backup_failures += 1
-                    backup_ok = False
-            if options.move_sources and backup_ok and entry.status in {"copied", "normalized"}:
-                target_verified = target.exists()
-                if target_verified and target.is_file() and entry.status == "copied":
-                    try:
-                        target_verified = _sha256(target) == _sha256(source)
-                    except Exception:
-                        target_verified = False
-                if not target_verified:
-                    entry.error = (entry.error + "; " if entry.error else "") + "target verification failed"
-                    result.errors += 1
-                    continue
-                if source.is_dir():
-                    shutil.rmtree(source)
-                else:
-                    source.unlink()
-                entry.status = "moved"
-                result.moved += 1
             if progress is not None and progress(index, total, source.name) is False:
                 result.cancelled = True
                 break
@@ -1213,8 +1124,6 @@ def execute_cleanup(
         f"  Packed raw Mod directories: {result.mod_packed}",
         f"  Fixed redundant archive roots: {result.mod_restructured}",
         f"  Standard Mod outputs: {result.mod_standardized}",
-        f"Backed up: {result.backed_up}",
-        f"Backup failures: {result.backup_failures}",
         f"Awaiting review: {result.awaiting_review}",
         f"Errors: {result.errors}",
         f"Ignored program files: {result.ignored}",
@@ -1243,12 +1152,19 @@ def cleanup_plan_from_manifest(path: str | Path) -> CleanupPlan:
     raw_options = raw_plan.get("options")
     if not isinstance(raw_options, dict):
         raise ValueError("cleanup options missing")
-    options = CleanupOptions(**raw_options).normalized()
+    # Older cleanup manifests may contain the removed backup/move settings.
+    # Ignore those keys so interrupted legacy tasks can still be reopened.
+    compatible_options = dict(raw_options)
+    for removed_key in ("backup_root", "backup_enabled", "move_sources"):
+        compatible_options.pop(removed_key, None)
+    options = CleanupOptions(**compatible_options).normalized()
     entries: list[CleanupEntry] = []
     for item in raw_plan.get("entries") or []:
         if not isinstance(item, dict):
             continue
-        entry = CleanupEntry(**item)
+        compatible_entry = dict(item)
+        compatible_entry.pop("backup_mode", None)
+        entry = CleanupEntry(**compatible_entry)
         source = Path(entry.source)
         target = Path(options.output_root) / entry.target
         if entry.status in {"copied", "moved", "normalized", "skipped"} and target.exists():
