@@ -5,6 +5,7 @@ import zipfile
 from pathlib import Path
 
 from app.i18n import tr
+from core.koi_loader.scene_timeline import inspect_scene_timeline
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from ui.pages.koi_share_options import _detect_card_info
 
@@ -96,7 +97,12 @@ def share_scene_author_for_card(path: str | Path, info=None) -> str:
     return "未知作者"  # i18n: ignore - stable fallback used in generated folder paths.
 
 
-def mixed_centralized_subdir(kind: str, file_type: str = "", scene_author: str = "") -> str:
+def mixed_centralized_subdir(
+    kind: str,
+    file_type: str = "",
+    scene_author: str = "",
+    scene_timeline_present: bool = False,
+) -> str:
     kind = str(kind or "").strip().lower()
     file_type = str(file_type or "").strip().lower()
     if kind == "mod":
@@ -104,8 +110,8 @@ def mixed_centralized_subdir(kind: str, file_type: str = "", scene_author: str =
     if kind != "card":
         return ""
     if file_type == "scene":
-        author = mixed_safe_group_name(scene_author or "未知作者")  # i18n: ignore - stable generated path segment.
-        return f"场景卡/{author}"  # i18n: ignore - stable generated path segment.
+        scene_mode = "动态" if scene_timeline_present else "静态"  # i18n: ignore - stable generated path segment.
+        return f"场景卡/{scene_mode}"  # i18n: ignore - stable generated path segment.
     if file_type in {"coordinate", "clothes"}:
         return "服装卡"  # i18n: ignore - stable generated path segment.
     return "角色卡"  # i18n: ignore - stable generated path segment.
@@ -118,14 +124,15 @@ def mixed_target_label(
     group_name: str = "",
     file_type: str = "",
     scene_author: str = "",
+    scene_timeline_present: bool = False,
 ) -> tuple[str, str, str]:
     output_root = str(output_root or "").strip()
     layout_mode = "grouped" if layout_mode == "grouped" else "centralized"
     if kind == "card":
         target_subdir = (
-            f"{mixed_safe_group_name(group_name)}/card"
-            if layout_mode == "grouped"
-            else mixed_centralized_subdir(kind, file_type, scene_author)
+            mixed_centralized_subdir(kind, file_type, scene_author, scene_timeline_present)
+            if file_type == "scene" or layout_mode == "centralized"
+            else f"{mixed_safe_group_name(group_name)}/card"
         )
         target = str(Path(output_root) / target_subdir) if output_root else tr("share.organize.output_not_selected")
         return (target, tr("share.organize.copy_to", path=target_subdir), target_subdir)
@@ -154,6 +161,8 @@ def classify_mixed_file(
     file_type = ""
     game = ""
     scene_author = ""
+    scene_timeline_present = False
+    scene_timeline_classification = "static"
     type_label = tr("share.organize.type.unrecognized")
     name = path.stem
     status_code = "skip"
@@ -172,6 +181,13 @@ def classify_mixed_file(
                 name = str(getattr(info, "character_name", "") or path.stem)
                 if file_type == "scene":
                     scene_author = share_scene_author_for_card(path, info)
+                    try:
+                        timeline = inspect_scene_timeline(path)
+                    except Exception:
+                        timeline = None
+                    if timeline is not None:
+                        scene_timeline_present = bool(timeline.timeline_present)
+                        scene_timeline_classification = str(timeline.classification or "static")
                 status_code = "pending"
                 status = tr("share.organize.status.pending")
             elif getattr(info, "is_png", False):
@@ -228,6 +244,7 @@ def classify_mixed_file(
         group_name,
         file_type,
         scene_author,
+        scene_timeline_present,
     )
     return {
         "path": str(path),
@@ -237,6 +254,8 @@ def classify_mixed_file(
         "game": game,
         "file_type": file_type,
         "scene_author": scene_author,
+        "scene_timeline_present": scene_timeline_present,
+        "scene_timeline_classification": scene_timeline_classification,
         "suffix": suffix or "-",
         "target_label": target_label,
         "action_label": action_label,

@@ -1692,6 +1692,7 @@ def _refresh_queue_target_labels(self) -> None:
             str(row.get("group_name") or _organize_safe_group_name(row)),
             str(row.get("file_type") or ""),
             str(row.get("scene_author") or ""),
+            bool(row.get("scene_timeline_present", False)),
         )
         row["target_label"] = target_label
         row["action_label"] = action_label
@@ -2435,6 +2436,9 @@ def _share_organize_folder_card_payload(self) -> tuple[list[str], dict[str, dict
             "game": str(row.get("game") or ""),
             "file_type": str(row.get("file_type") or ""),
             "scene_author": str(row.get("scene_author") or ""),
+            "scene_timeline_present": bool(row.get("scene_timeline_present", False)),
+            "scene_timeline_classification": str(row.get("scene_timeline_classification") or "static"),
+            "organize_scene_by_timeline": str(row.get("file_type") or "") == "scene",
         }
         metadata[str(Path(path))] = item_metadata
         metadata[Path(path).name] = item_metadata
@@ -2628,6 +2632,11 @@ def create_share_package_ui(
                 "organize_file_type": normalized_type,
                 "scene_author": str(queued_meta.get("scene_author") or "").strip()
                 or (_share_scene_author_for_card(card, info) if normalized_type == "scene" else ""),
+                "scene_timeline_present": bool(queued_meta.get("scene_timeline_present", False)),
+                "scene_timeline_classification": str(
+                    queued_meta.get("scene_timeline_classification") or "static"
+                ),
+                "organize_scene_by_timeline": bool(queued_meta.get("organize_scene_by_timeline", False)),
             }
             card_metadata[str(Path(card))] = metadata
             card_metadata[Path(card).name] = metadata
