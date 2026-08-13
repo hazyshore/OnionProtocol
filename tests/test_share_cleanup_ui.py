@@ -51,6 +51,13 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
         "koi_share_cleanup_strict_check",
     ):
         assert getattr(host, attr_name).toolTip()
+    assert host.koi_share_cleanup_recursive_check.isChecked()
+    assert not host.koi_share_cleanup_normalize_mods_check.isChecked()
+    assert host.koi_share_cleanup_split_generations_check.isChecked()
+    assert host.koi_share_cleanup_remove_invalid_check.isChecked()
+    assert not host.koi_share_cleanup_flatten_check.isChecked()
+    assert not host.koi_share_cleanup_clean_garbage_check.isChecked()
+    assert host.koi_share_cleanup_strict_check.isChecked()
 
     _set_share_organize_mode(host, "cleanup")
     assert host.koi_share_cleanup_panel.isVisibleTo(tab)

@@ -528,7 +528,7 @@
     "share.cleanup.move_sources": "Move sources (advanced)",
     "share.cleanup.tip.backup": "Keep a complete source backup before execution; use hard links on the same volume and copy as fallback.",
     "share.cleanup.tip.recursive": "Scan all subdirectories under the download directory; when off, process only its direct files.",
-    "share.cleanup.tip.normalize_mods": "Pack raw Mod folders as ZIPMOD, remove a single redundant root, and write readable standard Mod outputs.",
+    "share.cleanup.tip.normalize_mods": "Pack raw Mod folders as ZIPMOD, remove a single redundant root, and write readable standard Mod outputs. Enabling this option will significantly increase cleanup time.",
     "share.cleanup.tip.split_generations": "Distinguish KK/KKS and generation one/two for cards and textures; shared Mods stay in the common Mod folder.",
     "share.cleanup.tip.remove_invalid": "Remove UserData, chara, card, cards and other invalid path layers, merging repeated nested folders.",
     "share.cleanup.tip.flatten": "Remove existing generation folder names such as 一代/二代, gen1, and gen2 from relative paths.",

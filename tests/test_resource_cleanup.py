@@ -59,6 +59,18 @@ def test_default_output_uses_source_folder_name(tmp_path: Path) -> None:
     assert "OnionProtocol_整理_" not in output.name
 
 
+def test_cleanup_safe_default_options() -> None:
+    options = CleanupOptions(source_root="Downloads")
+
+    assert options.recursive is True
+    assert options.normalize_mods is False
+    assert options.split_generations is True
+    assert options.remove_invalid_layers is True
+    assert options.flatten_generations is False
+    assert options.clean_garbage is False
+    assert options.strict_duplicate_check is True
+
+
 def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
@@ -70,6 +82,9 @@ def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> N
         for key in keys:
             value = tr_for_locale(locale, key)
             assert value and not value.startswith("[["), (locale, key, value)
+
+    assert "大幅增加整理时间" in tr_for_locale("zh-CN", "share.cleanup.tip.normalize_mods")
+    assert "significantly increase cleanup time" in tr_for_locale("en-US", "share.cleanup.tip.normalize_mods")
 
     previous_locale = current_locale()
     try:
@@ -264,7 +279,7 @@ def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
     _zipmod(source / "KKS [Alice].zipmod", author="")
-    plan = scan_cleanup(_options(source))
+    plan = scan_cleanup(_options(source, normalize_mods=True))
     entry = next(item for item in plan.entries if item.kind == "mod")
     assert entry.author == "Alice"
     result = execute_cleanup(plan)
@@ -290,7 +305,7 @@ def test_raw_mod_directory_is_packed(tmp_path: Path) -> None:
         "<manifest><guid>com.raw.mod</guid><author>Bob</author><version>1</version></manifest>",
         encoding="utf-8",
     )
-    plan = scan_cleanup(_options(source))
+    plan = scan_cleanup(_options(source, normalize_mods=True))
     raw_entry = next(entry for entry in plan.entries if entry.kind == "mod_dir")
     assert raw_entry.target.startswith("Mod/")
     assert raw_entry.target.count("/") == 1

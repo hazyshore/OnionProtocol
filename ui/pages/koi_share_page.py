@@ -1019,7 +1019,7 @@ def _cleanup_options_from_ui(self) -> CleanupOptions:
         source_root=source,
         output_root=_selected_share_cleanup_output(self),
         recursive=_checkbox_checked(self, "koi_share_cleanup_recursive_check", True),
-        normalize_mods=_checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", True),
+        normalize_mods=_checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", False),
         split_generations=_checkbox_checked(self, "koi_share_cleanup_split_generations_check", True),
         remove_invalid_layers=_checkbox_checked(self, "koi_share_cleanup_remove_invalid_check", True),
         flatten_generations=_checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
@@ -1582,7 +1582,7 @@ def _share_organize_current_options(self) -> dict[str, object]:
             "source": _selected_share_cleanup_source(self),
             "output": _selected_share_cleanup_output(self),
             "recursive": _checkbox_checked(self, "koi_share_cleanup_recursive_check", True),
-            "normalize_mods": _checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", True),
+            "normalize_mods": _checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", False),
             "split_generations": _checkbox_checked(self, "koi_share_cleanup_split_generations_check", True),
             "remove_invalid_layers": _checkbox_checked(self, "koi_share_cleanup_remove_invalid_check", True),
             "flatten_generations": _checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
@@ -2062,7 +2062,7 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     options_row = QHBoxLayout()
     cleanup_checks = (
         ("koi_share_cleanup_recursive_check", "share.cleanup.recursive", "share.cleanup.tip.recursive", True),
-        ("koi_share_cleanup_normalize_mods_check", "share.cleanup.normalize_mods", "share.cleanup.tip.normalize_mods", True),
+        ("koi_share_cleanup_normalize_mods_check", "share.cleanup.normalize_mods", "share.cleanup.tip.normalize_mods", False),
         ("koi_share_cleanup_split_generations_check", "share.cleanup.split_generations", "share.cleanup.tip.split_generations", True),
         ("koi_share_cleanup_remove_invalid_check", "share.cleanup.remove_invalid", "share.cleanup.tip.remove_invalid", True),
         ("koi_share_cleanup_flatten_check", "share.cleanup.flatten", "share.cleanup.tip.flatten", False),

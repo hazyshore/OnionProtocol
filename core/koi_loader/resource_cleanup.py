@@ -476,7 +476,7 @@ class CleanupOptions:
     source_root: str
     output_root: str = ""
     recursive: bool = True
-    normalize_mods: bool = True
+    normalize_mods: bool = False
     split_generations: bool = True
     remove_invalid_layers: bool = True
     flatten_generations: bool = False
