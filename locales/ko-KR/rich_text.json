@@ -153,7 +153,9 @@
         "text": "압축 도구 상태, 소프트웨어 정보 및 릴리스 노트",
         "role": "subtitle_plain"
       }
-    ]
+    ],
+    "page.plugin_manager.title": [{"text": "플러그인 ", "role": "title_emphasis"}, {"text": "관리자", "role": "title_plain"}],
+    "page.plugin_manager.subtitle": [{"text": "BepInEx 플러그인을 정적으로 스캔하고 의존성과 작업을 안전하게 관리", "role": "subtitle_plain"}]
   },
   "theme_rich_text": {
     "re_zero_isekai": {
@@ -308,7 +310,9 @@
           "text": "압축 도구 상태, 소프트웨어 정보 및 릴리스 노트",
           "role": "page_subtitle_parchment"
         }
-      ]
+      ],
+      "page.plugin_manager.title": [{"text": "플러그인 ", "role": "title_ice"}, {"text": "관리자", "role": "re_zero_title_plain"}],
+      "page.plugin_manager.subtitle": [{"text": "BepInEx 플러그인을 정적으로 스캔하고 의존성과 작업을 안전하게 관리", "role": "page_subtitle_parchment"}]
     }
   }
 }

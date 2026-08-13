@@ -94,6 +94,7 @@ from ui.pages.koi_share_page import setup_koi_share_page
 from ui.pages.koi_coordinate_page import setup_koi_coordinate_page
 from ui.mod_repository import auto_load_zipmod_index_on_startup, setup_koi_zipmod_page
 from ui.mod_upgrade import setup_mod_upgrade_page
+from ui.plugin_manager import setup_plugin_manager_page
 from ui.pages.koi_scene_page import setup_koi_scene_page
 from ui.pages.checkin_page import setup_checkin_page
 from ui.pages.unpack_page import setup_unpack_page
@@ -273,6 +274,7 @@ TOOL_PATHS_CONFIG_KEY = "tool_paths"
 DEFAULT_WINDOW_SIZE = (1340, 840)
 MINIMUM_WINDOW_SIZE = DEFAULT_WINDOW_SIZE
 MOD_UPGRADE_PAGE_INDEX = 7
+PLUGIN_MANAGER_PAGE_INDEX = 13
 SCENE_PAGE_INDEX = 8
 CHECKIN_PAGE_INDEX = 9
 LOG_PAGE_INDEX = 10
@@ -286,6 +288,7 @@ PAGE_BACKGROUND_KEYS = {
     4: "koi_share",
     6: "koi_zipmod",
     MOD_UPGRADE_PAGE_INDEX: "mod_upgrade",
+    PLUGIN_MANAGER_PAGE_INDEX: "plugin_manager",
     SCENE_PAGE_INDEX: "koi_scene",
     CHECKIN_PAGE_INDEX: "checkin",
     LOG_PAGE_INDEX: "log",
@@ -743,7 +746,7 @@ class AutoUnpackerApp(QMainWindow):
         buttons = [
             getattr(self, "btn_nav_hide", None), getattr(self, "btn_nav_unpack", None), getattr(self, "btn_nav_pack", None),
             getattr(self, "btn_nav_koi_manage", None), getattr(self, "btn_nav_koi_editor", None), getattr(self, "btn_nav_koi_share", None),
-            getattr(self, "btn_nav_koi_zipmod", None), getattr(self, "btn_nav_mod_upgrade", None), getattr(self, "btn_nav_koi_scene", None),
+            getattr(self, "btn_nav_koi_zipmod", None), getattr(self, "btn_nav_mod_upgrade", None), getattr(self, "btn_nav_plugin_manager", None), getattr(self, "btn_nav_koi_scene", None),
             getattr(self, "btn_nav_checkin", None), getattr(self, "btn_nav_log", None), getattr(self, "btn_nav_settings", None), getattr(self, "btn_nav_about", None),
         ]
         for button in buttons:
@@ -796,7 +799,7 @@ class AutoUnpackerApp(QMainWindow):
             if hasattr(self, "content_layout"):
                 self.content_layout.setContentsMargins(0, 0, 0, 0)
                 self.content_layout.setSpacing(0)
-        elif current_index in {0, 3, 4, 6, MOD_UPGRADE_PAGE_INDEX, SCENE_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}:
+        elif current_index in {0, 3, 4, 6, MOD_UPGRADE_PAGE_INDEX, PLUGIN_MANAGER_PAGE_INDEX, SCENE_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}:
             self._scale_layout(getattr(self, "right_layout", None), (18, 4, 18, 16), 6)
             self._scale_layout(getattr(self, "content_layout", None), (0, 0, 0, 0), 0)
         else:
@@ -1212,6 +1215,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_share", None),
             getattr(self, "btn_nav_koi_zipmod", None),
             getattr(self, "btn_nav_mod_upgrade", None),
+            getattr(self, "btn_nav_plugin_manager", None),
             getattr(self, "btn_nav_koi_scene", None),
             getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
@@ -1330,6 +1334,7 @@ class AutoUnpackerApp(QMainWindow):
             getattr(self, "btn_nav_koi_share", None),
             getattr(self, "btn_nav_koi_zipmod", None),
             getattr(self, "btn_nav_mod_upgrade", None),
+            getattr(self, "btn_nav_plugin_manager", None),
             getattr(self, "btn_nav_koi_scene", None),
             getattr(self, "btn_nav_checkin", None),
             getattr(self, "btn_nav_log", None),
@@ -1404,6 +1409,8 @@ class AutoUnpackerApp(QMainWindow):
             self.btn_nav_koi_zipmod.setChecked(index == 6)
         if hasattr(self, 'btn_nav_mod_upgrade'):
             self.btn_nav_mod_upgrade.setChecked(index == MOD_UPGRADE_PAGE_INDEX)
+        if hasattr(self, 'btn_nav_plugin_manager'):
+            self.btn_nav_plugin_manager.setChecked(index == PLUGIN_MANAGER_PAGE_INDEX)
         if hasattr(self, 'btn_nav_koi_scene'):
             self.btn_nav_koi_scene.setChecked(index == SCENE_PAGE_INDEX)
         if hasattr(self, 'btn_nav_checkin'):
@@ -1431,6 +1438,7 @@ class AutoUnpackerApp(QMainWindow):
                 4: page_text("koi_share"),
                 6: page_text("koi_zipmod"),
                 MOD_UPGRADE_PAGE_INDEX: page_text("mod_upgrade"),
+                PLUGIN_MANAGER_PAGE_INDEX: page_text("plugin_manager"),
                 SCENE_PAGE_INDEX: page_text("koi_scene"),
                 CHECKIN_PAGE_INDEX: page_text("checkin"),
                 LOG_PAGE_INDEX: page_text("log"),
@@ -1440,7 +1448,7 @@ class AutoUnpackerApp(QMainWindow):
             title, subtitle, status = page_meta.get(index, page_meta[0])
             self.apply_rich_page_titles(index, title, subtitle)
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_page_title"):
-                enabled = index in {0, 3, 4, 6, MOD_UPGRADE_PAGE_INDEX, SCENE_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}
+                enabled = index in {0, 3, 4, 6, MOD_UPGRADE_PAGE_INDEX, PLUGIN_MANAGER_PAGE_INDEX, SCENE_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX}
                 title_segments = resolve_rich_text(getattr(self, "current_theme", None), f"page.{self.page_key_for_index(index)}.title", title)
                 subtitle_segments = resolve_rich_text(getattr(self, "current_theme", None), f"page.{self.page_key_for_index(index)}.subtitle", subtitle)
                 if hasattr(self.top_bar, "set_page_title_segments"):
@@ -1450,7 +1458,7 @@ class AutoUnpackerApp(QMainWindow):
             elif hasattr(self, "top_bar") and hasattr(self.top_bar, "title_label"):
                 self.top_bar.title_label.setText(tr("window.fallback_title"))
             if hasattr(self, 'page_header_bar'):
-                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, MOD_UPGRADE_PAGE_INDEX, SCENE_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX})
+                self.page_header_bar.setVisible(index not in {CARD_BROWSER_PAGE_INDEX, 0, 3, 4, 6, MOD_UPGRADE_PAGE_INDEX, PLUGIN_MANAGER_PAGE_INDEX, SCENE_PAGE_INDEX, CHECKIN_PAGE_INDEX, LOG_PAGE_INDEX, SETTINGS_PAGE_INDEX, ABOUT_PAGE_INDEX})
             self._apply_current_page_edge_mode()
             if hasattr(self, 'side_status'):
                 self.side_status.setText(status)
@@ -1724,6 +1732,7 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_koi_share = self.create_nav_button(tr("nav.share"), "CardShare.svg")
         self.btn_nav_koi_zipmod = self.create_nav_button(tr("nav.mod_repository"), "Modcangku.svg")
         self.btn_nav_mod_upgrade = self.create_nav_button(tr("nav.mod_upgrade"), "Modcangku.svg")
+        self.btn_nav_plugin_manager = self.create_nav_button(tr("nav.plugin_manager"), "PluginManager.svg")
         self.btn_nav_koi_scene = self.create_nav_button(tr("nav.scene"), "CardScene.svg")
         self.btn_nav_checkin = self.create_nav_button(tr("nav.checkin"), "checkin.svg")
         self.btn_nav_log = self.create_nav_button(tr("nav.log"), "log.svg")
@@ -1735,6 +1744,7 @@ class AutoUnpackerApp(QMainWindow):
         self.nav_group.addButton(self.btn_nav_koi_share, 4)
         self.nav_group.addButton(self.btn_nav_koi_zipmod, 6)
         self.nav_group.addButton(self.btn_nav_mod_upgrade, MOD_UPGRADE_PAGE_INDEX)
+        self.nav_group.addButton(self.btn_nav_plugin_manager, PLUGIN_MANAGER_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_koi_scene, SCENE_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_checkin, CHECKIN_PAGE_INDEX)
         self.nav_group.addButton(self.btn_nav_log, LOG_PAGE_INDEX)
@@ -1746,6 +1756,7 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_koi_share.clicked.connect(lambda: self.switch_page(4))
         self.btn_nav_koi_zipmod.clicked.connect(lambda: self.switch_page(6))
         self.btn_nav_mod_upgrade.clicked.connect(lambda: self.switch_page(MOD_UPGRADE_PAGE_INDEX))
+        self.btn_nav_plugin_manager.clicked.connect(lambda: self.switch_page(PLUGIN_MANAGER_PAGE_INDEX))
         self.btn_nav_koi_scene.clicked.connect(lambda: self.switch_page(SCENE_PAGE_INDEX))
         self.btn_nav_checkin.clicked.connect(lambda: self.switch_page(CHECKIN_PAGE_INDEX))
         self.btn_nav_log.clicked.connect(lambda: self.switch_page(LOG_PAGE_INDEX))
@@ -1757,6 +1768,7 @@ class AutoUnpackerApp(QMainWindow):
         sidebar_layout.addWidget(self.btn_nav_koi_share)
         sidebar_layout.addWidget(self.btn_nav_koi_zipmod)
         sidebar_layout.addWidget(self.btn_nav_mod_upgrade)
+        sidebar_layout.addWidget(self.btn_nav_plugin_manager)
         sidebar_layout.addWidget(self.btn_nav_koi_scene)
         sidebar_layout.addWidget(self.btn_nav_checkin)
         sidebar_layout.addWidget(self.btn_nav_log)
@@ -1836,6 +1848,7 @@ class AutoUnpackerApp(QMainWindow):
         self.tab_koi_coordinate = QWidget()
         self.tab_koi_zipmod = QWidget()
         self.tab_mod_upgrade = QWidget()
+        self.tab_plugin_manager = QWidget()
         self.tab_koi_scene = QWidget()
         self.tab_checkin = QWidget()
         self.tab_log = QWidget()
@@ -1854,6 +1867,7 @@ class AutoUnpackerApp(QMainWindow):
         self.content_stack.addWidget(self.tab_log)
         self.content_stack.addWidget(self.tab_settings)
         self.content_stack.addWidget(self.tab_about)
+        self.content_stack.addWidget(self.tab_plugin_manager)
         content_layout.addWidget(self.content_stack, 1)
         right_layout.addWidget(self.content_frame, 1)
 
@@ -1865,6 +1879,7 @@ class AutoUnpackerApp(QMainWindow):
         self.setup_koi_coordinate_tab()
         self.setup_koi_zipmod_tab()
         self.setup_mod_upgrade_tab()
+        self.setup_plugin_manager_tab()
         self.setup_koi_scene_tab()
         self.setup_checkin_tab()
         self.setup_log_tab()
@@ -2050,6 +2065,9 @@ class AutoUnpackerApp(QMainWindow):
 
     def setup_mod_upgrade_tab(self):
         setup_mod_upgrade_page(self)
+
+    def setup_plugin_manager_tab(self):
+        setup_plugin_manager_page(self)
 
     def _start_mod_upgrade_auto_check(self):
         controller = getattr(self, "mod_upgrade_controller", None)
@@ -3428,7 +3446,7 @@ class AutoUnpackerApp(QMainWindow):
             cancel_unpack.setEnabled(bool(busy and mode == "unpack"))
         nav_names = (
             "btn_nav_unpack", "btn_nav_pack", "btn_nav_koi_manage", "btn_nav_koi_editor",
-            "btn_nav_koi_share", "btn_nav_koi_zipmod", "btn_nav_mod_upgrade",
+            "btn_nav_koi_share", "btn_nav_koi_zipmod", "btn_nav_mod_upgrade", "btn_nav_plugin_manager",
             "btn_nav_koi_scene", "btn_nav_checkin", "btn_nav_log", "btn_nav_settings", "btn_nav_about",
         )
         allowed_while_busy = {"btn_nav_log"}
@@ -3460,6 +3478,26 @@ class AutoUnpackerApp(QMainWindow):
             or (hasattr(self, 'pack_worker') and self.pack_worker.isRunning())
         ):
             QMessageBox.warning(self, tr("task.running.title"), tr("task.running.close_blocked"))
+            event.ignore()
+            return
+        plugin_thread = getattr(self, "plugin_scan_thread", None)
+        if plugin_thread is not None and plugin_thread.isRunning():
+            worker = getattr(self, "plugin_scan_worker", None)
+            if worker is not None:
+                worker.cancel()
+            if not getattr(self, "_plugin_scan_close_pending", False):
+                self._plugin_scan_close_pending = True
+                plugin_thread.finished.connect(lambda: QTimer.singleShot(0, self.close))
+            event.ignore()
+            return
+        requirement_thread = getattr(self, "plugin_requirement_thread", None)
+        if requirement_thread is not None and requirement_thread.isRunning():
+            worker = getattr(self, "plugin_requirement_worker", None)
+            if worker is not None:
+                worker.cancel()
+            if not getattr(self, "_plugin_requirement_close_pending", False):
+                self._plugin_requirement_close_pending = True
+                requirement_thread.finished.connect(lambda: QTimer.singleShot(0, self.close))
             event.ignore()
             return
         upgrade = getattr(self, "mod_upgrade_controller", None)

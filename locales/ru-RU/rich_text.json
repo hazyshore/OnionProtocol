@@ -153,7 +153,9 @@
         "text": "Состояние архиваторов, сведения о программе и примечания к выпуску",
         "role": "subtitle_plain"
       }
-    ]
+    ],
+    "page.plugin_manager.title": [{"text": "Менеджер ", "role": "title_emphasis"}, {"text": "плагинов", "role": "title_plain"}],
+    "page.plugin_manager.subtitle": [{"text": "Статическое сканирование BepInEx, зависимости и безопасные операции", "role": "subtitle_plain"}]
   },
   "theme_rich_text": {
     "re_zero_isekai": {
@@ -308,7 +310,9 @@
           "text": "Состояние архиваторов, сведения о программе и примечания к выпуску",
           "role": "page_subtitle_parchment"
         }
-      ]
+      ],
+      "page.plugin_manager.title": [{"text": "Менеджер ", "role": "title_ice"}, {"text": "плагинов", "role": "re_zero_title_plain"}],
+      "page.plugin_manager.subtitle": [{"text": "Статическое сканирование BepInEx, зависимости и безопасные операции", "role": "page_subtitle_parchment"}]
     }
   }
 }

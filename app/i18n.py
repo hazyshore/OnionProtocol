@@ -21,6 +21,11 @@ _FORMATTER = string.Formatter()
 _LOG = logging.getLogger(__name__)
 
 
+def _contains_html(value: str) -> bool:
+    """Treat the documented <GUID> filename token as plain text, not markup."""
+    return bool(_HTML_RE.search(str(value).replace("<GUID>", "")))
+
+
 class CatalogError(ValueError):
     pass
 
@@ -445,6 +450,23 @@ def _load_catalog(locales_root: Path, info: LocaleInfo) -> _Catalog:
             raise CatalogError(f"Unable to read catalog {path}: {exc}") from exc
         if not isinstance(payload, dict):
             raise CatalogError(f"Catalog {path} must contain an object")
+        inherited_locale = str(payload.get("inherit") or "").strip()
+        if inherited_locale:
+            inherited_path = locales_root / normalize_locale(inherited_locale) / relative
+            try:
+                inherited = json.loads(inherited_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                raise CatalogError(f"Unable to read inherited catalog {inherited_path}: {exc}") from exc
+            if not isinstance(inherited, dict) or inherited.get("inherit"):
+                raise CatalogError(f"Invalid inherited catalog {inherited_path}")
+            merged = dict(inherited)
+            for section in ("strings", "plurals", "rich_text", "theme_rich_text"):
+                base_values = inherited.get(section, {})
+                override_values = payload.get(section, {})
+                if not isinstance(base_values, dict) or not isinstance(override_values, dict):
+                    raise CatalogError(f"Inherited section {section} in {path} must be an object")
+                merged[section] = {**base_values, **override_values}
+            payload = merged
         _merge_strings(strings, payload.get("strings", {}), path)
         _merge_plurals(plurals, payload.get("plurals", {}), path)
         _merge_rich(rich_text, payload.get("rich_text", {}), path)
@@ -464,7 +486,7 @@ def _merge_strings(target: dict[str, str], values: Any, path: Path) -> None:
         key = str(key).strip()
         if key in target:
             raise CatalogError(f"Duplicate translation key {key} in {path}")
-        if not isinstance(value, str) or _HTML_RE.search(value):
+        if not isinstance(value, str) or _contains_html(value):
             raise CatalogError(f"Translation {key} in {path} must be plain text")
         target[key] = value
 
@@ -481,7 +503,7 @@ def _merge_plurals(target: dict[str, dict[str, str]], values: Any, path: Path) -
             if (
                 form not in {"zero", "one", "few", "many", "other"}
                 or not isinstance(value, str)
-                or _HTML_RE.search(value)
+                or _contains_html(value)
             ):
                 raise CatalogError(f"Invalid plural form {key}.{form} in {path}")
             cleaned[str(form)] = value
@@ -505,7 +527,7 @@ def _merge_rich(
             ):
                 raise CatalogError(f"Invalid segment {key}[{index}] in {path}")
             unknown = set(segment) - allowed
-            if unknown or _HTML_RE.search(segment["text"]):
+            if unknown or _contains_html(segment["text"]):
                 raise CatalogError(
                     f"Invalid rich segment fields {key}[{index}] in {path}: {sorted(unknown)}"
                 )

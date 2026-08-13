@@ -26,6 +26,7 @@
 | 角色卡编辑 | 深度读取角色卡 MessagePack 数据、基础字段编辑、预览图替换、保存写回 |
 | 分享整理导入 | 队列 / 混合来源整理、角色卡依赖补齐、G-Pack 基线排除、分享包导入、资源对账 |
 | Mod 仓库 | zipmod 全局索引、GUID 搜索、预览表、缺失清单、仓库归档、未使用 Mod 移动 |
+| 插件管理器 | KK/KKS BepInEx 插件静态扫描、依赖图、启停、安装预览、归档恢复与卡片插件依赖检查 |
 | 场景卡工具 | 场景卡头信息、Studio 对象树、内嵌角色、灯光、路径、镜头、文本与疑似依赖解析 |
 | 模型 / 资源预览 | zipmod / 游戏本体资源读取、Mesh / Texture / Material 导出、OBJ / GLB 预览路线 |
 | 签到助手 | ZODGame、麻瓜屋签到配置，麻瓜屋水帖，ServerChan / Bark 通知入口 |
@@ -313,6 +314,8 @@ main.dist\locales
 main.dist\tools\7-Zip\7z.exe
 main.dist\tools\7-Zip\7z.dll
 main.dist\tools\7-Zip\License.txt
+main.dist\tools\plugin_metadata\OnionProtocol.PluginMetadataHost.exe
+main.dist\tools\plugin_metadata\LICENSE-Mono.Cecil.txt
 main.dist\tools\WinRAR\WinRAR.exe   # 私用朋友版可选
 main.dist\certifi\cacert.pem
 main.dist\lxml\etree.pyd
@@ -347,6 +350,16 @@ powershell -ExecutionPolicy Bypass -File .\tools\stage_bundled_7zip.ps1 `
 ```
 
 内置文件来自 `third_party\7zip`，至少需要包含 `7z.exe`、`7z.dll` 和 `License.txt`。7-Zip 允许二进制再分发，但安装包必须保留授权信息；公开发布包不要内置 WinRAR。
+
+插件管理器依赖自包含 .NET 8 元数据解析器。先构建，再把它暂存进 Nuitka 输出：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\build_plugin_metadata_host.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\stage_plugin_metadata_host.ps1 `
+  -DistDir .\dist\v2-nuitka\main.dist
+```
+
+解析器使用 Mono.Cecil 0.11.6 静态读取程序集，不加载或执行插件代码。发布包必须同时保留 `LICENSE-Mono.Cecil.txt` 和 `SHA256SUMS.txt`。
 
 如需制作仅限私用的朋友版，可把本机 WinRAR 最小运行集放入 `third_party\winrar`：
 
@@ -452,9 +465,16 @@ installer/OnionProtocol.iss
 - `[Files]` 仍保留 `Excludes: "OnionProtocol_config.json"`。
 - `themes`、`locales`、`icons`、`icon.ico` 已存在于 `main.dist`。
 - `third_party\7zip` 中的 7-Zip 文件会安装到 `{app}\tools\7-Zip`。
+- `third_party\plugin_metadata` 已构建，并会安装到 `{app}\tools\plugin_metadata`。
 - 如果本机存在 `third_party\winrar\WinRAR.exe`，Inno Setup 会额外安装到 `{app}\tools\WinRAR`。
 
 ## 日志与排错
+
+### 插件管理器使用说明
+
+插件页只支持已在设置中配置的 KK/KKS。进入页面和切换游戏不会访问游戏目录；点击“扫描插件”后才会递归读取 `BepInEx/plugins`、`patchers` 和根目录候选 DLL。启停、安装、归档和恢复前必须退出游戏与 Studio。归档文件保存在游戏根目录的 `OnionProtocol_Backups/Plugins`，可在“操作历史”中恢复。
+
+安装支持 DLL、DL_、ZIP、7Z 与 RAR；只允许写入 BepInEx 的 plugins、patchers 和 config。插件在线更新不由此页面提供，Modpack 在线更新仍使用“Mod 升级”。
 
 ### 崩溃日志
 

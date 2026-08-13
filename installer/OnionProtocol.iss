@@ -35,6 +35,9 @@ Source: "..\third_party\7zip\*"; DestDir: "{app}\tools\7-Zip"; Flags: ignorevers
 #ifexist "..\third_party\winrar\WinRAR.exe"
 Source: "..\third_party\winrar\*"; DestDir: "{app}\tools\WinRAR"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
+#ifexist "..\third_party\plugin_metadata\OnionProtocol.PluginMetadataHost.exe"
+Source: "..\third_party\plugin_metadata\*"; DestDir: "{app}\tools\plugin_metadata"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -21,7 +21,9 @@
     "page.settings.title": [{"text": "软件", "role": "title_emphasis"}, {"text": "设置", "role": "title_plain"}],
     "page.settings.subtitle": [{"text": "恋活路径设置、输出路径与后续设置入口", "role": "subtitle_plain"}],
     "page.about.title": [{"text": "关于", "role": "title_emphasis"}],
-    "page.about.subtitle": [{"text": "压缩工具状态、软件信息与版本说明", "role": "subtitle_plain"}]
+    "page.about.subtitle": [{"text": "压缩工具状态、软件信息与版本说明", "role": "subtitle_plain"}],
+    "page.plugin_manager.title": [{"text": "插件", "role": "title_emphasis"}, {"text": "管理器", "role": "title_plain"}],
+    "page.plugin_manager.subtitle": [{"text": "静态扫描 BepInEx 插件，检查依赖并安全安装、启停和归档", "role": "subtitle_plain"}]
   },
   "theme_rich_text": {
     "re_zero_isekai": {
@@ -44,7 +46,9 @@
       "page.settings.title": [{"text": "软件", "role": "title_beatrice"}, {"text": "设置", "role": "re_zero_title_plain"}],
       "page.settings.subtitle": [{"text": "恋活路径设置、输出路径与后续设置入口", "role": "page_subtitle_parchment"}],
       "page.about.title": [{"text": "关于", "role": "title_beatrice"}],
-      "page.about.subtitle": [{"text": "压缩工具状态、软件信息与版本说明", "role": "page_subtitle_parchment"}]
+      "page.about.subtitle": [{"text": "压缩工具状态、软件信息与版本说明", "role": "page_subtitle_parchment"}],
+      "page.plugin_manager.title": [{"text": "插件", "role": "title_ice"}, {"text": "管理器", "role": "re_zero_title_plain"}],
+      "page.plugin_manager.subtitle": [{"text": "静态扫描 BepInEx 插件，检查依赖并安全安装、启停和归档", "role": "page_subtitle_parchment"}]
     }
   }
 }

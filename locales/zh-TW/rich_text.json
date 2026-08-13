@@ -153,6 +153,13 @@
         "text": "壓縮工具狀態、軟體資訊與版本說明",
         "role": "subtitle_plain"
       }
+    ],
+    "page.plugin_manager.title": [
+      {"text": "外掛", "role": "title_emphasis"},
+      {"text": "管理器", "role": "title_plain"}
+    ],
+    "page.plugin_manager.subtitle": [
+      {"text": "靜態掃描 BepInEx 外掛，檢查相依並安全安裝、啟停與封存", "role": "subtitle_plain"}
     ]
   },
   "theme_rich_text": {
@@ -308,6 +315,13 @@
           "text": "壓縮工具狀態、軟體資訊與版本說明",
           "role": "page_subtitle_parchment"
         }
+      ],
+      "page.plugin_manager.title": [
+        {"text": "外掛", "role": "title_ice"},
+        {"text": "管理器", "role": "re_zero_title_plain"}
+      ],
+      "page.plugin_manager.subtitle": [
+        {"text": "靜態掃描 BepInEx 外掛，檢查相依並安全安裝、啟停與封存", "role": "page_subtitle_parchment"}
       ]
     }
   }

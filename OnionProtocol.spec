@@ -2,7 +2,7 @@
 
 import os
 
-if not os.path.isfile('third_party/aria2/aria2c.exe') or not os.path.isfile('third_party/megacmd/MEGAcmdServer.exe') or not os.path.isfile('third_party/megacmd/MEGAcmdShell.exe') or not os.path.isfile('third_party/monotorrent/OnionProtocol.MonoTorrentHost.exe'):
+if not os.path.isfile('third_party/aria2/aria2c.exe') or not os.path.isfile('third_party/megacmd/MEGAcmdServer.exe') or not os.path.isfile('third_party/megacmd/MEGAcmdShell.exe') or not os.path.isfile('third_party/monotorrent/OnionProtocol.MonoTorrentHost.exe') or not os.path.isfile('third_party/plugin_metadata/OnionProtocol.PluginMetadataHost.exe'):
     raise RuntimeError(
         'Mod transfer runtimes are missing. Stage pinned aria2c, MEGAcmd and MonoTorrent binaries before packaging.'
     )
@@ -19,6 +19,7 @@ if os.path.isdir('third_party/winrar'):
 datas.append(('third_party/aria2', 'tools/aria2'))
 datas.append(('third_party/megacmd', 'tools/megacmd'))
 datas.append(('third_party/monotorrent', 'tools/monotorrent'))
+datas.append(('third_party/plugin_metadata', 'tools/plugin_metadata'))
 
 a = Analysis(
     ['main.py'],

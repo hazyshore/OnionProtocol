@@ -1,0 +1,331 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import zipfile
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from core.koi_loader.plugin_manager import (
+    PluginDeclaration,
+    PluginFileRecord,
+    PluginManagerError,
+    PluginScanResult,
+    _enabled_path,
+    _finalize_dependency_graph,
+    _normalize_archive_payload,
+    _validate_archive_name,
+    archive_plugins,
+    discover_plugin_files,
+    prepare_plugin_install,
+    restore_plugin_operation_batch,
+    scan_plugins,
+    set_plugins_enabled,
+)
+from core.koi_loader.sideloader_cache import GameProcessCheck
+
+
+STOPPED = GameProcessCheck(checked=True)
+
+
+def _game(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
+    root = tmp_path / "Koikatu"
+    bepinex = root / "BepInEx"
+    (bepinex / "plugins").mkdir(parents=True)
+    (bepinex / "patchers").mkdir()
+    (bepinex / "config").mkdir()
+    return root, bepinex, {"kk_root": str(root), "kk_bepinex": str(bepinex)}
+
+
+def _record(path: Path, bepinex: Path, *, guid: str = "example.plugin") -> PluginFileRecord:
+    stat = path.stat()
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return PluginFileRecord(
+        path=str(path.resolve()),
+        relative_path=path.relative_to(bepinex).as_posix(),
+        file_name=path.name,
+        enabled=path.name.lower().endswith(".dll"),
+        declarations=[PluginDeclaration(guid=guid, name=guid, version="1.0")],
+        file_size=stat.st_size,
+        modified_ns=stat.st_mtime_ns,
+        sha256=digest,
+    )
+
+
+def test_discovery_and_disabled_suffixes(tmp_path: Path) -> None:
+    _root, bepinex, _config = _game(tmp_path)
+    root_dll = bepinex / "doorstop.dll"
+    nested = bepinex / "plugins" / "Pack" / "Plugin.dl_"
+    disabled = bepinex / "patchers" / "Patcher.dll.disabled"
+    native_noise = bepinex / "plugins" / "readme.txt"
+    nested.parent.mkdir()
+    for path in (root_dll, nested, disabled, native_noise):
+        path.write_bytes(b"x")
+    found = {path.name for path in discover_plugin_files(bepinex)}
+    assert found == {"doorstop.dll", "Plugin.dl_", "Patcher.dll.disabled"}
+    assert _enabled_path(nested, True).name == "Plugin.dll"
+    assert _enabled_path(root_dll, False).name == "doorstop.dl_"
+    assert _enabled_path(disabled, True).name == "Patcher.dll"
+
+
+def test_enable_archive_restore_and_fingerprint_guard(tmp_path: Path, monkeypatch) -> None:
+    _root, bepinex, config = _game(tmp_path)
+    plugin = bepinex / "plugins" / "Demo.dll"
+    plugin.write_bytes(b"v1")
+    record = _record(plugin, bepinex)
+    monkeypatch.setattr("core.koi_loader.plugin_manager.clear_sideloader_zipmod_cache", lambda *a, **k: None)
+    set_plugins_enabled([record, record], False, game="kk", config=config, process_check=STOPPED)
+    disabled = plugin.with_suffix(".dl_")
+    assert disabled.is_file()
+
+    disabled_record = _record(disabled, bepinex)
+    batch = archive_plugins([disabled_record], game="kk", config=config, process_check=STOPPED)
+    assert not disabled.exists()
+    restored = restore_plugin_operation_batch(batch.manifest_path, process_check=STOPPED)
+    assert restored.status == "restored"
+    assert disabled.read_bytes() == b"v1"
+
+    changed = _record(disabled, bepinex)
+    disabled.write_bytes(b"changed")
+    with pytest.raises(PluginManagerError) as exc:
+        set_plugins_enabled([changed], True, game="kk", config=config, process_check=STOPPED)
+    assert exc.value.code == "file_changed"
+
+
+def test_process_guard_blocks_writes(tmp_path: Path) -> None:
+    _root, bepinex, config = _game(tmp_path)
+    plugin = bepinex / "plugins" / "Demo.dll"
+    plugin.write_bytes(b"v1")
+    record = _record(plugin, bepinex)
+    with pytest.raises(PluginManagerError) as exc:
+        set_plugins_enabled(
+            [record], False, game="kk", config=config,
+            process_check=GameProcessCheck(running_processes=("Koikatu.exe",)),
+        )
+    assert exc.value.code == "game_running"
+
+
+def test_archive_path_validation_and_wrapper_normalization(tmp_path: Path) -> None:
+    for unsafe in ("../evil.dll", "/abs.dll", "C:/evil.dll", "safe/stream:ads", "CON.dll", "safe/NUL.txt", "safe/trailing. "):
+        with pytest.raises(PluginManagerError):
+            _validate_archive_name(unsafe)
+    raw = tmp_path / "raw"
+    payload = tmp_path / "payload"
+    source = raw / "Wrapper" / "Another" / "BepInEx" / "plugins" / "Demo.dll"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"dll")
+    payload.mkdir()
+    _normalize_archive_payload(raw, payload)
+    assert (payload / "BepInEx" / "plugins" / "Demo.dll").read_bytes() == b"dll"
+
+
+def test_install_preview_whitelist_and_same_hash(tmp_path: Path, monkeypatch) -> None:
+    _root, bepinex, config = _game(tmp_path)
+    archive = tmp_path / "plugin.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("Wrapper/BepInEx/plugins/Demo.dll", b"plugin")
+        output.writestr("Wrapper/BepInEx/config/demo.cfg", b"cfg")
+        output.writestr("Wrapper/BepInEx/core/forbidden.dll", b"no")
+    monkeypatch.setattr("core.koi_loader.plugin_manager._enrich_install_conflicts", lambda *a, **k: None)
+    plan = prepare_plugin_install(archive, game="kk", config=config, current_scan=PluginScanResult("kk", str(bepinex)))
+    by_rel = {item.relative_path: item for item in plan.items}
+    assert by_rel["BepInEx/plugins/Demo.dll"].supported
+    assert by_rel["BepInEx/config/demo.cfg"].supported
+    assert not by_rel["BepInEx/core/forbidden.dll"].supported
+
+
+def test_dependency_graph_tracks_hard_soft_duplicate_and_process_mismatch() -> None:
+    provider = PluginFileRecord(
+        path="C:/BepInEx/plugins/A.dll", file_name="A.dll", kind="plugin",
+        declarations=[PluginDeclaration(guid="a", name="Provider")],
+    )
+    consumer = PluginFileRecord(
+        path="C:/BepInEx/plugins/B.dll", file_name="B.dll", kind="plugin",
+        declarations=[PluginDeclaration(
+            guid="b", name="Consumer", processes=["DifferentGame.exe"],
+            dependencies=[],
+        )],
+    )
+    from core.koi_loader.plugin_manager import PluginDependency
+    consumer.declarations[0].dependencies = [PluginDependency("a", "soft"), PluginDependency("missing", "hard")]
+    duplicate = PluginFileRecord(
+        path="C:/BepInEx/plugins/A2.dll", file_name="A2.dll", kind="plugin",
+        declarations=[PluginDeclaration(guid="a", name="Duplicate")],
+    )
+    result = PluginScanResult("kk", "C:/BepInEx", [provider, consumer, duplicate])
+    _finalize_dependency_graph(result)
+    assert "Consumer" in provider.reverse_soft_dependencies
+    assert consumer.missing_hard_dependencies == ["missing"]
+    assert provider.duplicate_guids == ["a"]
+    assert consumer.process_mismatch
+
+
+def test_navigation_keeps_plugin_page_at_index_13() -> None:
+    source = Path("app/main_window.py").read_text(encoding="utf-8")
+    assert "PLUGIN_MANAGER_PAGE_INDEX = 13" in source
+    assert source.index("sidebar_layout.addWidget(self.btn_nav_mod_upgrade)") < source.index("sidebar_layout.addWidget(self.btn_nav_plugin_manager)") < source.index("sidebar_layout.addWidget(self.btn_nav_koi_scene)")
+
+
+def test_metadata_host_jsonl_end_to_end(tmp_path: Path) -> None:
+    _root, bepinex, config = _game(tmp_path)
+    built = Path("tools/plugin_metadata_host/bin/Debug/net8.0/win-x64/OnionProtocol.PluginMetadataHost.dll")
+    if not built.is_file():
+        pytest.skip("metadata host debug assembly has not been built")
+    target = bepinex / "plugins" / "MetadataHost.dll"
+    target.write_bytes(built.read_bytes())
+    result = scan_plugins("kk", config)
+    assert len(result.records) == 1
+    assert result.records[0].managed
+    assert result.records[0].kind == "managed_unknown"
+    assert result.records[0].sha256
+
+
+def test_all_locales_load_with_plugin_catalog() -> None:
+    from app.i18n import available_locales, configure_i18n, tr_for_locale
+
+    configure_i18n("zh-CN")
+    for locale in available_locales():
+        value = tr_for_locale(locale.locale, "nav.plugin_manager")
+        assert value and value != "nav.plugin_manager"
+
+
+def test_plugin_manager_worker_bridges_run_ui_callbacks_on_gui_thread(monkeypatch) -> None:
+    from PySide6.QtCore import QEventLoop, QObject, QThread, QTimer, Qt, Signal, Slot
+    from PySide6.QtWidgets import QApplication, QProgressDialog, QWidget
+    from ui.plugin_manager import page as plugin_page
+
+    app = QApplication.instance() or QApplication([])
+    window = QWidget()
+    progress = QProgressDialog(window)
+    worker_thread = QThread()
+    result = PluginScanResult("kk", "C:/BepInEx")
+    callback_threads = []
+    loop = QEventLoop()
+
+    class Emitter(QObject):
+        finished = Signal(object)
+
+        @Slot()
+        def run(self) -> None:
+            self.finished.emit(result)
+
+    emitter = Emitter()
+    emitter.moveToThread(worker_thread)
+    bridge = plugin_page._PluginScanUiBridge(window, progress, worker_thread)
+
+    def finish_on_ui_thread(_window, received, _progress) -> None:
+        assert received is result
+        callback_threads.append(QThread.currentThread())
+        worker_thread.quit()
+        loop.quit()
+
+    monkeypatch.setattr(plugin_page, "_finish_plugin_scan", finish_on_ui_thread)
+    emitter.finished.connect(bridge.scan_finished, Qt.ConnectionType.QueuedConnection)
+    worker_thread.started.connect(emitter.run)
+    QTimer.singleShot(3000, loop.quit)
+    worker_thread.start()
+    loop.exec()
+    worker_thread.quit()
+    assert worker_thread.wait(3000)
+    assert callback_threads == [app.thread()]
+
+    requirement_progress = QProgressDialog(window)
+    requirement_thread = QThread()
+    requirement_callbacks = []
+    requirement_loop = QEventLoop()
+    rows = [{"guid": "example.plugin", "kind": "explicit", "cards": []}]
+
+    class RequirementEmitter(QObject):
+        finished = Signal(object)
+
+        @Slot()
+        def run(self) -> None:
+            self.finished.emit(rows)
+
+    requirement_emitter = RequirementEmitter()
+    requirement_emitter.moveToThread(requirement_thread)
+    requirement_bridge = plugin_page._PluginRequirementUiBridge(
+        window, requirement_progress, requirement_thread,
+    )
+
+    def finish_requirements_on_ui_thread(_window, received, _progress) -> None:
+        assert received is rows
+        requirement_callbacks.append(QThread.currentThread())
+        requirement_thread.quit()
+        requirement_loop.quit()
+
+    monkeypatch.setattr(
+        plugin_page, "_finish_plugin_requirements", finish_requirements_on_ui_thread,
+    )
+    requirement_emitter.finished.connect(
+        requirement_bridge.requirements_finished,
+        Qt.ConnectionType.QueuedConnection,
+    )
+    requirement_thread.started.connect(requirement_emitter.run)
+    QTimer.singleShot(3000, requirement_loop.quit)
+    requirement_thread.start()
+    requirement_loop.exec()
+    requirement_thread.quit()
+    assert requirement_thread.wait(3000)
+    assert requirement_callbacks == [app.thread()]
+
+
+def test_plugin_manager_worker_signals_do_not_use_lambda_ui_callbacks() -> None:
+    source = Path("ui/plugin_manager/page.py").read_text(encoding="utf-8")
+    assert "worker.progress.connect(lambda" not in source
+    assert "worker.finished.connect(lambda" not in source
+    assert "worker.failed.connect(lambda" not in source
+
+
+def test_plugin_manager_default_theme_matches_existing_tabs_and_buttons() -> None:
+    from ui.styles import get_stylesheet
+    from ui.themes import default_theme
+
+    stylesheet = get_stylesheet(default_theme())
+    tab_start = stylesheet.index(
+        "QWidget#PluginManagerPage QTabWidget#PluginManagerTabs QTabBar::tab {"
+    )
+    tab_style = stylesheet[tab_start:tab_start + 650]
+    assert "color: #6f7891;" in tab_style
+    assert "border-bottom: 2px solid transparent;" in tab_style
+    assert "border-radius: 0px;" in tab_style
+
+    selected_start = stylesheet.index(
+        "QWidget#PluginManagerPage QTabWidget#PluginManagerTabs QTabBar::tab:selected {"
+    )
+    selected_style = stylesheet[selected_start:selected_start + 350]
+    assert "color: #ec6f9d;" in selected_style
+    assert "border-bottom-color: #ec6f9d;" in selected_style
+
+    button_start = stylesheet.index("QWidget#PluginManagerPage QPushButton {")
+    button_style = stylesheet[button_start:button_start + 650]
+    assert "background-color: #ffe8f0;" in button_style
+    assert "border: 1px solid #f7b6c5;" in button_style
+    assert "border-radius: 10px;" in button_style
+
+    primary_start = stylesheet.index(
+        "QWidget#PluginManagerPage QPushButton#PrimaryActionButton {"
+    )
+    primary_style = stylesheet[primary_start:primary_start + 750]
+    assert "stop:0 #f48cac, stop:1 #78b4f0" in primary_style
+    assert "border-radius: 12px;" in primary_style
+
+
+def test_plugin_manager_table_headers_are_user_resizable() -> None:
+    from PySide6.QtGui import QStandardItemModel
+    from PySide6.QtWidgets import QHeaderView, QTableView
+    from ui.plugin_manager.page import _configure_resizable_plugin_header
+
+    table = QTableView()
+    table.setModel(QStandardItemModel(0, 3, table))
+    _configure_resizable_plugin_header(table, (120, 240, 180))
+    header = table.horizontalHeader()
+    assert not header.stretchLastSection()
+    assert header.minimumSectionSize() == 56
+    for column in range(3):
+        assert header.sectionResizeMode(column) == QHeaderView.ResizeMode.Interactive
+    assert [table.columnWidth(column) for column in range(3)] == [120, 240, 180]

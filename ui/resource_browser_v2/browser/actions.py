@@ -124,6 +124,7 @@ class ResourceBrowserActionsMixin:
         share_button = getattr(self, "detail_btn_share", None)
         scene_button = getattr(self, "detail_btn_scene", None)
         mod_queue_button = getattr(self, "detail_btn_mod_queue", None)
+        plugin_queue_button = getattr(self, "detail_btn_plugin_queue", None)
         editor_queue_button = getattr(self, "detail_btn_editor_queue", None)
         selection_panel = getattr(self, "detail_selection_actions", None)
         selection_layout = getattr(self, "detail_selection_action_layout", None)
@@ -138,6 +139,9 @@ class ResourceBrowserActionsMixin:
         if mod_queue_button is not None:
             mod_queue_button.setVisible(count > 0)
             mod_queue_button.setEnabled(count > 0)
+        if plugin_queue_button is not None:
+            plugin_queue_button.setVisible(count > 0)
+            plugin_queue_button.setEnabled(count > 0)
         single_panel = getattr(self, "detail_single_actions", None)
         if single_panel is not None:
             single_panel.setVisible(single and not is_scene)
@@ -154,11 +158,11 @@ class ResourceBrowserActionsMixin:
             scene_button.setEnabled(single and is_scene)
         if selection_layout is not None:
             if is_scene:
-                self._arrange_detail_action_buttons(selection_layout, [scene_button, share_button, mod_queue_button])
+                self._arrange_detail_action_buttons(selection_layout, [scene_button, share_button, mod_queue_button, plugin_queue_button])
             elif single and not is_character:
-                self._arrange_detail_action_buttons(selection_layout, [mod_queue_button, share_button, editor_queue_button])
+                self._arrange_detail_action_buttons(selection_layout, [mod_queue_button, plugin_queue_button, share_button, editor_queue_button])
             else:
-                self._arrange_detail_action_buttons(selection_layout, [share_button, editor_queue_button, mod_queue_button])
+                self._arrange_detail_action_buttons(selection_layout, [share_button, editor_queue_button, mod_queue_button, plugin_queue_button])
         single_layout = getattr(self, "detail_single_action_layout", None)
         if single_layout is not None:
             self._arrange_detail_action_buttons(
@@ -314,6 +318,36 @@ class ResourceBrowserActionsMixin:
         if rejected:
             message += "\n\n" + "\n".join(rejected[:12])
         QMessageBox.information(self, tr("card_browser.send_card_paths_to_share_center.text_1701af83bd"), message)
+
+    def _run_send_selected_to_plugin_check_queue(self) -> None:
+        paths, card_metadata, _trusted_existing = self._selected_action_path_metadata()
+        if not paths:
+            QMessageBox.information(self, tr("card_browser.plugin_check.title"), tr("card_browser.plugin_check.empty"))
+            return
+        owner = self.owner_window
+        if owner is None:
+            QMessageBox.warning(self, tr("card_browser.plugin_check.title"), tr("card_browser.plugin_check.unavailable"))
+            return
+        try:
+            from ui.plugin_manager import add_cards_to_plugin_check_queue
+
+            accepted, rejected = add_cards_to_plugin_check_queue(owner, paths, card_metadata=card_metadata)
+        except Exception as exc:
+            QMessageBox.warning(self, tr("card_browser.plugin_check.title"), str(exc))
+            return
+        if accepted:
+            if hasattr(owner, "switch_page"):
+                owner.switch_page(13)
+            tabs = getattr(owner, "plugin_tabs", None)
+            if tabs is not None:
+                tabs.setCurrentIndex(1)
+            QMessageBox.information(
+                self,
+                tr("card_browser.plugin_check.title"),
+                tr("card_browser.plugin_check.added", value1=len(accepted), value2=len(rejected)),
+            )
+            return
+        QMessageBox.information(self, tr("card_browser.plugin_check.title"), tr("card_browser.plugin_check.none_added"))
 
     # 这个函数块负责执行send已选到分享center动作，集中处理选择来源和刷新收尾。
     def _run_send_selected_to_share_center(self) -> None:

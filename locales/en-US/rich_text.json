@@ -21,7 +21,9 @@
     "page.settings.title": [{"text": "Application", "role": "title_emphasis"}, {"text": " Settings", "role": "title_plain"}],
     "page.settings.subtitle": [{"text": "Configure Koikatsu paths, output folders, and application preferences", "role": "subtitle_plain"}],
     "page.about.title": [{"text": "About", "role": "title_emphasis"}],
-    "page.about.subtitle": [{"text": "Compression tool status, application information, and release details", "role": "subtitle_plain"}]
+    "page.about.subtitle": [{"text": "Compression tool status, application information, and release details", "role": "subtitle_plain"}],
+    "page.plugin_manager.title": [{"text": "Plugin", "role": "title_emphasis"}, {"text": " Manager", "role": "title_plain"}],
+    "page.plugin_manager.subtitle": [{"text": "Statically scan BepInEx plugins, check dependencies, and manage them safely", "role": "subtitle_plain"}]
   },
   "theme_rich_text": {
     "re_zero_isekai": {
@@ -44,7 +46,9 @@
       "page.settings.title": [{"text": "Application", "role": "title_beatrice"}, {"text": " Settings", "role": "re_zero_title_plain"}],
       "page.settings.subtitle": [{"text": "Configure Koikatsu paths, output folders, and application preferences", "role": "page_subtitle_parchment"}],
       "page.about.title": [{"text": "About", "role": "title_beatrice"}],
-      "page.about.subtitle": [{"text": "Compression tool status, application information, and release details", "role": "page_subtitle_parchment"}]
+      "page.about.subtitle": [{"text": "Compression tool status, application information, and release details", "role": "page_subtitle_parchment"}],
+      "page.plugin_manager.title": [{"text": "Plugin", "role": "title_ice"}, {"text": " Manager", "role": "re_zero_title_plain"}],
+      "page.plugin_manager.subtitle": [{"text": "Statically scan BepInEx plugins, check dependencies, and manage them safely", "role": "page_subtitle_parchment"}]
     }
   }
 }

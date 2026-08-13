@@ -300,6 +300,14 @@ class ResourceBrowserCardFileOpsMixin:
             str(getattr(entry, "file_type", "") or "").strip().lower()
             in {"character", "coordinate", "scene"}
         )
+        plugin_check_action = menu.addAction(tr("card_browser.plugin_check.send"))
+        plugin_check_action.setEnabled(
+            bool(entries) and all(
+                str(getattr(item, "file_type", "") or "").strip().lower()
+                in {"character", "coordinate", "scene"}
+                for item in entries
+            )
+        )
         rename_action = menu.addAction(tr("card_browser.folder_ops.show_folder_tree_context_menu.text_1cd80fd7a8"))
         rename_action.setEnabled(len(entries) == 1)
         bulk_rename_action = menu.addAction(tr("card_browser.show_card_context_menu.text_ee0e3d62a1"))
@@ -325,6 +333,8 @@ class ResourceBrowserCardFileOpsMixin:
             self._open_selected_folder()
         elif action == dependency_action:
             self._show_card_dependencies(entry)
+        elif action == plugin_check_action:
+            self._run_send_selected_to_plugin_check_queue()
         elif action == rename_action and entries:
             self._rename_single_card_entry(entries[-1])
         elif action == bulk_rename_action:

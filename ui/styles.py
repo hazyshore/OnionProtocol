@@ -2735,6 +2735,22 @@ def _scale_dark_stylesheet(stylesheet: str, ui_scale: float = 1.0, text_factor: 
 
 
 def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None) -> str:
+    button_radius = _component_int(theme, "button", "radius", theme_shape(theme, "radius_md"))
+    button_border_width = _component_int(theme, "button", "border_width", theme_shape(theme, "border_width"))
+    button_padding_v = _component_int(theme, "button", "padding_vertical", 6)
+    button_padding_h = _component_int(theme, "button", "padding_horizontal", 13)
+    button_weight = _component_int(theme, "button", "font_weight", int(theme_font(theme, "weight_semibold")))
+    primary_radius = _component_int(theme, "primary_button", "radius", button_radius)
+    primary_border_width = _component_int(theme, "primary_button", "border_width", button_border_width)
+    primary_padding_v = _component_int(theme, "primary_button", "padding_vertical", button_padding_v)
+    primary_padding_h = _component_int(theme, "primary_button", "padding_horizontal", button_padding_h)
+    primary_weight = _component_int(theme, "primary_button", "font_weight", int(theme_font(theme, "weight_title")))
+    primary_bg = _component_color(theme, "primary_button", "background", theme_color(theme, "primary_button_bg_start"))
+    primary_bg_end = _component_color(theme, "primary_button", "background_end", theme_color(theme, "primary_button_bg_end"))
+    primary_hover_bg = _component_color(theme, "primary_button", "hover_background", theme_color(theme, "primary_button_hover_start"))
+    primary_hover_bg_end = _component_color(theme, "primary_button", "hover_background_end", theme_color(theme, "primary_button_hover_end"))
+    primary_pressed_bg = _component_color(theme, "primary_button", "pressed_background", theme_color(theme, "primary_button_pressed_start"))
+    primary_pressed_bg_end = _component_color(theme, "primary_button", "pressed_background_end", theme_color(theme, "primary_button_pressed_end"))
     return f"""
             QFrame#WindowShell {{
                 background: transparent;
@@ -2752,6 +2768,101 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QFrame#UnpackPackSeparator {{
                 background-color: {theme_color(theme, "panel_border")};
                 border: none;
+            }}
+            QWidget#PluginManagerPage {{
+                background: transparent;
+            }}
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs {{
+                background: transparent;
+            }}
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs::pane {{
+                background: transparent;
+                border: none;
+                border-radius: 0px;
+                top: 4px;
+            }}
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs::tab-bar {{
+                left: 0px;
+            }}
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs > QWidget,
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs QWidget#qt_tabwidget_stackedwidget,
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs QStackedWidget,
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs QTabBar {{
+                background: transparent;
+                background-color: transparent;
+                border: none;
+            }}
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs QTabBar::tab {{
+                background: transparent;
+                background-color: transparent;
+                color: {theme_color(theme, "text_muted")};
+                border: none;
+                border-bottom: 2px solid transparent;
+                border-radius: 0px;
+                padding: 7px 20px 8px 20px;
+                margin: 0px 10px 0px 0px;
+                min-height: 20px;
+                font-size: {theme_font(theme, "size_tab")}px;
+                font-weight: 800;
+            }}
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs QTabBar::tab:hover {{
+                background: transparent;
+                background-color: transparent;
+                color: {theme_color(theme, "text_value")};
+                border-bottom-color: {theme_color(theme, "panel_border_hover")};
+            }}
+            QWidget#PluginManagerPage QTabWidget#PluginManagerTabs QTabBar::tab:selected {{
+                background: transparent;
+                background-color: transparent;
+                color: {theme_color(theme, "accent")};
+                border-bottom-color: {theme_color(theme, "accent")};
+            }}
+            QWidget#PluginManagerPage QPushButton {{
+                background-color: {_component_color(theme, "button", "background", theme_color(theme, "button_bg"))};
+                color: {_component_color(theme, "button", "text", theme_color(theme, "button_text"))};
+                border: {button_border_width}px solid {_component_color(theme, "button", "border", theme_color(theme, "button_border"))};
+                border-radius: {button_radius}px;
+                padding: {button_padding_v}px {button_padding_h}px;
+                font-weight: {button_weight};
+            }}
+            QWidget#PluginManagerPage QPushButton:hover {{
+                background-color: {_component_color(theme, "button", "hover_background", theme_color(theme, "button_bg_hover"))};
+                color: {_component_color(theme, "button", "hover_text", theme_color(theme, "button_hover_text"))};
+                border-color: {_component_color(theme, "button", "hover_border", theme_color(theme, "button_border_hover"))};
+            }}
+            QWidget#PluginManagerPage QPushButton:pressed {{
+                background-color: {_component_color(theme, "button", "pressed_background", theme_color(theme, "button_bg_pressed"))};
+                color: {_component_color(theme, "button", "pressed_text", theme_color(theme, "button_pressed_text"))};
+                border-color: {_component_color(theme, "button", "pressed_border", theme_color(theme, "field_border_focus"))};
+            }}
+            QWidget#PluginManagerPage QPushButton:disabled {{
+                background-color: {_component_color(theme, "button", "disabled_background", theme_color(theme, "button_disabled_bg"))};
+                color: {_component_color(theme, "button", "disabled_text", theme_color(theme, "button_disabled_text"))};
+                border-color: {_component_color(theme, "button", "disabled_border", theme_color(theme, "panel_border"))};
+            }}
+            QWidget#PluginManagerPage QPushButton#PrimaryActionButton {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {primary_bg}, stop:1 {primary_bg_end});
+                color: {_component_color(theme, "primary_button", "text", theme_color(theme, "primary_button_text"))};
+                border: {primary_border_width}px solid {_component_color(theme, "primary_button", "border", theme_color(theme, "primary_button_border"))};
+                border-radius: {primary_radius}px;
+                padding: {primary_padding_v}px {primary_padding_h}px;
+                font-weight: {primary_weight};
+            }}
+            QWidget#PluginManagerPage QPushButton#PrimaryActionButton:hover {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {primary_hover_bg}, stop:1 {primary_hover_bg_end});
+                color: {_component_color(theme, "primary_button", "hover_text", theme_color(theme, "primary_button_text"))};
+                border-color: {_component_color(theme, "primary_button", "hover_border", theme_color(theme, "primary_button_border_hover"))};
+            }}
+            QWidget#PluginManagerPage QPushButton#PrimaryActionButton:pressed {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {primary_pressed_bg}, stop:1 {primary_pressed_bg_end});
+                color: {_component_color(theme, "primary_button", "pressed_text", theme_color(theme, "primary_button_text"))};
+                border-color: {_component_color(theme, "primary_button", "pressed_border", theme_color(theme, "primary_button_border_hover"))};
+            }}
+            QWidget#PluginManagerPage QTableView,
+            QWidget#PluginManagerPage QTextEdit {{
+                background: {theme_color(theme, "field_bg")};
+                border: 1px solid {theme_color(theme, "panel_border")};
+                border-radius: {theme_shape(theme, "radius_input")}px;
             }}
             QScrollBar:vertical {{
                 background: {theme_color(theme, "scrollbar_bg")};

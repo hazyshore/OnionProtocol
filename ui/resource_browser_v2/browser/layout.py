@@ -419,17 +419,23 @@ class ResourceBrowserLayoutMixin:
             tr("card_browser.setup_ui.text_ecd6467cc5"),
             self._run_send_selected_to_mod_check_queue,
         )
+        self.detail_btn_plugin_queue = self._make_detail_action_button(
+            tr("card_browser.plugin_check.send"),
+            self._run_send_selected_to_plugin_check_queue,
+        )
         for button in (
             self.detail_btn_scene,
             self.detail_btn_share,
             self.detail_btn_editor_queue,
             self.detail_btn_mod_queue,
+            self.detail_btn_plugin_queue,
         ):
             selection_action_layout.addWidget(button)
         self.detail_btn_scene.hide()
         self.detail_btn_share.hide()
         self.detail_btn_editor_queue.hide()
         self.detail_btn_mod_queue.hide()
+        self.detail_btn_plugin_queue.hide()
         self.detail_selection_actions.hide()
         detail_layout.addWidget(self.detail_selection_actions)
         detail_layout.addStretch(1)

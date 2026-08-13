@@ -134,6 +134,26 @@ from .card_conversion import (
     inspect_character_card_game_conversion,
 )
 from .plugin_compat import PluginCompatibilityReport, build_plugin_compatibility_report
+from .plugin_manager import (
+    PluginDeclaration,
+    PluginDependency,
+    PluginFileRecord,
+    PluginInstallItem,
+    PluginInstallPlan,
+    PluginManagerError,
+    PluginOperationBatch,
+    PluginOperationItem,
+    PluginScanResult,
+    apply_plugin_install,
+    archive_plugins,
+    configured_plugin_paths,
+    discover_plugin_files,
+    list_plugin_operation_batches,
+    prepare_plugin_install,
+    restore_plugin_operation_batch,
+    scan_plugins,
+    set_plugins_enabled,
+)
 from .character_data import KoiCharacterData, KoiCharacterEditInfo, SaveCharacterResult, load_character_edit_info, save_low_risk_character_fields
 from .kkex_data import (
     EmbeddedImage,

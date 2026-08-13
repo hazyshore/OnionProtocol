@@ -153,7 +153,9 @@
         "text": "圧縮ツールの状態、ソフトウェア情報、リリースノート",
         "role": "subtitle_plain"
       }
-    ]
+    ],
+    "page.plugin_manager.title": [{"text": "プラグイン", "role": "title_emphasis"}, {"text": "管理", "role": "title_plain"}],
+    "page.plugin_manager.subtitle": [{"text": "BepInEx プラグインを静的にスキャンし、依存関係と操作を安全に管理", "role": "subtitle_plain"}]
   },
   "theme_rich_text": {
     "re_zero_isekai": {
@@ -308,7 +310,9 @@
           "text": "圧縮ツールの状態、ソフトウェア情報、リリースノート",
           "role": "page_subtitle_parchment"
         }
-      ]
+      ],
+      "page.plugin_manager.title": [{"text": "プラグイン", "role": "title_ice"}, {"text": "管理", "role": "re_zero_title_plain"}],
+      "page.plugin_manager.subtitle": [{"text": "BepInEx プラグインを静的にスキャンし、依存関係と操作を安全に管理", "role": "page_subtitle_parchment"}]
     }
   }
 }
