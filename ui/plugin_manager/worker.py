@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from core.koi_loader.character_data import read_card_block_from_path
 from core.koi_loader.dependency_reader import extract_plugin_records_from_card
-from core.koi_loader.plugin_manager import scan_plugins
+from core.koi_loader.plugin_manager import scan_plugins, set_plugins_enabled
 
 
 class PluginScanWorker(QObject):
@@ -89,3 +89,46 @@ class PluginRequirementWorker(QObject):
     @Slot()
     def cancel(self) -> None:
         self.cancelled = True
+
+
+class PluginToggleWorker(QObject):
+    finished = Signal(object, bool, object, object, str, str)
+    failed = Signal(object, bool, str, str)
+
+    def __init__(self, record, enabled: bool, game: str, config: dict) -> None:
+        super().__init__()
+        self.record = record
+        self.enabled = bool(enabled)
+        self.game = str(game)
+        self.config = dict(config or {})
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            batch = set_plugins_enabled(
+                [self.record],
+                self.enabled,
+                game=self.game,
+                config=self.config,
+            )
+        except Exception as exc:
+            self.failed.emit(
+                self.record,
+                self.enabled,
+                str(getattr(exc, "code", "operation_failed")),
+                str(exc),
+            )
+            return
+
+        try:
+            result = scan_plugins(self.game, self.config)
+            self.finished.emit(self.record, self.enabled, batch, result, "", "")
+        except Exception as exc:
+            self.finished.emit(
+                self.record,
+                self.enabled,
+                batch,
+                None,
+                str(getattr(exc, "code", "scan_failed")),
+                str(exc),
+            )

@@ -20,8 +20,9 @@ from core.koi_loader.plugin_manager import (
     archive_plugins, configured_plugin_paths, list_plugin_operation_batches, prepare_plugin_install,
     restore_plugin_operation_batch, set_plugins_enabled,
 )
-from ui.plugin_manager.models import PluginFileTableModel, PluginRequirementTableModel
-from ui.plugin_manager.worker import PluginRequirementWorker, PluginScanWorker
+from ui.plugin_manager.delegates import PluginEnabledSwitchDelegate
+from ui.plugin_manager.models import PluginFileTableModel, PluginRequirementTableModel, plugin_kind_text
+from ui.plugin_manager.worker import PluginRequirementWorker, PluginScanWorker, PluginToggleWorker
 
 
 class _PluginScanUiBridge(QObject):
@@ -76,6 +77,25 @@ class _PluginRequirementUiBridge(QObject):
         _clear_plugin_requirement_refs(self.window, self.thread, self)
 
 
+class _PluginToggleUiBridge(QObject):
+    def __init__(self, window, thread: QThread) -> None:
+        super().__init__(window)
+        self.window = window
+        self.thread = thread
+
+    @Slot(object, bool, object, object, str, str)
+    def toggle_finished(self, record, enabled: bool, _batch, result, scan_code: str, scan_detail: str) -> None:
+        _finish_plugin_switch_toggle(self.window, record, enabled, result, scan_code, scan_detail)
+
+    @Slot(object, bool, str, str)
+    def toggle_failed(self, record, enabled: bool, code: str, detail: str) -> None:
+        _fail_plugin_switch_toggle(self.window, record, enabled, code, detail)
+
+    @Slot()
+    def thread_finished(self) -> None:
+        _clear_plugin_toggle_thread(self.window, self.thread, self)
+
+
 def _message_for_error(exc: Exception) -> str:
     code = str(getattr(exc, "code", "operation_failed") or "operation_failed")
     detail = str(getattr(exc, "detail", "") or exc)
@@ -93,6 +113,10 @@ def setup_plugin_manager_page(window) -> None:
     self.plugin_scan_thread = None
     self.plugin_scan_worker = None
     self.plugin_scan_bridge = None
+    self.plugin_toggle_queue: list[tuple[PluginFileRecord, bool, str, str, dict]] = []
+    self.plugin_toggle_thread = None
+    self.plugin_toggle_worker = None
+    self.plugin_toggle_bridge = None
     self.plugin_requirement_thread = None
     self.plugin_requirement_worker = None
     self.plugin_requirement_bridge = None
@@ -167,6 +191,14 @@ def _build_local_plugin_tab(self) -> QWidget:
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
     table.verticalHeader().setVisible(False)
+    self.plugin_enabled_delegate = PluginEnabledSwitchDelegate(
+        table,
+        lambda: getattr(self, "current_theme", None),
+    )
+    self.plugin_enabled_delegate.toggleRequested.connect(
+        lambda index, enabled: _toggle_plugin_from_switch(self, index, enabled),
+    )
+    table.setItemDelegateForColumn(0, self.plugin_enabled_delegate)
     _configure_resizable_plugin_header(
         table,
         (88, 120, 230, 280, 100, 190, 170, 320),
@@ -217,13 +249,49 @@ class _PluginFilterProxy(QSortFilterProxyModel):
     pass
 
 
-def _configure_resizable_plugin_header(table: QTableView, widths: tuple[int, ...]) -> None:
+def _configure_resizable_plugin_header(
+    table: QTableView,
+    widths: tuple[int, ...],
+) -> None:
     header = table.horizontalHeader()
     header.setStretchLastSection(False)
     header.setMinimumSectionSize(56)
     header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
     for column, width in enumerate(widths):
         table.setColumnWidth(column, width)
+
+
+def _apply_proportional_plugin_header(table: QTableView, weights: tuple[int, ...]) -> None:
+    header = table.horizontalHeader()
+    available = max(1, table.viewport().width())
+    total = max(1, sum(weights))
+    widths = [max(header.minimumSectionSize(), round(available * weight / total)) for weight in weights]
+    overflow = sum(widths) - available
+    if overflow > 0:
+        widths[0] = max(header.minimumSectionSize(), widths[0] - overflow)
+    for column, width in enumerate(widths):
+        table.setColumnWidth(column, width)
+
+
+class _PluginHeaderInitialSizer(QObject):
+    def __init__(self, table: QTableView, weights: tuple[int, ...]) -> None:
+        super().__init__(table)
+        self.table = table
+        self.weights = weights
+        self.applied = False
+        table.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if watched is self.table and event.type() == QEvent.Type.Show and not self.applied:
+            self.applied = True
+            QTimer.singleShot(0, self._apply)
+        return super().eventFilter(watched, event)
+
+    def _apply(self) -> None:
+        try:
+            _apply_proportional_plugin_header(self.table, self.weights)
+        except RuntimeError:
+            pass
 
 
 def _build_requirement_tab(self) -> QWidget:
@@ -257,7 +325,8 @@ def _build_requirement_tab(self) -> QWidget:
     table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     table.setSortingEnabled(False)
     table.verticalHeader().setVisible(False)
-    _configure_resizable_plugin_header(table, (420, 160, 160, 140))
+    _configure_resizable_plugin_header(table, (740, 90, 110, 160))
+    self.plugin_requirement_header_sizer = _PluginHeaderInitialSizer(table, (74, 7, 8, 11))
     table.doubleClicked.connect(lambda _index: _show_requirement_cards(self))
     layout.addWidget(table, 1)
     row_actions = QHBoxLayout()
@@ -418,7 +487,7 @@ def _show_plugin_detail(self) -> None:
         return
     record = records[-1]
     self.plugin_detail_title.setText(record.primary_name)
-    lines = [f"{tr('plugin.detail.file')}: {record.path}", f"SHA256: {record.sha256}", f"{tr('plugin.detail.kind')}: {tr(f'plugin.kind.{record.kind}')}"]
+    lines = [f"{tr('plugin.detail.file')}: {record.path}", f"SHA256: {record.sha256}", f"{tr('plugin.detail.kind')}: {plugin_kind_text(record)}"]
     if record.author:
         lines.append(f"{tr('plugin.detail.author')}: {record.author}")
     if record.ext_data_guids:
@@ -477,6 +546,77 @@ def _toggle_selected_plugins(self, enabled: bool) -> None:
         _start_plugin_scan(self)
     except Exception as exc:
         QMessageBox.warning(self, tr("plugin.operation.failed"), _message_for_error(exc))
+
+
+def _toggle_plugin_from_switch(self, proxy_index, enabled: bool) -> None:
+    source = self.plugin_proxy.mapToSource(proxy_index)
+    record = self.plugin_model.record_at(source.row())
+    if record is None or record.enabled == enabled:
+        return
+    key = self.plugin_enabled_delegate.record_key(record)
+    active_worker = getattr(self, "plugin_toggle_worker", None)
+    active_key = self.plugin_enabled_delegate.record_key(active_worker.record) if active_worker is not None else ""
+    if key == active_key or any(item_key == key for _record, _enabled, item_key, _game_key, _config in self.plugin_toggle_queue):
+        return
+    if not enabled and not _confirm_dependency_risk(self, [record]):
+        return
+
+    self.plugin_enabled_delegate.set_pending(record, True)
+    self.plugin_enabled_delegate.animate(record, enabled)
+    self.plugin_toggle_queue.append((record, enabled, key, _game(self), dict(getattr(self, "koi_paths", {}) or {})))
+    _start_next_plugin_toggle(self)
+
+
+def _start_next_plugin_toggle(self) -> None:
+    if self.plugin_toggle_thread is not None or not self.plugin_toggle_queue:
+        return
+    record, enabled, _key, game, config = self.plugin_toggle_queue.pop(0)
+    thread = QThread(self)
+    worker = PluginToggleWorker(record, enabled, game, config)
+    worker.moveToThread(thread)
+    bridge = _PluginToggleUiBridge(self, thread)
+    thread.started.connect(worker.run)
+    worker.finished.connect(bridge.toggle_finished, Qt.ConnectionType.QueuedConnection)
+    worker.failed.connect(bridge.toggle_failed, Qt.ConnectionType.QueuedConnection)
+    worker.finished.connect(thread.quit)
+    worker.failed.connect(thread.quit)
+    worker.finished.connect(worker.deleteLater)
+    worker.failed.connect(worker.deleteLater)
+    thread.finished.connect(bridge.thread_finished, Qt.ConnectionType.QueuedConnection)
+    self.plugin_toggle_thread = thread
+    self.plugin_toggle_worker = worker
+    self.plugin_toggle_bridge = bridge
+    thread.start()
+
+
+def _finish_plugin_switch_toggle(self, record, enabled: bool, result, scan_code: str, scan_detail: str) -> None:
+    self.plugin_enabled_delegate.set_pending(record, False)
+    self.plugin_enabled_delegate.settle(record, enabled)
+    if isinstance(result, PluginScanResult):
+        self.plugin_scans[result.game] = result
+        if _game(self) == result.game:
+            _apply_plugin_scan_to_ui(self, result)
+        _refresh_requirement_statuses(self)
+    elif scan_code:
+        QMessageBox.warning(self, tr("plugin.scan"), _message_for_error(PluginManagerError(scan_code, scan_detail)))
+
+
+def _fail_plugin_switch_toggle(self, record, _enabled: bool, code: str, detail: str) -> None:
+    self.plugin_enabled_delegate.set_pending(record, False)
+    self.plugin_enabled_delegate.animate(record, record.enabled, duration_ms=180)
+    QMessageBox.warning(self, tr("plugin.operation.failed"), _message_for_error(PluginManagerError(code, detail)))
+
+
+def _clear_plugin_toggle_thread(self, thread, bridge=None) -> None:
+    if self.plugin_toggle_thread is thread:
+        self.plugin_toggle_thread = None
+        self.plugin_toggle_worker = None
+        if bridge is None or self.plugin_toggle_bridge is bridge:
+            self.plugin_toggle_bridge = None
+    thread.deleteLater()
+    if bridge is not None:
+        bridge.deleteLater()
+    QTimer.singleShot(0, lambda: _start_next_plugin_toggle(self))
 
 
 def _archive_selected_plugins(self) -> None:
@@ -625,6 +765,10 @@ def _show_plugin_history(self) -> None:
     dialog.resize(760, 480)
     layout = QVBoxLayout(dialog)
     listing = QListWidget(dialog)
+    # The global QListWidget item style hides text because file queues paint
+    # custom row widgets. History uses ordinary text items, so opt into the
+    # visible plain-list style explicitly.
+    listing.setObjectName("FastPlainQueue")
     for batch in batches:
         listing.addItem(f"{batch.get('batch_id')} · {batch.get('operation')} · {batch.get('status')} · {len(batch.get('items') or [])}")
     layout.addWidget(listing, 1)

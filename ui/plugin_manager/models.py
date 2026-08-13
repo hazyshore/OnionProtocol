@@ -6,6 +6,31 @@ from app.i18n import tr
 from core.koi_loader.plugin_manager import PluginFileRecord
 
 
+def plugin_kind_text(record: PluginFileRecord) -> str:
+    """Return a clearer label for managed DLLs without a plugin declaration."""
+    if record.kind == "managed_unknown":
+        key = "plugin.kind.plugin_library" if record.reverse_dependencies else "plugin.kind.other_managed"
+        return tr(key)
+    return tr(f"plugin.kind.{record.kind}")
+
+
+def plugin_dependency_text(record: PluginFileRecord) -> str:
+    """Describe dependency state and name known consumers where possible."""
+    dependency = tr("plugin.dependency.ok")
+    if record.process_mismatch:
+        dependency = tr("plugin.detail.process_mismatch")
+    elif record.missing_hard_dependencies:
+        dependency = tr("plugin.dependency.missing", value1=len(record.missing_hard_dependencies))
+    elif record.duplicate_guids:
+        dependency = tr("plugin.dependency.duplicate", value1=len(record.duplicate_guids))
+    elif record.reverse_dependencies:
+        names = ", ".join(record.reverse_dependencies[:3])
+        if len(record.reverse_dependencies) > 3:
+            names += tr("plugin.dependency.more", value1=len(record.reverse_dependencies) - 3)
+        dependency = tr("plugin.dependency.used_by_names", value1=names)
+    return dependency
+
+
 class PluginFileTableModel(QAbstractTableModel):
     columns = (
         "plugin.enabled", "plugin.type", "plugin.name", "plugin.guid", "plugin.version",
@@ -43,21 +68,14 @@ class PluginFileTableModel(QAbstractTableModel):
             return record
         if role == Qt.ItemDataRole.ToolTipRole:
             return record.error or record.path
+        if role == Qt.ItemDataRole.TextAlignmentRole and index.column() == 0:
+            return Qt.AlignmentFlag.AlignCenter
         if role != Qt.ItemDataRole.DisplayRole:
             return None
-        dependency = tr("plugin.dependency.ok")
-        if record.process_mismatch:
-            dependency = tr("plugin.detail.process_mismatch")
-        elif record.missing_hard_dependencies:
-            dependency = tr("plugin.dependency.missing", value1=len(record.missing_hard_dependencies))
-        elif record.duplicate_guids:
-            dependency = tr("plugin.dependency.duplicate", value1=len(record.duplicate_guids))
-        elif record.reverse_dependencies:
-            dependency = tr("plugin.dependency.used_by", value1=len(record.reverse_dependencies))
         values = (
-            tr("plugin.state.enabled") if record.enabled else tr("plugin.state.disabled"),
-            tr(f"plugin.kind.{record.kind}"), record.primary_name, record.primary_guid or "-",
-            record.primary_version or "-", record.file_name, dependency, record.relative_path,
+            "",
+            plugin_kind_text(record), record.primary_name, record.primary_guid or "-",
+            record.primary_version or "-", record.file_name, plugin_dependency_text(record), record.relative_path,
         )
         return values[index.column()]
 

@@ -17,6 +17,7 @@
     <file alias="icons/line.svg">../icons/line.svg</file>
     <file alias="icons/log.svg">../icons/log.svg</file>
     <file alias="icons/Modcangku.svg">../icons/Modcangku.svg</file>
+    <file alias="icons/ModUpgrade.svg">../icons/ModUpgrade.svg</file>
     <file alias="icons/PluginManager.svg">../icons/PluginManager.svg</file>
     <file alias="icons/pack.svg">../icons/pack.svg</file>
     <file alias="icons/package-closed.svg">../icons/package-closed.svg</file>

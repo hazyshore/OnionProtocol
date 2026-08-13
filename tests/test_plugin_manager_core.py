@@ -329,3 +329,180 @@ def test_plugin_manager_table_headers_are_user_resizable() -> None:
     for column in range(3):
         assert header.sectionResizeMode(column) == QHeaderView.ResizeMode.Interactive
     assert [table.columnWidth(column) for column in range(3)] == [120, 240, 180]
+
+
+def test_plugin_requirement_table_uses_proportional_default_widths() -> None:
+    from PySide6.QtGui import QStandardItemModel
+    from PySide6.QtWidgets import QTableView
+    from ui.plugin_manager.page import (
+        _apply_proportional_plugin_header,
+        _configure_resizable_plugin_header,
+    )
+
+    table = QTableView()
+    table.resize(1000, 600)
+    table.setModel(QStandardItemModel(0, 4, table))
+    _configure_resizable_plugin_header(table, (740, 90, 110, 160))
+    _apply_proportional_plugin_header(table, (74, 7, 8, 11))
+    widths = [table.columnWidth(column) for column in range(4)]
+    assert widths[0] < table.viewport().width()
+    assert all(width >= 56 for width in widths[1:])
+    assert widths[0] > widths[3] > widths[2] > widths[1]
+
+
+def test_plugin_enabled_switch_delegate_requests_inverse_state() -> None:
+    from PySide6.QtCore import QEvent, QRect, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QStyleOptionViewItem, QTableView
+    from ui.plugin_manager.delegates import PluginEnabledSwitchDelegate
+    from ui.plugin_manager.models import PluginFileTableModel
+
+    table = QTableView()
+    model = PluginFileTableModel(table)
+    model.set_records([PluginFileRecord(path="C:/BepInEx/plugins/Test.dll", enabled=True)])
+    table.setModel(model)
+    delegate = PluginEnabledSwitchDelegate(table)
+    requested = []
+    delegate.toggleRequested.connect(lambda index, enabled: requested.append((index.row(), enabled)))
+    option = QStyleOptionViewItem()
+    option.rect = QRect(0, 0, 90, 32)
+    event = QMouseEvent(
+        QEvent.Type.MouseButtonRelease,
+        delegate.switch_rect(option).center(),
+        delegate.switch_rect(option).center(),
+        delegate.switch_rect(option).center(),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    assert delegate.editorEvent(event, model, option, model.index(0, 0))
+    assert requested == [(0, False)]
+
+
+def test_managed_assembly_rows_distinguish_plugin_libraries_from_other_dlls() -> None:
+    from PySide6.QtCore import Qt
+    from ui.plugin_manager.models import PluginFileTableModel
+
+    model = PluginFileTableModel()
+    library = PluginFileRecord(
+        path="C:/BepInEx/plugins/Newtonsoft.Json.dll",
+        kind="managed_unknown",
+        assembly_name="Newtonsoft.Json",
+        reverse_dependencies=["XUnity.AutoTranslator.Plugin.Core"],
+    )
+    other = PluginFileRecord(
+        path="C:/BepInEx/plugins/StandaloneLibrary.dll",
+        kind="managed_unknown",
+        assembly_name="StandaloneLibrary",
+    )
+    model.set_records([library, other])
+
+    assert model.data(model.index(0, 1), Qt.ItemDataRole.DisplayRole) == "插件依赖库"
+    assert "XUnity.AutoTranslator.Plugin.Core" in model.data(
+        model.index(0, 6), Qt.ItemDataRole.DisplayRole
+    )
+    assert model.data(model.index(1, 1), Qt.ItemDataRole.DisplayRole) == "其他托管程序集"
+
+
+def test_plugin_enabled_column_is_rendered_by_switch_delegate() -> None:
+    source = Path("ui/plugin_manager/page.py").read_text(encoding="utf-8")
+    assert "table.setItemDelegateForColumn(0, self.plugin_enabled_delegate)" in source
+    assert "_toggle_plugin_from_switch" in source
+
+
+def test_plugin_switch_animation_key_survives_enabled_suffix_rename() -> None:
+    from ui.plugin_manager.delegates import PluginEnabledSwitchDelegate
+
+    enabled = PluginFileRecord(
+        path="C:/BepInEx/plugins/Test.dll",
+        relative_path="plugins/Test.dll",
+        enabled=True,
+    )
+    disabled = PluginFileRecord(
+        path="C:/BepInEx/plugins/Test.dl_",
+        relative_path="plugins/Test.dl_",
+        enabled=False,
+    )
+    assert PluginEnabledSwitchDelegate.record_key(enabled) == PluginEnabledSwitchDelegate.record_key(disabled)
+
+
+def test_plugin_switch_uses_time_based_precise_animation() -> None:
+    source = Path("ui/plugin_manager/delegates.py").read_text(encoding="utf-8")
+    assert "QElapsedTimer" in source
+    assert "Qt.TimerType.PreciseTimer" in source
+    assert "1.0 - (1.0 - progress) ** 3" in source
+    assert "duration_ms: int = 220" in source
+
+
+def test_plugin_switch_operations_run_in_background_without_global_dimming() -> None:
+    page_source = Path("ui/plugin_manager/page.py").read_text(encoding="utf-8")
+    delegate_source = Path("ui/plugin_manager/delegates.py").read_text(encoding="utf-8")
+    toggle_body = page_source.split("def _toggle_plugin_from_switch", 1)[1].split(
+        "def _start_next_plugin_toggle", 1,
+    )[0]
+    assert "set_plugins_enabled(" not in toggle_body
+    assert "PluginToggleWorker" in page_source
+    assert "set_busy" not in page_source
+    assert "setAlpha(105)" not in delegate_source
+    assert "self._pending" in delegate_source
+
+
+def test_plugin_toggle_worker_reports_result(monkeypatch) -> None:
+    from ui.plugin_manager.worker import PluginToggleWorker
+
+    record = PluginFileRecord(path="C:/BepInEx/plugins/Test.dll", enabled=True)
+    scan = PluginScanResult("kk", "C:/BepInEx")
+    monkeypatch.setattr("ui.plugin_manager.worker.set_plugins_enabled", lambda *args, **kwargs: "batch")
+    monkeypatch.setattr("ui.plugin_manager.worker.scan_plugins", lambda *args, **kwargs: scan)
+    worker = PluginToggleWorker(record, False, "kk", {})
+    finished = []
+    worker.finished.connect(lambda *payload: finished.append(payload))
+    worker.run()
+    assert len(finished) == 1
+    assert finished[0][0:4] == (record, False, "batch", scan)
+
+
+def test_plugin_toggle_worker_does_not_block_gui_event_loop(monkeypatch) -> None:
+    import time
+
+    from PySide6.QtCore import QEventLoop, QThread, QTimer
+    from ui.plugin_manager.worker import PluginToggleWorker
+
+    record = PluginFileRecord(path="C:/BepInEx/plugins/Test.dll", enabled=True)
+
+    def slow_toggle(*args, **kwargs):
+        time.sleep(0.15)
+        return "batch"
+
+    monkeypatch.setattr("ui.plugin_manager.worker.set_plugins_enabled", slow_toggle)
+    monkeypatch.setattr(
+        "ui.plugin_manager.worker.scan_plugins",
+        lambda *args, **kwargs: PluginScanResult("kk", "C:/BepInEx"),
+    )
+    thread = QThread()
+    worker = PluginToggleWorker(record, False, "kk", {})
+    worker.moveToThread(thread)
+    ticks = []
+    loop = QEventLoop()
+    timer = QTimer()
+    timer.setInterval(15)
+    timer.timeout.connect(lambda: ticks.append(time.monotonic()))
+    worker.finished.connect(thread.quit)
+    thread.finished.connect(loop.quit)
+    thread.started.connect(worker.run)
+    timer.start()
+    thread.start()
+    QTimer.singleShot(3000, loop.quit)
+    loop.exec()
+    timer.stop()
+    thread.quit()
+    assert thread.wait(3000)
+    assert len(ticks) >= 4
+
+
+def test_plugin_history_uses_visible_plain_list_style() -> None:
+    source = Path("ui/plugin_manager/page.py").read_text(encoding="utf-8")
+    history_body = source.split("def _show_plugin_history", 1)[1].split(
+        "def add_cards_to_plugin_check_queue", 1,
+    )[0]
+    assert 'listing.setObjectName("FastPlainQueue")' in history_body

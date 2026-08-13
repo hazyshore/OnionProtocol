@@ -1731,7 +1731,7 @@ class AutoUnpackerApp(QMainWindow):
         self.btn_nav_koi_editor = self.create_nav_button(tr("nav.card_editor"), "CardEdit.svg")
         self.btn_nav_koi_share = self.create_nav_button(tr("nav.share"), "CardShare.svg")
         self.btn_nav_koi_zipmod = self.create_nav_button(tr("nav.mod_repository"), "Modcangku.svg")
-        self.btn_nav_mod_upgrade = self.create_nav_button(tr("nav.mod_upgrade"), "Modcangku.svg")
+        self.btn_nav_mod_upgrade = self.create_nav_button(tr("nav.mod_upgrade"), "ModUpgrade.svg")
         self.btn_nav_plugin_manager = self.create_nav_button(tr("nav.plugin_manager"), "PluginManager.svg")
         self.btn_nav_koi_scene = self.create_nav_button(tr("nav.scene"), "CardScene.svg")
         self.btn_nav_checkin = self.create_nav_button(tr("nav.checkin"), "checkin.svg")
@@ -3498,6 +3498,13 @@ class AutoUnpackerApp(QMainWindow):
             if not getattr(self, "_plugin_requirement_close_pending", False):
                 self._plugin_requirement_close_pending = True
                 requirement_thread.finished.connect(lambda: QTimer.singleShot(0, self.close))
+            event.ignore()
+            return
+        toggle_thread = getattr(self, "plugin_toggle_thread", None)
+        if toggle_thread is not None and toggle_thread.isRunning():
+            if not getattr(self, "_plugin_toggle_close_pending", False):
+                self._plugin_toggle_close_pending = True
+                toggle_thread.finished.connect(lambda: QTimer.singleShot(0, self.close))
             event.ignore()
             return
         upgrade = getattr(self, "mod_upgrade_controller", None)
