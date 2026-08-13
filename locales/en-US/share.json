@@ -519,7 +519,7 @@
     "share.cleanup.choose_backup": "Select backup directory",
     "share.cleanup.backup_enabled": "Create backup",
     "share.cleanup.recursive": "Recursive scan",
-    "share.cleanup.normalize_mods": "Normalize Mods",
+    "share.cleanup.normalize_mods": "Repair and Pack Mods",
     "share.cleanup.split_generations": "Split generations",
     "share.cleanup.remove_invalid": "Remove invalid layers",
     "share.cleanup.flatten": "Flatten generation folders",

@@ -519,7 +519,7 @@
     "share.cleanup.choose_backup": "选择备份目录",
     "share.cleanup.backup_enabled": "创建备份",
     "share.cleanup.recursive": "递归扫描",
-    "share.cleanup.normalize_mods": "规范化 Mod",
+    "share.cleanup.normalize_mods": "修复并打包 Mod",
     "share.cleanup.split_generations": "分离一代/二代",
     "share.cleanup.remove_invalid": "清理无效层级",
     "share.cleanup.flatten": "平铺代际目录",
