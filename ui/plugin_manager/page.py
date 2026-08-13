@@ -201,7 +201,7 @@ def _build_local_plugin_tab(self) -> QWidget:
     table.setItemDelegateForColumn(0, self.plugin_enabled_delegate)
     _configure_resizable_plugin_header(
         table,
-        (88, 120, 230, 280, 100, 190, 170, 320),
+        (88, 120, 220, 260, 92, 110, 110, 180, 170, 300),
     )
     table.selectionModel().selectionChanged.connect(lambda *_args: _show_plugin_detail(self))
     splitter.addWidget(table)
@@ -446,7 +446,10 @@ def _clear_plugin_scan_refs(self, thread, bridge=None) -> None:
 def _apply_plugin_scan_to_ui(self, result: PluginScanResult | None) -> None:
     self.plugin_model.set_records(result.records if result else [])
     if result:
-        problems = sum(bool(row.error or row.process_mismatch or row.missing_hard_dependencies or row.duplicate_guids) for row in result.records)
+        problems = sum(
+            row.compatibility_status in {"risk", "incompatible"} or row.load_status == "failed"
+            for row in result.records
+        )
         self.plugin_scan_status.setText(tr("plugin.scan.summary", value1=len(result.records), value2=problems))
     else:
         self.plugin_scan_status.setText(tr("plugin.scan.not_scanned"))
@@ -463,7 +466,10 @@ def _apply_plugin_filter(self) -> None:
     elif mode == "disabled":
         records = [row for row in records if not row.enabled]
     elif mode == "problem":
-        records = [row for row in records if row.error or row.process_mismatch or row.missing_hard_dependencies or row.duplicate_guids]
+        records = [
+            row for row in records
+            if row.compatibility_status in {"risk", "incompatible"} or row.load_status == "failed"
+        ]
     elif mode != "all":
         records = [row for row in records if row.kind == mode]
     self.plugin_model.set_records(records)
@@ -499,7 +505,13 @@ def _show_plugin_detail(self) -> None:
     for declaration in record.declarations:
         lines.extend(["", f"[{declaration.name}]", f"GUID: {declaration.guid}", f"{tr('plugin.version')}: {declaration.version or '-'}"])
         if declaration.dependencies:
-            lines.append(f"{tr('plugin.detail.dependencies')}: " + ", ".join(f"{dep.guid} ({dep.kind})" for dep in declaration.dependencies))
+            lines.append(
+                f"{tr('plugin.detail.dependencies')}: "
+                + ", ".join(
+                    f"{dep.guid} ({dep.kind}{f', >= {dep.minimum_version}' if dep.minimum_version else ''})"
+                    for dep in declaration.dependencies
+                )
+            )
         if declaration.processes:
             lines.append(f"{tr('plugin.detail.processes')}: " + ", ".join(declaration.processes))
         if declaration.website:
@@ -512,11 +524,52 @@ def _show_plugin_detail(self) -> None:
         lines.append(f"{tr('plugin.detail.reverse_soft')}: " + ", ".join(record.reverse_soft_dependencies))
     if record.missing_hard_dependencies:
         lines.append(f"{tr('plugin.detail.missing')}: " + ", ".join(record.missing_hard_dependencies))
+    lines.append(
+        f"{tr('plugin.compatibility')}: "
+        f"{tr(f'plugin.compatibility.{record.compatibility_status}')}"
+    )
+    for issue in record.compatibility_issues:
+        lines.append("  - " + _compatibility_issue_text(issue))
+    lines.append(f"{tr('plugin.detail.load_status')}: {tr(f'plugin.load_status.{record.load_status}')}")
+    if record.load_log_path:
+        from datetime import datetime
+        timestamp = datetime.fromtimestamp(record.load_log_modified).strftime("%Y-%m-%d %H:%M:%S")
+        lines.append(f"{tr('plugin.detail.load_log')}: {record.load_log_path} ({timestamp})")
+    for message in record.load_messages:
+        lines.append("  - " + message)
     if record.assembly_references:
         lines.append(f"{tr('plugin.detail.references')}:\n" + "\n".join(record.assembly_references))
     if record.error:
         lines.append(f"{tr('plugin.detail.error')}: {record.error}")
     self.plugin_detail.setPlainText("\n".join(lines))
+
+
+def _compatibility_issue_text(issue: str) -> str:
+    parts = str(issue or "").split(":")
+    code = parts[0]
+    if code == "process_mismatch":
+        return tr("plugin.detail.process_mismatch")
+    if code == "parse_error":
+        return tr("plugin.compatibility.issue.parse_error", value1=":".join(parts[1:]))
+    if code == "missing_hard" and len(parts) >= 2:
+        return tr("plugin.compatibility.issue.missing_hard", value1=parts[1])
+    if code == "missing_soft" and len(parts) >= 2:
+        return tr("plugin.compatibility.issue.missing_soft", value1=parts[1])
+    if code == "duplicate_guid" and len(parts) >= 2:
+        return tr("plugin.compatibility.issue.duplicate_guid", value1=parts[1])
+    if code == "dependency_disabled" and len(parts) >= 3:
+        return tr("plugin.compatibility.issue.dependency_disabled", value1=parts[1], value2=parts[2])
+    if code == "version_too_low" and len(parts) >= 5:
+        return tr(
+            "plugin.compatibility.issue.version_too_low",
+            value1=parts[1], value2=parts[2], value3=parts[3], value4=parts[4],
+        )
+    if code == "version_unknown" and len(parts) >= 4:
+        return tr(
+            "plugin.compatibility.issue.version_unknown",
+            value1=parts[1], value2=parts[2], value3=parts[3],
+        )
+    return issue
 
 
 def _confirm_dependency_risk(self, records: list[PluginFileRecord]) -> bool:

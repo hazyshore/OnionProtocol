@@ -34,7 +34,7 @@ def plugin_dependency_text(record: PluginFileRecord) -> str:
 class PluginFileTableModel(QAbstractTableModel):
     columns = (
         "plugin.enabled", "plugin.type", "plugin.name", "plugin.guid", "plugin.version",
-        "plugin.file", "plugin.dependency", "plugin.path",
+        "plugin.compatibility", "plugin.load_status", "plugin.file", "plugin.dependency", "plugin.path",
     )
 
     def __init__(self, parent=None):
@@ -75,7 +75,9 @@ class PluginFileTableModel(QAbstractTableModel):
         values = (
             "",
             plugin_kind_text(record), record.primary_name, record.primary_guid or "-",
-            record.primary_version or "-", record.file_name, plugin_dependency_text(record), record.relative_path,
+            record.primary_version or "-", tr(f"plugin.compatibility.{record.compatibility_status}"),
+            tr(f"plugin.load_status.{record.load_status}"), record.file_name,
+            plugin_dependency_text(record), record.relative_path,
         )
         return values[index.column()]
 

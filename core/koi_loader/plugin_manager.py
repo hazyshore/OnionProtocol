@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -43,6 +44,7 @@ class PluginManagerError(RuntimeError):
 class PluginDependency:
     guid: str
     kind: str = "hard"
+    minimum_version: str = ""
 
 
 @dataclass
@@ -78,6 +80,12 @@ class PluginFileRecord:
     missing_hard_dependencies: list[str] = field(default_factory=list)
     duplicate_guids: list[str] = field(default_factory=list)
     process_mismatch: bool = False
+    compatibility_status: str = "unknown"
+    compatibility_issues: list[str] = field(default_factory=list)
+    load_status: str = "unavailable"
+    load_messages: list[str] = field(default_factory=list)
+    load_log_path: str = ""
+    load_log_modified: float = 0.0
     error: str = ""
     file_size: int = 0
     modified_ns: int = 0
@@ -308,6 +316,8 @@ def _scan_plugin_path(
             if process.poll() is None:
                 process.kill()
     _finalize_dependency_graph(result)
+    _apply_plugin_load_log(result)
+    _finalize_compatibility(result)
     return result
 
 
@@ -317,7 +327,11 @@ def _record_from_event(event: Mapping[str, object], bepinex: Path) -> PluginFile
         if not isinstance(raw, Mapping):
             continue
         dependencies = [
-            PluginDependency(str(dep.get("guid") or ""), str(dep.get("kind") or "hard"))
+            PluginDependency(
+                str(dep.get("guid") or ""),
+                str(dep.get("kind") or "hard"),
+                str(dep.get("minimumVersion") or ""),
+            )
             for dep in (raw.get("dependencies") or []) if isinstance(dep, Mapping) and str(dep.get("guid") or "").strip()
         ]
         declarations.append(PluginDeclaration(
@@ -354,6 +368,14 @@ def _finalize_dependency_graph(result: PluginScanResult) -> None:
     guid_to_records: dict[str, list[PluginFileRecord]] = {}
     assembly_to_record: dict[str, PluginFileRecord] = {}
     for record in result.records:
+        record.reverse_dependencies = []
+        record.reverse_hard_dependencies = []
+        record.reverse_soft_dependencies = []
+        record.missing_hard_dependencies = []
+        record.duplicate_guids = []
+        record.process_mismatch = False
+        record.compatibility_status = "unknown"
+        record.compatibility_issues = []
         if record.assembly_name:
             assembly_to_record.setdefault(record.assembly_name.casefold(), record)
         for declaration in record.declarations:
@@ -400,6 +422,186 @@ def _finalize_dependency_graph(result: PluginScanResult) -> None:
             else {"koikatsusunshine", "charastudio"}
         )
         record.process_mismatch = bool(constrained and constrained.isdisjoint(expected))
+    _finalize_compatibility(result, guid_to_records)
+
+
+def _finalize_compatibility(
+    result: PluginScanResult,
+    guid_to_records: Mapping[str, list[PluginFileRecord]] | None = None,
+) -> None:
+    index = dict(guid_to_records or {})
+    if not index:
+        for record in result.records:
+            for declaration in record.declarations:
+                if declaration.guid:
+                    index.setdefault(declaration.guid.casefold(), []).append(record)
+    for record in result.records:
+        issues: list[str] = []
+        hard_failure = bool(
+            record.error
+            or record.process_mismatch
+            or record.missing_hard_dependencies
+            or record.load_status == "failed"
+        )
+        warning = bool(record.duplicate_guids)
+        if record.error:
+            issues.append(f"parse_error:{record.error}")
+        if record.process_mismatch:
+            issues.append("process_mismatch")
+        for guid in record.missing_hard_dependencies:
+            issues.append(f"missing_hard:{guid}")
+        for guid in record.duplicate_guids:
+            issues.append(f"duplicate_guid:{guid}")
+        for declaration in record.declarations:
+            for dependency in declaration.dependencies:
+                providers = index.get(dependency.guid.casefold(), [])
+                enabled_providers = [provider for provider in providers if provider.enabled]
+                if not providers and dependency.kind == "soft":
+                    issues.append(f"missing_soft:{dependency.guid}")
+                    warning = True
+                if providers and not enabled_providers:
+                    issues.append(f"dependency_disabled:{dependency.guid}:{dependency.kind}")
+                    if dependency.kind == "hard":
+                        hard_failure = True
+                    else:
+                        warning = True
+                if not dependency.minimum_version:
+                    continue
+                if not enabled_providers:
+                    continue
+                dependency_guid = dependency.guid.casefold()
+                installed_versions = [
+                    provider_declaration.version
+                    for provider in enabled_providers
+                    for provider_declaration in provider.declarations
+                    if provider_declaration.guid.casefold() == dependency_guid and provider_declaration.version
+                ]
+                comparisons = [compare_versions(version, dependency.minimum_version) for version in installed_versions]
+                comparable = [value for value in comparisons if value is not None]
+                if comparable and all(value == -1 for value in comparable):
+                    issues.append(
+                        f"version_too_low:{dependency.guid}:{max(installed_versions, key=str.casefold)}:{dependency.minimum_version}:{dependency.kind}"
+                    )
+                    if dependency.kind == "hard":
+                        hard_failure = True
+                    else:
+                        warning = True
+                elif installed_versions and not comparable:
+                    issues.append(f"version_unknown:{dependency.guid}:{installed_versions[0]}:{dependency.minimum_version}")
+                    warning = True
+        record.compatibility_issues = issues
+        if hard_failure:
+            record.compatibility_status = "incompatible"
+        elif warning:
+            record.compatibility_status = "risk"
+        elif record.kind in {"plugin", "patcher"} and record.declarations:
+            record.compatibility_status = "compatible"
+        else:
+            record.compatibility_status = "unknown"
+
+
+_LOG_LOAD_RE = re.compile(r"(?:Loading|Loaded)\s+\[(?P<body>[^\]]+)\]", re.IGNORECASE)
+_LOG_PROCESS_FILTER_RE = re.compile(
+    r"Skipping\s+\[(?P<body>[^\]]+)\]\s+because of process filters?",
+    re.IGNORECASE,
+)
+_LOG_GUID_RE = re.compile(r"GUID:\s*(?P<guid>[A-Za-z0-9_.-]+)", re.IGNORECASE)
+_LOG_ERROR_HINTS = (
+    "error", "exception", "failed", "could not load", "could not resolve", "missingmethodexception",
+    "typeloadexception", "filenotfoundexception", "reflectiontypeloadexception", "harmonyexception",
+)
+
+
+def _plugin_log_candidates(bepinex: Path) -> list[Path]:
+    game_root = bepinex.parent
+    candidates = [
+        bepinex / "LogOutput.log",
+        game_root / "output_log.txt",
+    ]
+    candidates.extend(game_root.glob("*_Data/output_log.txt"))
+    local_low = Path(os.environ.get("USERPROFILE", "")) / "AppData" / "LocalLow" / "ILLUSION"
+    if local_low.is_dir():
+        for folder in ("Koikatu", "Koikatsu", "KoikatsuSunshine"):
+            candidates.append(local_low / folder / "Player.log")
+    return [path for path in candidates if path.is_file()]
+
+
+def _apply_plugin_load_log(result: PluginScanResult) -> None:
+    for record in result.records:
+        record.load_status = "unavailable"
+        record.load_messages = []
+        record.load_log_path = ""
+        record.load_log_modified = 0.0
+    candidates = _plugin_log_candidates(Path(result.bepinex_path))
+    if not candidates:
+        for record in result.records:
+            if not record.enabled:
+                record.load_status = "disabled"
+        return
+    log_path = max(candidates, key=lambda path: path.stat().st_mtime)
+    try:
+        raw = log_path.read_bytes()
+    except OSError as exc:
+        result.warnings.append(str(exc))
+        return
+    text = raw[-8 * 1024 * 1024 :].decode("utf-8-sig", errors="replace")
+    modified = log_path.stat().st_mtime
+    lines = text.splitlines()
+    for record in result.records:
+        record.load_log_path = str(log_path)
+        record.load_log_modified = modified
+        if not record.enabled:
+            record.load_status = "disabled"
+            continue
+        try:
+            if modified + 2 < Path(record.path).stat().st_mtime:
+                record.load_status = "outdated"
+                continue
+        except OSError:
+            pass
+        alias_values = [record.assembly_name, Path(record.file_name).stem]
+        alias_values.extend(item.guid for item in record.declarations)
+        alias_values.extend(item.name for item in record.declarations)
+        aliases = {
+            value.casefold()
+            for value in alias_values
+            if value and len(value.strip()) >= 3
+        }
+        declaration_versions = {item.version.casefold() for item in record.declarations if item.version}
+        loaded: list[str] = []
+        errors: list[str] = []
+        process_filtered: list[str] = []
+        for index, line in enumerate(lines):
+            lowered = line.casefold()
+            if not any(alias in lowered for alias in aliases):
+                continue
+            compact = line.strip()[:600]
+            if not compact:
+                continue
+            if _LOG_PROCESS_FILTER_RE.search(line):
+                process_filtered.append(compact)
+                continue
+            if any(hint in lowered for hint in _LOG_ERROR_HINTS):
+                context = "\n".join(lines[index : index + 4])
+                errors.append(context.strip()[:1200])
+                continue
+            match = _LOG_LOAD_RE.search(line)
+            guid_match = _LOG_GUID_RE.search(line)
+            if match or (guid_match and guid_match.group("guid").casefold() in aliases):
+                body = match.group("body").casefold() if match else lowered
+                if not declaration_versions or any(version in body for version in declaration_versions) or any(alias in body for alias in aliases):
+                    loaded.append(compact)
+        if errors:
+            record.load_status = "failed"
+            record.load_messages = errors[-5:]
+        elif loaded:
+            record.load_status = "loaded"
+            record.load_messages = loaded[-5:]
+        elif process_filtered:
+            record.load_status = "process_filtered"
+            record.load_messages = process_filtered[-5:]
+        else:
+            record.load_status = "not_seen"
 
 
 def set_plugins_enabled(

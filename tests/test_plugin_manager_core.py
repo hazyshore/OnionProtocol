@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -12,11 +14,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from core.koi_loader.plugin_manager import (
     PluginDeclaration,
+    PluginDependency,
     PluginFileRecord,
     PluginManagerError,
     PluginScanResult,
     _enabled_path,
     _finalize_dependency_graph,
+    _apply_plugin_load_log,
     _normalize_archive_payload,
     _validate_archive_name,
     archive_plugins,
@@ -150,7 +154,6 @@ def test_dependency_graph_tracks_hard_soft_duplicate_and_process_mismatch() -> N
             dependencies=[],
         )],
     )
-    from core.koi_loader.plugin_manager import PluginDependency
     consumer.declarations[0].dependencies = [PluginDependency("a", "soft"), PluginDependency("missing", "hard")]
     duplicate = PluginFileRecord(
         path="C:/BepInEx/plugins/A2.dll", file_name="A2.dll", kind="plugin",
@@ -162,6 +165,87 @@ def test_dependency_graph_tracks_hard_soft_duplicate_and_process_mismatch() -> N
     assert consumer.missing_hard_dependencies == ["missing"]
     assert provider.duplicate_guids == ["a"]
     assert consumer.process_mismatch
+
+
+def test_compatibility_checks_dependency_versions_and_disabled_dependencies() -> None:
+    provider = PluginFileRecord(
+        path="C:/BepInEx/plugins/API.dll", file_name="API.dll", kind="plugin", enabled=True,
+        declarations=[PluginDeclaration(guid="api", name="API", version="1.2.0")],
+    )
+    consumer = PluginFileRecord(
+        path="C:/BepInEx/plugins/Consumer.dll", file_name="Consumer.dll", kind="plugin",
+        declarations=[PluginDeclaration(
+            guid="consumer", name="Consumer", version="1.0",
+            dependencies=[PluginDependency("api", "hard", "2.0.0")],
+        )],
+    )
+    result = PluginScanResult("kk", "C:/BepInEx", [provider, consumer])
+    _finalize_dependency_graph(result)
+    assert consumer.compatibility_status == "incompatible"
+    assert any(issue.startswith("version_too_low:api:1.2.0:2.0.0:hard") for issue in consumer.compatibility_issues)
+
+    provider.enabled = False
+    provider.declarations[0].version = "3.0.0"
+    _finalize_dependency_graph(result)
+    assert any(issue.startswith("dependency_disabled:api:hard") for issue in consumer.compatibility_issues)
+
+
+def test_missing_soft_dependency_is_compatibility_risk() -> None:
+    record = PluginFileRecord(
+        path="C:/BepInEx/plugins/Consumer.dll", file_name="Consumer.dll", kind="plugin",
+        declarations=[PluginDeclaration(
+            guid="consumer", name="Consumer", version="1.0",
+            dependencies=[PluginDependency("optional.api", "soft", "1.0")],
+        )],
+    )
+    result = PluginScanResult("kk", "C:/BepInEx", [record])
+    _finalize_dependency_graph(result)
+    assert record.compatibility_status == "risk"
+    assert "missing_soft:optional.api" in record.compatibility_issues
+
+
+def test_plugin_load_log_analysis_reports_loaded_failed_disabled_and_outdated(tmp_path: Path) -> None:
+    bepinex = tmp_path / "BepInEx"
+    plugins = bepinex / "plugins"
+    plugins.mkdir(parents=True)
+    log = bepinex / "LogOutput.log"
+    log.write_text(
+        "[Error  :   BepInEx] Could not load Unrelated.NativeHelper.dll: Format of the executable is invalid\n"
+        "[Info   :   BepInEx] Loading [Good Plugin 1.2.0]\n"
+        "[Error  : Unity Log] Could not load Bad Plugin: MissingMethodException\n"
+        "[Warning:   BepInEx] Skipping [Studio Plugin 1.0.0] because of process filters (CharaStudio)\n",
+        encoding="utf-8",
+    )
+    old_time = log.stat().st_mtime - 60
+    records = []
+    for file_name, guid, name, enabled in (
+        ("Good.dll", "good.guid", "Good Plugin", True),
+        ("Bad.dll", "bad.guid", "Bad Plugin", True),
+        ("Off.dl_", "off.guid", "Off Plugin", False),
+        ("New.dll", "new.guid", "New Plugin", True),
+        ("Studio.dll", "studio.guid", "Studio Plugin", True),
+    ):
+        path = plugins / file_name
+        path.write_bytes(b"dll")
+        if file_name == "New.dll":
+            new_time = log.stat().st_mtime + 10
+            os.utime(path, (new_time, new_time))
+        else:
+            os.utime(path, (old_time, old_time))
+        records.append(PluginFileRecord(
+            path=str(path), file_name=file_name, enabled=enabled, kind="plugin",
+            declarations=[PluginDeclaration(guid=guid, name=name, version="1.2.0")],
+        ))
+    result = PluginScanResult("kk", str(bepinex), records)
+    _apply_plugin_load_log(result)
+    _finalize_dependency_graph(result)
+    assert records[0].load_status == "loaded"
+    assert records[1].load_status == "failed"
+    assert records[1].compatibility_status == "incompatible"
+    assert records[2].load_status == "disabled"
+    assert records[3].load_status == "outdated"
+    assert records[4].load_status == "process_filtered"
+    assert records[4].compatibility_status == "compatible"
 
 
 def test_navigation_keeps_plugin_page_at_index_13() -> None:
@@ -182,6 +266,57 @@ def test_metadata_host_jsonl_end_to_end(tmp_path: Path) -> None:
     assert result.records[0].managed
     assert result.records[0].kind == "managed_unknown"
     assert result.records[0].sha256
+
+
+def test_metadata_host_reads_dependency_minimum_version(tmp_path: Path) -> None:
+    dotnet = shutil.which("dotnet")
+    host_project = Path("tools/plugin_metadata_host/OnionProtocol.PluginMetadataHost.csproj").resolve()
+    if not dotnet or not host_project.is_file():
+        pytest.skip(".NET SDK or metadata host project is unavailable")
+    project = tmp_path / "fixture"
+    project.mkdir()
+    (project / "Fixture.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework>'
+        '<ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>',
+        encoding="utf-8",
+    )
+    (project / "Plugin.cs").write_text(
+        """
+namespace BepInEx {
+    [System.AttributeUsage(System.AttributeTargets.Class)]
+    public sealed class BepInPlugin : System.Attribute {
+        public BepInPlugin(string guid, string name, string version) { }
+    }
+    public enum DependencyFlags { HardDependency = 1, SoftDependency = 2 }
+    [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple = true)]
+    public sealed class BepInDependency : System.Attribute {
+        public BepInDependency(string guid, string minimumVersion, DependencyFlags flags) { }
+    }
+}
+[BepInEx.BepInPlugin("fixture.consumer", "Fixture Consumer", "1.0.0")]
+[BepInEx.BepInDependency("fixture.api", "2", BepInEx.DependencyFlags.SoftDependency)]
+public sealed class FixturePlugin { }
+""".strip(),
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [dotnet, "build", str(project / "Fixture.csproj"), "-c", "Release", "--nologo"],
+        check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    fixture = project / "bin" / "Release" / "net8.0" / "Fixture.dll"
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps({
+        "version": 1,
+        "bepinexPath": str(project),
+        "files": [str(fixture)],
+    }), encoding="utf-8")
+    result = subprocess.run(
+        [dotnet, "run", "--project", str(host_project), "--", str(request)],
+        check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    file_event = next(json.loads(line) for line in result.stdout.splitlines() if '"event":"file"' in line)
+    dependency = file_event["declarations"][0]["dependencies"][0]
+    assert dependency == {"guid": "fixture.api", "kind": "soft", "minimumVersion": "2"}
 
 
 def test_all_locales_load_with_plugin_catalog() -> None:
@@ -399,7 +534,7 @@ def test_managed_assembly_rows_distinguish_plugin_libraries_from_other_dlls() ->
 
     assert model.data(model.index(0, 1), Qt.ItemDataRole.DisplayRole) == "插件依赖库"
     assert "XUnity.AutoTranslator.Plugin.Core" in model.data(
-        model.index(0, 6), Qt.ItemDataRole.DisplayRole
+        model.index(0, 8), Qt.ItemDataRole.DisplayRole
     )
     assert model.data(model.index(1, 1), Qt.ItemDataRole.DisplayRole) == "其他托管程序集"
 
