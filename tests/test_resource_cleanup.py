@@ -38,11 +38,44 @@ def _zipmod(path: Path, *, guid: str = "com.test.mod", author: str = "") -> None
         archive.writestr("abdata/test.bytes", b"mod")
 
 
-def test_path_boundary_is_rejected(tmp_path: Path) -> None:
+def test_cleanup_output_path_boundaries(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
+
+    assert validate_cleanup_paths(_options(source, output_root=str(source)))
     assert validate_cleanup_paths(_options(source, output_root=str(source / "nested")))
-    assert validate_cleanup_paths(_options(source, output_root=str(tmp_path), backup_root=str(tmp_path / "backup2")))
+    assert not validate_cleanup_paths(
+        _options(
+            source,
+            output_root=str(tmp_path),
+            backup_root=str(tmp_path / "backup2"),
+        )
+    )
+
+
+def test_cleanup_backup_path_boundaries(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+
+    assert validate_cleanup_paths(_options(source, backup_root=str(source)))
+    assert validate_cleanup_paths(_options(source, backup_root=str(source / "nested")))
+    assert not validate_cleanup_paths(
+        _options(
+            source,
+            output_root=str(tmp_path / "out2"),
+            backup_root=str(tmp_path),
+        )
+    )
+
+
+def test_cleanup_output_and_backup_must_differ(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    shared = tmp_path / "shared"
+
+    assert validate_cleanup_paths(
+        _options(source, output_root=str(shared), backup_root=str(shared))
+    )
 
 
 def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> None:
@@ -136,8 +169,8 @@ def test_scene_cards_are_grouped_by_timeline_mode_not_author(tmp_path: Path, mon
     static = next(item for item in plan.entries if item.source.endswith("static.png"))
     dynamic = next(item for item in plan.entries if item.source.endswith("dynamic.png"))
 
-    assert static.target == "共享/场景卡/静态/[Author A] static.png"
-    assert dynamic.target == "共享/场景卡/动态/[Author B] dynamic.png"
+    assert static.target == "场景卡/静态/[Author A] static.png"
+    assert dynamic.target == "场景卡/动态/[Author B] dynamic.png"
     assert static.scene_timeline_present is False
     assert dynamic.scene_timeline_present is True
     assert dynamic.scene_timeline_classification == "dynamic"
@@ -166,12 +199,12 @@ def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -
     manual = next(item for item in plan.entries if item.source.endswith("manual.pdf"))
     metadata = next(item for item in plan.entries if item.source.endswith("latest-alpha.json"))
     ordinary_zip = next(item for item in plan.entries if item.source.endswith("ordinary.zip"))
-    assert archive.target.startswith("共享/其他文件/压缩包/")
-    assert manual.target.startswith("共享/其他文件/文档/")
+    assert archive.target.startswith("其他文件/压缩包/")
+    assert manual.target.startswith("其他文件/文档/")
     assert metadata.category == "其他文件"
-    assert metadata.target.startswith("共享/其他文件/文档/")
+    assert metadata.target.startswith("其他文件/文档/")
     assert ordinary_zip.category == "其他文件"
-    assert ordinary_zip.target.startswith("共享/其他文件/压缩包/")
+    assert ordinary_zip.target.startswith("其他文件/压缩包/")
 
 
 def test_unknown_generic_resources_are_shared_and_preview_images_stay_together(tmp_path: Path) -> None:
@@ -187,10 +220,10 @@ def test_unknown_generic_resources_are_shared_and_preview_images_stay_together(t
     preview_jpg = next(item for item in plan.entries if item.source.endswith("render.jpg"))
     texture = next(item for item in plan.entries if item.source.endswith("face.png"))
     highheel = next(item for item in plan.entries if item.source.endswith("heels.txt"))
-    assert preview_png.target.startswith("共享/其他文件/图片/")
-    assert preview_jpg.target.startswith("共享/其他文件/图片/")
-    assert texture.target == "共享/贴图/Package/Overlays/face.png"
-    assert highheel.target == "共享/高跟/Package/heels.txt"
+    assert preview_png.target.startswith("其他文件/图片/")
+    assert preview_jpg.target.startswith("其他文件/图片/")
+    assert texture.target == "贴图/Package/Overlays/face.png"
+    assert highheel.target == "高跟/Package/heels.txt"
     assert not texture.error
     assert not highheel.error
 
@@ -214,7 +247,7 @@ def test_archive_with_nested_zipmod_is_marked_for_followup(tmp_path: Path) -> No
         archive.writestr("package/mod.zipmod", b"not a standalone manifest")
     entry = next(item for item in scan_cleanup(_options(source, backup_enabled=False)).entries)
     assert entry.reason == "archive:nested_zipmod"
-    assert entry.target.startswith("共享/其他文件/压缩包/")
+    assert entry.target.startswith("其他文件/压缩包/")
 
 
 def test_strict_duplicate_check_skips_same_hash_with_different_names(tmp_path: Path) -> None:
@@ -238,8 +271,8 @@ def test_other_files_have_program_and_media_buckets(tmp_path: Path) -> None:
     plan = scan_cleanup(_options(source, backup_enabled=False))
     program = next(item for item in plan.entries if item.source.endswith("tool.py"))
     media = next(item for item in plan.entries if item.source.endswith("clip.mp4"))
-    assert program.target.startswith("共享/其他文件/程序与源码/")
-    assert media.target.startswith("共享/其他文件/媒体/")
+    assert program.target.startswith("其他文件/程序与源码/")
+    assert media.target.startswith("其他文件/媒体/")
 
 
 def test_author_package_context_classifies_texture_preview_and_highheel(tmp_path: Path) -> None:
@@ -258,7 +291,7 @@ def test_author_package_context_classifies_texture_preview_and_highheel(tmp_path
     assert (texture.category, texture.game, texture.generation) == ("贴图", "kks", "gen2")
     assert texture.target.startswith("KKS/贴图/gen2/")
     assert preview.kind == "preview"
-    assert preview.target.startswith("共享/其他文件/图片/")
+    assert preview.target.startswith("其他文件/图片/")
     assert highheel.category == "高跟"
     assert highheel.author == "Alice"
     assert "BepInEx_config_Stiletto_Heels" in highheel.context
@@ -278,8 +311,8 @@ def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
     assert target.read_bytes() == (source / "KKS [Alice].zipmod").read_bytes()
     assert entry.game == ""
     assert entry.generation == "shared"
-    assert entry.target.startswith("共享/Mod/")
-    assert entry.target.count("/") == 2
+    assert entry.target.startswith("Mod/")
+    assert entry.target.count("/") == 1
     assert result.normalized == 1
     assert result.mod_standardized == 1
     assert (Path(result.output_root) / "onion_cleanup_manifest.json").is_file()
@@ -296,8 +329,8 @@ def test_raw_mod_directory_is_packed(tmp_path: Path) -> None:
     )
     plan = scan_cleanup(_options(source))
     raw_entry = next(entry for entry in plan.entries if entry.kind == "mod_dir")
-    assert raw_entry.target.startswith("共享/Mod/")
-    assert raw_entry.target.count("/") == 2
+    assert raw_entry.target.startswith("Mod/")
+    assert raw_entry.target.count("/") == 1
     result = execute_cleanup(plan)
     assert list(Path(result.output_root).rglob("*.zipmod"))
     assert result.mod_packed == 1
@@ -354,9 +387,9 @@ def test_different_content_gets_collision_suffix(tmp_path: Path) -> None:
     (source / "a.txt").write_text("one", encoding="utf-8")
     out = tmp_path / "out"
     out.mkdir()
-    (out / "共享" / "其他文件" / "文档").mkdir(parents=True)
-    (out / "共享" / "其他文件" / "文档" / "a.txt").write_text("two", encoding="utf-8")
+    (out / "其他文件" / "文档").mkdir(parents=True)
+    (out / "其他文件" / "文档" / "a.txt").write_text("two", encoding="utf-8")
     plan = scan_cleanup(_options(source, output_root=str(out), backup_enabled=False))
     result = execute_cleanup(plan)
-    assert list((out / "共享" / "其他文件" / "文档").glob("a_2.txt"))
+    assert list((out / "其他文件" / "文档").glob("a_2.txt"))
     assert result.copied == 1

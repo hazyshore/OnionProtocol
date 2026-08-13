@@ -601,9 +601,9 @@ def validate_cleanup_paths(options: CleanupOptions) -> str:
     backup = Path(normalized.backup_root)
     if not source.is_dir():
         return tr("share.cleanup.invalid_source", path=source)
-    if _is_inside(output, source) or _is_inside(source, output):
+    if _is_inside(output, source):
         return tr("share.cleanup.output_inside_source")
-    if _is_inside(backup, source) or _is_inside(source, backup):
+    if _is_inside(backup, source):
         return tr("share.cleanup.backup_inside_source")
     if _path_key(output) == _path_key(backup):
         return tr("share.cleanup.output_backup_same")
@@ -632,7 +632,11 @@ def _is_ignored_cleanup_path(path: Path, root: Path, options: CleanupOptions) ->
 
 
 def _target_relative(entry: CleanupEntry) -> str:
-    scope = entry.game.upper() if entry.game in {"kk", "kks"} else "共享"
+    # Only game-specific resources need a KK/KKS top-level directory. Shared
+    # resources live directly in the cleanup root instead of under an extra
+    # ``共享`` wrapper directory.
+    scope = entry.game.upper() if entry.game in {"kk", "kks"} else ""
+    scope_prefix = f"{scope}/" if scope else ""
     generation = (
         "通用" if entry.generation == "shared"
         else "全部" if entry.generation == "all"
@@ -643,7 +647,7 @@ def _target_relative(entry: CleanupEntry) -> str:
         # Keep character cards flat for quick browsing and bulk import.  Name
         # collisions are handled by the normal target collision logic instead
         # of creating one directory per card.
-        return f"{scope}/角色卡/{Path(entry.source).name}"
+        return f"{scope_prefix}角色卡/{Path(entry.source).name}"
     if entry.category == "场景卡":
         # Scene cards are grouped by whether they contain an actual Timeline,
         # not by author.  ``timeline_present`` is the authoritative signal;
@@ -654,20 +658,20 @@ def _target_relative(entry: CleanupEntry) -> str:
         scene_mode = "动态" if entry.scene_timeline_present else "静态"
         # Scene cards are shared by KK and KKS; do not split their output by
         # the game detector result.
-        return f"共享/场景卡/{scene_mode}/{Path(entry.source).name}"
+        return f"场景卡/{scene_mode}/{Path(entry.source).name}"
     if entry.category == "服装卡":
-        return f"{scope}/服装卡/{Path(entry.source).name}"
+        return f"{scope_prefix}服装卡/{Path(entry.source).name}"
     if entry.kind in {"mod", "mod_dir"} or entry.category == "Mod":
         # Mods are shared by KK and KKS; keep the output flat for direct use.
-        return f"共享/Mod/{Path(entry.source).stem}.zipmod"
+        return f"Mod/{Path(entry.source).stem}.zipmod"
     if entry.category in {"贴图", "高跟"}:
         # Generic overlays and Stiletto definitions often do not carry a
         # game marker.  They are still useful shared resources; do not put
         # them into a misleading generation-review directory.
         if entry.generation == "unknown":
-            return f"共享/{entry.category}/{entry.relative_source}"
-        return f"{scope}/{entry.category}/{generation}/{entry.relative_source}"
-    return f"{scope}/其他文件/{entry.relative_source}"
+            return f"{entry.category}/{entry.relative_source}"
+        return f"{scope_prefix}{entry.category}/{generation}/{entry.relative_source}"
+    return f"{scope_prefix}其他文件/{entry.relative_source}"
 
 
 def _entry_for_mod_directory(path: Path, root: Path, options: CleanupOptions) -> CleanupEntry | None:
@@ -730,7 +734,7 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
     if path.name.casefold() in garbage_name:
         entry.category = "其他文件"
         entry.reason = "garbage_name"
-        entry.target = f"共享/待确认/垃圾文件/{relative}"
+        entry.target = f"待确认/垃圾文件/{relative}"
         entry.status = "review" if not options.clean_garbage else "pending"
         return entry
 
@@ -797,7 +801,7 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             _apply_context_hints(entry, path, options)
             # Keep preview images together regardless of whether the image is
             # PNG (handled in this card-probe branch) or another image type.
-            entry.target = f"共享/其他文件/图片/{relative}"
+            entry.target = f"其他文件/图片/{relative}"
             return entry
         if keyword or context_kind == "texture":
             entry.category = "贴图"
@@ -814,7 +818,7 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             entry.reason = "invalid_archive"
             entry.status = "review"
             entry.error = "invalid or damaged archive"
-            entry.target = f"共享/待确认/格式错误/{relative}"
+            entry.target = f"待确认/格式错误/{relative}"
             return entry
         manifest = _zip_manifest(path)
         if manifest and _text(manifest.get("guid")):
@@ -838,7 +842,7 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
         entry.category = "其他文件"
         entry.reason = "archive:nested_zipmod" if _archive_contains_nested_zipmod(path) else "plain_archive"
         _apply_context_hints(entry, path, options)
-        entry.target = f"共享/其他文件/压缩包/{relative}"
+        entry.target = f"其他文件/压缩包/{relative}"
         return entry
 
     context_kind, context_marker = _context_category(path)
@@ -861,7 +865,7 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
     entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
     _apply_context_hints(entry, path, options)
     if entry.category == "其他文件":
-        entry.target = f"共享/其他文件/{_other_file_bucket(suffix)}/{relative}"
+        entry.target = f"其他文件/{_other_file_bucket(suffix)}/{relative}"
     else:
         entry.target = _target_relative(entry)
     return entry
