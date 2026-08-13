@@ -492,7 +492,11 @@ class CleanupOptions:
 
     def normalized(self) -> "CleanupOptions":
         source = Path(self.source_root).resolve(strict=False)
-        output = Path(self.output_root).resolve(strict=False) if self.output_root else source.parent / f"OnionProtocol_整理_{datetime.now():%Y%m%d_%H%M%S}"
+        output = (
+            Path(self.output_root).resolve(strict=False)
+            if self.output_root
+            else source.parent / f"{_safe_name(source.name, '整理目标文件夹')}_整理_{datetime.now():%Y%m%d_%H%M%S}"
+        )
         return CleanupOptions(
             source_root=str(source), output_root=str(output), recursive=bool(self.recursive),
             normalize_mods=bool(self.normalize_mods),

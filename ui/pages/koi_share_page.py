@@ -1701,7 +1701,12 @@ def choose_share_cleanup_source(self) -> None:
         _apply_cleanup_path(self, "source", folder)
         source = Path(folder)
         if not _selected_share_cleanup_output(self):
-            _apply_cleanup_path(self, "output", str(source.parent / f"OnionProtocol_整理_{datetime.now():%Y%m%d_%H%M%S}"))
+            safe_source_name = _organize_safe_group_name(source.name or tr("share.cleanup.source"))
+            _apply_cleanup_path(
+                self,
+                "output",
+                str(source.parent / f"{safe_source_name}_整理_{datetime.now():%Y%m%d_%H%M%S}"),
+            )
 
 
 def choose_share_cleanup_output(self) -> None:

@@ -48,6 +48,17 @@ def test_cleanup_output_path_boundaries(tmp_path: Path) -> None:
     )
 
 
+def test_default_output_uses_source_folder_name(tmp_path: Path) -> None:
+    source = tmp_path / "Downloads"
+    source.mkdir()
+
+    output = Path(CleanupOptions(source_root=str(source)).normalized().output_root)
+
+    assert output.parent == tmp_path
+    assert output.name.startswith("Downloads_整理_")
+    assert "OnionProtocol_整理_" not in output.name
+
+
 def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
