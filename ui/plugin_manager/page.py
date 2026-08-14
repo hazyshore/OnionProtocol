@@ -54,23 +54,48 @@ class _PluginScanUiBridge(QObject):
 class _PluginRequirementUiBridge(QObject):
     """Keep card-requirement model and dialogs on the GUI thread."""
 
-    def __init__(self, window, progress: QProgressDialog, thread: QThread) -> None:
+    def __init__(
+        self,
+        window,
+        progress: QProgressDialog,
+        thread: QThread,
+        queue_revision: int | None = None,
+    ) -> None:
         super().__init__(window)
         self.window = window
         self.progress = progress
         self.thread = thread
+        self.queue_revision = queue_revision
 
     @Slot(int, int, str)
     def progress_changed(self, current: int, total: int, path: str) -> None:
         _plugin_requirement_progress(self.progress, current, total, path)
 
     @Slot(object)
-    def requirements_finished(self, rows) -> None:
-        _finish_plugin_requirements(self.window, rows, self.progress)
+    def requirements_finished(self, result) -> None:
+        if self.queue_revision is None:
+            # Keep the old three-argument callback contract for integrations
+            # that construct the bridge directly.
+            _finish_plugin_requirements(self.window, result, self.progress)
+        else:
+            _finish_plugin_requirements(
+                self.window,
+                result,
+                self.progress,
+                queue_revision=self.queue_revision,
+            )
 
     @Slot(str)
     def requirements_failed(self, message: str) -> None:
-        _fail_plugin_requirements(self.window, message, self.progress)
+        if self.queue_revision is None:
+            _fail_plugin_requirements(self.window, message, self.progress)
+        else:
+            _fail_plugin_requirements(
+                self.window,
+                message,
+                self.progress,
+                queue_revision=self.queue_revision,
+            )
 
     @Slot()
     def thread_finished(self) -> None:
@@ -110,6 +135,8 @@ def setup_plugin_manager_page(window) -> None:
     self.plugin_scans: dict[str, PluginScanResult] = {}
     self.plugin_check_queue: list[dict[str, str]] = []
     self.plugin_requirement_rows: list[dict[str, object]] = []
+    self.plugin_requirement_cache: dict[tuple[str, int, int], dict[str, tuple[str, ...]]] = {}
+    self.plugin_requirement_queue_revision = 0
     self.plugin_scan_thread = None
     self.plugin_scan_worker = None
     self.plugin_scan_bridge = None
@@ -313,6 +340,10 @@ def _build_requirement_tab(self) -> QWidget:
     clear.clicked.connect(lambda: _clear_plugin_requirement_queue(self))
     export = QPushButton(tr("plugin.requirement.export"), page)
     export.clicked.connect(lambda: _export_missing_plugin_requirements(self))
+    self.plugin_requirement_check_button = check
+    self.plugin_requirement_remove_button = remove
+    self.plugin_requirement_clear_button = clear
+    self.plugin_requirement_export_button = export
     for button in (check, remove, clear, export):
         actions.addWidget(button)
     actions.addStretch()
@@ -336,6 +367,8 @@ def _build_requirement_tab(self) -> QWidget:
     open_card.clicked.connect(lambda: _open_requirement_card_location(self))
     copy_guid = QPushButton(tr("plugin.requirement.copy_guid"), page)
     copy_guid.clicked.connect(lambda: _copy_requirement_guid(self))
+    self.plugin_requirement_open_button = open_card
+    self.plugin_requirement_copy_button = copy_guid
     row_actions.addWidget(open_card)
     row_actions.addWidget(copy_guid)
     row_actions.addStretch()
@@ -865,9 +898,13 @@ def add_cards_to_plugin_check_queue(window, paths: list[str], *, card_metadata: 
             continue
         if key not in existing:
             game = str(row_meta.get("game") or "").lower()
-            window.plugin_check_queue.append({"path": str(path), "game": game})
+            window.plugin_check_queue.append({"path": str(path), "game": game, "file_type": file_type})
             existing.add(key)
             accepted.append(str(path))
+    if accepted:
+        window.plugin_requirement_queue_revision = int(
+            getattr(window, "plugin_requirement_queue_revision", 0)
+        ) + 1
     _refresh_plugin_queue_label(window)
     return accepted, rejected
 
@@ -884,13 +921,22 @@ def _check_plugin_requirements(self) -> None:
         return
     if self.plugin_requirement_thread is not None:
         return
+    revision = int(getattr(self, "plugin_requirement_queue_revision", 0))
     progress = QProgressDialog(tr("plugin.requirement.check"), tr("common.cancel"), 0, len(queue), self)
     progress.setWindowTitle(tr("plugin.tab.requirements"))
+    progress.setMinimumDuration(0)
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setAutoClose(False)
+    progress.setValue(0)
+    progress.show()
+    _set_plugin_requirement_busy(self, True)
     thread = QThread(self)
-    worker = PluginRequirementWorker(queue)
+    worker = PluginRequirementWorker(
+        queue,
+        cache=getattr(self, "plugin_requirement_cache", {}),
+    )
     worker.moveToThread(thread)
-    bridge = _PluginRequirementUiBridge(self, progress, thread)
+    bridge = _PluginRequirementUiBridge(self, progress, thread, queue_revision=revision)
     thread.started.connect(worker.run)
     worker.progress.connect(bridge.progress_changed, Qt.ConnectionType.QueuedConnection)
     worker.finished.connect(bridge.requirements_finished, Qt.ConnectionType.QueuedConnection)
@@ -900,7 +946,10 @@ def _check_plugin_requirements(self) -> None:
     worker.finished.connect(worker.deleteLater)
     worker.failed.connect(worker.deleteLater)
     thread.finished.connect(bridge.thread_finished, Qt.ConnectionType.QueuedConnection)
-    progress.canceled.connect(lambda: setattr(worker, "cancelled", True))
+    # ``run`` occupies the worker thread, so a queued cancel slot cannot be
+    # delivered until the whole batch ends.  This slot only flips a boolean;
+    # invoke it directly from the GUI thread so the worker can observe it.
+    progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
     self.plugin_requirement_thread, self.plugin_requirement_worker, self.plugin_requirement_bridge = thread, worker, bridge
     thread.start()
 
@@ -911,16 +960,64 @@ def _plugin_requirement_progress(progress, current: int, total: int, path: str) 
     progress.setLabelText(f"{Path(path).name} ({current}/{total})")
 
 
-def _finish_plugin_requirements(self, rows, progress) -> None:
+def _finish_plugin_requirements(
+    self,
+    result,
+    progress,
+    *,
+    queue_revision: int | None = None,
+) -> None:
     progress.close()
+    if isinstance(result, dict):
+        rows = result.get("rows") or []
+        updates = result.get("cache_updates") or {}
+    else:
+        rows = result or []
+        updates = {}
+    cache = getattr(self, "plugin_requirement_cache", None)
+    if cache is None:
+        cache = self.plugin_requirement_cache = {}
+    cache.update(updates)
+    while len(cache) > 4096:
+        cache.pop(next(iter(cache)))
+    if (
+        queue_revision is not None
+        and queue_revision != int(getattr(self, "plugin_requirement_queue_revision", 0))
+    ):
+        return
     self.plugin_requirement_rows = list(rows or [])
     _refresh_requirement_statuses(self)
 
 
-def _fail_plugin_requirements(self, message: str, progress) -> None:
+def _fail_plugin_requirements(
+    self,
+    message: str,
+    progress,
+    *,
+    queue_revision: int | None = None,
+) -> None:
     progress.close()
-    if message != "cancelled":
+    if (
+        message != "cancelled"
+        and (
+            queue_revision is None
+            or queue_revision == int(getattr(self, "plugin_requirement_queue_revision", 0))
+        )
+    ):
         QMessageBox.warning(self, tr("plugin.tab.requirements"), message)
+
+
+def _set_plugin_requirement_busy(self, busy: bool) -> None:
+    """Keep requirement queue actions consistent while a check is running."""
+    buttons = (
+        getattr(self, "plugin_requirement_check_button", None),
+        getattr(self, "plugin_requirement_remove_button", None),
+        getattr(self, "plugin_requirement_clear_button", None),
+        getattr(self, "plugin_requirement_export_button", None),
+    )
+    for button in buttons:
+        if button is not None:
+            button.setEnabled(not busy)
 
 
 def _clear_plugin_requirement_refs(self, thread, bridge=None) -> None:
@@ -928,6 +1025,7 @@ def _clear_plugin_requirement_refs(self, thread, bridge=None) -> None:
         self.plugin_requirement_thread = self.plugin_requirement_worker = None
         if bridge is None or self.plugin_requirement_bridge is bridge:
             self.plugin_requirement_bridge = None
+    _set_plugin_requirement_busy(self, False)
     thread.deleteLater()
     if bridge is not None:
         bridge.deleteLater()
@@ -977,7 +1075,12 @@ def _remove_selected_requirement_cards(self) -> None:
     if not item:
         return
     targets = {str(Path(path).resolve(strict=False)).casefold() for path in item.get("cards", []) or []}
+    original_count = len(self.plugin_check_queue)
     self.plugin_check_queue = [entry for entry in self.plugin_check_queue if str(Path(entry["path"]).resolve(strict=False)).casefold() not in targets]
+    if len(self.plugin_check_queue) != original_count:
+        self.plugin_requirement_queue_revision = int(
+            getattr(self, "plugin_requirement_queue_revision", 0)
+        ) + 1
     _refresh_plugin_queue_label(self)
     _check_plugin_requirements(self) if self.plugin_check_queue else _clear_plugin_requirement_rows(self)
 
@@ -988,6 +1091,10 @@ def _clear_plugin_requirement_rows(self) -> None:
 
 
 def _clear_plugin_requirement_queue(self) -> None:
+    if self.plugin_check_queue:
+        self.plugin_requirement_queue_revision = int(
+            getattr(self, "plugin_requirement_queue_revision", 0)
+        ) + 1
     self.plugin_check_queue = []
     _refresh_plugin_queue_label(self)
     _clear_plugin_requirement_rows(self)

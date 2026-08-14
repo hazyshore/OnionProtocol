@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 from typing import Any, Iterable, List, Optional
 
-from .models import ModRequirement
+from .models import ModRequirement, PngPayload
 from .png_reader import read_png_payload
 
 try:
@@ -532,6 +532,16 @@ def _iter_kkex_payloads_from_blob(blob: bytes) -> Iterable[bytes]:
             yield blob[data_start:data_end]
 
 
+def extract_kkex_mappings_from_bytes(blob: bytes) -> list[dict[Any, Any]]:
+    """Decode coordinate-style KKEx payloads from an already-read card body."""
+    mappings: list[dict[Any, Any]] = []
+    for payload in _iter_kkex_payloads_from_blob(blob):
+        unpacked = _try_unpack_msgpack(payload)
+        if isinstance(unpacked, dict):
+            mappings.append(unpacked)
+    return mappings
+
+
 def extract_kkex_uar_requirements_from_bytes(blob: bytes, source: str = "kkex_uar") -> List[ModRequirement]:
     found: dict[str, ModRequirement] = {}
     for payload in _iter_kkex_payloads_from_blob(blob):
@@ -636,6 +646,33 @@ def extract_structured_requirements_from_kkex_data(data: Any) -> List[ModRequire
     return [found[g] for g in sorted(found)]
 
 
+def extract_plugin_dependency_guids_from_kkex_data(data: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return explicit PluginListTool GUIDs and inferred top-level KKEx keys."""
+    if not isinstance(data, dict):
+        return (), ()
+    explicit = {
+        str(requirement.guid or "").strip().casefold()
+        for requirement in filter_plugin_list_requirements(
+            extract_structured_requirements_from_kkex_data(data)
+        )
+        if str(requirement.guid or "").strip()
+    }
+    inferred: set[str] = set()
+    for raw_key in data:
+        guid = _key_text(raw_key).strip()
+        cleaned = _clean_guid(guid)
+        lower = cleaned.casefold()
+        if (
+            cleaned
+            and GUID_TEXT_RE.fullmatch(cleaned)
+            and lower not in explicit
+            and "universalautoresolver" not in lower
+            and "pluginlist" not in lower
+        ):
+            inferred.add(lower)
+    return tuple(sorted(explicit)), tuple(sorted(inferred))
+
+
 def extract_clothes_requirements_from_card(path: Path) -> List[ModRequirement]:
     path = Path(path)
     try:
@@ -718,6 +755,81 @@ def extract_requirements_from_card(path: Path) -> List[ModRequirement]:
 def extract_plugin_records_from_card(path: Path) -> List[ModRequirement]:
     """Return PluginListTool/BepInEx plugin records for diagnostics only."""
     return filter_plugin_list_requirements(extract_all_guid_records_from_card(Path(path)))
+
+
+def extract_card_plugin_dependency_guids(
+    path: str | Path,
+    *,
+    file_type: str = "",
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Read one card once and return explicit and inferred plugin GUIDs."""
+    from .character_data import KoiCharacterData
+
+    card_path = Path(path)
+    payload = read_png_payload(card_path)
+    if not payload.is_png:
+        return (), ()
+
+    explicit: set[str] = set()
+    inferred: set[str] = set()
+
+    def merge_kkex(data: Any) -> None:
+        found_explicit, found_inferred = extract_plugin_dependency_guids_from_kkex_data(data)
+        explicit.update(found_explicit)
+        inferred.update(found_inferred)
+
+    kind = str(file_type or "").strip().casefold()
+    parsed_character = False
+    if kind in {"", "character"}:
+        try:
+            card = KoiCharacterData.load_payload(payload, source_path=card_path)
+            block = card.blocks.get("KKEx")
+            if block is not None:
+                merge_kkex(block.data)
+            parsed_character = True
+        except Exception:
+            if kind == "character":
+                return (), ()
+
+    if kind == "coordinate" or (not kind and not parsed_character):
+        for mapping in extract_kkex_mappings_from_bytes(payload.extra_bytes or b""):
+            merge_kkex(mapping)
+
+    if kind == "scene" or (not kind and not parsed_character and not explicit and not inferred):
+        try:
+            from .scene_data import find_embedded_scene_characters
+
+            for _item, raw_card in find_embedded_scene_characters(payload.extra_bytes or b""):
+                embedded_payload = PngPayload(
+                    path=str(card_path),
+                    is_png=True,
+                    extra_size=len(raw_card),
+                    extra_bytes=raw_card,
+                )
+                try:
+                    card = KoiCharacterData.load_payload(embedded_payload, source_path=card_path)
+                    block = card.blocks.get("KKEx")
+                    if block is not None:
+                        merge_kkex(block.data)
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+    inferred.difference_update(explicit)
+    return tuple(sorted(explicit)), tuple(sorted(inferred))
+
+
+def extract_card_plugin_dependency_guids_job(
+    payload: tuple[int, str, str, tuple[str, int, int]],
+) -> tuple[int, str, tuple[str, ...], tuple[str, ...], tuple[str, int, int], str]:
+    """Picklable process-pool entry point for plugin dependency checks."""
+    index, path, file_type, cache_key = payload
+    try:
+        explicit, inferred = extract_card_plugin_dependency_guids(path, file_type=file_type)
+        return int(index), str(path), explicit, inferred, cache_key, ""
+    except Exception as exc:
+        return int(index), str(path), (), (), cache_key, str(exc)
 
 
 def extract_required_guids_from_card(path: Path) -> List[str]:
