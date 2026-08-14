@@ -8,6 +8,8 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -15,8 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
-from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap, QTransform
+from PySide6.QtCore import QEvent, QObject, Qt, QUrl
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -1428,6 +1430,21 @@ def _format_file_size(size: int) -> str:
     return f"{value:.1f} TB"
 
 
+def _open_missing_mod_export_location(path: str | Path) -> bool:
+    """Open an export location, selecting a generated file on Windows."""
+    target = Path(path).expanduser()
+    if not target.exists():
+        return False
+    try:
+        if sys.platform.startswith("win") and target.is_file():
+            subprocess.Popen(["explorer.exe", "/select,", str(target.resolve())])
+            return True
+        location = target if target.is_dir() else target.parent
+        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(location.resolve())))
+    except (OSError, RuntimeError):
+        return False
+
+
 def _local_identity_holder_ids(local_index: Mapping[str, object]) -> set[str]:
     holder_raw = local_index.get("holder") if isinstance(local_index.get("holder"), Mapping) else {}
     holder, _library, _owner_key = _identity_from_index(local_index)
@@ -2748,6 +2765,7 @@ def export_missing_mods(self) -> None:
             progress.close()
             if created:
                 QMessageBox.information(self, tr("common.completed"), tr("reconcile.missing_export.person_completed", count=len(created), path=target_root))
+                _open_missing_mod_export_location(target_root)
             else:
                 QMessageBox.information(self, tr("common.information"), tr("reconcile.missing_export.none_created"))
             return
@@ -2766,6 +2784,7 @@ def export_missing_mods(self) -> None:
         progress.close()
         file_count = sum(1 for row in export_rows if row.get("archive_path"))
         QMessageBox.information(self, tr("common.completed"), tr("reconcile.missing_export.completed", count=file_count, total=len(export_rows), path=target))
+        _open_missing_mod_export_location(target)
     except Exception as exc:
         progress.close()
         QMessageBox.warning(self, tr("reconcile.export.failed_title"), str(exc))
