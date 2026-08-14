@@ -684,6 +684,18 @@ class ThemeLoaderTests(unittest.TestCase):
         self.assertIn('QLineEdit[cutCornerField="true"]', stylesheet)
         self.assertIn("border-radius: 0px;", stylesheet)
 
+    def test_plugin_manager_combo_drop_down_uses_parent_rounded_background(self):
+        root = Path(__file__).resolve().parents[1]
+        theme = load_theme(DEFAULT_THEME_ID, root)
+        stylesheet = get_stylesheet(theme, 1.0)
+        selector = "QWidget#PluginManagerPage QComboBox#ValueComboBox::drop-down,"
+        rule_index = stylesheet.find(selector)
+        self.assertNotEqual(rule_index, -1)
+        rule = stylesheet[rule_index:stylesheet.find("}", rule_index)]
+        self.assertIn("background-color: transparent;", rule)
+        self.assertIn("border-top-right-radius: 8px;", rule)
+        self.assertIn("border-bottom-right-radius: 8px;", rule)
+
     def test_bundled_persona5_theme_loads_schema2_state_groups(self):
         root = Path(__file__).resolve().parents[1]
         theme = load_theme(root / "themes" / "persona5.json", root)

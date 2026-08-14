@@ -3762,6 +3762,16 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 background-color: {theme_color(theme, "combo_arrow_open_bg")};
                 border-left-color: {theme_color(theme, "combo_open_border")};
             }}
+            QWidget#PluginManagerPage QComboBox#ValueComboBox::drop-down,
+            QWidget#PluginManagerPage QComboBox#ValueComboBox::drop-down:hover,
+            QWidget#PluginManagerPage QComboBox#ValueComboBox::drop-down:on,
+            QWidget#PluginManagerPage QComboBox#ValueComboBox::drop-down:pressed {{
+                background: transparent;
+                background-color: transparent;
+                border-left: 1px solid {theme_color(theme, "combo_arrow_border")};
+                border-top-right-radius: {theme_shape(theme, "radius_sm")}px;
+                border-bottom-right-radius: {theme_shape(theme, "radius_sm")}px;
+            }}
             QComboBox::down-arrow,
             QComboBox#PathComboBox::down-arrow,
             QComboBox#ValueComboBox::down-arrow,

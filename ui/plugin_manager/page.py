@@ -131,6 +131,7 @@ def setup_plugin_manager_page(window) -> None:
     actions, actions_layout = self.create_card(tr("plugin.actions.title"), "KoiSharePanel")
     top = QHBoxLayout()
     self.plugin_game_combo = QComboBox(actions)
+    self.plugin_game_combo.setObjectName("ValueComboBox")
     self.plugin_game_combo.addItem("KK", "kk")
     self.plugin_game_combo.addItem("KKS", "kks")
     self.plugin_game_combo.currentIndexChanged.connect(lambda _index: _on_plugin_game_changed(self))
@@ -172,6 +173,7 @@ def _build_local_plugin_tab(self) -> QWidget:
     self.plugin_search = QLineEdit(page)
     self.plugin_search.setPlaceholderText(tr("plugin.search.placeholder"))
     self.plugin_filter = QComboBox(page)
+    self.plugin_filter.setObjectName("ValueComboBox")
     for key in ("all", "enabled", "disabled", "problem", "plugin", "patcher", "managed_unknown", "native", "error"):
         self.plugin_filter.addItem(tr(f"plugin.filter.{key}"), key)
     filters.addWidget(self.plugin_search, 1)

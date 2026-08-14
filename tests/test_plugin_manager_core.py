@@ -254,6 +254,11 @@ def test_navigation_keeps_plugin_page_at_index_13() -> None:
     assert source.index("sidebar_layout.addWidget(self.btn_nav_mod_upgrade)") < source.index("sidebar_layout.addWidget(self.btn_nav_plugin_manager)") < source.index("sidebar_layout.addWidget(self.btn_nav_koi_scene)")
 
 
+def test_plugin_manager_combos_use_shared_value_combo_style() -> None:
+    source = Path("ui/plugin_manager/page.py").read_text(encoding="utf-8")
+    assert source.count('setObjectName("ValueComboBox")') >= 2
+
+
 def test_metadata_host_jsonl_end_to_end(tmp_path: Path) -> None:
     _root, bepinex, config = _game(tmp_path)
     built = Path("tools/plugin_metadata_host/bin/Debug/net8.0/win-x64/OnionProtocol.PluginMetadataHost.dll")
