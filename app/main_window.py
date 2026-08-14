@@ -313,8 +313,11 @@ def _hex_color_luma(value: str) -> float:
 
 
 class AutoUnpackerApp(QMainWindow):
-    def __init__(self):
+    def __init__(self, startup_progress=None):
         super().__init__()
+        self._startup_progress_callback = startup_progress if callable(startup_progress) else None
+        self._startup_progress_value = 0
+        self._report_startup_progress(28, "startup.loading.configuration")
         self.setWindowTitle(f"{app_display_name()} V{APP_VERSION_DISPLAY}")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.resize(*DEFAULT_WINDOW_SIZE)
@@ -368,6 +371,7 @@ class AutoUnpackerApp(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             install_qt_translator(app)
+        self._report_startup_progress(32, "startup.loading.appearance")
         ensure_user_theme_dir()
         self.theme_ref = self.load_startup_theme_ref()
         self.current_theme = load_theme(self.theme_ref, self.app_dir)
@@ -379,23 +383,55 @@ class AutoUnpackerApp(QMainWindow):
         self.update_check_config = normalize_update_check_config({})
         self.update_check_result = None
         self._update_check_worker = None
+        self._report_startup_progress(36, "startup.loading.tools")
         self.refresh_compression_tool_paths()
 
+        self._report_startup_progress(40, "startup.loading.interface")
         self.setup_menubar()
         self.setup_ui()
+        self._report_startup_progress(84, "startup.loading.appearance")
         self.apply_dark_theme()
         self.install_explicit_scrollbar_fade()
         
         self.set_dark_titlebar()
+        self._report_startup_progress(92, "startup.loading.configuration")
         self.load_config()
         self._config_save_suspended = False
         if self._config_save_requested_while_suspended or not Path(self.config_file).exists():
             self.save_config()
         QTimer.singleShot(0, lambda: auto_load_zipmod_index_on_startup(self, force=True))
         self.apply_value_text_colors()
+        self._report_startup_progress(97, "startup.loading.finalizing")
         self.ensure_output_dirs()
         self.check_environment_startup()
         QTimer.singleShot(2000, lambda: self.start_update_check(silent=True))
+
+    def _report_startup_progress(self, value, key, **params):
+        callback = getattr(self, "_startup_progress_callback", None)
+        if callback is None:
+            return
+        try:
+            requested = int(value)
+        except (TypeError, ValueError):
+            requested = getattr(self, "_startup_progress_value", 0)
+        progress = max(getattr(self, "_startup_progress_value", 0), min(100, max(0, requested)))
+        self._startup_progress_value = progress
+        try:
+            message = tr(key, **params)
+        except Exception:
+            message = str(key or "")
+        try:
+            callback(progress, message)
+        except Exception:
+            # Startup feedback must never prevent the application from opening.
+            self._startup_progress_callback = None
+
+    def _report_startup_component(self, value, component_key):
+        self._report_startup_progress(
+            value,
+            "startup.loading.component",
+            component=tr(component_key),
+        )
 
     # === 标签栏样式：静态样式，避免动态 padding 触发布局反馈循环 ===
     def apply_tab_style(self):
@@ -1871,18 +1907,27 @@ class AutoUnpackerApp(QMainWindow):
         content_layout.addWidget(self.content_stack, 1)
         right_layout.addWidget(self.content_frame, 1)
 
+        self._report_startup_component(44, "nav.unpack_pack")
         self.setup_unpack_tab()
         self.setup_pack_tab()
+        self._report_startup_component(49, "nav.card_browser")
         self.setup_koi_manage_tab()
+        self._report_startup_component(54, "nav.card_editor")
         self.setup_koi_editor_tab()
+        self._report_startup_component(59, "nav.share")
         self.setup_koi_share_tab()
         self.setup_koi_coordinate_tab()
+        self._report_startup_component(64, "nav.mod_repository")
         self.setup_koi_zipmod_tab()
+        self._report_startup_component(69, "nav.mod_upgrade")
         self.setup_mod_upgrade_tab()
+        self._report_startup_component(73, "nav.plugin_manager")
         self.setup_plugin_manager_tab()
+        self._report_startup_component(77, "nav.scene")
         self.setup_koi_scene_tab()
         self.setup_checkin_tab()
         self.setup_log_tab()
+        self._report_startup_component(80, "nav.settings")
         self.setup_settings_tab()
         self.setup_about_tab()
         self.bind_action_feedback_reset_events()

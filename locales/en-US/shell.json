@@ -1,6 +1,15 @@
 {
   "strings": {
     "app.display_name": "OnionProtocol",
+    "startup.loading.application": "Starting OnionProtocol…",
+    "startup.loading.modules": "Loading application modules…",
+    "startup.loading.configuration": "Reading configuration…",
+    "startup.loading.tools": "Checking tool environment…",
+    "startup.loading.interface": "Building the main interface…",
+    "startup.loading.component": "Initializing {component}…",
+    "startup.loading.appearance": "Applying the appearance theme…",
+    "startup.loading.finalizing": "Completing startup checks…",
+    "startup.ready": "Ready",
     "menu.help": "Help",
     "menu.help.about": "About",
     "menu.help.community": "About mguawu.org",

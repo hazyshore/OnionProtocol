@@ -1,6 +1,15 @@
 {
   "strings": {
     "app.display_name": "洋蔥協議（OnionProtocol）",
+    "startup.loading.application": "正在啟動 OnionProtocol…",
+    "startup.loading.modules": "正在載入程式模組…",
+    "startup.loading.configuration": "正在讀取設定…",
+    "startup.loading.tools": "正在偵測工具環境…",
+    "startup.loading.interface": "正在建立主介面…",
+    "startup.loading.component": "正在初始化{component}…",
+    "startup.loading.appearance": "正在套用外觀主題…",
+    "startup.loading.finalizing": "正在完成啟動檢查…",
+    "startup.ready": "準備就緒",
     "menu.help": "幫助",
     "menu.help.about": "關於",
     "menu.help.community": "關於 麻瓜屋 mguawu.org",

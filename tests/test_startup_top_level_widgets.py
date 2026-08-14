@@ -54,8 +54,11 @@ def test_startup_does_not_show_orphaned_top_level_widgets(monkeypatch):
     recorder = _TopLevelShowRecorder()
     app.installEventFilter(recorder)
     window = None
+    startup_progress = []
     try:
-        window = AutoUnpackerApp()
+        window = AutoUnpackerApp(
+            startup_progress=lambda value, text: startup_progress.append((value, text))
+        )
         window.show()
         for page_index in (0, 2, 4, 6):
             window.content_stack.setCurrentIndex(page_index)
@@ -84,6 +87,13 @@ def test_startup_does_not_show_orphaned_top_level_widgets(monkeypatch):
             "btn_checkin_run",
         ):
             _assert_owned_by(window, getattr(window, name, None))
+
+        values = [value for value, _text in startup_progress]
+        assert values
+        assert values == sorted(values)
+        assert values[0] == 28
+        assert values[-1] == 97
+        assert all(text for _value, text in startup_progress)
     finally:
         app.removeEventFilter(recorder)
         if window is not None:

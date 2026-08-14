@@ -1,6 +1,15 @@
 {
   "strings": {
     "app.display_name": "洋葱协议（OnionProtocol）",
+    "startup.loading.application": "正在启动 OnionProtocol…",
+    "startup.loading.modules": "正在加载程序模块…",
+    "startup.loading.configuration": "正在读取配置…",
+    "startup.loading.tools": "正在检测工具环境…",
+    "startup.loading.interface": "正在创建主界面…",
+    "startup.loading.component": "正在初始化{component}…",
+    "startup.loading.appearance": "正在应用外观主题…",
+    "startup.loading.finalizing": "正在完成启动检查…",
+    "startup.ready": "准备就绪",
     "menu.help": "帮助",
     "menu.help.about": "关于",
     "menu.help.community": "关于 麻瓜屋 mguawu.org",

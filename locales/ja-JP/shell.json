@@ -1,6 +1,15 @@
 {
   "strings": {
     "app.display_name": "OnionProtocol",
+    "startup.loading.application": "OnionProtocol を起動しています…",
+    "startup.loading.modules": "アプリケーションモジュールを読み込んでいます…",
+    "startup.loading.configuration": "設定を読み込んでいます…",
+    "startup.loading.tools": "ツール環境を確認しています…",
+    "startup.loading.interface": "メイン画面を構築しています…",
+    "startup.loading.component": "{component}を初期化しています…",
+    "startup.loading.appearance": "外観テーマを適用しています…",
+    "startup.loading.finalizing": "起動チェックを完了しています…",
+    "startup.ready": "準備完了",
     "menu.help": "援助",
     "menu.help.about": "について",
     "menu.help.community": "mguawu.orgについて",

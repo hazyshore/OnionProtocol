@@ -181,27 +181,60 @@ def main() -> int:
     _install_crash_logging()
     _install_qt_dialog_guards()
     app = QApplication(sys.argv)
-    from app.i18n import (
-        configure_i18n,
-        default_startup_config_paths,
-        startup_locale_from_config,
-    )
-
-    resource_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-    app_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
-    startup_locale = startup_locale_from_config(default_startup_config_paths(app_dir))
-    configure_i18n(startup_locale, resource_root)
-    from ui.dialogs import install_themed_dialog_chrome
-    from ui.table_focus import install_global_table_cell_focus_suppression
-    install_themed_dialog_chrome()
-    install_global_table_cell_focus_suppression(app)
-    from app.main_window import AutoUnpackerApp
-
     app._onion_window_logger = _TopLevelWindowLogger(app)
     app.installEventFilter(app._onion_window_logger)
-    window = AutoUnpackerApp()
-    window.show()
-    return app.exec()
+    splash = None
+    resource_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    try:
+        from ui.startup_splash import StartupSplash
+
+        splash = StartupSplash(resource_root)
+        splash.set_progress(2)
+        splash.show()
+        app._onion_startup_splash = splash
+        splash.destroyed.connect(lambda: setattr(app, "_onion_startup_splash", None))
+        app.processEvents()
+
+        from app.i18n import (
+            configure_i18n,
+            default_startup_config_paths,
+            startup_locale_from_config,
+            tr,
+        )
+
+        app_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+        startup_locale = startup_locale_from_config(default_startup_config_paths(app_dir))
+        configure_i18n(startup_locale, resource_root)
+        from app.version import APP_RELEASE_CHANNEL, APP_VERSION_DISPLAY, app_display_name, release_channel_label
+
+        splash.set_product_info(
+            app_display_name(),
+            APP_VERSION_DISPLAY,
+            release_channel_label(APP_RELEASE_CHANNEL),
+        )
+        splash.set_progress(8, tr("startup.loading.application"))
+
+        splash.set_progress(16, tr("startup.loading.modules"))
+        from ui.dialogs import install_themed_dialog_chrome
+        from ui.table_focus import install_global_table_cell_focus_suppression
+
+        install_themed_dialog_chrome()
+        install_global_table_cell_focus_suppression(app)
+        splash.set_progress(24, tr("startup.loading.modules"))
+        from app.main_window import AutoUnpackerApp
+
+        window = AutoUnpackerApp(startup_progress=splash.set_progress)
+        splash.set_progress(100, tr("startup.ready"))
+        window.show()
+        splash.finish(window)
+        return app.exec()
+    except Exception:
+        if splash is not None:
+            try:
+                splash.abort()
+            except RuntimeError:
+                pass
+        raise
 
 
 if __name__ == "__main__":
