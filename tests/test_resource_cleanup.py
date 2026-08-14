@@ -60,6 +60,26 @@ def test_default_output_uses_source_folder_name(tmp_path: Path) -> None:
     assert "OnionProtocol_整理_" not in output.name
 
 
+def test_selected_output_is_parent_of_timestamped_task_folder(tmp_path: Path) -> None:
+    source = tmp_path / "Downloads"
+    output_parent = tmp_path / "整理结果"
+    source.mkdir()
+    output_parent.mkdir()
+    (source / "notes.txt").write_text("hello", encoding="utf-8")
+
+    plan = scan_cleanup(CleanupOptions(
+        source_root=str(source), output_parent=str(output_parent),
+    ))
+    output = Path(plan.options.output_root)
+    result = execute_cleanup(plan)
+
+    assert output.parent == output_parent
+    assert output.name.startswith("Downloads_整理_")
+    assert Path(plan.options.normalized().output_root) == output
+    assert Path(result.output_root) == output
+    assert (output / plan.entries[0].target).read_text(encoding="utf-8") == "hello"
+
+
 def test_cleanup_safe_default_options() -> None:
     options = CleanupOptions(source_root="Downloads")
 
@@ -221,6 +241,48 @@ def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -
     assert metadata.target.startswith("其他文件/文档/")
     assert ordinary_zip.category == "其他文件"
     assert ordinary_zip.target.startswith("其他文件/压缩包/")
+
+
+def test_post_processing_config_is_classified_and_keeps_author_folder(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    config = source / "配色文件" / "两仪" / "org.bepinex.plugins.PostProcessingEffectsV3.cfg"
+    config.parent.mkdir(parents=True)
+    config.write_text("[Bloom]\nEnabled = true\n", encoding="utf-8")
+
+    plan = scan_cleanup(_options(source))
+    entry = next(item for item in plan.entries if item.source == str(config))
+
+    assert entry.kind == "post_processing_config"
+    assert entry.category == "后处理配置"
+    assert entry.author == "两仪"
+    assert entry.target == "后处理配置/两仪/org.bepinex.plugins.PostProcessingEffectsV3.cfg"
+    result = execute_cleanup(plan)
+    assert (Path(result.output_root) / entry.target).read_text(encoding="utf-8").startswith("[Bloom]")
+
+
+def test_post_processing_config_can_be_detected_from_content(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    config = source / "visual-preset.cfg"
+    config.write_text("[Bloom]\nEnabled = true\n[Color Grading]\nEnabled = true\n", encoding="utf-8")
+
+    entry = next(item for item in scan_cleanup(_options(source)).entries)
+
+    assert entry.category == "后处理配置"
+    assert entry.target == "后处理配置/visual-preset.cfg"
+    assert entry.reason.startswith("post_processing_config:content:")
+
+
+def test_generic_plugin_config_is_not_misclassified_as_post_processing(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    config = source / "org.example.gameplay.cfg"
+    config.write_text("[General]\nEnabled = true\n", encoding="utf-8")
+
+    entry = next(item for item in scan_cleanup(_options(source)).entries)
+
+    assert entry.category == "其他文件"
+    assert entry.target == "其他文件/未识别/org.example.gameplay.cfg"
 
 
 def test_unrelated_archives_are_skipped_but_kk_archives_are_kept(tmp_path: Path) -> None:

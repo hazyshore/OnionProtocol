@@ -1017,7 +1017,7 @@ def _cleanup_options_from_ui(self) -> CleanupOptions:
     source = _selected_share_cleanup_source(self)
     return CleanupOptions(
         source_root=source,
-        output_root=_selected_share_cleanup_output(self),
+        output_parent=_selected_share_cleanup_output(self),
         recursive=_checkbox_checked(self, "koi_share_cleanup_recursive_check", True),
         normalize_mods=_checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", False),
         split_scene_timeline=_checkbox_checked(self, "koi_share_cleanup_split_scene_check", True),
@@ -1582,7 +1582,6 @@ def _share_organize_current_options(self) -> dict[str, object]:
         },
         "cleanup": {
             "source": _selected_share_cleanup_source(self),
-            "output": _selected_share_cleanup_output(self),
             "recursive": _checkbox_checked(self, "koi_share_cleanup_recursive_check", True),
             "normalize_mods": _checkbox_checked(self, "koi_share_cleanup_normalize_mods_check", False),
             "split_scene_timeline": _checkbox_checked(self, "koi_share_cleanup_split_scene_check", True),
@@ -1633,7 +1632,6 @@ def apply_share_organize_options_from_config(self) -> None:
 
         for attr_name, key in (
             ("koi_share_cleanup_source_line", "source"),
-            ("koi_share_cleanup_output_line", "output"),
         ):
             if cleanup_options.get(key):
                 _set_line_path(getattr(self, attr_name, None), cleanup_options.get(key))
@@ -1705,14 +1703,6 @@ def choose_share_cleanup_source(self) -> None:
     folder = QFileDialog.getExistingDirectory(self, tr("share.cleanup.choose_source"), _selected_share_cleanup_source(self))
     if folder:
         _apply_cleanup_path(self, "source", folder)
-        source = Path(folder)
-        if not _selected_share_cleanup_output(self):
-            safe_source_name = _organize_safe_group_name(source.name or tr("share.cleanup.source"))
-            _apply_cleanup_path(
-                self,
-                "output",
-                str(source.parent / f"{safe_source_name}_整理_{datetime.now():%Y%m%d_%H%M%S}"),
-            )
 
 
 def choose_share_cleanup_output(self) -> None:
@@ -1819,7 +1809,8 @@ def restore_share_cleanup_manifest_ui(self) -> None:
     status_label = getattr(self, "koi_share_cleanup_status_label", None)
     if status_label is not None:
         status_label.setText(tr("share.cleanup.status.restored", count=len(plan.entries)))
-    for attr, value in (("source", plan.options.source_root), ("output", plan.options.output_root)):
+    output_parent = plan.options.output_parent or str(Path(plan.options.output_root).parent)
+    for attr, value in (("source", plan.options.source_root), ("output", output_parent)):
         _set_line_path(getattr(self, f"koi_share_cleanup_{attr}_line", None), value)
     refresh_share_organize_table(self)
     _refresh_share_organize_action_buttons(self)

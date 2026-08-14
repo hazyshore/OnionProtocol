@@ -62,6 +62,22 @@ _PROGRAM_EXTENSIONS = {
     ".cc", ".cpp", ".cxx", ".hpp", ".hlsl", ".shader", ".cs", ".java",
     ".go", ".rs", ".swift", ".m", ".mm", ".sh", ".ps1", ".yml", ".yaml",
 }
+_POST_PROCESSING_CONFIG_SUFFIXES = {".cfg"}
+_POST_PROCESSING_PATH_MARKERS = (
+    "postprocessingeffects", "post processing effects", "postprocessing", "post processing",
+    "postprocess", "post process", "graphicssettings", "graphics settings",
+    "com.illusionmods.graphics", "graphicsmod", "dhh", "后处理", "配色文件", "配色",
+)
+_POST_PROCESSING_SHORT_PATH_MARKERS = {"ppe", "ppe2", "ppe3", "dhh", "graphics", "graphicsmod"}
+_POST_PROCESSING_CONTENT_MARKERS = (
+    "[bloom]", "[ambient occlusion]", "[color grading]", "[depth of field]",
+    "[vignette]", "[chromatic aberration]", "[sun shafts]", "[screen space reflections]",
+)
+_POST_PROCESSING_CONTAINER_NAMES = {
+    "postprocessingeffects", "post processing effects", "postprocessing", "post processing",
+    "postprocess", "post process", "ppe", "ppe2", "ppe3", "后处理", "后处理配置", "配色文件", "配色",
+}
+_POST_PROCESSING_CONFIG_READ_BYTES = 512 * 1024
 _DEFAULT_GEN1_KEYWORDS = ("kk", "koikatu", "kkp")
 _DEFAULT_GEN2_KEYWORDS = ("kks", "sunshine", "ks")
 _KK_ARCHIVE_PATH_KEYWORDS = ("koikatsu", "koikatu", "コイカツ", "恋活")
@@ -291,6 +307,44 @@ def _context_reason(path: Path) -> str:
     if name:
         hints.append(f"package:{name}")
     return ";".join(hints)
+
+
+def _post_processing_config_reason(path: Path, relative_path: Path) -> str:
+    """Return a high-confidence reason when a CFG is a visual post-processing preset."""
+    if path.suffix.casefold() not in _POST_PROCESSING_CONFIG_SUFFIXES:
+        return ""
+    normalized = str(relative_path).replace("\\", "/").casefold()
+    compact = re.sub(r"[^a-z0-9]+", "", normalized)
+    for marker in _POST_PROCESSING_PATH_MARKERS:
+        marker_folded = marker.casefold()
+        marker_compact = re.sub(r"[^a-z0-9]+", "", marker_folded)
+        if marker_folded in normalized or (marker_compact and marker_compact in compact):
+            return f"path:{marker}"
+    for part in _path_parts(relative_path):
+        folded = part.casefold().strip()
+        stem = Path(folded).stem
+        if folded in _POST_PROCESSING_SHORT_PATH_MARKERS or stem in _POST_PROCESSING_SHORT_PATH_MARKERS:
+            return f"path:{part}"
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_POST_PROCESSING_CONFIG_READ_BYTES)
+    except Exception:
+        return ""
+    text = raw.decode("utf-8-sig", errors="ignore").casefold()
+    if "postprocessingeffects" in re.sub(r"[^a-z0-9]+", "", text):
+        return "content:postprocessingeffects"
+    matches = [marker for marker in _POST_PROCESSING_CONTENT_MARKERS if marker in text]
+    if len(matches) >= 2:
+        return "content:" + ",".join(matches[:3])
+    return ""
+
+
+def _post_processing_relative(relative: str) -> str:
+    """Remove a redundant leading category folder while preserving author/package layers."""
+    parts = list(Path(relative).parts)
+    while len(parts) > 1 and parts[0].casefold().strip() in _POST_PROCESSING_CONTAINER_NAMES:
+        parts.pop(0)
+    return Path(*parts).as_posix() if parts else Path(relative).name
 
 
 def _relative_context_path(path: Path, options: "CleanupOptions") -> Path:
@@ -523,7 +577,12 @@ def _create_unique_target(target: Path, source_hash: str, strict_hash: bool) -> 
 @dataclass
 class CleanupOptions:
     source_root: str
+    # ``output_parent`` is the user-selected location.  A timestamped task
+    # directory is created inside it.  ``output_root`` stores that resolved
+    # task directory so scans, execution and manifest recovery reuse the same
+    # path instead of adding another wrapper on every normalization pass.
     output_root: str = ""
+    output_parent: str = ""
     recursive: bool = True
     normalize_mods: bool = False
     split_scene_timeline: bool = True
@@ -543,13 +602,14 @@ class CleanupOptions:
 
     def normalized(self) -> "CleanupOptions":
         source = Path(self.source_root).resolve(strict=False)
-        output = (
-            Path(self.output_root).resolve(strict=False)
-            if self.output_root
-            else source.parent / f"{_safe_name(source.name, '整理目标文件夹')}_整理_{datetime.now():%Y%m%d_%H%M%S}"
-        )
+        if self.output_root:
+            output = Path(self.output_root).resolve(strict=False)
+            output_parent = Path(self.output_parent).resolve(strict=False) if self.output_parent else output.parent
+        else:
+            output_parent = Path(self.output_parent).resolve(strict=False) if self.output_parent else source.parent
+            output = output_parent / f"{_safe_name(source.name, '整理目标文件夹')}_整理_{datetime.now():%Y%m%d_%H%M%S}"
         return CleanupOptions(
-            source_root=str(source), output_root=str(output), recursive=bool(self.recursive),
+            source_root=str(source), output_root=str(output), output_parent=str(output_parent), recursive=bool(self.recursive),
             normalize_mods=bool(self.normalize_mods),
             split_scene_timeline=bool(self.split_scene_timeline),
             skip_unrelated_archives=bool(self.skip_unrelated_archives),
@@ -710,6 +770,10 @@ def _target_relative(entry: CleanupEntry) -> str:
         if entry.generation == "unknown":
             return f"{entry.category}/{entry.relative_source}"
         return f"{scope_prefix}{entry.category}/{generation}/{entry.relative_source}"
+    if entry.category == "后处理配置":
+        # Configuration presets are retained for manual use only.  Cleanup
+        # never writes them into a live BepInEx/config directory.
+        return f"后处理配置/{_post_processing_relative(entry.relative_source)}"
     return f"{scope_prefix}其他文件/{entry.relative_source}"
 
 
@@ -939,7 +1003,14 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
 
     context_kind, context_marker = _context_category(path)
     keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
-    if context_kind == "preview" and suffix in _IMAGE_EXTENSIONS:
+    post_processing_reason = _post_processing_config_reason(path, Path(root.name) / Path(relative))
+    if post_processing_reason:
+        entry.kind = "post_processing_config"
+        entry.category = "后处理配置"
+        entry.reason = f"post_processing_config:{post_processing_reason}"
+        context_path = _relative_context_path(path, options)
+        entry.author = _context_author(context_path) or _context_name(context_path)
+    elif context_kind == "preview" and suffix in _IMAGE_EXTENSIONS:
         entry.kind = "preview"
         entry.reason = f"preview_folder:{context_marker}"
     elif keyword or (context_kind == "texture" and suffix in _TEXTURE_EXTENSIONS):

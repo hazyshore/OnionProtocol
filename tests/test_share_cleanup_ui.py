@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from core.koi_loader.resource_cleanup import CleanupEntry
 from ui.cards import create_card
 from ui.pages.koi_share_page import (
+    _cleanup_options_from_ui,
     _set_share_organize_busy,
     _set_share_organize_mode,
     refresh_share_organize_table,
@@ -41,6 +43,7 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     assert not hasattr(host, "koi_share_cleanup_backup_line")
     assert not hasattr(host, "koi_share_cleanup_move_sources_check")
     assert not hasattr(host, "koi_share_cleanup_result_button")
+    assert host.koi_share_cleanup_output_line.text() == ""
     for attr_name in (
         "koi_share_cleanup_recursive_check",
         "koi_share_cleanup_normalize_mods_check",
@@ -84,6 +87,7 @@ def test_scene_timeline_split_option_is_restored_from_config() -> None:
         "share_organize_options": {
             "mode": "cleanup",
             "cleanup": {
+                "output": "D:/old-cleanup-output",
                 "split_scene_timeline": False,
                 "skip_unrelated_archives": False,
             },
@@ -95,3 +99,23 @@ def test_scene_timeline_split_option_is_restored_from_config() -> None:
 
     assert not host.koi_share_cleanup_split_scene_check.isChecked()
     assert not host.koi_share_cleanup_skip_archives_check.isChecked()
+    assert host.koi_share_cleanup_output_line.text() == ""
+
+
+def test_cleanup_ui_wraps_results_inside_selected_location(tmp_path) -> None:
+    host = _Host()
+    tab = QWidget(host)
+    setup_share_organize_tab(host, tab)
+    source = tmp_path / "资源包"
+    output_parent = tmp_path / "整理存放位置"
+    source.mkdir()
+    output_parent.mkdir()
+    host.koi_share_cleanup_source_line.setText(str(source))
+    host.koi_share_cleanup_output_line.setText(str(output_parent))
+
+    options = _cleanup_options_from_ui(host)
+    output = Path(options.output_root)
+
+    assert output.parent == output_parent
+    assert output.name.startswith("资源包_整理_")
+    assert host.koi_share_cleanup_output_line.text() == str(output_parent)
