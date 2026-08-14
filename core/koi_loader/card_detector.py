@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Iterable, Tuple
 
 from .dependency_reader import extract_required_guids_from_card
-from .models import KoiCardInfo
+from .models import KoiCardInfo, PngPayload
 from .png_reader import file_sha256, read_png_payload
 
 CARD_MARKERS: list[tuple[bytes, str, str]] = [
@@ -117,6 +117,58 @@ def detect_card(
         return info
 
     payload = read_png_payload(path, keep_png_bytes=False, extra_read_limit=2 * 1024 * 1024)
+    return _detect_card_from_payload(
+        path,
+        info,
+        payload,
+        use_optional_kkloader=use_optional_kkloader,
+        extract_dependencies=extract_dependencies,
+    )
+
+
+def detect_card_and_payload(
+    path: Path,
+    *,
+    extra_read_limit: int,
+    use_optional_kkloader: bool = False,
+    compute_sha256: bool = False,
+    extract_dependencies: bool = False,
+) -> tuple[KoiCardInfo, PngPayload]:
+    """Detect a card and retain its already-read payload for a second parser."""
+    path = Path(path)
+    exists = path.exists() and path.is_file()
+    info = KoiCardInfo(
+        path=str(path),
+        file_name=path.name,
+        is_png=False,
+        is_card=False,
+        file_size=path.stat().st_size if exists else 0,
+        sha256=file_sha256(path) if exists and compute_sha256 else "",
+    )
+    if not exists:
+        info.note = tr("report.detect_card.text_589d70822a")
+        return info, PngPayload(path=str(path), is_png=False, error=info.note)
+    payload = read_png_payload(path, keep_png_bytes=False, extra_read_limit=extra_read_limit)
+    return (
+        _detect_card_from_payload(
+            path,
+            info,
+            payload,
+            use_optional_kkloader=use_optional_kkloader,
+            extract_dependencies=extract_dependencies,
+        ),
+        payload,
+    )
+
+
+def _detect_card_from_payload(
+    path: Path,
+    info: KoiCardInfo,
+    payload: PngPayload,
+    *,
+    use_optional_kkloader: bool,
+    extract_dependencies: bool,
+) -> KoiCardInfo:
     info.is_png = payload.is_png
     info.png_size = payload.png_size
     info.extra_size = payload.extra_size

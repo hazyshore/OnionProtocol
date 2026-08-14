@@ -18,6 +18,7 @@ from core.koi_loader.resource_cleanup import (
     scan_cleanup,
     validate_cleanup_paths,
 )
+from core.koi_loader.models import PngPayload
 
 
 def _options(root: Path, **kwargs) -> CleanupOptions:
@@ -64,6 +65,8 @@ def test_cleanup_safe_default_options() -> None:
 
     assert options.recursive is True
     assert options.normalize_mods is False
+    assert options.split_scene_timeline is True
+    assert options.skip_unrelated_archives is True
     assert options.split_generations is True
     assert options.remove_invalid_layers is True
     assert options.flatten_generations is False
@@ -142,7 +145,13 @@ def test_scene_cards_are_grouped_by_timeline_mode_not_author(tmp_path: Path, mon
             author="",
         )
 
-    monkeypatch.setattr(cleanup_module, "detect_card", fake_detect)
+    original_detect_with_payload = cleanup_module.detect_card_and_payload
+
+    def fake_detect_with_payload(path, **kwargs):
+        _info, payload = original_detect_with_payload(path, **kwargs)
+        return fake_detect(path), payload
+
+    monkeypatch.setattr(cleanup_module, "detect_card_and_payload", fake_detect_with_payload)
     plan = scan_cleanup(_options(source))
     static = next(item for item in plan.entries if item.source.endswith("static.png"))
     dynamic = next(item for item in plan.entries if item.source.endswith("dynamic.png"))
@@ -153,6 +162,35 @@ def test_scene_cards_are_grouped_by_timeline_mode_not_author(tmp_path: Path, mon
     assert dynamic.scene_timeline_present is True
     assert dynamic.scene_timeline_classification == "dynamic"
     assert "/Scene Author/" not in dynamic.target
+
+
+def test_scene_timeline_split_can_be_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    scene = source / "scene.png"
+    scene.write_bytes(b"scene")
+
+    monkeypatch.setattr(
+        cleanup_module,
+        "detect_card",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            is_card=True,
+            card_type="scene",
+            character_name="",
+            scene_author="Author",
+            author="",
+        ),
+    )
+
+    def fail_timeline(*_args, **_kwargs):
+        raise AssertionError("Timeline inspection must be skipped")
+
+    monkeypatch.setattr(cleanup_module, "inspect_scene_timeline", fail_timeline)
+    plan = scan_cleanup(_options(source, split_scene_timeline=False))
+    entry = plan.entries[0]
+
+    assert entry.target == "场景卡/scene.png"
+    assert "scene_timeline:disabled" in entry.reason
 
 
 def test_short_ks_keyword_does_not_match_inside_unrelated_words() -> None:
@@ -171,7 +209,7 @@ def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -
     (source / "latest-alpha.json").write_text('{"version": 1}', encoding="utf-8")
     with zipfile.ZipFile(source / "ordinary.zip", "w") as archive_file:
         archive_file.writestr("readme.txt", "ordinary archive")
-    plan = scan_cleanup(_options(source))
+    plan = scan_cleanup(_options(source, skip_unrelated_archives=False))
     assert "installer.exe" in plan.skipped_paths
     archive = next(item for item in plan.entries if item.source.endswith("archive.rar"))
     manual = next(item for item in plan.entries if item.source.endswith("manual.pdf"))
@@ -183,6 +221,53 @@ def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -
     assert metadata.target.startswith("其他文件/文档/")
     assert ordinary_zip.category == "其他文件"
     assert ordinary_zip.target.startswith("其他文件/压缩包/")
+
+
+def test_unrelated_archives_are_skipped_but_kk_archives_are_kept(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    with zipfile.ZipFile(source / "ordinary.zip", "w") as archive:
+        archive.writestr("readme.txt", "ordinary")
+    (source / "ordinary.7z").write_bytes(b"archive")
+    (source / "KKS cards.7z").write_bytes(b"archive")
+    with zipfile.ZipFile(source / "bundle.zip", "w") as archive:
+        archive.writestr("mods/item.zipmod", b"nested")
+
+    plan = scan_cleanup(_options(source))
+    names = {Path(entry.source).name for entry in plan.entries}
+
+    assert "ordinary.zip" not in names
+    assert "ordinary.7z" not in names
+    assert "KKS cards.7z" in names
+    assert "bundle.zip" in names
+    assert "ordinary.zip" in plan.skipped_paths
+    assert "ordinary.7z" in plan.skipped_paths
+
+
+def test_invalid_or_mod_shaped_archives_are_not_hidden(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "broken.zip").write_bytes(b"broken")
+    with zipfile.ZipFile(source / "unknown.zipmod", "w") as archive:
+        archive.writestr("readme.txt", "missing manifest")
+
+    plan = scan_cleanup(_options(source))
+    entries = {Path(entry.source).name: entry for entry in plan.entries}
+
+    assert entries["broken.zip"].status == "review"
+    assert "unknown.zipmod" in entries
+
+
+def test_archive_matching_ignores_source_parent_names(tmp_path: Path) -> None:
+    source = tmp_path / "KK Backup" / "Downloads"
+    source.mkdir(parents=True)
+    with zipfile.ZipFile(source / "ordinary.zip", "w") as archive:
+        archive.writestr("readme.txt", "ordinary")
+
+    plan = scan_cleanup(_options(source))
+
+    assert not plan.entries
+    assert plan.skipped_paths == ["ordinary.zip"]
 
 
 def test_unknown_generic_resources_are_shared_and_preview_images_stay_together(tmp_path: Path) -> None:
@@ -359,15 +444,71 @@ def test_single_file_failure_does_not_abort_batch(tmp_path: Path, monkeypatch: p
     plan = scan_cleanup(_options(source))
     import core.koi_loader.resource_cleanup as module
 
-    original = module.shutil.copy2
-    def fail_once(src, dst):
+    original = module._copy_file_with_sha256
+    def fail_once(src, dst, progress=None):
         if Path(src).name == "a.bin":
             raise OSError("injected")
-        return original(src, dst)
-    monkeypatch.setattr(module.shutil, "copy2", fail_once)
+        return original(src, dst, progress)
+    monkeypatch.setattr(module, "_copy_file_with_sha256", fail_once)
     result = execute_cleanup(plan)
     assert result.errors == 1
     assert any(entry.status == "copied" for entry in plan.entries)
+
+
+def test_copy_hash_is_calculated_during_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    payload = b"payload" * 1024
+    (source / "item.bin").write_bytes(payload)
+    plan = scan_cleanup(_options(source))
+
+    def fail_target_hash(*_args, **_kwargs):
+        raise AssertionError("Copied target must not be read again for hashing")
+
+    monkeypatch.setattr(cleanup_module, "_sha256", fail_target_hash)
+    result = execute_cleanup(plan)
+    entry = plan.entries[0]
+
+    assert result.errors == 0
+    assert entry.source_sha256 == cleanup_module.hashlib.sha256(payload).hexdigest()
+    assert (Path(result.output_root) / entry.target).read_bytes() == payload
+
+
+def test_cancelled_copy_removes_partial_target(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "large.bin").write_bytes(b"x" * (cleanup_module._COPY_CHUNK_SIZE + 1))
+    plan = scan_cleanup(_options(source))
+    calls = 0
+
+    def cancel_copy(_delta: int) -> bool:
+        nonlocal calls
+        calls += 1
+        return False
+
+    target = Path(plan.options.output_root) / plan.entries[0].target
+    with pytest.raises(cleanup_module._CleanupCancelled):
+        cleanup_module._copy_file_with_sha256(Path(plan.entries[0].source), target, cancel_copy)
+
+    assert calls == 1
+    assert not target.exists()
+    assert not list(target.parent.glob(f".{target.name}.*.tmp"))
+
+
+def test_png_payload_extension_reads_only_remaining_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "scene.png"
+    path.write_bytes(b"0123456789")
+    payload = PngPayload(
+        path=str(path),
+        is_png=True,
+        png_size=4,
+        extra_size=6,
+        extra_bytes=b"45",
+    )
+
+    extended = cleanup_module.extend_png_payload_extra(path, payload, 6)
+
+    assert extended.extra_bytes == b"456789"
 
 
 def test_garbage_is_review_only_by_default(tmp_path: Path) -> None:

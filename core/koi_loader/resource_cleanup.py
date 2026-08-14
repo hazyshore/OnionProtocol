@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -13,8 +14,9 @@ from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
 from app.i18n import tr
-from core.koi_loader.card_detector import detect_card
-from core.koi_loader.scene_timeline import inspect_scene_timeline
+from core.koi_loader.card_detector import detect_card, detect_card_and_payload
+from core.koi_loader.png_reader import extend_png_payload_extra
+from core.koi_loader.scene_timeline import MAX_TIMELINE_EXTRA_READ_BYTES, analyze_scene_timeline_bytes, inspect_scene_timeline
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 def _sanitize_card_filename_part(value: str, fallback: str = "item") -> str:
     """Keep generated paths portable without importing UI modules."""
@@ -62,7 +64,14 @@ _PROGRAM_EXTENSIONS = {
 }
 _DEFAULT_GEN1_KEYWORDS = ("kk", "koikatu", "kkp")
 _DEFAULT_GEN2_KEYWORDS = ("kks", "sunshine", "ks")
+_KK_ARCHIVE_PATH_KEYWORDS = ("koikatsu", "koikatu", "コイカツ", "恋活")
 _MANIFEST_NAME = "onion_cleanup_manifest.json"
+_COPY_CHUNK_SIZE = 8 * 1024 * 1024
+_COPY_PROGRESS_BYTES = 64 * 1024 * 1024
+_EXECUTE_PROGRESS_SCALE = 10_000
+_MANIFEST_ENTRY_INTERVAL = 100
+_MANIFEST_TIME_INTERVAL_SECONDS = 15.0
+_CARD_DETECTION_EXTRA_READ_BYTES = 2 * 1024 * 1024
 
 _CONTEXT_PREVIEW_MARKERS = ("preview", "预览", "thumb", "thumbnail", "render", "pic")
 _CONTEXT_TEXTURE_MARKERS = (
@@ -89,6 +98,46 @@ def _sha256(path: Path, chunk_size: int = 4 * 1024 * 1024) -> str:
         for chunk in iter(lambda: handle.read(chunk_size), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+class _CleanupCancelled(Exception):
+    pass
+
+
+def _copy_file_with_sha256(
+    source: Path,
+    target: Path,
+    progress: Callable[[int], bool] | None = None,
+) -> str:
+    """Atomically copy a file while hashing the bytes already being read."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, raw = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+    temp_path = Path(raw)
+    digest = hashlib.sha256()
+    try:
+        with os.fdopen(fd, "wb") as target_handle, source.open("rb") as source_handle:
+            while True:
+                chunk = source_handle.read(_COPY_CHUNK_SIZE)
+                if not chunk:
+                    break
+                target_handle.write(chunk)
+                digest.update(chunk)
+                if progress is not None and progress(len(chunk)) is False:
+                    raise _CleanupCancelled()
+        shutil.copystat(source, temp_path)
+        temp_path.replace(target)
+        return digest.hexdigest()
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def _format_cleanup_bytes(value: float) -> str:
+    size = max(float(value or 0.0), 0.0)
+    for suffix in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024.0 or suffix == "TB":
+            return f"{size:.0f} {suffix}" if suffix == "B" else f"{size:.1f} {suffix}"
+        size /= 1024.0
+    return f"{size:.1f} TB"
 
 
 def _safe_name(value: object, fallback: str = "item") -> str:
@@ -477,6 +526,8 @@ class CleanupOptions:
     output_root: str = ""
     recursive: bool = True
     normalize_mods: bool = False
+    split_scene_timeline: bool = True
+    skip_unrelated_archives: bool = True
     split_generations: bool = True
     remove_invalid_layers: bool = True
     flatten_generations: bool = False
@@ -500,6 +551,8 @@ class CleanupOptions:
         return CleanupOptions(
             source_root=str(source), output_root=str(output), recursive=bool(self.recursive),
             normalize_mods=bool(self.normalize_mods),
+            split_scene_timeline=bool(self.split_scene_timeline),
+            skip_unrelated_archives=bool(self.skip_unrelated_archives),
             split_generations=bool(self.split_generations), remove_invalid_layers=bool(self.remove_invalid_layers),
             flatten_generations=bool(self.flatten_generations), clean_garbage=bool(self.clean_garbage),
             strict_duplicate_check=bool(self.strict_duplicate_check),
@@ -633,6 +686,8 @@ def _target_relative(entry: CleanupEntry) -> str:
         # of creating one directory per card.
         return f"{scope_prefix}角色卡/{Path(entry.source).name}"
     if entry.category == "场景卡":
+        if not entry.scene_timeline_classification:
+            return f"场景卡/{Path(entry.source).name}"
         # Scene cards are grouped by whether they contain an actual Timeline,
         # not by author.  ``timeline_present`` is the authoritative signal;
         # the parser may call a rich Timeline an ``animation`` but it is still
@@ -704,6 +759,18 @@ def _is_ignored_extension(path: Path, options: CleanupOptions) -> bool:
     return suffix in ignored_extensions
 
 
+def _archive_has_kk_path_marker(path: Path, options: CleanupOptions) -> bool:
+    try:
+        candidate = path.relative_to(Path(options.source_root))
+    except Exception:
+        candidate = Path(path.name)
+    generation, _marker = _generation_for_path(candidate, options.gen1_keywords, options.gen2_keywords)
+    if generation != "unknown":
+        return True
+    text = str(candidate).replace("\\", "/").casefold()
+    return any(keyword.casefold() in text for keyword in _KK_ARCHIVE_PATH_KEYWORDS)
+
+
 def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupEntry | None:
     relative = _clean_relative_path(path.relative_to(root).as_posix(), options.invalid_folders if options.remove_invalid_layers else (), options.flatten_generations)
     suffix = path.suffix.casefold()
@@ -723,8 +790,18 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
         return entry
 
     if suffix == ".png":
+        card_payload = None
         try:
-            info = detect_card(path, use_optional_kkloader=False, compute_sha256=False, extract_dependencies=False)
+            if options.split_scene_timeline:
+                info, card_payload = detect_card_and_payload(
+                    path,
+                    extra_read_limit=_CARD_DETECTION_EXTRA_READ_BYTES,
+                    use_optional_kkloader=False,
+                    compute_sha256=False,
+                    extract_dependencies=False,
+                )
+            else:
+                info = detect_card(path, use_optional_kkloader=False, compute_sha256=False, extract_dependencies=False)
         except TypeError:
             info = detect_card(path)
         except Exception:
@@ -740,12 +817,28 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             entry.category = "角色卡" if card_type in _CARD_TYPES else "服装卡" if card_type == "clothes" else "场景卡"
             entry.reason = f"card:{card_type}"
             if entry.category == "场景卡":
+                if not options.split_scene_timeline:
+                    entry.scene_timeline_classification = ""
+                    entry.reason += ";scene_timeline:disabled"
+                    _apply_context_hints(entry, path, options)
+                    entry.target = _target_relative(entry)
+                    return entry
                 # Reuse the scene-card tool's bounded PNG payload parser.  A
                 # card is dynamic only when a real Timeline payload was
                 # found; animation is a richer Timeline classification but
                 # remains part of the same dynamic output bucket.
                 try:
-                    timeline = inspect_scene_timeline(path)
+                    if card_payload is not None:
+                        extend_png_payload_extra(path, card_payload, MAX_TIMELINE_EXTRA_READ_BYTES)
+                    if card_payload is not None:
+                        timeline = analyze_scene_timeline_bytes(card_payload.extra_bytes or b"")
+                        if card_payload.extra_size > len(card_payload.extra_bytes or b""):
+                            timeline.classification = "unknown"
+                            timeline.classification_confidence = "low"
+                            timeline.parse_error = tr("timeline.error.extra_too_large")
+                            timeline.warnings.append(tr("timeline.warning.unreadable"))
+                    else:
+                        timeline = inspect_scene_timeline(path)
                 except Exception as exc:
                     timeline = None
                     entry.error = f"scene timeline inspection failed: {exc}"
@@ -823,11 +916,26 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
             _apply_context_hints(entry, path, options)
             entry.target = _target_relative(entry)
             return entry
+        contains_nested_zipmod = _archive_contains_nested_zipmod(path)
+        if (
+            options.skip_unrelated_archives
+            and suffix == ".zip"
+            and not contains_nested_zipmod
+            and not _archive_has_kk_path_marker(path, options)
+        ):
+            return None
         entry.category = "其他文件"
-        entry.reason = "archive:nested_zipmod" if _archive_contains_nested_zipmod(path) else "plain_archive"
+        entry.reason = "archive:nested_zipmod" if contains_nested_zipmod else "plain_archive"
         _apply_context_hints(entry, path, options)
         entry.target = f"其他文件/压缩包/{relative}"
         return entry
+
+    if (
+        options.skip_unrelated_archives
+        and suffix in _ARCHIVE_EXTENSIONS
+        and not _archive_has_kk_path_marker(path, options)
+    ):
+        return None
 
     context_kind, context_marker = _context_category(path)
     keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
@@ -891,6 +999,8 @@ def scan_cleanup(options: CleanupOptions, progress: Callable[[int, int, str], bo
                 plan.entries.append(entry)
                 plan.scanned_files += 1
                 plan.scanned_bytes += entry.size_bytes
+            elif options.skip_unrelated_archives and path.suffix.casefold() in _ARCHIVE_EXTENSIONS:
+                plan.skipped_paths.append(path.relative_to(root).as_posix())
         except Exception as exc:
             plan.warnings.append(f"{path.name}: {exc}")
         if progress is not None and (index == 1 or index % 25 == 0):
@@ -991,8 +1101,44 @@ def execute_cleanup(
         if not any(existing_hash == source_hash for existing_hash, _ in candidates):
             candidates.append((source_hash, str(target_path.relative_to(output))))
 
-    total = max(len(plan.entries), 1)
+    total_bytes = max(sum(max(int(entry.size_bytes or 0), 0) for entry in plan.entries), 1)
+    processed_bytes = 0
+    current_entry_bytes = 0
+    last_progress_bytes = 0
+    started_at = time.monotonic()
+    last_manifest_at = started_at
+
+    def _emit_progress(name: str, *, force: bool = False) -> bool:
+        nonlocal last_progress_bytes
+        if progress is None:
+            return True
+        if not force and processed_bytes - last_progress_bytes < _COPY_PROGRESS_BYTES:
+            return True
+        last_progress_bytes = processed_bytes
+        elapsed = max(time.monotonic() - started_at, 0.001)
+        speed = processed_bytes / elapsed
+        current = min(int(processed_bytes * _EXECUTE_PROGRESS_SCALE / total_bytes), _EXECUTE_PROGRESS_SCALE)
+        message = tr(
+            "share.cleanup.progress.copying",
+            name=name,
+            done=_format_cleanup_bytes(processed_bytes),
+            total=_format_cleanup_bytes(total_bytes),
+            speed=_format_cleanup_bytes(speed),
+        )
+        return progress(current, _EXECUTE_PROGRESS_SCALE, message) is not False
+
+    def _copy_progress(delta: int) -> bool:
+        nonlocal processed_bytes, current_entry_bytes
+        processed_bytes += max(int(delta or 0), 0)
+        current_entry_bytes += max(int(delta or 0), 0)
+        if cancel is not None and cancel():
+            return False
+        return _emit_progress(Path(plan.entries[current_index - 1].source).name)
+
+    current_index = 0
     for index, entry in enumerate(plan.entries, 1):
+        current_index = index
+        current_entry_bytes = 0
         if cancel is not None and cancel():
             result.cancelled = True
             break
@@ -1097,24 +1243,29 @@ def execute_cleanup(
                     _remember_hash(source, entry.source_sha256, output / entry.target)
                     result.skipped += 1
                     continue
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
+                entry.source_sha256 = _copy_file_with_sha256(source, target, _copy_progress)
                 entry.status = "copied"
                 result.copied += 1
-                if not entry.source_sha256:
-                    entry.source_sha256 = _sha256(target)
                 _remember_hash(source, entry.source_sha256, target)
                 if collision == "renamed":
                     entry.reason = f"{entry.reason};renamed"
-            if progress is not None and progress(index, total, source.name) is False:
-                result.cancelled = True
-                break
+        except _CleanupCancelled:
+            result.cancelled = True
         except Exception as exc:
             entry.status = "error"
             entry.error = str(exc)
             result.errors += 1
-        if index == 1 or index % 10 == 0:
-            _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
+        finally:
+            if not result.cancelled:
+                processed_bytes += max(int(entry.size_bytes or 0) - current_entry_bytes, 0)
+                if not _emit_progress(source.name, force=True):
+                    result.cancelled = True
+            now = time.monotonic()
+            if index == 1 or index % _MANIFEST_ENTRY_INTERVAL == 0 or now - last_manifest_at >= _MANIFEST_TIME_INTERVAL_SECONDS:
+                _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
+                last_manifest_at = now
+        if result.cancelled:
+            break
     result.report_path = str(output / "cleanup_report.txt")
     lines = [
         "OnionProtocol Resource Cleanup Report",
@@ -1138,6 +1289,9 @@ def execute_cleanup(
         lines.extend(["", "Entry errors:", *[f"- {entry.relative_source}: {entry.error}" for entry in plan.entries if entry.error][:100]])
     Path(result.report_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
     _write_json_atomic(manifest_path, _manifest_payload(result, "completed" if not result.cancelled else "cancelled"))
+    if not result.cancelled:
+        processed_bytes = total_bytes
+        _emit_progress("", force=True)
     return result
 
 

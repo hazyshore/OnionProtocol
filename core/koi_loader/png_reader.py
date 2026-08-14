@@ -143,6 +143,23 @@ def read_png_payload(
     return parse_png_bytes(data, str(path))
 
 
+def extend_png_payload_extra(path: Path, payload: PngPayload, extra_read_limit: int) -> PngPayload:
+    """Continue reading appended PNG data without rereading bytes already loaded."""
+    if not payload.is_png or payload.extra_size <= len(payload.extra_bytes):
+        return payload
+    read_total = min(max(int(extra_read_limit or 0), 0), payload.extra_size)
+    remaining = read_total - len(payload.extra_bytes)
+    if remaining <= 0:
+        return payload
+    try:
+        with Path(path).open("rb") as handle:
+            handle.seek(payload.png_size + len(payload.extra_bytes))
+            payload.extra_bytes += handle.read(remaining)
+    except Exception as exc:
+        payload.error = tr("report.read_png_payload.text_b1a774d8cd", value1=exc)
+    return payload
+
+
 def find_png_extra(data: bytes) -> bytes:
     return parse_png_bytes(data).extra_bytes if data.startswith(PNG_SIGNATURE) else b""
 

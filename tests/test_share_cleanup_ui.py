@@ -44,6 +44,8 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     for attr_name in (
         "koi_share_cleanup_recursive_check",
         "koi_share_cleanup_normalize_mods_check",
+        "koi_share_cleanup_split_scene_check",
+        "koi_share_cleanup_skip_archives_check",
         "koi_share_cleanup_split_generations_check",
         "koi_share_cleanup_remove_invalid_check",
         "koi_share_cleanup_flatten_check",
@@ -53,6 +55,8 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
         assert getattr(host, attr_name).toolTip()
     assert host.koi_share_cleanup_recursive_check.isChecked()
     assert not host.koi_share_cleanup_normalize_mods_check.isChecked()
+    assert host.koi_share_cleanup_split_scene_check.isChecked()
+    assert host.koi_share_cleanup_skip_archives_check.isChecked()
     assert host.koi_share_cleanup_split_generations_check.isChecked()
     assert host.koi_share_cleanup_remove_invalid_check.isChecked()
     assert not host.koi_share_cleanup_flatten_check.isChecked()
@@ -72,3 +76,22 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     assert not host.koi_share_cleanup_restore_button.isEnabled()
     _set_share_organize_busy(host, False)
     assert host.koi_share_cleanup_restore_button.isEnabled()
+
+
+def test_scene_timeline_split_option_is_restored_from_config() -> None:
+    host = _Host()
+    host.koi_paths = {
+        "share_organize_options": {
+            "mode": "cleanup",
+            "cleanup": {
+                "split_scene_timeline": False,
+                "skip_unrelated_archives": False,
+            },
+        }
+    }
+    tab = QWidget(host)
+
+    setup_share_organize_tab(host, tab)
+
+    assert not host.koi_share_cleanup_split_scene_check.isChecked()
+    assert not host.koi_share_cleanup_skip_archives_check.isChecked()
