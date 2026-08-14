@@ -12,6 +12,7 @@
     "modupgrade.simple.clear_selection": "모든 선택 해제",
     "modupgrade.simple.only_changed": "업데이트가 있는 Modpack만 표시",
     "modupgrade.simple.apply": "업데이트 시작",
+    "modupgrade.simple.check_first": "먼저 Mod 업데이트를 확인한 후 업데이트를 시작하세요.",
     "modupgrade.simple.backup_extra": "목록 외 파일 백업",
     "modupgrade.simple.tasks": "업데이트 가능한 Modpack",
     "modupgrade.simple.files": "파일 업데이트 상세",

@@ -10,8 +10,10 @@ from PySide6.QtCore import QEventLoop, QThread, QTimer, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QScrollBar, QWidget
 
+from app.i18n import tr
 from ui.dialogs import ThemedMessageBox, ThemedProgressDialog
 from ui.floating_scrollbars import OVERLAY_SCROLLBAR_OBJECT_NAME, RoundedOverlayScrollBar
+from ui.mod_upgrade.page import ModUpgradePage
 from ui.queue_widgets import DropListWidget
 import ui.mod_repository.card_queue_scan as card_queue_scan
 from ui.mod_repository.card_queue_scan import CardFolderScanDialog, CardFolderScanWorker
@@ -24,6 +26,63 @@ def _app():
 
 
 class DropListWidgetTests(unittest.TestCase):
+    def test_mod_upgrade_apply_button_requires_completed_check(self):
+        class FakeWidget:
+            def __init__(self):
+                self.enabled = None
+
+            def setEnabled(self, value):
+                self.enabled = bool(value)
+
+            def setVisible(self, _value):
+                pass
+
+            def setValue(self, _value):
+                pass
+
+            def setText(self, _value):
+                pass
+
+        class FakeController:
+            plan = None
+            worker = None
+            apply_button = FakeWidget()
+            cancel_button = FakeWidget()
+            pause_button = FakeWidget()
+            progress_bar = FakeWidget()
+            status_label = FakeWidget()
+
+        controller = FakeController()
+        for name in (
+            "check_button", "force_button", "history_button", "sources_button",
+            "p2p_button", "select_button", "clear_button", "changed_button",
+            "extra_check",
+        ):
+            setattr(controller, name, FakeWidget())
+
+        ModUpgradePage._set_busy(controller, False)
+        self.assertFalse(controller.apply_button.enabled)
+        controller.plan = object()
+        ModUpgradePage._set_busy(controller, False)
+        self.assertTrue(controller.apply_button.enabled)
+
+    def test_mod_upgrade_apply_without_plan_shows_check_first_message(self):
+        class FakeController:
+            thread = None
+            plan = None
+            window = object()
+
+        messages = []
+        original = QMessageBox.information
+        QMessageBox.information = lambda *args: messages.append(args)
+        try:
+            ModUpgradePage.apply(FakeController())
+        finally:
+            QMessageBox.information = original
+
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0][2], tr("modupgrade.simple.check_first"))
+
     def test_card_folder_scan_worker_collects_and_validates_pngs(self):
         _app()
         with tempfile.TemporaryDirectory() as raw_tmp:

@@ -12,6 +12,7 @@
     "modupgrade.simple.clear_selection": "Снять все выделения",
     "modupgrade.simple.only_changed": "Показывать только Modpack с обновлениями",
     "modupgrade.simple.apply": "Начать обновление",
+    "modupgrade.simple.check_first": "Сначала проверьте обновления Mod, затем запустите обновление.",
     "modupgrade.simple.backup_extra": "Сохранить файлы вне списка",
     "modupgrade.simple.tasks": "Modpack с доступными обновлениями",
     "modupgrade.simple.files": "Подробности обновления файлов",

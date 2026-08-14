@@ -180,6 +180,7 @@ class ModUpgradePage:
         self.changed_button.toggled.connect(self._toggle_changed)
         self.apply_button = QPushButton(tr("modupgrade.simple.apply"))
         self.apply_button.setObjectName("PrimaryActionButton")
+        self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self.apply)
         self.extra_check = QPushButton(tr("modupgrade.simple.backup_extra"))
         self.extra_check.setObjectName("SecondaryActionButton")
@@ -277,8 +278,9 @@ class ModUpgradePage:
         return root
 
     def _set_busy(self, busy: bool, message: str = ""):
-        for button in (self.check_button, self.force_button, self.history_button, self.sources_button, self.p2p_button, self.select_button, self.clear_button, self.changed_button, self.apply_button, self.extra_check):
+        for button in (self.check_button, self.force_button, self.history_button, self.sources_button, self.p2p_button, self.select_button, self.clear_button, self.changed_button, self.extra_check):
             button.setEnabled(not busy)
+        self.apply_button.setEnabled(not busy and self.plan is not None)
         self.cancel_button.setVisible(busy)
         applying = bool(busy and self.worker is not None and self.worker.mode == "apply")
         self.pause_button.setVisible(applying)
@@ -505,7 +507,14 @@ class ModUpgradePage:
         self.file_model.layoutChanged.emit()
 
     def apply(self):
-        if self.thread is not None or self.plan is None:
+        if self.thread is not None:
+            return
+        if self.plan is None:
+            QMessageBox.information(
+                self.window,
+                tr("modupgrade.simple.apply"),
+                tr("modupgrade.simple.check_first"),
+            )
             return
         downloads = sum(item.is_download for item in self.plan.selected_items)
         size = sum(item.remote_size for item in self.plan.selected_items if item.is_download)

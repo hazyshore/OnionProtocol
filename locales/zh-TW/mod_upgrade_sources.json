@@ -12,6 +12,7 @@
     "modupgrade.simple.clear_selection": "取消所有選擇",
     "modupgrade.simple.only_changed": "只顯示有更新的 Modpack",
     "modupgrade.simple.apply": "開始更新",
+    "modupgrade.simple.check_first": "請先檢查 Mod 更新，再開始更新。",
     "modupgrade.simple.backup_extra": "備份未列入清單的檔案",
     "modupgrade.simple.tasks": "可更新的 Modpack",
     "modupgrade.simple.files": "檔案更新詳情",

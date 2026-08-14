@@ -12,6 +12,7 @@
     "modupgrade.simple.clear_selection": "Clear all selections",
     "modupgrade.simple.only_changed": "Show only Modpacks with updates",
     "modupgrade.simple.apply": "Start update",
+    "modupgrade.simple.check_first": "Check for Mod updates before starting an update.",
     "modupgrade.simple.backup_extra": "Back up files outside the list",
     "modupgrade.simple.tasks": "Modpacks with available updates",
     "modupgrade.simple.files": "File update details",
