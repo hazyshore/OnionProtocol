@@ -587,6 +587,7 @@ class CleanupOptions:
     normalize_mods: bool = False
     split_scene_timeline: bool = True
     skip_unrelated_archives: bool = True
+    skip_unrelated_resources: bool = False
     split_generations: bool = True
     remove_invalid_layers: bool = True
     flatten_generations: bool = False
@@ -613,6 +614,7 @@ class CleanupOptions:
             normalize_mods=bool(self.normalize_mods),
             split_scene_timeline=bool(self.split_scene_timeline),
             skip_unrelated_archives=bool(self.skip_unrelated_archives),
+            skip_unrelated_resources=bool(self.skip_unrelated_resources),
             split_generations=bool(self.split_generations), remove_invalid_layers=bool(self.remove_invalid_layers),
             flatten_generations=bool(self.flatten_generations), clean_garbage=bool(self.clean_garbage),
             strict_duplicate_check=bool(self.strict_duplicate_check),
@@ -833,6 +835,22 @@ def _archive_has_kk_path_marker(path: Path, options: CleanupOptions) -> bool:
         return True
     text = str(candidate).replace("\\", "/").casefold()
     return any(keyword.casefold() in text for keyword in _KK_ARCHIVE_PATH_KEYWORDS)
+
+
+def _is_kk_related_entry(entry: CleanupEntry, path: Path, options: CleanupOptions) -> bool:
+    """Return whether an entry has high-confidence KK/KKS relevance."""
+    if entry.kind in {
+        "card", "mod", "mod_dir", "texture", "highheel", "post_processing_config",
+    }:
+        return True
+    if entry.game in {"kk", "kks"} or entry.generation in {"gen1", "gen2", "shared"}:
+        return True
+    if path.suffix.casefold() == ".zipmod":
+        # A malformed or incomplete ZIPMOD still belongs in the review flow.
+        return True
+    if entry.reason.startswith("archive:nested_zipmod"):
+        return True
+    return _archive_has_kk_path_marker(path, options)
 
 
 def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupEntry | None:
@@ -1067,9 +1085,12 @@ def scan_cleanup(options: CleanupOptions, progress: Callable[[int, int, str], bo
                 continue
             entry = _entry_for_path(path, root, options)
             if entry is not None:
-                plan.entries.append(entry)
-                plan.scanned_files += 1
-                plan.scanned_bytes += entry.size_bytes
+                if options.skip_unrelated_resources and not _is_kk_related_entry(entry, path, options):
+                    plan.skipped_paths.append(path.relative_to(root).as_posix())
+                else:
+                    plan.entries.append(entry)
+                    plan.scanned_files += 1
+                    plan.scanned_bytes += entry.size_bytes
             elif options.skip_unrelated_archives and path.suffix.casefold() in _ARCHIVE_EXTENSIONS:
                 plan.skipped_paths.append(path.relative_to(root).as_posix())
         except Exception as exc:
@@ -1352,7 +1373,7 @@ def execute_cleanup(
         f"  Standard Mod outputs: {result.mod_standardized}",
         f"Awaiting review: {result.awaiting_review}",
         f"Errors: {result.errors}",
-        f"Ignored program files: {result.ignored}",
+        f"Ignored files: {result.ignored}",
     ]
     if plan.warnings:
         lines.extend(["", "Warnings:", *[f"- {item}" for item in plan.warnings[:100]]])

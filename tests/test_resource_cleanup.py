@@ -87,6 +87,7 @@ def test_cleanup_safe_default_options() -> None:
     assert options.normalize_mods is False
     assert options.split_scene_timeline is True
     assert options.skip_unrelated_archives is True
+    assert options.skip_unrelated_resources is False
     assert options.split_generations is True
     assert options.remove_invalid_layers is True
     assert options.flatten_generations is False
@@ -100,6 +101,8 @@ def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> N
     keys = (
         "share.cleanup.output_inside_source",
         "share.cleanup.index_source_label",
+        "share.cleanup.skip_unrelated_resources",
+        "share.cleanup.tip.skip_unrelated_resources",
     )
     for locale in ("zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "ru-RU"):
         for key in keys:
@@ -304,6 +307,32 @@ def test_unrelated_archives_are_skipped_but_kk_archives_are_kept(tmp_path: Path)
     assert "bundle.zip" in names
     assert "ordinary.zip" in plan.skipped_paths
     assert "ordinary.7z" in plan.skipped_paths
+
+
+def test_unrelated_resource_filter_keeps_only_high_confidence_kk_resources(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "brand-guidelines.png").write_bytes(b"ordinary image")
+    (source / "manual.pdf").write_bytes(b"ordinary document")
+    (source / "clip.mp4").write_bytes(b"ordinary media")
+    (source / "KK notes.txt").write_text("related notes", encoding="utf-8")
+    (source / "unknown.zipmod").write_bytes(b"broken mod")
+    (source / "face_overlay.png").write_bytes(b"texture")
+    _zipmod(source / "shared-mod.zipmod")
+
+    plan = scan_cleanup(_options(
+        source,
+        skip_unrelated_archives=False,
+        skip_unrelated_resources=True,
+    ))
+    names = {Path(entry.source).name for entry in plan.entries}
+
+    assert names == {
+        "KK notes.txt", "unknown.zipmod", "face_overlay.png", "shared-mod.zipmod",
+    }
+    assert {"brand-guidelines.png", "manual.pdf", "clip.mp4"}.issubset(
+        {Path(path).name for path in plan.skipped_paths}
+    )
 
 
 def test_invalid_or_mod_shaped_archives_are_not_hidden(tmp_path: Path) -> None:

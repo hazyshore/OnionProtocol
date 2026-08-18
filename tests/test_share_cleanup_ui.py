@@ -45,10 +45,10 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     assert not hasattr(host, "koi_share_cleanup_result_button")
     assert host.koi_share_cleanup_output_line.text() == ""
     for attr_name in (
-        "koi_share_cleanup_recursive_check",
         "koi_share_cleanup_normalize_mods_check",
         "koi_share_cleanup_split_scene_check",
         "koi_share_cleanup_skip_archives_check",
+        "koi_share_cleanup_skip_resources_check",
         "koi_share_cleanup_split_generations_check",
         "koi_share_cleanup_remove_invalid_check",
         "koi_share_cleanup_flatten_check",
@@ -56,10 +56,11 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
         "koi_share_cleanup_strict_check",
     ):
         assert getattr(host, attr_name).toolTip()
-    assert host.koi_share_cleanup_recursive_check.isChecked()
+    assert not hasattr(host, "koi_share_cleanup_recursive_check")
     assert not host.koi_share_cleanup_normalize_mods_check.isChecked()
     assert host.koi_share_cleanup_split_scene_check.isChecked()
     assert host.koi_share_cleanup_skip_archives_check.isChecked()
+    assert not host.koi_share_cleanup_skip_resources_check.isChecked()
     assert host.koi_share_cleanup_split_generations_check.isChecked()
     assert host.koi_share_cleanup_remove_invalid_check.isChecked()
     assert not host.koi_share_cleanup_flatten_check.isChecked()
@@ -88,8 +89,10 @@ def test_scene_timeline_split_option_is_restored_from_config() -> None:
             "mode": "cleanup",
             "cleanup": {
                 "output": "D:/old-cleanup-output",
+                "recursive": False,
                 "split_scene_timeline": False,
                 "skip_unrelated_archives": False,
+                "skip_unrelated_resources": True,
             },
         }
     }
@@ -99,6 +102,8 @@ def test_scene_timeline_split_option_is_restored_from_config() -> None:
 
     assert not host.koi_share_cleanup_split_scene_check.isChecked()
     assert not host.koi_share_cleanup_skip_archives_check.isChecked()
+    assert host.koi_share_cleanup_skip_resources_check.isChecked()
+    assert not hasattr(host, "koi_share_cleanup_recursive_check")
     assert host.koi_share_cleanup_output_line.text() == ""
 
 
@@ -118,4 +123,5 @@ def test_cleanup_ui_wraps_results_inside_selected_location(tmp_path) -> None:
 
     assert output.parent == output_parent
     assert output.name.startswith("资源包_整理_")
+    assert options.recursive is True
     assert host.koi_share_cleanup_output_line.text() == str(output_parent)
