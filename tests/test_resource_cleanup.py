@@ -93,6 +93,7 @@ def test_cleanup_safe_default_options() -> None:
     assert options.flatten_generations is False
     assert options.clean_garbage is False
     assert options.strict_duplicate_check is True
+    assert options.move_source_files is False
 
 
 def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> None:
@@ -103,6 +104,10 @@ def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> N
         "share.cleanup.index_source_label",
         "share.cleanup.skip_unrelated_resources",
         "share.cleanup.tip.skip_unrelated_resources",
+        "share.cleanup.move_sources",
+        "share.cleanup.tip.move_sources",
+        "share.cleanup.move_confirm_title",
+        "share.cleanup.move_confirm_text",
     )
     for locale in ("zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "ru-RU"):
         for key in keys:
@@ -525,6 +530,73 @@ def test_legacy_manifest_backup_options_are_ignored(tmp_path: Path) -> None:
 
     assert not hasattr(restored.options, "backup_enabled")
     assert not hasattr(restored.options, "move_sources")
+    assert restored.options.move_source_files is False
+
+
+def test_move_source_files_removes_verified_files_and_duplicates(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    first = source / "first.bin"
+    second = source / "second.bin"
+    first.write_bytes(b"same content")
+    second.write_bytes(b"same content")
+
+    plan = scan_cleanup(_options(source, move_source_files=True))
+    result = execute_cleanup(plan)
+
+    assert result.copied == 1
+    assert result.skipped == 1
+    assert result.moved == 2
+    assert not first.exists()
+    assert not second.exists()
+    assert all(entry.status == "moved" for entry in plan.entries)
+    assert (Path(result.output_root) / plan.entries[0].target).read_bytes() == b"same content"
+
+
+def test_move_source_files_preserves_source_when_verification_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    item = source / "item.bin"
+    item.write_bytes(b"data")
+    plan = scan_cleanup(_options(source, move_source_files=True))
+    monkeypatch.setattr(cleanup_module, "_move_target_verified", lambda *_args, **_kwargs: False)
+
+    result = execute_cleanup(plan)
+    entry = plan.entries[0]
+
+    assert item.exists()
+    assert (Path(result.output_root) / entry.target).is_file()
+    assert entry.status == "move_failed"
+    assert "target verification failed" in entry.error
+    assert result.moved == 0
+    assert result.errors == 1
+
+
+def test_move_source_mod_directory_after_verified_pack(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    mod = source / "RawMod"
+    (mod / "abdata").mkdir(parents=True)
+    (mod / "abdata" / "x.bytes").write_bytes(b"x")
+    (mod / "manifest.xml").write_text(
+        "<manifest><guid>com.raw.move</guid><author>Bob</author><version>1</version></manifest>",
+        encoding="utf-8",
+    )
+
+    plan = scan_cleanup(_options(
+        source,
+        normalize_mods=True,
+        move_source_files=True,
+    ))
+    result = execute_cleanup(plan)
+    entry = next(item for item in plan.entries if item.kind == "mod_dir")
+
+    assert not mod.exists()
+    assert entry.status == "moved"
+    assert result.moved == 1
+    assert zipfile.is_zipfile(Path(result.output_root) / entry.target)
 
 
 def test_single_file_failure_does_not_abort_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

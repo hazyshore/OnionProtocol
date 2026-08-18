@@ -593,6 +593,7 @@ class CleanupOptions:
     flatten_generations: bool = False
     clean_garbage: bool = False
     strict_duplicate_check: bool = True
+    move_source_files: bool = False
     texture_keywords: tuple[str, ...] = _DEFAULT_TEXTURE_KEYWORDS
     highheel_keywords: tuple[str, ...] = _DEFAULT_HIGHHEEL_KEYWORDS
     invalid_folders: tuple[str, ...] = _DEFAULT_INVALID_FOLDERS
@@ -618,6 +619,7 @@ class CleanupOptions:
             split_generations=bool(self.split_generations), remove_invalid_layers=bool(self.remove_invalid_layers),
             flatten_generations=bool(self.flatten_generations), clean_garbage=bool(self.clean_garbage),
             strict_duplicate_check=bool(self.strict_duplicate_check),
+            move_source_files=bool(self.move_source_files),
             texture_keywords=tuple(self.texture_keywords or _DEFAULT_TEXTURE_KEYWORDS),
             highheel_keywords=tuple(self.highheel_keywords or _DEFAULT_HIGHHEEL_KEYWORDS),
             invalid_folders=tuple(self.invalid_folders or _DEFAULT_INVALID_FOLDERS),
@@ -1138,6 +1140,37 @@ def _write_json_atomic(path: Path, value: Mapping[str, object]) -> None:
             Path(raw).unlink(missing_ok=True)
 
 
+def _move_target_verified(
+    source: Path,
+    target: Path,
+    entry: CleanupEntry,
+    *,
+    normalized_mod: bool,
+) -> bool:
+    """Verify the completed output before a source is permanently removed."""
+    if not target.is_file():
+        return False
+    if normalized_mod:
+        if not zipfile.is_zipfile(target):
+            return False
+        try:
+            with zipfile.ZipFile(target, "r") as archive:
+                if archive.testzip() is not None:
+                    return False
+        except Exception:
+            return False
+        manifest = _zip_manifest(target)
+        return bool(
+            manifest
+            and _text(manifest.get("guid"))
+            and _zip_has_abdata(target)
+        )
+    if not source.is_file():
+        return False
+    source_hash = entry.source_sha256 or _sha256(source)
+    return bool(source_hash and _sha256(target) == source_hash)
+
+
 def _manifest_payload(result: CleanupResult, stage: str) -> dict[str, object]:
     return {
         "schema": "onion.resource_cleanup.v1",
@@ -1199,6 +1232,60 @@ def execute_cleanup(
     last_progress_bytes = 0
     started_at = time.monotonic()
     last_manifest_at = started_at
+
+    def _move_source_after_verification(
+        source: Path,
+        target: Path,
+        entry: CleanupEntry,
+        *,
+        normalized_mod: bool,
+    ) -> None:
+        nonlocal last_manifest_at
+        if not options.move_source_files:
+            return
+        source_root = Path(options.source_root)
+        if source == source_root or not _is_inside(source, source_root):
+            entry.status = "move_failed"
+            entry.error = (entry.error + "; " if entry.error else "") + "source is outside cleanup root"
+            result.errors += 1
+            return
+        try:
+            verified = _move_target_verified(
+                source,
+                target,
+                entry,
+                normalized_mod=normalized_mod,
+            )
+        except Exception as exc:
+            verified = False
+            verification_error = str(exc)
+        else:
+            verification_error = "target verification failed"
+        if not verified:
+            entry.status = "move_failed"
+            entry.error = (entry.error + "; " if entry.error else "") + verification_error
+            result.errors += 1
+            return
+        # Persist the verified destination before deleting anything.  If the
+        # process stops here, manifest recovery can safely retry the removal.
+        entry.status = "move_verified"
+        _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
+        try:
+            if source.is_dir():
+                shutil.rmtree(source)
+            else:
+                source.unlink()
+        except Exception as exc:
+            entry.status = "move_failed"
+            entry.error = (entry.error + "; " if entry.error else "") + f"remove source: {exc}"
+            result.errors += 1
+            _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
+            last_manifest_at = time.monotonic()
+            return
+        entry.status = "moved"
+        result.moved += 1
+        _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
+        last_manifest_at = time.monotonic()
 
     def _emit_progress(name: str, *, force: bool = False) -> bool:
         nonlocal last_progress_bytes
@@ -1273,6 +1360,12 @@ def execute_cleanup(
                         entry.status = "skipped"
                         entry.reason = f"{entry.reason};duplicate_hash:{duplicate}"
                         result.skipped += 1
+                        _move_source_after_verification(
+                            source,
+                            output / duplicate,
+                            entry,
+                            normalized_mod=False,
+                        )
                         continue
             is_garbage = entry.reason == "garbage_name"
             if is_garbage and options.clean_garbage:
@@ -1292,6 +1385,12 @@ def execute_cleanup(
                         entry.status = "skipped"
                         _remember_hash(source, entry.source_sha256, requested)
                         result.skipped += 1
+                        _move_source_after_verification(
+                            source,
+                            requested,
+                            entry,
+                            normalized_mod=True,
+                        )
                         continue
                     probe = requested.with_name(f".{requested.name}.probe")
                     ok_probe, _probe_mode = (
@@ -1306,11 +1405,18 @@ def execute_cleanup(
                                 entry.status = "skipped"
                                 _remember_hash(source, entry.source_sha256, requested)
                                 result.skipped += 1
+                                _move_source_after_verification(
+                                    source,
+                                    requested,
+                                    entry,
+                                    normalized_mod=True,
+                                )
                                 continue
                         finally:
                             probe.unlink(missing_ok=True)
                 target, collision = _create_unique_target(requested, entry.source_sha256, False)
                 assert target is not None
+                entry.target = target.relative_to(output).as_posix()
                 ok, mode = _pack_mod_directory(source, target) if entry.kind == "mod_dir" else _copy_archive_normalized(source, target)
                 if not ok:
                     entry.status = "review"
@@ -1328,19 +1434,38 @@ def execute_cleanup(
                     result.mod_standardized += 1
                 if collision == "renamed":
                     entry.reason = f"{entry.reason};renamed"
+                _move_source_after_verification(
+                    source,
+                    target,
+                    entry,
+                    normalized_mod=True,
+                )
             else:
                 target, collision = _create_unique_target(target, entry.source_sha256, options.strict_duplicate_check)
                 if target is None:
                     entry.status = "skipped"
                     _remember_hash(source, entry.source_sha256, output / entry.target)
                     result.skipped += 1
+                    _move_source_after_verification(
+                        source,
+                        output / entry.target,
+                        entry,
+                        normalized_mod=False,
+                    )
                     continue
+                entry.target = target.relative_to(output).as_posix()
                 entry.source_sha256 = _copy_file_with_sha256(source, target, _copy_progress)
                 entry.status = "copied"
                 result.copied += 1
                 _remember_hash(source, entry.source_sha256, target)
                 if collision == "renamed":
                     entry.reason = f"{entry.reason};renamed"
+                _move_source_after_verification(
+                    source,
+                    target,
+                    entry,
+                    normalized_mod=False,
+                )
         except _CleanupCancelled:
             result.cancelled = True
         except Exception as exc:
@@ -1418,6 +1543,8 @@ def cleanup_plan_from_manifest(path: str | Path) -> CleanupPlan:
         source = Path(entry.source)
         target = Path(options.output_root) / entry.target
         if entry.status in {"copied", "moved", "normalized", "skipped"} and target.exists():
+            continue
+        if entry.status == "move_verified" and target.exists() and not source.exists():
             continue
         if source.exists() and entry.source_sha256:
             current_hash = _directory_sha256(source) if source.is_dir() else _sha256(source)

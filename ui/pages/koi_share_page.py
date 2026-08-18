@@ -1028,6 +1028,7 @@ def _cleanup_options_from_ui(self) -> CleanupOptions:
         flatten_generations=_checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
         clean_garbage=_checkbox_checked(self, "koi_share_cleanup_clean_garbage_check", False),
         strict_duplicate_check=_checkbox_checked(self, "koi_share_cleanup_strict_check", True),
+        move_source_files=_checkbox_checked(self, "koi_share_cleanup_move_sources_check", False),
     ).normalized()
 
 
@@ -1258,6 +1259,7 @@ def _set_share_organize_busy(self, busy: bool) -> None:
         "koi_share_cleanup_scan_button",
         "koi_share_cleanup_execute_button",
         "koi_share_cleanup_restore_button",
+        "koi_share_cleanup_move_sources_check",
     ):
         widget = getattr(self, attr_name, None)
         if widget is not None and hasattr(widget, "setEnabled"):
@@ -1592,6 +1594,7 @@ def _share_organize_current_options(self) -> dict[str, object]:
             "flatten_generations": _checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
             "clean_garbage": _checkbox_checked(self, "koi_share_cleanup_clean_garbage_check", False),
             "strict_duplicate_check": _checkbox_checked(self, "koi_share_cleanup_strict_check", True),
+            "move_source_files": _checkbox_checked(self, "koi_share_cleanup_move_sources_check", False),
         },
     }
 
@@ -1646,6 +1649,7 @@ def apply_share_organize_options_from_config(self) -> None:
             ("koi_share_cleanup_flatten_check", "flatten_generations"),
             ("koi_share_cleanup_clean_garbage_check", "clean_garbage"),
             ("koi_share_cleanup_strict_check", "strict_duplicate_check"),
+            ("koi_share_cleanup_move_sources_check", "move_source_files"),
         ):
             _set_checkbox_from_config(self, attr_name, cleanup_options, key)
 
@@ -1751,6 +1755,23 @@ def execute_share_cleanup_ui(self) -> None:
     if not isinstance(plan, CleanupPlan):
         QMessageBox.information(self, tr("share.cleanup.execute"), tr("share.cleanup.scan_first"))
         return
+    # This destructive choice is read again at execution time.  Turning the
+    # checkbox off after a scan must always prevent source deletion.
+    plan.options.move_source_files = _checkbox_checked(
+        self,
+        "koi_share_cleanup_move_sources_check",
+        False,
+    )
+    if plan.options.move_source_files:
+        answer = QMessageBox.warning(
+            self,
+            tr("share.cleanup.move_confirm_title"),
+            tr("share.cleanup.move_confirm_text"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
     worker = ShareCleanupExecuteWorker(plan)
 
     def finish_execute(result) -> None:
@@ -1769,6 +1790,7 @@ def execute_share_cleanup_ui(self) -> None:
                     packed=result.mod_packed,
                     restructured=result.mod_restructured,
                     standardized=result.mod_standardized,
+                    moved=result.moved,
                     ignored=result.ignored,
                     awaiting=result.awaiting_review,
                     errors=result.errors,
@@ -1786,6 +1808,7 @@ def execute_share_cleanup_ui(self) -> None:
                 packed=result.mod_packed,
                 restructured=result.mod_restructured,
                 standardized=result.mod_standardized,
+                moved=result.moved,
                 ignored=result.ignored,
                 skipped=result.skipped,
                 errors=result.errors,
@@ -2068,6 +2091,7 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
         ("koi_share_cleanup_flatten_check", "share.cleanup.flatten", "share.cleanup.tip.flatten", False),
         ("koi_share_cleanup_clean_garbage_check", "share.cleanup.clean_garbage", "share.cleanup.tip.clean_garbage", False),
         ("koi_share_cleanup_strict_check", "share.cleanup.strict", "share.cleanup.tip.strict", True),
+        ("koi_share_cleanup_move_sources_check", "share.cleanup.move_sources", "share.cleanup.tip.move_sources", False),
     )
     for attr_name, label_key, tooltip_key, checked in cleanup_checks:
         checkbox = QCheckBox(tr(label_key))

@@ -41,7 +41,6 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     assert host.koi_share_organize_mode_combo.findData("mixed") == -1
     assert not hasattr(host, "koi_share_cleanup_backup_check")
     assert not hasattr(host, "koi_share_cleanup_backup_line")
-    assert not hasattr(host, "koi_share_cleanup_move_sources_check")
     assert not hasattr(host, "koi_share_cleanup_result_button")
     assert host.koi_share_cleanup_output_line.text() == ""
     for attr_name in (
@@ -54,6 +53,7 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
         "koi_share_cleanup_flatten_check",
         "koi_share_cleanup_clean_garbage_check",
         "koi_share_cleanup_strict_check",
+        "koi_share_cleanup_move_sources_check",
     ):
         assert getattr(host, attr_name).toolTip()
     assert not hasattr(host, "koi_share_cleanup_recursive_check")
@@ -66,6 +66,7 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     assert not host.koi_share_cleanup_flatten_check.isChecked()
     assert not host.koi_share_cleanup_clean_garbage_check.isChecked()
     assert host.koi_share_cleanup_strict_check.isChecked()
+    assert not host.koi_share_cleanup_move_sources_check.isChecked()
 
     _set_share_organize_mode(host, "cleanup")
     assert host.koi_share_cleanup_panel.isVisibleTo(tab)
@@ -78,8 +79,10 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
 
     _set_share_organize_busy(host, True)
     assert not host.koi_share_cleanup_restore_button.isEnabled()
+    assert not host.koi_share_cleanup_move_sources_check.isEnabled()
     _set_share_organize_busy(host, False)
     assert host.koi_share_cleanup_restore_button.isEnabled()
+    assert host.koi_share_cleanup_move_sources_check.isEnabled()
 
 
 def test_scene_timeline_split_option_is_restored_from_config() -> None:
@@ -93,6 +96,7 @@ def test_scene_timeline_split_option_is_restored_from_config() -> None:
                 "split_scene_timeline": False,
                 "skip_unrelated_archives": False,
                 "skip_unrelated_resources": True,
+                "move_source_files": True,
             },
         }
     }
@@ -103,6 +107,7 @@ def test_scene_timeline_split_option_is_restored_from_config() -> None:
     assert not host.koi_share_cleanup_split_scene_check.isChecked()
     assert not host.koi_share_cleanup_skip_archives_check.isChecked()
     assert host.koi_share_cleanup_skip_resources_check.isChecked()
+    assert host.koi_share_cleanup_move_sources_check.isChecked()
     assert not hasattr(host, "koi_share_cleanup_recursive_check")
     assert host.koi_share_cleanup_output_line.text() == ""
 
@@ -124,4 +129,5 @@ def test_cleanup_ui_wraps_results_inside_selected_location(tmp_path) -> None:
     assert output.parent == output_parent
     assert output.name.startswith("资源包_整理_")
     assert options.recursive is True
+    assert options.move_source_files is False
     assert host.koi_share_cleanup_output_line.text() == str(output_parent)
