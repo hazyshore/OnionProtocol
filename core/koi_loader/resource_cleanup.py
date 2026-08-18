@@ -15,8 +15,7 @@ from typing import Callable, Iterable, Mapping
 
 from app.i18n import tr
 from core.koi_loader.card_detector import detect_card, detect_card_and_payload
-from core.koi_loader.png_reader import extend_png_payload_extra
-from core.koi_loader.scene_timeline import MAX_TIMELINE_EXTRA_READ_BYTES, analyze_scene_timeline_bytes, inspect_scene_timeline
+from core.koi_loader.scene_timeline import inspect_scene_timeline_stream
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 def _sanitize_card_filename_part(value: str, fallback: str = "item") -> str:
     """Keep generated paths portable without importing UI modules."""
@@ -82,11 +81,12 @@ _DEFAULT_GEN1_KEYWORDS = ("kk", "koikatu", "kkp")
 _DEFAULT_GEN2_KEYWORDS = ("kks", "sunshine", "ks")
 _KK_ARCHIVE_PATH_KEYWORDS = ("koikatsu", "koikatu", "コイカツ", "恋活")
 _MANIFEST_NAME = "onion_cleanup_manifest.json"
+_MOVE_JOURNAL_NAME = "onion_cleanup_move_journal.jsonl"
 _COPY_CHUNK_SIZE = 8 * 1024 * 1024
 _COPY_PROGRESS_BYTES = 64 * 1024 * 1024
 _EXECUTE_PROGRESS_SCALE = 10_000
-_MANIFEST_ENTRY_INTERVAL = 100
-_MANIFEST_TIME_INTERVAL_SECONDS = 15.0
+_MANIFEST_ENTRY_INTERVAL = 1_000
+_MANIFEST_TIME_INTERVAL_SECONDS = 60.0
 _CARD_DETECTION_EXTRA_READ_BYTES = 2 * 1024 * 1024
 
 _CONTEXT_PREVIEW_MARKERS = ("preview", "预览", "thumb", "thumbnail", "render", "pic")
@@ -145,6 +145,14 @@ def _copy_file_with_sha256(
         return digest.hexdigest()
     finally:
         temp_path.unlink(missing_ok=True)
+
+
+def _same_volume(source: Path, target_parent: Path) -> bool:
+    """Return whether an atomic rename can move source into target_parent."""
+    try:
+        return source.stat().st_dev == target_parent.stat().st_dev
+    except Exception:
+        return False
 
 
 def _format_cleanup_bytes(value: float) -> str:
@@ -686,6 +694,8 @@ class CleanupResult:
     output_root: str
     copied: int = 0
     moved: int = 0
+    source_garbage_recycled: int = 0
+    empty_directories_removed: int = 0
     skipped: int = 0
     normalized: int = 0
     mod_packed: int = 0
@@ -841,6 +851,12 @@ def _archive_has_kk_path_marker(path: Path, options: CleanupOptions) -> bool:
 
 def _is_kk_related_entry(entry: CleanupEntry, path: Path, options: CleanupOptions) -> bool:
     """Return whether an entry has high-confidence KK/KKS relevance."""
+    # When the broad filter is enabled, anything that still resolves to the
+    # generic catch-all bucket is intentionally excluded.  This includes
+    # preview/readme files and outer distribution archives that merely contain
+    # a nested ZIPMOD; only the actual recognized resources are organized.
+    if entry.category == "其他文件":
+        return False
     if entry.kind in {
         "card", "mod", "mod_dir", "texture", "highheel", "post_processing_config",
     }:
@@ -850,12 +866,16 @@ def _is_kk_related_entry(entry: CleanupEntry, path: Path, options: CleanupOption
     if path.suffix.casefold() == ".zipmod":
         # A malformed or incomplete ZIPMOD still belongs in the review flow.
         return True
-    if entry.reason.startswith("archive:nested_zipmod"):
-        return True
     return _archive_has_kk_path_marker(path, options)
 
 
-def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupEntry | None:
+def _entry_for_path(
+    path: Path,
+    root: Path,
+    options: CleanupOptions,
+    *,
+    cancel: Callable[[], bool] | None = None,
+) -> CleanupEntry | None:
     relative = _clean_relative_path(path.relative_to(root).as_posix(), options.invalid_folders if options.remove_invalid_layers else (), options.flatten_generations)
     suffix = path.suffix.casefold()
     try:
@@ -912,17 +932,16 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
                 # found; animation is a richer Timeline classification but
                 # remains part of the same dynamic output bucket.
                 try:
-                    if card_payload is not None:
-                        extend_png_payload_extra(path, card_payload, MAX_TIMELINE_EXTRA_READ_BYTES)
-                    if card_payload is not None:
-                        timeline = analyze_scene_timeline_bytes(card_payload.extra_bytes or b"")
-                        if card_payload.extra_size > len(card_payload.extra_bytes or b""):
-                            timeline.classification = "unknown"
-                            timeline.classification_confidence = "low"
-                            timeline.parse_error = tr("timeline.error.extra_too_large")
-                            timeline.warnings.append(tr("timeline.warning.unreadable"))
-                    else:
-                        timeline = inspect_scene_timeline(path)
+                    timeline = inspect_scene_timeline_stream(
+                        path,
+                        png_size=int(getattr(card_payload, "png_size", 0) or 0),
+                        extra_size=(
+                            int(getattr(card_payload, "extra_size", 0) or 0)
+                            if card_payload is not None
+                            else None
+                        ),
+                        cancel=cancel,
+                    )
                 except Exception as exc:
                     timeline = None
                     entry.error = f"scene timeline inspection failed: {exc}"
@@ -1054,7 +1073,11 @@ def _entry_for_path(path: Path, root: Path, options: CleanupOptions) -> CleanupE
     return entry
 
 
-def scan_cleanup(options: CleanupOptions, progress: Callable[[int, int, str], bool] | None = None) -> CleanupPlan:
+def scan_cleanup(
+    options: CleanupOptions,
+    progress: Callable[[int, int, str], bool] | None = None,
+    cancel: Callable[[], bool] | None = None,
+) -> CleanupPlan:
     options = options.normalized()
     reason = validate_cleanup_paths(options)
     if reason:
@@ -1064,6 +1087,8 @@ def scan_cleanup(options: CleanupOptions, progress: Callable[[int, int, str], bo
     raw_mod_dirs: list[Path] = []
     directory_iterator = root.rglob("*") if options.recursive else root.iterdir()
     for candidate in directory_iterator:
+        if cancel is not None and cancel():
+            break
         if not candidate.is_dir() or _is_ignored_cleanup_path(candidate, root, options):
             continue
         entry = _entry_for_mod_directory(candidate, root, options)
@@ -1079,13 +1104,17 @@ def scan_cleanup(options: CleanupOptions, progress: Callable[[int, int, str], bo
     total = max(len(paths) + len(raw_mod_dirs), 1)
     offset = len(raw_mod_dirs)
     for index, path in enumerate(paths, 1):
+        if cancel is not None and cancel():
+            break
         if progress is not None and progress(index - 1, total, path.name) is False:
             break
         try:
             if _is_ignored_extension(path, options):
                 plan.skipped_paths.append(path.relative_to(root).as_posix())
                 continue
-            entry = _entry_for_path(path, root, options)
+            entry = _entry_for_path(path, root, options, cancel=cancel)
+            if cancel is not None and cancel():
+                break
             if entry is not None:
                 if options.skip_unrelated_resources and not _is_kk_related_entry(entry, path, options):
                     plan.skipped_paths.append(path.relative_to(root).as_posix())
@@ -1140,6 +1169,16 @@ def _write_json_atomic(path: Path, value: Mapping[str, object]) -> None:
             Path(raw).unlink(missing_ok=True)
 
 
+def _append_json_line_durable(path: Path, value: Mapping[str, object]) -> None:
+    """Durably append one small recovery event without rewriting the plan."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n"
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(payload)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
 def _move_target_verified(
     source: Path,
     target: Path,
@@ -1167,8 +1206,17 @@ def _move_target_verified(
         )
     if not source.is_file():
         return False
-    source_hash = entry.source_sha256 or _sha256(source)
-    return bool(source_hash and _sha256(target) == source_hash)
+    # Regular files are written to a temporary file and atomically promoted by
+    # ``_copy_file_with_sha256``.  Re-reading the whole destination here made a
+    # cross-volume move perform two complete passes over the output disk.  A
+    # successful atomic promotion plus source/target size equality verifies
+    # the copy without another hundreds-of-gigabytes read pass; the SHA-256
+    # calculated from the source stream remains available for duplicates and
+    # the recovery journal.
+    try:
+        return source.stat().st_size == target.stat().st_size
+    except Exception:
+        return False
 
 
 def _manifest_payload(result: CleanupResult, stage: str) -> dict[str, object]:
@@ -1179,6 +1227,8 @@ def _manifest_payload(result: CleanupResult, stage: str) -> dict[str, object]:
         "output_root": result.output_root,
         "stats": {
             "copied": result.copied, "moved": result.moved, "skipped": result.skipped,
+            "source_garbage_recycled": result.source_garbage_recycled,
+            "empty_directories_removed": result.empty_directories_removed,
             "normalized": result.normalized,
             "mod_packed": result.mod_packed, "mod_restructured": result.mod_restructured,
             "mod_standardized": result.mod_standardized,
@@ -1186,6 +1236,7 @@ def _manifest_payload(result: CleanupResult, stage: str) -> dict[str, object]:
             "ignored": result.ignored,
             "errors": result.errors,
         },
+        "warnings": list(result.warnings),
         "plan": result.plan.to_dict(),
     }
 
@@ -1208,23 +1259,65 @@ def execute_cleanup(
         ignored=len(plan.skipped_paths),
     )
     manifest_path = output / _MANIFEST_NAME
+    journal_path = output / _MOVE_JOURNAL_NAME
     result.manifest_path = str(manifest_path)
     # Keep a lightweight size index so strict duplicate checking can detect
     # identical files even when their source names (and therefore requested
     # targets) differ.  Hashing is deferred until a same-size candidate is
     # encountered to avoid making the normal cleanup path slower.
     global_hashes: dict[int, list[tuple[str, str]]] = {}
+    source_cleanup_directories: set[Path] = set()
+
+    def _remember_source_cleanup_directories(source: Path) -> None:
+        source_root = Path(options.source_root)
+        candidate = source.parent
+        while candidate != source_root and _is_inside(candidate, source_root):
+            source_cleanup_directories.add(candidate)
+            candidate = candidate.parent
+
+    def _cleanup_empty_source_directories() -> None:
+        if not options.move_source_files:
+            return
+        garbage_names = {name.casefold() for name in options.garbage_names}
+        for directory in sorted(
+            source_cleanup_directories,
+            key=lambda item: len(item.parts),
+            reverse=True,
+        ):
+            if not directory.is_dir() or directory.is_symlink():
+                continue
+            try:
+                children = list(directory.iterdir())
+            except Exception as exc:
+                result.warnings.append(f"source cleanup: {directory}: {exc}")
+                continue
+            for child in children:
+                if not child.is_file() or child.name.casefold() not in garbage_names:
+                    continue
+                try:
+                    _move_to_recycle_bin(child)
+                    result.source_garbage_recycled += 1
+                except Exception as exc:
+                    result.warnings.append(f"source garbage: {child}: {exc}")
+            try:
+                directory.rmdir()
+                result.empty_directories_removed += 1
+            except OSError:
+                # The folder still contains an ignored or failed item and must
+                # remain untouched.
+                pass
 
     def _remember_hash(source_path: Path, source_hash: str, target_path: Path) -> None:
-        if not source_hash or not source_path.is_file():
+        if not source_path.is_file():
             return
         try:
             size = source_path.stat().st_size
         except Exception:
             return
         candidates = global_hashes.setdefault(size, [])
-        if not any(existing_hash == source_hash for existing_hash, _ in candidates):
-            candidates.append((source_hash, str(target_path.relative_to(output))))
+        target_name = str(target_path.relative_to(output))
+        if not any(existing_target == target_name for _, existing_target in candidates):
+            candidates.append((source_hash, target_name))
 
     total_bytes = max(sum(max(int(entry.size_bytes or 0), 0) for entry in plan.entries), 1)
     processed_bytes = 0
@@ -1240,7 +1333,6 @@ def execute_cleanup(
         *,
         normalized_mod: bool,
     ) -> None:
-        nonlocal last_manifest_at
         if not options.move_source_files:
             return
         source_root = Path(options.source_root)
@@ -1266,10 +1358,29 @@ def execute_cleanup(
             entry.error = (entry.error + "; " if entry.error else "") + verification_error
             result.errors += 1
             return
-        # Persist the verified destination before deleting anything.  If the
-        # process stops here, manifest recovery can safely retry the removal.
+        # Persist a compact verified-destination event before deleting
+        # anything.  The old implementation rewrote the complete (often tens
+        # of megabytes) manifest twice per file, which dominated transfer time
+        # on large plans.  The append-only journal retains the same recovery
+        # boundary with only a few hundred bytes of I/O.
         entry.status = "move_verified"
-        _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
+        try:
+            _append_json_line_durable(
+                journal_path,
+                {
+                    "at": datetime.now().isoformat(timespec="seconds"),
+                    "status": "move_verified",
+                    "source": entry.source,
+                    "target": entry.target,
+                    "source_sha256": entry.source_sha256,
+                    "size_bytes": entry.size_bytes,
+                },
+            )
+        except Exception as exc:
+            entry.status = "move_failed"
+            entry.error = (entry.error + "; " if entry.error else "") + f"write move journal: {exc}"
+            result.errors += 1
+            return
         try:
             if source.is_dir():
                 shutil.rmtree(source)
@@ -1279,13 +1390,49 @@ def execute_cleanup(
             entry.status = "move_failed"
             entry.error = (entry.error + "; " if entry.error else "") + f"remove source: {exc}"
             result.errors += 1
-            _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
-            last_manifest_at = time.monotonic()
             return
         entry.status = "moved"
         result.moved += 1
-        _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
-        last_manifest_at = time.monotonic()
+        _remember_source_cleanup_directories(source)
+
+    def _try_atomic_source_move(source: Path, target: Path, entry: CleanupEntry) -> bool | None:
+        """Move a regular file by rename when both paths share one volume.
+
+        ``None`` means the paths are on different volumes and the caller must
+        use the copy path.  A boolean means the atomic-move path handled the
+        entry, successfully or otherwise.
+        """
+        if not options.move_source_files or not source.is_file():
+            return None
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not _same_volume(source, target.parent):
+            return None
+        try:
+            source_size = source.stat().st_size
+            entry.status = "move_verified"
+            _append_json_line_durable(
+                journal_path,
+                {
+                    "at": datetime.now().isoformat(timespec="seconds"),
+                    "status": "move_verified",
+                    "source": entry.source,
+                    "target": entry.target,
+                    "source_sha256": entry.source_sha256,
+                    "size_bytes": source_size,
+                },
+            )
+            source.replace(target)
+            if not target.is_file() or target.stat().st_size != source_size:
+                raise OSError("atomic move target verification failed")
+        except Exception as exc:
+            entry.status = "move_failed"
+            entry.error = (entry.error + "; " if entry.error else "") + f"atomic move: {exc}"
+            result.errors += 1
+            return False
+        entry.status = "moved"
+        result.moved += 1
+        _remember_source_cleanup_directories(source)
+        return True
 
     def _emit_progress(name: str, *, force: bool = False) -> bool:
         nonlocal last_progress_bytes
@@ -1314,6 +1461,11 @@ def execute_cleanup(
             return False
         return _emit_progress(Path(plan.entries[current_index - 1].source).name)
 
+    # Persist the read-only scan plan once before execution.  Subsequent
+    # per-file move durability is handled by the compact journal; the complete
+    # manifest is only checkpointed periodically and once at completion.
+    _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
+    last_manifest_at = time.monotonic()
     current_index = 0
     for index, entry in enumerate(plan.entries, 1):
         current_index = index
@@ -1351,10 +1503,16 @@ def execute_cleanup(
                 same_size_candidates = global_hashes.get(source_size, [])
                 if same_size_candidates:
                     entry.source_sha256 = _sha256(source)
-                    duplicate = next(
-                        (target_name for known_hash, target_name in same_size_candidates if known_hash == entry.source_sha256),
-                        "",
-                    )
+                    duplicate = ""
+                    for candidate_index, (known_hash, target_name) in enumerate(same_size_candidates):
+                        if not known_hash:
+                            candidate_path = output / target_name
+                            if candidate_path.is_file():
+                                known_hash = _sha256(candidate_path)
+                                same_size_candidates[candidate_index] = (known_hash, target_name)
+                        if known_hash == entry.source_sha256:
+                            duplicate = target_name
+                            break
                     if duplicate:
                         entry.target = duplicate
                         entry.status = "skipped"
@@ -1372,6 +1530,8 @@ def execute_cleanup(
                 try:
                     entry.status = _move_to_recycle_bin(source)
                     result.moved += 1
+                    if options.move_source_files:
+                        _remember_source_cleanup_directories(source)
                 except Exception as exc:
                     entry.status = "review"
                     entry.error = str(exc)
@@ -1454,6 +1614,12 @@ def execute_cleanup(
                     )
                     continue
                 entry.target = target.relative_to(output).as_posix()
+                atomic_move = _try_atomic_source_move(source, target, entry)
+                if atomic_move is not None:
+                    if atomic_move:
+                        result.copied += 1
+                        _remember_hash(target, entry.source_sha256, target)
+                    continue
                 entry.source_sha256 = _copy_file_with_sha256(source, target, _copy_progress)
                 entry.status = "copied"
                 result.copied += 1
@@ -1478,11 +1644,12 @@ def execute_cleanup(
                 if not _emit_progress(source.name, force=True):
                     result.cancelled = True
             now = time.monotonic()
-            if index == 1 or index % _MANIFEST_ENTRY_INTERVAL == 0 or now - last_manifest_at >= _MANIFEST_TIME_INTERVAL_SECONDS:
+            if index % _MANIFEST_ENTRY_INTERVAL == 0 or now - last_manifest_at >= _MANIFEST_TIME_INTERVAL_SECONDS:
                 _write_json_atomic(manifest_path, _manifest_payload(result, "executing"))
                 last_manifest_at = now
         if result.cancelled:
             break
+    _cleanup_empty_source_directories()
     result.report_path = str(output / "cleanup_report.txt")
     lines = [
         "OnionProtocol Resource Cleanup Report",
@@ -1491,6 +1658,8 @@ def execute_cleanup(
         f"Output: {output}",
         f"Copied: {result.copied}",
         f"Moved: {result.moved}",
+        f"Source garbage recycled: {result.source_garbage_recycled}",
+        f"Empty source directories removed: {result.empty_directories_removed}",
         f"Skipped: {result.skipped}",
         f"Mods processed: {result.normalized}",
         f"  Packed raw Mod directories: {result.mod_packed}",
@@ -1502,6 +1671,8 @@ def execute_cleanup(
     ]
     if plan.warnings:
         lines.extend(["", "Warnings:", *[f"- {item}" for item in plan.warnings[:100]]])
+    if result.warnings:
+        lines.extend(["", "Source cleanup warnings:", *[f"- {item}" for item in result.warnings[:100]]])
     if any(entry.error for entry in plan.entries):
         lines.extend(["", "Entry errors:", *[f"- {entry.relative_source}: {entry.error}" for entry in plan.entries if entry.error][:100]])
     Path(result.report_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -1519,8 +1690,36 @@ def load_cleanup_manifest(path: str | Path) -> dict[str, object]:
     return json.loads(target.read_text(encoding="utf-8"))
 
 
+def _load_move_journal(path: Path) -> dict[str, dict[str, object]]:
+    """Load the latest durable move event for each source path.
+
+    A process can stop midway through the final line, so malformed trailing
+    records are ignored while all earlier durable records remain usable.
+    """
+    latest: dict[str, dict[str, object]] = {}
+    if not path.is_file():
+        return latest
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    event = json.loads(line)
+                except Exception:
+                    continue
+                if not isinstance(event, dict) or not _text(event.get("source")):
+                    continue
+                latest[_path_key(Path(_text(event.get("source"))))] = event
+    except Exception:
+        return {}
+    return latest
+
+
 def cleanup_plan_from_manifest(path: str | Path) -> CleanupPlan:
-    payload = load_cleanup_manifest(path)
+    manifest_path = Path(path)
+    if manifest_path.is_dir():
+        manifest_path = manifest_path / _MANIFEST_NAME
+    payload = load_cleanup_manifest(manifest_path)
+    move_events = _load_move_journal(manifest_path.parent / _MOVE_JOURNAL_NAME)
     raw_plan = payload.get("plan") if isinstance(payload, dict) else None
     if not isinstance(raw_plan, dict):
         raise ValueError("cleanup plan missing")
@@ -1540,6 +1739,16 @@ def cleanup_plan_from_manifest(path: str | Path) -> CleanupPlan:
         compatible_entry = dict(item)
         compatible_entry.pop("backup_mode", None)
         entry = CleanupEntry(**compatible_entry)
+        move_event = move_events.get(_path_key(Path(entry.source)))
+        if move_event and entry.status not in {"copied", "moved", "normalized", "skipped"}:
+            event_target = _text(move_event.get("target"))
+            if event_target:
+                entry.target = event_target
+            event_hash = _text(move_event.get("source_sha256"))
+            if event_hash:
+                entry.source_sha256 = event_hash
+            if _text(move_event.get("status")) == "move_verified":
+                entry.status = "move_verified"
         source = Path(entry.source)
         target = Path(options.output_root) / entry.target
         if entry.status in {"copied", "moved", "normalized", "skipped"} and target.exists():

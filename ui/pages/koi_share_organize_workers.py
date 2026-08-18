@@ -119,7 +119,11 @@ class ShareCleanupScanWorker(QObject):
                 self.progress.emit(int(current or 0), int(total or 0), str(message or tr("share.cleanup.scanning")))
                 return not self.cancelled
 
-            plan = scan_cleanup(self.options, progress=callback)
+            plan = scan_cleanup(
+                self.options,
+                progress=callback,
+                cancel=lambda: self.cancelled,
+            )
             self.finished.emit({"plan": plan, "cancelled": bool(self.cancelled)})
         except Exception as exc:
             self.failed.emit(str(exc))

@@ -1288,7 +1288,10 @@ def _start_share_organize_worker(self, worker: QObject, progress: QProgressDialo
     thread = QThread(self)
     worker.moveToThread(thread)
     bridge = _ShareOrganizeUiBridge(self, progress, thread, on_finished, fail_title)
-    progress.canceled.connect(worker.cancel)
+    # The worker's long-running ``run`` method occupies its QThread event
+    # loop, so a queued cancel slot would not run until after the scan ended.
+    # ``cancel`` only flips a boolean and is safe to invoke directly.
+    progress.canceled.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
     progress.canceled.connect(bridge.on_cancel_requested)
     thread.started.connect(worker.run)
     worker.progress.connect(bridge.on_progress, Qt.ConnectionType.QueuedConnection)
@@ -1809,6 +1812,8 @@ def execute_share_cleanup_ui(self) -> None:
                 restructured=result.mod_restructured,
                 standardized=result.mod_standardized,
                 moved=result.moved,
+                source_garbage=result.source_garbage_recycled,
+                empty_directories=result.empty_directories_removed,
                 ignored=result.ignored,
                 skipped=result.skipped,
                 errors=result.errors,

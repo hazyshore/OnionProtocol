@@ -19,6 +19,7 @@ from core.koi_loader.resource_cleanup import (
     validate_cleanup_paths,
 )
 from core.koi_loader.models import PngPayload
+from core.koi_loader.png_reader import extend_png_payload_extra
 
 
 def _options(root: Path, **kwargs) -> CleanupOptions:
@@ -213,7 +214,7 @@ def test_scene_timeline_split_can_be_disabled(tmp_path: Path, monkeypatch: pytes
     def fail_timeline(*_args, **_kwargs):
         raise AssertionError("Timeline inspection must be skipped")
 
-    monkeypatch.setattr(cleanup_module, "inspect_scene_timeline", fail_timeline)
+    monkeypatch.setattr(cleanup_module, "inspect_scene_timeline_stream", fail_timeline)
     plan = scan_cleanup(_options(source, split_scene_timeline=False))
     entry = plan.entries[0]
 
@@ -324,6 +325,9 @@ def test_unrelated_resource_filter_keeps_only_high_confidence_kk_resources(tmp_p
     (source / "unknown.zipmod").write_bytes(b"broken mod")
     (source / "face_overlay.png").write_bytes(b"texture")
     _zipmod(source / "shared-mod.zipmod")
+    with zipfile.ZipFile(source / "KK bundle.zipmod", "w") as archive:
+        archive.writestr("2/inner.zipmod", b"nested mod")
+        archive.writestr("2/card.png", b"card")
 
     plan = scan_cleanup(_options(
         source,
@@ -333,9 +337,11 @@ def test_unrelated_resource_filter_keeps_only_high_confidence_kk_resources(tmp_p
     names = {Path(entry.source).name for entry in plan.entries}
 
     assert names == {
-        "KK notes.txt", "unknown.zipmod", "face_overlay.png", "shared-mod.zipmod",
+        "unknown.zipmod", "face_overlay.png", "shared-mod.zipmod",
     }
-    assert {"brand-guidelines.png", "manual.pdf", "clip.mp4"}.issubset(
+    assert {
+        "brand-guidelines.png", "manual.pdf", "clip.mp4", "KK notes.txt", "KK bundle.zipmod",
+    }.issubset(
         {Path(path).name for path in plan.skipped_paths}
     )
 
@@ -562,6 +568,7 @@ def test_move_source_files_preserves_source_when_verification_fails(
     item = source / "item.bin"
     item.write_bytes(b"data")
     plan = scan_cleanup(_options(source, move_source_files=True))
+    monkeypatch.setattr(cleanup_module, "_same_volume", lambda *_args: False)
     monkeypatch.setattr(cleanup_module, "_move_target_verified", lambda *_args, **_kwargs: False)
 
     result = execute_cleanup(plan)
@@ -573,6 +580,65 @@ def test_move_source_files_preserves_source_when_verification_fails(
     assert "target verification failed" in entry.error
     assert result.moved == 0
     assert result.errors == 1
+
+
+def test_move_source_uses_atomic_rename_on_same_volume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    item = source / "item.bin"
+    item.write_bytes(b"atomic move")
+    plan = scan_cleanup(_options(source, move_source_files=True))
+    monkeypatch.setattr(cleanup_module, "_same_volume", lambda *_args: True)
+
+    def unexpected_copy(*_args, **_kwargs):
+        raise AssertionError("same-volume move must not copy file contents")
+
+    monkeypatch.setattr(cleanup_module, "_copy_file_with_sha256", unexpected_copy)
+    result = execute_cleanup(plan)
+
+    assert result.moved == 1
+    assert not item.exists()
+    assert (Path(result.output_root) / plan.entries[0].target).read_bytes() == b"atomic move"
+
+
+def test_cross_volume_move_uses_small_journal_and_periodic_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    for index in range(5):
+        (source / f"item-{index}.bin").write_bytes(bytes([index]) * (index + 1))
+    plan = scan_cleanup(_options(source, move_source_files=True))
+    monkeypatch.setattr(cleanup_module, "_same_volume", lambda *_args: False)
+    manifest_writes = 0
+    original_write = cleanup_module._write_json_atomic
+
+    def count_manifest_writes(path, value):
+        nonlocal manifest_writes
+        manifest_writes += 1
+        return original_write(path, value)
+
+    monkeypatch.setattr(cleanup_module, "_write_json_atomic", count_manifest_writes)
+    result = execute_cleanup(plan)
+
+    assert result.moved == 5
+    assert manifest_writes == 2
+    journal = Path(result.output_root) / "onion_cleanup_move_journal.jsonl"
+    records = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+    assert len(records) == 5
+    assert all(record["status"] == "move_verified" for record in records)
+
+    # Simulate a crash leaving the old full manifest behind.  The compact
+    # journal must still prove that the now-missing sources were moved safely.
+    payload = json.loads(Path(result.manifest_path).read_text(encoding="utf-8"))
+    for entry in payload["plan"]["entries"]:
+        entry["status"] = "pending"
+    Path(result.manifest_path).write_text(json.dumps(payload), encoding="utf-8")
+    assert cleanup_plan_from_manifest(result.manifest_path).entries == []
 
 
 def test_move_source_mod_directory_after_verified_pack(tmp_path: Path) -> None:
@@ -597,6 +663,40 @@ def test_move_source_mod_directory_after_verified_pack(tmp_path: Path) -> None:
     assert entry.status == "moved"
     assert result.moved == 1
     assert zipfile.is_zipfile(Path(result.output_root) / entry.target)
+
+
+def test_move_source_files_prunes_empty_folders_and_known_garbage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source"
+    clean = source / "clean" / "nested"
+    keep = source / "keep"
+    clean.mkdir(parents=True)
+    keep.mkdir(parents=True)
+    (clean / "face_overlay.png").write_bytes(b"texture")
+    (clean / "desktop.ini").write_text("system", encoding="utf-8")
+    (keep / "body_overlay.png").write_bytes(b"texture")
+    (keep / "manual.pdf").write_bytes(b"important unrelated document")
+
+    def recycle(path: Path) -> str:
+        Path(path).unlink()
+        return "recycle_bin"
+
+    monkeypatch.setattr(cleanup_module, "_move_to_recycle_bin", recycle)
+    plan = scan_cleanup(_options(
+        source,
+        move_source_files=True,
+        skip_unrelated_resources=True,
+    ))
+    result = execute_cleanup(plan)
+
+    assert not (source / "clean").exists()
+    assert keep.is_dir()
+    assert (keep / "manual.pdf").is_file()
+    assert not (keep / "body_overlay.png").exists()
+    assert result.source_garbage_recycled == 1
+    assert result.empty_directories_removed == 2
 
 
 def test_single_file_failure_does_not_abort_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -669,7 +769,7 @@ def test_png_payload_extension_reads_only_remaining_bytes(tmp_path: Path, monkey
         extra_bytes=b"45",
     )
 
-    extended = cleanup_module.extend_png_payload_extra(path, payload, 6)
+    extended = extend_png_payload_extra(path, payload, 6)
 
     assert extended.extra_bytes == b"456789"
 
