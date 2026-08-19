@@ -78,6 +78,8 @@
     "unpack.options.keep_temp": "保留中间解包产生的临时文件",
     "unpack.options.clear_queue": "解包完成后清空队列",
     "unpack.options.clear_queue_tooltip": "解包成功或部分完成后自动清空队列；失败时保留队列，方便重试。",
+    "unpack.options.preserve_relative_paths": "保留拖入文件夹的相对目录层级",
+    "unpack.options.preserve_relative_paths_tooltip": "拖入整个文件夹时，按文件相对于该文件夹的父目录输出。例如 Downloads\\Alucid\\25 会输出到解压目录\\Alucid\\25。输出至源文件位置开启时，以源文件位置为准。",
     "unpack.progress.waiting": "解包进度：等待任务",
     "unpack.progress.preparing": "正在准备解包任务",
     "unpack.progress.running": "正在解包中，请稍候",

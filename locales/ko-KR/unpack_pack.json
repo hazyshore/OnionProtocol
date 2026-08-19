@@ -78,6 +78,8 @@
     "unpack.options.keep_temp": "잠정 파일들을 풀기 동안 생성하도록 합니다.",
     "unpack.options.clear_queue": "포장 완료되면 줄을 비워라",
     "unpack.options.clear_queue_tooltip": "성공적이거나 부분적으로 완료된 후 줄을 제거하십시오. 실패한 항목은 다시 시도 할 수 있습니다.",
+    "unpack.options.preserve_relative_paths": "드롭한 폴더의 상대 디렉터리 계층 유지",
+    "unpack.options.preserve_relative_paths_tooltip": "폴더 전체를 드롭하면 해당 폴더를 기준으로 한 파일의 상대 상위 경로를 압축 해제 출력 폴더에 재현합니다. 원본 파일 옆에 출력하는 설정이 켜져 있으면 해당 설정이 우선합니다.",
     "unpack.progress.waiting": "팩 풀기 진행: 기다림",
     "unpack.progress.preparing": "포장 풀기 작업 준비",
     "unpack.progress.running": "짐을 벗고 기다려",

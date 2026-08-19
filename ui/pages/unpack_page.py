@@ -119,6 +119,9 @@ def setup_unpack_page(window):
     self.cb_keep = QCheckBox(tr("unpack.options.keep_temp"), group_opt)
     self.cb_clear_unpack_queue_done = QCheckBox(tr("unpack.options.clear_queue"), group_opt)
     self.cb_clear_unpack_queue_done.setToolTip(tr("unpack.options.clear_queue_tooltip"))
+    self.cb_unpack_preserve_relative_paths = QCheckBox(tr("unpack.options.preserve_relative_paths"), group_opt)
+    self.cb_unpack_preserve_relative_paths.setChecked(True)
+    self.cb_unpack_preserve_relative_paths.setToolTip(tr("unpack.options.preserve_relative_paths_tooltip"))
     opt_row = QHBoxLayout()
     opt_row.setContentsMargins(0, 0, 0, 0)
     opt_row.setSpacing(18)
@@ -127,6 +130,7 @@ def setup_unpack_page(window):
     opt_row.addWidget(self.cb_clear_unpack_queue_done)
     opt_row.addStretch(1)
     lo_opt.addLayout(opt_row)
+    lo_opt.addWidget(self.cb_unpack_preserve_relative_paths)
     layout.addWidget(group_opt)
 
     self.unpack_progress_label = ElidedLabel(tr("unpack.progress.waiting"))

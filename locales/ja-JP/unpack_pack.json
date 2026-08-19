@@ -78,6 +78,8 @@
     "unpack.options.keep_temp": "パッケージを解き放す間に作成された一時的なファイルを保持する",
     "unpack.options.clear_queue": "排列を清掃する",
     "unpack.options.clear_queue_tooltip": "順番をクリアする 失敗したアイテムは再試用可能です",
+    "unpack.options.preserve_relative_paths": "ドロップしたフォルダの相対階層を保持する",
+    "unpack.options.preserve_relative_paths_tooltip": "フォルダ全体をドロップした場合、そのフォルダからの相対親パスを解凍先に再現します。ソースファイルの横に出力する設定が有効な場合はそちらが優先されます。",
     "unpack.progress.waiting": "解包の進行:待機",
     "unpack.progress.preparing": "卸し作業の準備",
     "unpack.progress.running": "荷物を解き放す",

@@ -78,6 +78,8 @@
     "unpack.options.keep_temp": "Keep temporary files created while unpacking",
     "unpack.options.clear_queue": "Clear the queue when unpacking finishes",
     "unpack.options.clear_queue_tooltip": "Clear the queue after success or partial completion. Failed items remain available for retry.",
+    "unpack.options.preserve_relative_paths": "Preserve relative folders from dropped directories",
+    "unpack.options.preserve_relative_paths_tooltip": "When a whole folder is dropped, reproduce each file's parent path relative to that folder under the unpack output directory. Unpack beside source takes priority when enabled.",
     "unpack.progress.waiting": "Unpacking progress: waiting",
     "unpack.progress.preparing": "Preparing the unpacking task",
     "unpack.progress.running": "Unpacking. Please wait",

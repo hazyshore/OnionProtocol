@@ -3060,6 +3060,8 @@ class AutoUnpackerApp(QMainWindow):
                     self.out_line.setText(out_unpack)
                 if "unpack_output_to_source" in config and hasattr(self, "cb_unpack_output_to_source"):
                     self.cb_unpack_output_to_source.setChecked(bool(config["unpack_output_to_source"]))
+                if "unpack_preserve_relative_paths" in config and hasattr(self, "cb_unpack_preserve_relative_paths"):
+                    self.cb_unpack_preserve_relative_paths.setChecked(bool(config["unpack_preserve_relative_paths"]))
                 # 自动删除源文件属于高风险操作：每次启动都默认关闭，不从配置文件恢复为开启。
                 self.cb_delete.setChecked(False)
                 if "keep_temp" in config: self.cb_keep.setChecked(config["keep_temp"])
@@ -3217,6 +3219,7 @@ class AutoUnpackerApp(QMainWindow):
             CONFIG_THEME_KEY: getattr(self, "theme_ref", DEFAULT_THEME_ID) or DEFAULT_THEME_ID,
             "passwords": passwords, "out_unpack": self.out_line.text(), "delete_source": False,
             "unpack_output_to_source": self.cb_unpack_output_to_source.isChecked() if hasattr(self, "cb_unpack_output_to_source") else False,
+            "unpack_preserve_relative_paths": self.cb_unpack_preserve_relative_paths.isChecked() if hasattr(self, "cb_unpack_preserve_relative_paths") else True,
             "keep_temp": self.cb_keep.isChecked(),
             "clear_unpack_queue_done": self.cb_clear_unpack_queue_done.isChecked(),
             "unpack_image_key": self.unpack_image_key_line.text() if hasattr(self, "unpack_image_key_line") else "",
@@ -3356,6 +3359,8 @@ class AutoUnpackerApp(QMainWindow):
             self.out_line.textChanged.connect(self.reset_unpack_button_feedback)
         if hasattr(self, "cb_unpack_output_to_source"):
             self.cb_unpack_output_to_source.toggled.connect(self.reset_unpack_button_feedback)
+        if hasattr(self, "cb_unpack_preserve_relative_paths"):
+            self.cb_unpack_preserve_relative_paths.toggled.connect(self.reset_unpack_button_feedback)
 
     def apply_worker_result_to_button(self, mode, worker):
         status = getattr(worker, "result_status", "failed") or "failed"
@@ -3472,7 +3477,7 @@ class AutoUnpackerApp(QMainWindow):
 
     def set_task_ui_busy(self, busy, mode=""):
         widget_names = (
-            "pw_text", "out_line", "cb_unpack_output_to_source",
+            "pw_text", "out_line", "cb_unpack_output_to_source", "cb_unpack_preserve_relative_paths",
             "unpack_image_key_line", "btn_unpack_choose_image_key", "btn_unpack_clear_image_key",
             "list_widget_unpack", "btn_clear_unpack_queue", "cb_delete", "cb_keep", "cb_clear_unpack_queue_done",
             "btn_open_unpack_output_dir", "btn_start_unpack", "cb_onion_encrypt", "cb_pack_export_plain_copy", "cb_pack_use_media_name", "cb_pack_remove_used_media", "pack_key_mode", "pack_pwd",
@@ -3796,9 +3801,14 @@ class AutoUnpackerApp(QMainWindow):
         pws = [p.strip() for p in self.pw_text.toPlainText().split('\n') if p.strip()]
         unpack_image_key = self.unpack_image_key_line.text().strip() if hasattr(self, "unpack_image_key_line") else ""
         output_to_source = self.cb_unpack_output_to_source.isChecked() if hasattr(self, "cb_unpack_output_to_source") else False
+        preserve_relative_paths = (
+            self.cb_unpack_preserve_relative_paths.isChecked()
+            if hasattr(self, "cb_unpack_preserve_relative_paths")
+            else True
+        )
         relative_output_paths = (
             {}
-            if output_to_source
+            if output_to_source or not preserve_relative_paths
             else self.list_widget_unpack.folder_drop_relative_parent_map()
         )
         # 未输入密码时保持空列表，让 WinRAR 在遇到加密包时弹出密码输入窗口。

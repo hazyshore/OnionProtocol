@@ -78,6 +78,8 @@
     "unpack.options.keep_temp": "保留中間解包產生的臨時檔案",
     "unpack.options.clear_queue": "解包完成後清空佇列",
     "unpack.options.clear_queue_tooltip": "解包成功或部分完成後自動清空佇列；失敗時保留佇列，方便重試。",
+    "unpack.options.preserve_relative_paths": "保留拖入資料夾的相對目錄層級",
+    "unpack.options.preserve_relative_paths_tooltip": "拖入整個資料夾時，依檔案相對於該資料夾的父目錄輸出。開啟輸出至來源檔位置時，以來源檔位置為準。",
     "unpack.progress.waiting": "解包進度：等待任務",
     "unpack.progress.preparing": "正在準備解包任務",
     "unpack.progress.running": "正在解包中，請稍候",

@@ -68,6 +68,11 @@ class QueueActionUiTests(unittest.TestCase):
 
         self.assertFalse(hasattr(self.window, "unpack_queue_count_label"))
         self.assertEqual(self.window.btn_open_unpack_output_dir.text(), "打开输出目录")
+        self.assertTrue(self.window.cb_unpack_preserve_relative_paths.isChecked())
+        self.assertEqual(
+            self.window.cb_unpack_preserve_relative_paths.text(),
+            "保留拖入文件夹的相对目录层级",
+        )
 
     def test_pack_queue_has_output_button(self):
         setup_pack_page(self.window)
