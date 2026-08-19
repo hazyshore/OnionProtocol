@@ -272,6 +272,29 @@ class DropListWidgetTests(unittest.TestCase):
         self.assertEqual(len(emissions), 1)
         self.assertIsNone(widget.itemWidget(widget.item(0)))
 
+    def test_folder_import_records_relative_parent_paths(self):
+        _app()
+        widget = DropListWidget(is_dir_only=False)
+
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            downloads = Path(raw_tmp) / "Downloads"
+            nested = downloads / "Alucid" / "Alucid(1)" / "25"
+            nested.mkdir(parents=True)
+            archive = nested / "1.mp4"
+            archive.write_bytes(b"archive")
+            direct = Path(raw_tmp) / "direct.zip"
+            direct.write_bytes(b"archive")
+
+            widget.add_queue_paths([str(archive)], source_root=str(downloads))
+            widget.add_queue_path(str(direct))
+            relative_parents = widget.folder_drop_relative_parent_map()
+
+        self.assertEqual(
+            Path(relative_parents[os.path.normpath(str(archive))]),
+            Path("Alucid") / "Alucid(1)" / "25",
+        )
+        self.assertNotIn(os.path.normpath(str(direct)), relative_parents)
+
     def test_prepared_fast_queue_batch_preserves_paths_without_emitting(self):
         _app()
         widget = DropListWidget()

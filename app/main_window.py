@@ -3795,6 +3795,12 @@ class AutoUnpackerApp(QMainWindow):
             return
         pws = [p.strip() for p in self.pw_text.toPlainText().split('\n') if p.strip()]
         unpack_image_key = self.unpack_image_key_line.text().strip() if hasattr(self, "unpack_image_key_line") else ""
+        output_to_source = self.cb_unpack_output_to_source.isChecked() if hasattr(self, "cb_unpack_output_to_source") else False
+        relative_output_paths = (
+            {}
+            if output_to_source
+            else self.list_widget_unpack.folder_drop_relative_parent_map()
+        )
         # 未输入密码时保持空列表，让 WinRAR 在遇到加密包时弹出密码输入窗口。
         self.ensure_output_dirs()
         self.begin_task_progress_watch("unpack")
@@ -3819,7 +3825,8 @@ class AutoUnpackerApp(QMainWindow):
             self.sz_path,
             self.tool_environment_warnings,
             unpack_image_key,
-            self.cb_unpack_output_to_source.isChecked() if hasattr(self, "cb_unpack_output_to_source") else False,
+            output_to_source,
+            relative_output_paths,
         )
         self.unpack_worker.log_msg.connect(self.log)
         self.unpack_worker.progress_msg.connect(lambda value, message: self.set_task_progress("unpack", value, message))

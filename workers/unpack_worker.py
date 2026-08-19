@@ -50,6 +50,7 @@ class UnpackWorker(QThread):
         tool_environment_warnings=None,
         image_key_path="",
         output_to_source=False,
+        relative_output_paths=None,
     ):
         super().__init__()
         self.winrar_path = winrar_path
@@ -62,6 +63,11 @@ class UnpackWorker(QThread):
         self.tool_environment_warnings = list(tool_environment_warnings or [])
         self.image_key_path = str(image_key_path or "")
         self.output_to_source = bool(output_to_source)
+        self.relative_output_paths = {
+            os.path.normcase(os.path.normpath(str(path))): str(relative_parent or ".")
+            for path, relative_parent in dict(relative_output_paths or {}).items()
+            if str(path or "").strip()
+        }
         self.embedded_split_group_sources = {}
         self.koi_card_detection_cache = {}
         self.cancel_event = threading.Event()
@@ -235,6 +241,24 @@ class UnpackWorker(QThread):
             groups[key]["files"].append(str(path))
         return list(groups.values())
 
+    def relative_output_groups(self):
+        """按文件夹拖入时记录的相对父目录组织输出批次。"""
+        base_output = Path(self.output_dir)
+        groups = {}
+        for raw_path in self.file_queue:
+            path = Path(raw_path)
+            path_key = os.path.normcase(os.path.normpath(str(path)))
+            relative_text = self.relative_output_paths.get(path_key, ".")
+            relative_parent = Path(relative_text)
+            if relative_parent.is_absolute() or ".." in relative_parent.parts:
+                relative_parent = Path(".")
+            output_dir = (base_output / relative_parent).resolve(strict=False)
+            key = os.path.normcase(str(output_dir))
+            if key not in groups:
+                groups[key] = {"output_dir": output_dir, "files": []}
+            groups[key]["files"].append(str(path))
+        return list(groups.values())
+
     def create_source_batch_worker(self, files, output_dir):
         return UnpackWorker(
             self.winrar_path,
@@ -249,18 +273,17 @@ class UnpackWorker(QThread):
             False,
         )
 
-    def run_source_output_batches(self):
-        groups = self.source_output_groups()
+    def run_grouped_output_batches(self, groups, text_keys):
         if not groups:
             self.result_status = "failed"
-            self.result_reason = tr("worker.run_source_output_batches.text_ae417d3592")
+            self.result_reason = tr(text_keys["empty"])
             self.result_message = self.classify_result_message("failed", self.result_reason)
             self.report_progress(100, self.result_message)
             self.finished_job.emit()
             return
 
-        self.log(tr("worker.run_source_output_batches.text_6cade84219"))
-        self.log(tr("worker.run_source_output_batches.text_e824792376", value1=len(groups)))
+        self.log(tr(text_keys["start"]))
+        self.log(tr(text_keys["count"], value1=len(groups)))
         statuses = []
         reasons = []
         for index, group in enumerate(groups, 1):
@@ -268,14 +291,14 @@ class UnpackWorker(QThread):
                 break
             output_dir = group["output_dir"]
             files = group["files"]
-            self.log(tr("worker.run_source_output_batches.text_e5ca7c6ca8", value1=index, value2=len(groups), value3=output_dir, value4=len(files)))
+            self.log(tr(text_keys["batch"], value1=index, value2=len(groups), value3=output_dir, value4=len(files)))
             child = self.create_source_batch_worker(files, output_dir)
             self.active_child_worker = child
             child.log_msg.connect(lambda message: self.log(message))
             child.progress_msg.connect(
                 lambda value, message, batch_index=index: self.report_progress(
                     int(((batch_index - 1) + (value / 100.0)) / len(groups) * 100),
-                    tr("worker.run_source_output_batches.text_b0ec9930df", value1=batch_index, value2=len(groups), value3=message),
+                    tr(text_keys["progress"], value1=batch_index, value2=len(groups), value3=message),
                 )
             )
             child.run()
@@ -302,22 +325,54 @@ class UnpackWorker(QThread):
             self.result_message = self.classify_result_message("failed", "cancelled")
         elif failed_count == 0 and partial_count == 0:
             self.result_status = "success"
-            self.result_reason = tr("worker.run_source_output_batches.text_fd0e8daf37", value1=success_count)
+            self.result_reason = tr(text_keys["success"], value1=success_count)
             self.result_message = self.classify_result_message("success")
         elif success_count > 0 or partial_count > 0:
             self.result_status = "partial"
-            self.result_reason = reason_text or tr("worker.run_source_output_batches.text_9794eb6669", value1=success_count, value2=partial_count, value3=failed_count)
+            self.result_reason = reason_text or tr(
+                text_keys["partial"],
+                value1=success_count,
+                value2=partial_count,
+                value3=failed_count,
+            )
             self.result_message = self.classify_result_message("partial", self.result_reason)
         else:
             self.result_status = "failed"
-            self.result_reason = reason_text or tr("worker.run_source_output_batches.text_2904e5ef55")
+            self.result_reason = reason_text or tr(text_keys["failed"])
             self.result_message = self.classify_result_message("failed", self.result_reason)
 
-        self.log(tr("worker.run_source_output_batches.text_1deeeb7b0f"))
+        self.log(tr(text_keys["summary"]))
         self.log(tr("worker.run_source_output_batches.text_9177de4a98", value1=success_count, value2=partial_count, value3=failed_count))
         self.log(tr("worker.run_source_output_batches.text_41c189641e", value1=self.result_message))
         self.report_progress(100, self.result_message)
         self.finished_job.emit()
+
+    def run_source_output_batches(self):
+        groups = self.source_output_groups()
+        self.run_grouped_output_batches(groups, {
+            "empty": "worker.run_source_output_batches.text_ae417d3592",
+            "start": "worker.run_source_output_batches.text_6cade84219",
+            "count": "worker.run_source_output_batches.text_e824792376",
+            "batch": "worker.run_source_output_batches.text_e5ca7c6ca8",
+            "progress": "worker.run_source_output_batches.text_b0ec9930df",
+            "success": "worker.run_source_output_batches.text_fd0e8daf37",
+            "partial": "worker.run_source_output_batches.text_9794eb6669",
+            "failed": "worker.run_source_output_batches.text_2904e5ef55",
+            "summary": "worker.run_source_output_batches.text_1deeeb7b0f",
+        })
+
+    def run_relative_output_batches(self):
+        self.run_grouped_output_batches(self.relative_output_groups(), {
+            "empty": "worker.run_relative_output_batches.empty",
+            "start": "worker.run_relative_output_batches.start",
+            "count": "worker.run_relative_output_batches.count",
+            "batch": "worker.run_relative_output_batches.batch",
+            "progress": "worker.run_relative_output_batches.progress",
+            "success": "worker.run_relative_output_batches.success",
+            "partial": "worker.run_relative_output_batches.partial",
+            "failed": "worker.run_relative_output_batches.failed",
+            "summary": "worker.run_relative_output_batches.summary",
+        })
 
     def run_command_capture(self, cmd_list, timeout=COMMAND_TIMEOUT_SECONDS):
         """执行外部命令并返回返回码和合并输出。
@@ -1596,6 +1651,9 @@ class UnpackWorker(QThread):
     def run(self):
         if self.output_to_source:
             self.run_source_output_batches()
+            return
+        if self.relative_output_paths:
+            self.run_relative_output_batches()
             return
 
         processed_count = 0

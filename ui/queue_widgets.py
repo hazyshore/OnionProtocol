@@ -176,6 +176,7 @@ class QueuePlaceholderWidget(QWidget):
 
 class DropListWidget(QListWidget):
     PLACEHOLDER_MARK = "__queue_placeholder__"
+    FOLDER_DROP_ROOT_ROLE = int(Qt.ItemDataRole.UserRole) + 1
     queueChanged = Signal()
     folderScanFinished = Signal(int, int, str)
 
@@ -332,23 +333,24 @@ class DropListWidget(QListWidget):
             for item in self._real_items()
         }
 
-    def add_queue_path(self, file_path, emit_changed=True):
+    def add_queue_path(self, file_path, emit_changed=True, source_root=""):
         file_path = os.path.normpath(str(file_path))
         existing = self._existing_path_set()
         if file_path in existing:
             return False
 
         self.remove_placeholder()
-        self._append_queue_item(file_path)
+        self._append_queue_item(file_path, source_root=source_root)
         if emit_changed:
             self.queueChanged.emit()
         return True
 
-    def _append_queue_item(self, file_path):
+    def _append_queue_item(self, file_path, source_root=""):
         # QListWidgetItem 自身不显示文字，只保存真实路径。
         # 文字交给 QueueItemWidget 绘制，避免委托文本和自定义行组件叠在一起产生“虚影”。
         item = QListWidgetItem("" if self.use_item_widgets else file_path)
         item.setData(Qt.UserRole, file_path)
+        item.setData(self.FOLDER_DROP_ROOT_ROLE, os.path.normpath(str(source_root)) if source_root else "")
         item.setToolTip(file_path)
         item.setSizeHint(QSize(0, self.queue_item_size_hint_height))
         item.setFlags(Qt.ItemFlag.ItemIsEnabled)
@@ -370,7 +372,7 @@ class DropListWidget(QListWidget):
         row_widget.removeClicked.connect(lambda item=item: self.remove_queue_item(item))
         self.setItemWidget(item, row_widget)
 
-    def add_queue_paths(self, paths):
+    def add_queue_paths(self, paths, source_root=""):
         added = 0
         existing = self._existing_path_set()
         pending = []
@@ -382,11 +384,11 @@ class DropListWidget(QListWidget):
             pending.append(file_path)
         if not pending:
             return 0
-        added = self.append_prepared_queue_paths(pending, emit_changed=False)
+        added = self.append_prepared_queue_paths(pending, emit_changed=False, source_root=source_root)
         self.queueChanged.emit()
         return added
 
-    def append_prepared_queue_paths(self, paths, *, emit_changed=True):
+    def append_prepared_queue_paths(self, paths, *, emit_changed=True, source_root=""):
         """Append normalized, deduplicated paths prepared by a caller.
 
         Large folder imports use this in small GUI-thread batches.  The fast
@@ -398,6 +400,7 @@ class DropListWidget(QListWidget):
             return 0
 
         self.remove_placeholder()
+        normalized_source_root = os.path.normpath(str(source_root)) if source_root else ""
         old_updates = self.updatesEnabled()
         self.setUpdatesEnabled(False)
         try:
@@ -407,12 +410,13 @@ class DropListWidget(QListWidget):
                 for offset, file_path in enumerate(prepared):
                     item = self.item(start_row + offset)
                     item.setData(Qt.UserRole, file_path)
+                    item.setData(self.FOLDER_DROP_ROOT_ROLE, normalized_source_root)
                     item.setToolTip(file_path)
                     item.setSizeHint(QSize(0, self.queue_item_size_hint_height))
                     item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             else:
                 for file_path in prepared:
-                    self._append_queue_item(file_path)
+                    self._append_queue_item(file_path, source_root=normalized_source_root)
         finally:
             self.setUpdatesEnabled(old_updates)
             if old_updates:
@@ -420,6 +424,21 @@ class DropListWidget(QListWidget):
         if emit_changed:
             self.queueChanged.emit()
         return len(prepared)
+
+    def folder_drop_relative_parent_map(self):
+        """返回从文件夹拖入的文件及其相对父目录，供输出层级复刻使用。"""
+        relative_parents = {}
+        for item in self._real_items():
+            file_path = str(item.data(Qt.UserRole) or "").strip()
+            source_root = str(item.data(self.FOLDER_DROP_ROOT_ROLE) or "").strip()
+            if not file_path or not source_root:
+                continue
+            try:
+                relative_parent = Path(file_path).parent.relative_to(Path(source_root))
+            except (OSError, ValueError):
+                continue
+            relative_parents[os.path.normpath(file_path)] = str(relative_parent)
+        return relative_parents
 
     def remove_queue_item(self, item):
         row = self.row(item)
@@ -474,7 +493,7 @@ class DropListWidget(QListWidget):
                             if self.drop_paths_handler:
                                 pending_paths.extend(candidates)
                             else:
-                                added += self.add_queue_paths(candidates)
+                                added += self.add_queue_paths(candidates, source_root=file_path)
                     continue
                 if not self.should_accept_dropped_file(file_path):
                     continue

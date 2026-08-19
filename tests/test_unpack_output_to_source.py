@@ -1,11 +1,82 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from workers.unpack_worker import UnpackWorker
 
 
 class UnpackOutputToSourceTests(unittest.TestCase):
+    def test_folder_drop_relative_groups_preserve_parent_hierarchy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            downloads = root / "Downloads"
+            nested = downloads / "Alucid" / "Alucid(1)" / "25"
+            nested.mkdir(parents=True)
+            archive = nested / "1.mp4"
+            archive.write_bytes(b"test")
+            direct = root / "direct.zip"
+            direct.write_bytes(b"test")
+            output = root / "output"
+
+            worker = UnpackWorker(
+                "WinRAR.exe",
+                [str(archive), str(direct)],
+                str(output),
+                [],
+                False,
+                False,
+                "7z.exe",
+                relative_output_paths={
+                    str(archive): str(Path("Alucid") / "Alucid(1)" / "25"),
+                },
+            )
+
+            groups = worker.relative_output_groups()
+
+            self.assertEqual(groups[0]["output_dir"], (output / "Alucid" / "Alucid(1)" / "25").resolve())
+            self.assertEqual(groups[0]["files"], [str(archive)])
+            self.assertEqual(groups[1]["output_dir"], output.resolve())
+            self.assertEqual(groups[1]["files"], [str(direct)])
+
+    def test_relative_output_group_rejects_parent_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / "archive.zip"
+            archive.write_bytes(b"test")
+            output = root / "output"
+            worker = UnpackWorker(
+                "WinRAR.exe",
+                [str(archive)],
+                str(output),
+                [],
+                False,
+                False,
+                "7z.exe",
+                relative_output_paths={str(archive): str(Path("..") / "outside")},
+            )
+
+            self.assertEqual(worker.relative_output_groups()[0]["output_dir"], output.resolve())
+
+    def test_run_uses_relative_batches_when_folder_metadata_exists(self):
+        worker = UnpackWorker(
+            "WinRAR.exe",
+            [r"D:\Downloads\Alucid\archive.mp4"],
+            r"D:\output",
+            [],
+            False,
+            False,
+            "7z.exe",
+            relative_output_paths={
+                r"D:\Downloads\Alucid\archive.mp4": "Alucid",
+            },
+        )
+
+        with patch.object(worker, "run_relative_output_batches") as run_batches:
+            worker.run()
+
+        run_batches.assert_called_once_with()
+
     def test_source_output_groups_keep_inputs_with_their_parent_directories(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
