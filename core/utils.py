@@ -113,12 +113,17 @@ def create_task_temp_dir(prefix: str, output_dir=None) -> Path:
     return Path(tempfile.mkdtemp(prefix=f"{safe_prefix}_", dir=root))
 
 def cleanup_task_temp_dir(path: Path, output_dir=None) -> None:
-    """只允许删除 OnionProtocol 专用临时根目录下的任务目录。"""
+    """删除任务临时目录，并在专用临时根为空时一并移除根目录。"""
     target = Path(path).expanduser().resolve(strict=False)
     root = get_onion_temp_root(output_dir).expanduser().resolve(strict=False)
     if target == root or not path_is_relative_to(target, root):
         raise RuntimeError(tr("report.cleanup_task_temp_dir.text_a3d2c679bf", value1=path))
     shutil.rmtree(target, ignore_errors=True)
+    try:
+        # rmdir 只会删除空目录；其他任务或保留的中间产物仍在时会安全失败。
+        root.rmdir()
+    except OSError:
+        pass
 
 def format_bytes(size_bytes) -> str:
     """把字节数格式化为易读容量。"""

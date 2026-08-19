@@ -29,6 +29,7 @@ class TaskTempDirTests(unittest.TestCase):
                 cleanup_task_temp_dir(task_dir)
 
                 self.assertFalse(task_dir.exists())
+                self.assertFalse(root.exists())
 
     def test_cleanup_refuses_paths_outside_onion_temp_root(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -63,6 +64,24 @@ class TaskTempDirTests(unittest.TestCase):
             cleanup_task_temp_dir(task_dir, output_dir)
 
             self.assertFalse(task_dir.exists())
+            self.assertFalse(root.exists())
+
+    def test_cleanup_keeps_temp_root_when_another_task_remains(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            output_dir = Path(raw_tmp) / "Unpacked_Output"
+            first_task = create_task_temp_dir("unpack", output_dir)
+            second_task = create_task_temp_dir("unpack", output_dir)
+            root = get_onion_temp_root(output_dir)
+            (second_task / "keep.txt").write_text("keep", encoding="utf-8")
+
+            cleanup_task_temp_dir(first_task, output_dir)
+
+            self.assertFalse(first_task.exists())
+            self.assertTrue(root.exists())
+            self.assertTrue(second_task.exists())
+
+            cleanup_task_temp_dir(second_task, output_dir)
+            self.assertFalse(root.exists())
 
     def test_output_scoped_cleanup_refuses_a_different_output_root(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
