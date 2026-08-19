@@ -596,6 +596,7 @@ class CleanupOptions:
     split_scene_timeline: bool = True
     skip_unrelated_archives: bool = True
     skip_unrelated_resources: bool = False
+    preserve_top_level_folders: bool = False
     split_generations: bool = True
     remove_invalid_layers: bool = True
     flatten_generations: bool = False
@@ -624,6 +625,7 @@ class CleanupOptions:
             split_scene_timeline=bool(self.split_scene_timeline),
             skip_unrelated_archives=bool(self.skip_unrelated_archives),
             skip_unrelated_resources=bool(self.skip_unrelated_resources),
+            preserve_top_level_folders=bool(self.preserve_top_level_folders),
             split_generations=bool(self.split_generations), remove_invalid_layers=bool(self.remove_invalid_layers),
             flatten_generations=bool(self.flatten_generations), clean_garbage=bool(self.clean_garbage),
             strict_duplicate_check=bool(self.strict_duplicate_check),
@@ -649,6 +651,7 @@ class CleanupEntry:
     author: str = ""
     package_name: str = ""
     context: str = ""
+    source_group: str = ""
     category: str = "其他文件"
     target: str = ""
     reason: str = ""
@@ -867,6 +870,54 @@ def _is_kk_related_entry(entry: CleanupEntry, path: Path, options: CleanupOption
         # A malformed or incomplete ZIPMOD still belongs in the review flow.
         return True
     return _archive_has_kk_path_marker(path, options)
+
+
+def _apply_preserved_top_level_folder(
+    entry: CleanupEntry,
+    path: Path,
+    root: Path,
+    options: CleanupOptions,
+) -> None:
+    """Keep one source folder as an author/package boundary in the output."""
+    if not options.preserve_top_level_folders or not entry.target:
+        return
+    try:
+        parts = path.relative_to(root).parts
+    except Exception:
+        return
+    # Files placed directly in the selected root have no author grouping.
+    if len(parts) < 2:
+        return
+    raw_group = _text(parts[0])
+    folded = raw_group.casefold()
+    blocked = {
+        *{name.casefold() for name in options.invalid_folders},
+        *{name.casefold() for name in options.garbage_names},
+    }
+    if not raw_group or folded in blocked:
+        return
+    group = _safe_name(raw_group, "")
+    if not group:
+        return
+    entry.source_group = group
+    if not entry.author:
+        entry.author = group
+    target_parts = list(Path(entry.target).parts)
+    # Targets that preserve a relative path (textures, documents, archives,
+    # etc.) already contain the source's first folder deeper in the path.
+    # Remove that one occurrence before adding the author wrapper, otherwise
+    # output would become ``Alucid/贴图/Alucid/...``.
+    for index, part in enumerate(target_parts[:-1]):
+        if part.casefold() == group.casefold():
+            target_parts.pop(index)
+            break
+    inner_target = Path(*target_parts).as_posix()
+    entry.target = f"{group}/{inner_target}"
+    entry.reason = (
+        f"{entry.reason};source_group:{group}"
+        if entry.reason
+        else f"source_group:{group}"
+    )
 
 
 def _entry_for_path(
@@ -1093,6 +1144,7 @@ def scan_cleanup(
             continue
         entry = _entry_for_mod_directory(candidate, root, options)
         if entry is not None:
+            _apply_preserved_top_level_folder(entry, candidate, root, options)
             raw_mod_dirs.append(candidate)
             plan.entries.append(entry)
             plan.scanned_files += 1
@@ -1119,6 +1171,7 @@ def scan_cleanup(
                 if options.skip_unrelated_resources and not _is_kk_related_entry(entry, path, options):
                     plan.skipped_paths.append(path.relative_to(root).as_posix())
                 else:
+                    _apply_preserved_top_level_folder(entry, path, root, options)
                     plan.entries.append(entry)
                     plan.scanned_files += 1
                     plan.scanned_bytes += entry.size_bytes
@@ -1265,7 +1318,7 @@ def execute_cleanup(
     # identical files even when their source names (and therefore requested
     # targets) differ.  Hashing is deferred until a same-size candidate is
     # encountered to avoid making the normal cleanup path slower.
-    global_hashes: dict[int, list[tuple[str, str]]] = {}
+    global_hashes: dict[tuple[str, int], list[tuple[str, str]]] = {}
     source_cleanup_directories: set[Path] = set()
 
     def _remember_source_cleanup_directories(source: Path) -> None:
@@ -1314,8 +1367,10 @@ def execute_cleanup(
             size = source_path.stat().st_size
         except Exception:
             return
-        candidates = global_hashes.setdefault(size, [])
         target_name = str(target_path.relative_to(output))
+        target_parts = Path(target_name).parts
+        group = target_parts[0] if options.preserve_top_level_folders and len(target_parts) > 1 else ""
+        candidates = global_hashes.setdefault((group.casefold(), size), [])
         if not any(existing_target == target_name for _, existing_target in candidates):
             candidates.append((source_hash, target_name))
 
@@ -1500,7 +1555,8 @@ def execute_cleanup(
                     source_size = source.stat().st_size
                 except Exception:
                     source_size = -1
-                same_size_candidates = global_hashes.get(source_size, [])
+                duplicate_group = entry.source_group.casefold() if options.preserve_top_level_folders else ""
+                same_size_candidates = global_hashes.get((duplicate_group, source_size), [])
                 if same_size_candidates:
                     entry.source_sha256 = _sha256(source)
                     duplicate = ""

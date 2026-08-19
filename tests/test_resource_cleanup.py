@@ -89,6 +89,7 @@ def test_cleanup_safe_default_options() -> None:
     assert options.split_scene_timeline is True
     assert options.skip_unrelated_archives is True
     assert options.skip_unrelated_resources is False
+    assert options.preserve_top_level_folders is False
     assert options.split_generations is True
     assert options.remove_invalid_layers is True
     assert options.flatten_generations is False
@@ -105,6 +106,8 @@ def test_cleanup_path_errors_are_translated_for_all_locales(tmp_path: Path) -> N
         "share.cleanup.index_source_label",
         "share.cleanup.skip_unrelated_resources",
         "share.cleanup.tip.skip_unrelated_resources",
+        "share.cleanup.preserve_top_level_folders",
+        "share.cleanup.tip.preserve_top_level_folders",
         "share.cleanup.move_sources",
         "share.cleanup.tip.move_sources",
         "share.cleanup.move_confirm_title",
@@ -426,6 +429,45 @@ def test_strict_duplicate_check_skips_same_hash_with_different_names(tmp_path: P
     assert result.skipped == 1
     assert any("duplicate_hash:" in entry.reason for entry in plan.entries if entry.status == "skipped")
     assert cleanup_plan_from_manifest(result.manifest_path).entries == []
+
+
+def test_preserve_top_level_author_folders_wraps_cleaned_targets(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    author = source / "Alucid" / "2026" / "Character Pack"
+    author.mkdir(parents=True)
+    (author / "face_overlay.png").write_bytes(b"texture")
+    _zipmod(author / "required.zipmod", author="Mod Author")
+    (source / "loose.txt").write_text("root file", encoding="utf-8")
+
+    plan = scan_cleanup(_options(source, preserve_top_level_folders=True))
+    texture = next(entry for entry in plan.entries if entry.kind == "texture")
+    mod = next(entry for entry in plan.entries if entry.kind == "mod")
+    loose = next(entry for entry in plan.entries if entry.source.endswith("loose.txt"))
+
+    assert texture.source_group == "Alucid"
+    assert texture.author == "Alucid"
+    assert texture.target.startswith("Alucid/贴图/")
+    assert "/Alucid/" not in texture.target
+    assert mod.target == "Alucid/Mod/required.zipmod"
+    assert mod.author == "Mod Author"
+    assert not loose.source_group
+    assert loose.target.startswith("其他文件/")
+
+
+def test_preserved_author_groups_are_not_deduplicated_across_authors(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    (source / "Alucid").mkdir(parents=True)
+    (source / "RINU").mkdir(parents=True)
+    (source / "Alucid" / "first.bin").write_bytes(b"same content")
+    (source / "RINU" / "second.bin").write_bytes(b"same content")
+
+    plan = scan_cleanup(_options(source, preserve_top_level_folders=True))
+    result = execute_cleanup(plan)
+
+    assert result.copied == 2
+    assert result.skipped == 0
+    assert (Path(result.output_root) / "Alucid").is_dir()
+    assert (Path(result.output_root) / "RINU").is_dir()
 
 
 def test_other_files_have_program_and_media_buckets(tmp_path: Path) -> None:

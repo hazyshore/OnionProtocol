@@ -48,6 +48,7 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
         "koi_share_cleanup_split_scene_check",
         "koi_share_cleanup_skip_archives_check",
         "koi_share_cleanup_skip_resources_check",
+        "koi_share_cleanup_preserve_top_level_check",
         "koi_share_cleanup_split_generations_check",
         "koi_share_cleanup_remove_invalid_check",
         "koi_share_cleanup_flatten_check",
@@ -61,6 +62,7 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     assert host.koi_share_cleanup_split_scene_check.isChecked()
     assert host.koi_share_cleanup_skip_archives_check.isChecked()
     assert not host.koi_share_cleanup_skip_resources_check.isChecked()
+    assert not host.koi_share_cleanup_preserve_top_level_check.isChecked()
     assert host.koi_share_cleanup_split_generations_check.isChecked()
     assert host.koi_share_cleanup_remove_invalid_check.isChecked()
     assert not host.koi_share_cleanup_flatten_check.isChecked()
@@ -96,6 +98,7 @@ def test_scene_timeline_split_option_is_restored_from_config() -> None:
                 "split_scene_timeline": False,
                 "skip_unrelated_archives": False,
                 "skip_unrelated_resources": True,
+                "preserve_top_level_folders": True,
                 "move_source_files": True,
             },
         }
@@ -107,6 +110,7 @@ def test_scene_timeline_split_option_is_restored_from_config() -> None:
     assert not host.koi_share_cleanup_split_scene_check.isChecked()
     assert not host.koi_share_cleanup_skip_archives_check.isChecked()
     assert host.koi_share_cleanup_skip_resources_check.isChecked()
+    assert host.koi_share_cleanup_preserve_top_level_check.isChecked()
     assert host.koi_share_cleanup_move_sources_check.isChecked()
     assert not hasattr(host, "koi_share_cleanup_recursive_check")
     assert host.koi_share_cleanup_output_line.text() == ""
