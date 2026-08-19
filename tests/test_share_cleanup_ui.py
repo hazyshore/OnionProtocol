@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QWidget
 
-from core.koi_loader.resource_cleanup import CleanupEntry
+from core.koi_loader.resource_cleanup import CleanupEntry, CleanupOptions, scan_cleanup
 from ui.cards import create_card
+import ui.pages.koi_share_page as koi_share_page
 from ui.pages.koi_share_page import (
     _cleanup_options_from_ui,
+    _share_cleanup_output_folder_for_open,
     _set_share_organize_busy,
     _set_share_organize_mode,
     refresh_share_organize_table,
@@ -135,3 +138,63 @@ def test_cleanup_ui_wraps_results_inside_selected_location(tmp_path) -> None:
     assert options.recursive is True
     assert options.move_source_files is False
     assert host.koi_share_cleanup_output_line.text() == str(output_parent)
+
+
+def test_cleanup_paths_accept_manually_pasted_quoted_addresses(tmp_path) -> None:
+    host = _Host()
+    tab = QWidget(host)
+    setup_share_organize_tab(host, tab)
+    source = tmp_path / "手动粘贴源目录"
+    output_parent = tmp_path / "手动粘贴输出目录"
+    source.mkdir()
+    output_parent.mkdir()
+
+    assert not host.koi_share_cleanup_scan_button.isEnabled()
+    host.koi_share_cleanup_source_line.setText(f'"{source}"')
+    host.koi_share_cleanup_output_line.setText(f'"{output_parent}"')
+
+    assert host.koi_share_cleanup_scan_button.isEnabled()
+    options = _cleanup_options_from_ui(host)
+    assert Path(options.source_root) == source.resolve()
+    assert Path(options.output_parent) == output_parent.resolve()
+
+    host.koi_share_cleanup_source_line.editingFinished.emit()
+    host.koi_share_cleanup_output_line.editingFinished.emit()
+    assert host.koi_share_cleanup_source_line.text() == str(source.resolve())
+    assert host.koi_share_cleanup_output_line.text() == str(output_parent.resolve())
+
+
+def test_blank_cleanup_output_stays_blank_when_building_scan_options(tmp_path) -> None:
+    host = _Host()
+    tab = QWidget(host)
+    setup_share_organize_tab(host, tab)
+    source = tmp_path / "下载目录"
+    source.mkdir()
+    host.koi_share_cleanup_source_line.setText(str(source))
+    host.koi_share_cleanup_output_line.clear()
+
+    options = _cleanup_options_from_ui(host)
+
+    assert host.koi_share_cleanup_output_line.text() == ""
+    assert Path(options.output_parent) == source.parent.resolve()
+    assert Path(options.output_root).parent == source.parent.resolve()
+
+
+def test_blank_cleanup_output_button_opens_generated_task_folder(tmp_path) -> None:
+    host = _Host()
+    tab = QWidget(host)
+    setup_share_organize_tab(host, tab)
+    source = tmp_path / "解压目录"
+    source.mkdir()
+    host.koi_share_cleanup_source_line.setText(str(source))
+    host.koi_share_cleanup_output_line.clear()
+    plan = scan_cleanup(CleanupOptions(source_root=str(source)))
+    Path(plan.options.output_root).mkdir(parents=True)
+    host.koi_share_cleanup_plan = plan
+
+    assert _share_cleanup_output_folder_for_open(host) == plan.options.output_root
+    with patch.object(koi_share_page.QDesktopServices, "openUrl") as open_url:
+        host.koi_share_cleanup_open_output_button.click()
+
+    open_url.assert_called_once()
+    assert Path(open_url.call_args.args[0].toLocalFile()) == Path(plan.options.output_root)

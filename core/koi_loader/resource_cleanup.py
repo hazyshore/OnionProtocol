@@ -95,10 +95,14 @@ _CONTEXT_PREVIEW_MARKERS = ("preview", "预览", "thumb", "thumbnail", "render",
 _PREVIEW_FILENAME_MARKERS = (
     "screenshot", "screen shot", "screen_capture", "screencapture",
     "屏幕截图", "截图", "スクリーンショット",
+    "read me", "readme", "how to", "setting guide", "work list", "worklist",
+    "if have problem",
+    "免责声明", "disclaimer", "使用教学", "使用教學", "新手导引", "新手導引",
 )
 _CONTEXT_TEXTURE_MARKERS = (
     "overlay", "overlays", "texture", "textures", "chara_tex", "studio_tex", "maintex", "tex",
     "normalmap", "normal map", "ramp", "贴图", "纹理", "材质", "法线", "遮罩", "纹", "服装眼睛",
+    "eye", "服装",
 )
 _CONTEXT_HIGHHEEL_MARKERS = (
     "stiletto", "highheel", "high heel", "heels", "bepinex_config_stiletto_heels", "高跟", "鞋"
@@ -259,6 +263,8 @@ def _context_game_generation(path: Path) -> tuple[str, str, str]:
 def _has_context_marker(part: str, marker: str) -> bool:
     folded = part.casefold()
     marker = marker.casefold()
+    if marker in {"eye", "服装"}:
+        return folded == marker
     if marker in {"pic", "tex", "shoe", "kk", "kks", "纹"}:
         return folded == marker or bool(re.search(rf"(?<![a-z]){re.escape(marker)}(?![a-z])", folded))
     return marker in folded
@@ -267,11 +273,14 @@ def _has_context_marker(part: str, marker: str) -> bool:
 def _context_category(path: Path) -> tuple[str, str]:
     """Return a high-confidence semantic directory hint and its source part."""
     for raw in reversed(_path_parts(path)[:-1]):
+        folded = raw.casefold().strip()
         if any(_has_context_marker(raw, marker) for marker in _CONTEXT_HIGHHEEL_MARKERS):
             return "highheel", raw
         if any(_has_context_marker(raw, marker) for marker in _CONTEXT_PREVIEW_MARKERS):
             return "preview", raw
         if any(_has_context_marker(raw, marker) for marker in _CONTEXT_TEXTURE_MARKERS):
+            return "texture", raw
+        if re.fullmatch(r"(?:top|bottom|coat|dress|clothes?|outfit)\d*", folded):
             return "texture", raw
     return "", ""
 
@@ -279,6 +288,72 @@ def _context_category(path: Path) -> tuple[str, str]:
 def _preview_filename_marker(path: Path) -> str:
     folded = path.stem.casefold()
     return next((marker for marker in _PREVIEW_FILENAME_MARKERS if marker.casefold() in folded), "")
+
+
+def _hashed_transparent_png_marker(path: Path) -> str:
+    """Recognize opaque-name material exports without decoding the full PNG."""
+    if path.suffix.casefold() != ".png" or not re.fullmatch(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", path.stem):
+        return ""
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(26)
+    except Exception:
+        return ""
+    if len(header) < 26 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        return ""
+    width = int.from_bytes(header[16:20], "big")
+    height = int.from_bytes(header[20:24], "big")
+    color_type = header[25]
+    if width == height and 512 <= width <= 8192 and color_type in {4, 6}:
+        return "hashed_transparent_png"
+    return ""
+
+
+def _texture_filename_marker(path: Path) -> str:
+    """Recognize common standalone texture names without broad path matches."""
+    # Real-world download repositories overwhelmingly use JPEG for previews
+    # and instructions.  JPEG can still be recognized from an explicit
+    # texture folder/keyword, but a generic filename such as ``top40.jpg`` is
+    # not strong enough on its own.
+    if path.suffix.casefold() in {".jpg", ".jpeg"}:
+        return ""
+    hashed_marker = _hashed_transparent_png_marker(path)
+    if hashed_marker:
+        return hashed_marker
+    stem = path.stem.casefold().strip()
+    compact = re.sub(r"[^a-z0-9]+", "", stem)
+    if re.search(
+        r"(?:^|[^a-z])eye(?:[_ .-]?(?:l|r|left|right|base|old))?(?:[_ .-]?\d+)?$",
+        stem,
+    ):
+        return "eye"
+    if re.search(r"(?:^|[^a-z])eye(?:left|right|base|old)(?:\d+)?$", compact):
+        return "eye"
+    if re.search(r"(?:^|[^a-z])(?:s[_ .-]?)?face(?:[_ .-]?\d+)?$", stem):
+        return "face"
+    if re.search(r"(?:^|[^a-z])cloth\d*(?:[_ .-][a-z0-9]+)*$", stem):
+        return "cloth"
+    if re.fullmatch(r"bra[_ .-]?[ab](?:[_ .-]?\d+)?", stem):
+        return "bra"
+    if re.search(r"(?:^|[^a-z])(?:neck|uv|ear)(?:[_ .-][a-z0-9]+)*$", stem):
+        return "body_part"
+    if re.search(r"(?:^|[^a-z])(?:hair|body)[_ .-]?color(?:[_ .-][a-z0-9]+)*$", stem):
+        return "color_map"
+    if re.search(r"(?:^|[^a-z])(?:tatto+|hitomi)(?:[_ .-][a-z0-9]+)*$", stem):
+        return "body_texture"
+    if re.search(r"(?:^|[^a-z])(?:swim[_ .-]?bra|bunnysuit|bunny)$", stem):
+        return "clothing"
+    if re.fullmatch(r"(?:[a-z0-9]+[_ .-])?swim", stem) or compact.endswith("bodyover"):
+        return "body_overlay"
+    if stem == "pumpkin ass":
+        return "body_texture"
+    if re.fullmatch(r".+[_-]me", stem):
+        return "material_map"
+    if stem in {"目", "ハイライト", "耳朵"} or stem.endswith("髪"):
+        return "body_texture"
+    if re.fullmatch(r"(?:coat|top|bottom|dress|outfit)\d*", compact):
+        return re.sub(r"\d+$", "", compact)
+    return ""
 
 
 def _context_author(path: Path) -> str:
@@ -939,7 +1014,8 @@ def _entry_for_path(
     *,
     cancel: Callable[[], bool] | None = None,
 ) -> CleanupEntry | None:
-    relative = _clean_relative_path(path.relative_to(root).as_posix(), options.invalid_folders if options.remove_invalid_layers else (), options.flatten_generations)
+    source_relative = path.relative_to(root)
+    relative = _clean_relative_path(source_relative.as_posix(), options.invalid_folders if options.remove_invalid_layers else (), options.flatten_generations)
     suffix = path.suffix.casefold()
     try:
         size = path.stat().st_size
@@ -1036,9 +1112,10 @@ def _entry_for_path(
             _apply_context_hints(entry, path, options)
             entry.target = _target_relative(entry)
             return entry
-        context_kind, context_marker = _context_category(path)
+        context_kind, context_marker = _context_category(source_relative)
         filename_preview = _preview_filename_marker(path)
-        keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
+        filename_texture = _texture_filename_marker(path) if suffix in _TEXTURE_EXTENSIONS else ""
+        keyword = _contains_keyword(source_relative, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
         if (filename_preview or context_kind == "preview") and suffix in _IMAGE_EXTENSIONS:
             entry.kind = "preview"
             entry.reason = (
@@ -1051,10 +1128,10 @@ def _entry_for_path(
             # PNG (handled in this card-probe branch) or another image type.
             entry.target = f"其他文件/图片/{relative}"
             return entry
-        if keyword or context_kind == "texture":
+        if filename_texture or keyword or context_kind == "texture":
             entry.category = "贴图"
             entry.kind = "texture"
-            entry.reason = f"texture:{keyword or context_marker}"
+            entry.reason = f"texture:{filename_texture or keyword or context_marker}"
             entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
             _apply_context_hints(entry, path, options)
             entry.target = _target_relative(entry)
@@ -1108,9 +1185,10 @@ def _entry_for_path(
     ):
         return None
 
-    context_kind, context_marker = _context_category(path)
+    context_kind, context_marker = _context_category(source_relative)
     filename_preview = _preview_filename_marker(path)
-    keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
+    filename_texture = _texture_filename_marker(path) if suffix in _TEXTURE_EXTENSIONS else ""
+    keyword = _contains_keyword(source_relative, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
     post_processing_reason = _post_processing_config_reason(path, Path(root.name) / Path(relative))
     if post_processing_reason:
         entry.kind = "post_processing_config"
@@ -1125,16 +1203,16 @@ def _entry_for_path(
             if filename_preview
             else f"preview_folder:{context_marker}"
         )
-    elif keyword or (context_kind == "texture" and suffix in _TEXTURE_EXTENSIONS):
+    elif filename_texture or keyword or (context_kind == "texture" and suffix in _TEXTURE_EXTENSIONS):
         entry.kind = "texture"
         entry.category = "贴图"
-        entry.reason = f"texture:{keyword or context_marker}"
+        entry.reason = f"texture:{filename_texture or keyword or context_marker}"
     elif suffix == ".txt" and (
-        _contains_keyword(path, options.highheel_keywords) or context_kind == "highheel"
+        _contains_keyword(source_relative, options.highheel_keywords) or context_kind == "highheel"
     ):
         entry.kind = "highheel"
         entry.category = "高跟"
-        entry.reason = f"highheel:{_contains_keyword(path, options.highheel_keywords) or context_marker}"
+        entry.reason = f"highheel:{_contains_keyword(source_relative, options.highheel_keywords) or context_marker}"
     else:
         entry.reason = "unrecognized"
     entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)

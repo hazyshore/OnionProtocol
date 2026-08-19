@@ -540,6 +540,132 @@ def test_material_terms_and_chinese_texture_folders_survive_kk_filter(tmp_path: 
     assert {"免责声明.png", "屏幕截图 2025-07-16.png"}.issubset(skipped_names)
 
 
+def test_eye_clothing_names_and_top_folder_are_precise_texture_hints(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    top = source / "琴觞" / "2025.09Cyrene" / "top2"
+    top.mkdir(parents=True)
+    for name in (
+        "eye.png",
+        "eye_L.png",
+        "eye_R.png",
+        "Cyrene_eyeleft.png",
+        "Cyrene_eyeright.png",
+        "coat.png",
+        "coat1.png",
+    ):
+        (source / "琴觞" / name).write_bytes(b"texture")
+    (top / "1.png").write_bytes(b"top texture one")
+    (top / "2.png").write_bytes(b"top texture two")
+    (source / "琴觞" / "HoneyEyeCharacter.png").write_bytes(b"ordinary image")
+
+    plan = scan_cleanup(_options(source, skip_unrelated_resources=True))
+    names = {Path(entry.source).name for entry in plan.entries if entry.kind == "texture"}
+
+    assert names == {
+        "eye.png",
+        "eye_L.png",
+        "eye_R.png",
+        "Cyrene_eyeleft.png",
+        "Cyrene_eyeright.png",
+        "coat.png",
+        "coat1.png",
+        "1.png",
+        "2.png",
+    }
+    assert "HoneyEyeCharacter.png" in {Path(path).name for path in plan.skipped_paths}
+
+
+def test_real_author_texture_names_and_material_folders_are_recognized(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    rat = source / "RAT" / "角色"
+    graph = source / "グラフ" / "服装" / "Cyber Cat_配布用"
+    higashi = source / "ひがし" / "角色"
+    eye_folder = rat / "eye"
+    for folder in (rat, graph, higashi, eye_folder):
+        folder.mkdir(parents=True, exist_ok=True)
+
+    rat_names = (
+        "Jinxi_eyebase.png", "Jinxi_eyeold.png", "eye_01.png", "chun_neck.png",
+        "chun_uv.png", "ear_down.png", "hitomi.png", "Jingxi_ME.png", "face.psd", "耳朵.psd",
+    )
+    graph_names = (
+        "cloth.png", "cloth_norm2.png", "Bra A.png", "Bra B2.png", "AO.png", "N.png", "1.png",
+    )
+    higashi_names = (
+        "face_01.png", "s_face_03.png", "Avatar_Robin_00_Hair_Color.png",
+        "Avatar_Robin_00_Body_Color_A.png", "swim_bra.png", "bunnysuit.png", "bunny.png",
+        "robin_swim.png", "_Export_2025-09-30_BodyOver.png", "Pumpkin Ass.png",
+    )
+    for name in rat_names:
+        (rat / name).write_bytes(b"texture")
+    for name in graph_names:
+        (graph / name).write_bytes(b"texture")
+    for name in higashi_names:
+        (higashi / name).write_bytes(b"texture")
+    for name in ("L.png", "L1.png", "R.png", "R2.png"):
+        (eye_folder / name).write_bytes(b"eye texture")
+
+    plan = scan_cleanup(_options(source, skip_unrelated_resources=True))
+    texture_names = {Path(entry.source).name for entry in plan.entries if entry.kind == "texture"}
+
+    assert texture_names == set(rat_names + graph_names + higashi_names + ("L.png", "L1.png", "R.png", "R2.png"))
+
+
+def test_texture_context_still_excludes_instructions_and_mod_thumbnails(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    texture = source / "作者" / "服装"
+    thumbnail = source / "作者" / "mods" / "abdata" / "thumb"
+    texture.mkdir(parents=True)
+    thumbnail.mkdir(parents=True)
+    for name in (
+        "read me.png", "how to change screen face.png", "setting guide.png",
+        "使用教學.png", "新手导引.png", "免责声明.png",
+    ):
+        (texture / name).write_bytes(b"instructions")
+    (thumbnail / "p_cf_top_example.png").write_bytes(b"thumbnail")
+    (source / "HoneyEyeCharacter.png").write_bytes(b"ordinary image")
+    (source / "read me.txt").write_text("instructions", encoding="utf-8")
+    (source / "top40.jpg").write_bytes(b"character preview")
+    (source / "if have problem with female cloth hair.jpg").write_bytes(b"guide")
+
+    plan = scan_cleanup(_options(source, skip_unrelated_resources=True))
+
+    assert not [entry for entry in plan.entries if entry.kind == "texture"]
+    skipped_names = {Path(path).name for path in plan.skipped_paths}
+    assert skipped_names == {
+        "read me.png", "how to change screen face.png", "setting guide.png",
+        "使用教學.png", "新手导引.png", "免责声明.png", "p_cf_top_example.png",
+        "HoneyEyeCharacter.png", "read me.txt", "top40.jpg",
+        "if have problem with female cloth hair.jpg",
+    }
+    assert not any(entry.kind == "texture" for entry in plan.entries if entry.source.endswith("read me.txt"))
+
+
+def test_hashed_transparent_square_png_is_texture_but_opaque_or_rectangular_is_not(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+
+    def png_header(width: int, height: int, color_type: int) -> bytes:
+        return (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+            + width.to_bytes(4, "big")
+            + height.to_bytes(4, "big")
+            + bytes((8, color_type))
+        )
+
+    transparent = source / "5c81f45bb0688010b2f2e35ab779280c.png"
+    opaque = source / "6c81f45bb0688010b2f2e35ab779280c.png"
+    rectangular = source / "7c81f45bb0688010b2f2e35ab779280c.png"
+    transparent.write_bytes(png_header(1024, 1024, 6))
+    opaque.write_bytes(png_header(1024, 1024, 2))
+    rectangular.write_bytes(png_header(1024, 512, 6))
+
+    plan = scan_cleanup(_options(source, skip_unrelated_resources=True))
+
+    assert {Path(entry.source).name for entry in plan.entries if entry.kind == "texture"} == {transparent.name}
+    assert {Path(path).name for path in plan.skipped_paths} == {opaque.name, rectangular.name}
+
+
 def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()

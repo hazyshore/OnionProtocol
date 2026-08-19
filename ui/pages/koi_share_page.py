@@ -1006,11 +1006,21 @@ def _share_organize_mode(self) -> str:
 
 
 def _selected_share_cleanup_source(self) -> str:
-    return _line_path_text(getattr(self, "koi_share_cleanup_source_line", None), getattr(self, "koi_share_cleanup_source_folder", ""))
+    return _normalize_share_recent_folder(
+        _line_path_text(
+            getattr(self, "koi_share_cleanup_source_line", None),
+            getattr(self, "koi_share_cleanup_source_folder", ""),
+        )
+    )
 
 
 def _selected_share_cleanup_output(self) -> str:
-    return _line_path_text(getattr(self, "koi_share_cleanup_output_line", None), getattr(self, "koi_share_cleanup_output_folder", ""))
+    return _normalize_share_recent_folder(
+        _line_path_text(
+            getattr(self, "koi_share_cleanup_output_line", None),
+            getattr(self, "koi_share_cleanup_output_folder", ""),
+        )
+    )
 
 
 def _cleanup_options_from_ui(self) -> CleanupOptions:
@@ -1525,6 +1535,34 @@ def open_share_organize_folder_path(self, folder: str | Path, label: str = "") -
     QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
 
+def _share_cleanup_output_folder_for_open(self) -> str:
+    """Resolve the real cleanup output when the optional path field is blank."""
+    plan = getattr(self, "koi_share_cleanup_plan", None)
+    result = getattr(self, "koi_share_cleanup_result", None)
+    # Once execution completes, open the timestamped task folder rather than
+    # the optional parent selected in the output field.
+    if result is not None and (plan is None or getattr(result, "plan", None) is plan):
+        result_output_text = str(getattr(result, "output_root", "") or "").strip()
+        result_output = Path(result_output_text) if result_output_text else None
+        if result_output is not None and result_output.is_dir():
+            return str(result_output)
+    if isinstance(plan, CleanupPlan):
+        planned_output_text = str(plan.options.output_root or "").strip()
+        planned_output = Path(planned_output_text) if planned_output_text else None
+        if planned_output is not None and planned_output.is_dir():
+            return str(planned_output)
+    explicit_output = _selected_share_cleanup_output(self)
+    if explicit_output and Path(explicit_output).is_dir():
+        return explicit_output
+    if isinstance(plan, CleanupPlan) and planned_output is not None:
+        output_parent = Path(str(plan.options.output_parent or planned_output.parent))
+        if output_parent.is_dir():
+            return str(output_parent)
+    last_output_text = str(getattr(self, "koi_share_cleanup_last_output", "") or "").strip()
+    last_output = Path(last_output_text) if last_output_text else None
+    return str(last_output) if last_output is not None and last_output.is_dir() else ""
+
+
 def _activate_share_recent_path(self, key: str, folder: str) -> None:
     folder = _normalize_share_recent_folder(folder)
     if not folder:
@@ -1707,6 +1745,29 @@ def _apply_cleanup_path(self, attr: str, value: str) -> None:
     setattr(self, f"koi_share_cleanup_{attr}_folder", value)
     _set_line_path(getattr(self, f"koi_share_cleanup_{attr}_line", None), value)
     _remember_share_recent_path(self, f"cleanup_{attr}", value)
+    _refresh_share_organize_action_buttons(self)
+
+
+def _commit_share_cleanup_manual_path(self, attr: str) -> None:
+    """Accept paths typed or pasted from Explorer, including quoted paths."""
+    line = getattr(self, f"koi_share_cleanup_{attr}_line", None)
+    if line is None:
+        return
+    raw = _line_path_text(line)
+    value = _normalize_share_recent_folder(raw) if raw else ""
+    setattr(self, f"koi_share_cleanup_{attr}_folder", value)
+    if value != raw:
+        line.blockSignals(True)
+        try:
+            _set_line_path(line, value)
+        finally:
+            line.blockSignals(False)
+    # Do not persist the optional output path. Keeping this field blank makes
+    # every run create a fresh sibling task directory, rather than placing the
+    # next result inside the previous run's generated folder.
+    if attr == "source" and value:
+        _remember_share_recent_path(self, "cleanup_source", value)
+        _remember_share_organize_options(self)
     _refresh_share_organize_action_buttons(self)
 
 
@@ -2069,8 +2130,15 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
         row.addWidget(QLabel(tr(label_key)))
         line = QLineEdit()
         line.setObjectName("PathLineEdit")
+        line.setReadOnly(False)
+        line.setClearButtonEnabled(True)
         line.setPlaceholderText(tr(placeholder_key))
+        line.setToolTip(tr(placeholder_key))
         setattr(self, f"koi_share_cleanup_{attr_prefix}_line", line)
+        line.textChanged.connect(lambda *_: _refresh_share_organize_action_buttons(self))
+        line.editingFinished.connect(
+            lambda attr=attr_prefix: _commit_share_cleanup_manual_path(self, attr)
+        )
         choose = QPushButton(tr("share.cleanup.choose"))
         setattr(self, f"koi_share_cleanup_choose_{attr_prefix}_button", choose)
         choose.clicked.connect(choose_slot)
@@ -2078,7 +2146,16 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
         if attr_prefix in {"source", "output"}:
             open_button = QPushButton(tr("share.organize.open_folder"))
             setattr(self, f"koi_share_cleanup_open_{attr_prefix}_button", open_button)
-            open_button.clicked.connect(lambda: open_share_organize_folder_path(self, _line_path_text(line), tr(label_key)))
+            if attr_prefix == "output":
+                open_button.clicked.connect(
+                    lambda: open_share_organize_folder_path(
+                        self,
+                        _share_cleanup_output_folder_for_open(self),
+                        tr(label_key),
+                    )
+                )
+            else:
+                open_button.clicked.connect(lambda: open_share_organize_folder_path(self, _line_path_text(line), tr(label_key)))
         row.addWidget(line, 1)
         row.addWidget(choose)
         if open_button is not None:
