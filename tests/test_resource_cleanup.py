@@ -504,6 +504,42 @@ def test_author_package_context_classifies_texture_preview_and_highheel(tmp_path
     assert "BepInEx_config_Stiletto_Heels" in highheel.context
 
 
+def test_material_terms_and_chinese_texture_folders_survive_kk_filter(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    texture_folder = source / "As@hi" / "衣柜" / "婚" / "纹"
+    eye_folder = source / "Alucid" / "服装眼睛"
+    texture_folder.mkdir(parents=True)
+    eye_folder.mkdir(parents=True)
+    (texture_folder / "正常1.png").write_bytes(b"texture")
+    (texture_folder / "NormalMap_cf_m_panst_02.png").write_bytes(b"normal")
+    (texture_folder / "AnotherRamp_cf_m_panst_02.png").write_bytes(b"ramp")
+    (eye_folder / "以骸绿.png").write_bytes(b"eye texture")
+    (source / "another_eyeover 拷贝.png").write_bytes(b"overlay")
+    (source / "免责声明.png").write_bytes(b"notice")
+    (texture_folder / "屏幕截图 2025-07-16.png").write_bytes(b"screenshot")
+
+    plan = scan_cleanup(_options(
+        source,
+        skip_unrelated_resources=True,
+        preserve_top_level_folders=True,
+    ))
+    texture_names = {
+        Path(entry.source).name
+        for entry in plan.entries
+        if entry.kind == "texture"
+    }
+
+    assert texture_names == {
+        "正常1.png",
+        "NormalMap_cf_m_panst_02.png",
+        "AnotherRamp_cf_m_panst_02.png",
+        "以骸绿.png",
+        "another_eyeover 拷贝.png",
+    }
+    skipped_names = {Path(path).name for path in plan.skipped_paths}
+    assert {"免责声明.png", "屏幕截图 2025-07-16.png"}.issubset(skipped_names)
+
+
 def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()

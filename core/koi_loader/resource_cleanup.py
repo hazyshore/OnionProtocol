@@ -34,7 +34,9 @@ _CARD_TYPES = {
 _VISIBLE_SUFFIXES = {".png", ".zip", ".zipmod", ".zi_mod", ".zi_"}
 _ZIP_SUFFIXES = {".zip", ".zipmod", ".zi_mod", ".zi_"}
 _DEFAULT_TEXTURE_KEYWORDS = (
-    "tex", "texture", "overlay", "body overlay", "face overlay", "tattoo", "skin", "detailmask", "alpha", "mask"
+    "tex", "texture", "overlay", "body overlay", "face overlay", "eye overlay", "eyeover",
+    "tattoo", "skin", "detailmask", "alpha", "mask", "normalmap", "normal map", "ramp",
+    "diffuse", "albedo", "emission", "specular", "bump", "贴图", "纹理", "材质", "法线", "遮罩",
 )
 _DEFAULT_HIGHHEEL_KEYWORDS = (
     "heel", "highheel", "high heel", "stiletto", "stiletto heels", "shoe", "shoes", "高跟", "高跟鞋"
@@ -90,8 +92,13 @@ _MANIFEST_TIME_INTERVAL_SECONDS = 60.0
 _CARD_DETECTION_EXTRA_READ_BYTES = 2 * 1024 * 1024
 
 _CONTEXT_PREVIEW_MARKERS = ("preview", "预览", "thumb", "thumbnail", "render", "pic")
+_PREVIEW_FILENAME_MARKERS = (
+    "screenshot", "screen shot", "screen_capture", "screencapture",
+    "屏幕截图", "截图", "スクリーンショット",
+)
 _CONTEXT_TEXTURE_MARKERS = (
-    "overlay", "overlays", "texture", "textures", "chara_tex", "studio_tex", "maintex", "tex", "贴图"
+    "overlay", "overlays", "texture", "textures", "chara_tex", "studio_tex", "maintex", "tex",
+    "normalmap", "normal map", "ramp", "贴图", "纹理", "材质", "法线", "遮罩", "纹", "服装眼睛",
 )
 _CONTEXT_HIGHHEEL_MARKERS = (
     "stiletto", "highheel", "high heel", "heels", "bepinex_config_stiletto_heels", "高跟", "鞋"
@@ -252,7 +259,7 @@ def _context_game_generation(path: Path) -> tuple[str, str, str]:
 def _has_context_marker(part: str, marker: str) -> bool:
     folded = part.casefold()
     marker = marker.casefold()
-    if marker in {"pic", "tex", "shoe", "kk", "kks"}:
+    if marker in {"pic", "tex", "shoe", "kk", "kks", "纹"}:
         return folded == marker or bool(re.search(rf"(?<![a-z]){re.escape(marker)}(?![a-z])", folded))
     return marker in folded
 
@@ -267,6 +274,11 @@ def _context_category(path: Path) -> tuple[str, str]:
         if any(_has_context_marker(raw, marker) for marker in _CONTEXT_TEXTURE_MARKERS):
             return "texture", raw
     return "", ""
+
+
+def _preview_filename_marker(path: Path) -> str:
+    folded = path.stem.casefold()
+    return next((marker for marker in _PREVIEW_FILENAME_MARKERS if marker.casefold() in folded), "")
 
 
 def _context_author(path: Path) -> str:
@@ -1025,10 +1037,15 @@ def _entry_for_path(
             entry.target = _target_relative(entry)
             return entry
         context_kind, context_marker = _context_category(path)
+        filename_preview = _preview_filename_marker(path)
         keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
-        if context_kind == "preview" and suffix in _IMAGE_EXTENSIONS:
+        if (filename_preview or context_kind == "preview") and suffix in _IMAGE_EXTENSIONS:
             entry.kind = "preview"
-            entry.reason = f"preview_folder:{context_marker}"
+            entry.reason = (
+                f"preview_filename:{filename_preview}"
+                if filename_preview
+                else f"preview_folder:{context_marker}"
+            )
             _apply_context_hints(entry, path, options)
             # Keep preview images together regardless of whether the image is
             # PNG (handled in this card-probe branch) or another image type.
@@ -1092,6 +1109,7 @@ def _entry_for_path(
         return None
 
     context_kind, context_marker = _context_category(path)
+    filename_preview = _preview_filename_marker(path)
     keyword = _contains_keyword(path, options.texture_keywords) if suffix in _TEXTURE_EXTENSIONS else ""
     post_processing_reason = _post_processing_config_reason(path, Path(root.name) / Path(relative))
     if post_processing_reason:
@@ -1100,9 +1118,13 @@ def _entry_for_path(
         entry.reason = f"post_processing_config:{post_processing_reason}"
         context_path = _relative_context_path(path, options)
         entry.author = _context_author(context_path) or _context_name(context_path)
-    elif context_kind == "preview" and suffix in _IMAGE_EXTENSIONS:
+    elif (filename_preview or context_kind == "preview") and suffix in _IMAGE_EXTENSIONS:
         entry.kind = "preview"
-        entry.reason = f"preview_folder:{context_marker}"
+        entry.reason = (
+            f"preview_filename:{filename_preview}"
+            if filename_preview
+            else f"preview_folder:{context_marker}"
+        )
     elif keyword or (context_kind == "texture" and suffix in _TEXTURE_EXTENSIONS):
         entry.kind = "texture"
         entry.category = "贴图"
