@@ -10,6 +10,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
+import struct
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Literal, Sequence
@@ -26,6 +27,7 @@ TimelineConfidence = Literal["high", "medium", "low"]
 MAX_TIMELINE_XML_BYTES = 64 * 1024 * 1024
 MAX_TIMELINE_EXTRA_READ_BYTES = 256 * 1024 * 1024
 TIMELINE_STREAM_CHUNK_BYTES = 4 * 1024 * 1024
+TIMELINE_KKEX_SEARCH_CHUNK_BYTES = 4 * 1024 * 1024
 MIN_ANIMATION_KEYFRAMES = 3
 
 
@@ -367,6 +369,175 @@ def inspect_scene_timeline(path: str | Path) -> SceneTimelineInfo:
     return info
 
 
+def _stream_read(handle, position: int, size: int, limit: int) -> bytes:
+    if position < 0 or size < 0 or position + size > limit:
+        raise ValueError("truncated MessagePack value")
+    handle.seek(position)
+    value = handle.read(size)
+    if len(value) != size:
+        raise ValueError("truncated MessagePack value")
+    return value
+
+
+def _stream_msgpack_length(handle, position: int, size: int, limit: int) -> int:
+    return int.from_bytes(_stream_read(handle, position, size, limit), "big")
+
+
+def _stream_msgpack_container(handle, position: int, limit: int) -> tuple[str, int, int] | None:
+    marker = _stream_read(handle, position, 1, limit)[0]
+    if 0x80 <= marker <= 0x8F:
+        return "map", marker & 0x0F, position + 1
+    if 0x90 <= marker <= 0x9F:
+        return "array", marker & 0x0F, position + 1
+    if marker == 0xDC:
+        return "array", _stream_msgpack_length(handle, position + 1, 2, limit), position + 3
+    if marker == 0xDD:
+        return "array", _stream_msgpack_length(handle, position + 1, 4, limit), position + 5
+    if marker == 0xDE:
+        return "map", _stream_msgpack_length(handle, position + 1, 2, limit), position + 3
+    if marker == 0xDF:
+        return "map", _stream_msgpack_length(handle, position + 1, 4, limit), position + 5
+    return None
+
+
+def _stream_msgpack_value_end(handle, position: int, limit: int, *, depth: int = 0) -> int:
+    """Skip one MessagePack value using seeks for string/binary payload bodies."""
+    if depth > 512:
+        raise ValueError("MessagePack nesting is too deep")
+    marker = _stream_read(handle, position, 1, limit)[0]
+    container = _stream_msgpack_container(handle, position, limit)
+    if container is not None:
+        kind, count, cursor = container
+        values = count * 2 if kind == "map" else count
+        for _ in range(values):
+            cursor = _stream_msgpack_value_end(handle, cursor, limit, depth=depth + 1)
+        return cursor
+    if marker <= 0x7F or marker >= 0xE0 or marker in {0xC0, 0xC2, 0xC3}:
+        return position + 1
+    if 0xA0 <= marker <= 0xBF:
+        end = position + 1 + (marker & 0x1F)
+        _stream_read(handle, position, end - position, limit)
+        return end
+    fixed_sizes = {
+        0xCA: 4, 0xCB: 8, 0xCC: 1, 0xCD: 2, 0xCE: 4, 0xCF: 8,
+        0xD0: 1, 0xD1: 2, 0xD2: 4, 0xD3: 8,
+        0xD4: 2, 0xD5: 3, 0xD6: 5, 0xD7: 9, 0xD8: 17,
+    }
+    if marker in fixed_sizes:
+        end = position + 1 + fixed_sizes[marker]
+        _stream_read(handle, position, end - position, limit)
+        return end
+    length_formats = {
+        0xC4: (1, 0), 0xC5: (2, 0), 0xC6: (4, 0),
+        0xC7: (1, 1), 0xC8: (2, 1), 0xC9: (4, 1),
+        0xD9: (1, 0), 0xDA: (2, 0), 0xDB: (4, 0),
+    }
+    if marker in length_formats:
+        prefix_size, extra_size = length_formats[marker]
+        data_size = _stream_msgpack_length(handle, position + 1, prefix_size, limit)
+        end = position + 1 + prefix_size + extra_size + data_size
+        if end > limit:
+            raise ValueError("truncated MessagePack value")
+        return end
+    raise ValueError(f"unsupported MessagePack marker 0x{marker:02x}")
+
+
+def _decode_stream_msgpack_key(handle, start: int, end: int, limit: int) -> str:
+    blob = _stream_read(handle, start, end - start, limit)
+    if not blob:
+        return ""
+    marker = blob[0]
+    if 0xA0 <= marker <= 0xBF:
+        raw = blob[1 : 1 + (marker & 0x1F)]
+    elif marker == 0xD9 and len(blob) >= 2:
+        raw = blob[2 : 2 + blob[1]]
+    elif marker == 0xDA and len(blob) >= 3:
+        length = int.from_bytes(blob[1:3], "big")
+        raw = blob[3 : 3 + length]
+    elif marker == 0xDB and len(blob) >= 5:
+        length = int.from_bytes(blob[1:5], "big")
+        raw = blob[5 : 5 + length]
+    else:
+        return ""
+    return raw.decode("utf-8", errors="replace")
+
+
+def _find_scene_kkex_block(handle, start: int, end: int, cancel: Callable[[], bool] | None) -> tuple[int, int] | None:
+    """Find the final scene-level KKEx block and validate that it ends at EOF."""
+    token = b"\x04KKEx"
+    cursor = end
+    suffix = b""
+    while cursor > start:
+        if cancel is not None and cancel():
+            return None
+        chunk_start = max(start, cursor - TIMELINE_KKEX_SEARCH_CHUNK_BYTES)
+        handle.seek(chunk_start)
+        chunk = handle.read(cursor - chunk_start)
+        if not chunk:
+            return None
+        window = chunk + suffix
+        search_end = len(window)
+        while True:
+            relative = window.rfind(token, 0, search_end)
+            if relative < 0:
+                break
+            absolute = chunk_start + relative
+            header = _stream_read(handle, absolute + len(token), 8, end)
+            _version, length = struct.unpack("<ii", header)
+            data_start = absolute + len(token) + 8
+            if length >= 0 and data_start + length == end:
+                return data_start, end
+            search_end = relative
+        suffix = chunk[: len(token) - 1]
+        cursor = chunk_start
+    return None
+
+
+def _inspect_scene_timeline_kkex_index(
+    target: Path,
+    start: int,
+    end: int,
+    cancel: Callable[[], bool] | None,
+) -> SceneTimelineInfo | None:
+    """Use the scene KKEx map to skip large unrelated plugin values."""
+    try:
+        with target.open("rb") as handle:
+            block = _find_scene_kkex_block(handle, start, end, cancel)
+            if block is None:
+                return None
+            data_start, data_end = block
+            container = _stream_msgpack_container(handle, data_start, data_end)
+            if container is None or container[0] != "map":
+                return None
+            _kind, count, cursor = container
+            for _ in range(count):
+                if cancel is not None and cancel():
+                    return SceneTimelineInfo(
+                        classification="unknown",
+                        classification_confidence="low",
+                        parse_error="cancelled",
+                    )
+                key_start = cursor
+                key_end = _stream_msgpack_value_end(handle, key_start, data_end)
+                key = _decode_stream_msgpack_key(handle, key_start, key_end, data_end)
+                value_start = key_end
+                value_end = _stream_msgpack_value_end(handle, value_start, data_end)
+                if key.casefold() == "timeline":
+                    value_size = value_end - value_start
+                    if value_size > MAX_TIMELINE_XML_BYTES + 1024 * 1024:
+                        return None
+                    value = _stream_read(handle, value_start, value_size, data_end)
+                    xml, extract_error = _extract_timeline_xml(b"timeline " + value)
+                    if extract_error or not xml:
+                        return None
+                    return analyze_scene_timeline_bytes(b"timeline sceneInfo " + xml)
+                cursor = value_end
+            return SceneTimelineInfo(classification="static", timeline_present=False)
+    except Exception:
+        # Older or malformed cards still use the established byte scanner.
+        return None
+
+
 def inspect_scene_timeline_stream(
     path: str | Path,
     *,
@@ -408,6 +579,10 @@ def inspect_scene_timeline_stream(
     end = file_size if extra_size is None else min(file_size, start + max(int(extra_size or 0), 0))
     if end <= start:
         return SceneTimelineInfo(classification="static", timeline_present=False)
+
+    indexed = _inspect_scene_timeline_kkex_index(target, start, end, cancel)
+    if indexed is not None:
+        return indexed
 
     marker_token = b"timeline"
     scene_token = b"sceneInfo"

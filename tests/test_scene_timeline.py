@@ -1,4 +1,6 @@
 import base64
+import msgpack
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -132,6 +134,46 @@ class SceneTimelineTests(unittest.TestCase):
             self.assertEqual(info.classification, "unknown")
             self.assertEqual(info.parse_error, "cancelled")
             self.assertGreaterEqual(checks, 2)
+
+    def test_stream_inspection_uses_kkex_index_and_skips_large_static_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "large-indexed-static.png"
+            plugin_data = msgpack.packb(
+                {"rendererEditor": [1, {"xml": b"not timeline"}]},
+                use_bin_type=True,
+            )
+            kkex = b"\x04KKEx" + struct.pack("<ii", 3, len(plugin_data)) + plugin_data
+            path.write_bytes(PNG_1X1 + (b"\x00" * (12 * 1024 * 1024)) + kkex)
+
+            with patch.object(
+                scene_timeline_module,
+                "TIMELINE_KKEX_SEARCH_CHUNK_BYTES",
+                1024,
+            ):
+                info = inspect_scene_timeline_stream(path)
+
+            self.assertEqual(info.classification, "static")
+            self.assertFalse(info.timeline_present)
+
+    def test_stream_inspection_reads_timeline_value_from_kkex_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "indexed-dynamic.png"
+            xml_blob = timeline_blob(tracks=2, keyframes=2)
+            xml = xml_blob[xml_blob.find(b"<root") :]
+            plugin_data = msgpack.packb(
+                {
+                    "largeAudioPlugin": [0, {"audio": b"\x7f" * (2 * 1024 * 1024)}],
+                    "timeline": [0, {"sceneInfo": xml.decode("utf-8")}],
+                },
+                use_bin_type=True,
+            )
+            kkex = b"\x04KKEx" + struct.pack("<ii", 3, len(plugin_data)) + plugin_data
+            path.write_bytes(PNG_1X1 + kkex)
+
+            info = inspect_scene_timeline_stream(path)
+
+            self.assertEqual(info.classification, "dynamic")
+            self.assertTrue(info.timeline_present)
 
     def test_duration_formatter_floors_fractional_seconds(self):
         self.assertEqual(format_timeline_duration(70.99), "1m10")
