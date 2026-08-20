@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from app.i18n import tr
 import hashlib
+import io
 import json
-import re
+import os
 import time
 import urllib.error
 import urllib.parse
@@ -16,6 +17,11 @@ from typing import Callable, Iterable
 from core.device_identity import stable_device_hash
 
 from .zipmod_reader import read_zipmod_manifest
+
+try:
+    import urllib3
+except Exception:  # pragma: no cover - 精简源码环境允许退回标准库
+    urllib3 = None  # type: ignore[assignment]
 
 
 MAX_RESOLVE_GUIDS = 80
@@ -90,6 +96,158 @@ class CloudMirrorDownloadResult:
     ok: bool = False
     error: str = ""
     sha256: str = ""
+
+
+class _PooledDownloadResponse:
+    def __init__(self, response) -> None:
+        self._response = response
+        self.headers = response.headers
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def read(self, size: int = -1) -> bytes:
+        amount = None if size is None or size < 0 else int(size)
+        return self._response.read(amt=amount, decode_content=True)
+
+    def close(self) -> None:
+        response = self._response
+        if response is None:
+            return
+        self._response = None
+        try:
+            response.close()
+        finally:
+            response.release_conn()
+
+
+class CloudMirrorHttpClient:
+    """Thread-safe keep-alive pool shared by concurrent cloud downloads."""
+
+    def __init__(self, *, max_connections: int = 3) -> None:
+        self.max_connections = max(1, int(max_connections or 1))
+        self._manager = self._build_manager()
+
+    @property
+    def pooling_enabled(self) -> bool:
+        return self._manager is not None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def _build_manager(self):
+        if urllib3 is None:
+            return None
+        proxies = urllib.request.getproxies()
+        proxy_url = str(proxies.get("https") or proxies.get("http") or "").strip()
+        if proxy_url:
+            scheme = urllib.parse.urlparse(proxy_url).scheme.lower()
+            if scheme not in {"http", "https"}:
+                return None
+            return urllib3.ProxyManager(
+                proxy_url,
+                num_pools=self.max_connections,
+                maxsize=self.max_connections,
+                block=True,
+            )
+        return urllib3.PoolManager(
+            num_pools=self.max_connections,
+            maxsize=self.max_connections,
+            block=True,
+        )
+
+    @staticmethod
+    def _timeout(value: float):
+        timeout = max(float(value or 30.0), 0.1)
+        return urllib3.Timeout(connect=timeout, read=timeout)
+
+    @staticmethod
+    def _http_error(url: str, response) -> urllib.error.HTTPError:
+        try:
+            detail = response.read(amt=4096, decode_content=True)
+        except Exception:
+            detail = b""
+        headers = response.headers
+        status = int(response.status or 500)
+        reason = str(response.reason or "HTTP error")
+        try:
+            response.close()
+        finally:
+            response.release_conn()
+        return urllib.error.HTTPError(url, status, reason, headers, io.BytesIO(detail))
+
+    def post_json(
+        self,
+        url: str,
+        payload: dict,
+        *,
+        token: str = "",
+        device_hash: str = "",
+        timeout: float = 30.0,
+    ) -> dict:
+        if self._manager is None:
+            return _post_json(url, payload, token=token, device_hash=device_hash, timeout=timeout)
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        try:
+            response = self._manager.request(
+                "POST",
+                url,
+                body=body,
+                headers=_headers(token, device_hash),
+                timeout=self._timeout(timeout),
+                retries=False,
+                preload_content=True,
+            )
+        except Exception as exc:
+            raise CloudMirrorError(tr("report.post_json.text_7b59ccbe5a", value1=exc)) from exc
+        raw = bytes(response.data or b"")
+        if int(response.status or 0) >= 400:
+            detail = raw.decode("utf-8", errors="replace")[:500]
+            raise CloudMirrorError(
+                tr("report.post_json.text_0b74c5845e", value1=response.status, value2=detail)
+            )
+        try:
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+        except Exception as exc:
+            raise CloudMirrorError(tr("report.post_json.text_97c4b0c4d3")) from exc
+        if not isinstance(data, dict):
+            raise CloudMirrorError(tr("report.post_json.text_0469293f8d"))
+        return data
+
+    def urlopen(self, request, timeout: float = 30.0):
+        if self._manager is None:
+            return urllib.request.urlopen(request, timeout=timeout)
+        url = str(getattr(request, "full_url", "") or request)
+        method = request.get_method() if hasattr(request, "get_method") else "GET"
+        headers = dict(request.header_items()) if hasattr(request, "header_items") else {}
+        try:
+            response = self._manager.request(
+                method,
+                url,
+                headers=headers,
+                timeout=self._timeout(timeout),
+                retries=False,
+                preload_content=False,
+            )
+        except Exception as exc:
+            raise urllib.error.URLError(exc) from exc
+        if int(response.status or 0) >= 400:
+            raise self._http_error(url, response)
+        return _PooledDownloadResponse(response)
+
+    def close(self) -> None:
+        manager = self._manager
+        self._manager = None
+        if manager is not None:
+            manager.clear()
 
 
 def normalize_guid(value: object) -> str:
@@ -498,6 +656,24 @@ def _unique_destination(directory: Path, filename: str) -> Path:
     raise FileExistsError(tr("report.unique_destination.text_0f69afd131", value1=target))
 
 
+def _reserve_download_destination(directory: Path, filename: str) -> tuple[Path, Path]:
+    stem = Path(filename).stem
+    suffix = Path(filename).suffix
+    for index in range(10000):
+        candidate_name = filename if index == 0 else f"{stem} ({index}){suffix}"
+        target = directory / candidate_name
+        temp = target.with_name(target.name + ".download")
+        if target.exists():
+            continue
+        try:
+            descriptor = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            continue
+        os.close(descriptor)
+        return target, temp
+    raise FileExistsError(tr("report.unique_destination.text_0f69afd131", value1=directory / filename))
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as handle:
@@ -540,8 +716,11 @@ def download_cloud_mirror_entry(
     target_dir = Path(destination_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     filename = _safe_filename(entry.name, entry.guid)
-    target = _unique_destination(target_dir, filename)
-    temp = target.with_name(target.name + ".download")
+    try:
+        target, temp = _reserve_download_destination(target_dir, filename)
+    except Exception as exc:
+        result.error = str(exc)
+        return result
     opener = urlopen or urllib.request.urlopen
     try:
         for attempt in range(2):

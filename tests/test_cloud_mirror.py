@@ -5,11 +5,14 @@ import time
 import unittest
 import urllib.error
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from core.koi_loader.cloud_mirror import (
     CloudMirrorConfig,
     CloudMirrorEntry,
+    CloudMirrorHttpClient,
     download_cloud_mirror_entry,
     get_cloud_member_status,
     request_cloud_mirror_candidate_ticket,
@@ -60,6 +63,16 @@ class _Response:
 
 
 class CloudMirrorTests(unittest.TestCase):
+    def test_http_client_creates_three_connection_keep_alive_pool(self):
+        with patch("core.koi_loader.cloud_mirror.urllib.request.getproxies", return_value={}):
+            client = CloudMirrorHttpClient(max_connections=3)
+        try:
+            self.assertTrue(client.pooling_enabled)
+            self.assertEqual(client.max_connections, 3)
+        finally:
+            client.close()
+        self.assertFalse(client.pooling_enabled)
+
     def test_resolve_dedupes_invalid_guids_and_chunks_requests(self):
         calls = []
 
@@ -439,6 +452,42 @@ class CloudMirrorTests(unittest.TestCase):
             self.assertGreaterEqual(len(progress), 2)
             self.assertEqual(progress[0], (0, len(source_bytes)))
             self.assertEqual(progress[-1], (len(source_bytes), len(source_bytes)))
+
+    def test_concurrent_same_name_downloads_reserve_distinct_destinations(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            source = tmp / "source.zipmod"
+            _write_zipmod(source, "com.test.concurrent")
+            source_bytes = source.read_bytes()
+            digest = hashlib.sha256(source_bytes).hexdigest()
+            entries = [
+                CloudMirrorEntry(
+                    guid="com.test.concurrent",
+                    status="available",
+                    name="Concurrent.zipmod",
+                    sha256=digest,
+                    download_url=f"https://download.example/mod-{index}.zipmod",
+                )
+                for index in range(2)
+            ]
+
+            def download(entry):
+                return download_cloud_mirror_entry(
+                    entry,
+                    CloudMirrorConfig(enabled=True, timeout=5),
+                    tmp / "mods",
+                    urlopen=lambda request, timeout=30: _Response(source_bytes),
+                )
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                results = list(executor.map(download, entries))
+
+            self.assertTrue(all(result.ok for result in results), [result.error for result in results])
+            self.assertEqual(len({result.path for result in results}), 2)
+            self.assertEqual(
+                sorted(path.name for path in (tmp / "mods").glob("*.zipmod")),
+                ["Concurrent (1).zipmod", "Concurrent.zipmod"],
+            )
 
     def test_download_sends_token_only_to_endpoint_host(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

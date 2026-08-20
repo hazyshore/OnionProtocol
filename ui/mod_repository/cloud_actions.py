@@ -4,7 +4,9 @@ from __future__ import annotations
 
 
 from app.i18n import tr
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from threading import Lock
 
 import time
 
@@ -32,6 +34,8 @@ from core.koi_tools import (
 
 from core.koi_loader.cloud_mirror import (
     CloudMirrorEntry,
+    CloudMirrorDownloadResult,
+    CloudMirrorHttpClient,
     download_cloud_mirror_entry,
     normalize_cloud_config,
     resolve_cloud_mirror_v2,
@@ -928,6 +932,78 @@ def download_mod_usage_cloud_available(self) -> None:
     worker.start()
 
 
+CLOUD_DOWNLOAD_MAX_WORKERS = 3
+
+
+def _download_cloud_jobs_concurrently(
+    jobs: list[dict[str, object]],
+    config,
+    *,
+    max_workers: int = CLOUD_DOWNLOAD_MAX_WORKERS,
+    is_cancelled=None,
+    on_started=None,
+    on_transfer=None,
+    on_completed=None,
+    download_entry=download_cloud_mirror_entry,
+    http_client_factory=CloudMirrorHttpClient,
+) -> bool:
+    chosen = list(jobs or [])
+    if not chosen:
+        return False
+    cancelled = is_cancelled or (lambda: False)
+    worker_count = max(1, min(int(max_workers or 1), len(chosen)))
+
+    with http_client_factory(max_connections=worker_count) as http_client:
+        def run_one(index: int, job: dict[str, object]):
+            if cancelled():
+                return index, job, None
+            if on_started is not None:
+                on_started(index, job)
+            entry = job.get("entry")
+            destination = Path(str(job.get("destination") or ""))
+
+            def report_transfer(downloaded: int, file_total: int) -> None:
+                if on_transfer is not None:
+                    on_transfer(index, job, downloaded, file_total)
+
+            def post_json(url: str, payload: dict) -> dict:
+                return http_client.post_json(
+                    url,
+                    payload,
+                    token=str(getattr(config, "token", "") or ""),
+                    device_hash=str(getattr(config, "device_hash", "") or ""),
+                    timeout=float(getattr(config, "timeout", 30.0) or 30.0),
+                )
+
+            try:
+                result = download_entry(
+                    entry,
+                    config,
+                    destination,
+                    post_json=post_json,
+                    urlopen=http_client.urlopen,
+                    progress_callback=report_transfer,
+                )
+            except Exception as exc:
+                result = CloudMirrorDownloadResult(entry=entry, error=str(exc))
+            return index, job, result
+
+        with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="cloud-mod-download") as executor:
+            futures = [
+                executor.submit(run_one, index, job)
+                for index, job in enumerate(chosen, 1)
+            ]
+            skipped = False
+            for future in as_completed(futures):
+                index, job, result = future.result()
+                if result is None:
+                    skipped = True
+                    continue
+                if on_completed is not None:
+                    on_completed(index, job, result)
+    return bool(skipped or cancelled())
+
+
 class _CloudModDownloadWorker(QThread):
     progress = Signal(int, int, str)
     transferProgress = Signal(object, object, object, str, int, int)
@@ -941,17 +1017,16 @@ class _CloudModDownloadWorker(QThread):
     def run(self) -> None:
         total = len(self.jobs)
         total_size = sum(int(job.get("size") or 0) for job in self.jobs)
-        completed_size = 0
         started_at = time.monotonic()
         ok = 0
         errors: list[str] = []
         downloaded: dict[str, str] = {}
         index_jobs: dict[tuple[str, str, str, str], list[str]] = {}
-        cancelled = False
-        for index, job in enumerate(self.jobs, 1):
-            if self.isInterruptionRequested():
-                cancelled = True
-                break
+        completed_count = 0
+        transfer_lock = Lock()
+        file_progress = {index: 0 for index in range(1, total + 1)}
+
+        def job_details(job: dict[str, object]):
             job_key = (
                 str(job.get("key") or job.get("guid") or job.get("shader_name") or "")
                 .strip()
@@ -968,38 +1043,45 @@ class _CloudModDownloadWorker(QThread):
                 int(job.get("size") or getattr(entry, "size", 0) or 0)
             )
             total_size_text = _format_mod_size(int(job.get("total_size") or 0))
+            return job_key, guid, shader_name, entry, destination, label, size_text, total_size_text
+
+        def on_started(index: int, job: dict[str, object]) -> None:
+            _job_key, _guid, _shader_name, _entry, _destination, label, size_text, total_size_text = job_details(job)
+            with transfer_lock:
+                current_completed = completed_count
             self.progress.emit(
-                index - 1,
+                current_completed,
                 total,
                 tr("modrepo.run.text_14c5a87c89", value1=index, value2=total, value3=label, value4=size_text, value5=total_size_text),
             )
-            file_progress = {"downloaded": 0}
 
-            def on_progress(
-                downloaded: int, _file_total: int, *, current_label: str = label
-            ) -> None:
-                file_progress["downloaded"] = max(int(downloaded or 0), 0)
-                overall = completed_size + file_progress["downloaded"]
+        def on_transfer(index: int, job: dict[str, object], current: int, _file_total: int) -> None:
+            _job_key, _guid, _shader_name, _entry, _destination, label, _size_text, _total_size_text = job_details(job)
+            with transfer_lock:
+                file_progress[index] = max(int(current or 0), 0)
+                overall = sum(file_progress.values())
                 elapsed = max(time.monotonic() - started_at, 0.001)
                 speed = overall / elapsed
-                self.transferProgress.emit(
-                    overall,
-                    total_size,
-                    speed,
-                    tr("modrepo.on_progress.text_2d3e9304ed", value1=index, value2=total, value3=current_label),
-                    index,
-                    total,
-                )
-
-            result = download_cloud_mirror_entry(
-                entry, self.config, destination, progress_callback=on_progress
+            self.transferProgress.emit(
+                overall,
+                total_size,
+                speed,
+                tr("modrepo.on_progress.text_2d3e9304ed", value1=index, value2=total, value3=label),
+                index,
+                total,
             )
+
+        def on_completed(index: int, job: dict[str, object], result: CloudMirrorDownloadResult) -> None:
+            nonlocal ok, completed_count
+            job_key, guid, shader_name, _entry, _destination, label, size_text, _total_size_text = job_details(job)
             if result.ok:
                 ok += 1
                 downloaded[job_key] = result.path
-                completed_size += int(
-                    job.get("size") or file_progress.get("downloaded") or 0
-                )
+                with transfer_lock:
+                    file_progress[index] = max(
+                        int(job.get("size") or file_progress.get(index) or 0),
+                        file_progress.get(index, 0),
+                    )
                 index_source = job.get("index_source")
                 if index_source:
                     source_key, source_label, game, root = index_source
@@ -1007,13 +1089,27 @@ class _CloudModDownloadWorker(QThread):
                         (str(source_key), str(source_label), str(game), str(root)), []
                     ).append(result.path)
             else:
-                completed_size += int(file_progress.get("downloaded") or 0)
                 errors.append(
                     f"{guid or shader_name or job_key} | {label or '-'} | {result.error}"
                 )
+            with transfer_lock:
+                completed_count += 1
+                current_completed = completed_count
             self.progress.emit(
-                index, total, tr("modrepo.run.text_2d5c1c4e1c", value1=index, value2=total, value3=label, value4=size_text)
+                current_completed,
+                total,
+                tr("modrepo.run.text_2d5c1c4e1c", value1=current_completed, value2=total, value3=label, value4=size_text),
             )
+
+        cancelled = _download_cloud_jobs_concurrently(
+            self.jobs,
+            self.config,
+            max_workers=CLOUD_DOWNLOAD_MAX_WORKERS,
+            is_cancelled=self.isInterruptionRequested,
+            on_started=on_started,
+            on_transfer=on_transfer,
+            on_completed=on_completed,
+        )
 
         indexed_files = 0
         indexed_rows = 0
