@@ -130,6 +130,42 @@ class ZipmodDependencyResolverTests(unittest.TestCase):
             self.assertEqual(result.status, "installed")
             self.assertEqual(result.validation_status, "unique_guid")
 
+    def test_stale_index_candidate_is_not_treated_as_installed(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            path = tmp / "removed.zipmod"
+            info = _write_zipmod(path, "com.example.removed", category=105, slot=1)
+            path.unlink()
+            scan = ZipmodScanResult(root=str(tmp), index={info.guid: info})
+
+            result = ZipmodDependencyResolver().resolve(
+                scan,
+                ModRequirement(info.guid),
+                source="game",
+                confirmed_status="installed",
+                allow_guid_only_installed=True,
+            )
+
+            self.assertEqual(result.status, "not_found")
+
+    def test_size_changed_index_candidate_is_not_treated_as_installed(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            path = tmp / "changed.zipmod"
+            info = _write_zipmod(path, "com.example.changed", category=105, slot=1)
+            path.write_bytes(b"changed after indexing")
+            scan = ZipmodScanResult(root=str(tmp), index={info.guid: info})
+
+            result = ZipmodDependencyResolver().resolve(
+                scan,
+                ModRequirement(info.guid),
+                source="game",
+                confirmed_status="installed",
+                allow_guid_only_installed=True,
+            )
+
+            self.assertEqual(result.status, "not_found")
+
 
 if __name__ == "__main__":
     unittest.main()

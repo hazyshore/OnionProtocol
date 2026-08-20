@@ -5,6 +5,7 @@ from unittest.mock import patch
 import tempfile
 from pathlib import Path
 
+from core.koi_loader.cloud_mirror import CloudMirrorEntry
 from ui.mod_repository import cloud_actions as koi_zipmod_page
 from ui.mod_repository import dependency_table
 
@@ -288,6 +289,188 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
         self.assertEqual(captured["requirements"], [{"guid": "selected-missing", "category": "", "slot": "", "property_name": ""}])
         self.assertEqual(captured["shaders"], [])
         self.assertTrue(captured["started"])
+
+    def test_cloud_status_check_includes_guid_only_and_mismatch_rows(self):
+        harness = _Harness()
+        selected_rows = [
+            {
+                "guid": "guid-only",
+                "category": "105",
+                "slot": "1",
+                "property_name": "hair",
+                "local_status": dependency_table.LOCAL_GUID_ONLY,
+            },
+            {
+                "guid": "version-mismatch",
+                "category": "106",
+                "slot": "2",
+                "property_name": "clothes",
+                "local_status": dependency_table.LOCAL_VERSION_MISMATCH,
+            },
+        ]
+        captured = {}
+
+        class _Signal:
+            def connect(self, *_args, **_kwargs):
+                return None
+
+        class _Worker:
+            def __init__(self, requirements, shaders, _config):
+                captured["requirements"] = list(requirements)
+                captured["shaders"] = list(shaders)
+                self.progress = _Signal()
+                self.finishedResult = _Signal()
+                self.finished = _Signal()
+
+            def start(self):
+                captured["started"] = True
+
+            def deleteLater(self):
+                return None
+
+        config = SimpleNamespace(is_ready=True, max_guids_per_request=80)
+        with (
+            patch.object(koi_zipmod_page, "_zipmod_repository_busy", return_value=False),
+            patch.object(
+                koi_zipmod_page,
+                "_mod_usage_rows_for_current_scope",
+                return_value=(selected_rows, True),
+            ),
+            patch.object(koi_zipmod_page, "normalize_cloud_config", return_value=config),
+            patch.object(koi_zipmod_page, "_set_cloud_download_progress", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page, "_set_zipmod_repository_busy", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page, "_CloudStatusCheckWorker", _Worker),
+        ):
+            koi_zipmod_page.check_mod_usage_cloud_status(harness)
+
+        self.assertEqual(
+            captured["requirements"],
+            [
+                {
+                    "guid": "guid-only",
+                    "category": "105",
+                    "slot": "1",
+                    "property_name": "hair",
+                },
+                {
+                    "guid": "version-mismatch",
+                    "category": "106",
+                    "slot": "2",
+                    "property_name": "clothes",
+                },
+            ],
+        )
+        self.assertTrue(captured["started"])
+
+    def test_finish_cloud_status_matches_same_guid_by_category_and_slot(self):
+        harness = _Harness()
+        harness.koi_zipmod_mod_usage_rows = [
+            {
+                "guid": "shared-guid",
+                "category": "105",
+                "slot": "1",
+                "property_name": "hair",
+                "local_status": dependency_table.LOCAL_NOT_FOUND,
+            },
+            {
+                "guid": "shared-guid",
+                "category": "106",
+                "slot": "2",
+                "property_name": "clothes",
+                "local_status": dependency_table.LOCAL_GUID_ONLY,
+            },
+        ]
+        entries = [
+            CloudMirrorEntry(
+                guid="shared-guid",
+                status="available",
+                name="Hair candidate",
+                sha256="a" * 64,
+                expected_guid="shared-guid",
+                expected_category="105",
+                expected_slot="1",
+                expected_property_name="hair",
+            ),
+            CloudMirrorEntry(
+                guid="shared-guid",
+                status="available",
+                name="Clothes candidate",
+                sha256="b" * 64,
+                expected_guid="shared-guid",
+                expected_category="106",
+                expected_slot="2",
+                expected_property_name="clothes",
+            ),
+        ]
+
+        with (
+            patch.object(koi_zipmod_page, "refresh_mod_usage_table", lambda _self: None),
+            patch.object(koi_zipmod_page, "_set_cloud_download_progress", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page, "_set_zipmod_repository_busy", lambda *_args, **_kwargs: None),
+            patch.object(koi_zipmod_page.QMessageBox, "information"),
+        ):
+            koi_zipmod_page._finish_cloud_status_check(
+                harness,
+                {"entries": entries, "total_items": 2, "errors": []},
+            )
+
+        rows = harness.koi_zipmod_mod_usage_rows
+        self.assertEqual(rows[0]["cloud_name"], "Hair candidate")
+        self.assertEqual(rows[0]["_cloud_entry"].sha256, "a" * 64)
+        self.assertEqual(rows[1]["cloud_name"], "Clothes candidate")
+        self.assertEqual(rows[1]["_cloud_entry"].sha256, "b" * 64)
+
+    def test_cloud_worker_attaches_requirement_identity_to_legacy_response_order(self):
+        requirements = [
+            {
+                "guid": "shared-guid",
+                "category": "105",
+                "slot": "1",
+                "property_name": "hair",
+            },
+            {
+                "guid": "shared-guid",
+                "category": "106",
+                "slot": "2",
+                "property_name": "clothes",
+            },
+        ]
+        entries = [
+            CloudMirrorEntry(guid="shared-guid", status="not_found"),
+            CloudMirrorEntry(guid="shared-guid", status="not_found"),
+        ]
+        worker = koi_zipmod_page._CloudStatusCheckWorker(
+            requirements,
+            [],
+            SimpleNamespace(max_guids_per_request=80),
+        )
+        payloads = []
+        worker.finishedResult.connect(payloads.append)
+
+        with patch.object(
+            koi_zipmod_page,
+            "resolve_cloud_mirror_v2",
+            return_value=SimpleNamespace(entries=entries, errors=[]),
+        ):
+            worker.run()
+
+        resolved = payloads[0]["entries"]
+        self.assertEqual(
+            (
+                resolved[0].expected_category,
+                resolved[0].expected_slot,
+                resolved[0].expected_property_name,
+            ),
+            ("105", "1", "hair"),
+        )
+        self.assertEqual(
+            (
+                resolved[1].expected_category,
+                resolved[1].expected_slot,
+                resolved[1].expected_property_name,
+            ),
+            ("106", "2", "clothes"),
+        )
 
     def test_cloud_status_check_no_longer_skips_excluded_rows(self):
         harness = _Harness()

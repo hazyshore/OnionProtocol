@@ -534,6 +534,79 @@ class ZipmodModCheckQueueWorkerTests(unittest.TestCase):
             any("线程：普通卡 0 / 场景卡 4" in message for message in progress_messages)
         )
 
+    def test_process_item_error_retries_in_thread_instead_of_reporting_empty_card(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            card = Path(raw_tmp) / "retry.png"
+            card.write_bytes(b"card")
+            worker = _ZipmodModCheckQueueWorker(
+                [
+                    {
+                        "path": str(card),
+                        "file_type": "character",
+                        "game": "kk",
+                        "mods": "",
+                        "repo": "",
+                    }
+                ],
+                parse_workers=1,
+            )
+            finished_payloads = []
+
+            class TrackingExecutor:
+                def __init__(self, max_workers, **_kwargs):
+                    self.pool = NativeThreadPoolExecutor(max_workers=max_workers)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, exc_type, exc, traceback):
+                    self.pool.shutdown(wait=True)
+
+                def submit(self, fn, *args, **kwargs):
+                    return self.pool.submit(fn, *args, **kwargs)
+
+            def failed_batch(payloads):
+                return [
+                    (index, path, [], [], 0.01, "worker read failed")
+                    for index, path, _fallback, _file_type in payloads
+                ]
+
+            worker.finished.connect(finished_payloads.append)
+            with (
+                patch.object(koi_zipmod_page, "ProcessPoolExecutor", TrackingExecutor),
+                patch.object(
+                    koi_zipmod_page,
+                    "load_cached_full_card_dependencies_many",
+                    return_value={},
+                ),
+                patch.object(
+                    koi_zipmod_page,
+                    "load_mod_check_card_cache_many",
+                    return_value={},
+                ),
+                patch.object(
+                    koi_zipmod_page,
+                    "parse_card_mod_check_data_batch",
+                    side_effect=failed_batch,
+                ),
+                patch.object(
+                    koi_zipmod_page,
+                    "parse_card_mod_check_data",
+                    return_value=([ModRequirement("com.example.retry")], []),
+                ) as thread_parse,
+                patch.object(koi_zipmod_page, "write_mod_check_card_cache"),
+            ):
+                worker.run()
+
+            self.assertEqual(thread_parse.call_count, 1)
+            self.assertEqual(finished_payloads[0]["processed"], 1)
+            report = next(iter(finished_payloads[0]["reports"].values()))
+            self.assertEqual(
+                [requirement.guid for requirement in report.required],
+                ["com.example.retry"],
+            )
+            self.assertFalse(finished_payloads[0]["errors"])
+
     def test_mixed_queue_uses_shared_process_pool_for_regular_and_scene_jobs(self):
         jobs = [
             {

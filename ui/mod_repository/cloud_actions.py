@@ -48,6 +48,7 @@ from ui.mod_repository.dependency_table import (
     CLOUD_MULTI_CANDIDATE,
     CLOUD_NOT_LISTED,
     CLOUD_SHADER_AVAILABLE,
+    CLOUD_GUID_QUERY_LOCAL_STATUSES,
     LOCAL_DOWNLOADED,
     LOCAL_DOWNLOADED_TO_REPOSITORY,
     LOCAL_GUID_ONLY,
@@ -78,7 +79,10 @@ def check_mod_usage_cloud_status(self) -> None:
     requirements: list[dict[str, str]] = []
     seen_reqs: set[tuple[str, str, str, str]] = set()
     for row in rows:
-        if normalize_local_status(row.get("local_status")) != LOCAL_NOT_FOUND:
+        if (
+            normalize_local_status(row.get("local_status"))
+            not in CLOUD_GUID_QUERY_LOCAL_STATUSES
+        ):
             continue
         guid = str(row.get("guid", "") or "").strip().lower()
         if not guid:
@@ -254,6 +258,21 @@ def _cloud_candidate_entry_from_dict(
         )
         .strip()
         .lower(),
+        expected_category=str(
+            candidate.get("expected_category")
+            or getattr(parent, "expected_category", "")
+            or ""
+        ).strip(),
+        expected_slot=str(
+            candidate.get("expected_slot")
+            or getattr(parent, "expected_slot", "")
+            or ""
+        ).strip(),
+        expected_property_name=str(
+            candidate.get("expected_property_name")
+            or getattr(parent, "expected_property_name", "")
+            or ""
+        ).strip(),
         expected_shader=str(
             candidate.get("expected_shader")
             or parent_shader
@@ -316,6 +335,9 @@ def _dedupe_cloud_candidate_entries(
             "primary_guid",
             "match_confidence",
             "expected_guid",
+            "expected_category",
+            "expected_slot",
+            "expected_property_name",
             "expected_shader",
         ):
             if not getattr(existing, attr, "") and getattr(entry, attr, ""):
@@ -337,9 +359,46 @@ def _row_cloud_available_label(row: dict[str, object]) -> str:
     )
 
 
+def _cloud_requirement_key(
+    guid: object,
+    category: object = "",
+    slot: object = "",
+    property_name: object = "",
+) -> tuple[str, str, str, str]:
+    return (
+        str(guid or "").strip().lower(),
+        str(category or "").strip(),
+        str(slot or "").strip(),
+        str(property_name or "").strip().lower(),
+    )
+
+
+def _cloud_requirement_key_for_row(row: dict[str, object]) -> tuple[str, str, str, str]:
+    return _cloud_requirement_key(
+        row.get("guid"),
+        row.get("category"),
+        row.get("slot"),
+        row.get("property_name"),
+    )
+
+
+def _cloud_requirement_key_for_entry(entry: object) -> tuple[str, str, str, str]:
+    return _cloud_requirement_key(
+        getattr(entry, "expected_guid", "") or getattr(entry, "guid", ""),
+        getattr(entry, "expected_category", ""),
+        getattr(entry, "expected_slot", ""),
+        getattr(entry, "expected_property_name", ""),
+    )
+
+
 def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
     rows = list(getattr(self, "koi_zipmod_mod_usage_rows", []) or [])
     entries = list(result.get("entries") or [])
+    by_requirement = {
+        _cloud_requirement_key_for_entry(item): item
+        for item in entries
+        if str(getattr(item, "kind", "guid") or "guid").lower() != "shader"
+    }
     by_guid = {
         str(getattr(item, "guid", "") or "").strip().lower(): item
         for item in entries
@@ -352,9 +411,14 @@ def _finish_cloud_status_check(self, result: dict[str, object]) -> None:
     }
     for row in rows:
         entry = None
-        if normalize_local_status(row.get("local_status")) == LOCAL_NOT_FOUND:
+        if (
+            normalize_local_status(row.get("local_status"))
+            in CLOUD_GUID_QUERY_LOCAL_STATUSES
+        ):
             guid = str(row.get("guid", "") or "").strip().lower()
-            entry = by_guid.get(guid)
+            entry = by_requirement.get(_cloud_requirement_key_for_row(row))
+            if entry is None:
+                entry = by_guid.get(guid)
             available_label = CLOUD_AVAILABLE
         elif normalize_local_status(row.get("local_status")) == LOCAL_SHADER_UNMATCHED:
             shader = str(row.get("shader_name", "") or "").strip().lower()
@@ -1184,6 +1248,25 @@ class _CloudStatusCheckWorker(QThread):
                 tr("modrepo.run.text_bc905f03e7", value1=index, value2=total, value3=len(req_chunk), value4=len(shader_chunk)),
             )
             result = resolve_cloud_mirror_v2(req_chunk, shader_chunk, self.config)
+            guid_entries = [
+                item
+                for item in result.entries
+                if str(getattr(item, "kind", "guid") or "guid").lower()
+                != "shader"
+            ]
+            for requirement, entry in zip(req_chunk, guid_entries):
+                entry.expected_guid = str(
+                    requirement.get("guid", "") or ""
+                ).strip().lower()
+                entry.expected_category = str(
+                    requirement.get("category", "") or ""
+                ).strip()
+                entry.expected_slot = str(
+                    requirement.get("slot", "") or ""
+                ).strip()
+                entry.expected_property_name = str(
+                    requirement.get("property_name", "") or ""
+                ).strip()
             entries.extend(result.entries)
             errors.extend(result.errors)
             self.progress.emit(index, total, tr("modrepo.run.text_24b5cbefe1", value1=index, value2=total))

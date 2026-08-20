@@ -56,6 +56,12 @@ COPYABLE_LOCAL_STATUSES = {
     LOCAL_SHADER_REPOSITORY_AVAILABLE,
 }
 
+CLOUD_GUID_QUERY_LOCAL_STATUSES = {
+    LOCAL_NOT_FOUND,
+    LOCAL_GUID_ONLY,
+    LOCAL_VERSION_MISMATCH,
+}
+
 # i18n: exclude-start - legacy Chinese status values are accepted only as migration aliases
 _LEGACY_LOCAL_STATUS_IDS = {
     "已安装": LOCAL_INSTALLED,
@@ -236,7 +242,10 @@ def _merge_zipmod_scans(
 
 
 def _initial_cloud_status_for_mod_usage(self, guid: str, local_status: str) -> str:
-    if normalize_local_status(local_status) not in {LOCAL_NOT_FOUND, LOCAL_SHADER_UNMATCHED}:
+    if normalize_local_status(local_status) not in {
+        *CLOUD_GUID_QUERY_LOCAL_STATUSES,
+        LOCAL_SHADER_UNMATCHED,
+    }:
         return ""
     return CLOUD_UNCHECKED
 
@@ -541,7 +550,8 @@ def _update_mod_usage_cloud_button_state(self) -> None:
     busy = bool(getattr(self, "koi_zipmod_operation_busy", False))
     has_cloud_check_target = any(
         (
-            normalize_local_status(row.get("local_status")) == LOCAL_NOT_FOUND
+            normalize_local_status(row.get("local_status"))
+            in CLOUD_GUID_QUERY_LOCAL_STATUSES
             and bool(str(row.get("guid", "") or "").strip())
         )
         or (

@@ -30,6 +30,19 @@ def _path_key(info: ZipmodInfo) -> str:
     return f"{_clean_guid(getattr(info, 'guid', ''))}|{getattr(info, 'file_name', '')}"
 
 
+def _candidate_file_is_current(info: ZipmodInfo) -> bool:
+    """Reject stale persisted-index rows without walking an entire Mod root."""
+    raw = str(getattr(info, "path", "") or "").strip()
+    if not raw:
+        return True
+    try:
+        stat = Path(raw).stat()
+    except OSError:
+        return False
+    expected_size = int(getattr(info, "file_size", 0) or 0)
+    return not expected_size or int(stat.st_size) == expected_size
+
+
 def _as_int(value: object) -> int | None:
     text = str(value or "").strip()
     if not text:
@@ -64,7 +77,7 @@ def collect_zipmod_candidates(scan: ZipmodScanResult | None, raw_guid: str) -> l
     seen_paths: set[str] = set()
 
     def add(info: ZipmodInfo | None, matched_guid: str, method: str) -> None:
-        if info is None:
+        if info is None or not _candidate_file_is_current(info):
             return
         key = _path_key(info)
         if key in seen_paths:

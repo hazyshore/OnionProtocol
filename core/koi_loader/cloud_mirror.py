@@ -67,6 +67,9 @@ class CloudMirrorEntry:
     expected_guid: str = ""
     expected_shader: str = ""
     expires_at: float = 0.0
+    expected_category: str = ""
+    expected_slot: str = ""
+    expected_property_name: str = ""
 
     @property
     def available(self) -> bool:
@@ -373,6 +376,13 @@ def _entry_from_dict(data: dict) -> CloudMirrorEntry:
         match_confidence=str(data.get("match_confidence") or data.get("confidence") or "").strip().lower(),
         candidates=[item for item in candidates if isinstance(item, dict)],
         expected_guid=normalize_guid(data.get("expected_guid") or guid),
+        expected_category=str(
+            data.get("expected_category") or data.get("category") or ""
+        ).strip(),
+        expected_slot=str(data.get("expected_slot") or data.get("slot") or "").strip(),
+        expected_property_name=str(
+            data.get("expected_property_name") or data.get("property_name") or ""
+        ).strip(),
         expected_shader=str(data.get("expected_shader") or shader_name),
         expires_at=float(data.get("expires_at") or 0.0),
     )

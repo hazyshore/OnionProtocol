@@ -2379,6 +2379,7 @@ class _ZipmodModCheckQueueWorker(QObject):
                 )
             scene_cache_records: list[CardDependencyCacheRecord] = []
             regular_cache_records: list[ModCheckCardCacheRecord] = []
+            process_parse_failures: dict[int, str] = {}
 
             def flush_scene_cache() -> None:
                 if not scene_cache_records:
@@ -2417,38 +2418,50 @@ class _ZipmodModCheckQueueWorker(QObject):
                 job_file_type = str(job.get("file_type", "") or "").strip().lower()
                 required_list = list(required or [])
                 if error:
-                    errors.append(f"{Path(path).name}: {error}")
-                else:
-                    self._cache_requirements_for_card(
-                        str(path),
-                        required_list,
-                        [],
-                        shader_requirements,
-                        plugin_records_collected=False,
-                        file_type=job_file_type,
+                    process_parse_failures[int(index)] = str(error)
+                    emit_progress(
+                        completed_parses,
+                        total,
+                        tr(
+                            "modrepo.run.text_e044aede61",
+                            value1=completed_parses,
+                            value2=total,
+                            value3=Path(path).name,
+                        ),
+                        "parse",
+                        force=True,
                     )
-                    if job_file_type == "scene":
-                        record = self._scene_cache_record(
-                            str(path),
-                            job_file_type,
-                            required_list,
-                            expected_signature=scene_job_signatures.get(int(index), ""),
-                        )
-                        if record is not None:
-                            scene_cache_records.append(record)
-                            if len(scene_cache_records) >= 64:
-                                flush_scene_cache()
-                    else:
-                        record = self._regular_cache_record(
-                            str(path),
-                            job_file_type,
-                            required_list,
-                            list(shader_requirements or []),
-                        )
-                        if record is not None:
-                            regular_cache_records.append(record)
-                            if len(regular_cache_records) >= 128:
-                                flush_regular_cache()
+                    return
+                self._cache_requirements_for_card(
+                    str(path),
+                    required_list,
+                    [],
+                    shader_requirements,
+                    plugin_records_collected=False,
+                    file_type=job_file_type,
+                )
+                if job_file_type == "scene":
+                    record = self._scene_cache_record(
+                        str(path),
+                        job_file_type,
+                        required_list,
+                        expected_signature=scene_job_signatures.get(int(index), ""),
+                    )
+                    if record is not None:
+                        scene_cache_records.append(record)
+                        if len(scene_cache_records) >= 64:
+                            flush_scene_cache()
+                else:
+                    record = self._regular_cache_record(
+                        str(path),
+                        job_file_type,
+                        required_list,
+                        list(shader_requirements or []),
+                    )
+                    if record is not None:
+                        regular_cache_records.append(record)
+                        if len(regular_cache_records) >= 128:
+                            flush_regular_cache()
                 parsed = self._parsed_card_job(
                     int(index),
                     total,
@@ -2604,7 +2617,7 @@ class _ZipmodModCheckQueueWorker(QObject):
             pending_scene_jobs = [
                 item for item in scene_jobs if item[0] not in parsed_by_index
             ]
-            if not use_process_parser and total > 0 and not self.cancelled and (
+            if total > 0 and not self.cancelled and (
                 pending_regular_jobs or pending_scene_jobs
             ):
                 scene_thread_workers = min(
@@ -2700,7 +2713,11 @@ class _ZipmodModCheckQueueWorker(QObject):
                             try:
                                 parsed = future.result()
                             except Exception as exc:
-                                errors.append(f"{Path(path).name}: {exc}")
+                                process_error = process_parse_failures.get(int(index), "")
+                                detail = str(exc)
+                                if process_error:
+                                    detail = f"{process_error}; thread retry: {detail}"
+                                errors.append(f"{Path(path).name}: {detail}")
                                 completed_parses += 1
                                 emit_progress(
                                     completed_parses,
