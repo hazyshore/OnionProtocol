@@ -4,7 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractItemModel, QThread, QUrl, Qt, QTimer
+from PySide6.QtCore import QAbstractItemModel, QObject, QThread, QUrl, Qt, QTimer, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -51,8 +51,9 @@ def _display_size(value: int) -> str:
     return "0 B"
 
 
-class ModUpgradePage:
+class ModUpgradePage(QObject):
     def __init__(self, window):
+        super().__init__(window)
         self.window = window
         self.plan: ModUpdatePlan | None = None
         self.thread: QThread | None = None
@@ -306,16 +307,17 @@ class ModUpgradePage:
         self.worker = ModUpgradeWorker("check", self.game_combo.currentData() or "kk", root, force=force, config=getattr(self.window, "koi_paths", {}))
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
-        self.worker.progress.connect(self._on_progress)
-        self.worker.finished.connect(self._on_check_finished)
-        self.worker.failed.connect(self._on_failed)
-        self.thread.finished.connect(self._clear_thread)
+        self.worker.progress.connect(self._on_progress, Qt.ConnectionType.QueuedConnection)
+        self.worker.finished.connect(self._on_check_finished, Qt.ConnectionType.QueuedConnection)
+        self.worker.failed.connect(self._on_failed, Qt.ConnectionType.QueuedConnection)
+        self.thread.finished.connect(self._clear_thread, Qt.ConnectionType.QueuedConnection)
         self.thread.start()
 
     def auto_check_startup(self):
         """Automatic startup checks are intentionally disabled."""
         return
 
+    @Slot(str, int, int, str)
     def _on_progress(self, stage, current, total, message):
         if int(total or 0) > 0:
             self.progress_bar.setRange(0, max(1, int(total)))
@@ -342,6 +344,7 @@ class ModUpgradePage:
             text = tr("modupgrade.simple.checking", value1="...")
         self.status_label.setText(text)
 
+    @Slot(object)
     def _on_check_finished(self, plan):
         self.plan = plan
         self.task_model.set_tasks(plan.tasks)
@@ -377,6 +380,7 @@ class ModUpgradePage:
             self.status_label.setText(self.status_label.text() + "\n" + "\n".join(plan.errors[:3]))
         self._finish_thread()
 
+    @Slot(str)
     def _on_failed(self, error):
         self.status_label.setText(tr("modupgrade.check_failed", value1=error))
         if not self._silent_check:
@@ -386,8 +390,11 @@ class ModUpgradePage:
     def _finish_thread(self):
         self._set_busy(False, self.status_label.text())
         if self.thread is not None:
+            if self.worker is not None:
+                self.worker.deleteLater()
             self.thread.quit()
 
+    @Slot()
     def _clear_thread(self):
         if self.thread is not None:
             self.thread.deleteLater()
@@ -534,12 +541,13 @@ class ModUpgradePage:
         self.worker = ModUpgradeWorker("apply", self.game_combo.currentData() or "kk", root, plan=self.plan, config=getattr(self.window, "koi_paths", {}), extra_paths=extras)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
-        self.worker.progress.connect(self._on_progress)
-        self.worker.finished.connect(self._on_apply_finished)
-        self.worker.failed.connect(self._on_failed)
-        self.thread.finished.connect(self._clear_thread)
+        self.worker.progress.connect(self._on_progress, Qt.ConnectionType.QueuedConnection)
+        self.worker.finished.connect(self._on_apply_finished, Qt.ConnectionType.QueuedConnection)
+        self.worker.failed.connect(self._on_failed, Qt.ConnectionType.QueuedConnection)
+        self.thread.finished.connect(self._clear_thread, Qt.ConnectionType.QueuedConnection)
         self.thread.start()
 
+    @Slot(object)
     def _on_apply_finished(self, batch):
         self.status_label.setText(tr("modupgrade.apply_finished", value1=batch.status))
         if getattr(batch, "errors", None):
@@ -651,10 +659,10 @@ class ModUpgradePage:
         self.worker = ModUpgradeWorker("restore", batches[row].get("game", "kk"), batches[row].get("game_root", ""), batch_path=batches[row].get("manifest_path", ""))
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
-        self.worker.progress.connect(self._on_progress)
-        self.worker.finished.connect(lambda batch: self._on_restore_finished(batch))
-        self.worker.failed.connect(self._on_failed)
-        self.thread.finished.connect(self._clear_thread)
+        self.worker.progress.connect(self._on_progress, Qt.ConnectionType.QueuedConnection)
+        self.worker.finished.connect(self._on_restore_finished, Qt.ConnectionType.QueuedConnection)
+        self.worker.failed.connect(self._on_failed, Qt.ConnectionType.QueuedConnection)
+        self.thread.finished.connect(self._clear_thread, Qt.ConnectionType.QueuedConnection)
         self.thread.start()
 
     def resume_batch(self, dialog, listing, batches):
@@ -667,12 +675,13 @@ class ModUpgradePage:
         self.worker = ModUpgradeWorker("resume", batches[row].get("game", "kk"), batches[row].get("game_root", ""), batch_path=batches[row].get("manifest_path", ""))
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
-        self.worker.progress.connect(self._on_progress)
-        self.worker.finished.connect(self._on_restore_finished)
-        self.worker.failed.connect(self._on_failed)
-        self.thread.finished.connect(self._clear_thread)
+        self.worker.progress.connect(self._on_progress, Qt.ConnectionType.QueuedConnection)
+        self.worker.finished.connect(self._on_restore_finished, Qt.ConnectionType.QueuedConnection)
+        self.worker.failed.connect(self._on_failed, Qt.ConnectionType.QueuedConnection)
+        self.thread.finished.connect(self._clear_thread, Qt.ConnectionType.QueuedConnection)
         self.thread.start()
 
+    @Slot(object)
     def _on_restore_finished(self, batch):
         self.status_label.setText(tr("modupgrade.restore_finished", value1=batch.status))
         if getattr(batch, "errors", None):

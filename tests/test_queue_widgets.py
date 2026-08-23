@@ -6,7 +6,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEventLoop, QThread, QTimer, Qt
+from PySide6.QtCore import QEventLoop, QObject, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QScrollBar, QWidget
 
@@ -26,6 +26,50 @@ def _app():
 
 
 class DropListWidgetTests(unittest.TestCase):
+    def test_mod_upgrade_progress_is_marshaled_to_gui_thread(self):
+        app = _app()
+        controller = ModUpgradePage.__new__(ModUpgradePage)
+        QObject.__init__(controller)
+        callback_threads = []
+        event_loop = QEventLoop()
+        worker_thread = QThread()
+
+        class ProgressEmitter(QObject):
+            progress = Signal(str, int, int, str)
+
+        class ProgressBar:
+            def setRange(self, _minimum, _maximum):
+                callback_threads.append(QThread.currentThread())
+
+            def setValue(self, _value):
+                callback_threads.append(QThread.currentThread())
+                worker_thread.quit()
+                event_loop.quit()
+
+        class StatusLabel:
+            def setText(self, _text):
+                callback_threads.append(QThread.currentThread())
+
+        controller.progress_bar = ProgressBar()
+        controller.status_label = StatusLabel()
+        emitter = ProgressEmitter()
+        emitter.moveToThread(worker_thread)
+        emitter.progress.connect(
+            controller._on_progress,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker_thread.started.connect(
+            lambda: emitter.progress.emit("mirror", 1, 2, "latest.json")
+        )
+
+        QTimer.singleShot(3000, event_loop.quit)
+        worker_thread.start()
+        event_loop.exec()
+        worker_thread.quit()
+        self.assertTrue(worker_thread.wait(3000))
+        self.assertGreaterEqual(len(callback_threads), 3)
+        self.assertTrue(all(thread is app.thread() for thread in callback_threads))
+
     def test_mod_upgrade_apply_button_requires_completed_check(self):
         class FakeWidget:
             def __init__(self):
