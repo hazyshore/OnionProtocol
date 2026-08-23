@@ -15,7 +15,7 @@ from typing import Callable, Iterable, Mapping
 
 from app.i18n import tr
 from core.koi_loader.card_detector import detect_card, detect_card_and_payload
-from core.koi_loader.scene_timeline import inspect_scene_timeline_stream
+from core.koi_loader.scene_timeline import inspect_scene_auto_motion, inspect_scene_timeline_stream
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 def _sanitize_card_filename_part(value: str, fallback: str = "item") -> str:
     """Keep generated paths portable without importing UI modules."""
@@ -752,6 +752,8 @@ class CleanupEntry:
     scene_timeline_classification: str = "static"
     scene_timeline_duration_seconds: float = 0.0
     scene_timeline_duration_known: bool = False
+    scene_auto_motion_present: bool = False
+    scene_auto_motion_sources: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -852,13 +854,15 @@ def _target_relative(entry: CleanupEntry) -> str:
     if entry.category == "场景卡":
         if not entry.scene_timeline_classification:
             return f"场景卡/{Path(entry.source).name}"
-        # Scene cards are grouped by whether they contain an actual Timeline,
-        # not by author.  ``timeline_present`` is the authoritative signal;
-        # the parser may call a rich Timeline an ``animation`` but it is still
-        # dynamic for cleanup output purposes.  Parse failures stay in the
-        # static bucket (with the warning retained on the entry) rather than
-        # being presented as a confirmed dynamic card.
-        scene_mode = "动态" if entry.scene_timeline_present else "静态"
+        # A real Timeline remains ``动态``. Scenes without Timeline but with a
+        # saved Studio/VMD playback state form the separate ``动态姿势`` class.
+        scene_mode = (
+            "动态"
+            if entry.scene_timeline_present
+            else "动态姿势"
+            if entry.scene_auto_motion_present or entry.scene_timeline_classification == "dynamic_pose"
+            else "静态"
+        )
         # Scene cards are shared by KK and KKS; do not split their output by
         # the game detector result.
         return f"场景卡/{scene_mode}/{Path(entry.source).name}"
@@ -1107,6 +1111,35 @@ def _entry_for_path(
                         entry.error = (entry.error + "; " if entry.error else "") + f"scene timeline: {parse_error}"
                     if warnings:
                         entry.reason += ";scene_timeline_warning:" + "|".join(warnings)
+                    if not entry.scene_timeline_present and not parse_error:
+                        # Reuse the card detector's payload when it contains
+                        # the complete scene. Larger scenes are read once more
+                        # only when Timeline was absent and this third class
+                        # actually needs the ordinary Studio object stream.
+                        motion_extra = None
+                        motion_extra_complete = True
+                        motion_png_size = 0
+                        motion_extra_size = None
+                        if card_payload is not None:
+                            payload_extra = bytes(getattr(card_payload, "extra_bytes", b"") or b"")
+                            motion_extra_size = int(getattr(card_payload, "extra_size", 0) or 0)
+                            motion_png_size = int(getattr(card_payload, "png_size", 0) or 0)
+                            motion_extra = payload_extra
+                            motion_extra_complete = motion_extra_size == len(payload_extra)
+                        motion = inspect_scene_auto_motion(
+                            path,
+                            extra_bytes=motion_extra,
+                            extra_complete=motion_extra_complete,
+                            png_size=motion_png_size,
+                            extra_size=motion_extra_size,
+                        )
+                        if motion.present:
+                            entry.scene_auto_motion_present = True
+                            entry.scene_auto_motion_sources = list(motion.sources)
+                            entry.scene_timeline_classification = "dynamic_pose"
+                            entry.reason += ";scene_auto_motion:" + "|".join(motion.sources)
+                        elif motion.parse_error:
+                            entry.reason += ";scene_auto_motion_warning:" + motion.parse_error
             if not entry.author:
                 entry.author = _context_author(context_path)
             _apply_context_hints(entry, path, options)

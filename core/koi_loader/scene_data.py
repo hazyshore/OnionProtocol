@@ -107,6 +107,7 @@ class SceneObjectSummary:
 class SceneEnvironmentSummary:
     parse_error: str = ""
     object_stream_end: int = 0
+    object_stream_complete: bool = False
     map_id: int = -1
     map_option: Optional[bool] = None
     sun_light_type: int = -1
@@ -1195,6 +1196,7 @@ def parse_scene_object_tree(extra: bytes, header: SceneHeaderInfo) -> tuple[list
             objects.extend(_parse_scene_object(stream, version, obj_type, depth=0, key=str(key), path=str(key)))
         object_stream_end = stream.pos
         env = _parse_scene_environment(stream, version, object_stream_end)
+        env.object_stream_complete = True
         return objects, env
     except Exception as exc:
         env = SceneEnvironmentSummary(parse_error=f"{exc} (pos={stream.pos})", object_stream_end=stream.pos)

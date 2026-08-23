@@ -49,6 +49,19 @@ class SceneTimelineInfo:
     warnings: list[str] = field(default_factory=list)
 
 
+@dataclass
+class SceneAutoMotionInfo:
+    """Automatic scene motion that does not depend on Timeline tracks."""
+
+    present: bool = False
+    character_animation_count: int = 0
+    animated_item_count: int = 0
+    active_route_count: int = 0
+    vmd_animation_count: int = 0
+    sources: list[str] = field(default_factory=list)
+    parse_error: str = ""
+
+
 def _case_variants(terms: Iterable[str]) -> Iterable[bytes]:
     for term in terms:
         yield term.encode("utf-8")
@@ -201,13 +214,150 @@ def _studio_animation_reference_count(scene_objects: Sequence[Any]) -> int:
         fields = getattr(scene_object, "fields", None)
         if not isinstance(fields, dict):
             continue
-        anime_info = fields.get("anime_info")
+        character = fields.get("character")
+        anime_info = (
+            character.get("anime_info")
+            if isinstance(character, dict)
+            else fields.get("anime_info")
+        )
         if not isinstance(anime_info, dict):
             continue
         values = (anime_info.get("group"), anime_info.get("category"), anime_info.get("no"))
         if any(isinstance(value, int) and value > 0 for value in values):
             count += 1
     return count
+
+
+def _nonzero_number(value: Any, *, epsilon: float = 1e-6) -> bool:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(number) and abs(number) > epsilon
+
+
+def analyze_scene_auto_motion(
+    scene_objects: Sequence[Any],
+    *,
+    extra_bytes: bytes = b"",
+) -> SceneAutoMotionInfo:
+    """Detect saved playback states that keep moving without Timeline.
+
+    Studio character animations, animated items and active routes are stored
+    in the ordinary scene object stream. KKVMDPlay stores its enabled state in
+    scene-level plugin XML. None of these mechanisms needs Timeline tracks, so
+    the organizer can place them in the separate ``dynamic pose`` class.
+    """
+
+    character_count = 0
+    item_count = 0
+    route_count = 0
+    for scene_object in scene_objects:
+        fields = getattr(scene_object, "fields", None)
+        if not isinstance(fields, dict):
+            continue
+
+        character = fields.get("character")
+        if isinstance(character, dict):
+            anime_info = character.get("anime_info")
+            has_animation_id = isinstance(anime_info, dict) and any(
+                isinstance(anime_info.get(key), int) and anime_info.get(key, 0) > 0
+                for key in ("group", "category", "no")
+            )
+            progressed = _nonzero_number(character.get("anime_normalized_time"))
+            playing = _nonzero_number(character.get("anime_speed"))
+            forced_loop = bool(character.get("is_anime_force_loop", False))
+            if forced_loop or (has_animation_id and playing and progressed):
+                character_count += 1
+
+        item = fields.get("item")
+        if isinstance(item, dict):
+            has_animation_id = any(
+                isinstance(item.get(key), int) and item.get(key, 0) > 0
+                for key in ("group", "category", "no")
+            )
+            if (
+                has_animation_id
+                and _nonzero_number(item.get("anime_speed"))
+                and _nonzero_number(item.get("anime_normalized_time"))
+            ):
+                item_count += 1
+
+        route = fields.get("route")
+        if isinstance(route, dict) and bool(route.get("active", False)):
+            route_count += 1
+
+    data = bytes(extra_bytes or b"")
+    vmd_count = len(re.findall(rb'VMDAnimEnabled\s*=\s*["\']True["\']', data, re.IGNORECASE))
+    # A saved camera VMD has no separate VMDAnimEnabled flag. A non-empty
+    # filename means KKVMDPlay has an actual camera motion assigned.
+    vmd_count += len(
+        re.findall(rb'Camera\.VMDFilename\s*=\s*["\'](?!["\'])[^"\']+["\']', data, re.IGNORECASE)
+    )
+
+    sources: list[str] = []
+    if character_count:
+        sources.append("character_animation")
+    if item_count:
+        sources.append("animated_item")
+    if route_count:
+        sources.append("active_route")
+    if vmd_count:
+        sources.append("vmd")
+    return SceneAutoMotionInfo(
+        present=bool(sources),
+        character_animation_count=character_count,
+        animated_item_count=item_count,
+        active_route_count=route_count,
+        vmd_animation_count=vmd_count,
+        sources=sources,
+    )
+
+
+def inspect_scene_auto_motion(
+    path: str | Path,
+    *,
+    extra_bytes: bytes | None = None,
+    extra_complete: bool = True,
+    png_size: int = 0,
+    extra_size: int | None = None,
+) -> SceneAutoMotionInfo:
+    """Read a scene card and detect automatic non-Timeline playback."""
+
+    try:
+        data = extra_bytes
+        if data is None:
+            payload = read_png_payload(Path(path), keep_png_bytes=False)
+            if not payload.is_png:
+                return SceneAutoMotionInfo(parse_error=payload.error or tr("timeline.error.not_png"))
+            data = payload.extra_bytes or b""
+            extra_complete = True
+        from .scene_data import parse_scene_header, parse_scene_object_tree
+
+        header = parse_scene_header(data or b"")
+        if header.parse_error:
+            return SceneAutoMotionInfo(parse_error=header.parse_error)
+        scene_objects, environment = parse_scene_object_tree(data or b"", header)
+        if not environment.object_stream_complete and not extra_complete:
+            # The detector's bounded payload ended inside the object tree.
+            # Fall back to a full read only for this genuinely large scene.
+            return inspect_scene_auto_motion(path)
+        if environment.parse_error and not scene_objects:
+            return SceneAutoMotionInfo(parse_error=environment.parse_error)
+        info = analyze_scene_auto_motion(scene_objects, extra_bytes=data or b"")
+        if info.present or extra_complete:
+            return info
+        # The object tree fitted in the detector's bounded prefix, while the
+        # scene-level KKVMDPlay block lives near EOF. Read only that MessagePack
+        # value instead of loading the entire remaining card.
+        indexed = _inspect_scene_vmd_motion_kkex_index(
+            Path(path),
+            max(0, int(png_size or 0)),
+            max(0, int(png_size or 0)) + max(0, int(extra_size or 0)),
+        )
+        return indexed if indexed is not None else info
+    except Exception as exc:
+        return SceneAutoMotionInfo(parse_error=str(exc))
 
 
 def _timeline_root(root: ET.Element, xml: bytes) -> bool:
@@ -548,6 +698,44 @@ def _inspect_scene_timeline_kkex_index(
         return None
 
 
+def _inspect_scene_vmd_motion_kkex_index(
+    target: Path,
+    start: int,
+    end: int,
+) -> SceneAutoMotionInfo | None:
+    """Read only KKVMDPlay's value from the final scene KKEx map."""
+
+    try:
+        file_size = target.stat().st_size
+        start = max(0, min(int(start), file_size))
+        end = max(start, min(int(end), file_size))
+        with target.open("rb") as handle:
+            block = _find_scene_kkex_block(handle, start, end, None)
+            if block is None:
+                return None
+            data_start, data_end = block
+            container = _stream_msgpack_container(handle, data_start, data_end)
+            if container is None or container[0] != "map":
+                return None
+            _kind, count, cursor = container
+            for _ in range(count):
+                key_start = cursor
+                key_end = _stream_msgpack_value_end(handle, key_start, data_end)
+                key = _decode_stream_msgpack_key(handle, key_start, key_end, data_end)
+                value_start = key_end
+                value_end = _stream_msgpack_value_end(handle, value_start, data_end)
+                if key.casefold() == "kkvmdplayextsave":
+                    value_size = value_end - value_start
+                    if value_size > 8 * 1024 * 1024:
+                        return None
+                    value = _stream_read(handle, value_start, value_size, data_end)
+                    return analyze_scene_auto_motion([], extra_bytes=value)
+                cursor = value_end
+            return SceneAutoMotionInfo()
+    except Exception:
+        return None
+
+
 def inspect_scene_timeline_stream(
     path: str | Path,
     *,
@@ -690,11 +878,14 @@ def timeline_filename_token(info: SceneTimelineInfo) -> str:
 
 
 __all__ = [
+    "SceneAutoMotionInfo",
     "SceneTimelineInfo",
     "TimelineClassification",
     "TimelineConfidence",
+    "analyze_scene_auto_motion",
     "analyze_scene_timeline_bytes",
     "format_timeline_duration",
+    "inspect_scene_auto_motion",
     "inspect_scene_timeline",
     "inspect_scene_timeline_stream",
     "timeline_filename_token",

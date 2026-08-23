@@ -196,6 +196,38 @@ def test_scene_cards_are_grouped_by_timeline_mode_not_author(tmp_path: Path, mon
     assert "/Scene Author/" not in dynamic.target
 
 
+def test_scene_card_without_timeline_uses_dynamic_pose_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    scene = source / "auto motion.png"
+    scene.write_bytes(base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII="
+    ))
+    original_detect_with_payload = cleanup_module.detect_card_and_payload
+
+    def fake_detect_with_payload(path, **kwargs):
+        _info, payload = original_detect_with_payload(path, **kwargs)
+        return SimpleNamespace(
+            is_card=True, card_type="scene", character_name="", scene_author="", author="",
+        ), payload
+
+    monkeypatch.setattr(cleanup_module, "detect_card_and_payload", fake_detect_with_payload)
+    monkeypatch.setattr(
+        cleanup_module,
+        "inspect_scene_auto_motion",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            present=True, sources=["character_animation"], parse_error="",
+        ),
+    )
+
+    entry = scan_cleanup(_options(source)).entries[0]
+
+    assert entry.target == "场景卡/动态姿势/auto motion.png"
+    assert entry.scene_timeline_present is False
+    assert entry.scene_auto_motion_present is True
+    assert entry.scene_timeline_classification == "dynamic_pose"
+
+
 def test_scene_timeline_split_can_be_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "source"
     source.mkdir()

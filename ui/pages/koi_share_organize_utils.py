@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 
 from app.i18n import tr
-from core.koi_loader.scene_timeline import inspect_scene_timeline
+from core.koi_loader.scene_timeline import inspect_scene_auto_motion, inspect_scene_timeline
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
 from ui.pages.koi_share_options import _detect_card_info
 
@@ -102,6 +102,7 @@ def mixed_centralized_subdir(
     file_type: str = "",
     scene_author: str = "",
     scene_timeline_present: bool = False,
+    scene_timeline_classification: str = "static",
 ) -> str:
     kind = str(kind or "").strip().lower()
     file_type = str(file_type or "").strip().lower()
@@ -110,7 +111,13 @@ def mixed_centralized_subdir(
     if kind != "card":
         return ""
     if file_type == "scene":
-        scene_mode = "动态" if scene_timeline_present else "静态"  # i18n: ignore - stable generated path segment.
+        scene_mode = (  # i18n: ignore - stable generated path segment.
+            "动态"
+            if scene_timeline_present
+            else "动态姿势"
+            if str(scene_timeline_classification or "") == "dynamic_pose"
+            else "静态"
+        )
         return f"场景卡/{scene_mode}"  # i18n: ignore - stable generated path segment.
     if file_type in {"coordinate", "clothes"}:
         return "服装卡"  # i18n: ignore - stable generated path segment.
@@ -125,12 +132,19 @@ def mixed_target_label(
     file_type: str = "",
     scene_author: str = "",
     scene_timeline_present: bool = False,
+    scene_timeline_classification: str = "static",
 ) -> tuple[str, str, str]:
     output_root = str(output_root or "").strip()
     layout_mode = "grouped" if layout_mode == "grouped" else "centralized"
     if kind == "card":
         target_subdir = (
-            mixed_centralized_subdir(kind, file_type, scene_author, scene_timeline_present)
+            mixed_centralized_subdir(
+                kind,
+                file_type,
+                scene_author,
+                scene_timeline_present,
+                scene_timeline_classification,
+            )
             if file_type == "scene" or layout_mode == "centralized"
             else f"{mixed_safe_group_name(group_name)}/card"
         )
@@ -188,6 +202,10 @@ def classify_mixed_file(
                     if timeline is not None:
                         scene_timeline_present = bool(timeline.timeline_present)
                         scene_timeline_classification = str(timeline.classification or "static")
+                        if not scene_timeline_present and not str(timeline.parse_error or ""):
+                            motion = inspect_scene_auto_motion(path)
+                            if motion.present:
+                                scene_timeline_classification = "dynamic_pose"
                 status_code = "pending"
                 status = tr("share.organize.status.pending")
             elif getattr(info, "is_png", False):
@@ -245,6 +263,7 @@ def classify_mixed_file(
         file_type,
         scene_author,
         scene_timeline_present,
+        scene_timeline_classification,
     )
     return {
         "path": str(path),

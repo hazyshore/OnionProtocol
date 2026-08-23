@@ -63,6 +63,39 @@ def test_grouped_repository_layout_also_uses_scene_timeline_folder() -> None:
     assert target.endswith(str(Path("场景卡") / "动态"))
 
 
+def test_repository_scan_detects_dynamic_pose_without_timeline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = tmp_path / "dynamic pose.png"
+    scene.write_bytes(b"\x89PNG\r\n\x1a\nscene")
+    monkeypatch.setattr(
+        organize_utils,
+        "_detect_card_info",
+        lambda _path: SimpleNamespace(
+            is_card=True, card_type="scene", character_name="Scene", scene_author="Author",
+        ),
+    )
+    monkeypatch.setattr(
+        organize_utils,
+        "inspect_scene_timeline",
+        lambda _path: SceneTimelineInfo(classification="static", timeline_present=False),
+    )
+    monkeypatch.setattr(
+        organize_utils,
+        "inspect_scene_auto_motion",
+        lambda _path: SimpleNamespace(present=True),
+    )
+
+    row = organize_utils.classify_mixed_file(
+        scene, tmp_path, str(tmp_path / "out"), "centralized"
+    )
+
+    assert row is not None
+    assert row["target_subdir"] == "场景卡/动态姿势"
+    assert row["scene_timeline_classification"] == "dynamic_pose"
+
+
 def test_repository_package_path_uses_timeline_metadata() -> None:
     assert _organized_card_subdir(
         {
@@ -80,4 +113,27 @@ def test_repository_package_path_uses_timeline_metadata() -> None:
             "scene_author": "Author",
         }
     ) == "场景卡/动态"
+    assert _organized_card_subdir(
+        {
+            "file_type": "scene",
+            "organize_scene_by_timeline": True,
+            "scene_timeline_present": False,
+            "scene_timeline_classification": "dynamic_pose",
+        }
+    ) == "场景卡/动态姿势"
 
+
+def test_repository_layout_supports_dynamic_pose_folder() -> None:
+    target, _action, subdir = organize_utils.mixed_target_label(
+        "card",
+        "D:/output",
+        "centralized",
+        "Scene Name",
+        "scene",
+        "Author",
+        False,
+        "dynamic_pose",
+    )
+
+    assert subdir == "场景卡/动态姿势"
+    assert target.endswith(str(Path("场景卡") / "动态姿势"))

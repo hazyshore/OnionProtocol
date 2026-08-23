@@ -83,7 +83,13 @@ def _organized_card_subdir(meta: Mapping[str, object] | None) -> str:
     card_type = _organized_card_type(meta)
     if card_type == "scene":
         if bool((meta or {}).get("organize_scene_by_timeline", False)):
-            scene_mode = "动态" if bool((meta or {}).get("scene_timeline_present", False)) else "静态"  # i18n: ignore - stable generated folder names.
+            scene_mode = (  # i18n: ignore - stable generated folder names.
+                "动态"
+                if bool((meta or {}).get("scene_timeline_present", False))
+                else "动态姿势"
+                if str((meta or {}).get("scene_timeline_classification") or "") == "dynamic_pose"
+                else "静态"
+            )
             return f"场景卡/{scene_mode}"  # i18n: ignore - stable generated folder names.
         author = _safe_name(str((meta or {}).get("scene_author") or tr("report.organized_card_subdir.text_9c5bde2a9e"))).strip() or tr("report.organized_card_subdir.text_9c5bde2a9e")
         return tr("report.organized_card_subdir.text_6c01e11937", value1=author)

@@ -10,6 +10,7 @@ from unittest.mock import patch
 from app.i18n import configure_i18n
 import core.koi_loader.scene_timeline as scene_timeline_module
 from core.koi_loader.scene_timeline import (
+    analyze_scene_auto_motion,
     analyze_scene_timeline_bytes,
     format_timeline_duration,
     inspect_scene_timeline,
@@ -108,6 +109,42 @@ class SceneTimelineTests(unittest.TestCase):
         self.assertEqual(info.classification, "static")
         self.assertEqual(info.studio_animation_reference_count, 1)
         self.assertTrue(info.warnings)
+
+    def test_detects_non_timeline_character_and_item_playback(self):
+        objects = [
+            SimpleNamespace(fields={"character": {
+                "anime_info": {"group": 4, "category": 148, "no": 14},
+                "anime_speed": 0.8,
+                "anime_normalized_time": 12.5,
+                "is_anime_force_loop": True,
+            }}),
+            SimpleNamespace(fields={"item": {
+                "group": 10,
+                "category": 3,
+                "no": 675,
+                "anime_speed": 4.0,
+                "anime_normalized_time": 200.0,
+            }}),
+        ]
+
+        info = analyze_scene_auto_motion(objects)
+
+        self.assertTrue(info.present)
+        self.assertEqual(info.character_animation_count, 1)
+        self.assertEqual(info.animated_item_count, 1)
+        self.assertEqual(info.sources, ["character_animation", "animated_item"])
+
+    def test_detects_enabled_vmd_but_not_disabled_vmd(self):
+        disabled = analyze_scene_auto_motion(
+            [], extra_bytes=b'<VMDCharaData VMDAnimEnabled="False" />'
+        )
+        enabled = analyze_scene_auto_motion(
+            [], extra_bytes=b'<VMDCharaData VMDAnimEnabled="True" />'
+        )
+
+        self.assertFalse(disabled.present)
+        self.assertTrue(enabled.present)
+        self.assertEqual(enabled.sources, ["vmd"])
 
     def test_inspect_reads_png_appended_data(self):
         with tempfile.TemporaryDirectory() as tmp:

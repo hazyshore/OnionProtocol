@@ -259,9 +259,12 @@ from .scene_data import (
 )
 
 from .scene_timeline import (
+    SceneAutoMotionInfo,
     SceneTimelineInfo,
+    analyze_scene_auto_motion,
     analyze_scene_timeline_bytes,
     format_timeline_duration,
+    inspect_scene_auto_motion,
     inspect_scene_timeline,
     inspect_scene_timeline_stream,
     timeline_filename_token,
