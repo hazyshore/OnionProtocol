@@ -4,7 +4,9 @@ from __future__ import annotations
 
 
 from app.i18n import tr
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+import threading
 
 import subprocess
 
@@ -12,7 +14,9 @@ import sys
 
 import time
 
-from PySide6.QtCore import QObject, QThread, Signal, Qt, Slot
+from PySide6.QtCore import QObject, QThread, QTimer, Signal, Qt, Slot
+
+from PySide6.QtGui import QIcon, QPixmap
 
 from PySide6.QtWidgets import (
     QMessageBox,
@@ -22,6 +26,10 @@ from PySide6.QtWidgets import (
 from core.koi_tools import (
     load_global_zipmod_scan,
     load_global_zipmod_preview_rows,
+)
+from core.koi_loader.zipmod_thumbnail import (
+    ZipmodThumbnailResult,
+    load_or_extract_zipmod_thumbnail,
 )
 
 
@@ -41,7 +49,217 @@ ZIPMOD_PREVIEW_PATH_ROLE = int(Qt.ItemDataRole.UserRole.value) + 1
 
 ZIPMOD_PREVIEW_GUID_ROLE = int(Qt.ItemDataRole.UserRole.value) + 2
 
+ZIPMOD_PREVIEW_THUMBNAIL_STATUS_ROLE = int(Qt.ItemDataRole.UserRole.value) + 3
+
+ZIPMOD_PREVIEW_THUMBNAIL_COLUMN = 0
+
+ZIPMOD_PREVIEW_GUID_COLUMN = 2
+
+ZIPMOD_PREVIEW_FULL_PATH_COLUMN = 9
+
 ZIPMOD_PREVIEW_HEADER_HEIGHT_SCALE = 0.4
+
+
+class _ZipmodThumbnailEvents(QObject):
+    resultReady = Signal(str, object)
+
+    def __init__(self, page) -> None:
+        super().__init__(page)
+        self.page = page
+        self.resultReady.connect(
+            self.apply_result,
+            Qt.ConnectionType.QueuedConnection,
+        )
+
+    @Slot(str, object)
+    def apply_result(
+        self,
+        path: str,
+        result: ZipmodThumbnailResult,
+    ) -> None:
+        _apply_zipmod_thumbnail_result(self.page, path, result)
+
+
+class _ZipmodThumbnailService:
+    """Load cached thumbnails in the background and limit Unity bundle pressure."""
+
+    def __init__(self, page) -> None:
+        self.page = page
+        self.events = _ZipmodThumbnailEvents(page)
+        self.executor = ThreadPoolExecutor(
+            max_workers=2,
+            thread_name_prefix="zipmod-thumbnail",
+        )
+        self.pending: set[str] = set()
+        self.closed = False
+        self.cancel_event = threading.Event()
+        page.destroyed.connect(self.shutdown)
+
+    def request(self, path: str) -> None:
+        normalized = str(path or "").strip()
+        key = normalized.casefold()
+        if self.closed or not normalized or key in self.pending:
+            return
+        self.pending.add(key)
+        future = self.executor.submit(
+            load_or_extract_zipmod_thumbnail,
+            normalized,
+            cancelled=self.cancel_event.is_set,
+        )
+        future.add_done_callback(
+            lambda job, request_key=key, request_path=normalized: self._finished(
+                request_key, request_path, job
+            )
+        )
+
+    def _finished(
+        self,
+        key: str,
+        path: str,
+        future: Future,
+    ) -> None:
+        self.pending.discard(key)
+        if self.closed or future.cancelled():
+            return
+        try:
+            result = future.result()
+        except Exception as exc:
+            result = ZipmodThumbnailResult(path, "error", detail=str(exc))
+        self.events.resultReady.emit(path, result)
+
+    @Slot()
+    def shutdown(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        self.cancel_event.set()
+        self.executor.shutdown(wait=False, cancel_futures=True)
+        self.pending.clear()
+
+
+def _initialize_zipmod_thumbnail_preview(self) -> None:
+    table = getattr(self, "koi_zipmod_preview_table", None)
+    if table is None:
+        return
+    self.koi_zipmod_thumbnail_service = _ZipmodThumbnailService(self)
+    self.koi_zipmod_thumbnail_timer = QTimer(self)
+    self.koi_zipmod_thumbnail_timer.setSingleShot(True)
+    self.koi_zipmod_thumbnail_timer.setInterval(80)
+    self.koi_zipmod_thumbnail_timer.timeout.connect(
+        lambda: _queue_visible_zipmod_thumbnails(self)
+    )
+    table.verticalScrollBar().valueChanged.connect(
+        lambda _value: _schedule_visible_zipmod_thumbnails(self)
+    )
+    table.horizontalHeader().sortIndicatorChanged.connect(
+        lambda _section, _order: _schedule_visible_zipmod_thumbnails(self)
+    )
+    visible = bool(
+        getattr(self, "koi_zipmod_thumbnail_toggle", None)
+        and self.koi_zipmod_thumbnail_toggle.isChecked()
+    )
+    table.setColumnHidden(ZIPMOD_PREVIEW_THUMBNAIL_COLUMN, not visible)
+
+
+def _reset_zipmod_thumbnail_service(self) -> None:
+    service = getattr(self, "koi_zipmod_thumbnail_service", None)
+    if service is not None:
+        service.shutdown()
+    self.koi_zipmod_thumbnail_service = _ZipmodThumbnailService(self)
+
+
+def _on_zipmod_thumbnail_visibility_changed(self, checked: bool) -> None:
+    table = getattr(self, "koi_zipmod_preview_table", None)
+    if table is None:
+        return
+    visible = bool(checked)
+    table.setColumnHidden(ZIPMOD_PREVIEW_THUMBNAIL_COLUMN, not visible)
+    paths = getattr(self, "koi_paths", None)
+    if isinstance(paths, dict):
+        paths["mod_repository_show_thumbnails"] = visible
+        save_config = getattr(self, "save_config", None)
+        if callable(save_config):
+            save_config()
+    if visible:
+        _schedule_visible_zipmod_thumbnails(self, immediate=True)
+
+
+def _schedule_visible_zipmod_thumbnails(self, *, immediate: bool = False) -> None:
+    toggle = getattr(self, "koi_zipmod_thumbnail_toggle", None)
+    if toggle is None or not toggle.isChecked():
+        return
+    timer = getattr(self, "koi_zipmod_thumbnail_timer", None)
+    if timer is None:
+        return
+    timer.start(0 if immediate else 80)
+
+
+def _queue_visible_zipmod_thumbnails(self) -> None:
+    table = getattr(self, "koi_zipmod_preview_table", None)
+    service = getattr(self, "koi_zipmod_thumbnail_service", None)
+    toggle = getattr(self, "koi_zipmod_thumbnail_toggle", None)
+    if table is None or service is None or toggle is None or not toggle.isChecked():
+        return
+    row_count = table.rowCount()
+    if row_count <= 0:
+        return
+    viewport = table.viewport()
+    first = table.rowAt(0)
+    last = table.rowAt(max(0, viewport.height() - 1))
+    if first < 0:
+        first = 0
+    if last < 0:
+        last = min(row_count - 1, first + 12)
+    first = max(0, first - 3)
+    last = min(row_count - 1, last + 5)
+    for row in range(first, last + 1):
+        item = table.item(row, ZIPMOD_PREVIEW_THUMBNAIL_COLUMN)
+        if item is None:
+            continue
+        status = str(item.data(ZIPMOD_PREVIEW_THUMBNAIL_STATUS_ROLE) or "")
+        path = str(item.data(ZIPMOD_PREVIEW_PATH_ROLE) or "").strip()
+        if path and status not in {"loading", "ready", "no_preview", "error"}:
+            item.setData(ZIPMOD_PREVIEW_THUMBNAIL_STATUS_ROLE, "loading")
+            item.setToolTip(tr("modrepo.preview.thumbnail_loading"))
+            service.request(path)
+
+
+def _apply_zipmod_thumbnail_result(
+    self,
+    path: str,
+    result: ZipmodThumbnailResult,
+) -> None:
+    table = getattr(self, "koi_zipmod_preview_table", None)
+    if table is None:
+        return
+    wanted = str(path or "").casefold()
+    pixmap = QPixmap(result.thumbnail_path) if result.available else QPixmap()
+    icon = QIcon(pixmap) if not pixmap.isNull() else _zipmod_thumbnail_placeholder_icon()
+    if result.status == "ready":
+        tooltip_key = (
+            "modrepo.preview.thumbnail_unity"
+            if result.source_kind.startswith("unity")
+            else "modrepo.preview.thumbnail_direct"
+        )
+        tooltip = tr(tooltip_key)
+    elif result.status == "error":
+        tooltip = tr("modrepo.preview.thumbnail_failed", error=result.detail or "-")
+    else:
+        tooltip = tr("modrepo.preview.thumbnail_missing")
+    for row in range(table.rowCount()):
+        item = table.item(row, ZIPMOD_PREVIEW_THUMBNAIL_COLUMN)
+        if item is None:
+            continue
+        item_path = str(item.data(ZIPMOD_PREVIEW_PATH_ROLE) or "").casefold()
+        if item_path != wanted:
+            continue
+        item.setIcon(icon)
+        item.setData(ZIPMOD_PREVIEW_THUMBNAIL_STATUS_ROLE, result.status)
+        item.setToolTip(tooltip)
+
+
+def _zipmod_thumbnail_placeholder_icon() -> QIcon:
+    return QIcon(":/icons/Modcangku.svg")
 
 
 class _ZipmodPreviewQueryWorker(QObject):
@@ -179,10 +397,10 @@ def _selected_zipmod_preview_path(self) -> str:
         if value:
             return str(value or "").strip().strip('"')
 
-    path_item = table.item(row, 8)
+    path_item = table.item(row, ZIPMOD_PREVIEW_FULL_PATH_COLUMN)
     if path_item is not None:
         return str(path_item.text() or "").strip().strip('"')
-    for column in (6, 7):
+    for column in (7, 8):
         item = table.item(row, column)
         if item is not None and item.toolTip():
             return str(item.toolTip() or "").strip().strip('"')
@@ -203,7 +421,7 @@ def _selected_zipmod_preview_guid(self) -> str:
         value = item.data(ZIPMOD_PREVIEW_GUID_ROLE)
         if value:
             return str(value or "").strip()
-    guid_item = table.item(row, 1)
+    guid_item = table.item(row, ZIPMOD_PREVIEW_GUID_COLUMN)
     return str(guid_item.text() or "").strip() if guid_item is not None else ""
 
 
@@ -397,6 +615,7 @@ def _render_zipmod_preview_table(self, rows: list[dict[str, object]]):
             enabled = tr("modrepo.render_zipmod_scan_result.text_d4e9ca3dd4") if row.get("enabled") else tr("modrepo.render_zipmod_scan_result.text_be70be5a2e")
             guid = str(row.get("guid") or "")
             values = [
+                "",
                 row.get("source_label") or "-",
                 guid,
                 row.get("name") or "-",
@@ -412,11 +631,16 @@ def _render_zipmod_preview_table(self, rows: list[dict[str, object]]):
                 item = _preview_item(value)
                 item.setData(ZIPMOD_PREVIEW_PATH_ROLE, absolute_path)
                 item.setData(ZIPMOD_PREVIEW_GUID_ROLE, guid)
+                if column == ZIPMOD_PREVIEW_THUMBNAIL_COLUMN:
+                    item.setIcon(_zipmod_thumbnail_placeholder_icon())
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    item.setData(ZIPMOD_PREVIEW_THUMBNAIL_STATUS_ROLE, "pending")
+                    item.setToolTip(tr("modrepo.preview.thumbnail_pending"))
                 if absolute_path:
                     item.setToolTip(
-                        absolute_path if column in {6, 7, 8} else item.toolTip()
+                        absolute_path if column in {7, 8, 9} else item.toolTip()
                     )
-                if column == 1:
+                if column == ZIPMOD_PREVIEW_GUID_COLUMN:
                     item.setData(
                         Qt.ItemDataRole.UserRole, row.get("search_blob") or guid.lower()
                     )
@@ -427,10 +651,12 @@ def _render_zipmod_preview_table(self, rows: list[dict[str, object]]):
                             tip += tr("modrepo.render_zipmod_preview_table.text_1585a331bc", value1=absolute_path)
                         item.setToolTip(tip)
                 table.setItem(row_index, column, item)
+            table.setRowHeight(row_index, 58)
     finally:
         table.setSortingEnabled(True)
         table.setUpdatesEnabled(True)
         _update_zipmod_reveal_button_state(self)
+        _schedule_visible_zipmod_thumbnails(self, immediate=True)
 
 
 def _set_zipmod_preview_rows(self, rows: list[dict[str, object]], summary: str = ""):

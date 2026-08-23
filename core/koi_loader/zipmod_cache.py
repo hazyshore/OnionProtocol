@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 import time
 import ctypes
 import ctypes.wintypes
@@ -26,6 +27,7 @@ from .zipmod_compatibility import (
 )
 
 ZIPMOD_CACHE_DIR_ENV = "ONION_KOI_ZIPMOD_CACHE_DIR"
+_ZIPMOD_THUMBNAIL_CACHE_LOCK = threading.RLock()
 
 CACHE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS zipmod_cache (
@@ -110,6 +112,21 @@ CREATE TABLE IF NOT EXISTS zipmod_duplicate_deep_analysis (
 );
 CREATE INDEX IF NOT EXISTS idx_zipmod_duplicate_deep_analysis_updated
 ON zipmod_duplicate_deep_analysis(updated_at);
+
+CREATE TABLE IF NOT EXISTS zipmod_thumbnail_cache (
+    path_key TEXT PRIMARY KEY,
+    path TEXT NOT NULL,
+    file_size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    extractor_version INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    thumbnail_path TEXT NOT NULL DEFAULT '',
+    source_kind TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_zipmod_thumbnail_cache_updated
+ON zipmod_thumbnail_cache(updated_at);
 """
 
 
@@ -321,6 +338,7 @@ class ZipmodCacheClearResult:
     global_source_count: int = 0
     compatibility_count: int = 0
     duplicate_deep_analysis_count: int = 0
+    thumbnail_cache_count: int = 0
 
     @property
     def total_count(self) -> int:
@@ -330,6 +348,7 @@ class ZipmodCacheClearResult:
             + int(self.global_source_count)
             + int(self.compatibility_count)
             + int(self.duplicate_deep_analysis_count)
+            + int(self.thumbnail_cache_count)
         )
 
 
@@ -406,6 +425,16 @@ def default_cache_path() -> Path:
         root = _fallback_cache_root()
     root.mkdir(parents=True, exist_ok=True)
     return root / "koi_zipmod_cache.sqlite3"
+
+
+def zipmod_thumbnail_cache_dir(cache_path: str | Path | None = None) -> Path:
+    database = Path(cache_path) if cache_path else default_cache_path()
+    name = (
+        "zipmod_thumbnails"
+        if database.name == "koi_zipmod_cache.sqlite3"
+        else f"{database.stem}_thumbnails"
+    )
+    return database.parent / name
 
 
 def _connect(cache_path: str | Path | None = None):
@@ -2864,17 +2893,24 @@ def clear_zipmod_cache(cache_path: str | Path | None = None) -> int:
 
 
 def clear_zipmod_cache_detail(cache_path: str | Path | None = None) -> ZipmodCacheClearResult:
-    conn = _connect(cache_path)
-    try:
-        result = ZipmodCacheClearResult()
-        result.manifest_cache_count = int(conn.execute("DELETE FROM zipmod_cache").rowcount or 0)
-        result.global_index_count = int(conn.execute("DELETE FROM zipmod_global_index").rowcount or 0)
-        result.global_source_count = int(conn.execute("DELETE FROM zipmod_global_sources").rowcount or 0)
-        result.compatibility_count = int(conn.execute("DELETE FROM zipmod_global_compatibility").rowcount or 0)
-        result.duplicate_deep_analysis_count = int(
-            conn.execute("DELETE FROM zipmod_duplicate_deep_analysis").rowcount or 0
-        )
-        conn.commit()
-        return result
-    finally:
-        conn.close()
+    with _ZIPMOD_THUMBNAIL_CACHE_LOCK:
+        conn = _connect(cache_path)
+        try:
+            result = ZipmodCacheClearResult()
+            result.manifest_cache_count = int(conn.execute("DELETE FROM zipmod_cache").rowcount or 0)
+            result.global_index_count = int(conn.execute("DELETE FROM zipmod_global_index").rowcount or 0)
+            result.global_source_count = int(conn.execute("DELETE FROM zipmod_global_sources").rowcount or 0)
+            result.compatibility_count = int(conn.execute("DELETE FROM zipmod_global_compatibility").rowcount or 0)
+            result.duplicate_deep_analysis_count = int(
+                conn.execute("DELETE FROM zipmod_duplicate_deep_analysis").rowcount or 0
+            )
+            result.thumbnail_cache_count = int(
+                conn.execute("DELETE FROM zipmod_thumbnail_cache").rowcount or 0
+            )
+            conn.commit()
+            thumbnail_root = zipmod_thumbnail_cache_dir(cache_path)
+            if thumbnail_root.is_dir():
+                shutil.rmtree(thumbnail_root, ignore_errors=True)
+            return result
+        finally:
+            conn.close()

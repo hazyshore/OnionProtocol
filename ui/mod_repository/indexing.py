@@ -44,6 +44,7 @@ from ui.mod_repository.preview import (
     _preview_rows_from_scan,
     _refresh_zipmod_preview_from_global_cache,
     _set_zipmod_preview_rows,
+    _reset_zipmod_thumbnail_service,
     _stamp,
     _stop_zipmod_preview_timer,
 )
@@ -964,6 +965,7 @@ def clear_zipmod_cache_ui(self):
     if reply != QMessageBox.StandardButton.Yes:
         return
     try:
+        _reset_zipmod_thumbnail_service(self)
         clear_result = clear_zipmod_cache_detail()
         _set_zipmod_status_cache(self, [])
         self.koi_zipmod_preview_default_rows = []

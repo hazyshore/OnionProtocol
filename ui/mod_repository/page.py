@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QSize, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -26,7 +27,9 @@ from ui.mod_repository.indexing import (
 )
 from ui.mod_repository.preview import (
     _apply_zipmod_preview_header_height,
+    _initialize_zipmod_thumbnail_preview,
     _on_zipmod_preview_search_changed,
+    _on_zipmod_thumbnail_visibility_changed,
     _refresh_zipmod_preview_from_global_cache,
     _update_zipmod_reveal_button_state,
     reveal_selected_zipmod_in_folder,
@@ -110,6 +113,20 @@ def setup_koi_zipmod_page(window) -> None:
         QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
     )
     preview_header.addWidget(window.koi_zipmod_preview_info, 1)
+    window.koi_zipmod_thumbnail_toggle = QCheckBox(
+        tr("modrepo.preview.show_thumbnails")
+    )
+    window.koi_zipmod_thumbnail_toggle.setToolTip(
+        tr("modrepo.preview.thumbnail_tooltip")
+    )
+    window.koi_zipmod_thumbnail_toggle.setChecked(
+        bool(
+            (getattr(window, "koi_paths", {}) or {}).get(
+                "mod_repository_show_thumbnails", True
+            )
+        )
+    )
+    preview_header.addWidget(window.koi_zipmod_thumbnail_toggle)
     preview_header.addWidget(QLabel(tr("modrepo.search.label")))
     window.koi_zipmod_guid_search = QLineEdit()
     window.koi_zipmod_guid_search.setPlaceholderText(
@@ -129,9 +146,10 @@ def setup_koi_zipmod_page(window) -> None:
 
     window.koi_zipmod_preview_table = QTableWidget()
     window.koi_zipmod_preview_table.setObjectName("ZipmodPreviewTable")
-    window.koi_zipmod_preview_table.setColumnCount(9)
+    window.koi_zipmod_preview_table.setColumnCount(10)
     window.koi_zipmod_preview_table.setHorizontalHeaderLabels(
         [
+            tr("modrepo.column.preview"),
             tr("modrepo.column.source"),
             tr("modrepo.column.guid"),
             tr("modrepo.column.name"),
@@ -154,6 +172,7 @@ def setup_koi_zipmod_page(window) -> None:
     )
     window.koi_zipmod_preview_table.setAlternatingRowColors(True)
     window.koi_zipmod_preview_table.setSortingEnabled(True)
+    window.koi_zipmod_preview_table.setIconSize(QSize(48, 48))
     window.koi_zipmod_preview_table.setHorizontalScrollMode(
         QAbstractItemView.ScrollMode.ScrollPerPixel
     )
@@ -164,11 +183,12 @@ def setup_koi_zipmod_page(window) -> None:
     header.setStretchLastSection(False)
     header.setMinimumSectionSize(70)
     _apply_zipmod_preview_header_height(window)
-    for column in range(8):
+    header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+    for column in range(1, 9):
         header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
-    for column, width in enumerate((110, 150, 180, 110, 120, 90, 220, 420)):
+    for column, width in enumerate((64, 110, 150, 180, 110, 120, 90, 220, 420)):
         window.koi_zipmod_preview_table.setColumnWidth(column, width)
-    window.koi_zipmod_preview_table.setColumnHidden(8, True)
+    window.koi_zipmod_preview_table.setColumnHidden(9, True)
     window.koi_zipmod_preview_floating_scrollbars = FloatingScrollBars(
         window.koi_zipmod_preview_table
     )
@@ -199,6 +219,10 @@ def setup_koi_zipmod_page(window) -> None:
     window.koi_zipmod_preview_query_seq = 0
     window.koi_zipmod_preview_query_threads = []
     window.koi_zipmod_preview_query_jobs = []
+    _initialize_zipmod_thumbnail_preview(window)
+    window.koi_zipmod_thumbnail_toggle.toggled.connect(
+        lambda checked: _on_zipmod_thumbnail_visibility_changed(window, checked)
+    )
     window.koi_zipmod_preview_search_timer = QTimer(window)
     window.koi_zipmod_preview_search_timer.setSingleShot(True)
     window.koi_zipmod_preview_search_timer.setInterval(260)
