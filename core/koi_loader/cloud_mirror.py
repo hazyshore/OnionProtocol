@@ -6,6 +6,9 @@ import hashlib
 import io
 import json
 import os
+import re
+import socket
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -27,10 +30,19 @@ except Exception:  # pragma: no cover - 精简源码环境允许退回标准库
 MAX_RESOLVE_GUIDS = 80
 MAX_GUID_LENGTH = 200
 DOWNLOAD_TICKET_REFRESH_SKEW_SECONDS = 30
+MEMBER_STATUS_CHECK_ATTEMPTS = 3
 
 
 class CloudMirrorError(RuntimeError):
     pass
+
+
+class CloudMemberStatusError(CloudMirrorError):
+    def __init__(self, category: str, detail: str, *, attempts: int = 1) -> None:
+        super().__init__(detail)
+        self.category = str(category or "unknown")
+        self.detail = str(detail or "")
+        self.attempts = max(1, int(attempts or 1))
 
 
 @dataclass
@@ -349,6 +361,82 @@ def _post_json(url: str, payload: dict, *, token: str = "", device_hash: str = "
     return data
 
 
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    pending: list[BaseException] = [exc]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop(0)
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        chain.append(current)
+        for nested in (getattr(current, "__cause__", None), getattr(current, "__context__", None), getattr(current, "reason", None)):
+            if isinstance(nested, BaseException):
+                pending.append(nested)
+    return chain
+
+
+def _member_status_error_category(exc: BaseException) -> str:
+    chain = _exception_chain(exc)
+    text = " ".join(str(item) for item in chain).casefold()
+    code_match = re.search(
+        r"\b(unauthorized|service_not_configured|key_revoked|key_inactive|device_limit_exceeded|missing_device_hash)\b",
+        text,
+    )
+    code = code_match.group(1) if code_match else ""
+    if code == "unauthorized":
+        return "invalid_key"
+    if code in {"key_revoked", "key_inactive"}:
+        return "inactive_key"
+    if code == "device_limit_exceeded":
+        return "device_limit"
+    if code == "missing_device_hash":
+        return "device_identity"
+    if code == "service_not_configured":
+        return "server"
+
+    http_error = next((item for item in chain if isinstance(item, urllib.error.HTTPError)), None)
+    http_status = int(getattr(http_error, "code", 0) or 0)
+    if not http_status:
+        match = re.search(r"\bhttp\s+(\d{3})\b", text)
+        http_status = int(match.group(1)) if match else 0
+    if http_status == 401:
+        return "invalid_key"
+    if http_status == 403:
+        return "access_denied"
+    if http_status == 429:
+        return "rate_limited"
+    if http_status >= 500:
+        return "server"
+
+    if any(isinstance(item, socket.gaierror) for item in chain) or any(
+        marker in text for marker in ("getaddrinfo failed", "name or service not known", "nodename nor servname")
+    ):
+        return "dns"
+    if any(isinstance(item, ssl.SSLError) for item in chain) or any(
+        marker in text for marker in ("certificate verify failed", "ssl:", "tls")
+    ):
+        return "tls"
+    if any(isinstance(item, (TimeoutError, socket.timeout)) for item in chain) or "timed out" in text:
+        return "timeout"
+    if any(isinstance(item, ConnectionRefusedError) for item in chain) or any(
+        marker in text for marker in ("winerror 10061", "connection refused", "actively refused")
+    ):
+        return "connection_refused"
+    if any(isinstance(item, (ConnectionError, urllib.error.URLError)) for item in chain) or any(
+        marker in text for marker in ("connection reset", "remote host", "network is unreachable", "network unreachable")
+    ):
+        return "network"
+    return "unknown"
+
+
+def _member_status_error_detail(exc: BaseException) -> str:
+    chain = _exception_chain(exc)
+    useful = next((str(item).strip() for item in reversed(chain) if str(item).strip()), str(exc).strip())
+    return " ".join(useful.split())[:300]
+
+
 def _entry_from_dict(data: dict) -> CloudMirrorEntry:
     migrations = data.get("migration_guids") or data.get("aliases") or []
     if not isinstance(migrations, list):
@@ -639,7 +727,25 @@ def get_cloud_member_status(
     if not token:
         raise CloudMirrorError(tr("report.get_cloud_member_status.text_08e59d4f6b"))
     sender = post_json or (lambda url, payload: _post_json(url, payload, token=token, device_hash=config.device_hash, timeout=config.timeout))
-    return sender(_join_endpoint(endpoint, "/member/status"), {})
+    url = _join_endpoint(endpoint, "/member/status")
+    last_error: BaseException | None = None
+    attempts = 0
+    for attempts in range(1, MEMBER_STATUS_CHECK_ATTEMPTS + 1):
+        try:
+            return sender(url, {})
+        except Exception as exc:
+            last_error = exc
+            category = _member_status_error_category(exc)
+            if category not in {"connection_refused", "network", "timeout", "dns", "tls", "rate_limited", "server"}:
+                break
+            if attempts < MEMBER_STATUS_CHECK_ATTEMPTS:
+                time.sleep(0.35 * attempts)
+    assert last_error is not None
+    raise CloudMemberStatusError(
+        _member_status_error_category(last_error),
+        _member_status_error_detail(last_error),
+        attempts=attempts,
+    ) from last_error
 
 
 def _safe_filename(name: str, guid: str) -> str:

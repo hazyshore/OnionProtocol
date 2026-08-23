@@ -42,7 +42,7 @@ from core.koi_tools import (
     validate_game_root_pair,
     validate_mod_repository,
 )
-from core.koi_loader.cloud_mirror import get_cloud_member_status, normalize_cloud_config
+from core.koi_loader.cloud_mirror import CloudMemberStatusError, get_cloud_member_status, normalize_cloud_config
 from ui.dialogs import ThemedMessageBox
 from ui.themes import (
     DEFAULT_THEME_ID,
@@ -89,7 +89,7 @@ class _CloudMemberStatusWorker(QObject):
         try:
             self.finished.emit(True, get_cloud_member_status(self.config))
         except Exception as exc:
-            self.finished.emit(False, str(exc))
+            self.finished.emit(False, exc)
 
 
 class _NoClosedWheelComboBox(QComboBox):
@@ -751,6 +751,35 @@ def _cloud_config_from_settings(self):
     )
 
 
+def _cloud_member_status_error_text(error: object) -> str:
+    if isinstance(error, CloudMemberStatusError):
+        category = error.category
+        attempts = error.attempts
+        detail = error.detail
+    else:
+        category = "unknown"
+        attempts = 1
+        detail = " ".join(str(error or "").split())[:300]
+    key = {
+        "invalid_key": "settings.cloud.error.invalid_key",
+        "inactive_key": "settings.cloud.error.inactive_key",
+        "device_limit": "settings.cloud.error.device_limit",
+        "device_identity": "settings.cloud.error.device_identity",
+        "access_denied": "settings.cloud.error.access_denied",
+        "rate_limited": "settings.cloud.error.rate_limited",
+        "server": "settings.cloud.error.server",
+        "dns": "settings.cloud.error.dns",
+        "tls": "settings.cloud.error.tls",
+        "timeout": "settings.cloud.error.timeout",
+        "connection_refused": "settings.cloud.error.connection_refused",
+        "network": "settings.cloud.error.network",
+    }.get(category, "settings.cloud.error.unknown")
+    message = tr(key, attempts=attempts)
+    if detail:
+        message += "\n" + tr("settings.cloud.error.technical", detail=detail)
+    return message
+
+
 def check_cloud_member_status(self):
     button = getattr(self, "btn_cloud_member_status", None)
     label = getattr(self, "cloud_member_status_label", None)
@@ -771,7 +800,7 @@ def check_cloud_member_status(self):
             if ok and isinstance(payload, dict):
                 label.setText(_cloud_status_text(payload))
             else:
-                label.setText(tr("settings.cloud.check_failed", error=payload))
+                label.setText(tr("settings.cloud.check_failed", error=_cloud_member_status_error_text(payload)))
         if button is not None:
             button.setEnabled(True)
             button.setText(tr("settings.cloud.check"))
