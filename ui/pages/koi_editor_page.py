@@ -1,7 +1,11 @@
+import csv
+from datetime import datetime
+import os
 from pathlib import Path
+import shutil
 
-from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt, Signal, QSignalBlocker, QTimer
-from PySide6.QtGui import QBrush, QColor, QImage, QImageReader, QPainter, QPen, QPixmap
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QSize, Qt, QUrl, Signal, QSignalBlocker, QTimer
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QImage, QImageReader, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
@@ -64,6 +68,10 @@ def _editor_queue_columns() -> tuple[str, str, str]:
     return (tr("editor.queue.column.card"), tr("editor.queue.column.type"), tr("editor.queue.column.status"))
 _CHARACTER_CARD_TYPES = {"kk_character", "kk_character_sp", "kk_character_steam", "kks_character"}
 _EDITOR_QUEUE_CHARACTER_FILE_TYPES = _CHARACTER_CARD_TYPES | {"character"}
+_BATCH_CONVERSION_OUTPUT_KEYS = {
+    "kk": "koi_editor_batch_output_kk",
+    "kks": "koi_editor_batch_output_kks",
+}
 
 
 from core.koi_loader.personality import coerce_personality_id, game_label, personality_display, personality_options
@@ -2144,6 +2152,273 @@ def _refresh_editor_queue_type(self, path: str) -> None:
             return
 
 
+def _batch_conversion_output_parent(self, target_game: str) -> str:
+    key = _BATCH_CONVERSION_OUTPUT_KEYS.get(str(target_game or "").lower(), "")
+    config = getattr(self, "koi_paths", {}) or {}
+    return str(config.get(key, "") or "").strip() if key else ""
+
+
+def _persist_batch_conversion_output_parent(self, target_game: str, path: str) -> None:
+    key = _BATCH_CONVERSION_OUTPUT_KEYS.get(str(target_game or "").lower(), "")
+    if not key:
+        return
+    config = getattr(self, "koi_paths", None)
+    if not isinstance(config, dict):
+        config = {}
+        self.koi_paths = config
+    config[key] = str(path)
+    save = getattr(self, "save_config", None)
+    if callable(save):
+        save()
+
+
+def _validate_batch_conversion_output_parent(path_text: str) -> tuple[bool, str]:
+    text = str(path_text or "").strip()
+    if not text:
+        return False, "missing"
+    try:
+        path = Path(text)
+        if not path.exists() or not path.is_dir():
+            return False, "unavailable"
+        if not os.access(path, os.W_OK):
+            return False, "not_writable"
+    except OSError:
+        return False, "unavailable"
+    return True, ""
+
+
+class _BatchConversionDialog(QDialog):
+    def __init__(self, window, target_game: str, entries: list[dict]):
+        super().__init__(window)
+        self.window = window
+        self.target_game = target_game
+        self.target_label = "KKS" if target_game == "kks" else "KK"
+        self.convert_count = sum(1 for item in entries if item.get("game") and item.get("game") != target_game)
+        self.copy_count = sum(1 for item in entries if item.get("game") == target_game)
+        self.invalid_count = sum(1 for item in entries if not item.get("game"))
+        self.task_folder_name = f"Character_Cards_to_{self.target_label}_{datetime.now():%Y%m%d_%H%M%S}"
+
+        self.setWindowTitle(tr("editor.batch_convert.settings_title", target=self.target_label))
+        self.setMinimumWidth(620)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(12)
+
+        title = QLabel(tr("editor.batch_convert.settings_heading", target=self.target_label))
+        title.setObjectName("CardTitle")
+        layout.addWidget(title)
+
+        summary = QLabel(
+            tr(
+                "editor.batch_convert.plan_summary",
+                total=len(entries),
+                convert=self.convert_count,
+                copy=self.copy_count,
+                invalid=self.invalid_count,
+            )
+        )
+        summary.setObjectName("ToolDetailLabel")
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+
+        path_label = QLabel(tr("editor.batch_convert.output_parent"))
+        path_label.setObjectName("FormLabel")
+        layout.addWidget(path_label)
+
+        path_row = QHBoxLayout()
+        path_row.setSpacing(8)
+        self.path_line = QLineEdit(_batch_conversion_output_parent(window, target_game))
+        self.path_line.setObjectName("PathLineEdit")
+        self.path_line.setReadOnly(True)
+        self.path_line.setPlaceholderText(tr("editor.batch_convert.output_placeholder"))
+        path_row.addWidget(self.path_line, 1)
+        self.browse_button = QPushButton()
+        self.browse_button.clicked.connect(self.choose_output_parent)
+        path_row.addWidget(self.browse_button)
+        layout.addLayout(path_row)
+
+        self.path_status = QLabel()
+        self.path_status.setObjectName("ToolHintLabel")
+        self.path_status.setWordWrap(True)
+        layout.addWidget(self.path_status)
+
+        self.output_preview = QLabel()
+        self.output_preview.setObjectName("ToolDetailLabel")
+        self.output_preview.setWordWrap(True)
+        layout.addWidget(self.output_preview)
+
+        self.copy_existing_check = QCheckBox(
+            tr("editor.batch_convert.copy_existing", target=self.target_label)
+        )
+        self.copy_existing_check.setChecked(True)
+        self.copy_existing_check.toggled.connect(self._refresh_state)
+        layout.addWidget(self.copy_existing_check)
+
+        self.preserve_structure_check = QCheckBox(tr("editor.batch_convert.preserve_structure"))
+        self.preserve_structure_check.setChecked(True)
+        layout.addWidget(self.preserve_structure_check)
+
+        hint = QLabel(tr("editor.batch_convert.source_unchanged"))
+        hint.setObjectName("ToolHintLabel")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.accepted.connect(self._accept_if_valid)
+        self.buttons.rejected.connect(self.reject)
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText(
+            tr("editor.batch_convert.start")
+        )
+        layout.addWidget(self.buttons)
+        self._refresh_state()
+
+    @property
+    def output_parent(self) -> Path:
+        return Path(self.path_line.text().strip())
+
+    def choose_output_parent(self) -> None:
+        current = self.path_line.text().strip()
+        valid, _reason = _validate_batch_conversion_output_parent(current)
+        start = current if valid else str(Path.home())
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            tr("editor.batch_convert.choose_output", target=self.target_label),
+            start,
+        )
+        if not selected:
+            return
+        selected_path = str(Path(selected).resolve())
+        self.path_line.setText(selected_path)
+        _persist_batch_conversion_output_parent(self.window, self.target_game, selected_path)
+        self._refresh_state()
+
+    def _refresh_state(self) -> None:
+        path_text = self.path_line.text().strip()
+        valid, reason = _validate_batch_conversion_output_parent(path_text)
+        if valid:
+            self.browse_button.setText(tr("editor.batch_convert.change_output"))
+            self.path_status.setText(tr("editor.batch_convert.output_ready"))
+            self.output_preview.setText(
+                tr(
+                    "editor.batch_convert.actual_output",
+                    path=str(Path(path_text) / self.task_folder_name),
+                )
+            )
+        else:
+            self.browse_button.setText(tr("editor.batch_convert.reselect_output"))
+            if reason == "missing":
+                self.path_status.setText(tr("editor.batch_convert.output_missing"))
+            elif reason == "not_writable":
+                self.path_status.setText(
+                    tr("editor.batch_convert.output_not_writable", path=path_text)
+                )
+            else:
+                self.path_status.setText(
+                    tr("editor.batch_convert.output_unavailable", path=path_text)
+                )
+            self.output_preview.clear()
+        has_work = self.convert_count > 0 or (
+            self.copy_count > 0 and self.copy_existing_check.isChecked()
+        )
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid and has_work)
+
+    def _accept_if_valid(self) -> None:
+        valid, _reason = _validate_batch_conversion_output_parent(self.path_line.text())
+        if not valid:
+            QMessageBox.warning(
+                self,
+                tr("editor.batch_convert.output_invalid_title"),
+                tr("editor.batch_convert.output_missing"),
+            )
+            self._refresh_state()
+            return
+        self.accept()
+
+
+def _inspect_batch_conversion_entries(paths: list[str]) -> list[dict]:
+    entries: list[dict] = []
+    for raw_path in paths:
+        path = str(raw_path)
+        try:
+            info = load_character_edit_info(path)
+            game = str(info.game_key or "").strip().lower()
+            if game not in {"kk", "kks"}:
+                raise ValueError(tr("editor.queue.reject.not_character", name=Path(path).name))
+            entries.append({"path": path, "game": game, "error": ""})
+        except Exception as exc:
+            entries.append({"path": path, "game": "", "error": str(exc)})
+    return entries
+
+
+def _batch_common_source_root(paths: list[str]) -> Path | None:
+    if not paths:
+        return None
+    try:
+        parents = [str(Path(path).resolve(strict=False).parent) for path in paths]
+        root = Path(os.path.commonpath(parents))
+    except (OSError, ValueError):
+        return None
+    if root == Path(root.anchor):
+        return None
+    return root
+
+
+def _unique_batch_output_path(task_root: Path, relative: Path, reserved: set[str]) -> Path:
+    relative = Path(*[part for part in relative.parts if part not in {"", ".", ".."}])
+    if not relative.parts:
+        relative = Path("character.png")
+    candidate = task_root / relative
+    counter = 1
+    while str(candidate.relative_to(task_root)).casefold() in reserved or candidate.exists():
+        counter += 1
+        candidate = candidate.with_name(f"{relative.stem}_{counter}{relative.suffix}")
+    reserved.add(str(candidate.relative_to(task_root)).casefold())
+    return candidate
+
+
+def _create_batch_task_root(parent: Path, folder_name: str) -> Path:
+    candidate = parent / folder_name
+    counter = 1
+    while candidate.exists():
+        counter += 1
+        candidate = parent / f"{folder_name}_{counter}"
+    candidate.mkdir(parents=True, exist_ok=False)
+    return candidate
+
+
+def _write_batch_conversion_record(task_root: Path, records: list[dict]) -> Path:
+    report = task_root / "conversion_record.csv"
+    fields = (
+        "source_path",
+        "source_game",
+        "target_game",
+        "action",
+        "output_path",
+        "status",
+        "error",
+    )
+    with report.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows({field: item.get(field, "") for field in fields} for item in records)
+    return report
+
+
+def _show_batch_conversion_complete(self, target_label: str, summary: str, task_root: Path) -> None:
+    box = QMessageBox(self)
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setWindowTitle(tr("editor.batch_convert.title", target=target_label))
+    box.setText(summary)
+    box.setInformativeText(tr("editor.batch_convert.completed_path", path=str(task_root)))
+    open_button = box.addButton(tr("batch.open_folder"), QMessageBox.ButtonRole.ActionRole)
+    box.addButton(QMessageBox.StandardButton.Close)
+    box.exec()
+    if box.clickedButton() is open_button:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(task_root)))
+
+
 def batch_convert_editor_queue(self, target_game: str):
     target = str(target_game or "").strip().lower()
     if target not in {"kk", "kks"}:
@@ -2155,15 +2430,28 @@ def batch_convert_editor_queue(self, target_game: str):
         return
 
     target_label = "KKS" if target == "kks" else "KK"
-    reply = QMessageBox.question(
-        self,
-        tr("editor.batch_convert.title", target=target_label),
-        tr("editor.batch_convert.confirm", target=target_label),
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        QMessageBox.StandardButton.No,
-    )
-    if reply != QMessageBox.StandardButton.Yes:
+    entries = _inspect_batch_conversion_entries(paths)
+    dialog = _BatchConversionDialog(self, target, entries)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
         return
+
+    try:
+        task_root = _create_batch_task_root(dialog.output_parent, dialog.task_folder_name)
+    except Exception as exc:
+        QMessageBox.warning(
+            self,
+            tr("editor.batch_convert.output_invalid_title"),
+            tr("editor.batch_convert.create_output_failed", error=exc),
+        )
+        return
+
+    valid_source_paths = [item["path"] for item in entries if item.get("game")]
+    common_root = (
+        _batch_common_source_root(valid_source_paths)
+        if dialog.preserve_structure_check.isChecked()
+        else None
+    )
+    reserved_outputs: set[str] = set()
 
     progress = QProgressDialog(
         tr("editor.batch_convert.running", target=target_label), tr("common.cancel"), 0, len(paths), self
@@ -2175,49 +2463,157 @@ def batch_convert_editor_queue(self, target_game: str):
     progress.setAutoReset(False)
     progress.show()
 
-    done = skipped = failed = 0
+    converted = copied = skipped = failed = processed = 0
+    records: list[dict] = []
     lines = [tr("editor.batch_convert.result_title", target=target_label)]
-    for index, path in enumerate(paths, start=1):
+    for index, entry in enumerate(entries, start=1):
         if progress.wasCanceled():
             break
+        path = entry["path"]
         progress.setValue(index - 1)
         progress.setLabelText(tr("editor.batch_convert.processing", current=index, total=len(paths), name=Path(path).name))
         QApplication.processEvents()
+        source_game = str(entry.get("game") or "")
+        source_label = source_game.upper()
+        action = "convert" if source_game and source_game != target else "copy"
+        output_path = ""
+        error = str(entry.get("error") or "")
         try:
-            info = load_character_edit_info(path)
-            if str(info.game_key or "").strip().lower() == target:
+            if not source_game:
+                raise ValueError(error or tr("editor.queue.reject.not_character", name=Path(path).name))
+            if source_game == target and not dialog.copy_existing_check.isChecked():
                 skipped += 1
                 _set_editor_queue_status(self, path, tr("editor.queue.status.already_target", target=target_label))
+                action = "skip"
+                records.append(
+                    {
+                        "source_path": path,
+                        "source_game": source_game,
+                        "target_game": target,
+                        "action": action,
+                        "output_path": "",
+                        "status": "skipped",
+                        "error": "",
+                    }
+                )
+                processed += 1
                 continue
-            result = convert_character_card_game(path, target)
-            done += 1
-            _set_editor_queue_status(self, path, tr("editor.queue.status.completed"))
-            _refresh_editor_queue_type(self, path)
-            lines.append(tr(
-                "editor.batch_convert.item_completed",
-                name=Path(path).name,
-                backup=result.backup_path or tr("common.none"),
-            ))
+
+            source_path = Path(path)
+            relative = Path(source_path.name)
+            if common_root is not None:
+                try:
+                    relative = source_path.resolve(strict=False).relative_to(common_root)
+                except (OSError, ValueError):
+                    pass
+            output = _unique_batch_output_path(task_root, relative, reserved_outputs)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output_path = str(output)
+            if source_game == target:
+                shutil.copy2(source_path, output)
+                copied += 1
+                _set_editor_queue_status(
+                    self,
+                    path,
+                    tr("editor.queue.status.copied_original", target=target_label),
+                )
+                lines.append(
+                    tr("editor.batch_convert.item_copied", name=source_path.name, output=output)
+                )
+            else:
+                convert_character_card_game(path, target, output_path=output)
+                converted += 1
+                _set_editor_queue_status(
+                    self,
+                    path,
+                    tr(
+                        "editor.queue.status.converted_to",
+                        source=source_label,
+                        target=target_label,
+                    ),
+                )
+                lines.append(
+                    tr(
+                        "editor.batch_convert.item_converted",
+                        name=source_path.name,
+                        source=source_label,
+                        target=target_label,
+                        output=output,
+                    )
+                )
+            records.append(
+                {
+                    "source_path": path,
+                    "source_game": source_game,
+                    "target_game": target,
+                    "action": action,
+                    "output_path": output_path,
+                    "status": "completed",
+                    "error": "",
+                }
+            )
         except Exception as exc:
             failed += 1
             _set_editor_queue_status(self, path, tr("editor.queue.status.failed"))
             lines.append(tr("editor.batch_convert.item_failed", name=Path(path).name, error=exc))
-    progress.setValue(len(paths))
+            if output_path:
+                try:
+                    Path(output_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            records.append(
+                {
+                    "source_path": path,
+                    "source_game": source_game,
+                    "target_game": target,
+                    "action": action,
+                    "output_path": output_path,
+                    "status": "failed",
+                    "error": str(exc),
+                }
+            )
+        processed += 1
+    if not progress.wasCanceled():
+        progress.setValue(len(paths))
     progress.close()
 
-    current = _current_source_path(self)
-    if current and _editor_queue_key(current) in {_editor_queue_key(path) for path in paths} and Path(current).is_file():
-        try:
-            load_edit_card(self)
-        except Exception:
-            pass
+    remaining = max(0, len(entries) - processed)
+    if remaining:
+        for entry in entries[processed:]:
+            source_game = str(entry.get("game") or "")
+            records.append(
+                {
+                    "source_path": entry["path"],
+                    "source_game": source_game,
+                    "target_game": target,
+                    "action": "not_processed",
+                    "output_path": "",
+                    "status": "cancelled",
+                    "error": "",
+                }
+            )
+    try:
+        report_path = _write_batch_conversion_record(task_root, records)
+        lines.append("")
+        lines.append(tr("editor.batch_convert.record_path", path=report_path))
+    except Exception as exc:
+        lines.append("")
+        lines.append(tr("editor.batch_convert.record_failed", error=exc))
 
-    summary = tr("editor.batch_convert.summary", completed=done, skipped=skipped, failed=failed)
+    summary = tr(
+        "editor.batch_convert.output_summary",
+        converted=converted,
+        copied=copied,
+        skipped=skipped,
+        failed=failed,
+        remaining=remaining,
+    )
     lines.insert(1, summary)
+    lines.insert(2, tr("editor.batch_convert.completed_path", path=task_root))
     _set_editor_report_text(self, "\n".join(lines))
     if hasattr(self, "log"):
         self.log(tr("editor.log.batch_convert", target=target_label, summary=summary))
-    QMessageBox.information(self, tr("editor.batch_convert.title", target=target_label), summary)
+    _show_batch_conversion_complete(self, target_label, summary, task_root)
 
 
 def _current_source_path(self) -> str:

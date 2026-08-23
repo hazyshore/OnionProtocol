@@ -393,12 +393,21 @@ def inspect_character_card_game_conversion(source: str | Path, target_game: str)
     return build_character_card_conversion_report(KoiCharacterData.load(source), target_game)
 
 
-def convert_character_card_game(source: str | Path, target_game: str) -> SaveCharacterResult:
+def convert_character_card_game(
+    source: str | Path,
+    target_game: str,
+    *,
+    output_path: str | Path | None = None,
+) -> SaveCharacterResult:
     card = KoiCharacterData.load(source)
     report = build_character_card_conversion_report(card, target_game)
     if not report.can_convert:
         raise SafeWriteError("；".join(report.blocked))
     apply_character_card_game_conversion(card, target_game)
-    result = card.overwrite_with_backup(verify=True)
+    result = (
+        card.save_as(output_path, verify=True)
+        if output_path is not None
+        else card.overwrite_with_backup(verify=True)
+    )
     result.message = report.to_text()
     return result
