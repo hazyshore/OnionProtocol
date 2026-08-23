@@ -56,6 +56,7 @@ from core.koi_tools import load_global_zipmod_scan, load_global_zipmod_status
 from core.koi_loader.zipmod_reader import iter_zipmod_files, read_zipmod_manifest
 from app.i18n import tr
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
+from ui.rounded_tables import wrap_table
 from ui.themes import theme_color
 
 
@@ -1810,7 +1811,8 @@ class MissingModExportDialog(QDialog):
         self.preview_table.setColumnWidth(2, 80)
         self.preview_table.setColumnWidth(3, 260)
         self.preview_table.setColumnWidth(4, 90)
-        layout.addWidget(self.preview_table, 1)
+        self.preview_table_frame = wrap_table(self.preview_table)
+        layout.addWidget(self.preview_table_frame, 1)
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("reconcile.missing_export.continue"))
@@ -2515,7 +2517,10 @@ def setup_share_reconcile_tab(self, tab: QWidget, queue_paths_callback) -> None:
     self.koi_reconcile_total_table.setColumnWidth(5, 76)
     self.koi_reconcile_total_table.setColumnWidth(6, 260)
     self.koi_reconcile_total_table.setColumnWidth(7, 260)
-    total_layout.addWidget(self.koi_reconcile_total_table, 1)
+    self.koi_reconcile_total_table_frame = wrap_table(
+        self.koi_reconcile_total_table
+    )
+    total_layout.addWidget(self.koi_reconcile_total_table_frame, 1)
     splitter.addWidget(total_panel)
 
     diff_panel = QWidget()

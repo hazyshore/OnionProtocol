@@ -23,6 +23,7 @@ from core.koi_loader.plugin_manager import (
 from ui.plugin_manager.delegates import PluginEnabledSwitchDelegate
 from ui.plugin_manager.models import PluginFileTableModel, PluginRequirementTableModel, plugin_kind_text
 from ui.plugin_manager.worker import PluginRequirementWorker, PluginScanWorker, PluginToggleWorker
+from ui.rounded_tables import wrap_table
 
 
 class _PluginScanUiBridge(QObject):
@@ -213,7 +214,7 @@ def _build_local_plugin_tab(self) -> QWidget:
     self.plugin_proxy.setSourceModel(self.plugin_model)
     self.plugin_proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
     self.plugin_proxy.setFilterKeyColumn(-1)
-    table = QTableView(splitter)
+    table = QTableView()
     self.plugin_table = table
     table.setModel(self.plugin_proxy)
     table.setSortingEnabled(True)
@@ -233,7 +234,8 @@ def _build_local_plugin_tab(self) -> QWidget:
         (88, 120, 220, 260, 92, 110, 110, 180, 170, 300),
     )
     table.selectionModel().selectionChanged.connect(lambda *_args: _show_plugin_detail(self))
-    splitter.addWidget(table)
+    self.plugin_table_frame = wrap_table(table, splitter)
+    splitter.addWidget(self.plugin_table_frame)
 
     detail = QWidget(splitter)
     detail_layout = QVBoxLayout(detail)
@@ -361,7 +363,8 @@ def _build_requirement_tab(self) -> QWidget:
     _configure_resizable_plugin_header(table, (740, 90, 110, 160))
     self.plugin_requirement_header_sizer = _PluginHeaderInitialSizer(table, (74, 7, 8, 11))
     table.doubleClicked.connect(lambda _index: _show_requirement_cards(self))
-    layout.addWidget(table, 1)
+    self.plugin_requirement_table_frame = wrap_table(table, page)
+    layout.addWidget(self.plugin_requirement_table_frame, 1)
     row_actions = QHBoxLayout()
     open_card = QPushButton(tr("plugin.requirement.open_card"), page)
     open_card.clicked.connect(lambda: _open_requirement_card_location(self))
@@ -810,7 +813,7 @@ def _show_install_plan(self, plan: PluginInstallPlan) -> None:
         table.setItem(row, 0, check)
         for column, value in enumerate((item.relative_path, tr(f"plugin.install.status.{item.status}"), item.candidate_guid or "-", item.candidate_version or "-", item.target_path), start=1):
             table.setItem(row, column, QTableWidgetItem(str(value)))
-    layout.addWidget(table, 1)
+    layout.addWidget(wrap_table(table, dialog), 1)
     buttons = QHBoxLayout()
     cancel = QPushButton(tr("common.cancel"), dialog)
     apply = QPushButton(tr("plugin.install.apply"), dialog)

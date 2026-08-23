@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.dialogs import ThemedDialog
+from ui.rounded_tables import wrap_table
 
 from ui.resource_browser_v2.file_ops import _path_match_key
 
@@ -631,7 +632,7 @@ def _choose_cloud_candidate_for_row(
             table.setItem(index, column, item)
         table.setRowHeight(index, 28)
 
-    layout.addWidget(table, 1)
+    layout.addWidget(wrap_table(table, dialog), 1)
 
     button_row = QHBoxLayout()
     button_row.addStretch(1)

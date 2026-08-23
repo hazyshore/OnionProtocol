@@ -39,6 +39,7 @@ from core.koi_loader.resource_cleanup import (
     cleanup_plan_from_manifest,
 )
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
+from ui.rounded_tables import wrap_table
 from ui.tab_utils import make_tool_tabs_transparent
 from ui.pages.koi_share_options import (
     _checkbox_checked,
@@ -2251,7 +2252,10 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
         header_view.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
     _apply_share_organize_table_widths(self.koi_share_organize_table, "queue")
     self.koi_share_organize_table.itemSelectionChanged.connect(lambda: _select_share_queue_from_organize_table(self))
-    table_layout.addWidget(self.koi_share_organize_table, 1)
+    self.koi_share_organize_table_frame = wrap_table(
+        self.koi_share_organize_table
+    )
+    table_layout.addWidget(self.koi_share_organize_table_frame, 1)
     layout.addWidget(table_group, 1)
     _set_share_organize_mode(self, "queue")
     apply_share_organize_options_from_config(self)

@@ -37,6 +37,7 @@ from ui.mod_repository.state import (
     ensure_mod_repository_events,
 )
 from ui.mod_repository.unused_archive import move_unused_zipmods_to_repository_ui
+from ui.rounded_tables import wrap_table
 
 
 def _apply_zipmod_card_layout(layout) -> None:
@@ -171,7 +172,10 @@ def setup_koi_zipmod_page(window) -> None:
     window.koi_zipmod_preview_floating_scrollbars = FloatingScrollBars(
         window.koi_zipmod_preview_table
     )
-    preview_layout.addWidget(window.koi_zipmod_preview_table, 1)
+    window.koi_zipmod_preview_table_frame = wrap_table(
+        window.koi_zipmod_preview_table
+    )
+    preview_layout.addWidget(window.koi_zipmod_preview_table_frame, 1)
     layout.addWidget(preview_card, 1)
 
     window.koi_zipmod_operation_busy = False

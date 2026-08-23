@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -39,6 +38,7 @@ from core.koi_loader.zipmod_cache import (
 )
 from ui.dialogs import ThemedDialog
 from ui.floating_scrollbars import FloatingScrollBars
+from ui.rounded_tables import RoundedTableFrame
 
 
 AUTHOR_RULES_CONFIG_KEY = "author_organize_protected_paths"
@@ -278,11 +278,7 @@ class AuthorOrganizeDialog(ThemedDialog):
         self.summary.setObjectName("ToolDetailLabel")
         self.summary.setWordWrap(True)
         self.content_layout.addWidget(self.summary)
-        self.table_frame = QFrame(self)
-        self.table_frame.setObjectName("UnusedModArchiveTableFrame")
-        table_layout = QVBoxLayout(self.table_frame)
-        table_layout.setContentsMargins(1, 1, 1, 1)
-        table_layout.setSpacing(0)
+        self.table_frame = RoundedTableFrame(self)
         self.model = _AuthorOrganizePreviewModel(self)
         self.table = QTableView(self.table_frame)
         self.table.setObjectName("UnusedModArchiveTable")
@@ -294,7 +290,7 @@ class AuthorOrganizeDialog(ThemedDialog):
         self.table.horizontalHeader().setStretchLastSection(True)
         for column, width in enumerate((110, 130, 210, 150, 310, 310, 180)):
             self.table.setColumnWidth(column, width)
-        table_layout.addWidget(self.table)
+        self.table_frame.addWidget(self.table)
         self.content_layout.addWidget(self.table_frame, 1)
         self.table_scrollbars = FloatingScrollBars(self.table)
 

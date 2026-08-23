@@ -1559,11 +1559,6 @@ def _base_dark_stylesheet():
                 selection-background-color: #343044;
                 selection-color: #ffffff;
                 font-size: 10px;
-                padding-bottom: 6px;
-            }
-            QWidget#KoiZipmodPage QTableWidget::viewport {
-                background-color: transparent;
-                border-radius: 0px;
             }
             QWidget#KoiZipmodPage QHeaderView::section {
                 background-color: #242633;
@@ -1992,7 +1987,6 @@ def _base_dark_stylesheet():
                 selection-background-color: #343746;
                 selection-color: #ffffff;
                 font-size: 10px;
-                padding-bottom: 6px;
             }
             QTableWidget#KoiEditorQueueTable::item {
                 padding: 4px 7px;
@@ -2028,8 +2022,6 @@ def _base_dark_stylesheet():
                 selection-color: #ffffff;
                 font-size: 10px;
             }
-            QTabWidget#KoiShareTabs QTableWidget#KoiCardTable,
-            QTabWidget#KoiShareTabs QTableWidget#KoiReconcileTotalTable,
             QTabWidget#KoiShareTabs QTreeWidget#KoiReconcileDiffTree {
                 padding-bottom: 6px;
             }
@@ -2047,33 +2039,23 @@ def _base_dark_stylesheet():
                 background-color: #343746;
                 color: #ffffff;
             }
-            QFrame#UnusedModArchiveTableFrame {
+            QFrame#RoundedTableFrame {
                 background-color: #1f2029;
                 border: 1px solid #343746;
                 border-radius: 10px;
             }
-            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable,
-            QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable {
+            QFrame#RoundedTableFrame QTableView,
+            QFrame#RoundedTableFrame QTableWidget,
+            QFrame#RoundedTableFrame QTableView::viewport,
+            QFrame#RoundedTableFrame QTableWidget::viewport {
                 background-color: #1f2029;
                 border: none;
                 border-radius: 0px;
             }
-            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable::viewport,
-            QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable::viewport {
-                background-color: #1f2029;
-                border: none;
-                border-radius: 0px;
-            }
-            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:first {
+            QFrame#RoundedTableFrame QHeaderView::section:first {
                 border-top-left-radius: 9px;
             }
-            QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:last {
-                border-top-right-radius: 9px;
-            }
-            QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable QHeaderView::section:first {
-                border-top-left-radius: 9px;
-            }
-            QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable QHeaderView::section:last {
+            QFrame#RoundedTableFrame QHeaderView::section:last {
                 border-top-right-radius: 9px;
             }
             QHeaderView::section {
@@ -4000,11 +3982,6 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 selection-background-color: {theme_color(theme, "table_selection_bg")};
                 selection-color: {theme_color(theme, "table_selection_text")};
             }}
-            QWidget#KoiZipmodPage QTableWidget {{
-                padding-bottom: 6px;
-            }}
-            QTabWidget#KoiShareTabs QTableWidget#KoiCardTable,
-            QTabWidget#KoiShareTabs QTableWidget#KoiReconcileTotalTable,
             QTabWidget#KoiShareTabs QTreeWidget#KoiReconcileDiffTree {{
                 padding-bottom: 6px;
             }}
@@ -4014,10 +3991,6 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             QTreeWidget#KoiReconcileDiffTree::viewport {{
                 background-color: {theme_color(theme, "table_bg")};
                 border-radius: {theme_shape(theme, "radius_md")}px;
-            }}
-            QWidget#KoiZipmodPage QTableWidget::viewport {{
-                background-color: transparent;
-                border-radius: 0px;
             }}
             QTableWidget::item,
             QTableView::item,
@@ -4292,6 +4265,77 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 color: {theme_color(theme, "button_disabled_text")};
                 border-color: {theme_color(theme, "panel_border")};
             }}
+            QMenu#ModCompletionSourceMenu {{
+                background-color: {theme_color(theme, "dialog_bg")};
+                color: {theme_color(theme, "dialog_text")};
+                border: {theme_shape(theme, "border_width")}px solid {theme_color(theme, "dialog_border")};
+                border-radius: {theme_shape(theme, "radius_md")}px;
+                padding: 5px;
+            }}
+            QMenu#ModCompletionSourceMenu::item {{
+                background-color: transparent;
+                color: {theme_color(theme, "dialog_text")};
+                border-radius: {theme_shape(theme, "radius_sm")}px;
+                padding: 7px 24px 7px 12px;
+                margin: 1px 0px;
+            }}
+            QMenu#ModCompletionSourceMenu::item:selected {{
+                background-color: {theme_color(theme, "nav_bg_hover")};
+                color: {theme_color(theme, "text_strong")};
+            }}
+            QMenu#ModCompletionSourceMenu::item:disabled {{
+                color: {theme_color(theme, "disabled_text")};
+            }}
+            QMenu#ModCompletionSourceMenu::separator {{
+                height: {theme_shape(theme, "border_width")}px;
+                background-color: {theme_color(theme, "dialog_border")};
+                margin: 5px 7px;
+            }}
+            QWidget#ModCompletionPage QComboBox#ValueComboBox[modCompletionUsageFilter="true"] {{
+                background-color: {theme_color(theme, "field_bg")};
+                color: {theme_color(theme, "text_value")};
+                border: {theme_shape(theme, "border_width")}px solid {theme_color(theme, "field_border")};
+                border-radius: {theme_shape(theme, "radius_sm")}px;
+                padding: 5px 28px 5px 9px;
+            }}
+            QWidget#ModCompletionPage QComboBox#ValueComboBox[modCompletionUsageFilter="true"]::drop-down {{
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 27px;
+                background-color: {theme_color(theme, "combo_arrow_bg")};
+                border: none;
+                border-left: {theme_shape(theme, "border_width")}px solid {theme_color(theme, "combo_arrow_border")};
+                border-top-right-radius: {theme_shape(theme, "radius_sm")}px;
+                border-bottom-right-radius: {theme_shape(theme, "radius_sm")}px;
+            }}
+            QWidget#ModCompletionPage QComboBox#ValueComboBox[modCompletionUsageFilter="true"]::drop-down:hover {{
+                background-color: {theme_color(theme, "combo_arrow_hover_bg")};
+                border-left-color: {theme_color(theme, "field_border_hover")};
+            }}
+            QWidget#ModCompletionPage QComboBox#ValueComboBox[modCompletionUsageFilter="true"]::drop-down:on,
+            QWidget#ModCompletionPage QComboBox#ValueComboBox[modCompletionUsageFilter="true"]::drop-down:pressed {{
+                background-color: {theme_color(theme, "combo_arrow_open_bg")};
+                border-left-color: {theme_color(theme, "combo_open_border")};
+            }}
+            QFrame#RoundedTableFrame {{
+                background-color: {theme_color(theme, "table_bg")};
+                border: 1px solid {theme_color(theme, "table_border")};
+                border-radius: 10px;
+            }}
+            QFrame#RoundedTableFrame QTableView,
+            QFrame#RoundedTableFrame QTableWidget,
+            QFrame#RoundedTableFrame QTableView::viewport,
+            QFrame#RoundedTableFrame QTableWidget::viewport {{
+                background-color: {theme_color(theme, "table_bg")};
+                border: none;
+                border-radius: 0px;
+            }}
+            QFrame#RoundedTableFrame QHeaderView::section:first {{
+                border-top-left-radius: 9px;
+            }}
+            QFrame#RoundedTableFrame QHeaderView::section:last {{
+                border-top-right-radius: 9px;
+            }}
             QWidget#RootWidget {{
                 font-family: '{theme_font(theme, "family")}';
                 font-size: {theme_font(theme, "size_base")}px;
@@ -4443,25 +4487,6 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
             padding: 0px;
             border-radius: {theme_shape(theme, "radius_sm")}px;
         }}
-        QFrame#KoiZipmodCompatibilityTableFrame {{
-            background-color: {theme_color(theme, "table_bg")};
-            border: 1px solid {theme_color(theme, "table_border")};
-            border-radius: 10px;
-        }}
-        QFrame#KoiZipmodCompatibilityTableFrame QTableView,
-        QFrame#KoiZipmodCompatibilityTableFrame QTableView::viewport {{
-            background-color: {theme_color(theme, "table_bg")};
-            border: none;
-            border-radius: 0px;
-        }}
-        QFrame#KoiZipmodCompatibilityTableFrame QTableView#KoiZipmodCompatibilitySourceTable QHeaderView::section:first,
-        QFrame#KoiZipmodCompatibilityTableFrame QTableView#KoiZipmodCompatibilityIssueTable QHeaderView::section:first {{
-            border-top-left-radius: 9px;
-        }}
-        QFrame#KoiZipmodCompatibilityTableFrame QTableView#KoiZipmodCompatibilitySourceTable QHeaderView::section:last,
-        QFrame#KoiZipmodCompatibilityTableFrame QTableView#KoiZipmodCompatibilityIssueTable QHeaderView::section:last {{
-            border-top-right-radius: 9px;
-        }}
         QDialog QComboBox#KoiZipmodCompatibilitySeverityFilter,
         QDialog QComboBox#KoiZipmodCompatibilityGroupCombo,
         QDialog QComboBox#KoiZipmodCompatibilityLeftCombo,
@@ -4508,31 +4533,6 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
         QDialog QComboBox#UnusedModArchiveComboBox::drop-down {{
             border-top-right-radius: {theme_shape(theme, "radius_sm")}px;
             border-bottom-right-radius: {theme_shape(theme, "radius_sm")}px;
-        }}
-        QFrame#UnusedModArchiveTableFrame {{
-            background-color: {theme_color(theme, "table_bg")};
-            border: 1px solid {theme_color(theme, "table_border")};
-            border-radius: 10px;
-        }}
-        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable,
-        QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable,
-        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable::viewport,
-        QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable::viewport {{
-            background-color: {theme_color(theme, "table_bg")};
-            border: none;
-            border-radius: 0px;
-        }}
-        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:first {{
-            border-top-left-radius: 9px;
-        }}
-        QFrame#UnusedModArchiveTableFrame QTableView#UnusedModArchiveTable QHeaderView::section:last {{
-            border-top-right-radius: 9px;
-        }}
-        QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable QHeaderView::section:first {{
-            border-top-left-radius: 9px;
-        }}
-        QFrame#UnusedModArchiveTableFrame QTableWidget#UnusedModArchiveTable QHeaderView::section:last {{
-            border-top-right-radius: 9px;
         }}
         QWidget#KoiEditorKKExPanel,
         QWidget#KoiEditorTexturePanel {{

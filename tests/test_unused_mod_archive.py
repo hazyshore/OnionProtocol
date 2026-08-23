@@ -749,8 +749,8 @@ class UnusedModArchiveTests(unittest.TestCase):
         self.assertIn('QDialog QPushButton[koiOutlinedButton="true"]', stylesheet)
         self.assertIn("QDialog QComboBox#UnusedModArchiveComboBox", stylesheet)
         self.assertIn("QDialog QComboBox#UnusedModArchiveComboBox::drop-down", stylesheet)
-        self.assertIn("QFrame#UnusedModArchiveTableFrame", stylesheet)
-        self.assertIn("QTableView#UnusedModArchiveTable::viewport", stylesheet)
+        self.assertIn("QFrame#RoundedTableFrame", stylesheet)
+        self.assertIn("QFrame#RoundedTableFrame QTableView::viewport", stylesheet)
 
     def test_archive_dialog_reuses_main_combo_and_table_scrollbar_patterns(self):
         app = QApplication.instance() or QApplication([])

@@ -28,6 +28,7 @@ from ui.resource_browser_v2.browser.file_operation_worker import (
     CONFLICT_OVERWRITE,
     CONFLICT_SKIP,
 )
+from ui.rounded_tables import wrap_table
 
 
 class DependencyReportDialog(QDialog):
@@ -179,7 +180,8 @@ class BulkRenamePreviewDialog(QDialog):
                 if column == 1:
                     item.setData(Qt.ItemDataRole.UserRole, str(target))
                 table.setItem(row, column, item)
-        layout.addWidget(table, 1)
+        self.table_frame = wrap_table(table, self)
+        layout.addWidget(self.table_frame, 1)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -233,7 +235,8 @@ class ConflictPolicyDialog(QDialog):
             for label_text, policy in self._POLICIES:
                 combo.addItem(label_text, policy)
             self.table.setCellWidget(row, 3, combo)
-        layout.addWidget(self.table, 1)
+        self.table_frame = wrap_table(self.table, self)
+        layout.addWidget(self.table_frame, 1)
 
         quick_row = QHBoxLayout()
         for text, policy in self._POLICIES:

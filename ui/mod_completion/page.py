@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtGui import QPainterPath, QRegion
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -18,7 +17,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QStackedWidget,
-    QTableView,
     QVBoxLayout,
 )
 
@@ -50,33 +48,12 @@ from ui.mod_repository.state import (
     _global_zipmod_status_rows,
     ensure_mod_repository_events,
 )
+from ui.rounded_tables import RoundedTableFrame, RoundedTableView
 
 
 def _apply_card_layout(layout) -> None:
     layout.setContentsMargins(18, 14, 18, 14)
     layout.setSpacing(8)
-
-
-class _RoundedViewportTableView(QTableView):
-    """Clip the painted viewport so table contents cannot cover its corners."""
-
-    def _sync_viewport_mask(self) -> None:
-        viewport = self.viewport()
-        rect = viewport.rect()
-        if rect.isEmpty():
-            viewport.clearMask()
-            return
-        path = QPainterPath()
-        path.addRoundedRect(rect, 8.0, 8.0)
-        viewport.setMask(QRegion(path.toFillPolygon().toPolygon()))
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._sync_viewport_mask()
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._sync_viewport_mask()
 
 
 def _mod_usage_columns() -> list[str]:
@@ -404,7 +381,10 @@ def setup_mod_completion_page(window) -> None:
     result_layout.addLayout(result_header)
 
     window.koi_zipmod_result_stack = QStackedWidget()
-    window.koi_zipmod_mod_usage_table = _RoundedViewportTableView()
+    window.koi_zipmod_mod_usage_table_frame = RoundedTableFrame()
+    window.koi_zipmod_mod_usage_table = RoundedTableView(
+        window.koi_zipmod_mod_usage_table_frame
+    )
     window.koi_zipmod_mod_usage_table.setObjectName("ModUsageTable")
     columns = _mod_usage_columns()
     window.koi_zipmod_mod_usage_model = ModUsageTableModel(
@@ -442,7 +422,12 @@ def setup_mod_completion_page(window) -> None:
     window.koi_zipmod_mod_usage_floating_scrollbars = FloatingScrollBars(
         window.koi_zipmod_mod_usage_table
     )
-    window.koi_zipmod_result_stack.addWidget(window.koi_zipmod_mod_usage_table)
+    window.koi_zipmod_mod_usage_table_frame.addWidget(
+        window.koi_zipmod_mod_usage_table
+    )
+    window.koi_zipmod_result_stack.addWidget(
+        window.koi_zipmod_mod_usage_table_frame
+    )
     result_layout.addWidget(window.koi_zipmod_result_stack, 1)
 
     progress_row = QHBoxLayout()

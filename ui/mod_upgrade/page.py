@@ -28,6 +28,7 @@ from core.koi_loader.mod_updater import ModUpdatePlan, cleanup_mod_update_stagin
 from core.koi_loader.mod_update_sources import write_mega_credential
 from ui.dialogs import ThemedDialog
 from ui.floating_scrollbars import FloatingScrollBars
+from ui.rounded_tables import wrap_table
 
 from .models import ModUpdateFileModel, ModUpdateTaskModel
 from .worker import ModUpgradeWorker
@@ -201,7 +202,8 @@ class ModUpgradePage(QObject):
         self.task_table.setModel(self.task_model)
         self.task_table.selectionModel().currentChanged.connect(self._task_changed)
         self.task_table.setMinimumHeight(180)
-        tasks_layout.addWidget(self.task_table, 1)
+        self.task_table_frame = wrap_table(self.task_table)
+        tasks_layout.addWidget(self.task_table_frame, 1)
         self.task_scrollbars = FloatingScrollBars(self.task_table)
         layout.addWidget(tasks_card, 2)
 
@@ -218,7 +220,8 @@ class ModUpgradePage(QObject):
         self.file_table.setModel(self.file_model)
         self.file_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.file_table.customContextMenuRequested.connect(self._file_context_menu)
-        files_layout.addWidget(self.file_table, 1)
+        self.file_table_frame = wrap_table(self.file_table)
+        files_layout.addWidget(self.file_table_frame, 1)
         self.file_scrollbars = FloatingScrollBars(self.file_table)
         layout.addWidget(files_card, 2)
         self._refresh_paths()

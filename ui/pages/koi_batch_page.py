@@ -42,6 +42,7 @@ from ui.pages.koi_timeline_organizer import (
 from ui.resource_browser_v2.browser.operation_backend import sync_completed_file_operation_storage
 from ui.resource_browser_v2.browser.operation_dialogs import BulkRenamePreviewDialog
 from ui.resource_browser_v2.browser.operation_models import ResourceOperationSyncConfig
+from ui.rounded_tables import wrap_table
 
 
 def _batch_columns() -> list[str]:
@@ -152,7 +153,8 @@ def setup_koi_batch_page(window):
         self.koi_batch_table.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
     self.koi_batch_table.setMinimumHeight(230)
     self.koi_batch_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-    result_layout.addWidget(self.koi_batch_table, 2)
+    self.koi_batch_table_frame = wrap_table(self.koi_batch_table)
+    result_layout.addWidget(self.koi_batch_table_frame, 2)
     layout.addWidget(group_result, 1)
 
 

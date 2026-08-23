@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.i18n import tr
+from ui.rounded_tables import wrap_table
 from ui.tab_utils import make_tool_tabs_transparent
 
 
@@ -1980,7 +1981,8 @@ def setup_koi_editor_page(window):
     self.koi_editor_queue_table.itemSelectionChanged.connect(lambda: _update_editor_queue_buttons(self))
     self.koi_editor_queue_table.itemDoubleClicked.connect(lambda *_: load_selected_editor_queue_card(self))
     self.koi_editor_queue_scrollbars = FloatingScrollBars(self.koi_editor_queue_table)
-    fields_layout.addWidget(self.koi_editor_queue_table, 1)
+    self.koi_editor_queue_table_frame = wrap_table(self.koi_editor_queue_table)
+    fields_layout.addWidget(self.koi_editor_queue_table_frame, 1)
     _update_editor_queue_buttons(self)
 
     def refresh_fullname():

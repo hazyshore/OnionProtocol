@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QFileDialog,
-    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -34,8 +33,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QTableView,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
 )
@@ -73,6 +70,7 @@ from ui.mod_repository.state import (
     _configured_mod_repositories,
     _zipmod_repository_busy,
 )
+from ui.rounded_tables import RoundedTableFrame, RoundedTableView, RoundedTableWidget
 
 
 STATUS_ALL = "all"
@@ -118,43 +116,6 @@ def _apply_rounded_widget_mask(widget, *, radius: int | None = None) -> None:
 class _RoundedListWidget(QListWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        _apply_rounded_widget_mask(self)
-
-
-class _RoundedTableView(QTableView):
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        _apply_rounded_widget_mask(self)
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        _apply_rounded_widget_mask(self)
-
-
-class _RoundedHistoryTable(QTableWidget):
-    """Keep the archive history table contents inside its rounded border."""
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        _apply_rounded_widget_mask(self)
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        _apply_rounded_widget_mask(self)
-
-
-class _RoundedTableFrame(QFrame):
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.setObjectName("UnusedModArchiveTableFrame")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        _apply_rounded_widget_mask(self)
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
         _apply_rounded_widget_mask(self)
 
 
@@ -480,7 +441,7 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.model = UnusedModTableModel(self)
         self.proxy = UnusedModFilterProxy(self)
         self.proxy.setSourceModel(self.model)
-        self.table = _RoundedTableView(self)
+        self.table = RoundedTableView(self)
         self.table.setObjectName("UnusedModArchiveTable")
         self.table.setModel(self.proxy)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -488,7 +449,6 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.table.setAlternatingRowColors(True)
         self.table.setSortingEnabled(True)
         self.table.verticalHeader().hide()
-        self.table.setFrameShape(QFrame.Shape.NoFrame)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setColumnWidth(0, 94)
         self.table.setColumnWidth(1, 260)
@@ -500,11 +460,8 @@ class UnusedModArchiveDialog(ThemedDialog):
         self.table.setColumnWidth(7, 85)
         self.table.setColumnWidth(8, 360)
         self.table.setColumnHidden(9, True)
-        self.table_frame = _RoundedTableFrame(self)
-        table_frame_layout = QVBoxLayout(self.table_frame)
-        table_frame_layout.setContentsMargins(1, 1, 1, 1)
-        table_frame_layout.setSpacing(0)
-        table_frame_layout.addWidget(self.table)
+        self.table_frame = RoundedTableFrame(self)
+        self.table_frame.addWidget(self.table)
         self.content_layout.addWidget(self.table_frame, 1)
         self.table_scrollbars = FloatingScrollBars(self.table)
 
@@ -953,11 +910,8 @@ class UnusedModArchiveDialog(ThemedDialog):
         batches = list_unused_archive_batches(self.repository_path)
         dialog = ThemedDialog(self, title=tr("modrepo.show_history.text_4c70a9643a"))
         dialog.resize(820, 480)
-        table_frame = _RoundedTableFrame(dialog)
-        table_layout = QVBoxLayout(table_frame)
-        table_layout.setContentsMargins(1, 1, 1, 1)
-        table_layout.setSpacing(0)
-        table = _RoundedHistoryTable(table_frame)
+        table_frame = RoundedTableFrame(dialog)
+        table = RoundedTableWidget(table_frame)
         table.setObjectName("UnusedModArchiveTable")
         table.setColumnCount(5)
         table.setHorizontalHeaderLabels([tr("modrepo.show_history.text_6b2cf249ed"), tr("modrepo.column.status"), tr("modrepo.show_history.text_6aadb2e37a"), tr("modrepo.show_history.text_5cfbea2b76"), tr("modrepo.show_history.text_6aa9ad7241")])
@@ -981,7 +935,7 @@ class UnusedModArchiveDialog(ThemedDialog):
         header.setStretchLastSection(False)
         for column in range(table.columnCount()):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
-        table_layout.addWidget(table)
+        table_frame.addWidget(table)
         dialog.content_layout.addWidget(table_frame, 1)
         buttons = QHBoxLayout()
         restore_button = QPushButton(tr("modrepo.show_history.text_0e03f28a12"), dialog)

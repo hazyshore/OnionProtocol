@@ -24,7 +24,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QDesktopServices, QImage, QPainterPath, QPixmap, QRegion
+from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -71,45 +71,26 @@ from core.koi_loader.zipmod_preview_index import read_zipmod_chalist_entries
 from ui.dialogs import ThemedDialog, ThemedProgressDialog
 from ui.floating_scrollbars import FloatingScrollBars
 from ui.mod_repository.state import _configured_mod_repositories
+from ui.rounded_tables import (
+    RoundedTableFrame,
+    RoundedTableView,
+    apply_rounded_widget_mask,
+)
 from ui.tab_utils import make_tool_tabs_transparent
 
 
 def _mask_round(widget: QWidget, radius: int = 10) -> None:
-    rect = widget.rect()
-    if rect.isEmpty():
-        return
-    path = QPainterPath()
-    path.addRoundedRect(rect, radius, radius)
-    widget.setMask(QRegion(path.toFillPolygon().toPolygon()))
+    apply_rounded_widget_mask(widget, radius=radius)
 
 
-class _RoundedTableView(QTableView):
+class _RoundedTableView(RoundedTableView):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._floating_scrollbars = FloatingScrollBars(self)
 
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        _mask_round(self)
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        _mask_round(self)
-
-
-class _RoundedFrame(QFrame):
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.setObjectName("KoiZipmodCompatibilityTableFrame")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        _mask_round(self)
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        _mask_round(self)
+class _RoundedFrame(RoundedTableFrame):
+    pass
 
 
 def _select_mod_icon_entry(names: list[str]) -> str:
@@ -863,10 +844,7 @@ class CompatibilityReviewDialog(ThemedDialog):
         for column, width in {0: 150, 1: 80, 2: 180, 3: 100, 4: 90, 5: 90, 6: 110}.items():
             table.setColumnWidth(column, width)
         frame = _RoundedFrame(page)
-        frame_layout = QVBoxLayout(frame)
-        frame_layout.setContentsMargins(1, 1, 1, 1)
-        frame_layout.setSpacing(0)
-        frame_layout.addWidget(table)
+        frame.addWidget(table)
         layout.addWidget(frame, 1)
         return page
 
@@ -914,10 +892,7 @@ class CompatibilityReviewDialog(ThemedDialog):
         self.issue_table = table
         self.issue_filter = severity_filter
         frame = _RoundedFrame(page)
-        frame_layout = QVBoxLayout(frame)
-        frame_layout.setContentsMargins(1, 1, 1, 1)
-        frame_layout.setSpacing(0)
-        frame_layout.addWidget(table)
+        frame.addWidget(table)
         layout.addWidget(frame, 1)
         return page
 
