@@ -213,7 +213,17 @@ def _studio_animation_reference_count(scene_objects: Sequence[Any]) -> int:
 def _timeline_root(root: ET.Element, xml: bytes) -> bool:
     if b"timeline" in xml[: min(len(xml), 64 * 1024)].lower():
         return True
-    return any("timeline" in str(value).lower() for value in root.attrib.values())
+    if any("timeline" in str(value).lower() for value in root.attrib.values()):
+        return True
+    # Timeline does not always write ``name=\"Timeline\"`` on the root.  In
+    # large cards, the first ``owner=\"Timeline\"`` attribute can also occur
+    # well beyond the bounded marker probe above.  The plugin's saved XML is
+    # still unambiguous: it contains interpolable groups/tracks and normally a
+    # duration.  This structural check is independent of whether the Timeline
+    # window was enabled or hidden when the scene was saved.
+    if root.tag == "root" and "duration" in root.attrib:
+        return any(node.tag in {"interpolable", "interpolableGroup"} for node in root.iter())
+    return False
 
 
 def analyze_scene_timeline_bytes(

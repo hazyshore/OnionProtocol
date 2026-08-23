@@ -62,6 +62,23 @@ class SceneTimelineTests(unittest.TestCase):
         camera = timeline_blob(tracks=3).replace(b"/character/", b"/camera/")
         self.assertEqual(analyze_scene_timeline_bytes(camera).classification, "dynamic")
 
+    def test_timeline_without_root_name_is_detected_when_window_was_hidden(self):
+        filler = "".join('<interpolableGroup name="A1" />' for _ in range(3000))
+        xml = (
+            '<root duration="27" blockLength="1" divisions="8" timeScale="1">'
+            + filler
+            + '<interpolable enabled="true" owner="Timeline" id="guideObjectPos">'
+              '<keyframe time="0" /><keyframe time="1" />'
+              '</interpolable></root>'
+        )
+        info = analyze_scene_timeline_bytes(
+            b"timeline\x92\x00\x81\xa9sceneInfo" + xml.encode("utf-8")
+        )
+
+        self.assertTrue(info.timeline_present)
+        self.assertEqual(info.classification, "dynamic")
+        self.assertEqual(info.duration_seconds, 27)
+
     def test_absent_timeline_is_static_but_sfx_is_independent(self):
         info = analyze_scene_timeline_bytes(b"KStudio\x00 sound \x00")
         self.assertEqual(info.classification, "static")
@@ -174,6 +191,28 @@ class SceneTimelineTests(unittest.TestCase):
 
             self.assertEqual(info.classification, "dynamic")
             self.assertTrue(info.timeline_present)
+
+    def test_disabled_timeline_plugin_with_structural_xml_is_still_dynamic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hidden-timeline-window.png"
+            xml = (
+                '<root duration="27"><interpolableGroup name="A1" />'
+                '<interpolable enabled="true" owner="Timeline" id="guideObjectPos">'
+                '<keyframe time="0" /><keyframe time="1" />'
+                '</interpolable></root>'
+            )
+            plugin_data = msgpack.packb(
+                {"timeline": [0, {"sceneInfo": xml}]},
+                use_bin_type=True,
+            )
+            kkex = b"\x04KKEx" + struct.pack("<ii", 3, len(plugin_data)) + plugin_data
+            path.write_bytes(PNG_1X1 + kkex)
+
+            info = inspect_scene_timeline_stream(path)
+
+            self.assertTrue(info.timeline_present)
+            self.assertEqual(info.classification, "dynamic")
+            self.assertEqual(info.duration_seconds, 27)
 
     def test_duration_formatter_floors_fractional_seconds(self):
         self.assertEqual(format_timeline_duration(70.99), "1m10")
