@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ui.dialogs import ThemedMessageBox
-from ui.mod_repository import create_mod_check_queue_worker
+from ui.mod_completion import create_mod_check_queue_worker
 from ui.resource_browser_v2.operations.import_share import (
     _game_import_mod_check_jobs,
     _infer_card_gender,

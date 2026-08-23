@@ -7,7 +7,7 @@
       "english_name": "Simplified Chinese",
       "files": [
         "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
-      "card_editor.json", "share.json", "mod_repository.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
+      "card_editor.json", "share.json", "mod_repository.json", "mod_completion.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
         "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
       ]
     },
@@ -17,7 +17,7 @@
       "english_name": "English",
       "files": [
         "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
-      "card_editor.json", "share.json", "mod_repository.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
+      "card_editor.json", "share.json", "mod_repository.json", "mod_completion.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
         "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
       ]
     },
@@ -27,7 +27,7 @@
       "english_name": "Traditional Chinese",
       "files": [
         "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
-      "card_editor.json", "share.json", "mod_repository.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
+      "card_editor.json", "share.json", "mod_repository.json", "mod_completion.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
         "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
       ]
     },
@@ -37,7 +37,7 @@
       "english_name": "Japanese",
       "files": [
         "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
-      "card_editor.json", "share.json", "mod_repository.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
+      "card_editor.json", "share.json", "mod_repository.json", "mod_completion.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
         "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
       ]
     },
@@ -47,7 +47,7 @@
       "english_name": "Korean",
       "files": [
         "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
-      "card_editor.json", "share.json", "mod_repository.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
+      "card_editor.json", "share.json", "mod_repository.json", "mod_completion.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
         "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
       ]
     },
@@ -57,7 +57,7 @@
       "english_name": "Russian",
       "files": [
         "common.json", "shell.json", "unpack_pack.json", "card_browser.json",
-      "card_editor.json", "share.json", "mod_repository.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
+      "card_editor.json", "share.json", "mod_repository.json", "mod_completion.json", "mod_upgrade.json", "mod_upgrade_sources.json", "plugin_manager.json", "scene.json",
         "checkin.json", "settings_about.json", "reports.json", "rich_text.json"
       ]
     }

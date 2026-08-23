@@ -9,7 +9,7 @@ from core.koi_loader.cloud_mirror import (
     CloudMirrorDownloadResult,
     CloudMirrorEntry,
 )
-from ui.mod_repository.cloud_actions import _download_cloud_jobs_concurrently
+from ui.mod_completion.cloud_actions import _download_cloud_jobs_concurrently
 
 
 class _FakeHttpClient:

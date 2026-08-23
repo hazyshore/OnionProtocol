@@ -426,8 +426,8 @@ def _start_game_import_mod_check(
     skipped_error: list[str],
 ) -> None:
     try:
+        from ui.mod_completion import create_mod_check_queue_worker
         from ui.mod_repository import (
-            create_mod_check_queue_worker,
             global_zipmod_index_available,
             zipmod_repository_busy,
         )

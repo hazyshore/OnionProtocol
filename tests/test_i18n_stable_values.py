@@ -11,7 +11,7 @@ from core.pack_options import (
     normalize_pack_compression_level,
     normalize_pack_solid_block_size,
 )
-from ui.mod_repository.dependency_table import (
+from ui.mod_completion.dependency_table import (
     CLOUD_AVAILABLE,
     LOCAL_REPOSITORY_AVAILABLE,
     cloud_status_label,

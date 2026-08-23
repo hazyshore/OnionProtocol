@@ -6,8 +6,8 @@ import tempfile
 from pathlib import Path
 
 from core.koi_loader.cloud_mirror import CloudMirrorEntry
-from ui.mod_repository import cloud_actions as koi_zipmod_page
-from ui.mod_repository import dependency_table
+from ui.mod_completion import cloud_actions as koi_zipmod_page
+from ui.mod_completion import dependency_table
 
 
 class _Harness:

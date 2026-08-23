@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtWidgets import QMessageBox
 
-from ui.mod_repository import check_queue
+from ui.mod_completion import check_queue
 from ui.pages import settings_page
 
 

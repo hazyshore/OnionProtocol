@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEventLoop, QObject, QTimer, Qt
 from PySide6.QtWidgets import QApplication
 
-from ui.mod_repository import check_queue as koi_zipmod_page
+from ui.mod_completion import check_queue as koi_zipmod_page
 
 
 class _FakeQueue:

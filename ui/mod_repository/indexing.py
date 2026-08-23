@@ -31,8 +31,6 @@ from core.koi_loader.sideloader_cache import (
 )
 
 
-from ui.mod_repository.check_queue import update_mod_check_queue_status
-
 from ui.mod_repository.common import (
     _allow_progress_close_without_reopen,
     _log_zipmod_report,
@@ -367,6 +365,9 @@ class _ZipmodGlobalIndexUiBridge(QObject):
         try:
             self.progress.close()
             _set_zipmod_repository_busy(self.page, False)
+            from ui.mod_repository.state import ensure_mod_repository_events
+
+            ensure_mod_repository_events(self.page).indexBuildFailed.emit(str(error))
             QMessageBox.warning(self.page, tr("modrepo.on_failed.text_86436524ab"), error)
         finally:
             self.thread.quit()
@@ -577,7 +578,9 @@ def organize_zipmods_by_author_ui(self):
 
 def render_global_zipmod_index_result(self, result):
     _set_zipmod_status_cache(self, _status_rows_from_global_index_result(result))
-    update_mod_check_queue_status(self)
+    from ui.mod_repository.state import ensure_mod_repository_events
+
+    ensure_mod_repository_events(self).indexChanged.emit(result)
     unique_count = int(
         getattr(result, "unique_guid_count", 0)
         or getattr(result, "unique_guids", 0)
@@ -968,7 +971,9 @@ def clear_zipmod_cache_ui(self):
         _set_zipmod_preview_rows(self, [])
         _show_zipmod_mod_usage_table(self)
         _update_zipmod_author_organize_button_state(self)
-        update_mod_check_queue_status(self)
+        from ui.mod_repository.state import ensure_mod_repository_events
+
+        ensure_mod_repository_events(self).indexChanged.emit(None)
         QMessageBox.information(
             self,
             tr("modrepo.copy_available_mods_from_mod_check_queue.text_33246f6a5e"),

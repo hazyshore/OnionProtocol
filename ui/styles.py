@@ -4265,24 +4265,29 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 color: {theme_color(theme, "primary_button_disabled_text")};
                 border-color: {theme_color(theme, "panel_border")};
             }}
-            QWidget#ModUpgradePage QPushButton#SecondaryActionButton {{
+            QWidget#ModUpgradePage QPushButton#SecondaryActionButton,
+            QWidget#ModCompletionPage QPushButton#SecondaryActionButton {{
                 background-color: {theme_color(theme, "button_bg")};
                 color: {theme_color(theme, "button_text")};
                 border: {theme_shape(theme, "border_width")}px solid {theme_color(theme, "button_border")};
                 border-radius: {theme_shape(theme, "radius_md")}px;
             }}
-            QWidget#ModUpgradePage QPushButton#SecondaryActionButton:hover {{
+            QWidget#ModUpgradePage QPushButton#SecondaryActionButton:hover,
+            QWidget#ModCompletionPage QPushButton#SecondaryActionButton:hover {{
                 background-color: {theme_color(theme, "button_bg_hover")};
                 color: {theme_color(theme, "button_hover_text")};
                 border-color: {theme_color(theme, "button_border_hover")};
             }}
             QWidget#ModUpgradePage QPushButton#SecondaryActionButton:pressed,
-            QWidget#ModUpgradePage QPushButton#SecondaryActionButton:checked {{
+            QWidget#ModUpgradePage QPushButton#SecondaryActionButton:checked,
+            QWidget#ModCompletionPage QPushButton#SecondaryActionButton:pressed,
+            QWidget#ModCompletionPage QPushButton#SecondaryActionButton:checked {{
                 background-color: {theme_color(theme, "button_bg_pressed")};
                 color: {theme_color(theme, "button_pressed_text")};
                 border-color: {theme_color(theme, "field_border_focus")};
             }}
-            QWidget#ModUpgradePage QPushButton#SecondaryActionButton:disabled {{
+            QWidget#ModUpgradePage QPushButton#SecondaryActionButton:disabled,
+            QWidget#ModCompletionPage QPushButton#SecondaryActionButton:disabled {{
                 background-color: {theme_color(theme, "button_disabled_bg")};
                 color: {theme_color(theme, "button_disabled_text")};
                 border-color: {theme_color(theme, "panel_border")};

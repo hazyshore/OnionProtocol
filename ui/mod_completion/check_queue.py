@@ -110,7 +110,7 @@ from ui.mod_repository.common import (
     _show_zipmod_mod_usage_table,
 )
 
-from ui.mod_repository.dependency_table import (
+from ui.mod_completion.dependency_table import (
     COPYABLE_LOCAL_STATUSES,
     SCENE_AUTHOR_ORGANIZE_FOLDER,
     _build_mod_usage_rows_from_reports,
@@ -122,7 +122,7 @@ from ui.mod_repository.dependency_table import (
     refresh_mod_usage_table,
 )
 
-from ui.mod_repository.card_queue_scan import (
+from ui.mod_completion.card_queue_scan import (
     CardFolderScanBridge,
     CardFolderScanDialog,
     CardFolderScanWorker,
@@ -1443,6 +1443,63 @@ def _configured_character_card_roots(self, game: str) -> list[Path]:
         seen.add(match_key)
         roots.append(path)
     return roots
+
+
+def configured_card_directory_roots(
+    self, game: str, card_kind: str
+) -> list[Path]:
+    """Return configured card roots without scanning their contents."""
+    cfg = getattr(self, "koi_paths", {}) or {}
+    game_key = str(game or "").strip().lower()
+    kind_key = str(card_kind or "").strip().lower()
+    if game_key not in {"kk", "kks"}:
+        return []
+    if kind_key == "character":
+        keys = (f"{game_key}_female", f"{game_key}_male")
+    elif kind_key in {"coordinate", "scene"}:
+        keys = (f"{game_key}_{kind_key}",)
+    else:
+        return []
+
+    roots: list[Path] = []
+    seen: set[str] = set()
+    for key in keys:
+        raw = str(cfg.get(key, "") or "").strip()
+        if not raw:
+            continue
+        path = Path(raw)
+        try:
+            if not path.is_dir():
+                continue
+        except OSError:
+            continue
+        match_key = _path_match_key(path)
+        if match_key in seen:
+            continue
+        seen.add(match_key)
+        roots.append(path)
+    return roots
+
+
+def add_configured_card_directory_to_mod_check_queue(
+    self, game: str, card_kind: str
+) -> None:
+    """Add one explicit configured card source through the cancellable scanner."""
+    game_key = str(game or "").strip().lower()
+    kind_key = str(card_kind or "").strip().lower()
+    roots = configured_card_directory_roots(self, game_key, kind_key)
+    if not roots:
+        QMessageBox.information(
+            self,
+            tr("mod_completion.source.unavailable_title"),
+            tr(
+                "mod_completion.source.unavailable",
+                game=game_key.upper(),
+                kind=tr(f"mod_completion.source.kind.{kind_key}"),
+            ),
+        )
+        return
+    add_card_folders_to_mod_check_queue(self, roots)
 
 
 def _character_png_paths_from_roots(roots: list[Path]) -> list[str]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import QObject, Signal
 
 from app.i18n import tr
 from ui.resource_browser_v2.file_ops import _path_match_key
@@ -18,6 +19,23 @@ MOD_REPOSITORY_CONFIGS = (
     ("mod_repository", tr("modrepo.parsed_card_job.text_2be34e432b")),
     ("mod_repository_2", tr("modrepo.module.text_c0f7da6b9d")),
 )
+
+
+class ModRepositoryEvents(QObject):
+    """GUI-thread notifications shared without importing either page module."""
+
+    busyChanged = Signal(bool, str)
+    indexChanged = Signal(object)
+    indexBuildFailed = Signal(str)
+
+
+def ensure_mod_repository_events(window) -> ModRepositoryEvents:
+    events = getattr(window, "mod_repository_events", None)
+    if isinstance(events, ModRepositoryEvents):
+        return events
+    events = ModRepositoryEvents(window)
+    window.mod_repository_events = events
+    return events
 
 
 def _configured_mod_repositories(cfg: dict[str, object] | None) -> list[dict[str, str]]:
@@ -178,11 +196,12 @@ def _set_zipmod_repository_busy(
     *,
     refresh_queue_status: bool = True,
 ):
-    from ui.mod_repository.check_queue import update_mod_check_queue_status
-    from ui.mod_repository.dependency_table import _update_mod_usage_cloud_button_state
     from ui.mod_repository.preview import _update_zipmod_reveal_button_state
 
     self.koi_zipmod_operation_busy = bool(busy)
+    ensure_mod_repository_events(self).busyChanged.emit(
+        bool(busy), str(message or "")
+    )
     if busy:
         self.koi_zipmod_preview_query_seq = (
             int(getattr(self, "koi_zipmod_preview_query_seq", 0) or 0) + 1
@@ -209,9 +228,6 @@ def _set_zipmod_repository_busy(
             )
     _update_zipmod_author_organize_button_state(self)
     _update_zipmod_reveal_button_state(self)
-    if refresh_queue_status:
-        update_mod_check_queue_status(self)
-    _update_mod_usage_cloud_button_state(self)
 
 
 global_zipmod_index_available = _global_zipmod_index_available

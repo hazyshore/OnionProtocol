@@ -42,7 +42,7 @@ from core.koi_loader.cloud_mirror import (
 )
 
 
-from ui.mod_repository.dependency_table import (
+from ui.mod_completion.dependency_table import (
     CLOUD_AVAILABLE,
     CLOUD_DOWNLOADED,
     CLOUD_MULTI_CANDIDATE,

@@ -11,9 +11,10 @@ from core import koi_tools
 from core.koi_loader.models import MaterialShaderRequirement, MaterialShaderResolution, ModRequirement, ZipmodInfo, ZipmodScanResult
 from core.koi_loader.mod_check_parser import parse_card_mod_requirements_fast
 from core.koi_loader.mod_check_cache import ModCheckCardCacheRecord
-from ui.mod_repository import check_queue as koi_zipmod_page
-from ui.mod_repository import dependency_table, state
-from ui.mod_repository.check_queue import _MOD_CHECK_CARD_DEP_CACHE, _ZipmodModCheckQueueWorker
+from ui.mod_completion import check_queue as koi_zipmod_page
+from ui.mod_completion import dependency_table
+from ui.mod_repository import state
+from ui.mod_completion.check_queue import _MOD_CHECK_CARD_DEP_CACHE, _ZipmodModCheckQueueWorker
 from ui.mod_repository.settings import GIB, SystemMemoryInfo
 
 

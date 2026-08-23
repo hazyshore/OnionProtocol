@@ -253,7 +253,7 @@ def _initial_cloud_status_for_mod_usage(self, guid: str, local_status: str) -> s
 def _build_mod_usage_rows_from_reports(
     self, paths: list[str], reports: dict[str, object]
 ) -> list[dict[str, str]]:
-    from ui.mod_repository.check_queue import (
+    from ui.mod_completion.check_queue import (
         _mod_check_queue_metadata_for_path,
         _queue_card_game,
     )
@@ -537,6 +537,19 @@ def _selected_mod_usage_row_ids(self) -> set[str]:
 def _mod_usage_rows_for_current_scope(self) -> tuple[list[dict[str, str]], bool]:
     rows = list(getattr(self, "koi_zipmod_mod_usage_rows", []) or [])
     selected_ids = _selected_mod_usage_row_ids(self)
+    scope_mode = str(
+        getattr(self, "koi_zipmod_mod_usage_scope_mode", "") or ""
+    ).strip().lower()
+    if scope_mode == "all":
+        return rows, False
+    if scope_mode == "selected":
+        if not selected_ids:
+            return [], True
+        return [
+            row
+            for row in rows
+            if str(row.get("_usage_row_id", "") or "") in selected_ids
+        ], True
     if not selected_ids:
         return rows, False
     return [
@@ -652,7 +665,53 @@ def refresh_mod_usage_table(self) -> None:
                 value1=shader_names,
                 value2=shader_references,
             )
-        label.setText(tr("modrepo.refresh_mod_usage_table.text_cb2bf4b084", value1=len(filtered), value2=total) + suffix)
+        base_summary = tr(
+            "modrepo.refresh_mod_usage_table.text_cb2bf4b084",
+            value1=len(filtered),
+            value2=total,
+        )
+        if hasattr(self, "mod_completion_scope_all_button"):
+            installed = sum(
+                1
+                for row in rows
+                if normalize_local_status(row.get("local_status"))
+                in {
+                    LOCAL_INSTALLED,
+                    LOCAL_SHADER_BUILTIN,
+                    LOCAL_SHADER_INSTALLED,
+                    LOCAL_DOWNLOADED,
+                    LOCAL_DOWNLOADED_TO_REPOSITORY,
+                }
+            )
+            local_available = sum(
+                1
+                for row in rows
+                if normalize_local_status(row.get("local_status"))
+                in COPYABLE_LOCAL_STATUSES
+            )
+            unlisted = sum(
+                1
+                for row in rows
+                if normalize_cloud_status(row.get("cloud_status")) == CLOUD_NOT_LISTED
+            )
+            manual = sum(
+                1
+                for row in rows
+                if normalize_local_status(row.get("local_status"))
+                in {LOCAL_GUID_ONLY, LOCAL_VERSION_MISMATCH}
+                or normalize_cloud_status(row.get("cloud_status"))
+                == CLOUD_MULTI_CANDIDATE
+            )
+            base_summary += " | " + " | ".join(
+                (
+                    f'{tr("modrepo.filter.installed")} {installed}',
+                    f'{tr("modrepo.filter.available")} {local_available}',
+                    f'{tr("modrepo.filter.cloud_available")} {cloud_available}',
+                    f'{tr("modrepo.filter.not_found")} {unlisted}',
+                    f'{tr("modrepo.status.cloud.multi_candidate")} {manual}',
+                )
+            )
+        label.setText(base_summary + suffix)
     _update_mod_usage_cloud_button_state(self)
 
 

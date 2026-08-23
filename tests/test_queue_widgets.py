@@ -15,9 +15,9 @@ from ui.dialogs import ThemedMessageBox, ThemedProgressDialog
 from ui.floating_scrollbars import OVERLAY_SCROLLBAR_OBJECT_NAME, RoundedOverlayScrollBar
 from ui.mod_upgrade.page import ModUpgradePage
 from ui.queue_widgets import DropListWidget
-import ui.mod_repository.card_queue_scan as card_queue_scan
-from ui.mod_repository.card_queue_scan import CardFolderScanDialog, CardFolderScanWorker
-from ui.mod_repository.card_queue_scan import CardFolderScanBridge
+import ui.mod_completion.card_queue_scan as card_queue_scan
+from ui.mod_completion.card_queue_scan import CardFolderScanDialog, CardFolderScanWorker
+from ui.mod_completion.card_queue_scan import CardFolderScanBridge
 from ui.scrollbar_fade import install_scrollbar_fade_for_widgets
 
 

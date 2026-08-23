@@ -294,7 +294,10 @@ class ResourceBrowserActionsMixin:
             QMessageBox.warning(self, tr("card_browser.send_card_paths_to_share_center.text_e767d34c78"), tr("card_browser.run_send_selected_to_mod_check_queue.text_84a939ac71"))
             return
         try:
-            from ui.mod_repository import add_cards_to_mod_check_queue
+            from ui.mod_completion import (
+                add_cards_to_mod_check_queue,
+                open_mod_completion_page,
+            )
         except Exception as exc:
             QMessageBox.warning(self, tr("card_browser.send_card_paths_to_share_center.text_e767d34c78"), tr("card_browser.start_game_import_mod_check.text_a2fab3f9ed", value1=exc))
             return
@@ -306,8 +309,8 @@ class ResourceBrowserActionsMixin:
             card_metadata=card_metadata,
             trusted_existing=trusted_existing,
         )
-        if accepted and hasattr(owner, "switch_page"):
-            owner.switch_page(6)
+        if accepted:
+            open_mod_completion_page(owner)
         if accepted:
             message = tr("card_browser.run_send_selected_to_mod_check_queue.text_96a10a7e1e", value1=len(accepted))
             if rejected:
