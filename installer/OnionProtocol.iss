@@ -11,6 +11,8 @@ AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
+UsePreviousAppDir=no
+DisableDirPage=no
 DisableProgramGroupPage=yes
 OutputDir=..\installer
 OutputBaseFilename=OnionProtocol_Setup 2.3-stable
@@ -30,10 +32,13 @@ Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#MyDistDir}\*"; DestDir: "{app}"; Excludes: "OnionProtocol_config.json"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MyDistDir}\*"; DestDir: "{app}"; Excludes: "OnionProtocol_config.json,OnionProtocol_config.json.*,main.dist.rar"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\third_party\7zip\*"; DestDir: "{app}\tools\7-Zip"; Flags: ignoreversion recursesubdirs createallsubdirs
 #ifexist "..\third_party\winrar\WinRAR.exe"
 Source: "..\third_party\winrar\*"; DestDir: "{app}\tools\WinRAR"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
+#ifexist "..\third_party\monotorrent\OnionProtocol.MonoTorrentHost.exe"
+Source: "..\third_party\monotorrent\*"; DestDir: "{app}\tools\monotorrent"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 #ifexist "..\third_party\plugin_metadata\OnionProtocol.PluginMetadataHost.exe"
 Source: "..\third_party\plugin_metadata\*"; DestDir: "{app}\tools\plugin_metadata"; Flags: ignoreversion recursesubdirs createallsubdirs
