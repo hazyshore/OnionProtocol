@@ -3,11 +3,12 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTextEdit
 
 from app.i18n import configure_i18n
 from ui.mod_repository.help_dialog import ModRepositoryHelpDialog
 from ui.mod_repository.preview import _display_zipmod_source_label
+from ui.themes import theme_color
 
 
 _app = QApplication.instance() or QApplication([])
@@ -22,19 +23,25 @@ class ModRepositoryHelpTests(unittest.TestCase):
         dialog = ModRepositoryHelpDialog()
         try:
             labels = "\n".join(label.text() for label in dialog.findChildren(QLabel))
-            body_scroll = dialog.findChild(
-                QScrollArea, "KoiModRepositoryHelpScrollArea"
-            )
-            body = body_scroll.findChild(QLabel, "ToolDetailLabel")
+            body = dialog.findChild(QTextEdit, "KoiModRepositoryHelpText")
             buttons = dialog.findChildren(QPushButton)
 
             self.assertEqual(dialog.windowTitle(), "Mod 仓库说明")
             self.assertIn("不是第二个 Mods 目录", labels)
             self.assertIn("Sideloader", labels)
-            self.assertIsNotNone(body_scroll)
+            flow_labels = [
+                label
+                for label in dialog.findChildren(QLabel)
+                if label.property("modRepositoryFlow")
+            ]
+            self.assertEqual(len(flow_labels), 2)
+            expected_color = theme_color(None, "text_value")
+            self.assertTrue(
+                all(expected_color in label.styleSheet() for label in flow_labels)
+            )
             self.assertIsNotNone(body)
-            self.assertIn("只有游戏 Mods 目录中的 Mod", body.text())
-            self.assertIn("D:\\Mod仓库", body.text())
+            self.assertIn("只有游戏 Mods 目录中的 Mod", body.toPlainText())
+            self.assertIn("D:\\Mod仓库", body.toPlainText())
             self.assertTrue(
                 any(
                     button.text() == "知道了"

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTextEdit
 
 from app.i18n import tr
 from ui.dialogs import ThemedDialog
+from ui.themes import theme_color
 
 
 class ModRepositoryHelpDialog(ThemedDialog):
@@ -14,6 +15,9 @@ class ModRepositoryHelpDialog(ThemedDialog):
         super().__init__(parent, title=tr("modrepo.help.title"))
         self.resize(680, 520)
         self.setMinimumSize(580, 420)
+        body_text_color = theme_color(
+            getattr(parent, "current_theme", None), "text_value"
+        )
 
         intro = QLabel(tr("modrepo.help.intro"), self)
         intro.setObjectName("ToolDetailLabel")
@@ -23,31 +27,20 @@ class ModRepositoryHelpDialog(ThemedDialog):
 
         for line in tr("modrepo.help.flow").splitlines():
             flow = QLabel(line, self)
-            flow.setObjectName("ToolDetailLabel")
+            flow.setObjectName("KoiModRepositoryFlowText")
             flow.setProperty("modRepositoryFlow", True)
             flow.setWordWrap(True)
             flow.setAlignment(Qt.AlignmentFlag.AlignCenter)
             flow.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            flow.setStyleSheet(f"color: {body_text_color};")
             self.content_layout.addWidget(flow)
 
-        body_scroll = QScrollArea(self)
-        body_scroll.setObjectName("KoiModRepositoryHelpScrollArea")
-        body_scroll.setWidgetResizable(True)
-        body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-        body_container = QWidget(body_scroll)
-        body_container.setObjectName("KoiModRepositoryHelpBody")
-        body = QLabel(tr("modrepo.help.body"), body_container)
-        body.setObjectName("ToolDetailLabel")
-        body.setWordWrap(True)
-        body.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        body = QTextEdit(self)
+        body.setObjectName("KoiModRepositoryHelpText")
+        body.setReadOnly(True)
+        body.setPlainText(tr("modrepo.help.body"))
         body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-
-        body_layout = QHBoxLayout(body_container)
-        body_layout.setContentsMargins(12, 10, 12, 10)
-        body_layout.addWidget(body)
-        body_scroll.setWidget(body_container)
-        self.content_layout.addWidget(body_scroll, 1)
+        self.content_layout.addWidget(body, 1)
 
         button_row = QHBoxLayout()
         button_row.addStretch(1)
