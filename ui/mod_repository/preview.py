@@ -598,6 +598,19 @@ def _zipmod_preview_render_signature(rows: list[dict[str, object]]):
     return tuple(signature)
 
 
+def _display_zipmod_source_label(row: dict[str, object]) -> str:
+    source_key = str(row.get("source_key") or "").strip()
+    if source_key == "kk_mods":
+        return tr("modrepo.source.game_active", game="KK")
+    if source_key == "kks_mods":
+        return tr("modrepo.source.game_active", game="KKS")
+    if source_key == "mod_repository":
+        return tr("modrepo.source.external")
+    if source_key == "mod_repository_2":
+        return tr("modrepo.source.external_secondary")
+    return str(row.get("source_label") or source_key or "-")
+
+
 def _render_zipmod_preview_table(self, rows: list[dict[str, object]]):
     table = getattr(self, "koi_zipmod_preview_table", None)
     if table is None:
@@ -616,7 +629,7 @@ def _render_zipmod_preview_table(self, rows: list[dict[str, object]]):
             guid = str(row.get("guid") or "")
             values = [
                 "",
-                row.get("source_label") or "-",
+                _display_zipmod_source_label(row),
                 guid,
                 row.get("name") or "-",
                 row.get("version") or "-",

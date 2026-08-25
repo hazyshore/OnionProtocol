@@ -1,7 +1,17 @@
 {
   "strings": {
     "modrepo.scan.title": "Mod リポジトリスキャン",
-    "modrepo.scan.hint": "KK Mods, KKS Mods,およびカスタマイズされた Mod レポジトリをスキャンして,カードブラウザ,シェアリング,リソースリンク機能で使用されるグローバルな GUIDインデックスを作成します.",
+    "modrepo.scan.hint": "ゲームの Mods とゲーム外の Mod リポジトリをまとめて索引化します。Sideloader がスキャンするのはゲームの Mods のみで、外部リポジトリは本ソフトでの検索、補完、整理、復元可能な保管に使用します。",
+    "modrepo.help.tooltip": "ゲーム Mods と外部 Mod リポジトリの違いを確認",
+    "modrepo.help.title": "Mod リポジトリについて",
+    "modrepo.help.intro": "ここでいう「Mod リポジトリ」はゲームフォルダ外の zipmod 保管庫です。2つ目の Mods フォルダでも、動的マウント機能でもありません。",
+    "modrepo.help.flow": "外部 Mod リポジトリ  →  ゲーム Mods へコピー  →  Sideloader がスキャン\nゲーム Mods  →  確認後に外部 Mod リポジトリ / _UnusedArchive へ保管",
+    "modrepo.help.body": "ゲームが実際に使用するもの\n\nSideloader がスキャンして索引化するのは、ゲームの Mods フォルダ内にある Mod だけです。外部リポジトリの Mod はゲームから直接検出されず、起動時に自動マウントされることもありません。アセットは通常必要になった時点で読み込まれますが、ゲーム Mods に入れる数が増えるほど、起動時のスキャン、キャッシュ、競合処理の負荷は高くなります。\n\n外部リポジトリでできること\n\nOnionProtocol は外部リポジトリを索引化し、カード依存関係の検索、不足 Mod の補完、リストからの出力、未参照または重複 Mod の復元可能な保管に利用します。補完時は確認後に必要な Mod をゲーム Mods へコピーします。\n\nゲームフォルダ外に置く理由\n\n整理と保管は実際にファイルを移動します。リポジトリとゲームフォルダが同一、または入れ子の場合、自己移動、重複索引、復元先の競合が起こり得るため、このような設定は拒否されます。\n\n大型パックの Mod を使うには\n\n大型パックの一部を予備として保管する場合は、D:\\ModRepository などゲーム外の独立フォルダを作成し、残したい zipmod をコピーしてください。ゲームが現在使用中の Mods フォルダは選択しないでください。",
+    "modrepo.help.close": "了解",
+    "modrepo.source.game_active": "{game} Mods（ゲーム内）",
+    "modrepo.source.external": "外部リポジトリ",
+    "modrepo.source.external_secondary": "外部リポジトリ 2",
+    "modrepo.completion.copy_to_game": "外部リポジトリからゲーム Mods へコピー",
     "modrepo.scan.build": "グローバルインデックスを構築",
     "modrepo.scan.status": "インデックスと互換性を表示",
     "modrepo.scan.organize": "作者別に整理",

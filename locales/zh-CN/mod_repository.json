@@ -1,7 +1,17 @@
 {
   "strings": {
     "modrepo.scan.title": "Mod 仓库扫描",
-    "modrepo.scan.hint": "扫描 KK Mods、KKS Mods 与自定义 Mod 仓库并建立全局 GUID 索引缓存。卡片浏览器、分享和资源关联等模块会优先使用该缓存。",
+    "modrepo.scan.hint": "统一索引游戏 Mods 与游戏外的 Mod 仓库。Sideloader 只扫描游戏 Mods；外部仓库仅供本软件查找、补齐、整理和可恢复归档。",
+    "modrepo.help.tooltip": "了解游戏 Mods 与外部 Mod 仓库的区别",
+    "modrepo.help.title": "Mod 仓库说明",
+    "modrepo.help.intro": "这里的“Mod 仓库”是游戏目录之外的 zipmod 资源池，不是第二个 Mods 目录，也不是动态挂载器。",
+    "modrepo.help.flow": "外部 Mod 仓库  →  复制补齐到游戏 Mods  →  Sideloader 扫描后供游戏使用\n游戏 Mods  →  审核后归档到外部 Mod 仓库 / _UnusedArchive",
+    "modrepo.help.body": "游戏实际使用什么\n\n只有游戏 Mods 目录中的 Mod 会被 Sideloader 扫描并建立索引。外部仓库中的 Mod 不会被游戏直接发现，也不会在启动游戏时自动挂载。实际资源通常会在需要时加载，但游戏 Mods 中安装得越多，启动扫描、缓存和冲突处理的压力通常越大。\n\n外部仓库能做什么\n\nOnionProtocol 会为外部仓库建立索引，用它查找卡片依赖、补齐缺失 Mod、按清单导出，以及保存未引用或重复 Mod 的可恢复归档。执行补齐时，软件会在用户确认后把需要的 Mod 复制到游戏 Mods。\n\n为什么必须放在游戏目录之外\n\n整理和归档属于明确的文件移动操作。如果仓库与游戏目录相同或互相嵌套，可能发生自我移动、重复索引或恢复路径冲突，因此软件会拒绝这种目录关系。\n\n如何使用 G 包中的 Mod\n\n如果希望把 G 包中的部分 Mod 作为备用资源，请在游戏目录外新建独立文件夹，例如 D:\\Mod仓库，再复制希望保留的 zipmod。不要直接选择当前游戏正在使用的 Mods 目录。",
+    "modrepo.help.close": "知道了",
+    "modrepo.source.game_active": "{game} Mods（游戏中）",
+    "modrepo.source.external": "外部仓库",
+    "modrepo.source.external_secondary": "外部仓库 2",
+    "modrepo.completion.copy_to_game": "从外部仓库复制到游戏 Mods",
     "modrepo.scan.build": "建立全局索引",
     "modrepo.scan.status": "查看索引与兼容性",
     "modrepo.scan.organize": "按作者名整理 Mod",

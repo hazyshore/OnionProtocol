@@ -1,7 +1,17 @@
 {
   "strings": {
     "modrepo.scan.title": "Mod 저장소 스캔",
-    "modrepo.scan.hint": "KK Mods, KKS Mods 및 사용자 지정 Mod 저장소를 스캔하여 카드 브라우저, 공유 및 리소스 링크 기능에 사용되는 글로벌 GUID 지수를 구축합니다.",
+    "modrepo.scan.hint": "게임 Mods와 게임 외부 Mod 저장소를 함께 인덱싱합니다. Sideloader는 게임 Mods만 스캔하며 외부 저장소는 이 프로그램의 검색, 보완, 정리 및 복원 가능한 보관에 사용됩니다.",
+    "modrepo.help.tooltip": "게임 Mods와 외부 Mod 저장소의 차이 알아보기",
+    "modrepo.help.title": "Mod 저장소 안내",
+    "modrepo.help.intro": "여기서 말하는 Mod 저장소는 게임 폴더 밖의 zipmod 리소스 보관소입니다. 두 번째 Mods 폴더나 동적 마운트 기능이 아닙니다.",
+    "modrepo.help.flow": "외부 Mod 저장소  →  게임 Mods로 복사  →  Sideloader가 게임용으로 스캔\n게임 Mods  →  검토 후 외부 Mod 저장소 / _UnusedArchive로 보관",
+    "modrepo.help.body": "게임에서 실제로 사용하는 항목\n\nSideloader는 게임의 Mods 폴더 안에 있는 Mod만 스캔하고 인덱싱합니다. 외부 저장소의 Mod는 게임에서 직접 발견되지 않으며 시작할 때 자동으로 마운트되지도 않습니다. 에셋은 일반적으로 필요할 때 로드되지만 게임 Mods에 설치된 항목이 많을수록 시작 스캔, 캐시 및 충돌 처리 부담이 커질 수 있습니다.\n\n외부 저장소의 용도\n\nOnionProtocol은 외부 저장소를 인덱싱하여 카드 종속성을 찾고, 누락 Mod를 보완하고, 목록에 따라 내보내며, 참조되지 않거나 중복된 Mod를 복원 가능한 형태로 보관합니다. 보완을 실행하면 사용자 확인 후 필요한 Mod를 게임 Mods로 복사합니다.\n\n게임 폴더 밖에 두어야 하는 이유\n\n정리와 보관은 실제 파일 이동 작업입니다. 저장소와 게임 폴더가 같거나 서로 중첩되면 자기 자신으로 이동하거나 중복 인덱싱 및 복원 경로 충돌이 발생할 수 있으므로 프로그램에서 이러한 경로 관계를 거부합니다.\n\n대형 팩의 Mod 사용 방법\n\n대형 팩의 일부 Mod를 예비 리소스로 보관하려면 D:\\ModRepository 같은 독립 폴더를 게임 밖에 만들고 보관할 zipmod를 복사하십시오. 게임에서 현재 사용하는 Mods 폴더를 직접 선택하지 마십시오.",
+    "modrepo.help.close": "확인",
+    "modrepo.source.game_active": "{game} Mods(게임 사용 중)",
+    "modrepo.source.external": "외부 저장소",
+    "modrepo.source.external_secondary": "외부 저장소 2",
+    "modrepo.completion.copy_to_game": "외부 저장소에서 게임 Mods로 복사",
     "modrepo.scan.build": "글로벌 인덱스 구축",
     "modrepo.scan.status": "인덱스 및 호환성 보기",
     "modrepo.scan.organize": "작성자별 정리",

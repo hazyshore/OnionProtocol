@@ -88,6 +88,7 @@ class ZipmodPreviewThumbnailUiTests(unittest.TestCase):
             thumbnail.data(ZIPMOD_PREVIEW_THUMBNAIL_STATUS_ROLE), "pending"
         )
         self.assertEqual(thumbnail.data(ZIPMOD_PREVIEW_PATH_ROLE), path)
+        self.assertEqual(table.item(0, 1).text(), "KK Mods（游戏中）")
         self.assertEqual(table.item(0, ZIPMOD_PREVIEW_GUID_COLUMN).text(), "example.guid")
         self.assertEqual(table.item(0, ZIPMOD_PREVIEW_FULL_PATH_COLUMN).text(), path)
 

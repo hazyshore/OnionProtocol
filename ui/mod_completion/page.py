@@ -341,7 +341,7 @@ def setup_mod_completion_page(window) -> None:
     result_header.addWidget(window.mod_completion_scope_selected_button)
 
     window.koi_zipmod_mod_copy_button = QPushButton(
-        tr("mod_completion.complete.local")
+        tr("modrepo.completion.copy_to_game")
     )
     window.koi_zipmod_mod_copy_button.setObjectName("SecondaryActionButton")
     window.koi_zipmod_mod_copy_button.clicked.connect(

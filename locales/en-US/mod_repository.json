@@ -1,7 +1,17 @@
 {
   "strings": {
     "modrepo.scan.title": "Mod Repository Scan",
-    "modrepo.scan.hint": "Scan KK Mods, KKS Mods, and custom Mod repositories to build a global GUID index used by the card browser, sharing, and resource-linking features.",
+    "modrepo.scan.hint": "Index both the game's Mods folders and external Mod repositories. Sideloader scans only game Mods; external repositories are used by this app for searching, completion, organization, and recoverable archives.",
+    "modrepo.help.tooltip": "Learn the difference between game Mods and external Mod repositories",
+    "modrepo.help.title": "About the Mod Repository",
+    "modrepo.help.intro": "The Mod repository is a pool of zipmod resources outside the game folder. It is not a second Mods folder or a dynamic mount.",
+    "modrepo.help.flow": "External repository  →  Copy to game Mods  →  Sideloader scans for the game\nGame Mods  →  Review and archive to external repository / _UnusedArchive",
+    "modrepo.help.body": "What the game actually uses\n\nSideloader scans and indexes only Mods inside the game's Mods folder. Mods in an external repository are not discovered or mounted by the game at startup. Assets are generally loaded when needed, but installing more Mods can increase startup scanning, cache, and conflict-handling overhead.\n\nWhat an external repository does\n\nOnionProtocol indexes external repositories so it can find card dependencies, complete missing Mods, export from a list, and keep recoverable archives of unreferenced or duplicate Mods. During completion, the app copies required Mods into the game's Mods folder after confirmation.\n\nWhy it must be outside the game folder\n\nOrganization and archiving perform explicit file moves. If a repository is the same as, or nested inside, a game folder, self-moves, duplicate indexing, or restore-path conflicts may occur, so the app rejects that relationship.\n\nUsing Mods from a large pack\n\nTo keep selected Mods from a large pack as spare resources, create a separate folder outside the game, for example D:\\ModRepository, and copy the zipmods you want to keep into it. Do not select the Mods folder currently used by the game.",
+    "modrepo.help.close": "Got it",
+    "modrepo.source.game_active": "{game} Mods (in game)",
+    "modrepo.source.external": "External repository",
+    "modrepo.source.external_secondary": "External repository 2",
+    "modrepo.completion.copy_to_game": "Copy from External Repository to Game Mods",
     "modrepo.scan.build": "Build Global Index",
     "modrepo.scan.status": "View Index and Compatibility",
     "modrepo.scan.organize": "Organize by Author",

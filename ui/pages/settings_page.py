@@ -202,6 +202,11 @@ def setup_settings_page(window):
         lambda: choose_mod_repository(self, "mod_repository_2", tr("settings.paths.mod_repository_2")),
         lambda: open_koi_path(self, "mod_repository_2", tr("settings.paths.mod_repository_2")),
     )
+    repository_hint = QLabel(tr("settings.paths.mod_repository_hint"), group_koi)
+    repository_hint.setObjectName("ToolDetailLabel")
+    repository_hint.setProperty("_theme_no_text_glow", True)
+    repository_hint.setWordWrap(True)
+    koi_layout.addWidget(repository_hint)
     self.koi_scene_extract_line = _path_row(
         self,
         koi_layout,

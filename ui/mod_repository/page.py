@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from app.i18n import tr
 from ui.floating_scrollbars import FloatingScrollBars
 from ui.mod_repository.export_actions import export_mods_from_missing_mod_list
+from ui.mod_repository.help_dialog import show_mod_repository_help
 from ui.mod_repository.indexing import (
     build_global_zipmod_index_ui,
     clear_zipmod_cache_ui,
@@ -95,6 +96,14 @@ def setup_koi_zipmod_page(window) -> None:
         button.setFixedHeight(30)
         actions_row.addWidget(button)
     actions_row.addStretch(1)
+    help_button = QPushButton("?")
+    help_button.setObjectName("KoiZipmodRepositoryHelpButton")
+    help_button.setProperty("koiOutlinedButton", True)
+    help_button.setFixedSize(30, 30)
+    help_button.setToolTip(tr("modrepo.help.tooltip"))
+    help_button.setAccessibleName(tr("modrepo.help.tooltip"))
+    help_button.clicked.connect(lambda: show_mod_repository_help(window))
+    actions_row.addWidget(help_button)
     actions_layout.addLayout(actions_row)
     layout.addWidget(actions_card)
 
