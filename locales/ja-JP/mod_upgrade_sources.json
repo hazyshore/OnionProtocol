@@ -50,6 +50,11 @@
     "modupgrade.simple.continue": "コミットを続行",
     "modupgrade.simple.add_source": "ソースを追加",
     "modupgrade.simple.remove_source": "ソースを削除",
-    "modupgrade.simple.save_mega_login": "MEGAログインを保存"
+    "modupgrade.simple.save_mega_login": "MEGAログインを保存",
+    "modupgrade.help.tooltip": "Mod 更新ガイドを表示",
+    "modupgrade.help.title": "Mod 更新ガイド",
+    "modupgrade.help.intro": "Mod 更新は最初にリストと差分を確認し、確認後にダウンロードとゲームフォルダーの変更を行います。",
+    "modupgrade.help.body": "使い方\n1. 設定で KK/KKS のゲームフォルダーと Mods フォルダーを設定します。\n2. 「Mod 更新を確認」をクリックし、リストとファイル差分の読み込みを待ちます。\n3. 更新する Modpack を選択します。「安全な更新をすべて選択」は安全でない項目を選択しません。\n4. 「更新を開始」をクリックし、ダウンロード数とサイズを確認します。\n5. ファイルは一時保存と検証が完了してからゲームフォルダーへ反映されます。\n\n安全に関する注意\n• リスト外のファイルは自動削除されません。選択した場合は更新履歴のバックアップへ移動します。\n• Modpack ごとに処理し、失敗した Modpack だけをロールバックします。\n• 更新履歴から詳細確認、復元、未完了タスクの再開ができます。\n• P2P（MonoTorrent）は既定でオフです。有効時も Torrent が利用できる場合だけ使い、失敗時は直接ダウンロードへ戻ります。\n• 「キャンセル」は現在のタスクを停止します。終了時はキャンセルを要求してバックグラウンド処理の終了を待ちます。",
+    "modupgrade.help.close": "閉じる"
   }
 }

@@ -8,11 +8,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEventLoop, QObject, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
-from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QScrollBar, QWidget
+from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QScrollBar, QTableView, QWidget
 
 from app.i18n import tr
-from ui.dialogs import ThemedMessageBox, ThemedProgressDialog
+from ui.dialogs import ThemedDialog, ThemedMessageBox, ThemedProgressDialog
 from ui.floating_scrollbars import OVERLAY_SCROLLBAR_OBJECT_NAME, RoundedOverlayScrollBar
+from ui.mod_upgrade.models import ModUpdateTaskModel
 from ui.mod_upgrade.page import ModUpgradePage
 from ui.queue_widgets import DropListWidget
 import ui.mod_completion.card_queue_scan as card_queue_scan
@@ -26,6 +27,23 @@ def _app():
 
 
 class DropListWidgetTests(unittest.TestCase):
+    def test_mod_upgrade_table_uses_pixel_scroll_in_both_directions(self):
+        _app()
+        table = QTableView()
+        table.setObjectName("ModUpgradeTaskTable")
+        model = ModUpdateTaskModel()
+
+        ModUpgradePage._configure_table(table, model)
+
+        self.assertEqual(
+            table.horizontalScrollMode(),
+            QTableView.ScrollMode.ScrollPerPixel,
+        )
+        self.assertEqual(
+            table.verticalScrollMode(),
+            QTableView.ScrollMode.ScrollPerPixel,
+        )
+
     def test_mod_upgrade_progress_is_marshaled_to_gui_thread(self):
         app = _app()
         controller = ModUpgradePage.__new__(ModUpgradePage)
@@ -438,11 +456,43 @@ class DropListWidgetTests(unittest.TestCase):
 
     def test_themed_dialog_top_level_is_transparent_for_rounded_shell(self):
         _app()
-        dialog = ThemedMessageBox(icon=QMessageBox.Icon.Information, title="提示", text="hello")
+        dialog = ThemedDialog(title="普通弹窗")
 
         self.assertTrue(bool(dialog.property("themedDialog")))
         self.assertTrue(dialog.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
         self.assertTrue(dialog.testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground))
+
+    def test_themed_message_box_top_level_is_not_transparent(self):
+        _app()
+        dialog = ThemedMessageBox(
+            icon=QMessageBox.Icon.Information,
+            title="Mod升级",
+            text="请先检查 Mod 更新",
+        )
+        dialog._ensure_opaque_shell_background()
+
+        self.assertFalse(dialog.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+        self.assertFalse(dialog.testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground))
+        self.assertIn("background-color", dialog.styleSheet())
+
+    def test_themed_message_box_forces_glass_shell_color_opaque(self):
+        app = _app()
+        previous = app.styleSheet()
+        app.setStyleSheet(
+            "QFrame#ThemedDialogShell { background-color: rgba(12, 34, 56, 24); }"
+        )
+        try:
+            dialog = ThemedMessageBox(
+                icon=QMessageBox.Icon.Information,
+                title="Mod升级",
+                text="请先检查 Mod 更新",
+            )
+            dialog._ensure_opaque_shell_background()
+
+            self.assertIn("#0c2238", dialog.shell.styleSheet().casefold())
+            self.assertNotIn("rgba", dialog.shell.styleSheet().casefold())
+        finally:
+            app.setStyleSheet(previous)
 
     def test_themed_dialog_close_button_stays_square(self):
         _app()

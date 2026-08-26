@@ -50,6 +50,11 @@
     "modupgrade.simple.continue": "Continue commit",
     "modupgrade.simple.add_source": "Add source",
     "modupgrade.simple.remove_source": "Remove source",
-    "modupgrade.simple.save_mega_login": "Save MEGA login"
+    "modupgrade.simple.save_mega_login": "Save MEGA login",
+    "modupgrade.help.tooltip": "View the Mod upgrade guide",
+    "modupgrade.help.title": "Mod upgrade guide",
+    "modupgrade.help.intro": "Mod upgrades read the manifest and preview changes first. Downloads and game-folder changes begin only after confirmation.",
+    "modupgrade.help.body": "How to use\n1. Configure the KK/KKS game directory and Mods directory in Settings.\n2. Click Check Mod updates and wait for the manifest and file differences to load.\n3. Select the Modpacks to update; Select all safe updates never selects unsafe items.\n4. Click Start update and confirm the download count and size.\n5. Files are staged and verified before they are committed to the game directory.\n\nSafety notes\n• Files outside manifests are never deleted automatically. If selected, they are moved into the update-history backup directory.\n• Each Modpack downloads, verifies, and commits independently; a failure rolls back that Modpack.\n• Update history can show details, restore backups, or continue unfinished tasks.\n• P2P (MonoTorrent) is off by default. When enabled, it is used only when a Torrent is available, with direct-download fallback.\n• Cancel stops the current task; closing the window requests cancellation and waits for the background task to finish.",
+    "modupgrade.help.close": "Close"
   }
 }

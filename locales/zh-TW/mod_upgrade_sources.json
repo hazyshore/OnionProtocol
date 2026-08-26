@@ -51,5 +51,10 @@
     "modupgrade.simple.add_source": "新增來源",
     "modupgrade.simple.remove_source": "移除來源",
     "modupgrade.simple.save_mega_login": "儲存 MEGA 登入"
+    ,"modupgrade.help.tooltip": "查看 Mod 升級教學"
+    ,"modupgrade.help.title": "Mod 升級教學"
+    ,"modupgrade.help.intro": "Mod 升級會先讀取清單並預覽差異，確認後才下載和修改遊戲目錄。"
+    ,"modupgrade.help.body": "使用步驟\n1. 先在軟體設定中設定 KK/KKS 的遊戲目錄和 Mods 目錄。\n2. 點擊「檢查 Mod 更新」，等待清單和檔案差異載入完成。\n3. 在上方 Modpack 列表勾選要更新的項目；「選擇全部安全更新」不會選取不安全項目。\n4. 點擊「開始更新」，確認下載數量和大小後開始任務。\n5. 下載階段會先暫存並驗證檔案，驗證通過後才提交到遊戲目錄。\n\n安全說明\n• 清單外檔案不會自動刪除；選擇備份後會移入升級記錄的備份目錄。\n• 每個 Modpack 獨立下載、驗證和提交；單個失敗會回滾該 Modpack。\n• 更新記錄可查看詳情、恢復備份或繼續未完成任務。\n• P2P（MonoTorrent）預設關閉；啟用後僅在有可用 Torrent 時參與下載，失敗會回退直連。\n• 點擊「取消」會停止目前任務；關閉視窗時程式會先請求取消並等待背景任務結束。"
+    ,"modupgrade.help.close": "關閉"
   }
 }

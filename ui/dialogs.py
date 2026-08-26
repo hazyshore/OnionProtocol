@@ -5,7 +5,7 @@ from typing import Any, Mapping
 
 from PySide6 import QtWidgets
 from PySide6.QtCore import QUrl, Qt, Signal
-from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtGui import QDesktopServices, QIcon, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -182,6 +182,12 @@ class ThemedMessageBox(_ThemedDialogBase):
     ) -> None:
         super().__init__(parent, title=title)
         self.setObjectName("ThemedMessageBox")
+        # Message prompts must remain fully opaque. A translucent top-level
+        # window can expose the page below when Windows or a glass theme skips
+        # painting one of the child surfaces.
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
+        self.setAutoFillBackground(True)
         self.setMinimumWidth(420)
         self._clicked_button = QMessageBox.StandardButton.NoButton
         self._default_button = default_button or QMessageBox.StandardButton.NoButton
@@ -189,6 +195,7 @@ class ThemedMessageBox(_ThemedDialogBase):
         self._button_texts = dict(button_texts or {})
         self._standard_buttons = _ordered_message_buttons(buttons)
         self._escape_button = self._resolve_escape_button(self._standard_buttons)
+        self._opaque_shell_color = ""
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -229,6 +236,31 @@ class ThemedMessageBox(_ThemedDialogBase):
                 button.setDefault(True)
                 button.setFocus(Qt.FocusReason.OtherFocusReason)
         self.content_layout.addLayout(button_row)
+
+    def _ensure_opaque_shell_background(self) -> None:
+        """Keep modal prompts readable even when a theme uses glass colors."""
+        self.ensurePolished()
+        self.shell.ensurePolished()
+        color = self.shell.palette().color(QPalette.ColorRole.Window)
+        if not color.isValid() or color.alpha() <= 0:
+            color = self.content_frame.palette().color(QPalette.ColorRole.Window)
+        if not color.isValid() or color.alpha() <= 0:
+            color = self.palette().color(QPalette.ColorRole.Base)
+        color.setAlpha(255)
+        color_name = color.name()
+        if color_name == self._opaque_shell_color:
+            return
+        self._opaque_shell_color = color_name
+        self.setStyleSheet(
+            f"QDialog#ThemedMessageBox {{ background-color: {color_name}; }}"
+        )
+        self.shell.setStyleSheet(
+            f"QFrame#ThemedDialogShell {{ background-color: {color_name}; }}"
+        )
+
+    def showEvent(self, event) -> None:
+        self._ensure_opaque_shell_background()
+        super().showEvent(event)
 
     def _finish(self, button: QMessageBox.StandardButton) -> None:
         self._clicked_button = button

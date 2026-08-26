@@ -50,6 +50,11 @@
     "modupgrade.simple.continue": "커밋 계속",
     "modupgrade.simple.add_source": "소스 추가",
     "modupgrade.simple.remove_source": "소스 삭제",
-    "modupgrade.simple.save_mega_login": "MEGA 로그인 저장"
+    "modupgrade.simple.save_mega_login": "MEGA 로그인 저장",
+    "modupgrade.help.tooltip": "Mod 업데이트 안내 보기",
+    "modupgrade.help.title": "Mod 업데이트 안내",
+    "modupgrade.help.intro": "Mod 업데이트는 먼저 목록과 변경 내용을 미리 확인한 뒤, 확인 후에 다운로드하고 게임 폴더를 수정합니다.",
+    "modupgrade.help.body": "사용 방법\n1. 설정에서 KK/KKS 게임 폴더와 Mods 폴더를 지정합니다.\n2. ‘Mod 업데이트 확인’을 누르고 목록과 파일 차이가 로드될 때까지 기다립니다.\n3. 업데이트할 Modpack을 선택합니다. ‘안전한 업데이트 모두 선택’은 안전하지 않은 항목을 선택하지 않습니다.\n4. ‘업데이트 시작’을 누르고 다운로드 수와 용량을 확인합니다.\n5. 파일은 게임 폴더에 반영되기 전에 임시 저장 및 검증됩니다.\n\n안전 안내\n• 목록 외 파일은 자동 삭제하지 않습니다. 선택하면 업데이트 기록 백업 폴더로 이동합니다.\n• Modpack마다 독립적으로 처리하며, 실패한 Modpack만 롤백합니다.\n• 업데이트 기록에서 상세 보기, 백업 복원, 미완료 작업 계속을 할 수 있습니다.\n• P2P(MonoTorrent)는 기본적으로 꺼져 있습니다. 켜도 Torrent가 있을 때만 사용하며 실패하면 직접 다운로드로 전환합니다.\n• ‘취소’는 현재 작업을 중지합니다. 창을 닫을 때는 취소를 요청하고 백그라운드 작업이 끝날 때까지 기다립니다.",
+    "modupgrade.help.close": "닫기"
   }
 }

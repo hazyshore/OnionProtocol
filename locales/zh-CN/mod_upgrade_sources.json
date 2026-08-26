@@ -51,5 +51,10 @@
     ,"modupgrade.simple.add_source": "添加来源"
     ,"modupgrade.simple.remove_source": "移除来源"
     ,"modupgrade.simple.save_mega_login": "保存 MEGA 登录"
+    ,"modupgrade.help.tooltip": "查看 Mod 升级教程"
+    ,"modupgrade.help.title": "Mod 升级教程"
+    ,"modupgrade.help.intro": "Mod 升级会先读取清单并预览差异，确认后才下载和修改游戏目录。"
+    ,"modupgrade.help.body": "使用步骤\n1. 先在软件设置中配置 KK/KKS 的游戏目录和 Mods 目录。\n2. 点击“检查 Mod 更新”，等待清单和文件差异加载完成。\n3. 在上方 Modpack 列表中勾选要更新的项目；“全选安全更新”不会选择不安全项目。\n4. 点击“开始升级”，确认下载数量和大小后开始任务。\n5. 下载阶段会先暂存并校验文件，校验通过后才提交到游戏目录。\n\n安全说明\n• 清单外文件不会自动删除。选择备份后，它们会移动到升级历史备份目录。\n• 每个 Modpack 独立下载、校验和提交；单个失败会回滚该 Modpack。\n• 升级历史中可以查看详情、恢复备份或继续未完成任务。\n• P2P（MonoTorrent）默认关闭；开启后仅在有可用 Torrent 时参与下载，失败会回退直连。\n• 点击“取消”会停止当前任务；关闭窗口时程序会先请求取消并等待后台任务结束。"
+    ,"modupgrade.help.close": "关闭"
   }
 }

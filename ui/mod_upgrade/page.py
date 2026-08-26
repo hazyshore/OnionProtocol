@@ -32,6 +32,7 @@ from ui.rounded_tables import wrap_table
 
 from .models import ModUpdateFileModel, ModUpdateTaskModel
 from .worker import ModUpgradeWorker
+from .help_dialog import show_mod_upgrade_help
 
 
 _TASK_TABLE_COLUMN_WIDTHS = (106, 488, 263, 108, 106, 107, 108, 147)
@@ -106,6 +107,14 @@ class ModUpgradePage(QObject):
         self.sources_button = QPushButton(tr("modupgrade.simple.sources"))
         self.sources_button.setObjectName("SecondaryActionButton")
         self.sources_button.clicked.connect(self.show_sources)
+        self.help_button = QPushButton("?")
+        self.help_button.setObjectName("SecondaryActionButton")
+        self.help_button.setProperty("modUpgradeHelpButton", True)
+        self.help_button.setProperty("koiOutlinedButton", True)
+        self.help_button.setFixedSize(30, 30)
+        self.help_button.setToolTip(tr("modupgrade.help.tooltip"))
+        self.help_button.setAccessibleName(tr("modupgrade.help.tooltip"))
+        self.help_button.clicked.connect(lambda: show_mod_upgrade_help(self.window))
         paths_config = getattr(self.window, "koi_paths", None)
         if not isinstance(paths_config, dict):
             paths_config = {}
@@ -153,6 +162,7 @@ class ModUpgradePage(QObject):
         action_row.addWidget(self.history_button)
         action_row.addWidget(self.sources_button)
         action_row.addWidget(self.p2p_button)
+        action_row.addWidget(self.help_button)
         action_row.addWidget(self.pause_button)
         action_row.addWidget(self.retry_button)
         action_row.addWidget(self.cancel_button)
@@ -244,6 +254,7 @@ class ModUpgradePage(QObject):
         table.setSortingEnabled(False)
         table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         table.verticalHeader().setDefaultSectionSize(28)
         header = table.horizontalHeader()
         header.setFixedHeight(28)
@@ -427,9 +438,28 @@ class ModUpgradePage(QObject):
             self.pause_button.setText(tr("modupgrade.simple.pause"))
 
     def _task_changed(self, current, _previous):
-        task = self.task_model.visible_tasks()[current.row()] if current.isValid() and current.row() < len(self.task_model.visible_tasks()) else None
+        vertical = self.task_table.verticalScrollBar().value()
+        horizontal = self.task_table.horizontalScrollBar().value()
+        visible_tasks = self.task_model.visible_tasks()
+        task = visible_tasks[current.row()] if current.isValid() and current.row() < len(visible_tasks) else None
         self.file_model.set_task(task)
         self.file_hint.setText(task.manifest.name if task else tr("modupgrade.simple.ready"))
+        # Resetting the detail model may make Qt recalculate both views while a
+        # mouse press is still being handled. Restore the Modpack list anchor
+        # after the event so selecting a row never nudges the list vertically.
+        QTimer.singleShot(
+            0,
+            lambda: self._restore_table_scroll_position(
+                self.task_table,
+                vertical,
+                horizontal,
+            ),
+        )
+
+    @staticmethod
+    def _restore_table_scroll_position(table, vertical: int, horizontal: int):
+        table.verticalScrollBar().setValue(int(vertical))
+        table.horizontalScrollBar().setValue(int(horizontal))
 
     def show_sources(self):
         settings = (getattr(self.window, "koi_paths", {}) or {}).setdefault("mod_upgrade", {})
