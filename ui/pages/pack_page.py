@@ -20,6 +20,7 @@ from core.pack_options import normalize_pack_thread_count, pack_compression_leve
 from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
+from ui.pages.unpack_pack_help import create_unpack_pack_help_button
 
 DISABLED_COMBO_DISPLAY_TEXT = "-"
 
@@ -200,12 +201,14 @@ def setup_pack_page(window):
     queue_header.setSpacing(8)
     queue_title = QLabel(tr("pack.queue.title"))
     queue_title.setObjectName("CardTitle")
+    self.btn_pack_help = create_unpack_pack_help_button(group_queue, "pack")
     self.btn_open_pack_output_dir = QPushButton(tr("pack.output.open"), group_queue)
     self.btn_open_pack_output_dir.setObjectName("SettingsPathButton")
     self.btn_open_pack_output_dir.setFixedHeight(28)
     self.btn_open_pack_output_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_pack_line, tr("pack.output.context")))
     queue_header.addWidget(queue_title)
     queue_header.addStretch(1)
+    queue_header.addWidget(self.btn_pack_help)
     queue_header.addWidget(self.btn_open_pack_output_dir)
     lq.addLayout(queue_header)
 

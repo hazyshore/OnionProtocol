@@ -4457,6 +4457,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
         {_cyberpunk_checkbox_stylesheet(theme)}
         QWidget#KoiZipmodPage QPushButton[koiOutlinedButton="true"],
         QWidget#ModCompletionPage QPushButton[koiOutlinedButton="true"],
+        QWidget#UnpackPackPage QPushButton[koiOutlinedButton="true"],
         QDialog QPushButton[koiOutlinedButton="true"] {{
             background-color: {theme_color(theme, "button_bg")};
             color: {theme_color(theme, "button_text")};
@@ -4468,6 +4469,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
         }}
         QWidget#KoiZipmodPage QPushButton[koiOutlinedButton="true"]:hover,
         QWidget#ModCompletionPage QPushButton[koiOutlinedButton="true"]:hover,
+        QWidget#UnpackPackPage QPushButton[koiOutlinedButton="true"]:hover,
         QDialog QPushButton[koiOutlinedButton="true"]:hover {{
             background-color: {theme_color(theme, "button_bg_hover")};
             color: {theme_color(theme, "button_hover_text")};
@@ -4475,6 +4477,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
         }}
         QWidget#KoiZipmodPage QPushButton[koiOutlinedButton="true"]:pressed,
         QWidget#ModCompletionPage QPushButton[koiOutlinedButton="true"]:pressed,
+        QWidget#UnpackPackPage QPushButton[koiOutlinedButton="true"]:pressed,
         QDialog QPushButton[koiOutlinedButton="true"]:pressed {{
             background-color: {theme_color(theme, "button_bg_pressed")};
             color: {theme_color(theme, "button_pressed_text")};
@@ -4482,6 +4485,7 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
         }}
         QWidget#KoiZipmodPage QPushButton[koiOutlinedButton="true"]:disabled,
         QWidget#ModCompletionPage QPushButton[koiOutlinedButton="true"]:disabled,
+        QWidget#UnpackPackPage QPushButton[koiOutlinedButton="true"]:disabled,
         QDialog QPushButton[koiOutlinedButton="true"]:disabled {{
             background-color: {theme_color(theme, "button_disabled_bg")};
             color: {theme_color(theme, "button_disabled_text")};

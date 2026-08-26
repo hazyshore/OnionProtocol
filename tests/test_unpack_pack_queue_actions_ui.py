@@ -68,6 +68,8 @@ class QueueActionUiTests(unittest.TestCase):
 
         self.assertFalse(hasattr(self.window, "unpack_queue_count_label"))
         self.assertEqual(self.window.btn_open_unpack_output_dir.text(), "打开输出目录")
+        self.assertEqual(self.window.btn_unpack_help.text(), "?")
+        self.assertTrue(bool(self.window.btn_unpack_help.property("koiOutlinedButton")))
         self.assertTrue(self.window.cb_unpack_preserve_relative_paths.isChecked())
         self.assertEqual(
             self.window.cb_unpack_preserve_relative_paths.text(),
@@ -78,6 +80,8 @@ class QueueActionUiTests(unittest.TestCase):
         setup_pack_page(self.window)
 
         self.assertEqual(self.window.btn_open_pack_output_dir.text(), "打开输出目录")
+        self.assertEqual(self.window.btn_pack_help.text(), "?")
+        self.assertTrue(bool(self.window.btn_pack_help.property("koiOutlinedButton")))
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from app.i18n import tr
 from ui.elided_label import ElidedLabel
 from ui.long_press_button import LongPressActionButton
 from ui.queue_widgets import DropListWidget
+from ui.pages.unpack_pack_help import create_unpack_pack_help_button
 
 try:
     from core.koi_loader.zipmod_reader import read_zipmod_manifest
@@ -79,12 +80,14 @@ def setup_unpack_page(window):
     queue_header.setSpacing(8)
     queue_title = QLabel(tr("unpack.queue.title"))
     queue_title.setObjectName("CardTitle")
+    self.btn_unpack_help = create_unpack_pack_help_button(group_queue, "unpack")
     self.btn_open_unpack_output_dir = QPushButton(tr("unpack.output.open"), group_queue)
     self.btn_open_unpack_output_dir.setObjectName("SettingsPathButton")
     self.btn_open_unpack_output_dir.setFixedHeight(28)
     self.btn_open_unpack_output_dir.clicked.connect(lambda: self.open_dir_from_line(self.out_line, tr("unpack.output.context")))
     queue_header.addWidget(queue_title)
     queue_header.addStretch(1)
+    queue_header.addWidget(self.btn_unpack_help)
     queue_header.addWidget(self.btn_open_unpack_output_dir)
     lq.addLayout(queue_header)
 
