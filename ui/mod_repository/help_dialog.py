@@ -38,7 +38,16 @@ class ModRepositoryHelpDialog(ThemedDialog):
         body = QTextEdit(self)
         body.setObjectName("KoiModRepositoryHelpText")
         body.setReadOnly(True)
-        body.setPlainText(tr("modrepo.help.body"))
+        body.setPlainText(
+            "\n\n".join(
+                (
+                    tr("modrepo.help.tutorial"),
+                    tr("modrepo.help.actions"),
+                    tr("modrepo.help.preview_guide"),
+                    tr("modrepo.help.body"),
+                )
+            )
+        )
         body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.content_layout.addWidget(body, 1)
 
