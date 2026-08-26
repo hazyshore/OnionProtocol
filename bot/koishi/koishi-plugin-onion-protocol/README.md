@@ -144,8 +144,8 @@ as `--123`, `-666abc`, `10.5`, `0`, and `0.00` are rejected instead of being
 silently truncated.
 
 If `economyAllowedChannelIds` is configured, most economy mini-game commands
-only work in those groups. `op sign` and `op rank` remain available in every
-group.
+only work in those groups. `op coin`, `op bank`, `op sign`, and `op rank`
+remain available in every group.
 
 - `op coin`: show wallet balance.
 - `op bank`: show wallet, bank balance, and daily interest rate.
@@ -153,7 +153,8 @@ group.
 - `op bank out 100` / `取钱 100`: withdraw 100 currency from the bank.
 - `op pay @user 100`: transfer 100 currency to another user.
 - `op sign` / `签到`: daily check-in, default 100-150 currency. Check-in
-  income repays loan debt first.
+  income repays loan debt first. If the user has bound a Mguawu account and
+  `mguawuSignWithLocalSign` is enabled, this also runs the website check-in.
 - `op loan` / `op loan 50`: view or borrow currency.
 - `op repay 20`: repay loan debt.
 - `op lottery`: spend onion coins for one fixed-prize lottery draw.
@@ -195,7 +196,8 @@ charm draws or automatic download-coupon behavior.
 
 ## Mguawu Website Check-In
 
-This feature signs in to the mguawu.org WordPress/Zibll website through the
+This feature binds accounts, signs in, and exchanges onion coins for points on
+the mguawu.org WordPress/Zibll website through the
 separate `mguawu-koishi-bridge` WordPress plugin. It does not store user
 cookies in Koishi.
 
@@ -205,6 +207,14 @@ Koishi config:
 - `mguawuApiBaseUrl`: WordPress site URL, for example `https://mguawu.org`.
 - `mguawuApiSecret`: API Secret shown in the WordPress bridge plugin settings.
 - `mguawuTimeoutMs`: request timeout.
+- `mguawuSignWithLocalSign`: when enabled, `op sign` also signs in on the
+  bound Mguawu website account. Default is `true`.
+- `mguawuExchangeSinglePointLimit`: maximum website points per exchange. Default
+  is `5`; `0` disables this limit.
+- `mguawuExchangeDailyPointLimit`: maximum website points per user per day.
+  Default is `5`; `0` disables this limit.
+- `mguawuExchangeMonthlyPointLimit`: maximum website points per user per month.
+  Default is `50`; `0` disables this limit.
 
 User commands:
 
@@ -212,11 +222,26 @@ User commands:
 - `op mguawu bind <code>`: bind a website account with a code generated from
   `[mguawu_qq_bind]`.
 - `op mguawu sign`: run the website check-in.
+- `op mguawu exchange 1000`: spend onion coins for website points. The fixed
+  rate is 1000 onion coins for 1 website point, and the amount must be a
+  multiple of 1000. By default each user can exchange at most 5 website points
+  per day and 50 website points per month.
 - `op mguawu status`: show website check-in status.
 - `op mguawu unbind`: remove the binding.
 
-Chinese shortcuts are also supported: `op 麻瓜屋`, `op 麻瓜屋绑定 <code>`, and
-`op 麻瓜屋签到`.
+Chinese shortcuts are also supported: `op 麻瓜屋`, `op 麻瓜屋绑定 <code>`,
+`op 麻瓜屋签到`, and `op 麻瓜屋兑换 1000`.
+
+When `mguawuSignWithLocalSign` is enabled, bound users can simply run `op sign`.
+The bot first settles the local onion-coin check-in, then appends the Mguawu
+website check-in result. Unbound users only receive the local check-in reply.
+
+Exchange requests use a persistent bot-side record and an idempotent request ID.
+Definitive website failures are refunded automatically; ambiguous network
+responses are resumed before any new exchange so the bot does not charge twice.
+If Koishi's HTTP transport fails without receiving an HTTP response, the plugin
+automatically retries the same idempotent request through a fresh IPv4 HTTP(S)
+connection. Pending replies include the request ID and both transport errors.
 
 ## Permissions
 

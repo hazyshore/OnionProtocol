@@ -55,6 +55,11 @@ The local fork adds a lightweight market enrichment layer:
   total queue time per user and order type through `maxPendingQueueMinutes`.
   Existing overlong pending orders are capped when the user checks `stock.my` or
   when the settlement loop runs.
+- default economy pacing is more conservative for website-point linkage:
+  integer precision is enabled, sell fees default to 3% / 2% / 1.5%, and the
+  periodic dividend cap defaults to 0.05%. Existing Koishi configurations may
+  need these values adjusted manually because saved plugin configs override new
+  defaults.
 - the K-line script library includes additional false-break, shakeout, panic,
   pin-bar and volume-pulse patterns.
 - manual `stock.control` now switches to a same-direction K-line pattern and
@@ -91,7 +96,7 @@ The local fork adds a lightweight market enrichment layer:
 
 - Package name: `koishi-plugin-onion-bourse`
 - Koishi plugin name: `onion-bourse`
-- Current local package version: `0.2.5`.
+- Current local package version: `0.2.6`.
 - User commands remain compatible with the original stock plugin.
 - Database table names remain compatible with the original stock plugin.
 - The fork keeps the original command surface while adding Onion-specific
@@ -102,14 +107,14 @@ The local fork adds a lightweight market enrichment layer:
 Upload the generated package to the Koishi data directory, for example:
 
 ```text
-/koishi/external/packages/koishi-plugin-onion-bourse-0.2.5.tgz
+/koishi/external/packages/koishi-plugin-onion-bourse-0.2.6.tgz
 ```
 
 Then install it inside the Koishi container:
 
 ```bash
 cd /koishi
-yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.2.5.tgz
+yarn add koishi-plugin-onion-bourse@file:./external/packages/koishi-plugin-onion-bourse-0.2.6.tgz
 ```
 
 Enable the plugin as `onion-bourse`. Do not enable the original

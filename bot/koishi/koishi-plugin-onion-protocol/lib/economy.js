@@ -1,6 +1,7 @@
 'use strict'
 
 const { DEFAULT_LOTTERY_PRIZES, DEFAULT_SHOP_ITEMS } = require('./config')
+const mguawu = require('./mguawu')
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const bankLocks = new Map()
@@ -148,7 +149,7 @@ function isEconomyCommandName(name) {
 }
 
 function isGlobalEconomyCommandName(name) {
-  return ['sign', '签到', 'rank', '排行榜'].includes(name)
+  return ['coin', 'bank', 'sign', '签到', 'rank', '排行榜'].includes(name)
 }
 
 function checkEconomyChannelAccess(config, session) {
@@ -531,7 +532,7 @@ async function handleSign(ctx, config, session) {
   const uid = getSessionUid(session)
   if (uid == null) return '无法识别你的 Koishi 用户 ID。'
 
-  return withUserLock(config, uid, async () => {
+  const localReply = await withUserLock(config, uid, async () => {
     await settleInterest(ctx, config, uid)
     const currency = getCurrency(config)
     const daily = await getDailyRecord(ctx, config, uid, currency)
@@ -572,6 +573,18 @@ async function handleSign(ctx, config, session) {
       `当前欠款：${formatMoney(currentLoan.debt)}`,
     ].filter(Boolean).join('\n')
   })
+
+  return appendMguawuSignReply(ctx, config, session, localReply)
+}
+
+async function appendMguawuSignReply(ctx, config, session, localReply) {
+  if (!config.mguawuSignWithLocalSign) return localReply
+  if (!config.mguawuEnabled || !config.mguawuApiBaseUrl || !config.mguawuApiSecret) return localReply
+  if (!mguawu || typeof mguawu.signBoundAccountIfAvailable !== 'function') return localReply
+
+  const mguawuReply = await mguawu.signBoundAccountIfAvailable(ctx, config, session)
+  if (!mguawuReply) return localReply
+  return `${localReply}\n${mguawuReply}`
 }
 
 async function handleShop(ctx, config, session, arg) {

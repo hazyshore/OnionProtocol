@@ -5,7 +5,7 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.5.20'
+const PLUGIN_VERSION = '0.5.25'
 
 const DEFAULT_LOTTERY_PRIZES = [
   { name: '未中奖', probability: 70, reward: 0 },
@@ -273,7 +273,7 @@ const Config = Schema.intersect([
   Schema.object({
     mguawuEnabled: Schema.boolean()
       .default(false)
-      .description('启用麻瓜屋网站签到。'),
+      .description('启用麻瓜屋账号绑定、网站签到与积分兑换。'),
     mguawuApiBaseUrl: Schema.string()
       .role('link')
       .default('https://mguawu.org')
@@ -284,7 +284,19 @@ const Config = Schema.intersect([
     mguawuTimeoutMs: Schema.number()
       .default(20000)
       .description('麻瓜屋 API 请求超时时间。'),
-  }).description('麻瓜屋签到设置'),
+    mguawuSignWithLocalSign: Schema.boolean()
+      .default(true)
+      .description('执行 op sign 本地签到时，如果用户已绑定麻瓜屋，则顺便执行网站签到。'),
+    mguawuExchangeSinglePointLimit: Schema.number()
+      .default(5)
+      .description('麻瓜屋积分单次最多兑换数量，0 表示不限制。'),
+    mguawuExchangeDailyPointLimit: Schema.number()
+      .default(5)
+      .description('麻瓜屋积分每日最多兑换数量，0 表示不限制。'),
+    mguawuExchangeMonthlyPointLimit: Schema.number()
+      .default(50)
+      .description('麻瓜屋积分每月最多兑换数量，0 表示不限制。'),
+  }).description('麻瓜屋桥接设置'),
 ])
 
 module.exports = {

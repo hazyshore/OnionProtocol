@@ -1853,8 +1853,12 @@ var Config: import("koishi").Schema<import("./types").OnionBourseConfig> = impor
         minAmount: import_koishi2.Schema.number().min(1).step(1).description("起始股数（含）"),
         feePercent: import_koishi2.Schema.number().min(0).max(100).step(0.01).description("手续费比例（%）")
       })
-    ).role("table").default([{ minAmount: 1, feePercent: 0 }]).description("卖出手续费分档（按股数越大费率越低匹配）"),
-    precisionInteger: import_koishi2.Schema.boolean().default(false).description("是否将所有计数精度设置为整数")
+    ).role("table").default([
+      { minAmount: 1, feePercent: 3 },
+      { minAmount: 100, feePercent: 2 },
+      { minAmount: 1000, feePercent: 1.5 }
+    ]).description("卖出手续费分档（按股数越大费率越低匹配）"),
+    precisionInteger: import_koishi2.Schema.boolean().default(true).description("是否将所有计数精度设置为整数")
   }).description("手续费与精度"),
   import_koishi2.Schema.object({
     fixedUpdateTime: import_koishi2.Schema.boolean().default(false).description("是否固定宏观目标的更新时间"),
@@ -1878,7 +1882,7 @@ var Config: import("koishi").Schema<import("./types").OnionBourseConfig> = impor
   }).description("成交量与交易影响"),
   import_koishi2.Schema.object({
     dividendIntervalDays: import_koishi2.Schema.number().min(1).step(1).default(7).description("分红结算周期（天）"),
-    maxDividendRate: import_koishi2.Schema.number().min(0).max(1).step(0.01).default(0.15).description("最大分红期望利润率（0-1，超出部分用于除息而非派发）")
+    maxDividendRate: import_koishi2.Schema.number().min(0).max(1).step(1e-4).default(5e-4).description("最大分红期望利润率（0-1，超出部分用于除息而非派发）")
   }).description("分红机制"),
   import_koishi2.Schema.object({
     dividendBroadcastChannels: import_koishi2.Schema.array(import_koishi2.Schema.string()).default([]).description("分红播报的频道/群聊 ID 列表（支持 onebot:123 或 123）")

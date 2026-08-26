@@ -197,7 +197,7 @@ exports.apply = function apply(ctx, config) {
     .alias('昵称')
     .action(async (argv, name) => economy.routeEconomyCommand(ctx, config, argv, 'name', name))
 
-  ctx.command('op.mguawu [input:text]', '麻瓜屋账号绑定与网站签到', {
+  ctx.command('op.mguawu [input:text]', '麻瓜屋账号绑定、签到与积分兑换', {
     authority: config.publicAuthority,
   })
     .alias('麻瓜屋')
@@ -214,6 +214,12 @@ exports.apply = function apply(ctx, config) {
   })
     .alias('麻瓜屋签到')
     .action(async (argv) => mguawu.routeMguawuCommand(ctx, config, argv, 'mguawu', 'sign'))
+
+  ctx.command('op.mguawu.exchange <amount:text>', '用洋葱币兑换麻瓜屋网站积分', {
+    authority: config.publicAuthority,
+  })
+    .alias('麻瓜屋兑换')
+    .action(async (argv, amount) => mguawu.routeMguawuCommand(ctx, config, argv, 'mguawu', `exchange ${amount || ''}`))
 
   ctx.command('op.mguawu.status', '查看麻瓜屋绑定状态', {
     authority: config.publicAuthority,
