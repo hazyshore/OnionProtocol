@@ -886,7 +886,13 @@
     "modrepo.duplicate_archive.error.archive_failed": "Duplicate Mod archiving failed: {value1}",
     "modrepo.unused.workers.regular": "Regular-card workers",
     "modrepo.unused.workers.scene": "Scene-card process limit",
-    "modrepo.unused.workers.scene_tooltip": "The runtime may lower this value based on available memory, scene size, and logical CPU count."
+    "modrepo.unused.workers.scene_tooltip": "The runtime may lower this value based on available memory, scene size, and logical CPU count.",
+    "mod_completion.help.tooltip": "View the Missing Mod Completion guide",
+    "mod_completion.help.title": "Missing Mod Completion Guide",
+    "mod_completion.help.intro": "Follow these five steps: build the index, check card dependencies, then complete missing Mods from a local repository or the cloud.",
+    "mod_completion.help.flow": "1. Build the index\n2. Add cards\n3. Start the check\n4. Complete missing Mods\n5. Recheck or export the list",
+    "mod_completion.help.body": "① Build the global index first\nConfirm the game Mods and Mod repository paths in Settings, then click “Build Global Mod Index”. The index is required for finding Mods available locally; rebuild it after the repository changes.\n\n② Add cards to check\nClick “Add Cards” to choose PNG files or “Add Card Folder”. You can also use “Add Game Card Directory” to select KK/KKS character, outfit, or scene card folders.\n\n③ Start the check\nClick “Start Check” and wait for the dependency table. “Repository Available” means the Mod exists locally; “Repository Not Found” means you may need a cloud check or another source.\n\n④ Complete missing Mods\nSelect the rows to process, or select none to process all eligible rows. Use “Copy from External Repository to Game Mods” for local matches. For items not found locally, use “Check Cloud”, then confirm and “Download Cloud Matches”. Copied or downloaded Mods are placed in the matching game Mods folder.\n\n⑤ Finish up\nRun the check again to confirm that fewer dependencies are missing. Use “Export Remaining Missing List” to save a list for finding the rest elsewhere.\n\nNote: an external Mod repository is not a game Mods folder. The game loads a Mod only after it has been copied into the game’s Mods folder.",
+    "mod_completion.help.close": "Got it"
   },
   "plurals": {},
   "rich_text": {},

@@ -42,6 +42,7 @@ from ui.mod_completion.dependency_table import (
     refresh_mod_usage_table,
 )
 from ui.mod_completion.export_actions import export_missing_mod_list_from_queue
+from ui.mod_completion.help_dialog import show_mod_completion_help
 from ui.mod_repository.indexing import build_global_zipmod_index_ui
 from ui.mod_repository.state import (
     _global_zipmod_sources,
@@ -183,6 +184,17 @@ def _add_configured_source_actions(window, menu: QMenu) -> None:
             menu.addSeparator()
 
 
+def _create_mod_completion_help_button(window) -> QPushButton:
+    button = QPushButton("?")
+    button.setObjectName("KoiModCompletionHelpButton")
+    button.setProperty("koiOutlinedButton", True)
+    button.setFixedSize(30, 30)
+    button.setToolTip(tr("mod_completion.help.tooltip"))
+    button.setAccessibleName(tr("mod_completion.help.tooltip"))
+    button.clicked.connect(lambda: show_mod_completion_help(window))
+    return button
+
+
 def setup_mod_completion_page(window) -> None:
     page = window.tab_mod_completion
     page.setObjectName("ModCompletionPage")
@@ -212,6 +224,8 @@ def setup_mod_completion_page(window) -> None:
         lambda: build_global_zipmod_index_ui(window)
     )
     index_row.addWidget(window.mod_completion_build_index_button)
+    help_button = _create_mod_completion_help_button(window)
+    index_row.addWidget(help_button)
     index_layout.addLayout(index_row)
     layout.addWidget(index_card)
 

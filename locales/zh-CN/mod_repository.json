@@ -886,7 +886,13 @@
     "modrepo.duplicate_archive.error.archive_failed": "重复 Mod 归档失败：{value1}",
     "modrepo.unused.workers.regular": "普通卡并发数",
     "modrepo.unused.workers.scene": "场景卡进程上限",
-    "modrepo.unused.workers.scene_tooltip": "运行时仍会根据可用内存、场景卡大小和逻辑 CPU 自动降低。"
+    "modrepo.unused.workers.scene_tooltip": "运行时仍会根据可用内存、场景卡大小和逻辑 CPU 自动降低。",
+    "mod_completion.help.tooltip": "查看 Mod 缺失补全的使用流程",
+    "mod_completion.help.title": "Mod 缺失补全使用说明",
+    "mod_completion.help.intro": "按下面五步操作即可：先建立索引，再检查卡片依赖，最后从本地仓库或云端补齐。",
+    "mod_completion.help.flow": "1. 建立索引\n2. 加入卡片\n3. 开始检查\n4. 补齐 Mod\n5. 复查或导出清单",
+    "mod_completion.help.body": "① 先建立全局索引\n在软件设置中确认游戏 Mods 和 Mod 仓库路径，然后点击“建立全局 Mod 索引”。索引是查找本地可补 Mod 的基础，仓库内容变化后建议重新建立。\n\n② 加入要检查的卡片\n点击“添加卡片”选择 PNG，或点击“添加卡片文件夹”。也可以从“加入游戏卡片目录”菜单选择 KK/KKS 的角色卡、服装卡或场景卡目录。\n\n③ 开始检查\n点击“开始检查”，等待卡片依赖表格生成。“仓库可补”表示本地仓库有对应 Mod；“仓库未找到”表示需要查云端或手动寻找。\n\n④ 补齐缺失 Mod\n先选中需要处理的行（不选则处理全部符合条件的行）。本地仓库可补使用“从外部仓库复制到游戏 Mods”；仓库未找到的项目先“检查云端”，确认后再“下载云端可补”。复制或下载完成后，Mod 会进入对应游戏 Mods 目录。\n\n⑤ 完成后\n重新检查卡片确认缺失项减少；仍找不到的项目可用“导出仍缺失清单”保存，方便到社区或其他来源继续寻找。\n\n注意：外部 Mod 仓库不是游戏 Mods 目录，游戏不会直接加载仓库里的 Mod；只有复制到游戏 Mods 后才会被游戏使用。",
+    "mod_completion.help.close": "知道了"
   },
   "plurals": {},
   "rich_text": {},

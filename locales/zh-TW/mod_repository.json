@@ -886,7 +886,13 @@
     "modrepo.duplicate_archive.error.archive_failed": "重複 Mod 歸檔失敗：{value1}",
     "modrepo.unused.workers.regular": "普通卡並發數",
     "modrepo.unused.workers.scene": "場景卡程序上限",
-    "modrepo.unused.workers.scene_tooltip": "執行時仍會依據可用記憶體、場景卡大小和邏輯 CPU 自動降低。"
+    "modrepo.unused.workers.scene_tooltip": "執行時仍會依據可用記憶體、場景卡大小和邏輯 CPU 自動降低。",
+    "mod_completion.help.tooltip": "查看 Mod 缺失補全使用流程",
+    "mod_completion.help.title": "Mod 缺失補全使用說明",
+    "mod_completion.help.intro": "依照以下五步操作：先建立索引，再檢查卡片依賴，最後從本地倉庫或雲端補齊。",
+    "mod_completion.help.flow": "1. 建立索引\n2. 加入卡片\n3. 開始檢查\n4. 補齊 Mod\n5. 複查或匯出清單",
+    "mod_completion.help.body": "① 先建立全域索引\n在軟體設定中確認遊戲 Mods 和 Mod 倉庫路徑，然後點擊「建立全域 Mod 索引」。倉庫內容變更後建議重新建立索引。\n\n② 加入要檢查的卡片\n點擊「加入卡片」選擇 PNG，或使用「加入卡片資料夾」。也可以從「加入遊戲卡片目錄」選擇 KK/KKS 的角色卡、服裝卡或場景卡目錄。\n\n③ 開始檢查\n點擊「開始檢查」，等待卡片依賴表格產生。「倉庫可補」表示本地倉庫有對應 Mod；「倉庫未找到」表示需要查雲端或手動尋找。\n\n④ 補齊缺失 Mod\n先選擇要處理的列，不選則處理全部符合條件的列。本地可補項目使用「從外部倉庫複製到遊戲 Mods」；本地找不到的項目先「檢查雲端」，確認後再「下載雲端可補」。\n\n⑤ 完成後複查\n重新檢查卡片，確認缺失項目減少；仍找不到的項目可用「匯出仍缺失清單」保存，方便到其他來源尋找。\n\n注意：外部 Mod 倉庫不是遊戲 Mods 目錄，遊戲只有在 Mod 被複製到遊戲 Mods 後才會使用。",
+    "mod_completion.help.close": "知道了"
   },
   "plurals": {},
   "rich_text": {},
