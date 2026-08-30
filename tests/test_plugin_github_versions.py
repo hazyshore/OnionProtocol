@@ -12,6 +12,7 @@ from core.koi_loader.plugin_package import (
 )
 from tools.plugin_github_versions import (
     PluginGithubReviewError,
+    _effective_license,
     catalog_github_candidates,
     github_asset_matches_game,
     github_repository,
@@ -53,6 +54,16 @@ def test_game_asset_filter_does_not_mix_kk_and_kks() -> None:
     assert not github_asset_matches_game("KKS_Plugin_v1.zip", "kk")
     assert github_asset_matches_game("KKS_Plugin_v1.zip", "kks")
     assert not github_asset_matches_game("HS2_Plugin_v1.zip", "kks")
+    assert github_asset_matches_game("KKSandbox.AnimBrowser.dll", "kk")
+    assert not github_asset_matches_game("KKSandbox.AnimBrowser.dll", "kks")
+    assert github_asset_matches_game("KKSSandbox.AnimBrowser.dll", "kks")
+    assert not github_asset_matches_game("KKSSandbox.AnimBrowser.dll", "kk")
+
+
+def test_unverified_license_requires_explicit_private_catalog_override() -> None:
+    assert _effective_license("NOASSERTION") == ""
+    assert _effective_license("NOASSERTION", allow_unverified=True) == "LicenseRef-Unverified"
+    assert _effective_license("MIT", allow_unverified=True) == "MIT"
 
 
 def test_nested_release_bundle_selects_only_requested_game(tmp_path: Path) -> None:
