@@ -154,6 +154,51 @@ from .plugin_manager import (
     scan_plugins,
     set_plugins_enabled,
 )
+from .plugin_cloud_catalog import (
+    CloudArtifact,
+    CloudPluginDependency,
+    CloudPluginPackage,
+    CloudPluginRelease,
+    PluginCatalog,
+    PluginCloudCatalogError,
+    PluginCloudConfig,
+    fetch_plugin_catalog,
+)
+from .plugin_environment_profile import (
+    PluginEnvironmentComponentHealth,
+    PluginEnvironmentHealth,
+    PluginEnvironmentProfile,
+    PluginEnvironmentProfileComponent,
+    PluginEnvironmentProfileError,
+    PluginEnvironmentProfileFile,
+    check_environment_profile,
+    parse_environment_profiles,
+)
+from .plugin_submission import (
+    PluginSubmissionDraft,
+    PluginSubmissionError,
+    PluginSubmissionFile,
+    PluginSubmissionReceipt,
+    PluginSubmissionScan,
+    PluginUploadBatch,
+    PluginUploadBatchReceipt,
+    discard_plugin_upload_batch,
+    discard_plugin_submission_draft,
+    get_plugin_submission_capabilities,
+    prepare_plugin_upload_directory,
+    prepare_plugin_submission,
+    submit_plugin_upload_batch,
+    submit_plugin_submission,
+)
+from .plugin_version_plan import (
+    CloudPluginInstallPlan,
+    PluginReceipt,
+    PluginReceiptFile,
+    PluginVersionPlanError,
+    apply_cloud_plugin_install,
+    load_plugin_receipt,
+    prepare_cloud_plugin_install,
+)
 from .character_data import KoiCharacterData, KoiCharacterEditInfo, SaveCharacterResult, load_character_edit_info, save_low_risk_character_fields
 from .kkex_data import (
     EmbeddedImage,

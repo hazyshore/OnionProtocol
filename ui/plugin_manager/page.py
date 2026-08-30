@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import webbrowser
@@ -21,8 +20,16 @@ from core.koi_loader.plugin_manager import (
     restore_plugin_operation_batch, set_plugins_enabled,
 )
 from ui.plugin_manager.delegates import PluginEnabledSwitchDelegate
+from ui.plugin_manager.cloud_page import (
+    build_cloud_plugin_tab, plugin_cloud_tab_activated, refresh_plugin_cloud_rows,
+)
+from ui.plugin_manager.submission_page import (
+    build_plugin_submission_tab, invalidate_plugin_submission_draft,
+    plugin_submission_tab_activated,
+)
 from ui.plugin_manager.models import PluginFileTableModel, PluginRequirementTableModel, plugin_kind_text
 from ui.plugin_manager.worker import PluginRequirementWorker, PluginScanWorker, PluginToggleWorker
+from ui.plugin_manager.splitter import configure_plugin_splitter
 from ui.rounded_tables import wrap_table
 
 
@@ -188,7 +195,10 @@ def setup_plugin_manager_page(window) -> None:
     self.plugin_tabs = QTabWidget(page)
     self.plugin_tabs.setObjectName("PluginManagerTabs")
     self.plugin_tabs.addTab(_build_local_plugin_tab(self), tr("plugin.tab.local"))
+    self.plugin_tabs.addTab(build_cloud_plugin_tab(self), tr("plugin.cloud.tab"))
+    self.plugin_tabs.addTab(build_plugin_submission_tab(self), tr("plugin.submission.tab"))
     self.plugin_tabs.addTab(_build_requirement_tab(self), tr("plugin.tab.requirements"))
+    self.plugin_tabs.currentChanged.connect(lambda index: _on_plugin_tab_changed(self, index))
     layout.addWidget(self.plugin_tabs, 1)
     _on_plugin_game_changed(self)
 
@@ -209,6 +219,7 @@ def _build_local_plugin_tab(self) -> QWidget:
     layout.addLayout(filters)
 
     splitter = QSplitter(Qt.Orientation.Horizontal, page)
+    configure_plugin_splitter(splitter)
     self.plugin_model = PluginFileTableModel(splitter)
     self.plugin_proxy = QSortFilterProxyModel(splitter)
     self.plugin_proxy.setSourceModel(self.plugin_model)
@@ -420,6 +431,15 @@ def _on_plugin_game_changed(self) -> None:
         self.plugin_path_label.setText(_message_for_error(exc))
     _apply_plugin_scan_to_ui(self, self.plugin_scans.get(game))
     _refresh_requirement_statuses(self)
+    refresh_plugin_cloud_rows(self)
+    invalidate_plugin_submission_draft(self)
+
+
+def _on_plugin_tab_changed(self, index: int) -> None:
+    if index == 1:
+        plugin_cloud_tab_activated(self)
+    elif index == 2:
+        plugin_submission_tab_activated(self)
 
 
 def _start_plugin_scan(self) -> None:
@@ -461,6 +481,7 @@ def _finish_plugin_scan(self, result: PluginScanResult, progress) -> None:
     if _game(self) == result.game:
         _apply_plugin_scan_to_ui(self, result)
     _refresh_requirement_statuses(self)
+    refresh_plugin_cloud_rows(self)
     if hasattr(self, "log"):
         self.log(tr("plugin.log.scan_finished", value1=result.game.upper(), value2=len(result.records)))
 
@@ -868,7 +889,7 @@ def _show_plugin_history(self) -> None:
     layout.addWidget(restore)
     def update_restore_state(row: int) -> None:
         operation = str(batches[row].get("operation") or "") if 0 <= row < len(batches) else ""
-        restore.setEnabled(operation in {"archive", "install"})
+        restore.setEnabled(operation in {"archive", "install", "version_switch"})
     listing.currentRowChanged.connect(update_restore_state)
     if batches:
         listing.setCurrentRow(0)

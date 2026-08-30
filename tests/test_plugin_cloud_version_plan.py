@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import pytest
+
+from core.koi_loader.plugin_cloud_catalog import CloudArtifact, CloudPluginRelease
+from core.koi_loader.plugin_manager import PluginScanResult, restore_plugin_operation_batch
+from core.koi_loader.plugin_package import PluginPackageManifest, ValidatedPluginPackage
+from core.koi_loader.plugin_version_plan import (
+    CloudPluginInstallPlan,
+    CloudPluginTargetFile,
+    PluginReceipt,
+    PluginReceiptFile,
+    apply_cloud_plugin_install,
+    load_plugin_receipt,
+)
+from core.koi_loader.sideloader_cache import GameProcessCheck
+
+
+def _sha256(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _plan(tmp_path: Path):
+    root = tmp_path / "Koikatu"
+    bepinex = root / "BepInEx"
+    target = bepinex / "plugins" / "Sample.dat"
+    target.parent.mkdir(parents=True)
+    old = b"old-version"
+    new = b"new-version"
+    target.write_bytes(old)
+    staging = tmp_path / "staging"
+    source = staging / "payload" / "BepInEx" / "plugins" / "Sample.dat"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(new)
+    release = CloudPluginRelease(
+        package_id="sample.plugin", release_id="sample-2", version="2.0.0", channel="stable",
+        status="active", games=("kk",), published_at="", changelog="", minimum_client_version="",
+        guids=("com.example.sample",), dependencies=(), conflicts=(),
+        owned_paths=("BepInEx/plugins/Sample.dat",),
+        artifact=CloudArtifact("kk/sample.plugin/2.0.0/package.zip", 1, "a" * 64),
+    )
+    previous = PluginReceipt(
+        package_id="sample.plugin", release_id="sample-1", version="1.0.0", channel="stable",
+        guids=["com.example.sample"], artifact_sha256="b" * 64,
+        installed_files=[PluginReceiptFile("BepInEx/plugins/Sample.dat", _sha256(old), len(old))],
+        operation_batch_id="previous",
+    )
+    receipt_path = root / "OnionProtocol_Backups" / "Plugins" / "receipts" / "sample.plugin.json"
+    receipt_path.parent.mkdir(parents=True)
+    from core.koi_loader.plugin_version_plan import _write_receipt
+    _write_receipt(receipt_path, previous)
+    package = ValidatedPluginPackage(
+        str(tmp_path / "unused.zip"), "a" * 64, 1,
+        PluginPackageManifest("sample.plugin", "sample-2", "2.0.0", ("kk",), ("com.example.sample",), []),
+    )
+    plan = CloudPluginInstallPlan(
+        game="kk", game_root=str(root), bepinex_path=str(bepinex), release=release,
+        package=package, staging_path=str(staging),
+        target_files=[CloudPluginTargetFile(
+            str(source), str(target), "BepInEx/plugins/Sample.dat", _sha256(new), len(new), False, True,
+        )],
+        candidate_scan=PluginScanResult("kk", str(staging / "payload" / "BepInEx")),
+        current_receipt=previous,
+        action="upgrade",
+    )
+    return plan, root, target, old, new, {"kk_root": str(root), "kk_bepinex": str(bepinex)}
+
+
+def test_version_switch_receipt_and_restore_previous(tmp_path: Path, monkeypatch) -> None:
+    plan, root, target, old, new, config = _plan(tmp_path)
+    monkeypatch.setattr("core.koi_loader.plugin_version_plan.scan_plugins", lambda *_a, **_k: PluginScanResult("kk", plan.bepinex_path))
+    monkeypatch.setattr("core.koi_loader.plugin_version_plan.clear_sideloader_zipmod_cache", lambda *_a, **_k: None)
+    monkeypatch.setattr("core.koi_loader.plugin_manager.clear_sideloader_zipmod_cache", lambda *_a, **_k: None)
+    batch = apply_cloud_plugin_install(plan, config=config, process_check=GameProcessCheck())
+    assert batch.status == "completed"
+    assert target.read_bytes() == new
+    assert load_plugin_receipt(root, "sample.plugin").release_id == "sample-2"
+
+    restored = restore_plugin_operation_batch(batch.manifest_path, process_check=GameProcessCheck())
+    assert restored.status == "restored"
+    assert target.read_bytes() == old
+    assert load_plugin_receipt(root, "sample.plugin").release_id == "sample-1"
+
+
+def test_failed_post_install_verification_rolls_back_files_and_receipt(tmp_path: Path, monkeypatch) -> None:
+    plan, root, target, old, _new, config = _plan(tmp_path)
+    monkeypatch.setattr(
+        "core.koi_loader.plugin_version_plan.scan_plugins",
+        lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("metadata host failed")),
+    )
+    monkeypatch.setattr("core.koi_loader.plugin_version_plan.clear_sideloader_zipmod_cache", lambda *_a, **_k: None)
+    with pytest.raises(RuntimeError, match="metadata host failed"):
+        apply_cloud_plugin_install(plan, config=config, process_check=GameProcessCheck())
+    assert target.read_bytes() == old
+    assert load_plugin_receipt(root, "sample.plugin").release_id == "sample-1"

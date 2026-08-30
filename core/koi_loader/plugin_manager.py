@@ -25,7 +25,7 @@ from .sideloader_cache import GameProcessCheck, check_running_game_processes, cl
 
 PLUGIN_SCAN_PROTOCOL_VERSION = 1
 PLUGIN_EXTENSIONS = (".dll", ".dl_", ".dll.disabled")
-PLUGIN_BACKUP_SCHEMA = 1
+PLUGIN_BACKUP_SCHEMA = 2
 ALLOWED_INSTALL_PREFIXES = (
     "bepinex/plugins/",
     "bepinex/patchers/",
@@ -178,6 +178,13 @@ class PluginOperationBatch:
     items: list[PluginOperationItem] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     manifest_path: str = ""
+    package_id: str = ""
+    from_release_id: str = ""
+    to_release_id: str = ""
+    receipt_path: str = ""
+    receipt_backup_path: str = ""
+    receipt_sha256_before: str = ""
+    receipt_sha256_after: str = ""
 
 
 def configured_plugin_paths(config: Mapping[str, object] | None, game: str) -> tuple[Path, Path]:
@@ -699,10 +706,13 @@ def restore_plugin_operation_batch(
     batch = _batch_from_dict(data, manifest)
     bepinex = Path(batch.bepinex_path).resolve(strict=False)
     _require_inside(manifest, _backup_root(Path(batch.game_root)))
-    if batch.operation not in {"archive", "install"}:
+    if batch.operation not in {"archive", "install", "version_switch"}:
         raise PluginManagerError("restore_unsupported", batch.operation)
     _restore_batch_items(batch, bepinex)
-    batch.status = "restored" if all(item.status == "restored" for item in batch.items) else "partial"
+    if batch.operation == "version_switch":
+        _restore_batch_receipt(batch)
+    receipt_ok = not batch.receipt_path or not any(value.startswith("receipt_") for value in batch.errors)
+    batch.status = "restored" if all(item.status == "restored" for item in batch.items) and receipt_ok else "partial"
     _write_batch(batch)
     clear_sideloader_zipmod_cache({f"{batch.game}_bepinex": str(bepinex)}, process_check=GameProcessCheck())
     return batch
@@ -1058,6 +1068,13 @@ def _batch_from_dict(data: Mapping[str, object], manifest: Path) -> PluginOperat
         game=str(data.get("game") or ""), game_root=str(data.get("game_root") or ""), bepinex_path=str(data.get("bepinex_path") or ""),
         created_at=float(data.get("created_at") or 0), status=str(data.get("status") or ""), items=items,
         errors=[str(value) for value in (data.get("errors") or [])], manifest_path=str(manifest),
+        package_id=str(data.get("package_id") or ""),
+        from_release_id=str(data.get("from_release_id") or ""),
+        to_release_id=str(data.get("to_release_id") or ""),
+        receipt_path=str(data.get("receipt_path") or ""),
+        receipt_backup_path=str(data.get("receipt_backup_path") or ""),
+        receipt_sha256_before=str(data.get("receipt_sha256_before") or ""),
+        receipt_sha256_after=str(data.get("receipt_sha256_after") or ""),
     )
 
 
@@ -1081,7 +1098,7 @@ def _restore_batch_items(batch: PluginOperationBatch, bepinex: Path, *, only_com
                     item.status = "restored"
                 else:
                     item.status = "restore_missing_backup"
-            elif batch.operation == "install":
+            elif batch.operation in {"install", "version_switch"}:
                 if source.is_file() and item.sha256_after and _sha256(source) != item.sha256_after:
                     item.status = "restore_conflict"
                 elif backup and backup.is_file():
@@ -1099,6 +1116,29 @@ def _restore_batch_items(batch: PluginOperationBatch, bepinex: Path, *, only_com
         except OSError as exc:
             item.status = "restore_failed"
             batch.errors.append(str(exc))
+
+
+def _restore_batch_receipt(batch: PluginOperationBatch) -> None:
+    if not batch.receipt_path:
+        return
+    receipt = Path(batch.receipt_path).resolve(strict=False)
+    expected_root = _backup_root(Path(batch.game_root)) / "receipts"
+    _require_inside(receipt, expected_root)
+    backup = Path(batch.receipt_backup_path).resolve(strict=False) if batch.receipt_backup_path else None
+    try:
+        if receipt.is_file() and batch.receipt_sha256_after and _sha256(receipt) != batch.receipt_sha256_after:
+            batch.errors.append("receipt_restore_conflict")
+            return
+        if backup and backup.is_file():
+            if batch.receipt_sha256_before and _sha256(backup) != batch.receipt_sha256_before:
+                batch.errors.append("receipt_backup_changed")
+                return
+            receipt.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(backup, receipt)
+        else:
+            receipt.unlink(missing_ok=True)
+    except OSError as exc:
+        batch.errors.append(f"receipt_restore_failed:{exc}")
 
 
 def _validate_record(record: PluginFileRecord, bepinex: Path) -> Path:

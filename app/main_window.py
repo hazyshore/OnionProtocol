@@ -3559,6 +3559,26 @@ class AutoUnpackerApp(QMainWindow):
                 plugin_thread.finished.connect(lambda: QTimer.singleShot(0, self.close))
             event.ignore()
             return
+        cloud_thread = getattr(self, "plugin_cloud_thread", None)
+        if cloud_thread is not None and cloud_thread.isRunning():
+            worker = getattr(self, "plugin_cloud_worker", None)
+            if worker is not None:
+                worker.cancel()
+            if not getattr(self, "_plugin_cloud_close_pending", False):
+                self._plugin_cloud_close_pending = True
+                cloud_thread.finished.connect(lambda: QTimer.singleShot(0, self.close))
+            event.ignore()
+            return
+        submission_thread = getattr(self, "plugin_submission_thread", None)
+        if submission_thread is not None and submission_thread.isRunning():
+            worker = getattr(self, "plugin_submission_worker", None)
+            if worker is not None:
+                worker.cancel()
+            if not getattr(self, "_plugin_submission_close_pending", False):
+                self._plugin_submission_close_pending = True
+                submission_thread.finished.connect(lambda: QTimer.singleShot(0, self.close))
+            event.ignore()
+            return
         requirement_thread = getattr(self, "plugin_requirement_thread", None)
         if requirement_thread is not None and requirement_thread.isRunning():
             worker = getattr(self, "plugin_requirement_worker", None)
@@ -3586,6 +3606,9 @@ class AutoUnpackerApp(QMainWindow):
                     thread.finished.connect(lambda: QTimer.singleShot(0, self.close))
                 event.ignore()
                 return
+        if hasattr(self, "plugin_submission_draft"):
+            from ui.plugin_manager.submission_page import cleanup_plugin_submission
+            cleanup_plugin_submission(self)
         self.save_config()
         event.accept()
 

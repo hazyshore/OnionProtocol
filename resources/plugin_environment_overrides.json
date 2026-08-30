@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "kk": {
+    "attachments": {
+      "marco.kkapi": [
+        "plugins/KKAPI.NativeHelper.dll"
+      ],
+      "org.bepinex.plugins.PostProcessingEffectsV3": [
+        "plugins/PostProcessResources.asset",
+        "plugins/README.txt"
+      ],
+      "gravydevsupreme.xunity.autotranslator": [
+        "plugins/README (AutoTranslator).md"
+      ],
+      "picolet21.koikatsu.DarknessWithStrawberryFlavor": [
+        "plugins/KK_DarknessWithStrawberryFlavor_Personalities.csv"
+      ],
+      "plugins.kk_bepisplugins": [
+        "patchers/BepInEx.SplashScreen/**",
+        "patchers/KK_ExtensibleSaveFormat_Patcher.dll",
+        "patchers/KK_SFW_Patcher.dll"
+      ]
+    },
+    "optional_content": [
+      "plugins/introclips/**",
+      "plugins/kPlug/**"
+    ]
+  },
+  "kks": {
+    "attachments": {
+      "a43c1bf8-9f95-4077-b8c1-fa9ec3d94dcd": [
+        "plugins/Console/**"
+      ],
+      "SlapMod": [
+        "plugins/BGM/**"
+      ],
+      "marco.FolderBrowser": [
+        "plugins/KKS_BrowserFolders_Hooks.dll"
+      ],
+      "com.bepis.bepinex.extendedsave": [
+        "patchers/KKS_ExtensibleSaveFormat_Patcher.dll"
+      ],
+      "plugins.illusionfixes": [
+        "patchers/CultureFix.dll"
+      ]
+    },
+    "optional_content": [
+      "plugins/ksPlug/**"
+    ]
+  }
+}

@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QComboBox, QTabWidget, QWidget
+
+from app.i18n import configure_i18n, tr
+from core.koi_loader.plugin_cloud_catalog import (
+    CloudArtifact,
+    CloudPluginPackage,
+    CloudPluginRelease,
+    PluginCatalog,
+)
+from ui.plugin_manager import cloud_page
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class _Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.plugin_tabs = QTabWidget(self)
+        self.plugin_game_combo = QComboBox(self)
+        self.plugin_game_combo.addItem("KK", "kk")
+        self.koi_paths = {}
+        self.plugin_scans = {}
+
+
+def _app():
+    configure_i18n("zh-CN", ROOT)
+    return QApplication.instance() or QApplication([])
+
+
+def _release(version: str, *, channel: str = "stable", status: str = "active") -> CloudPluginRelease:
+    release_id = f"sample-{version}-{channel}-{status}"
+    return CloudPluginRelease(
+        package_id="sample.plugin",
+        release_id=release_id,
+        version=version,
+        channel=channel,
+        status=status,
+        games=("kk",),
+        published_at=f"2026-08-{version.split('.')[0].zfill(2)}T00:00:00Z",
+        changelog=f"Changes in {version}",
+        minimum_client_version="",
+        guids=("com.example.sample",),
+        dependencies=(),
+        conflicts=(),
+        owned_paths=("BepInEx/plugins/Sample.dll",),
+        artifact=CloudArtifact(f"kk/sample/{release_id}.zip", 100, "a" * 64),
+    )
+
+
+def _package() -> CloudPluginPackage:
+    return CloudPluginPackage(
+        package_id="sample.plugin",
+        primary_guid="com.example.sample",
+        name="Sample",
+        releases=[
+            _release("2.0.0"),
+            _release("1.0.0"),
+            _release("3.0.0", channel="beta"),
+            _release("0.9.0", status="withdrawn"),
+            _release("0.8.0", status="hidden"),
+        ],
+    )
+
+
+def test_cloud_table_has_one_row_and_version_picker_contains_stable_history() -> None:
+    app = _app()
+    window = _Window()
+    cloud_page.build_cloud_plugin_tab(window)
+    package = _package()
+    window.plugin_cloud_catalog = PluginCatalog(
+        "catalog-1", "2026-08-29T00:00:00Z", "b" * 64, [package], service_enabled=True,
+    )
+
+    cloud_page.refresh_plugin_cloud_rows(window)
+    assert window.plugin_cloud_model.rowCount() == 1
+    assert window.plugin_cloud_model.row_at(0).release.version == "2.0.0"
+
+    window.plugin_cloud_table.selectRow(0)
+    cloud_page._show_cloud_detail(window)
+    versions = [
+        window.plugin_cloud_version_combo.itemData(index).version
+        for index in range(window.plugin_cloud_version_combo.count())
+    ]
+    assert versions == ["2.0.0", "1.0.0"]
+    assert "最新稳定版" in window.plugin_cloud_version_combo.itemText(0)
+    assert all(window.plugin_cloud_version_combo.model().item(index).isEnabled() for index in range(2))
+
+    window.plugin_cloud_include_beta.setChecked(True)
+    app.processEvents()
+    assert window.plugin_cloud_model.rowCount() == 1
+    window.plugin_cloud_table.selectRow(0)
+    cloud_page._show_cloud_detail(window)
+    assert "3.0.0" in [
+        window.plugin_cloud_version_combo.itemData(index).version
+        for index in range(window.plugin_cloud_version_combo.count())
+    ]
+    window.close()
+
+
+def test_selecting_historical_release_explicitly_becomes_downgrade() -> None:
+    app = _app()
+    window = _Window()
+    cloud_page.build_cloud_plugin_tab(window)
+    package = _package()
+    window.plugin_cloud_catalog = PluginCatalog(
+        "catalog-1", "2026-08-29T00:00:00Z", "b" * 64, [package], service_enabled=True,
+    )
+    current = package.releases[0]
+    row = cloud_page.CloudPluginRow(package, current, "2.0.0", current.release_id)
+    window.plugin_cloud_model.set_rows([row])
+    window.plugin_cloud_table.selectRow(0)
+    cloud_page._show_cloud_detail(window)
+
+    target_index = next(
+        index for index in range(window.plugin_cloud_version_combo.count())
+        if window.plugin_cloud_version_combo.itemData(index).version == "1.0.0"
+    )
+    window.plugin_cloud_version_combo.setCurrentIndex(target_index)
+    assert row.action == "downgrade"
+    assert window.plugin_cloud_install_button.text() == tr("plugin.cloud.action.downgrade")
+    assert "本地版本: 2.0.0" in window.plugin_cloud_version_summary.text()
+    assert "目标版本: 1.0.0" in window.plugin_cloud_version_summary.text()
+    assert "操作: 降级" in window.plugin_cloud_version_summary.text()
+    window.close()
+
+
+def test_installed_hidden_or_beta_release_remains_identifiable_but_not_installable() -> None:
+    package = _package()
+    hidden = package.releases[-1]
+    choices = cloud_page._release_choices(
+        package,
+        "kk",
+        include_beta=False,
+        installed_release_id=hidden.release_id,
+        installed_version=hidden.version,
+    )
+    assert hidden in choices
+    assert package.releases[2] not in choices
+    assert hidden.downloadable is False
+
+
+def test_changelog_never_presents_cloud_audit_note_as_plugin_release_note() -> None:
+    configure_i18n("zh-CN", ROOT)
+    assert cloud_page._display_changelog("") == "插件作者未提供更新说明。"
+    assert cloud_page._display_changelog("重建为经过完整性审核的组件包") == "插件作者未提供更新说明。"
+    assert cloud_page._display_changelog("Fixed a crash in maker mode.") == "Fixed a crash in maker mode."
