@@ -5,11 +5,10 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
 
-from core.update_checker import compare_versions
-
-from .plugin_manager import PluginScanResult
+if TYPE_CHECKING:
+    from .plugin_manager import PluginScanResult
 PLUGIN_ENVIRONMENT_PROFILE_SCHEMA = 1
 PROFILE_IMPORTANCE = {"foundation", "recommended"}
 
@@ -107,6 +106,11 @@ def check_environment_profile(
     scan: PluginScanResult,
     bepinex_path: str | Path | None = None,
 ) -> PluginEnvironmentHealth:
+    # The SCF API imports the catalog parser but never performs local plugin
+    # health checks.  Keep the desktop-only scanner/version dependencies lazy
+    # so the minimal server deployment does not need the complete client.
+    from core.update_checker import compare_versions
+
     if scan.game.casefold() != profile.game:
         raise PluginEnvironmentProfileError("profile_game_mismatch")
     bepinex = Path(bepinex_path or scan.bepinex_path).expanduser().resolve(strict=False)

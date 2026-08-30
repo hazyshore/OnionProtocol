@@ -534,6 +534,32 @@ def test_submission_capability_defaults_closed_and_routes_require_switch(tmp_pat
     assert exc.value.status == 503
 
 
+def test_status_download_capability_follows_signed_catalog_switch(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("PLUGIN_API_SQLITE_PATH", str(tmp_path / "status.sqlite3"))
+    repository = PluginApiRepository.from_environment()
+    repository.initialize_sqlite()
+    catalog = PluginCatalog(
+        "catalog", "", "a" * 64, [], service_enabled=False,
+        announcement="下载服务维护中。",
+    )
+    database_service = PluginApiService(
+        repository,
+        catalog_loader=lambda: catalog,
+        download_url_builder=lambda _row, _ttl: "https://download.example/file.zip",
+        ip_hash_salt="status-capability-test",
+    )
+    lightweight_service = LightweightPluginApiService(
+        catalog_loader=lambda: catalog,
+        download_url_builder=lambda _row, _ttl: "https://download.example/file.zip",
+        ticket_secret="status-capability-secret-that-is-long-enough",
+    )
+    for service in (database_service, lightweight_service):
+        status, payload, _headers = service.dispatch("GET", "/v1/device/status", {}, b"", "203.0.113.10")
+        assert status == 200
+        assert payload["capabilities"]["downloads"] is False
+        assert payload["announcement"] == "下载服务维护中。"
+
+
 def test_submission_request_enforces_server_limits(submission_api) -> None:
     _service, controller, _storage = submission_api
     payload = {
