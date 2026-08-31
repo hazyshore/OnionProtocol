@@ -241,8 +241,8 @@ def test_environment_duplicate_dialog_lists_guid_files_and_versions(monkeypatch)
     )
     captured: list[str] = []
     monkeypatch.setattr(
-        cloud_page.QMessageBox,
-        "information",
+        cloud_page,
+        "_show_scrollable_environment_dialog",
         lambda _window, _title, text: captured.append(text),
     )
 

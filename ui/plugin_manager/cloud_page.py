@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QThread, QTimer, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMessageBox,
-    QLineEdit, QProgressDialog, QPushButton, QSplitter, QTableView, QTextEdit, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
+    QMessageBox, QLineEdit, QPlainTextEdit, QProgressDialog, QPushButton, QSplitter,
+    QTableView, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from app.i18n import tr
@@ -860,7 +861,45 @@ def _show_environment_health(window, health: PluginEnvironmentHealth) -> None:
         value1=health.optional_present,
         value2=health.optional_total,
     )
-    QMessageBox.information(window, tr("plugin.cloud.environment.title"), text)
+    _show_scrollable_environment_dialog(
+        window,
+        tr("plugin.cloud.environment.title"),
+        text,
+    )
+
+
+def _show_scrollable_environment_dialog(window, title: str, text: str) -> None:
+    """Show environment details without allowing long reports to resize the window indefinitely."""
+    dialog = QDialog(window)
+    dialog.setWindowTitle(title)
+    dialog.setModal(True)
+    dialog.setMinimumWidth(680)
+
+    layout = QVBoxLayout(dialog)
+    details = QPlainTextEdit(dialog)
+    details.setReadOnly(True)
+    details.setPlainText(text)
+    details.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+    details.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    details.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    # Keep a comfortable report area on normal screens while ensuring the
+    # dialog never grows beyond the available desktop height.
+    screen = dialog.screen() or (window.screen() if window is not None else None)
+    available_height = int(screen.availableGeometry().height()) if screen else 800
+    max_dialog_height = max(360, int(available_height * 0.82))
+    max_details_height = max(220, max_dialog_height - 100)
+    line_height = max(1, details.fontMetrics().lineSpacing())
+    natural_height = details.document().lineCount() * line_height + 24
+    details.setFixedHeight(min(max_details_height, max(180, natural_height)))
+    dialog.setMaximumHeight(max_dialog_height)
+    layout.addWidget(details, 1)
+
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok, parent=dialog)
+    buttons.accepted.connect(dialog.accept)
+    layout.addWidget(buttons)
+    dialog.adjustSize()
+    dialog.exec()
 
 
 __all__ = [
