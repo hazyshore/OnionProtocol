@@ -785,13 +785,54 @@ def _set_environment_health_summary(window, health: PluginEnvironmentHealth) -> 
 def _show_environment_health(window, health: PluginEnvironmentHealth) -> None:
     issue_lines: list[str] = []
     issue_count = 0
+    scan = getattr(window, "plugin_scans", {}).get(health.game)
+
+    def duplicate_file_details(item) -> str:
+        """Build a compact GUID -> physical files list for duplicate warnings."""
+        records = getattr(scan, "records", ()) if scan is not None else ()
+        lines: list[str] = []
+        for guid in item.duplicate_guids:
+            matches: list[str] = []
+            for record in records:
+                declarations = getattr(record, "declarations", ())
+                if not any(str(getattr(declaration, "guid", "")).casefold() == str(guid).casefold()
+                           for declaration in declarations):
+                    continue
+                versions = sorted({
+                    str(getattr(declaration, "version", "")).strip()
+                    for declaration in declarations
+                    if str(getattr(declaration, "guid", "")).casefold() == str(guid).casefold()
+                    and str(getattr(declaration, "version", "")).strip()
+                })
+                # A DLL can declare the same GUID more than once (for example
+                # a bundled assembly). Keep all discovered versions visible,
+                # while avoiding the old multi-line per-file explanation.
+                version = f" v{' / '.join(versions)}" if versions else ""
+                state = "（已停用）" if not bool(getattr(record, "enabled", True)) else ""
+                path = str(getattr(record, "relative_path", "") or getattr(record, "file_name", ""))
+                path = path.replace("\\", "/")
+                matches.append(f"{path}{version}{state}")
+            if matches:
+                lines.append(tr(
+                    "plugin.cloud.environment.duplicate_guid_files",
+                    value1=guid,
+                    value2="\n    - " + "\n    - ".join(matches),
+                ))
+            else:
+                lines.append(tr("plugin.cloud.environment.duplicate_guid", value1=guid))
+        return "\n".join(lines)
+
     for item in health.components:
         if item.status == "healthy":
             continue
         issue_count += 1
         name = item.name or tr("plugin.cloud.environment.unnamed")
         if item.status == "duplicate_guid":
-            message = tr("plugin.cloud.environment.issue.duplicate", value1=name)
+            message = tr(
+                "plugin.cloud.environment.issue.duplicate",
+                value1=name,
+                value2=duplicate_file_details(item),
+            )
         elif item.status == "version_mismatch":
             message = tr("plugin.cloud.environment.issue.version", value1=name)
         elif item.status in {"missing", "partial"}:

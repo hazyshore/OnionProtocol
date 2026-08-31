@@ -14,6 +14,11 @@ from core.koi_loader.plugin_cloud_catalog import (
     CloudPluginRelease,
     PluginCatalog,
 )
+from core.koi_loader.plugin_environment_profile import (
+    PluginEnvironmentComponentHealth,
+    PluginEnvironmentHealth,
+)
+from core.koi_loader.plugin_manager import PluginDeclaration, PluginFileRecord, PluginScanResult
 from ui.plugin_manager import cloud_page
 
 
@@ -198,4 +203,53 @@ def test_cloud_search_finds_plugin_bundled_under_a_different_package_name() -> N
     window.plugin_cloud_search.setText("does-not-exist")
     app.processEvents()
     assert window.plugin_cloud_model.rowCount() == 0
+    window.close()
+
+
+def test_environment_duplicate_dialog_lists_guid_files_and_versions(monkeypatch) -> None:
+    _app()
+    window = _Window()
+    window.plugin_game_combo.setCurrentIndex(0)
+    window.plugin_scans["kk"] = PluginScanResult(
+        "kk",
+        r"D:\\KK\\BepInEx",
+        records=[
+            PluginFileRecord(
+                path=r"D:\\KK\\BepInEx\\plugins\\First.dll",
+                relative_path="plugins/First.dll",
+                declarations=[PluginDeclaration(guid="com.example.duplicate", version="1.0.0")],
+            ),
+            PluginFileRecord(
+                path=r"D:\\KK\\BepInEx\\plugins\\nested\\Second.dll",
+                relative_path="plugins\\nested\\Second.dll",
+                declarations=[PluginDeclaration(guid="com.example.duplicate", version="2.0.0")],
+            ),
+        ],
+    )
+    health = PluginEnvironmentHealth(
+        "profile",
+        "kk",
+        "1",
+        components=(PluginEnvironmentComponentHealth(
+            "component",
+            "package",
+            "Example",
+            "foundation",
+            "duplicate_guid",
+            duplicate_guids=("com.example.duplicate",),
+        ),),
+    )
+    captured: list[str] = []
+    monkeypatch.setattr(
+        cloud_page.QMessageBox,
+        "information",
+        lambda _window, _title, text: captured.append(text),
+    )
+
+    cloud_page._show_environment_health(window, health)
+    assert captured
+    text = captured[0]
+    assert "GUID：com.example.duplicate" in text
+    assert "plugins/First.dll v1.0.0" in text
+    assert "plugins/nested/Second.dll v2.0.0" in text
     window.close()
