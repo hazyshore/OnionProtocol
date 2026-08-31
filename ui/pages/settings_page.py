@@ -1,3 +1,4 @@
+from html import escape as html_escape
 from pathlib import Path
 import time
 import webbrowser
@@ -220,6 +221,15 @@ def setup_settings_page(window):
     self.koi_paths_status_label.setObjectName("ToolDetailLabel")
     self.koi_paths_status_label.setProperty("_theme_no_text_glow", True)
     self.koi_paths_status_label.setWordWrap(True)
+    self.koi_paths_status_label.setTextFormat(Qt.TextFormat.RichText)
+    self.koi_paths_status_label.setTextInteractionFlags(
+        Qt.TextInteractionFlag.LinksAccessibleByMouse
+    )
+    self.koi_paths_status_label.setOpenExternalLinks(False)
+    self.koi_paths_status_label.linkActivated.connect(
+        lambda href: open_settings_path_link(self, href)
+    )
+    self._settings_path_link_targets = {}
     koi_layout.addWidget(self.koi_paths_status_label)
     layout.addWidget(group_koi)
 
@@ -475,6 +485,41 @@ def setup_settings_page(window):
 def _apply_settings_card_layout(card_layout):
     card_layout.setContentsMargins(18, 14, 18, 14)
     card_layout.setSpacing(7)
+
+
+def _settings_path_link(self, path: object, label: str) -> str:
+    """Render a configured directory as a local link in the path summary."""
+    path_text = str(path or "").strip()
+    if not path_text:
+        return tr("common.not_set")
+    targets = getattr(self, "_settings_path_link_targets", None)
+    if not isinstance(targets, dict):
+        targets = {}
+        self._settings_path_link_targets = targets
+    href = f"settings-path-{len(targets)}"
+    targets[href] = (path_text, str(label or tr("shell.path.directory")))
+    return f'<a href="{href}">{html_escape(path_text)}</a>'
+
+
+def open_settings_path_link(self, href: str) -> None:
+    targets = getattr(self, "_settings_path_link_targets", {})
+    target = targets.get(str(href or "")) if isinstance(targets, dict) else None
+    if not target:
+        return
+    path_text, label = target
+    opener = getattr(self, "open_path_in_explorer", None)
+    if callable(opener):
+        opener(path_text, label)
+
+
+def _settings_summary_html(lines: list[str]) -> str:
+    """Keep the summary's indentation while rendering its path links."""
+    rendered = []
+    for line in lines:
+        text = str(line or "")
+        leading = len(text) - len(text.lstrip(" "))
+        rendered.append("&nbsp;" * leading + text[leading:])
+    return "<br/>".join(rendered)
 
 
 def _path_row(
@@ -1452,6 +1497,8 @@ def refresh_tool_path_settings(self):
 
 def refresh_koi_path_settings(self):
     cfg = getattr(self, "koi_paths", {}) or {}
+    if hasattr(self, "koi_paths_status_label"):
+        self._settings_path_link_targets = {}
     if hasattr(self, "koi_kk_root_line"):
         self.koi_kk_root_line.setText(cfg.get("kk_root", ""))
     if hasattr(self, "koi_kks_root_line"):
@@ -1491,7 +1538,14 @@ def refresh_koi_path_settings(self):
         ):
             full_key = f"{game_key}_{key}"
             path = cfg.get(full_key, "")
-            lines.append(tr("settings.paths.item_line", label=label, status=path_status(path), path=path or tr("common.not_set")))
+            lines.append(
+                tr(
+                    "settings.paths.item_line",
+                    label=label,
+                    status=path_status(path),
+                    path=_settings_path_link(self, path, label),
+                )
+            )
     for repo_key, repo_label in (
         ("mod_repository", tr("settings.paths.mod_repository")),
         ("mod_repository_2", tr("settings.paths.mod_repository_2")),
@@ -1502,13 +1556,30 @@ def refresh_koi_path_settings(self):
             repo_status = path_status(repo) if ok else message
         else:
             repo_status = path_status(repo)
-        lines.append(tr("settings.paths.repository_line", label=repo_label, status=repo_status, path=repo or tr("common.not_set")))
+        lines.append(
+            tr(
+                "settings.paths.repository_line",
+                label=repo_label,
+                status=repo_status,
+                path=_settings_path_link(self, repo, repo_label),
+            )
+        )
     index_dir = str(default_cache_path().parent)
-    lines.append(tr("settings.paths.index_line", status=path_status(index_dir), path=index_dir))
+    lines.append(
+        tr(
+            "settings.paths.index_line",
+            status=path_status(index_dir),
+            path=_settings_path_link(self, index_dir, tr("settings.paths.index")),
+        )
+    )
     resource_cache_dir = str(cfg.get("resource_browser_cache_dir", "") or "").strip()
     if resource_cache_dir:
         lines.append(
-            tr("settings.paths.cache_line", status=path_status(resource_cache_dir), path=resource_cache_dir)
+            tr(
+                "settings.paths.cache_line",
+                status=path_status(resource_cache_dir),
+                path=_settings_path_link(self, resource_cache_dir, tr("settings.paths.browser_cache")),
+            )
         )
     else:
         lines.append(tr("settings.paths.cache_default"))
@@ -1524,10 +1595,14 @@ def refresh_koi_path_settings(self):
     )
     scene_extract_dir = str(cfg.get("koi_scene_extract_dir", "") or "").strip()
     lines.append(
-        tr("settings.paths.scene_extract", status=path_status(scene_extract_dir), path=scene_extract_dir or tr("common.not_set"))
+        tr(
+            "settings.paths.scene_extract",
+            status=path_status(scene_extract_dir),
+            path=_settings_path_link(self, scene_extract_dir, tr("settings.paths.scene_extract_dir")),
+        )
     )
     if hasattr(self, "koi_paths_status_label"):
-        self.koi_paths_status_label.setText("\n".join(lines))
+        self.koi_paths_status_label.setText(_settings_summary_html(lines))
     try:
         from ui.pages.koi_card_page import refresh_koi_import_targets
 
