@@ -95,7 +95,7 @@ from ui.pages.koi_coordinate_page import setup_koi_coordinate_page
 from ui.mod_repository import auto_load_zipmod_index_on_startup, setup_koi_zipmod_page
 from ui.mod_completion import setup_mod_completion_page
 from ui.mod_upgrade import setup_mod_upgrade_page
-from ui.plugin_manager import setup_plugin_manager_page
+from ui.plugin_manager import setup_plugin_manager_page, start_configured_plugin_scans_on_startup
 from ui.pages.koi_scene_page import setup_koi_scene_page
 from ui.pages.checkin_page import setup_checkin_page
 from ui.pages.unpack_page import setup_unpack_page
@@ -403,6 +403,7 @@ class AutoUnpackerApp(QMainWindow):
         if self._config_save_requested_while_suspended or not Path(self.config_file).exists():
             self.save_config()
         QTimer.singleShot(0, lambda: auto_load_zipmod_index_on_startup(self, force=True))
+        QTimer.singleShot(0, lambda: start_configured_plugin_scans_on_startup(self))
         self.apply_value_text_colors()
         self._report_startup_progress(97, "startup.loading.finalizing")
         self.ensure_output_dirs()

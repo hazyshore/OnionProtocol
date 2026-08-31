@@ -47,6 +47,11 @@ def test_startup_does_not_show_orphaned_top_level_widgets(monkeypatch):
         "auto_load_zipmod_index_on_startup",
         lambda *_args, **_kwargs: None,
     )
+    monkeypatch.setattr(
+        main_window_module,
+        "start_configured_plugin_scans_on_startup",
+        lambda *_args, **_kwargs: None,
+    )
     monkeypatch.setattr(AutoUnpackerApp, "check_environment_startup", lambda _self: None)
     monkeypatch.setattr(AutoUnpackerApp, "ensure_output_dirs", lambda _self: None)
     monkeypatch.setattr(AutoUnpackerApp, "start_update_check", lambda _self, silent=True: None)

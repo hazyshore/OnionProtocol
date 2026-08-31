@@ -36,15 +36,28 @@ from ui.rounded_tables import wrap_table
 class _PluginScanUiBridge(QObject):
     """Deliver worker results to Qt widgets only from the GUI thread."""
 
-    def __init__(self, window, progress: QProgressDialog, thread: QThread) -> None:
+    def __init__(
+        self,
+        window,
+        progress: QProgressDialog | None,
+        thread: QThread,
+        *,
+        game: str = "",
+        silent: bool = False,
+        startup: bool = False,
+    ) -> None:
         super().__init__(window)
         self.window = window
         self.progress = progress
         self.thread = thread
+        self.game = str(game)
+        self.silent = bool(silent)
+        self.startup = bool(startup)
 
     @Slot(int, int, str)
     def progress_changed(self, current: int, total: int, path: str) -> None:
-        _plugin_scan_progress(self.progress, current, total, path)
+        if self.progress is not None:
+            _plugin_scan_progress(self.progress, current, total, path)
 
     @Slot(object)
     def scan_finished(self, result: PluginScanResult) -> None:
@@ -52,11 +65,23 @@ class _PluginScanUiBridge(QObject):
 
     @Slot(str, str)
     def scan_failed(self, code: str, detail: str) -> None:
-        _fail_plugin_scan(self.window, code, detail, self.progress)
+        _fail_plugin_scan(
+            self.window,
+            code,
+            detail,
+            self.progress,
+            silent=self.silent,
+            game=self.game,
+        )
 
     @Slot()
     def thread_finished(self) -> None:
-        _clear_plugin_scan_refs(self.window, self.thread, self)
+        _clear_plugin_scan_refs(
+            self.window,
+            self.thread,
+            self,
+            startup=self.startup,
+        )
 
 
 class _PluginRequirementUiBridge(QObject):
@@ -148,6 +173,9 @@ def setup_plugin_manager_page(window) -> None:
     self.plugin_scan_thread = None
     self.plugin_scan_worker = None
     self.plugin_scan_bridge = None
+    self.plugin_scan_game = ""
+    self.plugin_startup_scan_queue: list[str] = []
+    self.plugin_startup_scan_started = False
     self.plugin_toggle_queue: list[tuple[PluginFileRecord, bool, str, str, dict]] = []
     self.plugin_toggle_thread = None
     self.plugin_toggle_worker = None
@@ -430,6 +458,8 @@ def _on_plugin_game_changed(self) -> None:
     except Exception as exc:
         self.plugin_path_label.setText(_message_for_error(exc))
     _apply_plugin_scan_to_ui(self, self.plugin_scans.get(game))
+    if getattr(self, "plugin_scan_thread", None) is not None and getattr(self, "plugin_scan_game", "") == game:
+        self.plugin_scan_status.setText(tr("plugin.scan.progress"))
     _refresh_requirement_statuses(self)
     refresh_plugin_cloud_rows(self)
     invalidate_plugin_submission_draft(self)
@@ -442,18 +472,74 @@ def _on_plugin_tab_changed(self, index: int) -> None:
         plugin_submission_tab_activated(self)
 
 
-def _start_plugin_scan(self) -> None:
+def configured_startup_plugin_games(config: dict | None) -> list[str]:
+    """Return configured games whose local BepInEx directory is readable."""
+    paths = config if isinstance(config, dict) else {}
+    games: list[str] = []
+    for game in ("kk", "kks"):
+        if not str(paths.get(f"{game}_root") or "").strip():
+            continue
+        try:
+            configured_plugin_paths(paths, game)
+        except PluginManagerError:
+            continue
+        games.append(game)
+    return games
+
+
+def start_configured_plugin_scans_on_startup(window) -> None:
+    """Quietly scan every configured game once after the main window starts."""
+    if getattr(window, "plugin_startup_scan_started", False):
+        return
+    window.plugin_startup_scan_started = True
+    window.plugin_startup_scan_queue = configured_startup_plugin_games(
+        getattr(window, "koi_paths", {}) or {},
+    )
+    _start_next_startup_plugin_scan(window)
+
+
+def _start_next_startup_plugin_scan(window) -> None:
+    if getattr(window, "plugin_scan_thread", None) is not None:
+        return
+    if getattr(window, "_plugin_scan_close_pending", False):
+        window.plugin_startup_scan_queue = []
+        return
+    queue = getattr(window, "plugin_startup_scan_queue", [])
+    if not queue:
+        return
+    game = queue.pop(0)
+    _start_plugin_scan(window, game=game, show_progress=False, startup=True)
+
+
+def _start_plugin_scan(
+    self,
+    game: str | None = None,
+    *,
+    show_progress: bool = True,
+    startup: bool = False,
+) -> None:
     if self.plugin_scan_thread is not None:
         return
-    game = _game(self)
-    progress = QProgressDialog(tr("plugin.scan.progress"), tr("common.cancel"), 0, 100, self)
-    progress.setWindowTitle(tr("plugin.scan"))
-    progress.setAutoClose(False)
-    progress.setValue(0)
+    game = str(game or _game(self)).strip().casefold()
+    if game not in {"kk", "kks"}:
+        return
+    progress = None
+    if show_progress:
+        progress = QProgressDialog(tr("plugin.scan.progress"), tr("common.cancel"), 0, 100, self)
+        progress.setWindowTitle(tr("plugin.scan"))
+        progress.setAutoClose(False)
+        progress.setValue(0)
     thread = QThread(self)
     worker = PluginScanWorker(game, getattr(self, "koi_paths", {}) or {})
     worker.moveToThread(thread)
-    bridge = _PluginScanUiBridge(self, progress, thread)
+    bridge = _PluginScanUiBridge(
+        self,
+        progress,
+        thread,
+        game=game,
+        silent=not show_progress,
+        startup=startup,
+    )
     thread.started.connect(worker.run)
     worker.progress.connect(bridge.progress_changed, Qt.ConnectionType.QueuedConnection)
     worker.finished.connect(bridge.scan_finished, Qt.ConnectionType.QueuedConnection)
@@ -463,9 +549,13 @@ def _start_plugin_scan(self) -> None:
     worker.finished.connect(worker.deleteLater)
     worker.failed.connect(worker.deleteLater)
     thread.finished.connect(bridge.thread_finished, Qt.ConnectionType.QueuedConnection)
-    progress.canceled.connect(lambda: setattr(worker, "cancelled", True))
+    if progress is not None:
+        progress.canceled.connect(lambda: setattr(worker, "cancelled", True))
     self.plugin_scan_thread, self.plugin_scan_worker, self.plugin_scan_bridge = thread, worker, bridge
+    self.plugin_scan_game = game
     self.plugin_scan_button.setEnabled(False)
+    if _game(self) == game:
+        self.plugin_scan_status.setText(tr("plugin.scan.progress"))
     thread.start()
 
 
@@ -476,7 +566,8 @@ def _plugin_scan_progress(progress, current: int, total: int, path: str) -> None
 
 
 def _finish_plugin_scan(self, result: PluginScanResult, progress) -> None:
-    progress.close()
+    if progress is not None:
+        progress.close()
     self.plugin_scans[result.game] = result
     if _game(self) == result.game:
         _apply_plugin_scan_to_ui(self, result)
@@ -486,20 +577,44 @@ def _finish_plugin_scan(self, result: PluginScanResult, progress) -> None:
         self.log(tr("plugin.log.scan_finished", value1=result.game.upper(), value2=len(result.records)))
 
 
-def _fail_plugin_scan(self, code: str, detail: str, progress) -> None:
-    progress.close()
-    QMessageBox.warning(self, tr("plugin.scan"), _message_for_error(PluginManagerError(code, detail)))
+def _fail_plugin_scan(
+    self,
+    code: str,
+    detail: str,
+    progress,
+    *,
+    silent: bool = False,
+    game: str = "",
+) -> None:
+    if progress is not None:
+        progress.close()
+    error = PluginManagerError(code, detail)
+    if silent:
+        if _game(self) == str(game).casefold():
+            self.plugin_scan_status.setText(_message_for_error(error))
+        return
+    QMessageBox.warning(self, tr("plugin.scan"), _message_for_error(error))
 
 
-def _clear_plugin_scan_refs(self, thread, bridge=None) -> None:
+def _clear_plugin_scan_refs(self, thread, bridge=None, *, startup: bool = False) -> None:
     if self.plugin_scan_thread is thread:
         self.plugin_scan_thread = self.plugin_scan_worker = None
+        self.plugin_scan_game = ""
         if bridge is None or self.plugin_scan_bridge is bridge:
             self.plugin_scan_bridge = None
-        self.plugin_scan_button.setEnabled(True)
+        has_next_startup_scan = bool(
+            startup
+            and getattr(self, "plugin_startup_scan_queue", [])
+            and not getattr(self, "_plugin_scan_close_pending", False)
+        )
+        self.plugin_scan_button.setEnabled(not has_next_startup_scan)
     thread.deleteLater()
     if bridge is not None:
         bridge.deleteLater()
+    if startup and getattr(self, "_plugin_scan_close_pending", False):
+        self.plugin_startup_scan_queue = []
+    elif startup and getattr(self, "plugin_startup_scan_queue", []):
+        QTimer.singleShot(0, lambda: _start_next_startup_plugin_scan(self))
 
 
 def _apply_plugin_scan_to_ui(self, result: PluginScanResult | None) -> None:

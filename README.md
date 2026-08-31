@@ -472,7 +472,7 @@ installer/OnionProtocol.iss
 
 ### 插件管理器使用说明
 
-插件页只支持已在设置中配置的 KK/KKS。进入页面和切换游戏不会访问游戏目录；点击“扫描插件”后才会递归读取 `BepInEx/plugins`、`patchers` 和根目录候选 DLL。启停、安装、归档和恢复前必须退出游戏与 Studio。归档文件保存在游戏根目录的 `OnionProtocol_Backups/Plugins`，可在“操作历史”中恢复。
+插件页只支持已在设置中配置的 KK/KKS。程序启动后会在后台依次扫描目录有效的 KK/KKS，未配置或目录无效的游戏会静默跳过；也可以点击“扫描插件”手动刷新。扫描会递归读取 `BepInEx/plugins`、`patchers` 和根目录候选 DLL。启停、安装、归档和恢复前必须退出游戏与 Studio。归档文件保存在游戏根目录的 `OnionProtocol_Backups/Plugins`，可在“操作历史”中恢复。
 
 安装支持 DLL、DL_、ZIP、7Z 与 RAR；只允许写入 BepInEx 的 plugins、patchers 和 config。插件在线更新不由此页面提供，Modpack 在线更新仍使用“Mod 升级”。
 

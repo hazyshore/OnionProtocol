@@ -76,6 +76,44 @@ def test_discovery_and_disabled_suffixes(tmp_path: Path) -> None:
     assert _enabled_path(disabled, True).name == "Patcher.dll"
 
 
+def test_startup_plugin_scan_uses_only_configured_readable_games(tmp_path: Path, monkeypatch) -> None:
+    from ui.plugin_manager import page as plugin_page
+
+    kk_root = tmp_path / "Koikatu"
+    kk_bepinex = kk_root / "BepInEx"
+    kk_bepinex.mkdir(parents=True)
+    invalid_kks_root = tmp_path / "KoikatsuSunshine"
+    config = {
+        "kk_root": str(kk_root),
+        "kk_bepinex": str(kk_bepinex),
+        "kks_root": str(invalid_kks_root),
+    }
+    assert plugin_page.configured_startup_plugin_games(config) == ["kk"]
+    assert plugin_page.configured_startup_plugin_games({}) == []
+
+    calls = []
+    window = type("StartupPluginWindow", (), {})()
+    window.koi_paths = config
+    window.plugin_startup_scan_started = False
+    window.plugin_startup_scan_queue = []
+    window.plugin_scan_thread = None
+    monkeypatch.setattr(
+        plugin_page,
+        "_start_plugin_scan",
+        lambda _window, **kwargs: calls.append(kwargs),
+    )
+    plugin_page.start_configured_plugin_scans_on_startup(window)
+    assert calls == [{"game": "kk", "show_progress": False, "startup": True}]
+
+    skipped = type("SkippedPluginWindow", (), {})()
+    skipped.koi_paths = {}
+    skipped.plugin_startup_scan_started = False
+    skipped.plugin_startup_scan_queue = []
+    skipped.plugin_scan_thread = None
+    plugin_page.start_configured_plugin_scans_on_startup(skipped)
+    assert len(calls) == 1
+
+
 def test_enable_archive_restore_and_fingerprint_guard(tmp_path: Path, monkeypatch) -> None:
     _root, bepinex, config = _game(tmp_path)
     plugin = bepinex / "plugins" / "Demo.dll"
