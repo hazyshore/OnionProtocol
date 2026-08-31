@@ -162,7 +162,7 @@ def test_add_release_allows_cross_game_and_withdrawn_guid_history_but_blocks_act
     assert any(item["package_id"] == "target" for item in catalog["packages"])
 
     blocked = {"packages": [package("active-owner", "kk", "active")]}
-    with pytest.raises(PluginCloudPublishError, match="already belongs") as error:
+    with pytest.raises(PluginCloudPublishError, match="已属于整合包") as error:
         add_release_to_catalog(
             blocked,
             release,
@@ -175,7 +175,7 @@ def test_add_release_allows_cross_game_and_withdrawn_guid_history_but_blocks_act
             source_url="",
             license_name="MIT",
         )
-    assert "complete KK/KKS BepisPlugins bundle" in str(error.value)
+    assert "完整目录" in str(error.value)
 
 
 def test_add_release_rejects_single_dll_under_existing_bundle() -> None:
@@ -187,7 +187,7 @@ def test_add_release_rejects_single_dll_under_existing_bundle() -> None:
             "releases": [],
         }],
     }
-    with pytest.raises(PluginCloudPublishError, match="single-DLL") as error:
+    with pytest.raises(PluginCloudPublishError, match="不能写入单个 DLL") as error:
         add_release_to_catalog(
             catalog,
             {
@@ -206,4 +206,4 @@ def test_add_release_rejects_single_dll_under_existing_bundle() -> None:
             source_url="",
             license_name="MIT",
         )
-    assert "complete KK/KKS BepisPlugins bundle" in str(error.value)
+    assert "完整目录" in str(error.value)
