@@ -59,7 +59,17 @@
         "plugin.cloud.environment.scan_first": "請先掃描本機外掛。",
         "plugin.cloud.environment.summary": "建議環境：{value1}/{value2} 個元件正常 · 核心異常 {value3} · 全部異常 {value4}",
         "plugin.cloud.environment.no_issues": "未發現缺少、版本錯誤或損壞檔案。",
-        "plugin.cloud.environment.detail": "參考環境版本：{value1}\n\n異常元件：\n{value2}\n\n可選內容符合：{value3}/{value4}"
+        "plugin.cloud.environment.detail": "參考環境版本：{value1}\n\n異常元件：\n{value2}\n\n可選內容符合：{value3}/{value4}",
+        "plugin.cloud.environment.unnamed": "未命名外掛",
+        "plugin.cloud.environment.user_summary": "檢查完成：{value1}/{value2} 個外掛元件正常，發現 {value3} 個需要處理的問題。",
+        "plugin.cloud.environment.user_summary_ok": "檢查完成：外掛環境正常，沒有需要處理的問題。",
+        "plugin.cloud.environment.issue.duplicate": "{value1}：同一個外掛有多個檔案同時存在。請到「本機外掛」頁搜尋它，只保留一個版本，然後重新掃描。",
+        "plugin.cloud.environment.issue.version": "{value1}：目前版本與建議環境不一致。你可以在雲端外掛庫切換到建議版本；如果外掛運作正常，也可以暫時保留。",
+        "plugin.cloud.environment.issue.missing": "{value1}：外掛檔案不完整或缺少。請從雲端外掛庫安裝對應外掛，然後重新掃描。",
+        "plugin.cloud.environment.issue.damaged": "{value1}：外掛檔案可能損壞或被修改。建議重新安裝外掛，然後重新掃描。",
+        "plugin.cloud.environment.issue.generic": "{value1}：偵測到需要留意的問題。請重新掃描；如果仍然存在，再聯絡維護者。",
+        "plugin.cloud.environment.rescan_hint": "處理方法：關閉遊戲後修改外掛，再按「掃描外掛」。環境檢查不會自動刪除檔案。",
+        "plugin.cloud.environment.optional_summary": "附加檔案檢查：{value1}/{value2} 項符合。"
     },
     "plurals": {},
     "rich_text": {},

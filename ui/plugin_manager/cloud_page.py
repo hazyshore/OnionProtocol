@@ -784,25 +784,40 @@ def _set_environment_health_summary(window, health: PluginEnvironmentHealth) -> 
 
 def _show_environment_health(window, health: PluginEnvironmentHealth) -> None:
     issue_lines: list[str] = []
+    issue_count = 0
     for item in health.components:
         if item.status == "healthy":
             continue
-        detail = ", ".join((
-            *item.missing_guids,
-            *item.version_mismatches,
-            *item.missing_files,
-            *item.damaged_files,
-            *(f"duplicate GUID: {value}" for value in item.duplicate_guids),
-        ))
-        issue_lines.append(f"- {item.name}: {item.status}" + (f" · {detail}" if detail else ""))
+        issue_count += 1
+        name = item.name or tr("plugin.cloud.environment.unnamed")
+        if item.status == "duplicate_guid":
+            message = tr("plugin.cloud.environment.issue.duplicate", value1=name)
+        elif item.status == "version_mismatch":
+            message = tr("plugin.cloud.environment.issue.version", value1=name)
+        elif item.status in {"missing", "partial"}:
+            message = tr("plugin.cloud.environment.issue.missing", value1=name)
+        elif item.status in {"damaged", "files_missing"}:
+            message = tr("plugin.cloud.environment.issue.damaged", value1=name)
+        else:
+            message = tr("plugin.cloud.environment.issue.generic", value1=name)
+        issue_lines.append(f"• {message}")
     if not issue_lines:
         issue_lines.append(tr("plugin.cloud.environment.no_issues"))
-    text = tr(
-        "plugin.cloud.environment.detail",
-        value1=health.profile_version,
-        value2="\n".join(issue_lines[:80]),
-        value3=health.optional_present,
-        value4=health.optional_total,
+    if issue_count:
+        text = tr(
+            "plugin.cloud.environment.user_summary",
+            value1=len(health.components) - issue_count,
+            value2=len(health.components),
+            value3=issue_count,
+        )
+        text += "\n\n" + "\n\n".join(issue_lines[:80])
+        text += "\n\n" + tr("plugin.cloud.environment.rescan_hint")
+    else:
+        text = tr("plugin.cloud.environment.user_summary_ok")
+    text += "\n\n" + tr(
+        "plugin.cloud.environment.optional_summary",
+        value1=health.optional_present,
+        value2=health.optional_total,
     )
     QMessageBox.information(window, tr("plugin.cloud.environment.title"), text)
 

@@ -59,7 +59,17 @@
         "plugin.cloud.environment.scan_first": "Scan local plugins first.",
         "plugin.cloud.environment.summary": "Recommended environment: {value1}/{value2} components healthy · core issues {value3} · all issues {value4}",
         "plugin.cloud.environment.no_issues": "No missing plugins, version mismatches, or damaged files were found.",
-        "plugin.cloud.environment.detail": "Reference environment: {value1}\n\nComponents with issues:\n{value2}\n\nOptional content matched: {value3}/{value4}"
+        "plugin.cloud.environment.detail": "Reference environment: {value1}\n\nComponents with issues:\n{value2}\n\nOptional content matched: {value3}/{value4}",
+        "plugin.cloud.environment.unnamed": "Unnamed plugin",
+        "plugin.cloud.environment.user_summary": "Check complete: {value1}/{value2} plugin components are healthy. {value3} issue(s) need attention.",
+        "plugin.cloud.environment.user_summary_ok": "Check complete: the plugin environment is healthy. No action is needed.",
+        "plugin.cloud.environment.issue.duplicate": "{value1}: more than one file provides the same plugin. Open the Local plugins page, search for it, keep one version, and scan again.",
+        "plugin.cloud.environment.issue.version": "{value1}: the installed version differs from the recommended environment. You can switch to the recommended version in the cloud library, or keep it if the plugin works normally.",
+        "plugin.cloud.environment.issue.missing": "{value1}: plugin files are missing or incomplete. Install the plugin from the cloud library, then scan again.",
+        "plugin.cloud.environment.issue.damaged": "{value1}: a plugin file may be damaged or changed. Reinstall the plugin, then scan again.",
+        "plugin.cloud.environment.issue.generic": "{value1}: an issue needs attention. Scan again; if it remains, contact the maintainer.",
+        "plugin.cloud.environment.rescan_hint": "How to fix: close the game, adjust the plugin files, then click Scan plugins. The environment check never deletes files automatically.",
+        "plugin.cloud.environment.optional_summary": "Additional file check: {value1}/{value2} items matched."
     },
     "plurals": {},
     "rich_text": {},
