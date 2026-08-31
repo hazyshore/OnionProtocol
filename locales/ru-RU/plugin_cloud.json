@@ -3,6 +3,7 @@
         "plugin.cloud.tab": "Cloud plugin library",
         "plugin.cloud.title": "Cloud plugin library",
         "plugin.cloud.refresh": "Refresh cloud index",
+        "plugin.cloud.search.placeholder": "Поиск по названию, GUID или имени файла",
         "plugin.cloud.include_beta": "Show beta releases",
         "plugin.cloud.include_old": "Show version history",
         "plugin.cloud.not_loaded": "The cloud index is not loaded. Opening this page fetches metadata only and never downloads plugins.",

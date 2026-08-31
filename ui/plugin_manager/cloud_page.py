@@ -8,7 +8,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QThread, Q
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMessageBox,
-    QProgressDialog, QPushButton, QSplitter, QTableView, QTextEdit, QVBoxLayout, QWidget,
+    QLineEdit, QProgressDialog, QPushButton, QSplitter, QTableView, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from app.i18n import tr
@@ -97,6 +97,11 @@ class CloudPluginTableModel(QAbstractTableModel):
             tr(f"plugin.cloud.release_status.{row.release.status}"),
         )
         return values[index.column()]
+
+
+# 作者和操作属于右侧详情区/按钮区的辅助信息；保留模型字段以兼容已有数据与排序，
+# 但不在云端插件列表中占用横向空间。
+CLOUD_HIDDEN_TABLE_COLUMNS = (1, 5)
 
 
 class PluginCloudWorker(QObject):
@@ -204,11 +209,15 @@ def build_cloud_plugin_tab(window) -> QWidget:
     self.plugin_cloud_refresh_button = QPushButton(tr("plugin.cloud.refresh"), page)
     self.plugin_cloud_refresh_button.setObjectName("PrimaryActionButton")
     self.plugin_cloud_refresh_button.clicked.connect(lambda: start_plugin_cloud_refresh(self, force=True))
+    self.plugin_cloud_search = QLineEdit(page)
+    self.plugin_cloud_search.setClearButtonEnabled(True)
+    self.plugin_cloud_search.setPlaceholderText(tr("plugin.cloud.search.placeholder"))
+    self.plugin_cloud_search.textChanged.connect(lambda _text: refresh_plugin_cloud_rows(self))
     self.plugin_cloud_include_beta = QCheckBox(tr("plugin.cloud.include_beta"), page)
     self.plugin_cloud_include_beta.toggled.connect(lambda _checked: refresh_plugin_cloud_rows(self))
     actions.addWidget(self.plugin_cloud_refresh_button)
+    actions.addWidget(self.plugin_cloud_search, 1)
     actions.addWidget(self.plugin_cloud_include_beta)
-    actions.addStretch()
     layout.addLayout(actions)
     self.plugin_cloud_status = QLabel(tr("plugin.cloud.not_loaded"), page)
     self.plugin_cloud_status.setObjectName("ToolHintLabel")
@@ -232,6 +241,8 @@ def build_cloud_plugin_tab(window) -> QWidget:
     table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     table.verticalHeader().setVisible(False)
     table.horizontalHeader().setStretchLastSection(True)
+    for column in CLOUD_HIDDEN_TABLE_COLUMNS:
+        table.setColumnHidden(column, True)
     table.selectionModel().selectionChanged.connect(lambda *_args: _show_cloud_detail(self))
     splitter.addWidget(wrap_table(table, splitter))
     detail = QWidget(splitter)
@@ -307,8 +318,12 @@ def refresh_plugin_cloud_rows(window) -> None:
     selected_row = window.plugin_cloud_model.row_at(window.plugin_cloud_table.currentIndex().row())
     selected_package_id = selected_row.package.package_id if selected_row else ""
     selected_release_id = selected_row.release.release_id if selected_row else ""
+    search_widget = getattr(window, "plugin_cloud_search", None)
+    search_text = str(search_widget.text() or "").strip() if search_widget is not None else ""
     rows: list[CloudPluginRow] = []
     for package in catalog.packages:
+        if search_text and not _package_matches_search(package, search_text):
+            continue
         receipt = load_plugin_receipt(game_root, package.package_id) if game_root else None
         local_record = guid_index.get(package.primary_guid.casefold()) if scan else None
         installed_version = receipt.version if receipt else local_record.primary_version if local_record else ""
@@ -357,6 +372,31 @@ def refresh_plugin_cloud_rows(window) -> None:
             QTimer.singleShot(0, lambda: _start_environment_health_check(window, show_result=False))
         else:
             window.plugin_cloud_health_pending = True
+
+
+def _package_matches_search(package: CloudPluginPackage, search_text: str) -> bool:
+    """Match visible metadata plus contained plugin GUIDs and file names.
+
+    Some upstream projects, such as BepisPlugins, ship several tightly coupled
+    plugins in one release. Searching only the package title would make bundled
+    entries such as Sideloader appear to be absent from the cloud library.
+    """
+    needle = search_text.strip().casefold()
+    if not needle:
+        return True
+    values = [
+        package.package_id,
+        package.primary_guid,
+        package.name,
+        package.author,
+        package.description,
+        package.website,
+        package.source_url,
+    ]
+    for release in package.releases:
+        values.extend(release.guids)
+        values.extend(release.owned_paths)
+    return any(needle in str(value).casefold() for value in values)
 
 
 def _show_cloud_detail(window) -> None:

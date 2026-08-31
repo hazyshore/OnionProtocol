@@ -3,6 +3,7 @@
         "plugin.cloud.tab": "雲端外掛庫",
         "plugin.cloud.title": "雲端外掛庫",
         "plugin.cloud.refresh": "重新整理雲端索引",
+        "plugin.cloud.search.placeholder": "搜尋插件名稱、GUID 或檔案名稱",
         "plugin.cloud.include_beta": "顯示測試版",
         "plugin.cloud.include_old": "顯示歷史版本",
         "plugin.cloud.not_loaded": "尚未載入雲端外掛索引。進入本頁只會取得中繼資料，不會下載外掛。",

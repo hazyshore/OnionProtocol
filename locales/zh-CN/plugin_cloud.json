@@ -3,6 +3,7 @@
         "plugin.cloud.tab": "云端插件库",
         "plugin.cloud.title": "云端插件库",
         "plugin.cloud.refresh": "刷新云端索引",
+        "plugin.cloud.search.placeholder": "搜索插件名称、GUID 或文件名",
         "plugin.cloud.include_beta": "显示测试版",
         "plugin.cloud.include_old": "显示历史版本",
         "plugin.cloud.not_loaded": "尚未加载云端插件索引。进入本页只会获取元数据，不会下载插件。",

@@ -74,6 +74,10 @@ def test_cloud_table_has_one_row_and_version_picker_contains_stable_history() ->
     app = _app()
     window = _Window()
     cloud_page.build_cloud_plugin_tab(window)
+    assert window.plugin_cloud_table.isColumnHidden(1)  # 作者
+    assert window.plugin_cloud_table.isColumnHidden(5)  # 操作
+    assert not window.plugin_cloud_table.isColumnHidden(0)
+    assert not window.plugin_cloud_table.isColumnHidden(2)
     package = _package()
     window.plugin_cloud_catalog = PluginCatalog(
         "catalog-1", "2026-08-29T00:00:00Z", "b" * 64, [package], service_enabled=True,
@@ -152,3 +156,46 @@ def test_changelog_never_presents_cloud_audit_note_as_plugin_release_note() -> N
     assert cloud_page._display_changelog("") == "插件作者未提供更新说明。"
     assert cloud_page._display_changelog("重建为经过完整性审核的组件包") == "插件作者未提供更新说明。"
     assert cloud_page._display_changelog("Fixed a crash in maker mode.") == "Fixed a crash in maker mode."
+
+
+def test_cloud_search_finds_plugin_bundled_under_a_different_package_name() -> None:
+    app = _app()
+    window = _Window()
+    cloud_page.build_cloud_plugin_tab(window)
+    package = CloudPluginPackage(
+        package_id="onion.kk.component.plugins.kk_bepisplugins",
+        primary_guid="com.bepis.bepinex.colorcorrector",
+        name="KK_BepisPlugins",
+        releases=[CloudPluginRelease(
+            package_id="onion.kk.component.plugins.kk_bepisplugins",
+            release_id="bepis-21.1.3",
+            version="21.1.3",
+            channel="stable",
+            status="active",
+            games=("kk",),
+            published_at="2026-08-29T00:00:00Z",
+            changelog="",
+            minimum_client_version="",
+            guids=("com.bepis.bepinex.colorcorrector", "com.bepis.bepinex.sideloader"),
+            dependencies=(),
+            conflicts=(),
+            owned_paths=(
+                "BepInEx/plugins/KK_BepisPlugins/ColorCorrector.dll",
+                "BepInEx/plugins/KK_BepisPlugins/Sideloader.dll",
+            ),
+            artifact=CloudArtifact("kk/bepis.zip", 100, "a" * 64),
+        )],
+    )
+    window.plugin_cloud_catalog = PluginCatalog(
+        "catalog-1", "2026-08-29T00:00:00Z", "b" * 64, [package], service_enabled=True,
+    )
+
+    window.plugin_cloud_search.setText("sideloader")
+    app.processEvents()
+    assert window.plugin_cloud_model.rowCount() == 1
+    assert window.plugin_cloud_model.row_at(0).package.name == "KK_BepisPlugins"
+
+    window.plugin_cloud_search.setText("does-not-exist")
+    app.processEvents()
+    assert window.plugin_cloud_model.rowCount() == 0
+    window.close()
