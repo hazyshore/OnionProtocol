@@ -162,7 +162,7 @@ def test_add_release_allows_cross_game_and_withdrawn_guid_history_but_blocks_act
     assert any(item["package_id"] == "target" for item in catalog["packages"])
 
     blocked = {"packages": [package("active-owner", "kk", "active")]}
-    with pytest.raises(PluginCloudPublishError, match="already belongs"):
+    with pytest.raises(PluginCloudPublishError, match="already belongs") as error:
         add_release_to_catalog(
             blocked,
             release,
@@ -175,3 +175,35 @@ def test_add_release_allows_cross_game_and_withdrawn_guid_history_but_blocks_act
             source_url="",
             license_name="MIT",
         )
+    assert "complete KK/KKS BepisPlugins bundle" in str(error.value)
+
+
+def test_add_release_rejects_single_dll_under_existing_bundle() -> None:
+    catalog = {
+        "packages": [{
+            "package_id": "onion.kks.component.plugins.kks_bepisplugins",
+            "primary_guid": "com.bepis.bepinex.colorcorrector",
+            "name": "KKS_BepisPlugins",
+            "releases": [],
+        }],
+    }
+    with pytest.raises(PluginCloudPublishError, match="single-DLL") as error:
+        add_release_to_catalog(
+            catalog,
+            {
+                "release_id": "sideloader-only-21",
+                "version": "21.0",
+                "status": "active",
+                "games": ["kks"],
+                "guids": ["com.bepis.bepinex.sideloader"],
+            },
+            package_id="onion.kks.component.plugins.kks_bepisplugins",
+            primary_guid="com.bepis.bepinex.sideloader",
+            name="Sideloader",
+            author="",
+            description="",
+            website="",
+            source_url="",
+            license_name="MIT",
+        )
+    assert "complete KK/KKS BepisPlugins bundle" in str(error.value)
