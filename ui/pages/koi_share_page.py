@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import zipfile
 from datetime import datetime
@@ -87,6 +88,11 @@ from ui.pages.koi_share_organize_utils import (
     share_scene_author_for_card as _share_scene_author_for_card,
 )
 from ui.queue_widgets import DropListWidget
+from ui.mod_completion.card_queue_scan import (
+    CardFolderScanBridge,
+    CardFolderScanDialog,
+    CardFolderScanWorker,
+)
 from ui.themes import apply_background_transparency, background_is_active, theme_color, theme_font, theme_shape
 from app.icon_resources import icon_file_path
 
@@ -386,6 +392,7 @@ class ShareCardQueueWidget(DropListWidget):
     """Drag-and-drop queue for Koikatsu PNG character, clothes, and scene cards."""
 
     cardsDropped = Signal(list)
+    foldersDropped = Signal(list)
     cardsRejected = Signal(str)
 
     def __init__(self, parent=None):
@@ -601,7 +608,7 @@ class ShareCardQueueWidget(DropListWidget):
 
     def dragEnterEvent(self, event):
         paths = self._local_paths_from_event(event)
-        if any(self._looks_like_png_file(path) for path in paths):
+        if any(Path(path).is_dir() or self._looks_like_png_file(path) for path in paths):
             event.acceptProposedAction()
         else:
             event.ignore()
@@ -610,9 +617,18 @@ class ShareCardQueueWidget(DropListWidget):
         self.dragEnterEvent(event)
 
     def dropEvent(self, event):
-        paths = self._local_paths_from_event(event)
-        if not paths:
+        dropped = self._local_paths_from_event(event)
+        if not dropped:
             event.ignore()
+            return
+
+        folder_paths = [path for path in dropped if Path(path).is_dir()]
+        paths = [path for path in dropped if not Path(path).is_dir()]
+        if folder_paths:
+            self.foldersDropped.emit(folder_paths)
+
+        if not paths:
+            event.acceptProposedAction()
             return
 
         accepted: list[str] = []
@@ -963,6 +979,7 @@ def setup_koi_share_page(window):
     self.koi_share_queue.queueChanged.connect(lambda: update_share_queue_status(self))
     self.koi_share_queue.currentItemChanged.connect(lambda _current, _previous: update_share_queue_status(self))
     self.koi_share_queue.cardsDropped.connect(lambda paths: on_share_queue_cards_dropped(self, paths))
+    self.koi_share_queue.foldersDropped.connect(lambda folders: add_card_folders_to_share_queue(self, folders))
     self.koi_share_queue.cardsRejected.connect(lambda message: on_share_queue_cards_rejected(self, message))
     queue_layout.addWidget(self.koi_share_queue)
     layout.addWidget(group_queue, 1)
@@ -2636,6 +2653,110 @@ def add_cards_to_share_queue(self, paths, source_label: str = "", card_metadata:
         lines.append(tr("share.queue.package_behavior"))
         _log_share_message(self, "\n".join(lines))
     return accepted, rejected
+
+
+def _share_folder_card_validator(path: str):
+    """Validate one PNG for folder drops without touching the GUI thread."""
+    try:
+        info = _detect_card_info(path)
+    except Exception as exc:
+        return False, tr("share.queue.reject.detect_failed", error=exc), {}
+    if not getattr(info, "is_png", False):
+        return False, tr("share.queue.reject.invalid_png"), {}
+    if not getattr(info, "is_card", False):
+        return False, getattr(info, "note", tr("share.queue.reject.not_card")) or tr("share.queue.reject.not_card"), {}
+    card_type = str(getattr(info, "card_type", "") or "").strip().lower()
+    if card_type not in _SHARE_ALLOWED_CARD_TYPES:
+        label = str(getattr(info, "card_label", "") or card_type or tr("common.unknown"))
+        return False, tr("share.queue.reject.not_shareable", type=label), {}
+    return True, "", {"file_type": card_type}
+
+
+def add_card_folders_to_share_queue(self, folders) -> None:
+    """Scan dropped card folders asynchronously, then append valid cards."""
+    folder_paths = [
+        os.path.abspath(str(path))
+        for path in folders or []
+        if str(path or "").strip() and os.path.isdir(str(path))
+    ]
+    if not folder_paths or bool(getattr(self, "koi_share_card_folder_scan_active", False)):
+        return
+
+    dialog = CardFolderScanDialog(self)
+    bridge = CardFolderScanBridge(self)
+    thread = QThread(self)
+    worker = CardFolderScanWorker(folder_paths, _share_folder_card_validator)
+    worker.moveToThread(thread)
+    operation_finished = False
+    self.koi_share_card_folder_scan_active = True
+    self.koi_share_card_folder_scan_dialog = dialog
+    self.koi_share_card_folder_scan_bridge = bridge
+    self.koi_share_card_folder_scan_thread = thread
+    self.koi_share_card_folder_scan_worker = worker
+
+    def finalize_operation() -> None:
+        nonlocal operation_finished
+        if operation_finished:
+            return
+        operation_finished = True
+        dialog.mark_finished()
+        dialog.close()
+        if getattr(self, "koi_share_card_folder_scan_dialog", None) is dialog:
+            self.koi_share_card_folder_scan_active = False
+            self.koi_share_card_folder_scan_dialog = None
+            self.koi_share_card_folder_scan_bridge = None
+            self.koi_share_card_folder_scan_thread = None
+            self.koi_share_card_folder_scan_worker = None
+
+    def finish_scan(accepted, metadata, rejected, errors, cancelled) -> None:
+        thread.quit()
+        if cancelled:
+            finalize_operation()
+            return
+        accepted_paths = list(accepted or [])
+        if accepted_paths:
+            add_cards_to_share_queue(
+                self,
+                accepted_paths,
+                source_label=tr("share.queue.source.drop"),
+                card_metadata=dict(metadata or {}),
+            )
+        if rejected:
+            _log_share_message(
+                self,
+                tr("share.queue.rejected_report", message="\n".join(str(item) for item in list(rejected)[:30])),
+            )
+        if errors:
+            _log_share_message(self, "\n".join(str(item) for item in errors[:20]))
+        finalize_operation()
+
+    def fail_scan(error: str) -> None:
+        thread.quit()
+        finalize_operation()
+        QMessageBox.warning(
+            self,
+            tr("modrepo.card_folder_scan.title"),
+            tr("modrepo.card_folder_scan.failed", value1=str(error or "")),
+        )
+
+    def cleanup_thread() -> None:
+        bridge.deleteLater()
+        thread.deleteLater()
+
+    worker.progress.connect(dialog.update_progress, Qt.ConnectionType.QueuedConnection)
+    worker.finished.connect(bridge.receive_finished, Qt.ConnectionType.QueuedConnection)
+    worker.failed.connect(bridge.receive_failed, Qt.ConnectionType.QueuedConnection)
+    bridge.scanFinished.connect(finish_scan)
+    bridge.scanFailed.connect(fail_scan)
+    dialog.cancelRequested.connect(worker.cancel, Qt.ConnectionType.DirectConnection)
+    thread.started.connect(worker.run)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(bridge.receive_thread_finished, Qt.ConnectionType.QueuedConnection)
+    bridge.scanThreadFinished.connect(cleanup_thread)
+    dialog.show()
+    dialog.raise_()
+    dialog.activateWindow()
+    thread.start()
 
 def update_share_queue_status(self):
     paths = share_queue_paths(self)
