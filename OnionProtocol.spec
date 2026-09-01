@@ -14,10 +14,9 @@ datas = [
     ('third_party/7zip', 'tools/7-Zip'),
     ('resources/licenses', 'resources/licenses'),
 ]
-if os.path.isfile('resources/plugin_cloud_public_key.pem'):
-    datas.append(('resources/plugin_cloud_public_key.pem', 'resources'))
-elif os.environ.get('ONION_REQUIRE_PLUGIN_CLOUD_KEY') == '1':
-    raise RuntimeError('resources/plugin_cloud_public_key.pem is required for a production plugin-cloud build')
+if not os.path.isfile('resources/plugin_cloud_public_key.pem'):
+    raise RuntimeError('resources/plugin_cloud_public_key.pem is required for a plugin-cloud build')
+datas.append(('resources/plugin_cloud_public_key.pem', 'resources'))
 if os.path.isdir('third_party/winrar'):
     datas.append(('third_party/winrar', 'tools/WinRAR'))
 datas.append(('third_party/aria2', 'tools/aria2'))
