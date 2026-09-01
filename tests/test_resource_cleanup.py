@@ -287,6 +287,38 @@ def test_program_files_are_ignored_and_other_files_are_grouped(tmp_path: Path) -
     assert ordinary_zip.target.startswith("其他文件/压缩包/")
 
 
+def test_plugin_binaries_and_configs_are_classified_separately(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    (source / "BepInEx" / "plugins").mkdir(parents=True)
+    (source / "BepInEx" / "config").mkdir(parents=True)
+    (source / "BepInEx" / "plugins" / "Example.Plugin.dll").write_bytes(b"dll")
+    (source / "BepInEx" / "plugins" / "Example.Plugin.dll.disabled").write_bytes(b"disabled")
+    (source / "BepInEx" / "config" / "Example.Plugin.cfg").write_text("enabled=true", encoding="utf-8")
+    (source / "random.dll").write_bytes(b"not a plugin")
+
+    plan = scan_cleanup(_options(source))
+
+    plugin_entries = [entry for entry in plan.entries if entry.category == "插件"]
+    assert {Path(entry.source).name for entry in plugin_entries} == {
+        "Example.Plugin.dll", "Example.Plugin.dll.disabled", "Example.Plugin.cfg",
+    }
+    assert all(entry.target.startswith("插件/BepInEx/") for entry in plugin_entries)
+    assert "random.dll" in plan.skipped_paths
+
+
+def test_plugin_config_keeps_post_processing_category_when_named_as_ppe(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    config_dir = source / "BepInEx" / "config" / "PostProcessingEffects"
+    config_dir.mkdir(parents=True)
+    config = config_dir / "PostProcessingEffectsV3.cfg"
+    config.write_text("[Bloom]\nintensity=1", encoding="utf-8")
+
+    plan = scan_cleanup(_options(source))
+    entry = plan.entries[0]
+
+    assert entry.category == "后处理配置"
+
+
 def test_post_processing_config_is_classified_and_keeps_author_folder(tmp_path: Path) -> None:
     source = tmp_path / "source"
     config = source / "配色文件" / "两仪" / "org.bepinex.plugins.PostProcessingEffectsV3.cfg"

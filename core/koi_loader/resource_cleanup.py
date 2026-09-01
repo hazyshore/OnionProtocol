@@ -79,6 +79,10 @@ _POST_PROCESSING_CONTAINER_NAMES = {
     "postprocess", "post process", "ppe", "ppe2", "ppe3", "后处理", "后处理配置", "配色文件", "配色",
 }
 _POST_PROCESSING_CONFIG_READ_BYTES = 512 * 1024
+_PLUGIN_CONFIG_EXTENSIONS = {".cfg", ".ini", ".json", ".toml", ".xml"}
+_PLUGIN_PATH_MARKERS = (
+    "bepinex", "plugins", "patchers", "plugin", "插件", "插件配置", "pluginconfig",
+)
 _DEFAULT_GEN1_KEYWORDS = ("kk", "koikatu", "kkp")
 _DEFAULT_GEN2_KEYWORDS = ("kks", "sunshine", "ks")
 _KK_ARCHIVE_PATH_KEYWORDS = ("koikatsu", "koikatu", "コイカツ", "恋活")
@@ -111,7 +115,7 @@ _CONTEXT_NOISE_MARKERS = {
     "kk", "kks", "card", "cards", "chara", "charas", "coordinate", "coordinates", "clothes",
     "mod", "mods", "overlay", "overlays", "texture", "textures", "tex", "maintex", "studio_tex",
     "chara_tex", "preview", "pic", "thumb", "thumbnail", "render", "userdata", "bepinex", "plugins",
-    "female", "male", "scene", "scenes", "角色卡", "服装卡", "场景卡", "贴图", "预览",
+    "female", "male", "scene", "scenes", "角色卡", "服装卡", "场景卡", "贴图", "预览", "插件", "插件配置",
 }
 
 
@@ -882,6 +886,8 @@ def _target_relative(entry: CleanupEntry) -> str:
         # Configuration presets are retained for manual use only.  Cleanup
         # never writes them into a live BepInEx/config directory.
         return f"后处理配置/{_post_processing_relative(entry.relative_source)}"
+    if entry.category == "插件":
+        return f"插件/{entry.relative_source}"
     return f"{scope_prefix}其他文件/{entry.relative_source}"
 
 
@@ -931,6 +937,28 @@ def _is_ignored_extension(path: Path, options: CleanupOptions) -> bool:
     return suffix in ignored_extensions
 
 
+def _plugin_reason(path: Path, relative_path: Path) -> str:
+    """Recognize BepInEx/plugin files without parsing executable metadata."""
+
+    suffix = path.suffix.casefold()
+    # ``Path.suffix`` for ``foo.dll.disabled`` is ``.disabled``; inspect the
+    # complete filename for disabled plugin assemblies.
+    name = path.name.casefold()
+    is_plugin_binary = suffix in {".dll", ".dl_"} or name.endswith(".dll.disabled")
+    parts = [part.casefold().strip() for part in relative_path.parts]
+    marker = next(
+        (part for part in parts if any(token in part for token in _PLUGIN_PATH_MARKERS)),
+        "",
+    )
+    if is_plugin_binary and marker:
+        return f"binary:{marker}"
+    if suffix in _PLUGIN_CONFIG_EXTENSIONS and marker:
+        # Config files in BepInEx/config or plugin-named folders are plugin
+        # settings. Keep post-processing configs ahead of this check below.
+        return f"config:{marker}"
+    return ""
+
+
 def _archive_has_kk_path_marker(path: Path, options: CleanupOptions) -> bool:
     try:
         candidate = path.relative_to(Path(options.source_root))
@@ -953,6 +981,7 @@ def _is_kk_related_entry(entry: CleanupEntry, path: Path, options: CleanupOption
         return False
     if entry.kind in {
         "card", "mod", "mod_dir", "texture", "highheel", "post_processing_config",
+        "plugin",
     }:
         return True
     if entry.game in {"kk", "kks"} or entry.generation in {"gen1", "gen2", "shared"}:
@@ -1027,14 +1056,26 @@ def _entry_for_path(
         size = 0
     entry = CleanupEntry(source=str(path), relative_source=relative, kind="other", size_bytes=size)
     garbage_name = {name.casefold() for name in options.garbage_names}
-    if _is_ignored_extension(path, options):
-        return None
     if path.name.casefold() in garbage_name:
         entry.category = "其他文件"
         entry.reason = "garbage_name"
         entry.target = f"待确认/垃圾文件/{relative}"
         entry.status = "review" if not options.clean_garbage else "pending"
         return entry
+
+    plugin_reason = _plugin_reason(path, source_relative)
+    plugin_binary = path.name.casefold().endswith(".dll.disabled") or path.suffix.casefold() in {".dll", ".dl_"}
+    if plugin_reason and plugin_binary:
+        entry.kind = "plugin"
+        entry.category = "插件"
+        entry.reason = f"plugin:{plugin_reason}"
+        entry.generation, _ = _generation_for_path(path, options.gen1_keywords, options.gen2_keywords)
+        _apply_context_hints(entry, path, options)
+        entry.target = _target_relative(entry)
+        return entry
+
+    if _is_ignored_extension(path, options):
+        return None
 
     if suffix == ".png":
         card_payload = None
@@ -1229,6 +1270,10 @@ def _entry_for_path(
         entry.reason = f"post_processing_config:{post_processing_reason}"
         context_path = _relative_context_path(path, options)
         entry.author = _context_author(context_path) or _context_name(context_path)
+    elif plugin_reason:
+        entry.kind = "plugin"
+        entry.category = "插件"
+        entry.reason = f"plugin:{plugin_reason}"
     elif (filename_preview or context_kind == "preview") and suffix in _IMAGE_EXTENSIONS:
         entry.kind = "preview"
         entry.reason = (
@@ -1294,7 +1339,7 @@ def scan_cleanup(
         if progress is not None and progress(index - 1, total, path.name) is False:
             break
         try:
-            if _is_ignored_extension(path, options):
+            if _is_ignored_extension(path, options) and not _plugin_reason(path, path.relative_to(root)):
                 plan.skipped_paths.append(path.relative_to(root).as_posix())
                 continue
             entry = _entry_for_path(path, root, options, cancel=cancel)
