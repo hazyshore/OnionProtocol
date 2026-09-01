@@ -81,7 +81,7 @@ def test_cloud_table_has_one_row_and_version_picker_contains_stable_history() ->
     cloud_page.build_cloud_plugin_tab(window)
     assert window.plugin_cloud_table.isColumnHidden(1)  # 作者
     assert window.plugin_cloud_table.isColumnHidden(5)  # 操作
-    assert window.plugin_cloud_table.columnWidth(0) == 355  # 插件名称默认宽度
+    assert window.plugin_cloud_table.columnWidth(0) == cloud_page.CLOUD_PLUGIN_NAME_DEFAULT_WIDTH
     assert not window.plugin_cloud_table.isColumnHidden(0)
     assert not window.plugin_cloud_table.isColumnHidden(2)
     package = _package()
