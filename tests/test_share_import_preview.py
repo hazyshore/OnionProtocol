@@ -29,6 +29,34 @@ class ShareImportPreviewTests(unittest.TestCase):
                 if temp_holder is not None:
                     temp_holder.cleanup()
 
+    def test_categorized_folder_collects_valid_zipmod_outside_mods_directory(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            mod = root / "人物卡orMOD" / "作者" / "sample.zipmod"
+            mod.parent.mkdir(parents=True)
+            with zipfile.ZipFile(mod, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr(
+                    "manifest.xml",
+                    "<manifest><guid>com.example.sample</guid><name>Sample</name></manifest>",
+                )
+                archive.writestr("abdata/sample", b"mod")
+
+            _cards, mods = _share_import_collect_files(root)
+
+            self.assertEqual(mods, [mod])
+
+    def test_categorized_folder_does_not_treat_unrelated_zip_as_mod(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            archive_path = root / "作者" / "普通下载.zip"
+            archive_path.parent.mkdir(parents=True)
+            with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("readme.txt", "not a mod")
+
+            _cards, mods = _share_import_collect_files(root)
+
+            self.assertEqual(mods, [])
+
     def test_zip_package_rejects_path_traversal_member(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_path = Path(raw_tmp)

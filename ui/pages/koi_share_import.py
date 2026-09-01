@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 from app.i18n import tr
+from core.koi_loader.zipmod_reader import read_zipmod_manifest
 
 def _share_import_safe_zip_name(name: str) -> str | None:
     normalized = str(name or "").replace("\\", "/")
@@ -62,19 +63,78 @@ def _share_import_extract_package(package_path: str | Path) -> tuple[Path, tempf
     return root, temp
 
 
+_SHARE_IMPORT_MOD_DIR_NAMES = {
+    "mod", "mods", "zipmod", "zipmods", "kkmod", "kkmods", "kksmod", "kksmods",
+    "共享mod", "共享mods", "通用mod", "通用mods",
+}
+
+
+def _share_import_path_has_mod_category(parts: tuple[str, ...]) -> bool:
+    """Recognize Mod folders produced by cleanup and common download layouts."""
+
+    for raw in parts:
+        folded = str(raw or "").strip().casefold()
+        if folded in _SHARE_IMPORT_MOD_DIR_NAMES:
+            return True
+        # Common author packages use names such as ``人物卡orMOD`` or
+        # ``衣服_mod``. Only accept a component ending in a Mod token, avoiding
+        # unrelated words such as ``model``.
+        if re.search(r"(?:^|[ _()\[\]{}+\-])mods?$", folded):
+            return True
+    return False
+
+
+def _share_import_is_valid_zipmod(path: Path) -> bool:
+    try:
+        manifest = read_zipmod_manifest(path)
+    except Exception:
+        manifest = None
+    return bool(manifest and str(manifest.get("guid") or "").strip())
+
+
 def _share_import_collect_files(root: Path) -> tuple[list[Path], list[Path]]:
+    """Collect cards and Mods from a generated or manually arranged folder.
+
+    Cards remain recursive. Mod candidates are recognized by a valid manifest
+    regardless of their parent directory; a ``.zipmod`` suffix is retained as
+    a strong fallback so malformed files can be reported during import. Plain
+    ZIP archives are accepted only when they are valid ZIPMODs or sit in an
+    explicit Mod category, which keeps unrelated downloads out of the plan.
+    """
+
     cards: list[Path] = []
     mods: list[Path] = []
     for path in Path(root).rglob("*"):
         if not path.is_file():
             continue
-        rel_parts = [part.lower() for part in path.relative_to(root).parts]
+        rel_parts_tuple = tuple(path.relative_to(root).parts)
+        rel_parts = [part.casefold() for part in rel_parts_tuple]
         suffix = path.suffix.lower()
         if suffix == ".png":
             cards.append(path)
-        elif suffix in {".zipmod", ".zip", ".zi_mod", ".zi_"} and "mods" in rel_parts:
-            mods.append(path)
+        elif suffix in {".zipmod", ".zi_mod", ".zi_"}:
+            if _share_import_is_valid_zipmod(path) or _share_import_path_has_mod_category(rel_parts_tuple):
+                mods.append(path)
+        elif suffix == ".zip":
+            if _share_import_is_valid_zipmod(path) or _share_import_path_has_mod_category(rel_parts_tuple):
+                mods.append(path)
     return cards, mods
+
+
+def _share_import_game_from_path(path: Path, root: Path) -> str:
+    """Infer an explicit KK/KKS scope from a categorized Mod path."""
+
+    try:
+        parts = path.relative_to(root).parts[:-1]
+    except Exception:
+        parts = path.parts[:-1]
+    folded = [str(part).casefold() for part in parts]
+    # KKS must be checked before KK because ``kk`` is a substring of ``kks``.
+    if any(part in {"kks", "sunshine", "ks", "kksmod", "kksmods"} for part in folded):
+        return "kks"
+    if any(part in {"kk", "koikatu", "koikatsu", "kkmod", "kkmods"} for part in folded):
+        return "kk"
+    return ""
 
 
 def _share_import_load_info(root: Path) -> dict[str, dict[str, str]]:

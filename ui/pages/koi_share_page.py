@@ -3147,12 +3147,30 @@ def _share_import_build_plan(
                 except Exception:
                     rel_parts = ()
                 candidate_targets: list[Path] = []
-                if rel_parts and rel_parts[0].lower() == "mods":
+                rel_folded = [str(part).casefold() for part in rel_parts]
+                # A Mod placed in the cleanup output's shared ``Mod`` folder,
+                # or in a manually chosen author/package folder, is shared by
+                # every game represented by the detected cards. Explicit KK /
+                # KKS scopes remain restricted to that game's Mods directory.
+                explicit_game = ""
+                if any(part in {"kks", "sunshine", "ks", "kksmod", "kksmods"} for part in rel_folded):
+                    explicit_game = "kks"
+                elif any(part in {"kk", "koikatu", "koikatsu", "kkmod", "kkmods"} for part in rel_folded):
+                    explicit_game = "kk"
+                if explicit_game in mod_target_map:
+                    candidate_targets = [mod_target_map[explicit_game]]
+                elif rel_parts and rel_folded[0] in {"mods", "mod", "zipmods", "zipmod", "共享", "shared", "通用"}:
                     candidate_targets = list(mod_target_map.values())
-                elif len(rel_parts) >= 3 and rel_parts[1].lower() == "mods":
+                elif len(rel_parts) >= 3 and rel_folded[1] in {"mods", "mod", "zipmods", "zipmod"}:
                     game = folder_games.get(str(rel_parts[0]), "")
                     if game in mod_target_map:
                         candidate_targets = [mod_target_map[game]]
+                elif mod_target_map:
+                    # Arbitrary extracted folders (for example
+                    # ``人物卡orMOD`` or an author's name) contain shared KK /
+                    # KKS Mods. Use the card-derived games rather than
+                    # requiring a literal ``Mods`` directory.
+                    candidate_targets = list(mod_target_map.values())
                 if not candidate_targets:
                     skipped_mods.append(tr("share.import.mod_target_unknown", name=mod.name))
                     continue
