@@ -9,7 +9,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
     QMessageBox, QLineEdit, QPlainTextEdit, QProgressDialog, QPushButton, QSplitter,
-    QTableView, QTextEdit, QVBoxLayout, QWidget,
+    QHeaderView, QTableView, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from app.i18n import tr
@@ -103,6 +103,16 @@ class CloudPluginTableModel(QAbstractTableModel):
 # 作者和操作属于右侧详情区/按钮区的辅助信息；保留模型字段以兼容已有数据与排序，
 # 但不在云端插件列表中占用横向空间。
 CLOUD_HIDDEN_TABLE_COLUMNS = (1, 5)
+# Keep the name column wide enough for long plugin names while leaving the
+# version/channel/size columns compact.  The remaining status column stretches
+# with the table, and users can still drag any visible header to adjust it.
+CLOUD_TABLE_DEFAULT_WIDTHS = {
+    0: 355,  # 插件名称
+    2: 150,  # 本地版本
+    3: 150,  # 目标版本
+    4: 150,  # 通道
+    6: 150,  # 大小
+}
 
 
 class PluginCloudWorker(QObject):
@@ -242,8 +252,11 @@ def build_cloud_plugin_tab(window) -> QWidget:
     table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     table.verticalHeader().setVisible(False)
     table.horizontalHeader().setStretchLastSection(True)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
     for column in CLOUD_HIDDEN_TABLE_COLUMNS:
         table.setColumnHidden(column, True)
+    for column, width in CLOUD_TABLE_DEFAULT_WIDTHS.items():
+        table.setColumnWidth(column, width)
     table.selectionModel().selectionChanged.connect(lambda *_args: _show_cloud_detail(self))
     splitter.addWidget(wrap_table(table, splitter))
     detail = QWidget(splitter)
