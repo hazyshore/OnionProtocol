@@ -30,6 +30,7 @@ from core.koi_loader.plugin_version_plan import (
     load_plugin_receipt, prepare_cloud_plugin_install,
 )
 from core.update_checker import compare_versions
+from ui.dialogs import ThemedDialog
 from ui.rounded_tables import wrap_table
 from ui.plugin_manager.splitter import configure_plugin_splitter
 
@@ -874,12 +875,15 @@ def _show_environment_health(window, health: PluginEnvironmentHealth) -> None:
 
 def _show_scrollable_environment_dialog(window, title: str, text: str) -> None:
     """Show environment details without allowing long reports to resize the window indefinitely."""
-    dialog = QDialog(window)
-    dialog.setWindowTitle(title)
+    # Reuse the application's themed dialog shell so the environment report
+    # follows the active theme instead of falling back to native Qt chrome.
+    dialog = ThemedDialog(window, title=title)
     dialog.setModal(True)
     dialog.setMinimumWidth(680)
 
-    layout = QVBoxLayout(dialog)
+    layout = dialog.content_layout
+    layout.setContentsMargins(18, 16, 18, 16)
+    layout.setSpacing(12)
     details = QPlainTextEdit(dialog)
     details.setReadOnly(True)
     details.setPlainText(text)
@@ -900,6 +904,12 @@ def _show_scrollable_environment_dialog(window, title: str, text: str) -> None:
     layout.addWidget(details, 1)
 
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok, parent=dialog)
+    # QDialogButtonBox creates ordinary QPushButtons; mark each one with the
+    # project's outlined-button property so the confirmation action has a
+    # visible theme border in every color scheme.
+    for button in buttons.buttons():
+        button.setProperty("koiOutlinedButton", True)
+        button.setObjectName("SecondaryActionButton")
     buttons.accepted.connect(dialog.accept)
     layout.addWidget(buttons)
     dialog.adjustSize()
