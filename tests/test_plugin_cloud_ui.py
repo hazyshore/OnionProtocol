@@ -164,6 +164,36 @@ def test_changelog_never_presents_cloud_audit_note_as_plugin_release_note() -> N
     assert cloud_page._display_changelog("Fixed a crash in maker mode.") == "Fixed a crash in maker mode."
 
 
+def test_player_facing_cloud_copy_hides_friend_provenance_annotation() -> None:
+    assert cloud_page._visible_cloud_text("在工作室中编辑角色（朋友提供版本）。") == "在工作室中编辑角色。"
+    assert cloud_page._visible_cloud_text("Studio utility (friend-provided build).") == "Studio utility."
+    assert cloud_page._visible_cloud_text("朋友提供") == ""
+
+
+def test_cloud_detail_does_not_show_friend_provenance_annotation() -> None:
+    app = _app()
+    window = _Window()
+    cloud_page.build_cloud_plugin_tab(window)
+    release = _release("1.0.0")
+    package = CloudPluginPackage(
+        package_id="sample.plugin",
+        primary_guid="com.example.sample",
+        name="Sample",
+        author="朋友提供",
+        description="一个工作室工具（朋友提供版本）",
+        license="LicenseRef-Unverified",
+        releases=[release],
+    )
+    window.plugin_cloud_model.set_rows([cloud_page.CloudPluginRow(package, release)])
+    window.plugin_cloud_table.selectRow(0)
+    cloud_page._show_cloud_detail(window)
+    detail = window.plugin_cloud_detail.toPlainText()
+    assert "朋友提供" not in detail
+    assert "一个工作室工具" in detail
+    window.close()
+    app.processEvents()
+
+
 def test_cloud_search_finds_plugin_bundled_under_a_different_package_name() -> None:
     app = _app()
     window = _Window()

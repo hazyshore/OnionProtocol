@@ -35,6 +35,30 @@ from ui.rounded_tables import wrap_table
 from ui.plugin_manager.splitter import configure_plugin_splitter
 
 
+# Review provenance is useful to catalog maintainers, but it is not player-
+# facing plugin copy.  Strip the annotation when rendering older catalogs so
+# a stale index cannot expose internal wording in the detail panel.
+_HIDDEN_PROVENANCE_MARKERS = (
+    "朋友提供版本",
+    "朋友提供",
+    "friend-provided build",
+    "friend-provided version",
+    "friend provided build",
+    "friend provided version",
+)
+
+
+def _visible_cloud_text(value: object) -> str:
+    """Return player-facing copy without internal provenance annotations."""
+    text = str(value or "").strip()
+    for marker in _HIDDEN_PROVENANCE_MARKERS:
+        text = text.replace(f"（{marker}）", "").replace(f"({marker})", "")
+        text = text.replace(marker, "")
+    text = " ".join(text.split()).strip(" -·,，;；")
+    # Removing a parenthetical marker can leave a space before punctuation.
+    return text.replace(" .", ".").replace(" ，", "，").replace(" 。", "。")
+
+
 @dataclass
 class CloudPluginRow:
     package: CloudPluginPackage
@@ -88,9 +112,10 @@ class CloudPluginTableModel(QAbstractTableModel):
             return row
         if role != Qt.ItemDataRole.DisplayRole:
             return None
+        author = _visible_cloud_text(row.package.author) or "-"
         values = (
             row.package.name,
-            row.package.author or "-",
+            author,
             row.installed_version or tr("plugin.cloud.not_installed"),
             row.release.version,
             tr(f"plugin.cloud.channel.{row.release.channel}"),
@@ -457,10 +482,13 @@ def _cloud_version_changed(window) -> None:
     row.release = release
     window.plugin_cloud_title.setText(row.package.name)
     dependencies = "\n".join(f"  - {item.guid} ({item.kind}, >= {item.minimum_version or '-'})" for item in release.dependencies) or "  -"
-    description = row.package.description.strip() or "-"
+    # Keep internal provenance annotations out of player-facing copy.  Source
+    # and license fields remain available below for transparency.
+    author = _visible_cloud_text(row.package.author) or "-"
+    description = _visible_cloud_text(row.package.description) or "-"
     changelog = _display_changelog(release.changelog)
     window.plugin_cloud_detail.setPlainText("\n".join((
-        f"{tr('plugin.cloud.author')}: {row.package.author or '-'}",
+        f"{tr('plugin.cloud.author')}: {author}",
         f"{tr('plugin.cloud.installed')}: {row.installed_version or tr('plugin.cloud.not_installed')}",
         f"{tr('plugin.cloud.selected_version')}: {release.version}",
         f"{tr('plugin.cloud.license')}: {row.package.license or '-'}",
