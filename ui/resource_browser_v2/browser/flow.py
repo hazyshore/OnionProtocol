@@ -135,6 +135,14 @@ class ResourceFlowLayout(QLayout):
                 )
                 if is_last_single:
                     hint.setWidth(max(1, effective.width()))
+            # Word-wrapped card content needs more vertical room as the flow
+            # narrows it into columns.  QWidgetItem's width-aware height is
+            # the reliable value here; the plain sizeHint still reflects the
+            # widget's unconstrained, usually single-line width.
+            if item.hasHeightForWidth():
+                width_aware_height = item.heightForWidth(hint.width())
+                if width_aware_height >= 0:
+                    hint.setHeight(max(hint.height(), width_aware_height))
             next_x = x + hint.width() + self._horizontal_spacing
             if (
                 next_x - self._horizontal_spacing > effective.x() + effective.width()

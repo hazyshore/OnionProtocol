@@ -1,5 +1,6 @@
 import csv
 from datetime import datetime
+import math
 import os
 from pathlib import Path
 import shutil
@@ -607,6 +608,25 @@ def _dropped_image_paths(event) -> list[str]:
     return out
 
 
+def _show_editor_load_progress(self, message: str | None = None) -> QProgressDialog:
+    progress = QProgressDialog(
+        message or tr("editor.read.loading"),
+        "",
+        0,
+        4,
+        self,
+    )
+    progress.setWindowTitle(tr("editor.read.loading_title"))
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setMinimumDuration(0)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+    progress.setCancelButton(None)
+    progress.show()
+    QApplication.processEvents()
+    return progress
+
+
 def _is_character_card_path(path: str) -> bool:
     if not path or Path(path).suffix.lower() != ".png":
         return False
@@ -868,11 +888,23 @@ class _KoiEditorDropFilter(QObject):
         elif event_type == QEvent.Type.Drop:
             paths = _dropped_image_paths(event)
             if paths:
-                if len(paths) == 1 and _is_character_card_path(paths[0]):
-                    self.window.koi_editor_path_line.setText(paths[0])
-                    load_edit_card(self.window)
-                elif len(paths) == 1:
-                    set_new_preview_image(self.window, paths[0], show_message=True)
+                if len(paths) == 1:
+                    # Card detection itself parses the PNG and can take a few
+                    # seconds for KKEx-heavy cards, so show feedback before
+                    # deciding whether this is a card or an ordinary image.
+                    progress = _show_editor_load_progress(
+                        self.window, tr("editor.read.loading_check")
+                    )
+                    try:
+                        is_card = _is_character_card_path(paths[0])
+                    finally:
+                        progress.close()
+                        progress.deleteLater()
+                    if is_card:
+                        self.window.koi_editor_path_line.setText(paths[0])
+                        load_edit_card(self.window)
+                    else:
+                        set_new_preview_image(self.window, paths[0], show_message=True)
                 elif any(Path(path).suffix.lower() == ".png" for path in paths):
                     accepted, rejected = add_cards_to_editor_queue(
                         self.window, paths, source_label=tr("editor.source.drag_drop")
@@ -1154,6 +1186,131 @@ def _bytes_preview_pixmap(data: bytes, target: QSize = QSize(150, 150)) -> QPixm
     return QPixmap.fromImage(scaled)
 
 
+class _TexturePreviewLabel(QLabel):
+    clicked = Signal()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+
+def _normal_encoding(image: QImage) -> str:
+    """Guess the packed normal convention used by the source texture.
+
+    MaterialEditor cards commonly store DXT5nm-like normals (green/alpha),
+    while ordinary imported normal PNGs use RGB.  This is only for preview;
+    the original bytes are never rewritten.
+    """
+    sample = image.pixelColor(image.width() // 2, image.height() // 2)
+    if sample.blue() > sample.red() + 24 and sample.blue() > sample.green() + 24:
+        return "rgb"
+    if image.hasAlphaChannel() and sample.alpha() < 245:
+        return "green_alpha"
+    return "rgb"
+
+
+def _decoded_normal_pixmap(data: bytes, target: QSize, *, lit: bool = False) -> QPixmap:
+    image = QImage.fromData(data)
+    if image.isNull():
+        return QPixmap()
+    scaled = image.convertToFormat(QImage.Format.Format_RGBA8888).scaled(
+        target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+    )
+    encoding = _normal_encoding(scaled)
+    output = QImage(scaled.size(), QImage.Format.Format_RGBA8888)
+    if lit:
+        lx, ly, lz = 0.35, -0.45, 0.82
+        length = math.sqrt(lx * lx + ly * ly + lz * lz)
+        lx, ly, lz = lx / length, ly / length, lz / length
+    for y in range(scaled.height()):
+        for x in range(scaled.width()):
+            color = scaled.pixelColor(x, y)
+            if encoding == "green_alpha":
+                nx = color.alpha() / 127.5 - 1.0
+                ny = color.green() / 127.5 - 1.0
+            else:
+                nx = color.red() / 127.5 - 1.0
+                ny = color.green() / 127.5 - 1.0
+            length_sq = nx * nx + ny * ny
+            nz = math.sqrt(max(0.0, 1.0 - length_sq))
+            if lit:
+                intensity = max(0.0, nx * lx + ny * ly + nz * lz)
+                value = int(255 * (0.16 + 0.84 * intensity))
+                output.setPixelColor(x, y, QColor(value, value, value, 255))
+            else:
+                output.setPixelColor(
+                    x,
+                    y,
+                    QColor(
+                        int((nx * 0.5 + 0.5) * 255),
+                        int((ny * 0.5 + 0.5) * 255),
+                        int((nz * 0.5 + 0.5) * 255),
+                        255,
+                    ),
+                )
+    return QPixmap.fromImage(output)
+
+
+def _texture_preview_pixmap(item: dict, target: QSize, mode: str = "raw") -> QPixmap:
+    data = item.get("data", b"")
+    if mode == "normal":
+        return _decoded_normal_pixmap(data, target)
+    if mode == "lit":
+        return _decoded_normal_pixmap(data, target, lit=True)
+    return _bytes_preview_pixmap(data, target)
+
+
+def _show_texture_preview_dialog(parent, item: dict) -> None:
+    dialog = QDialog(parent)
+    dialog.setObjectName("KoiEditorTexturePreviewDialog")
+    dialog.setWindowTitle(tr("editor.texture.preview_title"))
+    dialog.setMinimumSize(560, 520)
+    dialog.resize(820, 720)
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setSpacing(10)
+
+    heading = QLabel(_format_texture_meta(item))
+    heading.setObjectName("KoiEditorTexturePreviewMeta")
+    heading.setWordWrap(True)
+    layout.addWidget(heading)
+
+    preview = QLabel()
+    preview.setObjectName("KoiEditorTexturePreviewLarge")
+    preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    preview.setMinimumSize(480, 420)
+    preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+    layout.addWidget(preview, 1)
+
+    properties = tuple(item.get("properties") or ())
+    combo = None
+    if any(name in {"NormalMap", "NormalMap2"} for name in properties):
+        combo = QComboBox()
+        combo.setObjectName("KoiEditorTexturePreviewDialogMode")
+        combo.addItem(tr("editor.texture.preview_raw"), "raw")
+        combo.addItem(tr("editor.texture.preview_normal"), "normal")
+        combo.addItem(tr("editor.texture.preview_lit"), "lit")
+        source_combo = item.get("preview_mode_combo")
+        if source_combo is not None:
+            current = source_combo.currentData()
+            index = combo.findData(current)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+        layout.addWidget(combo)
+
+    def refresh(_index=0):
+        target = QSize(max(10, preview.width() - 8), max(10, preview.height() - 8))
+        mode = combo.currentData() if combo is not None else "raw"
+        pixmap = _texture_preview_pixmap(item, target, mode)
+        preview.setPixmap(pixmap)
+
+    if combo is not None:
+        combo.currentIndexChanged.connect(refresh)
+    QTimer.singleShot(0, refresh)
+    dialog.exec()
+
+
 def _format_texture_meta(item: dict) -> str:
     fmt = item.get("format", "BIN")
     width = int(item.get("width", 0) or 0)
@@ -1173,15 +1330,19 @@ def _format_texture_meta(item: dict) -> str:
         details.append(tr("editor.texture.usage", count=item.get("usage_count", 0)))
     if item.get("risk_plugins"):
         details.append(tr("editor.texture.risk_short", plugins=", ".join(item["risk_plugins"])))
-    return " | ".join(details)
+    result = " | ".join(details)
+    properties = tuple(item.get("properties") or ())
+    if properties:
+        result += "\n" + tr("editor.texture.properties", properties=", ".join(properties))
+    return result
 
 
 def _make_texture_card(self, item: dict, *, replaceable: bool, grid_kind: str):
     frame = QFrame()
     frame.setObjectName("KoiEditorTextureCard")
     frame.setProperty("textureKind", grid_kind)
-    frame.setMinimumSize(_TEXTURE_CARD_MIN_WIDTH, 240)
-    frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    frame.setMinimumWidth(_TEXTURE_CARD_MIN_WIDTH)
+    frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     layout = QVBoxLayout(frame)
     layout.setContentsMargins(8, 8, 8, 8)
     layout.setSpacing(5)
@@ -1189,17 +1350,36 @@ def _make_texture_card(self, item: dict, *, replaceable: bool, grid_kind: str):
     check = QCheckBox(tr("editor.texture.select"))
     check.setObjectName("KoiEditorTextureCheckBox")
     layout.addWidget(check)
-    image = QLabel()
+    image = _TexturePreviewLabel()
     image.setObjectName("KoiEditorTexturePreview")
     image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    image.setCursor(Qt.CursorShape.PointingHandCursor)
+    image.setToolTip(tr("editor.texture.preview_click_hint"))
+    image.clicked.connect(lambda row=item: _show_texture_preview_dialog(self, row))
     image.setMinimumSize(164, 150)
     image.setMaximumHeight(170)
-    pixmap = _bytes_preview_pixmap(item.get("data", b""))
+    preview_target = QSize(164, 150)
+    pixmap = _texture_preview_pixmap(item, preview_target)
     if pixmap.isNull():
         image.setText(tr("editor.texture.unpreviewable"))
     else:
         image.setPixmap(pixmap)
-    layout.addWidget(image, 1)
+    layout.addWidget(image)
+
+    properties = tuple(item.get("properties") or ())
+    if any(name in {"NormalMap", "NormalMap2"} for name in properties):
+        preview_mode = QComboBox()
+        preview_mode.setObjectName("KoiEditorTexturePreviewMode")
+        preview_mode.addItem(tr("editor.texture.preview_raw"), "raw")
+        preview_mode.addItem(tr("editor.texture.preview_normal"), "normal")
+        preview_mode.addItem(tr("editor.texture.preview_lit"), "lit")
+        preview_mode.currentIndexChanged.connect(
+            lambda _index, row=item, combo=preview_mode: _update_texture_preview(
+                row, combo.currentData()
+            )
+        )
+        layout.addWidget(preview_mode)
+        item["preview_mode_combo"] = preview_mode
 
     source = QLabel(str(item.get("source", "")))
     source.setObjectName("KoiEditorTextureSource")
@@ -1226,6 +1406,21 @@ def _make_texture_card(self, item: dict, *, replaceable: bool, grid_kind: str):
     item["replace_button"] = replace_button
     item["frame"] = frame
     return frame
+
+
+def _update_texture_preview(item: dict, mode: str = "raw") -> None:
+    label = item.get("image_label")
+    if label is None:
+        return
+    target = QSize(max(10, label.width()), max(10, label.height()))
+    if target.width() <= 8 or target.height() <= 8:
+        target = QSize(164, 150)
+    pixmap = _texture_preview_pixmap(item, target, mode)
+    if pixmap.isNull():
+        label.setText(tr("editor.texture.unpreviewable"))
+    else:
+        label.setText("")
+        label.setPixmap(pixmap)
 
 
 def _populate_texture_grid(self, layout, items: list[dict], *, grid_kind: str):
@@ -1293,6 +1488,8 @@ def _refresh_texture_views(self, analysis: KKExAnalysis | None):
             "height": texture.height,
             "size": texture.size,
             "usage_count": texture.usage_count,
+            "properties": list(texture.properties),
+            "materials": list(texture.materials),
             "risk_plugins": list(texture.risk_plugins),
             "replaceable": texture.replaceable,
             "kind": "material",
@@ -1355,13 +1552,8 @@ def _replace_texture_item(self, item: dict):
         item["format"] = fmt
         item["size"] = len(data)
         item["width"], item["height"] = image_dimensions(data, fmt)
-        pixmap = _bytes_preview_pixmap(data)
-        if pixmap.isNull():
-            item["image_label"].setText(tr("editor.texture.unpreviewable"))
-            item["image_label"].setPixmap(QPixmap())
-        else:
-            item["image_label"].setText("")
-            item["image_label"].setPixmap(pixmap)
+        combo = item.get("preview_mode_combo")
+        _update_texture_preview(item, combo.currentData() if combo is not None else "raw")
         item["meta_label"].setText(_format_texture_meta(item))
         _refresh_texture_summary(self)
     except Exception as exc:
@@ -2634,8 +2826,14 @@ def load_edit_card(self):
     if not path:
         QMessageBox.information(self, tr("common.information"), tr("editor.read.select_first"))
         return
+    progress = _show_editor_load_progress(self)
     try:
+        progress.setLabelText(tr("editor.read.loading_fields"))
+        QApplication.processEvents()
         info = load_character_edit_info(path)
+        progress.setValue(1)
+        progress.setLabelText(tr("editor.read.loading_card"))
+        QApplication.processEvents()
         self.koi_edit_lastname.setText(info.lastname)
         self.koi_edit_firstname.setText(info.firstname)
         self.koi_edit_nickname.setText(info.nickname)
@@ -2653,9 +2851,15 @@ def load_edit_card(self):
         self.koi_edit_comment.setText(info.comment)
         self.koi_last_edit_info = info
         full_card = KoiCharacterData.load(path)
+        progress.setValue(2)
+        progress.setLabelText(tr("editor.read.loading_textures"))
+        QApplication.processEvents()
         self.koi_last_edit_card = full_card
         self.koi_editor_texture_replacements = {}
         _refresh_kkex_views(self, full_card)
+        progress.setValue(3)
+        progress.setLabelText(tr("editor.read.loading_preview"))
+        QApplication.processEvents()
         _set_editor_summary(self, info)
         _update_card_preview(self, path)
         club = tr(f"editor.option.club.{info.club_activities}") if info.club_activities is not None else tr("editor.value.not_read")
@@ -2707,6 +2911,10 @@ def load_edit_card(self):
         _refresh_texture_views(self, None)
         _set_editor_report_text(self, tr("editor.read.failed", error=exc))
         QMessageBox.warning(self, tr("editor.read.failed_title"), str(exc))
+    finally:
+        progress.setValue(4)
+        progress.close()
+        progress.deleteLater()
 
 
 def _field_values(self):

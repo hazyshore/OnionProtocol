@@ -155,6 +155,11 @@ class MaterialTexture:
     height: int
     usage_count: int = 0
     risk_plugins: tuple[str, ...] = ()
+    # MaterialEditor properties that reference this texture.  Keeping these
+    # names lets the UI choose an appropriate preview without changing the
+    # bytes stored in the card.
+    properties: tuple[str, ...] = ()
+    materials: tuple[str, ...] = ()
 
     @property
     def tex_id_text(self) -> str:
@@ -404,6 +409,8 @@ def _material_textures(kkex: Mapping[Any, Any]) -> tuple[list[MaterialTexture], 
     if not isinstance(tex_dict, dict):
         return [], _text(version), [tr("card_editor.kkex.texture_dict_invalid")]
     usage: dict[Any, int] = {}
+    usage_properties: dict[Any, set[str]] = {}
+    usage_materials: dict[Any, set[str]] = {}
     usage_blob = data.get("MaterialTexturePropertyList")
     usage_list = _unpack(usage_blob)
     if isinstance(usage_list, list):
@@ -411,6 +418,12 @@ def _material_textures(kkex: Mapping[Any, Any]) -> tuple[list[MaterialTexture], 
             if isinstance(row, dict) and "TexID" in row:
                 key = row.get("TexID")
                 usage[key] = usage.get(key, 0) + 1
+                property_name = row.get("Property")
+                material_name = row.get("MaterialName")
+                if property_name:
+                    usage_properties.setdefault(key, set()).add(_text(property_name))
+                if material_name:
+                    usage_materials.setdefault(key, set()).add(_text(material_name))
     risks: dict[Any, list[str]] = {}
     for plugin_name in RISK_PLUGIN_IDS:
         _version, plugin_data = _plugin_payload(kkex.get(plugin_name))
@@ -424,7 +437,17 @@ def _material_textures(kkex: Mapping[Any, Any]) -> tuple[list[MaterialTexture], 
         data_bytes = bytes(raw)
         fmt = detect_image_format(data_bytes)
         width, height = image_dimensions(data_bytes, fmt)
-        textures.append(MaterialTexture(tex_id, data_bytes, fmt, width, height, usage.get(tex_id, 0), tuple(risks.get(tex_id, ()))))
+        textures.append(MaterialTexture(
+            tex_id,
+            data_bytes,
+            fmt,
+            width,
+            height,
+            usage.get(tex_id, 0),
+            tuple(risks.get(tex_id, ())),
+            tuple(sorted(usage_properties.get(tex_id, set()))),
+            tuple(sorted(usage_materials.get(tex_id, set()))),
+        ))
     return textures, _text(version), []
 
 
