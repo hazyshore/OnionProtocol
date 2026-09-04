@@ -1261,6 +1261,89 @@ def _texture_preview_pixmap(item: dict, target: QSize, mode: str = "raw") -> QPi
     return _bytes_preview_pixmap(data, target)
 
 
+class _TextureZoomView(QScrollArea):
+    zoomChanged = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("KoiEditorTextureZoomView")
+        self.setWidgetResizable(False)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self._label = QLabel()
+        self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._label.setObjectName("KoiEditorTextureZoomImage")
+        self.setWidget(self._label)
+        self._item: dict | None = None
+        self._mode = "raw"
+        self._fit_scale = 1.0
+        self._scale = 1.0
+        self._source_size = QSize(1, 1)
+
+    def set_preview(self, item: dict, mode: str = "raw") -> None:
+        self._item = item
+        self._mode = mode or "raw"
+        width = int(item.get("width", 0) or 0)
+        height = int(item.get("height", 0) or 0)
+        if width <= 0 or height <= 0:
+            source = QImage.fromData(item.get("data", b""))
+            width, height = max(1, source.width()), max(1, source.height())
+        self._source_size = QSize(width, height)
+        self.fit_to_window()
+
+    def fit_to_window(self) -> None:
+        if self._item is None:
+            return
+        viewport = self.viewport().size()
+        if viewport.width() <= 8 or viewport.height() <= 8:
+            QTimer.singleShot(0, self.fit_to_window)
+            return
+        self._fit_scale = min(
+            viewport.width() / max(1, self._source_size.width()),
+            viewport.height() / max(1, self._source_size.height()),
+            1.0,
+        )
+        self._scale = self._fit_scale
+        self._render()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._item is not None:
+            # Keep the initial fit useful when the dialog is resized, while
+            # leaving an explicit zoom level untouched afterwards.
+            if abs(self._scale - self._fit_scale) < 1e-6:
+                self.fit_to_window()
+
+    def wheelEvent(self, event):
+        if self._item is None or event.angleDelta().y() == 0:
+            super().wheelEvent(event)
+            return
+        direction = 1 if event.angleDelta().y() > 0 else -1
+        minimum = max(0.02, self._fit_scale * 0.2)
+        maximum = max(minimum, self._fit_scale * 8.0)
+        self._scale = max(minimum, min(maximum, self._scale * (1.2 if direction > 0 else 1 / 1.2)))
+        self._render()
+        event.accept()
+
+    def _render(self) -> None:
+        if self._item is None:
+            return
+        size = QSize(
+            max(1, int(self._source_size.width() * self._scale)),
+            max(1, int(self._source_size.height() * self._scale)),
+        )
+        pixmap = _texture_preview_pixmap(self._item, size, self._mode)
+        if pixmap.isNull():
+            self._label.clear()
+            return
+        self._label.setFixedSize(pixmap.size())
+        self._label.setPixmap(pixmap)
+        percent = int(round(self._scale / max(1e-6, self._fit_scale) * 100))
+        self.zoomChanged.emit(percent)
+
+
 def _show_texture_preview_dialog(parent, item: dict) -> None:
     dialog = QDialog(parent)
     dialog.setObjectName("KoiEditorTexturePreviewDialog")
@@ -1276,12 +1359,14 @@ def _show_texture_preview_dialog(parent, item: dict) -> None:
     heading.setWordWrap(True)
     layout.addWidget(heading)
 
-    preview = QLabel()
-    preview.setObjectName("KoiEditorTexturePreviewLarge")
-    preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    preview = _TextureZoomView()
     preview.setMinimumSize(480, 420)
-    preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     layout.addWidget(preview, 1)
+
+    zoom_hint = QLabel(tr("editor.texture.preview_zoom_hint"))
+    zoom_hint.setObjectName("KoiEditorTexturePreviewHint")
+    zoom_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    layout.addWidget(zoom_hint)
 
     properties = tuple(item.get("properties") or ())
     combo = None
@@ -1300,10 +1385,14 @@ def _show_texture_preview_dialog(parent, item: dict) -> None:
         layout.addWidget(combo)
 
     def refresh(_index=0):
-        target = QSize(max(10, preview.width() - 8), max(10, preview.height() - 8))
         mode = combo.currentData() if combo is not None else "raw"
-        pixmap = _texture_preview_pixmap(item, target, mode)
-        preview.setPixmap(pixmap)
+        preview.set_preview(item, mode)
+
+    preview.zoomChanged.connect(
+        lambda percent: zoom_hint.setText(
+            f"{tr('editor.texture.preview_zoom_hint')} · {percent}%"
+        )
+    )
 
     if combo is not None:
         combo.currentIndexChanged.connect(refresh)

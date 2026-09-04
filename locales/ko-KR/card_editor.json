@@ -82,6 +82,7 @@
     "editor.texture.properties": "용도: {properties}",
     "editor.texture.preview_title": "텍스처 미리보기",
     "editor.texture.preview_click_hint": "클릭하여 크게 보기",
+    "editor.texture.preview_zoom_hint": "스크롤로 확대/축소 · 스크롤바로 세부 정보 확인",
     "editor.texture.select_all": "모두 선택",
     "editor.texture.select_none": "모두 해제",
     "editor.texture.invert": "반전",

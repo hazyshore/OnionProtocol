@@ -82,6 +82,7 @@
     "editor.texture.properties": "Назначение: {properties}",
     "editor.texture.preview_title": "Предпросмотр текстуры",
     "editor.texture.preview_click_hint": "Нажмите для увеличения",
+    "editor.texture.preview_zoom_hint": "Прокрутка — масштаб · полосы прокрутки — детали",
     "editor.texture.select_all": "Выбрать все",
     "editor.texture.select_none": "Снять выбор",
     "editor.texture.invert": "Инвертировать",
