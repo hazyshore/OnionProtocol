@@ -5,16 +5,24 @@ from pathlib import Path
 
 import pytest
 
-from core.koi_loader.plugin_cloud_catalog import CloudArtifact, CloudPluginRelease
-from core.koi_loader.plugin_manager import PluginScanResult, restore_plugin_operation_batch
+from core.koi_loader.plugin_cloud_catalog import CloudArtifact, CloudPluginDependency, CloudPluginRelease
+from core.koi_loader.plugin_manager import (
+    PluginDependency,
+    PluginDeclaration,
+    PluginFileRecord,
+    PluginScanResult,
+    restore_plugin_operation_batch,
+)
 from core.koi_loader.plugin_package import PluginPackageManifest, ValidatedPluginPackage
 from core.koi_loader.plugin_version_plan import (
     CloudPluginInstallPlan,
     CloudPluginTargetFile,
     PluginReceipt,
     PluginReceiptFile,
+    PluginVersionPlanError,
     apply_cloud_plugin_install,
     load_plugin_receipt,
+    prepare_cloud_plugin_install,
 )
 from core.koi_loader.sideloader_cache import GameProcessCheck
 
@@ -96,3 +104,87 @@ def test_failed_post_install_verification_rolls_back_files_and_receipt(tmp_path:
         apply_cloud_plugin_install(plan, config=config, process_check=GameProcessCheck())
     assert target.read_bytes() == old
     assert load_plugin_receipt(root, "sample.plugin").release_id == "sample-1"
+
+
+def _prepare_fixture(tmp_path: Path, *, candidate_dependency_kind: str = "hard"):
+    root = tmp_path / "Koikatu"
+    bepinex = root / "BepInEx"
+    plugins = bepinex / "plugins"
+    plugins.mkdir(parents=True)
+    dependency_record = PluginFileRecord(
+        path=str(plugins / "ExtendedSave.dll"),
+        declarations=[PluginDeclaration(guid="com.bepis.bepinex.extendedsave", version="21.1.3")],
+    )
+    current_scan = PluginScanResult("kk", str(bepinex), records=[dependency_record])
+    candidate_record = PluginFileRecord(
+        path=str(tmp_path / "candidate" / "BepInEx" / "plugins" / "Sample.dll"),
+        declarations=[PluginDeclaration(
+            guid="com.example.sample",
+            version="2.0.0",
+            dependencies=[PluginDependency("com.bepis.bepinex.extendedsave", candidate_dependency_kind)],
+        )],
+    )
+    candidate_scan = PluginScanResult("kk", str(tmp_path / "candidate" / "BepInEx"), records=[candidate_record])
+    release = CloudPluginRelease(
+        package_id="sample.plugin", release_id="sample-2", version="2.0.0", channel="stable",
+        status="active", games=("kk",), published_at="", changelog="", minimum_client_version="",
+        guids=("com.example.sample",),
+        dependencies=(CloudPluginDependency("com.bepis.bepinex.extendedsave", "hard", "19.4"),),
+        conflicts=(), owned_paths=(),
+        artifact=CloudArtifact("kk/sample.plugin/2.0.0/package.zip", 1, "a" * 64),
+    )
+    package = ValidatedPluginPackage(
+        str(tmp_path / "candidate.zip"), "a" * 64, 1,
+        PluginPackageManifest("sample.plugin", "sample-2", "2.0.0", ("kk",), ("com.example.sample",), []),
+    )
+    return root, bepinex, current_scan, candidate_scan, release, package
+
+
+def test_prepare_allows_catalog_minimum_when_candidate_metadata_omits_it(tmp_path: Path, monkeypatch) -> None:
+    root, bepinex, current_scan, candidate_scan, release, package = _prepare_fixture(tmp_path)
+
+    monkeypatch.setattr(
+        "core.koi_loader.plugin_version_plan.inspect_plugin_package",
+        lambda *_args, **_kwargs: package,
+    )
+
+    def fake_extract(_package, target):
+        path = Path(target)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    monkeypatch.setattr("core.koi_loader.plugin_version_plan.extract_plugin_package", fake_extract)
+    monkeypatch.setattr("core.koi_loader.plugin_version_plan._copy_metadata_reference_assemblies", lambda *_args: None)
+    monkeypatch.setattr("core.koi_loader.plugin_version_plan._scan_plugin_path", lambda *_args: candidate_scan)
+
+    plan = prepare_cloud_plugin_install(
+        package.archive_path, release, game="kk",
+        config={"kk_root": str(root), "kk_bepinex": str(bepinex)}, current_scan=current_scan,
+    )
+    assert plan.blockers == []
+
+
+def test_prepare_still_rejects_candidate_dependency_kind_mismatch(tmp_path: Path, monkeypatch) -> None:
+    root, bepinex, current_scan, candidate_scan, release, package = _prepare_fixture(
+        tmp_path, candidate_dependency_kind="soft",
+    )
+    monkeypatch.setattr(
+        "core.koi_loader.plugin_version_plan.inspect_plugin_package",
+        lambda *_args, **_kwargs: package,
+    )
+
+    def fake_extract(_package, target):
+        path = Path(target)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    monkeypatch.setattr("core.koi_loader.plugin_version_plan.extract_plugin_package", fake_extract)
+    monkeypatch.setattr("core.koi_loader.plugin_version_plan._copy_metadata_reference_assemblies", lambda *_args: None)
+    monkeypatch.setattr("core.koi_loader.plugin_version_plan._scan_plugin_path", lambda *_args: candidate_scan)
+
+    with pytest.raises(PluginVersionPlanError) as exc_info:
+        prepare_cloud_plugin_install(
+            package.archive_path, release, game="kk",
+            config={"kk_root": str(root), "kk_bepinex": str(bepinex)}, current_scan=current_scan,
+        )
+    assert exc_info.value.code == "candidate_dependency_mismatch"

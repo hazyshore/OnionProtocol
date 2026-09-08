@@ -210,7 +210,22 @@ def prepare_cloud_plugin_install(
             (dependency.guid.casefold(), dependency.kind.casefold(), dependency.minimum_version)
             for dependency in release.dependencies
         }
-        if actual_dependencies != expected_dependencies:
+        # A plugin's metadata can omit a minimum version even when the cloud
+        # catalog records one.  The catalog requirement is authoritative and
+        # is checked against the final installed dependency set by
+        # ``_evaluate_cloud_plan`` below.  At this stage we only validate the
+        # dependency identity and kind advertised by the candidate, otherwise
+        # a valid package is rejected solely because its DLL has less detail
+        # than the catalog entry.
+        actual_dependency_slots = {
+            (guid, kind)
+            for guid, kind, _minimum_version in actual_dependencies
+        }
+        expected_dependency_slots = {
+            (guid, kind)
+            for guid, kind, _minimum_version in expected_dependencies
+        }
+        if actual_dependency_slots != expected_dependency_slots:
             raise PluginVersionPlanError(
                 "candidate_dependency_mismatch",
                 f"actual={sorted(actual_dependencies)} expected={sorted(expected_dependencies)}",
