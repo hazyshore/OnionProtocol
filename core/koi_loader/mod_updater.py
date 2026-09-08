@@ -1400,6 +1400,39 @@ def discover_mod_updates(
             return plan
         save_update_sources(sources, cache_path)
     plan.sources = sources
+    # The public BetterRepack crawler is only a file mirror.  Keep the
+    # official KKManager manifest and comparison logic authoritative, and use
+    # the crawler only as an optional download node/fallback.
+    mirror_files = None
+    mirror_mode = "auto"
+    mirror_url = ""
+    try:
+        mirror_settings = config.get("mod_upgrade") if isinstance(config, Mapping) and isinstance(config.get("mod_upgrade"), Mapping) else {}
+        mirror_mode = str(mirror_settings.get("download_source") or "auto").casefold()
+        has_ftp_source = any(urllib.parse.urlsplit(item.url).scheme.casefold() == "ftp" for item in sources)
+        if (has_ftp_source or mirror_mode == "betterrepack") and mirror_mode in {"auto", "betterrepack", "official"} and mirror_mode != "official":
+            from .mod_update_mirror import (
+                DEFAULT_BETTERREPACK_MIRROR_INDEX_URL,
+                _read_betterrepack_index,
+            )
+            mirror_url = str(
+                mirror_settings.get("betterrepack_mirror_url")
+                or (config.get("mod_upgrade_betterrepack_mirror_url") if isinstance(config, Mapping) else "")
+                or DEFAULT_BETTERREPACK_MIRROR_INDEX_URL
+            ).strip()
+            mirror_files = _read_betterrepack_index(
+                mirror_url,
+                cache_path=cache_path,
+                force_refresh=force_refresh,
+                timeout=timeout,
+                cancel=cancel,
+            )
+            plan.warnings.append("BetterRepack HTTPS mirror available as a download node")
+    except Exception as exc:
+        # A mirror outage must never prevent official discovery.
+        mirror_files = None
+        if mirror_mode not in {"official", ""}:
+            plan.warnings.append(f"BetterRepack mirror unavailable: {_redacted_error(exc)}")
     def read_source(source: ModUpdateSource) -> tuple[ModUpdateSource, list[ModUpdateManifest], dict[str, bytes]]:
         parsed: list[ModUpdateManifest] = []
         bodies: dict[str, bytes] = {}
@@ -1501,8 +1534,26 @@ def discover_mod_updates(
                 if remote_files is None:
                     remote_files = None if force_refresh else _load_cached_remote_files(candidate, cache_path)
                     if remote_files is None:
-                        remote_files = list_remote_files(candidate, timeout=timeout, cancel=cancel, config=config)
-                        _cache_remote_files(remote_files, cache_path)
+                        try:
+                            remote_files = list_remote_files(candidate, timeout=timeout, cancel=cancel, config=config)
+                            _cache_remote_files(remote_files, cache_path)
+                        except Exception:
+                            # FTP credentials/control connection can fail even
+                            # though the official manifest was readable.  In
+                            # that case use the public mirror's file tree to
+                            # build the plan, while retaining the official
+                            # manifest for GUID/version/conditions.
+                            if mirror_files and mirror_mode in {"auto", "betterrepack"}:
+                                from .mod_update_mirror import betterrepack_files_for_manifest
+                                remote_files = betterrepack_files_for_manifest(
+                                    candidate,
+                                    mirror_files,
+                                    source_url=mirror_url or "https://mod.xrmpc.com/betterrepack_crawl.ndjson",
+                                )
+                                if not remote_files:
+                                    raise
+                            else:
+                                raise
                 active_manifest = candidate
                 break
             except Exception as exc:
@@ -1513,6 +1564,30 @@ def discover_mod_updates(
             return ModUpdateTask(manifest=manifest, status="error", error=detail)
         try:
             task = build_update_task(active_manifest, remote_files or [], root)
+            if mirror_files:
+                from .mod_update_mirror import match_betterrepack_files
+                matched_mirror = match_betterrepack_files(
+                    active_manifest,
+                    remote_files or [],
+                    mirror_files,
+                    source_url=mirror_url or "https://mod.xrmpc.com/betterrepack_crawl.ndjson",
+                )
+                if matched_mirror:
+                    # Preserve official URLs for automatic retry.  In explicit
+                    # mirror mode, switch the selected item to HTTPS while the
+                    # official file list remains the fallback.
+                    if mirror_mode == "betterrepack":
+                        official_by_path = {
+                            item.relative_path.casefold(): item for item in (remote_files or [])
+                        }
+                        for item in task.items:
+                            mirror = next(
+                                (value for value in matched_mirror if value.relative_path.casefold() == item.relative_path.casefold()),
+                                None,
+                            )
+                            if mirror is not None and item.is_download:
+                                item.remote_url = mirror.remote_url
+                    task.fallback_files = list(matched_mirror) if mirror_mode == "auto" else list(remote_files or [])
             if p2p_enabled and active_manifest.torrent_file_name and remote_files and str(remote_files[0].remote_url).startswith("torrent://"):
                 try:
                     task.torrent_descriptor = _read_torrent_descriptor(active_manifest, timeout, config)

@@ -134,6 +134,11 @@ class ModUpgradePage(QObject):
             "p2p_port_forward": False,
             "p2p_upload_limit": 0,
             "p2p_seed_after_complete": True,
+            # Official KKManager metadata remains authoritative.  This only
+            # selects the file download node (the mirror is HTTPS fallback in
+            # automatic mode).
+            "download_source": "auto",
+            "betterrepack_mirror_url": "https://mod.xrmpc.com/betterrepack_crawl.ndjson",
         }.items():
             settings.setdefault(key, value)
         self.p2p_button = QPushButton(tr("modupgrade.simple.p2p"))
@@ -142,6 +147,19 @@ class ModUpgradePage(QObject):
         self.p2p_button.setChecked(bool(settings.get("p2p_enabled", False)))
         self.p2p_button.setToolTip(tr("modupgrade.simple.p2p_tooltip"))
         self.p2p_button.toggled.connect(lambda value: self._set_setting(settings, "p2p_enabled", bool(value)))
+        self.download_source_combo = QComboBox()
+        self.download_source_combo.setObjectName("ValueComboBox")
+        self.download_source_combo.setMinimumWidth(175)
+        self.download_source_combo.addItem("自动（官方优先，镜像备用）", "auto")
+        self.download_source_combo.addItem("官方 FTP", "official")
+        self.download_source_combo.addItem("BetterRepack HTTPS 镜像", "betterrepack")
+        current_source = str(settings.get("download_source") or "auto").casefold()
+        source_index = max(0, self.download_source_combo.findData(current_source))
+        self.download_source_combo.setCurrentIndex(source_index)
+        self.download_source_combo.setToolTip("清单始终使用 KKManager 官方清单；此项只决定文件下载节点")
+        self.download_source_combo.currentIndexChanged.connect(
+            lambda _index: self._set_setting(settings, "download_source", self.download_source_combo.currentData() or "auto")
+        )
         self.pause_button = QPushButton(tr("modupgrade.simple.pause"))
         self.pause_button.setObjectName("SecondaryActionButton")
         self.pause_button.clicked.connect(self.toggle_pause)
@@ -149,6 +167,8 @@ class ModUpgradePage(QObject):
         self.retry_button = QPushButton(tr("modupgrade.simple.retry"))
         self.retry_button.setObjectName("SecondaryActionButton")
         self.retry_button.clicked.connect(self.apply)
+        action_row.addWidget(QLabel("下载节点"))
+        action_row.addWidget(self.download_source_combo)
         self.retry_button.setVisible(False)
         self.cancel_button = QPushButton(tr("modupgrade.cancel"))
         self.cancel_button.setObjectName("SecondaryActionButton")
@@ -228,6 +248,7 @@ class ModUpgradePage(QObject):
         self.file_table.setObjectName("ModUpgradeFileTable")
         self._configure_table(self.file_table, self.file_model)
         self.file_table.setModel(self.file_model)
+        self.file_model.dataChanged.connect(self._file_selection_changed)
         self.file_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.file_table.customContextMenuRequested.connect(self._file_context_menu)
         self.file_table_frame = wrap_table(self.file_table)
@@ -293,7 +314,7 @@ class ModUpgradePage(QObject):
         return root
 
     def _set_busy(self, busy: bool, message: str = ""):
-        for button in (self.check_button, self.force_button, self.history_button, self.sources_button, self.p2p_button, self.select_button, self.clear_button, self.changed_button, self.extra_check):
+        for button in (self.check_button, self.force_button, self.history_button, self.sources_button, self.p2p_button, self.download_source_combo, self.select_button, self.clear_button, self.changed_button, self.extra_check):
             button.setEnabled(not busy)
         self.apply_button.setEnabled(not busy and self.plan is not None)
         self.cancel_button.setVisible(busy)
@@ -455,6 +476,34 @@ class ModUpgradePage(QObject):
                 horizontal,
             ),
         )
+
+    def _file_selection_changed(self, top_left, bottom_right, _roles=()):
+        """Promote an individually selected file to its parent Modpack.
+
+        The parent checkbox is a summary of the pack's selected files.  A
+        checked child must therefore make the parent visibly checked even when
+        the user did not first select the Modpack row.
+        """
+        if self.plan is None or not top_left.isValid():
+            return
+        current = self.task_table.selectionModel().currentIndex()
+        visible_tasks = self.task_model.visible_tasks()
+        if not current.isValid() or current.row() >= len(visible_tasks):
+            return
+        task = visible_tasks[current.row()]
+        has_selected = any(
+            item.selected
+            and (item.action == "extra" or (item.is_download and item.safe))
+            for item in task.items
+        )
+        if task.selected != has_selected:
+            task.selected = has_selected
+            task_index = self.task_model.index(current.row(), 0)
+            self.task_model.dataChanged.emit(
+                task_index,
+                task_index,
+                [Qt.ItemDataRole.CheckStateRole, Qt.ItemDataRole.DisplayRole],
+            )
 
     @staticmethod
     def _restore_table_scroll_position(table, vertical: int, horizontal: int):

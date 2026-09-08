@@ -8,9 +8,12 @@ from pathlib import Path
 import pytest
 
 from core.koi_loader.mod_update_mirror import (
+    BetterRepackMirrorFile,
     ModUpdateMirrorError,
     discover_mod_updates_from_mirror,
+    match_betterrepack_files,
 )
+from core.koi_loader.mod_updater import ModUpdateManifest, ModUpdateRemoteFile
 
 
 def _mirror_payload(*, complete: bool = True) -> tuple[bytes, bytes]:
@@ -171,3 +174,33 @@ def test_worker_falls_back_to_official_discovery(tmp_path: Path, monkeypatch):
     assert len(results) == 1
     assert results[0].source_mode == "official-fallback"
     assert results[0].source_error == "mirror offline"
+
+
+def test_betterrepack_files_match_official_manifest_paths_only():
+    manifest = ModUpdateManifest(
+        source_url="ftp://official.example/",
+        guid="sideloader modpack - bleeding edge",
+        name="Sideloader Modpack - Bleeding Edge",
+        client_path="mods/Sideloader Modpack - Bleeding Edge",
+        server_path="KK/mods/SideloaderModpack-BleedingEdge",
+        recursive=True,
+    )
+    official = [
+        ModUpdateRemoteFile("ftp://official.example/", manifest.guid, "Discord/a/mod.zipmod", "ftp://official.example/mod.zipmod", size=10),
+        ModUpdateRemoteFile("ftp://official.example/", manifest.guid, "missing.zipmod", "ftp://official.example/missing.zipmod", size=20),
+    ]
+    mirror = [
+        BetterRepackMirrorFile(
+            "AISHS2/Sideloader Modpack - Bleeding Edge/Discord/a/mod.zipmod",
+            "https://sideload.betterrepack.com/download/AISHS2/Sideloader%20Modpack%20-%20Bleeding%20Edge/Discord/a/mod.zipmod",
+            size=10,
+        ),
+        BetterRepackMirrorFile(
+            "AISHS2/Other Pack/missing.zipmod",
+            "https://sideload.betterrepack.com/download/AISHS2/Other%20Pack/missing.zipmod",
+            size=20,
+        ),
+    ]
+    matched = match_betterrepack_files(manifest, official, mirror)
+    assert [item.relative_path for item in matched] == ["Discord/a/mod.zipmod"]
+    assert matched[0].remote_url.startswith("https://sideload.betterrepack.com/")

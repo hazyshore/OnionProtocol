@@ -43,6 +43,11 @@ DEFAULT_MOD_UPDATE_MIRROR_URL = (
     "https://onionprotocol-mod-index-1301414656.cos.ap-shanghai.myqcloud.com/"
     "mod-index/latest.json"
 )
+# BetterRepack's public crawler is a file index, not a KKManager manifest.
+# It is therefore used only as an optional HTTPS download node for manifests
+# obtained from the official KKManager source.
+DEFAULT_BETTERREPACK_MIRROR_INDEX_URL = "https://mod.xrmpc.com/betterrepack_crawl.ndjson"
+BETTERREPACK_CACHE_MAX_AGE = 30 * 60
 MIRROR_CACHE_MAX_AGE = 30 * 60
 MIRROR_POINTER_SCHEMA = 2
 MIRROR_KIND = "onionprotocol_mod_update_index_pointer"
@@ -52,6 +57,194 @@ ProgressCallback = Callable[[str, int, int, str], bool]
 
 class ModUpdateMirrorError(RuntimeError):
     """The mirror response is unavailable or failed validation."""
+
+
+@dataclass(frozen=True)
+class BetterRepackMirrorFile:
+    """A file advertised by the BetterRepack crawler."""
+
+    path: str
+    url: str
+    size: int = 0
+    modified_at: float = 0.0
+
+
+def _mirror_name(value: object) -> str:
+    """Compare directory/file names while ignoring harmless punctuation."""
+    import re
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+
+def _parse_mirror_size(value: object) -> int:
+    text = str(value or "").strip().upper().replace(" ", "")
+    if not text or text in {"-", "DIR"}:
+        return 0
+    try:
+        if text.isdigit():
+            return int(text)
+        units = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+        for suffix, multiplier in units.items():
+            if text.endswith(suffix):
+                return int(float(text[:-1]) * multiplier)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return 0
+
+
+def _betterrepack_cache_path(cache_path: str | Path | None) -> Path:
+    root = _cache_root(cache_path)
+    return root / "betterrepack_crawl_index.json"
+
+
+def _read_betterrepack_index(
+    index_url: str = DEFAULT_BETTERREPACK_MIRROR_INDEX_URL,
+    *,
+    cache_path: str | Path | None = None,
+    force_refresh: bool = False,
+    timeout: float = 30.0,
+    cancel: Callable[[], bool] | None = None,
+) -> list[BetterRepackMirrorFile]:
+    """Read the public NDJSON index and flatten it to safe file records.
+
+    The crawler is intentionally treated as untrusted metadata: only HTTP(S)
+    URLs and relative paths under the advertised download root are accepted.
+    """
+    cancel = cancel or (lambda: False)
+    cache = _betterrepack_cache_path(cache_path)
+    raw: bytes | None = None
+    if not force_refresh:
+        try:
+            if cache.is_file() and time.time() - cache.stat().st_mtime <= BETTERREPACK_CACHE_MAX_AGE:
+                raw = cache.read_bytes()
+        except OSError:
+            raw = None
+    if raw is None:
+        raw = _read_url(index_url, timeout, cancel, max_bytes=128 * 1024 * 1024)
+        try:
+            _atomic_write(cache, raw)
+        except OSError:
+            pass
+    output: list[BetterRepackMirrorFile] = []
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if cancel():
+            break
+        try:
+            record = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        directory = str(record.get("directory_url") or "").strip()
+        entries = record.get("entries")
+        if not directory or not isinstance(entries, list):
+            continue
+        base = urllib.parse.urlsplit(directory)
+        if base.scheme.casefold() not in {"http", "https"} or not base.netloc:
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or str(entry.get("type") or "").casefold() == "folder":
+                continue
+            href = str(entry.get("href") or "").strip()
+            parsed = urllib.parse.urlsplit(href)
+            if parsed.scheme.casefold() not in {"http", "https"} or parsed.netloc != base.netloc:
+                continue
+            if not parsed.path.startswith(base.path.rstrip("/") + "/"):
+                continue
+            rel = urllib.parse.unquote(parsed.path[len(base.path.rstrip("/")) + 1:]).strip("/")
+            if not rel or any(part in {"", ".", ".."} for part in rel.split("/")):
+                continue
+            size = _parse_mirror_size(entry.get("size"))
+            output.append(BetterRepackMirrorFile(
+                path=urllib.parse.unquote(parsed.path).strip("/"),
+                url=urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, "")),
+                size=size,
+            ))
+    if not output:
+        raise ModUpdateMirrorError("BetterRepack mirror index contains no files")
+    return output
+
+
+def _betterrepack_manifest_files(
+    manifest: ModUpdateManifest,
+    mirror_files: list[BetterRepackMirrorFile],
+    *,
+    source_url: str,
+) -> dict[str, BetterRepackMirrorFile]:
+    pack_names = {
+        _mirror_name(Path(str(manifest.server_path or "")).name),
+        _mirror_name(str(manifest.name or "")),
+        _mirror_name(Path(str(manifest.client_path or "")).name),
+    }
+    pack_names.discard("")
+    if not pack_names:
+        return {}
+    candidates: dict[str, BetterRepackMirrorFile] = {}
+    for item in mirror_files:
+        parts = [p for p in str(item.path).split("/") if p]
+        if len(parts) < 2:
+            continue
+        if not any(_mirror_name(part) in pack_names for part in parts[:-1]):
+            continue
+        marker = next(i for i, part in enumerate(parts[:-1]) if _mirror_name(part) in pack_names)
+        rel = "/".join(parts[marker + 1:])
+        candidates[_mirror_name(rel)] = item
+    return candidates
+
+
+def betterrepack_files_for_manifest(
+    manifest: ModUpdateManifest,
+    mirror_files: list[BetterRepackMirrorFile],
+    *,
+    source_url: str = DEFAULT_BETTERREPACK_MIRROR_INDEX_URL,
+) -> list[ModUpdateRemoteFile]:
+    """Build a remote file list when the official FTP tree is unavailable."""
+    output: list[ModUpdateRemoteFile] = []
+    candidates = _betterrepack_manifest_files(manifest, mirror_files, source_url=source_url)
+    for key, mirror in candidates.items():
+        parts = [part for part in str(mirror.path).split("/") if part]
+        pack_names = {
+            _mirror_name(Path(str(manifest.server_path or "")).name),
+            _mirror_name(str(manifest.name or "")),
+            _mirror_name(Path(str(manifest.client_path or "")).name),
+        }
+        marker = next((i for i, part in enumerate(parts[:-1]) if _mirror_name(part) in pack_names), -1)
+        relative = "/".join(parts[marker + 1:]) if marker >= 0 else ""
+        if not relative:
+            continue
+        output.append(ModUpdateRemoteFile(
+            source_url=source_url,
+            manifest_guid=manifest.guid,
+            relative_path=relative,
+            remote_url=mirror.url,
+            size=mirror.size,
+            modified_at=mirror.modified_at,
+        ))
+    return output
+
+
+def match_betterrepack_files(
+    manifest: ModUpdateManifest,
+    official_files: list[ModUpdateRemoteFile],
+    mirror_files: list[BetterRepackMirrorFile],
+    *,
+    source_url: str = DEFAULT_BETTERREPACK_MIRROR_INDEX_URL,
+) -> list[ModUpdateRemoteFile]:
+    """Match a KKManager manifest's relative files to the public mirror."""
+    candidates = _betterrepack_manifest_files(manifest, mirror_files, source_url=source_url)
+    output: list[ModUpdateRemoteFile] = []
+    for official in official_files:
+        mirror = candidates.get(_mirror_name(official.relative_path))
+        if mirror is None:
+            continue
+        output.append(ModUpdateRemoteFile(
+            source_url=source_url,
+            manifest_guid=manifest.guid,
+            relative_path=official.relative_path,
+            remote_url=mirror.url,
+            size=mirror.size or official.size,
+            modified_at=mirror.modified_at or official.modified_at,
+        ))
+    return output
 
 
 @dataclass(frozen=True)
@@ -473,5 +666,8 @@ __all__ = [
     "MIRROR_CACHE_MAX_AGE",
     "ModUpdateMirrorError",
     "MirrorCatalog",
+    "BetterRepackMirrorFile",
+    "betterrepack_files_for_manifest",
+    "match_betterrepack_files",
     "discover_mod_updates_from_mirror",
 ]
