@@ -4,12 +4,16 @@ import time
 import unittest
 from pathlib import Path
 
+from app.i18n import configure_i18n
 from core.koi_loader.cloud_mirror import (
     CloudMirrorConfig,
     CloudMirrorDownloadResult,
     CloudMirrorEntry,
 )
-from ui.mod_completion.cloud_actions import _download_cloud_jobs_concurrently
+from ui.mod_completion.cloud_actions import (
+    _download_cloud_jobs_concurrently,
+    _localize_cloud_download_error,
+)
 
 
 class _FakeHttpClient:
@@ -37,6 +41,24 @@ class _FakeHttpClient:
 class CloudDownloadConcurrencyTests(unittest.TestCase):
     def setUp(self) -> None:
         _FakeHttpClient.instances.clear()
+        configure_i18n("zh-CN")
+
+    def test_cloud_download_errors_are_translated_for_beginners(self):
+        message = _localize_cloud_download_error(
+            "com.test.mod | Example Mod.zipmod | HTTP Error 429: download_daily_quota_exceeded"
+        )
+
+        self.assertIn("com.test.mod | Example Mod.zipmod |", message)
+        self.assertIn("每日云端下载额度已用完", message)
+        self.assertNotIn("download_daily_quota_exceeded", message)
+
+    def test_cloud_download_http_error_keeps_status_for_unknown_errors(self):
+        message = _localize_cloud_download_error(
+            "com.test.mod | Example Mod.zipmod | HTTP Error 503: upstream unavailable"
+        )
+
+        self.assertIn("云端返回 HTTP 503", message)
+        self.assertIn("upstream unavailable", message)
 
     def test_batch_uses_one_shared_client_and_at_most_three_workers(self):
         with tempfile.TemporaryDirectory() as raw_tmp:

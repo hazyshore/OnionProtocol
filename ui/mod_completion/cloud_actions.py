@@ -6,6 +6,7 @@ from __future__ import annotations
 from app.i18n import tr
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+import re
 from threading import Lock
 
 import time
@@ -835,10 +836,53 @@ def _finish_cloud_mod_download(self, result: dict[str, object]) -> None:
             str(item) for item in index_errors[:8]
         )
     if errors:
-        message += tr("modrepo.finish_cloud_mod_download.text_8926b106d1") + "\n".join(str(item) for item in errors[:8])
+        message += tr("modrepo.finish_cloud_mod_download.text_8926b106d1") + "\n".join(
+            _localize_cloud_download_error(item) for item in errors[:8]
+        )
     if hasattr(self, "log"):
         self.log(tr("modrepo.finish_cloud_status_check.text_0caceaf74d") + message.replace("\n", "\n  "))
     QMessageBox.information(self, tr("modrepo.finish_cloud_mod_download.text_19d6f4f107"), message)
+
+
+_CLOUD_DOWNLOAD_ERROR_KEYS = {
+    "download_daily_quota_exceeded": "modrepo.cloud_download_error.quota",
+    "download_rate_limited": "modrepo.cloud_download_error.rate_limited",
+    "ticket_expired": "modrepo.cloud_download_error.ticket_expired",
+    "ticket_invalid": "modrepo.cloud_download_error.ticket_invalid",
+    "invalid_ticket": "modrepo.cloud_download_error.ticket_invalid",
+    "invalid_ticket_signature": "modrepo.cloud_download_error.ticket_invalid",
+    "invalid_ticket_payload": "modrepo.cloud_download_error.ticket_invalid",
+    "ticket_token_mismatch": "modrepo.cloud_download_error.ticket_invalid",
+    "ticket_guid_mismatch": "modrepo.cloud_download_error.ticket_invalid",
+    "ticket_shader_mismatch": "modrepo.cloud_download_error.ticket_invalid",
+    "ticket_sha256_mismatch": "modrepo.cloud_download_error.ticket_invalid",
+    "object_not_found": "modrepo.cloud_download_error.object_not_found",
+}
+
+
+def _localize_cloud_download_error(error: object) -> str:
+    """Translate cloud error codes while retaining the affected Mod label."""
+    raw = " ".join(str(error or "").split())
+    if not raw:
+        return tr("modrepo.cloud_download_error.unknown")
+    parts = raw.split(" | ", 2)
+    prefix = " | ".join(parts[:2]) if len(parts) == 3 else ""
+    detail = parts[2] if len(parts) == 3 else raw
+    code = detail.rsplit(":", 1)[-1].strip().lower()
+    key = _CLOUD_DOWNLOAD_ERROR_KEYS.get(code)
+    if key:
+        translated = tr(key)
+    else:
+        match = re.match(r"HTTP Error (\d+):\s*(.*)$", detail, re.IGNORECASE)
+        if match:
+            translated = tr(
+                "modrepo.cloud_download_error.http",
+                value1=match.group(1),
+                value2=match.group(2),
+            )
+        else:
+            translated = tr("modrepo.cloud_download_error.unknown_detail", value1=detail)
+    return f"{prefix} | {translated}" if prefix else translated
 
 
 def download_mod_usage_cloud_available(self) -> None:
