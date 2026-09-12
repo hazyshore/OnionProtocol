@@ -1,7 +1,7 @@
 {
   "strings": {
     "scene.analysis.title": "場景卡分析",
-    "scene.analysis.hint": "選擇 KK/KKS Studio 場景卡 PNG，識別場景版本、物件數、內嵌角色線索和疑似 Mod 依賴，並可提取內嵌角色卡。",
+    "scene.analysis.hint": "選擇 KK/KKS Studio 場景卡 PNG，識別場景版本、物件數和內嵌角色線索，並可提取內嵌角色卡。",
     "scene.select": "選擇場景卡",
     "scene.analyze": "分析場景",
     "scene.extract": "提取內嵌角色",
@@ -48,7 +48,7 @@
     "scene.dialog.export_report": "匯出場景依賴報告",
     "scene.dialog.text_filter": "文字檔案 (*.txt);;所有檔案 (*.*)",
     "scene.prompt.check_first": "請先執行場景缺失 Mod 檢查。",
-    "scene.log.analyzed": "[場景卡工具] 分析完成：物件數 {objects}，內嵌角色 {characters}，疑似依賴 {dependencies}。",
+    "scene.log.analyzed": "[場景卡工具] 分析完成：物件數 {objects}，內嵌角色 {characters}。",
     "scene.log.json_exported": "[場景卡工具] 已匯出場景 JSON：{path}",
     "scene.log.extracted": "[場景卡工具] 已提取 {count} 張內嵌角色卡到：{path}",
     "scene.log.dependencies": "[場景卡工具] 場景依賴檢查完成：所需 {required}，缺失 {missing}，倉庫可補齊 {available}。",

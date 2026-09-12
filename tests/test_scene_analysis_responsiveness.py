@@ -59,6 +59,20 @@ def test_scene_inspection_reports_ordered_analysis_stages():
     assert updates[-1] == (100, "complete")
 
 
+def test_scene_inspection_can_skip_mod_dependency_scan():
+    blob = _scene_blob()
+    payload = SimpleNamespace(is_png=True, extra_bytes=blob, png_size=128, extra_size=len(blob))
+    with (
+        patch.object(scene_data, "read_png_payload", return_value=payload),
+        patch.object(scene_data, "extract_requirements_from_bytes") as extract,
+    ):
+        info = scene_data.inspect_scene_card(r"D:\cards\scene.png", include_dependencies=False)
+
+    extract.assert_not_called()
+    assert info.dependencies_analyzed is False
+    assert info.required_mod_count == 0
+
+
 def test_scene_analysis_worker_forwards_progress_and_result():
     expected = object()
     progress: list[tuple[int, str]] = []
@@ -112,8 +126,9 @@ def test_scene_analysis_worker_forwards_progress_and_result():
         def Process(self, **kwargs):
             return FakeProcess(**kwargs)
 
-    def fake_process_job(path, sender):
+    def fake_process_job(path, sender, include_dependencies):
         assert path == r"D:\cards\scene.png"
+        assert include_dependencies is False
         sender.send(("progress", 38, "timeline"))
         sender.send(("finished", expected))
 

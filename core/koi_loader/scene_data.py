@@ -155,6 +155,7 @@ class KoiSceneInfo:
     timeline: SceneTimelineInfo = field(default_factory=SceneTimelineInfo)
     analysis_notes: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
+    dependencies_analyzed: bool = True
     parser: str = "OnionKoiLoader.Scene"
 
 
@@ -1215,6 +1216,7 @@ def inspect_scene_card(
     path: str | Path,
     *,
     progress_callback: Callable[[int, str], None] | None = None,
+    include_dependencies: bool = True,
 ) -> KoiSceneInfo:
     path = Path(path)
     _emit_scene_progress(progress_callback, 2, "reading")
@@ -1249,14 +1251,18 @@ def inspect_scene_card(
             parse_error=tr("timeline.error.not_scene"),
         )
     )
-    _emit_scene_progress(progress_callback, 68, "dependencies")
-    requirements = filter_zipmod_requirements(extract_requirements_from_bytes(extra, source="scene_extra")) if is_scene else []
-    embedded_requirements = [
-        ModRequirement(guid=guid, source="scene_embedded_kkex")
-        for item in embedded
-        for guid in item.required_mod_guids
-    ]
-    all_requirements = requirements + embedded_requirements
+    all_requirements: list[ModRequirement] = []
+    if include_dependencies:
+        _emit_scene_progress(progress_callback, 68, "dependencies")
+        requirements = filter_zipmod_requirements(extract_requirements_from_bytes(extra, source="scene_extra")) if is_scene else []
+        embedded_requirements = [
+            ModRequirement(guid=guid, source="scene_embedded_kkex")
+            for item in embedded
+            for guid in item.required_mod_guids
+        ]
+        all_requirements = requirements + embedded_requirements
+    else:
+        _emit_scene_progress(progress_callback, 72, "report")
     required_mod_guids = _unique_requirement_guids(all_requirements)
     if is_scene and header.object_count >= 0 and not embedded:
         warnings.append(tr("report.inspect_scene_card.text_df595cae0f"))
@@ -1285,18 +1291,20 @@ def inspect_scene_card(
         timeline=timeline,
         analysis_notes=_scene_analysis_notes(header, embedded, all_requirements, scene_objects, environment) if is_scene else [],
         warnings=warnings,
+        dependencies_analyzed=bool(include_dependencies),
     )
     _emit_scene_progress(progress_callback, 100, "complete")
     return info
 
 
-def inspect_scene_card_process_job(path: str, connection) -> None:
+def inspect_scene_card_process_job(path: str, connection, include_dependencies: bool = False) -> None:
     """Run scene analysis in a child process and stream progress through a pipe."""
 
     try:
         info = inspect_scene_card(
             path,
             progress_callback=lambda value, stage: connection.send(("progress", value, stage)),
+            include_dependencies=include_dependencies,
         )
         connection.send(("finished", info))
     except Exception as exc:
@@ -1346,7 +1354,8 @@ def scene_info_to_text(info: KoiSceneInfo) -> str:
         for key, value in info.object_type_counts.items():
             lines.append(f"  {key}：{value}")
     lines.append(tr("report.scene_info_to_text.text_33fb069e07", value1=info.embedded_character_count))
-    lines.append(tr("report.scene_info_to_text.text_26bf0cefc5", value1=info.required_mod_count))
+    if info.dependencies_analyzed:
+        lines.append(tr("report.scene_info_to_text.text_26bf0cefc5", value1=info.required_mod_count))
     if info.environment and (info.environment.map_id >= 0 or info.environment.tail or info.environment.mod_header):
         lines.append("")
         lines.append(tr("report.scene_info_to_text.text_6d5da5efb3"))
@@ -1419,18 +1428,19 @@ def scene_info_to_text(info: KoiSceneInfo) -> str:
             lines.append(tr("report.scene_info_to_text.text_ddd76c3267", value1=item.header, value2=item.version))
             lines.append(tr("report.scene_info_to_text.text_7cc2a5e972", value1=item.offset, value2=item.end_offset, value3=item.face_image_size))
             lines.append(tr("report.scene_info_to_text.text_c1d4048229", value1=blocks))
-            lines.append(tr("report.scene_info_to_text.text_b418d6a6c3", value1=item.required_mod_count))
-            if item.required_mod_guids:
+            if info.dependencies_analyzed:
+                lines.append(tr("report.scene_info_to_text.text_b418d6a6c3", value1=item.required_mod_count))
+            if info.dependencies_analyzed and item.required_mod_guids:
                 sample = ", ".join(item.required_mod_guids[:8])
                 if len(item.required_mod_guids) > 8:
                     sample += f" ... +{len(item.required_mod_guids) - 8}"
                 lines.append(tr("report.scene_info_to_text.text_53d9a759ce", value1=sample))
-    if info.dependency_source_counts:
+    if info.dependencies_analyzed and info.dependency_source_counts:
         lines.append("")
         lines.append(tr("report.scene_info_to_text.text_efa4cb443d"))
         for source, count in info.dependency_source_counts.items():
             lines.append(f"  {_dependency_source_label(source)}：{count}")
-    if info.required_mod_guids:
+    if info.dependencies_analyzed and info.required_mod_guids:
         lines.append("")
         lines.append(tr("report.scene_info_to_text.text_23ad5dfcaf"))
         max_items = 80

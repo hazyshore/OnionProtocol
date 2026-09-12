@@ -1,7 +1,7 @@
 {
   "strings": {
     "scene.analysis.title": "장면 카드 분석",
-    "scene.analysis.hint": "KK/KKS 스튜디오 장면 카드 PNG를 선택하여 버전, 객체 수, 임베디드 문자 및 가능한 Mod 의존성을 식별하거나 임베디드 문자 카드를 추출합니다.",
+    "scene.analysis.hint": "KK/KKS 스튜디오 장면 카드 PNG를 선택하여 버전, 객체 수 및 임베디드 캐릭터를 식별하거나 임베디드 캐릭터 카드를 추출합니다.",
     "scene.select": "장면 카드를 선택",
     "scene.analyze": "현상 을 분석 해 보십시오",
     "scene.extract": "추출 문자",
@@ -48,7 +48,7 @@
     "scene.dialog.export_report": "수출 현장 의존성 보고",
     "scene.dialog.text_filter": "텍스트 파일 (*.txt);;모든 파일 (*.*)",
     "scene.prompt.check_first": "Mods가 실종됐는지 확인해",
-    "scene.log.analyzed": "[스케인 카드 도구] 분석 완료: {objects} 객체, {characters} 임베디드 문자, {dependencies} 가능한 의존성.",
+    "scene.log.analyzed": "[장면 카드 도구] 분석 완료: 객체 {objects}개, 임베디드 캐릭터 {characters}개.",
     "scene.log.json_exported": "[시네 카드 도구] 시네 JSON 수출: {path}",
     "scene.log.extracted": "[스케인 카드 도구] {count} 임베디드 캐릭터 카드를 추출하여 {path}",
     "scene.log.dependencies": "[스케인 카드 도구] 의존성 확인 완료: {required}가 필요하고, {missing}가 없어지고, {available}는 저장소에 사용할 수 있습니다.",

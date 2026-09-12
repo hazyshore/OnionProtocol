@@ -1,7 +1,7 @@
 {
   "strings": {
     "scene.analysis.title": "Scene Card Analysis",
-    "scene.analysis.hint": "Select a KK/KKS Studio scene card PNG to identify its version, object count, embedded characters, and possible Mod dependencies, or extract embedded character cards.",
+    "scene.analysis.hint": "Select a KK/KKS Studio scene card PNG to identify its version, object count, and embedded characters, or extract embedded character cards.",
     "scene.select": "Select Scene Card",
     "scene.analyze": "Analyze Scene",
     "scene.extract": "Extract Characters",
@@ -48,7 +48,7 @@
     "scene.dialog.export_report": "Export Scene Dependency Report",
     "scene.dialog.text_filter": "Text files (*.txt);;All files (*.*)",
     "scene.prompt.check_first": "Check the scene's missing Mods first.",
-    "scene.log.analyzed": "[Scene Card Tools] Analysis completed: {objects} objects, {characters} embedded characters, {dependencies} possible dependencies.",
+    "scene.log.analyzed": "[Scene Card Tools] Analysis completed: {objects} objects, {characters} embedded characters.",
     "scene.log.json_exported": "[Scene Card Tools] Scene JSON exported: {path}",
     "scene.log.extracted": "[Scene Card Tools] Extracted {count} embedded character cards to: {path}",
     "scene.log.dependencies": "[Scene Card Tools] Dependency check completed: {required} required, {missing} missing, {available} available in the repository.",

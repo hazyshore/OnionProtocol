@@ -3,16 +3,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QTextEdit, QVBoxLayout, QSizePolicy, QComboBox, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QTextEdit, QVBoxLayout, QSizePolicy, QWidget
 
 from app.i18n import tr
 from core.koi_tools import (
-    analyze_scene_mod_dependencies,
     export_scene_info_json,
     extract_scene_characters,
     inspect_scene_card_process_job,
     is_scene_card_file,
-    scene_dependency_report_to_text,
     scene_info_to_text,
     format_timeline_duration,
 )
@@ -41,7 +39,7 @@ class _SceneAnalysisWorker(QObject):
             receiver, sender = context.Pipe(duplex=False)
             process = context.Process(
                 target=inspect_scene_card_process_job,
-                args=(self.path, sender),
+                args=(self.path, sender, False),
                 daemon=True,
             )
             process.start()
@@ -201,31 +199,6 @@ def setup_koi_scene_page(window):
     self.koi_scene_timeline_summary.setWordWrap(True)
     timeline_layout.addWidget(self.koi_scene_timeline_summary)
     layout.addWidget(group_timeline)
-
-    group_mods, mods_layout = self.create_card(tr("scene.dependencies.title"), "KoiSharePanel")
-    _apply_scene_card_layout(mods_layout)
-    mod_hint = QLabel(tr("scene.dependencies.hint"))
-    mod_hint.setObjectName("ToolHintLabel")
-    mod_hint.setWordWrap(True)
-    mods_layout.addWidget(mod_hint)
-
-    mod_row = QHBoxLayout()
-    self.koi_scene_game_combo = QComboBox()
-    self.koi_scene_game_combo.setObjectName("ValueComboBox")
-    self.koi_scene_game_combo.addItem("KK", "kk")
-    self.koi_scene_game_combo.addItem("KKS", "kks")
-    btn_check_mods = QPushButton(tr("scene.dependencies.check"))
-    btn_check_mods.clicked.connect(lambda: check_scene_mods(self))
-    btn_export_mods = QPushButton(tr("scene.dependencies.export"))
-    btn_export_mods.clicked.connect(lambda: export_scene_mod_report(self))
-    for button in (btn_check_mods, btn_export_mods):
-        button.setFixedHeight(30)
-    mod_row.addWidget(self.koi_scene_game_combo)
-    mod_row.addWidget(btn_check_mods)
-    mod_row.addWidget(btn_export_mods)
-    mod_row.addStretch(1)
-    mods_layout.addLayout(mod_row)
-    layout.addWidget(group_mods)
 
     group_result, result_layout = self.create_card(tr("scene.results.title"), "KoiShareQueuePanel")
     _apply_scene_card_layout(result_layout)
@@ -419,7 +392,6 @@ def _apply_scene_analysis(self, info) -> None:
                 "scene.log.analyzed",
                 objects=info.object_count if info.object_count >= 0 else "-",
                 characters=info.embedded_character_count,
-                dependencies=info.required_mod_count,
             )
         )
 
@@ -535,54 +507,3 @@ def extract_scene_embedded_characters(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(output_dir))
     except Exception as exc:
         QMessageBox.warning(self, tr("scene.error.extract"), str(exc))
-
-
-def _selected_game(self) -> str:
-    combo = getattr(self, "koi_scene_game_combo", None)
-    if combo is None:
-        return "kk"
-    return str(combo.currentData() or "kk")
-
-
-def _paths_from_settings(self, game: str):
-    cfg = getattr(self, "koi_paths", {}) or {}
-    return cfg.get(f"{game}_mods", ""), cfg.get("mod_repository", "")
-
-
-def check_scene_mods(self):
-    path = _scene_path(self)
-    if not path:
-        QMessageBox.information(self, tr("scene.info.title"), tr("scene.prompt.select"))
-        return
-    game = _selected_game(self)
-    mods, repo = _paths_from_settings(self, game)
-    if not mods:
-        QMessageBox.information(self, tr("scene.info.title"), tr("scene.prompt.settings"))
-        return
-    try:
-        report = analyze_scene_mod_dependencies(path, mods, repo, game=game)
-        self.koi_scene_last_mod_report = report
-        self.koi_scene_result.setPlainText(scene_dependency_report_to_text(report))
-        if hasattr(self, "log"):
-            self.log(tr("scene.log.dependencies", required=len(report.required), missing=len(report.missing), available=len(report.available)))
-    except Exception as exc:
-        QMessageBox.warning(self, tr("scene.error.check"), str(exc))
-
-
-def export_scene_mod_report(self):
-    report = getattr(self, "koi_scene_last_mod_report", None)
-    if report is None:
-        QMessageBox.information(self, tr("scene.info.title"), tr("scene.prompt.check_first"))
-        return
-    default = str(Path(report.card_path).with_suffix(".scene_mod_report.txt"))
-    target, _ = QFileDialog.getSaveFileName(self, tr("scene.dialog.export_report"), default, tr("scene.dialog.text_filter"))
-    if not target:
-        return
-    try:
-        text = scene_dependency_report_to_text(report)
-        Path(target).write_text(text, encoding="utf-8")
-        if hasattr(self, "log"):
-            self.log(tr("scene.log.report_exported", path=target))
-        QMessageBox.information(self, tr("scene.completed.title"), tr("scene.completed.exported", path=target))
-    except Exception as exc:
-        QMessageBox.warning(self, tr("scene.error.export"), str(exc))

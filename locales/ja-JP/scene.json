@@ -1,7 +1,7 @@
 {
   "strings": {
     "scene.analysis.title": "シーンのカード分析",
-    "scene.analysis.hint": "KK/KKS スタジオシーンカード PNG を選択して,そのバージョン,オブジェクト数,埋め込み文字,および可能な Mod 依存性を識別するか,埋め込み文字カードを抽出します.",
+    "scene.analysis.hint": "KK/KKS スタジオシーンカード PNG を選択して、そのバージョン、オブジェクト数、埋め込みキャラクターを識別するか、埋め込みキャラクターカードを抽出します。",
     "scene.select": "シーンのカードを選択する",
     "scene.analyze": "場景 を 分析 する",
     "scene.extract": "文字を抜粋する",
@@ -48,7 +48,7 @@
     "scene.dialog.export_report": "輸出現場依存度報告",
     "scene.dialog.text_filter": "テキストファイル (*.txt);;すべてのファイル (*.*)",
     "scene.prompt.check_first": "Modsが 失踪した場所を確認する",
-    "scene.log.analyzed": "[シーンカードツール]解析完了: {objects}オブジェクト, {characters}埋め込み文字, {dependencies}可能な依存性.",
+    "scene.log.analyzed": "[シーンカードツール] 解析完了：オブジェクト {objects} 件、埋め込みキャラクター {characters} 件。",
     "scene.log.json_exported": "[シーンのカードツール]シーンのJSON輸出:{path}",
     "scene.log.extracted": "[シーンカードツール] {count}に埋め込まれた文字カードを抽出した: {path}",
     "scene.log.dependencies": "[シーンカードツール] 依存性チェック完了: {required} 必要, {missing} が欠落し, {available} がリポジトリで利用可能である.",

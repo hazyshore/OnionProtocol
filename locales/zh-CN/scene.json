@@ -1,7 +1,7 @@
 {
   "strings": {
     "scene.analysis.title": "场景卡分析",
-    "scene.analysis.hint": "选择 KK/KKS Studio 场景卡 PNG，识别场景版本、对象数、内嵌角色线索和疑似 Mod 依赖，并可提取内嵌角色卡。",
+    "scene.analysis.hint": "选择 KK/KKS Studio 场景卡 PNG，识别场景版本、对象数和内嵌角色线索，并可提取内嵌角色卡。",
     "scene.select": "选择场景卡",
     "scene.analyze": "分析场景",
     "scene.extract": "提取内嵌角色",
@@ -48,7 +48,7 @@
     "scene.dialog.export_report": "导出场景依赖报告",
     "scene.dialog.text_filter": "文本文件 (*.txt);;所有文件 (*.*)",
     "scene.prompt.check_first": "请先执行场景缺失 Mod 检查。",
-    "scene.log.analyzed": "[场景卡工具] 分析完成：对象数 {objects}，内嵌角色 {characters}，疑似依赖 {dependencies}。",
+    "scene.log.analyzed": "[场景卡工具] 分析完成：对象数 {objects}，内嵌角色 {characters}。",
     "scene.log.json_exported": "[场景卡工具] 已导出场景 JSON：{path}",
     "scene.log.extracted": "[场景卡工具] 已提取 {count} 张内嵌角色卡到：{path}",
     "scene.log.dependencies": "[场景卡工具] 场景依赖检查完成：所需 {required}，缺失 {missing}，仓库可补齐 {available}。",
