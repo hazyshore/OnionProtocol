@@ -69,6 +69,32 @@ def _core_app():
 
 
 class ModCheckQueueAddTests(unittest.TestCase):
+    def test_check_preparation_uses_kks_target_for_kk_card_when_kk_mods_unset(self):
+        _core_app()
+        path = "D:/cards/kk_card.png"
+        queue = _PreparedQueue([path])
+        page = QObject()
+        page.koi_paths = {"kk_mods": "", "kks_mods": "D:/KKS/mods"}
+        page.koi_zipmod_mod_check_queue_metadata = {
+            path: {"game": "kk", "card_type": "kk_character", "file_type": "character"}
+        }
+        preparation = koi_zipmod_page._ModCheckQueuePreparation(
+            page,
+            queue=queue,
+            item_count=1,
+            fallback_game="kk",
+            kk_mods="",
+            kks_mods="D:/KKS/mods",
+            primary_repo="",
+            repo_sources=[],
+        )
+
+        preparation._prepare_next_batch()
+
+        self.assertEqual(len(preparation.jobs), 1)
+        self.assertEqual(preparation.jobs[0]["game"], "kks")
+        self.assertEqual(preparation.jobs[0]["mods"], "D:/KKS/mods")
+
     def test_queue_count_does_not_walk_large_queue(self):
         queue = _PreparedQueue([f"D:/cards/card_{index}.png" for index in range(1000)])
         owner = SimpleNamespace(koi_zipmod_mod_check_queue=queue)

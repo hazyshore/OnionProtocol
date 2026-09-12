@@ -258,7 +258,13 @@ def _selected_game(self, path: str = "", folder: str = "") -> str:
 # 这个函数块负责处理路径用于游戏，供卡片浏览器 v2 调用链复用。
 def _paths_for_game(self, game: str) -> tuple[str, str]:
     cfg = getattr(self, "koi_paths", {}) or {}
-    return str(cfg.get(f"{game}_mods", "") or ""), str(cfg.get("mod_repository", "") or "")
+    game_key = str(game or "").strip().lower()
+    mods = str(cfg.get(f"{game_key}_mods", "") or "").strip()
+    # KKS can load KK zipmods.  When only a KKS Mods directory is configured,
+    # use it as the compatible target for KK cards as well.
+    if game_key == "kk" and not mods:
+        mods = str(cfg.get("kks_mods", "") or "").strip()
+    return mods, str(cfg.get("mod_repository", "") or "")
 
 
 # 这个函数块负责处理游戏卡片根目录，供卡片浏览器 v2 调用链复用。

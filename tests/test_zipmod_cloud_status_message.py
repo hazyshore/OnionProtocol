@@ -199,6 +199,21 @@ class ZipmodCloudStatusMessageTests(unittest.TestCase):
                 repository,
             )
 
+    def test_cloud_download_destination_uses_kks_for_kk_when_only_kks_is_configured(self):
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp = Path(raw_tmp)
+            kks_mods = tmp / "kks" / "mods"
+            kks_mods.mkdir(parents=True)
+            harness = _Harness()
+            harness.koi_paths = {"kk_mods": "", "kks_mods": str(kks_mods)}
+
+            self.assertEqual(
+                koi_zipmod_page._cloud_download_destination_for_usage_row(
+                    harness, {"game": "KK"}
+                ),
+                kks_mods,
+            )
+
     def test_finished_download_status_uses_actual_game_mods_destination(self):
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)

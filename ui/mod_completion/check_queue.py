@@ -900,11 +900,16 @@ class _ModCheckQueuePreparation(QObject):
                     metadata.get("file_type", "") or ""
                 ).strip().lower()
                 target_game = game or self.fallback_game
+                # KKS loads KK zipmods. If KK has no configured Mods folder,
+                # treat the sole KKS target as the effective game target so
+                # indexing and dependency checks use the KKS global source.
+                if target_game == "kk" and not self.kk_mods and self.kks_mods:
+                    target_game = "kks"
                 self.paths.append(path)
                 self.jobs.append(
                     {
                         "path": path,
-                        "game": game,
+                        "game": target_game if target_game in {"kk", "kks"} else game,
                         "file_type": file_type,
                         "fallback_game": self.fallback_game,
                         "kk_mods": self.kk_mods,

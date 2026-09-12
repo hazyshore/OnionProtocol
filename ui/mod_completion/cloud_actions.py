@@ -482,6 +482,10 @@ def _cloud_download_destination_for_usage_row(self, row: dict[str, str]) -> Path
     cfg = getattr(self, "koi_paths", {}) or {}
     game = str(row.get("game", "") or "KK").strip().lower()
     mods = str(cfg.get(f"{game}_mods", "") or "").strip()
+    # KKS is compatible with KK zipmods, so a KKS-only setup is also a valid
+    # destination for downloads requested by KK cards.
+    if game == "kk" and not mods:
+        mods = str(cfg.get("kks_mods", "") or "").strip()
     if mods and Path(mods).is_dir():
         return Path(mods)
     repos = _configured_mod_repositories(cfg)
