@@ -53,6 +53,7 @@ from ui.themes import (
     ensure_user_theme_dir,
     list_theme_options,
     load_theme,
+    theme_color,
 )
 from ui.resource_browser_v2.settings import (
     RESOURCE_BROWSER_SCAN_WORKERS_DEFAULT,
@@ -179,6 +180,7 @@ def setup_settings_page(window):
         tr("settings.paths.kk_root"),
         lambda: choose_game_root(self, "kk"),
         lambda: open_koi_path(self, "kk_root", tr("settings.paths.kk_root")),
+        manual_callback=lambda: commit_game_root(self, "kk"),
         clear_callback=lambda: clear_game_root(self, "kk"),
     )
     self.koi_kks_root_line = _path_row(
@@ -187,6 +189,7 @@ def setup_settings_page(window):
         tr("settings.paths.kks_root"),
         lambda: choose_game_root(self, "kks"),
         lambda: open_koi_path(self, "kks_root", tr("settings.paths.kks_root")),
+        manual_callback=lambda: commit_game_root(self, "kks"),
         clear_callback=lambda: clear_game_root(self, "kks"),
     )
     self.koi_repo_line = _path_row(
@@ -195,6 +198,7 @@ def setup_settings_page(window):
         tr("settings.paths.mod_repository"),
         lambda: choose_mod_repository(self),
         lambda: open_koi_path(self, "mod_repository", tr("settings.paths.mod_repository")),
+        manual_callback=lambda: commit_mod_repository(self),
     )
     self.koi_repo_2_line = _path_row(
         self,
@@ -202,6 +206,9 @@ def setup_settings_page(window):
         tr("settings.paths.mod_repository_2"),
         lambda: choose_mod_repository(self, "mod_repository_2", tr("settings.paths.mod_repository_2")),
         lambda: open_koi_path(self, "mod_repository_2", tr("settings.paths.mod_repository_2")),
+        manual_callback=lambda: commit_mod_repository(
+            self, "mod_repository_2", tr("settings.paths.mod_repository_2")
+        ),
     )
     repository_hint = QLabel(tr("settings.paths.mod_repository_hint"), group_koi)
     repository_hint.setObjectName("ToolDetailLabel")
@@ -214,6 +221,7 @@ def setup_settings_page(window):
         tr("settings.paths.scene_extract_dir"),
         lambda: choose_scene_extract_dir(self),
         lambda: open_koi_path(self, "koi_scene_extract_dir", tr("settings.paths.scene_extract_dir")),
+        manual_callback=lambda: commit_scene_extract_dir(self),
         clear_callback=lambda: clear_scene_extract_dir(self),
     )
 
@@ -246,6 +254,7 @@ def setup_settings_page(window):
         lambda: choose_tool_exe(self, "winrar", "WinRAR", "WinRAR.exe"),
         lambda: clear_tool_path(self, "winrar", "WinRAR"),
         lambda: open_tool_path(self, "winrar", "WinRAR"),
+        lambda: commit_tool_exe(self, "winrar", "WinRAR", "WinRAR.exe"),
     )
     self.sevenzip_tool_line = _tool_path_row(
         self,
@@ -254,6 +263,7 @@ def setup_settings_page(window):
         lambda: choose_tool_exe(self, "sevenzip", "7-Zip", "7z.exe"),
         lambda: clear_tool_path(self, "sevenzip", "7-Zip"),
         lambda: open_tool_path(self, "sevenzip", "7-Zip"),
+        lambda: commit_tool_exe(self, "sevenzip", "7-Zip", "7z.exe"),
     )
     self.tool_paths_status_label = QLabel(tr("settings.tools.not_loaded"), group_tools)
     self.tool_paths_status_label.setObjectName("ToolDetailLabel")
@@ -274,6 +284,9 @@ def setup_settings_page(window):
         tr("settings.output.unpack"),
         lambda: self.choose_dir(self.out_line, tr("settings.output.unpack")),
         lambda: self.open_dir_from_line(self.out_line, tr("settings.output.unpack")),
+        manual_callback=lambda: commit_task_directory(
+            self, self.out_line, tr("settings.output.unpack"), create=True
+        ),
     )
     self.out_line.setText(str(self.default_unpack_dir))
     self.cb_unpack_output_to_source = QCheckBox(tr("settings.output.source"), group_output)
@@ -287,6 +300,9 @@ def setup_settings_page(window):
         tr("settings.output.pack"),
         lambda: self.choose_dir(self.out_pack_line, tr("settings.output.pack")),
         lambda: self.open_dir_from_line(self.out_pack_line, tr("settings.output.pack")),
+        manual_callback=lambda: commit_task_directory(
+            self, self.out_pack_line, tr("settings.output.pack"), create=True
+        ),
     )
     self.out_pack_line.setText(str(self.default_pack_dir))
     self.media_line = _path_row(
@@ -295,6 +311,9 @@ def setup_settings_page(window):
         tr("settings.output.media_pool"),
         lambda: self.choose_dir(self.media_line, tr("settings.output.media_pool")),
         lambda: self.open_dir_from_line(self.media_line, tr("settings.output.media_pool")),
+        manual_callback=lambda: commit_task_directory(
+            self, self.media_line, tr("settings.output.media_pool")
+        ),
     )
     self.media_line.setPlaceholderText(tr("settings.output.media_placeholder"))
     layout.addWidget(group_output)
@@ -311,6 +330,7 @@ def setup_settings_page(window):
         tr("settings.index.directory"),
         lambda: choose_zipmod_index_dir(self),
         lambda: open_zipmod_index_dir(self),
+        manual_callback=lambda: commit_zipmod_index_dir(self),
     )
     layout.addWidget(group_index)
 
@@ -417,6 +437,7 @@ def setup_settings_page(window):
         tr("settings.performance.cache"),
         lambda: choose_resource_browser_cache_dir(self),
         lambda: open_resource_browser_cache_dir(self),
+        manual_callback=lambda: commit_resource_browser_cache_dir(self),
     )
     (
         self.resource_browser_scan_workers_combo,
@@ -498,7 +519,14 @@ def _settings_path_link(self, path: object, label: str) -> str:
         self._settings_path_link_targets = targets
     href = f"settings-path-{len(targets)}"
     targets[href] = (path_text, str(label or tr("shell.path.directory")))
-    return f'<a href="{href}">{html_escape(path_text)}</a>'
+    color = html_escape(
+        theme_color(getattr(self, "current_theme", None), "card_body_text"),
+        quote=True,
+    )
+    return (
+        f'<a href="{href}" style="color: {color}; text-decoration: underline;">'
+        f"{html_escape(path_text)}</a>"
+    )
 
 
 def open_settings_path_link(self, href: str) -> None:
@@ -529,6 +557,7 @@ def _path_row(
     choose_callback,
     open_callback,
     *,
+    manual_callback=None,
     clear_callback=None,
 ):
     row_host = QWidget(getattr(self, "tab_settings", self))
@@ -540,8 +569,11 @@ def _path_row(
     label.setMinimumWidth(96)
     line = QLineEdit(row_host)
     line.setObjectName("PathLineEdit")
-    line.setReadOnly(True)
+    line.setReadOnly(False)
+    line.setClearButtonEnabled(True)
     line.setPlaceholderText(tr("settings.path.not_set"))
+    if callable(manual_callback):
+        line.editingFinished.connect(manual_callback)
     btn_choose = QPushButton(tr("settings.path.choose"), row_host)
     btn_choose.setObjectName("SettingsPathButton")
     btn_choose.clicked.connect(choose_callback)
@@ -568,7 +600,13 @@ def _path_row(
 
 
 def _tool_path_row(
-    self, parent_layout, label_text, choose_callback, clear_callback, open_callback
+    self,
+    parent_layout,
+    label_text,
+    choose_callback,
+    clear_callback,
+    open_callback,
+    manual_callback=None,
 ):
     row_host = QWidget(getattr(self, "tab_settings", self))
     row = QHBoxLayout(row_host)
@@ -579,8 +617,11 @@ def _tool_path_row(
     label.setMinimumWidth(96)
     line = QLineEdit(row_host)
     line.setObjectName("PathLineEdit")
-    line.setReadOnly(True)
+    line.setReadOnly(False)
+    line.setClearButtonEnabled(True)
     line.setPlaceholderText(tr("settings.path.auto_detect"))
+    if callable(manual_callback):
+        line.editingFinished.connect(manual_callback)
     btn_choose = QPushButton(tr("settings.path.choose"), row_host)
     btn_choose.setObjectName("SettingsPathButton")
     btn_choose.clicked.connect(choose_callback)
@@ -1007,6 +1048,7 @@ def apply_selected_theme(self):
     loaded = self.apply_theme_reference(ref)
     self.save_config()
     refresh_theme_settings(self)
+    refresh_koi_path_settings(self)
     if hasattr(self, "log"):
         self.log(tr("settings.theme.log.switched", name=loaded.name))
 
@@ -1029,6 +1071,7 @@ def choose_theme_file(self):
     loaded = self.apply_theme_reference(path)
     self.save_config()
     refresh_theme_settings(self)
+    refresh_koi_path_settings(self)
     if loaded.errors:
         QMessageBox.warning(self, tr("settings.theme.import_warning"), "\n".join(loaded.errors[:8]))
     elif hasattr(self, "log"):
@@ -1097,6 +1140,189 @@ def _canonical_theme_ref(ref: str) -> str:
     except Exception:
         pass
     return text
+
+
+def _manual_path_text(line: QLineEdit | None) -> str:
+    """Normalize paths typed or pasted from Explorer, including quoted paths."""
+    if line is None:
+        return ""
+    text = str(line.text() or "").strip().strip('"')
+    if not text:
+        return ""
+    try:
+        return str(Path(text).expanduser().resolve(strict=False))
+    except Exception:
+        return text
+
+
+def _set_normalized_line_text(line: QLineEdit | None, value: str) -> None:
+    if line is None or line.text() == value:
+        return
+    line.blockSignals(True)
+    try:
+        line.setText(value)
+    finally:
+        line.blockSignals(False)
+
+
+def _manual_paths_equal(first: object, second: object) -> bool:
+    if not str(first or "").strip() or not str(second or "").strip():
+        return False
+    try:
+        return Path(str(first)).resolve(strict=False) == Path(str(second)).resolve(
+            strict=False
+        )
+    except Exception:
+        return str(first).strip().casefold() == str(second).strip().casefold()
+
+
+def _warn_invalid_manual_directory(self, path: str, label: str) -> None:
+    target = Path(path) if path else None
+    if target is None or not target.exists():
+        message = tr("shell.path.missing", label=label, path=path)
+    else:
+        message = tr("shell.path.not_directory", label=label, path=path)
+    QMessageBox.warning(self, tr("shell.path.open_failed_title"), message)
+
+
+def commit_game_root(self, game_key: str) -> None:
+    game = str(game_key or "").strip().lower()
+    line = getattr(self, f"koi_{game}_root_line", None)
+    path = _manual_path_text(line)
+    if not path:
+        refresh_koi_path_settings(self)
+        return
+    cfg = getattr(self, "koi_paths", {}) or {}
+    if _manual_paths_equal(path, cfg.get(f"{game}_root")):
+        _set_normalized_line_text(line, path)
+        return
+    ok, message = validate_game_root_pair(path, game, cfg)
+    if not ok:
+        QMessageBox.warning(self, tr("settings.paths.selection_error"), message)
+        refresh_koi_path_settings(self)
+        return
+    _set_normalized_line_text(line, path)
+    cfg.update(derive_game_paths(path, game))
+    self.koi_paths = cfg
+    self.save_config()
+    refresh_koi_path_settings(self)
+
+
+def commit_mod_repository(
+    self, key: str = "mod_repository", label: str = ""
+) -> None:
+    key = str(key or "mod_repository").strip() or "mod_repository"
+    label = str(label or tr("settings.paths.mod_repository"))
+    line_name = "koi_repo_2_line" if key == "mod_repository_2" else "koi_repo_line"
+    line = getattr(self, line_name, None)
+    path = _manual_path_text(line)
+    cfg = getattr(self, "koi_paths", {}) or {}
+    if not path:
+        cfg.pop(key, None)
+        self.koi_paths = cfg
+        self.save_config()
+        refresh_koi_path_settings(self)
+        return
+    if _manual_paths_equal(path, cfg.get(key)):
+        _set_normalized_line_text(line, path)
+        return
+    ok, message = validate_mod_repository(path, cfg, repository_key=key)
+    if not ok:
+        QMessageBox.warning(self, tr("settings.paths.selection_error"), message)
+        refresh_koi_path_settings(self)
+        return
+    if not _confirm_mod_repository_location(self, path, label):
+        refresh_koi_path_settings(self)
+        return
+    _set_normalized_line_text(line, path)
+    cfg[key] = path
+    self.koi_paths = cfg
+    self.save_config()
+    refresh_koi_path_settings(self)
+
+
+def commit_scene_extract_dir(self) -> None:
+    line = getattr(self, "koi_scene_extract_line", None)
+    path = _manual_path_text(line)
+    cfg = getattr(self, "koi_paths", {}) or {}
+    if _manual_paths_equal(path, cfg.get("koi_scene_extract_dir")):
+        _set_normalized_line_text(line, path)
+        return
+    if not path:
+        cfg.pop("koi_scene_extract_dir", None)
+    elif not Path(path).is_dir():
+        _warn_invalid_manual_directory(
+            self, path, tr("settings.paths.scene_extract_dir")
+        )
+        refresh_koi_path_settings(self)
+        return
+    else:
+        cfg["koi_scene_extract_dir"] = path
+        _set_normalized_line_text(line, path)
+    self.koi_paths = cfg
+    self.save_config()
+    refresh_koi_path_settings(self)
+
+
+def commit_zipmod_index_dir(self) -> None:
+    line = getattr(self, "koi_zipmod_index_line", None)
+    path = _manual_path_text(line)
+    cfg = getattr(self, "koi_paths", {}) or {}
+    current = str(cfg.get("zipmod_index_dir", "") or "").strip()
+    if _manual_paths_equal(path, current):
+        _set_normalized_line_text(line, path)
+        return
+    if not current and path == str(default_cache_path().parent):
+        return
+    if path:
+        cfg["zipmod_index_dir"] = path
+    else:
+        cfg.pop("zipmod_index_dir", None)
+    self.koi_paths = cfg
+    configure_zipmod_cache_dir(path)
+    self.save_config()
+    refresh_koi_path_settings(self)
+    try:
+        from ui.mod_repository import auto_load_zipmod_index_on_startup
+
+        auto_load_zipmod_index_on_startup(self, force=True)
+    except Exception:
+        pass
+
+
+def commit_resource_browser_cache_dir(self) -> None:
+    line = getattr(self, "resource_browser_cache_line", None)
+    path = _manual_path_text(line)
+    cfg = getattr(self, "koi_paths", {}) or {}
+    if _manual_paths_equal(path, cfg.get("resource_browser_cache_dir")):
+        _set_normalized_line_text(line, path)
+        return
+    if path:
+        cfg["resource_browser_cache_dir"] = path
+    else:
+        cfg.pop("resource_browser_cache_dir", None)
+    self.koi_paths = cfg
+    rb_cache.configure_resource_browser_cache_dir(path or None)
+    self.save_config()
+    refresh_koi_path_settings(self)
+
+
+def commit_task_directory(
+    self, line: QLineEdit | None, label: str, *, create: bool = False
+) -> None:
+    path = _manual_path_text(line)
+    _set_normalized_line_text(line, path)
+    if create and path:
+        try:
+            Path(path).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                tr("shell.path.open_failed_title"),
+                tr("shell.path.create_failed", label=label, path=path, error=exc),
+            )
+            return
+    self.save_config()
 
 
 def choose_game_root(self, game_key: str):
@@ -1411,6 +1637,37 @@ def _tool_line_text(self, key: str) -> str:
     if configured:
         return configured
     return _detected_tool_path(self, key)
+
+
+def commit_tool_exe(self, key: str, label: str, exe_name: str) -> None:
+    line_name = "winrar_tool_line" if key == "winrar" else "sevenzip_tool_line"
+    line = getattr(self, line_name, None)
+    path = _manual_path_text(line)
+    tool_paths = _tool_path_config(self)
+    if not path:
+        tool_paths.pop(key, None)
+    else:
+        if _manual_paths_equal(path, tool_paths.get(key)):
+            _set_normalized_line_text(line, path)
+            return
+        detected = _detected_tool_path(self, key)
+        if not tool_paths.get(key) and detected and _manual_paths_equal(path, detected):
+            return
+        selected = Path(path)
+        if selected.name.lower() != exe_name.lower() or not selected.is_file():
+            QMessageBox.warning(
+                self,
+                tr("settings.tools.invalid_title"),
+                tr("settings.tools.choose_valid", name=exe_name),
+            )
+            refresh_tool_path_settings(self)
+            return
+        tool_paths[key] = str(selected)
+        _set_normalized_line_text(line, str(selected))
+    if hasattr(self, "refresh_compression_tool_paths"):
+        self.refresh_compression_tool_paths()
+    self.save_config()
+    refresh_tool_path_settings(self)
 
 
 def choose_tool_exe(self, key: str, label: str, exe_name: str):

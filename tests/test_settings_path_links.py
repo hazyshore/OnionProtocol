@@ -8,11 +8,18 @@ from ui.pages.settings_page import (
 
 
 def test_settings_path_link_registers_target_and_escapes_display_text():
-    owner = SimpleNamespace(_settings_path_link_targets={})
+    owner = SimpleNamespace(
+        _settings_path_link_targets={},
+        current_theme={"card_body_text": "#6b7280"},
+    )
 
     rendered = _settings_path_link(owner, r"D:\Cards & Scenes", "场景目录")
 
-    assert rendered == '<a href="settings-path-0">D:\\Cards &amp; Scenes</a>'
+    assert rendered == (
+        '<a href="settings-path-0" '
+        'style="color: #6b7280; text-decoration: underline;">'
+        "D:\\Cards &amp; Scenes</a>"
+    )
     assert owner._settings_path_link_targets == {
         "settings-path-0": (r"D:\Cards & Scenes", "场景目录")
     }
