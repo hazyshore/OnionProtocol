@@ -13,6 +13,12 @@ dist/
 *.egg-info/
 .nuitka-cache/
 nuitka-crash-report.xml
+# Local build smoke-test artifacts and inspection dumps
+build_logs/OnionProtocol_config*
+build_logs/*.exe
+build_logs/*.rar*
+build_logs/scan_new_plugins.txt
+build_logs/wtf_dll_inspect_tmp/
 tools/monotorrent_host/bin/
 tools/monotorrent_host/obj/
 tools/plugin_metadata_host/bin/

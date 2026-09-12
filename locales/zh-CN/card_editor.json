@@ -82,7 +82,7 @@
     "editor.texture.properties": "用途：{properties}",
     "editor.texture.preview_title": "贴图预览",
     "editor.texture.preview_click_hint": "点击查看大图",
-    "editor.texture.preview_zoom_hint": "滚轮放大/缩小 · 拖动滚动条查看细节",
+    "editor.texture.preview_zoom_hint": "滚轮放大/缩小 · 左键拖动贴图 · 拖动滚动条查看细节",
     "editor.texture.select_all": "全选",
     "editor.texture.select_none": "全不选",
     "editor.texture.invert": "反选",

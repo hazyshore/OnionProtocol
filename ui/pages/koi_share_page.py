@@ -41,6 +41,7 @@ from core.koi_loader.resource_cleanup import (
 )
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.rounded_tables import wrap_table
+from ui.resource_browser_v2.browser.flow import ResourceFlowLayout
 from ui.tab_utils import make_tool_tabs_transparent
 from ui.pages.koi_share_options import (
     _checkbox_checked,
@@ -2092,7 +2093,10 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     row_output_folder.addWidget(btn_open_output_folder)
     queue_layout.addLayout(row_output_folder)
 
-    row_source_options = QHBoxLayout()
+    # These options are lengthy in Chinese and there are seven of them.  A
+    # single horizontal row overflows the compact share pane at 100% scaling;
+    # use the shared wrapping layout so every checkbox remains fully visible.
+    row_source_options = ResourceFlowLayout(horizontal_spacing=14, vertical_spacing=6)
     self.koi_share_organize_source_recursive_check = QCheckBox(tr("share.organize.recursive_cards"))
     self.koi_share_organize_source_recursive_check.setChecked(True)
     self.koi_share_organize_move_sources_check = QCheckBox(tr("share.organize.move_sources"))
@@ -2113,7 +2117,6 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     row_source_options.addWidget(self.koi_share_organize_fill_mods)
     row_source_options.addWidget(self.koi_share_organize_layout_grouped)
     row_source_options.addWidget(self.koi_share_organize_layout_centralized)
-    row_source_options.addStretch(1)
     queue_layout.addLayout(row_source_options)
 
     row_actions = QHBoxLayout()
@@ -2183,7 +2186,9 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     path_row("share.cleanup.source", "source", "share.cleanup.source_placeholder", lambda: choose_share_cleanup_source(self))
     path_row("share.cleanup.output", "output", "share.cleanup.output_placeholder", lambda: choose_share_cleanup_output(self))
 
-    options_row = QHBoxLayout()
+    # Cleanup has eleven independent switches.  Let them flow onto additional
+    # lines instead of clipping the last few labels at the right edge.
+    options_row = ResourceFlowLayout(horizontal_spacing=14, vertical_spacing=6)
     cleanup_checks = (
         ("koi_share_cleanup_normalize_mods_check", "share.cleanup.normalize_mods", "share.cleanup.tip.normalize_mods", False),
         ("koi_share_cleanup_split_scene_check", "share.cleanup.split_scene_timeline", "share.cleanup.tip.split_scene_timeline", True),
@@ -2204,7 +2209,6 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
         checkbox.toggled.connect(lambda *_: _remember_share_organize_options(self))
         setattr(self, attr_name, checkbox)
         options_row.addWidget(checkbox)
-    options_row.addStretch(1)
     cleanup_layout.addLayout(options_row)
 
     cleanup_actions = QHBoxLayout()

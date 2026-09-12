@@ -82,7 +82,7 @@
     "editor.texture.properties": "Use: {properties}",
     "editor.texture.preview_title": "Texture preview",
     "editor.texture.preview_click_hint": "Click to view larger",
-    "editor.texture.preview_zoom_hint": "Scroll to zoom · use scrollbars to inspect details",
+    "editor.texture.preview_zoom_hint": "Scroll to zoom · drag with left mouse button · use scrollbars for details",
     "editor.texture.select_all": "Select All",
     "editor.texture.select_none": "Select None",
     "editor.texture.invert": "Invert",

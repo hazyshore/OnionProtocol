@@ -679,9 +679,10 @@ class AutoUnpackerApp(QMainWindow):
             scale = float(getattr(self, "_ui_scale", 1.0))
         except Exception:
             scale = 1.0
-        if scale <= 1.0:
-            return 0.85
-        return max(0.85, min(1.42, 0.85 + (scale - 1.0) * 1.35))
+        # Keep tab text at the same nominal scale as the global stylesheet.
+        # The global stylesheet no longer applies the old 0.85 compact factor,
+        # but it also must not enlarge fixed-height controls at 100% scaling.
+        return max(1.0, min(1.42, scale))
 
     def request_responsive_ui_scale_update(self):
         if getattr(self, "_applying_ui_scale", False) or getattr(self, "_scale_update_pending", False):

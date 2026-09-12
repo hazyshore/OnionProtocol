@@ -61,7 +61,12 @@ def setup_pack_page(window):
     self.pack_pwd = QLineEdit(self.tab_pack)
     self.pack_pwd.setObjectName("ValueLineEdit")
     self.pack_pwd.setPlaceholderText(tr("pack.password.placeholder"))
-    self.pack_pwd.setMinimumWidth(160)
+    # This row also contains the Onion toggle and key-mode selector.  A
+    # 160px minimum forces the password field past the right card edge at the
+    # designed 1340x840 window size; let it shrink and keep the full guidance
+    # available through the tooltip instead.
+    self.pack_pwd.setMinimumWidth(80)
+    self.pack_pwd.setToolTip(tr("pack.password.placeholder"))
     h_row1.addWidget(self.pack_pwd, 1)
     lp.addLayout(h_row1)
 
@@ -103,7 +108,10 @@ def setup_pack_page(window):
 
     options_grid = QGridLayout()
     options_grid.setContentsMargins(0, 0, 0, 0)
-    options_grid.setHorizontalSpacing(24)
+    # Four fixed-width option columns must fit inside the right-hand pane at
+    # the designed 1340x840 window size.  A 24px gap made the final combo's
+    # drop-down subcontrol extend past the card edge and appear clipped.
+    options_grid.setHorizontalSpacing(12)
     options_grid.setVerticalSpacing(8)
     self.pack_layers = QComboBox(group_params)
     self.pack_layers.setObjectName("ValueComboBox")
@@ -172,7 +180,9 @@ def setup_pack_page(window):
         label = tr(f"pack.level.{key}") if key else str(level)
         self.pack_level.addItem(label, str(level))
     _set_combo_text(self.pack_level, str(pack_compression_level_value(DEFAULT_PACK_COMPRESSION_LEVEL)))
-    _add_pack_combo_field(options_grid, tr("pack.level.label"), self.pack_level, 158, 2, 0)
+    # 138px is enough for the longest level label while keeping the adjacent
+    # checkbox column from overlapping this combo in the compact right pane.
+    _add_pack_combo_field(options_grid, tr("pack.level.label"), self.pack_level, 138, 2, 0)
 
     self.cb_pack_use_media_name = QCheckBox(tr("pack.use_media_name"), group_params)
     self.cb_pack_use_media_name.setToolTip(tr("pack.use_media_name_tooltip"))

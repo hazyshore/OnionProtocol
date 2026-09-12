@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
+import sys
 import webbrowser
 from pathlib import Path
 
@@ -877,8 +879,25 @@ def _open_plugin_dir(self) -> None:
 
 def _open_selected_plugin_location(self) -> None:
     records = _selected_plugin_records(self)
-    if records:
-        os.startfile(str(Path(records[-1].path).parent))
+    if not records:
+        return
+
+    target = Path(str(records[-1].path or "").strip().strip('"')).expanduser()
+    try:
+        # Windows Explorer supports ``/select,`` to open the containing
+        # directory and highlight the actual plugin file.  Keep a folder
+        # fallback for records whose file has already been removed.
+        if sys.platform.startswith("win") and target.is_file():
+            subprocess.Popen(["explorer.exe", "/select,", str(target.resolve())])
+            return
+
+        location = target if target.is_dir() else target.parent
+        if sys.platform.startswith("win"):
+            os.startfile(str(location))
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(location.resolve())))
+    except (OSError, RuntimeError) as exc:
+        QMessageBox.warning(self, tr("plugin.open_location"), _message_for_error(exc))
 
 
 def _open_selected_plugin_config(self) -> None:

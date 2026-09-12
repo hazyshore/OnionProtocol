@@ -1272,15 +1272,21 @@ class _TextureZoomView(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setFrameShape(QFrame.Shape.NoFrame)
+        self.viewport().installEventFilter(self)
+        self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
         self._label = QLabel()
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._label.setObjectName("KoiEditorTextureZoomImage")
+        self._label.installEventFilter(self)
         self.setWidget(self._label)
         self._item: dict | None = None
         self._mode = "raw"
         self._fit_scale = 1.0
         self._scale = 1.0
         self._source_size = QSize(1, 1)
+        self._dragging = False
+        self._drag_start = None
+        self._drag_scroll_start = (0, 0)
 
     def set_preview(self, item: dict, mode: str = "raw") -> None:
         self._item = item
@@ -1316,15 +1322,87 @@ class _TextureZoomView(QScrollArea):
             if abs(self._scale - self._fit_scale) < 1e-6:
                 self.fit_to_window()
 
-    def wheelEvent(self, event):
-        if self._item is None or event.angleDelta().y() == 0:
-            super().wheelEvent(event)
+    def _viewport_position(self, watched, event):
+        point = event.position().toPoint()
+        if watched is self._label:
+            return self._label.mapTo(self.viewport(), point)
+        return point
+
+    def eventFilter(self, watched, event):
+        if not hasattr(self, "_label"):
+            return super().eventFilter(watched, event)
+        if watched in (self.viewport(), self._label):
+            event_type = event.type()
+            if event_type == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                self._dragging = True
+                self._drag_start = self._viewport_position(watched, event)
+                self._drag_scroll_start = (
+                    self.horizontalScrollBar().value(),
+                    self.verticalScrollBar().value(),
+                )
+                self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+                return True
+            if event_type == QEvent.Type.MouseMove and self._dragging and self._drag_start is not None:
+                current = self._viewport_position(watched, event)
+                delta = current - self._drag_start
+                self.horizontalScrollBar().setValue(self._drag_scroll_start[0] - delta.x())
+                self.verticalScrollBar().setValue(self._drag_scroll_start[1] - delta.y())
+                return True
+            if event_type == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+                self._dragging = False
+                self._drag_start = None
+                self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+                return True
+            if event_type == QEvent.Type.Wheel and self._item is not None:
+                delta = event.angleDelta().y()
+                if delta:
+                    self._zoom_at(self._viewport_position(watched, event), delta)
+                    return True
+        return super().eventFilter(watched, event)
+
+    def _center_offset(self) -> tuple[int, int]:
+        viewport = self.viewport().size()
+        return (
+            max(0, (viewport.width() - self._label.width()) // 2),
+            max(0, (viewport.height() - self._label.height()) // 2),
+        )
+
+    def _zoom_at(self, cursor, delta: int) -> None:
+        if self._item is None or delta == 0:
             return
-        direction = 1 if event.angleDelta().y() > 0 else -1
+        direction = 1 if delta > 0 else -1
+        old_scale = self._scale
+        old_offset = self._center_offset()
+        old_scroll = (
+            self.horizontalScrollBar().value(),
+            self.verticalScrollBar().value(),
+        )
         minimum = max(0.02, self._fit_scale * 0.2)
         maximum = max(minimum, self._fit_scale * 8.0)
         self._scale = max(minimum, min(maximum, self._scale * (1.2 if direction > 0 else 1 / 1.2)))
         self._render()
+        factor = self._scale / max(1e-6, old_scale)
+        # Scrollbar ranges are recalculated after the label geometry update;
+        # apply the anchor on the next event-loop turn so the new range is
+        # already available.
+        QTimer.singleShot(
+            0,
+            lambda: self._set_scroll_anchor(cursor, old_scroll, old_offset, factor),
+        )
+
+    def _set_scroll_anchor(self, cursor, old_scroll, old_offset, factor) -> None:
+        new_offset = self._center_offset()
+        self.horizontalScrollBar().setValue(
+            round((old_scroll[0] + cursor.x() - old_offset[0]) * factor + new_offset[0] - cursor.x())
+        )
+        self.verticalScrollBar().setValue(
+            round((old_scroll[1] + cursor.y() - old_offset[1]) * factor + new_offset[1] - cursor.y())
+        )
+    def wheelEvent(self, event):
+        if self._item is None or event.angleDelta().y() == 0:
+            super().wheelEvent(event)
+            return
+        self._zoom_at(event.position().toPoint(), event.angleDelta().y())
         event.accept()
 
     def _render(self) -> None:

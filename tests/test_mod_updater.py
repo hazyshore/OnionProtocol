@@ -273,6 +273,19 @@ def test_update_table_models_accept_check_state_enum_and_integer():
     assert file_model.setData(file_index, Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
     assert not item.selected
 
+    # Safe download rows are individually selectable from the file details
+    # table, while unsafe rows remain locked by the model's safety boundary.
+    download = ModUpdateItem("update", "download.bin", "download.bin", safe=True)
+    unsafe = ModUpdateItem("update", "unsafe.bin", "unsafe.bin", safe=False)
+    file_model.set_task(ModUpdateTask(manifest=task.manifest, items=[download, unsafe]))
+    download_index = file_model.index(0, 0)
+    unsafe_index = file_model.index(1, 0)
+    assert file_model.flags(download_index) & Qt.ItemFlag.ItemIsUserCheckable
+    assert not (file_model.flags(unsafe_index) & Qt.ItemFlag.ItemIsUserCheckable)
+    assert file_model.setData(download_index, Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    assert download.selected
+    assert not file_model.setData(unsafe_index, Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+
 
 def test_remote_update_index_builds_complete_tree_without_publishing_credentials(tmp_path, monkeypatch):
     from core.koi_loader import mod_update_index

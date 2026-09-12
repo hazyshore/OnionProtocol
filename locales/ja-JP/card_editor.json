@@ -82,7 +82,7 @@
     "editor.texture.properties": "用途：{properties}",
     "editor.texture.preview_title": "テクスチャプレビュー",
     "editor.texture.preview_click_hint": "クリックして拡大表示",
-    "editor.texture.preview_zoom_hint": "ホイールで拡大/縮小 · スクロールバーで詳細を確認",
+    "editor.texture.preview_zoom_hint": "ホイールで拡大/縮小 · 左ドラッグで移動 · スクロールバーで詳細を確認",
     "editor.texture.select_all": "すべて選択",
     "editor.texture.select_none": "すべて解除",
     "editor.texture.invert": "反転",

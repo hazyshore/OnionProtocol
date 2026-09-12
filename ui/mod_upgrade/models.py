@@ -136,15 +136,20 @@ class ModUpdateFileModel(QAbstractTableModel):
 
     def flags(self, index):
         flags = super().flags(index)
-        if index.isValid() and index.column() == 0 and self.items[index.row()].action == "extra":
-            flags |= Qt.ItemFlag.ItemIsUserCheckable
+        if index.isValid() and index.column() == 0:
+            item = self.items[index.row()]
+            # All safe update files can be selected individually.  Extra files
+            # retain their existing opt-in behaviour, while unsafe entries stay
+            # read-only and therefore cannot bypass the safety checks.
+            if item.action == "extra" or (item.is_download and item.safe):
+                flags |= Qt.ItemFlag.ItemIsUserCheckable
         return flags
 
     def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
         if not index.isValid() or index.column() != 0 or role != Qt.ItemDataRole.CheckStateRole:
             return False
         item = self.items[index.row()]
-        if item.action != "extra":
+        if item.action != "extra" and not (item.is_download and item.safe):
             return False
         item.selected = _is_checked_state(value)
         self.dataChanged.emit(index, index, [Qt.ItemDataRole.CheckStateRole])

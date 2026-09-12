@@ -2681,13 +2681,13 @@ def _base_dark_stylesheet():
 
 
 
-def _scale_dark_stylesheet(stylesheet: str, ui_scale: float = 1.0, text_factor: float = 0.85) -> str:
-    """Scale stylesheet pixel values while keeping text extra-compact.
+def _scale_dark_stylesheet(stylesheet: str, ui_scale: float = 1.0, text_factor: float = 1.0) -> str:
+    """Scale stylesheet pixel values while keeping text legible.
 
     The app uses Qt Widgets and many card sizes are declared in QSS.  Scaling
     those pixel values together keeps the visual layout proportional when the
-    window is resized.  Text receives an additional compact factor so the
-    content area remains dense at the default window size.
+    window is resized.  Text follows the same scale so small Chinese glyphs do
+    not collapse into an aliased, pixel-like shape at 100% Windows scaling.
     """
     import re
 
@@ -2699,7 +2699,10 @@ def _scale_dark_stylesheet(stylesheet: str, ui_scale: float = 1.0, text_factor: 
     if scale <= 1.0:
         font_scale = scale * text_factor
     else:
-        font_scale = text_factor + (scale - 1.0) * 1.35
+        # Keep typography and controls in the same visual proportion on large
+        # maximized windows; the old 1.35 slope made the relationship harder
+        # to reason about once the compact 0.85 factor was removed.
+        font_scale = text_factor + (scale - 1.0)
     font_scale = max(0.62, min(1.42, font_scale))
 
     def scale_px_value(raw: str, factor: float) -> str:
