@@ -10,6 +10,8 @@
     <file alias="icons/checkin.svg">../icons/checkin.svg</file>
     <file alias="icons/clean-log.svg">../icons/clean-log.svg</file>
     <file alias="icons/developer_avatar.png">../icons/developer_avatar.png</file>
+    <file alias="icons/eye.svg">../icons/eye.svg</file>
+    <file alias="icons/eye-off.svg">../icons/eye-off.svg</file>
     <file alias="icons/Folder-Close.svg">../icons/Folder-Close.svg</file>
     <file alias="icons/Folder-Open.svg">../icons/Folder-Open.svg</file>
     <file alias="icons/koi.svg">../icons/koi.svg</file>

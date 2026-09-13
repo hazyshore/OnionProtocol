@@ -41,6 +41,8 @@
     "settings.cloud.hint": "用於補全 KK/KKS 角色卡缺失的 Mod。訂閱後從對應平臺領取會員 Key，填寫並啟用後即可按額度下載可補資源。",
     "settings.cloud.enable": "啟用雲端補全",
     "settings.cloud.member_key": "會員 Key",
+    "settings.cloud.show_key": "顯示會員 Key",
+    "settings.cloud.hide_key": "隱藏會員 Key",
     "settings.cloud.paste": "貼上",
     "settings.cloud.clear": "清除",
     "settings.cloud.afdian": "愛發電領取",

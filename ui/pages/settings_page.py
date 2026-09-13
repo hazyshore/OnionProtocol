@@ -3,7 +3,7 @@ from pathlib import Path
 import time
 import webbrowser
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -359,6 +359,15 @@ def setup_settings_page(window):
         lambda: save_cloud_mirror_settings(self)
     )
     self.cloud_mirror_token_line.setEchoMode(QLineEdit.EchoMode.Password)
+    self.btn_cloud_key_visibility = QPushButton("", group_cloud)
+    self.btn_cloud_key_visibility.setObjectName("SettingsPathButton")
+    self.btn_cloud_key_visibility.setCheckable(True)
+    self.btn_cloud_key_visibility.setFixedSize(30, 30)
+    self.btn_cloud_key_visibility.setIconSize(QSize(17, 17))
+    self.btn_cloud_key_visibility.clicked.connect(
+        lambda visible: toggle_cloud_mirror_token_visibility(self, visible)
+    )
+    refresh_cloud_mirror_token_visibility(self)
     self.btn_cloud_key_paste = QPushButton(tr("settings.cloud.paste"), group_cloud)
     self.btn_cloud_key_paste.setObjectName("SettingsPathButton")
     self.btn_cloud_key_paste.clicked.connect(lambda: paste_cloud_mirror_key(self))
@@ -388,6 +397,7 @@ def setup_settings_page(window):
         button.setFixedHeight(30)
     key_row.addWidget(key_label)
     key_row.addWidget(self.cloud_mirror_token_line, 1)
+    key_row.addWidget(self.btn_cloud_key_visibility)
     key_row.addWidget(self.btn_cloud_key_paste)
     key_row.addWidget(self.btn_cloud_key_clear)
     key_row.addWidget(self.btn_cloud_afdian_claim_page)
@@ -805,6 +815,38 @@ def toggle_cloud_advanced_settings(self, save: bool = False):
         save_cloud_mirror_settings(self)
 
 
+def refresh_cloud_mirror_token_visibility(self) -> None:
+    line = getattr(self, "cloud_mirror_token_line", None)
+    button = getattr(self, "btn_cloud_key_visibility", None)
+    if line is None or button is None:
+        return
+    visible = bool(button.isChecked())
+    line.setEchoMode(
+        QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+    )
+    button.setToolTip(
+        tr("settings.cloud.hide_key") if visible else tr("settings.cloud.show_key")
+    )
+    button.setAccessibleName(button.toolTip())
+    icon_name = "eye-off.svg" if visible else "eye.svg"
+    icon_factory = getattr(self, "tinted_svg_icon", None)
+    if callable(icon_factory):
+        button.setIcon(
+            icon_factory(
+                icon_name,
+                theme_color(getattr(self, "current_theme", None), "path_text"),
+                17,
+            )
+        )
+
+
+def toggle_cloud_mirror_token_visibility(self, visible: bool) -> None:
+    button = getattr(self, "btn_cloud_key_visibility", None)
+    if button is not None and button.isChecked() != bool(visible):
+        button.setChecked(bool(visible))
+    refresh_cloud_mirror_token_visibility(self)
+
+
 def paste_cloud_mirror_key(self):
     line = getattr(self, "cloud_mirror_token_line", None)
     if line is None:
@@ -937,6 +979,7 @@ def refresh_cloud_mirror_settings(self):
         toggle_cloud_advanced_settings(self, save=False)
     if hasattr(self, "cloud_member_status_label"):
         self.cloud_member_status_label.setText(tr("settings.cloud.member_unchecked"))
+    refresh_cloud_mirror_token_visibility(self)
 
 
 def save_cloud_mirror_settings(self):
@@ -1049,6 +1092,7 @@ def apply_selected_theme(self):
     self.save_config()
     refresh_theme_settings(self)
     refresh_koi_path_settings(self)
+    refresh_cloud_mirror_token_visibility(self)
     if hasattr(self, "log"):
         self.log(tr("settings.theme.log.switched", name=loaded.name))
 
@@ -1072,6 +1116,7 @@ def choose_theme_file(self):
     self.save_config()
     refresh_theme_settings(self)
     refresh_koi_path_settings(self)
+    refresh_cloud_mirror_token_visibility(self)
     if loaded.errors:
         QMessageBox.warning(self, tr("settings.theme.import_warning"), "\n".join(loaded.errors[:8]))
     elif hasattr(self, "log"):

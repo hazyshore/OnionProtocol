@@ -41,6 +41,8 @@
     "settings.cloud.hint": "Download eligible Mods missing from KK/KKS character cards. Subscribe and claim a membership key from the corresponding platform, then enable the service to use your quota.",
     "settings.cloud.enable": "Enable cloud completion",
     "settings.cloud.member_key": "Membership key",
+    "settings.cloud.show_key": "Show membership key",
+    "settings.cloud.hide_key": "Hide membership key",
     "settings.cloud.paste": "Paste",
     "settings.cloud.clear": "Clear",
     "settings.cloud.afdian": "Claim on Afdian",

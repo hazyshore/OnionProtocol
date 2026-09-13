@@ -41,6 +41,8 @@
     "settings.cloud.hint": "Загрузить допустимые символы Mods, которые отсутствуют в картах символов KK/KKS. Подпишитесь и претендуйте на ключевой членский номер на соответствующей платформе, а затем позвольте сервису использовать вашу квоту.",
     "settings.cloud.enable": "Включить облачное завершение",
     "settings.cloud.member_key": "Ключ членства",
+    "settings.cloud.show_key": "Показать ключ членства",
+    "settings.cloud.hide_key": "Скрыть ключ членства",
     "settings.cloud.paste": "Паст",
     "settings.cloud.clear": "Ясно .",
     "settings.cloud.afdian": "Требование о Афдиане",

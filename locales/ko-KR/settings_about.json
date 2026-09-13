@@ -41,6 +41,8 @@
     "settings.cloud.hint": "다운로드 할 수 있는 Mods실종된KK/KKS문자 카드: 해당 플랫폼에서 회원 키를 가입하고 청구하고, 그 다음 서비스에서 당신의 비중을 사용할 수 있도록 한다.",
     "settings.cloud.enable": "클라우드 완료를 가능하게 합니다",
     "settings.cloud.member_key": "회원국 키",
+    "settings.cloud.show_key": "회원 키 표시",
+    "settings.cloud.hide_key": "회원 키 숨기기",
     "settings.cloud.paste": "파스",
     "settings.cloud.clear": "명확한 것",
     "settings.cloud.afdian": "아피디안에 대한 주장",

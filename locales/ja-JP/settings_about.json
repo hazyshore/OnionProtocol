@@ -41,6 +41,8 @@
     "settings.cloud.hint": "ZXQQTK00000QXZ 文字カードのKK/KKS に欠けている資格のあるMods をダウンロードする.該当するプラットフォームから会員キーをサインアップして請求し,その後にサービスにあなたの配当を使用できるようにする.",
     "settings.cloud.enable": "クラウド完成を有効にする",
     "settings.cloud.member_key": "会員キー",
+    "settings.cloud.show_key": "会員キーを表示",
+    "settings.cloud.hide_key": "会員キーを非表示",
     "settings.cloud.paste": "パスト",
     "settings.cloud.clear": "透明性",
     "settings.cloud.afdian": "アフディアンに対する主張",
