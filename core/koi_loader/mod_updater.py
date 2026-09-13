@@ -1643,7 +1643,10 @@ def _download_file(
     cancel: Callable[[], bool] | None = None,
     config: Mapping[str, object] | None = None,
 ) -> None:
-    parsed = urllib.parse.urlparse(str(url or ""))
+    # Normalize externally supplied/cached URLs at the final boundary too.
+    # Older catalogs occasionally stored FTP paths with literal spaces.
+    url = _normalize_remote_url(str(url or ""))
+    parsed = urllib.parse.urlparse(url)
     if parsed.scheme == "mega-object":
         query = urllib.parse.parse_qs(parsed.query)
         source = str((query.get("source") or [""])[0])
@@ -2032,6 +2035,7 @@ def _run_resumable_process(
     cancel: Callable[[], bool] | None,
     inactivity_timeout: float,
     activity_probe: Callable[[], int] | None = None,
+    progress_callback: Callable[[int], None] | None = None,
 ) -> None:
     """Run a hidden transfer process and safely restart it after a pause."""
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -2063,6 +2067,8 @@ def _run_resumable_process(
                     break
                 if activity_probe:
                     value = activity_probe()
+                    if progress_callback:
+                        progress_callback(max(0, int(value)))
                     if value != last_value:
                         last_value = value
                         last_activity = time.monotonic()
@@ -2227,15 +2233,18 @@ def _download_with_backend(
     *,
     control: ModUpdateTransferControl | None = None,
     cancel: Callable[[], bool] | None = None,
+    progress: Callable[[int, int], None] | None = None,
+    progress_total: int = 0,
 ) -> None:
     config = config or {}
     settings = config.get("mod_upgrade") if isinstance(config.get("mod_upgrade"), dict) else {}
     use_aria2 = bool(settings.get("use_aria2", True))
-    scheme = urllib.parse.urlparse(str(url or "")).scheme.casefold()
+    url = _normalize_remote_url(str(url or ""))
+    scheme = urllib.parse.urlparse(url).scheme.casefold()
     binary = _aria2_path(config) if use_aria2 and scheme in {"http", "https", "ftp"} else None
     if binary is None:
         try:
-            _download_file(url, target, timeout, control=control, cancel=cancel, config=config)
+            _download_file(url, target, timeout, progress=progress, control=control, cancel=cancel, config=config)
         except TypeError as exc:
             # Keep the small transfer seam compatible with older test and
             # plugin downloaders that accept only (url, target, timeout).
@@ -2259,6 +2268,7 @@ def _download_with_backend(
         cancel=cancel,
         inactivity_timeout=max(180.0, float(timeout)),
         activity_probe=lambda: target.stat().st_size if target.is_file() else 0,
+        progress_callback=(lambda value: progress(value, int(progress_total or 0))) if progress else None,
     )
 
 
@@ -2503,8 +2513,22 @@ def apply_mod_update(
                     else:
                         temp_target = task_root / Path(*PurePosixPath(item.relative_path).parts)
                         temp_target.parent.mkdir(parents=True, exist_ok=True)
+                        byte_progress = (
+                            (lambda done, expected, path=item.relative_path: progress("download-bytes", done, expected, path))
+                            if urllib.parse.urlsplit(str(item.remote_url or "")).scheme.casefold() in {"http", "https", "ftp"}
+                            else None
+                        )
                         try:
-                            _download_with_backend(item.remote_url, temp_target, timeout, config, control=control, cancel=cancel)
+                            _download_with_backend(
+                                item.remote_url,
+                                temp_target,
+                                timeout,
+                                config,
+                                control=control,
+                                cancel=cancel,
+                                progress=byte_progress,
+                                progress_total=item.remote_size,
+                            )
                         except InterruptedError:
                             raise
                         except Exception as primary_error:
@@ -2535,7 +2559,20 @@ def apply_mod_update(
                                 raise primary_error
                             batch.warnings.append(f"{task.manifest.name}/{item.relative_path}: source retry")
                             item.remote_url = fallback_url
-                            _download_with_backend(fallback_url, temp_target, timeout, config, control=control, cancel=cancel)
+                            _download_with_backend(
+                                fallback_url,
+                                temp_target,
+                                timeout,
+                                config,
+                                control=control,
+                                cancel=cancel,
+                                progress=(
+                                    (lambda done, expected, path=item.relative_path: progress("download-bytes", done, expected, path))
+                                    if urllib.parse.urlsplit(str(fallback_url or "")).scheme.casefold() in {"http", "https", "ftp"}
+                                    else None
+                                ),
+                                progress_total=item.remote_size,
+                            )
                     if item.remote_size and temp_target.stat().st_size != item.remote_size:
                         raise IOError(tr("modupgrade.download_size_mismatch", value1=item.relative_path))
                     if item.expected_crc32 and _file_crc32(temp_target) != item.expected_crc32:

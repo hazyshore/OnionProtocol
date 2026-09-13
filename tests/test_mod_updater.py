@@ -53,6 +53,16 @@ def test_source_list_rot13_is_decoded():
     assert result[0].url == "https://raw.example.com/updates.com"
 
 
+def test_download_url_normalizes_ftp_spaces_before_request():
+    from core.koi_loader import mod_updater
+
+    raw = "ftp://user:pass@example.test:2121/KK/mods/Sideloader Modpack - Animations/[author]Custom Animations.zipmod"
+    normalized = mod_updater._normalize_remote_url(raw)
+    assert " " not in normalized
+    assert "Sideloader%20Modpack%20-%20Animations" in normalized
+    assert "%5Bauthor%5DCustom%20Animations.zipmod" in normalized
+
+
 def test_path_traversal_is_rejected(tmp_path: Path):
     manifest = ModUpdateManifest(
         source_url="https://example.test/",

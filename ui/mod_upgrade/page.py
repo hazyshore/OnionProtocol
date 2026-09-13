@@ -370,6 +370,13 @@ class ModUpgradePage(QObject):
                 "modupgrade.simple.downloading",
                 value1=f"{current}/{total} · {message}",
             )
+        elif stage == "download-bytes":
+            # aria2/direct HTTP reports byte progress while a large file is
+            # still downloading; do not leave the file-level bar at 0%.
+            text = tr(
+                "modupgrade.simple.downloading",
+                value1=f"{_display_size(current)} / {_display_size(total)} · {message}",
+            )
         elif stage == "apply":
             text = tr(
                 "modupgrade.simple.committing",
