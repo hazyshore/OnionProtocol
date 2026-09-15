@@ -3705,6 +3705,12 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
                 border-top-right-radius: {theme_shape(theme, "radius_sm")}px;
                 border-bottom-right-radius: {theme_shape(theme, "radius_sm")}px;
             }}
+            /* ValueComboBox uses the larger input radius in the base field
+               rule; keep its arrow subcontrol clipped to the same corners. */
+            QComboBox#ValueComboBox::drop-down {{
+                border-top-right-radius: {theme_shape(theme, "radius_md")}px;
+                border-bottom-right-radius: {theme_shape(theme, "radius_md")}px;
+            }}
             QComboBox::drop-down:hover,
             QComboBox#PathComboBox::drop-down:hover,
             QComboBox#ValueComboBox::drop-down:hover,
