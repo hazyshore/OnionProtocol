@@ -117,7 +117,7 @@ class DropListWidgetTests(unittest.TestCase):
         controller = FakeController()
         for name in (
             "check_button", "force_button", "history_button", "sources_button",
-            "p2p_button", "select_button", "clear_button", "changed_button",
+            "p2p_button", "download_source_combo", "select_button", "clear_button", "changed_button",
             "extra_check",
         ):
             setattr(controller, name, FakeWidget())
