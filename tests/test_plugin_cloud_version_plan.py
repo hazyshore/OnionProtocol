@@ -13,13 +13,14 @@ from core.koi_loader.plugin_manager import (
     PluginScanResult,
     restore_plugin_operation_batch,
 )
-from core.koi_loader.plugin_package import PluginPackageManifest, ValidatedPluginPackage
+from core.koi_loader.plugin_package import PluginPackageFile, PluginPackageManifest, ValidatedPluginPackage
 from core.koi_loader.plugin_version_plan import (
     CloudPluginInstallPlan,
     CloudPluginTargetFile,
     PluginReceipt,
     PluginReceiptFile,
     PluginVersionPlanError,
+    _evaluate_cloud_plan,
     apply_cloud_plugin_install,
     load_plugin_receipt,
     prepare_cloud_plugin_install,
@@ -188,3 +189,80 @@ def test_prepare_still_rejects_candidate_dependency_kind_mismatch(tmp_path: Path
             config={"kk_root": str(root), "kk_bepinex": str(bepinex)}, current_scan=current_scan,
         )
     assert exc_info.value.code == "candidate_dependency_mismatch"
+
+
+def _path_conflict_plan(
+    tmp_path: Path,
+    relative_path: str,
+    existing: bytes,
+    incoming: bytes,
+) -> tuple[CloudPluginInstallPlan, PluginScanResult, PluginPackageFile]:
+    root = tmp_path / "Koikatu"
+    bepinex = root / "BepInEx"
+    target = root / Path(*Path(relative_path).parts)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(existing)
+    source = tmp_path / "staging" / "payload" / Path(*Path(relative_path).parts)
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(incoming)
+    manifest_file = PluginPackageFile(relative_path, len(incoming), _sha256(incoming), "resource", False)
+    release = CloudPluginRelease(
+        package_id="sample.plugin", release_id="sample-2", version="2.0.0", channel="stable",
+        status="active", games=("kk",), published_at="", changelog="", minimum_client_version="",
+        guids=("com.example.sample",), dependencies=(), conflicts=(), owned_paths=(relative_path,),
+        artifact=CloudArtifact("kk/sample.plugin/2.0.0/package.zip", 1, "a" * 64),
+    )
+    package = ValidatedPluginPackage(
+        str(tmp_path / "candidate.zip"), "a" * 64, 1,
+        PluginPackageManifest(
+            "sample.plugin", "sample-2", "2.0.0", ("kk",), ("com.example.sample",), [manifest_file],
+        ),
+    )
+    current_scan = PluginScanResult("kk", str(bepinex))
+    plan = CloudPluginInstallPlan(
+        game="kk", game_root=str(root), bepinex_path=str(bepinex), release=release,
+        package=package, staging_path=str(tmp_path / "staging"),
+        target_files=[CloudPluginTargetFile(
+            str(source), str(target), relative_path, _sha256(incoming), len(incoming), False, True,
+        )],
+        candidate_scan=PluginScanResult("kk", str(tmp_path / "staging" / "payload" / "BepInEx")),
+    )
+    return plan, current_scan, manifest_file
+
+
+def test_identical_unmanaged_resource_does_not_block_install(tmp_path: Path) -> None:
+    plan, current_scan, manifest_file = _path_conflict_plan(
+        tmp_path, "BepInEx/plugins/VideoExport/gifski/gifski.exe", b"same-helper", b"same-helper",
+    )
+
+    _evaluate_cloud_plan(plan, current_scan, {manifest_file.path.casefold(): manifest_file})
+
+    assert plan.blockers == []
+    assert len(plan.target_files) == 1
+
+
+def test_existing_documentation_is_preserved_instead_of_blocking_install(tmp_path: Path) -> None:
+    plan, current_scan, manifest_file = _path_conflict_plan(
+        tmp_path,
+        "BepInEx/plugins/OnionProtocol Licenses/IllusionMods-HSPlugins-LICENSE.txt",
+        b"existing-license",
+        b"incoming-license",
+    )
+
+    _evaluate_cloud_plan(plan, current_scan, {manifest_file.path.casefold(): manifest_file})
+
+    assert plan.blockers == []
+    assert plan.target_files == []
+    assert plan.warnings and plan.warnings[0].startswith("existing_document_preserved:")
+
+
+def test_different_unmanaged_executable_still_blocks_install(tmp_path: Path) -> None:
+    plan, current_scan, manifest_file = _path_conflict_plan(
+        tmp_path, "BepInEx/plugins/VideoExport/gifski/gifski.exe", b"old-helper", b"new-helper",
+    )
+
+    _evaluate_cloud_plan(plan, current_scan, {manifest_file.path.casefold(): manifest_file})
+
+    assert len(plan.blockers) == 1
+    assert plan.blockers[0].startswith("path_conflict:")
+    assert len(plan.target_files) == 1

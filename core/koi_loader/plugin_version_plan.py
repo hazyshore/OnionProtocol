@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -451,10 +452,29 @@ def _evaluate_cloud_plan(
         for item in (plan.current_receipt.installed_files if plan.current_receipt else [])
     }
     adoption_paths = {str(Path(record.path).resolve(strict=False)).casefold() for record in plan.adoption_records}
+    retained_target_files: list[CloudPluginTargetFile] = []
     for target_file in plan.target_files:
         target = Path(target_file.target_path).resolve(strict=False)
-        if target.exists() and str(target).casefold() not in old_managed | adoption_paths:
-            plan.blockers.append(f"path_conflict:{target}")
+        unmanaged_conflict = target.exists() and str(target).casefold() not in old_managed | adoption_paths
+        if not unmanaged_conflict:
+            retained_target_files.append(target_file)
+            continue
+        if target.is_file() and target.stat().st_size == target_file.size and _sha256(target) == target_file.sha256:
+            retained_target_files.append(target_file)
+            continue
+        manifest_file = manifest_by_path.get(target_file.receipt_path.casefold())
+        if (
+            target.is_file()
+            and manifest_file is not None
+            and manifest_file.role == "resource"
+            and not manifest_file.entrypoint
+            and _is_package_documentation(target)
+        ):
+            plan.warnings.append(f"existing_document_preserved:{target}")
+            continue
+        plan.blockers.append(f"path_conflict:{target}")
+        retained_target_files.append(target_file)
+    plan.target_files = retained_target_files
     removed_records = {str(Path(record.path).resolve(strict=False)).casefold() for record in plan.adoption_records}
     final_guids: dict[str, str] = {}
     for record in current_scan.records:
@@ -499,6 +519,18 @@ def _evaluate_cloud_plan(
                     plan.warnings.append(f"{marker}:{record.primary_name}:{dependency.guid}:{target_version}:{dependency.minimum_version}")
     if not plan.current_receipt and plan.adoption_records:
         plan.warnings.append("manual_adoption")
+
+
+def _is_package_documentation(path: Path) -> bool:
+    """Return whether an existing package resource is safe to preserve as documentation."""
+    name = path.name.casefold()
+    suffix = path.suffix.casefold()
+    if suffix not in {"", ".txt", ".md", ".markdown", ".rst", ".rtf"}:
+        return False
+    return re.search(
+        r"(?:^|[-_. ])(?:license|licence|readme|notice|copying|copyright|changelog|changes|authors)(?:$|[-_. ])",
+        name,
+    ) is not None
 
 
 def _affected_paths(plan: CloudPluginInstallPlan, game_root: Path, bepinex: Path) -> list[Path]:
