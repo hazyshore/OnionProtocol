@@ -39,6 +39,8 @@ from core.koi_loader.resource_cleanup import (
     CleanupOptions,
     CleanupPlan,
     cleanup_plan_from_manifest,
+    cleanup_manifest_path,
+    cleanup_records_root,
 )
 from ui.dialogs import configure_total_progress_dialog, fix_progress_dialog_width
 from ui.rounded_tables import wrap_table
@@ -1944,7 +1946,7 @@ def execute_share_cleanup_ui(self) -> None:
 
 
 def restore_share_cleanup_manifest_ui(self) -> None:
-    path, _ = QFileDialog.getOpenFileName(self, tr("share.cleanup.restore_title"), "", tr("share.file.json_filter"))
+    path, _ = QFileDialog.getOpenFileName(self, tr("share.cleanup.restore_title"), str(cleanup_records_root()), tr("share.file.json_filter"))
     if not path:
         return
     try:
@@ -2018,8 +2020,11 @@ def index_share_cleanup_output(self) -> None:
 
 
 def open_share_cleanup_artifact(self, kind: str) -> None:
-    output = Path(str(getattr(self, "koi_share_cleanup_last_output", "") or ""))
-    target = output / ("onion_cleanup_manifest.json" if kind == "manifest" else "cleanup_report.txt")
+    output_path = str(getattr(self, "koi_share_cleanup_last_output", "") or "")
+    if not output_path:
+        return
+    output = Path(output_path)
+    target = cleanup_manifest_path(output) if kind == "manifest" else output / "cleanup_report.txt"
     if target.is_file():
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 

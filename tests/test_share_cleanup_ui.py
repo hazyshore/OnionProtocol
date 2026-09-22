@@ -191,6 +191,20 @@ def test_author_rules_dialog_rejects_ambiguous_aliases() -> None:
     assert dialog.result() == dialog.DialogCode.Accepted
 
 
+def test_open_cleanup_manifest_resolves_internal_records(tmp_path, monkeypatch):
+    from core.koi_loader import resource_cleanup as cleanup
+    monkeypatch.setattr(cleanup, "cleanup_records_root", lambda: tmp_path / "records")
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "asset.txt").write_text("asset", encoding="utf-8")
+    result = cleanup.execute_cleanup(scan_cleanup(CleanupOptions(source_root=str(source))))
+    host = _Host()
+    host.koi_share_cleanup_last_output = result.output_root
+    with patch.object(koi_share_page.QDesktopServices, "openUrl") as open_url:
+        koi_share_page.open_share_cleanup_artifact(host, "manifest")
+    assert Path(open_url.call_args.args[0].toLocalFile()) == Path(result.manifest_path)
+
+
 def test_cleanup_paths_accept_manually_pasted_quoted_addresses(tmp_path) -> None:
     host = _Host()
     tab = QWidget(host)

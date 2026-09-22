@@ -1,10 +1,11 @@
 {
   "strings": {
+    "share.cleanup.records_overlap": "내부 작업 기록 폴더가 원본 또는 출력 폴더 안에 있습니다. 다른 폴더를 선택하세요.",
     "share.cleanup.author_grouping": "작성자 그룹",
     "share.cleanup.author_grouping.none": "그룹 없음",
     "share.cleanup.author_grouping.preserve": "최상위 작성자 폴더 유지",
     "share.cleanup.author_grouping.rules": "작성자 규칙으로 그룹화",
-    "share.cleanup.author_grouping.tip": "한 가지 방식만 선택합니다. Mod 매니페스트 작성자를 우선하고 등록된 이름과 별칭을 확인합니다. 일치하지 않으면 기존 분류를 유지하고 충돌은 미리보기에 표시합니다.",
+    "share.cleanup.author_grouping.tip": "한 가지 방식만 선택합니다. 작성자 규칙 사용 시 Mod는 작성자별로 나누지 않고 출력 루트의 Mod 폴더에 모읍니다. 다른 리소스는 등록된 이름과 별칭을 확인합니다. 일치하지 않으면 기존 분류를 유지하고 충돌은 미리보기에 표시합니다.",
     "share.cleanup.author_rules.title": "작성자 규칙…",
     "share.cleanup.author_rules.hint": "한 줄에 한 명: 표준 이름 | 별칭1 | 별칭2. 대소문자를 구분하지 않습니다. 괄호, 파일명 앞뒤, 상위 폴더를 확인합니다. 저장 후 다시 스캔하세요. 예: 一萌 | Yimeng",
     "share.cleanup.author_rules.invalid": "{line}행의 형식 또는 작성자 폴더명이 잘못되었습니다.",

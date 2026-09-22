@@ -1,10 +1,11 @@
 {
   "strings": {
+    "share.cleanup.records_overlap": "内部の整理記録フォルダーがソースまたは出力フォルダー内にあります。別のフォルダーを選択してください。",
     "share.cleanup.author_grouping": "作者別分類",
     "share.cleanup.author_grouping.none": "分類しない",
     "share.cleanup.author_grouping.preserve": "最上位の作者フォルダーを保持",
     "share.cleanup.author_grouping.rules": "作者ルールで分類",
-    "share.cleanup.author_grouping.tip": "分類方式は一つだけ選べます。Modの作者情報を優先し、他のファイルは登録名や別名で照合します。不一致は元の分類を保持し、競合はプレビューに表示します。",
+    "share.cleanup.author_grouping.tip": "分類方式は一つだけ選べます。作者ルールではModを作者別に分けず、出力先直下のModフォルダーにまとめます。他のリソースは登録名や別名で照合します。不一致は元の分類を保持し、競合はプレビューに表示します。",
     "share.cleanup.author_rules.title": "作者ルール…",
     "share.cleanup.author_rules.hint": "1行に1人：正式名 | 別名1 | 別名2。大文字と小文字は区別しません。括弧、ファイル名の先頭・末尾、親フォルダーを照合します。保存後は再スキャンしてください。例：一萌 | Yimeng",
     "share.cleanup.author_rules.invalid": "{line} 行目の形式または作者フォルダー名が無効です。",

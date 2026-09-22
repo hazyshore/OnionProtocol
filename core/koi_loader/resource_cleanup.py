@@ -1010,9 +1010,12 @@ def _apply_author_grouping(
 ) -> None:
     """Apply exactly one author grouping strategy to the classified target."""
     if options.author_grouping == "rules" and entry.target:
+        # Mods stay in the shared root Mod folder, regardless of manifest,
+        # filename or parent-folder author hints. Keep their metadata intact.
+        if entry.kind in {"mod", "mod_dir"} or entry.category == "Mod":
+            return
         relative = path.relative_to(root)
-        manifest_author = entry.author if entry.kind in {"mod", "mod_dir"} and "manifest:author" in entry.reason else ""
-        author, evidence = match_author(relative, options.author_rules, manifest_author=manifest_author)
+        author, evidence = match_author(relative, options.author_rules)
         entry.author = author
         if evidence == "conflict":
             entry.reason += ";" + tr("share.cleanup.author_rules.conflict")
@@ -1509,6 +1512,27 @@ def _manifest_payload(result: CleanupResult, stage: str) -> dict[str, object]:
     }
 
 
+def cleanup_records_root() -> Path:
+    """Durable task history, separate from organized resources and caches."""
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+    return (Path(base) / "OnionProtocol" if base else Path.home() / ".OnionProtocol") / "cleanup_tasks"
+
+
+def _cleanup_record_directory(output: str | Path) -> Path:
+    output = Path(output).resolve(strict=False)
+    key = hashlib.sha256(_path_key(output).encode("utf-8")).hexdigest()
+    return cleanup_records_root() / f"{_safe_name(output.name)[:80]}_{key[:24]}"
+
+
+def cleanup_manifest_path(path: str | Path) -> Path:
+    """Resolve an output directory or an explicit modern/legacy manifest."""
+    target = Path(path)
+    if target.is_dir():
+        internal = _cleanup_record_directory(target) / _MANIFEST_NAME
+        return internal if internal.is_file() else target / _MANIFEST_NAME
+    return target
+
+
 def execute_cleanup(
     plan: CleanupPlan,
     *,
@@ -1526,8 +1550,16 @@ def execute_cleanup(
         output_root=str(output),
         ignored=len(plan.skipped_paths),
     )
-    manifest_path = output / _MANIFEST_NAME
-    journal_path = output / _MOVE_JOURNAL_NAME
+    record_directory = _cleanup_record_directory(output)
+    # Internal records must never be created among source or output resources.
+    if _is_inside(record_directory, Path(options.source_root)) or _is_inside(record_directory, output):
+        raise ValueError(tr("share.cleanup.records_overlap"))
+    record_directory.mkdir(parents=True, exist_ok=True)
+    manifest_path = record_directory / _MANIFEST_NAME
+    journal_path = record_directory / _MOVE_JOURNAL_NAME
+    legacy_journal = output / _MOVE_JOURNAL_NAME
+    if legacy_journal.is_file() and not journal_path.exists():
+        shutil.copy2(legacy_journal, journal_path)
     result.manifest_path = str(manifest_path)
     # Keep a lightweight size index so strict duplicate checking can detect
     # identical files even when their source names (and therefore requested
@@ -1925,6 +1957,7 @@ def execute_cleanup(
         "=" * 42,
         f"Source: {options.source_root}",
         f"Output: {output}",
+        f"Task records: {record_directory}",
         f"Copied: {result.copied}",
         f"Moved: {result.moved}",
         f"Source garbage recycled: {result.source_garbage_recycled}",
@@ -1953,9 +1986,7 @@ def execute_cleanup(
 
 
 def load_cleanup_manifest(path: str | Path) -> dict[str, object]:
-    target = Path(path)
-    if target.is_dir():
-        target = target / _MANIFEST_NAME
+    target = cleanup_manifest_path(path)
     return json.loads(target.read_text(encoding="utf-8"))
 
 
@@ -1984,9 +2015,7 @@ def _load_move_journal(path: Path) -> dict[str, dict[str, object]]:
 
 
 def cleanup_plan_from_manifest(path: str | Path) -> CleanupPlan:
-    manifest_path = Path(path)
-    if manifest_path.is_dir():
-        manifest_path = manifest_path / _MANIFEST_NAME
+    manifest_path = cleanup_manifest_path(path)
     payload = load_cleanup_manifest(manifest_path)
     move_events = _load_move_journal(manifest_path.parent / _MOVE_JOURNAL_NAME)
     raw_plan = payload.get("plan") if isinstance(payload, dict) else None
@@ -2044,5 +2073,6 @@ def cleanup_plan_from_manifest(path: str | Path) -> CleanupPlan:
 
 __all__ = [
     "CleanupEntry", "CleanupOptions", "CleanupPlan", "CleanupResult", "execute_cleanup",
+    "cleanup_records_root", "cleanup_manifest_path",
     "cleanup_plan_from_manifest", "load_cleanup_manifest", "scan_cleanup", "validate_cleanup_paths",
 ]

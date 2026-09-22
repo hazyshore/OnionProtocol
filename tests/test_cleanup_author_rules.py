@@ -11,6 +11,11 @@ from core.koi_loader.author_rules import match_author, parse_author_rules
 from core.koi_loader.resource_cleanup import CleanupOptions, scan_cleanup, execute_cleanup, cleanup_plan_from_manifest
 
 
+@pytest.fixture(autouse=True)
+def isolate_cleanup_records(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.koi_loader.resource_cleanup.cleanup_records_root", lambda: tmp_path / "task_records")
+
+
 @pytest.mark.parametrize(("filename", "expected"), [
     ("[Yimeng]百合园圣娅（泳装） (5).png", "一萌"),
     ("[Numb]ChenXing-Full Bloom 2.png", "Numb"),
@@ -87,7 +92,9 @@ def test_grouping_execution_and_manifest_recovery(tmp_path):
     options = CleanupOptions(source_root=str(source), author_grouping="rules", author_rules="一萌 | Yimeng\nNumb")
     plan = scan_cleanup(options)
     by_name = {Path(entry.source).name: entry for entry in plan.entries}
-    assert by_name[mod.name].target == "一萌/Mod/[Numb]mod.zipmod"
+    assert by_name[mod.name].target == "Mod/[Numb]mod.zipmod"
+    assert by_name[mod.name].author == "Yimeng"
+    assert by_name[mod.name].source_group == ""
     assert by_name["body_overlay.png"].target == "Numb/贴图/body_overlay.png"
     result = execute_cleanup(plan)
     assert result.errors == 0
@@ -103,7 +110,28 @@ def test_grouping_execution_and_manifest_recovery(tmp_path):
     missing.unlink()
     resumed = cleanup_plan_from_manifest(result.manifest_path)
     assert len(resumed.entries) == 1
-    assert resumed.entries[0].source_group == "一萌"
-    assert resumed.entries[0].target == "一萌/Mod/[Numb]mod.zipmod"
+    assert resumed.entries[0].source_group == ""
+    assert resumed.entries[0].target == "Mod/[Numb]mod.zipmod"
     assert execute_cleanup(resumed).errors == 0
     assert missing.is_file()
+
+
+@pytest.mark.parametrize("mode", ["rules", "preserve"])
+def test_mod_folders_and_archives_only_skip_rule_grouping(tmp_path, mode):
+    source = tmp_path / "downloads"
+    author_folder = source / "Numb"
+    raw_mod = author_folder / "[Yimeng]raw"
+    (raw_mod / "abdata").mkdir(parents=True)
+    xml = "<manifest><guid>test.author.mod</guid><author>Yimeng</author><version>1</version></manifest>"
+    (raw_mod / "manifest.xml").write_text(xml, encoding="utf-8")
+    (raw_mod / "abdata" / "data").write_bytes(b"mod")
+    with zipfile.ZipFile(author_folder / "[Yimeng]archive.zipmod", "w") as archive:
+        archive.writestr("manifest.xml", xml)
+        archive.writestr("abdata/data", b"mod")
+    plan = scan_cleanup(CleanupOptions(source_root=str(source), author_grouping=mode,
+                                       normalize_mods=True))
+    assert {entry.kind for entry in plan.entries} == {"mod", "mod_dir"}
+    for entry in plan.entries:
+        assert entry.author == "Yimeng"
+        assert entry.source_group == ("Numb" if mode == "preserve" else "")
+        assert entry.target.startswith("Numb/Mod/" if mode == "preserve" else "Mod/")

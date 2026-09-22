@@ -1,10 +1,11 @@
 {
   "strings": {
+    "share.cleanup.records_overlap": "程式的整理記錄目錄位於來源或輸出目錄內，請選擇其他目錄。",
     "share.cleanup.author_grouping": "作者分組",
     "share.cleanup.author_grouping.none": "不分組",
     "share.cleanup.author_grouping.preserve": "保留第一層作者資料夾",
     "share.cleanup.author_grouping.rules": "依作者規則分組",
-    "share.cleanup.author_grouping.tip": "三種方式只能選擇一種。依規則分組時優先採用 Mod 清單作者，其餘資源匹配作者或別名；未匹配則維持原分類，衝突顯示於預覽中。",
+    "share.cleanup.author_grouping.tip": "三種方式只能選擇一種。依規則分組時，Mod 統一放在輸出根目錄的 Mod 資料夾，不依作者分組；其餘資源匹配作者或別名，未匹配維持原分類，衝突顯示於預覽中。",
     "share.cleanup.author_rules.title": "作者規則…",
     "share.cleanup.author_rules.hint": "每行一位作者：標準名稱 | 別名1 | 別名2。名稱也參與匹配，不區分大小寫。支援括號、檔名前後綴及父目錄；不猜測未知作者。儲存後須重新掃描。例如：一萌 | Yimeng",
     "share.cleanup.author_rules.invalid": "第 {line} 行格式或作者目錄名稱無效。",

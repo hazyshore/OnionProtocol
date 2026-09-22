@@ -22,6 +22,11 @@ from core.koi_loader.models import PngPayload
 from core.koi_loader.png_reader import extend_png_payload_extra
 
 
+@pytest.fixture(autouse=True)
+def isolate_cleanup_records(tmp_path, monkeypatch):
+    monkeypatch.setattr(cleanup_module, "cleanup_records_root", lambda: tmp_path / "task_records")
+
+
 def _options(root: Path, **kwargs) -> CleanupOptions:
     values = dict(
         source_root=str(root),
@@ -37,6 +42,62 @@ def _zipmod(path: Path, *, guid: str = "com.test.mod", author: str = "") -> None
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("manifest.xml", xml)
         archive.writestr("abdata/test.bytes", b"mod")
+
+
+def test_records_stay_internal_and_output_directory_can_resume(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "asset.txt").write_text("resource", encoding="utf-8")
+    plan = scan_cleanup(_options(source))
+    records = cleanup_module.cleanup_records_root()
+    assert not records.exists()  # Read-only scanning does not create history.
+    result = execute_cleanup(plan)
+    manifest = Path(result.manifest_path)
+    assert manifest.is_relative_to(records)
+    assert not list(Path(result.output_root).glob("onion_cleanup_*.json*"))
+    assert cleanup_module.cleanup_manifest_path(result.output_root) == manifest
+    assert cleanup_plan_from_manifest(result.output_root).entries == []
+    target = Path(result.output_root) / plan.entries[0].target
+    target.unlink()
+    resumed = cleanup_plan_from_manifest(result.output_root)
+    assert len(resumed.entries) == 1
+    assert execute_cleanup(resumed).errors == 0
+    assert target.read_text(encoding="utf-8") == "resource"
+
+
+def test_legacy_output_records_remain_readable(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "asset.txt").write_text("resource", encoding="utf-8")
+    result = execute_cleanup(scan_cleanup(_options(source)))
+    internal = Path(result.manifest_path)
+    legacy = Path(result.output_root) / internal.name
+    internal.replace(legacy)
+    assert cleanup_module.cleanup_manifest_path(result.output_root) == legacy
+    assert cleanup_plan_from_manifest(legacy).entries == []
+    assert cleanup_plan_from_manifest(result.output_root).entries == []
+
+
+def test_record_initialization_failure_never_moves_sources(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    asset = source / "asset.txt"
+    asset.write_text("resource", encoding="utf-8")
+    blocked = tmp_path / "not_a_directory"
+    blocked.write_bytes(b"blocked")
+    monkeypatch.setattr(cleanup_module, "cleanup_records_root", lambda: blocked)
+    plan = scan_cleanup(_options(source, move_source_files=True))
+    with pytest.raises(OSError):
+        execute_cleanup(plan)
+    assert asset.read_text(encoding="utf-8") == "resource"
+    assert not (Path(plan.options.output_root) / plan.entries[0].target).exists()
+
+
+def test_record_locations_distinguish_equal_output_names(tmp_path):
+    first = cleanup_module._cleanup_record_directory(tmp_path / "one" / "result")
+    second = cleanup_module._cleanup_record_directory(tmp_path / "two" / "result")
+    assert first != second
+    assert first.parent == second.parent == cleanup_module.cleanup_records_root()
 
 
 def test_cleanup_output_path_boundaries(tmp_path: Path) -> None:
@@ -748,7 +809,8 @@ def test_zipmod_normalization_and_author_fallback(tmp_path: Path) -> None:
     assert entry.target.count("/") == 1
     assert result.normalized == 1
     assert result.mod_standardized == 1
-    assert (Path(result.output_root) / "onion_cleanup_manifest.json").is_file()
+    assert Path(result.manifest_path).is_file()
+    assert not (Path(result.output_root) / "onion_cleanup_manifest.json").exists()
 
 
 def test_raw_mod_directory_is_packed(tmp_path: Path) -> None:
@@ -895,7 +957,8 @@ def test_cross_volume_move_uses_small_journal_and_periodic_manifest(
 
     assert result.moved == 5
     assert manifest_writes == 2
-    journal = Path(result.output_root) / "onion_cleanup_move_journal.jsonl"
+    journal = Path(result.manifest_path).parent / "onion_cleanup_move_journal.jsonl"
+    assert not (Path(result.output_root) / journal.name).exists()
     records = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
     assert len(records) == 5
     assert all(record["status"] == "move_verified" for record in records)
