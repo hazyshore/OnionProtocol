@@ -2231,7 +2231,7 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     path_row("share.cleanup.output", "output", "share.cleanup.output_placeholder", lambda: choose_share_cleanup_output(self))
 
     # Let grouping controls and switches wrap instead of clipping long labels.
-    options_row = ResourceFlowLayout(horizontal_spacing=14, vertical_spacing=6)
+    options_row = ResourceFlowLayout(horizontal_spacing=14, vertical_spacing=6, center_row_items=True)
     author_group = QWidget(self.koi_share_cleanup_panel)
     author_row = QHBoxLayout(author_group)
     author_row.setContentsMargins(0, 0, 0, 0)

@@ -514,7 +514,7 @@ def _base_dark_stylesheet():
             QDialog QPushButton {
                 background-color: #3b3e51;
                 color: #f8f8f2;
-                border: none;
+                border: 1px solid #444a61;
                 border-radius: 8px;
                 padding: 7px 14px;
                 font-size: 11px;
@@ -2389,7 +2389,7 @@ def _base_dark_stylesheet():
             QPushButton {
                 background-color: #3b3e51;
                 color: #f8f8f2;
-                border: none;
+                border: 1px solid #444a61;
                 border-radius: 8px;
                 padding: 5px 10px;
                 font-size: 11px;
@@ -2736,7 +2736,15 @@ def _theme_override_stylesheet(theme: LoadedTheme | dict[str, str] | None = None
     primary_hover_bg_end = _component_color(theme, "primary_button", "hover_background_end", theme_color(theme, "primary_button_hover_end"))
     primary_pressed_bg = _component_color(theme, "primary_button", "pressed_background", theme_color(theme, "primary_button_pressed_start"))
     primary_pressed_bg_end = _component_color(theme, "primary_button", "pressed_background_end", theme_color(theme, "primary_button_pressed_end"))
+    # Ordinary buttons opt into theme borders by default, including buttons
+    # created by QDialogButtonBox. More specific icon/close/primary selectors
+    # retain their own appearance; koiOutlinedButton remains legacy support.
     return f"""
+            QPushButton,
+            QDialog QPushButton,
+            QMessageBox QPushButton {{
+                border: {button_border_width}px solid {theme_color(theme, "button_border")};
+            }}
             QFrame#WindowShell {{
                 background: transparent;
                 border: none;

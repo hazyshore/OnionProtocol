@@ -17,6 +17,7 @@ class ResourceFlowLayout(QLayout):
         fill_rows: bool = False,
         max_columns: int = 0,
         expand_last_single: bool = False,
+        center_row_items: bool = False,
     ):
         super().__init__(parent)
         self._items = []
@@ -26,6 +27,7 @@ class ResourceFlowLayout(QLayout):
         self._fill_rows = bool(fill_rows)
         self._max_columns = max(0, int(max_columns))
         self._expand_last_single = bool(expand_last_single)
+        self._center_row_items = bool(center_row_items)
 
     # 这个函数块负责处理添加条目，服务浏览器网格、侧栏或详情的当前运行路径。
     def addItem(self, item) -> None:
@@ -109,6 +111,14 @@ class ResourceFlowLayout(QLayout):
         x = effective.x()
         y = effective.y()
         line_height = 0
+        row_items = []
+
+        def place_row() -> None:
+            if test_only:
+                return
+            for row_item, row_x, row_hint in row_items:
+                offset = (line_height - row_hint.height()) // 2 if self._center_row_items else 0
+                row_item.setGeometry(QRect(QPoint(row_x, y + offset), row_hint))
         visible_items = [item for item in self._items if self._item_is_visible(item)]
         item_width = 0
         columns = 0
@@ -148,12 +158,14 @@ class ResourceFlowLayout(QLayout):
                 next_x - self._horizontal_spacing > effective.x() + effective.width()
                 and line_height > 0
             ):
+                place_row()
+                row_items.clear()
                 x = effective.x()
                 y += line_height + self._vertical_spacing
                 next_x = x + hint.width() + self._horizontal_spacing
                 line_height = 0
-            if not test_only:
-                item.setGeometry(QRect(QPoint(x, y), hint))
+            row_items.append((item, x, hint))
             x = next_x
             line_height = max(line_height, hint.height())
+        place_row()
         return y + line_height - rect.y() + bottom
