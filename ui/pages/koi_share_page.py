@@ -33,6 +33,7 @@ from PySide6.QtCore import QUrl
 
 from app.i18n import tr
 from core.koi_tools import detect_card
+from core.koi_loader.author_rules import DEFAULT_AUTHOR_RULES
 from core.koi_loader.g_pack_baseline import is_builtin_guid_baseline_path
 from core.koi_loader.resource_cleanup import (
     CleanupOptions,
@@ -78,6 +79,7 @@ from ui.pages.koi_share_organize_workers import (
     ShareCleanupExecuteWorker,
     ShareCleanupIndexWorker,
 )
+from ui.pages.koi_share_author_rules import AuthorRulesDialog
 from ui.pages.koi_share_organize_utils import (
     classify_mixed_file as _classify_organize_file,
     mixed_safe_group_name as _organize_safe_group_name,
@@ -1052,7 +1054,8 @@ def _cleanup_options_from_ui(self) -> CleanupOptions:
         split_scene_timeline=_checkbox_checked(self, "koi_share_cleanup_split_scene_check", True),
         skip_unrelated_archives=_checkbox_checked(self, "koi_share_cleanup_skip_archives_check", True),
         skip_unrelated_resources=_checkbox_checked(self, "koi_share_cleanup_skip_resources_check", False),
-        preserve_top_level_folders=_checkbox_checked(self, "koi_share_cleanup_preserve_top_level_check", False),
+        author_grouping=self.koi_share_cleanup_author_group_combo.currentData(),
+        author_rules=self.koi_share_cleanup_author_rules,
         split_generations=_checkbox_checked(self, "koi_share_cleanup_split_generations_check", True),
         remove_invalid_layers=_checkbox_checked(self, "koi_share_cleanup_remove_invalid_check", True),
         flatten_generations=_checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
@@ -1060,6 +1063,29 @@ def _cleanup_options_from_ui(self) -> CleanupOptions:
         strict_duplicate_check=_checkbox_checked(self, "koi_share_cleanup_strict_check", True),
         move_source_files=_checkbox_checked(self, "koi_share_cleanup_move_sources_check", False),
     ).normalized()
+
+
+def _share_author_grouping_changed(self) -> None:
+    self.koi_share_cleanup_author_rules_button.setVisible(
+        self.koi_share_cleanup_author_group_combo.currentData() == "rules"
+    )
+    if bool(getattr(self, "_share_organize_options_loading", False)):
+        return
+    # A changed rule must not execute an old preview with stale destinations.
+    self.koi_share_cleanup_plan = None
+    self.koi_share_cleanup_entries = []
+    if hasattr(self, "koi_share_cleanup_status_label"):
+        self.koi_share_cleanup_status_label.setText(tr("share.cleanup.status.not_scanned"))
+        refresh_share_organize_table(self)
+    _remember_share_organize_options(self)
+    _refresh_share_organize_action_buttons(self)
+
+
+def edit_share_author_rules(self) -> None:
+    dialog = AuthorRulesDialog(self.koi_share_cleanup_author_rules, self)
+    if dialog.exec() == dialog.DialogCode.Accepted:
+        self.koi_share_cleanup_author_rules = dialog.editor.toPlainText()
+        _share_author_grouping_changed(self)
 
 
 def _cleanup_entry_dict(entry) -> dict[str, object]:
@@ -1290,6 +1316,8 @@ def _set_share_organize_busy(self, busy: bool) -> None:
         "koi_share_cleanup_execute_button",
         "koi_share_cleanup_restore_button",
         "koi_share_cleanup_move_sources_check",
+        "koi_share_cleanup_author_group_combo",
+        "koi_share_cleanup_author_rules_button",
     ):
         widget = getattr(self, attr_name, None)
         if widget is not None and hasattr(widget, "setEnabled"):
@@ -1650,7 +1678,8 @@ def _share_organize_current_options(self) -> dict[str, object]:
             "split_scene_timeline": _checkbox_checked(self, "koi_share_cleanup_split_scene_check", True),
             "skip_unrelated_archives": _checkbox_checked(self, "koi_share_cleanup_skip_archives_check", True),
             "skip_unrelated_resources": _checkbox_checked(self, "koi_share_cleanup_skip_resources_check", False),
-            "preserve_top_level_folders": _checkbox_checked(self, "koi_share_cleanup_preserve_top_level_check", False),
+            "author_grouping": self.koi_share_cleanup_author_group_combo.currentData(),
+            "author_rules": self.koi_share_cleanup_author_rules,
             "split_generations": _checkbox_checked(self, "koi_share_cleanup_split_generations_check", True),
             "remove_invalid_layers": _checkbox_checked(self, "koi_share_cleanup_remove_invalid_check", True),
             "flatten_generations": _checkbox_checked(self, "koi_share_cleanup_flatten_check", False),
@@ -1695,6 +1724,10 @@ def apply_share_organize_options_from_config(self) -> None:
     try:
         queue_options = cfg.get("queue", {}) if isinstance(cfg.get("queue", {}), dict) else {}
         cleanup_options = cfg.get("cleanup", {}) if isinstance(cfg.get("cleanup", {}), dict) else {}
+        self.koi_share_cleanup_author_rules = str(cleanup_options.get("author_rules", DEFAULT_AUTHOR_RULES))
+        grouping = cleanup_options.get("author_grouping") or ("preserve" if cleanup_options.get("preserve_top_level_folders") else "none")
+        combo = self.koi_share_cleanup_author_group_combo
+        combo.setCurrentIndex(max(0, combo.findData(grouping)))
 
         for attr_name, key in (
             ("koi_share_cleanup_source_line", "source"),
@@ -1706,7 +1739,6 @@ def apply_share_organize_options_from_config(self) -> None:
             ("koi_share_cleanup_split_scene_check", "split_scene_timeline"),
             ("koi_share_cleanup_skip_archives_check", "skip_unrelated_archives"),
             ("koi_share_cleanup_skip_resources_check", "skip_unrelated_resources"),
-            ("koi_share_cleanup_preserve_top_level_check", "preserve_top_level_folders"),
             ("koi_share_cleanup_split_generations_check", "split_generations"),
             ("koi_share_cleanup_remove_invalid_check", "remove_invalid_layers"),
             ("koi_share_cleanup_flatten_check", "flatten_generations"),
@@ -1806,7 +1838,11 @@ def scan_share_cleanup_ui(self) -> None:
     if bool(getattr(self, "koi_share_organize_busy", False)):
         QMessageBox.information(self, tr("share.organize.busy_title"), tr("share.organize.busy"))
         return
-    options = _cleanup_options_from_ui(self)
+    try:
+        options = _cleanup_options_from_ui(self)
+    except ValueError as exc:
+        QMessageBox.warning(self, tr("share.cleanup.scan_failed"), str(exc))
+        return
     if not options.source_root or not Path(options.source_root).is_dir():
         QMessageBox.warning(self, tr("share.cleanup.invalid_title"), tr("share.cleanup.invalid_source", path=options.source_root))
         return
@@ -1918,6 +1954,14 @@ def restore_share_cleanup_manifest_ui(self) -> None:
         return
     self.koi_share_cleanup_plan = plan
     self.koi_share_cleanup_entries = list(plan.entries)
+    self._share_organize_options_loading = True
+    try:
+        self.koi_share_cleanup_author_rules = plan.options.author_rules
+        self.koi_share_cleanup_author_group_combo.setCurrentIndex(
+            self.koi_share_cleanup_author_group_combo.findData(plan.options.author_grouping)
+        )
+    finally:
+        self._share_organize_options_loading = False
     status_label = getattr(self, "koi_share_cleanup_status_label", None)
     if status_label is not None:
         status_label.setText(tr("share.cleanup.status.restored", count=len(plan.entries)))
@@ -2186,15 +2230,29 @@ def setup_share_organize_tab(self, tab: QWidget) -> None:
     path_row("share.cleanup.source", "source", "share.cleanup.source_placeholder", lambda: choose_share_cleanup_source(self))
     path_row("share.cleanup.output", "output", "share.cleanup.output_placeholder", lambda: choose_share_cleanup_output(self))
 
-    # Cleanup has eleven independent switches.  Let them flow onto additional
-    # lines instead of clipping the last few labels at the right edge.
+    # Let grouping controls and switches wrap instead of clipping long labels.
     options_row = ResourceFlowLayout(horizontal_spacing=14, vertical_spacing=6)
+    author_group = QWidget(self.koi_share_cleanup_panel)
+    author_row = QHBoxLayout(author_group)
+    author_row.setContentsMargins(0, 0, 0, 0)
+    author_row.addWidget(QLabel(tr("share.cleanup.author_grouping")))
+    self.koi_share_cleanup_author_group_combo = QComboBox(author_group)
+    for mode in ("none", "preserve", "rules"):
+        self.koi_share_cleanup_author_group_combo.addItem(tr(f"share.cleanup.author_grouping.{mode}"), mode)
+    self.koi_share_cleanup_author_group_combo.setToolTip(tr("share.cleanup.author_grouping.tip"))
+    self.koi_share_cleanup_author_rules = DEFAULT_AUTHOR_RULES
+    self.koi_share_cleanup_author_rules_button = QPushButton(tr("share.cleanup.author_rules.title"), author_group)
+    self.koi_share_cleanup_author_rules_button.clicked.connect(lambda: edit_share_author_rules(self))
+    self.koi_share_cleanup_author_rules_button.hide()
+    author_row.addWidget(self.koi_share_cleanup_author_group_combo)
+    author_row.addWidget(self.koi_share_cleanup_author_rules_button)
+    self.koi_share_cleanup_author_group_combo.currentIndexChanged.connect(lambda *_: _share_author_grouping_changed(self))
+    options_row.addWidget(author_group)
     cleanup_checks = (
         ("koi_share_cleanup_normalize_mods_check", "share.cleanup.normalize_mods", "share.cleanup.tip.normalize_mods", False),
         ("koi_share_cleanup_split_scene_check", "share.cleanup.split_scene_timeline", "share.cleanup.tip.split_scene_timeline", True),
         ("koi_share_cleanup_skip_archives_check", "share.cleanup.skip_unrelated_archives", "share.cleanup.tip.skip_unrelated_archives", True),
         ("koi_share_cleanup_skip_resources_check", "share.cleanup.skip_unrelated_resources", "share.cleanup.tip.skip_unrelated_resources", False),
-        ("koi_share_cleanup_preserve_top_level_check", "share.cleanup.preserve_top_level_folders", "share.cleanup.tip.preserve_top_level_folders", False),
         ("koi_share_cleanup_split_generations_check", "share.cleanup.split_generations", "share.cleanup.tip.split_generations", True),
         ("koi_share_cleanup_remove_invalid_check", "share.cleanup.remove_invalid", "share.cleanup.tip.remove_invalid", True),
         ("koi_share_cleanup_flatten_check", "share.cleanup.flatten", "share.cleanup.tip.flatten", False),

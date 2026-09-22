@@ -51,7 +51,7 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
         "koi_share_cleanup_split_scene_check",
         "koi_share_cleanup_skip_archives_check",
         "koi_share_cleanup_skip_resources_check",
-        "koi_share_cleanup_preserve_top_level_check",
+        "koi_share_cleanup_author_group_combo",
         "koi_share_cleanup_split_generations_check",
         "koi_share_cleanup_remove_invalid_check",
         "koi_share_cleanup_flatten_check",
@@ -65,7 +65,8 @@ def test_cleanup_mode_controls_table_and_busy_state() -> None:
     assert host.koi_share_cleanup_split_scene_check.isChecked()
     assert host.koi_share_cleanup_skip_archives_check.isChecked()
     assert not host.koi_share_cleanup_skip_resources_check.isChecked()
-    assert not host.koi_share_cleanup_preserve_top_level_check.isChecked()
+    assert not hasattr(host, "koi_share_cleanup_preserve_top_level_check")
+    assert host.koi_share_cleanup_author_group_combo.currentData() == "none"
     assert host.koi_share_cleanup_split_generations_check.isChecked()
     assert host.koi_share_cleanup_remove_invalid_check.isChecked()
     assert not host.koi_share_cleanup_flatten_check.isChecked()
@@ -113,7 +114,7 @@ def test_scene_timeline_split_option_is_restored_from_config() -> None:
     assert not host.koi_share_cleanup_split_scene_check.isChecked()
     assert not host.koi_share_cleanup_skip_archives_check.isChecked()
     assert host.koi_share_cleanup_skip_resources_check.isChecked()
-    assert host.koi_share_cleanup_preserve_top_level_check.isChecked()
+    assert host.koi_share_cleanup_author_group_combo.currentData() == "preserve"
     assert host.koi_share_cleanup_move_sources_check.isChecked()
     assert not hasattr(host, "koi_share_cleanup_recursive_check")
     assert host.koi_share_cleanup_output_line.text() == ""
@@ -138,6 +139,56 @@ def test_cleanup_ui_wraps_results_inside_selected_location(tmp_path) -> None:
     assert options.recursive is True
     assert options.move_source_files is False
     assert host.koi_share_cleanup_output_line.text() == str(output_parent)
+
+
+def test_author_grouping_modes_persist_and_invalidate_old_preview(tmp_path) -> None:
+    host = _Host()
+    tab = QWidget(host)
+    setup_share_organize_tab(host, tab)
+    _set_share_organize_mode(host, "cleanup")
+    source = tmp_path / "source"
+    source.mkdir()
+    host.koi_share_cleanup_source_line.setText(str(source))
+    combo = host.koi_share_cleanup_author_group_combo
+    assert combo.count() == 3
+    assert host.koi_share_cleanup_author_rules_button.isHidden()
+    combo.setCurrentIndex(combo.findData("preserve"))
+    assert _cleanup_options_from_ui(host).preserve_top_level_folders
+    host.koi_share_cleanup_plan = object()
+    host.koi_share_cleanup_entries = [CleanupEntry(source="card.png", relative_source="card.png", kind="card")]
+    combo.setCurrentIndex(combo.findData("rules"))
+    assert host.koi_share_cleanup_plan is None
+    assert host.koi_share_cleanup_entries == []
+    assert not host.koi_share_cleanup_execute_button.isEnabled()
+    assert not host.koi_share_cleanup_author_rules_button.isHidden()
+    assert not _cleanup_options_from_ui(host).preserve_top_level_folders
+    host.koi_share_cleanup_author_rules = "一萌 | Yimeng\nNumb"
+    koi_share_page._share_author_grouping_changed(host)
+    saved = host.koi_paths["share_organize_options"]["cleanup"]
+    assert saved["author_grouping"] == "rules"
+    assert saved["author_rules"] == "一萌 | Yimeng\nNumb"
+    _set_share_organize_busy(host, True)
+    assert not combo.isEnabled()
+    assert not host.koi_share_cleanup_author_rules_button.isEnabled()
+    _set_share_organize_busy(host, False)
+    restored = _Host()
+    restored.koi_paths = host.koi_paths
+    setup_share_organize_tab(restored, QWidget(restored))
+    assert restored.koi_share_cleanup_author_group_combo.currentData() == "rules"
+    assert restored.koi_share_cleanup_author_rules == saved["author_rules"]
+    combo.setCurrentIndex(combo.findData("none"))
+    assert _cleanup_options_from_ui(host).author_grouping == "none"
+
+
+def test_author_rules_dialog_rejects_ambiguous_aliases() -> None:
+    from ui.pages.koi_share_author_rules import AuthorRulesDialog
+    dialog = AuthorRulesDialog("Alice | Shared\nBob | shared")
+    dialog.accept()
+    assert dialog.result() != dialog.DialogCode.Accepted
+    assert dialog.error_label.text()
+    dialog.editor.setPlainText("一萌 | Yimeng\nNumb")
+    dialog.accept()
+    assert dialog.result() == dialog.DialogCode.Accepted
 
 
 def test_cleanup_paths_accept_manually_pasted_quoted_addresses(tmp_path) -> None:

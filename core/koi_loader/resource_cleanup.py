@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
 from app.i18n import tr
+from core.koi_loader.author_rules import DEFAULT_AUTHOR_RULES, author_for_alias, match_author, parse_author_rules
 from core.koi_loader.card_detector import detect_card, detect_card_and_payload
 from core.koi_loader.scene_timeline import inspect_scene_auto_motion, inspect_scene_timeline_stream
 from core.koi_loader.zipmod_reader import read_zipmod_manifest
@@ -688,6 +689,8 @@ class CleanupOptions:
     skip_unrelated_archives: bool = True
     skip_unrelated_resources: bool = False
     preserve_top_level_folders: bool = False
+    author_grouping: str = ""
+    author_rules: str = DEFAULT_AUTHOR_RULES
     split_generations: bool = True
     remove_invalid_layers: bool = True
     flatten_generations: bool = False
@@ -703,6 +706,11 @@ class CleanupOptions:
     gen2_keywords: tuple[str, ...] = _DEFAULT_GEN2_KEYWORDS
 
     def normalized(self) -> "CleanupOptions":
+        grouping = self.author_grouping or ("preserve" if self.preserve_top_level_folders else "none")
+        if grouping not in {"none", "preserve", "rules"}:
+            grouping = "none"
+        if grouping == "rules":
+            parse_author_rules(self.author_rules)
         source = Path(self.source_root).resolve(strict=False)
         if self.output_root:
             output = Path(self.output_root).resolve(strict=False)
@@ -716,7 +724,9 @@ class CleanupOptions:
             split_scene_timeline=bool(self.split_scene_timeline),
             skip_unrelated_archives=bool(self.skip_unrelated_archives),
             skip_unrelated_resources=bool(self.skip_unrelated_resources),
-            preserve_top_level_folders=bool(self.preserve_top_level_folders),
+            preserve_top_level_folders=grouping == "preserve",
+            author_grouping=grouping,
+            author_rules=self.author_rules,
             split_generations=bool(self.split_generations), remove_invalid_layers=bool(self.remove_invalid_layers),
             flatten_generations=bool(self.flatten_generations), clean_garbage=bool(self.clean_garbage),
             strict_duplicate_check=bool(self.strict_duplicate_check),
@@ -918,7 +928,7 @@ def _entry_for_mod_directory(path: Path, root: Path, options: CleanupOptions) ->
         name=_text(manifest.get("name")) or path.name,
         author=author,
         category="Mod",
-        reason="directory:manifest+abdata",
+        reason="directory:manifest+abdata" + (";manifest:author" if _text(manifest.get("author")) else ""),
         size_bytes=_directory_size(path),
     )
     if not _text(manifest.get("version")):
@@ -992,13 +1002,38 @@ def _is_kk_related_entry(entry: CleanupEntry, path: Path, options: CleanupOption
     return _archive_has_kk_path_marker(path, options)
 
 
-def _apply_preserved_top_level_folder(
+def _apply_author_grouping(
     entry: CleanupEntry,
     path: Path,
     root: Path,
     options: CleanupOptions,
 ) -> None:
-    """Keep one source folder as an author/package boundary in the output."""
+    """Apply exactly one author grouping strategy to the classified target."""
+    if options.author_grouping == "rules" and entry.target:
+        relative = path.relative_to(root)
+        manifest_author = entry.author if entry.kind in {"mod", "mod_dir"} and "manifest:author" in entry.reason else ""
+        author, evidence = match_author(relative, options.author_rules, manifest_author=manifest_author)
+        entry.author = author
+        if evidence == "conflict":
+            entry.reason += ";" + tr("share.cleanup.author_rules.conflict")
+            return
+        if not author:
+            return
+        group = _safe_name(author, "")
+        entry.source_group = group
+        entry.author = author
+        target_parts = list(Path(entry.target).parts)
+        # Generic resources already retain their relative folders. Remove an
+        # exact author folder before placing that author at the output root.
+        for part in relative.parts[:-1]:
+            folder_author = author_for_alias(part, options.author_rules)
+            if folder_author == author and part in target_parts[:-1]:
+                target_parts.remove(part)
+                break
+        entry.target = (Path(group) / Path(*target_parts)).as_posix()
+        entry.reason += ";" + tr("share.cleanup.author_rules.matched", author=author,
+                                 source=tr(f"share.cleanup.author_rules.source.{evidence}"))
+        return
     if not options.preserve_top_level_folders or not entry.target:
         return
     try:
@@ -1229,6 +1264,8 @@ def _entry_for_path(
                 entry.author = match.group(1) if match else "未知作者"
             entry.name = _text(manifest.get("name")) or path.stem
             entry.reason = "manifest:guid"
+            if _text(manifest.get("author")):
+                entry.reason += ";manifest:author"
             if not _text(manifest.get("version")):
                 # A missing version is metadata debt, not a reason to block a
                 # valid GUID-bearing Mod from being copied into the shared
@@ -1322,7 +1359,7 @@ def scan_cleanup(
             continue
         entry = _entry_for_mod_directory(candidate, root, options)
         if entry is not None:
-            _apply_preserved_top_level_folder(entry, candidate, root, options)
+            _apply_author_grouping(entry, candidate, root, options)
             raw_mod_dirs.append(candidate)
             plan.entries.append(entry)
             plan.scanned_files += 1
@@ -1349,7 +1386,7 @@ def scan_cleanup(
                 if options.skip_unrelated_resources and not _is_kk_related_entry(entry, path, options):
                     plan.skipped_paths.append(path.relative_to(root).as_posix())
                 else:
-                    _apply_preserved_top_level_folder(entry, path, root, options)
+                    _apply_author_grouping(entry, path, root, options)
                     plan.entries.append(entry)
                     plan.scanned_files += 1
                     plan.scanned_bytes += entry.size_bytes
@@ -1538,7 +1575,7 @@ def execute_cleanup(
                 # remain untouched.
                 pass
 
-    def _remember_hash(source_path: Path, source_hash: str, target_path: Path) -> None:
+    def _remember_hash(source_path: Path, source_hash: str, target_path: Path, group: str) -> None:
         if not source_path.is_file():
             return
         try:
@@ -1546,8 +1583,6 @@ def execute_cleanup(
         except Exception:
             return
         target_name = str(target_path.relative_to(output))
-        target_parts = Path(target_name).parts
-        group = target_parts[0] if options.preserve_top_level_folders and len(target_parts) > 1 else ""
         candidates = global_hashes.setdefault((group.casefold(), size), [])
         if not any(existing_target == target_name for _, existing_target in candidates):
             candidates.append((source_hash, target_name))
@@ -1733,7 +1768,7 @@ def execute_cleanup(
                     source_size = source.stat().st_size
                 except Exception:
                     source_size = -1
-                duplicate_group = entry.source_group.casefold() if options.preserve_top_level_folders else ""
+                duplicate_group = entry.source_group.casefold() if options.author_grouping != "none" else ""
                 same_size_candidates = global_hashes.get((duplicate_group, source_size), [])
                 if same_size_candidates:
                     entry.source_sha256 = _sha256(source)
@@ -1777,7 +1812,7 @@ def execute_cleanup(
                 if requested.exists() and options.strict_duplicate_check:
                     if entry.source_sha256 and _sha256(requested) == entry.source_sha256:
                         entry.status = "skipped"
-                        _remember_hash(source, entry.source_sha256, requested)
+                        _remember_hash(source, entry.source_sha256, requested, entry.source_group)
                         result.skipped += 1
                         _move_source_after_verification(
                             source,
@@ -1797,7 +1832,7 @@ def execute_cleanup(
                             if _sha256(requested) == _sha256(probe):
                                 probe.unlink(missing_ok=True)
                                 entry.status = "skipped"
-                                _remember_hash(source, entry.source_sha256, requested)
+                                _remember_hash(source, entry.source_sha256, requested, entry.source_group)
                                 result.skipped += 1
                                 _move_source_after_verification(
                                     source,
@@ -1819,7 +1854,7 @@ def execute_cleanup(
                     continue
                 entry.status = "normalized"
                 result.normalized += 1
-                _remember_hash(source, entry.source_sha256, target)
+                _remember_hash(source, entry.source_sha256, target, entry.source_group)
                 if mode == "packed":
                     result.mod_packed += 1
                 elif mode == "normalized":
@@ -1838,7 +1873,7 @@ def execute_cleanup(
                 target, collision = _create_unique_target(target, entry.source_sha256, options.strict_duplicate_check)
                 if target is None:
                     entry.status = "skipped"
-                    _remember_hash(source, entry.source_sha256, output / entry.target)
+                    _remember_hash(source, entry.source_sha256, output / entry.target, entry.source_group)
                     result.skipped += 1
                     _move_source_after_verification(
                         source,
@@ -1852,12 +1887,12 @@ def execute_cleanup(
                 if atomic_move is not None:
                     if atomic_move:
                         result.copied += 1
-                        _remember_hash(target, entry.source_sha256, target)
+                        _remember_hash(target, entry.source_sha256, target, entry.source_group)
                     continue
                 entry.source_sha256 = _copy_file_with_sha256(source, target, _copy_progress)
                 entry.status = "copied"
                 result.copied += 1
-                _remember_hash(source, entry.source_sha256, target)
+                _remember_hash(source, entry.source_sha256, target, entry.source_group)
                 if collision == "renamed":
                     entry.reason = f"{entry.reason};renamed"
                 _move_source_after_verification(
