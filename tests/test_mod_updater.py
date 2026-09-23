@@ -63,6 +63,42 @@ def test_download_url_normalizes_ftp_spaces_before_request():
     assert "%5Bauthor%5DCustom%20Animations.zipmod" in normalized
 
 
+def test_resumable_download_cache_is_stable_across_batches(tmp_path: Path):
+    from core.koi_loader import mod_updater
+
+    first = mod_updater._download_cache_path(
+        tmp_path,
+        "ftp://user:pass@example.test:2121/KK/mods/file.zipmod",
+        "file.zipmod",
+        123,
+    )
+    second = mod_updater._download_cache_path(
+        tmp_path,
+        "ftp://other:secret@example.test:2121/KK/mods/file.zipmod",
+        "file.zipmod",
+        123,
+    )
+    assert first == second
+    assert ".downloads" in first.parts
+
+
+def test_expired_download_cache_is_cleaned_without_touching_backups(tmp_path: Path):
+    from core.koi_loader import mod_updater
+
+    cache = mod_updater._download_cache_path(tmp_path, "https://example.test/file", "file", 1)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_bytes(b"x")
+    backup = tmp_path / "OnionProtocol_Backups" / "ModUpdates" / "batch" / "batch.json"
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    backup.write_text("{}", encoding="utf-8")
+    old = time.time() - 8 * 86400
+    import os
+    os.utime(cache, (old, old))
+    removed = mod_updater.cleanup_mod_update_staging(tmp_path, retention_days=7)
+    assert str(cache) in removed
+    assert backup.is_file()
+
+
 def test_path_traversal_is_rejected(tmp_path: Path):
     manifest = ModUpdateManifest(
         source_url="https://example.test/",

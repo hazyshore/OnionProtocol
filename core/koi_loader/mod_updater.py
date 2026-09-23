@@ -2011,6 +2011,46 @@ def _aria2_path(config: Mapping[str, object] | None = None) -> Path | None:
     return None
 
 
+def _download_cache_path(
+    game_root: Path,
+    url: str,
+    relative_path: str,
+    expected_size: int = 0,
+) -> Path:
+    """Return a stable seven-day resumable target for one remote file."""
+    cache_root = game_root / "OnionProtocol_Backups" / "ModUpdates" / ".downloads"
+    identity = "|".join((source_ref(url), str(relative_path), str(int(expected_size or 0))))
+    digest = hashlib.sha256(identity.encode("utf-8", errors="replace")).hexdigest()
+    suffix = Path(str(relative_path or "")).suffix or ".download"
+    return cache_root / digest[:2] / f"{digest}{suffix}"
+
+
+def _cleanup_download_cache(game_root: str | Path, retention_days: int = 7) -> list[str]:
+    """Remove only stale resumable download artifacts, never formal backups."""
+    root = (Path(game_root).resolve(strict=False) / "OnionProtocol_Backups" / "ModUpdates" / ".downloads").resolve(strict=False)
+    if not root.is_dir():
+        return []
+    cutoff = time.time() - max(1, int(retention_days or 7)) * 86400
+    removed: list[str] = []
+    for path in root.rglob("*"):
+        try:
+            if not path.is_file() or path.stat().st_mtime > cutoff:
+                continue
+        except OSError:
+            continue
+        try:
+            path.unlink()
+            removed.append(str(path))
+        except OSError:
+            continue
+    for directory in sorted((item for item in root.rglob("*") if item.is_dir()), reverse=True):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+    return removed
+
+
 def _monotorrent_path(config: Mapping[str, object] | None = None) -> Path | None:
     config = config or {}
     candidates = [
@@ -2240,6 +2280,10 @@ def _download_with_backend(
     settings = config.get("mod_upgrade") if isinstance(config.get("mod_upgrade"), dict) else {}
     use_aria2 = bool(settings.get("use_aria2", True))
     url = _normalize_remote_url(str(url or ""))
+    if target.is_file() and int(progress_total or 0) > 0 and target.stat().st_size == int(progress_total):
+        if progress:
+            progress(int(progress_total), int(progress_total))
+        return
     scheme = urllib.parse.urlparse(url).scheme.casefold()
     binary = _aria2_path(config) if use_aria2 and scheme in {"http", "https", "ftp"} else None
     if binary is None:
@@ -2256,7 +2300,7 @@ def _download_with_backend(
     command = [
         str(binary), "--no-conf=true", "--enable-rpc=true", "--rpc-listen-all=false",
         f"--rpc-listen-port={secrets.randbelow(10000) + 40000}", f"--rpc-secret={secrets.token_urlsafe(24)}", "--allow-overwrite=true",
-        "--auto-file-renaming=false", "--file-allocation=none", "--check-integrity=true",
+        "--auto-file-renaming=false", "--continue=true", "--file-allocation=none", "--check-integrity=true",
         "--dir", str(target.parent), "--out", target.name, str(url),
     ]
     direct_limit = int(settings.get("download_limit") or 0)
@@ -2504,6 +2548,7 @@ def apply_mod_update(
                         )
                         batch_item.backup_path = str(predicted_backup)
                         batch_item.backup_kind = "replaced"
+                    transfer_target: Path | None = None
                     if str(item.remote_url).startswith("torrent://"):
                         query = urllib.parse.parse_qs(urllib.parse.urlparse(item.remote_url).query)
                         torrent_path = urllib.parse.unquote(str((query.get("path") or [item.relative_path])[0]))
@@ -2513,6 +2558,21 @@ def apply_mod_update(
                     else:
                         temp_target = task_root / Path(*PurePosixPath(item.relative_path).parts)
                         temp_target.parent.mkdir(parents=True, exist_ok=True)
+                        transfer_target = _download_cache_path(
+                            root,
+                            item.remote_url,
+                            item.relative_path,
+                            item.remote_size,
+                        )
+                        transfer_target.parent.mkdir(parents=True, exist_ok=True)
+                        # Journal the item before opening the network stream.
+                        # A crash or process kill can then be recovered from
+                        # the stable cache target on the next attempt.
+                        batch_item.staged_path = str(temp_target)
+                        batch_item.journal_state = "staging"
+                        if batch_item not in batch.items:
+                            batch.items.append(batch_item)
+                        _atomic_json(manifest_path, asdict(batch))
                         byte_progress = (
                             (lambda done, expected, path=item.relative_path: progress("download-bytes", done, expected, path))
                             if urllib.parse.urlsplit(str(item.remote_url or "")).scheme.casefold() in {"http", "https", "ftp"}
@@ -2521,7 +2581,7 @@ def apply_mod_update(
                         try:
                             _download_with_backend(
                                 item.remote_url,
-                                temp_target,
+                                transfer_target,
                                 timeout,
                                 config,
                                 control=control,
@@ -2529,6 +2589,7 @@ def apply_mod_update(
                                 progress=byte_progress,
                                 progress_total=item.remote_size,
                             )
+                            shutil.copy2(transfer_target, temp_target)
                         except InterruptedError:
                             raise
                         except Exception as primary_error:
@@ -2559,9 +2620,16 @@ def apply_mod_update(
                                 raise primary_error
                             batch.warnings.append(f"{task.manifest.name}/{item.relative_path}: source retry")
                             item.remote_url = fallback_url
+                            transfer_target = _download_cache_path(
+                                root,
+                                fallback_url,
+                                item.relative_path,
+                                item.remote_size,
+                            )
+                            transfer_target.parent.mkdir(parents=True, exist_ok=True)
                             _download_with_backend(
                                 fallback_url,
-                                temp_target,
+                                transfer_target,
                                 timeout,
                                 config,
                                 control=control,
@@ -2573,16 +2641,23 @@ def apply_mod_update(
                                 ),
                                 progress_total=item.remote_size,
                             )
-                    if item.remote_size and temp_target.stat().st_size != item.remote_size:
-                        raise IOError(tr("modupgrade.download_size_mismatch", value1=item.relative_path))
-                    if item.expected_crc32 and _file_crc32(temp_target) != item.expected_crc32:
-                        raise IOError(tr("modupgrade.download_hash_mismatch", value1=item.relative_path))
-                    if item.expected_sb3u_hash:
-                        actual_sb3u = _file_sb3u_hash(temp_target)
-                        if actual_sb3u and actual_sb3u != item.expected_sb3u_hash:
+                            shutil.copy2(transfer_target, temp_target)
+                    try:
+                        if item.remote_size and temp_target.stat().st_size != item.remote_size:
+                            raise IOError(tr("modupgrade.download_size_mismatch", value1=item.relative_path))
+                        if item.expected_crc32 and _file_crc32(temp_target) != item.expected_crc32:
                             raise IOError(tr("modupgrade.download_hash_mismatch", value1=item.relative_path))
-                    if item.expected_sha256 and _file_sha256(temp_target).casefold() != item.expected_sha256.casefold():
-                        raise IOError(tr("modupgrade.download_hash_mismatch", value1=item.relative_path))
+                        if item.expected_sb3u_hash:
+                            actual_sb3u = _file_sb3u_hash(temp_target)
+                            if actual_sb3u and actual_sb3u != item.expected_sb3u_hash:
+                                raise IOError(tr("modupgrade.download_hash_mismatch", value1=item.relative_path))
+                        if item.expected_sha256 and _file_sha256(temp_target).casefold() != item.expected_sha256.casefold():
+                            raise IOError(tr("modupgrade.download_hash_mismatch", value1=item.relative_path))
+                    except Exception:
+                        if transfer_target is not None:
+                            transfer_target.unlink(missing_ok=True)
+                            Path(str(transfer_target) + ".aria2").unlink(missing_ok=True)
+                        raise
                     batch_item.new_size = temp_target.stat().st_size
                     batch_item.new_sha256 = _file_sha256(temp_target)
                     batch_item.staged_path = str(temp_target)
@@ -2950,6 +3025,7 @@ def cleanup_mod_update_staging(game_root: str | Path, retention_days: int = 7) -
     """Remove only expired staging data from terminal batches; backups remain."""
     root = (Path(game_root).resolve(strict=False) / "OnionProtocol_Backups" / "ModUpdates").resolve(strict=False)
     removed: list[str] = []
+    removed.extend(_cleanup_download_cache(game_root, retention_days))
     cutoff = time.time() - max(1, int(retention_days or 7)) * 86400
     for manifest in root.glob("*/batch.json"):
         try:
